@@ -60,7 +60,7 @@ func mcpDeferredListing(root *cobra.Command, readOnly, staged bool) (map[string]
 const mcpGetMoreTools = "get_more_tools"
 
 // splitTestNote is what a model needs to read a split test's answer.
-const splitTestNote = "The verdict's summary says what the test found in one sentence; give it as it is. Counts are real clicks unless show is set."
+const splitTestNote = "The verdict's summary says what the test found in one sentence; give it as it is, and quote no chance while the call is held. Counts are real clicks unless show is set."
 
 // splitTestWords are the tasks the split test tools are found by.
 var splitTestWords = []string{"split test", "a/b test", "ab test", "which variant is winning", "statistical significance",
@@ -94,7 +94,7 @@ var priceTestWords = []string{"price test", "pricing test", "which price wins", 
 // mcpDeferredToolSpecs is the one registration list of deferred tools.
 var mcpDeferredToolSpecs = []mcpToolSpec{
 	// Split tests: a landing page's variants (its C4) and a rotator rule's
-	// destinations, read by SplitTestAnalysis (the split test checker's method).
+	// destinations, read by SplitTestAnalysis.
 	{Name: "landing_page_split_test", Command: []string{"landing-page", "split-test"}, Title: "Read a landing page's split test", Kind: mcpRead,
 		Args: []mcpArg{idArg("id", "Landing page id (from landing_page_list).", true)}, Omit: rareFilters, Note: splitTestNote,
 		Words: splitTestWords},

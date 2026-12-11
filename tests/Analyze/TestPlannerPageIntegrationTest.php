@@ -112,7 +112,7 @@ final class TestPlannerPageIntegrationTest extends TestCase
             . ' landing_page_time = ' . time());
         $test = static fn (int $lp, int $user) => self::row('202_landing_page_split_tests', [
             'landing_page_id' => $lp, 'user_id' => $user, 'split_status' => 1, 'split_overwrite_c4' => 0,
-            'split_variants' => '[{"name":"tppShort","weight":50},{"name":"tppLong","weight":50}]', 'split_updated_at' => time(),
+            'split_variants' => '[{"name":"tppShort","weight":50},{"name":"tppLong","weight":50}]', 'split_updated_at' => time() - 86400 * 30,
         ]);
         self::$ids['lp'] = $page(self::OWNER, 'Spring sale page');
         self::$ids['lpOther'] = $page(self::OTHER, 'Not yours page');

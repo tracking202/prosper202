@@ -162,6 +162,13 @@ final class PriceTestsController
         $where = [...$where, ...$t['where']];
         $binds = [...$binds, ...$t['binds']];
         $types .= $t['types'];
+        // As the split test does: clicks made before the variants or weights were last set were split another way.
+        $countedFrom = $this->versions()->countedFrom($t, $params);
+        if ($countedFrom !== null) {
+            $where[] = 'de.click_time >= ?';
+            $binds[] = $countedFrom;
+            $types .= 'i';
+        }
         $in = [
             'where' => [...$where, ...$t['in']['where']],
             'binds' => [...$binds, ...$t['in']['binds']],
@@ -227,7 +234,8 @@ final class PriceTestsController
         $testedKeys = array_column(array_filter($versions, static fn (array $v): bool => $v['tested']), 'key');
         [$first, $end, $recent] = $this->versions()->span(
             $testedKeys === [] ? null : $this->versions()->testedClicks($t, $where, $binds, $types, array_values($testedKeys)),
-            $params
+            $params,
+            $countedFrom
         );
         $days = $first === null ? null : max(1.0, ($end - $first) / 86400);
         $perDay = $days !== null && $days >= 7 ? $recent / 7 : null;
@@ -243,6 +251,7 @@ final class PriceTestsController
             'test' => $t['test'],
             'versions' => array_map(static fn (array $v): array => array_diff_key($v, ['key' => 1]), $versions),
             'first_click_at' => $first,
+            'counted_from' => $countedFrom,
             ...$reports->money(array_diff_key($params, array_flip(self::OWN_PARAMS)), $currency),
             'money_note' => $moneyNote,
             'refunds_tracked' => $refundsTracked,

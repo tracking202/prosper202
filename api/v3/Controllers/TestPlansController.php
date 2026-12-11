@@ -175,7 +175,7 @@ final class TestPlansController
         if (count($tested) > 10) {
             throw new ConflictException('The test sends visitors to ' . count($tested) . ' versions: a plan covers 2 to 10.');
         }
-        [$first, $end, $recent] = $tests->span($read['clicks_of']($tested), $params);
+        [$first, $end, $recent] = $tests->span($read['clicks_of']($tested), $params, $read['counted_from']);
         $visitors = array_sum(array_column($tested, 'visitors'));
         $conversions = array_sum(array_column($tested, 'conversions'));
         $days = $first === null ? null : max(1.0, ($end - $first) / 86400);

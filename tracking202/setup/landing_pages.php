@@ -520,6 +520,9 @@ if ($splitResults !== null) {
 		$priceResultsError = true;
 	}
 }
+// No chance shows while the call is held: the summary gives none either.
+$splitVerdict = $splitResultsError ? null : ($splitResults['analysis']['verdict'] ?? null);
+$splitHeld = ($splitVerdict['held'] ?? null) !== null;
 $fbpaOptions = static function (array $lookup): array {
 	$options = [];
 	foreach ($lookup as $id => [, $description]) {
@@ -701,7 +704,10 @@ if ($error) {
 						</div>
 					</details>
 
-					<details class="p202-disclosure mb-3"<?php echo $splitForm['status'] === 1 || isset($error['split_status']) || isset($error['split_overwrite_c4']) || isset($error['split_variants']) || isset($error['split_load']) ? ' open' : ''; ?>>
+					<?php if ($splitVerdict !== null) { ?>
+						<p class="mb-2"><strong>Split test:</strong> <?php echo p202_setup_e($splitVerdict['summary']); ?> <a href="#split-results">See the variants</a></p>
+					<?php } ?>
+					<details class="p202-disclosure mb-3"<?php echo $splitForm['status'] === 1 || ($splitResults['analysis'] ?? null) !== null || isset($error['split_status']) || isset($error['split_overwrite_c4']) || isset($error['split_variants']) || isset($error['split_load']) ? ' open' : ''; ?>>
 						<summary>Split test <span class="p202-disclosure__hint">a variant per visitor, reported as C4</span></summary>
 						<div class="p202-disclosure__body">
 							<div class="form-text mb-2">Shows each visitor one variant, picked by weight and kept for their next visits, and records it as the click's C4, so any report grouped by C4 compares the variants. Your page reads it as <code>window.t202Variant</code>, as <code>&lt;html data-p202-variant&gt;</code>, or in an element with <code>t202attribute="t202Variant"</code>.</div>
@@ -751,14 +757,14 @@ if ($error) {
 													<td class="num"><?php echo $splitCount($splitVersion['visitors']); ?></td>
 													<td class="num"><?php echo $splitCount($splitVersion['conversions']); ?></td>
 													<td class="num"><?php echo $splitPct(\Api\V3\Controllers\SplitTestsController::shownRate($splitVersion, $splitRow), 2); ?></td>
-													<td class="num"><?php echo ($splitRow['chance_best'] ?? null) !== null && $splitRow['chance_best'] > 0.999 ? '&gt;99.9%' : $splitPct($splitRow['chance_best'] ?? null); ?></td>
-													<td class="num"><?php echo $splitPct($splitRow['expected_loss'] ?? null, 3); ?></td>
+													<td class="num"><?php echo $splitHeld ? '–' : (($splitRow['chance_best'] ?? null) !== null && $splitRow['chance_best'] > 0.999 ? '&gt;99.9%' : $splitPct($splitRow['chance_best'] ?? null)); ?></td>
+													<td class="num"><?php echo $splitHeld ? '–' : $splitPct($splitRow['expected_loss'] ?? null, 3); ?></td>
 												</tr>
 											<?php } ?>
 										</tbody>
 									</table>
 								</div>
-								<div class="form-text">From this page's real clicks, all time<?php echo $splitResults['first_click_at'] !== null ? ' (since ' . p202_setup_e(date('M j, Y', $splitResults['first_click_at'])) . ')' : ''; ?>. Conversions are clicks that converted. Expected loss is the conversion rate you would give up, on average, by keeping a variant that is not the best, as a share of the control's rate (of all variants' rate while the control has no conversions). A variant with weight 0 is listed but not compared.<?php echo !$splitFigures && $splitAnalysis !== null && ($splitAnalysis['versions'][0]['chance_best'] ?? null) === null ? ' Rates and chances show here once the test has the results to call it.' : ''; ?></div>
+								<div class="form-text">From this page's real clicks<?php echo $splitResults['counted_from'] !== null ? ' since its variants or weights were last set, ' . p202_setup_e(date('M j, Y', $splitResults['counted_from'])) : ', all time'; ?><?php echo $splitResults['first_click_at'] !== null ? ' (first click ' . p202_setup_e(date('M j, Y', $splitResults['first_click_at'])) . ')' : ''; ?>. Conversions are clicks that converted and kept a sale: a sale refunded in full does not count.<?php echo $splitHeld ? ' Chances show once the test has run a week and has the conversions to call it.' : ''; ?> Expected loss is the conversion rate you would give up, on average, by keeping a variant that is not the best, as a share of the control's rate (of all variants' rate while the control has no conversions). A variant with weight 0 is listed but not compared.<?php echo !$splitFigures && $splitAnalysis !== null && ($splitAnalysis['versions'][0]['chance_best'] ?? null) === null ? ' Rates and chances show here once the test has the results to call it.' : ''; ?></div>
 							<?php } ?>
 							<?php if ($priceResultsError) { ?>
 								<p class="form-text mt-3 mb-0">This test's prices could not be compared just now.</p>

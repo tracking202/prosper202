@@ -10,14 +10,23 @@ use Prosper202\Stats\SplitTestAnalysis;
 /**
  * The split test checker exists twice: the web checker runs it in the
  * visitor's browser (split-test-checker-engine.js, its engine as published), and
- * SplitTestAnalysis runs it for Prosper202's own tests. Two implementations of
+ * SplitTestAnalysis shares its descriptive figures. Two implementations of
  * one answer drift unless something compares them (CLAUDE.md #24), so this
- * runs the checker's engine under node on the same numbers and requires the same
- * answer: the seeded Monte Carlo draw for draw, so every chance, loss and
- * interval to the last bit the two runtimes' maths libraries allow.
+ * runs the checker's engine under node on the same numbers and requires the
+ * same rates, observed lifts, fixed-sample z-tests with their Holm
+ * correction, sample ratio check and warnings. The app's chances,
+ * intervals, call and plan are its own (a sceptical prior and a sequential
+ * test, which a test read every day needs; SplitTestAnalysis says why), so
+ * they are not compared: SplitTestAnalysisTest holds them to how often they
+ * are right.
  */
 final class SplitTestAnalysisParityTest extends TestCase
 {
+    /** A version's figures the app computes as the checker does. */
+    private const SHARED = [
+        'name', 'control', 'conversion_rate', 'expected_visitors', 'split_share', 'lift', 'z', 'p_value', 'p_value_holm',
+    ];
+
     /** @return list<array{versions: list<array<string, mixed>>, options: array<string, mixed>}> */
     private static function cases(): array
     {
@@ -85,23 +94,23 @@ final class SplitTestAnalysisParityTest extends TestCase
                 continue;
             }
             self::assertArrayNotHasKey('problems', $ours, "case $i");
-            // The app holds some calls back until the test has the numbers for
-            // them; the call it holds is the checker's.
-            $call = ['kind' => $ours['verdict']['held'] ?? $ours['verdict']['kind'], 'best' => $ours['verdict']['best']];
-            self::assertSame($checker[$i]['verdict'], $call, "case $i: the verdict");
             self::assertSame($checker[$i]['warnings'], $ours['warnings'], "case $i: the warnings");
             self::assertSame($checker[$i]['sample_ratio']['mismatch'], $ours['sample_ratio']['mismatch'], "case $i");
             self::assertSame($checker[$i]['sample_ratio']['furthest_off'], $ours['sample_ratio']['furthest_off'], "case $i");
             self::assertNear($checker[$i]['sample_ratio']['chi_square'], $ours['sample_ratio']['chi_square'], "case $i: chi-square");
             self::assertNear($checker[$i]['sample_ratio']['p_value'], $ours['sample_ratio']['p_value'], "case $i: the mismatch p-value");
-            foreach ($checker[$i]['plan'] as $key => $value) {
-                self::assertNear($value, $ours['plan'][$key], "case $i: plan $key");
-            }
+            $compared = 0;
             foreach ($checker[$i]['versions'] as $j => $version) {
-                foreach ($version as $key => $value) {
-                    self::assertNear($value, $ours['versions'][$j][$key], "case $i, {$version['name']}: $key");
+                foreach (self::SHARED as $key) {
+                    if (array_key_exists($key, $version)) {
+                        $what = "case $i, {$version['name']}: $key";
+                        self::assertNear($version[$key], $ours['versions'][$j][$key], $what);
+                        $compared++;
+                    }
                 }
             }
+            $what = "case $i: the checker's figures are read";
+            self::assertGreaterThan(count($checker[$i]['versions']), $compared, $what);
         }
     }
 

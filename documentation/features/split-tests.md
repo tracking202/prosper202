@@ -61,11 +61,12 @@ turning the test off forgets it.
 
 ## Reading the results
 
-When the page has a test, **Setup › Landing Pages** shows its results under
-**Split test** as you edit the page: one sentence that says what the numbers
-mean so far, and a row for each variant with its weight, visitors,
-conversions, conversion rate, its chance of really converting best, and its
-expected loss. The same answer is `GET /landing-pages/{id}/split-test`,
+When the page has a test, **Setup › Landing Pages** shows its verdict as a
+sentence above **Split test**, and the results inside it as you edit the
+page: a row for each variant with its weight, visitors, conversions,
+conversion rate, its chance of really converting best, and its expected loss.
+While a call is held (below) the chance and the expected loss show as a dash.
+The same answer is `GET /landing-pages/{id}/split-test`,
 `p202 landing-page split-test <id>`, and the MCP tool
 `landing_page_split_test`. A rotator rule that splits its visitors between two
 destinations or more is read the same way: `GET
@@ -81,8 +82,15 @@ What it counts:
   its latest visit. A landing page's variant is the click's C4; a click whose
   C4 names no variant is counted in `clicks_outside_test`, not in any
   variant.
-- A conversion is a click with a lead. With `metric=click_throughs` a landing
-  page's test counts the clicks that went on to the offer instead.
+- A landing page's test counts from when its variants or their weights were
+  last set (`counted_from`), when the window starts before that: the old
+  traffic split at the old weights, and would read as uneven. Turning the
+  test off and on, or the C4 setting, does not move it. A rotator rule's
+  weight changes are not recorded, so its window is read as asked, and the
+  sample ratio sentence says to read only the days since a change.
+- A conversion is a click that converted and kept a sale: one refunded in
+  full does not count. With `metric=click_throughs` a landing page's test
+  counts the clicks that went on to the offer instead.
 - Filtered clicks (bots, repeat visits, the click filter) are left out unless
   `show` says otherwise, as in the reports. The window, the filters and
   `show` are the reports' own.
@@ -90,19 +98,43 @@ What it counts:
   verifies a common currency. For mixed or unverified units, the report
   withholds revenue and still compares conversion rates.
 
+How it decides:
+
+- **The chances** come from a model of each variant's conversion rate that
+  starts sceptical: most changes to a page move its rate by a few percent,
+  a few move it a lot, so before any data the difference between two
+  variants is expected to be within about 10% (and, for one test in ten,
+  anything). A lucky stretch then reads as luck. Measured over 1,500
+  simulated tests whose real differences were spread that way, a stated
+  chance of 90% to 95% was right 92 to 93% of the time, and 95% to 99% was
+  right 96 to 98% of the time. Where real differences are much smaller than that
+  (around 5%), the chances read high: a stated 97% was right about 91% of
+  the time.
+- **A call** rests on a sequential test built to be read every day: its
+  chance of calling a difference that is not there is at most 1 −
+  `confidence` however often it is looked at (split over the challengers
+  with three variants or more). With variants that convert the same, read
+  daily for 90 days, it called one in 1% of tests. The price is visitors:
+  it needs about twice what a test read once at the end would need.
+- **Flat** is called only when the sequential test's range of the
+  difference sits inside half of `mde` either side, and the chance of
+  beating the control is between 20% and 80%. A variant likely ahead, even
+  by little, is not called flat.
+
 What it says:
 
 | Field | What it means |
 |---|---|
-| `chance_best` | The chance this variant really converts best, from 40,000 draws of each variant's rate (a beta distribution on its visitors and conversions, drawn the same way each time, so the same numbers give the same answer) |
+| `chance_best` | The chance this variant really converts best, from 40,000 draws of the model, drawn the same way each time, so the same numbers give the same answer |
 | `expected_loss` | How much conversion rate, on average, you would give up by picking this variant if it is not really the best, as a share of the control's rate (of all variants' rate while the control has none; none until a variant has converted) |
-| `lift`, `lift_low`, `lift_high` | The difference from the control, and the range it is likely in at the chosen confidence |
-| `p_value_holm` | The z-test of each variant against the control, corrected for comparing several at once (Holm) |
+| `lift`, `lift_low`, `lift_high` | The difference from the control as seen, and the range the model puts it in at the chosen confidence |
+| `sequential_p_value`, `sequential_lift_low`, `sequential_lift_high` | The sequential test against the control, and its range of the lift, valid at every look |
+| `p_value_holm` | The z-test of each variant against the control, corrected for comparing several at once (Holm), for reference: it is not valid when the test is read every day, and does not decide the call |
 | `sample_ratio` | Whether visitors split as the weights say (a chi-square test). A `mismatch` (p below 0.001, over 200 visitors) means something drops or misroutes visitors, so no winner is called until it is fixed |
-| `plan.more_days` | The split test checker's plan: about how many more days, at the last 7 days' traffic (the average since the test's first click when it has run less than a week), the test needs to confirm the difference it shows now at 80% power, as if every variant had the same visitors; `more_days_for_mde` the days to find the smallest difference worth finding (`mde`, 10% unless set) |
-| `plan.more_days_to_call` | The days until a call can be made: until the difference it rests on is confirmed at 90% power with the visitors each variant really gets at the test's weights (a variant at weight 10 waits for its own visitors, not the average's). The summary's "about N more days" is this one. None when the variants convert the same, since no wait would end |
+| `plan.more_days` | About how many more days, at the last 7 days' traffic (the average since the test's first click when it has run less than a week), until each variant has the visitors (`visitors_needed_per_version`) for the sequential test to find the smallest difference worth finding (`mde`, 10% unless set) at 80% power. It is sized on `mde`, never on the difference seen so far: a small early difference would promise a wait that luck had set. The summary's "about N more days" is this one |
 | `verdict` | `srm`, `winner`, `control` (the control is best), `beats_control`, `flat` (no difference worth having) or `running` (too early), with a one-sentence `summary` |
-| `verdict.held`, `verdict.held_by` | A winner, a best control or a challenger beating the control is not called until the variants have 30 conversions each between them (a variant that converts poorly or not at all holds nothing the others settle), the test has run a week (when the days are known), and it has the visitors `more_days_to_call` waits for. Until then the verdict is `running`, `held` names the call the numbers lean to, and `held_by` says what it waits for (`few_conversions`, `short_run`, `sample_size`). The results are read again on every look, and a call made on the first look that crosses the line is a call made on luck: with variants that convert the same, looked at daily, the call without the hold named a winner or a best control in about a third of tests; with the hold, under 5% in every setup measured (2, 3 and 5 variants, equal and uneven weights, 3% to 10% conversion, 30 and 90 days). `flat` (no difference worth having) is not held. A window shorter than a week (`period=today`) is always held as `short_run` |
+| `verdict.held`, `verdict.held_by` | No call, flat included, is made until the variants have 30 conversions each between them (a variant that converts poorly or not at all holds nothing the others settle) and the test has run a week (when the days are known). Until then the verdict is `running`, `held` names the call the numbers lean to, and `held_by` says what it waits for (`few_conversions`, `short_run`). The summary of a held call gives no chance: a leader's chance read every day reaches a high one on luck in many tests where the variants are the same. A window shorter than a week (`period=today`) is always held as `short_run` |
+| `revenue_per_visitor` | Each variant's revenue per visitor compared the same way. A variant with fewer than two sales has no spread of its own, so it takes all variants' spread, and the comparison is held (`held: true`, no chances) until each has two |
 
 `confidence` (95 unless set), `mde` and `control` (a variant's name, or a
 destination's id; the first variant listed unless set) change what is
@@ -110,21 +142,24 @@ compared. The summary names no counts, so a user who may not see a
 campaign's figures sees the sentence, the chances and the rates without the
 visitors, conversions and revenue. For that user the figures a count could
 be worked back from are left out too (z, the p-values, the chi-square, the
-lift detectable now, the revenue's standard error), and the rest are
-rounded: rates to two decimals of a percent, chances and lifts to whole
-percents, losses to two significant figures and days to one. The sentence
-then says the test waits for visitors rather than for conversions. Until the
-variants have 30 conversions each between them, a rate or a chance says a
-small test's counts too closely (two conversions at 0.67% are 300 visitors),
-so that user sees no rate, lift, chance, expected loss, days left or leader
-at all: the verdict is `running` (or `srm`) with a sentence that says only
-that it is too early, and Setup › Landing Pages shows a dash in those
-columns. From the floor on, the rounded figures appear.
+visitors and pace in the plan, the lift detectable now, the revenue's
+standard error), and the rest are rounded: rates to two decimals of a
+percent, chances and lifts to whole percents, losses to two significant
+figures and days to one. The sentence then says the test waits for visitors
+rather than for conversions. Until the variants have 30 conversions each
+between them, a rate or a chance says a small test's counts too closely (two
+conversions at 0.67% are 300 visitors), so that user sees no rate, lift,
+chance, expected loss, days left or leader at all: the verdict is `running`
+(or `srm`) with a sentence that says only that it is too early, and Setup ›
+Landing Pages shows a dash in those columns. From the floor on, the rounded
+figures appear.
 
-The numbers are the same, to 1e-9, as the split test checker's
-(`tests/Stats/SplitTestAnalysisParityTest.php` runs both), and so is the call
-before it is held. What the app adds (`more_visitors_to_call`,
-`more_days_to_call`, the hold) is its own.
+The rates, the expected visitors, the split shares, the observed lift, the
+z-test and the sample ratio check are the same, to 1e-9, as the split test checker's
+(`tests/Stats/SplitTestAnalysisParityTest.php` runs both). The chances, the
+ranges, the call and the plan are the app's own: the checker's flat prior
+and fixed-sample test call differences that are not there when a test is
+read every day.
 
 ## Planning a test
 
@@ -257,8 +292,6 @@ The numbers are the same, to 1e-9, as the price test checker's
 - Sales that have not arrived yet are not waited for: a click from the last
   few days whose conversion comes later counts as not converted for now.
   Read a test over a window that ends a few days ago when sales come late.
-- The sample ratio check compares the window's traffic with the weights the
-  test has now. After a weight change, read the test over a window that
-  starts at the change, or the old traffic reads as a mismatch.
-- With three variants or more, the call reads the chances; the Holm-corrected
-  p-values are reported beside it and do not decide it.
+- A rotator rule's sample ratio check compares the window's traffic with the
+  weights the rule has now, and the change is not recorded. After a weight
+  change, read the rule over a window that starts at the change.

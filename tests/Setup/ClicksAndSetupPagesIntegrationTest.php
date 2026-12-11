@@ -284,6 +284,43 @@ final class ClicksAndSetupPagesIntegrationTest extends TestCase
         self::assertStringContainsString(">headline-a 30\nheadline-b 70</textarea>", $form);
         self::assertMatchesRegularExpression('~id="split_status" name="split_status" value="1" checked>~', $form);
         self::assertMatchesRegularExpression('~id="split_overwrite_c4" name="split_overwrite_c4" value="1">~', $form);
+        // What the test has found shows above the form. headline-b leads by far, but with an hour of clicks
+        // and 16 conversions the call is held: no chance shows in the table, and the footnote says when one will.
+        $c4 = [];
+        foreach (['headline-a', 'headline-b'] as $variant) {
+            $c4[] = self::insert('INSERT INTO 202_tracking_c4 SET c4 = ' . "'$variant'");
+        }
+        for ($n = 0; $n < 40; $n++) {
+            $lead = $n % 20 < ($n < 20 ? 1 : 15) ? 1 : 0;
+            self::q('INSERT INTO 202_dataengine SET user_id = ' . $u . ', click_id = ' . (99047200 + $n)
+                . ', click_time = ' . (time() - 3600) . ", ppc_account_id = 0, landing_page_id = $id"
+                . ', c4_id = ' . $c4[intdiv($n, 20)]
+                . ", clicks = 1, click_lead = $lead, leads = $lead, payout = 0");
+        }
+        // The clicks came after the variants were set, which is where the results are counted from.
+        self::q('UPDATE 202_landing_page_split_tests SET split_updated_at = ' . (time() - 7200)
+            . " WHERE landing_page_id = $id");
+        $named = "permission_description = 'access_to_campaign_data'";
+        $found = self::$db->query("SELECT permission_id FROM 202_permissions WHERE $named");
+        $figures = $found instanceof \mysqli_result ? ($found->fetch_row()[0] ?? null) : null;
+        if ($figures === null) {
+            $figures = self::insert("INSERT INTO 202_permissions SET $named");
+            self::$addedPermissions[] = $figures;
+        }
+        $grant = 'role_id = ' . self::ROLE . ', permission_id = ' . (int) $figures;
+        self::q("INSERT INTO 202_role_permission SET $grant");
+        $form = self::page($lp, $edit);
+        self::q('DELETE FROM 202_role_permission WHERE ' . str_replace(', ', ' AND ', $grant));
+        self::q('DELETE FROM 202_dataengine WHERE click_id BETWEEN 99047200 AND 99047239');
+        self::q('DELETE FROM 202_tracking_c4 WHERE c4_id IN (' . implode(', ', $c4) . ')');
+        $verdict = '~<strong>Split test:</strong> Too early to call: headline-b is ahead so far\. [^<]*'
+            . '<a href="#split-results">See the variants</a></p>\s*<details class="p202-disclosure mb-3" open>~';
+        self::assertMatchesRegularExpression($verdict, $form);
+        self::assertStringContainsString('Chances show once the test has run a week', $form);
+        self::assertStringNotContainsString('chance it converts best', $form, 'a held call quotes no chance');
+        self::assertMatchesRegularExpression('~<td>headline-b</td>\s*<td class="num">70</td>\s*<td class="num">20</td>'
+            . '\s*<td class="num">15</td>\s*<td class="num">75.00%</td>'
+            . '\s*<td class="num">–</td>\s*<td class="num">–</td>~', $form);
 
         // A list that cannot be stored is refused under its field; the page and its test stay as they were.
         $refused = self::page($lp, $edit, $page + [
@@ -331,7 +368,7 @@ final class ClicksAndSetupPagesIntegrationTest extends TestCase
             . ' landing_page_id_public = 7127, landing_page_time = 0, landing_page_type = 1');
         self::row('202_landing_page_split_tests', [
             'landing_page_id' => $lp, 'user_id' => $u, 'split_status' => 1, 'split_overwrite_c4' => 0,
-            'split_variants' => '[{"name":"pgCheap","weight":50},{"name":"pgDear","weight":50}]', 'split_updated_at' => time(),
+            'split_variants' => '[{"name":"pgCheap","weight":50},{"name":"pgDear","weight":50}]', 'split_updated_at' => time() - 86400 * 30,
         ]);
         $c4 = [];
         foreach (['pgCheap', 'pgDear'] as $name) {

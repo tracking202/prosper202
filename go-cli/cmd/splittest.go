@@ -18,15 +18,19 @@ var splitTestPercentRe = regexp.MustCompile(`^[0-9]{1,4}(\.[0-9]{1,2})?$`)
 // splitTestMetrics are the landing page test's --metric values.
 var splitTestMetrics = []string{"conversions", "click_throughs"}
 
-const splitTestLong = "The split test checker: for each version, the chance it really converts best and the conversion\n" +
-	"rate given up by keeping it if it does not (expected loss); for each challenger, its lift over the\n" +
-	"control with an interval, the chance it beats the control and a two-proportion z-test corrected for\n" +
-	"several challengers (Holm); a sample ratio mismatch check (did traffic split as the weights say);\n" +
-	"how many more clicks and days the test needs; and, when the versions earned, revenue per click\n" +
-	"compared the same way. verdict.summary says it in one sentence.\n\n" +
+const splitTestLong = "For each version, the chance it really converts best and the conversion rate given up by keeping\n" +
+	"it if it does not (expected loss); for each challenger, its lift over the control with a range, the\n" +
+	"chance it beats the control, and a sequential test that stays right however often the test is read;\n" +
+	"a sample ratio mismatch check (did traffic split as the weights say); how many more clicks and days\n" +
+	"would find the smallest difference worth finding; and, when the versions earned in one currency,\n" +
+	"revenue per click compared the same way. verdict.summary says it in one sentence. No call is made\n" +
+	"before the test has run a week and has 30 conversions a version between them, and the summary of\n" +
+	"a held call quotes no chance.\n\n" +
 	"A version is the clicks that reached it in the window; a version with weight 0 is listed and not\n" +
-	"compared. Counts are real clicks (not filtered) unless --show says otherwise. Takes the window and\n" +
-	"the filters every report takes (all time when no window is given).\n\n" +
+	"compared. A conversion is a click that kept a sale (one refunded in full does not count). Counts\n" +
+	"are real clicks (not filtered) unless --show says otherwise. Takes the window and the filters every\n" +
+	"report takes (all time when no window is given); a landing page's test counts from when its\n" +
+	"variants or weights were last set (counted_from).\n\n" +
 	"--confidence is how sure a verdict must be (a percent, default 95); --mde the smallest difference\n" +
 	"worth finding (a percent of the control's rate, default 10); --control the version compared\n" +
 	"against (default the first)."

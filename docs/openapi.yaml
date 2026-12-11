@@ -10427,8 +10427,10 @@ paths:
         them by weight. This reads each destination's clicks in the window
         (the destination a click was sent to, its rule_redirect_id) and says
         which converts best and how sure that is, whether the visitors split
-        as the weights say, and how many more visitors and days would
-        confirm the difference (SplitTestResult). Destinations with weight 0
+        as the weights say, and how many more visitors and days would find
+        the smallest difference worth finding (SplitTestResult). The window
+        is read as asked: if the weights changed in it, read only the days
+        since. Destinations with weight 0
         are listed and not compared; more than 10 at a weight above 0 is
         answered with analysis null and the limit in problems. `show` is
         `real` unless sent. Needs
@@ -21287,8 +21289,10 @@ paths:
         variant and records it as the click's C4. This reads each variant's
         clicks on the page in the window and says which converts best and
         how sure that is, whether the visitors split as the weights say, and
-        how many more visitors and days would confirm the difference
-        (SplitTestResult). Variants with weight 0 are listed and not
+        how many more visitors and days would find the smallest difference
+        worth finding (SplitTestResult). Clicks from before the variants or
+        their weights were last set are not counted (`counted_from`).
+        Variants with weight 0 are listed and not
         compared; `clicks_outside_test` counts the page's clicks with no
         variant's C4. `show` is `real` unless sent. Needs read scope on
         `landing_pages` and on `reports`; a role without campaign data gets
@@ -28684,21 +28688,28 @@ components:
       type: object
       description: >-
         A split test's versions and the analysis of the ones it sends
-        visitors to: a beta-binomial model with a flat
-        prior sampled by a seeded Monte Carlo (40,000 draws, so one set of
-        numbers always gives one answer), a two-proportion z-test against
-        the control with Holm's correction, a chi-square sample ratio
-        mismatch check, and visitors needed at 80% power. Rates, chances and
-        lifts are fractions (0.05 is 5%). For a role without campaign data
-        the counts are null, as are z, the p-values, chi_square,
-        detectable_lift_now and standard_error, and the rest is rounded:
-        rates to 0.0001, chances and lifts to 0.01, losses and revenue per
-        visitor to two significant figures, days to one. Until the
+        visitors to. The chances and lift ranges come from a model of each
+        version's log conversion rate with a sceptical prior on the
+        difference (most real differences are within about 10%, a few are
+        large), sampled by a seeded Monte Carlo (40,000 draws, so one set of
+        numbers always gives one answer). A call rests on a sequential test
+        that stays right however often the test is read (a mixture
+        likelihood ratio, Bonferroni-split over the challengers), so a
+        result can be checked every day. A conversion is a click that kept
+        a sale: one refunded in full does not count. Also given: a
+        two-proportion z-test against the control with Holm's correction,
+        for reference; a chi-square sample ratio mismatch check; and the
+        visitors that would find the smallest difference worth finding
+        (`mde`) at 80% power. Rates, chances and lifts are fractions (0.05
+        is 5%). For a role without campaign data the counts are null, as
+        are z, the p-values, chi_square, the visitors and pace in the plan
+        and standard_error, and the rest is rounded: rates to 0.0001,
+        chances and lifts to 0.01, losses and revenue per visitor to two
+        significant figures, days to one. Until the
         versions have 30 conversions each between them, that role gets
         nothing read from the counts: conversion_rate, chance_best,
         expected_loss, the lifts, the chances against the control,
-        sample_ratio.p_value and furthest_off, observed_lift and the days
-        left are null, revenue_per_visitor is absent, verdict.best and
+        sample_ratio.p_value and furthest_off and the days left are null, revenue_per_visitor is absent, verdict.best and
         verdict.held are null, and the verdict is running (or srm) with a
         summary that says only that it is too early.
       properties:
@@ -28726,6 +28737,17 @@ components:
               conversions: {type: integer, nullable: true}
               revenue: {type: number, nullable: true}
         first_click_at: {type: integer, nullable: true, description: "The first click in the window on a version at a weight above 0 (unix time)"}
+        counted_from:
+          type: integer
+          nullable: true
+          description: >-
+            A landing page's test: when its variants or their weights were
+            last set (unix time), when the window asked for starts before
+            that. Clicks before it are not counted, so a change of weights
+            does not read as uneven traffic. Null when the window is read as
+            asked, and always for a redirector rule, whose weight changes are
+            not recorded (its sample ratio summary says to read only the days
+            since a change).
         currency: {type: string, nullable: true, description: The verified common ledger currency of the variants}
         revenue_note: {type: string, nullable: true, description: Why monetary comparisons are unavailable}
         problems:
@@ -28747,7 +28769,12 @@ components:
                   visitors: {type: integer, nullable: true}
                   conversions: {type: integer, nullable: true}
                   conversion_rate: {type: number, nullable: true}
-                  chance_best: {type: number, nullable: true, description: The chance this version really converts best}
+                  chance_best:
+                    type: number
+                    nullable: true
+                    description: >-
+                      The chance this version really converts best. The page
+                      does not show it while a call is held (verdict.held_by)
                   expected_loss:
                     type: number
                     nullable: true
@@ -28764,6 +28791,15 @@ components:
                   lift_median: {type: number, nullable: true}
                   chance_beats_control: {type: number, nullable: true}
                   chance_within_mde: {type: number, nullable: true}
+                  sequential_p_value:
+                    type: number
+                    nullable: true
+                    description: >-
+                      The sequential test's p-value against the control, valid
+                      at every look; a call needs it below (1 - confidence)
+                      split over the challengers
+                  sequential_lift_low: {type: number, nullable: true, description: "The lower end of the sequential test's interval on the lift, valid at every look"}
+                  sequential_lift_high: {type: number, nullable: true}
                   z: {type: number, nullable: true}
                   p_value: {type: number, nullable: true}
                   p_value_holm: {type: number, nullable: true}
@@ -28778,25 +28814,19 @@ components:
             plan:
               type: object
               properties:
-                observed_lift: {type: number, nullable: true}
-                visitors_needed_per_version: {type: integer, nullable: true}
-                more_visitors: {type: integer, nullable: true}
-                more_days: {type: integer, nullable: true}
-                visitors_needed_per_version_for_mde: {type: integer, nullable: true}
-                more_visitors_for_mde: {type: integer, nullable: true}
-                more_days_for_mde: {type: integer, nullable: true}
-                detectable_lift_now: {type: number, nullable: true}
-                more_visitors_to_call:
+                mde: {type: number, description: The smallest difference worth finding that the plan is sized for}
+                visitors_needed_per_version:
                   type: integer
                   nullable: true
                   description: >-
-                    The visitors, at the test's split, until the difference
-                    the call rests on is confirmed at 90% power with the
-                    visitors each version really has (the plan above assumes
-                    equal versions and 80%); 0 once it is, null when the
-                    versions convert the same (no wait arrives)
-                more_days_to_call: {type: integer, nullable: true, description: The same in days at the current traffic}
-                observed_lift_to_call: {type: number, nullable: true, description: The difference that wait is sized for; null when the control has no conversions}
+                    The visitors each version needs for the sequential test
+                    to find a difference of `mde` at 80% power, from the
+                    control's rate (all versions' rate while the control has
+                    fewer than 10 conversions); never sized on the difference
+                    seen so far
+                more_visitors: {type: integer, nullable: true, description: "More visitors, at the test's split, until every version has them; 0 once they do"}
+                more_days: {type: integer, nullable: true, description: The same in days at the current traffic}
+                detectable_lift_now: {type: number, nullable: true}
                 days_run: {type: number, nullable: true}
                 visitors_per_day: {type: number, nullable: true}
             verdict:
@@ -28807,31 +28837,38 @@ components:
                 held:
                   type: string
                   nullable: true
-                  enum: [winner, control, beats_control, null]
+                  enum: [winner, control, flat, beats_control, null]
                   description: >-
                     The call the numbers lean to while kind is running because
-                    the test does not have the numbers for it yet; null otherwise
+                    the test does not have the numbers for it yet; null
+                    otherwise. The summary of a held call gives no chance
                 held_by:
                   type: array
                   description: >-
                     What holds the call: fewer conversions between the
                     versions than 30 for each (few_conversions; a role
-                    without campaign data reads sample_size instead), a run of under 7
-                    days (short_run: a window shorter than a week is always
-                    one), or fewer visitors than more_visitors_to_call says
-                    (sample_size). A flat verdict is not held
+                    without campaign data reads sample_size instead), or a
+                    run of under 7 days (short_run: a window shorter than a
+                    week is always one). A flat verdict is held as the
+                    others are; it needs the sequential interval inside half
+                    of `mde` either side and the chance of beating the
+                    control between 20% and 80%
                   items: {type: string, enum: [short_run, few_conversions, sample_size]}
                 summary: {type: string, description: One plain sentence that says what the numbers say and what to do}
             revenue_per_visitor:
               type: object
               description: >-
-                Present when some version earned (and, for a role without
-                campaign data, once the versions have 30 conversions each
-                between them); each version's revenue per visitor compared
-                the same way
+                Present when some version earned and all of the window's
+                revenue is in `currency` (and, for a role without campaign
+                data, once the versions have 30 conversions each between
+                them); each version's revenue per visitor compared the same
+                way. A version with fewer than 2 sales takes the spread of
+                all versions' revenue, and while it does, or while the call
+                is held, `held` is true and the chances are null
               properties:
-                best: {type: string}
-                chance_best: {type: number}
+                best: {type: string, nullable: true}
+                chance_best: {type: number, nullable: true}
+                held: {type: boolean}
                 versions:
                   type: array
                   items:
@@ -28841,15 +28878,22 @@ components:
                       revenue: {type: number, nullable: true}
                       revenue_per_visitor: {type: number}
                       standard_error: {type: number, nullable: true}
-                      chance_best: {type: number}
-                      expected_loss_per_visitor: {type: number}
-                      chance_beats_control: {type: number}
+                      chance_best: {type: number, nullable: true}
+                      expected_loss_per_visitor: {type: number, nullable: true}
+                      chance_beats_control: {type: number, nullable: true}
             settings:
               type: object
               properties:
                 confidence: {type: number}
                 mde: {type: number}
+                flat_band: {type: number, description: "Half of mde: how close to the control a version must be shown to be for a flat call"}
                 draws: {type: integer}
+                weights_known:
+                  type: boolean
+                  description: >-
+                    Whether the window starts at the test's last change of
+                    weights (a landing page's test); when false, the sample
+                    ratio summary says to read only the days since a change
             warnings:
               type: array
               items: {type: string, enum: [short_run, few_conversions]}
@@ -28890,6 +28934,14 @@ components:
               price: {type: number, nullable: true}
               price_from: {type: string, nullable: true, enum: [stated, average_sale]}
         first_click_at: {type: integer, nullable: true, description: "The first click in the window on a version at a weight above 0 (unix time)"}
+        counted_from:
+          type: integer
+          nullable: true
+          description: >-
+            A landing page's test: when its variants or their weights were
+            last set (unix time), when the window asked for starts before
+            that; clicks before it are not counted. Null when the window is
+            read as asked, and always for a redirector rule.
         currency:
           type: string
           description: The account's currency for stated prices and verified monetary fields.

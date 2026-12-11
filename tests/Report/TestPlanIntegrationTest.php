@@ -86,7 +86,7 @@ final class TestPlanIntegrationTest extends TestCase
     {
         self::row('202_landing_page_split_tests', [
             'landing_page_id' => $page, 'user_id' => $user, 'split_status' => 1, 'split_overwrite_c4' => 0,
-            'split_variants' => $variants, 'split_updated_at' => time(),
+            'split_variants' => $variants, 'split_updated_at' => time() - 86400 * 500,
         ]);
     }
 

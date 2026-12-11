@@ -8,8 +8,8 @@ use PHPUnit\Framework\TestCase;
 use Prosper202\Stats\SplitTestAnalysis;
 
 /**
- * What the app adds to the split test checker's engine, and what it refuses
- * (SplitTestAnalysisParityTest holds the rest to the checker's answers).
+ * What a split test's answer says, and how often it is right: the
+ * simulations are seeded, so each run reads the same tests.
  */
 final class SplitTestAnalysisTest extends TestCase
 {
@@ -20,6 +20,31 @@ final class SplitTestAnalysisTest extends TestCase
             ['name' => 'A', 'visitors' => $n1, 'conversions' => $c1],
             ['name' => 'B', 'visitors' => $n2, 'conversions' => $c2],
         ];
+    }
+
+    /** A binomial count, normal above 30 expected each way. */
+    private static function binomial(int $n, float $p): int
+    {
+        if ($n * $p > 30 && $n * (1 - $p) > 30) {
+            $u1 = max(mt_rand() / mt_getrandmax(), 1e-12);
+            $u2 = mt_rand() / mt_getrandmax();
+            $z = sqrt(-2 * log($u1)) * cos(2 * M_PI * $u2);
+
+            return max(0, min($n, (int) round($n * $p + $z * sqrt($n * $p * (1 - $p)))));
+        }
+        $c = 0;
+        for ($i = 0; $i < $n; $i++) {
+            $c += mt_rand() / mt_getrandmax() < $p ? 1 : 0;
+        }
+
+        return $c;
+    }
+
+    private static function normal(): float
+    {
+        $u1 = max(mt_rand() / mt_getrandmax(), 1e-12);
+
+        return sqrt(-2 * log($u1)) * cos(2 * M_PI * mt_rand() / mt_getrandmax());
     }
 
     public function testNumbersItCannotReadAreProblemsNamingTheVersion(): void
@@ -56,20 +81,183 @@ final class SplitTestAnalysisTest extends TestCase
         );
     }
 
-    public function testRevenuePerVisitorIsComparedWhenEveryVersionHasItsSums(): void
+    /**
+     * The stated chance that a challenger beats the control, against how
+     * often it does, over tests whose real differences are the size the
+     * prior expects (a log lift of standard deviation 10%): a flat prior
+     * on each rate read such tests as surer than they were.
+     */
+    public function testTheChanceOfBeatingTheControlIsRightAsOftenAsItSays(): void
     {
-        $versions = self::two(5000, 250, 5000, 300);
-        // A: 250 sales of 10.00; B: 300 of 15.00.
-        $versions[0] += ['revenue' => 2500.0, 'revenue_squares' => 25000.0];
-        $versions[1] += ['revenue' => 4500.0, 'revenue_squares' => 67500.0];
-        $r = SplitTestAnalysis::analyze($versions, ['days' => 10])['revenue_per_visitor'];
-        self::assertSame('B', $r['best']);
-        self::assertEqualsWithDelta(0.5, $r['versions'][0]['revenue_per_visitor'], 1e-12);
-        self::assertEqualsWithDelta(0.9, $r['versions'][1]['revenue_per_visitor'], 1e-12);
-        self::assertGreaterThan(0.99, $r['versions'][1]['chance_beats_control']);
+        mt_srand(20261204);
+        $stated = 0.0;
+        $right = 0;
+        $count = 0;
+        for ($s = 0; $s < 1500; $s++) {
+            $logLift = 0.1 * self::normal();
+            $n = mt_rand(3000, 30000);
+            $r = SplitTestAnalysis::analyze(
+                self::two($n, self::binomial($n, 0.03), $n, self::binomial($n, 0.03 * exp($logLift))),
+                ['draws' => 1000]
+            );
+            $chance = $r['versions'][1]['chance_beats_control'];
+            $sure = max($chance, 1 - $chance);
+            if ($sure >= 0.9) {
+                $stated += $sure;
+                $right += ($chance >= 0.5) === ($logLift > 0) ? 1 : 0;
+                $count++;
+            }
+        }
+        self::assertGreaterThan(300, $count);
+        $what = 'stated ' . round($stated / $count, 3) . ', right ' . round($right / $count, 3);
+        self::assertEqualsWithDelta($stated / $count, $right / $count, 0.02, $what);
+    }
 
-        unset($versions[1]['revenue_squares']);
-        self::assertArrayNotHasKey('revenue_per_visitor', SplitTestAnalysis::analyze($versions, ['days' => 10]));
+    /**
+     * Two versions that convert the same, read every day for 30 days as the
+     * Setup page reads them: the fixed-sample p-value is below 0.05 at some
+     * look in a large share of such tests; the call, rarely.
+     */
+    public function testLookingEveryDayRarelyCallsADifferenceThatIsNotThere(): void
+    {
+        mt_srand(20261201);
+        $runs = 60;
+        $called = 0;
+        $fixedSample = 0;
+        for ($r = 0; $r < $runs; $r++) {
+            $n = [0, 0];
+            $c = [0, 0];
+            $once = false;
+            $onceFixed = false;
+            for ($day = 1; $day <= 30; $day++) {
+                for ($j = 0; $j < 2; $j++) {
+                    $n[$j] += 100;
+                    $c[$j] += self::binomial(100, 0.03);
+                }
+                $a = SplitTestAnalysis::analyze(self::two($n[0], $c[0], $n[1], $c[1]), ['days' => $day, 'draws' => 1000]);
+                $once = $once || in_array($a['verdict']['kind'], ['winner', 'control', 'beats_control'], true);
+                $onceFixed = $onceFixed || ($a['versions'][1]['p_value'] !== null && $a['versions'][1]['p_value'] < 0.05);
+                if ($a['verdict']['held'] !== null || $a['verdict']['kind'] === 'running') {
+                    self::assertDoesNotMatchRegularExpression('/\d% chance/', $a['verdict']['summary']);
+                }
+            }
+            $called += $once ? 1 : 0;
+            $fixedSample += $onceFixed ? 1 : 0;
+        }
+        self::assertGreaterThan(0.15 * $runs, $fixedSample);
+        self::assertLessThanOrEqual(0.05 * $runs, $called);
+    }
+
+    /**
+     * The same, with the control sent 90% of the traffic and read for 90
+     * days with three versions as well.
+     */
+    public function testLookingEveryDayAtAnUnequalSplitRarelyCallsADifferenceThatIsNotThere(): void
+    {
+        mt_srand(20261202);
+        $runs = 60;
+        $called = 0;
+        for ($r = 0; $r < $runs; $r++) {
+            $n = [0, 0];
+            $c = [0, 0];
+            for ($day = 1; $day <= 30; $day++) {
+                $n[0] += 900;
+                $n[1] += 100;
+                $c[0] += self::binomial(900, 0.03);
+                $c[1] += self::binomial(100, 0.03);
+                $options = ['days' => $day, 'draws' => 1000, 'weights' => [90, 10]];
+                $verdict = SplitTestAnalysis::analyze(self::two($n[0], $c[0], $n[1], $c[1]), $options)['verdict'];
+                if (in_array($verdict['kind'], ['winner', 'control', 'beats_control'], true)) {
+                    $called++;
+                    break;
+                }
+            }
+        }
+        self::assertLessThanOrEqual(0.05 * $runs, $called);
+    }
+
+    /**
+     * A test run to the visitors visitorsPerVersion() asks for finds a
+     * difference of the size it was planned for about as often as the plan
+     * says (80%): the plan is sized with the call's own rule. A test sized
+     * for a fixed-sample z-test (about half the visitors) found it about
+     * a third of the time.
+     */
+    public function testATestRunToItsPlanFindsTheDifferenceItWasPlannedFor(): void
+    {
+        $n = SplitTestAnalysis::visitorsPerVersion(0.03, 0.1);
+        self::assertNotNull($n);
+        mt_srand(20261203);
+        $runs = 200;
+        $called = 0;
+        for ($r = 0; $r < $runs; $r++) {
+            $versions = self::two($n, self::binomial($n, 0.03), $n, self::binomial($n, 0.033));
+            $a = SplitTestAnalysis::analyze($versions, ['days' => 30, 'draws' => 1000]);
+            $called += $a['verdict']['kind'] === 'winner' && $a['verdict']['best'] === 'B' ? 1 : 0;
+        }
+        self::assertGreaterThan(0.72 * $runs, $called);
+        self::assertLessThan(0.9 * $runs, $called);
+    }
+
+    /**
+     * B ahead by 4% on 60,000 visitors each: a 10%-wide "no difference"
+     * band once called this flat with an 87% chance that B converts better.
+     */
+    public function testAVersionLikelyAheadIsNotCalledFlat(): void
+    {
+        $r = SplitTestAnalysis::analyze(self::two(60000, 1800, 60000, 1872), ['days' => 30]);
+        self::assertSame('running', $r['verdict']['kind']);
+        self::assertGreaterThan(0.85, $r['versions'][1]['chance_beats_control']);
+        self::assertStringStartsWith('Too early to call: B is ahead so far, but not by enough to rule out chance.', $r['verdict']['summary']);
+
+        // Inside the 5% band, and still most likely ahead: no flat call says it is not.
+        $leaning = SplitTestAnalysis::analyze(self::two(666667, 20000, 666667, 20300), ['days' => 30]);
+        self::assertLessThan(0.05, $leaning['versions'][1]['sequential_lift_high']);
+        self::assertGreaterThan(-0.05, $leaning['versions'][1]['sequential_lift_low']);
+        self::assertGreaterThan(0.9, $leaning['versions'][1]['chance_beats_control']);
+        self::assertSame('running', $leaning['verdict']['kind']);
+
+        $alike = SplitTestAnalysis::analyze(self::two(400000, 12000, 400000, 12000), ['days' => 60]);
+        self::assertSame('flat', $alike['verdict']['kind']);
+        self::assertSame(
+            'No version is more than 5% apart from A (95% sure, however often the test is read):'
+                . ' pick whichever is easier to keep.',
+            $alike['verdict']['summary']
+        );
+        // Flat is a call too, and waits for the week.
+        $early = SplitTestAnalysis::analyze(self::two(400000, 12000, 400000, 12000), ['days' => 3]);
+        self::assertSame(['kind' => 'running', 'best' => 'B', 'held' => 'flat', 'held_by' => ['short_run']], array_diff_key($early['verdict'], ['summary' => 1]));
+        self::assertSame('Too early to call: the versions look alike so far. It calls a result once the test has run a week.', $early['verdict']['summary']);
+    }
+
+    /**
+     * The wait the summary names is for the smallest difference worth
+     * finding, never for the difference the numbers show now, which is
+     * larger than the real one when it is luck.
+     */
+    public function testTheWaitIsForTheSmallestDifferenceWorthFinding(): void
+    {
+        $noDays = SplitTestAnalysis::analyze(self::two(2000, 100, 2000, 112));
+        self::assertSame('Too early to call: B is ahead so far, but not by enough to rule out chance. About 30.6 times the visitors so far'
+            . ' would find a 10% difference, if there is one.', $noDays['verdict']['summary']);
+        $withDays = SplitTestAnalysis::analyze(self::two(2000, 100, 2000, 112), ['days' => 10]);
+        self::assertSame('Too early to call: B is ahead so far, but not by enough to rule out chance. About 296 more days at the current traffic'
+            . ' would find a 10% difference, if there is one.', $withDays['verdict']['summary']);
+        self::assertSame(0.1, $withDays['plan']['mde']);
+        self::assertSame(
+            SplitTestAnalysis::visitorsPerVersion(101 / 2002, 0.1),
+            $withDays['plan']['visitors_needed_per_version']
+        );
+        self::assertEqualsWithDelta(2 * $withDays['plan']['visitors_needed_per_version'] - 4000, $withDays['plan']['more_visitors'], 2);
+        $wider = SplitTestAnalysis::analyze(self::two(2000, 100, 2000, 112), ['days' => 10, 'mde' => 0.2]);
+        self::assertLessThan($withDays['plan']['more_days'], $wider['plan']['more_days']);
+
+        $tie = SplitTestAnalysis::analyze(self::two(200, 3, 200, 3), ['days' => 10]);
+        self::assertStringStartsWith('Too early to call: no version converts better than the others yet. About ', $tie['verdict']['summary']);
+        // A test with the visitors it was sized for and no call says so rather than asking for more.
+        $met = SplitTestAnalysis::analyze(self::two(200000, 6000, 200000, 6010), ['days' => 30]);
+        self::assertSame(0, $met['plan']['more_visitors']);
+        self::assertStringStartsWith('No call: the test has the visitors to find a 10% difference and has found none', $met['verdict']['summary']);
     }
 
     public function testDaysLeftFollowTheTrafficGivenOverTheAverage(): void
@@ -87,50 +275,39 @@ final class SplitTestAnalysisTest extends TestCase
         self::assertSame('winner', $r['verdict']['kind']);
         self::assertStringNotContainsString('100%', $r['verdict']['summary']);
         self::assertStringContainsString('more than 99.9% chance', $r['verdict']['summary']);
-    }
-
-    public function testTheSummaryNamesNoCountOfVisitors(): void
-    {
-        $noDays = SplitTestAnalysis::analyze(self::two(2000, 100, 2000, 112));
-        self::assertSame('Too early to call: B leads with an 80% chance of being best. About 14.8 times the visitors so far'
-            . ' would confirm the 12% difference it shows now, if it is real.', $noDays['verdict']['summary']);
-        $withDays = SplitTestAnalysis::analyze(self::two(2000, 100, 2000, 112), ['days' => 10]);
-        self::assertSame('Too early to call: B leads with an 80% chance of being best. About 138 more days at the current traffic'
-            . ' would confirm the 12% difference it shows now, if it is real.', $withDays['verdict']['summary']);
-        self::assertStringNotContainsString((string) $withDays['plan']['more_visitors_to_call'], $withDays['verdict']['summary']);
-    }
-
-    public function testTheSummaryPromisesNoWaitForADifferenceItHasNotSeen(): void
-    {
-        $equal = SplitTestAnalysis::analyze(self::two(200, 3, 200, 3), ['days' => 10]);
-        self::assertSame(0.0, $equal['plan']['observed_lift']);
-        self::assertNull($equal['plan']['more_visitors_to_call']);
-        self::assertNull($equal['plan']['more_days_to_call']);
-        self::assertSame('Too early to call: no version converts better than the others yet.', $equal['verdict']['summary']);
-        self::assertSame('Too early to call: no version converts better than the others yet.',
-            SplitTestAnalysis::analyze(self::two(200, 3, 200, 3))['verdict']['summary']);
-        // A tie names no leader, whichever the draws favour.
-        self::assertSame('Too early to call: no version converts better than the others yet.',
-            SplitTestAnalysis::analyze(self::two(100, 0, 100, 0))['verdict']['summary']);
+        self::assertStringStartsWith('B wins: it converts better than A by at least ', $r['verdict']['summary']);
     }
 
     /**
-     * A control that has not converted has no lift to size a wait by; the
-     * rates themselves do, so the wait is one that arrives, and a clear
-     * difference is called.
+     * A held call says who is ahead and what it waits for, and gives no
+     * chance: read every day, a leader's chance reached 95% at some look in
+     * most tests of two versions that convert the same.
      */
-    public function testAControlWithoutConversionsIsSizedFromTheRates(): void
+    public function testAHeldCallGivesNoChance(): void
     {
-        $early = SplitTestAnalysis::analyze(self::two(50, 0, 50, 2), ['days' => 10]);
-        self::assertSame(95, $early['plan']['more_days_to_call']);
-        self::assertSame('Too early to call: B leads with an 88% chance of being best. About 95 more days at the current traffic'
-            . ' would confirm the difference it shows now, if it is real.', $early['verdict']['summary']);
-        $clear = SplitTestAnalysis::analyze(self::two(50000, 0, 50000, 1500), ['days' => 30]);
-        self::assertSame(['kind' => 'winner', 'best' => 'B', 'held' => null, 'held_by' => []], array_diff_key($clear['verdict'], ['summary' => 1]));
-        self::assertSame('B wins: a more than 99.9% chance it converts best, and A has not converted.', $clear['verdict']['summary']);
-        // The checker's plan for the same numbers sizes a lift of nothing.
-        self::assertGreaterThan(1e9, $clear['plan']['more_visitors']);
-        self::assertSame(0, $clear['plan']['more_visitors_to_call']);
+        $short = SplitTestAnalysis::analyze(self::two(50000, 500, 50000, 1500), ['days' => 3]);
+        self::assertSame(['kind' => 'running', 'best' => 'B', 'held' => 'winner', 'held_by' => ['short_run']], array_diff_key($short['verdict'], ['summary' => 1]));
+        self::assertSame('Too early to call: B is ahead so far. It calls a result once the test has run a week.', $short['verdict']['summary']);
+        $few = SplitTestAnalysis::analyze(self::two(3000, 5, 3000, 40), ['days' => 10]);
+        self::assertSame(['kind' => 'running', 'best' => 'B', 'held' => 'winner', 'held_by' => ['few_conversions']], array_diff_key($few['verdict'], ['summary' => 1]));
+        self::assertSame('Too early to call: B is ahead so far. It calls a result once the versions have 60 conversions between them.', $few['verdict']['summary']);
+        $both = SplitTestAnalysis::analyze(self::two(3000, 5, 3000, 40), ['days' => 2]);
+        self::assertSame(['short_run', 'few_conversions'], $both['verdict']['held_by']);
+        self::assertSame('Too early to call: B is ahead so far. It calls a result once the versions have 60 conversions between them'
+            . ' and the test has run a week.', $both['verdict']['summary']);
+    }
+
+    /**
+     * An eightfold lift on 45 conversions is a call the numbers support
+     * (held only for the conversions): the prior allows a few changes that
+     * move a rate a lot, not only the usual few percent.
+     */
+    public function testALargeDifferenceIsCalledOnFewConversions(): void
+    {
+        $r = SplitTestAnalysis::analyze(self::two(3000, 5, 3000, 40), ['days' => 10]);
+        self::assertSame('winner', $r['verdict']['held']);
+        self::assertLessThan(0.05, $r['versions'][1]['sequential_p_value']);
+        self::assertGreaterThan(0.99, $r['versions'][1]['chance_beats_control']);
     }
 
     /**
@@ -147,19 +324,18 @@ final class SplitTestAnalysisTest extends TestCase
         }
     }
 
-    /**
-     * The visitors a call waits for are each side's own: a side sent a tenth
-     * of the traffic is not read as the average side.
-     */
-    public function testASmallSideHoldsTheCall(): void
+    /** A version every visitor of which converted has a spread, not none. */
+    public function testAVersionEveryVisitorOfWhichConvertedIsRead(): void
     {
-        $r = SplitTestAnalysis::analyze(self::two(9000, 270, 1000, 45), ['days' => 10, 'weights' => [90, 10]]);
-        self::assertSame(0, $r['plan']['more_visitors'], 'the checker\'s plan, on the average side, is met');
-        self::assertSame(['kind' => 'running', 'best' => 'B', 'held' => 'winner', 'held_by' => ['sample_size']],
-            array_diff_key($r['verdict'], ['summary' => 1]));
-        self::assertSame(10, $r['plan']['more_days_to_call']);
-        self::assertStringEndsWith(' About 10 more days at the current traffic would confirm the 50% difference it shows now, if it is real.',
-            $r['verdict']['summary']);
+        foreach ([[2, 2, 3, 1], [1, 1, 1, 0], [5, 5, 5, 5]] as $counts) {
+            $r = SplitTestAnalysis::analyze(self::two(...$counts), ['days' => 10, 'draws' => 1000]);
+            self::assertArrayNotHasKey('problems', $r, json_encode($counts));
+            foreach (array_slice($r['versions'], 1) as $v) {
+                self::assertTrue(is_finite($v['lift_low']) && is_finite($v['lift_high']), json_encode($counts));
+                self::assertLessThan($v['lift_high'], $v['lift_low'], json_encode($counts));
+            }
+            self::assertContains($r['verdict']['kind'], SplitTestAnalysis::VERDICTS, json_encode($counts));
+        }
     }
 
     public function testNoExpectedLossBeforeAnyVersionConverts(): void
@@ -173,123 +349,57 @@ final class SplitTestAnalysisTest extends TestCase
         }
     }
 
-    public function testACallOnEarlyLuckIsHeldBack(): void
+    public function testRevenuePerVisitorIsComparedWhenEveryVersionHasItsSums(): void
     {
-        $early = SplitTestAnalysis::analyze(self::two(100, 0, 100, 5), ['days' => 1]);
-        self::assertSame(['kind' => 'running', 'best' => 'B', 'held' => 'winner', 'held_by' => ['short_run', 'few_conversions', 'sample_size']],
-            array_diff_key($early['verdict'], ['summary' => 1]));
-        self::assertSame('Too early to call: B leads with a 99% chance of being best. It calls a result once the versions have 60'
-            . ' conversions between them and the test has run a week. About 2 more days at the current traffic would confirm the'
-            . ' difference it shows now, if it is real.', $early['verdict']['summary']);
-        $control = SplitTestAnalysis::analyze(self::two(1000, 5, 1000, 0), ['days' => 10]);
-        self::assertSame('running', $control['verdict']['kind']);
-        self::assertSame('control', $control['verdict']['held']);
-        self::assertStringStartsWith('Too early to call: A leads', $control['verdict']['summary']);
+        $versions = self::two(5000, 250, 5000, 300);
+        // A: 250 sales of 10.00; B: 300 of 15.00.
+        $versions[0] += ['revenue' => 2500.0, 'revenue_squares' => 25000.0];
+        $versions[1] += ['revenue' => 4500.0, 'revenue_squares' => 67500.0];
+        $r = SplitTestAnalysis::analyze($versions, ['days' => 10])['revenue_per_visitor'];
+        self::assertSame('B', $r['best']);
+        self::assertFalse($r['held']);
+        self::assertEqualsWithDelta(0.5, $r['versions'][0]['revenue_per_visitor'], 1e-12);
+        self::assertEqualsWithDelta(0.9, $r['versions'][1]['revenue_per_visitor'], 1e-12);
+        self::assertGreaterThan(0.99, $r['versions'][1]['chance_beats_control']);
+
+        unset($versions[1]['revenue_squares']);
+        self::assertArrayNotHasKey('revenue_per_visitor', SplitTestAnalysis::analyze($versions, ['days' => 10]));
     }
 
     /**
-     * Each case trips one condition alone, so removing any one of them turns
-     * its case into a call.
-     *
-     * @return array<string, array{0: list<int>, 1: array<string, int>, 2: string, 3: string}>
+     * A version with no revenue, or a single sale, says nothing of how its
+     * revenue varies: its own spread is 0 (or one number) and read as
+     * certainty, 0 against 1 sale was "84% B earns more". It takes the
+     * versions' pooled spread, and the chances wait as the rates' do.
      */
-    public static function heldByOneCondition(): array
+    public function testRevenueOfOneSaleOrNoneIsNoCertainty(): void
     {
-        return [
-            'a short run' => [[50000, 500, 50000, 1500], ['days' => 3], 'short_run', ' It calls a result once the test has run a week.'],
-            'few conversions' => [[3000, 5, 3000, 40], ['days' => 10], 'few_conversions', ' It calls a result once the versions have 60 conversions between them.'],
-            'too few visitors' => [[3000, 90, 3000, 120], ['days' => 10], 'sample_size', ' About 14 more days at the current traffic would confirm the 33.3% difference it shows now, if it is real.'],
-        ];
-    }
+        $versions = self::two(1000, 0, 1000, 1);
+        $versions[0] += ['revenue' => 0.0, 'revenue_squares' => 0.0];
+        $versions[1] += ['revenue' => 100.0, 'revenue_squares' => 10000.0];
+        $r = SplitTestAnalysis::analyze($versions, ['days' => 10])['revenue_per_visitor'];
+        self::assertTrue($r['held']);
+        self::assertNull($r['best']);
+        self::assertSame([null, null], array_column($r['versions'], 'chance_best'));
+        self::assertNull($r['versions'][1]['chance_beats_control']);
+        self::assertSame($r['versions'][0]['standard_error'], $r['versions'][1]['standard_error']);
+        self::assertGreaterThan(0, $r['versions'][0]['standard_error']);
 
-    /**
-     * @dataProvider heldByOneCondition
-     * @param list<int> $counts
-     * @param array<string, int> $options
-     */
-    public function testEachConditionHoldsACallAlone(array $counts, array $options, string $by, string $why): void
-    {
-        $r = SplitTestAnalysis::analyze(self::two(...$counts), $options);
-        self::assertSame('running', $r['verdict']['kind']);
-        self::assertSame('winner', $r['verdict']['held']);
-        self::assertSame([$by], $r['verdict']['held_by']);
-        self::assertStringEndsWith($why, $r['verdict']['summary']);
-    }
+        // Sales that earned nothing are no spread of 0 either.
+        $zero = self::two(4000, 100, 4000, 100);
+        $zero[0] += ['revenue' => 0.0, 'revenue_squares' => 0.0];
+        $zero[1] += ['revenue' => 1000.0, 'revenue_squares' => 10000.0];
+        $z = SplitTestAnalysis::analyze($zero, ['days' => 10])['revenue_per_visitor'];
+        self::assertGreaterThan(0, $z['versions'][0]['standard_error']);
+        self::assertNotNull($z['best']);
 
-    public function testACallWithTheNumbersIsMade(): void
-    {
-        foreach ([['days' => 10], []] as $options) {
-            $r = SplitTestAnalysis::analyze(self::two(50000, 500, 50000, 1500), $options);
-            self::assertSame('winner', $r['verdict']['kind']);
-            self::assertNull($r['verdict']['held']);
-            self::assertSame([], $r['verdict']['held_by']);
-        }
-        // Days not known hold nothing by themselves; the other conditions still do.
-        self::assertSame(['few_conversions', 'sample_size'], SplitTestAnalysis::analyze(self::two(100, 0, 100, 5))['verdict']['held_by']);
-    }
-
-    /**
-     * Two versions that convert the same, looked at every day for 30 days as
-     * the Setup page does: the checker's call alone named a winner or a best
-     * control at some look in about a third of such tests.
-     */
-    public function testLookingEveryDayRarelyCallsADifferenceThatIsNotThere(): void
-    {
-        mt_srand(20261201);
-        $runs = 60;
-        $called = 0;
-        $calledUnheld = 0;
-        for ($r = 0; $r < $runs; $r++) {
-            $n = [0, 0];
-            $c = [0, 0];
-            $once = false;
-            $onceUnheld = false;
-            for ($day = 1; $day <= 30; $day++) {
-                for ($j = 0; $j < 2; $j++) {
-                    for ($i = 0; $i < 100; $i++) {
-                        $n[$j]++;
-                        $c[$j] += mt_rand(1, 100) <= 3 ? 1 : 0;
-                    }
-                }
-                $verdict = SplitTestAnalysis::analyze(self::two($n[0], $c[0], $n[1], $c[1]), ['days' => $day, 'draws' => 1000])['verdict'];
-                $once = $once || in_array($verdict['kind'], ['winner', 'control', 'beats_control'], true);
-                $onceUnheld = $onceUnheld || $verdict['held'] !== null || in_array($verdict['kind'], ['winner', 'control', 'beats_control'], true);
-            }
-            $called += $once ? 1 : 0;
-            $calledUnheld += $onceUnheld ? 1 : 0;
-        }
-        // The same runs make the checker's calls often; held, almost never.
-        self::assertGreaterThan(0.15 * $runs, $calledUnheld);
-        self::assertLessThanOrEqual(0.05 * $runs, $called);
-    }
-
-    /**
-     * The same, with the control sent 90% of the traffic: the side sent 10%
-     * was read as the average side, and the checker's call held to that
-     * named a winner or a best control in about a fifth of such tests.
-     */
-    public function testLookingEveryDayAtAnUnequalSplitRarelyCallsADifferenceThatIsNotThere(): void
-    {
-        mt_srand(20261202);
-        $runs = 60;
-        $called = 0;
-        for ($r = 0; $r < $runs; $r++) {
-            $n = [0, 0];
-            $c = [0, 0];
-            for ($day = 1; $day <= 30; $day++) {
-                for ($i = 0; $i < 1000; $i++) {
-                    $j = mt_rand(1, 10) === 1 ? 1 : 0;
-                    $n[$j]++;
-                    $c[$j] += mt_rand(1, 100) <= 3 ? 1 : 0;
-                }
-                $verdict = SplitTestAnalysis::analyze(self::two($n[0], $c[0], $n[1], $c[1]), ['days' => $day, 'draws' => 1000, 'weights' => [90, 10]])['verdict'];
-                if (in_array($verdict['kind'], ['winner', 'control', 'beats_control'], true)) {
-                    $called++;
-                    break;
-                }
-            }
-        }
-        self::assertLessThanOrEqual(0.05 * $runs, $called);
+        // One version short of two sales holds the comparison, however many the others have.
+        $one = self::two(5000, 1, 5000, 100);
+        $one[0] += ['revenue' => 40.0, 'revenue_squares' => 1600.0];
+        $one[1] += ['revenue' => 4000.0, 'revenue_squares' => 160000.0];
+        $o = SplitTestAnalysis::analyze($one, ['days' => 10])['revenue_per_visitor'];
+        self::assertTrue($o['held']);
+        self::assertNull($o['best']);
     }
 
     public function testAnUnevenSplitIsCalledBeforeAnyWinner(): void
@@ -297,8 +407,22 @@ final class SplitTestAnalysisTest extends TestCase
         $r = SplitTestAnalysis::analyze(self::two(7000, 350, 3000, 160), ['days' => 5]);
         self::assertSame('srm', $r['verdict']['kind']);
         self::assertSame('equal', $r['sample_ratio']['weights']);
+        // Counts that may straddle a change of the weights say how to read past it.
+        self::assertStringEndsWith(' If the weights changed during these dates, read only the days since the change.', $r['verdict']['summary']);
+        $known = SplitTestAnalysis::analyze(self::two(7000, 350, 3000, 160), ['days' => 5, 'weights_known' => true]);
+        self::assertStringEndsWith('find what sends visitors unevenly before reading them.', $known['verdict']['summary']);
         $asMeant = SplitTestAnalysis::analyze(self::two(7000, 350, 3000, 160), ['days' => 5, 'weights' => [70, 30]]);
         self::assertFalse($asMeant['sample_ratio']['mismatch']);
         self::assertSame('test', $asMeant['sample_ratio']['weights']);
+    }
+
+    public function testTheSequentialBoundaryIsWiderThanAFixedSampleOne(): void
+    {
+        foreach ([1e-4, 1e-3, 0.02] as $variance) {
+            $z = SplitTestAnalysis::boundaryZ($variance, 0.05);
+            self::assertGreaterThan(1.96, $z);
+        }
+        // The boundary grows as the estimate sharpens, as a mixture test's does.
+        self::assertGreaterThan(SplitTestAnalysis::boundaryZ(1e-2, 0.05), SplitTestAnalysis::boundaryZ(1e-5, 0.05));
     }
 }
