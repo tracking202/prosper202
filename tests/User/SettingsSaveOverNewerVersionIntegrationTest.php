@@ -7,6 +7,7 @@ namespace Tests\User;
 use PHPUnit\Framework\TestCase;
 use Prosper202\PaymentNotification\PayKickstart\PayKickstartKeys;
 use Prosper202\User\ShownSettings;
+use Tests\Support\ScratchDir;
 
 /**
  * Two saves of one settings form, made from one page view, give one save and
@@ -90,10 +91,7 @@ final class SettingsSaveOverNewerVersionIntegrationTest extends TestCase
                 }
             }
         }
-        if (self::$sessions !== '' && is_dir(self::$sessions)) {
-            array_map('unlink', glob(self::$sessions . '/sess_*') ?: []);
-            rmdir(self::$sessions);
-        }
+        ScratchDir::remove(self::$sessions);
     }
 
     protected function setUp(): void

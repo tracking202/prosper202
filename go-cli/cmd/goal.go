@@ -822,8 +822,7 @@ var goalCampaignSetCmd = &cobra.Command{
 			if err != nil {
 				return hintGoalError(err)
 			}
-			render(data)
-			return nil
+			return render(data)
 		}
 		body := map[string]interface{}{}
 		if notPayable, _ := cmd.Flags().GetBool("not-payable"); notPayable {
