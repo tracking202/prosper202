@@ -5945,6 +5945,10 @@ class UPGRADE
                 // expert defaults, and each change of them (Prosper202\Learning).
                 \Prosper202\Database\Tables\MiscTables::learnedSettings(),
                 \Prosper202\Database\Tables\MiscTables::learnedSettingHistory(),
+                // 1.9.80's shared goals (every_campaign_since, payable), which the
+                // 1.9.80 step also makes: here for a database an early 1.9.80 build stamped.
+                \Prosper202\Database\Tables\GoalTables::goals(),
+                \Prosper202\Database\Tables\GoalTables::campaignGoals(),
             ]) && $moved_ok;
             if ($step_ok) {
                 // Redirector criterion values the API stored untrimmed before
