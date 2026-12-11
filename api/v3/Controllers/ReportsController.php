@@ -16,9 +16,11 @@ use Api\V3\Support\PreviousWindow;
 use Api\V3\Support\QueryInt;
 use Api\V3\Support\ReportFilter;
 use Api\V3\Support\ResponseSanitizer;
+use Api\V3\Support\VisitorEstimate;
 use Api\V3\Support\StatementHelpers;
 use Api\V3\Support\TimeBound;
 use Prosper202\Click\Filter\ClickFilterVerdict;
+use Prosper202\Conversion\Ledger\ConversionSource;
 use Prosper202\Conversion\Ledger\ExplicitZeroPayout;
 use Prosper202\Conversion\Ledger\LedgerReportSql;
 use Prosper202\Conversion\Ledger\RevenueCurrencies;
@@ -468,24 +470,33 @@ class ReportsController
     /**
      * The summary's people and refunds, over the clicks its WHERE selects:
      *
-     *  - unique_visitors: the distinct people among the clicks, a person
-     *    being a canonical visitor key of the identity graph (an alias is
-     *    read as the key it was merged into), and each click with no visitor
-     *    key one more, since nothing ties it to another;
-     *    unidentified_clicks is how many of them that was.
+     *  - identified_visitors: the distinct people among the clicks that carry
+     *    a visitor key, a person being a canonical visitor key of the
+     *    identity graph (an alias is read as the key it was merged into).
+     *  - unidentified_clicks: the clicks with no visitor key (consent refused
+     *    or capture off), which nothing ties to a person.
+     *  - unique_visitors: identified_visitors plus the people estimated among
+     *    the unidentified clicks at the identified clicks' people per click
+     *    (a ratio estimate, at least one when there are any); with no
+     *    identified click to learn the ratio from, each unidentified click
+     *    is one person, an upper bound. Counting every unidentified click
+     *    as a person read clicks as people whenever capture was off.
      *  - total_conversions: the clicks' counted conversions (the ledger's
-     *    counted rows that are not reversals, LedgerReportSql), and
-     *    total_refunds the counted reversals among the same clicks, with
-     *    total_refund_amount what they took back. refund_rate is
-     *    refunds / conversions * 100.
+     *    counted rows that are not reversals, LedgerReportSql), goal
+     *    outcomes included, and total_refunds the counted reversals among
+     *    the same clicks, with total_refund_amount what they took back.
+     *  - refund_rate: the share of the clicks' sales (counted conversions
+     *    that are not goal outcomes) with at least one counted reversal, so
+     *    two partial refunds of one sale are one refunded sale and a goal
+     *    outcome, which is never refunded, does not dilute it.
      *
      * Like every figure of a report they are the clicks' of the window, so a
      * refund this week of a sale last month is last month's.
      *
      * @param list<string> $where
      * @param list<int|string> $binds
-     * @return array{unique_visitors: int, unidentified_clicks: int, total_conversions: int,
-     *     total_refunds: int, total_refund_amount: float, refund_rate: float}
+     * @return array{unique_visitors: int, identified_visitors: int, unidentified_clicks: int,
+     *     total_conversions: int, total_refunds: int, total_refund_amount: float, refund_rate: float}
      */
     private function visitorsAndRefunds(array $where, array $binds, string $types): array
     {
@@ -493,7 +504,8 @@ class ReportsController
         $stmt = $this->prepare(
             "SELECT
                 COUNT(DISTINCT CASE WHEN cv.visitor_key IS NOT NULL THEN COALESCE(iv.alias_of, cv.visitor_key) END)
-                    + COALESCE(SUM(cv.visitor_key IS NULL), 0) as unique_visitors,
+                    as identified_visitors,
+                COALESCE(SUM(cv.visitor_key IS NOT NULL), 0) as identified_clicks,
                 COALESCE(SUM(cv.visitor_key IS NULL), 0) as unidentified_clicks
             FROM 202_dataengine de
             LEFT JOIN 202_clicks_visitor cv ON cv.click_id = de.click_id AND cv.user_id = de.user_id
@@ -508,15 +520,20 @@ class ReportsController
         $refund = 'l.reverses_conv_id IS NOT NULL';
         $conversions = 'SUM(l.reverses_conv_id IS NULL)';
         $refunds = "SUM($refund)";
+        $goal = "'" . ConversionSource::GOAL->value . "'";
+        $sales = "SUM(l.reverses_conv_id IS NULL AND l.source <> $goal)";
+        $refundedSales = "COUNT(DISTINCT CASE WHEN $refund AND rt.source <> $goal THEN l.reverses_conv_id END)";
         $ledgerWhereClause = $whereClause . ' AND ' . LedgerReportSql::countedPredicate('l');
         $stmt = $this->prepare(
             "SELECT
                 COALESCE($conversions, 0) as total_conversions,
                 COALESCE($refunds, 0) as total_refunds,
                 COALESCE(-SUM(CASE WHEN $refund THEN l.click_payout ELSE 0 END), 0) as total_refund_amount,
-                CASE WHEN $conversions > 0 THEN $refunds / $conversions * 100 ELSE 0 END as refund_rate
+                CASE WHEN $sales > 0 THEN $refundedSales / $sales * 100 ELSE 0 END as refund_rate
             FROM 202_dataengine de
             INNER JOIN 202_conversion_logs l ON l.click_id = de.click_id AND l.user_id = de.user_id
+            LEFT JOIN 202_conversion_logs rt ON rt.conv_id = l.reverses_conv_id AND rt.click_id = l.click_id
+                AND rt.user_id = l.user_id
             $ledgerWhereClause"
         );
         $this->bind($stmt, $types, ...$binds);
@@ -537,8 +554,13 @@ class ReportsController
                 ? (float) $value
                 : (int) $value;
         }
+        $identifiedClicks = $out['identified_clicks'];
+        unset($out['identified_clicks']);
 
-        return $out;
+        return [
+            'unique_visitors' => $out['identified_visitors']
+                + VisitorEstimate::people($out['unidentified_clicks'], $out['identified_visitors'], $identifiedClicks),
+        ] + $out;
     }
 
     /**

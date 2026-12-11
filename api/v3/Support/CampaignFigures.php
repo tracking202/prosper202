@@ -69,7 +69,8 @@ final class CampaignFigures
      * `unmatched_conversions` is hidden as `conversions`, in OTHER_CURRENCIES.
      */
     public const array SUMMARY = [
-        'unique_visitors', 'unidentified_clicks', 'total_conversions', 'total_refunds', 'total_refund_amount',
+        'unique_visitors', 'identified_visitors', 'unidentified_clicks', 'total_conversions', 'total_refunds',
+        'total_refund_amount',
     ];
 
     /**

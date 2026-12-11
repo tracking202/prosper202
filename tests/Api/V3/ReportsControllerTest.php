@@ -1083,7 +1083,9 @@ final class ReportsControllerTest extends TestCase
     private static function summaryExtraRow(string $sql): ?array
     {
         return match (true) {
-            str_contains($sql, 'as unique_visitors') => ['unique_visitors' => 0, 'unidentified_clicks' => '0'],
+            str_contains($sql, 'as identified_visitors') => [
+                'identified_visitors' => 0, 'identified_clicks' => '0', 'unidentified_clicks' => '0',
+            ],
             str_contains($sql, 'as total_refunds') => [
                 'total_conversions' => '0', 'total_refunds' => '0',
                 'total_refund_amount' => '0.00000', 'refund_rate' => '0',

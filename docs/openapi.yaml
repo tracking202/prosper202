@@ -4931,25 +4931,41 @@ paths:
                             type: integer
                             nullable: true
                             description: >-
-                              The distinct people among the clicks: a person is
-                              a visitor of the identity graph (keys merged into
-                              one count as one), and each click with no visitor
-                              key counts as one more. Null when masked. From
-                              1.9.81.
+                              The distinct people among the clicks:
+                              `identified_visitors` plus the people estimated
+                              among the `unidentified_clicks` at the
+                              identified clicks' people per click (at least
+                              one when there are any; it assumes they repeat
+                              as identified visitors do). With no identified
+                              click to learn that ratio from, each
+                              unidentified click counts as one person, an
+                              upper bound. Before this release each
+                              unidentified click always counted as one person.
+                              Null when masked. From 1.9.81.
+                          identified_visitors:
+                            type: integer
+                            nullable: true
+                            description: >-
+                              The distinct people among the clicks that carry
+                              a visitor key: a person is a visitor of the
+                              identity graph, keys merged into one counting as
+                              one. Counted, not estimated. Null when masked.
+                              From 1.9.81.
                           unidentified_clicks:
                             type: integer
                             nullable: true
                             description: >-
-                              How many of `unique_visitors` are clicks with no
-                              visitor key (the visitor refused consent, or
-                              capture is off), so nothing tied them to another
-                              click. Null when masked. From 1.9.81.
+                              The clicks with no visitor key (the visitor
+                              refused consent, or capture is off), so nothing
+                              tied them to a person. Null when masked. From
+                              1.9.81.
                           total_conversions:
                             type: integer
                             nullable: true
                             description: >-
                               The clicks' counted conversions in the ledger,
-                              reversals left out. `total_leads` counts clicks
+                              goal outcomes included, reversals left out.
+                              `total_leads` counts clicks
                               that converted, so a click with two sales is one
                               lead and two conversions. Null when masked. From
                               1.9.81.
@@ -4976,9 +4992,12 @@ paths:
                           refund_rate:
                             type: number
                             description: >-
-                              total_refunds / total_conversions * 100, 0 when
-                              there are no conversions. A ratio, so a masked
-                              answer keeps it. From 1.9.81.
+                              The share of the clicks' sales (counted
+                              conversions that are not goal outcomes) with at
+                              least one counted reversal, * 100; 0 when there
+                              are no sales. Two partial refunds of one sale are
+                              one refunded sale, so it never passes 100. A
+                              ratio, so a masked answer keeps it. From 1.9.81.
                   unmatched_conversions:
                     type: object
                     description: >-

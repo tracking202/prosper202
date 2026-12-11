@@ -1289,7 +1289,7 @@ EOF
     # people are unique_visitors, not clicks, and refunds are total_refunds.
     *"different people clicked"*"refunded"*)
         d=$(p202 report summary --period alltime --json)
-        printf 'All time, %s different people made %s clicks, per `p202 report summary --period alltime` (unique_visitors; %s of those clicks carried no visitor key and count as one person each). %s of %s recorded conversions were refunded, for %s.\n' \
+        printf 'All time, %s different people made %s clicks, per `p202 report summary --period alltime` (unique_visitors; %s of those clicks carried no visitor key, and the people among them are estimated). %s of %s recorded conversions were refunded, for %s.\n' \
             "$(printf '%s' "$d" | jq -r '.data.unique_visitors')" "$(printf '%s' "$d" | jq -r '.data.total_clicks')" \
             "$(printf '%s' "$d" | jq -r '.data.unidentified_clicks')" "$(printf '%s' "$d" | jq -r '.data.total_refunds')" \
             "$(printf '%s' "$d" | jq -r '.data.total_conversions')" "$(printf '%s' "$d" | jq -r '.data.total_refund_amount')"

@@ -1465,7 +1465,7 @@ final class AccountHealthControllerTest extends TestCase
     {
         $db = new FakeMysqliConnection();
         $db->whenQueryContainsReturnRows('FROM 202_ppc_networks', [['ppc_network_name' => 'Google Ads']]);
-        $db->whenQueryContainsReturnRows('as unidentified_clicks', [['unique_visitors' => 0, 'unidentified_clicks' => 0]]);
+        $db->whenQueryContainsReturnRows('as unidentified_clicks', [['identified_visitors' => 0, 'identified_clicks' => 0, 'unidentified_clicks' => 0]]);
         $db->whenQueryContainsReturnRows('as refund_rate', [[
             'total_conversions' => 0, 'total_refunds' => 0, 'total_refund_amount' => 0, 'refund_rate' => 0,
         ]]);
