@@ -6391,8 +6391,8 @@ paths:
         yesterday in its timezone (the days of GET /reports/timeseries with
         interval=day under the same filters), with the 10th to 90th
         percentile of 2,000 simulated months (in seeded simulations it held
-        the month's end 73% to 85% of the time, depending on how the spend
-        moves). Spend is a damped-trend exponential smoothing of each day's
+        the month's end 79% to 86% of the time, depending on how the spend
+        moves, and 89% for an account two weeks old). Spend is a damped-trend exponential smoothing of each day's
         log spend over its weekday's share; a lone day far off its
         neighbours is left out of the pace (left_out, odd_day). Where the
         spend ledger is in the days, the days after the last one it holds

@@ -13,15 +13,21 @@ use Prosper202\Report\Pacing\PaceEngine;
  * a known process, each forecast from its 63 days, and the share of months
  * whose real end lands in the band. The processes are the shapes ad spend
  * takes: steady noise, slow drift, persistent swings, a gentle trend, heavy
- * tails and odd days in the history. Sales are Poisson on the spend at a
- * rate that drifts a little, so the conversions band is held too.
+ * tails, odd days in the history, and an account two weeks old. Sales are
+ * Poisson on the spend at a rate that drifts a little, so the conversions
+ * band is held too.
  *
- * Measured at 2026-12 on 200 months a process: the old line-fit engine covered
- * 31% to 70%; this one 75% to 87%.
+ * Measured at 2026-12 on 1,200 months a process (three seeds, the test's own
+ * included): the old line-fit engine covered 31% to 70% of months; this one
+ * 79% to 86% for spend and 81% to 85% for conversions on 63 days of history,
+ * and 89% for both on 14 days, where the band runs wide. With 400 months a
+ * process, one figure here carries about 2 points of noise, so the bounds sit
+ * about 2 standard errors outside the measured range; the young account's
+ * 1,200 carry about 1, and its upper bound 3 above it.
  */
 final class PaceEngineCalibrationTest extends TestCase
 {
-    private const int TRIALS = 200;
+    private const int TRIALS = 400;
 
     /** @return array<string, array{0: string}> */
     public static function processes(): array
@@ -33,6 +39,7 @@ final class PaceEngineCalibrationTest extends TestCase
             'a trend' => ['trend'],
             'heavy tails' => ['heavy'],
             'odd days in the history' => ['histout'],
+            'an account two weeks old' => ['new14'],
         ];
     }
 
@@ -41,20 +48,31 @@ final class PaceEngineCalibrationTest extends TestCase
      */
     public function testTheBandCoversAboutEightMonthsInTen(string $process): void
     {
-        [$spend, $conv] = self::coverage($process, self::TRIALS);
-        self::assertGreaterThanOrEqual(0.70, $spend, "$process: spend band coverage");
-        self::assertLessThanOrEqual(0.93, $spend, "$process: spend band coverage");
-        self::assertGreaterThanOrEqual(0.70, $conv, "$process: conversions band coverage");
-        self::assertLessThanOrEqual(0.95, $conv, "$process: conversions band coverage");
+        // Two weeks of history cannot tell a steady account from a drifting
+        // one, so its band runs wide: it is held on three times the months,
+        // tight enough that a band much wider than that shows.
+        $seeds = $process === 'new14' ? [0, 31337, 2718] : [0];
+        $spend = 0.0;
+        $conv = 0.0;
+        foreach ($seeds as $seed) {
+            [$s, $c] = self::coverage($process, self::TRIALS, $seed);
+            $spend += $s / count($seeds);
+            $conv += $c / count($seeds);
+        }
+        $hi = $process === 'new14' ? 0.92 : 0.90;
+        self::assertGreaterThanOrEqual(0.75, $spend, "$process: spend band coverage");
+        self::assertLessThanOrEqual($hi, $spend, "$process: spend band coverage");
+        self::assertGreaterThanOrEqual(0.75, $conv, "$process: conversions band coverage");
+        self::assertLessThanOrEqual($hi, $conv, "$process: conversions band coverage");
     }
 
     /**
      * @return array{0: float, 1: float} the share of months whose spend and
      *         whose conversions landed in the forecast's 10th-90th percentile band
      */
-    public static function coverage(string $process, int $trials): array
+    public static function coverage(string $process, int $trials, int $seed = 0): array
     {
-        mt_srand(crc32($process));
+        mt_srand(crc32($process) + $seed);
         $inSpend = 0;
         $inConv = 0;
         for ($t = 0; $t < $trials; $t++) {
@@ -74,9 +92,10 @@ final class PaceEngineCalibrationTest extends TestCase
             $rows = [];
             $spendEnd = 0.0;
             $convEnd = 0.0;
-            for ($d = $today - PaceEngine::HISTORY_DAYS; $d <= $monthEnd; $d++) {
+            $history = $process === 'new14' ? 14 : PaceEngine::HISTORY_DAYS;
+            for ($d = $today - $history; $d <= $monthEnd; $d++) {
                 $e = match ($process) {
-                    'iid' => $sig * self::g(),
+                    'iid', 'new14' => $sig * self::g(),
                     'ar9' => $u = 0.9 * $u + $sig * sqrt(1 - 0.81) * self::g(),
                     'rwmild' => ($lvl += 0.015 * self::g()) + $sig * self::g(),
                     'trend' => 0.01 * ($d - $today) + $sig * self::g(),

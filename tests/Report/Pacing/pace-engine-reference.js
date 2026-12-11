@@ -109,19 +109,25 @@
   function poisson(r, l) { if (!(l > 0)) return 0; if (l > 40) return Math.max(0, Math.round(l + Math.sqrt(l) * gauss(r))); const L = Math.exp(-l); let k = 0, p = 1; do { k++; p *= r(); } while (p > L); return k - 1; }
   function quant(arr, q) { const a = Float64Array.from(arr).sort(); if (!a.length) return NaN; const i = (a.length - 1) * q, lo = Math.floor(i); return a[lo] + (a[Math.min(a.length - 1, lo + 1)] - a[lo]) * (i - lo); }
 
-  // weekday pattern: each day's spend against its own +-3 day neighbourhood, averaged by weekday, pulled toward 1
+  // weekday pattern: each day against the 7 days around it (each weekday once), averaged by weekday, pulled toward the others by empirical Bayes; v is each factor's spread in log terms, k how many values it fitted
   function weekdayPattern(rows) {
-    const f = [1, 1, 1, 1, 1, 1, 1];
-    if (rows.length < 7) return { f, n: 0 };
-    const sum = [0, 0, 0, 0, 0, 0, 0], cnt = [0, 0, 0, 0, 0, 0, 0];
-    rows.forEach((r, i) => {
-      let s = 0, k = 0; for (let j = Math.max(0, i - 3); j <= Math.min(rows.length - 1, i + 3); j++) { s += rows[j].spend; k++; }
-      const loc = s / k; if (loc <= 0) return;
-      const w = ymd(r.date).dow; sum[w] += r.spend / loc; cnt[w]++;
-    });
-    const K = 2; for (let w = 0; w < 7; w++) f[w] = (sum[w] + K) / (cnt[w] + K);
-    const m = f.reduce((a, b) => a + b, 0) / 7; for (let w = 0; w < 7; w++) f[w] /= m;
-    return { f, n: Math.min(...cnt) };
+    const f = [1, 1, 1, 1, 1, 1, 1], v = [0, 0, 0, 0, 0, 0, 0], n = rows.length;
+    if (n < 7) return { f, n: 0, v, k: 0 };
+    const ratios = [[], [], [], [], [], [], []];
+    for (let i = 3; i <= n - 4; i++) {
+      let loc = 0; for (let j = i - 3; j <= i + 3; j++) loc += rows[j].spend / 7;
+      if (loc > 0) ratios[dow(rows[i].date)].push(rows[i].spend / loc);
+    }
+    const cnt = ratios.map(r => r.length), mean = []; let ss = 0, df = 0;
+    ratios.forEach((rs, w) => { mean[w] = rs.length ? rs.reduce((a, b) => a + b, 0) / rs.length : 1; for (const x of rs) ss += (x - mean[w]) ** 2; df += Math.max(0, rs.length - 1); });
+    if (df === 0 || Math.min(...cnt) === 0) return { f, n: Math.min(...cnt), v, k: 0 };
+    const s2 = ss / df, grand = mean.reduce((a, b) => a + b, 0) / 7; let between = 0, noise = 0;
+    for (let w = 0; w < 7; w++) { between += (mean[w] - grand) ** 2 / 6; noise += s2 / cnt[w] / 7; }
+    const tau2 = Math.max(0, between - noise); let k = 0;
+    for (let w = 0; w < 7; w++) { const vw = s2 / cnt[w], keep = tau2 + vw > 0 ? tau2 / (tau2 + vw) : 1; f[w] = grand + keep * (mean[w] - grand); v[w] = keep * vw; k += keep * 6 / 7; }
+    const m = f.reduce((a, b) => a + b, 0) / 7;
+    for (let w = 0; w < 7; w++) { f[w] /= m; v[w] = v[w] / (m * m) / Math.max(1e-6, f[w] * f[w]); }
+    return { f, n: Math.min(...cnt), v, k };
   }
 
   // weighted least squares line y = a + b x (a is the value at x = 0)
@@ -136,7 +142,7 @@
 
   // ---- the spend model: exponential smoothing with a damped trend on log(spend / weekday share) ----
   const PHI = 0.92, FIT_DAYS = 28, RATE_DAYS = 42, HISTORY_DAYS = 63, OUTLIER = 3.5;
-  const ALPHAS = [0.01, 0.02, 0.05, 0.1, 0.15, 0.2, 0.3, 0.4, 0.5, 0.65, 0.8, 1.0], BETAS = [0, 0.05, 0.15, 0.3], BETA_PRIOR = [0.5, 0.5 / 3, 0.5 / 3, 0.5 / 3];
+  const ALPHAS = [0.01, 0.016, 0.025, 0.04, 0.063, 0.1, 0.16, 0.25, 0.4, 0.63, 1.0], BETAS = [0, 0.05, 0.15, 0.3], BETA_PRIOR = [0.5, 0.5 / 3, 0.5 / 3, 0.5 / 3];
   const dow = d => ((d % 7) + 11) % 7;
   const median = a => quant(a, 0.5);
   function pass(zs, dates, l, alpha, beta) {
@@ -154,9 +160,9 @@
     let ec = 0, cc = 0; for (let i = 0; i < a0.e.length; i++) { const c = a1.e[i] - a0.e[i]; ec += a0.e[i] * c; cc += c * c; }
     const run = pass(zs, dates, cc > 0 ? -ec / cc : zs[0], alpha, beta);
     let sse = 0; for (const e of run.e) sse += e * e;
-    return { l: run.l, b: run.b, sse };
+    return { l: run.l, b: run.b, sse, cc, dl: a1.l - a0.l, db: a1.b - a0.b };
   }
-  function spendFit(covered, through, f) {
+  function spendFit(covered, through, f, pk = 6) {
     let zeroW = 0, allW = 0;
     for (const r of covered.slice(-FIT_DAYS)) { const w = Math.pow(0.5, (through - r.date) / 7); allW += w; if (!(r.spend > 0)) zeroW += w; }
     const p0 = allW > 0 ? zeroW / allW : 0;
@@ -170,7 +176,15 @@
       const dev = zs.map((z, i) => { const near = []; for (let j = Math.max(0, i - 3); j <= Math.min(n - 1, i + 3); j++) if (j !== i && Math.abs(dates[j] - dates[i]) <= 3) near.push(zs[j]); return near.length ? z - median(near) : 0; });
       const scale = Math.max(0.05, 1.4826 * median(dev.map(Math.abs)));
       const off = dev.map(d => Math.abs(d) > OUTLIER * scale ? (d > 0 ? 1 : -1) : 0);
-      off.forEach((o, i) => { if (o !== 0 && !(i > 0 && dates[i - 1] === dates[i] - 1 && off[i - 1] === o) && !(i < n - 1 && dates[i + 1] === dates[i] + 1 && off[i + 1] === o)) keep[i] = false; });
+      // a run of days off the same way: one day, or two the days after went back from, is odd; a longer run, or two still going at the end, is a change
+      for (let i = 0; i < n;) {
+        let j = i;
+        if (off[i] !== 0) {
+          while (j + 1 < n && off[j + 1] === off[i] && dates[j + 1] === dates[j] + 1) j++;
+          if (j === i || (j === i + 1 && j < n - 1)) for (let k = i; k <= j; k++) keep[k] = false;
+        }
+        i = j + 1;
+      }
     }
     const kz = [], kd = []; zs.forEach((z, i) => { if (keep[i]) { kz.push(z); kd.push(dates[i]); } });
     const m = kz.length;
@@ -179,18 +193,18 @@
     if (m >= 10) { for (const alpha of ALPHAS) BETAS.forEach((share, bi) => fits.push(Object.assign(smooth(kz, kd, alpha, alpha * share), { alpha, beta: alpha * share, prior: BETA_PRIOR[bi] }))); }
     else fits.push(Object.assign(smooth(kz, kd, 0.3, 0), { alpha: 0.3, beta: 0, prior: 1 }));
     let best = 0; const logL = [];
-    fits.forEach((fit, j) => { logL[j] = -m / 2 * Math.log(Math.max(fit.sse, 1e-12)) + Math.log(fit.prior); if (logL[j] > logL[best]) best = j; });
+    fits.forEach((fit, j) => { logL[j] = -(m - 1) / 2 * Math.log(Math.max(fit.sse, 1e-12)) - 0.5 * Math.log(Math.max(fit.cc, 1e-12)) + Math.log(fit.prior); if (logL[j] > logL[best]) best = j; });
     let total = 0;
     fits = fits.map((fit, j) => {
-      const sigma = m >= 10 ? Math.max(0.02, Math.sqrt(fit.sse / (m - 2))) : 0.3;
-      let l = fit.l, b = fit.b; for (let d = kd[m - 1] + 1; d <= through; d++) { l += PHI * b; b *= PHI; }
+      const sigma = m >= 10 ? Math.max(0.02, Math.sqrt(fit.sse / (m - 1 - pk))) : 0.3;
+      let l = fit.l, b = fit.b, dl = fit.dl, db = fit.db; for (let d = kd[m - 1] + 1; d <= through; d++) { l += PHI * b; b *= PHI; dl += PHI * db; db *= PHI; }
       total += Math.exp(logL[j] - logL[best]);
-      return { l, b, alpha: fit.alpha, beta: fit.beta, sigma, cum: total };
+      return { l, b, alpha: fit.alpha, beta: fit.beta, sigma, cum: total, dl, db, cc: Math.max(fit.cc, 1e-12) };
     });
     fits.forEach(fit => { fit.cum /= total; });
     const top = fits[best];
     keep.forEach((k, i) => { if (!k) outliers.set(dates[i], Math.exp(top.l) * f[dow(dates[i])]); });
-    return { l: top.l, b: top.b, alpha: top.alpha, beta: top.beta, sigma: top.sigma, nu: Math.max(2, m - 2), p0, positive: true, level: (1 - p0) * Math.exp(top.l + top.sigma * top.sigma / 2), outliers, fits };
+    return { l: top.l, b: top.b, alpha: top.alpha, beta: top.beta, sigma: top.sigma, nu: Math.max(2, m - 1 - pk), p0, positive: true, level: (1 - p0) * Math.exp(top.l + top.sigma * top.sigma / 2), outliers, fits };
   }
 
   // ---- the forecast ----
@@ -222,9 +236,9 @@
     }
     if (!P.hasRev) mtdRev = null;
 
-    let pat = weekdayPattern(covered), fit = spendFit(covered, through, pat.f);
-    if (fit.outliers.size) { pat = weekdayPattern(covered.map(r => fit.outliers.has(r.date) ? Object.assign({}, r, { spend: fit.outliers.get(r.date) }) : r)); fit = spendFit(covered, through, pat.f); }
-    const f = pat.f, last7 = covered.slice(-7), pace7 = last7.reduce((s, r) => s + r.spend, 0) / last7.length;
+    let pat = weekdayPattern(covered), fit = spendFit(covered, through, pat.f, pat.k);
+    if (fit.outliers.size) { pat = weekdayPattern(covered.map(r => fit.outliers.has(r.date) ? Object.assign({}, r, { spend: fit.outliers.get(r.date) }) : r)); fit = spendFit(covered, through, pat.f, pat.k); }
+    const f = pat.f, fv = pat.v || [0, 0, 0, 0, 0, 0, 0], last7 = covered.slice(-7), pace7 = last7.reduce((s, r) => s + r.spend, 0) / last7.length;
 
     // sales per dollar over the days whose spend is complete: each day's sales seen plus those still to come
     const cw = covered.slice(-RATE_DAYS).map(r => ({ r, w: Math.pow(0.5, (last - r.date) / 14) }));
@@ -250,11 +264,17 @@
       let one = { l: 0, b: 0, alpha: 0, beta: 0, sigma: 0 };
       if (fit.positive) { const pick = R(); for (one of fit.fits) if (pick <= one.cum) break; }
       const sd = one.sigma * Math.sqrt(nu / (2 * gamma(R, nu / 2)));
+      // the weekday pattern is an estimate too: each run draws one
+      const fr = f.slice(); let lg = 0;
+      for (let w = 0; w < 7; w++) { fr[w] = f[w] * Math.exp(Math.sqrt(fv[w]) * gauss(R)); lg += Math.log(fr[w]) - Math.log(f[w]); }
+      for (let w = 0; w < 7; w++) fr[w] /= Math.exp(lg / 7);
       let l = one.l, b = one.b, tot = mtdKnown, est = 0, hit = false;
+      // the starting level is known only to sd / sqrt(cc): each run draws it
+      if (fit.positive) { const shift = sd / Math.sqrt(one.cc) * gauss(R); l += one.dl * shift; b += one.db * shift; }
       for (const day of fut) {
         const e = sd * gauss(R), z = l + PHI * b + e;
         l = l + PHI * b + one.alpha * e; b = PHI * b + one.beta * e;
-        let s = !fit.positive || (fit.p0 > 0 && R() < fit.p0) ? 0 : Math.exp(z) * f[day.dow];
+        let s = !fit.positive || (fit.p0 > 0 && R() < fit.p0) ? 0 : Math.exp(z) * fr[day.dow];
         if (day.floor !== null) s = Math.max(s, day.floor);
         else if (s > cap) { s = cap; hit = true; }
         if (day.date >= monthStart) {

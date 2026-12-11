@@ -68,7 +68,7 @@ final class PaceEngine
     private const float PHI = 0.92;
 
     /** The smoothing grid: how far a day's error moves the level, and the trend as a share of that. */
-    private const array ALPHAS = [0.01, 0.02, 0.05, 0.1, 0.15, 0.2, 0.3, 0.4, 0.5, 0.65, 0.8, 1.0];
+    private const array ALPHAS = [0.01, 0.016, 0.025, 0.04, 0.063, 0.1, 0.16, 0.25, 0.4, 0.63, 1.0];
     private const array BETAS = [0.0, 0.05, 0.15, 0.3];
 
     /** The prior weight of each trend share: no trend is as likely as any trend. */
@@ -200,7 +200,7 @@ final class PaceEngine
         // Spend: the weekday pattern, then the robust fit, then the pattern
         // again with the days the fit left out put at the fit's value.
         $pat = self::weekdayPattern($covered);
-        $fit = self::spendFit($covered, $through, $pat['f']);
+        $fit = self::spendFit($covered, $through, $pat['f'], $pat['k']);
         if ($fit['outliers'] !== []) {
             $mended = $covered;
             foreach ($mended as $i => $r) {
@@ -209,9 +209,10 @@ final class PaceEngine
                 }
             }
             $pat = self::weekdayPattern($mended);
-            $fit = self::spendFit($covered, $through, $pat['f']);
+            $fit = self::spendFit($covered, $through, $pat['f'], $pat['k']);
         }
         $f = $pat['f'];
+        $fv = $pat['v'] ?? [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
         $last7 = array_slice($covered, -7);
         $pace7 = self::sum(array_column($last7, 'spend')) / count($last7);
 
@@ -294,8 +295,24 @@ final class PaceEngine
                 }
             }
             $sd = $one['sigma'] * sqrt($nu / (2 * self::gamma($R, $nu / 2)));
+            // The weekday pattern is an estimate too: each run draws one.
+            $fr = $f;
+            $lg = 0.0;
+            for ($w = 0; $w < 7; $w++) {
+                $fr[$w] = $f[$w] * exp(sqrt($fv[$w]) * self::gauss($R));
+                $lg += log($fr[$w]) - log($f[$w]);
+            }
+            for ($w = 0; $w < 7; $w++) {
+                $fr[$w] /= exp($lg / 7);
+            }
             $l = $one['l'];
             $b = $one['b'];
+            if ($fit['positive']) {
+                // The starting level is known only to sd / sqrt(cc): each run draws it.
+                $shift = $sd / sqrt($one['cc']) * self::gauss($R);
+                $l += $one['dl'] * $shift;
+                $b += $one['db'] * $shift;
+            }
             $tot = $mtdKnown;
             $est = 0.0;
             $hit = false;
@@ -307,7 +324,7 @@ final class PaceEngine
                 if (!$fit['positive'] || ($fit['p0'] > 0 && $R->next() < $fit['p0'])) {
                     $s = 0.0;
                 } else {
-                    $s = exp($z) * $f[$day['dow']];
+                    $s = exp($z) * $fr[$day['dow']];
                 }
                 if ($day['floor'] !== null) {
                     // A past day: what happened is not capped by today's budget.
@@ -542,21 +559,30 @@ final class PaceEngine
      * The spend model: exponential smoothing with a damped trend (Holt,
      * damped, additive errors) on z = log(spend / weekday share) of the days
      * through $through. The level and the trend move by alpha and beta
-     * times each day's error; alpha and beta are the pair on a grid with the
-     * least squared one-day-ahead error, so a level that wanders is followed
-     * and its wandering carried into the simulated days, and a steady one is
-     * averaged over many days. A lone day far off its neighbours (OUTLIER
-     * robust standard deviations from the median of the 3 days either side,
-     * with no neighbour off the same way) is left out: read as a day with no
-     * figure. Days with no spend are a share p0 of the last FIT_DAYS days,
-     * recent ones weighing more, and are left out of z.
+     * times each day's error. Every pair on the grid is kept, weighted by its
+     * likelihood with the starting level integrated out and by the trend
+     * prior, so a level that wanders is followed and its wandering carried
+     * into the simulated days, a steady one is averaged over many days, and
+     * the band carries how unsure the history leaves the choice. The spread
+     * counts the starting level and the $pk values the weekday pattern
+     * fitted against the days. Each fit also says how its level and trend after the
+     * last day move with the starting level (dl, db) and how well the days
+     * pin that level (cc), so a simulated month can draw it. A day far off
+     * its neighbours (OUTLIER robust standard deviations from the median of
+     * the 3 days either side) is left out, read as a day with no figure, when
+     * it is alone or one of two in a row the days after went back from; a
+     * longer run off the same way, or two still going at the end, is a
+     * change and kept. Days with no spend are a share p0 of the last
+     * FIT_DAYS days, recent ones weighing more, and are left out of z.
      *
      * @param list<array{date: int, spend: float}> $covered
      * @param list<float> $f
      * @return array{l: float, b: float, alpha: float, beta: float, sigma: float, nu: float, p0: float,
-     *     positive: bool, level: float, outliers: array<int, float>}
+     *     positive: bool, level: float, outliers: array<int, float>,
+     *     fits: list<array{l: float, b: float, alpha: float, beta: float, sigma: float, cum: float,
+     *     dl: float, db: float, cc: float}>}
      */
-    public static function spendFit(array $covered, int $through, array $f): array
+    public static function spendFit(array $covered, int $through, array $f, float $pk = 6.0): array
     {
         $zeroW = 0.0;
         $allW = 0.0;
@@ -604,12 +630,23 @@ final class PaceEngine
             foreach ($dev as $i => $d) {
                 $off[$i] = abs($d) > self::OUTLIER * $scale ? ($d > 0 ? 1 : -1) : 0;
             }
-            foreach ($off as $i => $o) {
-                if ($o !== 0
-                    && !($i > 0 && $dates[$i - 1] === $dates[$i] - 1 && $off[$i - 1] === $o)
-                    && !($i < $n - 1 && $dates[$i + 1] === $dates[$i] + 1 && $off[$i + 1] === $o)) {
-                    $keep[$i] = false;
+            // A run of days off the same way: one day, or two the days
+            // after went back from, is odd; a longer run, or two still
+            // going at the end, is a change.
+            $i = 0;
+            while ($i < $n) {
+                $j = $i;
+                if ($off[$i] !== 0) {
+                    while ($j + 1 < $n && $off[$j + 1] === $off[$i] && $dates[$j + 1] === $dates[$j] + 1) {
+                        $j++;
+                    }
+                    if ($j === $i || ($j === $i + 1 && $j < $n - 1)) {
+                        for ($k = $i; $k <= $j; $k++) {
+                            $keep[$k] = false;
+                        }
+                    }
                 }
+                $i = $j + 1;
             }
         }
         $kz = [];
@@ -641,25 +678,29 @@ final class PaceEngine
         $best = 0;
         $logL = [];
         foreach ($fits as $j => $fit) {
-            $logL[$j] = -$errs / 2 * log(max($fit['sse'], 1e-12)) + log($fit['prior']);
+            $logL[$j] = -($errs - 1) / 2 * log(max($fit['sse'], 1e-12)) - 0.5 * log(max($fit['cc'], 1e-12)) + log($fit['prior']);
             if ($logL[$j] > $logL[$best]) {
                 $best = $j;
             }
         }
         $total = 0.0;
         foreach ($fits as $j => $fit) {
-            $sigma = $m >= 10 ? max(0.02, sqrt($fit['sse'] / ($m - 2))) : 0.3;
+            $sigma = $m >= 10 ? max(0.02, sqrt($fit['sse'] / ($m - 1 - $pk))) : 0.3;
             // The days from the last one kept to $through: the level moves on
             // with the trend, as the smoothing would have moved it.
             $l = $fit['l'];
             $b = $fit['b'];
+            $dl = $fit['dl'];
+            $db = $fit['db'];
             for ($d = $kd[$m - 1] + 1; $d <= $through; $d++) {
                 $l += self::PHI * $b;
                 $b *= self::PHI;
+                $dl += self::PHI * $db;
+                $db *= self::PHI;
             }
             $total += exp($logL[$j] - $logL[$best]);
             $fits[$j] = ['l' => $l, 'b' => $b, 'alpha' => $fit['alpha'], 'beta' => $fit['beta'],
-                'sigma' => $sigma, 'cum' => $total];
+                'sigma' => $sigma, 'cum' => $total, 'dl' => $dl, 'db' => $db, 'cc' => max($fit['cc'], 1e-12)];
         }
         foreach ($fits as $j => $fit) {
             $fits[$j]['cum'] /= $total;
@@ -677,7 +718,7 @@ final class PaceEngine
             'alpha' => $top['alpha'],
             'beta' => $top['beta'],
             'sigma' => $top['sigma'],
-            'nu' => (float) max(2, $m - 2),
+            'nu' => max(2.0, $m - 1 - $pk),
             'p0' => $p0,
             'positive' => true,
             'level' => (1 - $p0) * exp($top['l'] + $top['sigma'] ** 2 / 2),
@@ -690,12 +731,14 @@ final class PaceEngine
      * The damped-trend smoothing over the days kept, from the starting level
      * that gives the least squared one-day-ahead error (the errors are affine
      * in it, so two passes find it): the level and trend after the last day,
-     * and that squared error. A day with no figure moves the level by the
-     * trend.
+     * and that squared error. cc is the errors' squared slope in the starting
+     * level, so sigma / sqrt(cc) is how far the days leave it unsure; dl and
+     * db are how the level and trend after the last day move with it. A day
+     * with no figure moves the level by the trend.
      *
      * @param list<float> $zs
      * @param list<int> $dates
-     * @return array{l: float, b: float, sse: float}
+     * @return array{l: float, b: float, sse: float, cc: float, dl: float, db: float}
      */
     private static function smooth(array $zs, array $dates, float $alpha, float $beta): array
     {
@@ -714,7 +757,9 @@ final class PaceEngine
             $sse += $e * $e;
         }
 
-        return ['l' => $run['l'], 'b' => $run['b'], 'sse' => $sse];
+        // How the level and trend after the last day move with the starting level.
+        return ['l' => $run['l'], 'b' => $run['b'], 'sse' => $sse, 'cc' => $cc,
+            'dl' => $at1['l'] - $at0['l'], 'db' => $at1['b'] - $at0['b']];
     }
 
     /**
@@ -744,44 +789,77 @@ final class PaceEngine
 
     /**
      * Each weekday's spend against an average day (Sunday first): each day
-     * against the 7 days around it, averaged by weekday, pulled toward 1.
+     * with 3 days either side against the 7 days around it, averaged by
+     * weekday, and each weekday's average pulled toward the others' by
+     * empirical Bayes, as far as its own noise is of the spread between
+     * weekdays. v is each factor's remaining variance in log terms, which
+     * each simulated month draws from, and k how many values the pattern
+     * fitted: none when it fell back to an even week.
      *
      * @param list<array{date: int, spend: float}> $rows
-     * @return array{f: list<float>, n: int} n is the fewest days any weekday had
+     * @return array{f: list<float>, n: int, v: list<float>, k: float} n is the fewest days any weekday had
      */
     public static function weekdayPattern(array $rows): array
     {
         $f = [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0];
-        if (count($rows) < 7) {
-            return ['f' => $f, 'n' => 0];
-        }
-        $sum = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
-        $cnt = [0, 0, 0, 0, 0, 0, 0];
+        $v = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
         $n = count($rows);
-        foreach ($rows as $i => $r) {
-            $s = 0.0;
-            $k = 0;
-            for ($j = max(0, $i - 3); $j <= min($n - 1, $i + 3); $j++) {
-                $s += $rows[$j]['spend'];
-                $k++;
-            }
-            $loc = $s / $k;
-            if ($loc <= 0) {
-                continue;
-            }
-            $w = self::dow($r['date']);
-            $sum[$w] += $r['spend'] / $loc;
-            $cnt[$w]++;
+        if ($n < 7) {
+            return ['f' => $f, 'n' => 0, 'v' => $v, 'k' => 0.0];
         }
+        // Each day against the 7 around it, which hold every weekday once.
+        $ratios = [[], [], [], [], [], [], []];
+        for ($i = 3; $i <= $n - 4; $i++) {
+            $loc = 0.0;
+            for ($j = $i - 3; $j <= $i + 3; $j++) {
+                $loc += $rows[$j]['spend'] / 7;
+            }
+            if ($loc > 0) {
+                $ratios[self::dow($rows[$i]['date'])][] = $rows[$i]['spend'] / $loc;
+            }
+        }
+        $cnt = array_map('count', $ratios);
+        $mean = [];
+        $ss = 0.0;
+        $df = 0;
+        foreach ($ratios as $w => $rs) {
+            $mean[$w] = $rs === [] ? 1.0 : self::sum($rs) / count($rs);
+            foreach ($rs as $x) {
+                $ss += ($x - $mean[$w]) ** 2;
+            }
+            $df += max(0, count($rs) - 1);
+        }
+        if ($df === 0 || min($cnt) === 0) {
+            return ['f' => $f, 'n' => min($cnt), 'v' => $v, 'k' => 0.0];
+        }
+        // Empirical Bayes: each weekday's mean is pulled toward the others'
+        // by as much as its own noise is of the spread between weekdays.
+        $s2 = $ss / $df;
+        $grand = self::sum($mean) / 7;
+        $between = 0.0;
+        $noise = 0.0;
         for ($w = 0; $w < 7; $w++) {
-            $f[$w] = ($sum[$w] + 2) / ($cnt[$w] + 2);
+            $between += ($mean[$w] - $grand) ** 2 / 6;
+            $noise += $s2 / $cnt[$w] / 7;
+        }
+        $tau2 = max(0.0, $between - $noise);
+        $k = 0.0;
+        for ($w = 0; $w < 7; $w++) {
+            $vw = $s2 / $cnt[$w];
+            $keep = $tau2 + $vw > 0 ? $tau2 / ($tau2 + $vw) : 1.0;
+            $f[$w] = $grand + $keep * ($mean[$w] - $grand);
+            $v[$w] = $keep * $vw;
+            // The 6 free factors, each counted by how much of its own mean it kept.
+            $k += $keep * 6 / 7;
         }
         $m = self::sum($f) / 7;
         for ($w = 0; $w < 7; $w++) {
             $f[$w] /= $m;
+            // As a share of the factor: its spread in log terms.
+            $v[$w] = $v[$w] / ($m * $m) / max(1e-6, $f[$w] * $f[$w]);
         }
 
-        return ['f' => $f, 'n' => min($cnt)];
+        return ['f' => $f, 'n' => min($cnt), 'v' => $v, 'k' => $k];
     }
 
     /**

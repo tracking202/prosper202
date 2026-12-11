@@ -1269,22 +1269,28 @@ How it is worked out:
   only named (`unallocated_included: false`). A platform with nothing newer
   than 14 days is taken to have stopped and named in a note.
 - **Spend.** Each weekday's share of spend (`weekday_pattern`) comes from
-  the days, a day with no clicks counting as nothing spent. The log of each
+  the days, a day with no clicks counting as nothing spent: each day with 3
+  days either side against those 7 days, averaged by weekday, and each
+  weekday pulled toward the others as far as its own noise is of the spread
+  between weekdays. The log of each
   day's spend over its weekday's share follows exponential smoothing with a
   damped trend (the trend fades by 8% a day); every pair of smoothing weights
   on a grid is weighted by its likelihood on the days (no trend as likely as
-  any trend), and each of the 2,000 simulated months draws one, draws the
-  day-to-day spread from its posterior, and plays the days left out with that
-  model's own errors. So the range is wide where the spend wanders and narrow
+  any trend, the starting level integrated out), and each of the 2,000
+  simulated months draws one, draws the day-to-day spread, the starting
+  level and the weekday pattern from what the days leave unsure of them, and
+  plays the days left out with that model's own errors. So the range is wide where the spend wanders and narrow
   where it is steady. `pace.level` is an average day now and
   `pace.trend_per_day` its change per day. A lone day more than 3.5 robust
   standard deviations off the days around it (at least a 5% spread assumed)
   is left out of the fit and listed in `left_out` as `odd_day`; its spend
-  still counts in the month. Two such days in a row the same way are a
-  change, and kept. `forecast.spend` is the 10th, 50th and 90th percentile of
+  still counts in the month. Two such days in a row the same way are left
+  out too when the days after went back; three or more, or two that end the
+  history, are a change, and kept. `forecast.spend` is the 10th, 50th and 90th percentile of
   the month: on seeded simulated accounts (steady noise, persistent swings,
   slow drift, a trend, heavy tails, odd days) the month landed between `low`
-  and `high` 73% to 85% of the time (tests/Report/Pacing/PaceEngineCalibrationTest.php).
+  and `high` 79% to 86% of the time, and 89% for an account two weeks old
+  (tests/Report/Pacing/PaceEngineCalibrationTest.php).
   With `daily_budget` and a `platform`, each simulated day and month left is
   held to the platform's caps, and `capped_share` is how often they bit.
 - **Conversions.** Sales per dollar over the last 42 days whose spend is
