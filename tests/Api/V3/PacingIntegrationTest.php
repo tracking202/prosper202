@@ -102,12 +102,20 @@ final class PacingIntegrationTest extends TestCase
             self::$db->query("DELETE FROM 202_ppc_networks WHERE user_id = $u");
             self::$db->query("DELETE FROM 202_users WHERE user_id = $u");
         }
+        self::removeWriterClick();
+        self::$networks = [];
+    }
+
+    /** The click the ledger-writer test records on, and every row its conversions roll up into. */
+    private static function removeWriterClick(): void
+    {
         $writerClick = self::WRITER_CLICK;
         $user = self::USER;
-        foreach (['202_conversion_logs', '202_clicks', '202_clicks_spy'] as $table) {
-            self::$db->query("DELETE FROM $table WHERE user_id = $user AND click_id = $writerClick");
+        foreach (['202_dataengine', '202_conversion_logs', '202_clicks', '202_clicks_spy'] as $table) {
+            if (self::$db->query("DELETE FROM $table WHERE user_id = $user AND click_id = $writerClick") === false) {
+                throw new \RuntimeException(self::$db->error . " removing the writer click from $table");
+            }
         }
-        self::$networks = [];
     }
 
     private static function localTime(string $local): int
@@ -341,6 +349,16 @@ final class PacingIntegrationTest extends TestCase
     }
 
     public function testLedgerWriteMustReconcileWithTheRollupToReportAnObservedZero(): void
+    {
+        try {
+            $this->writeAndReconcile();
+        } finally {
+            // Its sale is not part of the seed the other tests count.
+            self::removeWriterClick();
+        }
+    }
+
+    private function writeAndReconcile(): void
     {
         $user = self::USER;
         $click = self::WRITER_CLICK;

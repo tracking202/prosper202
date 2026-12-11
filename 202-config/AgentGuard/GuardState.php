@@ -293,8 +293,8 @@ final class GuardState
         $to = $now - $horizon * 86400;
         $from = $to - self::HISTORY_DAYS * 86400;
         // LagCurve::bucketOf(), in SQL: hourly under two days, daily after, -1 from the horizon on.
-        $stmt = $this->conn->prepareWrite('SELECT CASE WHEN lag >= ? THEN -1 WHEN lag < ? THEN FLOOR(lag / 3600) ELSE ? + FLOOR(lag / 86400) END AS bucket, COUNT(*) AS sales'
-            . ' FROM (SELECT GREATEST(MIN(CAST(cl.conv_time AS SIGNED)) - CAST(cl.click_time AS SIGNED), 0) AS lag FROM 202_conversion_logs cl'
+        $stmt = $this->conn->prepareWrite('SELECT CASE WHEN sale_lag >= ? THEN -1 WHEN sale_lag < ? THEN FLOOR(sale_lag / 3600) ELSE ? + FLOOR(sale_lag / 86400) END AS bucket, COUNT(*) AS sales'
+            . ' FROM (SELECT GREATEST(MIN(CAST(cl.conv_time AS SIGNED)) - CAST(cl.click_time AS SIGNED), 0) AS sale_lag FROM 202_conversion_logs cl'
             . ' WHERE cl.user_id = ? AND cl.deleted = 0 AND cl.click_time >= ? AND cl.click_time < ? AND cl.reverses_conv_id IS NULL AND ' . LedgerReportSql::countedPredicate('cl')
             . ' GROUP BY cl.click_id, cl.click_time) lags GROUP BY bucket');
         $this->conn->bind($stmt, 'iiiiii', [$horizon * 86400, LagCurve::HOURLY_DAYS * 86400, LagCurve::HOURLY_DAYS * 24 - LagCurve::HOURLY_DAYS, $userId, $from, $to]);
