@@ -1239,7 +1239,7 @@ try {
         // {siteKey} and {key} are Maxx's own keys, checked against their
         // shape before they go into a request path. Every write previews
         // with ?dry_run=1 and stages with ?staged=1.
-        $router->group('/maxx', function (Router $r) use ($crud, $payload, $queryParams) {
+        $router->group('/maxx', function (Router $r) use ($crud, $payload, $queryParams, $auth, $db, $campaignFigures, $splitTestFigures) {
             $cls = \Api\V3\Controllers\MaxxController::class;
             $r->get('/sites', fn() => $crud($cls)->listSites($queryParams));
             $r->post('/sites', fn() => ['_status' => writeDryRunRequested($queryParams) ? 200 : 201] + $crud($cls)->createSite($payload, writeDryRunRequested($queryParams)));
@@ -1261,6 +1261,8 @@ try {
             $r->get('/experiments/{key}/stats', fn($ctx) => $crud($cls)->stats((string) $ctx['key'], $queryParams));
             $r->get('/experiments/{key}/sources', fn($ctx) => $crud($cls)->sources((string) $ctx['key'], $queryParams));
             $r->get('/experiments/{key}/test-plan', fn($ctx) => $crud($cls)->testPlan((string) $ctx['key'], $queryParams));
+            // The split test results, masked for a role without campaign data as the landing pages' split tests are.
+            $r->get('/experiments/{key}/results', fn($ctx) => $campaignFigures($cls::resultsAsSeenBy($crud($cls)->results((string) $ctx['key'], $queryParams), $auth->hasPermission($db, 'access_to_campaign_data')), $splitTestFigures));
             $r->get('/experiments/{key}/insights', fn($ctx) => $crud($cls)->readPart((string) $ctx['key'], 'insights'));
             $r->get('/experiments/{key}/live', fn($ctx) => $crud($cls)->readPart((string) $ctx['key'], 'live'));
             $r->post('/experiments/{key}/edit-link', fn($ctx) => $crud($cls)->editLink((string) $ctx['key'], $payload));
@@ -1982,7 +1984,7 @@ try {
                 'goals'         => '/goals/{id|validate|evaluate}',
                 'destinations'  => '/destinations[/payload-check|/hash-match|/{id}][/test|/deliveries[/resend]|/backfill|/oauth/start|/google-ads/accounts|/google-ads/conversion-actions|/google-ads/pick]',
                 'ad_connections' => '/ad-connections[/{id}][/check|/setup|/spend|/campaigns|/ad-groups|/ads[/{id}[/pause|/activate|/template|/event-settings]]]',
-                'maxx'          => '/maxx/{sites[/{siteKey}/seen|/rotate-ingest|/revoke|/connect]|experiments[/{key}[/sections|/goal|/publish|/pause|/archive|/changes|/stats|/sources|/test-plan|/insights|/live|/edit-link]]}',
+                'maxx'          => '/maxx/{sites[/{siteKey}/seen|/rotate-ingest|/revoke|/connect]|experiments[/{key}[/sections|/goal|/publish|/pause|/archive|/changes|/stats|/sources|/test-plan|/results|/insights|/live|/edit-link]]}',
                 'events'        => '/events',
                 'users'         => '/users',
                 'system'        => '/system/{health|version|db-stats|cron|errors|dataengine|metrics|info|login-log|retention|retention/delete-before|isp-lookup|integrations|integrations/record-held|traffic-source-owners|traffic-source-owners/repair|traffic-source-owners/split}',

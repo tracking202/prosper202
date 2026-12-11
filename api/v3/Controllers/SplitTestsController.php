@@ -419,7 +419,7 @@ final class SplitTestsController
      * @param array<string, mixed> $params
      * @return array{confidence: float, mde: float}
      */
-    private static function settings(array $params): array
+    public static function settings(array $params): array
     {
         $confidence = SplitTestVersions::percent($params, 'confidence', 95.0, 'a percent above 50 and below 100, such as 90, 95 or 99');
         if (!($confidence > 50 && $confidence < 100)) {

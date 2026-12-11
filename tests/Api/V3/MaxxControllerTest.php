@@ -14,6 +14,7 @@ use Api\V3\Exception\WriteCommittedException;
 use PHPUnit\Framework\TestCase;
 use Prosper202\Lpo\MaxxClient;
 use Prosper202\Lpo\PairingRequestException;
+use Prosper202\Stats\SplitTestAnalysis;
 
 /**
  * /maxx forwards to Maxx's agent API. What the caller sent wrong is refused
@@ -114,6 +115,10 @@ final class MaxxControllerTest extends TestCase
         yield 'a sources window Maxx does not keep' => [fn (MaxxController $c) => $c->sources(self::EXP, ['days' => '181']), 'days'];
         yield 'a sources window that is not a number' => [fn (MaxxController $c) => $c->sources(self::EXP, ['days' => '7abc']), 'days'];
         yield 'a sources filter Maxx has not' => [fn (MaxxController $c) => $c->sources(self::EXP, ['account' => '12']), 'account'];
+        yield 'a results window Maxx does not keep' => [fn (MaxxController $c) => $c->results(self::EXP, ['days' => '181']), 'days'];
+        yield 'a results window that is not a number' => [fn (MaxxController $c) => $c->results(self::EXP, ['days' => '30d']), 'days'];
+        yield 'a results confidence that is not a percent' => [fn (MaxxController $c) => $c->results(self::EXP, ['confidence' => '0.95']), 'confidence'];
+        yield 'a results setting it does not take' => [fn (MaxxController $c) => $c->results(self::EXP, ['control' => 'b']), 'control'];
     }
 
     /** @dataProvider refusedHere */
@@ -393,5 +398,217 @@ final class MaxxControllerTest extends TestCase
     {
         $this->expectException($class);
         $this->controller(...$answers)->testPlan(self::EXP, ['baseline' => '3', 'visitors_per_day' => '100'], '2026-03-10');
+    }
+
+    /** @return array<string, mixed> */
+    private static function experimentConfig(): array
+    {
+        return ['experiment' => [
+            'key' => self::EXP, 'name' => 'Headline', 'status' => 'running', 'version' => 9, 'attribution_window_hours' => 24,
+            'sections' => [['key' => 'hero', 'variants' => [['key' => 'new', 'control' => false], ['key' => 'old', 'control' => true]]]],
+        ]];
+    }
+
+    /**
+     * @param list<array{0: string, 1: string, 2: int, 3: int, 4: int}> $rows date, variant, assignments, conversions, config_version
+     * @return array<string, mixed>
+     */
+    private static function statsOf(array $rows, ?int $version, ?string $at): array
+    {
+        return [
+            'experiment_key' => self::EXP, 'days' => 180, 'results_version' => $version, 'results_changed_at' => $at,
+            'rows' => array_map(static fn (array $r): array => [
+                'date' => $r[0], 'section_key' => 'hero', 'variant_key' => $r[1], 'assignments' => $r[2],
+                'conversions' => $r[3], 'reward_sum' => (float) $r[3], 'config_version' => $r[4],
+            ], $rows),
+        ];
+    }
+
+    private const SETTINGS = ['confidence' => 0.95, 'mde' => 0.1];
+
+    public function testResultsReadTheConfigAndTheStatsAndCompareFromTheControl(): void
+    {
+        $rows = [];
+        for ($d = 1; $d <= 9; $d++) {
+            $date = sprintf('2026-12-%02d', $d);
+            // Before the change on the 3rd, the variants converted otherwise. The
+            // 3rd ends under version 9 but mixes both; the 4th is still version
+            // 7, the edge not yet sent the change.
+            $before = $d <= 4;
+            $version = $d === 3 || $d >= 5 ? 9 : 7;
+            $rows[] = [$date, 'old', 400, $before ? 80 : 20, $version];
+            $rows[] = [$date, 'new', 1600, $before ? 20 : 104, $version];
+        }
+        $answer = $this->controller(self::ok(self::experimentConfig()), self::ok(self::statsOf($rows, 9, '2026-12-03T15:30:00Z')))
+            ->results(self::EXP, ['confidence' => '90']);
+
+        self::assertSame(['GET', MaxxClient::PATH . '/experiments/' . self::EXP . '/config'], array_slice($this->sent[0], 0, 2));
+        self::assertSame(['GET', MaxxClient::PATH . '/experiments/' . self::EXP . '/stats?days=180'], array_slice($this->sent[1], 0, 2));
+        $data = $answer['data'];
+        self::assertSame('2026-12-03', $data['counted_after']);
+        self::assertSame(9, $data['results_version']);
+        self::assertSame(5, $data['days_counted']);
+        self::assertSame(4, $data['days_left_out']);
+        $section = $data['sections'][0];
+        self::assertSame('hero', $section['section_key']);
+        self::assertSame(
+            [['variant_key' => 'old', 'control' => true, 'visitors' => 2000, 'conversions' => 100], ['variant_key' => 'new', 'control' => false, 'visitors' => 8000, 'conversions' => 520]],
+            $section['versions']
+        );
+        $analysis = $section['analysis'];
+        self::assertSame('old', $analysis['versions'][0]['name']);
+        self::assertTrue($analysis['settings']['adaptive']);
+        self::assertSame(0.9, $analysis['settings']['confidence']);
+        self::assertArrayNotHasKey('sample_ratio', $analysis);
+        self::assertNotSame('srm', $analysis['verdict']['kind']);
+        self::assertNotContains('edits_unknown', $data['warnings']);
+    }
+
+    public function testDaysLeftComeFromEachVariantsRecentWholeDays(): void
+    {
+        $now = gmmktime(12, 0, 0, 12, 10, 2026);
+        $rows = [];
+        for ($d = 1; $d <= 10; $d++) {
+            // The 10th is today: half over, it would understate the traffic.
+            $rows[] = [sprintf('2026-12-%02d', $d), 'old', $d === 10 ? 5 : 100, $d === 10 ? 0 : 5, 1];
+            $rows[] = [sprintf('2026-12-%02d', $d), 'new', $d === 10 ? 5 : 300, $d === 10 ? 0 : 17, 1];
+        }
+        $data = MaxxController::resultsOf(self::EXP, self::experimentConfig()['experiment'], self::statsOf($rows, 1, '2026-11-01T00:00:00Z'), self::SETTINGS, 180, $now);
+        $plan = $data['sections'][0]['analysis']['plan'];
+        $need = $plan['visitors_needed_per_version'];
+        self::assertGreaterThan(2705, $need);
+        self::assertSame((int) max(ceil(($need - 905) / 100), ceil(($need - 2705) / 300)), $plan['more_days']);
+        self::assertSame(400.0, $plan['visitors_per_day']);
+        // From the 1st's midnight to noon on the 10th.
+        self::assertSame(9.5, $plan['days_run']);
+    }
+
+    public function testADayWithoutRowsIsADayWithoutVisitorsAndStoppedTrafficHasNoDaysLeft(): void
+    {
+        $now = gmmktime(12, 0, 0, 12, 10, 2026);
+        $rows = [];
+        // Rows on the 1st to the 6th only: the 7th to the 9th had no visitors.
+        for ($d = 1; $d <= 6; $d++) {
+            $rows[] = [sprintf('2026-12-%02d', $d), 'old', 140, 7, 1];
+            $rows[] = [sprintf('2026-12-%02d', $d), 'new', 420, 24, 1];
+        }
+        $data = MaxxController::resultsOf(self::EXP, self::experimentConfig()['experiment'], self::statsOf($rows, 1, '2026-11-01T00:00:00Z'), self::SETTINGS, 180, $now);
+        // The 3rd to the 9th: four days of 140 and three of none.
+        self::assertSame(320.0, $data['sections'][0]['analysis']['plan']['visitors_per_day']);
+
+        $stopped = [];
+        for ($d = 1; $d <= 2; $d++) {
+            $stopped[] = [sprintf('2026-12-%02d', $d), 'old', 1400, 70, 1];
+            $stopped[] = [sprintf('2026-12-%02d', $d), 'new', 4200, 240, 1];
+        }
+        $plan = MaxxController::resultsOf(self::EXP, self::experimentConfig()['experiment'], self::statsOf($stopped, 1, '2026-11-01T00:00:00Z'), self::SETTINGS, 180, $now)['sections'][0]['analysis']['plan'];
+        self::assertNull($plan['visitors_per_day']);
+        self::assertNull($plan['more_days']);
+        self::assertNull($plan['more_days_to_call']);
+    }
+
+    public function testResultsWithoutTheChangeInMaxxsAnswerCountEveryDayAndSaySo(): void
+    {
+        $rows = [['2026-12-01', 'old', 500, 25, 3], ['2026-12-01', 'new', 500, 30, 3], ['2026-12-01', 'gone', 50, 9, 3]];
+        $stats = self::statsOf($rows, null, null);
+        unset($stats['results_version'], $stats['results_changed_at']);
+        $data = MaxxController::resultsOf(self::EXP, self::experimentConfig()['experiment'], $stats, self::SETTINGS, 30, gmmktime(0, 0, 0, 12, 2, 2026));
+        self::assertSame(1, $data['days_counted']);
+        self::assertNull($data['counted_after']);
+        self::assertContains('edits_unknown', $data['warnings']);
+        self::assertContains('variants_not_in_config', $data['warnings']);
+        self::assertSame(500, $data['sections'][0]['versions'][1]['visitors']);
+    }
+
+    public function testAChangeInsideTheAttributionWindowIsWarnedOf(): void
+    {
+        $rows = [['2026-12-02', 'old', 500, 25, 4], ['2026-12-02', 'new', 500, 30, 4]];
+        $data = MaxxController::resultsOf(self::EXP, self::experimentConfig()['experiment'], self::statsOf($rows, 4, '2026-12-01T20:00:00Z'), self::SETTINGS, 30, gmmktime(12, 0, 0, 12, 2, 2026));
+        self::assertContains('conversions_from_before_change', $data['warnings']);
+        $later = MaxxController::resultsOf(self::EXP, self::experimentConfig()['experiment'], self::statsOf($rows, 4, '2026-12-01T20:00:00Z'), self::SETTINGS, 30, gmmktime(12, 0, 0, 12, 4, 2026));
+        self::assertNotContains('conversions_from_before_change', $later['warnings']);
+    }
+
+    public function testAVariantWithNoVisitorsSinceTheChangeIsAProblemNotAnAnswer(): void
+    {
+        $rows = [['2026-12-05', 'old', 500, 25, 4]];
+        $data = MaxxController::resultsOf(self::EXP, self::experimentConfig()['experiment'], self::statsOf($rows, 4, '2026-12-01T20:00:00Z'), self::SETTINGS, 30, gmmktime(12, 0, 0, 12, 6, 2026));
+        self::assertNull($data['sections'][0]['analysis']);
+        self::assertSame(['new has no visitors yet.'], $data['sections'][0]['problems']);
+    }
+
+    public function testAnExperimentNotPublishedYetHasNoResultsToRead(): void
+    {
+        foreach ([null, []] as $sections) {
+            try {
+                MaxxController::resultsOf(self::EXP, ['sections' => $sections] + self::experimentConfig()['experiment'], self::statsOf([], null, null), self::SETTINGS, 30, gmmktime(12, 0, 0, 12, 6, 2026));
+                self::fail('read ' . var_export($sections, true));
+            } catch (ConflictException $e) {
+                self::assertStringContainsString('no published sections', $e->getMessage());
+            }
+        }
+    }
+
+    public function testResultsForARoleWithoutCampaignDataHaveNoCounts(): void
+    {
+        $rows = [];
+        for ($d = 1; $d <= 9; $d++) {
+            $rows[] = [sprintf('2026-12-%02d', $d), 'old', 400, 20, 1];
+            $rows[] = [sprintf('2026-12-%02d', $d), 'new', 1600, 107, 1];
+        }
+        $answer = ['data' => MaxxController::resultsOf(self::EXP, self::experimentConfig()['experiment'], self::statsOf($rows, 1, '2026-11-01T00:00:00Z'), self::SETTINGS, 180, gmmktime(12, 0, 0, 12, 10, 2026))];
+        self::assertSame($answer, MaxxController::resultsAsSeenBy($answer, true));
+
+        $seen = MaxxController::resultsAsSeenBy($answer, false);
+        self::assertTrue($seen['masked']);
+        foreach ($seen['data']['sections'][0]['versions'] as $v) {
+            self::assertNull($v['visitors']);
+            self::assertNull($v['conversions']);
+        }
+        $analysis = $seen['data']['sections'][0]['analysis'];
+        foreach ($analysis['versions'] as $v) {
+            self::assertNull($v['visitors']);
+            self::assertNull($v['conversions']);
+        }
+        self::assertNull($analysis['plan']['more_visitors']);
+        self::assertNull($analysis['plan']['visitors_per_day']);
+        // Rates as the reports show them: two decimals of a percent.
+        self::assertSame(0.0669, $analysis['versions'][1]['conversion_rate']);
+        self::assertSame(SplitTestAnalysis::masked($answer['data']['sections'][0]['analysis']), $analysis);
+    }
+
+    /** @return iterable<string, array{0: array<string, mixed>, 1: array<string, mixed>}> */
+    public static function unreadableResults(): iterable
+    {
+        $config = self::experimentConfig()['experiment'];
+        $stats = self::statsOf([['2026-12-05', 'old', 500, 25, 4]], 4, '2026-12-01T20:00:00Z');
+        yield 'sections that are not a list' => [['sections' => ['hero' => []]] + $config, $stats];
+        yield 'a variant without its key' => [['sections' => [['key' => 'hero', 'variants' => [['control' => true]]]]] + $config, $stats];
+        yield 'two variants with one key' => [['sections' => [['key' => 'hero', 'variants' => [['key' => 'a'], ['key' => 'a']]]]] + $config, $stats];
+        yield 'two sections with one key' => [['sections' => [['key' => 'hero', 'variants' => [['key' => 'a']]], ['key' => 'hero', 'variants' => [['key' => 'b']]]]] + $config, $stats];
+        yield 'no rows' => [$config, array_diff_key($stats, ['rows' => 1])];
+        yield 'a change time in another form' => [$config, ['results_changed_at' => '2026-12-01 20:00:00'] + $stats];
+        yield 'a change time missing' => [$config, ['results_changed_at' => null] + $stats];
+        yield 'a version as text' => [$config, ['results_version' => '4'] + $stats];
+        $row = $stats['rows'][0];
+        foreach (['assignments' => '500', 'conversions' => -1, 'section_key' => null, 'date' => '2026-02-30', 'config_version' => null, 'variant_key' => 3] as $field => $value) {
+            yield 'a row with ' . $field . ' ' . var_export($value, true) => [$config, ['rows' => [[$field => $value] + $row]] + $stats];
+        }
+        yield 'a row with assignments -1' => [$config, ['rows' => [['assignments' => -1] + $row]] + $stats];
+    }
+
+    /**
+     * @dataProvider unreadableResults
+     * @param array<string, mixed> $config
+     * @param array<string, mixed> $stats
+     */
+    public function testAnswersResultsCannotReadAreMaxxsFaultNotAnEmptyTest(array $config, array $stats): void
+    {
+        try {
+            MaxxController::resultsOf(self::EXP, $config, $stats, self::SETTINGS, 30, gmmktime(12, 0, 0, 12, 6, 2026));
+            self::fail('read');
+        } catch (UpstreamUnavailableException $e) {
+            self::assertSame('bad_response', $e->getDetails()['reason'] ?? null);
+        }
     }
 }

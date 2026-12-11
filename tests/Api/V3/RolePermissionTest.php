@@ -67,7 +67,9 @@ final class RolePermissionTest extends TestCase
      * without access_to_campaign_data may not see: the goals, which are
      * Setup's (Setup › Campaigns and Setup › Mobile Apps edit them) and carry
      * payouts and outcome values. They answered every role, unmasked, and
-     * let a Campaign viewer create paid goals and re-evaluate them.
+     * let a Campaign viewer create paid goals and re-evaluate them. And a
+     * Maxx experiment's split test results, Setup's like the rest of Maxx,
+     * masked as the landing pages' split tests are.
      */
     private const GATED_AND_MASKED = [
         'GET /goals' => '$goalFigures',
@@ -81,6 +83,7 @@ final class RolePermissionTest extends TestCase
         'GET /goals/{id}/outcomes' => '$outcomeFigures',
         'GET /goals/{id}/reevaluation' => '$outcomeFigures',
         'POST /goals/{id}/reevaluation' => '$outcomeFigures',
+        'GET /maxx/experiments/{key}/results' => '$splitTestFigures',
     ];
 
     /** [path pattern, why no role permission] for the rest. */
