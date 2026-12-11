@@ -10281,6 +10281,13 @@ paths:
         only: no model is asked, nothing is stored and nothing is changed in
         Google Ads, so a key with `reports:read` may call it; role
         permission `access_to_campaign_data`. Not stageable, no dry run.
+        The checks for spend with no conversions (kw-waste, st-waste,
+        camp-zero) compare each row with the rows counted the same way: a
+        row is flagged only when its chance of no sales at their rate, given
+        its spend, is small enough to pass Benjamini-Hochberg at a 5% false
+        discovery rate across the rows tested, and its money (`money_kind`
+        `likely_waste`) is its spend less what its sales are still likely to
+        be worth at that rate, shrunk toward the average (empirical Bayes).
         With `ppc_network_id`, the traffic source the account's clicks were
         sent through, the waste checks (kw-waste, camp-zero, cpa-outlier)
         judge spend on the sales Prosper202 tracked from that source instead
@@ -10288,20 +10295,35 @@ paths:
         of the same text (one export row of that text only; a text in
         several places keeps Google's count), and a campaign those of the
         utm_campaign of the same name, or the sum of its keywords when every
-        keyword that spent was matched; each only where Prosper202 saw at
-        least half of the clicks Google counted on it. The other checks keep
-        Google's count, and one more, tracked-gap, compares the two counts
-        on the rows matched and says when the dates end too recently for
-        every sale to have arrived; while either holds, a matched row with no
-        sales tracked that Google counted conversions on is listed for
-        review, not to pause, with both counts. The sales are read over the export's own
-        dates, or `time_from` and `time_to` (or `period`). `tracked` says
-        what was matched, and each scored check's `judged_on` whose count it
-        used. An export of more than 25,000 rows is a 422.
+        keyword that spent was matched; each only where Prosper202 saw
+        between half and one and a half times the clicks Google counted on
+        it (more is other accounts' or other traffic's clicks counted with
+        its own). A matched row is expected sales on the share of its clicks
+        Prosper202 saw. The other checks keep Google's count, and one more,
+        tracked-gap, fails when Prosper202's clicks from the source are over
+        one and a half times the export's (the scope is wider than the
+        account) or its tracked sales are under half or over twice Google's
+        on the rows matched, warns when its clicks are under half the
+        export's, and warns when under 95% of the dates' sales are expected
+        in by now by the source's click-to-sale delay (the late sales curve,
+        or an assumed delay with too few sales measured). While the tracked
+        count may be short (under half of Google's, or under 95% of the sales
+        in), a matched row with no sales tracked that Google counted
+        conversions on is listed for review, not to pause, with both counts.
+        With no
+        `ppc_account_id`, the source account the export names (its Account
+        or Customer ID column) is read when it is one of the source's. The
+        sales are read over the export's own dates, or `time_from` and
+        `time_to` (or `period`), in `export_time_zone` when given and the
+        account's zone otherwise. `tracked` says what was matched, and each
+        scored check's `judged_on` whose count it used. An export of more
+        than 25,000 rows is a 422.
         `currency` comes from the export's monetary headers, currency column,
         or explicitly denominated amounts. Currencies on price assets are ignored.
         If the export names no reporting currency, the account currency is used.
-        Mixed or contradictory reporting currencies return a 422.
+        Mixed or contradictory reporting currencies return a 422. Prosper202's
+        revenue in another currency never stands for Google's conversion value
+        (`tracked.conversions.revenue_currency_matches`).
         Present when `features.account_health` is in
         /capabilities (1.9.81 and later).
       operationId: checkAccountHealth
@@ -10327,7 +10349,10 @@ paths:
                   type: integer
                   minimum: 1
                   maximum: 16777215
-                  description: Only this account of the traffic source; needs ppc_network_id
+                  description: Only this account of the traffic source; needs ppc_network_id. Omitted, the account the export names (Account or Customer ID column) when it is one of the source's, else every account
+                export_time_zone:
+                  type: string
+                  description: With ppc_network_id and not period, the Google Ads account's time zone (an IANA name such as America/New_York); the export's dates are read in it. Omitted, the Prosper202 account's zone
                 time_from:
                   type: string
                   description: With ppc_network_id, the first day of sales to read (YYYY-MM-DD) in place of the export's dates
@@ -23734,11 +23759,13 @@ components:
         money_kind:
           type: string
           nullable: true
-          enum: [no_conversions, above_average_cost, spend_affected, budget_room]
+          enum: [no_conversions, likely_waste, above_average_cost, spend_affected, budget_room]
           description: >-
-            What money is: spend with no conversions, spend above the average
-            cost per conversion, spend the problem touches, or budget a
-            campaign could still use; null with no money
+            What money is: spend with no conversions, spend with no
+            conversions less what its conversions are still likely to be
+            worth (the zero-sales checks), spend above the average cost per
+            conversion, spend the problem touches, or budget a campaign could
+            still use; null with no money
         fix: {type: string, nullable: true}
         needs: {type: string, nullable: true, description: "What a not_checked check needs from the export"}
         why: {type: string, nullable: true}
@@ -23841,6 +23868,11 @@ components:
               properties:
                 id: {type: integer}
                 name: {type: string}
+                from: {type: string, enum: [request, export], description: "ppc_account_id, or the account the export names"}
+            export_accounts:
+              type: array
+              items: {type: string}
+              description: The Account and Customer ID values the export's rows name
             window:
               type: object
               properties:
@@ -23848,13 +23880,29 @@ components:
                 time_to: {type: string, nullable: true}
                 period: {type: string, nullable: true}
                 from_export: {type: boolean}
-                sales_may_still_arrive: {type: boolean, description: "The window ends within the last 7 days, in the account's time zone"}
+                time_zone: {type: string, description: The zone the dates were read in}
+                time_zone_from: {type: string, enum: [export_time_zone, prosper202]}
+                start: {type: integer, nullable: true, description: The first second read, unix time}
+                end: {type: integer, nullable: true, description: The last second read, unix time}
+                sales_arrived_share: {type: number, description: "The share of the window's sales expected in by now, by the source's click-to-sale delay"}
+                delay_basis:
+                  type: string
+                  enum: [measured, blended, account, preset]
+                  description: "Whose delay: the source's measured lags (blended: leaning on the account's), the account's (every source's), or an assumed one (too few sales measured)"
+                delay_median_days: {type: number, description: Days from click to half the sales on that delay}
+                sales_may_still_arrive: {type: boolean, description: sales_arrived_share is under 0.95}
+            clicks:
+              type: object
+              properties:
+                google: {type: number, nullable: true, description: The export's clicks where its totals come from}
+                prosper202: {type: integer, description: "Prosper202's clicks from the source (and account) over the window"}
             keywords:
               type: object
               properties:
                 matched: {type: integer}
                 in_several_places: {type: integer}
                 too_few_clicks: {type: integer, description: Keywords matched by text on which Prosper202 saw under half of the clicks Google counted; they keep Google's count}
+                too_many_clicks: {type: integer, description: Keywords matched by text on which Prosper202 saw over one and a half times the clicks Google counted (other accounts' or other traffic's); they keep Google's count}
                 not_found: {type: integer}
                 matched_spend_share: {type: number}
                 not_found_by_spend:
@@ -23881,6 +23929,7 @@ components:
                 prosper202_total: {type: integer}
                 prosper202_revenue: {type: number}
                 revenue_currency: {type: string}
+                revenue_currency_matches: {type: boolean, description: "Whether Prosper202's revenue is in the answer's currency; when not, conversion value is Google's throughout"}
             search_terms: {type: string, enum: [google]}
             judged_on:
               type: object

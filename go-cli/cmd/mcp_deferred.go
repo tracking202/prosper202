@@ -357,7 +357,7 @@ var mcpDeferredToolSpecs = []mcpToolSpec{
 	{Name: "report_account_health", Command: []string{"report", "account-health"}, Title: "Check a Google Ads account export for waste and setup problems", Kind: mcpRead,
 		Omit:     []string{"file"},
 		Required: []string{"export"},
-		Note:     "Pass the export's text. With ppc_network_id the waste checks use the sales Prosper202 tracked from that source. fix_list lists the fixes, biggest first.",
+		Note:     "Pass the export's text. With ppc_network_id the waste checks use the sales Prosper202 tracked from that source (the account the export names, else every account; export_time_zone is the Google Ads account's zone). A row with spend and no sales is flagged only beyond chance at the others' rate; its money is likely_waste. fix_list lists the fixes, biggest first.",
 		Words:    []string{"google ads audit", "account health", "audit my ad account", "wasted ad spend", "negative keywords", "match types", "quality score"}},
 	// Overview › Late Sales: the recent days' sales still to come, by traffic source.
 	{Name: "report_late_sales", Command: []string{"report", "late-sales"}, Title: "Sales still to come", Kind: mcpRead, Omit: append([]string{"by-source"}, rareFilters...),

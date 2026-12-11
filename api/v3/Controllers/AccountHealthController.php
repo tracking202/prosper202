@@ -14,6 +14,7 @@ use Prosper202\AccountHealth\AccountExport;
 use Prosper202\AccountHealth\ExportReader;
 use Prosper202\AccountHealth\HealthCheck;
 use Prosper202\AccountHealth\TrackedSales;
+use Prosper202\Report\AccountZone;
 
 /**
  * POST /reports/account-health: a Google Ads account export (the campaign,
@@ -24,7 +25,9 @@ use Prosper202\AccountHealth\TrackedSales;
  * With ppc_network_id, the waste checks judge spend on the sales Prosper202
  * tracked from that traffic source over the export's dates, not on Google's
  * conversion count, and one more check compares the two (TrackedSales says
- * what is matched to what).
+ * what is matched to what). The sales are read for the source account the
+ * export names (its Account or Customer ID column) when ppc_account_id is
+ * not given, and over the export's dates in export_time_zone when given.
  */
 final class AccountHealthController
 {
@@ -43,7 +46,7 @@ final class AccountHealthController
     /** Pages of Prosper202's utm_campaign report read. */
     public const int CAMPAIGN_PAGES = 4;
 
-    private const array KEYS = ['export', 'ppc_network_id', 'ppc_account_id', 'time_from', 'time_to', 'period'];
+    private const array KEYS = ['export', 'ppc_network_id', 'ppc_account_id', 'time_from', 'time_to', 'period', 'export_time_zone'];
 
     private const array WINDOW = ['time_from', 'time_to', 'period'];
 
@@ -93,6 +96,19 @@ final class AccountHealthController
                 $errors[$field] = 'applies with ppc_network_id only: the dates Prosper202 reads that traffic source\'s sales for';
             }
         }
+        $exportZone = null;
+        if (array_key_exists('export_time_zone', $payload)) {
+            $z = $payload['export_time_zone'];
+            if (!is_string($z) || !AccountZone::isZone($z)) {
+                $errors['export_time_zone'] = 'must be a time zone name, as the Google Ads account\'s settings name it (America/New_York, Europe/Berlin)';
+            } elseif (!array_key_exists('ppc_network_id', $payload)) {
+                $errors['export_time_zone'] = 'applies with ppc_network_id only: the zone the export\'s dates are read in for that source\'s sales';
+            } elseif (array_key_exists('period', $payload)) {
+                $errors['export_time_zone'] = 'applies to dates, not to period: give time_from and time_to, or neither to use the export\'s';
+            } else {
+                $exportZone = $z;
+            }
+        }
         PayloadKeys::refuse($errors);
         /** @var string $export */
 
@@ -108,14 +124,16 @@ final class AccountHealthController
                     . '); check reports in one currency at a time',
             ]);
         }
+
+        $window = $network === null ? null : self::trackedWindow($d, $payload);
         $reports = $this->reports ?? new ReportsController($this->db, $this->userId);
-        $gap = null;
-        $tracked = $network === null ? null : $this->tracked($d, $reports, $network, $account, $payload, $gap);
         if (count($d->currencies) === 1) {
             [$currency, $from] = [$d->currencies[0], 'export'];
         } else {
             [$currency, $from] = [$reports->accountCurrency(), 'account'];
         }
+        $gap = null;
+        $tracked = $network === null ? null : $this->tracked($d, $reports, $network, $account, $window, $exportZone, $currency, $gap);
 
         return ['data' => HealthCheck::answer($d, $currency, $from, $tracked, $gap, ($tracked['window']['sales_may_still_arrive'] ?? false) === true)];
     }
@@ -124,11 +142,94 @@ final class AccountHealthController
      * Puts the traffic source's tracked sales in place of Google's counts
      * (TrackedSales) and answers what was matched.
      *
-     * @param array<string, mixed> $payload
+     * @param array{array<string, mixed>, bool} $window trackedWindow()'s answer
+     * @param string $currency the export's currency, or the account's where it names none
      * @param array<string, mixed>|null $gap set to TrackedSales::gapCheck()'s result
      * @return array<string, mixed>
      */
-    private function tracked(AccountExport $d, ReportsController $reports, int $network, ?int $account, array $payload, ?array &$gap): array
+    private function tracked(AccountExport $d, ReportsController $reports, int $network, ?int $account, array $window, ?string $exportZone, string $currency, ?array &$gap): array
+    {
+        [$window, $fromExport] = $window;
+        $source = $this->sourceName($network);
+        $accountFrom = $account === null ? null : 'request';
+        if ($account === null) {
+            $account = $this->accountTheExportNames($d, $network);
+            $accountFrom = $account === null ? null : 'export';
+        }
+        $accountName = $account === null ? null : $this->accountName($network, $account);
+
+        // The export's dates are the Google Ads account's days: read in its
+        // zone when given, else in Prosper202's, and handed on as instants.
+        $now = $this->now ?? time();
+        $prosperZone = $this->accountTimezone();
+        $zone = $exportZone ?? $prosperZone;
+        [$start, $end] = TimeBound::window($window, static fn (): string => $zone);
+        if (($window['period'] ?? '') !== '') {
+            [$periodStart, $periodEnd] = TimeBound::period($window['period'], static fn (): string => $prosperZone, $now);
+            $start = $start === null ? $periodStart : ($periodStart === null ? $start : max($start, $periodStart));
+            $end = $end === null ? $periodEnd : ($periodEnd === null ? $end : min($end, $periodEnd));
+        }
+        $scope = ['ppc_network_id' => (string) $network] + ($account === null ? [] : ['ppc_account_id' => (string) $account]);
+        $filters = ($start === null ? [] : ['time_from' => (string) $start])
+            + ($end === null ? [] : ['time_to' => (string) $end])
+            + $scope;
+
+        $summary = $reports->summary($filters);
+        [$keywords, $keywordsCut] = $this->rows($reports, $filters, 'keyword', self::KEYWORD_PAGES);
+        [$campaigns, $campaignsCut] = $this->rows($reports, $filters, 'utm_campaign', self::CAMPAIGN_PAGES);
+        $clean = static fn (string $s): string => (string) ResponseSanitizer::cleanVisitorString($s);
+        $revenueCurrency = (string) $summary['data']['currency'];
+        $sameCurrency = $revenueCurrency === $currency;
+        $matched = TrackedSales::apply($d, $keywords, $campaigns, $clean, $sameCurrency);
+        $clicks = (int) $summary['data']['total_clicks'];
+        $arrived = $reports->salesArrived($scope, $start, $end ?? $now, $clicks, $now);
+        $scopeName = $source . ($accountName === null ? '' : ' › ' . $accountName);
+        $gap = TrackedSales::gapCheck($matched, $source, ['share' => $arrived['share'], 'basis' => $arrived['basis']], $clicks, $scopeName);
+
+        return [
+            'traffic_source' => ['id' => $network, 'name' => $source],
+            'ppc_account' => $account === null ? null : ['id' => $account, 'name' => $accountName, 'from' => $accountFrom],
+            'export_accounts' => array_values(array_unique([...$d->accounts, ...$d->customerIds])),
+            'window' => [
+                'time_from' => $window['time_from'] ?? null,
+                'time_to' => $window['time_to'] ?? null,
+                'period' => $window['period'] ?? null,
+                'from_export' => $fromExport,
+                'time_zone' => $zone,
+                'time_zone_from' => $exportZone === null ? 'prosper202' : 'export_time_zone',
+                'start' => $start,
+                'end' => $end,
+                'sales_arrived_share' => round($arrived['share'], 4),
+                'delay_basis' => $arrived['basis'],
+                'delay_median_days' => round($arrived['median_days'], 2),
+                'sales_may_still_arrive' => $arrived['share'] < TrackedSales::ARRIVED_SHARE,
+            ],
+            'clicks' => ['google' => $matched['clicks']['export'], 'prosper202' => $clicks],
+            'keywords' => $matched['keywords'] + ['prosper202_rows' => count($keywords), 'truncated' => $keywordsCut],
+            'campaigns' => $matched['campaigns'] + ['prosper202_rows' => count($campaigns), 'truncated' => $campaignsCut],
+            'conversions' => [
+                'google' => $matched['google_conversions'],
+                'used' => $matched['conversions_used'],
+                'matched_google' => $matched['matched']['google_conversions'],
+                'matched_tracked' => $matched['matched']['tracked_conversions'],
+                'prosper202_total' => (int) $summary['data']['total_leads'],
+                'prosper202_revenue' => (float) $summary['data']['total_income'],
+                'revenue_currency' => $revenueCurrency,
+                'revenue_currency_matches' => $sameCurrency,
+            ],
+            'search_terms' => TrackedSales::GOOGLE,
+            'judged_on' => $matched['judged_on'],
+        ];
+    }
+
+    /**
+     * The window the source's sales are read over, and whether it is the
+     * export's own, after refusing an export that cannot be judged on them.
+     *
+     * @param array<string, mixed> $payload
+     * @return array{array<string, mixed>, bool}
+     */
+    private static function trackedWindow(AccountExport $d, array $payload): array
     {
         if (!isset($d->has['conv'])) {
             throw new ValidationException('Invalid export', [
@@ -141,72 +242,50 @@ final class AccountHealthController
             ]);
         }
         $window = array_intersect_key($payload, array_flip(self::WINDOW));
-        $fromExport = false;
-        if ($window === []) {
-            if ($d->range === null) {
-                throw new ValidationException('Missing time_from', [
-                    'time_from' => 'The export names no date range (its report titles carry none), so give the dates it covers: time_from and time_to (YYYY-MM-DD), or period',
-                ]);
-            }
-            $window = ['time_from' => $d->range['from'], 'time_to' => $d->range['to']];
-            $fromExport = true;
+        if ($window !== []) {
+            return [$window, false];
         }
-        $source = $this->sourceName($network);
-        $accountName = $account === null ? null : $this->accountName($network, $account);
-        $filters = $window + ['ppc_network_id' => (string) $network] + ($account === null ? [] : ['ppc_account_id' => (string) $account]);
+        if ($d->range === null) {
+            throw new ValidationException('Missing time_from', [
+                'time_from' => 'The export names no date range (its report titles carry none), so give the dates it covers: time_from and time_to (YYYY-MM-DD), or period',
+            ]);
+        }
 
-        $summary = $reports->summary($filters);
-        [$keywords, $keywordsCut] = $this->rows($reports, $filters, 'keyword', self::KEYWORD_PAGES);
-        [$campaigns, $campaignsCut] = $this->rows($reports, $filters, 'utm_campaign', self::CAMPAIGN_PAGES);
-        $clean = static fn (string $s): string => (string) ResponseSanitizer::cleanVisitorString($s);
-        $matched = TrackedSales::apply($d, $keywords, $campaigns, $clean);
-        $late = $this->salesMayStillArrive($window);
-        $gap = TrackedSales::gapCheck($matched, $late, $source);
-
-        return [
-            'traffic_source' => ['id' => $network, 'name' => $source],
-            'ppc_account' => $account === null ? null : ['id' => $account, 'name' => $accountName],
-            'window' => [
-                'time_from' => $window['time_from'] ?? null,
-                'time_to' => $window['time_to'] ?? null,
-                'period' => $window['period'] ?? null,
-                'from_export' => $fromExport,
-                'sales_may_still_arrive' => $late,
-            ],
-            'keywords' => $matched['keywords'] + ['prosper202_rows' => count($keywords), 'truncated' => $keywordsCut],
-            'campaigns' => $matched['campaigns'] + ['prosper202_rows' => count($campaigns), 'truncated' => $campaignsCut],
-            'conversions' => [
-                'google' => $matched['google_conversions'],
-                'used' => $matched['conversions_used'],
-                'matched_google' => $matched['matched']['google_conversions'],
-                'matched_tracked' => $matched['matched']['tracked_conversions'],
-                'prosper202_total' => (int) $summary['data']['total_leads'],
-                'prosper202_revenue' => (float) $summary['data']['total_income'],
-                'revenue_currency' => (string) $summary['data']['currency'],
-            ],
-            'search_terms' => TrackedSales::GOOGLE,
-            'judged_on' => $matched['judged_on'],
-        ];
+        return [['time_from' => $d->range['from'], 'time_to' => $d->range['to']], true];
     }
 
     /**
-     * Whether the window ends within TrackedSales::LATE_DAYS of now, so that
-     * sales of its last days may still be recorded. Its dates are read in
-     * the account's zone, as the reports read them.
-     *
-     * @param array<string, mixed> $window time_from, time_to and period, as given
+     * The source's one account that the export names, by its Account column
+     * (the account's name, compared without regard to case or spacing) or
+     * its Customer ID column (its digits found in the account's name); null
+     * when the export names none or more than one, or it matches none or
+     * several of the source's accounts.
      */
-    private function salesMayStillArrive(array $window): bool
+    private function accountTheExportNames(AccountExport $d, int $network): ?int
     {
-        $now = $this->now ?? time();
-        $zone = fn (): string => $this->accountTimezone();
-        [, $end] = TimeBound::window($window, $zone);
-        if (($window['period'] ?? '') !== '') {
-            [, $periodEnd] = TimeBound::period($window['period'], $zone, $now);
-            $end = $end === null ? $periodEnd : ($periodEnd === null ? $end : min($end, $periodEnd));
+        $norm = static fn (string $n): string => mb_strtolower(trim((string) preg_replace('/\s+/u', ' ', $n)), 'UTF-8');
+        $names = array_values(array_unique(array_filter(array_map($norm, $d->accounts), static fn (string $n): bool => $n !== '')));
+        $ids = array_values(array_unique(array_filter(
+            array_map(static fn (string $n): string => (string) preg_replace('/[^0-9]/', '', $n), $d->customerIds),
+            static fn (string $n): bool => strlen($n) >= 6
+        )));
+        if (count($names) > 1 || count($ids) > 1 || ($names === [] && $ids === [])) {
+            return null;
+        }
+        $found = [];
+        foreach ($this->sources() as $s) {
+            if ($s['id'] !== $network) {
+                continue;
+            }
+            foreach ($s['accounts'] as $a) {
+                $digits = (string) preg_replace('/[^0-9]/', '', $a['name']);
+                if (($names !== [] && $norm($a['name']) === $names[0]) || ($ids !== [] && str_contains($digits, $ids[0]))) {
+                    $found[$a['id']] = true;
+                }
+            }
         }
 
-        return $end === null || $end > $now - TrackedSales::LATE_DAYS * 86400;
+        return count($found) === 1 ? (int) array_key_first($found) : null;
     }
 
     /**

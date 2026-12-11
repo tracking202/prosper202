@@ -1559,6 +1559,20 @@ campaign cost or conversion count when the clicks and the other amount
 match. Explicit zeros count as reported figures. Incomplete account totals
 and any cost per conversion that depends on them are returned as `null`.
 
+The checks for spend with no conversions (`kw-waste`, `st-waste`,
+`camp-zero`) compare each row with the rows counted the same way. A
+keyword that spent $250 with none where the others sell one per $100 is not
+waste on its own: among 200 keywords that all sell alike, about 16 have none
+by chance. A row is flagged only when its chance of no sales at the others'
+rate, given its spend, is small enough to pass Benjamini-Hochberg at a 5%
+false discovery rate across every row tested, so among rows that all sell
+alike at most about 5% of exports show one flagged (measured by seeded
+simulation in `ZeroSalesTest`). A flagged row's `money` (`money_kind`
+`likely_waste`) is its spend less what its sales are still likely to be worth
+at the others' rate, shrunk toward the average by how much the rows' sales
+vary (empirical Bayes), so it is under the row's spend; each item says how
+many sales were expected.
+
 With `ppc_network_id`, the waste checks (keywords and campaigns spending
 with no conversions, and campaigns paying far above the average) judge spend
 on the sales Prosper202 tracked from that source, not on Google's count. A
@@ -1566,28 +1580,50 @@ keyword takes the sales of Prosper202's keyword of the same text when that
 text is on one row of the export (a text in several ad groups keeps Google's
 count); a campaign takes those of the `utm_campaign` of the same name, or the
 sum of its keywords when every keyword that spent was matched. Either is
-matched only where Prosper202 saw at least half of the clicks Google counted
-on it: a keyword Prosper202 saw 1 of 400 clicks of keeps Google's count. The
-other checks keep Google's count, since Smart Bidding, conversion values and
-conversion actions are Google's own, and one more check, `tracked-gap`,
-fails when Prosper202 tracked under half of Google's conversions on the rows
-matched and says when the dates end within the last 7 days (in the account's
-time zone), when sales may still arrive. While either holds, a matched
-keyword or campaign with no sales tracked that Google counted conversions on
-is listed for review, not to pause, with both counts named (`0 tracked;
-Google counted 4`), and is left out of the paste list and of the money spent
-with no conversions. Search terms keep Google's count. The sales are read over the dates in the export's report titles, or
-`time_from` and `time_to` (or `period`); `ppc_account_id` narrows them to one
-of the source's accounts. `data.tracked` says what was matched, and each
-scored check's `judged_on` (`google`, `prosper202` or `mixed`) whose count it
-used.
+matched only where Prosper202 saw between half and one and a half times the
+clicks Google counted on it: a keyword Prosper202 saw 1 of 400 clicks of
+keeps Google's count, and so does one it saw three times Google's clicks on,
+whose extra clicks (and sales) are another account's or another source's. A
+matched row is expected sales on the share of its clicks Prosper202 saw: a
+keyword whose clicks were 55% tracked is expected 55% of the sales its spend
+would bring, so a tracking gap is not called waste. The other checks keep
+Google's count, since Smart Bidding, conversion values and conversion
+actions are Google's own; search terms keep it too. One more check,
+`tracked-gap`, fails when Prosper202's clicks from the source are over one
+and a half times the export's (the source covers more than this account:
+choose its account), or when its tracked sales on the rows matched are under
+half or over twice Google's conversions; it warns when its clicks are under
+half the export's (traffic the tracking link does not reach), and when under
+95% of the dates' sales are expected in by now by the source's click-to-sale
+delay, the curve `GET /reports/late-sales` measures (an assumed delay when
+too few sales are measured; `tracked.window.sales_arrived_share` and
+`delay_basis`). While the tracked count may be short (under half of
+Google's, or under 95% of the dates' sales in by now), a matched keyword or
+campaign with no sales tracked that Google counted conversions on is listed
+for review, not to pause, with both counts named (`0 tracked; Google
+counted 4`), and is left out of the paste list and of the money.
+
+The sales are read over the dates in the export's report titles, or
+`time_from` and `time_to` (or `period`). Google Ads reports each day in the
+Google Ads account's time zone: give it as `export_time_zone` (an IANA name)
+and the dates are read in it; otherwise they are read in the Prosper202
+account's zone, and `tracked.window.time_zone_from` says `prosper202`.
+`ppc_account_id` narrows the sales to one of the source's accounts; without
+it, the account the export names in its Account or Customer ID column is
+read when it is one of the source's (`tracked.ppc_account.from` is
+`export`), and every account otherwise. Prosper202's revenue in another
+currency than the export's never stands for Google's conversion value
+(`tracked.conversions.revenue_currency_matches`). `data.tracked` says what
+was matched, and each scored check's `judged_on` (`google`, `prosper202` or
+`mixed`) whose count it used.
 
 The route asks the `reports` read scope and `access_to_campaign_data`, stores
 nothing and changes nothing in Google Ads; it is not stageable and takes no
 `dry_run`. A malformed field, an unknown key, a source or account that is not
 the account's, an export with no Conversions or Clicks column when a source is named, an
-export of more than 25,000 rows, or an export with no dates and none given is
-a `422` naming the field. Servers
+export of more than 25,000 rows or in more than one currency, an
+`export_time_zone` without a source or with `period`, or an export with no
+dates and none given is a `422` naming the field. Servers
 that serve it list `features.account_health` in `/capabilities` (1.9.81 and
 later).
 

@@ -184,10 +184,19 @@ final class AccountHealthIntegrationTest extends TestCase
 
         self::assertSame(['id' => self::$ids['google'], 'name' => 'Google Ads'], $t['traffic_source']);
         self::assertNull($t['ppc_account']);
-        self::assertSame(['time_from' => '2026-11-01', 'time_to' => '2026-11-30', 'period' => null, 'from_export' => true, 'sales_may_still_arrive' => false], $t['window']);
+        self::assertSame([
+            'time_from' => '2026-11-01', 'time_to' => '2026-11-30', 'period' => null, 'from_export' => true,
+            'time_zone' => 'UTC', 'time_zone_from' => 'prosper202', 'start' => self::utc('2026-11-01 00:00:00'), 'end' => self::utc('2026-11-30 23:59:59'),
+            'sales_arrived_share' => 1.0, 'delay_basis' => 'preset',
+        ], array_diff_key($t['window'], ['delay_median_days' => 0, 'sales_may_still_arrive' => 0]));
+        self::assertFalse($t['window']['sales_may_still_arrive'], 'the 30 days\' delay window ended before the clicks');
+        self::assertSame(['google' => 40.0, 'prosper202' => 24], $t['clicks'], 'this account\'s source clicks in the window, on both its accounts');
+        self::assertSame([], $t['export_accounts']);
+        self::assertTrue($t['conversions']['revenue_currency_matches']);
         self::assertSame(2, $t['keywords']['matched']);
         self::assertSame(2, $t['keywords']['in_several_places']);
         self::assertSame(0, $t['keywords']['too_few_clicks']);
+        self::assertSame(0, $t['keywords']['too_many_clicks']);
         self::assertSame(1, $t['keywords']['not_found'], 'gutter guards: no click');
         self::assertSame(3, $t['keywords']['prosper202_rows']);
         self::assertFalse($t['keywords']['truncated']);
@@ -202,9 +211,10 @@ final class AccountHealthIntegrationTest extends TestCase
 
         $byId = array_column($answer['checks'], null, 'id');
         self::assertSame('mixed', $byId['kw-waste']['judged_on']);
-        // The waste checks' average is the tracked 140 / 4 = $35.00; the
-        // check on Google's own conversion tracking reads Google's 140 / 10.
-        self::assertStringContainsString('($35.00)', $byId['kw-waste']['evidence']);
+        // [roof leak]'s 0 tracked on $50 against Google's rate elsewhere is
+        // no more than chance across the keywords; the check on Google's own
+        // conversion tracking reads Google's 140 / 10.
+        self::assertSame('pass', $byId['kw-waste']['status'], (string) $byId['kw-waste']['evidence']);
         self::assertSame('google', $byId['conv-any']['judged_on']);
         self::assertStringContainsString('$14.00 each', $byId['conv-any']['evidence']);
         self::assertSame(140.0, $answer['totals']['cost']);
@@ -217,9 +227,9 @@ final class AccountHealthIntegrationTest extends TestCase
     /**
      * The controller hands "the dates end this week" to the waste checks:
      * [roof leak] spent $400 with Google's 4 conversions and none of the 9
-     * clicks Prosper202 saw sold. Read on 20 December it is to pause; on 3
-     * December, when sales of the window's last days may still arrive, it is
-     * to review, with both counts named.
+     * clicks Prosper202 saw sold. Read on 20 December it is to pause; on 16
+     * November, a day after the clicks, when most of their sales are still
+     * expected to arrive, it is to review, with both counts named.
      */
     public function testAKeywordGoogleCreditsIsToReviewWhileSalesMayStillArrive(): void
     {
@@ -239,11 +249,11 @@ final class AccountHealthIntegrationTest extends TestCase
 
         $settled = $kwWaste('2026-12-20 00:00:00');
         self::assertSame('fix', $settled['status']);
-        self::assertSame(['[roof leak] (exact): $400, Roof > Leak'], $settled['items']);
+        self::assertSame(['[roof leak] (exact): $400, 0 conversions where 63.2 were expected, Roof > Leak'], $settled['items']);
 
-        $late = $kwWaste('2026-12-03 00:00:00');
+        $late = $kwWaste('2026-11-16 12:00:00');
         self::assertSame('review', $late['status']);
-        self::assertSame(['[roof leak] (exact): $400, Roof > Leak (review first: 0 tracked; Google counted 4)'], $late['items']);
+        self::assertSame(['[roof leak] (exact): $400, 0 conversions where 63.2 were expected, Roof > Leak (review first: 0 tracked; Google counted 4)'], $late['items']);
         self::assertNull($late['copy']);
         self::assertStringContainsString('may still arrive', (string) $late['fix']);
     }
@@ -254,33 +264,80 @@ final class AccountHealthIntegrationTest extends TestCase
     }
 
     /**
-     * Whether the dates end too recently for every sale to be in is read
-     * with the window's last day in the account's zone, as the reports read
-     * it (CLAUDE.md #29): 30 November ends 14 hours earlier at UTC+14.
+     * Whether the dates' sales can all be in is read from the share of
+     * their clicks' sales the click-to-sale delay expects by now (the late
+     * sales curve; with no sales measured, its assumed 'days' delay): a day
+     * after the clicks most are still to come, three weeks after all are.
      */
-    public function testWhetherSalesMayStillArriveIsReadInTheAccountsZone(): void
+    public function testWhetherSalesMayStillArriveFollowsTheClickToSaleDelay(): void
     {
-        $now = self::utc('2026-12-07 22:59:59');
-        $late = static fn (): bool => (new AccountHealthController(self::$db, self::USER, null, $now))
-            ->check(['export' => self::EXPORT, 'ppc_network_id' => self::$ids['google']])['data']['tracked']['window']['sales_may_still_arrive'];
+        $window = static fn (string $now): array => (new AccountHealthController(self::$db, self::USER, null, self::utc($now)))
+            ->check(['export' => self::EXPORT, 'ppc_network_id' => self::$ids['google']])['data']['tracked']['window'];
 
-        self::assertTrue($late(), 'at UTC, 30 November ended 23 hours under 7 days ago');
-        self::q("UPDATE 202_users SET user_timezone = 'Pacific/Kiritimati' WHERE user_id = " . self::USER);
-        try {
-            self::assertFalse($late(), 'at UTC+14 it ended 13 hours over 7 days ago');
-        } finally {
-            self::q("UPDATE 202_users SET user_timezone = 'UTC' WHERE user_id = " . self::USER);
-        }
-        $period = (new AccountHealthController(self::$db, self::USER, null, $now))
-            ->check(['export' => self::EXPORT, 'ppc_network_id' => self::$ids['google'], 'period' => 'lastmonth'])['data']['tracked']['window'];
-        self::assertTrue($period['sales_may_still_arrive'], 'last month ended a week ago');
+        $dayAfter = $window('2026-11-16 12:00:00');
+        self::assertTrue($dayAfter['sales_may_still_arrive']);
+        self::assertSame('preset', $dayAfter['delay_basis'], 'no sale of this source has a 30-day history yet');
+        self::assertLessThan(0.95, $dayAfter['sales_arrived_share']);
+        self::assertGreaterThan(0.0, $dayAfter['sales_arrived_share']);
+        self::assertFalse($window('2026-12-07 12:00:00')['sales_may_still_arrive']);
+    }
+
+    /**
+     * The export's dates are the Google Ads account's days: with
+     * export_time_zone they are read in that zone, and Prosper202's clicks
+     * are counted over those instants.
+     */
+    public function testTheExportsDatesAreReadInItsZone(): void
+    {
+        $w = (new AccountHealthController(self::$db, self::USER, null, self::utc('2026-12-20 00:00:00')))
+            ->check(['export' => self::EXPORT, 'ppc_network_id' => self::$ids['google'], 'export_time_zone' => 'Pacific/Kiritimati'])['data']['tracked']['window'];
+
+        self::assertSame(['Pacific/Kiritimati', 'export_time_zone'], [$w['time_zone'], $w['time_zone_from']]);
+        self::assertSame(self::utc('2026-10-31 10:00:00'), $w['start']);
+        self::assertSame(self::utc('2026-11-30 09:59:59'), $w['end']);
+    }
+
+    /**
+     * With no ppc_account_id, the account the export names (its Account
+     * column) is the one whose sales are read: Second's 9 sales on roof
+     * repair, not Main's. A name that is none of the source's accounts
+     * leaves every account read.
+     */
+    public function testTheAccountTheExportNamesIsTheOneRead(): void
+    {
+        $named = static fn (string $account): array => (new AccountHealthController(self::$db, self::USER))->check([
+            'export' => str_replace("Campaign,Ad group,", "Account,Campaign,Ad group,", preg_replace('/^(Roof|Gutters),/m', "$account,$1,", self::EXPORT)),
+            'ppc_network_id' => self::$ids['google'],
+        ])['data']['tracked'];
+
+        $second = $named(' second ');
+        self::assertSame(['id' => self::$ids['second'], 'name' => 'Second', 'from' => 'export'], $second['ppc_account']);
+        self::assertSame(['second'], $second['export_accounts']);
+        self::assertSame(9, $second['conversions']['prosper202_total']);
+        self::assertSame(9, $second['clicks']['prosper202']);
+
+        $other = $named('Brand');
+        self::assertNull($other['ppc_account']);
+        self::assertSame(10, $other['conversions']['prosper202_total']);
+    }
+
+    /** Revenue in another currency than the export's never stands for Google's conversion value, and the answer says so. */
+    public function testRevenueInAnotherCurrencyIsSaidAndNotUsed(): void
+    {
+        $t = (new AccountHealthController(self::$db, self::USER))->check([
+            'export' => str_replace(',Cost,Conversions', ',Cost (EUR),Conversions', self::EXPORT),
+            'ppc_network_id' => self::$ids['google'],
+        ])['data'];
+        self::assertSame('EUR', $t['currency']);
+        self::assertFalse($t['tracked']['conversions']['revenue_currency_matches']);
+        self::assertSame('USD', $t['tracked']['conversions']['revenue_currency']);
     }
 
     public function testOneAccountAndOtherDatesNarrowTheSales(): void
     {
         $controller = new AccountHealthController(self::$db, self::USER);
         $main = $controller->check(['export' => self::EXPORT, 'ppc_network_id' => self::$ids['google'], 'ppc_account_id' => self::$ids['main']])['data']['tracked'];
-        self::assertSame(['id' => self::$ids['main'], 'name' => 'Main'], $main['ppc_account']);
+        self::assertSame(['id' => self::$ids['main'], 'name' => 'Main', 'from' => 'request'], $main['ppc_account']);
         self::assertSame(1, $main['conversions']['prosper202_total'], 'roof repair\'s sales are on the second account');
 
         $december = $controller->check(['export' => self::EXPORT, 'ppc_network_id' => self::$ids['google'], 'time_from' => '2026-12-01', 'time_to' => '2026-12-01'])['data']['tracked'];

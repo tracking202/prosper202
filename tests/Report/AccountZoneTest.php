@@ -71,6 +71,7 @@ final class AccountZoneTest extends TestCase
             '202-config/install.php' => 'the installer\'s option list, for an install with no zone yet',
             '202-account/account.php' => 'Personal settings\' option list, with the account\'s own zone added',
             'tracking202/update/subids.php' => 'Update Subids\' time zone option list, with the account\'s own zone added; the post is checked with isZone()',
+            'tracking202/analyze/account_health.php' => 'Account Health\'s Google Ads zone option list, with a posted zone kept; POST /reports/account-health checks export_time_zone with isZone()',
         ];
         $found = [];
         $files = SourceScan::phpFiles();

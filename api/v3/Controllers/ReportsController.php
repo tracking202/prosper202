@@ -2070,6 +2070,53 @@ class ReportsController
     }
 
     /**
+     * The share of the sales of the clicks of [$from, $to] that the
+     * filters' traffic source is expected to have in by $now, from its
+     * click-to-sale delay as GET /reports/late-sales measures it (its own
+     * lags leaning on the account's, which lean on the `days` preset): the
+     * curve at each recent hour's clicks' age, weighted by the clicks, and
+     * clicks older than the horizon all in. 1 for a window with no clicks.
+     *
+     * @param array<string, mixed> $filters report filters, without the window
+     * @param int $clicks the window's clicks under the filters
+     * @return array{share: float, basis: string, median_days: float, horizon_days: int}
+     */
+    public function salesArrived(array $filters, ?int $from, int $to, int $clicks, ?int $now = null): array
+    {
+        ReportFilter::rejectUnknown($filters, ReportFilter::filterNames());
+        $now ??= time();
+        $horizon = 30;
+        $cohortTo = $now - $horizon * 86400;
+        $cohortFrom = $cohortTo - 90 * 86400;
+        $own = [];
+        foreach ($this->lateSalesLags($filters, $cohortFrom, $cohortTo, $horizon) as $row) {
+            if ($row['bucket'] >= 0) {
+                $own[$row['bucket']] = ($own[$row['bucket']] ?? 0) + $row['sales'];
+            }
+        }
+        $all = [];
+        foreach ($this->lateSalesLags(array_diff_key($filters, array_flip(['ppc_network_id', 'ppc_account_id'])), $cohortFrom, $cohortTo, $horizon) as $row) {
+            if ($row['bucket'] >= 0) {
+                $all[$row['bucket']] = ($all[$row['bucket']] ?? 0) + $row['sales'];
+            }
+        }
+        [$curve, $basis] = LateSalesEstimate::curveFor($own, $all, $horizon, 'days');
+        $describe = ['basis' => $basis, 'median_days' => $curve->daysTo(0.5), 'horizon_days' => $horizon];
+        $to = min($to, $now);
+        $recentFrom = max($from ?? 0, $now - $horizon * 86400);
+        if ($clicks <= 0 || $recentFrom > $to) {
+            return ['share' => 1.0] + $describe;
+        }
+        $hours = [];
+        foreach ($this->lateSalesHours($filters, $recentFrom, $to, $this->accountTimezone()) as $row) {
+            $hours[] = [$row['hour'] * 3600, $row['clicks']];
+        }
+        $older = max(0, $clicks - array_sum(array_column($hours, 1)));
+
+        return ['share' => LateSalesEstimate::windowArrived($curve, $older, $hours, $now)] + $describe;
+    }
+
+    /**
      * The clicks of [$from, $to] by traffic source, account day and UTC
      * hour: when in each day they came, which is how much of their sales
      * can be in.

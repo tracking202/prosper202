@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Api\V3;
 
 use Api\V3\Controllers\AccountHealthController;
+use Api\V3\Controllers\ReportsController;
 use Api\V3\Exception\ValidationException;
 use Prosper202\AccountHealth\ExportReader;
 use PHPUnit\Framework\TestCase;
@@ -121,6 +122,11 @@ final class AccountHealthControllerTest extends TestCase
             'export',
             'multiple currencies (CAD, EUR)',
         ];
+        yield 'zone that is not one' => [['export' => self::EXPORT, 'ppc_network_id' => 3, 'export_time_zone' => '+05:30'], 'export_time_zone', 'a time zone name'];
+        yield 'zone not as text' => [['export' => self::EXPORT, 'ppc_network_id' => 3, 'export_time_zone' => 5], 'export_time_zone', 'a time zone name'];
+        yield 'zone without a source' => [['export' => self::EXPORT, 'export_time_zone' => 'America/New_York'], 'export_time_zone', 'applies with ppc_network_id only'];
+        yield 'zone with a period' => [['export' => self::EXPORT, 'ppc_network_id' => 3, 'period' => 'last30', 'export_time_zone' => 'America/New_York'], 'export_time_zone', 'not to period'];
+        yield 'export in two currencies' => [['export' => "Campaign report\nCampaign,Currency code,Clicks,Cost,Conversions\nRoof,USD,10,50.00,1\nGutters,EUR,10,40.00,1\n"], 'export', 'multiple currencies (USD, EUR)'];
         yield 'export over the row cap' => [['export' => "Campaign,Keyword,Cost\n" . str_repeat("Roof,leak,1\n", ExportReader::MAX_ROWS + 1)], 'export', 'more than 25,000 rows'];
     }
 
@@ -1468,8 +1474,16 @@ final class AccountHealthControllerTest extends TestCase
         $db->whenQueryContainsReturnRows('MIN(received_at) AS oldest', [['n' => 0, 'oldest' => null]]);
         $campaigns = "Campaign,Clicks,Cost (EUR),Conversions\nCedar,12,30,2\nMaple,24,,\n";
         $keywords = "Campaign,Ad group,Keyword,Clicks,Conversions\nMaple,Desks,oak desk,24,4\n";
+        // The click-to-sale delay is read unbuffered, which the fake cannot
+        // answer: every sale of these dates is taken as in.
+        $reports = new class ($db, 1) extends ReportsController {
+            public function salesArrived(array $filters, ?int $from, int $to, int $clicks, ?int $now = null): array
+            {
+                return ['share' => 1.0, 'basis' => 'preset', 'median_days' => 0.0, 'horizon_days' => 30];
+            }
+        };
         foreach ([$campaigns . "\n" . $keywords, $keywords . "\n" . $campaigns] as $export) {
-            $answer = (new AccountHealthController($db, 1))->check([
+            $answer = (new AccountHealthController($db, 1, $reports))->check([
                 'export' => $export,
                 'ppc_network_id' => 3,
                 'time_from' => '2026-11-01',

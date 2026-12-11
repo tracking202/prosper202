@@ -36,4 +36,9 @@ final class ExportKeyword extends \stdClass
     public mixed $googleValue = null;
     public mixed $trackedConv = null;
     public mixed $trackedValue = null;
+    /** The share of the row's clicks whose sales its count covers (TrackedSales; 1 for Google's own). */
+    public mixed $cover = null;
+    public mixed $trackedCover = null;
+    /** Whose count conv holds now: TrackedSales::PROSPER202 or TrackedSales::GOOGLE. */
+    public mixed $countedBy = null;
 }

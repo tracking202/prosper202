@@ -10,13 +10,16 @@
  * page answers the post it was sent. Choosing the traffic source the
  * account's clicks were sent through judges the waste checks on the sales
  * Prosper202 tracked from it; the dates are the export's own unless given
- * under Advanced.
+ * under Advanced. A made-up sample export (SampleExport) can be checked
+ * before one's own is at hand, and a single traffic source named for
+ * Google is chosen for a first visit.
  */
 
 declare(strict_types=1);
 
 use Api\V3\Controllers\AccountHealthController;
 use Api\V3\Exception\ValidationException;
+use Prosper202\AccountHealth\SampleExport;
 use Prosper202\Http\PostedId;
 
 $rootPath = dirname(__DIR__, 2);
@@ -41,16 +44,38 @@ try {
     $sourcesFailed = true;
 }
 
-$posted = ['export' => '', 'ppc_network_id' => '', 'ppc_account_id' => '', 'time_from' => '', 'time_to' => ''];
+$posted = ['export' => '', 'ppc_network_id' => '', 'ppc_account_id' => '', 'time_from' => '', 'time_to' => '', 'export_time_zone' => ''];
 $fieldErrors = [];
 $report = null;
 $failed = false;
+$sample = false;
+$zones = DateTimeZone::listIdentifiers();
+$ownZone = (string) ($_SESSION['user_timezone'] ?? 'UTC');
+
+// A first visit: the one traffic source named for Google is the likely one.
+$preselected = null;
+if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'POST') {
+    $google = array_values(array_filter($sources, static fn (array $s): bool => preg_match('/\b(google|adwords)\b/i', $s['name']) === 1));
+    if (count($google) === 1) {
+        $preselected = $google[0];
+        $posted['ppc_network_id'] = (string) $google[0]['id'];
+    }
+}
 
 if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
     if ($_POST === [] && $_FILES === [] && (int) ($_SERVER['CONTENT_LENGTH'] ?? 0) > 0) {
         $fieldErrors[] = 'The export was larger than this server accepts in one form post. Paste fewer reports or a shorter date range, or ask your host to raise post_max_size.';
     } elseif (!AUTH::check_csrf_token()) {
         $fieldErrors[] = 'The form had expired. Paste the export again and check it.';
+    } elseif (($_POST['sample'] ?? null) === '1') {
+        // The made-up export, on its own conversion counts: no source's sales are its.
+        $sample = true;
+        try {
+            $report = $controller->check(['export' => SampleExport::TEXT])['data'];
+        } catch (\Throwable $failure) {
+            error_log('Analyze account health: the sample check failed: ' . $failure->getMessage());
+            $failed = true;
+        }
     } else {
         foreach (array_keys($posted) as $field) {
             if (!array_key_exists($field, $_POST)) {
@@ -99,7 +124,8 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
             }
             $payload[$field] = $id;
         }
-        foreach (['time_from', 'time_to'] as $field) {
+        // Sent as chosen: the API refuses a zone or dates without a source, and says so.
+        foreach (['export_time_zone', 'time_from', 'time_to'] as $field) {
             if ($posted[$field] !== '') {
                 $payload[$field] = $posted[$field];
             }
@@ -141,6 +167,17 @@ template_top('Account Health');
     </div>
 </div>
 
+<?php if ($report === null) { ?>
+    <form method="post" action="<?php echo $e($self); ?>" class="mb-3">
+        <input type="hidden" name="token" value="<?php echo $e($token); ?>">
+        <input type="hidden" name="sample" value="1">
+        <p class="mb-0">No export at hand? <button type="submit" class="btn btn-link p-0 align-baseline">Check a sample export</button> to see what the report looks like.</p>
+    </form>
+<?php } ?>
+<?php if ($sample && is_array($report)) {
+    echo p202_flash('info', 'This is a made-up roofing account\'s export, checked on its own conversion counts. Paste your own below to check yours.');
+} ?>
+
 <?php if ($fieldErrors !== []) {
     echo p202_flash('bad', 'The export was not checked. ' . implode(' ', $fieldErrors));
 } ?>
@@ -163,23 +200,24 @@ template_top('Account Health');
                 <option value="<?php echo (int) $source['id']; ?>"<?php echo $posted['ppc_network_id'] === (string) $source['id'] ? ' selected' : ''; ?>><?php echo $e($source['name']); ?></option>
             <?php } ?>
         </select>
-        <div class="form-text">The traffic source the account's clicks were sent through. Its keywords and utm_campaign values are matched to the export's by name.</div>
+        <div class="form-text">The traffic source the account's clicks were sent through. Its keywords and utm_campaign values are matched to the export's by name, and only where Prosper202 saw between half and one and a half times the clicks Google counted on them.<?php echo $preselected === null ? '' : ' ' . $e($preselected['name']) . ' is chosen because its name is Google\'s; choose Google\'s own count to judge on that instead.'; ?></div>
     </div>
     <?php // A set value is never folded out of sight.
-    $advancedSet = $posted['ppc_account_id'] !== '' || $posted['time_from'] !== '' || $posted['time_to'] !== ''; ?>
+    $advancedSet = $posted['ppc_account_id'] !== '' || $posted['time_from'] !== '' || $posted['time_to'] !== '' || $posted['export_time_zone'] !== ''; ?>
     <details class="p202-disclosure mb-3"<?php echo $advancedSet ? ' open' : ' data-p202-remember="health-advanced"'; ?>>
-        <summary>Advanced <span class="p202-disclosure__hint">one account, other dates</span></summary>
+        <summary>Advanced <span class="p202-disclosure__hint">one account, other dates, the export's time zone</span></summary>
         <div class="p202-disclosure__body">
             <div class="mb-3">
                 <label class="form-label" for="health-account">Only the traffic source account</label>
                 <select class="form-select" id="health-account" name="ppc_account_id">
-                    <option value="">All of its accounts</option>
+                    <option value="">The one the export names, else all of its accounts</option>
                     <?php foreach ($sources as $source) {
                         foreach ($source['accounts'] as $account) { ?>
                             <option value="<?php echo (int) $account['id']; ?>"<?php echo $posted['ppc_account_id'] === (string) $account['id'] ? ' selected' : ''; ?>><?php echo $e($source['name'] . ' › ' . $account['name']); ?></option>
                         <?php }
                     } ?>
                 </select>
+                <div class="form-text">An export with the Account or Customer ID column names its account, and that account's sales are read when it is one of the source's. Reading every account counts other accounts' clicks and sales on the same keywords.</div>
             </div>
             <div class="row g-3">
                 <div class="col-sm-6">
@@ -192,6 +230,19 @@ template_top('Account Health');
                 </div>
             </div>
             <div class="form-text">Empty uses the dates in the export's report titles.</div>
+            <div class="mt-3">
+                <label class="form-label" for="health-zone">The Google Ads account's time zone</label>
+                <select class="form-select" id="health-zone" name="export_time_zone">
+                    <option value="">The same as Prosper202's (<?php echo $e($ownZone); ?>)</option>
+                    <?php foreach ($zones as $zone) { ?>
+                        <option value="<?php echo $e($zone); ?>"<?php echo $posted['export_time_zone'] === $zone ? ' selected' : ''; ?>><?php echo $e($zone); ?></option>
+                    <?php } ?>
+                    <?php if ($posted['export_time_zone'] !== '' && !in_array($posted['export_time_zone'], $zones, true)) { ?>
+                        <option value="<?php echo $e($posted['export_time_zone']); ?>" selected><?php echo $e($posted['export_time_zone']); ?></option>
+                    <?php } ?>
+                </select>
+                <div class="form-text">Google Ads reports each day in the account's own zone (Admin › Account settings). Prosper202's sales are read over the same hours.</div>
+            </div>
         </div>
     </details>
     <button type="submit" class="btn btn-primary">Check account</button>
@@ -230,13 +281,21 @@ template_top('Account Health');
     <?php if (is_array($tracked)) {
         $k = $tracked['keywords'];
         $c = $tracked['campaigns']; ?>
-        <p>The waste checks (keywords and campaigns with no sales, and costly campaigns) are judged on <?php echo $e($tracked['traffic_source']['name']); ?>'s tracked sales<?php echo $tracked['ppc_account'] === null ? '' : ' (' . $e($tracked['ppc_account']['name']) . ')'; ?>:
+        <p>The waste checks (keywords and campaigns with no sales, and costly campaigns) are judged on <?php echo $e($tracked['traffic_source']['name']); ?>'s tracked sales<?php echo $tracked['ppc_account'] === null ? ', every account of it' : ' (' . $e($tracked['ppc_account']['name']) . ($tracked['ppc_account']['from'] === 'export' ? ', the account the export names' : '') . ')'; ?>:
             <?php echo $count($tracked['conversions']['used']); ?> conversions in place of Google's <?php echo $count($tracked['conversions']['google']); ?>. The other checks use Google's count, which its bidding learns from.
-            Keywords: <?php echo $count($k['matched']); ?> matched; <?php echo $count($k['in_several_places']); ?> in several places, <?php echo $count($k['too_few_clicks']); ?> with under half of Google's clicks in Prosper202 and <?php echo $count($k['not_found']); ?> not found keep Google's count.
+            Keywords: <?php echo $count($k['matched']); ?> matched; <?php echo $count($k['in_several_places']); ?> in several places, <?php echo $count($k['too_few_clicks']); ?> with under half of Google's clicks in Prosper202, <?php echo $count($k['too_many_clicks']); ?> with over one and a half times them and <?php echo $count($k['not_found']); ?> not found keep Google's count.
             Campaigns: <?php echo $count($c['matched_by_utm_campaign'] + $c['matched_by_keywords']); ?> matched, <?php echo $count($c['not_matched']); ?> not.
-            Search terms always use Google's count.</p>
+            Search terms always use Google's count.
+            A matched keyword is expected sales on the share of its clicks Prosper202 saw, and one is flagged only when its spend with none is more than chance across the keywords judged.</p>
+        <p class="form-text">Prosper202 counted <?php echo $count($tracked['clicks']['prosper202']); ?> clicks from this source over the export's dates, read in <?php echo $e($tracked['window']['time_zone']); ?><?php echo $tracked['window']['time_zone_from'] === 'prosper202' ? ' (Prosper202\'s zone; set the Google Ads account\'s under Advanced if it differs)' : ''; ?>; Google counted <?php echo $count($tracked['clicks']['google']); ?>.
+            <?php
+            if (!$tracked['conversions']['revenue_currency_matches']) {
+                echo "Prosper202's revenue is in " . $e($tracked['conversions']['revenue_currency']) . ", not the export's "
+                    . $e($report['currency']) . ", so conversion value is Google's throughout.";
+            }
+            ?></p>
         <?php if ($tracked['window']['sales_may_still_arrive']) { ?>
-            <p class="form-text">The dates end within the last week, so sales from those days may still arrive.</p>
+            <p class="form-text">About <?php echo $count(round($tracked['window']['sales_arrived_share'] * 100)); ?>% of these dates' sales are expected in by now (<?php echo $e(['preset' => 'by an assumed click-to-sale delay: too few sales measured', 'account' => 'by the click-to-sale delay of all of Prosper202\'s sales: too few of this source\'s'][$tracked['window']['delay_basis']] ?? 'by this source\'s measured click-to-sale delay'); ?>), so the rest may still arrive.</p>
         <?php } ?>
         <?php if ($k['not_found_by_spend'] !== []) { ?>
             <p class="form-text">Spending keywords Prosper202 saw no click on: <?php echo $e(implode(', ', $k['not_found_by_spend'])); ?>. Check that their final URLs carry the tracking link.</p>

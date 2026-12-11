@@ -415,6 +415,33 @@ final class LateSalesEstimateTest extends TestCase
         self::assertSame(1.0, LateSalesEstimate::arrived($curve, [], $now));
     }
 
+    /**
+     * curveFor() answers a source's curve as build() leans it: on nothing
+     * measured the preset, on a few of its own sales a blend with every
+     * source's, on many its own; and Account Health's share of a window's
+     * sales in counts the clicks before the recent hours as complete.
+     */
+    public function testCurveForLeansAsBuildDoesAndAWindowCountsItsOlderClicksAsIn(): void
+    {
+        [, $basis] = LateSalesEstimate::curveFor([], [], 30, 'days');
+        self::assertSame('preset', $basis);
+        [, $basis] = LateSalesEstimate::curveFor([], [0 => 40, 24 => 40], 30, 'days');
+        self::assertSame('account', $basis);
+        [, $basis] = LateSalesEstimate::curveFor([0 => 2, 24 => 1], [0 => 40, 24 => 40], 30, 'days');
+        self::assertSame('blended', $basis);
+        [, $basis] = LateSalesEstimate::curveFor([0 => 400, 24 => 400], [0 => 400, 24 => 400], 30, 'days');
+        self::assertSame('measured', $basis);
+
+        $curve = LagCurve::measured([0 => 1, 24 => 1], 5);
+        self::assertNotNull($curve);
+        $now = 100 * 3600;
+        $hours = [[$now - 11 * 3600, 100], [$now - 1200, 300]];
+        $recent = LateSalesEstimate::arrived($curve, $hours, $now);
+        self::assertEqualsWithDelta((600 + 400 * $recent) / 1000, LateSalesEstimate::windowArrived($curve, 600, $hours, $now), 1e-12);
+        self::assertSame(1.0, LateSalesEstimate::windowArrived($curve, 0, [], $now));
+        self::assertSame(1.0, LateSalesEstimate::windowArrived($curve, 50, [], $now));
+    }
+
     public function testRangesComeFromTheSummedMoments(): void
     {
         $answer = LateSalesEstimate::build([self::YESTERDAY, self::TODAY], [
