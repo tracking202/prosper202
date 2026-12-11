@@ -8821,6 +8821,10 @@ paths:
                         spend_7d:
                           type: number
                           nullable: true
+                          description: >-
+                            Spend over the report's last 7 days (to its settled
+                            day), the same week for every ad: 0 for an ad that
+                            stopped before it
                         sales_7d:
                           type: integer
                           nullable: true
@@ -8872,6 +8876,13 @@ paths:
                               type: integer
                               nullable: true
                               description: 0 when already over; null when beyond 90 days
+                            surely:
+                              type: boolean
+                              nullable: true
+                              description: >-
+                                When in_days is 0, whether even the high end of
+                                its last 7 days' sales (95%) would cost more than
+                                the target; null otherwise
                             earliest_in_days:
                               type: integer
                               nullable: true
@@ -8948,6 +8959,8 @@ paths:
                       spend_7d:
                         type: number
                         nullable: true
+                        description: >-
+                          Every ad's spend over the report's last 7 days
                       spend_tired_7d:
                         type: number
                         nullable: true

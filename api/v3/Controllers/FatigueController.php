@@ -1043,6 +1043,8 @@ final class FatigueController
             if ($a['crossIn'] !== null) {
                 $cross = [
                     'in_days' => $days($a['crossIn']),
+                    // Past it now: whether even the high end of its last 7 days' sales would cost more.
+                    'surely' => $a['crossIn'] === 0 ? (bool) $a['overSure'] : null,
                     'earliest_in_days' => $days($a['crossLo']),
                     'latest_in_days' => $days($a['crossHi']),
                     'date' => $date($a['crossDate']),

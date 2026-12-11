@@ -101,6 +101,60 @@ final class FatigueModelEdgeTest extends TestCase
         }
     }
 
+    public function testTheWeeksSpendIsTheReportsLastSevenDaysForEveryAd(): void
+    {
+        $live = self::ad('live', array_fill(0, 30, 20), 10.0);
+        // Ran the first ten days at 100 a day and stopped.
+        $stopped = self::ad('stopped', array_fill(0, 10, 20), 100.0);
+        foreach ([[], ['settled' => 127], ['settled' => 127, 'salesSettled' => 125]] as $opts) {
+            $m = self::analyze([$live, $stopped], $opts);
+            $by = array_column($m['ads'], null, 'name');
+            $case = json_encode($opts);
+            self::assertSame('off', $by['stopped']['status'], $case);
+            self::assertEqualsWithDelta(0.0, $by['stopped']['spend7'], 1e-9, "$case: none of its spend is this week's");
+            self::assertNull($by['stopped']['cpa7'], $case);
+            self::assertEqualsWithDelta(70.0, $by['live']['spend7'], 1e-9, $case);
+            self::assertEqualsWithDelta(70.0, $m['spend7'], 1e-9, "$case: the summary's week");
+        }
+        // An ad that ran on two of the week's days spent on two.
+        $gappy = self::ad('gappy', array_fill(0, 30, 20), 10.0);
+        foreach ($gappy['days'] as $j => $day) {
+            if ($day['d'] >= 123 && $day['d'] <= 127) {
+                $gappy['days'][$j]['impr'] = 0;
+                $gappy['days'][$j]['clicks'] = 0;
+                $gappy['days'][$j]['conv'] = 0;
+                $gappy['days'][$j]['spend'] = 0.0;
+            }
+        }
+        self::assertEqualsWithDelta(20.0, self::analyze([$gappy])['ads'][0]['spend7'], 1e-9);
+    }
+
+    public function testReadByAClicksValueTheSaleRateIsPulledTowardTheAccounts(): void
+    {
+        // The events are the sales: 1,000 clicks a day, one ad selling 40 of them, the other 10.
+        $high = self::ad('high', array_fill(0, 28, 40));
+        $low = self::ad('low', array_fill(0, 28, 10));
+        $m = self::analyze([$high, $low]);
+        $by = array_column($m['ads'], null, 'name');
+        $pooled = (28 * 50) / (2 * 28 * 1000);
+        foreach (['high' => 40, 'low' => 10] as $name => $daily) {
+            $e = 28 * $daily;
+            $x = 28 * 1000;
+            self::assertEqualsWithDelta((($e + 5) / ($x + 5 / $pooled)) / ($e / $x), $by[$name]['cvr'], 1e-12, $name);
+            self::assertEqualsWithDelta(10.0 / (1000 * $by[$name]['ctrNow'] * $by[$name]['cvr']), $by[$name]['cpaNow'], 1e-9);
+        }
+        self::assertLessThan(1.0, $by['high']['cvr'], 'pulled down toward the account');
+        self::assertGreaterThan(1.0, $by['low']['cvr'], 'pulled up toward the account');
+        // Read by the ledger's clicks, a sale per event is what is pulled, as before.
+        $clicks = FatigueModel::analyze(
+            ['ads' => [$high, $low], 'has_spend' => true, 'has_conv' => true, 'first' => 100, 'last' => 127],
+            ['events' => 'clicks']
+        );
+        foreach ($clicks['ads'] as $a) {
+            self::assertEqualsWithDelta(1.0, $a['cvr'], 1e-12, 'a sale per event, every event a sale');
+        }
+    }
+
     public function testNoCostIsNoTargetNotAZeroOne(): void
     {
         $steady = [20, 22, 19, 21, 20, 18, 22, 21, 20, 19, 21, 20, 22, 20];
