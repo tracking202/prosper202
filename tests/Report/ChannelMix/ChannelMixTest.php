@@ -26,17 +26,21 @@ final class ChannelMixTest extends TestCase
 
     public function testWithAMarginItMovesBudgetFromTheSourceBelowBreakEvenToTheOneAbove(): void
     {
-        $made = SyntheticWeeks::make(SyntheticWeeks::threeSources(), 104);
+        $made = SyntheticWeeks::make(SyntheticWeeks::fourSources(), 104, 8);
         $a = self::answer($made, ['margin' => 0.5]);
 
         self::assertSame('modelled', $a['state']);
         self::assertSame('revenue', $a['sales']['measure']);
         self::assertSame(2.0, $a['break_even']);
-        self::assertSame(['Google Ads', 'Meta', 'Newsletter sponsors'], array_column($a['channels'], 'name'));
-        [$google, $meta, $newsletter] = $a['channels'];
+        self::assertSame(['Google Ads', 'Bing', 'Meta', 'TikTok'], array_column($a['channels'], 'name'));
+        [$google, $bing, $meta, $tiktok] = $a['channels'];
         self::assertSame('pays_back', $google['verdict']);
         self::assertSame('below_break_even', $meta['verdict']);
-        self::assertContains($newsletter['verdict'], ['no_effect', 'unclear']);
+        foreach ($a['channels'] as $c) {
+            self::assertLessThan(ChannelMix::MOVES_WITH_R, $c['demand']['moves_with_sales']);
+            self::assertFalse($c['demand']['follows_sales']);
+            self::assertSame('observational', $c['evidence']);
+        }
 
         self::assertSame('move', $a['plan']['kind']);
         self::assertSame(['name' => 'Meta', 'ppc_network_id' => 5, 'kind' => 'source'], $a['plan']['from']);
@@ -45,7 +49,8 @@ final class ChannelMixTest extends TestCase
         $moved = $a['plan']['weekly_amount'];
         self::assertEqualsWithDelta($meta['weekly_spend'] - $moved, $meta['suggested_weekly_spend'], 0.02);
         self::assertEqualsWithDelta($google['weekly_spend'] + $moved, $google['suggested_weekly_spend'], 0.02);
-        self::assertSame($newsletter['weekly_spend'], $newsletter['suggested_weekly_spend']);
+        self::assertSame($bing['weekly_spend'], $bing['suggested_weekly_spend']);
+        self::assertSame($tiktok['weekly_spend'], $tiktok['suggested_weekly_spend']);
 
         // Credited is the clicks' own sales; the model's figure is what the spend added.
         self::assertEqualsWithDelta(array_sum($made['sources'][0]['revenue']), $google['tracked_sales'], 0.01);
@@ -54,6 +59,103 @@ final class ChannelMixTest extends TestCase
         self::assertEqualsWithDelta($a['sales']['total'], $a['sales']['from_media'] + $a['sales']['base'], 0.05);
         self::assertCount(104, $a['weekly']);
         self::assertSame(8, $a['fit']['holdout_weeks']);
+        self::assertStringContainsString('not from a test that held spend back', implode(' ', $a['notes']));
+    }
+
+    /**
+     * Google's spend makes most of the weeks' swings in sales (r about 0.9
+     * once trend and season are out): the weeks would read the same if its
+     * budget followed demand, so its return is not read as an effect, no
+     * budget goes to it, and the warning says so at the default 104 weeks,
+     * where a yearly season is fitted. Meta below break-even is still cut.
+     */
+    public function testASourceWhoseSpendMovesWithSalesIsNotGivenBudget(): void
+    {
+        $made = SyntheticWeeks::make(SyntheticWeeks::threeSources(), 104);
+        $a = self::answer($made, ['margin' => 0.5]);
+
+        self::assertSame('modelled', $a['state']);
+        self::assertTrue($a['fit']['seasonal']);
+        [$google, $meta, $newsletter] = $a['channels'];
+        self::assertGreaterThanOrEqual(ChannelMix::MOVES_WITH_R, $google['demand']['moves_with_sales']);
+        self::assertSame('moves_with_sales', $google['verdict']);
+        self::assertSame('correlational', $google['evidence']);
+        self::assertFalse($google['may_receive_budget']);
+        self::assertGreaterThan(2.0, $google['return']['low'], 'its figures are still shown');
+        self::assertSame('below_break_even', $meta['verdict']);
+        self::assertContains($newsletter['verdict'], ['no_effect', 'unclear']);
+
+        self::assertSame('cut', $a['plan']['kind']);
+        self::assertSame(['name' => 'Meta', 'ppc_network_id' => 5, 'kind' => 'source'], $a['plan']['from']);
+        self::assertNull($a['plan']['to']);
+        self::assertSame($google['weekly_spend'], $google['suggested_weekly_spend']);
+        $tracks = array_values(array_filter($a['warnings'], static fn (array $w): bool => $w['code'] === 'tracks_sales'));
+        self::assertCount(1, $tracks);
+        self::assertStringStartsWith('Google Ads', $tracks[0]['title']);
+    }
+
+    /**
+     * A source whose budget is set from demand and adds nothing to sales.
+     * Following last week's demand, the next week's spend is predicted by
+     * the sales before it, and every run reads follows_demand with a serious
+     * warning; following this week's (as spend bought per search does), it
+     * reads follows_demand or moves_with_sales. Either way it is never read
+     * as paying back and never given budget. Before these checks, following
+     * this week's demand it read pays_back and was grown in all 5 runs it
+     * could model, and following last week's it read near_break_even in all
+     * 7, for a source that adds nothing.
+     */
+    public function testASourceWhoseBudgetFollowsDemandIsNotReadAsPayingBack(): void
+    {
+        foreach (['lag', 'now'] as $follows) {
+            $modelled = 0;
+            for ($seed = 1000; $seed < 1008; $seed++) {
+                $made = MixSimulation::demand($seed, 104, $follows);
+                $a = self::answer($made, ['margin' => 0.5]);
+                if ($a['state'] !== 'modelled') {
+                    continue;
+                }
+                $modelled++;
+                $search = $a['channels'][0];
+                $codes = array_column($a['warnings'], 'code');
+                $at = "$follows, seed $seed: " . $search['verdict'];
+                self::assertTrue($a['fit']['seasonal'], $at);
+                if ($follows === 'lag') {
+                    self::assertSame('follows_demand', $search['verdict'], $at);
+                    self::assertTrue($search['demand']['follows_sales'], $at);
+                    self::assertGreaterThanOrEqual(ChannelMix::FOLLOWS_T, $search['demand']['follows_sales_t'], $at);
+                    self::assertContains('follows_demand', $codes, $at);
+                } else {
+                    self::assertContains($search['verdict'], ['follows_demand', 'moves_with_sales'], $at);
+                    self::assertNotEmpty(array_intersect(['follows_demand', 'tracks_sales'], $codes), $at);
+                }
+                self::assertSame('correlational', $search['evidence'], $at);
+                self::assertFalse($search['may_receive_budget'], $at);
+                self::assertNotSame('Search', $a['plan']['to']['name'] ?? null, $at);
+                self::assertNotSame('Search', $a['plan']['from']['name'] ?? null, $at);
+            }
+            self::assertGreaterThanOrEqual(5, $modelled, $follows);
+        }
+    }
+
+    /**
+     * The checks do not fire on a budget set apart from demand: a steady
+     * source that adds nothing is not read as following sales.
+     */
+    public function testASourceSetApartFromDemandIsNotFlagged(): void
+    {
+        $modelled = 0;
+        for ($seed = 1000; $seed < 1008; $seed++) {
+            $a = self::answer(MixSimulation::demand($seed, 104, 'none'), ['margin' => 0.5]);
+            if ($a['state'] !== 'modelled') {
+                continue;
+            }
+            $modelled++;
+            self::assertFalse($a['channels'][0]['demand']['follows_sales'], "seed $seed");
+            self::assertNotContains('follows_demand', array_column($a['warnings'], 'code'), "seed $seed");
+            self::assertNotSame('pays_back', $a['channels'][0]['verdict'], "seed $seed");
+        }
+        self::assertGreaterThanOrEqual(5, $modelled);
     }
 
     public function testWithoutAMarginTheVerdictIsOnlyWhetherThereIsAnEffect(): void
@@ -61,7 +163,7 @@ final class ChannelMixTest extends TestCase
         $a = self::answer(SyntheticWeeks::make(SyntheticWeeks::threeSources(), 104));
         self::assertNull($a['break_even']);
         foreach ($a['channels'] as $c) {
-            self::assertContains($c['verdict'], ['no_effect', 'unclear', 'clear']);
+            self::assertContains($c['verdict'], ['no_effect', 'unclear', 'clear', 'moves_with_sales', 'follows_demand']);
         }
         self::assertContains($a['plan']['kind'], ['move', 'none']);
     }
@@ -144,8 +246,43 @@ final class ChannelMixTest extends TestCase
             }
         }
         $a = self::answer($made);
-        self::assertSame(['asked' => 42, 'used' => 40, 'from' => '2024-12-02', 'to' => '2025-09-07'], $a['weeks']);
+        self::assertSame(['asked' => 42, 'used' => 40, 'held_back' => 0, 'from' => '2024-12-02', 'to' => '2025-09-07'],
+            $a['weeks']);
         self::assertStringContainsString('the 2 weeks before it had none', implode(' ', $a['notes']));
+    }
+
+    /**
+     * The last weeks still collecting sales are not weeks spend did little
+     * in: under 95% in, they are left out of the fit and the answer says so,
+     * while a source's spend a week now is still read from them.
+     */
+    public function testWeeksWhoseSalesAreStillComingInAreHeldBack(): void
+    {
+        $made = SyntheticWeeks::make(SyntheticWeeks::threeSources(), 60);
+        $full = self::answer($made, ['margin' => 0.5]);
+        $young = $made;
+        $young['weeks'][59]['arrived'] = 0.62;
+        $young['weeks'][58]['arrived'] = 0.9;
+        $young['weeks'][57]['arrived'] = 0.96;
+        // What the young weeks would show had the model read them: their sales so far.
+        $young['weeks'][59]['revenue'] *= 0.62;
+        $young['weeks'][58]['revenue'] *= 0.9;
+        $a = self::answer($young, ['margin' => 0.5]);
+
+        $to = (new \DateTimeImmutable($made['weeks'][57]['start']))->modify('+6 days')->format('Y-m-d');
+        self::assertSame(['asked' => 60, 'used' => 58, 'held_back' => 2, 'from' => '2024-12-02', 'to' => $to],
+            $a['weeks']);
+        self::assertCount(58, $a['weekly']);
+        self::assertStringContainsString('The last 2 weeks (from ' . $made['weeks'][58]['start'] . ') are left out',
+            implode(' ', $a['notes']));
+        self::assertStringContainsString('only about 62% to 90%', implode(' ', $a['notes']));
+        self::assertSame($full['channels'][0]['weekly_spend'], $a['channels'][0]['weekly_spend'],
+            'the spend a week now still reads the last weeks');
+        self::assertEqualsWithDelta(
+            array_sum(array_column(array_slice($made['weeks'], 0, 58), 'revenue')),
+            $a['sales']['total'],
+            0.05
+        );
     }
 
     public function testMoreSourcesThanItCanTellApartAreMergedIntoOther(): void

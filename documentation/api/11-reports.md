@@ -445,8 +445,22 @@ one, the last 104 unless `weeks` (20 to 156) says otherwise. Each week's total
 sales are modelled as base demand, a trend, a yearly season (from 52 weeks)
 and each traffic source's spend, carried over into later weeks and levelling
 off as it grows, with a return that is never below zero; the fit is ridge
-regression. The ranges come from reruns on resampled 4-week blocks, and each
-`low` to `high` holds in 8 of 10 of them.
+regression, its strength chosen by generalised cross-validation that counts
+the carry-over and levelling-off it fitted. Each `low` to `high` is an 80%
+range from a block wild bootstrap: the fit's residuals are flipped in sign a
+run of weeks at a time (2 to 13 weeks, as long as the weeks' own
+autocorrelation needs), so weeks that miss together stay together. On
+simulated weeks with autocorrelated noise and a known answer (a seeded test
+holds it), the range held the true return about 8 times in 10, and missed
+above it about as often as below.
+
+The last weeks whose sales are not 95% in yet are left out of the fit
+(`weeks.held_back`) and a note says so: a week's arrived share is read from
+the account's own delay from click to sale over the 120 days before the last
+60, as `GET /reports/late-sales` measures it, leaning on a 7-day curve while
+few sales have been measured. A week still collecting its sales would
+otherwise read as a weak week for whatever spent in it. Each source's
+`weekly_spend` still reads those weeks.
 
 A week's spend is its clicks' cost by traffic source, and its sales the
 revenue (or, with `sales=conversions` or no nonzero click revenue, the
@@ -466,7 +480,7 @@ no plan. `sales=conversions` remains available.
   "data": {
     "state": "modelled", "reason": null,
     "sales": {"measure": "revenue", "total": 1775305.28, "from_media": 1147178.66, "base": 628126.62, "media_share": 0.6462},
-    "weeks": {"asked": 104, "used": 104, "from": "2024-12-02", "to": "2026-11-29"},
+    "weeks": {"asked": 104, "used": 104, "held_back": 0, "from": "2024-12-02", "to": "2026-11-29"},
     "margin": 0.5, "break_even": 2,
     "channels": [
       {"ppc_network_id": 3, "name": "Google Ads", "kind": "source", "spend": 315366.69, "weekly_spend": 4752.65,
@@ -475,6 +489,8 @@ no plan. `sales=conversions` remains available.
        "contribution": {"low": 794248.81, "mid": 954291.9, "high": 1068901.54}, "estimated_share": 0.5375,
        "return": {"low": 2.5185, "mid": 3.026, "high": 3.3894}, "next_return": {"low": 2.0105, "mid": 2.1942, "high": 2.3418},
        "half_life_weeks": 0.6, "saturation": "some", "clear": true, "verdict": "pays_back",
+       "demand": {"checked": true, "follows_sales": false, "follows_sales_t": 0.42, "moves_with_sales": 0.31},
+       "evidence": "observational",
        "suggested_weekly_spend": 5099.26, "...": "..."},
       {"ppc_network_id": 5, "name": "Meta", "verdict": "below_break_even", "suggested_weekly_spend": 1964.12, "...": "..."}
     ],
@@ -498,8 +514,26 @@ no plan. `sales=conversions` remains available.
   reaches zero or the source spent in under 8 weeks or under 2% of all spend
   (a `little_spend` warning names it), `clear` otherwise. With a `margin` and revenue,
   `break_even` is 1 / margin, and a clear source is `pays_back`,
-  `below_break_even` or `near_break_even` by where its `next_return` range
+  `below_break_even` or `near_break_even` by where its `return` range
   sits against it.
+- `demand` asks whether a source's budget is set by demand, which a model of
+  weeks cannot tell from an effect. `follows_sales_t` is the Newey-West t of
+  last week's sales (trend and season taken out) in a regression of this
+  week's spend on it, the source's own last two weeks and the other sources'
+  spend; `follows_sales` when it is 2.5 or more in size, or 1.5 or more with
+  `moves_with_sales` 0.6 or more (null, and `checked` false, with too few
+  weeks). `moves_with_sales` is the correlation of spend and sales once trend
+  and season are out. A source that follows sales reads `follows_demand`; one
+  that moves with them (0.7 or more) reads `moves_with_sales` where it would
+  otherwise read as an effect. Neither is given budget, and one that follows
+  sales is not cut either; `below_break_even` stands, since demand can only
+  have raised its return. A source whose spend rises in the same week as
+  demand cannot be told from one that drives it, so a genuinely large source
+  can read `moves_with_sales` too: pausing it in some weeks or places
+  measures it.
+- `evidence` is `observational` for every source (read from how sales moved
+  with spend, not from a test), and `correlational` where its spend follows
+  or moves with sales.
 - `weekly_spend` is a source's spend a week now: the median of its last 4
   weeks, and 0 when it spent nothing last week. `average_weekly_spend` is its
   spend over all the weeks read, per week.
@@ -509,16 +543,17 @@ no plan. `sales=conversions` remains available.
   two sources' next $1 the same way and the better is at least 1.25 times the
   other. Otherwise `none`. Money leaves only a source that spends a week now,
   and goes only to one that spends a week now, spent in at least 8 weeks and at
-  least 2% of all spend, and has a return clearly above zero
-  (`may_receive_budget`, which is eligibility, not advice); `plan.ranking` compares those sources. A cut
+  least 2% of all spend, has a return clearly above zero, and whose spend
+  neither follows nor moves with sales (`may_receive_budget`, which is eligibility, not advice); `plan.ranking` compares those sources. A cut
   or a growth is 15% of the source's `weekly_spend`, and a move 15% of the
   smaller of the two. `suggested_weekly_spend` is each source's `weekly_spend`
   after the move.
 - `warnings` say what limits trust: few weeks, under a year (season and spend
   can't be told apart), many sources for the weeks, a source that spent too
   little to measure, two sources whose spend
-  moves together, spend that barely changes, a low fit, or spend that tracks
-  sales closely with no season to tell them apart.
+  moves together, spend that barely changes, a low fit, spend that follows
+  last week's sales (`follows_demand`), or spend that moves with sales week by
+  week (`tracks_sales`), whatever the season.
 - `other_currencies` (beside `data`) lists the weeks' revenue recorded in
   other currencies than the account's. The sales the model reads add those
   amounts as recorded, unconverted; Overview › Channel Mix and

@@ -231,6 +231,19 @@ final class LateSalesEstimate
     }
 
     /**
+     * An account's curve from its sales by days from click to sale, leaning
+     * on the $fallback preset by SHRINK sales (none measured: the preset).
+     *
+     * @param array<int, int> $buckets sales by whole days from click to sale
+     */
+    public static function accountCurve(array $buckets, int $horizonDays, string $fallback): LagCurve
+    {
+        $preset = LagCurve::preset($fallback, $horizonDays);
+
+        return self::shrunk(LagCurve::measured($buckets, $horizonDays), array_sum($buckets), $preset, 'preset')[0];
+    }
+
+    /**
      * One source's curve as build() makes it: its own measured lags leaning
      * on the account's (every source's), which lean on the preset, each by
      * SHRINK sales' worth. [curve, basis, own weight]; basis as describe()

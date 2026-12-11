@@ -2049,6 +2049,27 @@ class ReportsController
     }
 
     /**
+     * The account's delay from click to sale under the report filters, as
+     * GET /reports/late-sales measures it: on the converted clicks of the
+     * $history days before the last $horizon days, all traffic sources
+     * together, leaning on the `days` preset by LateSalesEstimate::SHRINK
+     * sales (none measured: the preset alone).
+     *
+     * @param array<string, mixed> $filters report filters, already checked
+     */
+    public function salesDelayCurve(array $filters, int $now, int $horizon, int $history): LagCurve
+    {
+        $to = $now - $horizon * 86400;
+        $lags = [];
+        foreach ($this->lateSalesLags($filters, $to - $history * 86400, $to, $horizon) as $row) {
+            if ($row['bucket'] >= 0) {
+                $lags[$row['bucket']] = ($lags[$row['bucket']] ?? 0) + $row['sales'];
+            }
+        }
+        return LateSalesEstimate::accountCurve($lags, $horizon, 'days');
+    }
+
+    /**
      * The clicks of [$from, $to] by traffic source, account day and UTC
      * hour: when in each day they came, which is how much of their sales
      * can be in.

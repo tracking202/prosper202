@@ -9943,8 +9943,16 @@ paths:
         returns never below zero. For each traffic source, the sales its
         spend adds through whichever clicks, beside the sales its own clicks
         are credited with; what $1 returns on average and what the next 10%
-        of spend returns, each with the range in 8 of 10 reruns on resampled
-        weeks; and the one budget move the model can stand behind, if any.
+        of spend returns, each with an 80% range from a block bootstrap of the
+        weeks (measured on simulated weeks with autocorrelated noise to hold
+        the true return about 8 times in 10); and the one budget move the
+        model can stand behind, if any. A source whose spend follows last
+        week's sales, or moves with sales week by week once trend and season
+        are out, reads follows_demand or moves_with_sales and is given no
+        budget: the weeks cannot tell its return from demand. The last weeks
+        whose sales are not 95% in yet, by the account's delay from click to
+        sale (as GET /reports/late-sales measures it), are left out of the
+        fit (weeks.held_back), and a note says so.
         A week's spend is its clicks' cost by traffic source and its sales
         the revenue or conversions on that week's clicks (GET
         /reports/timeseries with interval=week, grouped by ppc_network, under
@@ -10045,12 +10053,18 @@ paths:
                           media_share: {type: number, nullable: true, description: from_media over total}
                       weeks:
                         type: object
-                        required: [asked, used, from, to]
+                        required: [asked, used, held_back, from, to]
                         properties:
                           asked: {type: integer}
                           used:
                             type: integer
                             description: From the first week with any clicks; the weeks before it are left out, and a note says so
+                          held_back:
+                            type: integer
+                            description: >-
+                              The last weeks left out because under 95% of
+                              their sales are in yet (a note says how much);
+                              each source's weekly_spend still reads them
                           from: {type: string, format: date, nullable: true}
                           to: {type: string, format: date, nullable: true}
                       margin: {type: number, nullable: true, description: The margin asked, as a share (0.4 for 40)}
@@ -10123,7 +10137,7 @@ paths:
                             level: {type: string, enum: [serious, caution]}
                             code:
                               type: string
-                              enum: [few_weeks, under_a_year, many_channels, move_together, steady_spend, low_fit, tracks_sales]
+                              enum: [few_weeks, under_a_year, many_channels, move_together, little_spend, steady_spend, low_fit, follows_demand, tracks_sales]
                             title: {type: string}
                             detail: {type: string}
                       notes:
@@ -26877,17 +26891,47 @@ components:
         chance_of_no_effect: {type: number}
         verdict:
           type: string
-          enum: [no_effect, unclear, clear, pays_back, below_break_even, near_break_even]
+          enum: [no_effect, unclear, clear, pays_back, below_break_even, near_break_even, follows_demand, moves_with_sales]
           description: >-
-            The last three only with a margin. unclear also when the source
-            spent in under 8 weeks or under 2% of all spend: too little to
-            measure, whatever its return reads as (a little_spend warning says so)
+            pays_back, below_break_even and near_break_even only with a
+            margin, by where the return range sits against break_even.
+            unclear also when the source spent in under 8 weeks or under 2% of
+            all spend: too little to measure, whatever its return reads as (a
+            little_spend warning says so). follows_demand when last week's
+            sales predict its spend (demand.follows_sales); moves_with_sales
+            when its spend and sales move together (demand.moves_with_sales
+            0.7 or more) and it would otherwise read as an effect: its return
+            may be demand that would have come anyway. Below break-even stands
+            for such a source, since demand can only have raised its return.
+        demand:
+          type: object
+          description: >-
+            Whether the source's budget looks set by demand. follows_sales_t is
+            the Newey-West t of last week's sales (trend and season out) in a
+            regression of this week's spend on it, the source's own last two
+            weeks and the other sources' spend; follows_sales when it is 2.5
+            or more in size, or 1.5 or more with moves_with_sales 0.6 or more.
+            moves_with_sales is the correlation of spend and sales once trend
+            and season are out.
+          properties:
+            checked: {type: boolean, description: False with too few weeks for the regression (follows_sales_t null)}
+            follows_sales: {type: boolean}
+            follows_sales_t: {type: number, nullable: true}
+            moves_with_sales: {type: number}
+        evidence:
+          type: string
+          enum: [observational, correlational]
+          description: >-
+            observational for every source (read from how sales moved with
+            spend, not from a test); correlational where its spend follows or
+            moves with sales, so the figures cannot be read as an effect
         may_receive_budget:
           type: boolean
           description: >-
             Whether a move may put money into it: it spends a week now, spent
-            in at least 8 weeks and at least 2% of all spend, and its return is
-            clearly above zero. It is eligibility, not advice: plan says what to do
+            in at least 8 weeks and at least 2% of all spend, its return is
+            clearly above zero, and its spend neither follows nor moves with
+            sales. It is eligibility, not advice: plan says what to do
         suggested_weekly_spend: {type: number}
     OtherCurrencyRevenue:
       type: object
