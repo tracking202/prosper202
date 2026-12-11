@@ -1436,6 +1436,10 @@ the percent changes; `--json` and `--csv` carry every column, and `--fields` pic
 - **Summary**: both sides' exact bounds, lengths and totals go to stderr, and under `--json` to `meta`
   (`split_at`, `window.{source,time_from,time_to}`, `before`/`after` with `time_from`, `time_to`,
   `seconds`, `days`, `rows` and the totals and per-day rates, `sort`, `rows`, `returned`).
+- **Recent days**: a sale is counted on its click's day, so a side that ends in the last 30 days may
+  still be collecting sales, and its conversions and revenue read low until they arrive. Each side's
+  `sales_still_coming` says so, and when the after side is one, `meta.note` and the stderr summary do
+  too. Compare clicks there, or read each day's expected final count with `p202 report late-sales`.
 - The split must fall inside the window with both sides non-empty; that, the window and the sort flags
   are checked before any request.
 

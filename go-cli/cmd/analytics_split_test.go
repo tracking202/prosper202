@@ -420,3 +420,51 @@ func TestAnalyticsSplitSendsNoRequestWhenInvalid(t *testing.T) {
 		t.Errorf("requests = %d, want none", len(f.queries))
 	}
 }
+
+// A side ending in the last 30 days may still be collecting sales on its
+// clicks, so its conversions and revenue read low: the answer says so on
+// that side and only there.
+func TestAnalyticsSplitSaysWhenTheAfterSideIsStillCollectingSales(t *testing.T) {
+	const (
+		now   = 1790769600 // 2026-09-30T12:00:00Z
+		from  = 1782864000 // 2026-07-01T00:00:00Z
+		split = 1787184000 // 2026-08-20T00:00:00Z: the before side ends 41 days before now
+	)
+	pinReportClock(t, now)
+	f := fourCountries()
+	f.split = split
+	f.setup(t)
+	window := []string{"--time-from", strconv.Itoa(from), "--time-to", strconv.Itoa(now)}
+
+	stdout, _, err := executeCommand(append([]string{"analytics", "--group-by", "country", "--split-at", "2026-08-20", "--json"}, window...)...)
+	if err != nil {
+		t.Fatalf("analytics --split-at: %v", err)
+	}
+	out := decodeSplit(t, stdout)
+	before, _ := out.Meta["before"].(map[string]interface{})
+	after, _ := out.Meta["after"].(map[string]interface{})
+	if before["sales_still_coming"] != false || after["sales_still_coming"] != true {
+		t.Errorf("sales_still_coming before/after = %v/%v, want false/true", before["sales_still_coming"], after["sales_still_coming"])
+	}
+	note, _ := out.Meta["note"].(string)
+	if !strings.Contains(note, "still be collecting sales") || !strings.Contains(note, "p202 report late-sales") {
+		t.Errorf("meta note = %q, want the late-sales caveat", note)
+	}
+
+	_, stderr, err := executeCommand(append([]string{"analytics", "--group-by", "country", "--split-at", "2026-08-20"}, window...)...)
+	if err != nil {
+		t.Fatalf("analytics table: %v", err)
+	}
+	if !strings.Contains(stderr, "conversions and revenue read low until they arrive") {
+		t.Errorf("table summary lacks the late-sales caveat:\n%s", stderr)
+	}
+
+	pinReportClock(t, now+120*86400)
+	_, stderr, err = executeCommand(append([]string{"analytics", "--group-by", "country", "--split-at", "2026-08-20"}, window...)...)
+	if err != nil {
+		t.Fatalf("analytics table, old window: %v", err)
+	}
+	if strings.Contains(stderr, "still be collecting sales") {
+		t.Errorf("a window that ended 120 days ago got the late-sales caveat:\n%s", stderr)
+	}
+}

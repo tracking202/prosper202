@@ -371,7 +371,10 @@ p202 analytics --group-by country --period last30 --sort conversions --limit 10
 value with clicks, conversions and revenue before, after, the change and percent change, and each
 side's per-day rate, since the sides are rarely the same length. Values on one side only get zeros on
 the other; rows rank by the absolute change in clicks (`--sort clicks_per_day` for the per-day rate).
-Both windows' bounds and lengths go to stderr and to `meta` under `--json`.
+Both windows' bounds and lengths go to stderr and to `meta` under `--json`. A sale is counted on its
+click's day, so a side ending in the last 30 days may still be collecting sales and its conversions
+and revenue read low (`sales_still_coming` on that side, and a note when it is the after side); compare
+clicks there, or use `p202 report late-sales` for expected final counts.
 
 ```bash
 p202 analytics --group-by country --split-at "$(($(date -u +%s) - 30 * 86400))" --sort clicks_per_day --limit 10

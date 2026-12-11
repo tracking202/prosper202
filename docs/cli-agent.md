@@ -356,6 +356,11 @@ clicks_per_day` ranks by the per-day rate). The window defaults to `--days 90` (
 refused: it starts at the account's midnight, which the CLI cannot see); `meta.before` and
 `meta.after` give each side's exact `time_from`/`time_to` (inclusive unix seconds) and `days`. The two
 sides usually differ in length, so judge movement by the `_per_day` columns, not the totals.
+A sale is counted on its click's day, so a side that ends in the last 30 days may still be collecting
+sales (`meta.before.sales_still_coming`, `meta.after.sales_still_coming`; `meta.note` when the after
+side is one): its conversions and revenue read low until they arrive. Do not report a fall in recent
+conversions or revenue from this command alone; compare clicks, or use `p202 report late-sales` for
+each day's expected final count.
 
 ### Create a user with a known password
 
