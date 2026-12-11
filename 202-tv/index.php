@@ -6,9 +6,8 @@ require_once dirname(__DIR__) . '/202-config/functions-feeds-ui.php';
 
 AUTH::require_user();
 
-$user_hash = $_SESSION['user_hash'] ?? '';
-$user_cirrus_link = $_SESSION['user_cirrus_link'] ?? '';
-$result = getData('https://my.tracking202.com/api/feeds/tv202?us=' . rawurlencode((string) $user_hash) . '&t202aid=' . rawurlencode((string) $user_cirrus_link));
+// The feed is the same for everyone: the request names no user or key.
+$result = getData('https://my.tracking202.com/api/feeds/tv202');
 $modules = p202_tv_modules(is_string($result) ? $result : '');
 $e = static fn (string $v): string => htmlspecialchars($v, ENT_QUOTES, 'UTF-8');
 

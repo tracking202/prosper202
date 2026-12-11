@@ -1030,7 +1030,6 @@ class AUTH
             return self::refuseRememberMeCookie();
         }
         self::begin_user_session($user_row);
-        self::writeSessionValue('user_cirrus_link', $user_row['user_api_key'] ?? null);
 
         return true;
     }
