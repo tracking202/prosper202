@@ -23,9 +23,10 @@ Set them up on **Setup › Destinations**, with `p202 destination`, or through
 1. A conversion is recorded (pixel, postback, API, upload or a goal). In the
    same database transaction, it is queued once for every enabled
    destination of the account that takes its campaign. Only a paid sale is
-   queued: a replayed postback is a duplicate, and a reversal, a negative
-   amount or a goal outcome tracked but not paid is not sent. A conversion
-   deleted or replaced before it goes out is cancelled.
+   queued: a replayed postback is a duplicate, and a negative amount or a
+   goal outcome tracked but not paid is not sent. A reversal (a refund) is
+   queued as a correction for Google Ads and GA4 (see Refunds). A
+   conversion deleted or replaced before it goes out is cancelled.
 2. The minutely cron job (`202-cronjobs/index.php`, which every default
    deployment runs) sends what is due. A send that fails is tried again 1
    minute later, then 2, 4, … up to 6 hours apart, 8 tries in all. A
@@ -86,6 +87,58 @@ consent signals and credentials. A credential left blank keeps the stored
 one; a Google Ads destination stays connected unless you change its OAuth
 client. Saving makes the conversions waiting for the destination due at
 once.
+
+## Refunds
+
+A refund recorded against a sale (a reversal: a postback or API call with a
+negative amount, a payment platform's refund) reaches each platform the way
+the platform can take it.
+
+| Platform | A refund before the sale goes | A refund after the sale went |
+| --- | --- | --- |
+| Google Ads | The sale goes at its value net of the refund. | The order's value is restated (a conversion adjustment): what is left after every refund so far, or the order retracted when nothing is left. |
+| GA4 | The sale goes at its full value, then each refund as a `refund` event. | A `refund` event with the refund's amount, under the sale's `transaction_id`. |
+| ChatGPT Ads, Meta, TikTok, LinkedIn | The sale goes at its expected kept value (below). | Nothing: none of them takes a refund. |
+
+On every platform, a sale refunded in full before it goes is not sent
+(`withheld`, "refunded in full").
+
+**Expected kept value.** ChatGPT Ads, Meta, TikTok and LinkedIn keep the
+value a sale was sent at, so it goes at what it is expected to be worth: its
+value net of the refunds so far, times one minus the share of a sale the
+account expects refunded. That share is the destination's `refund_rate`
+when you set one (*Edit* › *Expected refunds*, `--refund-rate`), else the
+account's own, learned from its refunds: the average share of a sale
+refunded, over its paid sales 60 to 420 days old (a sale's refunds are
+taken as in once it is 60 days old). The learned share replaces 0 only when
+a backtest on the account's own sales shows it would have predicted better:
+it is fitted again at the start of each of the past twelve 30-day periods,
+from only the sales and refunds on record then, and scored on the share the
+next period's sales went on to lose. With fewer than 30 sales to learn from,
+or a backtest it does not win, the share is 0 and a sale goes at its value
+net of the refunds so far.
+
+**Corrections in the log.** A refund to Google Ads or GA4 is a delivery of
+kind `correction` in the destination's log, under the refund's conversion
+id. It waits while the sale waits to go, and is cancelled when the sale was
+never sent there (nothing to correct). Google Ads takes an adjustment 24
+hours after the conversion's upload and up to 54 days after the conversion,
+so a newer one waits, and an older one fails with that reason. Each Google
+Ads restatement carries the order's value at the moment it goes, so of
+several refunds waiting together only the latest is sent, and one is
+cancelled once a later send to Google Ads has carried the order's value. Deleting a
+conversion or a refund of an order Google Ads holds, or a conversion
+counting again, also restates the order (its correction row is under the
+conversion whose change it carries). Google's answers: `CONVERSION_NOT_FOUND`
+is retried (Google can take hours to hold a new upload), an order already
+retracted counts as done for a retraction and fails a restatement (Google
+restates no retracted order), a newer restatement already there counts as
+done, and `CONVERSION_EXPIRED` fails.
+
+Not corrected: GA4 has no way to take back a purchase, so a sale deleted or
+replaced after it went, or a refund deleted after it went, stays as GA4
+counted it; and a conversion that replaces a sale already sent to GA4,
+ChatGPT Ads, Meta, TikTok or LinkedIn is withheld rather than sent twice.
 
 ## Privacy and personal data
 
@@ -247,11 +300,13 @@ Measurement Protocol API secrets › Create.
 Each conversion is sent as one event, `purchase` unless you name another,
 with `value`, `currency` (the one the conversion recorded) and `transaction_id` (the network's
 transaction id, else `P202-<conversion id>`, so GA4 counts a purchase it
-receives twice once), at the conversion's own time. A conversion that
-replaces an earlier one on the same click (a campaign that pays the latest
-conversion, or a newer revenue upload) is sent with the transaction id of
-the first one it replaced, so GA4 counts the sale once and keeps the value
-it received first. Delivery is at least once: a send whose result could not be
+receives twice once), at the conversion's own time. The value is the
+sale's full amount; each refund follows as a `refund` event (see Refunds).
+A conversion that replaces an earlier one on the same click (a campaign
+that pays the latest conversion, or a newer revenue upload) is sent with
+the transaction id of the first one it replaced; once that one was sent,
+the replacing one is withheld, because GA4 keeps the purchase it received
+first. Delivery is at least once: a send whose result could not be
 recorded (a crash mid-run) is sent again, and only `purchase` events are
 de-duplicated by GA4 on `transaction_id`, so a custom event name can count
 such a conversion twice.
@@ -378,7 +433,7 @@ install or an old attempt is refused.
 | `userIdentifiers` | With *send hashed email and phone* on and `ad_user_data` not denied: the SHA-256 hashes of the customer's email and E.164 phone (enhanced conversions for leads). Not sent beside a wbraid or gbraid alone, which Google ignores them with. |
 | `conversionAction` | The destination's `conversion_action`, or the one `campaign_conversion_actions` names for the conversion's campaign. An ID, or `customers/<id>/conversionActions/<id>` for an action a manager account owns. |
 | `conversionDateTime` | The conversion's time in your account's time zone, with that day's offset (`2026-06-01 14:30:00-04:00`). |
-| `conversionValue`, `currencyCode` | The payout and the currency the conversion recorded. A conversion with no currency recorded is withheld. |
+| `conversionValue`, `currencyCode` | The payout net of the refunds recorded so far, and the currency the conversion recorded. A conversion with no currency recorded is withheld. |
 | `orderId` | The network's transaction id, else `P202-<conversion id>`: Google counts one conversion per order id, so a retry or an overlap with another uploader is not counted twice. |
 | `consent` | `adUserData` and `adPersonalization` as the destination states them. |
 
@@ -394,8 +449,9 @@ Google's answers: a conversion Google already holds (`ORDER_ID_ALREADY_IN_USE`,
 `CLICK_CONVERSION_ALREADY_EXISTS`) counts as sent. Google keeps the one it
 holds, and its API reads no click conversion back, so the value and time of
 this one are not compared with it: the row says so in `last_error`, and its
-summary carries `already_in_google_ads: true` (a corrected value sent under the
-same order id does not change Google's; adjusting it is a later feature). `TOO_RECENT_EVENT` and
+summary carries `already_in_google_ads: true` (a value sent again under the
+same order id does not change Google's; a conversion that replaces one already
+sent is sent as a restatement of the order instead, see Refunds). `TOO_RECENT_EVENT` and
 `TOO_RECENT_CONVERSION_ACTION` wait 6 hours, uncounted (`TOO_RECENT_EVENT`
 more than a day after the click is an ordinary, counted retry); a quota error, a timeout and a
 5xx are retried with backoff. What only you can mend waits instead of
@@ -419,8 +475,8 @@ when nothing else is. It cannot prove a real click will match: check the
 action's *Uploads* in Google Ads after the first real conversions (a
 conversion appears there a few hours after its upload).
 
-Not yet: conversion adjustments and retractions (a refund does not reach
-Google Ads) and batching.
+Refunds, deletions and replacements of an uploaded order go as conversion
+adjustments (see Refunds). Not yet: batching.
 
 ## ChatGPT Ads
 
@@ -486,7 +542,8 @@ What OpenAI does not take, and what that means here:
   under an id and takes no adjustment, retraction or refund. A conversion
   that restates an earlier one is sent under the earlier one's id and
   ignored once OpenAI already has the earlier one (if that was withheld,
-  failed or never sent, OpenAI takes the restating one when it is sent); its log row says so. A refund does not reach ChatGPT Ads.
+  failed or never sent, OpenAI takes the restating one when it is sent); its log row says so. A refund does not reach ChatGPT Ads,
+  so a sale goes at its expected kept value (see Refunds).
 - **7 days.** OpenAI refuses an event more than 7 days old, or more than
   10 minutes ahead of its clock, so such a conversion fails unsent and a
   backfill offers at most 7 days.
@@ -575,9 +632,10 @@ signal, so there is nothing to state on their behalf.
 
 **One event a sale, at what it is worth when it goes.** None of the three
 changes a sent event's value or takes a refund afterwards, so a sale goes
-net of the refunds committed by the final check at the outbound request
-handoff. If the ledger changed while the request was being prepared, the
-worker rebuilds it on the next pass. A sale refunded in full is withheld.
+at its expected kept value (see Refunds): net of the refunds committed by
+the final check at the outbound request handoff, less the share expected
+refunded later. If the ledger changed while the request was being prepared,
+the worker rebuilds it on the next pass. A sale refunded in full is withheld.
 A conversion that replaces an earlier one (a campaign that pays the latest
 conversion) goes under the earlier one's event id: before the
 earlier one was sent, it goes at its own amount; after, it is withheld

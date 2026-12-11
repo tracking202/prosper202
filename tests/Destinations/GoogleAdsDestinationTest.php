@@ -567,4 +567,23 @@ final class GoogleAdsDestinationTest extends TestCase
         self::assertSame([false, false, 'Google Ads refused it: something'], [$generic->delivered, $generic->retry, $generic->reason]);
         self::assertInstanceOf(SendResult::class, $generic);
     }
+
+    /** @return iterable<string, array{string, bool, bool}> Google's error code, whether the row retracts, and whether it reads as sent */
+    public static function adjustmentErrors(): iterable
+    {
+        yield 'already retracted, retracting' => ['CONVERSION_ALREADY_RETRACTED', true, true];
+        yield 'already retracted, restating' => ['CONVERSION_ALREADY_RETRACTED', false, false];
+        yield 'a later restatement held' => ['MORE_RECENT_RESTATEMENT_FOUND', false, true];
+        yield 'expired' => ['CONVERSION_EXPIRED', false, false];
+    }
+
+    /** @dataProvider adjustmentErrors */
+    public function testGoogleAdjustmentAnswersAreRead(string $code, bool $retract, bool $delivered): void
+    {
+        $correction = new \Prosper202\Destinations\Correction(2, 1, 9, 31, 'ORD-1', [], 'USD', 'UTC', 1, 1, $retract ? null : '15.00000', null, 1, null, static function (): void {
+        });
+        $body = json_encode(['partialFailureError' => ['code' => 3, 'message' => 'm', 'details' => [['errors' => [['errorCode' => ['conversionAdjustmentUploadError' => $code], 'message' => 'x']]]]], 'results' => [[]]]);
+        $result = GoogleAdsDestination::adjustmentAnswer(200, (string) $body, $retract, $correction, 100);
+        self::assertSame([$delivered, false], [$result->delivered, $result->retry], $result->reason);
+    }
 }

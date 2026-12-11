@@ -25,6 +25,9 @@ use Prosper202\Http\EuropeanVisitor;
 use Prosper202\Http\PrivacySetting;
 use Prosper202\Http\StoredVisitorIp;
 use Prosper202\Notifications\NotificationOutbox;
+use Prosper202\Learning\LearnedSettings;
+use Prosper202\Learning\LearnedSettingsFactory;
+use Prosper202\Learning\Subject;
 use Prosper202\Report\AccountZone;
 
 /**
@@ -49,11 +52,22 @@ use Prosper202\Report\AccountZone;
  * A send that says to wait (SendResult::$waitUntil: a click too recent for
  * the platform, a destination not yet authorised) is not a try: the row
  * stays pending with its attempts unchanged until then.
+ *
+ * Refunds (owner, 2026-12-05): a sale refunded in full before it is sent is
+ * not sent anywhere. A refund of a sale already queued or sent is a
+ * correction row of its own (queueCorrections(), keyed by the refund's
+ * conversion) where the platform takes one (CorrectingDestination), sent
+ * once the sale has been; where it takes none, a sale goes at its expected
+ * kept value (RefundRate).
  */
 final class DestinationQueue
 {
     public const KIND_CONVERSION = 'conversion';
+    /** A refund recorded against a sale already queued or sent, for a destination whose platform takes one (CorrectingDestination). */
+    public const KIND_CORRECTION = 'correction';
     public const KIND_TEST = 'test';
+    /** The kinds the worker sends. */
+    public const SENT_KINDS = [self::KIND_CONVERSION, self::KIND_CORRECTION];
     public const STATUSES = ['pending', 'sent', 'failed', 'withheld', 'cancelled'];
     /** The statuses a row can be sent again from. */
     public const RESENDABLE = ['failed', 'withheld'];
@@ -68,6 +82,8 @@ final class DestinationQueue
     public const NO_CURRENCY = 'withheld: nothing recorded which currency this conversion\'s amount is in';
     /** What a conversion of a visitor who refused consent says, on every try, a send again included. */
     public const REFUSED = \Prosper202\Conversion\AdPlatformConsent::REFUSED;
+    /** How long a correction waits for its sale to go before it looks again. */
+    public const CORRECTION_WAIT = 3600;
     /** The minutely cron's budget. */
     public const RUN_SECONDS = 15;
     /** How far back, and how many of the newest sales, a test fire's forecast checks (forecast()). */
@@ -87,6 +103,7 @@ final class DestinationQueue
     private \Closure $mayBeEuropean;
     /** @var array<int, string> */
     private array $zones = [];
+    private ?LearnedSettings $learned = null;
 
     /** @param (callable(string): bool)|null $mayBeEuropean EuropeanVisitor::mayBe() by default */
     public function __construct(private readonly Connection $conn, ?DestinationStore $store = null, ?callable $mayBeEuropean = null)
@@ -128,6 +145,167 @@ final class DestinationQueue
     }
 
     /**
+     * Queue a correction of each of the account's enabled destinations that
+     * takes one and has a conversion of the sale's click queued or sent, for
+     * refund $refundConvId of sale $saleConvId, in the caller's transaction.
+     * The worker sends it once the sale has gone, and cancels it when the
+     * sale never went. record() runs this as it runs queueConversion().
+     */
+    public function queueCorrections(int $userId, int $refundConvId, int $saleConvId, int $now): int
+    {
+        try {
+            $stmt = $this->conn->prepareWrite('SELECT d.destination_id, d.type FROM `' . TableRegistry::DESTINATIONS . "` d
+                WHERE d.user_id = ? AND d.enabled = 1 AND d.deleted_at IS NULL
+                  AND EXISTS (SELECT 1 FROM 202_destination_deliveries q
+                      JOIN 202_conversion_logs cl ON cl.conv_id = q.conv_id AND cl.user_id = q.user_id
+                      JOIN 202_conversion_logs sale ON sale.click_id = cl.click_id AND sale.user_id = cl.user_id
+                      WHERE q.destination_id = d.destination_id AND q.user_id = d.user_id AND q.kind = 'conversion'
+                        AND sale.conv_id = ?)");
+        } catch (\Throwable $e) {
+            if (Connection::isMysqlError($e, 1146, "doesn't exist")) {
+                return 0;
+            }
+            throw $e;
+        }
+        $this->conn->bind($stmt, 'ii', [$userId, $saleConvId]);
+        $queued = 0;
+        foreach ($this->conn->fetchAll($stmt) as $row) {
+            if (!$this->corrects((string) $row['type'])) {
+                continue;
+            }
+            $queued += $this->insert($userId, (int) $row['destination_id'], $refundConvId, self::KIND_CORRECTION, 'pending', $now);
+        }
+
+        return $queued;
+    }
+
+    /**
+     * After a sale went to a destination whose platform adds refunds up
+     * (CorrectingDestination::REFUND, where the sale goes at its full
+     * value): a correction for each refund already recorded against it,
+     * and again for one cancelled while the sale had not gone (a send
+     * again, a backfill).
+     */
+    private function queueCorrectionsForSale(int $userId, int $destinationId, int $convId, int $now): void
+    {
+        $stmt = $this->conn->prepareWrite('SELECT click_id, transaction_id FROM 202_conversion_logs WHERE conv_id = ? AND user_id = ?');
+        $this->conn->bind($stmt, 'ii', [$convId, $userId]);
+        $sale = $this->conn->fetchOne($stmt);
+        if ($sale === null) {
+            return;
+        }
+        $clickId = (int) $sale['click_id'];
+        $eventId = DestinationEventId::of($this->conn, $userId, $clickId, $convId, isset($sale['transaction_id']) ? (string) $sale['transaction_id'] : null);
+        $stmt = $this->conn->prepareWrite('SELECT r.conv_id, s.conv_id AS sale_id, s.transaction_id FROM 202_conversion_logs r
+            JOIN 202_conversion_logs s ON s.conv_id = r.reverses_conv_id AND s.user_id = r.user_id
+            WHERE s.click_id = ? AND s.user_id = ? AND r.deleted = 0 AND r.payable = 1 ORDER BY r.conv_id');
+        $this->conn->bind($stmt, 'ii', [$clickId, $userId]);
+        foreach ($this->conn->fetchAll($stmt) as $refund) {
+            if (DestinationEventId::of($this->conn, $userId, $clickId, (int) $refund['sale_id'], isset($refund['transaction_id']) ? (string) $refund['transaction_id'] : null) !== $eventId) {
+                continue;
+            }
+            // A correction cancelled while the sale had not gone is queued again; any other is left as it is.
+            $this->queueCorrectionRow($userId, $destinationId, (int) $refund['conv_id'], false, $now);
+        }
+    }
+
+    /**
+     * After rows of a click stop or start counting (a delete, a revival, a
+     * replacement: MysqlConversionLedger::enqueue()), a restatement for each
+     * destination that restates an order (CorrectingDestination::RESTATE)
+     * and holds the row's order (a conversion sent under its event id): the
+     * worker sends the order's value then, or retracts it when nothing of it
+     * counts. An order not yet sent needs none; its send reads the value as
+     * it is then.
+     *
+     * @param list<int> $convIds
+     */
+    public function queueRestatements(array $convIds, int $now): int
+    {
+        $queued = 0;
+        foreach (array_unique($convIds) as $convId) {
+            // The order the row belongs to: a reversal's is its sale's.
+            $stmt = $this->conn->prepareWrite('SELECT r.click_id, r.user_id, s.conv_id AS sale_id, s.transaction_id FROM 202_conversion_logs r
+                JOIN 202_conversion_logs s ON s.conv_id = COALESCE(r.reverses_conv_id, r.conv_id) AND s.user_id = r.user_id
+                WHERE r.conv_id = ?');
+            $this->conn->bind($stmt, 'i', [(int) $convId]);
+            $row = $this->conn->fetchOne($stmt);
+            if ($row === null) {
+                continue;
+            }
+            $userId = (int) $row['user_id'];
+            $clickId = (int) $row['click_id'];
+            $eventId = DestinationEventId::of($this->conn, $userId, $clickId, (int) $row['sale_id'], isset($row['transaction_id']) ? (string) $row['transaction_id'] : null);
+            try {
+                $stmt = $this->conn->prepareWrite('SELECT d.destination_id, d.type FROM `' . TableRegistry::DESTINATIONS . "` d
+                    WHERE d.user_id = ? AND d.enabled = 1 AND d.deleted_at IS NULL
+                      AND EXISTS (SELECT 1 FROM 202_destination_deliveries q
+                          JOIN 202_conversion_logs cl ON cl.conv_id = q.conv_id AND cl.user_id = q.user_id
+                          WHERE q.destination_id = d.destination_id AND q.user_id = d.user_id AND q.kind = 'conversion'
+                            AND q.status = 'sent' AND cl.click_id = ?)");
+            } catch (\Throwable $e) {
+                if (Connection::isMysqlError($e, 1146, "doesn't exist")) {
+                    return 0;
+                }
+                throw $e;
+            }
+            $this->conn->bind($stmt, 'ii', [$userId, $clickId]);
+            foreach ($this->conn->fetchAll($stmt) as $destination) {
+                if ($this->correctionStyle((string) $destination['type']) !== CorrectingDestination::RESTATE) {
+                    continue;
+                }
+                // Only an order the platform holds: a new sale beside it goes at its own value when it is sent.
+                if ($this->sentUnderEventId((int) $destination['destination_id'], $userId, $clickId, 0, $eventId) === null) {
+                    continue;
+                }
+                $queued += $this->queueCorrectionRow($userId, (int) $destination['destination_id'], (int) $convId, true, $now);
+            }
+        }
+
+        return $queued;
+    }
+
+    /**
+     * Queue a correction row, or queue its row again: one that was
+     * cancelled, or with $anyDone one that has finished in any way (a
+     * restatement sends the order's value as it is when it goes, so a
+     * second send is the newer one). A row queued again is dated now
+     * (orderRestatedOtherwise() reads it). A row still pending is left
+     * alone. Returns 1 for a row queued, 0 for none.
+     */
+    private function queueCorrectionRow(int $userId, int $destinationId, int $convId, bool $anyDone, int $now): int
+    {
+        $again = $anyDone ? "status <> 'pending'" : "status = 'cancelled'";
+        $insert = $this->conn->prepareWrite('INSERT INTO `' . TableRegistry::DESTINATION_DELIVERIES
+            . "` (user_id, destination_id, conv_id, kind, status, attempts, next_attempt_at, created_at) VALUES (?, ?, ?, ?, 'pending', 0, ?, ?)
+             ON DUPLICATE KEY UPDATE created_at = IF($again, ?, created_at), attempts = IF($again, 0, attempts), next_attempt_at = IF($again, ?, next_attempt_at),
+                last_status_code = IF($again, NULL, last_status_code), last_error = IF($again, NULL, last_error),
+                status = IF($again, 'pending', status)");
+        $this->conn->bind($insert, 'iiisiiii', [$userId, $destinationId, $convId, self::KIND_CORRECTION, $now, $now, $now, $now]);
+
+        // 1 for a row inserted, 2 for one queued again, 0 for one left as it was.
+        return $this->conn->executeUpdate($insert) > 0 ? 1 : 0;
+    }
+
+    /** Whether a destination type's platform takes a correction; an unknown type takes none. */
+    private function corrects(string $type): bool
+    {
+        return $this->correctionStyle($type) !== null;
+    }
+
+    /** How a destination type's platform takes a correction (CorrectingDestination), or null: none, or an unknown type. */
+    private function correctionStyle(string $type): ?string
+    {
+        try {
+            $adapter = $this->store->type($type);
+        } catch (DestinationInputException) {
+            return null;
+        }
+
+        return $adapter instanceof CorrectingDestination ? $adapter->correctionStyle() : null;
+    }
+
+    /**
      * Queue again the account's conversions held back for having no
      * currency recorded, once the owner has recorded one for them (Personal
      * settings): each is sent at the worker's next run under every rule a
@@ -163,11 +341,11 @@ final class DestinationQueue
             // Paged by id, so rows passed over this run do not fill the next page (CLAUDE.md #37).
             try {
                 // A switched-off destination's rows are not read at all: they wait, however many there are.
-                $stmt = $this->conn->prepareWrite("SELECT q.delivery_id, q.user_id, q.destination_id, q.conv_id, q.attempts
+                $stmt = $this->conn->prepareWrite("SELECT q.delivery_id, q.user_id, q.destination_id, q.conv_id, q.kind, q.attempts
                     FROM 202_destination_deliveries q
                     JOIN 202_destinations d ON d.destination_id = q.destination_id AND d.user_id = q.user_id AND d.enabled = 1 AND d.deleted_at IS NULL
                     JOIN 202_users u ON u.user_id = q.user_id AND u.user_active = 1 AND u.user_deleted = 0
-                    WHERE q.status = 'pending' AND q.kind = 'conversion' AND q.next_attempt_at <= ? AND q.delivery_id > ? ORDER BY q.delivery_id LIMIT ?");
+                    WHERE q.status = 'pending' AND q.kind IN ('conversion', 'correction') AND q.next_attempt_at <= ? AND q.delivery_id > ? ORDER BY q.delivery_id LIMIT ?");
             } catch (\Throwable $e) {
                 // Code deployed before the upgrade made the table: nothing is queued yet.
                 if ($after === 0 && Connection::isMysqlError($e, 1146, "doesn't exist")) {
@@ -208,9 +386,11 @@ final class DestinationQueue
                 $threw = is_string($destination);
                 try {
                     // A destination that cannot be read says why on each of its rows, which end failed after their tries.
-                    [$status, $result] = is_string($destination)
-                        ? ['pending', new SendResult(false, true, null, 'not sent: ' . $destination)]
-                        : $this->deliver($destination, (int) $row['conv_id'], $now);
+                    [$status, $result] = match (true) {
+                        is_string($destination) => ['pending', new SendResult(false, true, null, 'not sent: ' . $destination)],
+                        $row['kind'] === self::KIND_CORRECTION => $this->deliverCorrection($destination, $after, (int) $row['conv_id'], $now),
+                        default => $this->deliver($destination, (int) $row['conv_id'], $now),
+                    };
                 } catch (\JsonException | DestinationInputException $e) {
                     // This row's data, not the run's: it fails alone (CLAUDE.md #24).
                     [$status, $result] = ['failed', new SendResult(false, false, null, 'not sent: ' . $e->getMessage())];
@@ -240,6 +420,19 @@ final class DestinationQueue
                 }
                 $this->finish($after, $status, $result?->status, $result?->reason ?? '', $result?->summary, $now);
                 $out[$status === 'pending' ? 'retrying' : $status]++;
+                if (
+                    $status === 'sent' && $row['kind'] === self::KIND_CONVERSION && !$threw
+                    && $destination['adapter'] instanceof CorrectingDestination && $destination['adapter']->correctionStyle() === CorrectingDestination::REFUND
+                ) {
+                    try {
+                        $this->queueCorrectionsForSale((int) $row['user_id'], (int) $row['destination_id'], (int) $row['conv_id'], $now);
+                    } catch (\Throwable $e) {
+                        if (Connection::isRetryableLockError($e)) {
+                            throw $e;
+                        }
+                        error_log('destinations: the refunds of delivery ' . $after . ' were not queued: ' . $e->getMessage());
+                    }
+                }
             }
         }
         foreach ($destinations as $destination) {
@@ -338,6 +531,9 @@ final class DestinationQueue
         foreach ($this->conn->fetchAll($stmt) as $row) {
             try {
                 $facts = $this->prepare($destination, (int) $row['conv_id']);
+                if ($facts instanceof Correction) {
+                    throw new \LogicException('a conversions API destination is sent no restatement');
+                }
                 [$status, $result] = $facts instanceof ConversionFacts
                     ? [null, $adapter->check($destination['settings'], $facts, $facts->convTime + 60)]
                     : $facts;
@@ -367,8 +563,8 @@ final class DestinationQueue
     }
 
     /**
-     * Put rows that ended failed or withheld back in the queue with all their
-     * tries: one ($deliveryId), or the destination's of $status made in the
+     * Put conversions and corrections that ended failed or withheld back in
+     * the queue with all their tries: one ($deliveryId), or the destination's of $status made in the
      * last RESEND_DAYS, at most RESEND_BATCH a call. The send's checks run
      * again, so a row still held back is withheld again. Null when the
      * account has no such destination.
@@ -384,14 +580,15 @@ final class DestinationQueue
             return null;
         }
         $set = "` SET status = 'pending', attempts = 0, next_attempt_at = ?, last_status_code = NULL, last_error = NULL, sent_at = NULL
-             WHERE user_id = ? AND destination_id = ? AND kind = 'conversion'";
+             WHERE user_id = ? AND destination_id = ?";
         if ($deliveryId !== null) {
-            $stmt = $this->conn->prepareWrite('UPDATE `' . TableRegistry::DESTINATION_DELIVERIES . $set . " AND status IN ('failed', 'withheld') AND delivery_id = ?");
+            $stmt = $this->conn->prepareWrite('UPDATE `' . TableRegistry::DESTINATION_DELIVERIES . $set . " AND kind IN ('conversion', 'correction') AND status IN ('failed', 'withheld') AND delivery_id = ?");
             $this->conn->bind($stmt, 'iiii', [$now, $userId, $destinationId, $deliveryId]);
 
             return ['queued' => $this->conn->executeUpdate($stmt), 'more' => false];
         }
-        $stmt = $this->conn->prepareWrite('UPDATE `' . TableRegistry::DESTINATION_DELIVERIES . $set . ' AND status = ? AND created_at >= ? ORDER BY delivery_id LIMIT ' . self::RESEND_BATCH);
+        // As health() counts them: conversions; a correction is sent again one row at a time.
+        $stmt = $this->conn->prepareWrite('UPDATE `' . TableRegistry::DESTINATION_DELIVERIES . $set . " AND kind = 'conversion' AND status = ? AND created_at >= ? ORDER BY delivery_id LIMIT " . self::RESEND_BATCH);
         $this->conn->bind($stmt, 'iiisi', [$now, $userId, $destinationId, $status, $now - self::RESEND_DAYS * 86400]);
         $queued = $this->conn->executeUpdate($stmt);
 
@@ -533,10 +730,304 @@ final class DestinationQueue
     private function deliver(array $destination, int $convId, int $now): array
     {
         $facts = $this->prepare($destination, $convId);
+        if ($facts instanceof Correction) {
+            return $this->dispatchCorrection($destination, $facts, $now);
+        }
         if (!$facts instanceof ConversionFacts) {
             return $facts;
         }
+
         return $this->dispatch($destination, $facts, $now);
+    }
+
+    /**
+     * One correction's send: refund $refundConvId of a sale the destination
+     * holds. Returns the row's next status and the send's answer.
+     *
+     * @param array<string, mixed> $destination
+     * @return array{0: string, 1: SendResult}
+     */
+    private function deliverCorrection(array $destination, int $deliveryId, int $refundConvId, int $now): array
+    {
+        $correction = $this->prepareCorrection($destination, $deliveryId, $refundConvId, $now);
+        if (!$correction instanceof Correction) {
+            return $correction;
+        }
+
+        return $this->dispatchCorrection($destination, $correction, $now);
+    }
+
+    /**
+     * @param array<string, mixed> $destination
+     * @return array{0: string, 1: SendResult}
+     */
+    private function dispatchCorrection(array $destination, Correction $correction, int $now): array
+    {
+        try {
+            $result = $destination['adapter']->sendCorrection($destination['settings'], $destination['credentials'], $correction, $now);
+        } catch (DestinationConsentWithdrawn) {
+            return ['withheld', new SendResult(false, false, null, self::REFUSED . ' on a visit or event of its click')];
+        } catch (DestinationSaleChanged) {
+            return ['pending', new SendResult(false, false, null, 'waiting to rebuild the correction because the sale changed before it was sent', waitUntil: $now + 1)];
+        }
+
+        return [match (true) {
+            $result->delivered => 'sent',
+            $result->withheld => 'withheld',
+            $result->retry || $result->waitUntil !== null => 'pending',
+            default => 'failed',
+        }, $result];
+    }
+
+    /**
+     * What a refund's correction would be sent as, or the row's next status
+     * and why it is not sent. The sale must have gone to the destination
+     * under its event id; while it waits to go, so does the correction.
+     *
+     * @param array<string, mixed> $destination
+     * @return Correction|array{0: string, 1: SendResult}
+     */
+    private function prepareCorrection(array $destination, int $deliveryId, int $refundConvId, int $now): Correction|array
+    {
+        $adapter = $destination['adapter'];
+        if (!$adapter instanceof CorrectingDestination) {
+            return ['cancelled', new SendResult(false, false, null, 'this destination\'s platform takes no correction')];
+        }
+        $userId = (int) $destination['user_id'];
+        $destinationId = (int) $destination['destination_id'];
+        // The row is a refund (a reversal), or for a restatement any row of the order whose counting changed.
+        $stmt = $this->conn->prepareWrite('SELECT r.conv_id, r.click_payout, r.payable, r.deleted, r.conv_time, r.currency, r.reverses_conv_id,
+                s.conv_id AS sale_id, s.click_id, s.transaction_id
+            FROM 202_conversion_logs r JOIN 202_conversion_logs s ON s.conv_id = COALESCE(r.reverses_conv_id, r.conv_id) AND s.user_id = r.user_id
+            WHERE r.conv_id = ? AND r.user_id = ? LIMIT 1');
+        $this->conn->bind($stmt, 'ii', [$refundConvId, $userId]);
+        $refund = $this->conn->fetchOne($stmt);
+        $style = $adapter->correctionStyle();
+        if ($refund === null) {
+            return ['cancelled', new SendResult(false, false, null, 'the conversion was removed before this was sent')];
+        }
+        $refundUnits = -Amount::toUnits((string) $refund['click_payout']);
+        // Counted as the ledger counts a reversal (CountedAmount).
+        $refundCounts = $refund['reverses_conv_id'] !== null && (int) $refund['deleted'] === 0 && (int) $refund['payable'] === 1 && $refundUnits > 0;
+        if ($style === CorrectingDestination::REFUND && !$refundCounts) {
+            return ['cancelled', new SendResult(false, false, null, $refund['reverses_conv_id'] !== null
+                ? 'the refund was deleted before this was sent'
+                : $adapter->platform() . ' takes back no sale it holds, only refunds of it')];
+        }
+        $clickId = (int) $refund['click_id'];
+        $eventId = DestinationEventId::of($this->conn, $userId, $clickId, (int) $refund['sale_id'], isset($refund['transaction_id']) ? (string) $refund['transaction_id'] : null);
+        $sent = $this->sentUnderEventId($destinationId, $userId, $clickId, 0, $eventId);
+        if ($sent === null) {
+            if ($this->saleWaits($destinationId, $userId, $clickId)) {
+                return ['pending', new SendResult(false, true, null, 'waiting: the sale has not been sent to ' . $adapter->platform() . ' yet', waitUntil: $now + self::CORRECTION_WAIT)];
+            }
+
+            return ['cancelled', new SendResult(false, false, null, 'the sale was not sent to ' . $adapter->platform() . ', so there is nothing there to correct')];
+        }
+        if ($style === CorrectingDestination::RESTATE && $this->orderRestatedOtherwise($destinationId, $userId, $deliveryId, $clickId, $eventId)) {
+            return ['cancelled', new SendResult(false, false, null, 'the sale\'s value goes in a later send to ' . $adapter->platform() . ', or went after this was queued')];
+        }
+        $click = TrafficSourcePixels::clickTokens($this->conn, $userId, $clickId, true);
+        if ($click === null) {
+            return ['failed', new SendResult(false, false, null, 'not sent: the conversion\'s click ' . $clickId . ' is not found')];
+        }
+        if ($style === CorrectingDestination::RESTATE) {
+            return $this->correction($destination, $refundConvId, $sent, $clickId, $eventId, $click['tokens'], (int) $refund['conv_time'], null);
+        }
+        $currency = RowCurrency::read($refund['currency'] ?? null);
+        if ($currency === RowCurrency::UNKNOWN) {
+            return ['withheld', new SendResult(false, false, null, self::NO_CURRENCY)];
+        }
+        if (PrivacySetting::forAccount($this->conn, $userId) === 'all') {
+            return ['withheld', new SendResult(false, false, null, 'withheld: your privacy setting holds back every visitor')];
+        }
+
+        return $this->correction($destination, $refundConvId, $sent, $clickId, $eventId, $click['tokens'], (int) $refund['conv_time'], Amount::fromUnits($refundUnits), $currency);
+    }
+
+    /**
+     * The correction of the order under $eventId that $sent went as:
+     * for a restatement, its value now; for a refund event, the refund's.
+     *
+     * @param array<string, mixed> $destination
+     * @param array{conv_id: int, sent_at: int, conv_time: int, campaign_id: int} $sent
+     * @param array<string, scalar> $tokens
+     * @return Correction|array{0: string, 1: SendResult}
+     */
+    private function correction(
+        array $destination,
+        int $convId,
+        array $sent,
+        int $clickId,
+        string $eventId,
+        array $tokens,
+        int $time,
+        ?string $refund,
+        ?string $refundCurrency = null,
+    ): Correction|array {
+        $userId = (int) $destination['user_id'];
+        if ($refund === null) {
+            [$units, $currency] = $this->orderValue($userId, $clickId, $eventId);
+            // A retraction names no amount, so no currency.
+            if ($units !== null && $currency === RowCurrency::UNKNOWN) {
+                return ['withheld', new SendResult(false, false, null, self::NO_CURRENCY)];
+            }
+            $value = $units === null ? null : Amount::fromUnits($units);
+        } else {
+            [$units, $value, $currency] = [null, null, (string) $refundCurrency];
+        }
+        $customerId = null;
+        if ($refund !== null && self::sendsUserData($destination['settings'])) {
+            $stmt = $this->conn->prepareWrite('SELECT customer_id FROM 202_conversion_logs WHERE conv_id = ? AND user_id = ?');
+            $this->conn->bind($stmt, 'ii', [$sent['conv_id'], $userId]);
+            $customerId = (int) ($this->conn->fetchOne($stmt)['customer_id'] ?? 0) ?: null;
+        }
+
+        return new Correction(
+            $convId,
+            $sent['conv_id'],
+            $clickId,
+            $sent['campaign_id'],
+            $eventId,
+            array_map('strval', $tokens),
+            $currency,
+            $this->zone($userId),
+            $sent['conv_time'],
+            $sent['sent_at'],
+            $value,
+            $refund,
+            $time,
+            $customerId,
+            fn () => $this->assertCorrectionReady($userId, $clickId, $eventId, $convId, $refund === null, $units),
+        );
+    }
+
+    /**
+     * What the order under $eventId is worth now: the counted amounts
+     * (CountedAmount) of the click's conversions that go under it, null when
+     * none counts; and the currency they are in (RowCurrency::UNKNOWN when
+     * any is unknown or they differ, or none counts).
+     *
+     * @return array{0: int|null, 1: string}
+     */
+    private function orderValue(int $userId, int $clickId, string $eventId): array
+    {
+        $stmt = $this->conn->prepareWrite('SELECT conv_id, click_payout, payable, deleted, superseded_reason, reverses_conv_id, transaction_id, currency
+            FROM 202_conversion_logs WHERE click_id = ? AND user_id = ? AND reverses_conv_id IS NULL AND deleted = 0 AND superseded_by IS NULL ORDER BY conv_id');
+        $this->conn->bind($stmt, 'ii', [$clickId, $userId]);
+        $units = null;
+        $currency = null;
+        foreach ($this->conn->fetchAll($stmt) as $row) {
+            if (DestinationEventId::of($this->conn, $userId, $clickId, (int) $row['conv_id'], isset($row['transaction_id']) ? (string) $row['transaction_id'] : null) !== $eventId) {
+                continue;
+            }
+            $counted = CountedAmount::of($this->conn, $row, true);
+            if ($counted === null) {
+                continue;
+            }
+            $own = RowCurrency::read($row['currency'] ?? null);
+            $currency = $currency === null || $currency === $own ? $own : RowCurrency::UNKNOWN;
+            $units = ($units ?? 0) + $counted;
+        }
+
+        return [$units, $currency ?? RowCurrency::UNKNOWN];
+    }
+
+    /**
+     * A correction's check under the click's lock, in the writer's order
+     * (assertReadyForDispatch()): a restatement's value is still the
+     * order's, a refund still counts, and the visitor has not refused.
+     */
+    private function assertCorrectionReady(int $userId, int $clickId, string $eventId, int $convId, bool $restate, ?int $units): void
+    {
+        $ledger = new MysqlConversionLedger($this->conn);
+        $ledger->clickTransaction($clickId, $userId, function (?array $click) use ($userId, $clickId, $eventId, $convId, $restate, $units): void {
+            if ($restate) {
+                $current = $click !== null && $this->orderValue($userId, $clickId, $eventId)[0] === $units;
+            } else {
+                $stmt = $this->conn->prepareWrite('SELECT 1 AS counts FROM 202_conversion_logs WHERE conv_id = ? AND user_id = ? AND deleted = 0 AND payable = 1');
+                $this->conn->bind($stmt, 'ii', [$convId, $userId]);
+                $current = $click !== null && $this->conn->fetchOne($stmt) !== null;
+                ConsentRefusal::whileLocked($this->conn, $clickId, function () use ($clickId): void {
+                    if (ConsentRefusal::hasRefusalForDispatch($this->conn, $clickId)) {
+                        throw new DestinationConsentWithdrawn();
+                    }
+                });
+            }
+            if (!$current) {
+                throw new DestinationSaleChanged();
+            }
+        });
+    }
+
+    /** Whether a conversion of the click waits to be sent to the destination. */
+    private function saleWaits(int $destinationId, int $userId, int $clickId): bool
+    {
+        $stmt = $this->conn->prepareWrite("SELECT 1 AS waits FROM 202_destination_deliveries q
+            JOIN 202_conversion_logs cl ON cl.conv_id = q.conv_id AND cl.user_id = q.user_id
+            WHERE q.destination_id = ? AND q.user_id = ? AND q.kind = 'conversion' AND q.status = 'pending' AND cl.click_id = ? LIMIT 1");
+        $this->conn->bind($stmt, 'iii', [$destinationId, $userId, $clickId]);
+
+        return $this->conn->fetchOne($stmt) !== null;
+    }
+
+    /**
+     * Whether another send of the order under $eventId carries what this
+     * row was queued for: a later correction of it waits, or one was sent
+     * after this row was queued. A restatement sends the order's value as
+     * it is when it goes, so it carries every change before it.
+     */
+    private function orderRestatedOtherwise(int $destinationId, int $userId, int $deliveryId, int $clickId, string $eventId): bool
+    {
+        $stmt = $this->conn->prepareWrite("SELECT s.conv_id, s.transaction_id FROM 202_destination_deliveries q
+            JOIN 202_destination_deliveries me ON me.delivery_id = ? AND me.user_id = q.user_id AND me.destination_id = q.destination_id
+            JOIN 202_conversion_logs r ON r.conv_id = q.conv_id AND r.user_id = q.user_id
+            JOIN 202_conversion_logs s ON s.conv_id = COALESCE(r.reverses_conv_id, r.conv_id) AND s.user_id = r.user_id
+            WHERE q.destination_id = ? AND q.user_id = ? AND r.click_id = ? AND q.delivery_id <> me.delivery_id
+              AND ((q.kind = 'correction' AND q.status = 'pending' AND q.delivery_id > me.delivery_id)
+                OR (q.kind IN ('conversion', 'correction') AND q.status = 'sent' AND q.sent_at > me.created_at))");
+        $this->conn->bind($stmt, 'iiii', [$deliveryId, $destinationId, $userId, $clickId]);
+        foreach ($this->conn->fetchAll($stmt) as $row) {
+            if (DestinationEventId::of($this->conn, $userId, $clickId, (int) $row['conv_id'], isset($row['transaction_id']) ? (string) $row['transaction_id'] : null) === $eventId) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * The share of a sale's value a destination whose platform takes no
+     * correction expects refunded: the destination's refund_rate when set,
+     * else the account's learned one, else the expert default (RefundRate).
+     *
+     * @param array<string, mixed> $destination
+     */
+    private function refundRate(array $destination): float
+    {
+        $fixed = $destination['settings'][RefundRate::SETTING] ?? null;
+        if ($fixed !== null) {
+            return RefundRate::parse($fixed);
+        }
+        $setting = new RefundRate();
+        $resolved = ($this->learned ??= LearnedSettingsFactory::forConnection($this->conn))->resolve((int) $destination['user_id'], $setting, Subject::account());
+        try {
+            return RefundRate::parse($resolved->value['rate'] ?? null);
+        } catch (DestinationInputException) {
+            // A stored value the learner would never write: the expert default, said in the log.
+            error_log('destinations: account ' . (int) $destination['user_id'] . '\'s learned refund rate cannot be read; the default is used');
+
+            return (float) $setting->expertDefault(Subject::account())['rate'];
+        }
+    }
+
+    private static function platformOf(DestinationType $adapter): string
+    {
+        return match (true) {
+            $adapter instanceof ConversionsApiDestination, $adapter instanceof CorrectingDestination => $adapter->platform(),
+            $adapter instanceof OpenAiAdsDestination => 'ChatGPT Ads',
+            default => 'the platform',
+        };
     }
 
     /** @param array<string, mixed> $destination */
@@ -569,10 +1060,13 @@ final class DestinationQueue
      * it is not sent: every check a send makes before it reaches the
      * platform, reading only.
      *
+     * A conversion sent under an event id the platform already holds a
+     * value for is a restatement (Correction) where the platform takes one.
+     *
      * @param array<string, mixed> $destination
-     * @return ConversionFacts|array{0: string, 1: SendResult}
+     * @return ConversionFacts|Correction|array{0: string, 1: SendResult}
      */
-    private function prepare(array $destination, int $convId): ConversionFacts|array
+    private function prepare(array $destination, int $convId): ConversionFacts|Correction|array
     {
         $userId = $destination['user_id'];
         // The primary, not a replica: a row a lagging replica lacks is not a deleted one.
@@ -639,25 +1133,36 @@ final class DestinationQueue
             return ['withheld', new SendResult(false, false, null, self::NO_CURRENCY)];
         }
         $clickId = (int) $conv['click_id'];
-        $value = (string) $conv['click_payout'];
-        if ($destination['adapter'] instanceof ConversionsApiDestination) {
-            // These platforms take one event a sale and no adjustment: the
-            // value goes once, net of what is known when it goes.
+        $adapter = $destination['adapter'];
+        $style = $adapter instanceof CorrectingDestination ? $adapter->correctionStyle() : null;
+        if ($style !== CorrectingDestination::RESTATE) {
+            // A platform that cannot change a sent event's value is sent no
+            // second event for the sale: it would count it twice once its
+            // duplicate window has passed.
             $sent = $this->replacedAndSent((int) $destination['destination_id'], $userId, $clickId, $convId);
             if ($sent !== null) {
                 return ['withheld', new SendResult(false, false, null, 'withheld: it replaces conversion ' . $sent
-                    . ', which was already sent to ' . $destination['adapter']->platform() . ' under the same event id; '
-                    . $destination['adapter']->platform() . ' cannot change a sent event\'s value, and a second event under that id would be counted again once its duplicate window has passed')];
+                    . ', which was already sent to ' . self::platformOf($adapter) . ' under the same event id; '
+                    . self::platformOf($adapter) . ' cannot change a sent event\'s value, and a second event under that id would be counted again once its duplicate window has passed')];
             }
-            if ((int) $conv['payable'] !== 1) {
-                return ['withheld', new SendResult(false, false, null, 'withheld: the conversion is no longer a paid sale')];
-            }
-            $net = CountedAmount::of($this->conn, $conv, true);
-            if ($net === null) {
-                return ['withheld', new SendResult(false, false, null, 'withheld: refunded in full before it was sent, so there is no sale to report')];
-            }
-            $value = Amount::fromUnits($net);
         }
+        if ((int) $conv['payable'] !== 1) {
+            return ['withheld', new SendResult(false, false, null, 'withheld: the conversion is no longer a paid sale')];
+        }
+        $net = CountedAmount::of($this->conn, $conv, true);
+        if ($net === null) {
+            return ['withheld', new SendResult(false, false, null, 'withheld: refunded in full before it was sent, so there is no sale to report')];
+        }
+        // The value checked again under the click's lock before it goes (assertReadyForDispatch()).
+        $checked = Amount::fromUnits($net);
+        $value = match ($style) {
+            // Each refund goes as its own event (a correction), however early it came.
+            CorrectingDestination::REFUND => Amount::fromUnits(Amount::toUnits((string) $conv['click_payout'])),
+            // Net of what is known when it goes; a later refund restates it.
+            CorrectingDestination::RESTATE => $checked,
+            // No correction: the value the sale is expected to keep.
+            default => Amount::fromUnits(RefundRate::kept($net, $this->refundRate($destination))),
+        };
         $click = TrafficSourcePixels::clickTokens($this->conn, $userId, $clickId, true);
         if ($click === null) {
             return ['failed', new SendResult(false, false, null, 'not sent: the conversion\'s click ' . $clickId . ' is not found')];
@@ -680,12 +1185,14 @@ final class DestinationQueue
         $identified = $userData && self::visitorMayBeIdentified($conv) && $this->latestVisitSignalled($clickId, $userId);
         $ownTransactionId = isset($conv['transaction_id']) ? (string) $conv['transaction_id'] : null;
         $eventId = DestinationEventId::of($this->conn, $userId, $clickId, $convId, $ownTransactionId);
-        if ($destination['adapter'] instanceof ConversionsApiDestination) {
-            $earlier = $this->sentUnderEventId((int) $destination['destination_id'], $userId, $clickId, $convId, $eventId);
-            if ($earlier !== null) {
-                return ['withheld', new SendResult(false, false, null, 'withheld: conversion ' . $earlier . ' of the same click was already sent to '
-                    . $destination['adapter']->platform() . ' under event id ' . $eventId . '; a second event under that id would be counted again once its duplicate window has passed')];
-            }
+        $earlier = $this->sentUnderEventId((int) $destination['destination_id'], $userId, $clickId, $convId, $eventId);
+        if ($earlier !== null && $style === CorrectingDestination::RESTATE) {
+            // The platform holds a value under the event id: it is restated to the order's, never uploaded again.
+            return $this->correction($destination, $convId, $earlier, $clickId, $eventId, $tokens, (int) $conv['conv_time'], null);
+        }
+        if ($earlier !== null) {
+            return ['withheld', new SendResult(false, false, null, 'withheld: conversion ' . $earlier['conv_id'] . ' of the same click was already sent to '
+                . self::platformOf($adapter) . ' under event id ' . $eventId . '; a second event under that id would be counted again once its duplicate window has passed')];
         }
 
         $ipSetting = VisitorIp::setting($destination['settings']);
@@ -719,7 +1226,7 @@ final class DestinationQueue
                 $userId,
                 $clickId,
                 $convId,
-                $destination['adapter'] instanceof ConversionsApiDestination ? $value : null,
+                $style === CorrectingDestination::REFUND ? null : $checked,
                 $currency,
             ),
         );
@@ -767,14 +1274,16 @@ final class DestinationQueue
     }
 
     /**
-     * Another conversion of click $clickId already sent to the destination
-     * under $eventId, or null: a goal outcome decided again writes a new
-     * conversion with its event's transaction id, which can be the id a sale
-     * already went under.
+     * Another conversion of click $clickId (any, for $convId 0) already sent
+     * to the destination under $eventId, or null: a goal outcome decided
+     * again writes a new conversion with its event's transaction id, which
+     * can be the id a sale already went under. The first sent, with when.
+     *
+     * @return array{conv_id: int, sent_at: int, conv_time: int, campaign_id: int}|null
      */
-    private function sentUnderEventId(int $destinationId, int $userId, int $clickId, int $convId, string $eventId): ?int
+    private function sentUnderEventId(int $destinationId, int $userId, int $clickId, int $convId, string $eventId): ?array
     {
-        $stmt = $this->conn->prepareWrite("SELECT cl.conv_id, cl.transaction_id FROM 202_conversion_logs cl
+        $stmt = $this->conn->prepareWrite("SELECT cl.conv_id, cl.transaction_id, cl.conv_time, cl.campaign_id, q.sent_at FROM 202_conversion_logs cl
             JOIN 202_destination_deliveries q ON q.conv_id = cl.conv_id AND q.user_id = cl.user_id
                 AND q.destination_id = ? AND q.kind = 'conversion' AND q.status = 'sent'
             WHERE cl.click_id = ? AND cl.user_id = ? AND cl.conv_id <> ?
@@ -783,7 +1292,7 @@ final class DestinationQueue
         foreach ($this->conn->fetchAll($stmt) as $row) {
             $id = (int) $row['conv_id'];
             if (DestinationEventId::of($this->conn, $userId, $clickId, $id, isset($row['transaction_id']) ? (string) $row['transaction_id'] : null) === $eventId) {
-                return $id;
+                return ['conv_id' => $id, 'sent_at' => (int) $row['sent_at'], 'conv_time' => (int) $row['conv_time'], 'campaign_id' => (int) $row['campaign_id']];
             }
         }
 
@@ -1011,11 +1520,11 @@ final class DestinationQueue
         $this->conn->executeUpdate($stmt);
     }
 
-    /** Every pending conversion of a destination that needs its operator waits until $until, so no run reads them before. */
+    /** Every pending conversion and correction of a destination that needs its operator waits until $until, so no run reads them before. */
     private function waitDestination(int $userId, int $destinationId, int $until): void
     {
         $stmt = $this->conn->prepareWrite('UPDATE `' . TableRegistry::DESTINATION_DELIVERIES
-            . "` SET next_attempt_at = GREATEST(next_attempt_at, ?) WHERE destination_id = ? AND user_id = ? AND status = 'pending' AND kind = 'conversion'");
+            . "` SET next_attempt_at = GREATEST(next_attempt_at, ?) WHERE destination_id = ? AND user_id = ? AND status = 'pending' AND kind IN ('conversion', 'correction')");
         $this->conn->bind($stmt, 'iii', [$until, $destinationId, $userId]);
         $this->conn->executeUpdate($stmt);
     }

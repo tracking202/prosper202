@@ -13792,7 +13792,7 @@ paths:
       parameters:
         - {name: id, in: path, required: true, schema: {type: integer}}
         - {name: status, in: query, schema: {type: string, enum: [pending, sent, failed, withheld, cancelled]}}
-        - {name: kind, in: query, schema: {type: string, enum: [conversion, test]}}
+        - {name: kind, in: query, schema: {type: string, enum: [conversion, correction, test]}}
         - {name: conv_id, in: query, schema: {type: integer}}
         - $ref: "#/components/parameters/timeFrom"
         - $ref: "#/components/parameters/timeTo"
@@ -31906,7 +31906,8 @@ components:
       type: object
       description: |
         What is sent and when. Every type takes `campaign_ids`,
-        `send_user_data` and `ip_address`; GA4 and Google Ads take `consent`
+        `send_user_data` and `ip_address`, and every type but GA4 and Google
+        Ads `refund_rate`; GA4 and Google Ads take `consent`
         (ChatGPT Ads, Meta, TikTok and LinkedIn refuse it: none of them has a
         field that states a visitor's consent to measurement, so a visitor who
         may be in the EEA, the UK or Switzerland is withheld from them, and a
@@ -31946,6 +31947,16 @@ components:
             names no visitor, so it never counts as an identifier a platform requires: a Meta, TikTok or
             LinkedIn event whose only customer field would be the network fails unsent. Only a value other
             than full is stored and served.
+        refund_rate:
+          type: number
+          minimum: 0
+          maximum: 0.9
+          description: >-
+            ChatGPT Ads, Meta, TikTok and LinkedIn only (GA4 and Google Ads refuse it: each refund is sent to
+            them as a correction). These platforms take no refund back, so a sale goes at its value net of
+            refunds so far times one minus this share, and a sale refunded in full before it goes is not sent.
+            Left out, the account's own rate is used: learned from its refunds once a backtest on its sales
+            shows it predicts better than none, else 0. Only a value that was set is stored and served.
         consent:
           type: object
           description: |
@@ -32100,7 +32111,13 @@ components:
       properties:
         delivery_id: {type: integer}
         conv_id: {type: integer, nullable: true, description: null for a test}
-        kind: {type: string, enum: [conversion, test]}
+        kind:
+          type: string
+          enum: [conversion, correction, test]
+          description: >-
+            A correction tells Google Ads or GA4 that a sale it holds changed: Google Ads gets the order's
+            value restated (retracted when nothing of it counts), GA4 a refund event. conv_id is the refund,
+            or the conversion whose deletion or return changed the order.
         status: {type: string, enum: [pending, sent, failed, withheld, cancelled]}
         attempts: {type: integer}
         next_attempt_at: {type: integer}
