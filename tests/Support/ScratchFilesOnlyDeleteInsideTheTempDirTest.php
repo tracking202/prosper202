@@ -6,7 +6,6 @@ namespace Tests\Support;
 
 use LogicException;
 use PHPUnit\Framework\TestCase;
-use RecursiveDirectoryIterator;
 use RecursiveIteratorIterator;
 
 /**
@@ -26,7 +25,7 @@ final class ScratchFilesOnlyDeleteInsideTheTempDirTest extends TestCase
     {
         $found = [];
         $root = dirname(__DIR__);
-        $files = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root, RecursiveDirectoryIterator::SKIP_DOTS));
+        $files = new RecursiveIteratorIterator(SourceScan::tree($root));
         foreach ($files as $file) {
             $path = (string) $file;
             if (!str_ends_with($path, '.php') || $path === __DIR__ . '/ScratchFiles.php' || $path === __FILE__ || str_contains($path, '/fixtures/')) {
