@@ -1299,10 +1299,11 @@ if (!function_exists('_upgrade_postback_auth_table')) {
 
 if (!function_exists('_upgrade_schedule_postback_token')) {
     /**
-     * For the 1.9.81 rung: 202_postback_auth given token_required_from and
-     * mode_chosen_at, then each account still at `off` that has not chosen it
-     * since starts requiring the token PostbackAuthStore::SWITCH_DAYS from
-     * now. Home and Account › API integrations announce the date, and
+     * For the 1.9.81 rung: 202_postback_auth given token_required_from,
+     * mode_chosen_at and switch_checked_at, then each account still at `off`
+     * that has not chosen it is due to require the token
+     * PostbackAuthStore::SWITCH_DAYS from now (held while its postbacks still
+     * come without it). Home and Account › API integrations announce the date, and
      * choosing Not required before or after it keeps the account at off. A
      * date already set is never moved, so a re-run of the rung changes
      * nothing; an account that chose a mode in between is left alone.
@@ -1318,6 +1319,7 @@ if (!function_exists('_upgrade_schedule_postback_token')) {
         foreach ([
             'token_required_from' => '`token_required_from` int(10) unsigned DEFAULT NULL AFTER `auth_mode`',
             'mode_chosen_at' => '`mode_chosen_at` int(10) unsigned DEFAULT NULL AFTER `token_required_from`',
+            'switch_checked_at' => '`switch_checked_at` int(10) unsigned DEFAULT NULL AFTER `mode_chosen_at`',
         ] as $column => $sql) {
             if (!array_key_exists($column, $columns) && _upgrade_query('ALTER TABLE `202_postback_auth` ADD COLUMN ' . $sql) === false) {
                 _upgrade_note('could not add 202_postback_auth.' . $column . '; the 1.9.81 upgrade will retry.');

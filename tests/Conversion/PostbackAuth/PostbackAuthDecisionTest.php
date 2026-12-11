@@ -127,6 +127,11 @@ final class PostbackAuthDecisionTest extends TestCase
         self::assertNull($ahead->switchedAt());
         self::assertNull($this->decide($ahead, $nothing));
 
+        self::assertFalse($ahead->switchHeld(self::NOW));
+        $held = PostbackAuthSettings::modeOnly(PostbackAuthMode::OFF, self::NOW - 86400);
+        self::assertTrue($held->switchHeld(self::NOW), 'due and still off: held');
+        self::assertNull($this->decide($held, $nothing), 'a held switch refuses nothing');
+
         $passed = PostbackAuthSettings::modeOnly(PostbackAuthMode::TOKEN, self::NOW - 86400);
         self::assertNull($passed->switchAhead());
         self::assertSame(self::NOW - 86400, $passed->switchedAt());

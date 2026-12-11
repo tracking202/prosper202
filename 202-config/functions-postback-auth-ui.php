@@ -63,7 +63,7 @@ function p202_postback_auth_home_notice(mixed $db, int $userId, bool $mayChange,
         error_log('Home: postback readiness could not be read: ' . get_class($e) . ': ' . $e->getMessage());
     }
 
-    return p202_postback_auth_off_notice($requirement->mode, $ready, $base, $requirement->switchAhead());
+    return p202_postback_auth_off_notice($requirement->mode, $ready, $base, $requirement->switchAhead(), $requirement->switchHeld($now));
 }
 
 /**
@@ -98,11 +98,12 @@ function p202_postback_auth_switched_notice(int $switchedAt, int $refused, int $
  * PostbackAuthReadiness::forAccount()'s answer, null when it could not be
  * read. "Safe to require" is said only as API integrations says it: every
  * request of the window was seen, and none came without the token.
- * $switchAt is when the token starts being required, if a date is set.
+ * $switchAt is when the token is due, if a date is set; $held says the date
+ * has passed and the switch waits for senders to carry the token.
  *
  * @param array{requests: int, unread: int, without_credentials: int, since: int, covers_since: int}|null $ready
  */
-function p202_postback_auth_off_notice(PostbackAuthMode $mode, ?array $ready, string $base, ?int $switchAt = null): string
+function p202_postback_auth_off_notice(PostbackAuthMode $mode, ?array $ready, string $base, ?int $switchAt = null, bool $held = false): string
 {
     if ($mode !== PostbackAuthMode::OFF) {
         return '';
@@ -128,7 +129,7 @@ function p202_postback_auth_off_notice(PostbackAuthMode $mode, ?array $ready, st
             $state = 'no';
             $count = number_format($without) . ' of the ' . number_format($requests) . ' that arrived ' . $window
                 . ' came without it and would be refused once it is required'
-                . ($switchAt !== null ? '; give each sender its URL from Setup › Postback / Pixel before then.' : '.');
+                . ($switchAt !== null ? '; give each sender its URL from Setup › Postback / Pixel' . ($held ? '.' : ' before then.') : '.');
         } elseif ($ready['unread'] > 0) {
             $state = 'unknown';
             $count = 'None that arrived ' . $window . ' is known to have come without it, but for '
@@ -145,9 +146,16 @@ function p202_postback_auth_off_notice(PostbackAuthMode $mode, ?array $ready, st
     $switch = $switchAt === null ? '' : ' From ' . date('M j, Y', $switchAt) . ' they will need it: postbacks and'
         . ' pixels without it will be refused, and the Inbound Log will say why. To keep accepting them without it,'
         . ' choose Not required in Account › API integrations.';
+    if ($held && $switchAt !== null) {
+        $switch = ' Requiring it was due on ' . date('M j, Y', $switchAt) . ' and is on hold, because some of your'
+            . ' senders still post without it: requiring it now would refuse their conversions. It will be required'
+            . ' once ' . PostbackAuthStore::HOLD_WINDOW_DAYS . ' days pass with none arriving without it. To keep'
+            . ' accepting them without it, choose Not required in Account › API integrations.';
+    }
 
     return '<div class="alert alert-warning p202-flash" role="status" id="postback-auth-off"'
-        . ' data-postback-ready="' . $state . '"' . ($switchAt !== null ? ' data-postback-switch="' . (int) $switchAt . '"' : '') . '>'
+        . ' data-postback-ready="' . $state . '"' . ($switchAt !== null ? ' data-postback-switch="' . (int) $switchAt . '"' : '')
+        . ($held ? ' data-postback-switch-held="1"' : '') . '>'
         . '<i class="bi bi-exclamation-triangle"></i><div class="p202-flash__body">'
         . '<strong>Your postbacks and pixels are accepted without your postback token.</strong>'
         . $e($switch)

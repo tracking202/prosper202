@@ -193,7 +193,7 @@ final class PostbackAuthUpgradeIntegrationTest extends TestCase
     public function testA1980DatabaseGetsTheColumnsWhereTheInstallerPutsThemAndTheDate(): void
     {
         self::q(\Prosper202\Database\Tables\ConversionTables::postbackAuth()->createStatement);
-        self::q('ALTER TABLE 202_postback_auth DROP COLUMN token_required_from, DROP COLUMN mode_chosen_at');
+        self::q('ALTER TABLE 202_postback_auth DROP COLUMN token_required_from, DROP COLUMN mode_chosen_at, DROP COLUMN switch_checked_at');
         self::q("INSERT INTO 202_postback_auth (user_id, auth_mode, updated_at) VALUES (5911, 'off', 0), (5912, 'token', 0)");
         self::stored('1.9.80');
         $before = time();

@@ -14,8 +14,8 @@ use Prosper202\Database\Connection;
  * shopify.php against Shopify's signature and does not come here.
  *
  * - Mode off (every account already there at the 1.9.80 upgrade, until its
- *   owner changes it or the switch the 1.9.81 upgrade set for it comes, when
- *   it reads as token; PostbackAuthStore): every request that names the account passes and
+ *   owner changes it or the switch the 1.9.81 upgrade dated for it takes
+ *   effect and stores token; PostbackAuthStore): every request that names the account passes and
  *   nothing is opened (one that names no account is refused first, in every
  *   mode). Refusing
  *   a wrong token there would stop no one (leaving it out passes) and would
@@ -135,8 +135,8 @@ final class PostbackAuthGate
                 // The Inbound Log keeps this sentence: it says the switch did it, and when.
                 PostbackAuthMode::TOKEN => $switchedAt !== null
                     ? new PostbackAuthRefusal('token_required_since_switch', 'This account has required p202_token on its'
-                        . ' postbacks and pixels since ' . gmdate('M j, Y H:i', $switchedAt) . ' UTC, the date announced after'
-                        . ' the 1.9.81 upgrade: add p202_token (the URLs in Setup › Postback / Pixel carry it), or sign the'
+                        . ' postbacks and pixels since ' . gmdate('M j, Y H:i', $switchedAt) . ' UTC, when the switch announced'
+                        . ' after the 1.9.81 upgrade took effect: add p202_token (the URLs in Setup › Postback / Pixel carry it), or sign the'
                         . ' request with p202_ts and p202_sig.')
                     : new PostbackAuthRefusal('token_required', 'This account accepts only authenticated'
                     . ' postbacks and pixels: add p202_token (the URLs in Setup › Postback / Pixel carry it), or sign the'

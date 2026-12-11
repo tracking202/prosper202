@@ -136,11 +136,19 @@ final class PostbackAuthHomeNoticeIntegrationTest extends TestCase
         self::assertStringContainsString('data-postback-switch="' . $ahead . '"', $html);
         self::assertStringContainsString('From ' . date('M j, Y', $ahead), $html);
 
-        // Switched a day ago: the tokenless one accepted before it is not counted as refused.
+        // Due a day ago, and a sender still posts without the token: held, and Home says so and why.
+        self::q('UPDATE 202_postback_auth SET token_required_from = ' . (time() - 86400) . ' WHERE user_id = ' . self::A);
+        $held = $this->notice();
+        self::assertStringContainsString('data-postback-switch-held="1"', $held);
+        self::assertStringContainsString('is on hold, because some of your senders still post without it', $held);
+        self::assertStringContainsString('1 of the 1 that arrived in the last 7 days came without it', $held);
+        self::assertStringContainsString('give each sender its URL from Setup › Postback / Pixel.', $held);
+
+        // Switched a day ago (as the store records it): the tokenless one accepted before it is not counted as refused.
         $switched = time() - 86400;
         self::q('DELETE FROM 202_inbound_log WHERE user_id = ' . self::A);
         self::arrived('none', $switched - 3600);
-        self::q("UPDATE 202_postback_auth SET token_required_from = $switched WHERE user_id = " . self::A);
+        self::q("UPDATE 202_postback_auth SET auth_mode = 'token', token_required_from = $switched WHERE user_id = " . self::A);
         self::assertSame('', $this->notice(), 'nothing refused since the switch: nothing to say');
 
         self::refused($switched + 60);

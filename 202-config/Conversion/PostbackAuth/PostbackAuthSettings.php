@@ -8,9 +8,10 @@ namespace Prosper202\Conversion\PostbackAuth;
  * An account's postback authentication as stored (PostbackAuthStore): what
  * its postbacks and pixels must present, its URL token, its signing secret,
  * and for each the one a rotation replaced, which keeps working until its
- * grace period ends. $mode is the one in force when read; tokenRequiredFrom
- * is the switch the 1.9.81 upgrade set for an account it found at `off`:
- * ahead while the mode is still off, passed once it reads as token.
+ * grace period ends. tokenRequiredFrom is the switch the 1.9.81 upgrade set
+ * for an account it found at `off` (PostbackAuthStore): while the mode is
+ * off, when the token is due (held once passed); under token, when the
+ * switch made it required.
  */
 final class PostbackAuthSettings
 {
@@ -28,8 +29,10 @@ final class PostbackAuthSettings
         public readonly array $replacedUnreadable = [],
         /** Whether this call made a new encryption key because the stored one was missing. */
         public readonly bool $keyRecreated = false,
-        /** When the token is or became required by the switch from `off`; null when there is none. */
+        /** When the token is due (off) or became required by the switch (token); null when there is none. */
         public readonly ?int $tokenRequiredFrom = null,
+        /** When a passed switch was last looked at; null before. */
+        public readonly ?int $switchCheckedAt = null,
     ) {
     }
 
@@ -40,15 +43,21 @@ final class PostbackAuthSettings
     }
 
     /** The mode with no credential read: what deciding a request that presents none needs. */
-    public static function modeOnly(PostbackAuthMode $mode, ?int $tokenRequiredFrom = null): self
+    public static function modeOnly(PostbackAuthMode $mode, ?int $tokenRequiredFrom = null, ?int $switchCheckedAt = null): self
     {
-        return new self($mode, null, null, null, null, tokenRequiredFrom: $tokenRequiredFrom);
+        return new self($mode, null, null, null, null, tokenRequiredFrom: $tokenRequiredFrom, switchCheckedAt: $switchCheckedAt);
     }
 
-    /** When mode off turns into requiring the token, while that is still ahead; null otherwise. */
+    /** Under mode off, when the token is due (ahead, or passed and held); null otherwise. */
     public function switchAhead(): ?int
     {
         return $this->mode === PostbackAuthMode::OFF ? $this->tokenRequiredFrom : null;
+    }
+
+    /** Whether the date has passed and the switch is held: postbacks still came without the token. */
+    public function switchHeld(int $now): bool
+    {
+        return $this->mode === PostbackAuthMode::OFF && $this->tokenRequiredFrom !== null && $now >= $this->tokenRequiredFrom;
     }
 
     /** When the switch made the token required, once it has; null when the owner chose the mode. */
@@ -71,6 +80,7 @@ final class PostbackAuthSettings
             $this->previousSecret,
             $this->previousSecretExpiresAt,
             tokenRequiredFrom: $this->tokenRequiredFrom,
+            switchCheckedAt: $this->switchCheckedAt,
         );
     }
 
@@ -90,6 +100,7 @@ final class PostbackAuthSettings
             $replaced,
             $keyRecreated,
             $this->tokenRequiredFrom,
+            $this->switchCheckedAt,
         );
     }
 

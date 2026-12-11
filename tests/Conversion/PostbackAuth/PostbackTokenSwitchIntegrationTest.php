@@ -13,9 +13,10 @@ use Prosper202\Database\Connection;
 
 /**
  * The switch the 1.9.81 rung dates for an account left at off (6MNT): off
- * until the date, the token required from it, refused requests logged in
- * the Inbound Log with why, and an owner who chooses Not required keeping
- * it. Also a database the 1.9.81 upgrade has not reached yet.
+ * until the date; at it, held while any postback of the last week came
+ * without the token, else the token required, for good; refused requests
+ * logged in the Inbound Log with why; an owner who chooses Not required
+ * keeping it. Also a database the 1.9.81 upgrade has not reached yet.
  *
  * @group integration
  */
@@ -150,8 +151,9 @@ final class PostbackTokenSwitchIntegrationTest extends TestCase
         self::assertNull($gate->check(self::A, 'gpb', 'subid=1', $from - 1), 'accepted without the token before the date');
 
         $after = self::store()->requirement(self::A, $from);
-        self::assertSame(PostbackAuthMode::TOKEN, $after->mode);
+        self::assertSame(PostbackAuthMode::TOKEN, $after->mode, 'no postback came without the token: switched');
         self::assertSame($from, $after->switchedAt());
+        self::assertSame('token', self::storedMode(), 'stored, so a later refusal cannot undo it');
         $refusal = $gate->check(self::A, 'gpb', 'subid=1', $from);
         self::assertNotNull($refusal);
         self::assertSame('token_required_since_switch', $refusal->reason);
@@ -161,6 +163,47 @@ final class PostbackTokenSwitchIntegrationTest extends TestCase
         self::assertSame(PostbackAuthMode::TOKEN, $settings->mode, 'every reader sees the switch');
         self::assertNull($gate->check(self::A, 'gpb', 'subid=1&p202_token=' . $settings->token, $from + 1),
             'the token is accepted after the switch');
+    }
+
+    public function testTheSwitchIsHeldWhileSendersPostWithoutTheTokenAndTakesEffectOnceTheyStop(): void
+    {
+        self::leftOff(self::A);
+        self::assertTrue(self::rung(self::NOW));
+        $from = self::NOW + PostbackAuthStore::SWITCH_DAYS * 86400;
+        self::arrived('none', $from - 2 * 86400);
+        $gate = PostbackAuthGate::forConnection(new Connection(self::$db));
+
+        $held = self::store()->requirement(self::A, $from);
+        self::assertSame(PostbackAuthMode::OFF, $held->mode, 'a sender still posts without the token: held');
+        self::assertTrue($held->switchHeld($from));
+        self::assertSame($from, $held->switchAhead());
+        self::assertNull($gate->check(self::A, 'gpb', 'subid=1', $from + 1), 'its postbacks keep converting');
+        self::assertSame($from, $held->switchCheckedAt);
+
+        // Looked at again no sooner than RECHECK_SECONDS: the Inbound Log is not read on every postback.
+        self::q('DELETE FROM 202_inbound_log WHERE user_id = ' . self::A);
+        self::arrived('token', $from + 60);
+        self::assertSame(PostbackAuthMode::OFF, self::store()->mode(self::A, $from + PostbackAuthStore::RECHECK_SECONDS - 1));
+        self::arrived('invalid', $from + 120);
+        self::assertSame(PostbackAuthMode::OFF, self::store()->mode(self::A, $from + PostbackAuthStore::RECHECK_SECONDS),
+            'a wrong token is no token: still held');
+
+        // The senders were updated: once the window holds none without the token, it is required.
+        $later = $from + 120 + PostbackAuthStore::HOLD_WINDOW_DAYS * 86400 + 1;
+        $switched = self::store()->requirement(self::A, $later);
+        self::assertSame(PostbackAuthMode::TOKEN, $switched->mode);
+        self::assertSame($later, $switched->switchedAt(), 'required since it took effect');
+        self::assertSame('token_required_since_switch', $gate->check(self::A, 'gpb', 'subid=1', $later + 1)?->reason);
+    }
+
+    public function testRequestsRefusedAfterTheSwitchDoNotUndoIt(): void
+    {
+        self::leftOff(self::A);
+        self::assertTrue(self::rung(self::NOW));
+        $from = self::NOW + PostbackAuthStore::SWITCH_DAYS * 86400;
+        self::assertSame(PostbackAuthMode::TOKEN, self::store()->mode(self::A, $from));
+        self::arrived('none', $from + 60);
+        self::assertSame(PostbackAuthMode::TOKEN, self::store()->mode(self::A, $from + 2 * PostbackAuthStore::RECHECK_SECONDS));
     }
 
     public function testChoosingNotRequiredAfterTheSwitchKeepsIt(): void
@@ -185,9 +228,10 @@ final class PostbackTokenSwitchIntegrationTest extends TestCase
     {
         // Dated so the switch has come by the time the endpoint runs (it reads the clock).
         self::leftOff(self::A);
-        $switchedAt = time() - 3600;
-        self::q('UPDATE 202_postback_auth SET token_required_from = ' . $switchedAt . ' WHERE user_id = ' . self::A);
+        self::q('UPDATE 202_postback_auth SET token_required_from = ' . (time() - 3600) . ' WHERE user_id = ' . self::A);
         $token = (string) self::store()->ensureCredentials(self::A, time())->token;
+        self::assertSame('token', self::storedMode(), 'nothing came without the token: the first read switched it');
+        $switchedAt = (int) self::$db->query('SELECT token_required_from FROM 202_postback_auth WHERE user_id = ' . self::A)->fetch_row()[0];
 
         [$status, $body] = self::hit('gpb', []);
         self::assertSame(403, $status, $body);
@@ -221,7 +265,7 @@ final class PostbackTokenSwitchIntegrationTest extends TestCase
     public function testWithoutThe1981ColumnsTheAccountReadsAsStoredWithNoSwitch(): void
     {
         self::leftOff(self::A);
-        self::q('ALTER TABLE 202_postback_auth DROP COLUMN token_required_from, DROP COLUMN mode_chosen_at');
+        self::q('ALTER TABLE 202_postback_auth DROP COLUMN token_required_from, DROP COLUMN mode_chosen_at, DROP COLUMN switch_checked_at');
         try {
             // A fresh store whose first read is inside setMode()'s transaction, as the page and the API run it.
             self::assertSame(PostbackAuthMode::OFF, self::store()->setMode(self::A, PostbackAuthMode::OFF, self::NOW)->mode);
@@ -242,6 +286,18 @@ final class PostbackTokenSwitchIntegrationTest extends TestCase
     }
 
     // ── helpers ─────────────────────────────────────────────────────────
+
+    private static function storedMode(): string
+    {
+        return (string) self::$db->query('SELECT auth_mode FROM 202_postback_auth WHERE user_id = ' . self::A)->fetch_row()[0];
+    }
+
+    /** A postback the Inbound Log kept for account A, presenting $auth. */
+    private static function arrived(string $auth, int $at): void
+    {
+        $entry = new \Prosper202\InboundLog\Entry('gpb', 'GET', 200, 'unknown_click', 'x', self::A, null, null, null, [], $auth);
+        self::assertTrue((new \Prosper202\InboundLog\InboundLog(self::$db))->append($entry, $at));
+    }
 
     /** The 1.9.81 rung's step, on the scratch database (_upgrade_query() reads the global $db). */
     private static function rung(int $now): bool
