@@ -5234,17 +5234,29 @@ paths:
         why (conversion rate, click price, order value), the campaigns that
         drove the change, what is worth knowing (two or more days with spend
         and no conversions where some were expected, a weaker second half),
-        the key figures and up to three next steps. A change is called only
-        when it is 3% or more and too large for the traffic behind it to be
-        chance; the others are marked `could_be_chance`. Its figures are
-        /reports/summary's, /reports/breakdown's by campaign and
-        /reports/timeseries' by day. Revenue, order value and return on ad
-        spend are unavailable for a window with revenue in another or
-        unknown currency. Spend and conversion comparisons remain available. It reads
-        totals only, never a visitor's or customer's details. Needs a window
-        with both ends: a period other than alltime, or time_from and time_to.
-        Asks access_to_campaign_data. Servers that serve it say
-        `features.report_client` in /capabilities (1.9.81 and later).
+        the key figures and up to three next steps. With no window it covers
+        last month, whole; alltime, or only one of time_from and time_to, is a
+        422 naming period. `show` counts all clicks (the default) or real ones,
+        as the Overview does, and the report says which (`clicks_counted`,
+        `basis`). A change is called only when it is 3% or more and a two-sided
+        test at the 5% level on the counts behind the rate cannot put it down
+        to chance; the others are marked `could_be_chance`. A campaign is named
+        to cut or to grow only when it passes Holm's step-down at 5% across
+        every campaign with at least 5% of the spend, so over campaigns that
+        are in truth alike a report names one in under 1 in 20. A window within
+        30 days of now is read with its late sales, from the account's measured
+        delay from click to sale (`late_sales`): while less than 95% of either
+        window's sales are in, the figures that rest on conversions are
+        compared at what they are expected to reach, never more than one sale
+        per click, marked `not_final`, and nothing is called better or worse
+        and no campaign named on them. Its figures are /reports/summary's,
+        /reports/breakdown's by campaign and /reports/timeseries' by day.
+        Revenue, order value and return on ad spend are unavailable for a
+        window with revenue in another or unknown currency. Spend and
+        conversion comparisons remain available. It reads totals only, never a
+        visitor's or customer's details. Asks access_to_campaign_data. Servers
+        that serve it say `features.report_client` in /capabilities (1.9.81
+        and later).
       operationId: reportClient
       parameters:
         - name: goal
@@ -5306,7 +5318,16 @@ paths:
         - $ref: "#/components/parameters/filterPlatform"
         - $ref: "#/components/parameters/filterDeviceType"
         - $ref: "#/components/parameters/filterMethodOfPromotion"
-        - $ref: "#/components/parameters/filterShow"
+        - name: show
+          in: query
+          description: >-
+            Which clicks count: all (the default) or real, which leaves
+            filtered clicks and their cost out as the Overview does under Show:
+            real. Any other value is a 422.
+          schema:
+            type: string
+            enum: [all, real]
+            default: all
         - $ref: "#/components/parameters/filterKeyword"
         - $ref: "#/components/parameters/filterIp"
         - $ref: "#/components/parameters/filterReferer"
@@ -5329,9 +5350,14 @@ paths:
                     description: >-
                       headline, what_happened, why, worth_knowing and next_steps
                       (each with id, title and why) as sentences; figures (each
-                      with metric, value, previous, change_pct, could_be_chance
-                      and better); campaigns, more_campaigns, goal, target,
-                      period_label, previous_label, tracking_gap and trend
+                      with metric, value (what it is expected to reach), recorded
+                      (what is in so far), previous, change_pct, could_be_chance,
+                      better and not_final); campaigns, more_campaigns, goal,
+                      target, period_label, previous_label, recorded (false when
+                      the window recorded nothing), clicks_counted (all or real),
+                      basis (a sentence saying which clicks were counted),
+                      late_sales (share_arrived, previous_share_arrived, complete
+                      and threshold, 0.95), tracking_gap and trend
                     additionalProperties: true
                   client:
                     type: string
@@ -5352,6 +5378,33 @@ paths:
                   campaigns_truncated:
                     type: boolean
                     description: More than 500 campaigns had traffic in a window. Account totals remain complete and the report omits campaign-level explanations for changes.
+                  late_sales:
+                    type: object
+                    nullable: true
+                    description: >-
+                      The delay curve the late sales were read with: null when
+                      both windows ended more than horizon_days before now
+                    properties:
+                      horizon_days:
+                        type: integer
+                        description: Clicks younger than this many days still have sales to come
+                      measured_sales:
+                        type: integer
+                        description: Converted clicks the curve was measured on
+                      measured_weight:
+                        type: number
+                        description: The measured curve's weight against the fallback curve, 0 to 1
+                      fallback_curve:
+                        type: string
+                        description: The preset the curve leans on
+                      history_window:
+                        type: object
+                        description: The clicks the delay was measured on, in unix seconds
+                        properties:
+                          from:
+                            type: integer
+                          to:
+                            type: integer
                   unmatched_conversions:
                     type: object
                     description: Account-level inbound conversions that could not be matched to a click in the current report window.

@@ -107,8 +107,9 @@ func TestReportClientRefusesBeforeAnyRequest(t *testing.T) {
 		says string
 		hint string
 	}{
-		{[]string{}, "window with both ends", "--period lastmonth"},
 		{[]string{"--time-from", "2026-11-01"}, "window with both ends", "--time-to"},
+		{[]string{"--time-to", "2026-11-30"}, "window with both ends", "last month"},
+		{[]string{"--show", "leads"}, "not a count a client report can state", "--show real"},
 		{[]string{"--period", "alltime"}, "no period before it", "--period lastyear"},
 		{[]string{"--period", "last30", "--target", "25"}, "--target needs --goal", "--goal cpa --target 25"},
 		{[]string{"--period", "last30", "--goal", "cpa", "--target", "$25"}, "not a number above 0", "no currency sign"},
@@ -145,5 +146,21 @@ func TestReportClientOnAServerWithoutItSaysSo(t *testing.T) {
 	_, _, err := executeCommand("report", "client", "--period", "last30")
 	if err == nil || !strings.Contains(hintFor(err), "no GET /reports/client") {
 		t.Errorf("a 404 must say the server predates the report: %v / %q", err, hintFor(err))
+	}
+}
+
+func TestReportClientWithNoWindowLeavesItToTheServer(t *testing.T) {
+	asked := clientReportServer(t, http.StatusOK, clientReportBody)
+	if _, _, err := executeCommand("report", "client", "--show", "real"); err != nil {
+		t.Fatalf("report client with no window: %v", err)
+	}
+	q := (*asked)[0]
+	for _, k := range []string{"period", "time_from", "time_to"} {
+		if _, ok := q[k]; ok {
+			t.Errorf("sent %s with no window asked for (%v): the server's default is last month", k, q)
+		}
+	}
+	if q["show"] != "real" {
+		t.Errorf("show = %q, want real", q["show"])
 	}
 }

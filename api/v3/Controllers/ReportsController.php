@@ -30,6 +30,7 @@ use Prosper202\InboundLog\InboundLog;
 use Prosper202\Report\ClientReport\ClientReport;
 use Prosper202\Report\ClientReport\ClientReportHtml;
 use Prosper202\Report\ClientReport\ClientReportText;
+use Prosper202\Report\ClientReport\WindowArrival;
 use Prosper202\Report\Geo\GeoConfidence;
 use Prosper202\Report\Geo\GeoConfidenceException;
 use Prosper202\Report\Geo\GeoExports;
@@ -2257,6 +2258,12 @@ class ReportsController
      * document. Campaign names are the account's own (an inner join within
      * the account); no customer record is read.
      *
+     * With no window it covers last month, whole. `show` is all (the
+     * default) or real, the two the report can say it counted. A window
+     * within LATE_SALES_HORIZON days of now is read with its late sales
+     * (clientReportArrived()), so a month whose last days' sales are still
+     * to come is not compared as if they were in.
+     *
      * @return array<string, mixed>
      */
     public function clientReport(array $params, ?int $now = null): array
@@ -2265,6 +2272,20 @@ class ReportsController
         $options = ClientReportOptions::read($params);
         foreach (ClientReportOptions::PARAMS as $own) {
             unset($params[$own]);
+        }
+        $show = $params['show'] ?? '';
+        if ($show !== '' && $show !== null && $show !== 'all' && $show !== 'real') {
+            throw new ValidationException('Invalid show', ['show' => 'A client report counts all clicks or real ones'
+                . ' (filtered clicks left out): give show=all or show=real']);
+        }
+        $counted = $show === 'real' ? 'real' : 'all';
+        $windowGiven = false;
+        foreach (ReportFilter::WINDOW as $name) {
+            $windowGiven = $windowGiven
+                || (array_key_exists($name, $params) && $params[$name] !== '' && $params[$name] !== null);
+        }
+        if (!$windowGiven) {
+            $params['period'] = 'lastmonth';
         }
         $timezone = $this->accountTimezone();
         // One clock for both windows and for "so far".
@@ -2334,6 +2355,19 @@ class ReportsController
             }
         }
 
+        $arrived = $this->clientReportArrived(
+            array_diff_key($windows['current'], array_flip(ReportFilter::WINDOW)),
+            [
+                'current' => $windows['window'] + ['clicks' => (int) $current['data']['total_clicks']],
+                'previous' => $windows['previous_window'] + ['clicks' => (int) $previous['data']['total_clicks']],
+            ],
+            $now,
+            $timezone
+        );
+        foreach ($days as $i => $day) {
+            $days[$i]['arrived'] = $arrived['days'][$day['date']] ?? 1.0;
+        }
+
         $currency = (string) $current['data']['currency'];
         $otherCurrencies = $this->reportedOtherCurrencies($windows['current'], $currency, $current['other_currencies']);
         $previousOtherCurrencies = $this->reportedOtherCurrencies($windows['previous'], $currency, $previous['other_currencies']);
@@ -2348,6 +2382,9 @@ class ReportsController
             'goal' => $options['goal'],
             'target' => $options['target'],
             'conversion_word' => $options['conversion_word'],
+            'arrived' => ['current' => $arrived['current'], 'previous' => $arrived['previous']],
+            'clicks_counted' => $counted,
+            'sale_value_spread' => $this->saleValueSpread($windows['current'], $timezone),
         ]);
         $people = ['client' => $options['client'], 'prepared_by' => $options['prepared_by']];
 
@@ -2360,6 +2397,7 @@ class ReportsController
             'window' => $windows['window'],
             'previous_window' => $windows['previous_window'],
             'campaigns_truncated' => $currentCut || $previousCut,
+            'late_sales' => $arrived['curve'],
             'timezone' => $timezone,
             'currency' => $currency,
             'other_currencies' => $otherCurrencies,
@@ -2395,6 +2433,96 @@ class ReportsController
             $binds,
             $types
         ));
+    }
+
+    /**
+     * 1 + the squared coefficient of variation of a sale's value over the
+     * window's converted clicks (one sale per click, its income the sale's
+     * value): n·Σv² / (Σv)². The client report's revenue test rests its noise
+     * on it (ClientReport). Null when no sale had a value.
+     *
+     * @param array<string, mixed> $window the report's filters and window
+     */
+    private function saleValueSpread(array $window, string $timezone): ?float
+    {
+        [$where, $binds, $types] = $this->filtered($window, $timezone);
+        $where[] = 'de.leads > 0';
+        $stmt = $this->prepare('SELECT COUNT(*) AS sales, SUM(de.income) AS total, SUM(de.income * de.income) AS squares
+            FROM 202_dataengine de WHERE ' . implode(' AND ', $where));
+        $this->bind($stmt, $types, ...$binds);
+        $this->execute($stmt, 'Client report sale values query failed');
+        $row = $this->fetchAll($stmt, 'Client report sale values query failed')[0] ?? null;
+        if ($row === null) {
+            throw new DatabaseException('Client report sale values query answered no row');
+        }
+        return WindowArrival::saleValueSpread((int) $row['sales'], (float) $row['total'], (float) $row['squares']);
+    }
+
+    /**
+     * How much of each window's sales has arrived by $now: a click older
+     * than LATE_SALES_HORIZON days has had all of its sales (the late-sales
+     * curve's "final"), a newer one the account's delay curve at its age
+     * (LateSalesEstimate::arrived()), and a window's share is its clicks'
+     * average. The curve is the account's, measured on the converted clicks
+     * of the LATE_SALES_HISTORY days before the horizon and leaning on the
+     * 'days' preset by LateSalesEstimate::SHRINK sales' worth. Nothing is
+     * read when both windows ended before the horizon.
+     *
+     * @param array<string, mixed> $filters the report's filters, no window
+     * @param array{current: array{time_from: int, time_to: int, clicks: int},
+     *   previous: array{time_from: int, time_to: int, clicks: int}} $windows
+     * @return array{current: float, previous: float, days: array<string, float>, curve: ?array<string, mixed>}
+     */
+    private function clientReportArrived(array $filters, array $windows, int $now, string $timezone): array
+    {
+        $horizon = self::LATE_SALES_HORIZON;
+        $edge = $now - $horizon * 86400;
+        $answer = ['current' => 1.0, 'previous' => 1.0, 'days' => [], 'curve' => null];
+        if (min($windows['current']['time_to'], $now) < $edge && min($windows['previous']['time_to'], $now) < $edge) {
+            return $answer;
+        }
+
+        $buckets = [];
+        foreach ($this->lateSalesLags($filters, $edge - self::LATE_SALES_HISTORY * 86400, $edge, $horizon) as $row) {
+            if ($row['bucket'] >= 0) {
+                $buckets[$row['bucket']] = ($buckets[$row['bucket']] ?? 0) + $row['sales'];
+            }
+        }
+        ['curve' => $curve, 'measured' => $measured, 'weight' => $weight]
+            = WindowArrival::curve($buckets, $horizon, self::LATE_SALES_FALLBACK);
+        $answer['curve'] = [
+            'horizon_days' => $horizon,
+            'measured_sales' => $measured,
+            'measured_weight' => round($weight, 3),
+            'fallback_curve' => self::LATE_SALES_FALLBACK,
+            'history_window' => ['from' => $edge - self::LATE_SALES_HISTORY * 86400, 'to' => $edge],
+        ];
+
+        foreach (['current', 'previous'] as $side) {
+            $w = $windows[$side];
+            $to = min($w['time_to'], $now);
+            $from = max($w['time_from'], $edge);
+            if ($to < $from || $w['clicks'] <= 0) {
+                continue;
+            }
+            $byDay = [];
+            $recentClicks = 0;
+            $recentArrived = 0.0;
+            foreach ($this->lateSalesHours($filters, $from, $to, $timezone) as $row) {
+                $hour = [$row['hour'] * 3600, $row['clicks']];
+                $byDay[$row['day']][] = $hour;
+                $recentClicks += $row['clicks'];
+                $recentArrived += $row['clicks'] * LateSalesEstimate::arrived($curve, [$hour], $now);
+            }
+            $answer[$side] = WindowArrival::windowShare($w['clicks'], $recentClicks, $recentArrived);
+            if ($side === 'current') {
+                foreach ($byDay as $day => $hours) {
+                    $answer['days'][(string) $day] = LateSalesEstimate::arrived($curve, $hours, $now);
+                }
+            }
+        }
+
+        return $answer;
     }
 
     /**

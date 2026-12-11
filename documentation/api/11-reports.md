@@ -1359,11 +1359,29 @@ it, dates as the same number of days before). A window that ends after now
 (this month, or dates running past today) is labelled "so far" and compared
 with as much of the window before (as many days and hours on the account's
 wall clock), and its last
-day, not yet over, is left out of the check for days with no conversions. It
-takes every report filter,
-and needs a window with both ends: a period other than `alltime`, or
-`time_from` and `time_to`; anything else is a `422` naming `period`. It asks
-`access_to_campaign_data`, as the Analyze pages do.
+day, not yet over, is left out of the check for days with no conversions.
+With no window it covers last month, whole; `alltime`, or only one of
+`time_from` and `time_to`, is a `422` naming `period`. It takes every report
+filter, but `show` only as `all` (the default) or `real`, which leaves filtered
+clicks and their cost out as the Overview does under Show: real; the report
+says which it counted (`clicks_counted`, and `basis`, a sentence printed under
+the title). It asks `access_to_campaign_data`, as the Analyze pages do.
+
+A window within 30 days of now is read with its late sales. Each click's
+share of its sales in by now is the account's own delay from click to sale,
+measured on the converted clicks of the 90 days before those 30 and leaning on
+the `days` preset by 20 sales' worth (as [Sales still to
+come](#sales-still-to-come) measures it), and a window's share is its clicks'
+average; the curve read is the answer's `late_sales`, null when both windows
+ended more than 30 days ago. While less than 95% of either window's sales are
+in, the figures that rest on conversions (conversions, revenue, cost per
+conversion, return, order value, conversion rate) are compared at what they
+are expected to reach, the recorded count over the share arrived and never
+more than one sale per click; they are marked `not_final`, none of them is
+called better or worse, no campaign is, the headline gives the count so far
+and the count expected, and `worth_knowing` says how much is in. The days
+still waiting are left out of the tracking-gap and trend checks. `data.late_sales`
+carries `share_arrived`, `previous_share_arrived`, `complete` and `threshold`.
 
 `data` is the report in parts:
 
@@ -1380,20 +1398,33 @@ and needs a window with both ends: a period other than `alltime`, or
   conversion when current revenue cannot support a return goal.
 - `next_steps`: up to three, each with an `id`, a `title` and a `why`.
 - `figures`: spend, clicks, conversions, revenue and the rates, each with its
-  `value`, `previous`, `change_pct`, `better` (null when it is neither) and
-  `could_be_chance`, and `value_text` and `previous_text` as the report writes
-  them: under 1 with three significant figures ($0.003, 0.004%), and two
-  different values never written the same. A rate over nothing is `null`, and so are cost per click
-  and cost per conversion in a window that recorded no cost, which the
-  sentences then neither compare nor explain. A change is called only when it is 3% or more and too
-  large for the traffic behind it to be chance (a two-sided test at 95% on the
-  counts behind the rate); the others are marked `could_be_chance`, and a
+  `value` (what it is expected to reach), `recorded` (what is in so far; the
+  same once the window is complete), `previous`, `change_pct`, `better` (null
+  when it is neither), `could_be_chance` and `not_final`, and `value_text` and
+  `previous_text` as the report writes them: under 1 with three significant
+  figures ($0.003, 0.004%), and two different values never written the same.
+  A rate over nothing is `null`, and so are cost per click and cost per
+  conversion in a window that recorded no cost, which the sentences then
+  neither compare nor explain. A change is called only when it is 3% or more
+  and a two-sided test at the 5% level on the counts behind the rate, one
+  figure at a time, cannot put it down to chance; the others are marked
+  `could_be_chance`, and a
   sentence that gives one says it could be chance rather than calling it
   steady.
+- A campaign is named to cut or to grow only when its conversions per dollar
+  (or, judged on return with five sales or more, its revenue per dollar) set
+  against the rest of the account's pass Holm's step-down at 5% across every
+  campaign with at least 5% of the spend: an exact binomial test on the
+  conversions, or a log-ratio test whose noise is the sales behind each side
+  times the window's measured spread of a sale's value. Over campaigns that
+  are in truth alike, a report names one in under 1 in 20 (a seeded
+  simulation in the tests measures 0.3% to 4%); the step says so, and how many
+  campaigns were compared.
 - `campaigns`: the eight with the most spend, each with this window's and the
   last one's figures, then `more_campaigns`.
 - `goal` (`cpa` or `roas`; given, or roas when revenue is over a fifth of
-  spend) and `target`; `period_label` and `previous_label`.
+  spend) and `target`; `period_label` and `previous_label`; `recorded`, false
+  when the window recorded nothing at all.
 
 `text` is the same report as plain text, to paste into an email; `html=1` adds
 `html`, a standalone HTML document with its own stylesheet, to send, save or

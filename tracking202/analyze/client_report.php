@@ -8,10 +8,14 @@
  * figures and a table by campaign. Copied as text, downloaded as HTML or
  * text, or opened for printing to PDF.
  *
- * The report is GET /reports/client's, from the same controller, over the
- * window the other Analyze reports share (read and stored as publishers.php
- * does it). Campaign, traffic source account and the report's own options
- * come from this page's URL and are not stored: the URL is the report.
+ * The report is GET /reports/client's, from the same controller. A range
+ * named in the URL is the one the other Analyze reports share (read and
+ * stored as publishers.php does it); with none, the page opens on last month,
+ * whole, without storing it, and on the last 30 days when last month
+ * recorded nothing. It counts the clicks the Overview does: real ones when
+ * the account's Show is set to real, every click otherwise. Campaign,
+ * traffic source account and the report's own options come from this page's
+ * URL and are not stored: the URL is the report.
  */
 
 declare(strict_types=1);
@@ -22,6 +26,7 @@ use Prosper202\Report\ClientReport\ClientReportHtml;
 use Tracking202\Analyze\AnalyzeReportController;
 use Tracking202\Report\ReportFilterInput;
 use Tracking202\Report\ReportPrefsStore;
+use Tracking202\Report\ReportWindow;
 
 $rootPath = dirname(__DIR__, 2);
 include_once $rootPath . '/202-config/connect.php';
@@ -40,7 +45,12 @@ if ($input->speaks && $errors === []) {
     $errors = $store->save($userId, [], $input->window);
 }
 
-$time = grab_timeframe();
+// A URL that names no range opens on last month, whole: a client report
+// is read a month at a time, and the shared range (often today) is not one.
+$defaulted = $input->window === null && !isset($errors['range']);
+$openOn = static fn (string $range): array => ['user_pref_time_predefined' => $range]
+    + ReportWindow::preset($range, date_default_timezone_get(), time());
+$time = $defaulted ? $openOn('lastmonth') : grab_timeframe();
 $window = AnalyzeReportController::windowOf($time);
 $rangeSpec = ['range' => $window['range'], 'from' => $window['from'], 'to' => $window['to']];
 if (isset($errors['range'])) {
@@ -77,14 +87,39 @@ if ($window['range'] === ReportFilterInput::RANGE_CUSTOM) {
     $windowParams = ['period' => $window['range']];
 }
 
+// Which clicks: the ones the Overview counts under the account's Show
+// setting. The report can say "real" or "all"; a Show that keeps only
+// filtered clicks or only converted ones is no client report, so it counts
+// every click and says so.
+$showPref = 'all';
+try {
+    $showPref = ReportPrefsStore::valuesFromRow($store->load($userId), ['user_pref_show'])['user_pref_show'];
+} catch (\Throwable $failure) {
+    error_log('Analyze client report show preference failed: ' . $failure->getMessage());
+}
+$show = $showPref === 'real' ? 'real' : 'all';
+
 // Whose clicks: the signed-in account's, as the other reports read them (DataScope).
 $accountId = (int) ($_SESSION['user_own_id'] ?? 0);
 $answer = null;
 $fieldErrors = [];
 $failed = false;
+$fellBack = false;
+$make = static function (array $windowParams) use ($db, $accountId, $asked, $show): array {
+    $controller = new ReportsController($db, $accountId);
+
+    return $controller->clientReport($windowParams + $asked + ['show' => $show, 'html' => '1']);
+};
 if ($windowParams !== null) {
     try {
-        $answer = (new ReportsController($db, $accountId))->clientReport($windowParams + $asked + ['html' => '1']);
+        $answer = $make($windowParams);
+        if ($defaulted && !$answer['data']['recorded']) {
+            $time = $openOn('last30');
+            $window = AnalyzeReportController::windowOf($time);
+            $rangeSpec = ['range' => $window['range'], 'from' => $window['from'], 'to' => $window['to']];
+            $answer = $make(['period' => 'last30']);
+            $fellBack = true;
+        }
     } catch (ValidationException $refused) {
         $fieldErrors = $refused->getFieldErrors();
     } catch (\Throwable $failure) {
@@ -119,9 +154,11 @@ try {
     error_log('Analyze client report lists failed: ' . $failure->getMessage());
 }
 
-$link = static function (string $out) use ($self, $asked, $window): string {
-    $query = ['range' => $window['range']];
-    if ($window['range'] === ReportFilterInput::RANGE_CUSTOM) {
+// A range the page chose itself stays out of the links, so following one
+// does not store it as the shared range.
+$link = static function (string $out) use ($self, $asked, $window, $defaulted): string {
+    $query = $defaulted ? [] : ['range' => $window['range']];
+    if (!$defaulted && $window['range'] === ReportFilterInput::RANGE_CUSTOM) {
         $query += ['from' => $window['from'], 'to' => $window['to']];
     }
     $query += array_filter($asked, 'is_string') + ['output' => $out];
@@ -171,6 +208,15 @@ template_top('Client Report');
 <?php if ($errors !== []) {
     echo p202_flash('bad', 'The range was not applied: ' . implode(' ', $errors) . ' The report still shows your previous range.');
 } ?>
+<?php if ($fellBack) {
+    echo p202_flash('info', 'Last month recorded nothing, so this report covers the last 30 days.');
+} ?>
+<?php if ($showPref !== 'all' && $showPref !== 'real') {
+    echo p202_flash(
+        'info',
+        'Your reports are set to show only some clicks; a client report counts every click, and says so.'
+    );
+} ?>
 <?php if ($outputError !== null) {
     echo p202_flash('bad', $outputError);
 } ?>
@@ -184,7 +230,8 @@ template_top('Client Report');
     'range' => $rangeSpec,
     'filters' => $filters,
     'aside' => $aside,
-    'note' => 'Compared with the period just before. The range is shared with your other reports.',
+    'note' => 'Compared with the period just before. Opens on last month;'
+        . ' a range you choose here is shared with your other reports.',
 ]); ?>
 
 <?php if ($answer !== null && isset($answer['spend_ledger'])) {
@@ -203,7 +250,9 @@ template_top('Client Report');
 <?php } elseif ($answer !== null) { ?>
     <iframe class="w-100 border rounded bg-white" height="1100" sandbox title="<?php echo $e(ClientReportHtml::title($answer['data'], ['client' => (string) $answer['client']])); ?>"
         srcdoc="<?php echo $e($answer['html']); ?>"></iframe>
-    <p class="form-text">The report reads only totals: no visitor or customer details are in it. A change marked &ldquo;could be chance&rdquo; is too small for the traffic behind it to call.</p>
+    <p class="form-text">The report reads only totals: no visitor or customer details are in it.
+        A change marked &ldquo;could be chance&rdquo; is too small for the traffic behind it to call;
+        one marked &ldquo;not final&rdquo; waits for sales still to come from recent clicks.</p>
 <?php } ?>
 
 <?php template_bottom();

@@ -23,6 +23,9 @@ final class ClientReportText
         if ($report['compared'] && $report['previous_label'] !== null) {
             $lines[] = 'Compared with ' . $report['previous_label'] . '.';
         }
+        if (($report['basis'] ?? '') !== '') {
+            $lines[] = $report['basis'];
+        }
         if ($by !== '') {
             $lines[] = 'Prepared by ' . $by . '.';
         }
@@ -37,7 +40,9 @@ final class ClientReportText
             $line = $figure['label'] . ': ' . $figure['value_text'];
             if ($report['compared'] && $figure['previous_text'] !== null) {
                 $line .= ' (' . $figure['previous_text'] . ' before, ' . ($figure['change'] ?? 'n/a')
-                    . ($figure['could_be_chance'] ? ', could be chance' : '') . ')';
+                    . (!empty($figure['not_final'])
+                        ? ', not final'
+                        : ($figure['could_be_chance'] ? ', could be chance' : '')) . ')';
             }
             $lines[] = $line;
         }
