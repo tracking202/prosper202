@@ -16,16 +16,19 @@ import (
 var ltvCmd = &cobra.Command{
 	Use:   "ltv",
 	Short: "Customer lifetime value — realized LTV, per-customer detail, product/acquisition breakdowns, MRR/churn, and predictive LTV",
-	Long: "Customer lifetime value: the reads (summary, customers, breakdown, cohorts, mrr, predict, abm,\n" +
-		"engagement, subscriptions, companies, products) and the writes the API offers — customer and\n" +
+	Long: "Customer lifetime value: the reads (summary, customers, breakdown, cohorts, mrr, predict, payback,\n" +
+		"abm, engagement, subscriptions, companies, products) and the writes the API offers — customer and\n" +
 		"company records (`ltv customer`, `ltv company`), revenue, engagement events, subscriptions and\n" +
 		"products pushed from other systems, custom fields, outbound webhooks and integrations.\n\n" +
 		"LTV writes cannot be staged: under --staged they are refused before anything is sent.\n\n" +
 		"Each part asks a scope of the key and a permission of its user's role, as the LTV pages do:\n" +
-		"reads ltv:read and campaign data; webhooks and integrations, to read, also API integrations;\n" +
+		"customer LTV reads require ltv:read and campaign data; payback requires reports:read and campaign data;\n" +
+		"webhooks and integrations, to read, also require API integrations;\n" +
 		"customer, company and product writes ltv:write and Setup; revenue, events and subscriptions\n" +
 		"sent in ltv:write and campaign data; fields, webhooks and integrations, to write, ltv:write\n" +
-		"and API integrations. `p202 whoami` shows which parts this key may use (`ltv`).",
+		"and API integrations. `p202 whoami` shows which parts this key may use (`ltv`).\n\n" +
+		"`ltv curves` (retention and lifetime value by cohort) answers counts and money, never a customer,\n" +
+		"so it asks reports:read and campaign data, as the reports do.",
 }
 
 // Values the LTV endpoints accept: MysqlLtvRepository's breakdowns(),
@@ -183,7 +186,24 @@ func ltvGet(path string, params map[string]string) error {
 	if err != nil {
 		return ltvFilterError(err)
 	}
-	render(data)
+	return render(data)
+}
+
+// ltvGetPage is ltvGet for a read that pages with --limit and --offset and answers no pagination: under a table it
+// says when rows remain (notePagedRows).
+func ltvGetPage(cmd *cobra.Command, path string, params map[string]string) error {
+	c, err := api.NewFromConfig()
+	if err != nil {
+		return err
+	}
+	data, err := c.Get(path, params)
+	if err != nil {
+		return ltvFilterError(err)
+	}
+	if err := render(data); err != nil {
+		return err
+	}
+	notePagedRows(cmd, data)
 	return nil
 }
 
@@ -271,8 +291,7 @@ var ltvCustomersCmd = &cobra.Command{
 			if err != nil {
 				return ltvFilterError(err)
 			}
-			render(data)
-			return nil
+			return render(data)
 		}
 		rows, err := fetchAllRowsPaged(c, "ltv/customers", params, ltvMaxPage)
 		if err != nil {
@@ -285,8 +304,7 @@ var ltvCustomersCmd = &cobra.Command{
 		if err != nil {
 			return fmt.Errorf("encoding %d customers: %w", len(rows), err)
 		}
-		render(encoded)
-		return nil
+		return render(encoded)
 	},
 }
 
@@ -301,7 +319,7 @@ var ltvBreakdownCmd = &cobra.Command{
 		if v := getStringFlagOrDefault(cmd, "ltv", "by"); v != "" {
 			params["by"] = v
 		}
-		return ltvGet("ltv/breakdown", params)
+		return ltvGetPage(cmd, "ltv/breakdown", params)
 	},
 }
 
@@ -355,7 +373,7 @@ var ltvProductsCmd = &cobra.Command{
 		if err := collectLtvPaging(cmd, params); err != nil {
 			return err
 		}
-		return ltvGet("ltv/products", params)
+		return ltvGetPage(cmd, "ltv/products", params)
 	},
 }
 
@@ -383,7 +401,7 @@ var ltvAbmCmd = &cobra.Command{
 		if v := getStringFlagOrDefault(cmd, "ltv", "days"); v != "" {
 			params["days"] = v
 		}
-		return ltvGet(path, params)
+		return ltvGetPage(cmd, path, params)
 	},
 }
 
@@ -404,13 +422,14 @@ var ltvEngagementCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		render(engagement)
+		if err := render(engagement); err != nil {
+			return err
+		}
 		nextOffer, err := c.Get(fmt.Sprintf("ltv/customers/%s/next-offer", args[0]), nil)
 		if err != nil {
 			return err
 		}
-		render(nextOffer)
-		return nil
+		return render(nextOffer)
 	},
 }
 

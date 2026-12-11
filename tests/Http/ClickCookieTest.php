@@ -26,7 +26,9 @@ final class ClickCookieTest extends TestCase
      */
     private const COMPUTED_ELSEWHERE = [
         // $cookies[self::VISITOR_COOKIE]: p202vid, the visitor identity cookie.
-        '202-config/Identity/RequestSignals.php' => ['131: ?'],
+        '202-config/Identity/RequestSignals.php' => ['177: ?'],
+        // $cookies[session_name()]: the session cookie, PHPSESSID by default.
+        'api/v3/SessionSignIn.php' => ['43: ?'],
     ];
 
     /** @return iterable<string, array{array<string, mixed>, mixed}> */

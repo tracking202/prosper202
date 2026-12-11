@@ -52,6 +52,52 @@ final class RequestSignals
     }
 
     /**
+     * Whether the visitor said yes: the parameter is present and reads as
+     * consentGiven() reads it. A visitor the privacy setting holds back
+     * (trackingEnabled() false) has to say yes before a browser id of theirs
+     * is linked; having said nothing is not consent (EDPB 2/2023), and not
+     * a refusal either, so nothing is stored as refused.
+     *
+     * @param array<string, mixed> $get
+     */
+    public static function consentSaidYes(array $get): bool
+    {
+        return array_key_exists(self::CONSENT_PARAM, $get) && self::consentGiven($get);
+    }
+
+    /**
+     * Whether the browser sent Global Privacy Control (`Sec-GPC: 1`): the
+     * visitor's opt-out of the sale and sharing of their data, honoured as a
+     * refusal under every privacy setting.
+     *
+     * @param array<string, mixed> $server
+     */
+    public static function globalPrivacyControl(array $server): bool
+    {
+        $value = $server['HTTP_SEC_GPC'] ?? null;
+
+        return is_string($value) && trim($value) === '1';
+    }
+
+    /**
+     * The request's parameters as the consent readers take them: with
+     * Global Privacy Control sent, a refusal (p202_consent=0) whatever the
+     * request names, so it also wins over a yes.
+     *
+     * @param array<string, mixed> $get
+     * @param array<string, mixed> $server
+     * @return array<string, mixed>
+     */
+    public static function withGlobalPrivacyControl(array $get, array $server): array
+    {
+        if (self::globalPrivacyControl($server)) {
+            $get[self::CONSENT_PARAM] = '0';
+        }
+
+        return $get;
+    }
+
+    /**
      * A campaign's identity_signals setting as a tracker query returns it.
      * No campaign (a tracker or rotator rule that points at a bare URL)
      * leaves capture on; a campaign turns it off with 0. Anything else
@@ -194,12 +240,18 @@ final class RequestSignals
             : null;
     }
 
-    public static function requestIsHttps(array $server): bool
+    /**
+     * The p202vid cookie's Secure flag: p202_request_is_https(), the answer
+     * every other cookie takes, which believes a forwarded scheme only from
+     * a proxy listed in P202_TRUSTED_PROXIES.
+     *
+     * @param array<string, mixed> $server
+     */
+    public static function requestIsHttps(array $server, ?\Prosper202\Http\TrustedProxies $trusted = null): bool
     {
-        $https = $server['HTTPS'] ?? '';
+        require_once dirname(__DIR__) . '/request-https.php';
 
-        return (is_string($https) && $https !== '' && strtolower($https) !== 'off')
-            || (($server['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https');
+        return p202_request_is_https($server, $trusted);
     }
 
     private static function browserId(mixed $value): ?string

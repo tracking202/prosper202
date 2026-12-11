@@ -4,7 +4,10 @@ declare(strict_types=1);
 
 namespace Prosper202\Ltv;
 
+use Prosper202\Conversion\Ledger\ConsentWithheld;
+use Prosper202\Conversion\Ledger\MysqlConversionLedger;
 use Prosper202\Database\Connection;
+use Prosper202\Identity\ConsentRefusal;
 
 /**
  * Sends the LTV webhook deliveries the LTV writes queue
@@ -219,6 +222,24 @@ final class WebhookDispatcher
                     $report['deferred']++;
                     continue;
                 }
+                if ($delivery['event_name'] === 'conversion.recorded') {
+                    try {
+                        $pairedWebhook = $repo->pairingWebhookOf((int) $delivery['user_id'], true);
+                        if ($pairedWebhook === false) {
+                            throw new \RuntimeException('The Maxx pairing could not be decoded');
+                        }
+                        $delivery['maxx_paired_conversion'] = $pairedWebhook === $webhookId;
+                    } catch (\Throwable $e) {
+                        $report['failed']++;
+                        error_log('ltv_webhooks: pairing could not be read before delivery ' . $deliveryId
+                            . ': ' . $e->getMessage());
+                        if (($this->clock)() >= $deadline) {
+                            $report['more'] = true;
+                            break 2;
+                        }
+                        continue;
+                    }
+                }
                 if (!$repo->claimDelivery($deliveryId, time())) {
                     $report['taken']++;
                     continue;
@@ -238,11 +259,19 @@ final class WebhookDispatcher
                 }
 
                 $started = ($this->clock)();
-                try {
-                    [$success, $statusCode, $responseBody] = ($this->send)($delivery);
-                } catch (\Throwable $e) {
-                    [$success, $statusCode, $responseBody] = [false, null, 'error: ' . $e->getMessage()];
+                $outcome = $this->sendDelivery($delivery);
+                if ($outcome === null) {
+                    $repo->suppressDelivery(
+                        $deliveryId,
+                        (int) $delivery['user_id'],
+                        time(),
+                        'consent withheld: the Maxx conversion was not sent'
+                    );
+                    $report['failed']++;
+                    continue;
                 }
+                [$success, $statusCode, $responseBody] = $outcome;
+                $responseBody = DeliveryReason::redactSafely($responseBody, (string) ($delivery['webhook_secret'] ?? ''));
                 $repo->recordAttempt($deliveryId, $webhookId, $success, $statusCode, $responseBody);
 
                 if ($success) {
@@ -261,6 +290,70 @@ final class WebhookDispatcher
         return $report;
     }
 
+    private function sendDelivery(array $delivery): ?array
+    {
+        if ($delivery['event_name'] !== 'conversion.recorded') {
+            return $this->transport($delivery);
+        }
+        $userId = (int) $delivery['user_id'];
+        if (!array_key_exists('maxx_paired_conversion', $delivery) || !is_bool($delivery['maxx_paired_conversion'])) {
+            throw new \RuntimeException('The conversion delivery has no known Maxx pairing classification');
+        }
+        if (!$delivery['maxx_paired_conversion']) {
+            return $this->transport($delivery);
+        }
+        $envelope = json_decode((string) $delivery['payload'], true, 512, JSON_THROW_ON_ERROR);
+        $payload = is_array($envelope) ? ($envelope['data']['payload'] ?? null) : null;
+        if (!is_array($payload)) {
+            throw new \RuntimeException('The Maxx conversion delivery has no bridge payload');
+        }
+        if (array_key_exists('consent_withheld', $payload) && !is_bool($payload['consent_withheld'])) {
+            throw new \RuntimeException('The Maxx conversion consent_withheld marker is not a boolean');
+        }
+        if (($payload['consent_withheld'] ?? false) === true) {
+            return null;
+        }
+        $clickId = $payload['click_id'] ?? null;
+        $convId = $payload['conv_id'] ?? null;
+        if (!is_int($clickId) || $clickId <= 0 || !is_int($convId) || $convId <= 0) {
+            throw new \RuntimeException('The Maxx conversion delivery has no valid click_id and conv_id');
+        }
+
+        return (new MysqlConversionLedger($this->conn))->clickTransaction(
+            $clickId,
+            $userId,
+            function (?array $click) use ($delivery, $userId, $clickId, $convId): ?array {
+                if ($click === null) {
+                    return null;
+                }
+
+                return ConsentRefusal::whileLocked(
+                    $this->conn,
+                    $clickId,
+                    function () use ($delivery, $userId, $clickId, $convId): ?array {
+                        if (
+                            ConsentRefusal::hasRefusalForDispatch($this->conn, $clickId)
+                            || ConsentWithheld::ofConversion($this->conn, $userId, $clickId, $convId)
+                        ) {
+                            return null;
+                        }
+
+                        return $this->transport($delivery);
+                    }
+                );
+            }
+        );
+    }
+
+    private function transport(array $delivery): array
+    {
+        try {
+            return ($this->send)($delivery);
+        } catch (\Throwable $e) {
+            return [false, null, 'error: ' . $e->getMessage()];
+        }
+    }
+
     /**
      * One delivery's POST, made by DeliverySender: the export webhooks'
      * sender and guard, which checks the URL when it is sent, pins the
@@ -277,10 +370,11 @@ final class WebhookDispatcher
     }
 
     /**
-     * The request headers of a delivery: its signature over the exact body
-     * with the webhook's secret, its event and its id, which a receiver
-     * de-duplicates by (a delivery whose outcome could not be recorded is
-     * sent again once its claim lapses).
+     * The request headers of a delivery (DeliverySender::headers()): the
+     * Standard Webhooks signature and the older X-P202 ones, and the ids a
+     * receiver de-duplicates by, webhook-id per event and X-P202-Delivery
+     * per webhook (a delivery whose outcome could not be recorded is sent
+     * again once its claim lapses).
      *
      * @param array<string, mixed> $delivery a duePending() row
      * @return list<string>

@@ -21,26 +21,47 @@ import (
 // mcpWriteToolInput are the arguments a write tool needs before it sends its
 // write, beyond its ids.
 var mcpWriteToolInput = map[string]map[string]interface{}{
-	"campaign_create":         {"aff_campaign_name": "X", "aff_campaign_url": "https://example.com/o", "aff_campaign_payout": "1", "aff_network_id": "1"},
-	"campaign_update":         {"aff_campaign_name": "Y"},
-	"tracker_create_with_url": {"aff_campaign_id": "1", "ppc_account_id": "1"},
-	"tracker_update":          {"click_cpc": "0.5"},
-	"landing_page_create":     {"aff_campaign_id": "1", "landing_page_nickname": "L", "landing_page_url": "https://example.com/l"},
-	"landing_page_update":     {"landing_page_nickname": "M"},
-	"ppc_network_update":      {"ppc_network_name": "O"},
-	"ppc_account_update":      {"ppc_account_default": "1"},
-	"aff_network_update":      {"aff_network_name": "D"},
-	"ppc_network_create":      {"ppc_network_name": "N"},
-	"ppc_account_create":      {"ppc_account_name": "A", "ppc_network_id": "1"},
-	"aff_network_create":      {"aff_network_name": "C"},
-	"ad_campaign_pause":       {"id": "cmpn_1"},
-	"ad_campaign_activate":    {"id": "cmpn_1"},
-	"text_ad_create":          {"text_ad_name": "T", "text_ad_headline": "H", "text_ad_description": "D", "text_ad_display_url": "example.com", "aff_campaign_id": "1"},
-	"text_ad_update":          {"text_ad_headline": "I"},
-	"rotator_create":          {"name": "R", "default_url": "https://example.com/d"},
-	"rotator_update":          {"name": "S"},
-	"click_filter_update":     {"repeat_window": "6h"},
-	"click_filter_list_add":   {"address": "203.0.113.0/24", "action": "filter"},
+	"campaign_create":              {"aff_campaign_name": "X", "aff_campaign_url": "https://example.com/o", "aff_campaign_payout": "1", "aff_network_id": "1"},
+	"campaign_update":              {"aff_campaign_name": "Y"},
+	"campaign_economics_set":       {"order_value": "49"},
+	"tracker_create_with_url":      {"aff_campaign_id": "1", "ppc_account_id": "1"},
+	"tracker_update":               {"click_cpc": "0.5"},
+	"landing_page_create":          {"aff_campaign_id": "1", "landing_page_nickname": "L", "landing_page_url": "https://example.com/l"},
+	"landing_page_update":          {"landing_page_nickname": "M"},
+	"ppc_network_update":           {"ppc_network_name": "O"},
+	"ppc_account_update":           {"ppc_account_default": "1"},
+	"category_update":              {"aff_network_name": "D"},
+	"ppc_network_create":           {"ppc_network_name": "N"},
+	"ppc_account_create":           {"ppc_account_name": "A", "ppc_network_id": "1"},
+	"category_create":              {"aff_network_name": "C"},
+	"ad_campaign_pause":            {"id": "cmpn_1"},
+	"maxx_site_create":             {"name": "example.com"},
+	"maxx_site_rotate_ingest":      {"site_key": "p202_abcdefgh1234"},
+	"maxx_site_revoke":             {"site_key": "p202_abcdefgh1234"},
+	"maxx_site_connect":            {"site_key": "p202_abcdefgh1234", "install_url": "https://track.example.com"},
+	"maxx_experiment_create":       {"site_key": "p202_abcdefgh1234", "name": "Banner"},
+	"maxx_experiment_update":       {"key": "exp_abcdefgh1234", "name": "Banner 2", "expected_version": 1},
+	"maxx_experiment_set_sections": {"key": "exp_abcdefgh1234", "sections": []interface{}{map[string]interface{}{"id": "banner"}}, "expected_version": 1},
+	"maxx_experiment_set_goal":     {"key": "exp_abcdefgh1234", "goal": map[string]interface{}{"type": "conversion"}, "expected_version": 1},
+	"maxx_experiment_publish":      {"key": "exp_abcdefgh1234", "expected_version": 1},
+	"maxx_experiment_pause":        {"key": "exp_abcdefgh1234"},
+	"maxx_experiment_archive":      {"key": "exp_abcdefgh1234"},
+	"maxx_experiment_delete":       {"key": "exp_abcdefgh1234"},
+	"review_plan_create":           {"name": "Weekly", "target_mode": "cpa", "target": "40", "check": []interface{}{"wasted_spend:weekly"}},
+	"review_plan_update":           {"plan": map[string]interface{}{"name": "Weekly", "target_mode": "cpa", "target": 35, "checks": []interface{}{map[string]interface{}{"check": "pacing", "cadence": "weekly"}}}},
+	"maxx_experiment_edit_link":    {"key": "exp_abcdefgh1234"},
+	"learning_hold":                {"key": "test.threshold"},
+	"learning_release":             {"key": "test.threshold"},
+
+	"ad_campaign_activate":     {"id": "cmpn_1"},
+	"ppc_account_pixel_create": {"type_id": "4", "code": "https://network.example/pb?c=[[subid]]"},
+	"ppc_account_pixel_update": {"code": "https://network.example/pb?c=[[subid]]"},
+	"text_ad_create":           {"text_ad_name": "T", "text_ad_headline": "H", "text_ad_description": "D", "text_ad_display_url": "example.com", "aff_campaign_id": "1"},
+	"text_ad_update":           {"text_ad_headline": "I"},
+	"rotator_create":           {"name": "R", "default_url": "https://example.com/d"},
+	"rotator_update":           {"name": "S"},
+	"click_filter_update":      {"repeat_window": "6h"},
+	"click_filter_list_add":    {"address": "203.0.113.0/24", "action": "filter"},
 	"rotator_set_rules": {"rules": []interface{}{map[string]interface{}{
 		"rule_name": "Mobile",
 		"criteria":  []interface{}{map[string]interface{}{"type": "device", "value": "mobile"}},
@@ -159,10 +180,11 @@ func TestHostedMCPToolsStayInsideTheAIKeyAreas(t *testing.T) {
 					continue
 				}
 				if s.NotHosted {
-					outside = outside || !readAreas[area]
+					outside = outside || (method == "GET" && !readAreas[area]) || (method != "GET" && !writeAreas[area])
 					continue
 				}
-				if method == "GET" {
+				// A read tool's POST that changes no setup is asked a read scope (mcpReadToolPosts).
+				if method == "GET" || mcpReadToolPosts[hit] == s.Name {
 					usedRead[area] = true
 					if !readAreas[area] {
 						t.Errorf("%s (staged %v) reads %s, outside AiConnect::READ_AREAS: %s", s.Name, staged, area, hit)
@@ -390,7 +412,7 @@ func withHostedRun(t *testing.T, hosted bool) {
 }
 
 // mcpHostedOmitAll are the tools whose all reads every page.
-var mcpHostedOmitAll = []string{"campaign_list", "tracker_list", "landing_page_list", "ppc_network_list", "ppc_account_list", "aff_network_list", "text_ad_list", "rotator_list", "click_list", "conversion_list"}
+var mcpHostedOmitAll = []string{"campaign_list", "tracker_list", "landing_page_list", "ppc_network_list", "ppc_account_list", "category_list", "text_ad_list", "rotator_list", "click_list", "conversion_list"}
 
 // HostedOmit holds all exactly where all reads every page: each tool that
 // takes all, run natively with all: true against an install with more than
@@ -672,9 +694,15 @@ func TestHostedRunRefusesWhatItDoesNotList(t *testing.T) {
 
 // mcpNotHostedInput: the arguments a NotHosted tool needs before it sends.
 var mcpNotHostedInput = map[string]string{
-	"click_filter_update":   `{"repeat_visits":"1"}`,
-	"click_filter_test":     `{"ip":"203.0.113.7"}`,
-	"click_filter_list_add": `{"action":"count","address":"203.0.113.7"}`,
+	"click_filter_update":       `{"repeat_visits":"1"}`,
+	"click_filter_test":         `{"ip":"203.0.113.7"}`,
+	"click_filter_list_add":     `{"action":"count","address":"203.0.113.7"}`,
+	"destination_check_payload": `{"payload":"{}"}`,
+	"destination_hash_match":    `{"value":"jo@example.com"}`,
+	"review_plan_create":        `{"name":"Weekly","target_mode":"cpa","target":"40","check":["wasted_spend:weekly"]}`,
+	"review_plan_update":        `{"id":"4","target":"35"}`,
+	"learning_hold":             `{"key":"test.threshold"}`,
+	"learning_release":          `{"key":"test.threshold"}`,
 }
 
 // mcpHitPrefix counts the requests to a path under prefix, past the version

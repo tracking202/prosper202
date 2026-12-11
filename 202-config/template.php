@@ -320,6 +320,9 @@ function p202_chrome_header(array $navigation, ?object $userObj, array $userData
 	if ($can('access_to_vip_perks')) {
 		$menu[] = ['id' => 'VIPPerksPage', 'href' => '202-account/vip-perks.php', 'label' => 'VIP Perks Profile', 'active' => $nav2 === 'vip-perks.php', 'badge' => $hasPerksBadge ? 'notification-perks' : null];
 	}
+	if ($can('access_to_personal_settings')) {
+		$menu[] = ['id' => 'AgentLimitsPage', 'href' => '202-account/agent-limits.php', 'label' => 'AI agent limits', 'active' => $nav2 === 'agent-limits.php'];
+	}
 	if ($can('access_to_api_integrations')) {
 		$menu[] = ['id' => '3rdPartyAPIPage', 'href' => '202-account/api-integrations.php', 'label' => '3rd Party API Integrations', 'active' => $nav2 === 'api-integrations.php'];
 	}
@@ -328,6 +331,11 @@ function p202_chrome_header(array $navigation, ?object $userObj, array $userData
 	}
 	if ($can('access_to_settings')) {
 		$menu[] = ['id' => 'SettingsPage', 'href' => '202-account/administration.php', 'label' => 'Settings', 'icon' => 'gear', 'active' => $nav2 === 'administration.php'];
+	}
+	$menu[] = ['id' => 'AiSkillsPage', 'href' => '202-account/ai-skills.php', 'label' => 'AI Skills', 'active' => $nav2 === 'ai-skills.php'];
+	$menu[] = ['id' => 'BenchmarksPage', 'href' => '202-account/benchmarks.php', 'label' => 'Shared Benchmarks', 'active' => $nav2 === 'benchmarks.php'];
+	if ($can('access_to_campaign_data')) {
+		$menu[] = ['id' => 'LearningPage', 'href' => '202-account/learning.php', 'label' => 'What Prosper202 Learned', 'active' => $nav2 === 'learning.php'];
 	}
 	$menu[] = ['id' => 'HelpPage', 'href' => '202-account/help.php', 'label' => 'Help', 'icon' => 'question', 'active' => $nav2 === 'help.php'];
 
@@ -371,7 +379,7 @@ function p202_chrome_header(array $navigation, ?object $userObj, array $userData
 		. '<button type="button" data-theme-choice="dark" aria-pressed="false" title="Dark">' . p202_chrome_icon('moon') . '</button>'
 		. '</div></li>';
 	$html .= '</ul></details>';
-	$html .= '<a class="p202c-nav__link" href="' . $e($base . '202-account/signout.php') . '" id="SignoutPage">' . p202_chrome_icon('exit') . '<span>Sign Out</span></a>';
+	$html .= p202_signout_form($base, $_SESSION['token'] ?? null, 'Sign Out', 'p202c-nav__link', 'p202c-signout', 'SignoutPage', 'exit');
 	$html .= '</div>';
 
 	$html .= '</div></header>';

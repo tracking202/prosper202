@@ -65,11 +65,22 @@ final class ClickIdentity
      *        cookie on it nor, usually, keeps one set from it, so minting
      *        there would add a fresh one-click "visitor" on every pageview.
      *        Those requests link by the page's own p202lpid instead.
+     * @param bool $askFirst The privacy setting holds this visitor back: only
+     *        a yes (p202_consent=1) links anything. With no answer the
+     *        request is withheld but not refused.
      */
-    public static function fromRequest(array $get, array $cookies, bool $campaignAllows, bool $mayMint = true): self
-    {
+    public static function fromRequest(
+        array $get,
+        array $cookies,
+        bool $campaignAllows,
+        bool $mayMint = true,
+        bool $askFirst = false
+    ): self {
         if (!RequestSignals::consentGiven($get, $campaignAllows)) {
             return new self([], [], null, true, !RequestSignals::consentGiven($get));
+        }
+        if ($askFirst && !RequestSignals::consentSaidYes($get)) {
+            return new self([], [], null, true, false);
         }
         $vid = RequestSignals::visitorCookie($cookies) ?? ($mayMint ? RequestSignals::mintVisitorId() : null);
         $signals = $vid !== null ? [new IdentitySignal(SignalType::VISITOR_COOKIE, $vid)] : [];

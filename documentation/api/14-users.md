@@ -159,7 +159,11 @@ curl -s "$P202/api/v3/users/1/click-filter/test?ip=198.51.100.7" -H "Authorizati
 A user also answers `user_public_publisher_id` (read-only): the id a publisher
 link carries as `t202pubid`. Add `&t202pubid=<id>` to a tracking link to make
 it that user's publisher link; its clicks are credited to the user when they
-hold the Publisher role and the link's account may manage users. Reports
+hold the Publisher role, the link's account may manage users, and that account
+gave them the role (`POST /users/{id}/roles`, User management) or made a
+publisher link for them in Get Links (since 1.9.81; the upgrade counts every
+pair that was credited before). Any other `t202pubid` credits no
+one, and the click is still recorded. Reports
 break down and filter by publisher ([Reports](11-reports.md)).
 
 ## Preference Fields
@@ -193,6 +197,10 @@ but unchanged keys is `422` (`No valid fields to update`).
 | `user_pref_referer_data` | `browser`, `t202ref` | Personal settings |
 | `user_pref_dynamic_bid` | `0` (cost from the tracker), `1` (from the `t202b` parameter: a bid from 0 to 99.99, or the tracker's CPC for any other) | Personal settings |
 | `user_pref_privacy` | `disabled`, `eu`, `all` (see [Privacy](#privacy-user_pref_privacy) below) | Personal settings |
+| `user_pref_consent_banner` | `1` (landing pages show the consent banner to a visitor the privacy setting holds back, unless the page has a consent tool of its own), `0` (none); see [Visitor consent](#visitor-consent) below | Personal settings |
+| `user_pref_consent_tools` | `1` (landing pages take the answer of the page's IAB TCF v2 or Google Consent Mode tool), `0` (only `p202.consent()` and the banner count) | Personal settings |
+| `user_consent_title`, `user_consent_text`, `user_consent_accept`, `user_consent_reject`, `user_consent_link` | the banner's wording: at most 80, 600, 40, 40 and 40 characters of text with no control characters, or `""` for the default wording | Personal settings |
+| `user_consent_policy_url` | the privacy policy the banner links to: an `http://` or `https://` address of at most 255 characters, or `""` for no link | Personal settings |
 | `user_pref_same_ip_fallback` | `1` (a pixel that names no click credits your latest click from the visitor's IP address), `0` (it credits none); see [Same-IP fallback](#same-ip-fallback-user_pref_same_ip_fallback) below | Personal settings |
 | `user_pref_click_id_params` | the postback parameters your networks send an ad click id back in, comma-separated (`aff_sub3`), or `""` for none; see [Ad click id parameters](#ad-click-id-parameters-user_pref_click_id_params) below | Personal settings |
 | `user_pref_cloak_referer` | `origin`, `never` | Personal settings |
@@ -206,7 +214,7 @@ but unchanged keys is `422` (`No valid fields to update`).
 | `ipqs_api_key`, `cb_key`, `zaxaa_api_signature` | up to 250 characters, or `""`; changing `cb_key` resets `cb_verified` | Integrations |
 | `jvzoo_ipn_secret_key` | the JVZIPN secret key both JVZoo URLs are verified with, stored trimmed: up to 250 characters of text (a line break, a control character or bytes that are not UTF-8 are refused, since no notification would verify with them), or `""` | Integrations |
 | `paykickstart_ipn_secret_keys` | the keys PayKickstart's product IPN is verified with, one for each PayKickstart campaign, separated by commas, spaces or new lines: at most 20, each 8 to 128 letters, digits and punctuation other than the comma. The list **replaces** every stored key (none can be read back), so send them all; `""` removes them. A key that is not one is refused by its place in the list (`Key 2 is 5 characters long; …`), never by its text | Integrations |
-| `shopify_webhook_secret` | the secret Shopify signs the store's webhooks with (Settings › Notifications › Webhooks, or a custom app's client secret), which `tracking202/static/shopify.php` verifies `X-Shopify-Hmac-Sha256` with, stored trimmed: 16 to 250 letters, digits and punctuation, or `""` | Integrations |
+| `shopify_webhook_secret` | the secret Shopify signs the store's webhooks with (Settings › Notifications › Webhooks, or a custom app's client secret), which `tracking202/static/shopify.php` verifies `X-Shopify-Hmac-Sha256` with, stored trimmed and sealed (it replaces the stored one at once, with no overlap; `documentation/features/integration-secrets.md`): 16 to 250 letters, digits and punctuation, or `""` | Integrations |
 | `user_ltv_customer_cparam` | `0` (off), `1`-`4` (c1-c4) | LTV › Settings |
 | `user_ltv_personalization_fields` | comma list of `first_name`, `last_name`, `company`, `city`, `country`, `cf:<field_key>`, `rec:next_offer` | LTV › Settings |
 | `user_ltv_score_weights` | `volume:N,time:N,scroll:N,video:N,recency:N` summing to 100, or `""` for the defaults | LTV › Settings |
@@ -220,6 +228,12 @@ role (`principal.ltv.settings_write` on [`/capabilities`](17-capabilities.md)).
 
 ### Privacy (`user_pref_privacy`)
 
+A visitor the setting holds back is also asked before anything links them:
+until they say yes on the landing page, the page keeps and sends no
+landing-page id, a signed customer id links nothing, and no PurLink exit is
+issued. Having said nothing is not a refusal, so a later yes on the same page
+links the click. See [Visitor consent](#visitor-consent).
+
 Which visitors are held back: no tracking cookies, and their address stored
 masked — an IPv4 address keeps its /24 (`203.0.113.0`), an IPv6 one its /48.
 That covers every row that keeps a visitor's address: the click, the
@@ -231,8 +245,9 @@ landing-page script sets on your page (`tracking202subid`,
 the `p202vid` visitor cookie, which a visitor held back is neither given nor
 read for (see [Visitor identity](../features/visitor-identity.md)).
 
-A held-back visitor still gets [PurLinks](../features/purlinks.md): they set
+A held-back visitor who has said yes still gets [PurLinks](../features/purlinks.md): they set
 no cookie and store no address, and record what the tracker's redirect would.
+Before a yes, the links fall back to the tracker's redirect.
 The deferred pixel, which fires the traffic source's own pixels on the landing
 page, is not fired for them.
 
@@ -289,7 +304,8 @@ affected.
 ### Ad click id parameters (`user_pref_click_id_params`)
 
 Personal settings › Advanced › **Match conversions by ad click id**. When a
-global postback (`gpb.php`) arrives with its SubID empty or unfilled, it finds
+postback or pixel (`gpb.php`, `pb.php`, `gpx.php`, `upx.php`) arrives with its
+SubID empty or unfilled, it finds
 the click by an ad click id the postback sends back
 ([Setup](27-setup.md#when-the-network-does-not-send-the-subid-back)). A
 postback that sends the id as `gclid`, `gbraid`, `wbraid`, `msclkid`,
@@ -300,6 +316,27 @@ as it appears in the postback URL. The value of a listed parameter is tried
 as every kind of ad click id, among this account's clicks only. `""` lists
 none, the default. The six names above and the parameters a postback already
 reads (`subid`, `amount`, `txid`, `p202_token` and the like) are refused.
+
+### Visitor consent
+
+How a landing page asks the visitors the privacy setting holds back
+([Consent](../features/consent.md) has the page's side):
+
+- `user_pref_consent_banner`: the landing page script's own banner, with
+  equal Accept and Reject buttons, the wording above, and a way to change the
+  choice afterwards. An account made from 1.9.81 on starts with it on; one
+  made before starts with it off, so a page that already asks with a tool of
+  its own does not get a second banner. With it off and no tool, a held-back
+  visitor is never asked, and so never linked.
+- `user_pref_consent_tools`: read the page's IAB TCF v2 tool (consent to
+  purposes 1 and 7) or Google Consent Mode (`ad_storage` in a consent
+  update). A tool on the page keeps the banner away whatever this says.
+
+Each choice made on a page is recorded with the click, its source (`banner`,
+`page`, `tcf` or `consent_mode`) and, for the banner, the wording it was made
+under. Global Privacy Control (`Sec-GPC: 1`, `navigator.globalPrivacyControl`)
+is a refusal under every setting, `disabled` included, and a yes does not
+override it.
 
 ### Same-IP fallback (`user_pref_same_ip_fallback`)
 

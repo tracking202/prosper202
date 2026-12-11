@@ -55,13 +55,60 @@ final class MiscTables
             self::exportTextads(),
             // Forecast tables
             self::forecastEvents(),
+            // Review plans
+            self::reviewPlans(),
+            self::reviewPlanChecks(),
+            self::reviewPlanRuns(),
+            // What each account's fatigue history taught its fatigue report
+            self::fatigueLearning(),
+            // Learned settings
+            self::learnedSettings(),
+            self::learnedSettingHistory(),
             // DNI tables
             self::dniNetworks(),
+            // Slack notices waiting to be sent
+            self::slackNotices(),
             // Bot202 Facebook Pixel tables
             self::bot202FacebookPixelAssistant(),
             self::bot202FacebookPixelContentType(),
             self::bot202FacebookPixelClickEvents(),
+            // ChatGPT Ads pixel on a landing page
+            self::landingPageOpenAiPixel(),
+            // The spend guard on AI agents and its decisions
+            self::agentGuard(),
+            self::agentGuardLog(),
         ];
+    }
+
+    /**
+     * Slack notices waiting to be sent (Prosper202\Notifications\SlackNoticeQueue):
+     * a page queues one and answers, and the minute's cron job (or the same
+     * request, once PHP-FPM has released the client) posts it to the
+     * account's webhook, read from 202_users_pref when it is sent, so a
+     * webhook changed or removed meanwhile applies and the secret has one
+     * copy. A row is deleted when the webhook takes the notice, or, with the
+     * reason logged, when it refuses it, its attempts run out, the account
+     * has no webhook or it is a day old. From 1.9.81, added by its rung.
+     */
+    public static function slackNotices(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::SLACK_NOTICES,
+            "CREATE TABLE IF NOT EXISTS `" . TableRegistry::SLACK_NOTICES . "` (
+                `notice_id` bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+                `user_id` mediumint(8) unsigned NOT NULL,
+                `notice` varchar(64) NOT NULL,
+                `body` mediumtext NOT NULL,
+                `attempts` smallint(5) unsigned NOT NULL DEFAULT '0',
+                `next_attempt_at` int(10) unsigned NOT NULL,
+                `last_error` varchar(255) DEFAULT NULL,
+                `created_at` int(10) unsigned NOT NULL,
+                PRIMARY KEY (`notice_id`),
+                KEY `next_attempt_at` (`next_attempt_at`),
+                KEY `user_id` (`user_id`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci
+              COMMENT='Slack notices waiting to be posted to the account''s webhook'"
+        );
     }
 
     public static function ips(): SchemaDefinition
@@ -651,6 +698,176 @@ final class MiscTables
         );
     }
 
+    /**
+     * A review plan (Prosper202\Report\ReviewPlan): a named set of checks
+     * with the account's target, a cost per conversion (cpa) or a return on
+     * ad spend (roas), and optionally the monthly budget the pacing check
+     * compares spend with.
+     */
+    public static function reviewPlans(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::REVIEW_PLANS,
+            "CREATE TABLE IF NOT EXISTS `" . TableRegistry::REVIEW_PLANS . "` (
+                `plan_id` int(10) unsigned NOT NULL AUTO_INCREMENT,
+                `user_id` mediumint(8) unsigned NOT NULL,
+                `plan_name` varchar(100) NOT NULL,
+                `target_mode` varchar(4) NOT NULL,
+                `target_value` decimal(16,5) NOT NULL,
+                `monthly_budget` decimal(16,2) DEFAULT NULL,
+                `created_at` int(10) unsigned NOT NULL,
+                `updated_at` int(10) unsigned NOT NULL,
+                PRIMARY KEY (`plan_id`),
+                KEY `user_id` (`user_id`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
+        );
+    }
+
+    /**
+     * One check of a review plan: which report it reads, how often, and its
+     * action points. next_run_at is NULL for a check that never runs by
+     * itself (one done at each launch, or a one-time check that has run).
+     */
+    public static function reviewPlanChecks(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::REVIEW_PLAN_CHECKS,
+            "CREATE TABLE IF NOT EXISTS `" . TableRegistry::REVIEW_PLAN_CHECKS . "` (
+                `check_id` int(10) unsigned NOT NULL AUTO_INCREMENT,
+                `plan_id` int(10) unsigned NOT NULL,
+                `user_id` mediumint(8) unsigned NOT NULL,
+                `check_key` varchar(32) NOT NULL,
+                `check_cadence` varchar(10) NOT NULL,
+                `check_position` smallint(5) unsigned NOT NULL,
+                `lookback_days` smallint(5) unsigned DEFAULT NULL,
+                `skip_recent_days` tinyint(3) unsigned DEFAULT NULL,
+                `cut_multiple` decimal(6,3) DEFAULT NULL,
+                `scale_multiple` decimal(6,3) DEFAULT NULL,
+                `min_cost` decimal(16,2) DEFAULT NULL,
+                `min_conversions` smallint(5) unsigned DEFAULT NULL,
+                `pace_tolerance_pct` decimal(5,2) DEFAULT NULL,
+                `next_run_at` int(10) unsigned DEFAULT NULL,
+                `last_run_at` int(10) unsigned DEFAULT NULL,
+                PRIMARY KEY (`check_id`),
+                KEY `plan_id` (`plan_id`),
+                KEY `next_run_at` (`next_run_at`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
+        );
+    }
+
+    /**
+     * What a check found each time it ran: the window it read, how it ended
+     * and the rows past an action point, as JSON (ReviewPlanStore keeps the
+     * newest few per check).
+     */
+    public static function reviewPlanRuns(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::REVIEW_PLAN_RUNS,
+            "CREATE TABLE IF NOT EXISTS `" . TableRegistry::REVIEW_PLAN_RUNS . "` (
+                `run_id` int(10) unsigned NOT NULL AUTO_INCREMENT,
+                `check_id` int(10) unsigned NOT NULL,
+                `plan_id` int(10) unsigned NOT NULL,
+                `user_id` mediumint(8) unsigned NOT NULL,
+                `ran_at` int(10) unsigned NOT NULL,
+                `window_from` int(10) unsigned DEFAULT NULL,
+                `window_to` int(10) unsigned DEFAULT NULL,
+                `run_status` varchar(12) NOT NULL,
+                `flagged_rows` smallint(5) unsigned NOT NULL DEFAULT 0,
+                `run_result` mediumtext NOT NULL,
+                PRIMARY KEY (`run_id`),
+                KEY `check_ran` (`check_id`, `ran_at`),
+                KEY `plan_id` (`plan_id`),
+                KEY `user_id` (`user_id`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
+        );
+    }
+
+    /**
+     * What an account's own history taught its fatigue report
+     * (FatigueLearner's answer, as JSON), one row per account and
+     * source of ads, written by FatigueLearningStore and read by GET
+     * /reports/fatigue.
+     */
+    public static function fatigueLearning(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::FATIGUE_LEARNING,
+            "CREATE TABLE IF NOT EXISTS `" . TableRegistry::FATIGUE_LEARNING . "` (
+                `user_id` mediumint(8) unsigned NOT NULL,
+                `source` varchar(16) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
+                `learned_at` int(10) unsigned NOT NULL,
+                `learner_version` smallint(5) unsigned NOT NULL,
+                `history_from` mediumint(8) unsigned NOT NULL,
+                `history_to` mediumint(8) unsigned NOT NULL,
+                `basis` varchar(16) NOT NULL,
+                `result` mediumtext NOT NULL,
+                PRIMARY KEY (`user_id`, `source`),
+                KEY `learned_at` (`learned_at`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
+        );
+    }
+
+    /**
+     * One value learned from an account's own data per setting and subject
+     * (Prosper202\Learning): what the last check found (status), the
+     * learned value only while status is learned (or a failure keeps the
+     * last accepted one, Resolution::STALE_DAYS), the expert default it
+     * was judged against, the backtest's verdict and when to check again.
+     * held_default is an expert's pin of the default, which the cron leaves.
+     */
+    public static function learnedSettings(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::LEARNED_SETTINGS,
+            "CREATE TABLE IF NOT EXISTS `" . TableRegistry::LEARNED_SETTINGS . "` (
+                `user_id` mediumint(8) unsigned NOT NULL,
+                `setting_key` varchar(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
+                `subject_kind` varchar(16) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
+                `subject_id` bigint(20) unsigned NOT NULL,
+                `learner_version` int(10) unsigned NOT NULL,
+                `status` varchar(12) NOT NULL,
+                `value_json` mediumtext DEFAULT NULL,
+                `default_json` mediumtext NOT NULL,
+                `evidence_json` mediumtext DEFAULT NULL,
+                `verdict_json` mediumtext DEFAULT NULL,
+                `failure_reason` varchar(255) DEFAULT NULL,
+                `checked_at` int(10) unsigned DEFAULT NULL,
+                `fitted_at` int(10) unsigned DEFAULT NULL,
+                `failures` smallint(5) unsigned NOT NULL DEFAULT 0,
+                `next_check_at` int(10) unsigned DEFAULT NULL,
+                PRIMARY KEY (`user_id`, `setting_key`, `subject_kind`, `subject_id`),
+                KEY `next_check_at` (`next_check_at`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
+        );
+    }
+
+    /**
+     * Each change of a learned setting's status or value, newest last;
+     * LearnedSettingStore keeps the newest HISTORY_KEEP per setting and
+     * subject.
+     */
+    public static function learnedSettingHistory(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::LEARNED_SETTING_HISTORY,
+            "CREATE TABLE IF NOT EXISTS `" . TableRegistry::LEARNED_SETTING_HISTORY . "` (
+                `history_id` bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+                `user_id` mediumint(8) unsigned NOT NULL,
+                `setting_key` varchar(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
+                `subject_kind` varchar(16) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
+                `subject_id` bigint(20) unsigned NOT NULL,
+                `changed_at` int(10) unsigned NOT NULL,
+                `learner_version` int(10) unsigned NOT NULL,
+                `status` varchar(12) NOT NULL,
+                `value_json` mediumtext DEFAULT NULL,
+                `verdict_json` mediumtext DEFAULT NULL,
+                PRIMARY KEY (`history_id`),
+                KEY `setting_subject` (`user_id`, `setting_key`, `subject_kind`, `subject_id`, `history_id`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
+        );
+    }
+
     public static function dniNetworks(): SchemaDefinition
     {
         return SchemaBuilder::fromRawSql(
@@ -691,6 +908,24 @@ final class MiscTables
         );
     }
 
+    /**
+     * A simple landing page's ChatGPT Ads pixel switch (Prosper202\Setup\
+     * OpenAiPixelSettings), from 1.9.81 on: one row per page that has been
+     * saved with it; no row is off. The pixel id is the click's traffic
+     * source's ChatGPT Ads Pixel (Conversion\OpenAiPixelId).
+     */
+    public static function landingPageOpenAiPixel(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::LANDING_PAGE_OPENAI_PIXEL,
+            "CREATE TABLE IF NOT EXISTS `" . TableRegistry::LANDING_PAGE_OPENAI_PIXEL . "` (
+                `landing_page_id` mediumint(8) unsigned NOT NULL,
+                `status` tinyint(1) unsigned NOT NULL DEFAULT '0',
+                PRIMARY KEY (`landing_page_id`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
+        );
+    }
+
     public static function bot202FacebookPixelContentType(): SchemaDefinition
     {
         return SchemaBuilder::fromRawSql(
@@ -716,6 +951,71 @@ final class MiscTables
                 PRIMARY KEY (`event_type_id`),
                 KEY `event_type_id` (`event_type_id`,`event_type_description`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin"
+        );
+    }
+    /**
+     * Each account's spend guard on AI agents (Prosper202\AgentGuard\GuardStore),
+     * from 1.9.81 on: whether it is on, which keys it holds (`ai_connections`
+     * or every `api_keys`), the policy as JSON, and the kill switch, which
+     * only a person resets. No row is off.
+     */
+    public static function agentGuard(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::AGENT_GUARD,
+            "CREATE TABLE IF NOT EXISTS `" . TableRegistry::AGENT_GUARD . "` (
+                `user_id` mediumint(8) unsigned NOT NULL,
+                `enabled` tinyint(1) unsigned NOT NULL DEFAULT '0',
+                `applies_to` varchar(16) CHARACTER SET ascii COLLATE ascii_bin NOT NULL DEFAULT 'ai_connections',
+                `policy` mediumtext NOT NULL,
+                `killed` tinyint(1) unsigned NOT NULL DEFAULT '0',
+                `killed_at` int(10) unsigned DEFAULT NULL,
+                `killed_by` varchar(64) DEFAULT NULL,
+                `updated_at` int(10) unsigned NOT NULL,
+                `updated_by` varchar(64) NOT NULL DEFAULT '',
+                PRIMARY KEY (`user_id`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci
+              COMMENT='What an AI agent acting through the API may change or spend'"
+        );
+    }
+
+    /**
+     * The spend guard's decisions (Prosper202\AgentGuard\GuardStore), from
+     * 1.9.81 on: one row per write a guarded key asked for, checked or
+     * proposed, with what the guard decided, why, and whether the write ran
+     * (`executed`). The executed rows of the kinds that change spend are the
+     * changes the guard counts. Kept 90 days.
+     */
+    public static function agentGuardLog(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::AGENT_GUARD_LOG,
+            "CREATE TABLE IF NOT EXISTS `" . TableRegistry::AGENT_GUARD_LOG . "` (
+                `log_id` bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+                `user_id` mediumint(8) unsigned NOT NULL,
+                `created_ms` bigint(20) unsigned NOT NULL,
+                `agent` varchar(64) NOT NULL DEFAULT '',
+                `source` varchar(16) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                `method` varchar(8) CHARACTER SET ascii COLLATE ascii_bin NOT NULL DEFAULT '',
+                `path` varchar(255) NOT NULL DEFAULT '',
+                `tool` varchar(64) NOT NULL,
+                `kind` varchar(16) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                `campaign` varchar(128) DEFAULT NULL,
+                `from_value` double DEFAULT NULL,
+                `to_value` double DEFAULT NULL,
+                `change_pct` double DEFAULT NULL,
+                `decision` varchar(8) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                `executed` tinyint(1) unsigned NOT NULL DEFAULT '0',
+                `mode` varchar(8) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                `reasons` text NOT NULL,
+                `args` text NOT NULL,
+                `policy_version` int(10) unsigned NOT NULL DEFAULT '1',
+                `note` varchar(255) DEFAULT NULL,
+                PRIMARY KEY (`log_id`),
+                KEY `user_time` (`user_id`,`created_ms`),
+                KEY `user_executed` (`user_id`,`executed`,`created_ms`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci
+              COMMENT='The spend guard''s decisions on what AI agents asked to do'"
         );
     }
 }

@@ -7,14 +7,42 @@ namespace Api\V3\Controllers;
 use Api\V3\Exception\DatabaseException;
 use Api\V3\Exception\NotFoundException;
 use Api\V3\Exception\ValidationException;
+use Api\V3\Support\BotClickAnswer;
 use Api\V3\Support\AccountTimezone;
+use Api\V3\Support\ClientReportOptions;
+use Api\V3\Support\HourByDayAnswer;
+use Api\V3\Support\PageRows;
+use Api\V3\Support\PreviousWindow;
+use Api\V3\Support\QueryInt;
 use Api\V3\Support\ReportFilter;
 use Api\V3\Support\ResponseSanitizer;
 use Api\V3\Support\StatementHelpers;
 use Api\V3\Support\TimeBound;
+use Prosper202\Click\Filter\ClickFilterVerdict;
+use Prosper202\Conversion\Ledger\ExplicitZeroPayout;
+use Prosper202\Conversion\Ledger\LedgerReportSql;
 use Prosper202\Conversion\Ledger\RevenueCurrencies;
 use Prosper202\Database\Connection;
+use Prosper202\GeoIp\CityDatabase;
+use Prosper202\Http\UnlistedProxySighting;
+use Prosper202\DataEngine\IpAddressSql;
+use Prosper202\InboundLog\InboundLog;
+use Prosper202\Report\ClientReport\ClientReport;
+use Prosper202\Report\ClientReport\ClientReportHtml;
+use Prosper202\Report\ClientReport\ClientReportText;
+use Prosper202\Report\Geo\GeoConfidence;
+use Prosper202\Report\Geo\GeoConfidenceException;
+use Prosper202\Report\Geo\GeoExports;
+use Prosper202\Report\Geo\GeoInputs;
+use Prosper202\Report\LateSales\LagCurve;
+use Prosper202\Report\LateSales\LateSalesEstimate;
+use Prosper202\Report\Bots\BotClickModel;
+use Prosper202\Report\Daypart\HourByDayCoverage;
 use Prosper202\Report\LocalTime;
+use Prosper202\Report\Waste\WasteFixes;
+use Prosper202\Report\Waste\WasteModel;
+use Prosper202\Report\Waste\WasteModelException;
+use Prosper202\Report\Waste\WasteScorer;
 use Prosper202\Spend\LedgerCost;
 use Prosper202\Rotator\RuleOrder;
 
@@ -22,6 +50,9 @@ class ReportsController
 {
     use StatementHelpers;
     use AccountTimezone;
+
+    /** Clicks GET /reports/bot-clicks scores at once; more is a 422 asking for a shorter window or a filter. */
+    public const int BOT_CLICKS_MAX = 200000;
 
     /**
      * Breakdown dimension => how its rows are read. A plain entry joins
@@ -195,6 +226,23 @@ class ReportsController
         'campaign', 'aff_network', 'ppc_account', 'ppc_network', 'landing_page', 'text_ad', 'rotator',
     ];
 
+    /** What a waste report takes besides the window and the filters. */
+    private const array WASTE_PARAMS = ['breakdown', 'target_cpa', 'target_roas', 'payout', 'verdict', 'platform', 'limit', 'offset'];
+
+    /**
+     * The breakdown rows a waste report judges, the costliest first. Past
+     * this the answer says `truncated` and judges these: the rows left out
+     * spent the least.
+     */
+    public const int WASTE_MAX_ROWS = 5000;
+
+    /**
+     * The most rows of a cut search breakdown read for the names an exact
+     * negative would also block (wasteVetoes()); past this no exact
+     * negative is listed.
+     */
+    public const int WASTE_VETO_MAX_ROWS = 100000;
+
     /** What a group report takes besides the window and the filters. */
     private const array GROUPS_PARAMS = ['by', 'sort', 'sort_dir'];
 
@@ -206,6 +254,22 @@ class ReportsController
 
     /** The aliases the BREAKDOWNS join snippets use, renamed per level. */
     private const array JOIN_ALIASES = ['ref', 'su', 'dm', 'i6', 'cp'];
+
+    /** What GET /reports/geo takes besides the window and the filters. */
+    private const array GEO_PARAMS = ['level', 'metric', 'target', 'max_increase', 'compare'];
+
+    /** The location levels GET /reports/geo judges, each with its table and click column. */
+    public const array GEO_LEVELS = [
+        'country' => ['table' => '202_locations_country', 'id' => 'country_id', 'name' => 'country_name'],
+        'region'  => ['table' => '202_locations_region',  'id' => 'region_id',  'name' => 'region_name'],
+        'city'    => ['table' => '202_locations_city',    'id' => 'city_id',    'name' => 'city_name'],
+    ];
+
+    /** Locations with cost or sales one geo answer judges; more is refused, never cut. */
+    public const int GEO_MAX_LOCATIONS = 5000;
+
+    /** The names the click writer gives a visitor GeoIP could not place (getGeoData()). */
+    private const array GEO_UNPLACED_NAMES = ['', 'Unknown country', 'Unknown region', 'Unknown city'];
 
     public const int BREAKDOWN_MAX_LIMIT = 500;
     private const array DAYPART_ALLOWED_SORTS = [
@@ -238,6 +302,21 @@ class ReportsController
     ];
     /** Most buckets one timeseries response carries; more sets `truncated`. */
     public const int TIMESERIES_MAX_ROWS = 2000;
+    /** The dimensions a timeseries splits by (group_by): a series for each of their values. */
+    public const array TIMESERIES_GROUPS = [
+        'campaign', 'aff_network', 'ppc_network', 'ppc_account', 'landing_page', 'country',
+    ];
+
+    /** What GET /reports/late-sales takes besides the filters. */
+    private const array LATE_SALES_PARAMS = ['days', 'horizon', 'history', 'fallback_curve'];
+
+    /** The recent days late-sales projects, at most. Days × traffic sources over TIMESERIES_MAX_ROWS is refused. */
+    public const int LATE_SALES_MAX_DAYS = 60;
+
+    /** The delay curve late sales and geo confidence read when not told: its horizon, history and fallback, in days. */
+    public const int LATE_SALES_HORIZON = 30;
+    public const int LATE_SALES_HISTORY = 90;
+    public const string LATE_SALES_FALLBACK = 'days';
 
     private const array DAY_NAMES = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
     private const array METRIC_FIELDS = [
@@ -292,13 +371,23 @@ class ReportsController
     public static function reportParams(string $report): array
     {
         $own = match ($report) {
-            'summary'    => [],
+            'geo'        => self::GEO_PARAMS,
+            'summary'    => ['compare'],
             'breakdown'  => self::BREAKDOWN_PARAMS,
-            'timeseries' => ['interval'],
+            'timeseries' => ['interval', 'group_by'],
             'daypart', 'weekpart' => ['sort', 'sort_dir'],
+            'hour_by_day' => HourByDayAnswer::PARAMS,
             'groups'     => self::GROUPS_PARAMS,
+            'client'     => ClientReportOptions::PARAMS,
+            'waste'      => self::WASTE_PARAMS,
+            // Its window is its own (days, history): the filters only.
+            'late-sales' => [...ReportFilter::filterNames(), ...self::LATE_SALES_PARAMS],
+            'bot_clicks' => BotClickAnswer::PARAMS,
             default      => throw new \InvalidArgumentException("No report named $report"),
         };
+        if ($report === 'late-sales') {
+            return $own;
+        }
 
         return [...ReportFilter::params(), ...$own];
     }
@@ -306,7 +395,20 @@ class ReportsController
     public function summary(array $params): array
     {
         ReportFilter::rejectUnknown($params, self::reportParams('summary'));
+        $compare = $params['compare'] ?? '';
+        unset($params['compare']);
+        if ($compare !== '') {
+            return $this->comparedSummary($params, $compare);
+        }
+
+        return $this->readSummary($params, includeDetails: true);
+    }
+
+    /** Read the shared report totals, with the public summary's extra figures when requested. */
+    private function readSummary(array $params, bool $includeDetails): array
+    {
         [$where, $binds, $types] = $this->filtered($params);
+        $people = $includeDetails ? $this->visitorsAndRefunds($where, $binds, $types) : [];
         $ledger = $this->ledger($params);
         $sum = self::summed($ledger);
         if ($ledger !== null) {
@@ -336,10 +438,191 @@ class ReportsController
         $stmt->close();
 
         // Beside data, not in it: data is what a client adds across servers.
-        $data = self::typedMetrics($row ?? []) + ['currency' => $this->accountCurrency()];
+        $data = self::typedMetrics($row ?? []) + $people + ['currency' => $this->accountCurrency()];
 
-        return ['data' => $data, 'other_currencies' => $this->money($params, $data['currency'])['other_currencies']]
-            + $this->ledgerMeta($ledger);
+        $answer = [
+            'data' => $data,
+            'other_currencies' => $this->money($params, $data['currency'])['other_currencies'],
+        ];
+        if ($includeDetails) {
+            $answer['unmatched_conversions'] = $this->unmatchedConversions($params);
+        }
+
+        return $answer + $this->ledgerMeta($ledger);
+    }
+
+    /**
+     * The summary's people and refunds, over the clicks its WHERE selects:
+     *
+     *  - unique_visitors: the distinct people among the clicks, a person
+     *    being a canonical visitor key of the identity graph (an alias is
+     *    read as the key it was merged into), and each click with no visitor
+     *    key one more, since nothing ties it to another;
+     *    unidentified_clicks is how many of them that was.
+     *  - total_conversions: the clicks' counted conversions (the ledger's
+     *    counted rows that are not reversals, LedgerReportSql), and
+     *    total_refunds the counted reversals among the same clicks, with
+     *    total_refund_amount what they took back. refund_rate is
+     *    refunds / conversions * 100.
+     *
+     * Like every figure of a report they are the clicks' of the window, so a
+     * refund this week of a sale last month is last month's.
+     *
+     * @param list<string> $where
+     * @param list<int|string> $binds
+     * @return array{unique_visitors: int, unidentified_clicks: int, total_conversions: int,
+     *     total_refunds: int, total_refund_amount: float, refund_rate: float}
+     */
+    private function visitorsAndRefunds(array $where, array $binds, string $types): array
+    {
+        $whereClause = 'WHERE ' . implode(' AND ', $where);
+        $stmt = $this->prepare(
+            "SELECT
+                COUNT(DISTINCT CASE WHEN cv.visitor_key IS NOT NULL THEN COALESCE(iv.alias_of, cv.visitor_key) END)
+                    + COALESCE(SUM(cv.visitor_key IS NULL), 0) as unique_visitors,
+                COALESCE(SUM(cv.visitor_key IS NULL), 0) as unidentified_clicks
+            FROM 202_dataengine de
+            LEFT JOIN 202_clicks_visitor cv ON cv.click_id = de.click_id AND cv.user_id = de.user_id
+            LEFT JOIN 202_identity_visitors iv ON iv.visitor_key = cv.visitor_key AND iv.user_id = de.user_id
+            $whereClause"
+        );
+        $this->bind($stmt, $types, ...$binds);
+        $this->execute($stmt, 'Summary visitor count failed');
+        $visitors = $this->resultOf($stmt, 'Summary visitor count failed')->fetch_assoc();
+        $stmt->close();
+
+        $refund = 'l.reverses_conv_id IS NOT NULL';
+        $conversions = 'SUM(l.reverses_conv_id IS NULL)';
+        $refunds = "SUM($refund)";
+        $ledgerWhereClause = $whereClause . ' AND ' . LedgerReportSql::countedPredicate('l');
+        $stmt = $this->prepare(
+            "SELECT
+                COALESCE($conversions, 0) as total_conversions,
+                COALESCE($refunds, 0) as total_refunds,
+                COALESCE(-SUM(CASE WHEN $refund THEN l.click_payout ELSE 0 END), 0) as total_refund_amount,
+                CASE WHEN $conversions > 0 THEN $refunds / $conversions * 100 ELSE 0 END as refund_rate
+            FROM 202_dataengine de
+            INNER JOIN 202_conversion_logs l ON l.click_id = de.click_id AND l.user_id = de.user_id
+            $ledgerWhereClause"
+        );
+        $this->bind($stmt, $types, ...$binds);
+        $this->execute($stmt, 'Summary refund count failed');
+        $ledger = $this->resultOf($stmt, 'Summary refund count failed')->fetch_assoc();
+        $stmt->close();
+        if ($visitors === null || $ledger === null) {
+            // An aggregate always returns one row: none is a failure, not zero.
+            throw new DatabaseException('Summary visitor or refund count answered no row');
+        }
+
+        $out = [];
+        foreach ([...$visitors, ...$ledger] as $field => $value) {
+            if (!is_int($value) && !is_float($value) && !(is_string($value) && is_numeric($value))) {
+                throw new DatabaseException("Report metric $field is not a number");
+            }
+            $out[$field] = in_array($field, ['total_refund_amount', 'refund_rate'], true)
+                ? (float) $value
+                : (int) $value;
+        }
+
+        return $out;
+    }
+
+    /**
+     * First counted sales of the window's leads and their refunds, with
+     * account-currency reconciliation of the reported click income.
+     *
+     * @param array<string, mixed> $params
+     * @return array{gross: float, refunded: float, sales: int, verified: bool, explicit_zero: bool}
+     */
+    public function firstOrderAmounts(array $params, string $currency): array
+    {
+        [$where, $binds, $types] = $this->filtered($params);
+        $whereClause = 'WHERE ' . implode(' AND ', $where);
+        $counted = LedgerReportSql::countedPredicate('l');
+        $purchase = 'l.reverses_conv_id IS NULL AND l.click_payout >= 0';
+        $explicitZero = ExplicitZeroPayout::columnPresent(new Connection($this->db))
+            ? 'l.explicit_zero_payout' : '0';
+        $stmt = $this->prepare(
+            "WITH window_clicks AS (
+                SELECT de.click_id, de.user_id, de.income, de.leads FROM 202_dataengine de $whereClause
+            ), parts AS (
+                SELECT ld.income, ld.leads, l.conv_id, l.reverses_conv_id, l.click_payout, l.currency,
+                    target.superseded_reason, $explicitZero AS explicit_zero,
+                    FIRST_VALUE(CASE WHEN $purchase THEN l.conv_id END) OVER sale_order AS first_id,
+                    FIRST_VALUE(l.source) OVER sale_order AS first_source,
+                    COALESCE(SUM(l.click_payout) OVER (PARTITION BY ld.click_id, ld.user_id), 0) AS ledger_total
+                FROM window_clicks ld
+                LEFT JOIN 202_conversion_logs l ON l.click_id = ld.click_id AND l.user_id = ld.user_id AND $counted
+                LEFT JOIN 202_conversion_logs target ON target.conv_id = l.reverses_conv_id
+                    AND target.click_id = ld.click_id AND target.user_id = ld.user_id
+                WINDOW sale_order AS (PARTITION BY ld.click_id, ld.user_id
+                    ORDER BY ($purchase) DESC, l.conv_time, l.conv_id)
+            )
+            SELECT COALESCE(SUM(CASE WHEN leads > 0 AND conv_id = first_id THEN click_payout ELSE 0 END), 0) AS gross,
+                COALESCE(-SUM(CASE WHEN leads > 0 AND (reverses_conv_id = first_id
+                        OR (first_id IS NOT NULL AND superseded_reason = 'pre_ledger' AND first_source = 'legacy_baseline'))
+                    THEN click_payout ELSE 0 END), 0) AS refunded,
+                COALESCE(SUM(leads > 0 AND conv_id = first_id), 0) AS sales,
+                COALESCE(MAX(leads > 0 AND conv_id = first_id AND click_payout = 0 AND explicit_zero = 1), 0)
+                    AS first_explicit_zero,
+                COALESCE(MAX(ledger_total <> COALESCE(income, 0)
+                    OR (COALESCE(click_payout, 0) <> 0 AND COALESCE(currency, '') <> ?)), 0) AS unverified
+            FROM parts"
+        );
+        $this->bind($stmt, $types . 's', ...[...$binds, $currency]);
+        $this->execute($stmt, 'First-order amounts query failed');
+        $row = $this->resultOf($stmt, 'First-order amounts query failed')->fetch_assoc();
+        $stmt->close();
+        if ($row === null) {
+            throw new DatabaseException('First-order amounts query answered no row');
+        }
+
+        return [
+            'gross' => (float) $row['gross'], 'refunded' => (float) $row['refunded'],
+            'sales' => (int) $row['sales'], 'verified' => (int) $row['unverified'] === 0,
+            'explicit_zero' => (int) $row['first_explicit_zero'] === 1,
+        ];
+    }
+
+    /**
+     * The account's conversions the inbound log refused for naming no click
+     * here (InboundLog::unmatched()), received in the summary's window:
+     * `conversions`, and `complete`, false when the log's limits may have
+     * dropped some, so the count is a floor. A refusal names no click, so it
+     * has no traffic source or campaign to filter by: the figure is the
+     * account's for the window, whatever else the summary filters by.
+     *
+     * @param array<string, mixed> $params already through rejectUnknown()
+     * @return array{conversions: int, complete: bool}
+     */
+    private function unmatchedConversions(array $params): array
+    {
+        [$from, $to] = ReportFilter::bounds($params, fn (): string => $this->accountTimezone());
+        try {
+            return (new InboundLog($this->db))->unmatched($this->userId, $from, $to);
+        } catch (\Throwable $e) {
+            throw new DatabaseException('Summary unmatched conversion count failed', $e);
+        }
+    }
+
+    /**
+     * The summary of a window and of the one before it (PreviousWindow), each
+     * answered as summary() answers it: `window` and `previous.time_from` /
+     * `time_to` say which seconds each covers.
+     *
+     * @param array<string, mixed> $params without compare
+     * @return array<string, mixed>
+     */
+    private function comparedSummary(array $params, mixed $compare): array
+    {
+        if ($compare !== 'previous') {
+            throw new ValidationException('Invalid compare', ['compare' => 'Valid: previous']);
+        }
+        $windows = PreviousWindow::of($params, fn (): string => $this->accountTimezone());
+
+        return $this->summary($windows['current'])
+            + ['window' => $windows['window']]
+            + ['previous' => $windows['previous_window'] + $this->summary($windows['previous'])];
     }
 
     /**
@@ -361,6 +644,39 @@ class ReportsController
     }
 
     /**
+     * A campaign's default payout, which the losers, winners and break-even
+     * rankings price a click with. GET /campaigns/{id} is Setup's, so a role
+     * with campaign data but not Setup (Campaign optimizer) could not read
+     * it; the reports can. One of the account's live campaigns, else 404.
+     *
+     * @param array<string, mixed> $params
+     * @return array{data: array{aff_campaign_id: int, aff_campaign_name: string, aff_campaign_payout: float, aff_campaign_currency: string}}
+     */
+    public function payout(array $params): array
+    {
+        ReportFilter::rejectUnknown($params, ['aff_campaign_id']);
+        $id = QueryInt::required($params, 'aff_campaign_id', 1, PHP_INT_MAX, "the campaign's internal id");
+
+        $stmt = $this->prepare(
+            'SELECT aff_campaign_id, aff_campaign_name, aff_campaign_payout, aff_campaign_currency FROM 202_aff_campaigns'
+                . ' WHERE aff_campaign_id = ? AND user_id = ? AND aff_campaign_deleted = 0 LIMIT 1'
+        );
+        $this->bind($stmt, 'ii', $id, $this->userId);
+        $this->execute($stmt, 'Campaign payout lookup failed');
+        $row = $this->fetchAll($stmt, 'Campaign payout lookup failed')[0] ?? null;
+        if ($row === null) {
+            throw new NotFoundException('Campaign not found');
+        }
+
+        return ['data' => [
+            'aff_campaign_id' => (int) $row['aff_campaign_id'],
+            'aff_campaign_name' => (string) $row['aff_campaign_name'],
+            'aff_campaign_payout' => (float) $row['aff_campaign_payout'],
+            'aff_campaign_currency' => (string) $row['aff_campaign_currency'],
+        ]];
+    }
+
+    /**
      * What a report's money is in: `currency`, the account's, and
      * `other_currencies`, the revenue of the report's period that the ledger
      * recorded in another currency (or none), each with its conversions and
@@ -374,7 +690,7 @@ class ReportsController
      * @param string|null $currency the account's, when the caller has read it
      * @return array{currency: string, other_currencies: list<array{currency: ?string, conversions: int, amount: float}>}
      */
-    private function money(array $params, ?string $currency = null): array
+    public function money(array $params, ?string $currency = null): array
     {
         $currency ??= $this->accountCurrency();
         $timezone = fn (): string => $this->accountTimezone();
@@ -397,6 +713,36 @@ class ReportsController
         ];
     }
 
+    /**
+     * Up to $pages pages of breakdown() over the same parameters, and whether
+     * rows were left after the last page read.
+     *
+     * @param array<string, string> $params a breakdown's, without limit or offset
+     * @return array{0: list<array<string, mixed>>, 1: bool}
+     */
+    public function breakdownPages(array $params, int $pages): array
+    {
+        if ($pages < 1 || array_key_exists('limit', $params) || array_key_exists('offset', $params)) {
+            throw new \InvalidArgumentException('breakdownPages() sets limit and offset itself, over at least one page');
+        }
+        $rows = [];
+        for ($page = 0; $page < $pages; $page++) {
+            $answer = $this->breakdown($params + [
+                'limit' => (string) self::BREAKDOWN_MAX_LIMIT,
+                'offset' => (string) ($page * self::BREAKDOWN_MAX_LIMIT),
+            ]);
+            if (!is_array($answer['data'] ?? null) || !is_bool($answer['truncated'] ?? null)) {
+                throw new DatabaseException('The ' . ($params['breakdown'] ?? '') . ' breakdown answered no rows list');
+            }
+            array_push($rows, ...$answer['data']);
+            if (!$answer['truncated']) {
+                return [$rows, false];
+            }
+        }
+
+        return [$rows, true];
+    }
+
     public function breakdown(array $params): array
     {
         ReportFilter::rejectUnknown($params, self::reportParams('breakdown'));
@@ -412,7 +758,6 @@ class ReportsController
             );
         }
 
-        $bd = self::BREAKDOWNS[$breakdownType];
         $limit = self::wholeNumber($params, 'limit', 50, 1, self::BREAKDOWN_MAX_LIMIT, 'page with offset for more');
         $offset = self::wholeNumber($params, 'offset', 0, 0, PHP_INT_MAX, 'the number of rows to skip');
         $sortBy = self::sortField($params, 'total_clicks', self::ALLOWED_SORTS);
@@ -420,6 +765,458 @@ class ReportsController
 
         [$where, $binds, $types] = $this->filtered($params);
         $ledger = $this->ledger($params);
+        $rows = $this->dimensionRows(
+            $breakdownType,
+            $where,
+            $binds,
+            $types,
+            $ledger,
+            "$sortBy $sortDir",
+            // One row past the page says whether rows remain (`truncated`).
+            PageRows::fetchLimit($limit),
+            $offset
+        );
+
+        [$rows, $truncated] = PageRows::cut($rows, $limit);
+
+        return [
+            'data' => $rows,
+            'breakdown' => $breakdownType,
+            'available_breakdowns' => array_keys(self::BREAKDOWNS),
+            'truncated' => $truncated,
+            'limit' => $limit,
+            'offset' => $offset,
+        ] + $this->money($params) + $this->ledgerMeta($ledger);
+    }
+
+    /**
+     * GET /reports/waste: the odds that each row of a breakdown is losing
+     * money, the money the sure ones waste, and lists of them to paste into
+     * Google Ads, Meta, TikTok and Microsoft Advertising.
+     *
+     * Rows are judged on this install's own clicks, conversions and revenue
+     * (late sales and repeat sales included: a click's income is all it has
+     * earned so far), by Prosper202\Report\Waste\WasteScorer, against the
+     * account's own totals over the same window and filters. The costliest
+     * WASTE_MAX_ROWS rows are judged; `data` is `limit` of them from
+     * `offset`, waste first, or only the verdicts `verdict` names. The totals and the
+     * lists cover every row judged. Past the cut, the rows nobody judged are
+     * still read for their names (wasteVetoes()): an exact negative that
+     * would block one is not listed, and a cut search breakdown of more than
+     * WASTE_VETO_MAX_ROWS rows lists no exact negatives and, as ever when
+     * cut, no phrase negatives.
+     *
+     * Only real clicks are judged unless `show` says otherwise: a filtered
+     * click (the owner's own, a listed address, a crawler, a repeat visit)
+     * carries its tracker's CPC as cost, so the owner's test clicks on their
+     * own brand term made it a negative keyword. A row that converted among
+     * the clicks left out is never cut (wasteConverted()).
+     *
+     * @param array<string, mixed> $params
+     * @return array<string, mixed>
+     */
+    public function waste(array $params): array
+    {
+        ReportFilter::rejectUnknown($params, self::reportParams('waste'));
+        if (!array_key_exists('show', $params) || $params['show'] === '' || $params['show'] === null) {
+            $params['show'] = 'real';
+        }
+        $show = $params['show'];
+
+        $breakdownType = $params['breakdown'] ?? '';
+        if ($breakdownType === '') {
+            $breakdownType = 'keyword';
+        }
+        if (!is_string($breakdownType) || !isset(self::BREAKDOWNS[$breakdownType])) {
+            throw new ValidationException(
+                'Invalid breakdown type',
+                ['breakdown' => 'Valid values: ' . implode(', ', array_keys(self::BREAKDOWNS))]
+            );
+        }
+        $limit = self::wholeNumber($params, 'limit', 50, 1, self::BREAKDOWN_MAX_LIMIT, 'the rows to list; the totals and fix lists cover every row judged');
+        $offset = self::wholeNumber($params, 'offset', 0, 0, PHP_INT_MAX, 'the listed rows to skip');
+        $targetCpa = self::positiveAmount($params, 'target_cpa', 'the most a conversion may cost');
+        $targetRoas = self::positiveAmount($params, 'target_roas', 'revenue per unit of cost a row must earn; 1 is break-even');
+        $payout = self::positiveAmount($params, 'payout', 'what one conversion is worth, in place of the recorded revenue');
+        $verdicts = self::listParam($params, 'verdict', WasteScorer::VERDICTS);
+        $platforms = self::listParam($params, 'platform', WasteFixes::PLATFORMS);
+        if ($targetCpa !== null && ($targetRoas !== null || $payout !== null)) {
+            throw new ValidationException('The rows cannot be judged as asked', [
+                'target_cpa' => 'judges rows by cost per conversion alone, so it takes neither target_roas nor payout',
+            ]);
+        }
+
+        [$where, $binds, $types] = $this->filtered($params);
+        $ledger = $this->ledger($params);
+
+        // The account's totals over the same clicks: the prior every row
+        // starts from, and what a conversion is worth on average.
+        $sum = self::summed($ledger);
+        $totalSql = "SELECT
+                " . self::metricsSelect($sum) . "
+            FROM 202_dataengine de
+            {$ledger?->join}
+            WHERE " . implode(' AND ', $where);
+        $stmt = $this->prepare($totalSql);
+        $this->bind($stmt, ($ledger?->types ?? '') . $types, ...[...($ledger?->binds ?? []), ...$binds]);
+        $this->execute($stmt, 'Waste totals query failed');
+        $account = self::typedMetrics($this->fetchAll($stmt, 'Waste totals query failed')[0] ?? []);
+
+        $money = $this->money($params);
+        $model = null;
+        $rows = [];
+        $truncated = false;
+        $scored = [];
+        $drains = [];
+        $unchecked = false;
+        $keptKeys = [];
+        $keptGrams = [];
+        $cutsUnchecked = false;
+        $phraseLimit = false;
+        $searchBreakdown = WasteFixes::kindOf($breakdownType) === 'search';
+        // No spend in the window: nothing can be wasted, and there is no
+        // model to settle, so the answer lists nothing.
+        if ((float) $account['total_cost'] > 0.0) {
+            // Revenue sets each row's target only when neither target_cpa
+            // nor payout is given, and recorded revenue in several
+            // currencies adds up to no amount in any of them.
+            if ($targetCpa === null && $payout === null && $money['other_currencies'] !== []) {
+                throw new ValidationException('The rows cannot be judged as asked', [
+                    'payout' => 'is needed: some of this period\'s revenue was recorded in another currency than '
+                        . $money['currency'] . ' (other_currencies), so the recorded revenue cannot value a conversion. '
+                        . 'Give payout (what a conversion is worth) or target_cpa (the most a conversion may cost)',
+                ]);
+            }
+            try {
+                $model = WasteModel::settle(
+                    $targetCpa,
+                    $targetRoas,
+                    $payout,
+                    (float) $account['total_cost'],
+                    (float) $account['total_leads'],
+                    // Refunds can take the net below 0, as they can a row's
+                    // (WasteScorer::figure()): the clicks earned nothing.
+                    max(0.0, (float) $account['total_income'])
+                );
+            } catch (WasteModelException $e) {
+                throw new ValidationException('The rows cannot be judged as asked', [$e->field => $e->reason]);
+            }
+
+            $rows = $this->dimensionRows(
+                $breakdownType,
+                $where,
+                $binds,
+                $types,
+                $ledger,
+                'total_cost DESC',
+                PageRows::fetchLimit(self::WASTE_MAX_ROWS),
+                0
+            );
+            [$rows, $truncated] = PageRows::cut($rows, self::WASTE_MAX_ROWS);
+            $candidates = $searchBreakdown && !$truncated ? WasteScorer::wordDrainCandidates($rows) : [];
+            $phraseLimit = $candidates === null;
+            // Every click is judged under show=all, so none converted elsewhere.
+            $elsewhere = [];
+            if ($show !== 'all') {
+                [$elsewhere, $keptKeys, $keptGrams, $cutsUnchecked] = $this->wasteConverted(
+                    $breakdownType,
+                    $params,
+                    $rows,
+                    $candidates ?? [],
+                );
+            }
+            foreach ($rows as $i => $row) {
+                $all = $elsewhere[(string) $row['id']] ?? 0;
+                $rows[$i]['converted_elsewhere'] = max(0, $all - (int) $row['total_leads']);
+            }
+
+            $scorer = new WasteScorer($model);
+            $scored = $scorer->score($rows);
+            if ($searchBreakdown && !$truncated && !$cutsUnchecked && !$phraseLimit) {
+                $drains = $scorer->wordDrains($rows, vetoGrams: $keptGrams, candidates: $candidates);
+            }
+            if ($truncated && $searchBreakdown) {
+                $keys = WasteFixes::exactKeys($scored);
+                [$pastTheCut, $unchecked] = $this->wasteVetoes($breakdownType, $where, $binds, $types, $rows, $keys);
+                $keptKeys += $pastTheCut;
+            }
+        }
+        $listed = $verdicts === null
+            ? $scored
+            : array_values(array_filter($scored, static fn (array $r): bool => in_array($r['verdict'], $verdicts, true)));
+
+        return [
+            'data' => array_map(static function (array $row): array {
+                $row['overspend'] = round($row['overspend'], 2);
+                return $row;
+            }, array_slice($listed, $offset, $limit)),
+            'breakdown' => $breakdownType,
+            'show' => $show,
+            'totals' => WasteScorer::totals($scored),
+            'account' => [
+                'total_cost' => $account['total_cost'],
+                'total_leads' => $account['total_leads'],
+                'total_income' => $account['total_income'],
+            ],
+            'model' => $model?->describe(),
+            'word_drains' => array_map(static function (array $drain): array {
+                $drain['total_cost'] = round($drain['total_cost'], 2);
+                $drain['total_income'] = round($drain['total_income'], 2);
+                $drain['overspend'] = round($drain['overspend'], 2);
+                return $drain;
+            }, $drains),
+            'word_drains_limited' => $phraseLimit,
+            'fixes' => WasteFixes::forPlatforms(
+                $breakdownType,
+                $scored,
+                $drains,
+                $platforms,
+                WasteScorer::unjudged($rows),
+                $unchecked,
+                $cutsUnchecked,
+                $keptKeys
+            ),
+            'listed' => max(0, min($limit, count($listed) - $offset)),
+            'matching' => count($listed),
+            'limit' => $limit,
+            'offset' => $offset,
+            'truncated' => $truncated,
+            'rows_judged' => count($scored),
+        ] + $money + $this->ledgerMeta($ledger);
+    }
+
+    /**
+     * The breakdown's conversions over every click the filters take, `show`
+     * aside: a row the judged clicks show with no sale may have one among
+     * the clicks `show` leaves out (a repeat visit that bought), and a cut
+     * would block it. Answers the conversions of each row read, by id; of a
+     * search breakdown's rows not read that converted, what a negative
+     * reads of them: their exact keys and any words and pairs in the
+     * candidate vocabulary, since only a row read is cut; and true when more than
+     * WASTE_VETO_MAX_ROWS rows converted, which are not read: then no row
+     * is cut. Read unbuffered, keeping no name: at that bound, with names
+     * at their column's width, the rows held whole ran past the memory of a
+     * request (WasteMemoryBoundIntegrationTest).
+     *
+     * @param array<string, mixed> $params
+     * @param list<array<string, mixed>> $read the rows the breakdown read
+     * @param array<string, true> $wantGrams the candidates from the rows read
+     * @return array{0: array<string, int>, 1: array<string, true>, 2: array<string, true>, 3: bool}
+     */
+    private function wasteConverted(string $breakdownType, array $params, array $read, array $wantGrams): array
+    {
+        $readIds = [];
+        $wantKeys = [];
+        $search = WasteFixes::kindOf($breakdownType) === 'search';
+        foreach ($read as $r) {
+            $readIds[(string) $r['id']] = true;
+            $name = $r['name'] ?? null;
+            // As WasteFixes::exactKey() and WasteScorer::wordDrains() read a row's name.
+            if ($search && is_scalar($name)) {
+                $wantKeys[WasteFixes::exactKeyOf((string) $name)] = true;
+            }
+        }
+
+        [$where, $binds, $types] = $this->filtered(['show' => 'all'] + $params);
+        $bd = self::BREAKDOWNS[$breakdownType];
+        $nameSql = $bd['name_sql'] ?? "ref.{$bd['name']}";
+        $group = $bd['group'] ?? "ref.{$bd['id']}, ref.{$bd['name']}";
+        $sql = "SELECT ref.{$bd['id']} AS id, $nameSql AS converted_name, SUM(de.leads) AS converted
+            FROM 202_dataengine de
+            " . self::dimensionJoin($breakdownType) . '
+            WHERE ' . implode(' AND ', $where) . "
+            GROUP BY $group
+            HAVING SUM(de.leads) > 0
+            LIMIT ?";
+        $stmt = $this->prepare($sql);
+        $this->bind($stmt, $types . 'i', ...[...$binds, self::WASTE_VETO_MAX_ROWS + 1]);
+        $this->execute($stmt, 'Waste conversion check failed');
+        $id = $name = $count = null;
+        if (!$stmt->bind_result($id, $name, $count)) {
+            $stmt->close();
+            throw new DatabaseException('Waste conversion check failed');
+        }
+
+        $sanitize = in_array($breakdownType, self::VISITOR_AUTHORED_BREAKDOWNS, true);
+        $converted = [];
+        $keys = [];
+        $grams = [];
+        $seen = 0;
+        try {
+            while (($fetched = $stmt->fetch()) !== null) {
+                if ($fetched === false) {
+                    throw new DatabaseException('Waste conversion check failed');
+                }
+                if (++$seen > self::WASTE_VETO_MAX_ROWS) {
+                    return [[], [], [], true];
+                }
+                $key = (string) $id;
+                if (isset($readIds[$key])) {
+                    $converted[$key] = ($converted[$key] ?? 0) + (int) $count;
+                    continue;
+                }
+                if (!$search || !is_string($name)) {
+                    continue;
+                }
+                $clean = $sanitize ? (string) ResponseSanitizer::cleanVisitorString($name) : $name;
+                $exact = WasteFixes::exactKeyOf($clean);
+                if (isset($wantKeys[$exact])) {
+                    $keys[$exact] = true;
+                }
+                if ($wantGrams !== []) {
+                    $grams += array_intersect_key(WasteScorer::gramsOf($clean), $wantGrams);
+                }
+            }
+        } finally {
+            $stmt->free_result();
+            $stmt->close();
+        }
+
+        return [$converted, $keys, $grams, false];
+    }
+
+    /**
+     * The rows of a cut search breakdown that the cut left out and that a
+     * negative on the exact list would also block: they were never judged,
+     * and a cheap converting twin of a costly waste row is what sorts last
+     * by cost. Read by id and name over the same window, filters and
+     * account as the breakdown, and folded as the breakdown's names are
+     * (ResponseSanitizer, then WasteFixes::exactKeyOf()), since the folding
+     * has no SQL spelling; answered as the exact keys they share, read
+     * unbuffered (wasteConverted()). The second element is true when the
+     * window holds more than WASTE_VETO_MAX_ROWS rows, which are not read:
+     * no exact negative is then listed.
+     *
+     * @param list<string> $where
+     * @param list<int|string> $binds
+     * @param list<array<string, mixed>> $read the rows the breakdown read
+     * @param array<string, true> $keys WasteFixes::exactKeys() of the rows judged
+     * @return array{0: array<string, true>, 1: bool}
+     */
+    private function wasteVetoes(
+        string $breakdownType,
+        array $where,
+        array $binds,
+        string $types,
+        array $read,
+        array $keys
+    ): array {
+        if ($keys === []) {
+            return [[], false];
+        }
+        $bd = self::BREAKDOWNS[$breakdownType];
+        $nameSql = $bd['name_sql'] ?? "ref.{$bd['name']}";
+        $group = $bd['group'] ?? "ref.{$bd['id']}, ref.{$bd['name']}";
+        $sql = "SELECT ref.{$bd['id']} AS id, $nameSql AS veto_name
+            FROM 202_dataengine de
+            " . self::dimensionJoin($breakdownType) . '
+            WHERE ' . implode(' AND ', $where) . "
+            GROUP BY $group
+            LIMIT ?";
+        $stmt = $this->prepare($sql);
+        $this->bind($stmt, $types . 'i', ...[...$binds, self::WASTE_VETO_MAX_ROWS + 1]);
+        $this->execute($stmt, 'Waste exact negative check failed');
+        $id = $name = null;
+        if (!$stmt->bind_result($id, $name)) {
+            $stmt->close();
+            throw new DatabaseException('Waste exact negative check failed');
+        }
+
+        $readIds = [];
+        foreach ($read as $r) {
+            $readIds[(string) $r['id']] = true;
+        }
+        $sanitize = in_array($breakdownType, self::VISITOR_AUTHORED_BREAKDOWNS, true);
+        $vetoes = [];
+        $seen = 0;
+        try {
+            while (($fetched = $stmt->fetch()) !== null) {
+                if ($fetched === false) {
+                    throw new DatabaseException('Waste exact negative check failed');
+                }
+                if (++$seen > self::WASTE_VETO_MAX_ROWS) {
+                    return [[], true];
+                }
+                if (isset($readIds[(string) $id]) || !is_string($name)) {
+                    continue;
+                }
+                $exact = WasteFixes::exactKeyOf($sanitize ? (string) ResponseSanitizer::cleanVisitorString($name) : $name);
+                if (isset($keys[$exact])) {
+                    $vetoes[$exact] = true;
+                }
+            }
+        } finally {
+            $stmt->free_result();
+            $stmt->close();
+        }
+
+        return [$vetoes, false];
+    }
+
+    /**
+     * $name as an amount above 0, to six decimals; absent or '' is null.
+     * Anything else is a 422 naming it: `target_cpa=abc` was never a target
+     * of 0 (CLAUDE.md #4).
+     *
+     * @param array<string, mixed> $params
+     */
+    private static function positiveAmount(array $params, string $name, string $what): ?float
+    {
+        if (!array_key_exists($name, $params) || $params[$name] === '' || $params[$name] === null) {
+            return null;
+        }
+        $text = is_string($params[$name]) ? trim($params[$name]) : (is_int($params[$name]) || is_float($params[$name]) ? (string) $params[$name] : '');
+        if (preg_match('/^[0-9]{1,12}(\.[0-9]{1,6})?$/D', $text) !== 1 || (float) $text <= 0.0) {
+            throw new ValidationException('Invalid ' . $name, [$name => "A number above 0, like 25 or 1.5: $what"]);
+        }
+
+        return (float) $text;
+    }
+
+    /**
+     * $name as a comma-separated list from $allowed; absent or '' is null
+     * (all of them). An unknown entry is a 422 naming the valid ones.
+     *
+     * @param array<string, mixed> $params
+     * @param list<string> $allowed
+     * @return list<string>|null
+     */
+    private static function listParam(array $params, string $name, array $allowed): ?array
+    {
+        if (!array_key_exists($name, $params) || $params[$name] === '' || $params[$name] === null) {
+            return null;
+        }
+        $value = $params[$name];
+        $entries = is_string($value) ? array_map('trim', explode(',', $value)) : [];
+        $entries = array_values(array_unique($entries));
+        if ($entries === [] || array_diff($entries, $allowed) !== []) {
+            throw new ValidationException('Invalid ' . $name, [$name => 'One or more of ' . implode(', ', $allowed) . ', comma separated']);
+        }
+
+        return array_values(array_intersect($allowed, $entries));
+    }
+
+    /**
+     * A breakdown's rows: one per stored value of the dimension, with
+     * metricsSelect()'s figures, typed, and a visitor's text cleaned. The id
+     * breaks ties after $orderBy, so offset paging neither skips nor repeats
+     * a row between pages.
+     *
+     * @param list<string> $where
+     * @param list<int|string> $binds
+     * @return list<array<string, mixed>>
+     */
+    private function dimensionRows(
+        string $breakdownType,
+        array $where,
+        array $binds,
+        string $types,
+        ?LedgerCost $ledger,
+        string $orderBy,
+        int $fetch,
+        int $offset
+    ): array {
+        $bd = self::BREAKDOWNS[$breakdownType];
         $sum = self::summed($ledger);
         if ($ledger !== null) {
             $binds = [...$ledger->binds, ...$binds];
@@ -438,8 +1235,6 @@ class ReportsController
             $group .= ", $expr";
         }
 
-        // The id breaks sort ties (many rows share 0 clicks), so offset
-        // paging neither skips nor repeats a row between pages.
         $sql = "SELECT
                 $idSql as id,
                 $nameSql as name,$extraSelect
@@ -449,11 +1244,10 @@ class ReportsController
             $join
             $whereClause
             GROUP BY $group
-            ORDER BY $sortBy $sortDir, $idSql ASC
+            ORDER BY $orderBy, $idSql ASC
             LIMIT ? OFFSET ?";
 
-        // One row past the page says whether rows remain (`truncated`).
-        $binds[] = $limit + 1;
+        $binds[] = $fetch;
         $types .= 'i';
         $binds[] = $offset;
         $types .= 'i';
@@ -479,19 +1273,7 @@ class ReportsController
         }
         $stmt->close();
 
-        $truncated = count($rows) > $limit;
-        if ($truncated) {
-            $rows = array_slice($rows, 0, $limit);
-        }
-
-        return [
-            'data' => $rows,
-            'breakdown' => $breakdownType,
-            'available_breakdowns' => array_keys(self::BREAKDOWNS),
-            'truncated' => $truncated,
-            'limit' => $limit,
-            'offset' => $offset,
-        ] + $this->money($params) + $this->ledgerMeta($ledger);
+        return $rows;
     }
 
     /**
@@ -677,6 +1459,28 @@ class ReportsController
     }
 
     /**
+     * A breakdown as another answer groups 202_dataengine `de` by it: the
+     * join the breakdown report makes (dimensionJoin(), so its account
+     * scope is the report's), the group's id and its name, both over the
+     * alias `ref`. Null for a name the reports do not break down by.
+     *
+     * @return array{join: string, id: string, name: string}|null
+     */
+    public static function breakdownSql(string $dimension): ?array
+    {
+        if (!isset(self::BREAKDOWNS[$dimension])) {
+            return null;
+        }
+        $bd = self::BREAKDOWNS[$dimension];
+
+        return [
+            'join' => self::dimensionJoin($dimension),
+            'id' => "ref.{$bd['id']}",
+            'name' => $bd['name_sql'] ?? "ref.{$bd['name']}",
+        ];
+    }
+
+    /**
      * One group's metrics from a groups() row: the columns metricsSelect()
      * named with $prefix, served as typedMetrics() serves a breakdown's. A
      * column the query did not select is an error, never a 0.
@@ -737,6 +1541,41 @@ class ReportsController
 
     public function timeseries(array $params): array
     {
+        return $this->readTimeseries($params);
+    }
+
+    /**
+     * Pacing also needs to know if the period has observed revenue that nets to zero.
+     *
+     * @param array<string, mixed> $params
+     * @return array<string, mixed>
+     */
+    public function pacingDays(array $params): array
+    {
+        return $this->readTimeseries($params, includeRevenueEvidence: true);
+    }
+
+    /**
+     * Channel Mix also needs the window's exact net income, whether it has
+     * revenue evidence, and whether that evidence reconciles in the account currency.
+     *
+     * @param array<string, mixed> $params
+     * @return array<string, mixed>
+     */
+    public function channelMixTotals(array $params): array
+    {
+        return $this->readTimeseries($params, true);
+    }
+
+    /**
+     * @param array<string, mixed> $params
+     * @return array<string, mixed>
+     */
+    private function readTimeseries(
+        array $params,
+        bool $trackRevenue = false,
+        bool $includeRevenueEvidence = false
+    ): array {
         ReportFilter::rejectUnknown($params, self::reportParams('timeseries'));
         $validIntervals = ['hour', 'day', 'week', 'month'];
         $interval = $params['interval'] ?? '';
@@ -747,6 +1586,13 @@ class ReportsController
             throw new ValidationException(
                 'Invalid interval',
                 ['interval' => 'Valid values: ' . implode(', ', $validIntervals)]
+            );
+        }
+        $groupBy = $params['group_by'] ?? '';
+        if ($groupBy !== '' && !in_array($groupBy, self::TIMESERIES_GROUPS, true)) {
+            throw new ValidationException(
+                'Invalid group_by',
+                ['group_by' => 'Valid values: ' . implode(', ', self::TIMESERIES_GROUPS)]
             );
         }
 
@@ -772,14 +1618,74 @@ class ReportsController
             'month' => "DATE_FORMAT($local, '%Y-%m')",
         };
 
+        // A series per value of group_by: a left join, so the clicks with no
+        // value (or one that is not the account's) are the null group, and
+        // the series add up to the ungrouped one.
+        $groupSelect = '';
+        $groupJoin = '';
+        $groupKey = '';
+        $groupOrder = '';
+        if ($groupBy !== '') {
+            $bd = self::BREAKDOWNS[$groupBy];
+            $groupSelect = "ref.{$bd['id']} as group_id, ref.{$bd['name']} as group_name,";
+            $groupJoin = str_replace('INNER JOIN', 'LEFT JOIN', self::dimensionJoin($groupBy));
+            $groupKey = ", ref.{$bd['id']}, ref.{$bd['name']}";
+            $groupOrder = ", ref.{$bd['id']} IS NULL, ref.{$bd['id']} ASC";
+        }
+
+        $trackedRevenue = '';
+        $currency = null;
+        $clickLedger = '';
+        if ($trackRevenue) {
+            $counted = LedgerReportSql::countedPredicate('cl');
+            $clickLedger = "FROM 202_conversion_logs cl
+                             WHERE cl.click_id = de.click_id AND cl.user_id = de.user_id
+                               AND cl.click_payout <> 0 AND $counted";
+        }
+        if ($includeRevenueEvidence) {
+            // A committed ledger change can precede the dataengine refresh. Verify the
+            // subtotal and currency per click before different rows can offset each other.
+            $counted = LedgerReportSql::countedPredicate('cl');
+            $explicitZero = ExplicitZeroPayout::columnPresent(new Connection($this->db))
+                ? ' OR cl.explicit_zero_payout = 1'
+                : '';
+            $currency = $this->accountCurrency();
+            $trackedRevenue = "MAX(COALESCE((
+                SELECT CASE WHEN SUM(cl.click_payout) = COALESCE(de.income, 0)
+                    AND SUM(cl.click_payout <> 0 AND COALESCE(cl.currency, '') <> ?) = 0
+                    THEN 1 ELSE 2 END
+                FROM 202_conversion_logs cl
+                WHERE cl.click_id = de.click_id AND cl.user_id = de.user_id
+                  AND (cl.click_payout <> 0 $explicitZero) AND $counted
+                GROUP BY cl.click_id, cl.user_id
+            ), CASE WHEN COALESCE(de.income, 0) = 0 THEN 0 ELSE 2 END)) AS revenue_status,";
+            $binds = [$currency, ...$binds];
+            $types = 's' . $types;
+        }
+        if ($trackRevenue) {
+            $currency = $this->accountCurrency();
+            $trackedRevenue .= "SUM(SUM(de.income)) OVER () AS window_revenue,
+               MAX(MAX(COALESCE(de.income, 0) <> 0 OR EXISTS (SELECT 1 $clickLedger))) OVER () AS window_has_revenue,
+               MAX(MAX(COALESCE((SELECT CASE
+                   WHEN SUM(cl.click_payout) = COALESCE(de.income, 0)
+                    AND MIN(COALESCE(cl.currency, '')) = MAX(COALESCE(cl.currency, ''))
+                    AND MIN(COALESCE(cl.currency, '')) = ? THEN 0 ELSE 1 END
+                   $clickLedger GROUP BY cl.click_id, cl.user_id), COALESCE(de.income, 0) <> 0))) OVER ()
+                   AS window_unverified_revenue,";
+            $binds = [$currency, ...$binds];
+            $types = 's' . $types;
+        }
         $sql = "SELECT
                 $groupExpr as period,
+                $groupSelect
+                $trackedRevenue
                 " . self::metricsSelect($sum) . "
             FROM 202_dataengine de
             {$ledger?->join}
+            $groupJoin
             $whereClause
-            GROUP BY period
-            ORDER BY period ASC
+            GROUP BY period$groupKey
+            ORDER BY period ASC$groupOrder
             LIMIT " . (self::TIMESERIES_MAX_ROWS + 1);
 
         $stmt = $this->prepare($sql);
@@ -793,6 +1699,9 @@ class ReportsController
 
         $rows = [];
         while ($row = $result->fetch_assoc()) {
+            if ($groupBy !== '') {
+                $row['group_id'] = $row['group_id'] === null ? null : (int) $row['group_id'];
+            }
             $rows[] = array_merge($row, self::typedMetrics($row));
         }
         $stmt->close();
@@ -802,15 +1711,270 @@ class ReportsController
         $truncated = count($rows) > self::TIMESERIES_MAX_ROWS;
         if ($truncated) {
             $rows = array_slice($rows, 0, self::TIMESERIES_MAX_ROWS);
+            if ($groupBy !== '') {
+                // The cut can fall inside a period, which would serve some
+                // groups' last bucket and not others': the period goes whole.
+                $last = $rows[count($rows) - 1]['period'];
+                $rows = array_values(array_filter($rows, static fn (array $r): bool => $r['period'] !== $last));
+                if ($rows === []) {
+                    throw new ValidationException('Too many groups', ['group_by' => 'More than '
+                        . self::TIMESERIES_MAX_ROWS . " $groupBy groups in one period: filter to fewer"]);
+                }
+            }
         }
 
         return [
             'data' => $rows,
             'interval' => $interval,
+        ] + ($groupBy === '' ? [] : ['group_by' => $groupBy]) + [
             'timezone' => $timezone,
             'truncated' => $truncated,
             'limit' => self::TIMESERIES_MAX_ROWS,
-        ] + $this->money($params) + $this->ledgerMeta($ledger, $timezone);
+        ] + $this->money($params, $currency) + $this->ledgerMeta($ledger, $timezone);
+    }
+
+    /**
+     * GET /reports/late-sales: the sales still to come for the last `days`
+     * days, by traffic source, so a recent day's cost per sale and ROI read
+     * as seen so far and as expected once its clicks have had `horizon`
+     * days to convert (Prosper202\Report\LateSales\LateSalesEstimate).
+     *
+     * The delay curve is measured on the clicks of the `history` days
+     * before the last `horizon` days (each old enough to have had the
+     * horizon): the time from the click to its first counted sale. A day's
+     * figures are timeseries()'s, so clicks, sales, income and cost are the
+     * reports' own, the spend ledger's cost included.
+     *
+     * @param array<string, mixed> $params
+     * @param ?int $now the moment the estimate is for; now by default
+     * @return array<string, mixed>
+     */
+    public function lateSales(array $params, ?int $now = null): array
+    {
+        ReportFilter::rejectUnknown($params, self::reportParams('late-sales'));
+        $days = QueryInt::param($params, 'days', 14, 1, self::LATE_SALES_MAX_DAYS, 'how many recent days, today included');
+        $horizon = QueryInt::param($params, 'horizon', self::LATE_SALES_HORIZON, LagCurve::HOURLY_DAYS + 1, 120, 'the days a click has to convert to count as final');
+        $history = QueryInt::param($params, 'history', self::LATE_SALES_HISTORY, 7, 365, 'the days of older clicks the delay curve is measured on');
+        $fallback = $params['fallback_curve'] ?? '';
+        if ($fallback === '') {
+            $fallback = self::LATE_SALES_FALLBACK;
+        }
+        if (!is_string($fallback) || !isset(LagCurve::PRESETS[$fallback])) {
+            throw new ValidationException('Invalid fallback_curve', ['fallback_curve' => 'Valid values: '
+                . implode(', ', array_keys(LagCurve::PRESETS)) . ' (the delay assumed where too few sales were measured)']);
+        }
+        $filters = array_diff_key($params, array_flip(self::LATE_SALES_PARAMS));
+        $now ??= time();
+        $timezone = $this->accountTimezone();
+
+        // Dates are counted on the calendar and the first one's midnight
+        // taken in the account's zone (#26): a midnight that daylight saving
+        // skips is that day's alone.
+        $zone = new \DateTimeZone($timezone);
+        $calendar = new \DateTimeImmutable((new \DateTimeImmutable('@' . $now))->setTimezone($zone)->format('Y-m-d'), new \DateTimeZone('UTC'));
+        $dates = [];
+        for ($i = $days - 1; $i >= 0; $i--) {
+            $dates[] = $calendar->modify("-$i days")->format('Y-m-d');
+        }
+        $first = \DateTimeImmutable::createFromFormat('!Y-m-d', $dates[0], $zone);
+        if ($first === false) {
+            throw new \RuntimeException('Late sales could not read the first day ' . $dates[0] . ' in ' . $timezone);
+        }
+        $from = $first->getTimestamp();
+
+        $series = $this->timeseries([
+            'interval' => 'day',
+            'group_by' => 'ppc_network',
+            'time_from' => (string) $from,
+            'time_to' => (string) $now,
+        ] + $filters);
+        if ($series['truncated']) {
+            throw new ValidationException('Too many traffic sources', ['days' => 'Days × traffic sources is more than '
+                . self::TIMESERIES_MAX_ROWS . ': ask for fewer days, or filter by ppc_network_id']);
+        }
+
+        $sources = [];
+        $source = static function (?int $id, ?string $name) use (&$sources): string {
+            $key = $id === null ? 'none' : (string) $id;
+            $sources[$key] ??= ['id' => $id, 'name' => $name, 'days' => [], 'hours' => [], 'lags' => [], 'after_horizon' => 0,
+                'history_clicks' => 0, 'history_sales' => 0, 'history_income' => 0.0];
+
+            return $key;
+        };
+        foreach ($series['data'] as $row) {
+            $key = $source($row['group_id'], $row['group_id'] === null ? null : (string) $row['group_name']);
+            $sources[$key]['days'][(string) $row['period']] = [
+                'clicks' => $row['total_clicks'],
+                'cost' => $row['total_cost'],
+                'income' => $row['total_income'],
+                'sales' => $row['total_leads'],
+            ];
+        }
+        foreach ($this->lateSalesHours($filters, $from, $now, $timezone) as $row) {
+            $sources[$source($row['id'], $row['name'])]['hours'][$row['day']][] = [$row['hour'] * 3600, $row['clicks']];
+        }
+        $cohortTo = $now - $horizon * 86400;
+        $cohortFrom = $cohortTo - $history * 86400;
+        foreach ($this->lateSalesHistoryClicks($filters, $cohortFrom, $cohortTo) as $row) {
+            $key = $source($row['id'], $row['name']);
+            $sources[$key]['history_clicks'] = $row['clicks'];
+            $sources[$key]['history_sales'] = $row['sales'];
+            $sources[$key]['history_income'] = $row['income'];
+        }
+        foreach ($this->lateSalesLags($filters, $cohortFrom, $cohortTo, $horizon) as $row) {
+            $key = $source($row['id'], $row['name']);
+            if ($row['bucket'] < 0) {
+                $sources[$key]['after_horizon'] += $row['sales'];
+            } else {
+                $sources[$key]['lags'][$row['bucket']] = $row['sales'];
+            }
+        }
+
+        return [
+            'data' => LateSalesEstimate::build($dates, $sources, $now, $horizon, $fallback),
+            'as_of' => $now,
+            'window_days' => $days,
+            'horizon_days' => $horizon,
+            'history_days' => $history,
+            'history_window' => ['from' => $cohortFrom, 'to' => $cohortTo],
+            'fallback_curve' => $fallback,
+            'range' => ['low' => LateSalesEstimate::LOW, 'high' => LateSalesEstimate::HIGH],
+            'timezone' => $timezone,
+            'currency' => $series['currency'],
+            'other_currencies' => $series['other_currencies'],
+        ] + (isset($series['spend_ledger']) ? ['spend_ledger' => $series['spend_ledger']] : []);
+    }
+
+    /**
+     * The clicks of [$from, $to] by traffic source, account day and UTC
+     * hour: when in each day they came, which is how much of their sales
+     * can be in.
+     *
+     * @param array<string, mixed> $filters
+     * @return list<array{id: ?int, name: ?string, day: string, hour: int, clicks: int}>
+     */
+    private function lateSalesHours(array $filters, int $from, int $to, string $timezone): array
+    {
+        [$where, $binds, $types] = $this->filtered($filters, $timezone);
+        $where[] = 'de.click_time >= ?';
+        $where[] = 'de.click_time <= ?';
+        array_push($binds, $from, $to);
+        $types .= 'ii';
+        $local = LocalTime::datetimeSql('de.click_time', $timezone, $to);
+
+        // dimensionJoin('ppc_network') as a LEFT JOIN, written out so the
+        // account tie is read where it stands (AccountScopedJoinTest).
+        $stmt = $this->prepare("SELECT ref.ppc_network_id AS source_id, ref.ppc_network_name AS source_name,
+                DATE_FORMAT($local, '%Y-%m-%d') AS day, FLOOR(de.click_time / 3600) AS hour, SUM(de.clicks) AS clicks
+            FROM 202_dataengine de
+            LEFT JOIN 202_ppc_networks ref ON de.ppc_network_id = ref.ppc_network_id AND ref.user_id = de.user_id
+            WHERE " . implode(' AND ', $where) . '
+            GROUP BY source_id, source_name, day, hour');
+        $this->bind($stmt, $types, ...$binds);
+        $this->execute($stmt, 'Late sales clicks query failed');
+
+        return array_map(static fn (array $r): array => [
+            'id' => $r['source_id'] === null ? null : (int) $r['source_id'],
+            'name' => $r['source_id'] === null ? null : (string) $r['source_name'],
+            'day' => (string) $r['day'],
+            'hour' => (int) $r['hour'],
+            'clicks' => (int) $r['clicks'],
+        ], $this->fetchAll($stmt, 'Late sales clicks query failed'));
+    }
+
+    /**
+     * The clicks, sales and income of [$from, $to) by traffic source: what
+     * the sales the delay curves are measured on came from, so a source's
+     * sales per click and income per sale.
+     *
+     * @param array<string, mixed> $filters
+     * @return list<array{id: ?int, name: ?string, clicks: int, sales: int, income: float}>
+     */
+    private function lateSalesHistoryClicks(array $filters, int $from, int $to): array
+    {
+        [$where, $binds, $types] = $this->filtered($filters);
+        $where[] = 'de.click_time >= ?';
+        $where[] = 'de.click_time < ?';
+        array_push($binds, $from, $to);
+        $types .= 'ii';
+
+        $stmt = $this->prepare("SELECT ref.ppc_network_id AS source_id, ref.ppc_network_name AS source_name,
+                SUM(de.clicks) AS clicks, SUM(de.leads) AS sales, SUM(de.income) AS income
+            FROM 202_dataengine de
+            LEFT JOIN 202_ppc_networks ref ON de.ppc_network_id = ref.ppc_network_id AND ref.user_id = de.user_id
+            WHERE " . implode(' AND ', $where) . '
+            GROUP BY source_id, source_name');
+        $this->bind($stmt, $types, ...$binds);
+        $this->execute($stmt, 'Late sales history clicks query failed');
+
+        return array_map(static fn (array $r): array => [
+            'id' => $r['source_id'] === null ? null : (int) $r['source_id'],
+            'name' => $r['source_id'] === null ? null : (string) $r['source_name'],
+            'clicks' => (int) $r['clicks'],
+            'sales' => (int) $r['sales'],
+            'income' => (float) $r['income'],
+        ], $this->fetchAll($stmt, 'Late sales history clicks query failed'));
+    }
+
+    /**
+     * The delay from click to first counted sale of the clicks of
+     * [$from, $to) that converted, by traffic source and LagCurve bucket;
+     * bucket -1 holds the sales later than the horizon. A click is one sale
+     * here as in every report (de.leads), and its delay is from its visit
+     * the reports count it at, never below 0.
+     *
+     * @param array<string, mixed> $filters
+     * @return list<array{id: ?int, name: ?string, bucket: int, sales: int}>
+     */
+    private function lateSalesLags(array $filters, int $from, int $to, int $horizon): array
+    {
+        [$where, $binds, $types] = $this->filtered($filters);
+        $where[] = 'de.click_time >= ?';
+        $where[] = 'de.click_time < ?';
+        $where[] = 'de.leads > 0';
+        $where[] = LedgerReportSql::countedPredicate('cl');
+        array_push($binds, $from, $to);
+        $types .= 'ii';
+        // One row per converted click, at one level so the account tie and
+        // the filters are read where they stand (AccountScopedJoinTest), and
+        // read unbuffered: the history window can hold many clicks, and only
+        // the counts by source and bucket are kept.
+        $stmt = $this->prepare("SELECT ref.ppc_network_id AS source_id, ref.ppc_network_name AS source_name,
+                GREATEST(MIN(CAST(cl.conv_time AS SIGNED)) - CAST(de.click_time AS SIGNED), 0) AS lag_seconds
+            FROM 202_dataengine de
+            INNER JOIN 202_conversion_logs cl ON cl.click_id = de.click_id AND cl.user_id = de.user_id
+                AND cl.reverses_conv_id IS NULL
+            LEFT JOIN 202_ppc_networks ref ON de.ppc_network_id = ref.ppc_network_id AND ref.user_id = de.user_id
+            WHERE " . implode(' AND ', $where) . '
+            GROUP BY de.click_id, de.click_time, ref.ppc_network_id, ref.ppc_network_name');
+        $this->bind($stmt, $types, ...$binds);
+        $this->execute($stmt, 'Late sales delay query failed');
+
+        $sourceId = $sourceName = $lag = null;
+        if (!$stmt->bind_result($sourceId, $sourceName, $lag)) {
+            $stmt->close();
+            throw new DatabaseException('Late sales delay query failed');
+        }
+        $counts = [];
+        try {
+            while (($fetched = $stmt->fetch()) !== null) {
+                if ($fetched === false) {
+                    throw new DatabaseException('Late sales delay query failed');
+                }
+                $bucket = LagCurve::bucketOf((int) $lag, $horizon);
+                $id = $sourceId === null ? null : (int) $sourceId;
+                $key = ($id === null ? 'none' : (string) $id) . ':' . $bucket;
+                if (!isset($counts[$key])) {
+                    $counts[$key] = ['id' => $id, 'name' => $id === null ? null : (string) $sourceName, 'bucket' => $bucket, 'sales' => 0];
+                }
+                $counts[$key]['sales']++;
+            }
+        } finally {
+            $stmt->free_result();
+            $stmt->close();
+        }
+
+        return array_values($counts);
     }
 
     public function daypart(array $params): array
@@ -935,6 +2099,588 @@ class ReportsController
     }
 
     /**
+     * GET /reports/client: a report to hand a client (ClientReport), over a
+     * window and the one before it (PreviousWindow), read from the shared summary totals,
+     * the campaign breakdown and the daily series, so every figure is the
+     * one those reports serve. `data` is the report as fields, `text` the
+     * whole of it as plain text, and with html=1 `html` a standalone
+     * document. Campaign names are the account's own (an inner join within
+     * the account); no customer record is read.
+     *
+     * @return array<string, mixed>
+     */
+    public function clientReport(array $params, ?int $now = null): array
+    {
+        ReportFilter::rejectUnknown($params, self::reportParams('client'));
+        $options = ClientReportOptions::read($params);
+        foreach (ClientReportOptions::PARAMS as $own) {
+            unset($params[$own]);
+        }
+        $timezone = $this->accountTimezone();
+        // One clock for both windows and for "so far".
+        $now ??= time();
+        try {
+            $windows = PreviousWindow::of($params, static fn (): string => $timezone, $now);
+        } catch (ValidationException $refused) {
+            // Said as this report's own need: it has no compare parameter to blame.
+            if (!array_key_exists('compare', $refused->getFieldErrors())) {
+                throw $refused;
+            }
+            throw new ValidationException('Invalid window', ['period' => 'A client report covers a window with both ends and'
+                . ' compares it with the one before: give a period such as lastmonth or last30, or time_from and time_to']);
+        }
+        // A window that ends after now is compared with as much of the one
+        // before (a named period that ends now already is).
+        $windows = PreviousWindow::soFar($windows, $now, new \DateTimeZone($timezone));
+
+        $current = $this->readSummary($windows['current'], includeDetails: false);
+        $previous = $this->readSummary($windows['previous'], includeDetails: false);
+        $totals = static fn (array $data): array => [
+            'cost' => (float) $data['total_cost'],
+            'clicks' => (float) $data['total_clicks'],
+            'conv' => (float) $data['total_leads'],
+            'value' => (float) $data['total_income'],
+        ];
+
+        // Every campaign of either window, the most spend first; a campaign
+        // past the 500th of a window is left out and `campaigns_truncated`
+        // says so.
+        $byCampaign = function (array $window): array {
+            $answer = $this->breakdown(['breakdown' => 'campaign', 'sort' => 'total_cost', 'limit' => (string) self::BREAKDOWN_MAX_LIMIT] + $window);
+
+            return [$answer['data'], $answer['truncated']];
+        };
+        [$currentRows, $currentCut] = $byCampaign($windows['current']);
+        [$previousRows, $previousCut] = $byCampaign($windows['previous']);
+        $campaigns = [];
+        foreach ([['c', $currentRows], ['p', $previousRows]] as [$side, $rows]) {
+            foreach ($rows as $row) {
+                $id = (int) $row['id'];
+                $campaigns[$id] ??= ['id' => $id, 'name' => (string) $row['name'], 'c' => null, 'p' => null];
+                $campaigns[$id][$side] = $totals($row);
+            }
+        }
+
+        // The window's days so far, in the account's timezone, a day with no
+        // traffic as zeros. A series the timeseries cut is not read at all:
+        // its missing days would read as days with nothing recorded.
+        $zone = new \DateTimeZone($timezone);
+        $localDay = static fn (int $t): string => (new \DateTimeImmutable('@' . $t))->setTimezone($zone)->format('Y-m-d');
+        $days = [];
+        $lastSecond = min($windows['window']['time_to'], $now);
+        if ($lastSecond >= $windows['window']['time_from']) {
+            $series = $this->timeseries(['interval' => 'day'] + $windows['current']);
+            if (!$series['truncated']) {
+                $byDay = [];
+                foreach ($series['data'] as $row) {
+                    $byDay[(string) $row['period']] = $totals($row);
+                }
+                $day = new \DateTimeImmutable($localDay($windows['window']['time_from']), $zone);
+                $last = $localDay($lastSecond);
+                for ($i = 0; $i < 2000 && $day->format('Y-m-d') <= $last; $i++, $day = $day->modify('+1 day')) {
+                    $date = $day->format('Y-m-d');
+                    $days[] = ['date' => $date] + ($byDay[$date] ?? ['cost' => 0.0, 'clicks' => 0.0, 'conv' => 0.0, 'value' => 0.0]);
+                }
+            }
+        }
+
+        $currency = (string) $current['data']['currency'];
+        $otherCurrencies = $this->reportedOtherCurrencies($windows['current'], $currency, $current['other_currencies']);
+        $previousOtherCurrencies = $this->reportedOtherCurrencies($windows['previous'], $currency, $previous['other_currencies']);
+        $report = ClientReport::build($totals($current['data']), $totals($previous['data']), array_values($campaigns), $days, [
+            'currency' => $currency,
+            'current' => ['from' => $localDay($windows['window']['time_from']), 'to' => $localDay($windows['window']['time_to'])],
+            'previous' => ['from' => $localDay($windows['previous_window']['time_from']), 'to' => $localDay($windows['previous_window']['time_to'])],
+            'to_date' => $windows['window']['time_to'] >= $now,
+            'campaigns_truncated' => ['current' => $currentCut, 'previous' => $previousCut],
+            'other_currencies' => $otherCurrencies,
+            'previous_other_currencies' => $previousOtherCurrencies,
+            'goal' => $options['goal'],
+            'target' => $options['target'],
+            'conversion_word' => $options['conversion_word'],
+        ]);
+        $people = ['client' => $options['client'], 'prepared_by' => $options['prepared_by']];
+
+        return [
+            'data' => $report,
+            'client' => $options['client'] === '' ? null : $options['client'],
+            'prepared_by' => $options['prepared_by'] === '' ? null : $options['prepared_by'],
+            'text' => ClientReportText::render($report, $people),
+        ] + ($options['html'] ? ['html' => ClientReportHtml::document($report, $people)] : []) + [
+            'window' => $windows['window'],
+            'previous_window' => $windows['previous_window'],
+            'campaigns_truncated' => $currentCut || $previousCut,
+            'timezone' => $timezone,
+            'currency' => $currency,
+            'other_currencies' => $otherCurrencies,
+            'previous_other_currencies' => $previousOtherCurrencies,
+            'unmatched_conversions' => $this->unmatchedConversions($windows['current']),
+        ] + array_intersect_key($current, ['spend_ledger' => true]);
+    }
+
+    /**
+     * What a report's totals hold in other currencies when it is handed to
+     * someone who sees only what it covers: money()'s list (the account's
+     * for the window) when the report filters by nothing but its window,
+     * and otherwise the revenue of the clicks its filters select, so a
+     * report filtered to one client's campaigns never names another's.
+     *
+     * @param array<string, mixed> $params the report's window and filters
+     * @param list<array{currency: ?string, conversions: int, amount: float}> $ofAccount money()'s list for the window
+     * @return list<array{currency: ?string, conversions: int, amount: float}>
+     */
+    private function reportedOtherCurrencies(array $params, string $currency, array $ofAccount): array
+    {
+        $filters = array_intersect_key($params, array_flip(ReportFilter::filterNames()));
+        if (array_filter($filters, static fn (mixed $v): bool => $v !== '' && $v !== null) === []) {
+            return $ofAccount;
+        }
+        [$where, $binds, $types] = $this->filtered($params);
+
+        return RevenueCurrencies::forAnswer(RevenueCurrencies::othersOfReportRows(
+            new \Prosper202\Database\Connection($this->db),
+            $this->userId,
+            $currency,
+            $where,
+            $binds,
+            $types
+        ));
+    }
+
+    /**
+     * GET /reports/bot-clicks: every click in the window scored for how likely
+     * it is a bot (BotClickModel), what the likely ones cost, the addresses
+     * and placements to exclude, and a review request for one ad platform
+     * (BotClickAnswer). Without a window it reads the last 30 days.
+     *
+     * The clicks are read one address at a time, in time order, without
+     * buffering, so memory follows the flagged addresses, not the clicks;
+     * BOT_CLICKS_MAX bounds the read itself.
+     *
+     * @param array<string, mixed> $params
+     * @return array<string, mixed>
+     */
+    public function botClicks(array $params): array
+    {
+        ReportFilter::rejectUnknown($params, self::reportParams('bot_clicks'));
+        $options = BotClickAnswer::options($params);
+        $scoped = BotClickAnswer::trafficSourceScoped($params);
+        foreach (BotClickAnswer::PARAMS as $name) {
+            unset($params[$name]);
+        }
+        $windowParam = null;
+        foreach (ReportFilter::WINDOW as $name) {
+            $given = array_key_exists($name, $params) && $params[$name] !== '' && $params[$name] !== null;
+            if ($windowParam === null && $given) {
+                $windowParam = $name;
+            }
+        }
+        if ($windowParam === null) {
+            $params['period'] = 'last30';
+        }
+
+        $timezone = $this->accountTimezone();
+        $currency = $this->accountCurrency();
+        [$where, $binds, $types] = $this->filtered($params, $timezone);
+        $whereClause = 'WHERE ' . implode(' AND ', $where);
+
+        $stmt = $this->prepare("SELECT COUNT(*) AS clicks FROM 202_dataengine de $whereClause");
+        $this->bind($stmt, $types, ...$binds);
+        $this->execute($stmt, 'Bot click count failed');
+        $counted = $this->fetchAll($stmt, 'Bot click count failed');
+        $count = $counted[0]['clicks'] ?? null;
+        if (!is_int($count) && !(is_string($count) && ctype_digit($count))) {
+            throw new DatabaseException('Bot click count failed');
+        }
+        if ((int) $count > self::BOT_CLICKS_MAX) {
+            throw new ValidationException('Too many clicks to score', [
+                $windowParam ?? 'period' => sprintf(
+                    '%d clicks in this window; at most %d are scored at once. Choose a shorter window, or narrow it'
+                    . ' with a filter such as ppc_account_id.',
+                    (int) $count,
+                    self::BOT_CLICKS_MAX
+                ),
+            ]);
+        }
+
+        $ledger = $this->ledger($params, $timezone);
+        $cost = $ledger?->costSql() ?? 'de.cost';
+        if ($ledger !== null) {
+            $binds = [...$ledger->binds, ...$binds];
+            $types = $ledger->types . $types;
+        }
+        $place = $options['place_by'];
+        [$placeJoin, $placeName] = match ($place) {
+            'referer' => [
+                'LEFT JOIN 202_site_urls psu ON psu.site_url_id = de.click_referer_site_url_id'
+                . ' LEFT JOIN 202_site_domains pl ON pl.site_domain_id = psu.site_domain_id',
+                'pl.site_domain_host',
+            ],
+            'c1' => ['LEFT JOIN 202_tracking_c1 pl ON pl.c1_id = de.c1_id', 'pl.c1'],
+            'c2' => ['LEFT JOIN 202_tracking_c2 pl ON pl.c2_id = de.c2_id', 'pl.c2'],
+            'c3' => ['LEFT JOIN 202_tracking_c3 pl ON pl.c3_id = de.c3_id', 'pl.c3'],
+            'c4' => ['LEFT JOIN 202_tracking_c4 pl ON pl.c4_id = de.c4_id', 'pl.c4'],
+            'utm_source' => ['LEFT JOIN 202_utm_source pl ON pl.utm_source_id = de.utm_source_id', 'pl.utm_source'],
+            'utm_medium' => ['LEFT JOIN 202_utm_medium pl ON pl.utm_medium_id = de.utm_medium_id', 'pl.utm_medium'],
+            'utm_content' => [
+                'LEFT JOIN 202_utm_content pl ON pl.utm_content_id = de.utm_content_id',
+                'pl.utm_content',
+            ],
+            'utm_term' => ['LEFT JOIN 202_utm_term pl ON pl.utm_term_id = de.utm_term_id', 'pl.utm_term'],
+        };
+
+        // Clicks come one address at a time, in time order: by the address's
+        // text, since 202_ips can hold one address in more than one row.
+        // The ad click id index answers "did this click carry one", which the
+        // review request offers to share; the id itself stays hashed.
+        $sql = "SELECT
+                " . IpAddressSql::address('bip', 'bi6') . " AS address,
+                de.click_time,
+                " . LocalTime::secondsSql('de.click_time', $timezone) . " AS local_seconds,
+                de.leads,
+                $cost AS click_cost,
+                de.click_bot,
+                de.click_filtered,
+                de.landing_page_id,
+                de.click_out,
+                fr.filter_reason,
+                isp.isp_name,
+                co.country_code,
+                $placeName AS place,
+                uc.utm_campaign,
+                kw.keyword,
+                EXISTS (SELECT 1 FROM 202_clicks_ad_ids ai WHERE ai.click_id = de.click_id) AS has_click_id
+            FROM 202_dataengine de
+            {$ledger?->join}
+            LEFT JOIN 202_ips bip ON bip.ip_id = de.ip_id
+            " . IpAddressSql::join('bip', 'bi6') . "
+            LEFT JOIN 202_clicks_filter_reason fr ON fr.click_id = de.click_id
+            LEFT JOIN 202_locations_isp isp ON isp.isp_id = de.isp_id
+            LEFT JOIN 202_locations_country co ON co.country_id = de.country_id
+            $placeJoin
+            LEFT JOIN 202_utm_campaign uc ON uc.utm_campaign_id = de.utm_campaign_id
+            LEFT JOIN 202_keywords kw ON kw.keyword_id = de.keyword_id
+            $whereClause
+            ORDER BY address, de.click_time, de.click_id";
+
+        $model = new BotClickModel($options['targets'], $options['cpc']);
+        $stmt = $this->prepare($sql);
+        $this->bind($stmt, $types, ...$binds);
+        $this->execute($stmt, 'Bot click query failed');
+        $address = $clickTime = $localSeconds = $leads = $clickCost = $bot = $filtered = null;
+        $landingPageId = $clickOut = $reason = $ispName = $countryCode = null;
+        $placeValue = $campaign = $keyword = $hasClickId = null;
+        $bound = $stmt->bind_result(
+            $address,
+            $clickTime,
+            $localSeconds,
+            $leads,
+            $clickCost,
+            $bot,
+            $filtered,
+            $landingPageId,
+            $clickOut,
+            $reason,
+            $ispName,
+            $countryCode,
+            $placeValue,
+            $campaign,
+            $keyword,
+            $hasClickId
+        );
+        if (!$bound) {
+            $stmt->close();
+            throw new DatabaseException('Bot click query failed');
+        }
+        $currentAddress = null;
+        while (true) {
+            $fetched = $stmt->fetch();
+            if ($fetched === null) {
+                break;
+            }
+            if ($fetched === false) {
+                $stmt->close();
+                throw new DatabaseException('Bot click query failed');
+            }
+            $text = is_string($address) ? $address : '';
+            if ($currentAddress !== $text) {
+                if ($currentAddress !== null) {
+                    $model->endAddress();
+                }
+                $currentAddress = $text;
+                $model->startAddress($text, $text !== '' && !BotClickModel::isMasked($text));
+            }
+            $costReadable = $clickCost === null || is_numeric($clickCost);
+            if (!is_numeric($localSeconds) || !is_numeric($clickTime) || !$costReadable) {
+                $stmt->close();
+                throw new DatabaseException('Bot click row is not readable');
+            }
+            if ($reason === ClickFilterVerdict::SIGN_IN_ADDRESS) {
+                $model->ownClick();
+
+                continue;
+            }
+            $local = (int) $localSeconds;
+            $onLanding = is_numeric($landingPageId) && (int) $landingPageId > 0;
+            $model->click([
+                't' => (int) $clickTime,
+                'day' => gmdate('Y-m-d', $local),
+                'hour' => (int) gmdate('G', $local),
+                'country' => is_string($countryCode) ? strtoupper($countryCode) : '',
+                'isp' => is_string($ispName) ? $ispName : '',
+                'place' => is_string($placeValue) ? $placeValue : '',
+                'conv' => is_numeric($leads) && (int) $leads > 0,
+                'cost' => $clickCost === null ? 0.0 : (float) $clickCost,
+                'bot' => (int) $bot === 1,
+                'listed' => $reason === ClickFilterVerdict::FILTER_LIST,
+                'crawler' => $reason === ClickFilterVerdict::CRAWLER_RANGE,
+                'clicked_out' => $onLanding ? (int) $clickOut > 0 : null,
+                'campaign' => is_string($campaign) ? $campaign : '',
+                'keyword' => is_string($keyword) ? $keyword : '',
+                'click_id' => (int) $hasClickId === 1,
+                'filtered' => (int) $filtered === 1,
+            ]);
+        }
+        $stmt->close();
+        if ($currentAddress !== null) {
+            $model->endAddress();
+        }
+
+        return BotClickAnswer::answer($model->result(), $options, $currency, $scoped) + [
+            'timezone' => $timezone,
+            'period_defaulted' => $windowParam === null,
+        ] + $this->money($params, $currency) + $this->ledgerMeta($ledger, $timezone);
+    }
+
+    /**
+     * GET /reports/hour-by-day: each hour of each weekday (the account's,
+     * LocalTime), its sales credited to the hour of the click, judged by
+     * the hour-by-day model (HourByDayAnswer): the odds it misses the target, a
+     * bid adjustment, the hours to switch off, and a schedule to paste into
+     * each ad platform. same_every_day reads the hours across the week as
+     * one row, for an account too thin to read each day.
+     *
+     * @param ?int $now the end of a window that runs to now (tests)
+     */
+    public function hourByDay(array $params, ?int $now = null): array
+    {
+        ReportFilter::rejectUnknown($params, self::reportParams('hour_by_day'));
+        $options = HourByDayAnswer::options($params);
+        foreach (HourByDayAnswer::PARAMS as $own) {
+            unset($params[$own]);
+        }
+
+        $timezone = $this->accountTimezone();
+
+        [$where, $binds, $types] = $this->filtered($params, $timezone);
+        $ledger = $this->ledger($params, $timezone);
+        $sum = self::summed($ledger);
+        if ($ledger !== null) {
+            $binds = [...$ledger->binds, ...$binds];
+            $types = $ledger->types . $types;
+        }
+
+        $local = LocalTime::datetimeSql('de.click_time', $timezone);
+        // WEEKDAY() is 0 for Monday; one row of hours when the days go together.
+        $day = $options['same_every_day'] ? '0' : "WEEKDAY($local)";
+        // The first and last click with each exposure: which hours of the
+        // week the window reached is counted between them where the
+        // campaign began or stopped inside it.
+        $cost = $ledger?->costSql() ?? 'de.cost';
+        $sql = "SELECT
+                $day as day_of_week,
+                HOUR($local) as hour_of_day,
+                " . self::metricsSelect($sum) . ",
+                MIN(CASE WHEN $cost > 0 THEN de.click_time END) as first_cost_at,
+                MIN(CASE WHEN de.click_out > 0 THEN de.click_time END) as first_click_through_at,
+                MIN(CASE WHEN de.clicks > 0 THEN de.click_time END) as first_click_at,
+                MAX(CASE WHEN $cost > 0 THEN de.click_time END) as last_cost_at,
+                MAX(CASE WHEN de.click_out > 0 THEN de.click_time END) as last_click_through_at,
+                MAX(CASE WHEN de.clicks > 0 THEN de.click_time END) as last_click_at
+            FROM 202_dataengine de
+            {$ledger?->join}
+            WHERE " . implode(' AND ', $where) . "
+            GROUP BY day_of_week, hour_of_day";
+
+        $stmt = $this->prepare($sql);
+        $this->bind($stmt, $types, ...$binds);
+        $this->execute($stmt, 'Hour-by-day query failed');
+        $read = $this->fetchAll($stmt, 'Hour-by-day query failed');
+
+        $days = $options['same_every_day'] ? 1 : 7;
+        $cells = [];
+        for ($d = 0; $d < $days; $d++) {
+            for ($h = 0; $h < 24; $h++) {
+                $cells[$d][$h] = self::typedMetrics([]);
+            }
+        }
+        $first = ['total_cost' => null, 'total_click_throughs' => null, 'total_clicks' => null];
+        $last = $first;
+        $firstColumns = ['total_cost' => 'first_cost_at', 'total_click_throughs' => 'first_click_through_at', 'total_clicks' => 'first_click_at'];
+        $lastColumns = ['total_cost' => 'last_cost_at', 'total_click_throughs' => 'last_click_through_at', 'total_clicks' => 'last_click_at'];
+        foreach ($read as $row) {
+            $d = (int) ($row['day_of_week'] ?? -1);
+            $h = (int) ($row['hour_of_day'] ?? -1);
+            if ($d < 0 || $d >= $days || $h < 0 || $h > 23) {
+                throw new DatabaseException("Hour-by-day query answered day {$d}, hour {$h}");
+            }
+            $cells[$d][$h] = self::typedMetrics($row);
+            foreach ([[$firstColumns, true], [$lastColumns, false]] as [$columns, $isFirst]) {
+                foreach ($columns as $field => $column) {
+                    if (!array_key_exists($column, $row)) {
+                        throw new DatabaseException("Hour-by-day query answered no $column");
+                    }
+                    $at = $row[$column];
+                    if ($at === null) {
+                        continue;
+                    }
+                    if (!is_int($at) && !(is_string($at) && preg_match('/^[0-9]{1,10}$/D', $at) === 1)) {
+                        throw new DatabaseException("Hour-by-day query answered $column " . var_export($at, true));
+                    }
+                    if ($isFirst) {
+                        $first[$field] = min($first[$field] ?? (int) $at, (int) $at);
+                    } else {
+                        $last[$field] = max($last[$field] ?? (int) $at, (int) $at);
+                    }
+                }
+            }
+        }
+        $now ??= time();
+        [$from, $to] = ReportFilter::bounds($params, static fn (): string => $timezone);
+        $asked = [];
+        $exposureIn = function (string $purpose, int $since, int $until) use (&$asked, $params, $timezone): array {
+            return $asked["$purpose $since $until"] ??= $this->hourByDayExposureIn($params, $purpose, $since, $until, $timezone);
+        };
+        // The week is reached from the window's start when the same clicks
+        // had that exposure in the week before it (a campaign that runs
+        // from 7am every day, a quiet first hour), and from the first click
+        // with it when they had none: a campaign that started inside the
+        // window says nothing of the hours before it began.
+        $zone = new \DateTimeZone($timezone);
+        $shiftWeek = static fn (int $at, int $weeks): int => (new \DateTimeImmutable('@' . $at))
+            ->setTimezone($zone)->modify(sprintf('%+d weeks', $weeks))->getTimestamp();
+        $start = [];
+        $began = [];
+        foreach ($first as $field => $at) {
+            $began[$field] = $at !== null && ($from === null
+                || ($at > $from && !$exposureIn('before', max(0, $shiftWeek($from, -1)), $from - 1)[$field]));
+            $start[$field] = $at === null ? null : ($began[$field] ? $at : $from);
+        }
+        // And it is reached to the window's end, unless the campaign stopped
+        // inside it: no exposure after its last click, neither after the
+        // window nor in the same hours a week earlier, when it was running.
+        // Silence in hours it ran a week before is a stop; silence where it
+        // was silent then too is its schedule (7am to 11pm, every day).
+        // The second now is in has not been reached yet, nor its hour.
+        $windowEnd = min($to ?? $now - 1, $now - 1);
+        $end = [];
+        $stopped = [];
+        foreach ($last as $field => $at) {
+            $end[$field] = $windowEnd;
+            $stopped[$field] = false;
+            if ($at === null || $start[$field] === null || $at >= $windowEnd
+                || HourByDayCoverage::missing($start[$field], $at, $timezone, $options['same_every_day'])
+                    === HourByDayCoverage::missing($start[$field], $windowEnd, $timezone, $options['same_every_day'])) {
+                continue;
+            }
+            $weekEarlier = $shiftWeek($at, -1);
+            $ranThen = $exposureIn('existed', $shiftWeek($at, -2), $weekEarlier)[$field];
+            if ($ranThen) {
+                if (!$exposureIn('week_earlier', $weekEarlier + 1, $shiftWeek($windowEnd, -1))[$field]) {
+                    continue;
+                }
+            } elseif ($to !== null && $to < $now && $exposureIn('after', $to + 1, min($shiftWeek($to, 1), $now))[$field]) {
+                continue;
+            }
+            $end[$field] = $at;
+            $stopped[$field] = true;
+        }
+        $gaps = [];
+        if ($from !== null && $from > 0) {
+            $prior = $this->hourByDayExposureIn($params, 'prior_grid', $shiftWeek($from, -1), $from - 1, $timezone, $options['same_every_day']);
+            foreach ($prior as $cell) {
+                $d = (int) $cell['prior_day'];
+                $h = (int) $cell['prior_hour'];
+                foreach (['total_cost' => 'cost', 'total_click_throughs' => 'click_through', 'total_clicks' => 'click'] as $field => $prefix) {
+                    if ((int) $cell[$prefix . '_prior_grid'] === 1 && (float) $cells[$d][$h][$field] <= 0.0) {
+                        $gaps[$field][] = [$d, $h];
+                    }
+                }
+            }
+        }
+        $reach = ['start' => $start, 'began' => $began, 'end' => $end, 'stopped' => $stopped, 'timezone' => $timezone, 'gaps' => $gaps];
+
+        return HourByDayAnswer::answer($cells, $options, $reach)
+            + ['timezone' => $timezone]
+            + $this->money($params) + $this->ledgerMeta($ledger, $timezone);
+    }
+
+    /**
+     * Whether the report's clicks (its filters, not its window) had cost,
+     * click-throughs and clicks from $since to $until, inclusive.
+     *
+     * @param array<string, mixed> $params the report's filters and window
+     * @param string $purpose names the answer's columns (cost_<purpose>, ...)
+     * @return array{total_cost: bool, total_click_throughs: bool, total_clicks: bool}|list<array<string, mixed>>
+     */
+    private function hourByDayExposureIn(array $params, string $purpose, int $since, int $until, string $timezone, ?bool $everyDay = null): array
+    {
+        if (preg_match('/^[a-z_]+$/D', $purpose) !== 1) {
+            throw new \InvalidArgumentException("Hour-by-day: no look-around named $purpose");
+        }
+        if ($until < $since) {
+            return $everyDay !== null ? [] : ['total_cost' => false, 'total_click_throughs' => false, 'total_clicks' => false];
+        }
+        $earlier = ['time_from' => (string) max(0, $since), 'time_to' => (string) max(0, $until)]
+            + array_diff_key($params, array_flip(ReportFilter::WINDOW));
+        [$where, $binds, $types] = $this->filtered($earlier, $timezone);
+        $ledger = $this->ledger($earlier, $timezone);
+        if ($ledger !== null) {
+            $binds = [...$ledger->binds, ...$binds];
+            $types = $ledger->types . $types;
+        }
+        $cost = $ledger?->costSql() ?? 'de.cost';
+        $select = '';
+        $group = '';
+        if ($everyDay !== null) {
+            $local = LocalTime::datetimeSql('de.click_time', $timezone);
+            $day = $everyDay ? '0' : "WEEKDAY($local)";
+            $select = "$day AS prior_day, HOUR($local) AS prior_hour, ";
+            $group = ' GROUP BY prior_day, prior_hour';
+        }
+        $stmt = $this->prepare("SELECT $select
+                MAX(CASE WHEN $cost > 0 THEN 1 ELSE 0 END) as cost_$purpose,
+                MAX(CASE WHEN de.click_out > 0 THEN 1 ELSE 0 END) as click_through_$purpose,
+                MAX(CASE WHEN de.clicks > 0 THEN 1 ELSE 0 END) as click_$purpose
+            FROM 202_dataengine de
+            {$ledger?->join}
+            WHERE " . implode(' AND ', $where) . $group);
+        $this->bind($stmt, $types, ...$binds);
+        $this->execute($stmt, "Hour-by-day look-around ($purpose) failed");
+        $rows = $this->fetchAll($stmt, "Hour-by-day look-around ($purpose) failed");
+        if ($everyDay !== null) {
+            return $rows;
+        }
+        if (count($rows) !== 1) {
+            throw new DatabaseException("Hour-by-day look-around ($purpose) answered " . count($rows) . ' rows');
+        }
+        $out = [];
+        foreach (['total_cost' => "cost_$purpose", 'total_click_throughs' => "click_through_$purpose", 'total_clicks' => "click_$purpose"] as $field => $column) {
+            if (!array_key_exists($column, $rows[0])) {
+                throw new DatabaseException("Hour-by-day look-around answered no $column");
+            }
+            $v = $rows[0][$column];
+            // NULL: no clicks at all in the stretch.
+            if ($v !== null && !in_array((string) $v, ['0', '1'], true)) {
+                throw new DatabaseException("Hour-by-day look-around answered $column " . var_export($v, true));
+            }
+            $out[$field] = (string) $v === '1';
+        }
+
+        return $out;
+    }
+
+    /**
      * One rotator's figures, in the shape of the Overview's Rotator
      * Breakdown (tracking202/ajax/sort_rotator.php): the rotator's totals,
      * each of its rules, and its default — the clicks no rule matched — over
@@ -1028,6 +2774,745 @@ class ReportsController
             'rules' => $ruleRows,
             'default' => $default,
         ]] + $this->money($params) + $this->ledgerMeta($ledger);
+    }
+
+    /**
+     * GET /reports/geo: how sure each country, region or city's results
+     * are, and what to do about each (Prosper202\Report\Geo\GeoConfidence):
+     * its cost per sale (or return on spend) shrunk toward the account's, a
+     * 10th-90th percentile range, the chance it beats the target, a class (scale,
+     * keep, early, pull, exclude), a bid change, and lists to paste into
+     * Google Ads, Microsoft Advertising, Meta and TikTok.
+     *
+     * A location's cost, sales and income are the breakdown's for the same
+     * window and filters, spend-ledger cost included. Locations with neither
+     * cost nor a sale have nothing to judge and are left out; those GeoIP
+     * could not place (no location recorded, an Unknown country, region or
+     * city, or one in no known country) are judged nowhere and summed under
+     * `unplaced`, as the model leaves them out. A location with sales and
+     * no cost is set aside as early (GeoConfidence::judge()). A
+     * region or city is named with its country, the way ad platforms list
+     * them.
+     *
+     * @param array<string, mixed> $params
+     * @return array<string, mixed>
+     */
+    public function geo(array $params, ?int $now = null): array
+    {
+        ReportFilter::rejectUnknown($params, self::reportParams('geo'));
+        $level = $params['level'] ?? '';
+        if ($level === '') {
+            $level = 'country';
+        }
+        if (!is_string($level) || !isset(self::GEO_LEVELS[$level])) {
+            throw new ValidationException('Invalid level', ['level' => 'Valid values: ' . implode(', ', array_keys(self::GEO_LEVELS))]);
+        }
+        $metric = $params['metric'] ?? '';
+        if ($metric === '') {
+            $metric = 'cpa';
+        }
+        if (!is_string($metric) || !in_array($metric, GeoConfidence::METRICS, true)) {
+            throw new ValidationException('Invalid metric', ['metric' => 'Valid values: cpa (cost per sale), roas (income per unit of cost)']);
+        }
+        $target = self::geoTarget($params, $metric);
+        $maxIncrease = QueryInt::param($params, 'max_increase', 50, 10, 300, 'the largest bid increase, in percent');
+        $compare = $params['compare'] ?? '';
+        if ($compare !== '' && $compare !== 'previous') {
+            throw new ValidationException('Invalid compare', ['compare' => 'Valid: previous (each location\'s class in the window before)']);
+        }
+        $filters = array_diff_key($params, array_flip(self::GEO_PARAMS));
+        $now ??= time();
+        $curves = $this->geoCurves($filters, $now);
+        $windows = $compare === 'previous' ? PreviousWindow::of($filters, fn (): string => $this->accountTimezone()) : null;
+        $currency = $this->accountCurrency();
+
+        [$placed, $unplaced, $judged, $because, $ledger, $basis] = $this->geoJudged(
+            $level,
+            $windows['current'] ?? $filters,
+            $metric,
+            $target,
+            $maxIncrease,
+            $currency,
+            $curves,
+            $now
+        );
+
+        $previous = null;
+        $previousClass = [];
+        if ($windows !== null) {
+            // Judged against this window's target, so a class that moved says the location moved, not the average.
+            try {
+                if ($windows['previous_window']['time_from'] < 1) {
+                    throw new ValidationException('Invalid compare', [
+                        'compare' => 'The window before starts before 1970, so it has nothing to judge.',
+                    ]);
+                }
+                [$thenPlaced, , $thenJudged, $thenBecause] = $this->geoJudged(
+                    $level,
+                    $windows['previous'],
+                    $metric,
+                    $target ?? ($judged === null ? null : (float) $judged['model']['target']),
+                    $maxIncrease,
+                    $currency,
+                    $curves,
+                    $now
+                );
+            } catch (ValidationException $then) {
+                // This window passed with the same asks, so only the window before is refused: a reason, not a 422.
+                $thenJudged = null;
+                $thenBecause = rtrim(implode(' ', $then->getFieldErrors()) ?: $then->getMessage(), '.') . '.';
+            }
+            if ($thenJudged !== null) {
+                foreach ($thenJudged['rows'] as $key => $j) {
+                    $previousClass[self::geoId($thenPlaced[(string) $key])] = $j['class'];
+                }
+            }
+            $previous = $windows['previous_window'] + [
+                'judged' => $thenJudged !== null,
+                'not_judged_because' => $thenBecause,
+                'classes' => $thenJudged === null ? null : self::geoRounded($thenJudged['totals']['classes'], 2),
+            ];
+        }
+
+        $data = [];
+        if ($judged === null) {
+            foreach ($placed as $row) {
+                $data[] = $row + array_fill_keys(self::GEO_JUDGEMENT_FIELDS, null)
+                    + ($windows === null ? [] : ['previous_class' => $previousClass[self::geoId($row)] ?? null]);
+            }
+        } else {
+            foreach ($judged['rows'] as $key => $j) {
+                $row = $placed[(string) $key];
+                $data[] = $row + self::geoJudgement($j)
+                    + ($windows === null ? [] : ['previous_class' => $previousClass[self::geoId($row)] ?? null]);
+            }
+        }
+
+        return [
+            'data' => $data,
+            'level' => $level,
+            'available_levels' => array_keys(self::GEO_LEVELS),
+            'judged' => $judged !== null,
+            'not_judged_because' => $because,
+            // The cap as asked, in percent, beside bid adjustments served as fractions.
+            'model' => $judged === null ? null : ['max_increase' => $maxIncrease] + self::geoRounded($judged['model'], 6),
+            'totals' => $judged === null ? null : self::geoRounded($judged['totals'], 2),
+            'unplaced' => $unplaced,
+            'cost_basis' => $basis,
+            'late_sales' => [
+                'as_of' => $now,
+                'horizon_days' => self::LATE_SALES_HORIZON,
+                'history_days' => self::LATE_SALES_HISTORY,
+                'curve_basis' => $curves['account'][1],
+                'sales_measured' => $curves['account'][3],
+                'arrived_by' => self::geoArrivedBy($curves['account'][0]),
+            ],
+            'placement' => self::geoPlacement(dirname(__DIR__, 3), $now),
+            'exports' => GeoExports::all($judged === null ? [] : array_map(static fn (array $r): array => [
+                'location' => $r['location'],
+                'class' => $r['class'],
+                'bid_adjustment' => $r['bid_adjustment'],
+            ], $data)),
+        ] + ($windows === null ? [] : ['window' => $windows['window'], 'previous' => $previous])
+            + $this->money($filters, $currency) + $this->ledgerMeta($ledger);
+    }
+
+    /** Said beside every location when a proxy nobody listed sends forwarding headers; names no address. */
+    public const GEO_PROXY_WARNING = 'Some visits arrive through a proxy that P202_TRUSTED_PROXIES does not list,'
+        . ' so those visitors are placed where the proxy is, not where they are. An administrator can see which'
+        . ' address and fix it in Account › Settings.';
+
+    /**
+     * What decides where a visitor was placed: the age of the GeoIP database
+     * clicks are looked up in now (DatabaseStatus::healthFields(), no path)
+     * with its warning, and whether a proxy nobody listed is putting visitors
+     * at its own address (UnlistedProxySighting). The proxy's address is
+     * Settings' to show, to the roles that see every account.
+     *
+     * @return array{geoip: array<string, mixed>, proxy_warning: ?string}
+     */
+    public static function geoPlacement(string $root, int $now, string $database = CityDatabase::PATH): array
+    {
+        $status = CityDatabase::status($database, $now);
+        $proxy = UnlistedProxySighting::warning(UnlistedProxySighting::read($root), null, $now);
+
+        return [
+            'geoip' => $status->healthFields() + ['warning' => $status->warning()],
+            'proxy_warning' => $proxy === null ? null : self::GEO_PROXY_WARNING,
+        ];
+    }
+
+    /**
+     * One window's locations: the placed ones keyed by their order, the
+     * unplaced sums, the judgement (null when the account cannot be judged)
+     * why not, the spend ledger and where the cost came from (geoCostBasis()).
+     * Sales are those kept after refunds, and recent cost counts as the share
+     * whose sales have had time (geoArrived()).
+     *
+     * @param array<string, mixed> $filters the window and the report filters
+     * @param array{account: array{0: LagCurve}, sources: array<string, array{0: LagCurve}>} $curves the delay curves geoCurves() read
+     * @return array{0: array<string, array<string, mixed>>, 1: array<string, int|float>, 2: ?array<string, mixed>, 3: ?string,
+     *   4: ?LedgerCost, 5: array<string, mixed>}
+     */
+    private function geoJudged(
+        string $level,
+        array $filters,
+        string $metric,
+        ?float $target,
+        int $maxIncrease,
+        string $currency,
+        array $curves,
+        int $now
+    ): array {
+        [$where, $binds, $types] = $this->filtered($filters);
+        $ledger = $this->ledger($filters);
+        $rows = $this->geoRows($level, $where, $binds, $types, $ledger, $currency);
+        $arrived = $this->geoArrived($level, $where, $binds, $types, $ledger, $curves, $now);
+        $basis = $this->geoCostBasis($where, $binds, $types, $ledger);
+
+        $placed = [];
+        $unverifiedRevenue = false;
+        $unplaced = ['locations' => 0, 'total_clicks' => 0, 'total_cost' => 0.0, 'total_leads' => 0,
+            'refunded_sales' => 0, 'kept_sales' => 0, 'total_income' => 0.0];
+        foreach ($rows as $i => $row) {
+            if (self::geoUnplaced($row)) {
+                $unplaced['locations']++;
+                foreach (['total_clicks', 'total_cost', 'total_leads', 'refunded_sales', 'kept_sales', 'total_income'] as $field) {
+                    $unplaced[$field] += $row[$field];
+                }
+                continue;
+            }
+            $unverifiedRevenue = $unverifiedRevenue || $row['unverified_revenue'];
+            unset($row['unverified_revenue']);
+            $placed[(string) $i] = $row;
+        }
+
+        $judged = null;
+        $because = null;
+        try {
+            if ($basis['on_sales_share'] >= self::GEO_ON_SALES_REFUSE) {
+                throw new GeoConfidenceException(null, 'Most of this cost is recorded only on clicks with a sale, as a'
+                    . ' cost-per-sale traffic source\'s tracker records it, so every location\'s cost per sale is the same'
+                    . ' by construction and says nothing about where to bid. Record cost on every click (a CPC on the'
+                    . ' tracker, Update › CPC or the spend ledger), or filter to the sources that do.');
+            }
+            if ($metric === 'roas' && $unverifiedRevenue) {
+                $because = "The locations' recorded income could not be verified in $currency. "
+                    . 'Income is listed as recorded. Choose CPA for a judgement based on costs and sale counts.';
+            } else {
+                $judged = GeoConfidence::judge(
+                    // Judged on the sales kept after refunds, each location's
+                    // cost counting as the share whose sales have had time.
+                    array_map(static fn (string $key, array $row): array => [
+                        'key' => $key,
+                        'cost' => (float) $row['total_cost'],
+                        'sales' => (float) $row['kept_sales'],
+                        // Unverified income sets no break-even target under CPA.
+                        'income' => $unverifiedRevenue ? 0.0 : (float) $row['total_income'],
+                        'arrived' => self::geoArrivedShare((float) $row['total_cost'], $arrived[self::geoId($row)] ?? null),
+                    ], array_keys($placed), array_values($placed)),
+                    $metric,
+                    $target,
+                    GeoConfidence::fraction($maxIncrease)
+                );
+                if ($unverifiedRevenue) {
+                    $judged['model']['account_roas'] = null;
+                    $judged['model']['average_sale_value'] = null;
+                }
+            }
+        } catch (GeoConfidenceException $e) {
+            if ($e->getPrevious() !== null) {
+                error_log('GET /reports/geo: the locations were listed without odds: '
+                    . $e->getPrevious()->getMessage());
+            }
+            if ($e->field !== null) {
+                throw new ValidationException('The locations cannot be judged as asked', [$e->field => $e->reason]);
+            }
+            $because = $e->reason;
+        }
+
+        return [$placed, $unplaced, $judged, $because, $ledger, $basis];
+    }
+
+    /**
+     * The delay curves late sales measures, over the clicks that had the
+     * whole horizon to convert (LATE_SALES_HISTORY days of them, ending
+     * LATE_SALES_HORIZON days before $now), with the report filters but
+     * not its window: the account's and each traffic source's.
+     *
+     * @param array<string, mixed> $filters
+     * @return array{account: array{0: LagCurve, 1: string, 2: float, 3: int, 4: int},
+     *   sources: array<string, array{0: LagCurve, 1: string, 2: float, 3: int}>}
+     */
+    private function geoCurves(array $filters, int $now): array
+    {
+        $cohortTo = $now - self::LATE_SALES_HORIZON * 86400;
+        $cohortFrom = $cohortTo - self::LATE_SALES_HISTORY * 86400;
+        $sources = [];
+        $lags = $this->lateSalesLags(
+            array_diff_key($filters, array_flip(ReportFilter::WINDOW)),
+            $cohortFrom,
+            $cohortTo,
+            self::LATE_SALES_HORIZON
+        );
+        foreach ($lags as $row) {
+            $key = $row['id'] === null ? 'none' : (string) $row['id'];
+            $sources[$key] ??= ['lags' => [], 'after_horizon' => 0];
+            if ($row['bucket'] < 0) {
+                $sources[$key]['after_horizon'] += $row['sales'];
+            } else {
+                $sources[$key]['lags'][$row['bucket']] = $row['sales'];
+            }
+        }
+
+        return LateSalesEstimate::curves($sources, self::LATE_SALES_HORIZON, self::LATE_SALES_FALLBACK);
+    }
+
+    /**
+     * Each location's cost younger than the horizon (`recent`) and the part
+     * of it whose sales have had time to arrive (`exposure`), by its level's
+     * click column: Σ cost × the share its traffic source's curve has in by
+     * the click's age. The cost is summed by LagCurve bucket, inside which
+     * the curve is linear, so the cost-weighted mean age gives that sum
+     * exactly. Read unbuffered: locations × sources × buckets can be many
+     * rows, and only two sums a location are kept.
+     *
+     * @param list<string> $where the window's and filters' terms
+     * @param list<int|string> $binds
+     * @param array{account: array{0: LagCurve}, sources: array<string, array{0: LagCurve}>} $curves
+     * @return array<string, array{recent: float, exposure: float}> keyed by geoId()
+     */
+    private function geoArrived(
+        string $level,
+        array $where,
+        array $binds,
+        string $types,
+        ?LedgerCost $ledger,
+        array $curves,
+        int $now
+    ): array {
+        $lv = self::GEO_LEVELS[$level];
+        $cost = $ledger?->costSql() ?? 'de.cost';
+        if ($ledger !== null) {
+            $binds = [...$ledger->binds, ...$binds];
+            $types = $ledger->types . $types;
+        }
+        $where[] = 'de.click_time > ?';
+        $binds[] = $now - self::LATE_SALES_HORIZON * 86400;
+        $types .= 'i';
+        $age = 'GREATEST(' . $now . ' - CAST(de.click_time AS SIGNED), 0)';
+        $hourly = LagCurve::HOURLY_DAYS * 86400;
+        $dailyFrom = LagCurve::HOURLY_DAYS * 24 - LagCurve::HOURLY_DAYS;
+
+        // dimensionJoin('ppc_network') as a LEFT JOIN, as lateSalesLags()
+        // keys its curves (AccountScopedJoinTest).
+        $region = 'NULL';
+        $regionJoin = '';
+        if ($level === 'city') {
+            [$regionJoin, $region] = self::geoCityRegion('gcity', 'gcountry');
+            $regionJoin = "LEFT JOIN 202_locations_city gcity ON gcity.city_id = de.city_id
+            LEFT JOIN 202_locations_country gcountry ON gcountry.country_id = gcity.main_country_id
+            $regionJoin";
+        }
+        $stmt = $this->prepare("SELECT de.{$lv['id']} AS location_id, $region AS region_id, ref.ppc_network_id AS source_id,
+                CASE WHEN $age < $hourly THEN FLOOR($age / 3600) ELSE $dailyFrom + FLOOR($age / 86400) END AS bucket,
+                SUM($cost) AS cost, SUM($cost * $age) / NULLIF(SUM($cost), 0) / 86400 AS mean_age_days
+            FROM 202_dataengine de
+            {$ledger?->join}
+            LEFT JOIN 202_ppc_networks ref ON de.ppc_network_id = ref.ppc_network_id AND ref.user_id = de.user_id
+            $regionJoin
+            WHERE " . implode(' AND ', $where) . '
+            GROUP BY location_id, region_id, source_id, bucket');
+        $this->bind($stmt, $types, ...$binds);
+        $this->execute($stmt, 'Geo late sales query failed');
+
+        $locationId = $regionId = $sourceId = $bucket = $rowCost = $rowAgeDays = null;
+        if (!$stmt->bind_result($locationId, $regionId, $sourceId, $bucket, $rowCost, $rowAgeDays)) {
+            $stmt->close();
+            throw new DatabaseException('Geo late sales query failed');
+        }
+        $out = [];
+        try {
+            while (($fetched = $stmt->fetch()) !== null) {
+                if ($fetched === false) {
+                    throw new DatabaseException('Geo late sales query failed');
+                }
+                $c = (float) $rowCost;
+                if (!($c > 0.0)) {
+                    continue;
+                }
+                $curve = $curves['sources'][$sourceId === null ? 'none' : (string) (int) $sourceId][0] ?? $curves['account'][0];
+                $id = self::geoId(['id' => (int) $locationId, 'region_id' => $regionId === null ? null : (int) $regionId]);
+                $out[$id] ??= ['recent' => 0.0, 'exposure' => 0.0];
+                $out[$id]['recent'] += $c;
+                $out[$id]['exposure'] += $c * $curve->at((float) $rowAgeDays);
+            }
+        } finally {
+            $stmt->free_result();
+            $stmt->close();
+        }
+
+        return $out;
+    }
+
+    /**
+     * The share of a location's cost whose sales have had time to arrive:
+     * its cost older than the horizon counts whole, its recent cost as its
+     * exposure. 1 when it has no cost.
+     *
+     * @param ?array{recent: float, exposure: float} $recent
+     */
+    private static function geoArrivedShare(float $cost, ?array $recent): float
+    {
+        return GeoInputs::arrivedShare($cost, $recent);
+    }
+
+    /**
+     * How much of a click's sales the account's curve has in by each of a
+     * few days after it, as the answer says it.
+     *
+     * @return list<array{days: int, share: float}>
+     */
+    private static function geoArrivedBy(LagCurve $curve): array
+    {
+        return array_map(
+            static fn (int $days): array => ['days' => $days, 'share' => round($curve->at((float) $days), 4)],
+            [1, 3, 7, 14, self::LATE_SALES_HORIZON]
+        );
+    }
+
+    /** Clicks a traffic source account needs, all at one CPC, before its cost reads as one fixed price. */
+    private const int GEO_FLAT_MIN_CLICKS = 10;
+
+    /** A share of the cost at or above which, carried only by clicks with a sale, no location is judged. */
+    private const float GEO_ON_SALES_REFUSE = 0.5;
+
+    /**
+     * Where the window's cost came from, by traffic source account: the
+     * share read from the spend ledger (an ad's hour of spend split evenly
+     * over its clicks), the share from accounts whose every click in the
+     * window carried one CPC (a fixed CPC on the tracker, or Update CPC),
+     * and the share from accounts whose cost sits only on clicks with a
+     * sale (a cost-per-sale source's tracker), where every location's cost
+     * per sale is the same by construction. The first two price each
+     * location by its clicks, not by what the platform charged there.
+     *
+     * @param list<string> $where
+     * @param list<int|string> $binds
+     * @return array<string, mixed>
+     */
+    private function geoCostBasis(array $where, array $binds, string $types, ?LedgerCost $ledger): array
+    {
+        $cost = $ledger?->costSql() ?? 'de.cost';
+        $fromLedger = $ledger?->fromLedgerSql() ?? '0';
+        if ($ledger !== null) {
+            $binds = [...$ledger->binds, ...$binds];
+            $types = $ledger->types . $types;
+        }
+        $own = "de.clicks > 0 AND de.cost > 0 AND NOT $fromLedger";
+        $stmt = $this->prepare("SELECT de.ppc_account_id AS account_id, ref.ppc_account_name AS account_name,
+                SUM($cost) AS cost,
+                SUM(CASE WHEN $fromLedger THEN $cost ELSE 0 END) AS ledger_cost,
+                SUM(CASE WHEN NOT $fromLedger THEN de.cost ELSE 0 END) AS own_cost,
+                SUM(CASE WHEN NOT $fromLedger AND de.leads > 0 THEN de.cost ELSE 0 END) AS own_cost_on_sales,
+                SUM(de.clicks) AS clicks,
+                SUM(CASE WHEN de.leads > 0 THEN de.clicks ELSE 0 END) AS sale_clicks,
+                SUM(CASE WHEN $own THEN de.clicks ELSE 0 END) AS priced_clicks,
+                MIN(CASE WHEN $own THEN ROUND(de.cost / de.clicks, 5) END) AS low_cpc,
+                MAX(CASE WHEN $own THEN ROUND(de.cost / de.clicks, 5) END) AS high_cpc
+            FROM 202_dataengine de
+            {$ledger?->join}
+            LEFT JOIN 202_ppc_accounts ref ON de.ppc_account_id = ref.ppc_account_id AND ref.user_id = de.user_id
+            WHERE " . implode(' AND ', $where) . '
+            GROUP BY de.ppc_account_id, ref.ppc_account_name');
+        $this->bind($stmt, $types, ...$binds);
+        $this->execute($stmt, 'Geo cost basis query failed');
+
+        $total = $ledgerCost = $flatCost = $onSalesCost = 0.0;
+        $flat = $onSales = [];
+        foreach ($this->fetchAll($stmt, 'Geo cost basis query failed') as $r) {
+            foreach (['cost', 'ledger_cost', 'own_cost', 'own_cost_on_sales', 'clicks', 'sale_clicks', 'priced_clicks'] as $field) {
+                if (!is_numeric($r[$field] ?? null)) {
+                    throw new DatabaseException("Geo cost basis $field is not a number");
+                }
+            }
+            $total += (float) $r['cost'];
+            $ledgerCost += (float) $r['ledger_cost'];
+            $account = [
+                'id' => (int) $r['account_id'] > 0 ? (int) $r['account_id'] : null,
+                'name' => $r['account_name'] === null ? null : ResponseSanitizer::cleanRowFields(['n' => $r['account_name']], ['n'])['n'],
+            ];
+            $ownCost = (float) $r['own_cost'];
+            $clicks = (int) $r['clicks'];
+            if ($ownCost > 0.0 && (float) $r['own_cost_on_sales'] >= 0.99 * $ownCost && (int) $r['sale_clicks'] * 2 <= $clicks) {
+                $onSalesCost += $ownCost;
+                $onSales[] = $account + ['cost' => round($ownCost, 2)];
+            } elseif ((int) $r['priced_clicks'] >= self::GEO_FLAT_MIN_CLICKS && $r['low_cpc'] !== null
+                && (float) $r['low_cpc'] === (float) $r['high_cpc']) {
+                $flatCost += $ownCost;
+                $flat[] = $account + ['cpc' => round((float) $r['low_cpc'], 5), 'cost' => round($ownCost, 2)];
+            }
+        }
+        $share = static fn (float $part): float => GeoInputs::share($part, $total);
+
+        return [
+            'ledger_share' => $share($ledgerCost),
+            'flat_cpc_share' => $share($flatCost),
+            'on_sales_share' => $share($onSalesCost),
+            'flat_cpc_accounts' => $flat,
+            'on_sales_accounts' => $onSales,
+        ];
+    }
+
+    /**
+     * A placed location's identity across windows: its level's id (location
+     * rows are the install's), with its region's for a city.
+     */
+    private static function geoId(array $row): string
+    {
+        return $row['region_id'] === null ? (string) $row['id'] : "{$row['id']}:{$row['region_id']}";
+    }
+
+    /** What GeoConfidence adds to each location, as GET /reports/geo serves it. */
+    private const array GEO_JUDGEMENT_FIELDS = [
+        'class', 'bid_adjustment', 'chance_beats_target', 'estimate', 'estimate_low', 'estimate_high',
+        'seen', 'performance', 'spend_not_earning', 'share_of_spend', 'sale_value', 'stop_at', 'call_at', 'call_toward',
+        'arrived', 'sales_to_come',
+    ];
+
+    /**
+     * One location's judgement, rounded as served: chances and shares to 4
+     * places, the rest to 4 (a ratio) or 2 (money).
+     *
+     * @param array<string, mixed> $j
+     * @return array<string, mixed>
+     */
+    private static function geoJudgement(array $j): array
+    {
+        $out = [];
+        foreach (self::GEO_JUDGEMENT_FIELDS as $field) {
+            $value = $j[$field];
+            $out[$field] = match (true) {
+                !is_float($value) => $value,
+                in_array($field, ['spend_not_earning', 'stop_at', 'call_at', 'sales_to_come'], true) => round($value, 2),
+                default => round($value, 4),
+            };
+        }
+
+        return $out;
+    }
+
+    /**
+     * @param array<string, mixed> $values
+     * @return array<string, mixed>
+     */
+    private static function geoRounded(array $values, int $places): array
+    {
+        foreach ($values as $key => $value) {
+            if (is_array($value)) {
+                $values[$key] = self::geoRounded($value, $places);
+            } elseif (is_float($value)) {
+                $values[$key] = round($value, $places);
+            }
+        }
+
+        return $values;
+    }
+
+    /**
+     * The target to beat: a cost per sale for cpa, a return (income per unit
+     * of cost, 2 = twice the cost back) for roas. Absent or '' is the
+     * account's own. Anything that is not a number above 0 is a 422 naming
+     * it, never the account's (CLAUDE.md #4).
+     *
+     * @param array<string, mixed> $params
+     */
+    private static function geoTarget(array $params, string $metric): ?float
+    {
+        if (!array_key_exists('target', $params) || $params['target'] === '' || $params['target'] === null) {
+            return null;
+        }
+        $value = $params['target'];
+        $text = is_string($value) ? trim($value) : (is_int($value) || is_float($value) ? (string) $value : '');
+        if (preg_match('/^[0-9]{1,12}(\.[0-9]{1,6})?$/D', $text) !== 1 || (float) $text <= 0.0) {
+            $what = $metric === 'cpa' ? 'the cost per sale to beat, like 25' : 'the return to beat, income per unit of cost, like 2.5';
+            throw new ValidationException('Invalid target', ['target' => "A number above 0: $what"]);
+        }
+
+        return (float) $text;
+    }
+
+    /**
+     * A location GeoIP could not place, so no ad platform can target it: no
+     * location row, an unknown name, or (a region or city too) no known
+     * country.
+     */
+    private static function geoUnplaced(array $row): bool
+    {
+        if (in_array(trim((string) $row['name']), self::GEO_UNPLACED_NAMES, true)) {
+            return true;
+        }
+
+        return in_array(strtolower((string) $row['country_code']), ['', 'non'], true);
+    }
+
+    /**
+     * The join to a city click's region and the region id it is kept under,
+     * for a city at $city whose country is at $country. Only a placed city
+     * (not one geoUnplaced() sets aside) is parted by region, and only by a
+     * known region of its own country: the clicks with none, an unknown
+     * one or one whose row is gone are one row, its region id null.
+     *
+     * @return array{0: string, 1: string} the LEFT JOIN of `rg`, and the region id expression
+     */
+    private static function geoCityRegion(string $city, string $country): array
+    {
+        $unplaced = implode(', ', array_map(static fn (string $n): string => "'$n'", self::GEO_UNPLACED_NAMES));
+
+        return [
+            "LEFT JOIN 202_locations_region rg ON rg.region_id = de.region_id AND rg.main_country_id = $city.main_country_id"
+                . " AND TRIM(rg.region_name) NOT IN ($unplaced) AND TRIM($city.city_name) NOT IN ($unplaced)"
+                . " AND LOWER(COALESCE($country.country_code, '')) NOT IN ('', 'non')",
+            'CASE WHEN rg.region_id IS NOT NULL THEN de.region_id END',
+        ];
+    }
+
+    /**
+     * Each location of $level with cost or a sale in the window: its id,
+     * name, country, the export name (`location`) and metricsSelect()'s
+     * figures, typed, costliest first. Location rows are the install's, not
+     * an account's (every account's clicks share them), so the join needs no
+     * account tie; the clicks are the account's by $where. The join is a
+     * LEFT JOIN so clicks with no location row (id 0, a row gone) come back
+     * as one nameless row, which geoUnplaced() counts.
+     *
+     * @param list<string> $where
+     * @param list<int|string> $binds
+     * @return list<array<string, mixed>>
+     */
+    private function geoRows(
+        string $level,
+        array $where,
+        array $binds,
+        string $types,
+        ?LedgerCost $ledger,
+        string $revenueCurrency
+    ): array {
+        $lv = self::GEO_LEVELS[$level];
+        $sum = self::summed($ledger);
+        if ($ledger !== null) {
+            $binds = [...$ledger->binds, ...$binds];
+            $types = $ledger->types . $types;
+        }
+        if ($level === 'country') {
+            $country = "ref.country_code AS country_code,\n                NULL AS country_name,";
+            $countryJoin = '';
+            $group = 'ref.country_id, ref.country_name, ref.country_code';
+        } else {
+            $country = "c.country_code AS country_code,\n                c.country_name AS country_name,";
+            $countryJoin = 'LEFT JOIN 202_locations_country c ON c.country_id = ref.main_country_id';
+            $group = "ref.{$lv['id']}, ref.{$lv['name']}, c.country_code, c.country_name";
+        }
+        // A city row is kept by name and country, so Springfield, Illinois
+        // and Springfield, Missouri share one: the click's region parts them.
+        $region = "NULL AS city_region_id,\n                NULL AS region_name,";
+        if ($level === 'city') {
+            [$regionJoin, $regionId] = self::geoCityRegion('ref', 'c');
+            $region = "$regionId AS city_region_id,\n                rg.region_name AS region_name,";
+            $countryJoin .= "\n            $regionJoin";
+            // By its alias: MariaDB does not match the expression to its GROUP BY copy.
+            $group .= ', city_region_id, rg.region_name';
+        }
+        [$cost, $leads, $income] = array_map(
+            $sum ?? static fn (string $column): string => "SUM(de.$column)",
+            ['cost', 'leads', 'income']
+        );
+
+        $counted = LedgerReportSql::countedPredicate('cl');
+        // A zero net payment can still include counted sales and refunds.
+        // Compare each click's complete counted money to the reported income.
+        $revenueEvidence = "MAX(COALESCE((SELECT CASE
+                WHEN SUM(cl.click_payout) = COALESCE(de.income, 0)
+                 AND MIN(COALESCE(cl.currency, '')) = MAX(COALESCE(cl.currency, ''))
+                 AND MIN(COALESCE(cl.currency, '')) = ?
+                 THEN 0 ELSE 1 END
+                FROM 202_conversion_logs cl
+                WHERE cl.click_id = de.click_id AND cl.user_id = de.user_id
+                  AND cl.click_payout <> 0 AND $counted
+                GROUP BY cl.click_id, cl.user_id), COALESCE(de.income, 0) <> 0)) AS unverified_revenue,";
+        $binds = [$revenueCurrency, ...$binds];
+        $types = 's' . $types;
+
+        // A sale whose counted value a counted refund took to nothing: the
+        // click stays a lead (ClickValueCalculator rule 5), but no sale was kept.
+        // Whether a reversal counts is a value over the click's own reversals,
+        // so the rows read are chosen by the tied WHERE alone.
+        $refunded = 'SUM(CASE WHEN de.leads > 0 AND de.income <= 0 AND (SELECT MAX('
+            . LedgerReportSql::countedPredicate('rv') . ') FROM 202_conversion_logs rv'
+            . ' WHERE rv.click_id = de.click_id AND rv.user_id = de.user_id AND rv.reverses_conv_id IS NOT NULL) = 1'
+            . ' THEN de.leads ELSE 0 END)';
+        $sql = "SELECT
+                ref.{$lv['id']} AS id,
+                ref.{$lv['name']} AS name,
+                $country
+                $revenueEvidence
+                $region
+                " . self::metricsSelect($sum) . ",
+                $refunded AS refunded_sales
+            FROM 202_dataengine de
+            {$ledger?->join}
+            LEFT JOIN {$lv['table']} ref ON de.{$lv['id']} = ref.{$lv['id']}
+            $countryJoin
+            WHERE " . implode(' AND ', $where) . "
+            GROUP BY $group
+            HAVING $cost > 0 OR $leads > 0 OR $income > 0
+            ORDER BY total_cost DESC, id ASC, city_region_id ASC
+            LIMIT ?";
+        $binds[] = self::GEO_MAX_LOCATIONS + 1;
+        $types .= 'i';
+
+        $located = $this->prepare($sql);
+        $this->bind($located, $types, ...$binds);
+        $this->execute($located, 'Geo query failed');
+        $fetched = $this->fetchAll($located, 'Geo query failed');
+        if (count($fetched) > self::GEO_MAX_LOCATIONS) {
+            throw new ValidationException('Too many locations', ['level' => 'More than ' . self::GEO_MAX_LOCATIONS
+                . " {$level} rows have cost or sales: narrow the window or the filters, or ask for a coarser level"]);
+        }
+
+        $rows = [];
+        foreach ($fetched as $row) {
+            $row = ResponseSanitizer::cleanRowFields($row, ['name', 'country_name', 'region_name']);
+            $name = (string) $row['name'];
+            $countryName = $row['country_name'] === null ? '' : trim((string) $row['country_name']);
+            $regionName = $row['region_name'] === null ? '' : trim((string) $row['region_name']);
+            $inRegion = in_array($regionName, self::GEO_UNPLACED_NAMES, true) ? $name : "$name, $regionName";
+            $location = $level === 'country' || in_array($countryName, self::GEO_UNPLACED_NAMES, true)
+                ? $name
+                : "$inRegion, $countryName";
+            $metrics = self::typedMetrics($row);
+            $refundedSales = $row['refunded_sales'];
+            if (!is_int($refundedSales) && !(is_string($refundedSales) && is_numeric($refundedSales))
+                || (float) $refundedSales < 0.0 || floor((float) $refundedSales) !== (float) $refundedSales) {
+                throw new DatabaseException('Geo refunded sales is not a count');
+            }
+            $refundedSales = (int) $refundedSales;
+            $rows[] = [
+                'id' => (int) $row['id'],
+                'name' => $name,
+                'country_code' => $row['country_code'] === null ? null : strtoupper((string) $row['country_code']),
+                'country_name' => $level === 'country' ? null : ($row['country_name'] === null ? null : $countryName),
+                'region_id' => $level === 'city' && $row['city_region_id'] !== null ? (int) $row['city_region_id'] : null,
+                'region_name' => $level === 'city' && $row['region_name'] !== null ? $regionName : null,
+                'location' => $location,
+                'unverified_revenue' => (bool) $row['unverified_revenue'],
+            ] + $metrics + [
+                'refunded_sales' => $refundedSales,
+                'kept_sales' => $metrics['total_leads'] - $refundedSales,
+            ];
+        }
+
+        return $rows;
     }
 
     /**

@@ -13,6 +13,9 @@ Manage landing pages used between the traffic source and the destination.
 | `DELETE` | `/landing-pages/{id}` | Delete a landing page |
 | `GET` | `/landing-pages/{id}/code` | The page's tracking code, as Setup › Get LP Code hands it out ([Setup API](27-setup.md)) |
 | `POST` | `/landing-pages/{id}/check` | Fetch the page's saved URL and say whether it carries that code ([Setup API](27-setup.md)) |
+| `GET` | `/landing-pages/{id}/split-test` | The page's split test results: each variant's chance of converting best, its expected loss, whether visitors split as the weights say, and how many more days the test needs (needs `reports:read`; see [Split tests › Reading the results](../features/split-tests.md#reading-the-results)). Takes the report window and filters, `metric` (`conversions` or `click_throughs`), `confidence`, `mde` and `control`. A page with no test is a `404`. A role without access to campaign data gets no counts, and nothing read from them until the variants have 30 conversions each between them |
+| `GET` | `/landing-pages/{id}/test-plan` | How big the page's split test has to be: the visitors each variant needs, the days that takes in whole weeks, the day it can stop, and its progress, from its own clicks (needs `reports:read`; see [Split tests › Planning a test](../features/split-tests.md#planning-a-test)). Takes the report window and filters, `metric`, and the plan's `baseline`, `mde`, `confidence`, `power`, `one_sided`, `correction`, `visitors_per_day`, `cost_per_visitor`, `upstream`, `start` and `end`, any of which replaces what the clicks say. A page with no test is a `404`; a test sending visitors to fewer than two variants is a `409`. A role without access to campaign data is a `403`: the plan is the test's traffic in another form |
+| `GET` | `/landing-pages/{id}/price-test` | The page's split test read as a price test: which price wins on revenue per visitor, each price's chance of being best and expected loss, refunds taken off (needs `reports:read`; see [Split tests › Which price wins](../features/split-tests.md#which-price-wins)). Takes the report window and filters, `confidence`, `cost_per_sale`, `prices` (one per variant the test sends visitors to, comma-separated), `segment` and `segment_limit`. A page with no test is a `404`. A role without access to campaign data gets no counts, and nothing read from them until the prices have 30 buyers each between them |
 
 ## Fields
 
@@ -35,6 +38,33 @@ them through the API gives each one its id.
 advanced one (several offers); `GET /landing-pages/{id}/code` makes the code
 for either (an advanced page's with `?offers=campaign:<id>,rotator:<id>`),
 described in the [Setup API](27-setup.md).
+
+## Making an advanced page simple
+
+`PUT /landing-pages/{id}` with `landing_page_type` 0 does not make an advanced
+page simple while text ads of `text_ad_type` 1 or trackers name it: Get Links
+offers those ads only on an advanced page, and the trackers' links were built
+for one. The answer is `422`, with the refusal under `landing_page_type`
+naming each ad's `text_ad_id` and each tracker's `tracker_id`, and nothing in
+the request is written. Point each ad at another advanced page or make it a
+campaign ad, and move each tracker to another advanced page or delete it, then
+change the type. Setup › Landing Pages refuses the same change.
+
+## Deleting a page
+
+`DELETE /landing-pages/{id}` removes the page (it is marked deleted). An
+advanced page is not removed while text ads of `text_ad_type` 1 or trackers
+name it, since each would be left pointing at a page that is gone: the answer
+is `409`, its message names them, and `details` lists their ids:
+
+```json
+{"error": true, "message": "Landing page 12 is advanced and 1 text ad of text_ad_type 1 (text_ad_id 4) and 2 trackers (tracker_id 7, 9) name it: ...", "status": 409, "details": {"text_ad_ids": [4], "tracker_ids": [7, 9]}}
+```
+
+Point each text ad at another advanced page or make it a campaign ad, and move
+or delete each tracker, then delete the page. `dry_run=1` answers the same
+refusal. A simple page is removed as before. Setup › Landing Pages refuses the
+same delete.
 
 ## Example
 

@@ -30,7 +30,6 @@ return [
         '202-access-denied.php',
         '202-account',
         '202-appstore',
-        '202-charts',
         '202-config',
         '202-config-sample.php',
         '202-cronjobs',
@@ -64,6 +63,7 @@ return [
         '.claude',              // only the onboarding skill; see 'keep_only'
         'LICENSE',
         'README.md',
+        'SECURITY.md',          // how to report a vulnerability
         'changelogs.txt',
         'composer.json',        // lets a terminal user re-run composer install
         'composer.lock',        // ... against the exact set that shipped
@@ -124,8 +124,9 @@ return [
         '.claude' => ['skills'],
         // find-cli.sh resolves the bundled go-cli/dist binary, so the
         // onboarding skill works from an unpacked release; p202-agent-evals is
-        // the case format `p202 eval run` sends its user to.
-        '.claude/skills' => ['onboard-prosper202', 'p202-agent-evals'],
+        // the case format `p202 eval run` sends its user to; the autopilot
+        // review is the skill `p202 autopilot suggest` is read with.
+        '.claude/skills' => ['autopilot-review-with-prosper202', 'onboard-prosper202', 'p202-agent-evals'],
         // Pre-built binaries only; the Go source is not needed to run them.
         'go-cli' => ['dist'],
         // The two fixtures the shipped SDKs and CLI point at; every test

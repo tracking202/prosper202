@@ -1,5 +1,5 @@
 {
-    "about": "Real user agents for tests/Click/ClickBotDetectorTest.php. bots: one per ClickBotDetector signature; a new signature needs an agent here. humans: browsers and in-app WebViews that must never be flagged. servers: HTTP libraries, which record legitimate server-to-server and pass-through clicks and must not be flagged either.",
+    "about": "Real user agents for tests/Click/ClickBotDetectorTest.php. bots: one per ClickBotDetector signature; a new signature needs an agent here. humans: browsers and in-app WebViews that must never be flagged. servers: HTTP libraries, which record legitimate server-to-server and pass-through clicks and must not be flagged either. agents: assistants fetching a page because a person asked them to; not bots, and no bot signature may match them.",
     "bots": {
         "AdsBot-Google": "AdsBot-Google (+http://www.google.com/adsbot.html)",
         "AdsBot-Google-Mobile": "Mozilla/5.0 (Linux; Android 6.0.1; Nexus 5X Build/MMB29P) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36 (compatible; AdsBot-Google-Mobile; +http://www.google.com/mobile/adsbot.html)",
@@ -39,7 +39,17 @@
         "Playwright": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Safari/605.1.15 Playwright/1.44.0",
         "UptimeRobot": "Mozilla/5.0+(compatible; UptimeRobot/2.0; http://www.uptimerobot.com/)",
         "Pingdom": "Pingdom.com_bot_version_1.4_(http://www.pingdom.com/)",
-        "StatusCake": "Mozilla/5.0 (compatible; StatusCake)"
+        "StatusCake": "Mozilla/5.0 (compatible; StatusCake)",
+        "meta-webindexer": "meta-webindexer/1.1 (+https://developers.facebook.com/docs/sharing/webmasters/crawler)",
+        "Amazonbot": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_10_1) AppleWebKit/600.2.5 (KHTML, like Gecko) Version/8.0.2 Safari/600.2.5 (Amazonbot/0.1; +https://developer.amazon.com/support/amazonbot)",
+        "Bytespider": "Mozilla/5.0 (Linux; Android 5.0) AppleWebKit/537.36 (KHTML, like Gecko) Mobile Safari/537.36 (compatible; Bytespider; spider-feedback@bytedance.com)",
+        "CCBot": "CCBot/2.0 (https://commoncrawl.org/faq/)",
+        "GPTBot": "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; GPTBot/1.2; +https://openai.com/gptbot)",
+        "OAI-SearchBot": "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko); compatible; OAI-SearchBot/1.0; +https://openai.com/searchbot",
+        "ClaudeBot": "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; ClaudeBot/1.0; +claudebot@anthropic.com)",
+        "Claude-SearchBot": "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; Claude-SearchBot/1.0; +Claude-SearchBot@anthropic.com)",
+        "PerplexityBot": "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; PerplexityBot/1.0; +https://perplexity.ai/perplexitybot)",
+        "CloudflareBrowserRenderingCrawler": "CloudflareBrowserRenderingCrawler/1.0"
     },
     "humans": {
         "Chrome, Windows": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/129.0.0.0 Safari/537.36",
@@ -93,5 +103,10 @@
         "Guzzle": "GuzzleHttp/7 curl/8.4.0 PHP/8.3.12",
         "Python-urllib": "Python-urllib/3.11",
         "Java": "Java/17.0.2"
+    },
+    "agents": {
+        "ChatGPT-User": "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko); compatible; ChatGPT-User/1.0; +https://openai.com/bot",
+        "Claude-User": "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; Claude-User/1.0; +Claude-User@anthropic.com)",
+        "Perplexity-User": "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; Perplexity-User/1.0; +https://perplexity.ai/perplexity-user)"
     }
 }

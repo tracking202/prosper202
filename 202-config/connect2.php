@@ -288,6 +288,8 @@ $ip_address = ipAddress(
     \Prosper202\Http\VisitorIp::fromServer($_SERVER),
     !\Prosper202\Http\PrivacyMode::tracksInFull($_SESSION['privacy'], p202VisitorMayBeInEu(...))
 );
+// Forwarding headers from a proxy nobody listed, for Settings' warning.
+\Prosper202\Http\UnlistedProxySighting::record(ROOT_PATH, $_SERVER);
 
 /**
  * The visitor's address as every click-path row stores it (StoredVisitorIp):
@@ -429,19 +431,27 @@ function p202ClickOwner(int $clickId): ?array
  * (RequestSignals::consentGiven()).
  * One decision for both: a visitor held back from the cookie was still
  * matched by address.
+ * The signed click context (t202ctx) asks it too, with no campaign
+ * setting: rtr.php's URL token and the tracking202ctx cookie.
  *
  * @param array<string, mixed> $get
  */
 function p202MayRecogniseVisitor(array $get, bool $campaignAllows): bool
 {
-    return trackingEnabled() && \Prosper202\Identity\RequestSignals::consentGiven($get, $campaignAllows);
+    return trackingEnabled() && \Prosper202\Identity\RequestSignals::consentGiven(
+        \Prosper202\Identity\RequestSignals::withGlobalPrivacyControl($get, $_SERVER),
+        $campaignAllows
+    );
 }
 
 /**
  * The identity signals a click request carries (ClickIdentity::fromRequest())
  * under the privacy setting in force: a visitor held back has no p202vid
  * read, minted or sent, as they are set no click cookie. It was set under
- * every setting.
+ * every setting. A visitor held back is linked by nothing else either (the
+ * page's p202lpid, a signed customer id) until the request carries their
+ * yes, p202_consent=1. A browser that sends Global Privacy Control refuses,
+ * under every setting (RequestSignals::withGlobalPrivacyControl()).
  *
  * @param array<string, mixed> $get
  */
@@ -450,10 +460,11 @@ function p202ClickIdentity(array $get, bool $campaignAllows, bool $mayMint = tru
     $recognised = p202MayRecogniseVisitor($get, $campaignAllows);
 
     return \Prosper202\Identity\ClickIdentity::fromRequest(
-        $get,
+        \Prosper202\Identity\RequestSignals::withGlobalPrivacyControl($get, $_SERVER),
         $recognised ? $_COOKIE : [],
         $campaignAllows,
-        $mayMint && $recognised
+        $mayMint && $recognised,
+        !trackingEnabled()
     );
 }
 
@@ -466,9 +477,9 @@ function p202ClickIdentity(array $get, bool $campaignAllows, bool $mayMint = tru
  *
  * @param array<string, string> $cookies name => value
  */
-function p202ClickCookieJs(array $cookies): string
+function p202ClickCookieJs(array $cookies, array $get = []): string
 {
-    if (!trackingEnabled()) {
+    if (!p202MayRecogniseVisitor($get, true)) {
         return '';
     }
     $js = '';
@@ -482,6 +493,39 @@ function p202ClickCookieJs(array $cookies): string
     }
 
     return $js;
+}
+
+/**
+ * The tracking202ctx cookie (ClickContext) for the click the landing page
+ * script just recorded: set only for a visitor the privacy setting tracks who
+ * has not refused (p202_consent, Global Privacy Control), for an account that
+ * mints a token. Otherwise one an earlier pageview set is expired, so the Maxx
+ * loader never sends another click's context with this visit.
+ *
+ * @param array<string, mixed> $get
+ * @param array{acc?: int, cmp?: int, lp?: int, kw?: string, c1?: string, c2?: string, c3?: string, c4?: string, cc?: string} $click
+ */
+function p202ClickContextCookieJs(\mysqli $db, array $get, int $userId, string $clickId, array $click): string
+{
+    $recognised = p202MayRecogniseVisitor($get, true);
+    $token = $recognised ? \Prosper202\Lpo\ClickContext::tokenFor($db, $userId, $clickId, $click) : '';
+    $set = $token !== '' ? p202ClickCookieJs([\Prosper202\Lpo\ClickContext::COOKIE => $token], $get) : '';
+    $script = '';
+    $request = $get['p202_context_request'] ?? null;
+    if (is_string($request) && preg_match('/\A[0-9a-f]{32}\z/', $request) === 1) {
+        $arguments = json_encode([
+            ['subid' => $recognised ? $clickId : '', 't202ctx' => $token],
+            $request,
+        ]);
+        if ($arguments === false) {
+            error_log('p202 click context: the recorder response could not be encoded');
+        } else {
+            $script = 'if(typeof window.p202ClickContextReady==="function"){window.p202ClickContextReady('
+                . substr($arguments, 1, -1) . ');}' . "\n";
+        }
+    }
+
+    return $script . ($set !== '' ? $set : 'createCookie("' . \Prosper202\Lpo\ClickContext::COOKIE . '","",-1);' . "\n");
 }
 
 /**
@@ -903,14 +947,14 @@ function replaceTrackerPlaceholders($db, $url, $click_id, int $ownerId)
             	LEFT OUTER JOIN 202_tracking_c1 AS 2tc1 ON (2ct.c1_id = 2tc1.c1_id) 
             	LEFT OUTER JOIN 202_tracking_c2 AS 2tc2 ON (2ct.c2_id = 2tc2.c2_id) 
             	LEFT OUTER JOIN 202_tracking_c3 AS 2tc3 ON (2ct.c3_id = 2tc3.c3_id) 
-            	LEFT OUTER JOIN 202_tracking_c4 AS 2tc4 ON (2ct.c4_id = 2tc4.c4_id) 
+            	LEFT OUTER JOIN 202_tracking_c4 AS 2tc4 ON (2ct.c4_id = 2tc4.c4_id)
+            	" . \Prosper202\Click\AdClickIdColumns::rowJoin('2g', '2c.click_id') . "
                 LEFT OUTER JOIN 202_cpa_trackers AS 2cpa ON (2cpa.click_id = 2c.click_id)
                 LEFT OUTER JOIN 202_trackers AS 2trk
                     ON (2trk.tracker_id_public = 2cpa.tracker_id_public AND 2trk.user_id = 2c.user_id)
-            	LEFT JOIN `202_google` AS 2g on (2g.click_id=2c.click_id)
                 LEFT JOIN `202_utm_source` AS 2us ON (2g.utm_source_id = 2us.utm_source_id)
                 LEFT JOIN `202_utm_medium` AS 2um ON (2g.utm_medium_id = 2um.utm_medium_id)
-                LEFT JOIN `202_utm_campaign` AS 2uca ON (2g.utm_campaign_id = 2uca.utm_campaign_id) 
+                LEFT JOIN `202_utm_campaign` AS 2uca ON (2g.utm_campaign_id = 2uca.utm_campaign_id)
                 LEFT JOIN `202_utm_term` AS 2ut ON (2g.utm_term_id = 2ut.utm_term_id)
                 LEFT JOIN `202_utm_content` AS 2uco ON (2g.utm_content_id = 2uco.utm_content_id)
                 LEFT JOIN `202_keywords` AS 2kw ON (2ca.`keyword_id` = 2kw.`keyword_id`) 
@@ -1569,8 +1613,17 @@ function getPrePopVars($vars, bool $toOwnLandingPage = false)
     return $urlvars;
 }
 
+/**
+ * $redirect_site_url with $urlvars (getPrePopVars()) added to its query, or,
+ * with $b64, packed into 202vars for cl.php or lpc.php, which add them to the
+ * page they choose. An ad click id the URL already carries (`gbraid=[[gbraid]]`
+ * filled) is not added again (PassOnClickIds).
+ */
 function setPrePopVars($urlvars, $redirect_site_url, $b64 = false)
 {
+    if (isset($urlvars) && !$b64) {
+        $urlvars = \Prosper202\Click\PassOnClickIds::withoutCarried((string) $urlvars, (string) $redirect_site_url);
+    }
     if (isset($urlvars) && $urlvars != '') {
 
         // remove & at the end of the string

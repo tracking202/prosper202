@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Apps\Android;
 
 use Api\V3\Apps\Android\PendingClickSettler;
+use Api\V3\Controllers\PacingController;
 use PHPUnit\Framework\TestCase;
 use Prosper202\Database\Connection;
 use Prosper202\Goals\GoalDefinition;
@@ -68,8 +69,8 @@ final class InstallIntakeIntegrationTest extends TestCase
 
             return true;
         });
-        self::assertSame(['sent' => 1, 'failed' => 0, 'retrying' => 0], $outbox->sendDue(10));
-        self::assertSame(['sent' => 0, 'failed' => 0, 'retrying' => 0], $outbox->sendDue(10));
+        self::assertSame(['sent' => 1, 'failed' => 0, 'retrying' => 0, 'withheld' => 0], $outbox->sendDue(10));
+        self::assertSame(['sent' => 0, 'failed' => 0, 'retrying' => 0, 'withheld' => 0], $outbox->sendDue(10));
         self::assertSame([$out[0]['url']], $this->sent);
     }
 
@@ -91,6 +92,29 @@ final class InstallIntakeIntegrationTest extends TestCase
         self::assertSame(1, self::rows('202_app_installs'));
         self::assertCount(1, self::ledger(100));
         self::assertCount(1, self::outbox());
+    }
+
+    public function testPacingDistinguishesDefaultedZeroFromAConfiguredZeroInstall(): void
+    {
+        self::fixture('UPDATE 202_aff_campaigns SET aff_campaign_payout = 0, aff_campaign_foreign_payout = 0
+            WHERE user_id = 1 AND aff_campaign_id = 30');
+        $pacing = static fn (): array => (new PacingController(self::$db, 1, null, self::CLICK_TIME + 86400))
+            ->pacing(['aff_campaign_id' => '30'])['data'];
+
+        $this->click(100);
+        self::assertSame(200, $this->install(self::body(self::U1, 'p202=' . self::tokenFor(100)))['status']);
+        self::assertSame(['lead' => 1, 'payout' => '0.00000'], self::clickValue(100));
+        self::assertNull($pacing()['so_far']['revenue']);
+
+        $installGoal = $this->goals->ensureBuiltinInstallGoal(1, 5, 1);
+        $this->goals->attach(1, 30, $installGoal, 0, true, 1);
+        $this->click(101);
+        self::assertSame(200, $this->install(self::body(self::U2, 'p202=' . self::tokenFor(101)))['status']);
+        self::assertSame(['lead' => 1, 'payout' => '0.00000'], self::clickValue(101));
+        $observed = $pacing();
+        self::assertSame(2.0, $observed['so_far']['conversions']);
+        self::assertSame(0.0, $observed['so_far']['revenue']);
+        self::assertNull($observed['forecast']['roas']);
     }
 
     public function testOnlyAnAcceptedEventExemptsAnUnvouchedInstallFromRetention(): void
@@ -565,6 +589,6 @@ final class InstallIntakeIntegrationTest extends TestCase
             static fn (array $r): bool => str_contains($r['url'], 'Second') || $r['kind'] !== 'reached'
         )));
         self::assertSame(['reached:cancelled', 'reached:sent', 'reached:cancelled', 'correction:suppressed', 'reached:cancelled', 'correction:suppressed'], $kinds);
-        self::assertSame(['sent' => 0, 'failed' => 0, 'retrying' => 0], (new NotificationOutbox(new Connection(self::$db), fn (): int => $this->clock, fn (string $u): bool => true))->sendDue(10));
+        self::assertSame(['sent' => 0, 'failed' => 0, 'retrying' => 0, 'withheld' => 0], (new NotificationOutbox(new Connection(self::$db), fn (): int => $this->clock, fn (string $u): bool => true))->sendDue(10));
     }
 }

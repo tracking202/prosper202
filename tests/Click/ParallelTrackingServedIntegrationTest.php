@@ -33,7 +33,7 @@ final class ParallelTrackingServedIntegrationTest extends TestCase
     private const DIRECT_TRACKER = 4133;
     private const FOREIGN_PAGE_TRACKER = 4134;
     private const PUBLIC = 100000;
-    /** A publisher the owner may credit (t202pubid), and the owner's role that grants it. */
+    /** A publisher the owner may credit (t202pubid): the owner's role and grant. */
     private const PUBLISHER = 4103;
     private const PUBLISHER_PUBLIC_ID = 'pt4103pub';
     private const GRANT_ROLE = 4141;
@@ -119,6 +119,7 @@ final class ParallelTrackingServedIntegrationTest extends TestCase
         }
         $users = self::OWNER . ', ' . self::OTHER . ', ' . self::PUBLISHER;
         self::q("DELETE FROM 202_clicks_publisher WHERE publisher_user_id IN ($users)");
+        self::q("DELETE FROM 202_publisher_grants WHERE user_id IN ($users) OR publisher_user_id IN ($users)");
         self::q("DELETE FROM 202_user_role WHERE user_id IN ($users)");
         self::q('DELETE FROM 202_role_permission WHERE role_id = ' . self::GRANT_ROLE);
         self::q('DELETE FROM 202_roles WHERE role_id = ' . self::GRANT_ROLE);
@@ -126,6 +127,8 @@ final class ParallelTrackingServedIntegrationTest extends TestCase
             self::q('DELETE FROM 202_permissions WHERE permission_id = ' . self::$addedGrantPermission);
             self::$addedGrantPermission = null;
         }
+        self::q('DELETE f FROM 202_click_request_flags AS f JOIN 202_clicks AS c ON c.click_id = f.click_id'
+            . " WHERE c.user_id IN ($users)");
         self::q("DELETE FROM 202_clicks WHERE user_id IN ($users)");
         self::q("DELETE FROM 202_users_pref WHERE user_id IN ($users)");
         self::q("DELETE FROM 202_users WHERE user_id IN ($users)");
@@ -190,6 +193,8 @@ final class ParallelTrackingServedIntegrationTest extends TestCase
         self::q('UPDATE 202_users SET user_public_publisher_id = ' . self::str(self::PUBLISHER_PUBLIC_ID)
             . ' WHERE user_id = ' . self::PUBLISHER);
         self::row('202_user_role', ['user_id' => self::PUBLISHER, 'role_id' => $publisherRole]);
+        self::q('INSERT INTO 202_publisher_grants (user_id, publisher_user_id, granted_at) VALUES ('
+            . self::OWNER . ', ' . self::PUBLISHER . ', ' . time() . ')');
     }
 
     /**
@@ -475,6 +480,18 @@ final class ParallelTrackingServedIntegrationTest extends TestCase
         self::assertSame('https://shop.example/landing?x=1&adg=a%23b%0D%0AX-Evil%3A1&gclid=G-enc-1', self::location($headers));
     }
 
+    /** The template's gbraid, wbraid and ttclid are passed on and are ad click ids: each goes once (4V9P). */
+    public function testTheSavedPageGetsEachClickIdOnce(): void
+    {
+        $query = '&gbraid=GB-1&wbraid=WB-1&ttclid=TT-1&gclid=G-braid-1';
+        [$status, $headers] = self::get(self::pt(self::SIMPLE_TRACKER, $query));
+        self::assertSame(302, $status, $headers . $this->serverLog());
+        self::assertSame(
+            'https://shop.example/landing?x=1&gclid=G-braid-1&gbraid=GB-1&wbraid=WB-1&ttclid=TT-1',
+            self::location($headers)
+        );
+    }
+
     public function testAnAdvancedPagesTemplateClickIsTakenByItsScript(): void
     {
         [$status, $headers] = self::get(self::pt(self::ADVANCED_TRACKER, '&t202kw=boots&gclid=G-adv-1'));
@@ -491,6 +508,59 @@ final class ParallelTrackingServedIntegrationTest extends TestCase
         self::assertSame(200, $status, $headers . $this->serverLog());
         self::assertSame($before, self::clicks());
         self::assertStringContainsString('var pci = ' . json_encode((string) $click['click_id_public']) . ';', $body);
+    }
+
+    /** @return array{int, int}|null the click's request flags row: entry, fetch_dest */
+    private static function requestFlags(int $clickId): ?array
+    {
+        $row = self::requireScratch()->query(
+            "SELECT entry, fetch_dest FROM 202_click_request_flags WHERE click_id = $clickId"
+        )->fetch_row();
+
+        return $row === null ? null : [(int) $row[0], (int) $row[1]];
+    }
+
+    /**
+     * The headers a template's hit stores are Google's background request's,
+     * and say so: the page's script that then takes the click writes none of
+     * its own, so a landing page's entry there would describe a request the
+     * page never made. A page's script that records the click is its page's.
+     *
+     * @dataProvider pages
+     */
+    public function testATemplatesClickIsStoredAsTheTemplatesRequest(int $tracker, int $page, string $script): void
+    {
+        $gclid = 'G-flags-' . $page;
+        [$status, $headers] = self::get(
+            self::pt($tracker, "&t202kw=&gclid=$gclid"),
+            'https://www.google.com/',
+            ['Sec-Fetch-Dest: empty', 'Sec-Fetch-Mode: no-cors', 'Sec-Fetch-Site: cross-site']
+        );
+        self::assertSame(302, $status, $headers . $this->serverLog());
+        $clickId = (int) self::clickWithGclid($gclid)['click_id'];
+        $template = [\Prosper202\Click\RequestHeaderFlags::ENTRY_PARALLEL_TEMPLATE, 6];
+        self::assertSame($template, self::requestFlags($clickId), 'the template\'s request' . $this->serverLog());
+
+        $pageScript = "/tracking202/static/$script?lpip=" . ($page + self::PUBLIC);
+        [$status, $headers] = self::get(
+            "$pageScript&gclid=$gclid",
+            "https://shop.example/landing?gclid=$gclid",
+            ['Sec-Fetch-Dest: script', 'Sec-Fetch-Mode: no-cors', 'Sec-Fetch-Site: cross-site']
+        );
+        self::assertSame(200, $status, $headers . $this->serverLog());
+        self::assertSame($template, self::requestFlags($clickId), 'the page\'s take writes nothing');
+
+        $own = 'G-flags-own-' . $page;
+        [$status, $headers] = self::get(
+            "$pageScript&gclid=$own",
+            "https://shop.example/landing?gclid=$own",
+            ['Sec-Fetch-Dest: script', 'Sec-Fetch-Mode: no-cors', 'Sec-Fetch-Site: cross-site']
+        );
+        self::assertSame(200, $status, $headers . $this->serverLog());
+        $entry = $script === 'record_simple.php'
+            ? \Prosper202\Click\RequestHeaderFlags::ENTRY_LANDING_SIMPLE
+            : \Prosper202\Click\RequestHeaderFlags::ENTRY_LANDING_ADVANCED;
+        self::assertSame([$entry, 4], self::requestFlags((int) self::clickWithGclid($own)['click_id']));
     }
 
     /** @return list<array{string, string}> the click's browser marks: signal type, observed_at */

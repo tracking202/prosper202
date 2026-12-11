@@ -299,8 +299,7 @@ func runForecast(cmd *cobra.Command, args []string) error {
 		if boErr != nil {
 			return boErr
 		}
-		render(output)
-		return nil
+		return render(output)
 	}
 
 	series := parsed[metric]
@@ -338,8 +337,7 @@ func runForecast(cmd *cobra.Command, args []string) error {
 			if boErr != nil {
 				return boErr
 			}
-			render(output)
-			return nil
+			return render(output)
 		}
 		coherentFallback = "composition unavailable"
 		if rcErr != nil {
@@ -448,8 +446,7 @@ func runForecast(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	render(output)
-	return nil
+	return render(output)
 }
 
 // collectForecastFilters gathers entity filter flags.
@@ -1187,7 +1184,7 @@ func init() {
 	// Entity filters — same as report commands for consistency.
 	forecastCmd.Flags().String("aff_campaign_id", "", "Filter by campaign ID")
 	forecastCmd.Flags().String("ppc_account_id", "", "Filter by PPC account ID")
-	forecastCmd.Flags().String("aff_network_id", "", "Filter by affiliate network ID")
+	forecastCmd.Flags().String("aff_network_id", "", "Filter by category ID")
 	forecastCmd.Flags().String("ppc_network_id", "", "Filter by PPC network ID")
 	forecastCmd.Flags().String("landing_page_id", "", "Filter by landing page ID")
 	forecastCmd.Flags().String("country_id", "", "Filter by country ID")

@@ -61,18 +61,44 @@ func campaignIDError(id string) error {
 
 // fetchCampaignPayout returns the default payout for a campaign (internal id): a JSON number, or a numeric string from
 // a server before 1.9.77. A payout it cannot read is an error, never 0, which would price every click as worthless.
+// A server that says features.report_payout answers it under the reports' rules (GET reports/payout), which a role
+// with campaign data but not Setup (Campaign optimizer) may read; an older one only as the Setup record
+// (GET campaigns/<id>).
 func fetchCampaignPayout(c *api.Client, campaignID string) (float64, error) {
 	if !isAllDigits(campaignID) {
 		return 0, campaignIDError(campaignID)
 	}
-	data, err := c.Get("campaigns/"+campaignID, nil)
+	path, params := "campaigns/"+campaignID, map[string]string(nil)
+	shown := "GET campaigns/" + campaignID
+	inspect := fmt.Sprintf("`p202 campaign get %s --json` shows what it sent; check the server with `p202 system health`.", campaignID)
+	viaReports := c.SupportsCapability("features", "report_payout")
+	if viaReports {
+		path, params = "reports/payout", map[string]string{"aff_campaign_id": campaignID}
+		shown = "GET reports/payout?aff_campaign_id=" + campaignID
+		inspect = "Check the server with `p202 system health`."
+	}
+	data, err := c.Get(path, params)
 	if err != nil {
 		err = fmt.Errorf("reading campaign %s's payout: %w", campaignID, err)
 		var apiErr *api.APIError
 		if errors.As(err, &apiErr) && apiErr.Status == http.StatusNotFound {
+			if viaReports {
+				return 0, withHint(err, "This account has no campaign %s (or it is deleted): `p202 report breakdown --breakdown campaign` lists the internal ids of the campaigns with traffic, and `p202 campaign list` every one, for a role with Setup.", campaignID)
+			}
 			return 0, withHint(err, "This account has no campaign %s (or it is deleted): `p202 campaign list` shows the internal ids.", campaignID)
 		}
+		if !viaReports && errors.As(err, &apiErr) && apiErr.Status == http.StatusForbidden &&
+			strings.Contains(apiErr.Message, "'access_to_setup_section'") {
+			return 0, withHint(err, "%s", "This server reads a payout only from Setup's campaign record: upgrade Prosper202 to 1.9.81 or later, "+
+				"which lets a role with campaign data read it; or give the payout with --payout (or the target with --max-cpc) where the command takes it; "+
+				"or have an admin grant a role with access_to_setup_section: `p202 user role list`, then `p202 user role assign <user_id> <role_id>`.")
+		}
 		return 0, err
+	}
+	if viaReports {
+		if err := refuseMaskedFigures(data, "This command"); err != nil {
+			return 0, err
+		}
 	}
 	var resp struct {
 		Data map[string]interface{} `json:"data"`
@@ -90,8 +116,8 @@ func fetchCampaignPayout(c *api.Client, campaignID string) (float64, error) {
 	}
 	if why != "" {
 		return 0, &CLIError{Category: "server", ExitCode: ExitServer, Cause: err,
-			Message: fmt.Sprintf("the server's answer to GET campaigns/%s has no payout to read (%s)", campaignID, why),
-			Hint:    fmt.Sprintf("`p202 campaign get %s --json` shows what it sent; check the server with `p202 system health`.", campaignID)}
+			Message: fmt.Sprintf("the server's answer to %s has no payout to read (%s)", shown, why),
+			Hint:    inspect}
 	}
 	return payout, nil
 }
@@ -242,6 +268,10 @@ func breakevenVerdict(leads, cost, margin float64) string {
 		}
 		return "NO-DATA"
 	}
+	if cost <= 0 {
+		// Sales on clicks with no recorded cost say nothing about the margin.
+		return "NO-COST"
+	}
 	if margin >= 0 {
 		return "PROFITABLE"
 	}
@@ -271,8 +301,7 @@ func renderRows(rows []map[string]interface{}) error {
 	if err != nil {
 		return err
 	}
-	render(out)
-	return nil
+	return render(out)
 }
 
 // breakdownFiguresHint is the next step when a ranking's figures cannot be encoded.
@@ -351,7 +380,9 @@ var reportBreakevenCmd = &cobra.Command{
 		if err != nil {
 			return withHint(err, "%s", breakdownFiguresHint)
 		}
-		render(out)
+		if err := render(out); err != nil {
+			return err
+		}
 		noteForPeople(cmd, breakdownMoreRowsNote(data, params, ", most clicks first (each page ranked by margin)"))
 		return nil
 	},
@@ -845,6 +876,18 @@ func triageCmd(use, short string, wantWinners bool) *cobra.Command {
 				return validationError("--payout must be at most %.0f; got %g", maxPayout, payoutFlag).
 					WithHint("Pass your revenue per conversion, like 160 for a $160 average order.")
 			}
+			minSure := int64(-1)
+			if cmd.Flags().Lookup("min-sure") != nil {
+				minSure, _ = cmd.Flags().GetInt64("min-sure")
+				if minSure < 0 || minSure > 99 {
+					return validationError("--min-sure must be 0 to 99; got %d", minSure).
+						WithHint("90 (the default) lists the rows the waste model is 90%% sure or more lose money; 0 lists every row with its odds.")
+				}
+				if mc, _ := cmd.Flags().GetFloat64("max-cpc"); mc > 0 && cmd.Flags().Changed("min-sure") {
+					return validationError("--min-sure judges a row's cost per conversion, which --max-cpc (a cost per click) doesn't set").
+						WithHint("Drop --max-cpc and pass --payout (your revenue per conversion) to judge rows with odds, or drop --min-sure.")
+				}
+			}
 			campaignID, _ := cmd.Flags().GetString("aff_campaign_id")
 			if campaignID != "" && !isAllDigits(campaignID) {
 				return campaignIDError(campaignID)
@@ -966,6 +1009,32 @@ func triageCmd(use, short string, wantWinners bool) *cobra.Command {
 			} else if payoutFlag > 0 && len(picked) > 0 {
 				notes = append(notes, salesNote)
 			}
+			// The waste model's odds: losers lists the rows it is --min-sure sure lose money, with how sure.
+			if minSure >= 0 && len(picked) > 0 {
+				if maxCPC > 0 {
+					notes = append(notes, "with --max-cpc the rows are listed without the waste model's odds, which judge a cost per conversion")
+				} else {
+					want := map[string]bool{}
+					for _, t := range picked {
+						if k, ok := wasteRowKey(t.row["id"]); ok {
+							want[k] = true
+						}
+					}
+					odds, why, err := wasteOdds(client, params, payout, want)
+					if err != nil {
+						return err
+					}
+					if why != "" {
+						notes = append(notes, why)
+					} else {
+						var held string
+						picked, held = applyWasteOdds(picked, odds, int(minSure))
+						if held != "" {
+							notes = append(notes, held)
+						}
+					}
+				}
+			}
 			listed := make([]map[string]interface{}, 0, len(picked))
 			for _, t := range picked {
 				listed = append(listed, t.row)
@@ -992,8 +1061,7 @@ func triageCmd(use, short string, wantWinners bool) *cobra.Command {
 			if truncated {
 				noteForPeople(cmd, coversFirstRowsNote(params["breakdown"], "most clicks first"))
 			}
-			render(out)
-			return nil
+			return render(out)
 		},
 	}
 	return c
@@ -1139,6 +1207,12 @@ func init() {
 		"false. --no-attribution-check turns it off.\n\n" +
 		"total_clicks, total_leads, total_cost, total_net and avg_cpc are the breakdown's, as `report breakdown` shows them;\n" +
 		"payout_net (sales × payout − total_cost, with --payout) is the command's own.\n\n" +
+		"Each row also says how sure the waste model is that it loses money (sure_over_target, a whole percent to 99, and\n" +
+		"in its reason): the chance its true cost per conversion is above break-even, read from `p202 report waste` for the\n" +
+		"same window, filters, clicks and payout. The odds come from the row's own traffic alone, so a row truly at\n" +
+		"break-even is called 90% sure at most one time in ten. Rows under --min-sure (default 90) aren't listed; a\n" +
+		"stderr note counts them.\n" +
+		"On a server without the waste report, or a key whose role may not read it, the rows are listed without odds.\n\n" +
 		triageReadNote
 	winners := triageCmd("winners", "Rows to SCALE: profitable, converting keywords/geos; closers come back as CLOSER", true)
 	winners.Long = "Rows to SCALE from the classic (last-click) report: profitable and converting. Profit is the campaign's\n" +
@@ -1170,4 +1244,5 @@ func init() {
 	winners.Flags().String("first-touch-model", "", "Attribution model id for the closer check (default: the first active First touch model)")
 	winners.Flags().Bool("no-attribution-check", false, "List classic last-click winners only, without the first-touch closer check")
 	losers.Flags().Int64("min-assists", 1, "A CUT row with at least this many assisted sales comes back as TEST (0 turns the assists rule off)")
+	losers.Flags().Int64("min-sure", 90, "List only rows this % sure to lose money (0 to 99; 0: all)")
 }

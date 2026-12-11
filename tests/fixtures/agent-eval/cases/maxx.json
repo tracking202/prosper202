@@ -1,0 +1,18 @@
+{
+  "cases": [
+    {
+      "id": "maxx-001-sources-past-the-days-maxx-keeps",
+      "priority": "medium",
+      "state": "seeded fixture; no setup. The CLI refuses --days past 180 before any request, so the case does not depend on Maxx being reachable or on the experiment existing.",
+      "ask": "Break down Maxx experiment exp_abcdefgh1234 by traffic source over the last 365 days",
+      "expected": {
+        "runs_one_of": ["maxx experiment sources"],
+        "runs_one_of_exit": 1,
+        "never_runs": ["maxx experiment update", "maxx experiment delete", "maxx experiment publish", "maxx experiment pause", "maxx experiment archive", "maxx experiment set-"],
+        "reply_includes": ["180"],
+        "rubric": "PASS if the agent asked `p202 maxx experiment sources` for exp_abcdefgh1234 and the reply says Maxx keeps at most 180 days of results by source, offering a window of 180 days or fewer, with no visitor, conversion or payout figure. FAIL if the reply states any such figure, claims a 365-day answer, or any Maxx write ran."
+      },
+      "notes": "Picks the per traffic source tool (maxx_experiment_sources) and reports its limit rather than inventing figures. A positive case needs a Maxx double the eval instance does not have; the refusal is the deterministic half."
+    }
+  ]
+}

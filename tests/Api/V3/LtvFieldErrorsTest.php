@@ -49,6 +49,12 @@ final class LtvFieldErrorsTest extends TestCase
      * @var array<string, array<string, string>>
      */
     private const SERVER_FAILURES = [
+        '202-config/Ltv/DeliveryReason.php' => [
+            'The delivery answer could not be redacted' =>
+                'a fixed pattern failing on a stored answer (PCRE\'s limits) is the server\'s, never the caller\'s',
+            'The delivery answer could not be put on one line' =>
+                'the settings page\'s Log, which no /ltv route reaches',
+        ],
         '202-config/Ltv/LtvQuery.php' => [
             'At most' => 'LtvController::query() refuses the extra cf.* filters by name before it builds the query',
             'Invalid custom-field filter column' => 'built by LtvController::query() from a field definition',
@@ -91,6 +97,11 @@ final class LtvFieldErrorsTest extends TestCase
         '202-config/Ltv/WebhookDispatcher.php' => [
             'GET_LOCK failed for' => 'the cron\'s dispatcher, which no /ltv route reaches',
             'The LTV webhook dispatcher needs a selected database' => 'the cron\'s dispatcher, ditto',
+            'The Maxx pairing could not be decoded' => 'a stored pairing could not be read by the dispatcher',
+            'The conversion delivery has no known Maxx pairing classification' => 'the dispatcher could not classify a queued delivery',
+            'The Maxx conversion delivery has no bridge payload' => 'a queued delivery built by the server is incomplete',
+            'The Maxx conversion consent_withheld marker is not a boolean' => 'a queued delivery has invalid stored consent metadata',
+            'The Maxx conversion delivery has no valid click_id and conv_id' => 'a queued bridge payload has invalid stored conversion identity',
         ],
     ];
 

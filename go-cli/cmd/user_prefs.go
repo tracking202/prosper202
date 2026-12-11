@@ -48,6 +48,14 @@ var prefFlags = []prefFlag{
 	{name: "user_pref_referer_data", desc: "Referer to record: the browser's, or the t202ref link parameter", values: []string{"browser", "t202ref"}},
 	{name: "user_pref_dynamic_bid", desc: "Click cost: 0 from the tracker's setup, 1 from the t202b link parameter (0 to 99.99; any other bid costs the tracker's)", values: binaryValues},
 	{name: "user_pref_privacy", desc: "Privacy mode: disabled, eu (European traffic only) or all traffic", values: []string{"disabled", "eu", "all"}},
+	{name: "user_pref_consent_banner", desc: "Landing pages show a consent banner to visitors the privacy mode holds back: 1 on, 0 off (they stay unlinked unless your own consent tool or p202.consent(true) says yes)", values: binaryValues},
+	{name: "user_pref_consent_tools", desc: "Landing pages take the answer of the page's IAB TCF v2 or Google Consent Mode tool: 1 on, 0 off", values: binaryValues},
+	{name: "user_consent_title", desc: "Consent banner title, at most 80 characters (\"\" the default wording)", clear: true},
+	{name: "user_consent_text", desc: "Consent banner text, at most 600 characters (\"\" the default wording)", clear: true},
+	{name: "user_consent_accept", desc: "Consent banner Accept button, at most 40 characters (\"\" the default)", clear: true},
+	{name: "user_consent_reject", desc: "Consent banner Reject button, at most 40 characters (\"\" the default)", clear: true},
+	{name: "user_consent_link", desc: "Consent banner privacy policy link text, at most 40 characters (\"\" the default)", clear: true},
+	{name: "user_consent_policy_url", desc: "Privacy policy the consent banner links to, http:// or https:// (\"\" no link)", clear: true},
 	{name: "user_pref_same_ip_fallback", desc: "When a pixel names no click: 1 credits your latest click from the visitor's IP address in the last 30 days (a guess, matched by same_ip), 0 credits none", values: binaryValues},
 	{name: "user_pref_click_id_params", desc: "Postback parameters your networks send an ad click id back in, comma-separated (aff_sub3): read when a postback's SubID is empty (\"\" for none)", clear: true},
 	{name: "user_pref_cloak_referer", desc: "What a cloaked link shows as referer: origin (this domain) or never (blank)", values: []string{"origin", "never"}},
@@ -116,7 +124,9 @@ func runUserPrefsUpdate(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	renderPrefs(data)
+	if err := renderPrefs(data); err != nil {
+		return err
+	}
 	// What a change of the account's currency does to what is already
 	// recorded, as the server says it (--json carries it in the answer).
 	var answer struct {
@@ -134,12 +144,11 @@ func runUserPrefsUpdate(cmd *cobra.Command, args []string) error {
 // as whether one is stored, {"stored": true}; a table shows that as
 // (stored) or (not stored), and --json, --ndjson and --quiet get the answer
 // as the API gave it.
-func renderPrefs(data []byte) {
+func renderPrefs(data []byte) error {
 	if jsonOutput || ndjsonOutput || quietOutput {
-		render(data)
-		return
+		return render(data)
 	}
-	render(withStoredStates(data))
+	return render(withStoredStates(data))
 }
 
 // withStoredStates puts (stored) or (not stored) in place of each

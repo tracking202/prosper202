@@ -27,6 +27,7 @@ final class UserTables
             self::permissions(),
             self::rolePermission(),
             self::userRole(),
+            self::publisherGrants(),
             self::apiKeys(),
             self::authKeys(),
             self::clickFilterSettings(),
@@ -103,6 +104,13 @@ final class UserTables
      * user_pref_click_id_params (1.9.80) is the account's own names for the
      * postback parameter a network sends an ad click id back in, '' for none
      * (Prosper202\Conversion\ClickIdParameters).
+     *
+     * The consent columns (1.9.81, Prosper202\Consent\BannerSettings): the
+     * landing page script's built-in banner (on for an account made from
+     * 1.9.81 on; the upgrade leaves it off for every account already there,
+     * _upgrade_consent_banner()), whether the script reads the page's own
+     * consent tool (IAB TCF, Google Consent Mode), and the banner's wording,
+     * '' for the default wording.
      */
     public static function usersPref(): SchemaDefinition
     {
@@ -142,6 +150,14 @@ final class UserTables
                 `user_cpc_or_cpv` char(3) NOT NULL DEFAULT 'cpc',
                 `user_keyword_searched_or_bidded` varchar(255) NOT NULL DEFAULT 'searched',
                 `user_pref_privacy` varchar(100) NOT NULL DEFAULT 'eu',
+                `user_pref_consent_banner` tinyint(1) NOT NULL DEFAULT '1',
+                `user_pref_consent_tools` tinyint(1) NOT NULL DEFAULT '1',
+                `user_consent_title` varchar(80) NOT NULL DEFAULT '',
+                `user_consent_text` varchar(600) NOT NULL DEFAULT '',
+                `user_consent_accept` varchar(40) NOT NULL DEFAULT '',
+                `user_consent_reject` varchar(40) NOT NULL DEFAULT '',
+                `user_consent_link` varchar(40) NOT NULL DEFAULT '',
+                `user_consent_policy_url` varchar(255) NOT NULL DEFAULT '',
                 `user_pref_referer_data` varchar(10) NOT NULL DEFAULT 'browser',
                 `user_tracking_domain` varchar(255) NOT NULL DEFAULT '',
                 `user_pref_group_2` tinyint(3) DEFAULT NULL,
@@ -172,13 +188,13 @@ final class UserTables
                 `user_ltv_personalization_fields` varchar(500) NOT NULL DEFAULT '',
                 `user_ltv_score_weights` varchar(100) NOT NULL DEFAULT '',
                 `user_ltv_rec_fatigue` varchar(20) NOT NULL DEFAULT '',
+                `user_payback_margin_pct` decimal(5,2) DEFAULT NULL,
                 `lpo_site_key` varchar(64) NOT NULL DEFAULT '',
                 `lpo_status` varchar(16) NOT NULL DEFAULT '',
                 `lpo_bridge_config` text DEFAULT NULL,
                 `lpo_ctx_kw` tinyint(1) NOT NULL DEFAULT '1',
                 `user_delete_data_before` int(10) unsigned DEFAULT NULL,
                 `paykickstart_ipn_secret_keys` text DEFAULT NULL,
-                `shopify_webhook_secret` varchar(250) DEFAULT NULL,
                 `analytics_consent` enum('granted','denied','unset') NOT NULL DEFAULT 'unset',
                 `analytics_consent_at` datetime DEFAULT NULL,
                 `analytics_consent_source` varchar(32) DEFAULT NULL,
@@ -267,6 +283,28 @@ final class UserTables
                 KEY `role_id` (`role_id`),
                 CONSTRAINT `202_user_role_ibfk_1` FOREIGN KEY (`user_id`) REFERENCES `202_users` (`user_id`),
                 CONSTRAINT `202_user_role_ibfk_2` FOREIGN KEY (`role_id`) REFERENCES `202_roles` (`role_id`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
+        );
+    }
+
+    /**
+     * The publishers each account's publisher links may credit, from 1.9.81
+     * (Prosper202\Click\PublisherCredit): user_id is the link's account,
+     * publisher_user_id the publisher. A row is made when the account makes
+     * a link for the publisher in Get Links or gives them the Publisher role,
+     * and removed in Get Links; the 1.9.81
+     * rung grants every pair that could be credited before it.
+     */
+    public static function publisherGrants(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::PUBLISHER_GRANTS,
+            "CREATE TABLE IF NOT EXISTS `" . TableRegistry::PUBLISHER_GRANTS . "` (
+                `user_id` mediumint(8) unsigned NOT NULL,
+                `publisher_user_id` mediumint(8) unsigned NOT NULL,
+                `granted_at` int(10) unsigned NOT NULL,
+                PRIMARY KEY (`user_id`, `publisher_user_id`),
+                KEY `publisher_user_id` (`publisher_user_id`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
         );
     }
@@ -434,8 +472,8 @@ final class UserTables
      * The last incident each alert was sent for, per campaign: the campaign's
      * last conversion for conversions_stopped, the local day's start for
      * spend_without_conversions, the day (in days since 1970, UTC) for
-     * postback_refusals_spiked, which is about the account and is recorded
-     * under campaign 0 (Prosper202\Alerts\MysqlAlertStore). A new
+     * postback_refusals_spiked and click_ids_missing, which are about the
+     * account and are recorded under campaign 0 (Prosper202\Alerts\MysqlAlertStore). A new
      * incident has another key, so it is sent again. delivered 0 is an
      * incident every channel failed for, tried again until attempts reaches
      * AlertRun::MAX_ATTEMPTS. The run's own rows are user 0's: its cursor,

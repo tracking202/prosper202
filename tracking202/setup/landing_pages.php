@@ -121,7 +121,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 
 	//if this is a simple landing page
 	if (isset($_POST['landing_page_type']) && $_POST['landing_page_type'] == '0') {
-		//check to see if they are the owners of this affiliate network
+		//check to see if they are the owners of this category
 		$mysql['aff_campaign_id'] = $db->real_escape_string((string)($_POST['aff_campaign_id'] ?? ''));
 		$mysql['user_id'] = $db->real_escape_string((string)$_SESSION['user_id']);
 		$aff_campaign_sql = "SELECT * FROM `202_aff_campaigns` WHERE `user_id`='" . $mysql['user_id'] . "' AND `aff_campaign_id`='" . $mysql['aff_campaign_id'] . "'";
@@ -165,6 +165,13 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 		($_POST['landing_page_type'] ?? '') === '0' ? $_POST : [],
 		$error
 	);
+	// The ChatGPT Ads pixel switch: a simple page's, refused here before anything is saved.
+	$openAiPixel = \Prosper202\Setup\OpenAiPixelSettings::fromForm(
+		($_POST['landing_page_type'] ?? '') === '0' ? $_POST : [],
+		$error
+	);
+	// The page's split test, refused here too, and saved with the page.
+	$splitTest = \Prosper202\Setup\LandingPageSplitTest::fromForm($_POST, $error);
 
 	$savedId = 0;
 	$saveCampaignId = 0;
@@ -188,13 +195,36 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 		$saveTypes .= 'ii';
 		$saveConn = new \Prosper202\Database\Connection($db);
 		try {
-			$savedId = $saveConn->transaction(static function () use ($saveConn, $editing, $postedPageId, $saveUserId, $saveSet, $saveTypes, $saveValues): int {
+			// An advanced page is not made simple while text ads or trackers use it (AdvancedPageMadeSimple;
+			// PUT /landing-pages refuses it too): the page is locked and its uses read in its transaction.
+			$save = static function () use (
+				$saveConn,
+				$editing,
+				$postedPageId,
+				$saveUserId,
+				$saveSet,
+				$saveTypes,
+				$saveValues,
+				$saveType,
+				$splitTest
+			): array {
+				$splitStore = new \Prosper202\Setup\LandingPageSplitTest($saveConn);
 				if ($editing) {
+					if ($saveType === 0) {
+						$refusal = \Prosper202\Setup\AdvancedPageMadeSimple::setupPageRefusal(
+							(new \Prosper202\Setup\AdvancedPageMadeSimple($saveConn))
+								->uses($saveUserId, (int) $postedPageId)
+						);
+						if ($refusal !== null) {
+							return [0, $refusal];
+						}
+					}
 					$stmt = $saveConn->prepareWrite('UPDATE `202_landing_pages` SET ' . $saveSet . ' WHERE `landing_page_id` = ? AND `user_id` = ?');
 					$saveConn->bind($stmt, $saveTypes . 'ii', [...$saveValues, (int) $postedPageId, $saveUserId]);
 					$saveConn->executeUpdate($stmt);
+					$splitStore->save($saveUserId, (int) $postedPageId, $splitTest);
 
-					return (int) $postedPageId;
+					return [(int) $postedPageId, null];
 				}
 				$stmt = $saveConn->prepareWrite('INSERT INTO `202_landing_pages` SET ' . $saveSet . ', `user_id` = ?');
 				$saveConn->bind($stmt, $saveTypes . 'i', [...$saveValues, $saveUserId]);
@@ -203,9 +233,15 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 				$public = $saveConn->prepareWrite('UPDATE `202_landing_pages` SET `landing_page_id_public` = ? WHERE `landing_page_id` = ? AND `user_id` = ?');
 				$saveConn->bind($public, 'iii', [(int) (random_int(1, 9) . $newId . random_int(1, 9)), $newId, $saveUserId]);
 				$saveConn->executeUpdate($public);
+				$splitStore->save($saveUserId, $newId, $splitTest);
 
-				return $newId;
-			});
+				return [$newId, null];
+			};
+			[$savedId, $madeSimpleRefusal] = $saveConn->transaction($save);
+			if ($madeSimpleRefusal !== null) {
+				$error['landing_page_type'] = '<div class="error">'
+					. htmlspecialchars($madeSimpleRefusal, ENT_QUOTES, 'UTF-8') . '</div>';
+			}
 		} catch (\Throwable $saveFailure) {
 			error_log('landing_pages.php: the landing page could not be saved: ' . $saveFailure->getMessage());
 			$error['save'] = '<div class="error">The landing page could not be saved, and nothing was changed. Try again.</div>';
@@ -258,6 +294,12 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 		} else {
 			$fbpaStore->switchOff((int) $_SESSION['user_id'], (int) $mysql['landing_page_id']);
 		}
+		$openAiStore = new \Prosper202\Setup\OpenAiPixelSettings(new \Prosper202\Database\Connection($db));
+		if (($_POST['landing_page_type'] ?? '') === '0') {
+			$openAiStore->save((int) $_SESSION['user_id'], (int) $mysql['landing_page_id'], $openAiPixel);
+		} else {
+			$openAiStore->switchOff((int) $_SESSION['user_id'], (int) $mysql['landing_page_id']);
+		}
 
 		// Landing Page Optimizer (segments-v2 G10): flag this user's dimension
 		// snapshot dirty; the hourly cron pushes it. DB-only — no HTTP here.
@@ -274,18 +316,13 @@ if (isset($_GET['delete_landing_page_id'])) {
 	}
 
 	if ($userObj->hasPermission("remove_landing_page")) {
-		$mysql['user_id'] = $db->real_escape_string((string)$_SESSION['user_id']);
-		$mysql['landing_page_id'] = $db->real_escape_string((string)$_GET['delete_landing_page_id']);
-		$mysql['landing_page_time'] = time();
-		$delete_sql = " UPDATE  `202_landing_pages`
-						SET     `landing_page_deleted`='1',
-								`landing_page_time`='" . $mysql['landing_page_time'] . "'
-						WHERE   `user_id`='" . $mysql['user_id'] . "'
-						AND     `landing_page_id`='" . $mysql['landing_page_id'] . "'";
+		// Removed only when it is the account's, still there and named by no
+		// text ad or tracker; anything else says so rather than redirecting
+		// to "Removed".
+		$deleteRefusal = \Prosper202\Setup\LandingPageDelete::fromSetupPage($db, (int) $_SESSION['user_id'], $_GET['delete_landing_page_id']);
+		$delete_success = $deleteRefusal === null;
 
-		if ($delete_result = $db->query($delete_sql)) {
-			$delete_success = true;
-
+		if ($delete_success === true) {
 			// Landing Page Optimizer (segments-v2 G10): deletes change the
 			// synced snapshot too (buildSnapshot omits deleted rows) — flag
 			// dirty so the hourly cron re-pushes. DB-only — no HTTP here.
@@ -299,7 +336,7 @@ if (isset($_GET['delete_landing_page_id'])) {
 				}
 			}
 		} else {
-			record_mysql_error($delete_sql);
+			$error['delete_landing_page'] = $deleteRefusal;
 		}
 	} else {
 		header('location: ' . get_absolute_url() . 'tracking202/setup/landing_pages.php');
@@ -347,7 +384,7 @@ if ((isset($_GET['edit_landing_page_id']) || isset($_GET['copy_landing_page_id']
 }
 
 if ((($editing == true) or ($add_success != true)) and (isset($mysql['aff_campaign_id']) && $mysql['aff_campaign_id'])) {
-	//now grab the affiliate network id, per that aff campaign id: each only
+	//now grab the category id, per that campaign id: each only
 	//when it is this account's (CLAUDE.md #27). The campaign id can be one a
 	//landing page saved before 229df10 names, of another account.
 	$aff_campaign_sql = "SELECT * FROM `202_aff_campaigns` WHERE `aff_campaign_id`='" . $mysql['aff_campaign_id'] . "' AND `user_id`='" . $mysql['user_id'] . "'";
@@ -406,6 +443,82 @@ if ($posted) {
 } elseif ($row !== []) {
 	$fbpaForm = (new \Prosper202\Setup\FacebookPixelAssistantSettings(new \Prosper202\Database\Connection($db)))
 		->load((int) $_SESSION['user_id'], (int) ($row['landing_page_id'] ?? 0)) ?? $fbpaForm;
+}
+// The ChatGPT Ads pixel switch: as posted, or the edited or copied page's.
+$openAiForm = \Prosper202\Setup\OpenAiPixelSettings::defaults();
+if ($posted) {
+	$openAiIgnored = [];
+	$openAiForm = \Prosper202\Setup\OpenAiPixelSettings::fromForm($_POST, $openAiIgnored);
+} elseif ($row !== []) {
+	$openAiForm = (new \Prosper202\Setup\OpenAiPixelSettings(new \Prosper202\Database\Connection($db)))
+		->load((int) $_SESSION['user_id'], (int) ($row['landing_page_id'] ?? 0)) ?? $openAiForm;
+}
+// The split test: as posted (its lines as typed), or the edited or copied page's.
+$splitForm = \Prosper202\Setup\LandingPageSplitTest::defaults();
+$splitText = '';
+if ($posted) {
+	$splitIgnored = [];
+	$splitForm = \Prosper202\Setup\LandingPageSplitTest::fromForm($_POST, $splitIgnored);
+	$splitText = is_string($_POST['split_variants'] ?? null) ? $_POST['split_variants'] : '';
+} elseif ($row !== []) {
+	try {
+		$splitLoaded = (new \Prosper202\Setup\LandingPageSplitTest(new \Prosper202\Database\Connection($db)))
+			->load((int) $_SESSION['user_id'], (int) ($row['landing_page_id'] ?? 0));
+	} catch (\Throwable $splitLoadError) {
+		error_log('landing_pages.php: the split test of landing page ' . (int) ($row['landing_page_id'] ?? 0)
+			. ' could not be read: ' . $splitLoadError->getMessage());
+		$splitLoaded = null;
+		$error['split_load'] = 'This page\'s split test could not be read, so its fields below show none. Saving the page replaces it with what they hold.';
+	}
+	if ($splitLoaded !== null) {
+		$splitForm = $splitLoaded;
+		$splitText = \Prosper202\Setup\LandingPageSplitTest::formText($splitLoaded['variants']);
+	}
+}
+// What the edited page's split test has found so far, from its real clicks
+// (GET /landing-pages/{id}/split-test's answer). Counts show as '?' to a
+// role without campaign data, as the reports show them.
+$splitResults = null;
+$splitResultsError = false;
+$splitFigures = $userObj->hasPermission('access_to_campaign_data');
+if ($editing && !$posted && isset($splitLoaded) && $splitLoaded !== null && $splitLoaded['variants'] !== []) {
+	try {
+		AUTH::set_timezone($_SESSION['user_timezone'] ?? date_default_timezone_get());
+		$splitResults = \Api\V3\Controllers\SplitTestsController::asSeenBy(
+			(new \Api\V3\Controllers\SplitTestsController($db, (int) $_SESSION['user_id']))->landingPage((int) ($row['landing_page_id'] ?? 0), []),
+			$splitFigures
+		)['data'];
+	} catch (\Throwable $splitResultsFailure) {
+		error_log('landing_pages.php: the split test results of landing page ' . (int) ($row['landing_page_id'] ?? 0)
+			. ' could not be read: ' . $splitResultsFailure->getMessage());
+		$splitResultsError = true;
+	}
+}
+// The same test read as a price test (GET /landing-pages/{id}/price-test),
+// shown once every variant has sold and the variants sell at different
+// prices: what each one's buyers paid, net of refunds, per visitor.
+$priceResults = null;
+$priceResultsError = false;
+if ($splitResults !== null) {
+	try {
+		$priceAnswer = \Api\V3\Controllers\PriceTestsController::asSeenBy(
+			(new \Api\V3\Controllers\PriceTestsController($db, (int) $_SESSION['user_id']))->landingPage((int) ($row['landing_page_id'] ?? 0), []),
+			$splitFigures
+		)['data'];
+		$pricesSeen = [];
+		foreach ($priceAnswer['versions'] as $priceVersion) {
+			if ($priceVersion['tested'] && $priceVersion['price'] !== null) {
+				$pricesSeen[number_format((float) $priceVersion['price'], 2, '.', '')] = true;
+			}
+		}
+		if ($priceAnswer['money_note'] !== null || count($pricesSeen) > 1) {
+			$priceResults = $priceAnswer;
+		}
+	} catch (\Throwable $priceResultsFailure) {
+		error_log('landing_pages.php: the price test of landing page ' . (int) ($row['landing_page_id'] ?? 0)
+			. ' could not be read: ' . $priceResultsFailure->getMessage());
+		$priceResultsError = true;
+	}
 }
 $fbpaOptions = static function (array $lookup): array {
 	$options = [];
@@ -489,7 +602,7 @@ if (isset($_GET['https']) && (string) $_GET['https'] === '1') {
 	echo p202_flash('info', 'The URL was typed without http:// or https://, so it was saved with https://. If the page is served over plain http, edit it and write http://.');
 }
 if ($error) {
-	echo p202_setup_error_flashes($error, ['landing_page_type', 'aff_campaign_id', 'landing_page_nickname', 'landing_page_url', 'leave_behind_page_url', 'fbpa_content_name', 'fbpa_content_type', 'fbpa_outbound_clicks']);
+	echo p202_setup_error_flashes($error, ['landing_page_type', 'aff_campaign_id', 'landing_page_nickname', 'landing_page_url', 'leave_behind_page_url', 'fbpa_content_name', 'fbpa_content_type', 'fbpa_outbound_clicks', 'split_status', 'split_overwrite_c4', 'split_variants']);
 }
 ?>
 
@@ -572,6 +685,125 @@ if ($error) {
 								<?php echo p202_setup_options($fbpaOptions(\Prosper202\Setup\FacebookPixelAssistantSettings::CLICK_EVENTS), (string) $fbpaForm['outbound_clicks'], 'Not tracked', '0'); ?>
 							</select>
 							<?php echo p202_setup_feedback($error, 'fbpa_outbound_clicks'); ?>
+						</div>
+					</details>
+
+					<details class="p202-disclosure mb-3" data-p202-show-when="landing_page_type=0" data-p202-disable-hidden<?php echo $form['landing_page_type'] === '1' ? ' hidden' : ''; ?><?php echo $openAiForm['status'] === 1 || isset($error['openai_pixel_status']) ? ' open' : ''; ?>>
+						<summary>ChatGPT Ads pixel <span class="p202-disclosure__hint">OpenAI's browser pixel</span></summary>
+						<div class="p202-disclosure__body">
+							<div class="form-text mb-2">Loads OpenAI's ChatGPT Ads pixel on this page for visits from a traffic source with a "ChatGPT Ads Pixel" pixel holding your pixel id, and sends its browser reference with the conversions a ChatGPT Ads destination sends. Not for a visitor your privacy setting holds back, nor one who refused tracking on the page.</div>
+							<input type="hidden" name="openai_pixel_status" value="0"<?php echo $form['landing_page_type'] === '1' ? ' disabled' : ''; ?>>
+							<div class="form-check form-switch">
+								<input class="form-check-input<?php echo p202_setup_invalid($error, 'openai_pixel_status'); ?>" type="checkbox" role="switch" id="openai_pixel_status" name="openai_pixel_status" value="1"<?php echo $openAiForm['status'] === 1 ? ' checked' : ''; ?><?php echo $form['landing_page_type'] === '1' ? ' disabled' : ''; ?>>
+								<label class="form-check-label" for="openai_pixel_status">Load the ChatGPT Ads pixel on this page</label>
+							</div>
+							<?php echo p202_setup_feedback($error, 'openai_pixel_status'); ?>
+						</div>
+					</details>
+
+					<details class="p202-disclosure mb-3"<?php echo $splitForm['status'] === 1 || isset($error['split_status']) || isset($error['split_overwrite_c4']) || isset($error['split_variants']) || isset($error['split_load']) ? ' open' : ''; ?>>
+						<summary>Split test <span class="p202-disclosure__hint">a variant per visitor, reported as C4</span></summary>
+						<div class="p202-disclosure__body">
+							<div class="form-text mb-2">Shows each visitor one variant, picked by weight and kept for their next visits, and records it as the click's C4, so any report grouped by C4 compares the variants. Your page reads it as <code>window.t202Variant</code>, as <code>&lt;html data-p202-variant&gt;</code>, or in an element with <code>t202attribute="t202Variant"</code>.</div>
+							<input type="hidden" name="split_status" value="0">
+							<div class="form-check form-switch mb-2">
+								<input class="form-check-input<?php echo p202_setup_invalid($error, 'split_status'); ?>" type="checkbox" role="switch" id="split_status" name="split_status" value="1"<?php echo $splitForm['status'] === 1 ? ' checked' : ''; ?>>
+								<label class="form-check-label" for="split_status">Run the split test on this page</label>
+							</div>
+							<?php echo p202_setup_feedback($error, 'split_status'); ?>
+							<label class="form-label" for="split_variants">Variants</label>
+							<textarea class="form-control font-monospace<?php echo p202_setup_invalid($error, 'split_variants'); ?>" id="split_variants" name="split_variants" rows="3" placeholder="headline-a 50&#10;headline-b 50"><?php echo p202_setup_e($splitText); ?></textarea>
+							<?php echo p202_setup_feedback($error, 'split_variants'); ?>
+							<div class="form-text mb-3">One a line: a name (letters, digits, dots, dashes or underscores), then its weight. A weight left out is 1; a weight of 0 shows the variant to no one.</div>
+							<input type="hidden" name="split_overwrite_c4" value="0">
+							<div class="form-check form-switch">
+								<input class="form-check-input<?php echo p202_setup_invalid($error, 'split_overwrite_c4'); ?>" type="checkbox" role="switch" id="split_overwrite_c4" name="split_overwrite_c4" value="1"<?php echo $splitForm['overwrite_c4'] === 1 ? ' checked' : ''; ?>>
+								<label class="form-check-label" for="split_overwrite_c4">Replace a C4 the visit already has (from the traffic source's link or the page)</label>
+							</div>
+							<?php echo p202_setup_feedback($error, 'split_overwrite_c4'); ?>
+							<?php if ($splitResultsError) { ?>
+								<p class="form-text mt-3 mb-0">This test's results could not be read just now.</p>
+							<?php } elseif ($splitResults !== null) {
+								$splitAnalysis = $splitResults['analysis'];
+								$splitRows = [];
+								foreach ($splitAnalysis['versions'] ?? [] as $splitVersion) {
+									$splitRows[$splitVersion['name']] = $splitVersion;
+								}
+								$splitCount = static fn (?int $n): string => $n === null ? '?' : number_format($n);
+								$splitPct = static fn (?float $x, int $p = 1): string => $x === null ? '–' : number_format($x * 100, $p) . '%';
+							?>
+								<h3 class="h6 mt-4 mb-2" id="split-results">Results so far</h3>
+								<?php if ($splitAnalysis !== null) { ?>
+									<p class="mb-2"><?php echo p202_setup_e($splitAnalysis['verdict']['summary']); ?></p>
+								<?php } else { ?>
+									<p class="mb-2"><?php echo p202_setup_e(implode(' ', $splitResults['problems'])); ?></p>
+								<?php } ?>
+								<div class="p202-table-wrap">
+									<table class="table p202-table" aria-describedby="split-results">
+										<thead><tr><th>Variant</th><th class="num">Weight</th><th class="num">Visitors</th><th class="num">Conversions</th><th class="num">Conv. rate</th><th class="num">Chance best</th><th class="num">Expected loss</th></tr></thead>
+										<tbody>
+											<?php foreach ($splitResults['versions'] as $splitVersion) {
+												$splitRow = $splitRows[$splitVersion['name']] ?? null;
+											?>
+												<tr>
+													<td><?php echo p202_setup_e($splitVersion['name']); ?></td>
+													<td class="num"><?php echo (int) $splitVersion['weight']; ?></td>
+													<td class="num"><?php echo $splitCount($splitVersion['visitors']); ?></td>
+													<td class="num"><?php echo $splitCount($splitVersion['conversions']); ?></td>
+													<td class="num"><?php echo $splitPct(\Api\V3\Controllers\SplitTestsController::shownRate($splitVersion, $splitRow), 2); ?></td>
+													<td class="num"><?php echo ($splitRow['chance_best'] ?? null) !== null && $splitRow['chance_best'] > 0.999 ? '&gt;99.9%' : $splitPct($splitRow['chance_best'] ?? null); ?></td>
+													<td class="num"><?php echo $splitPct($splitRow['expected_loss'] ?? null, 3); ?></td>
+												</tr>
+											<?php } ?>
+										</tbody>
+									</table>
+								</div>
+								<div class="form-text">From this page's real clicks, all time<?php echo $splitResults['first_click_at'] !== null ? ' (since ' . p202_setup_e(date('M j, Y', $splitResults['first_click_at'])) . ')' : ''; ?>. Conversions are clicks that converted. Expected loss is the conversion rate you would give up, on average, by keeping a variant that is not the best, as a share of the control's rate (of all variants' rate while the control has no conversions). A variant with weight 0 is listed but not compared.<?php echo !$splitFigures && $splitAnalysis !== null && ($splitAnalysis['versions'][0]['chance_best'] ?? null) === null ? ' Rates and chances show here once the test has the results to call it.' : ''; ?></div>
+							<?php } ?>
+							<?php if ($priceResultsError) { ?>
+								<p class="form-text mt-3 mb-0">This test's prices could not be compared just now.</p>
+							<?php } elseif (($priceResults['money_note'] ?? null) !== null) { ?>
+								<p class="form-text mt-3 mb-0"><?php echo p202_setup_e($priceResults['money_note']); ?></p>
+							<?php } elseif ($priceResults !== null && $priceResults['analysis'] === null) { ?>
+							    <h3 class="h6 mt-4 mb-2" id="price-results">Observed average sale prices</h3>
+							    <ul class="list-unstyled mb-2">
+							        <?php foreach ($priceResults['versions'] as $priceVersion) {
+							            if (!$priceVersion['tested'] || $priceVersion['price'] === null) {
+							                continue;
+							            } ?>
+							            <li><?php echo p202_setup_e($priceVersion['name']); ?>: <?php echo p202_setup_e(dollar_format((float) $priceVersion['price'], $priceResults['currency'])); ?></li>
+							        <?php } ?>
+							    </ul>
+							    <p class="form-text">To compare fixed prices, use <code>p202 landing-page price-test <?php echo (int) $row['landing_page_id']; ?> --prices</code>.</p>
+							<?php } elseif ($priceResults !== null) {
+								$priceAnalysis = $priceResults['analysis'];
+								$priceMoney = static fn (int|float|null $x): string => $x === null ? '–' : p202_setup_e(dollar_format((float) $x, $priceResults['currency'], $x > 0 && $x < 0.01));
+							?>
+								<h3 class="h6 mt-4 mb-2" id="price-results">Which price wins</h3>
+								<p class="mb-2"><?php echo p202_setup_e($priceAnalysis['verdict']['summary']); ?></p>
+								<div class="p202-table-wrap">
+									<table class="table p202-table" aria-describedby="price-results">
+										<thead><tr><th>Variant</th><th class="num">Price</th><th class="num">Buyers</th><?php if ($priceResults['refunds_tracked']) { ?><th class="num">Refunds</th><?php } ?><th class="num">Per visitor</th><th class="num">Chance best</th><th class="num">Expected loss</th></tr></thead>
+										<tbody>
+											<?php foreach ($priceAnalysis['prices'] as $priceRow) { ?>
+												<tr>
+													<td><?php echo p202_setup_e($priceRow['name']); ?></td>
+													<td class="num"><?php echo $priceMoney($priceRow['price']); ?></td>
+													<td class="num"><?php echo $splitCount($priceRow['buyers']); ?></td>
+													<?php if ($priceResults['refunds_tracked']) { ?><td class="num"><?php echo $splitCount($priceRow['refunds']); ?></td><?php } ?>
+													<td class="num"><?php echo $priceMoney($priceRow['revenue_per_visitor']); ?></td>
+													<td class="num"><?php echo $priceRow['chance_best'] !== null && $priceRow['chance_best'] > 0.999 ? '&gt;99.9%' : $splitPct($priceRow['chance_best']); ?></td>
+													<td class="num"><?php echo $priceMoney($priceRow['expected_loss']); ?></td>
+												</tr>
+											<?php } ?>
+										</tbody>
+									</table>
+								</div>
+								<?php if ($splitFigures && $priceResults['other_currencies'] !== []) { ?>
+									<p class="form-text mb-1"><?php echo p202_setup_e(\Prosper202\Conversion\Ledger\RevenueCurrencies::sentence(array_map(static fn (array $o): array => ['amount' => (string) $o['amount']] + $o, $priceResults['other_currencies']), $priceResults['currency'])); ?></p>
+								<?php } ?>
+								<div class="form-text">A variant's price is what its buyers paid on average. Per visitor is what a visitor is worth at that price once refunds come off. Expected loss is what you would give up per visitor, on average, by keeping a price that is not the best. To state the prices, take off a cost per sale or judge it by country, use <code>p202 landing-page price-test</code>.<?php echo !$splitFigures && $priceAnalysis['verdict']['pick'] === null ? ' What each price earns per visitor shows here once the test has the buyers to call it.' : ''; ?></div>
+							<?php } ?>
 						</div>
 					</details>
 

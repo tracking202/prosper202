@@ -234,16 +234,10 @@ const textAdNote = "To use it on a tracker, set the tracker's text_ad_id (tracke
 
 const reportFilterNote = "Filter with the *_id arguments (ids from the list tools) and choose the window with period, or time_from and time_to."
 
-// pageNote is on the report tools that answer one page: truncated: true
-// says rows remain. (winners and losers say it too, past 5000 rows, which
-// few reach.) The report commands add truncated; an answer passed on from
-// the API as it is (destination_deliveries) has none.
-const pageNote = "truncated: true: more rows at offset + limit."
-
 var mcpToolSpecs = []mcpToolSpec{
 	// Reports
 	{Name: "report_summary", Command: []string{"report", "summary"}, Title: "Performance totals", Kind: mcpRead, Note: reportFilterNote},
-	{Name: "report_breakdown", Command: []string{"report", "breakdown"}, Title: "Performance by dimension", Kind: mcpRead, Note: "The Overview and Analyze pages: choose the dimension with breakdown (campaign, ppc_account, country, keyword, landing_page, device, ...). " + reportFilterNote + " " + pageNote},
+	{Name: "report_breakdown", Command: []string{"report", "breakdown"}, Title: "Performance by dimension", Kind: mcpRead, Note: "The Overview and Analyze pages: choose the dimension with breakdown (campaign, ppc_account, country, keyword, landing_page, device, ...). " + reportFilterNote},
 	{Name: "report_timeseries", Command: []string{"report", "timeseries"}, Title: "Performance over time", Kind: mcpRead, Note: reportFilterNote, Omit: rareFilters},
 	{Name: "report_daypart", Command: []string{"report", "daypart"}, Title: "Performance by hour of day", Kind: mcpRead, Omit: rareFilters},
 	{Name: "report_weekpart", Command: []string{"report", "weekpart"}, Title: "Performance by day of week", Kind: mcpRead, Omit: rareFilters},
@@ -252,9 +246,15 @@ var mcpToolSpecs = []mcpToolSpec{
 		Note: "truncated: true: rows or columns left out."},
 	{Name: "report_winners", Command: []string{"report", "winners"}, Title: "Rows to scale", Kind: mcpRead, Omit: rareFilters},
 	{Name: "report_losers", Command: []string{"report", "losers"}, Title: "Rows to cut", Kind: mcpRead, Omit: rareFilters},
-	{Name: "report_breakeven", Command: []string{"report", "breakeven"}, Title: "Break-even CPC", Kind: mcpRead, Omit: rareFilters, Required: []string{"aff-campaign-id"}, Note: pageNote},
+	{Name: "report_breakeven", Command: []string{"report", "breakeven"}, Title: "Break-even CPC", Kind: mcpRead, Omit: rareFilters, Required: []string{"aff-campaign-id"}},
 	{Name: "forecast", Command: []string{"forecast"}, Title: "Forecast performance", Kind: mcpRead, Required: []string{"metric"}},
 	{Name: "attribution_breakdown", Command: []string{"attribution", "breakdown"}, Title: "Attributed conversions by dimension", Kind: mcpRead},
+	{Name: "autopilot_suggest", Command: []string{"autopilot", "suggest"}, Title: "Suggest next week's moves", Kind: mcpRead,
+		Omit: []string{"seed", "step"}, Note: "Any ad network. Check each move with the report tools; budget and segment moves are made on the ad platform."},
+	// Analyze › Budget Curves: each source's spend-to-return curve, where it stops paying for itself, and what to do.
+	{Name: "report_budget_curves", Command: []string{"report", "budget"}, Title: "Budget curves: scale, hold or cut each source", Kind: mcpRead,
+		Omit: append([]string{"show", "step", "keyword", "landing-page-id", "aff-network-id"}, rareFilters...),
+		Note: "Act on advice: adjust or spend_less, each row's action to action_to; move, each row's new; vary_spend, wait or needs_max_cpa, as named. break_even_spend is where the next dollar stops paying for itself. Nothing changes on any ad platform."},
 
 	// Campaigns
 	{Name: "campaign_list", Command: []string{"campaign", "list"}, Title: "List campaigns", Kind: mcpRead, HostedOmit: mcpEveryPage},
@@ -271,8 +271,10 @@ var mcpToolSpecs = []mcpToolSpec{
 	{Name: "tracker_list", Command: []string{"tracker", "list"}, Title: "List trackers", Kind: mcpRead, HostedOmit: mcpEveryPage},
 	{Name: "tracker_get", Command: []string{"tracker", "get"}, Title: "Get a tracker", Kind: mcpRead, Args: []mcpArg{idArg("id", "Tracker id (from tracker_list).", true)}},
 	{Name: "tracker_get_url", Command: []string{"tracker", "get-url"}, Title: "Get a tracking link", Kind: mcpRead, Args: []mcpArg{idArg("id", "Tracker id (from tracker_list).", true)}, Note: "chatgpt_ads: what to paste into ChatGPT Ads Manager."},
-	{Name: "tracker_create_with_url", Command: []string{"tracker", "create-with-url"}, Title: "Create a tracking link", Kind: mcpCreate},
-	{Name: "tracker_update", Command: []string{"tracker", "update"}, Title: "Update a tracker", Kind: mcpUpdate, Args: []mcpArg{idArg("id", "Tracker id (from tracker_list).", true)}},
+	{Name: "tracker_create_with_url", Command: []string{"tracker", "create-with-url"}, Title: "Create a tracking link", Kind: mcpCreate,
+		JSON: map[string]mcpProperty{"items": trackerItemsSchema("Several trackers, each with aff_campaign_id and its other fields; c1 to utm_content apply to all.")}},
+	{Name: "tracker_update", Command: []string{"tracker", "update"}, Title: "Update a tracker", Kind: mcpUpdate, Args: []mcpArg{idArg("id", "Tracker id (from tracker_list); with items, in each.", false)},
+		JSON: map[string]mcpProperty{"items": trackerItemsSchema("Several trackers, each with its id and fields to change.")}},
 	{Name: "tracker_delete", Command: []string{"tracker", "delete"}, Title: "Delete a tracker", Kind: mcpDelete, Args: []mcpArg{idArg("id", "Tracker id (from tracker_list); or give ids for several.", false)}, Note: "Its tracking links stop working, including any running in ads. " + deleteNote},
 
 	// Landing pages
@@ -294,10 +296,10 @@ var mcpToolSpecs = []mcpToolSpec{
 	{Name: "ppc_account_create", Command: []string{"ppc-account", "create"}, Title: "Create a traffic source account", Kind: mcpCreate},
 	{Name: "ppc_account_update", Command: []string{"ppc-account", "update"}, Title: "Update a traffic source account", Kind: mcpUpdate, Args: []mcpArg{idArg("id", "Traffic source account id (from ppc_account_list).", true)}},
 	{Name: "ppc_account_delete", Command: []string{"ppc-account", "delete"}, Title: "Delete a traffic source account", Kind: mcpDelete, Args: []mcpArg{idArg("id", "Traffic source account id (from ppc_account_list); or give ids for several.", false)}, Note: "Trackers that use it are not changed. " + deleteNote},
-	{Name: "aff_network_list", Command: []string{"aff-network", "list"}, Title: "List categories", Kind: mcpRead, HostedOmit: mcpEveryPage},
-	{Name: "aff_network_update", Command: []string{"aff-network", "update"}, Title: "Update a category", Kind: mcpUpdate, Args: []mcpArg{idArg("id", "Category id (from aff_network_list).", true)}},
-	{Name: "aff_network_delete", Command: []string{"aff-network", "delete"}, Title: "Delete a category", Kind: mcpDelete, Args: []mcpArg{idArg("id", "Category id (from aff_network_list); or give ids for several.", false)}, Note: setupParentDeleteNote("category", "campaigns", "campaign_delete")},
-	{Name: "aff_network_create", Command: []string{"aff-network", "create"}, Title: "Create a category", Kind: mcpCreate},
+	{Name: "category_list", Command: []string{"aff-network", "list"}, Title: "List categories", Kind: mcpRead, HostedOmit: mcpEveryPage},
+	{Name: "category_update", Command: []string{"aff-network", "update"}, Title: "Update a category", Kind: mcpUpdate, Args: []mcpArg{idArg("id", "Category id (from category_list).", true)}},
+	{Name: "category_delete", Command: []string{"aff-network", "delete"}, Title: "Delete a category", Kind: mcpDelete, Args: []mcpArg{idArg("id", "Category id (from category_list); or give ids for several.", false)}, Note: setupParentDeleteNote("category", "campaigns", "campaign_delete")},
+	{Name: "category_create", Command: []string{"aff-network", "create"}, Title: "Create a category", Kind: mcpCreate},
 	{Name: "text_ad_list", Command: []string{"text-ad", "list"}, Title: "List text ads", Kind: mcpRead, HostedOmit: mcpEveryPage},
 	{Name: "text_ad_create", Command: []string{"text-ad", "create"}, Title: "Create a text ad", Kind: mcpCreate, Note: textAdNote},
 	{Name: "text_ad_update", Command: []string{"text-ad", "update"}, Title: "Update a text ad", Kind: mcpUpdate, Args: []mcpArg{idArg("id", "Text ad id (from text_ad_list).", true)}},
@@ -358,6 +360,13 @@ var mcpToolSpecs = []mcpToolSpec{
 // auto_monetizer) are left to the server, which takes them back with the
 // values it holds, so the objects stay open to them
 // (TestRotatorRulesSchemaIsTheControllers holds the two to each other).
+// trackerItemsSchema is items on the tracker tools (tracker_items.go): one
+// call for many, in place of the single tracker's own arguments.
+func trackerItemsSchema(what string) mcpProperty {
+	return mcpProperty{Type: "array", Description: what + " Keys as this tool's arguments; at most 50, each answered.",
+		Items: &mcpProperty{Type: "object"}}
+}
+
 func rotatorRulesSchema() mcpProperty {
 	criterion := mcpProperty{
 		Type: "object",
@@ -387,8 +396,8 @@ func rotatorRulesSchema() mcpProperty {
 	}
 	return mcpProperty{
 		Type: "array",
-		Description: "Every rule, in the order tried (the first active rule whose criteria all match sends the visitor). " +
-			"Send rotator_get's data.rules, edited: a rule with its id is kept, one without is added, one left out is removed.",
+		Description: "Every rule, in the order tried (the first active rule whose criteria all match wins). " +
+			"Send rotator_get's data.rules, edited: a rule with its id is kept, one without is added, one left out is removed ([] removes all).",
 		Items: &mcpProperty{
 			Type: "object",
 			Properties: map[string]mcpProperty{
@@ -405,10 +414,13 @@ func rotatorRulesSchema() mcpProperty {
 }
 
 // mcpInstructions is the server's instructions to the model.
-const mcpInstructions = "Prosper202 is a self-hosted tracker and analytics app for affiliate and paid-traffic marketing. " +
+const mcpInstructions = "Prosper202 is a self-hosted tracker and analytics app for paid traffic and marketing campaigns. " +
 	"These tools read and change this user's own Prosper202 install through its API; the user's role there, and this connection's access, decide what is allowed.\n" +
 	"- Find ids with the list tools (campaign_list, tracker_list, ppc_account_list, ...) before a get, update or delete.\n" +
 	"- Report tools take period (today, yesterday, last7, last30, thismonth, ...) or time_from and time_to, and filters such as aff_campaign_id or ppc_account_id.\n" +
+	// Every answer to a request taking offset carries truncated, as do the report commands' pages (winners and
+	// losers past 5000 rows): said once here rather than on each tool.
+	"- truncated: true: rows remain; call again at offset + limit until false unless the tool documents another paging rule.\n" +
 	"- An error comes back as JSON with a category, a message and usually a hint. Messages and hints name CLI commands and flags (`p202 campaign list`, --aff-campaign-id); the matching tool is campaign_list and the argument aff_campaign_id.\n" +
 	"- A delete runs without a further question once the tool call is approved; pass dry_run: true first and show the user what it would remove.\n" +
 	"- A rotator's rules are changed as one set: read them with rotator_get, edit the list, and send all of it back with rotator_set_rules (dry_run: true first)."
@@ -489,6 +501,9 @@ type mcpCatalog struct {
 	// HostedOmits are the arguments, by tool, that the hosted relay leaves
 	// out of the tools it lists (mcpToolSpec.HostedOmit).
 	HostedOmits map[string][]string `json:"hosted_omits"`
+	// Renamed maps an older tool name to the tool a call by it runs
+	// (mcpRenamedTools).
+	Renamed map[string]string `json:"renamed"`
 }
 
 // mcpFlagKinds maps pflag value types to JSON types. A curated command with
@@ -504,7 +519,29 @@ var mcpFlagKinds = map[string]string{
 	"duration":    "string",
 }
 
+// mcpRenamedTools are older tool names and the tools that replaced them. A
+// call by an older name runs the current tool, so a connector set up before
+// the rename keeps working; the tool list names only the current tools, and
+// `p202 mcp tools` lists the pairs as renamed for the hosted relay. A later
+// version removes them.
+var mcpRenamedTools = map[string]string{
+	"aff_network_list":   "category_list",
+	"aff_network_update": "category_update",
+	"aff_network_delete": "category_delete",
+	"aff_network_create": "category_create",
+}
+
+// mcpCurrentToolName is the tool a name calls: the current name of a renamed
+// tool, or the name unchanged.
+func mcpCurrentToolName(name string) string {
+	if current, ok := mcpRenamedTools[name]; ok {
+		return current
+	}
+	return name
+}
+
 func findMCPSpec(name string) (mcpToolSpec, bool) {
+	name = mcpCurrentToolName(name)
 	for _, s := range mcpAllToolSpecs() {
 		if s.Name == name {
 			return s, true
@@ -574,6 +611,7 @@ func (s mcpToolSpec) params(c *cobra.Command) ([]mcpParam, map[string]*pflag.Fla
 		keep[f] = true
 	}
 	var err error
+	jsonSeen := map[string]bool{}
 	c.LocalFlags().VisitAll(func(f *pflag.Flag) {
 		if err != nil || !keepFlag(f) || (mcpOmittedFlags[f.Name] && !keep[f.Name]) || omit[f.Name] || mcpIsAlias(f) || hostedOmit[f.Name] {
 			return
@@ -585,6 +623,7 @@ func (s mcpToolSpec) params(c *cobra.Command) ([]mcpParam, map[string]*pflag.Fla
 		}
 		var schema *mcpProperty
 		if js, isJSON := s.JSON[f.Name]; isJSON {
+			jsonSeen[f.Name] = true
 			if kind != "string" || (js.Type != "array" && js.Type != "object") {
 				err = fmt.Errorf("tool %s: --%s is a JSON argument, which a string flag takes as an array or an object", s.Name, f.Name)
 				return
@@ -610,7 +649,11 @@ func (s mcpToolSpec) params(c *cobra.Command) ([]mcpParam, map[string]*pflag.Fla
 		}
 	}
 	for name := range s.JSON {
-		if c.LocalFlags().Lookup(name) == nil || omit[name] {
+		// Keyed by the flag's own (kebab-case) name: an alias spelling finds the flag but never its schema.
+		if fl := c.LocalFlags().Lookup(name); fl != nil && fl.Name != name {
+			return nil, nil, fmt.Errorf("tool %s: JSON names --%s, which the flag's own name spells --%s", s.Name, name, fl.Name)
+		}
+		if c.LocalFlags().Lookup(name) == nil || omit[name] || (err == nil && !jsonSeen[name]) {
 			return nil, nil, fmt.Errorf("tool %s: JSON flag --%s is not one the tool takes", s.Name, name)
 		}
 	}
@@ -738,6 +781,7 @@ func buildMCPCatalog(root *cobra.Command, readOnly, staged bool) (mcpCatalog, er
 		StagedExcludes:     []string{},
 		HostedExcludes:     []string{},
 		HostedOmits:        map[string][]string{},
+		Renamed:            mcpRenamedTools,
 	}
 	if staged {
 		cat.Instructions += mcpStagedInstructions

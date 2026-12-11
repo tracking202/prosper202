@@ -20,12 +20,20 @@ final class ConversionFacts
      * @param string $transactionId the conversion's DestinationEventId, the one name every channel sends it under
      * @param string|null $ipAddress the visitor's address: only when the destination sends user data, the campaign
      *        captures identity, a browser signal came with the click's latest visit, and it was stored unmasked and
-     *        public. A visitor who refused consent is sent no facts at all (DestinationQueue::refusedConsent())
-     * @param string|null $userAgent the visitor's user agent; no click stores one yet, so null
+     *        public, then cut or left out as the destination's ip_address setting says (VisitorIp). A visitor who
+     *        refused consent is sent no facts at all (ConsentWithheld::refusalOf())
+     * @param bool $ipIsNetworkOnly $ipAddress is the visitor's network (VisitorIp::TRUNCATED), not their address:
+     *        sent where the setting says, never counted as an identifier a platform requires
+     * @param string|null $userAgent the visitor's browser as the conversion's own pixel request named it
+     *        (VisitorUserAgent), under the address's conditions: read only for a conversions API destination
+     *        (ConversionsApiDestination), null otherwise or when the request was not the visitor's browser
      * @param string|null $pageUrl the click's landing page, else the tracking link it came through: scheme, host, port
      *        and path only (no query, fragment, user:password@ or ;path parameters), at most 2048 characters
      * @param int $ppcAccountId the click's traffic source account, 0 when none of the account's
      * @param bool $restates the conversion replaced one and is sent under that one's event id
+     * @param string|null $obref the ChatGPT Ads pixel's browser reference the click's landing page posted
+     *        (OpenAiBrowserRef): read only for a ChatGPT Ads destination that sends user data, under a campaign
+     *        that captures identity; null otherwise or when the click has none
      */
     public function __construct(
         public readonly ?int $convId,
@@ -46,6 +54,9 @@ final class ConversionFacts
         public readonly ?string $pageUrl = null,
         public readonly int $ppcAccountId = 0,
         public readonly bool $restates = false,
+        public readonly ?string $obref = null,
+        public readonly bool $ipIsNetworkOnly = false,
+        public readonly ?\Closure $beforeTransport = null,
     ) {
     }
 

@@ -299,9 +299,14 @@ abstract class TestCase extends BaseTestCase
     {
         $testCase = $this;
 
+        // bind_result() and fetch() read get_result()'s rows (StreamingStatementDouble).
         /** @var \mysqli_stmt&\PHPUnit\Framework\MockObject\MockObject $stmt */
-        $stmt = $this->getMockBuilder(\mysqli_stmt::class)
+        $stmt = $this->getMockBuilder(\Tests\Support\StreamingStatementDouble::class)
             ->disableOriginalConstructor()
+            ->onlyMethods(array_values(array_diff(
+                get_class_methods(\mysqli_stmt::class),
+                ['__construct', 'bind_result', 'fetch', 'free_result']
+            )))
             ->getMock();
 
         $stmt->method('bind_param')->willReturn(true);

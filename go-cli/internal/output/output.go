@@ -42,14 +42,21 @@ var friendlyHeaders = map[string]string{
 	"breakeven_cpc":        "Breakeven CPC",
 	"margin":               "Margin",
 	"payout_net":           "Profit at payout",
+	"unique_visitors":      "Visitors",
+	"unidentified_clicks":  "Unidentified clicks",
+	"total_conversions":    "Recorded conversions",
+	"total_refunds":        "Refunds",
+	"total_refund_amount":  "Refunded",
+	"refund_rate":          "Refund %",
 }
 
 // metricOrder is the fixed business sequence for metric columns so the row
 // label stays left and numbers read in a consistent order across commands.
 var metricOrder = []string{
-	"geo", "device", "name", "keyword",
+	"window", "period", "group_name", "geo", "device", "name", "keyword",
 	"total_clicks", "total_click_throughs", "total_leads", "conv_rate", "click_conv_rate",
 	"total_income", "total_cost", "total_net", "roi", "epc", "cpa", "avg_cpc",
+	"unique_visitors", "unidentified_clicks", "total_conversions", "total_refunds", "total_refund_amount", "refund_rate",
 	"payout_net", "breakeven_cpc", "margin", "verdict", "bucket", "reason",
 	"matched_rule", "status", "destination", "criteria",
 }
@@ -104,7 +111,7 @@ func RenderWith(data []byte, opts Opts) {
 		if items, ok := v["data"].([]interface{}); ok {
 			renderTable(items, opts)
 			if pg, ok := v["pagination"].(map[string]interface{}); ok {
-				renderPagination(pg)
+				renderPagination(pg, v["truncated"], len(items))
 			}
 		} else if inner, ok := v["data"].(map[string]interface{}); ok {
 			renderObject(inner)
@@ -532,7 +539,10 @@ func renderObject(obj map[string]interface{}) {
 
 // renderPagination writes the page summary and the truncation warning to
 // stderr, keeping stdout strictly data.
-func renderPagination(pg map[string]interface{}) {
+// renderPagination prints a list page's pagination and, when rows remain after the page, a warning naming how to
+// read them. truncated is the answer's own `truncated` (every v3 answer to a request taking offset carries it), which
+// decides when it is a boolean; from a server before it, the total and the limit do. rows is the page's row count.
+func renderPagination(pg map[string]interface{}, truncated interface{}, rows int) {
 	parts := []string{}
 	if total, ok := pg["total"]; ok {
 		parts = append(parts, fmt.Sprintf("Total: %v", total))
@@ -550,6 +560,13 @@ func renderPagination(pg map[string]interface{}) {
 	total, hasTotal := numericValue(pg["total"])
 	limit, hasLimit := numericValue(pg["limit"])
 	offset, hasOffset := numericValue(pg["offset"])
+	if more, ok := truncated.(bool); ok {
+		if more {
+			fmt.Fprintf(os.Stderr, "Warning: more rows remain after rows %.0f-%.0f. Use --offset %.0f for the next page, or --all to fetch all.\n",
+				offset+1, offset+float64(rows), offset+float64(rows))
+		}
+		return
+	}
 	if !hasTotal || !hasLimit {
 		return
 	}

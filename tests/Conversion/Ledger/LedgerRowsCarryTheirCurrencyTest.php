@@ -42,6 +42,8 @@ final class LedgerRowsCarryTheirCurrencyTest extends TestCase
 
     /** file => [what it does, why] */
     private const READERS = [
+        'api/v3/Controllers/FatigueController.php' => [self::TOTALS, 'compares revenue with spend only when counted click amounts reconcile in the same currency'],
+        'api/v3/Controllers/SplitTestsController.php' => [self::TOTALS, 'verifies the rollup against counted click amounts and shows revenue only in one verified currency'],
         '202-config/Conversion/ConversionLog.php' => [self::ROW, 'the conversion log shows each row in its own currency'],
         '202-config/Conversion/Ledger/ClickBreakdown.php' => [self::ROW, 'the click breakdown shows each row in its own currency, and says when the counted ones differ'],
         '202-config/Conversion/Ledger/MysqlConversionLedger.php' => [self::ROW, 'the writer: the baseline takes its click\'s rows\' currency'],
@@ -50,6 +52,7 @@ final class LedgerRowsCarryTheirCurrencyTest extends TestCase
         '202-config/Destinations/DestinationQueue.php' => [self::ROW, 'an ad platform is sent the row\'s currency, and nothing for a row with none'],
         '202-config/Click/PurLinkPixels.php' => [self::ROW, 'the pixel\'s tokens carry the row\'s currency'],
         '202-config/migrations/run_ltv_backfill.php' => [self::ROW, 'the revenue event it makes is in the row\'s currency'],
+        '202-config/Conversion/UploadBatchUndo.php' => [self::ROW, 'the undo preview lists each row in its currency and sums per currency; a click\'s value before and after nets its own rows'],
         'api/v3/Controllers/ConversionsController.php' => [self::ROW, 'each conversion is answered with its currency; the match-method totals list other currencies beside them'],
         '202-config/functions-upgrade.php' => [self::ROW, 'the upgrade: it gives the rows their currency'],
         '202-config/PaymentNotification/Processor.php' => [self::NETS, 'compares a refund with the sale it reverses, on one click, and reads the account\'s currency to say when a provider states another'],
@@ -57,10 +60,22 @@ final class LedgerRowsCarryTheirCurrencyTest extends TestCase
         '202-config/Attribution/CountedAmount.php' => [self::NETS, 'a sale less its own reversals, which take the sale\'s currency'],
         '202-config/Notifications/NotificationOutbox.php' => [self::NETS, 'the traffic source\'s postback URL has a payout token and none for a currency: the number is sent as recorded'],
         '202-config/Conversion/Ledger/LedgerReportSql.php' => [self::TOTALS, 'the reports\' counted parts, added per click and group; RevenueCurrencies says what the period holds in other currencies'],
+        'api/v3/Controllers/ReportsController.php' => [
+            self::TOTALS,
+            'the summary adds its refunds\' amounts across clicks as total_income adds sales; a reversal takes'
+                . ' its sale\'s currency, and other_currencies, net of refunds, says what the period holds in others',
+        ],
+        'api/v3/Controllers/PriceTestsController.php' => [
+            self::TOTALS,
+            'a price test verifies the unit and reconciles each click to its counted ledger rows'
+                . ' before publishing amounts or modeling refunds',
+        ],
         '202-config/Attribution/AttributionReports.php' => [self::TOTALS, 'multi-touch credit adds conversions\' amounts across clicks, in the account\'s currency as its reports label them'],
         '202-config/Attribution/AttributionWorker.php' => [self::TOTALS, 'splits one conversion\'s amount into credits, which the attribution reports add'],
         '202-config/Ltv/MysqlRecommendationRepository.php' => [self::TOTALS, 'reads whether a customer bought (an amount of 0 or more), not how much'],
+        '202-config/Destinations/MetaCapiDestination.php' => [self::TOTALS, 'counts sales (an amount of 0 or more) to choose how they are sent, not how much'],
         '202-config/Conversion/Ledger/Amount.php' => [self::NETS, 'reads the column\'s width from its definition, no row'],
+        '202-config/AgentGuard/GuardState.php' => [self::TOTALS, 'the AI agent limits\' kill switch adds sales per hour by the rows\' own currency and counts only the policy\'s; sales in another currency are named as not known, never added'],
     ];
 
     public function testALedgerRowIsInsertedOnlyByTheWritersThatStampIt(): void

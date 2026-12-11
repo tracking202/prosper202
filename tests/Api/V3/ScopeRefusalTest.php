@@ -144,6 +144,49 @@ final class ScopeRefusalTest extends TestCase
         }
     }
 
+    public function testCustomerLtvSaysToTickTheCustomerRecords(): void
+    {
+        $tick = 'under Advanced tick "' . AiConnect::CUSTOMER_RECORDS_LABEL . '"';
+        foreach (AiConnect::ACCESSES as $access) {
+            $e = $this->refusal($this->authWithScope((string) AiConnect::scopeFor($access)), 'ltv:read');
+            [$message, $fields] = ScopeRefusal::answer($e, ScopeRefusal::AI_CONNECTION);
+            self::assertSame($access, $fields['connect_access'], $access);
+            self::assertTrue($fields['connect_customer_records'], $access);
+            self::assertStringContainsString(
+                'choose "' . AiConnect::ACCESS_LABELS[$access] . '" on the approval page, and ' . $tick . '.',
+                $fields['remedy']
+            );
+            self::assertStringEndsWith($fields['remedy'], $message);
+        }
+        // A plain key is told to make a key, not to tick anything.
+        $e = $this->refusal($this->authWithScope('reports:read'), 'ltv:read');
+        [, $fields] = ScopeRefusal::answer($e, ScopeRefusal::API_KEY);
+        self::assertArrayNotHasKey('connect_customer_records', $fields);
+        self::assertStringNotContainsString('Advanced', $fields['remedy']);
+    }
+
+    public function testAConnectionKeepsItsCustomerRecordsWhenApprovedAgain(): void
+    {
+        $tick = 'under Advanced tick "' . AiConnect::CUSTOMER_RECORDS_LABEL . '"';
+        $ticked = str_replace('ppc-networks:write', 'ppc-networks:read', (string) AiConnect::scopeFor('write', true));
+        $e = $this->refusal($this->authWithScope($ticked), 'ppc-networks:write');
+        [, $fields] = ScopeRefusal::answer($e, ScopeRefusal::AI_CONNECTION);
+        self::assertSame('write', $fields['connect_access']);
+        self::assertTrue($fields['connect_customer_records']);
+        self::assertStringContainsString($tick, $fields['remedy']);
+        // Without them, approving again does not add them.
+        $e = $this->refusal($this->authWithScope(self::oldWriteConnectionScope()), 'ppc-networks:write');
+        [, $fields] = ScopeRefusal::answer($e, ScopeRefusal::AI_CONNECTION);
+        self::assertFalse($fields['connect_customer_records']);
+        self::assertStringNotContainsString('Advanced', $fields['remedy']);
+        // Nor where no connection can hold the scope.
+        $e = new InsufficientScopeException('users:write', explode(',', $ticked), 'refused');
+        [, $fields] = ScopeRefusal::answer($e, ScopeRefusal::AI_CONNECTION);
+        self::assertNull($fields['connect_access']);
+        self::assertFalse($fields['connect_customer_records']);
+        self::assertStringNotContainsString('Advanced', $fields['remedy']);
+    }
+
     public function testAKeyOfUnknownSourceIsGivenBothRemedies(): void
     {
         $e = $this->refusal($this->authWithScope(self::oldWriteConnectionScope()), 'ppc-networks:write');
@@ -174,7 +217,15 @@ final class ScopeRefusalTest extends TestCase
         }
         foreach (['users:read', 'system:write', 'sync:read', 'read', 'write', 'stage', '*'] as $scope) {
             self::assertNull(AiConnect::accessCovering($scope), $scope);
+            self::assertFalse(AiConnect::coveringNeedsCustomerRecords($scope), $scope);
         }
+        foreach (AiConnect::OPT_IN_READ_AREAS as $area) {
+            self::assertSame('read', AiConnect::accessCovering("$area:read"), $area);
+            self::assertTrue(AiConnect::coveringNeedsCustomerRecords("$area:read"), $area);
+            self::assertNull(AiConnect::accessCovering("$area:write"), $area);
+            self::assertNull(AiConnect::accessCovering("$area:stage"), $area);
+        }
+        self::assertFalse(AiConnect::coveringNeedsCustomerRecords('reports:read'));
     }
 
     public function testAConnectionsLabelIsKnownForOne(): void

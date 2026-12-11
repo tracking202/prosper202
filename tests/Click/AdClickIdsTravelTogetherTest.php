@@ -53,11 +53,10 @@ final class AdClickIdsTravelTogetherTest extends TestCase
             . ' 1.9.79 added apart (AdClickIdColumns::of())'],
         '202-config/Conversion/TrafficSourcePixels.php' => [1, 'clickTokens() reads the ids 1.9.79 added apart'
             . ' (AdClickIdColumns::of())'],
+        '202-config/Click/AdClickIdColumns.php' => [1, 'rowJoin() picks the click\'s one 202_google row by the'
+            . ' gclid, the second column of the table\'s key; the ids beside it are read with sql()'],
         '202-config/Click/MysqlClickRepository.php' => [2, "writeGoogleRow(): the rows a database the 1.9.79"
             . " or 1.9.80 upgrade has not reached takes"],
-        'tracking202/static/gpb.php' => [1, "the gclid's token value, read with the click; the others are read"
-            . ' apart (AdClickIdColumns::of())'],
-        'tracking202/static/upx.php' => [1, 'as gpb.php'],
         '202-config/OfflineConversion/Format.php' => [3, 'the offline conversion import files: Google takes the'
             . ' gclid, gbraid and wbraid, Microsoft the msclkid, and neither imports a ttclid or an fbclid'],
         '202-config/OfflineConversion/OfflineExport.php' => [1, 'reads the ids the import files carry'
@@ -66,10 +65,14 @@ final class AdClickIdsTravelTogetherTest extends TestCase
         '202-config/Destinations/GoogleAdsDestination.php' => [4, 'the Google Ads upload: Google matches a click'
             . ' by gclid, wbraid or gbraid only, and never takes a ttclid, msclkid or fbclid'],
         'tracking202/setup/destinations.php' => [1, 'says which ids a Google Ads upload carries'],
+        '202-config/Destinations/Capi/PayloadCheck.php' => [4, 'checks a Google Ads or Data Manager body someone pasted:'
+            . ' Google matches only its own ids'],
         '202-config/Click/ParallelTrackingClick.php' => [1, 'finds the click Google Ads parallel tracking'
             . ' recorded: Google appends the gclid to both the template and the final URL'],
         'tracking202/static/record_simple.php' => [2, 'ParallelTrackingClick::hold() and find() by the visit\'s gclid'],
         'tracking202/static/record_adv.php' => [2, 'as record_simple.php'],
+        '202-config/Links/TrackingLinkLint.php' => [2, 'Check Links: Google Ads\' own row (its click id) and its'
+            . ' macros, beside each other platform\'s; CLICK_IDS names every id'],
     ];
 
     public function testEveryStatementThatNamesTheGclidNamesEveryAdClickId(): void

@@ -7,14 +7,15 @@ AUTH::require_user();
 
 $feedUrl = 'https://my.tracking202.com/feed/resources/';
 $ch = curl_init();
-curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, true);
-curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, 2);
-curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-curl_setopt($ch, CURLOPT_FOLLOWLOCATION, true);
-curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 5);
-curl_setopt($ch, CURLOPT_TIMEOUT, 10);
-curl_setopt($ch, CURLOPT_URL, $feedUrl);
-$result = curl_exec($ch);
+$result = \Prosper202\Http\FixedHostRoute::exec($ch, [
+    CURLOPT_SSL_VERIFYPEER => true,
+    CURLOPT_SSL_VERIFYHOST => 2,
+    CURLOPT_RETURNTRANSFER => true,
+    CURLOPT_FOLLOWLOCATION => true,
+    CURLOPT_CONNECTTIMEOUT => 5,
+    CURLOPT_TIMEOUT => 10,
+    CURLOPT_URL => $feedUrl,
+]);
 $httpCode = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
 curl_close($ch);
 
@@ -31,7 +32,7 @@ template_top('Prosper202 ClickServer Hot Deals');  ?>
     <div class="p202-page-header__icon"><i class="bi bi-star"></i></div>
     <div class="p202-page-header__text">
         <h1 class="p202-page-header__title">Hot deals &amp; discounts</h1>
-        <p class="p202-page-header__desc">Tools and services for affiliate marketers, with the discounts Prosper202 users get. Updated often.</p>
+        <p class="p202-page-header__desc">Tools and services for marketers, with the discounts Prosper202 users get. Updated often.</p>
     </div>
 </div>
 

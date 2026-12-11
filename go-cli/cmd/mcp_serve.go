@@ -126,19 +126,24 @@ func newMCPServer(policy mcpServerPolicy) (*mcp.Server, error) {
 	for _, t := range cat.Tools {
 		server.AddTool(mcpSDKTool(t), mcpToolHandler(policy, t))
 	}
+	var loader *mcpDeferredLoader
 	if len(deferred) > 0 {
-		loader := &mcpDeferredLoader{server: server, policy: policy, tools: deferred, loaded: map[string]bool{}}
+		loader = &mcpDeferredLoader{server: server, policy: policy, tools: deferred, loaded: map[string]bool{}}
 		server.AddTool(mcpGetMoreToolsTool(), loader.getMoreTools)
-		// A call to a deferred tool never loaded is loaded first and then run.
-		server.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
-			return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
-				if call, ok := req.(*mcp.CallToolRequest); ok && method == "tools/call" && call.Params != nil {
+	}
+	// A call by a renamed tool's older name runs the current tool; a call to
+	// a deferred tool never loaded is loaded first and then run.
+	server.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
+		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+			if call, ok := req.(*mcp.CallToolRequest); ok && method == "tools/call" && call.Params != nil {
+				call.Params.Name = mcpCurrentToolName(call.Params.Name)
+				if loader != nil {
 					loader.load(call.Params.Name)
 				}
-				return next(ctx, method, req)
 			}
-		})
-	}
+			return next(ctx, method, req)
+		}
+	})
 	return server, nil
 }
 
@@ -361,7 +366,14 @@ func mcpShapeResult(r mcpCallResult, readOnly, staged bool) *mcp.CallToolResult 
 		if text == "" {
 			return mcpErrorResult(fmt.Sprintf("the command exited %d without saying why", r.ExitCode), "server", "")
 		}
-		return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: text}}}
+		content := []mcp.Content{&mcp.TextContent{Text: text}}
+		if errText != "" && out != "" && utf8.RuneCountInString(out)+utf8.RuneCountInString(errText) <= mcpMaxResultChars {
+			// A partial failure answers what was done before it failed (each
+			// of a list's items): without it the model sends the done ones
+			// again.
+			content = append(content, &mcp.TextContent{Text: "The command's answer, before it failed: " + out})
+		}
+		return &mcp.CallToolResult{IsError: true, Content: content}
 	}
 	if out == "" {
 		out = errText

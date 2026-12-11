@@ -201,7 +201,7 @@ final class TrafficSourceSettingsIntegrationTest extends TestCase
         $fired = TrafficSourcePixels::fire(new Connection(self::$db), $account, ['subid' => '77', 'transactionid' => 'T1'], static function (string $url) use (&$fetched): bool {
             $fetched[] = $url;
             return true;
-        });
+        }, consent: \Prosper202\Conversion\AdPlatformConsent::given());
         self::assertSame(['https://net.example/pb?c=77&tx=T1'], $fetched, 'the postback the API wrote is the one sent');
         self::assertStringContainsString("<img src='https://img.example/px.gif?c=77'", $fired['markup'], 'the image the API wrote is the one rendered');
 
@@ -215,6 +215,18 @@ final class TrafficSourceSettingsIntegrationTest extends TestCase
         $this->pixels()->delete($account, $image['pixel_id']);
         self::assertNull(self::row("SELECT pixel_id FROM 202_ppc_account_pixels WHERE pixel_id = {$image['pixel_id']}"), 'erased, as the form erases a pixel it no longer lists');
         self::assertSame([$changed], $this->pixels()->list($account)['data']);
+    }
+
+    public function testAChatGptAdsPixelIsStoredAsItsPixelId(): void
+    {
+        $account = $this->ids['account_mine'];
+        $pixel = $this->pixels()->create($account, ['pixel_type_id' => 7, 'pixel_code' => "<script>oaiq('init', {pixelId: 'px_4821'});</script>"])['data'];
+        self::assertSame([7, 'ChatGPT Ads Pixel', 'px_4821'], [$pixel['pixel_type_id'], $pixel['pixel_type'], $pixel['pixel_code']]);
+        $changed = $this->pixels()->update($account, $pixel['pixel_id'], ['pixel_code' => '<img src="https://bzr.openai.com/v1/sdk/events?pid=px_9&event=order_created">'])['data'];
+        self::assertSame('px_9', $changed['pixel_code'], 'the image tag pasted whole keeps its id');
+        self::assertArrayHasKey('pixel_code', $this->refusal(fn () => $this->pixels()->create($account, ['pixel_type_id' => 7, 'pixel_code' => 'https://example.com/pixel.gif'])));
+        self::assertArrayHasKey('pixel_code', $this->refusal(fn () => $this->pixels()->update($account, $pixel['pixel_id'], ['pixel_code' => 'no id here!'])));
+        self::assertSame([$changed], $this->pixels()->list($account)['data'], 'nothing refused was written');
     }
 
     public function testRemovingAPostbackRemovesItsCorrectionUrl(): void
@@ -231,7 +243,7 @@ final class TrafficSourceSettingsIntegrationTest extends TestCase
         $account = $this->ids['account_mine'];
         $create = fn (array $payload): array => $this->refusal(fn () => $this->pixels()->create($account, $payload));
         self::assertSame(['pixel_type_id', 'pixel_code'], array_keys($create([])));
-        foreach ([0, 7, '1.0', '01', ' 1', 1.0, true, null] as $type) {
+        foreach ([0, 99, '1.0', '01', ' 1', 1.0, true, null] as $type) {
             self::assertArrayHasKey('pixel_type_id', $create(['pixel_type_id' => $type, 'pixel_code' => 'https://x.example/']), json_encode($type) . ' is not a pixel type');
         }
         self::assertArrayHasKey('pixel_code', $create(['pixel_type_id' => 1, 'pixel_code' => "  \n "]));

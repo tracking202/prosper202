@@ -8,7 +8,7 @@ use Prosper202\Database\Schema\SchemaDefinition;
 use Prosper202\Database\Schema\TableRegistry;
 
 /**
- * Campaign and affiliate table definitions.
+ * Campaign and category table definitions.
  */
 final class CampaignTables
 {
@@ -27,7 +27,10 @@ final class CampaignTables
             self::ppcAccountPixels(),
             self::landingPages(),
             self::landingPageChecks(),
+            self::landingPageLastSeen(),
+            self::landingPageSplitTests(),
             self::textAds(),
+            self::campaignEconomics(),
         ];
     }
 
@@ -192,6 +195,85 @@ final class CampaignTables
                 PRIMARY KEY (`landing_page_id`),
                 KEY `user_id` (`user_id`),
                 KEY `checked_at` (`checked_at`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
+        );
+    }
+
+    /**
+     * When each landing page last had a click (Prosper202\Click\
+     * LandingPageLastSeen): one row per page, from 1.9.81 on, written by the
+     * click writer after the click commits, at most once a minute a page.
+     * A page with no click since its install's 1.9.81 upgrade has no row.
+     */
+    public static function landingPageLastSeen(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::LANDING_PAGE_LAST_SEEN,
+            "CREATE TABLE IF NOT EXISTS `" . TableRegistry::LANDING_PAGE_LAST_SEEN . "` (
+                `landing_page_id` mediumint(8) unsigned NOT NULL,
+                `user_id` mediumint(8) unsigned NOT NULL,
+                `last_click_at` int(10) unsigned NOT NULL,
+                PRIMARY KEY (`landing_page_id`),
+                KEY `user_id` (`user_id`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
+        );
+    }
+
+    /**
+     * A landing page's split test (Prosper202\Setup\LandingPageSplitTest):
+     * whether it is on, its variants as a JSON list of {name, weight}, and
+     * whether the variant replaces a C4 the visit already has. One row per
+     * page, from 1.9.81 on; a page with no row has no test.
+     */
+    public static function landingPageSplitTests(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::LANDING_PAGE_SPLIT_TESTS,
+            "CREATE TABLE IF NOT EXISTS `" . TableRegistry::LANDING_PAGE_SPLIT_TESTS . "` (
+                `landing_page_id` mediumint(8) unsigned NOT NULL,
+                `user_id` mediumint(8) unsigned NOT NULL,
+                `split_status` tinyint(1) NOT NULL DEFAULT '0',
+                `split_overwrite_c4` tinyint(1) NOT NULL DEFAULT '0',
+                `split_variants` text NOT NULL,
+                `split_updated_at` int(10) unsigned NOT NULL,
+                PRIMARY KEY (`landing_page_id`),
+                KEY `user_id` (`user_id`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
+        );
+    }
+
+    /**
+     * A campaign's unit economics (Prosper202\Bids\CampaignEconomics): what
+     * a new customer is worth and costs, from which Analyze › Target Bids
+     * and GET /reports/bids work out the bids. One row per campaign, from
+     * 1.9.81 on. Every figure is NULL until the owner gives it, and a NULL
+     * is filled from the campaign's own traffic and customers or a default
+     * when the bids are worked out. Rates are percent (0 to 100);
+     * `platforms` is a JSON list of {name, ctr_pct, converts_pct}.
+     */
+    public static function campaignEconomics(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::CAMPAIGN_ECONOMICS,
+            "CREATE TABLE IF NOT EXISTS `" . TableRegistry::CAMPAIGN_ECONOMICS . "` (
+                `aff_campaign_id` mediumint(8) unsigned NOT NULL,
+                `user_id` mediumint(8) unsigned NOT NULL,
+                `econ_model` varchar(12) DEFAULT NULL,
+                `econ_order_value` decimal(16,5) DEFAULT NULL,
+                `econ_monthly_churn_pct` decimal(8,5) DEFAULT NULL,
+                `econ_repeat_orders_per_year` decimal(10,5) DEFAULT NULL,
+                `econ_horizon_months` tinyint(3) unsigned DEFAULT NULL,
+                `econ_gross_margin_pct` decimal(8,5) DEFAULT NULL,
+                `econ_payment_fees_pct` decimal(8,5) DEFAULT NULL,
+                `econ_refund_rate_pct` decimal(8,5) DEFAULT NULL,
+                `econ_fixed_cost_per_customer` decimal(16,5) DEFAULT NULL,
+                `econ_conv_rate_pct` decimal(8,5) DEFAULT NULL,
+                `econ_close_rate_pct` decimal(8,5) DEFAULT NULL,
+                `econ_keep_profit_pct` decimal(8,5) DEFAULT NULL,
+                `econ_platforms` text DEFAULT NULL,
+                `econ_updated_at` int(10) unsigned NOT NULL,
+                PRIMARY KEY (`aff_campaign_id`),
+                KEY `user_id` (`user_id`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
         );
     }

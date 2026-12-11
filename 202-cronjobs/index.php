@@ -183,6 +183,10 @@ function RunDailyCronjob()
         // purge. The subscription sweep is the hourly tier's.
         RunLtvMaintenance(\Prosper202\Ltv\LtvMaintenance::DAILY_JOBS, \Prosper202\Ltv\LtvMaintenance::DAILY_SECONDS);
 
+        // Shared benchmarks: each opted-in account's contribution for the
+        // open half-year, sent once a period (Prosper202\Benchmarks\ContributionSender).
+        SendSharedBenchmarks();
+
         /* -------- NOW DELETE ALL THE OLD CRONJOB ENTRIES STUFF --------- */
         $mysql['cronjob_time'] = (int)$mysql['cronjob_time'] - 86400;
         $delete_sql = "DELETE FROM 202_cronjobs WHERE cronjob_time < " . $mysql['cronjob_time'] . "";
@@ -276,9 +280,22 @@ function RunHourlyCronJob()
         // it buys clicks, or one past its daily cost cap with no conversion.
         RunMoneyLossAlerts();
 
-        // LTV subscriptions that stopped renewing: past_due once their period
-        // and grace are over, canceled 30 days later, which MRR, churn and
-        // the customers' rollups read. Last, under its own budget.
+        // Review plans: each saved check whose time has come reads its
+        // report and records the rows past its action points.
+        RunReviewPlans();
+
+        // Shared benchmarks: deletes the service could not be reached for,
+        // asked again until it confirms them.
+        RetrySharedBenchmarkDeletes();
+        // Learned settings: each registered setting learned again from each
+        // account's own data when due (weekly, sooner after a failure),
+        // under its own budget (Prosper202\Learning\LearningRefresh).
+        RunLearnedSettings();
+
+        // LTV subscriptions that stopped renewing (trials and pauses too):
+        // past_due once their period and grace are over, canceled 30 days
+        // later, which MRR, churn and the customers' rollups read. Last,
+        // under its own budget.
         RunLtvMaintenance([\Prosper202\Ltv\LtvMaintenance::SWEEP], \Prosper202\Ltv\LtvMaintenance::HOURLY_SECONDS);
 
         cronQuery($db, $insert_sql, 'the hourly tier\'s record of this hour\'s run');
@@ -305,6 +322,17 @@ function RunHourlyCronJob()
         // once a day, a failed one again next hour. After the hour is
         // recorded, as the download above is, since it asks another host.
         RefreshExchangeRates();
+
+        // The learning jobs, after the hour is recorded and last: each holds
+        // an account's history in memory, and one that ended the process
+        // would otherwise have the next minute's run take the whole tier
+        // again, that account first, and stop every job after it.
+        // Ad fatigue: each account's settings learned again from its ledger
+        // once a week (FatigueLearningStore::REFRESH_DAYS).
+        RunFatigueLearning();
+        // The payback models fitted from each account's own customers,
+        // refitted once a day each, under their own budget.
+        RunPaybackLearning();
 
         echo 'Done<br>';
         ob_flush();
@@ -349,6 +377,144 @@ function RunMoneyLossAlerts(): void
         }
     } catch (\Throwable $e) {
         error_log('Money-loss alerts failed: ' . $e->getMessage());
+    }
+}
+
+/**
+ * The learned settings that are due (Prosper202\Learning\LearningRefresh::due()),
+ * one subject at a time under each account's lock, for at most
+ * CRON_BUDGET_SECONDS. A subject that fails records itself with a backoff;
+ * an account another session is learning is skipped; only a database error
+ * listing the accounts lands in the catch.
+ */
+function RunLearnedSettings(): void
+{
+    try {
+        $conn = new \Prosper202\Database\Connection(getDatabaseConnection());
+        $refresh = new \Prosper202\Learning\LearningRefresh(
+            $conn,
+            \Prosper202\Learning\Registry::installed(),
+            new \Prosper202\Learning\LearnedSettingStore($conn)
+        );
+        $tally = $refresh->due(time(), microtime(true) + \Prosper202\Learning\LearningRefresh::CRON_BUDGET_SECONDS);
+        if ($tally['outcomes'] !== [] || $tally['busy'] > 0) {
+            $parts = [];
+            foreach ($tally['outcomes'] as $outcome => $count) {
+                $parts[] = (int) $count . ' ' . $outcome;
+            }
+            if ($tally['busy'] > 0) {
+                $parts[] = (int) $tally['busy'] . ' accounts busy';
+            }
+            echo 'Learned settings: ' . htmlspecialchars(implode(', ', $parts), ENT_QUOTES) . '<br>';
+            flushOutput();
+        }
+    } catch (\Throwable $e) {
+        error_log('Learned settings failed: ' . $e->getMessage());
+    }
+}
+
+/**
+ * The review plans' checks that are due (Prosper202\Report\ReviewPlan\
+ * ReviewPlanRunner), for up to two minutes. A check that fails records
+ * itself and is tried again an hour later; only a database error reading
+ * what is due lands in the catch.
+ */
+function RunReviewPlans(): void
+{
+    try {
+        $db = getDatabaseConnection();
+        $runner = new \Prosper202\Report\ReviewPlan\ReviewPlanRunner(new \Prosper202\Database\Connection($db), $db, dirname(__DIR__));
+        $tally = $runner->due(time(), time() + 120);
+        if ($tally['ran'] > 0) {
+            echo 'Review plans: ' . $tally['ran'] . ' checks ran, ' . $tally['flagged'] . ' found rows past an action point, '
+                . $tally['failed'] . ' failed<br>';
+            flushOutput();
+        }
+    } catch (\Throwable $e) {
+        error_log('Review plans failed: ' . $e->getMessage());
+    }
+}
+
+/**
+ * The daily send of the shared benchmarks: deletes still queued are asked
+ * first, then each account with a tool switched on sends the open
+ * half-year's contribution, once, or again when its group or values changed,
+ * for up to two minutes. A send the service could not be reached for stays
+ * queued and goes with the next run; only a database error reading what to
+ * send lands in the catch, and the next day's run tries again.
+ */
+function SendSharedBenchmarks(): void
+{
+    try {
+        $db = getDatabaseConnection();
+        $conn = new \Prosper202\Database\Connection($db);
+        $registry = \Prosper202\Benchmarks\Registry::forDatabase($db);
+        (new \Prosper202\Benchmarks\BenchmarkDeletes($conn, $db, $registry))->retryQueued(time(), time() + 30);
+        $tally = (new \Prosper202\Benchmarks\ContributionSender($conn, $db, $registry))->run(time(), time() + 120);
+        if ($tally['sent'] + $tally['queued'] + $tally['refused'] + $tally['expired'] > 0) {
+            echo 'Shared benchmarks: ' . $tally['sent'] . ' sent, ' . $tally['queued'] . ' waiting for the service, '
+                . $tally['refused'] . ' refused, ' . $tally['expired'] . ' expired with their half-year<br>';
+            flushOutput();
+        }
+    } catch (\Throwable $e) {
+        error_log('Shared benchmarks send failed: ' . $e->getMessage());
+    }
+}
+
+/** The shared benchmarks' deletes still queued, asked again every hour until the service confirms them. */
+function RetrySharedBenchmarkDeletes(): void
+{
+    try {
+        $db = getDatabaseConnection();
+        $tally = (new \Prosper202\Benchmarks\BenchmarkDeletes(new \Prosper202\Database\Connection($db), $db, \Prosper202\Benchmarks\Registry::forDatabase($db)))
+            ->retryQueued(time(), time() + 30);
+        if ($tally['deleted'] + $tally['pending'] + $tally['refused'] > 0) {
+            echo 'Shared benchmark deletes: ' . $tally['deleted'] . ' confirmed, ' . $tally['pending'] . ' still pending, '
+                . $tally['refused'] . ' refused<br>';
+            flushOutput();
+        }
+    } catch (\Throwable $e) {
+        error_log('Shared benchmark deletes failed: ' . $e->getMessage());
+    }
+}
+
+/**
+ * The accounts whose fatigue learning is due (Prosper202\Report\Fatigue\
+ * Learning\FatigueLearningStore::due()), learned one at a time while two
+ * minutes have not passed; a learning is bounded by its replay's reads
+ * (FatigueLearner::MAX_AD_READS), so one may run past them. An account that
+ * fails is logged and the rest go on; it is due again next hour. An
+ * account another session is learning (the account's lock,
+ * FatigueLearningLock) is skipped.
+ */
+function RunFatigueLearning(): void
+{
+    try {
+        $db = getDatabaseConnection();
+        $conn = new \Prosper202\Database\Connection($db);
+        $store = new \Prosper202\Report\Fatigue\Learning\FatigueLearningStore($conn);
+        $start = time();
+        $learned = 0;
+        foreach ($store->due($start, 20) as $userId) {
+            if (time() - $start >= 120) {
+                break;
+            }
+            try {
+                // An account another session is learning (POST /reports/fatigue/learn) is left to it.
+                $run = (new \Api\V3\Controllers\FatigueController($db, $userId))->learnExclusive($conn, $store, time());
+                if ($run['ran'] === true && $run['result'] === true) {
+                    $learned++;
+                }
+            } catch (\Throwable $e) {
+                error_log("Fatigue learning failed for account $userId: " . $e->getMessage());
+            }
+        }
+        if ($learned > 0) {
+            echo 'Ad fatigue: ' . $learned . ' accounts learned<br>';
+            flushOutput();
+        }
+    } catch (\Throwable $e) {
+        error_log('Fatigue learning failed: ' . $e->getMessage());
     }
 }
 
@@ -400,6 +566,28 @@ function RunLtvMaintenance(array $jobs, int $seconds): void
         }
     } catch (\Throwable $e) {
         error_log('LTV maintenance failed: ' . $e->getMessage());
+    }
+}
+
+/**
+ * The payback models (Prosper202\Ltv\Payback\Learning\PaybackLearningRefresh):
+ * each account with LTV revenue whose model is a day old is refitted from
+ * its own data, until the budget runs out; the rest wait for the next hour.
+ * A failed account is logged by the refresh and the next one goes on.
+ */
+function RunPaybackLearning(): void
+{
+    try {
+        $refresh = new \Prosper202\Ltv\Payback\Learning\PaybackLearningRefresh(
+            new \Prosper202\Database\Connection(getDatabaseConnection())
+        );
+        $tally = $refresh->due(time(), time() + \Prosper202\Ltv\Payback\Learning\PaybackLearningRefresh::BUDGET_SECONDS);
+        if ($tally['fitted'] + $tally['failed'] > 0) {
+            echo 'Payback models: ' . (int) $tally['fitted'] . ' fitted, ' . (int) $tally['failed'] . ' failed<br>';
+            flushOutput();
+        }
+    } catch (\Throwable $e) {
+        error_log('Payback learning failed: ' . $e->getMessage());
     }
 }
 
@@ -842,12 +1030,25 @@ function RunSecondsCronjob()
         // failure is recorded on its row and retried with backoff.
         try {
             $notifications = (new \Prosper202\Notifications\NotificationOutbox(new \Prosper202\Database\Connection($db)))->sendDue(200);
-            if ($notifications['sent'] + $notifications['failed'] + $notifications['retrying'] > 0) {
+            if ($notifications['sent'] + $notifications['failed'] + $notifications['retrying'] + $notifications['withheld'] > 0) {
                 echo 'Traffic-source notifications: ' . (int) $notifications['sent'] . ' sent, ' . (int) $notifications['retrying'] . ' retrying, '
-                    . (int) $notifications['failed'] . ' failed<br>';
+                    . (int) $notifications['failed'] . ' failed, ' . (int) $notifications['withheld'] . ' held back for consent<br>';
             }
         } catch (\Throwable $e) {
             error_log('Notification outbox failed: ' . $e->getMessage());
+        }
+
+        // Slack notices the pages queued (Prosper202\Notifications\SlackNoticeQueue),
+        // claimed as the outbox's rows are and retried with its backoff.
+        try {
+            $slackQueue = new \Prosper202\Notifications\SlackNoticeQueue(new \Prosper202\Database\Connection($db));
+            $slackNotices = $slackQueue->sendDue(200);
+            if ($slackNotices['sent'] + $slackNotices['failed'] + $slackNotices['retrying'] > 0) {
+                echo 'Slack notices: ' . (int) $slackNotices['sent'] . ' sent, '
+                    . (int) $slackNotices['retrying'] . ' retrying, ' . (int) $slackNotices['failed'] . ' dropped<br>';
+            }
+        } catch (\Throwable $e) {
+            error_log('Slack notice queue failed: ' . $e->getMessage());
         }
 
         // IPQualityScore fraud scoring for the accounts that saved a key
@@ -995,8 +1196,9 @@ function ClearOldClicks()
                 }
                 $date = is_array($dayRow) ? date('Y-m-d', (int) $dayRow['click_time']) : 'click ' . (int) $report['marker'];
             }
-            $slack = new Slack($slack_row['user_slack_incoming_webhook']);
-            $slack->push('click_data_deleted', [
+            // Account 1's, as the setting is: queued, and sent by the minute's tier.
+            $slack = Slack::forAccount($db, 1);
+            $slack?->push('click_data_deleted', [
                 'user' => 'cron',
                 'date' => $date,
             ]);

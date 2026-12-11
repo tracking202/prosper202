@@ -207,17 +207,25 @@ final class SameIpFallbackReadsTheSettingTest extends TestCase
         );
     }
 
-    /** The p202vid cookie and the guess are given or withheld by one decision. */
+    /** The p202vid cookie and the guess are given or withheld by one decision, Global Privacy Control included. */
     public function testTheVisitorCookieAsksTheSameDecision(): void
     {
         $source = (string) file_get_contents(SourceScan::repoRoot() . '/202-config/connect2.php');
         [$decision] = self::body($source, 'p202MayRecogniseVisitor');
         self::assertSame(
-            'returntrackingEnabled()&&\\Prosper202\\Identity\\RequestSignals::consentGiven($get,$campaignAllows);',
+            'returntrackingEnabled()&&\\Prosper202\\Identity\\RequestSignals::consentGiven('
+            . '\\Prosper202\\Identity\\RequestSignals::withGlobalPrivacyControl($get,$_SERVER),$campaignAllows);',
             $decision
         );
         [$identity] = self::body($source, 'p202ClickIdentity');
-        self::assertStringStartsWith('$recognised=p202MayRecogniseVisitor($get,$campaignAllows);', $identity);
-        self::assertStringNotContainsString('trackingEnabled(', $identity, 'the cookie asks the shared decision, not its own');
+        // The cookie asks the shared decision, not its own; trackingEnabled()
+        // is read only for whether a held-back visitor must say yes first.
+        self::assertSame(
+            '$recognised=p202MayRecogniseVisitor($get,$campaignAllows);'
+            . 'return\\Prosper202\\Identity\\ClickIdentity::fromRequest('
+            . '\\Prosper202\\Identity\\RequestSignals::withGlobalPrivacyControl($get,$_SERVER),'
+            . '$recognised?$_COOKIE:[],$campaignAllows,$mayMint&&$recognised,!trackingEnabled());',
+            $identity
+        );
     }
 }

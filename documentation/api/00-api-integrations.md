@@ -29,6 +29,39 @@ belongs to is deactivated…` until the user is switched on again — on the
 legacy v1 and v2 APIs too, as the sign-in page refuses them. A deactivated
 user's keys used to keep working with the user's role.
 
+### Signed in by the session (a page on the same origin)
+
+A page served from the same origin as Prosper202, such as a dashboard, may
+call the API with the session cookie the sign-in set and no key. The
+session is read as the pages read it: on every call the user's standing and
+session generation are read again, so switching the user off or changing
+their password (in any browser) ends the access on the next call, `401`.
+The role's permissions apply as for a key; a session holds every scope.
+
+Every method but `GET` and `HEAD` sends the session's anti-CSRF token in an
+`X-P202-CSRF` header. [`GET /me`](30-me.md) answers it as
+`auth.csrf_token`. A write without it, or with another value, is `403` and
+changes nothing:
+
+```js
+const me = (await (await fetch('/api/v3/me')).json()).data;
+await fetch('/api/v3/aff-networks', {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json', 'X-P202-CSRF': me.auth.csrf_token },
+  body: JSON.stringify({ aff_network_name: 'Spring offers' }),
+});
+```
+
+- A request with an `Authorization` header is a key's, cookie or not: a
+  wrong key is `401`, never answered by the session.
+- The remember-me cookie is not read here; a browser holding only that
+  signs in by opening a page first.
+- `POST /connect/revoke` removes the key a request bears, so from a session
+  it is `400`.
+- The cookie is the one PHP names by `session.name` (`PHPSESSID` by
+  default). It is HttpOnly and SameSite Lax, so another site cannot send it
+  with a write, and the token header is still required.
+
 ### API Key Scopes
 
 A key may carry a **scope** that attenuates what it can do, independent of
@@ -93,11 +126,13 @@ scope is missing and what grants it, in its message and in fields:
 | `key_scope` | The key's own scope, comma-separated |
 | `key_source` | `ai_connection` for a key an AI app's connection made (its label is `AI: <app> via mcp.tracking202.com`), `api_key` for any other, `unknown` when the key's row could not be read |
 | `connect_access` | Unless `key_source` is `api_key`: the approval page's access to choose when connecting the AI app again (`read`, `propose` or `write`; never less than the connection has now), or `null` when no connection's key can hold the scope (users, system, sync) |
+| `connect_customer_records` | Beside `connect_access`: `true` when the approval page's Advanced › "Also read my customers' records" must be ticked as well: the scope is Customer LTV's (`ltv:read`, which no connection gets unless the person approving ticks it), or the connection has them now and approving again should keep them |
 | `remedy` | What grants it: for a connection, connect the AI app again and choose that access; for any other key, a new key whose scope includes the missing token; for `unknown`, both. The message ends with it |
 
 The message keeps its first sentence as before, so a reader matching it still
 matches. A refusal for the user's role (`Admin access required.`, a missing
-permission) is a `403` with `error`, `message` and `status` only.
+permission) is a `403` with `error`, `message`, `status` and `code`
+(`forbidden`) only.
 
 ### Role Permissions
 
@@ -111,6 +146,7 @@ limit that user — a scope can narrow a key further, never past its role:
 | The Update routes (`/clicks/cpc`, `/conversions/subids…`, `/conversions/uploads`), and recording one conversion (`POST /conversions`) | `access_to_update_section`; deleting subids also `delete_individual_subids` | the Update section ([Update](26-update.md)) |
 | Writing the spend ledger (`POST /spend-ledger`) | `access_to_update_section` | Update › CPC, which it stands in for ([Spend Ledger](29-spend-ledger.md)) |
 | Removing one conversion (`DELETE /conversions/{id}`) | `delete_individual_subids` and `access_to_update_section` | Update › Delete Subids |
+| Learning the ad fatigue report's settings now (`POST /reports/fatigue/learn`) | `access_to_update_section` and `access_to_campaign_data` | Update › CPC's write of account data, as the spend ledger ([Reports](11-reports.md)) |
 | `/system/version`, `/db-stats`, `/cron`, `/errors`, `/dataengine`, `/metrics`, and the rest of Account › Settings (`/system/info`, `/login-log`, `/retention`, `/isp-lookup`), and `/system/traffic-source-owners` (its repair also asks for a user who may act on both users, as Account › Users does) | Admin, and `access_to_settings` | Account › Settings |
 | The Setup code and an account's pixels, reads included: `GET /landing-pages/{id}/code`, `POST /landing-pages/{id}/check`, `GET /conversions/postback-code`, `/ppc-accounts/{id}/pixels` | `access_to_setup_section` | Get LP Code, Postback / Pixel, Traffic Sources ([Setup](27-setup.md)) |
 | A traffic source's custom variables, reads included: `/ppc-networks/{id}/variables` | `remove_traffic_source` and `access_to_setup_section` | Traffic Sources' variables dialog, shown only to a role with both |
@@ -250,7 +286,8 @@ redirector's rules) when they build a body from another record.
 
 | Header | Direction | Description |
 | ------ | --------- | ----------- |
-| `Authorization: Bearer <key>` | Request | Required for authenticated endpoints. |
+| `Authorization: Bearer <key>` | Request | Required for authenticated endpoints, except from a signed-in session on the same origin. |
+| `X-P202-CSRF: <token>` | Request | Required on every method but GET and HEAD from a signed-in session: the session's token, which `GET /me` answers as `auth.csrf_token`. |
 | `X-P202-API-Version` | Request | Optional version negotiation; defaults to `v3` if omitted. |
 | `X-P202-API-Version-Resolved: v3` | Response | Always present; reports the resolved API version. |
 | `Idempotency-Key: <string>` | Request | Required for bulk-upsert operations. Optional on single POST creates (CRUD entities, conversions, rotators + rules, attribution models + exports, users): a retry of the same request replays the recorded response (`idempotent_replay: true` in the body) instead of creating a duplicate. A key is scoped to the caller and identifies one request, so reusing it for anything else — a changed body, or a different endpoint — is refused with `422`; mint a new key for a different create. A retry sent while the first request is still running gets `409`; if the first request died outright without recording a response, whether it created the record is unknown, so the key is spent — later retries get `409` telling you to check state and use a new key rather than risking a duplicate. Not honored on API-key creation (secret responses are never stored) or LTV writes (they have their own upsert/dedup semantics). |
@@ -408,15 +445,26 @@ The envelope fields below (full `pagination` metadata, and `version`/`etag` on s
 ```json
 {
   "data": [ { ... }, { ... } ],
+  "truncated": true,
   "pagination": {
     "total": 142,
     "limit": 50,
     "offset": 0,
-    "cursor": null,
-    "cursor_expires_at": null
+    "cursor": "<opaque: the next page>",
+    "cursor_expires_at": 1795497200
   }
 }
 ```
+
+Every endpoint that takes `offset` answers `truncated`, the list endpoints
+and the paged reports alike: `true` when rows remain after the page, `false`
+on the last page, including a page of exactly the rows that remain. Read on
+with `offset` plus `limit` (or the `cursor`, which is handed out exactly when
+`truncated` is `true`) until it is `false`, and check it before summing or
+ranking the rows of one page. The server reads one row past the page to know;
+`total` is a separate count, which rows written or removed between two pages
+can make disagree with them. Servers from before `truncated` was added say
+nothing about the rows after a page.
 
 ### Filtering a List
 
@@ -496,14 +544,25 @@ Empty response body.
   "error": true,
   "message": "Descriptive error message",
   "status": 422,
+  "code": "validation_failed",
   "field_errors": {
     "field_name": "Validation message"
   }
 }
 ```
 
+Every `4xx` and `5xx` carries `code`, a stable name for what went wrong:
+`version_conflict` for an update made on an older read, `name_taken` when
+another record has the name, `idempotency_key_reused`, `upgrade_pending` when
+the database is behind the code, and so on. A program decides on `code`, never
+on `message`, whose wording can change. The list, with each code's status and
+meaning, is the Errors section of `docs/openapi.yaml` (the `Error` schema's
+`code` enum). Codes are only ever added; treat one you do not know as the
+generic code of its status (`conflict` for a 409, `server_error` for a 500).
+
 A `403` for the key's scope adds `code`, `required_scope`, `key_scope`,
-`key_source`, `remedy` and, for an AI connection, `connect_access`
+`key_source`, `remedy` and, for an AI connection, `connect_access` and
+`connect_customer_records`
 ([A key without the scope](#a-key-without-the-scope)).
 
 ## Status Codes
@@ -676,7 +735,10 @@ checked: put it where only the server's user can write.
 | Update | Past clicks' CPC, mark/delete/reset subids, revenue report upload (with `?dry_run=1`) | [Update](26-update.md) |
 | Setup | Landing-page code, conversion pixels and postback URLs, a traffic source's custom variables, an account's pixels | [Setup](27-setup.md) |
 | Reports | Summary, breakdown, timeseries, daypart, weekpart | [Reports](11-reports.md) |
+| Review Plans | Saved report checks with action points, run on a schedule and on request (delete with `?dry_run=1`) | [Review Plans](32-review-plans.md) |
+| Learning | Settings learned from the account's own data, used only where they beat the expert default on past results: list, refresh, hold, release | [Learning](33-learning.md) |
 | Spend Ledger | What each ad platform billed per ad per hour: write (with `?dry_run=1`) and read | [Spend Ledger](29-spend-ledger.md) |
+| Maxx | The landing page optimizer's sites and experiments: create, edit, publish, pause, read stats (with `?dry_run=1`) | [Maxx](31-maxx.md) |
 | Rotators | CRUD + nested rules, criteria, redirects | [Rotators](12-rotators.md) |
 | Attribution | Models, snapshots, exports | [Attribution](13-attribution.md) |
 | LTV | Customers, revenue, subscriptions, products, custom fields, companies, webhooks; LTV reads (summary, cohorts, MRR, predict, ABM) | [LTV](20-ltv.md) |
@@ -686,6 +748,8 @@ checked: put it where only the server's user can write.
 | System | Health, version, cron, errors, metrics, db-stats | [System](15-system.md) |
 | Sync | Jobs, planning, change feed, audit | [Sync](16-sync.md) |
 | Capabilities | Version and feature discovery | [Capabilities](17-capabilities.md) |
+| Me | Who is signed in: user, account, roles, permissions and flags, switches, install version | [Me](30-me.md) |
+| AI agent limits | Spend caps, step limits, approval rules, kill switch and log for the writes an AI agent makes with a key; a check before a change made elsewhere | [AI agent limits](32-agent-guard.md) |
 
 ## Discovery Endpoints (No Auth Required)
 

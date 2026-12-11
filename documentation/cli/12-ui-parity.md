@@ -35,6 +35,7 @@ record links only to the caller's own records
 | Campaigns | `/campaigns` (+ `attribution_model_id`, `app_registration_id`) | `p202 campaign …`, `campaign clone`, `campaign check-urls`, `campaign replace-url` | ✅ |
 | Landing Pages | `/landing-pages` | `p202 landing-page …` | ✅ |
 | Text Ads | `/text-ads` | `p202 text-ad …` | ✅ |
+| Check Ad Copy | `POST /text-ads/check-copy` | `p202 text-ad check-copy` | ✅ |
 | Redirector: redirectors, rules, criteria | `/rotators`, `/rotators/{id}/rules` (`PUT` saves the whole set, in order, as the page does) | `p202 rotator …`, `rotator set-rules`, `rotator rule-create/update/delete`, `rotator criteria-values`, `rotator test`, `rotator trace` | ◐ criteria values that come from a hosted list for some types; the auto-monetizer is set on the page only |
 | Mobile Apps (incl. goals, SKAN encodings, integrity) | `/apps/…`, `/goals/…` | `p202 app …`, `p202 goal …` | ✅ |
 | Get LP Code | `GET /landing-pages/{id}/code` (`?offers=campaign:12,rotator:3` for an advanced page) | `p202 landing-page code <id>` (`--offer`) | ✅ |
@@ -52,8 +53,13 @@ record links only to the caller's own records
 | Campaign Overview | `/reports/summary`, `/reports/breakdown?breakdown=campaign` | `p202 report summary`, `report breakdown`, `p202 dashboard` | ✅ |
 | Breakdown Analysis | `/reports/timeseries`, `/reports/breakdown` | `p202 report timeseries`, `report breakdown` | ✅ |
 | Day Parting / Week Parting | `/reports/daypart`, `/reports/weekpart` | `p202 report daypart`, `report weekpart` | ✅ |
+| Analyze › Bot Clicks | `/reports/bot-clicks` | `p202 report bot-clicks` (`--print request\|exclusions\|placement-exclusions` for the texts to copy) | ✅ |
+| Analyze › Hour by Day | `/reports/hour-by-day` | `p202 report hour-by-day` (`--paste google\|microsoft\|meta` for the schedules) | ✅ |
 | Group Overview (up to four groupings, nested, with subtotals) | `GET /reports/groups?by=…` | `p202 report groups --by …` | ✅ |
+| Channel Mix (what each traffic source's spend adds to total sales, and the budget move to make) | `GET /reports/channel-mix` | `p202 report channel-mix` (`--weekly`) | ✅ |
+| Pacing (this month's spend against a budget and a target cost per sale, and the daily budget to set) | `GET /reports/pacing` | `p202 report pacing` (`--schedule`) | ✅ |
 | Group Overview's Match method level (conversions by how their click was found) | `GET /conversions/match-methods`, `GET /conversions?match_method=…` | `p202 conversion match-methods`, `conversion list --match-method …` | ≈ by campaign and conversion time; the page splits by click time, with each group's clicks and cost |
+| Late Sales (sales still to come for the recent days, by day and by traffic source) | `GET /reports/late-sales` | `p202 report late-sales` (`--by-source`) | ✅ |
 | Rotator breakdown | `GET /rotators/{id}/stats` | `p202 rotator stats` | ✅ each rule by the rule the click matched, offer-rotator clicks included, as the page counts them |
 
 ## Analyze
@@ -63,6 +69,10 @@ record links only to the caller's own records
 | Keywords, Text Ads, Countries, Cities, Regions, ISP/Carrier, Landing Pages, Devices, Browsers, Platforms | `/reports/breakdown?breakdown=…` | `p202 report breakdown --breakdown …`, `p202 analytics --group-by …` | ✅ |
 | Referers, IPs, Custom Variables (`c1`–`c4`, UTM), device type, rotator and rule | `/reports/breakdown?breakdown=referer\|referer_url\|ip\|c1…c4\|utm_*\|device_type\|rotator\|rotator_rule` | `p202 report breakdown --breakdown …` | ✅ |
 | Analyze › Publishers (what each publisher's links did) | `/reports/breakdown?breakdown=publisher`, `/reports/groups?by=publisher,publisher_link,campaign`, `publisher_id` on every `/reports/*` | `p202 report breakdown --breakdown publisher`, `p202 report groups --by publisher,publisher_link,campaign`, `--publisher-id` | ✅ |
+| Analyze › Geo Confidence (how sure each country's, region's or city's results are, and what to scale, pull back or exclude) | `/reports/geo` | `p202 report geo`, connector `report_geo` | ✅ |
+| Analyze › Ad Fatigue (which ads are wearing out, how sure, and when to have a new one live) | `/reports/fatigue` | `p202 report fatigue` | ✅ |
+| Analyze › Client Report (a range written up for a client: what happened, why, what next; copy, download, print) | `GET /reports/client` (`html=1` for the document) | `p202 report client` (`--html`) | ✅ |
+| Analyze › Account Health (a Google Ads export checked for waste and setup problems) | `POST /reports/account-health` | `p202 report account-health --file export.csv [--ppc-network-id 3]` | ✅ |
 | The pages' filters (text ad, region, ISP, browser, platform, device type, keyword, IP, referer, "show") and periods | every `/reports/*` | every `p202 report …` command | ✅ |
 | Customer LTV (customers, companies, subscriptions, products, fields, webhooks, integrations, merges) | `/ltv/…` | `p202 ltv …` | ✅ |
 | Mobile Apps | `/apps/report`, `/apps/postbacks` | `p202 app report`, `app postbacks` | ✅ |
@@ -95,6 +105,7 @@ Every Update write previews with `?dry_run=1` (`--dry-run`).
 | Personal Settings: profile, password, time zone, currency, report and privacy preferences | `/users/{id}`, `/users/{id}/preferences` | `p202 user update`, `p202 user prefs get/update` | ✅ |
 | Personal Settings: Click filtering (the checks, the repeat window, the address list, testing an address) | `/users/{id}/click-filter` | `p202 click-filter get/set/list/test` | ✅ |
 | Personal Settings: REST API keys | `/users/{id}/api-keys` | `p202 user apikey create/list/rotate/delete`, `p202 whoami` | ✅ |
+| Account › AI agent limits (on or off, mode, caps, steps, approvals, kill switch, recent decisions) | `/agent-guard`, `/agent-guard/kill`, `/agent-guard/reset`, `/agent-guard/log` | `p202 agent-guard show/set/kill/reset/log`; `agent-guard check` (`POST /agent-guard/check`) has no page | ✅ |
 | Personal Settings: the my.tracking202.com customer key, LPO pairing | — | — | — hosted service |
 | Settings: versions, cron, DataEngine, memcache, database size | `/system/info`, `/system/cron`, `/system/dataengine`, `/system/db-stats`, `/system/metrics` | `p202 system info`, `system cron`, `system dataengine`, `system db-stats`, `system metrics` | ✅ |
 | Settings: login log | `/system/login-log` | `p202 system login-log` | ✅ |
@@ -109,6 +120,8 @@ Every Update write previews with `?dry_run=1` (`--dry-run`).
 | 3rd Party API Integrations: DNI networks | — | — | — hosted service |
 | Attribution: models, reports, journeys, exports | `/attribution/…` | `p202 attribution …` | ✅ |
 | User Management: users, roles, keys | `/users`, `/users/{id}/roles`, `/users/{id}/api-keys` | `p202 user …`, `user role …`, `user apikey …` | ✅ |
+| AI Skills: the media buyer skills for your settings, their ZIPs, checking a SKILL.md | `/reports/skills`, `/reports/skills/{id}`, `/reports/skills/check` | `p202 skill list/show/install/check` | ◐ the ZIPs for claude.ai are the page's; `p202 skill install` writes the folders Claude Code reads |
+| What Prosper202 Learned: each learned setting, its evidence, Check now, Use expert default / Use learned | `/learning`, `/learning/refresh`, `/learning/hold`, `/learning/release` | `p202 learning list/refresh/hold/release` | ✅ |
 | 1-click upgrade | — | — | ✗ run the upgrade from the page; `p202 system info` says when one is needed |
 | GeoIP database: MaxMind account, refresh now | — | — | ✗ set up and run in Settings › GeoIP database; `p202 system info` reads its age and how the last refresh ended (`geoip_database`, `geoip_refresh`) |
 | ClickServers, VIP Perks, App Store, Hot Deals, TV202, Help | — | — | — hosted services and content |

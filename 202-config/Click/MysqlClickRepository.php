@@ -120,6 +120,8 @@ final class MysqlClickRepository implements ClickRepositoryInterface
         });
         $this->recordFilterReason($click);
         $this->recordPublisher($click);
+        $this->recordRequestFlags($click);
+        $this->recordLastSeen($click);
         $this->link($click);
     }
 
@@ -247,6 +249,7 @@ final class MysqlClickRepository implements ClickRepositoryInterface
                 ]
             );
         });
+        $this->recordLastSeen($click);
         $this->link($click);
     }
 
@@ -417,6 +420,72 @@ final class MysqlClickRepository implements ClickRepositoryInterface
                         [$ids['keyword'], $clickId]
                     );
                 }
+
+                return true;
+            }
+        );
+    }
+
+    /**
+     * The click tables purgeAccount() deletes a purged account's rows from:
+     * what a visitor's browser told the page, not the click itself.
+     * UserDataPurge's preview lists them.
+     */
+    public const ACCOUNT_PURGED_TABLES = [TableRegistry::CLICK_OPENAI_REFS];
+
+    /**
+     * Delete the account's rows of ACCOUNT_PURGED_TABLES, joined to its
+     * clicks, inside UserDataPurge's transaction.
+     */
+    public function purgeAccount(int $userId): void
+    {
+        $this->write(
+            'DELETE r FROM `' . TableRegistry::CLICK_OPENAI_REFS . '` AS r'
+                . ' JOIN 202_clicks AS c ON c.click_id = r.click_id WHERE c.user_id = ?',
+            'i',
+            [$userId]
+        );
+    }
+
+    /**
+     * A landing page's ChatGPT Ads pixel browser reference (OpenAiBrowserRef):
+     * $obref stored for the click, or with null the stored one removed (the
+     * visitor withdrew consent on the page), under the click's lock and only
+     * while every row of it is the account's and its latest visit is on
+     * $landingPageId, as recordPageValues() asks. False when refused.
+     */
+    public function recordOpenAiRef(int $userId, int $clickId, int $landingPageId, ?string $obref, int $now): bool
+    {
+        return (new MysqlConversionLedger($this->conn))->clickTransaction(
+            $clickId,
+            $userId,
+            function (?array $locked) use ($userId, $clickId, $landingPageId, $obref, $now): bool {
+                if ($locked === null || $this->accountsClickFirstTime($userId, $clickId) === null) {
+                    return false;
+                }
+                $stmt = $this->conn->prepareWrite('SELECT c.landing_page_id FROM ' . LatestVisit::of('?') . ' AS c');
+                $this->conn->bind($stmt, 'i', [$clickId]);
+                $latest = $this->conn->fetchOne($stmt);
+                if ($latest === null || self::intColumn($latest, 'landing_page_id') !== $landingPageId) {
+                    return false;
+                }
+                if ($obref === null) {
+                    $this->write(
+                        'DELETE r FROM 202_click_openai_refs AS r'
+                            . ' JOIN 202_clicks AS c ON c.click_id = r.click_id AND c.user_id = ?'
+                            . ' WHERE r.click_id = ? AND ' . LatestVisit::isLatest('c'),
+                        'ii',
+                        [$userId, $clickId]
+                    );
+
+                    return true;
+                }
+                $this->write(
+                    'INSERT INTO 202_click_openai_refs (click_id, obref, recorded_at) VALUES (?, ?, ?)'
+                        . ' ON DUPLICATE KEY UPDATE obref = VALUES(obref), recorded_at = VALUES(recorded_at)',
+                    'isi',
+                    [$clickId, $obref, max(0, $now)]
+                );
 
                 return true;
             }
@@ -1215,6 +1284,70 @@ final class MysqlClickRepository implements ClickRepositoryInterface
     }
 
     /**
+     * The request headers bot checks read (RequestHeaderFlags), written as the
+     * publisher is: after the click commits, a failure logged and never the
+     * click's. Until the 1.9.81 upgrade makes the table, nothing is written.
+     * A re-click keeps its first visit's.
+     */
+    private function recordRequestFlags(ClickRecord $click): void
+    {
+        $flags = $click->requestFlags;
+        if ($flags === null) {
+            return;
+        }
+        try {
+            $this->write(
+                'INSERT INTO 202_click_request_flags (click_id, entry, http_version, fetch_dest,'
+                    . ' fetch_mode, fetch_site, ch_platform, chrome_major, flags, requested_with)'
+                    . ' VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                'iiiiiiiiis',
+                [
+                    $click->clickId, $flags->entry, $flags->httpVersion, $flags->fetchDest, $flags->fetchMode,
+                    $flags->fetchSite, $flags->chPlatform, $flags->chromeMajor, $flags->flags, $flags->requestedWith,
+                ]
+            );
+        } catch (\Throwable $e) {
+            if (self::requestFlagsTableMissing($e)) {
+                return;
+            }
+            error_log('Prosper202 request flags: click ' . $click->clickId . '\'s request headers were not recorded: '
+                . $e->getMessage());
+        }
+    }
+
+    private static function requestFlagsTableMissing(\Throwable $e): bool
+    {
+        for ($current = $e; $current !== null; $current = $current->getPrevious()) {
+            if (
+                Connection::isMysqlError($current, 1146, '')
+                && str_contains($current->getMessage(), TableRegistry::CLICK_REQUEST_FLAGS)
+            ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * When the click's landing page last had a click (LandingPageLastSeen),
+     * written as the filter reason is: after the click commits, a failure
+     * logged and never the click's.
+     */
+    private function recordLastSeen(ClickRecord $click): void
+    {
+        if ($click->landingPageId < 1) {
+            return;
+        }
+        try {
+            (new LandingPageLastSeen($this->conn))->stamp($click->userId, $click->landingPageId, $click->clickTime);
+        } catch (\Throwable $e) {
+            error_log('Prosper202 landing page last seen: click ' . $click->clickId . '\'s landing page ('
+                . $click->landingPageId . ') was not noted as seen: ' . $e->getMessage());
+        }
+    }
+
+    /**
      * Linking runs in its own transaction once the click is committed: a
      * failure there is logged by ClickIdentity and never costs the click.
      */
@@ -1245,7 +1378,7 @@ final class MysqlClickRepository implements ClickRepositoryInterface
         return [$click->clickId, $click->clickIdPublic, $click->clickCloaking, $click->clickIn, $click->clickOut];
     }
 
-    /** @param list<int|string> $values */
+    /** @param list<int|string|null> $values null binds SQL NULL */
     private function write(string $sql, string $types, array $values): void
     {
         $stmt = $this->conn->prepareWrite($sql);

@@ -6,6 +6,8 @@ namespace Prosper202\User;
 
 use Api\V3\Apps\AppDataPurge;
 use Prosper202\Attribution\ExportFiles;
+use Prosper202\Click\MysqlClickRepository;
+use Prosper202\Click\PublisherCredit;
 use Prosper202\Database\Connection;
 
 /**
@@ -27,7 +29,8 @@ use Prosper202\Database\Connection;
  *  - the identity graph (PR 2) is deleted: the account's hashing and linking
  *    keys, its visitors, signals and merges, and the per-click observations
  *    and visitor keys of the user's clicks — the links that say which
- *    clicks were one person;
+ *    clicks were one person — and the ChatGPT Ads pixel's browser
+ *    references their landing pages sent;
  *  - app measurement is purged by AppDataPurge: registrations, SKAN
  *    encodings and Android installs deleted, postbacks released to
  *    unclaimed, the campaigns linked to the registrations unlinked;
@@ -118,8 +121,8 @@ final class UserDataPurge
      * The LTV state (LtvTables): customers and their CRM fields, aliases,
      * companies, the revenue ledger and its line items, products,
      * subscriptions, the integrations and webhooks (with their signing
-     * secrets) and their deliveries, and the personalization and offer
-     * state. Every table carries user_id, so each goes by it; children
+     * secrets) and their deliveries, the personalization and offer
+     * state, and the payback model fitted from them. Every table carries user_id, so each goes by it; children
      * before the rows they name. Every LtvTables table has a statement here;
      * UserDeletionPurgeTest holds the two lists equal.
      */
@@ -140,6 +143,7 @@ final class UserDataPurge
         'DELETE FROM 202_customers WHERE user_id = ?',
         'DELETE FROM 202_companies WHERE user_id = ?',
         'DELETE FROM 202_products WHERE user_id = ?',
+        'DELETE FROM 202_payback_learning WHERE user_id = ?',
     ];
 
     /**
@@ -157,13 +161,15 @@ final class UserDataPurge
         'DELETE FROM 202_shopify_refund_transactions WHERE user_id = ?',
     ];
 
-    /** Queued traffic-source postbacks, where corrections to them would go, the destinations and their deliveries, and the ad platform connections: a deleted account's never go out. */
+    /** Queued traffic-source postbacks, where corrections to them would go, the destinations and their deliveries, the ad platform connections and queued Slack notices: a deleted account's never go out. */
     private const NOTIFICATION_STATEMENTS = [
         'DELETE FROM 202_notification_pending WHERE user_id = ?',
         'DELETE FROM 202_notification_correction_urls WHERE user_id = ?',
         'DELETE FROM 202_destination_deliveries WHERE user_id = ?',
         'DELETE FROM 202_destinations WHERE user_id = ?',
         'DELETE FROM 202_ad_connections WHERE user_id = ?',
+        // Slack notices still waiting: they would go to the account's webhook.
+        'DELETE FROM 202_slack_notices WHERE user_id = ?',
     ];
 
     /** Taken first in the delete's transaction: see deleteUser(). */
@@ -181,6 +187,9 @@ final class UserDataPurge
         'DELETE FROM 202_offline_conversion_feeds WHERE user_id = ?',
         // The postback token and whether postbacks must carry it.
         'DELETE FROM 202_postback_auth WHERE user_id = ?',
+        // The integration secrets the account stored (IntegrationSecretStore), and their changes.
+        'DELETE FROM 202_integration_secrets WHERE user_id = ?',
+        'DELETE FROM 202_integration_secret_events WHERE user_id = ?',
         // The click filter's settings and address list (the clicks' reasons stay with the clicks).
         'DELETE FROM 202_click_filter_entries WHERE user_id = ?',
         'DELETE FROM 202_click_filter_settings WHERE user_id = ?',
@@ -191,9 +200,37 @@ final class UserDataPurge
         'DELETE FROM 202_alert_settings WHERE user_id = ?',
         'DELETE FROM 202_alert_state WHERE user_id = ?',
         'DELETE FROM 202_alert_log WHERE user_id = ?',
+        // The AI agent limits and the log of what they decided.
+        'DELETE FROM 202_agent_guard WHERE user_id = ?',
+        'DELETE FROM 202_agent_guard_log WHERE user_id = ?',
+        // Review plans: the checks that would otherwise run on the account's
+        // behalf every hour, and what they found.
+        'DELETE FROM 202_review_plan_runs WHERE user_id = ?',
+        'DELETE FROM 202_review_plan_checks WHERE user_id = ?',
+        'DELETE FROM 202_review_plans WHERE user_id = ?',
+        // Shared benchmarks: the switches, group and contributor id, and
+        // the record of what was sent. The deletes stay: deleteUser() queues
+        // one for the service first (DeletedUserBenchmarks), retried and its
+        // receipt kept after the account is gone.
+        'DELETE FROM 202_benchmark_reads WHERE user_id = ?',
+        "DELETE FROM 202_benchmark_sends WHERE user_id = ? AND kind = 'contribute'",
+        'DELETE FROM 202_benchmark_tools WHERE user_id = ?',
+        'DELETE FROM 202_benchmark_settings WHERE user_id = ?',
+        'DELETE FROM 202_benchmark_source_kinds WHERE user_id = ?',
+        // What the account's fatigue history taught its fatigue report.
+        'DELETE FROM 202_fatigue_learning WHERE user_id = ?',
+        // Values learned from the account's data, and their changes.
+        'DELETE FROM 202_learned_setting_history WHERE user_id = ?',
+        'DELETE FROM 202_learned_settings WHERE user_id = ?',
         // Each change of the account's currency.
         'DELETE FROM 202_currency_changes WHERE user_id = ?',
+        // The publishers the account's links credit (the accounts whose
+        // links credit the user lose their grants by removeGrantsOfUser()).
+        'DELETE FROM 202_publisher_grants WHERE user_id = ?',
     ];
+
+    /** The accounts whose links credit the user, read under lock. */
+    public const GRANTING_OWNERS = 'SELECT user_id FROM 202_publisher_grants WHERE publisher_user_id = ? FOR UPDATE';
 
     /**
      * Every purge statement, in the order deleteUser() runs them.
@@ -221,8 +258,9 @@ final class UserDataPurge
 
     /**
      * What deleteUser() does, table by table, for a delete preview
-     * (`DELETE /users/{id}?dry_run=1`). Read from the same statement lists
-     * and AppDataPurge::TABLE_ACTIONS that the delete runs, so the preview
+     * (`DELETE /users/{id}?dry_run=1`). Read from the same statement lists,
+     * MysqlClickRepository::ACCOUNT_PURGED_TABLES and
+     * AppDataPurge::TABLE_ACTIONS that the delete runs, so the preview
      * cannot promise a different cascade from the one that happens.
      *
      * @return list<array{resource: string, action: string, where: string}>
@@ -236,6 +274,14 @@ final class UserDataPurge
             }
             $cascade[] = ['resource' => $m[1], 'action' => 'delete', 'where' => 'belongs to user ' . $userId];
         }
+        foreach (MysqlClickRepository::ACCOUNT_PURGED_TABLES as $table) {
+            $cascade[] = ['resource' => $table, 'action' => 'delete', 'where' => 'joined to a click of user ' . $userId];
+        }
+        $cascade[] = [
+            'resource' => '202_publisher_grants',
+            'action' => 'delete',
+            'where' => 'another account\'s links credit user ' . $userId,
+        ];
         $cascade[] = [
             'resource' => 'attribution export files',
             'action' => 'removed from disk once the delete commits',
@@ -253,6 +299,11 @@ final class UserDataPurge
         foreach (AppDataPurge::LINK_ACTIONS as $table => $action) {
             $cascade[] = ['resource' => $table, 'action' => $action, 'where' => 'names a registration of user ' . $userId];
         }
+        $cascade[] = [
+            'resource' => '202_benchmark_sends',
+            'action' => 'a delete of everything shared with the benchmarks service queued first (DeletedUserBenchmarks); the deletes and their receipts kept',
+            'where' => 'the contributor id of user ' . $userId,
+        ];
         $cascade[] = ['resource' => '202_users', 'action' => 'soft delete (user_deleted = 1)', 'where' => 'user_id = ' . $userId];
 
         return $cascade;
@@ -282,7 +333,8 @@ final class UserDataPurge
         }
 
         try {
-            [$exportFileNames, $unlinked] = (new Connection($this->db))->transaction(function () use ($userId): array {
+            $conn = new Connection($this->db);
+            [$exportFileNames, $unlinked] = $conn->transaction(function () use ($userId, $conn): array {
                 // The user row is locked first, before anything is purged. The
                 // attribution worker reads user_deleted with a shared lock on
                 // that row before it writes a conversion's journey and credits,
@@ -295,9 +347,14 @@ final class UserDataPurge
                 $this->run(self::LOCK_USER, $userId);
                 // Read inside the transaction, before the rows that hold them go.
                 $exportFileNames = $this->exportFileNames($userId);
+                // What the account shared goes from the benchmarks service too.
+                \Prosper202\Benchmarks\DeletedUserBenchmarks::queueDelete($conn, $userId, time());
                 foreach (self::statements() as $sql) {
                     $this->run($sql, $userId);
                 }
+                $this->removeGrantsOfUser($conn, $userId);
+                // The clicks' browser references, by the click writer (ClickRowsWrittenOnlyByTheWriterTest).
+                (new MysqlClickRepository($conn))->purgeAccount($userId);
                 $unlinked = (new AppDataPurge($this->db))->purgeUser($userId);
                 // Every open session of the user ends with the delete
                 // (SessionGeneration), so a row restored by hand stays signed out.
@@ -345,6 +402,20 @@ final class UserDataPurge
             } catch (\Throwable $e) {
                 error_log('UserDataPurge: an attribution export file of deleted user ' . $userId . ' was not removed: ' . $e->getMessage());
             }
+        }
+    }
+
+    /**
+     * Each grant another account's links hold for the user, removed by its
+     * owner and the user, as Get Links removes one.
+     */
+    private function removeGrantsOfUser(Connection $conn, int $userId): void
+    {
+        $stmt = $conn->prepareWrite(self::GRANTING_OWNERS);
+        $conn->bind($stmt, 'i', [$userId]);
+        $grants = new PublisherCredit($conn);
+        foreach ($conn->fetchAll($stmt) as $row) {
+            $grants->revoke((int) $row['user_id'], $userId);
         }
     }
 

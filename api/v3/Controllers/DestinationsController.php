@@ -7,6 +7,7 @@ namespace Api\V3\Controllers;
 use Api\V3\Exception\NotFoundException;
 use Api\V3\Exception\UpstreamUnavailableException;
 use Api\V3\Exception\ValidationException;
+use Api\V3\Support\PageRows;
 use Api\V3\Support\PayloadKeys;
 use Prosper202\AdPlatforms\AdConnectionInputException;
 use Prosper202\AdPlatforms\AdConnectionStore;
@@ -15,6 +16,8 @@ use Prosper202\AdPlatforms\OpenAiAds\AdvertiserApi;
 use Prosper202\AdPlatforms\OpenAiAds\OpenAiAdsConnections;
 use Prosper202\AdPlatforms\OpenAiAds\OpenAiAdsTestEvent;
 use Prosper202\Database\Connection;
+use Prosper202\Destinations\Capi\HashMatch;
+use Prosper202\Destinations\Capi\PayloadCheck;
 use Prosper202\Destinations\DestinationInputException;
 use Prosper202\Destinations\DestinationQueue;
 use Prosper202\Destinations\DestinationStore;
@@ -367,7 +370,7 @@ final class DestinationsController
         $data = [];
         foreach (
             $this->rows('SELECT delivery_id, conv_id, kind, status, attempts, next_attempt_at, last_status_code, last_error, summary, created_at, sent_at'
-            . $sql . ' ORDER BY delivery_id DESC LIMIT ? OFFSET ?', $types . 'ii', [...$binds, $limit, $offset]) as $row
+            . $sql . ' ORDER BY delivery_id DESC LIMIT ? OFFSET ?', $types . 'ii', [...$binds, PageRows::fetchLimit($limit), $offset]) as $row
         ) {
             foreach (['delivery_id', 'conv_id', 'attempts', 'next_attempt_at', 'last_status_code', 'created_at', 'sent_at'] as $int) {
                 $row[$int] = $row[$int] === null ? null : (int) $row[$int];
@@ -375,8 +378,78 @@ final class DestinationsController
             $row['summary'] = $row['summary'] === null ? null : json_decode((string) $row['summary'], true);
             $data[] = $row;
         }
+        [$data, $truncated] = PageRows::cut($data, $limit);
 
-        return ['data' => $data, 'pagination' => ['total' => $total, 'limit' => $limit, 'offset' => $offset], 'meta' => ['summary' => $summary]];
+        return ['data' => $data, 'truncated' => $truncated, 'pagination' => ['total' => $total, 'limit' => $limit, 'offset' => $offset], 'meta' => ['summary' => $summary]];
+    }
+
+    /**
+     * A conversion payload someone sends an ad platform themselves (Meta,
+     * TikTok, Google, Google Ads or LinkedIn), read the way the platform
+     * would: what would get it rejected and what to fix. Nothing is stored
+     * or sent. `payload` is the request body as text (a curl command or a
+     * POST line before it is skipped) or as JSON.
+     *
+     * @param array<string, mixed> $payload
+     */
+    public function payloadCheck(array $payload, int $now): array
+    {
+        PayloadKeys::refuseUnknown($payload, ['payload'], 'a payload check');
+        $value = $payload['payload'] ?? null;
+        if (is_array($value)) {
+            $value = json_encode($value, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION);
+            if ($value === false) {
+                throw new ValidationException('Validation failed', ['payload' => 'The payload could not be read back as JSON: ' . json_last_error_msg() . '.']);
+            }
+        }
+        if (!is_string($value)) {
+            throw new ValidationException('Validation failed', ['payload' => 'Required: the request body you send the platform, as text or as JSON.']);
+        }
+        if (strlen($value) > PayloadCheck::MAX_BYTES) {
+            throw new ValidationException('Validation failed', ['payload' => 'At most ' . PayloadCheck::MAX_BYTES . ' bytes; send one request body.']);
+        }
+
+        return ['data' => PayloadCheck::report($value, (float) $now * 1000)];
+    }
+
+    /**
+     * Which platform's clean-up of an email address or phone number gives a
+     * SHA-256 hash someone sent, or with no hash each platform's version and
+     * its hash. Nothing is stored or sent.
+     *
+     * @param array<string, mixed> $payload
+     */
+    public function hashMatch(array $payload): array
+    {
+        PayloadKeys::refuseUnknown($payload, ['value', 'hash', 'calling_code'], 'a hash match');
+        $errors = [];
+        foreach (['value' => true, 'hash' => false, 'calling_code' => false] as $key => $required) {
+            if (array_key_exists($key, $payload) ? !is_string($payload[$key]) : $required) {
+                $errors[$key] = match ($key) {
+                    'value' => 'Required: the email address or phone number, as text.',
+                    'hash' => 'The SHA-256 hash to compare, as text (64 characters, 0-9 and a-f), or leave it out to list each version.',
+                    default => 'The calling code for a phone number written without one, as text ("1", "44"), or leave it out.',
+                };
+            }
+        }
+        $code = $payload['calling_code'] ?? '';
+        if ($errors === [] && preg_match('/\A\+?[0-9]{0,4}\z/D', trim((string) $code)) !== 1) {
+            $errors['calling_code'] = 'Digits, one to four ("1", "44"), with or without a +.';
+        }
+        if ($errors !== []) {
+            throw new ValidationException('Validation failed', $errors);
+        }
+        if (strlen((string) $payload['value']) > 320) {
+            $errors['value'] = 'One email address (at most 320 characters) or phone number.';
+        }
+        if (strlen((string) ($payload['hash'] ?? '')) > 200) {
+            $errors['hash'] = 'One hash, at most 200 characters (a SHA-256 hash is 64).';
+        }
+        if ($errors !== []) {
+            throw new ValidationException('Validation failed', $errors);
+        }
+
+        return ['data' => HashMatch::match((string) $payload['value'], (string) $code, (string) ($payload['hash'] ?? ''))];
     }
 
     /**

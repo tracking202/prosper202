@@ -35,6 +35,7 @@ final class TableRegistry
     public const string USERS_PREF = '202_users_pref';
     public const string USERS_LOG = '202_users_log';
     public const string USER_ROLE = '202_user_role';
+    public const string PUBLISHER_GRANTS = '202_publisher_grants';
     public const string ROLES = '202_roles';
     public const string PERMISSIONS = '202_permissions';
     public const string ROLE_PERMISSION = '202_role_permission';
@@ -63,6 +64,10 @@ final class TableRegistry
     public const string CLICKS_TOTAL = '202_clicks_total';
     public const string CLICK_LATEST_VISITS = '202_click_latest_visits';
     public const string CLICK_CONSENT_REFUSALS = '202_click_consent_refusals';
+    public const string CLICK_OPENAI_REFS = '202_click_openai_refs';
+    public const string CLICK_REQUEST_FLAGS = '202_click_request_flags';
+    public const string CONSENT_RECORDS = '202_consent_records';
+    public const string CONSENT_NOTICES = '202_consent_notices';
     public const string PURLINK_EXIT_ORDER = '202_purlink_exit_order';
     public const string PURLINK_PIXEL_FIRES = '202_purlink_pixel_fires';
     public const string RECLICK_BACKFILL = '202_reclick_backfill';
@@ -99,7 +104,10 @@ final class TableRegistry
     public const string PPC_ACCOUNT_PIXELS = '202_ppc_account_pixels';
     public const string LANDING_PAGES = '202_landing_pages';
     public const string LANDING_PAGE_CHECKS = '202_landing_page_checks';
+    public const string LANDING_PAGE_LAST_SEEN = '202_landing_page_last_seen';
+    public const string LANDING_PAGE_SPLIT_TESTS = '202_landing_page_split_tests';
     public const string TEXT_ADS = '202_text_ads';
+    public const string CAMPAIGN_ECONOMICS = '202_campaign_economics';
 
     // Attribution tables
     public const string ATTRIBUTION_MODELS = '202_attribution_models';
@@ -121,6 +129,7 @@ final class TableRegistry
     public const string CONVERSION_UPLOADS = '202_conversion_uploads';
     public const string NOTIFICATION_PENDING = '202_notification_pending';
     public const string NOTIFICATION_CORRECTION_URLS = '202_notification_correction_urls';
+    public const string SLACK_NOTICES = '202_slack_notices';
     public const string OFFLINE_CONVERSION_FEEDS = '202_offline_conversion_feeds';
     public const string OFFLINE_CONVERSION_NAMES = '202_offline_conversion_names';
     public const string LEGACY_GOOGLE_FEED_FETCHES = '202_legacy_google_feed_fetches';
@@ -139,6 +148,10 @@ final class TableRegistry
     public const string DEPLOYMENT_SECRETS = '202_deployment_secrets';
     public const string GEOIP_REFRESH = '202_geoip_refresh';
     public const string LICENCE_ANSWERS = '202_licence_answers';
+    public const string EGRESS_PROXY = '202_egress_proxy';
+    // Each account's integration secrets, sealed (Prosper202\Security\IntegrationSecretStore), and their changes
+    public const string INTEGRATION_SECRETS = '202_integration_secrets';
+    public const string INTEGRATION_SECRET_EVENTS = '202_integration_secret_events';
 
     // Identity graph (IdentityTables)
     public const string IDENTITY_KEYS = '202_identity_keys';
@@ -165,6 +178,7 @@ final class TableRegistry
     public const string OFFER_RECOMMENDATIONS = '202_offer_recommendations';
     public const string ENGAGEMENT_EVENTS = '202_engagement_events';
     public const string COMPANIES = '202_companies';
+    public const string PAYBACK_LEARNING = '202_payback_learning';
 
     // Rotator tables
     public const string ROTATORS = '202_rotators';
@@ -215,6 +229,18 @@ final class TableRegistry
     // Forecast tables
     public const string FORECAST_EVENTS = '202_forecast_events';
 
+    // Review plans: saved checks of chosen reports, run on a schedule
+    public const string REVIEW_PLANS = '202_review_plans';
+    public const string REVIEW_PLAN_CHECKS = '202_review_plan_checks';
+    public const string REVIEW_PLAN_RUNS = '202_review_plan_runs';
+
+    // What each account's own fatigue history taught its fatigue report (Prosper202\Report\Fatigue\Learning)
+    public const string FATIGUE_LEARNING = '202_fatigue_learning';
+    // Values learned from each account's own data in place of expert
+    // defaults (Prosper202\Learning), and each change of them
+    public const string LEARNED_SETTINGS = '202_learned_settings';
+    public const string LEARNED_SETTING_HISTORY = '202_learned_setting_history';
+
     // App measurement (AppTables): the registry both platforms share, and
     // the Apple signal source's postbacks and SKAN encodings
     public const string APP_REGISTRATIONS = '202_app_registrations';
@@ -256,6 +282,20 @@ final class TableRegistry
     public const string BOT202_FACEBOOK_PIXEL_ASSISTANT = '202_bot202_facebook_pixel_assistant';
     public const string BOT202_FACEBOOK_PIXEL_CONTENT_TYPE = '202_bot202_facebook_pixel_content_type';
     public const string BOT202_FACEBOOK_PIXEL_CLICK_EVENTS = '202_bot202_facebook_pixel_click_events';
+
+    // Shared benchmarks (BenchmarkTables): each account's switches, group and what it sent
+    public const string BENCHMARK_SETTINGS = '202_benchmark_settings';
+    public const string BENCHMARK_TOOLS = '202_benchmark_tools';
+    public const string BENCHMARK_SENDS = '202_benchmark_sends';
+    public const string BENCHMARK_READS = '202_benchmark_reads';
+    public const string BENCHMARK_SOURCE_KINDS = '202_benchmark_source_kinds';
+
+    // ChatGPT Ads pixel on a landing page
+    public const string LANDING_PAGE_OPENAI_PIXEL = '202_landing_page_openai_pixel';
+
+    // What an AI agent acting through the API may change or spend, and its decisions
+    public const string AGENT_GUARD = '202_agent_guard';
+    public const string AGENT_GUARD_LOG = '202_agent_guard_log';
 
     /**
      * Get all table names as an array.

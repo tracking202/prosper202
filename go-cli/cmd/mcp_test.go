@@ -185,8 +185,8 @@ func TestMCPToolArgv(t *testing.T) {
 		{"ppc_account_create", `{"ppc_account_name":"A","ppc_network_id":"none"}`, nil, "ppc_network_id must be a numeric id"},
 		{"report_summary", `{"ppc_network_id":"none"}`, []string{"report", "summary", "--ppc-network-id=none"}, ""},
 		{"ppc_account_delete", `{"ids":"9,10"}`, []string{"ppc-account", "delete", "--ids=9,10", "--force"}, ""},
-		{"aff_network_update", `{"id":"2","aff_network_name":"Offers"}`, []string{"aff-network", "update", "--aff-network-name=Offers", "--", "2"}, ""},
-		{"aff_network_delete", `{"id":"2","dry_run":true}`, []string{"aff-network", "delete", "--dry-run=true", "--force", "--", "2"}, ""},
+		{"category_update", `{"id":"2","aff_network_name":"Offers"}`, []string{"aff-network", "update", "--aff-network-name=Offers", "--", "2"}, ""},
+		{"category_delete", `{"id":"2","dry_run":true}`, []string{"aff-network", "delete", "--dry-run=true", "--force", "--", "2"}, ""},
 		{"text_ad_create", `{"text_ad_name":"N","text_ad_headline":"H","text_ad_description":"D","text_ad_display_url":"example.com","aff_campaign_id":3}`,
 			[]string{"text-ad", "create", "--aff-campaign-id=3", "--text-ad-description=D", "--text-ad-display-url=example.com", "--text-ad-headline=H", "--text-ad-name=N"}, ""},
 		{"text_ad_create", `{"text_ad_name":"N","text_ad_headline":"H","text_ad_description":"D","text_ad_display_url":"example.com","text_ad_type":"1","landing_page_id":"7"}`,
@@ -227,7 +227,7 @@ func TestMCPToolArgv(t *testing.T) {
 
 func TestMCPTextNamesToolsAndArguments(t *testing.T) {
 	got := mcpText("Filter by ID (from `p202 aff-network list`, or `campaign list`); with --with-stats, see `p202 shell` or `breakdown device_type`; `p202 destination deliveries`")
-	want := "Filter by ID (from aff_network_list, or campaign_list); with with_stats, see `p202 shell` or `breakdown device_type`; destination_deliveries"
+	want := "Filter by ID (from category_list, or campaign_list); with with_stats, see `p202 shell` or `breakdown device_type`; destination_deliveries"
 	if got != want {
 		t.Fatalf("got  %q\nwant %q", got, want)
 	}
@@ -252,6 +252,10 @@ func (f *mcpFakeInstall) server(t *testing.T) *httptest.Server {
 			_, _ = w.Write([]byte(`{"data":{"features":{"staged_writes":true,"delete_dry_run":true},"cli":true,"principal":{"user_id":1,"roles":["Super user"],"scopes":["*"]}}}`))
 		case r.Method == http.MethodGet:
 			_, _ = w.Write([]byte(`{"data":[],"pagination":{"total":0,"limit":50,"offset":0}}`))
+		case r.Method == http.MethodDelete && r.URL.Query().Get("staged") == "1":
+			// A staged write answers 202 with the change it recorded.
+			w.WriteHeader(http.StatusAccepted)
+			_, _ = w.Write([]byte(`{"data":{"change_id":"chg_1","status":"pending"}}`))
 		case r.Method == http.MethodDelete:
 			w.WriteHeader(http.StatusNoContent)
 		default:
@@ -277,12 +281,32 @@ func mcpExecute(t *testing.T, args ...string) (string, string, error) {
 
 // mcpReadToolRequired are the arguments a read tool needs before it sends a
 // request, beyond its ids.
-var mcpReadToolRequired = map[string]map[string]string{
-	"report_groups":     {"by": "campaign"},
-	"report_crosstab":   {"rows": "country", "cols": "ppc_account"},
-	"report_breakeven":  {"aff_campaign_id": "1"},
-	"forecast":          {"metric": "clicks"},
-	"click_filter_test": {"ip": "203.0.113.7"},
+var mcpReadToolRequired = map[string]map[string]interface{}{
+	"report_groups":             {"by": "campaign"},
+	"report_crosstab":           {"rows": "country", "cols": "ppc_account"},
+	"report_breakeven":          {"aff_campaign_id": "1"},
+	"report_client":             {"period": "last30"},
+	"report_account_health":     {"export": "Campaign,Cost\nBrand,10"},
+	"report_bids":               {"aff_campaign_id": "1"},
+	"forecast":                  {"metric": "clicks"},
+	"click_filter_test":         {"ip": "203.0.113.7"},
+	"destination_check_payload": {"payload": `{"data":[{"event_name":"Purchase"}]}`},
+	"destination_hash_match":    {"value": "jo@example.com"},
+	"report_claims":             {"claimed_conversions": "3:480"},
+	// Maxx's keys go into the request path, so "1" is refused before any request.
+	"maxx_site_seen":            {"site_key": "p202_abcdefgh1234"},
+	"maxx_experiment_get":       {"key": "exp_abcdefgh1234"},
+	"maxx_experiment_changes":   {"key": "exp_abcdefgh1234"},
+	"maxx_experiment_stats":     {"key": "exp_abcdefgh1234"},
+	"maxx_experiment_sources":   {"key": "exp_abcdefgh1234"},
+	"maxx_experiment_insights":  {"key": "exp_abcdefgh1234"},
+	"maxx_experiment_live":      {"key": "exp_abcdefgh1234"},
+	"maxx_experiment_test_plan": {"key": "exp_abcdefgh1234"},
+	"report_test_plan":          {"baseline": "3.2", "visitors_per_day": "4000"},
+	"agent_guard_check":         {"tool": "ad_campaign_activate"},
+	"tracker_check_links":       {"link": []string{"https://example.com/lp?utm_source=google"}},
+	// It needs one source of copy; pasted copy is the one with no ids.
+	"text_ad_check_copy": {"copy": "H1: Spring sale on boots"},
 }
 
 // A read tool's POST that changes no setup (api.isReadOnlyPost), with why.
@@ -290,6 +314,19 @@ var mcpReadToolPosts = map[string]string{
 	// The server fetches the page's own saved URL and keeps what it found
 	// beside the page; it asks a read scope.
 	"POST /api/v3/landing-pages/1/check": "landing_page_check",
+	// A check logs the decision it answers; it asks a read scope and changes no setup.
+	"POST /api/v3/agent-guard/check": "agent_guard_check",
+	// The server checks the export it is sent and keeps nothing; it asks a
+	// read scope.
+	"POST /api/v3/reports/account-health": "report_account_health",
+	// The install reads the body or the value it is sent, answers, and keeps nothing.
+	"POST /api/v3/destinations/payload-check": "destination_check_payload",
+	"POST /api/v3/destinations/hash-match":    "destination_hash_match",
+	// Each link is checked and nothing is stored; it posts because 300 links do not fit in an address.
+	"POST /api/v3/trackers/check-links": "tracker_check_links",
+	// The server checks the copy it is sent, or the account's saved text ads,
+	// and keeps nothing; it asks a read scope.
+	"POST /api/v3/text-ads/check-copy": "text_ad_check_copy",
 }
 
 // Every read tool, run with placeholder arguments, asks the install for data
@@ -304,7 +341,7 @@ func TestMCPReadToolsSendNoWrites(t *testing.T) {
 		tmp := t.TempDir()
 		setTestHome(t, tmp)
 		writeTestConfig(t, tmp, srv.URL, "test-key-123456")
-		input := map[string]string{}
+		input := map[string]interface{}{}
 		for _, a := range s.Args {
 			input[a.Name] = "1"
 			if a.Pattern == mcpChangeID {
@@ -367,9 +404,11 @@ func TestMCPCallCarriesProfileAndStaged(t *testing.T) {
 	}
 }
 
-// The report tools that can leave rows out answer with truncated; the ones
-// that commonly do say in their description what to do then, and the
-// one-page ones take the offset that reads on.
+// The report tools that can leave rows out answer with truncated; what a
+// page's truncated means, and that offset + limit reads on, the instructions
+// say once for every tool (every API answer to a request taking offset
+// carries it); crosstab's, which also counts columns, its description says.
+// The one-page ones take the offset that reads on.
 func TestMCPReportToolsSayWhenRowsRemain(t *testing.T) {
 	cat, err := buildMCPCatalog(rootCmd, false, false)
 	if err != nil {
@@ -379,10 +418,11 @@ func TestMCPReportToolsSayWhenRowsRemain(t *testing.T) {
 	for _, tool := range cat.Tools {
 		tools[tool.Name] = tool
 	}
-	for _, name := range []string{"report_breakdown", "report_breakeven", "report_crosstab"} {
-		if !strings.Contains(tools[name].Description, "truncated: true") {
-			t.Errorf("%s's description does not say what truncated means: %q", name, tools[name].Description)
-		}
+	if !strings.Contains(cat.Instructions, "truncated: true: rows remain") || !strings.Contains(cat.Instructions, "offset + limit") {
+		t.Errorf("the instructions do not say what a page's truncated means: %q", cat.Instructions)
+	}
+	if !strings.Contains(tools["report_crosstab"].Description, "truncated: true") {
+		t.Errorf("report_crosstab's description does not say what its truncated means: %q", tools["report_crosstab"].Description)
 	}
 	for _, name := range []string{"report_breakdown", "report_breakeven"} {
 		for _, arg := range []string{"limit", "offset"} {
@@ -578,4 +618,19 @@ func mcpHit(hits []string, want string) bool {
 		}
 	}
 	return false
+}
+
+func TestMCPCatalogNamesRenamedToolsForTheRelay(t *testing.T) {
+	cat, err := buildMCPCatalog(rootCmd, false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cat.Renamed["aff_network_list"] != "category_list" {
+		t.Fatalf("renamed = %v, want aff_network_list -> category_list", cat.Renamed)
+	}
+	for _, tool := range cat.Tools {
+		if _, old := mcpRenamedTools[tool.Name]; old {
+			t.Errorf("the catalogue lists %s, an older name", tool.Name)
+		}
+	}
 }

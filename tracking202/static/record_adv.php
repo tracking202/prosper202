@@ -308,11 +308,8 @@ $mysql['city_id'] = $db->real_escape_string((string) $city_id);
 
 
 if ($user_row['maxmind_isp'] == '1') {
-	$IspData = getIspData($ip_address);
-	if (is_string($IspData)) {
-		$IspDataParts = explode(',', $IspData);
-		$IspData = $IspDataParts[0];
-	}
+	// Recorded as a redirector's ISP rule reads it (Criterion::visitorIsp()).
+	$IspData = \Prosper202\Rotator\Criterion::visitorIsp((string) getIspData($ip_address));
 	$isp_id = $locationRepo->findOrCreateIsp($IspData);
 	$mysql['isp_id'] = $db->real_escape_string((string) $isp_id);
 } else {
@@ -425,7 +422,16 @@ if ($raParallelClick !== null) {
         }
     }
 } else {
-    $raClick = \Prosper202\Click\ClickRecordBuilder::fromLegacyArray($mysql, $click_id, $clickIdentity);
+    $raClick = \Prosper202\Click\ClickRecordBuilder::fromLegacyArray(
+        $mysql,
+        $click_id,
+        $clickIdentity,
+        \Prosper202\Click\RequestHeaderFlags::forRequest(
+            ($ptTemplateHit ?? false) === true
+                ? \Prosper202\Click\RequestHeaderFlags::ENTRY_PARALLEL_TEMPLATE
+                : \Prosper202\Click\RequestHeaderFlags::ENTRY_LANDING_ADVANCED
+        )
+    );
     try {
         p202WithHeldCacheWrites(static fn () => $clickRepo->recordClick($raClick));
     } catch (\Throwable $raWriteError) {
@@ -436,7 +442,9 @@ if ($raParallelClick !== null) {
 
 
 //set the cookie
-setClickIdCookie($mysql['click_id'], $mysql['aff_campaign_id']);
+if (p202MayRecogniseVisitor($_GET, true)) {
+    setClickIdCookie($mysql['click_id'], $mysql['aff_campaign_id']);
+}
 $clickIdentity->sendCookie($_SERVER);
 //set the PCI Cookie
 setPCIdCookie($mysql['click_id_public']);
@@ -459,7 +467,20 @@ var pci = <?php echo json_encode((string) $click_id_public); ?>;
 // privacy setting holds back (p202ClickCookieJs()). The variables above are
 // what the script has always answered with (the live passes read the click
 // id from them); they set nothing.
-echo p202ClickCookieJs(['tracking202subid' => (string) $click_id, 'tracking202pci' => (string) $click_id_public]);
+// The click's signed traffic source for the Landing Page Optimizer, beside
+// its subid: a visit straight to the page has no rotator link to carry it.
+echo p202ClickContextCookieJs($db, $_GET, (int) $mysql['user_id'], (string) $click_id, [
+    'acc' => (int) $mysql['ppc_account_id'],
+    'cmp' => (int) $mysql['aff_campaign_id'],
+    'lp' => (int) $mysql['landing_page_id'],
+    'kw' => (string) $keyword,
+    'c1' => (string) $c1, 'c2' => (string) $c2, 'c3' => (string) $c3, 'c4' => (string) $c4,
+    'cc' => (string) $countryCode,
+]);
+echo p202ClickCookieJs([
+    'tracking202subid' => (string) $click_id,
+    'tracking202pci' => (string) $click_id_public,
+], $_GET);
 $p13nOwner = (int) ($tracker_row['user_id'] ?? 0);
 echo p202MintPersonalizationCookieJs($db, $p13nOwner, $_GET, (int) $click_id, trackingEnabled());
 echo p202DcsClickJs(
@@ -471,6 +492,13 @@ echo p202DcsClickJs(
     (int) $mysql['ppc_account_id']
 );
 echo \Prosper202\Click\PurLinkPageview::forDatabase($_GET, trackingEnabled(), (int) $click_id, (int) $mysql['landing_page_id'], (int) $mysql['user_id'], $db);
+// The proof a consent choice made after this pageview is sent with (ConsentIntake).
+echo \Prosper202\Consent\ConsentProof::forDatabase(
+    (int) $click_id,
+    (int) $mysql['landing_page_id'],
+    (int) $mysql['user_id'],
+    $db
+);
 ?>
 
 }

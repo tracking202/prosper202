@@ -89,10 +89,11 @@ final class SourceScanTest extends TestCase
             . " function d() { \$id = \$this->conn->executeInsert(\$stmt);\n # note\n \$stmt->close(); }\n"     // 12
             . " function e() { \$n = \$this->conn->executeUpdate(\$stmt);\n if (\$x) {}\n \$stmt->close(); }\n" // 15
             . " function f() { if (\$x) { \$this->conn->fetchOne(\$stmt); }\n \$stmt->close(); }\n"             // 17 (double on the if path)
+            . " function g() { \$s = \"{\$a->b} \${c}\"; \$this->conn->fetchOne(\$stmt);\n \$stmt->close(); }\n" // 19 (past an interpolation)
             . "}\n";
 
         self::assertSame(
-            [4, 6, 9, 12, 15, 17],
+            [4, 6, 9, 12, 15, 17, 19],
             SourceScan::closesAfterClosingHelper($source, ['fetchOne', 'fetchAll', 'executeInsert', 'executeUpdate'])
         );
     }
@@ -104,6 +105,7 @@ final class SourceScanTest extends TestCase
             . " function g() { \$row = \$this->conn->fetchOne(\$stmt); }\n function h() { \$stmt->close(); }\n"                              // other function
             . " function i() { \$row = \$this->conn->fetchOne(\$stmt); \$other->close(); }\n"                                                 // other variable
             . " function j() { \$this->conn->execute(\$stmt); \$stmt->close(); }\n"                                                           // execute() does not close
+            . " function k() { \$s = \"{\$a->b} \${c}\"; \$row = \$this->conn->fetchOne(\$stmt); }\n function l() { \$stmt->close(); }\n" // "{\$x}" does not end k()
             . "}\n";
 
         self::assertSame([], SourceScan::closesAfterClosingHelper($source, ['fetchOne', 'fetchAll', 'executeInsert', 'executeUpdate']));
@@ -218,6 +220,7 @@ final class SourceScanTest extends TestCase
             'tests/Api/V3/StagedChangesControllerTest.php' => 2,
             'tests/Api/V3/SyncConflictTest.php' => 1,
             'tests/Api/V3/SyncJobKeysAndStopsTest.php' => 1,
+            'tests/Api/V3/SyncJobRunLostTest.php' => 1,
             'tests/Api/V3/SyncLandingPageUrlsIntegrationTest.php' => 1,
             'tests/Api/V3/SyncRotatorRulesIntegrationTest.php' => 1,
             'tests/Api/V3/SyncTrafficSourcePlatformIntegrationTest.php' => 1,

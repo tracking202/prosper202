@@ -15,8 +15,8 @@ use RuntimeException;
  * customer aggregate — no drift), and the ltv_maintenance cron reconciles
  * everything anyway.
  *
- * Time-based transitions (active -> past_due -> canceled) are LtvMaintenance's
- * sweep, which the hourly cron runs, not here.
+ * Time-based transitions (active, trialing or paused -> past_due -> canceled)
+ * are LtvMaintenance's sweep, which the hourly cron runs, not here.
  */
 final class MysqlSubscriptionRepository
 {
@@ -134,6 +134,8 @@ final class MysqlSubscriptionRepository
             $this->conn->bind($prevStmt, 'is', [$userId, $externalSubId]);
             $previous = $this->conn->fetchOne($prevStmt);
 
+            // A first failed charge keeps its unpaid trial origin. Repeated
+            // delinquency snapshots preserve the origin until payment or a status change.
             $stmt = $this->conn->prepareWrite(
                 "INSERT INTO 202_subscriptions
                     (user_id, customer_id, external_sub_id, plan_name, amount, currency,
@@ -148,8 +150,15 @@ final class MysqlSubscriptionRepository
                     amount = VALUES(amount),
                     billing_interval = VALUES(billing_interval),
                     billing_interval_count = VALUES(billing_interval_count),
+                    status_before_cancel = CASE
+                        WHEN status = 'trialing' AND VALUES(status) = 'past_due' THEN status
+                        WHEN status = 'past_due' AND VALUES(status) = 'past_due' THEN status_before_cancel
+                        WHEN VALUES(status) <> 'canceled' THEN NULL
+                        WHEN status = 'canceled' THEN status_before_cancel
+                        ELSE COALESCE(status_before_cancel, status)
+                    END,
                     status = VALUES(status),
-                    mrr = VALUES(mrr),
+                    mrr = IF(status = 'past_due' AND status_before_cancel = 'trialing', 0, VALUES(mrr)),
                     current_period_start = VALUES(current_period_start),
                     current_period_end = VALUES(current_period_end),
                     grace_days = VALUES(grace_days),
@@ -264,7 +273,8 @@ final class MysqlSubscriptionRepository
                 $changed = ((string) $sub['status']) !== 'canceled';
                 $upd = $this->conn->prepareWrite(
                     "UPDATE 202_subscriptions
-                     SET status = 'canceled', canceled_at = COALESCE(canceled_at, ?), updated_at = ?
+                     SET status_before_cancel = IF(status = 'canceled', status_before_cancel, COALESCE(status_before_cancel, status)),
+                         status = 'canceled', canceled_at = COALESCE(canceled_at, ?), updated_at = ?
                      WHERE subscription_id = ?"
                 );
                 $this->conn->bind($upd, 'iii', [$occurredAt, $now, $subscriptionId]);
@@ -384,7 +394,7 @@ final class MysqlSubscriptionRepository
                         $upd = $this->conn->prepareWrite(
                             "UPDATE 202_subscriptions
                              SET status = 'active', mrr = ?, current_period_start = ?, current_period_end = ?,
-                                 canceled_at = NULL, updated_at = ?
+                                 canceled_at = NULL, status_before_cancel = NULL, updated_at = ?
                              WHERE subscription_id = ?"
                         );
                         $this->conn->bind($upd, 'diiii', [$mrr, $occurredAt, $newPeriodEnd, $now, $subscriptionId]);

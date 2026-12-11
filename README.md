@@ -46,7 +46,7 @@ Since 2007, Prosper202 has helped marketers take control of their tracking with 
 - MySQL 8.0+ or MariaDB 10.6+ (the installer and the upgrade page refuse older versions)
 - Web server: **Nginx with PHP-FPM (recommended for manual installs)** or **Apache** (as used in the official Docker image)
 - Composer (installs from source only; the release zip bundles `vendor/`)
-- Go 1.27.3+ (optional, to build the Go CLI from source; the release zip bundles its binaries)
+- Go 1.27.4+ (optional, to build the Go CLI from source; the release zip bundles its binaries)
 
 ### Supported versions
 
@@ -371,7 +371,7 @@ the step-by-step guide is
 
 ## API v3
 
-REST API under `/api/v3/` with bearer token authentication. Covers campaigns, affiliate and PPC networks, PPC accounts, trackers, landing pages, text ads, clicks, conversions (with each click's conversions explained row by row), reports, rotators, goals, web events, multi-touch attribution (models, reports, journeys and exports), app measurement (the iOS and Android app registry, SKAdNetwork and AdAttributionKit postbacks, SKAN encodings, Android installs and Play Integrity), customer LTV, forecast events, and users, plus server-side sync, capability discovery, and system operations.
+REST API under `/api/v3/` with bearer token authentication. Covers campaigns, categories, PPC networks, PPC accounts, trackers, landing pages, text ads, clicks, conversions (with each click's conversions explained row by row), reports, rotators, goals, web events, multi-touch attribution (models, reports, journeys and exports), app measurement (the iOS and Android app registry, SKAdNetwork and AdAttributionKit postbacks, SKAN encodings, Android installs and Play Integrity), customer LTV, forecast events, and users, plus server-side sync, capability discovery, and system operations.
 
 Writes are built to be safe to automate: API keys can be scoped to read-only, one area, or propose-only; any write can be staged with `?staged=1` as a proposal someone approves later (`/api/v3/staged-changes`, or `p202 change`); deletes preview their cascade with `?dry_run=1`; and most creates honor an `Idempotency-Key`, so a retry does not make a duplicate. The full surface is described in [`docs/openapi.yaml`](docs/openapi.yaml) and the [API guides](documentation/api/).
 
@@ -444,8 +444,8 @@ Housekeeping that used to take a script:
                                                     # bulk-rewrite destination URLs; a real run saves an undo manifest
 ./p202 conversion import orders-export.csv --dry-run
                                                     # record an exported conversion file against its clicks, re-runnable
-./p202 analytics --group-by country --split-at 2026-09-04
-                                                    # what changed before vs. after a date, per country
+./p202 analytics --group-by country --split-at "$(($(date -u +%s) - 30 * 86400))"
+                                                    # compare countries before vs. after 30 days ago
 ./p202 system health                                # API reachability and the TLS certificate's expiry
 ```
 
@@ -627,6 +627,7 @@ process — versioning, tagging, CI, local builds, and troubleshooting — see
 - User, API and CLI guides: [Documentation](https://prosper.tracking202.com/documentation/) ([introduction](https://prosper.tracking202.com/documentation/introduction)); source in [`documentation/`](documentation/)
 - API reference: [`docs/openapi.yaml`](docs/openapi.yaml); CLI references: [`docs/cli.md`](docs/cli.md), [`docs/cli-agent.md`](docs/cli-agent.md)
 - Help and paid support plans: [Help and Support](https://prosper.tracking202.com/documentation/tutorials-and-guides/help-and-support)
+- Security vulnerabilities: report them privately, as [SECURITY.md](SECURITY.md) says, not in a public issue
 
 ## License
 

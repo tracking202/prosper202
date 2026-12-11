@@ -43,6 +43,9 @@ func TestBreakevenVerdictNoConvert(t *testing.T) {
 	if v := breakevenVerdict(0, 50, -1); v != "NO-CONVERT" {
 		t.Errorf("zero leads with spend should be NO-CONVERT, got %v", v)
 	}
+	if v := breakevenVerdict(3, 0, 1.5); v != "NO-COST" {
+		t.Errorf("leads with no recorded cost should be NO-COST, got %v", v)
+	}
 	if v := breakevenVerdict(0, 0, 0); v != "NO-DATA" {
 		t.Errorf("zero leads no spend should be NO-DATA, got %v", v)
 	}

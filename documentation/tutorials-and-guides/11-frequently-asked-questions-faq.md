@@ -2,7 +2,7 @@
 
 ## What is Prosper202?
 
-Prosper202 is analytics tracking software that enables users to track profit and loss, conversion metrics, do split testing, and much more. We can track almost any traffic source and pretty much any affiliate offer/network/advertiser. We are not an affiliate network software nor are we a media server. Prosper202 was specifically designed to help people track their marketing campaigns and how well it's doing. Whether you are an affiliate, a small business owner, an agency, a product owner, etc.. we can help. Unsure if Prosper202 is right for you, feel free to contact us and ask.
+Prosper202 is analytics tracking software that enables users to track profit and loss, conversion metrics, do split testing, and much more. We can track almost any traffic source and pretty much any offer, network or advertiser. We are not network software nor are we a media server. Prosper202 was specifically designed to help people track their marketing campaigns and how well it's doing. Whether you are a small business owner, an agency, a media buyer or a product owner, we can help. Unsure if Prosper202 is right for you, feel free to contact us and ask.
 
  ## What is the difference between Tracking202 and Prosper202?
 
@@ -53,6 +53,24 @@ No. A fresh install has no tracking domain stored, and until you set one:
 - The password reset email has no link (see above).
 
 To set one, sign in as the account the installer created, open **Account › Personal Settings**, expand **Advanced** and fill in **Tracking domain** with the host only, such as `track.example.com`. The same value is `user_tracking_domain` on `PUT /api/v3/users/1/preferences`, or `p202 user prefs update 1 --user-tracking-domain track.example.com` from the CLI. That first account's value is the one the password reset email, the landing-page script and the scheduled jobs use; any other account's value is used only by the pages that account signs in to.
+
+## My install is behind Cloudflare, a load balancer or a reverse proxy. Why does every click have the same IP address?
+
+Prosper202 reads the visitor's address from a proxy's `X-Forwarded-For` or `Forwarded` header only when the proxy is listed in the `P202_TRUSTED_PROXIES` environment variable. Any visitor can send those headers, so from an unlisted address they are ignored and the address that connected is recorded. Behind an unlisted proxy that is the proxy's address, for every click. **Account › Settings** warns when it sees this, and names the address.
+
+With the variable not set, Cloudflare's published ranges are trusted, so an install behind Cloudflare alone needs nothing. Behind anything else, list your proxies, separated by commas or spaces: single addresses, CIDR ranges, or `cloudflare` for Cloudflare's ranges. A list replaces the default, so keep `cloudflare` in it if Cloudflare is in front too. For example, with Apache:
+
+```
+SetEnv P202_TRUSTED_PROXIES "cloudflare, 10.0.0.0/8"
+```
+
+With PHP-FPM use `env[P202_TRUSTED_PROXIES] = ...` in the pool, and in a container set it in the environment. Account › Settings shows the value it sees under **Trusted proxies**.
+
+- The address recorded is the rightmost hop that is not one of your proxies, so a visitor cannot choose it. A hop that names no address (`unknown`, or an obfuscated `for=_hidden`) stops at the proxy that passed it on.
+- When a request carries both `Forwarded` and `X-Forwarded-For`, each is read on its own; if they name different visitors, the address that connected is recorded.
+- The same list decides whether a proxy's `X-Forwarded-Proto: https` (or `proto=https` in `Forwarded`) makes cookies Secure.
+- `P202_TRUSTED_PROXIES=none` trusts no proxy, not even Cloudflare, and so does a variable that is set but empty.
+- If one entry cannot be read, no proxy is trusted and the PHP error log names the entry, at most once an hour.
 
  ## Is Memcache required?
 
@@ -126,7 +144,7 @@ We do not.
 
  ## I am new to all of this, will you train me?
 
-If you are one of our paid support subscribers, we will help you learn how to use our software. If you want us to train you on how to do affiliate marketing, we have a separate course coming out soon you can pay for that will address that. Please contact us for any updates.
+If you are one of our paid support subscribers, we will help you learn how to use our software. If you want us to train you on how to do online marketing, we have a separate course coming out soon you can pay for that will address that. Please contact us for any updates.
 
  ## Can I reset test clicks or block my IP from testing?
 

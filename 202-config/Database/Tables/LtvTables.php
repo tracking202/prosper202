@@ -42,7 +42,45 @@ final class LtvTables
             self::offerRecommendations(),
             self::engagementEvents(),
             self::companies(),
+            self::paybackLearning(),
         ];
+    }
+
+    /**
+     * The payback model fitted from each account's own customers
+     * (Prosper202\Ltv\Payback\Learning\PaybackLearner): one row per account
+     * and currency, the fit as JSON with its backtests, refreshed by the
+     * hourly maintenance once a day and on demand, so a report reads it without fitting.
+     * status is 'fitted', 'failed' (message says why) or 'pending' (a first
+     * fit is running). tried_at is the last attempt, fitted or not, so an
+     * account whose fit keeps failing waits behind the others; failures
+     * counts the attempts that failed since the last fit, which the
+     * maintenance backs off by, and failure is the last one's reason.
+     * running_by and running_since name the fit running now, for the answer
+     * to a second one (the fit itself is held to one at a time by a lock).
+     */
+    public static function paybackLearning(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::PAYBACK_LEARNING,
+            "CREATE TABLE IF NOT EXISTS `" . TableRegistry::PAYBACK_LEARNING . "` (
+                `user_id` mediumint(8) unsigned NOT NULL,
+                `currency` char(3) COLLATE utf8mb4_bin NOT NULL,
+                `model_version` smallint(5) unsigned NOT NULL,
+                `status` varchar(16) NOT NULL,
+                `message` varchar(500) DEFAULT NULL,
+                `fitted_at` int(10) unsigned NOT NULL,
+                `data_through` int(10) unsigned NOT NULL,
+                `tried_at` int(10) unsigned NOT NULL DEFAULT 0,
+                `failures` smallint(5) unsigned NOT NULL DEFAULT 0,
+                `failure` varchar(200) DEFAULT NULL,
+                `running_by` varchar(16) NOT NULL DEFAULT '',
+                `running_since` int(10) unsigned NOT NULL DEFAULT 0,
+                `fit_seconds` decimal(8,2) NOT NULL DEFAULT '0.00',
+                `model` mediumtext DEFAULT NULL,
+                PRIMARY KEY (`user_id`,`currency`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
+        );
     }
 
     /**
@@ -448,6 +486,7 @@ final class LtvTables
                 `current_period_end` int(10) unsigned NOT NULL,
                 `grace_days` int(10) unsigned NOT NULL DEFAULT '3',
                 `canceled_at` int(10) unsigned DEFAULT NULL,
+                `status_before_cancel` enum('trialing','active','past_due','paused') DEFAULT NULL,
                 `created_at` int(10) unsigned NOT NULL,
                 `updated_at` int(10) unsigned NOT NULL,
                 PRIMARY KEY (`subscription_id`),
@@ -485,8 +524,11 @@ final class LtvTables
 
     /**
      * Outbound webhook endpoints. Payloads are signed HMAC-SHA256 with
-     * webhook_secret; URLs are validated against SSRF (https only, no
+     * webhook_secret (Prosper202\Webhooks\StandardWebhook, and the older
+     * X-P202-Signature); URLs are validated against SSRF (https only, no
      * private/loopback/link-local hosts) at registration and dispatch.
+     * previous_secret is the one a rotation replaced, which also signs every
+     * delivery until previous_secret_expires_at (1.9.81).
      */
     public static function ltvWebhooks(): SchemaDefinition
     {
@@ -497,6 +539,8 @@ final class LtvTables
                 `user_id` mediumint(8) unsigned NOT NULL,
                 `webhook_url` varchar(500) NOT NULL,
                 `webhook_secret` varchar(255) NOT NULL,
+                `previous_secret` varchar(255) DEFAULT NULL,
+                `previous_secret_expires_at` int(10) unsigned DEFAULT NULL,
                 `webhook_headers` text DEFAULT NULL,
                 `subscribed_events` varchar(500) NOT NULL DEFAULT '',
                 `status` enum('active','disabled','dead') NOT NULL DEFAULT 'active',

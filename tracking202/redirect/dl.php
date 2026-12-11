@@ -459,11 +459,8 @@ $computeAndRecordClick = function () use ($db, &$mysql, $custom_var_ids, $tracki
 	// ISP lookup (MaxMind; only when the tracker enables it)
 	$mysql['isp_id'] = '0';
 	if ($tracker_row['maxmind_isp'] == '1') {
-		$IspData = getIspData($ip_address);
-		if (is_string($IspData)) {
-			$IspDataParts = explode(',', $IspData);
-			$IspData = $IspDataParts[0];
-		}
+		// Recorded as a redirector's ISP rule reads it (Criterion::visitorIsp()).
+		$IspData = \Prosper202\Rotator\Criterion::visitorIsp((string) getIspData($ip_address));
 		$mysql['isp_id'] = (string) $locationRepo->findOrCreateIsp($IspData);
 	}
 
@@ -515,7 +512,12 @@ $computeAndRecordClick = function () use ($db, &$mysql, $custom_var_ids, $tracki
     // redirect already queued stands (record_mysql_error()).
     // Built outside the try: a record the builder refuses is a bug, not a
     // database failure, and the uncaught handler logs it as one.
-    $dlClick = \Prosper202\Click\ClickRecordBuilder::fromLegacyArray($mysql, $click_id, $clickIdentity);
+    $dlClick = \Prosper202\Click\ClickRecordBuilder::fromLegacyArray(
+        $mysql,
+        $click_id,
+        $clickIdentity,
+        \Prosper202\Click\RequestHeaderFlags::forRequest(\Prosper202\Click\RequestHeaderFlags::ENTRY_DIRECT_LINK)
+    );
     try {
         p202WithHeldCacheWrites(static fn () => $clickRepo->recordClick($dlClick));
     } catch (\Throwable $dlWriteError) {

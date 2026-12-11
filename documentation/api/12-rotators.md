@@ -9,14 +9,17 @@ Manage traffic rotators with rules, criteria, and weighted redirects for split t
 | `GET` | `/rotators` | List rotators (paginated) |
 | `GET` | `/rotators/{id}` | Get rotator with all nested rules |
 | `GET` | `/rotators/{id}/stats` | The rotator's totals, each rule and its default over a window (needs `reports:read` too; see [Reports › Rotator stats](11-reports.md#rotator-stats)) |
-| `POST` | `/rotators` | Create a rotator |
+| `POST` | `/rotators` | Create a rotator, with its rules if `rules` is sent ([below](#a-redirector-and-its-rules-in-one-write)) |
 | `PUT` | `/rotators/{id}` | Update a rotator |
 | `DELETE` | `/rotators/{id}` | Delete rotator and all rules (cascading) |
 | `GET` | `/rotators/{id}/rules` | List rules for a rotator, in the order they are tried |
-| `PUT` | `/rotators/{id}/rules` | Replace the whole rule set, in order, in one transaction ([below](#replace-the-rule-set)) |
+| `PUT` | `/rotators/{id}/rules` | Replace the whole rule set, in order, in one transaction, with the rotator's own fields if sent ([below](#replace-the-rule-set)) |
 | `POST` | `/rotators/{id}/rules` | Create a rule (tried after the others) |
 | `PUT` | `/rotators/{id}/rules/{ruleId}` | Update a rule |
 | `DELETE` | `/rotators/{id}/rules/{ruleId}` | Delete a rule |
+| `GET` | `/rotators/{id}/rules/{ruleId}/split-test` | How the rule's destinations compare: each one's chance of converting best, its expected loss, whether visitors split as the weights say, and how many more days the test needs (needs `reports:read`; see [Split tests › Reading the results](../features/split-tests.md#reading-the-results)). Takes the report window and filters, `confidence`, `mde` and `control` (a destination's id). A rule with one destination is a `404` that says so. Up to 10 destinations at a weight above 0 are compared; a rule with more answers `analysis: null` with that in `problems`, and setting the others to weight 0 leaves them out. A role without access to campaign data gets no counts, and nothing read from them until the destinations have 30 conversions each between them |
+| `GET` | `/rotators/{id}/rules/{ruleId}/test-plan` | How big the rule's split test has to be, read like the landing page's (`GET /landing-pages/{id}/test-plan`; see [Split tests › Planning a test](../features/split-tests.md#planning-a-test)): the destinations and weights are the rule's, the rate and traffic its clicks'. Takes the report window and filters and the plan's figures. A rule with fewer than two destinations sending visitors is a `409`. A role without access to campaign data is a `403`: the plan is the test's traffic in another form |
+| `GET` | `/rotators/{id}/rules/{ruleId}/price-test` | The rule's destinations read as a price test, as `GET /landing-pages/{id}/price-test` reads a page's (needs `reports:read`; see [Split tests › Which price wins](../features/split-tests.md#which-price-wins)). A rule with one destination is a `404` that says so. A role without access to campaign data gets no counts, and nothing read from them until the destinations have 30 buyers each between them |
 
 ## Rotator Fields
 
@@ -110,8 +113,12 @@ the set is written in one transaction: all of it, or nothing.
   value `ALL` matches every visitor) and at least one redirect. Each redirect
   of a rule with more than one needs a `weight`, and at least one weight above
   0: the redirects split such a rule's visitors by weight, whatever its
-  `splittest` says (see Rule Fields). A set has 1 to 200 rules, a rule at most
-  100 criteria and 100 redirects.
+  `splittest` says (see Rule Fields). A set has at most 200 rules, a rule at
+  most 100 criteria and 100 redirects.
+- **An empty set removes every rule**: `{"rules": []}` sends every visitor to
+  the default, in one write, which needs `remove_rotator_rule` (since 1.9.81;
+  before, it was a `422`). A body without `rules`, or with anything but a
+  list there, is still a `422`.
 - Every problem in the set is refused in one `422`, each named by its place
   (`rules.1.redirects.0.redirect_campaign`), with nothing written.
 
@@ -243,6 +250,28 @@ Earlier versions stored `0` there, which the redirect read as a campaign with
 no campaign: a URL or landing-page redirect made through the API sent the
 visitors its rule matched to an empty `Location`. The redirect now treats `0`
 as "none", so redirects saved that way work as written.
+
+### A redirector and its rules in one write
+
+Since 1.9.81 (advertised as `features.rotator_with_rules` in
+`GET /capabilities`):
+
+- `PUT /rotators/{id}/rules` also takes the redirector's own fields beside
+  `rules`: `name`, `default_url`, `default_campaign`, `default_lp`, and the
+  read-only `id`, `public_id`, `user_id` and `auto_monetizer` with the
+  redirector's own values, so `GET /rotators/{id}`'s `data`, edited, can be
+  sent back whole. The fields and the set are written in one transaction: the
+  redirector and its rules change together or not at all, and a problem in
+  either is refused in the same `422`. The answer adds `rotator`, the
+  redirector as written (or, with `?dry_run=1`, as it would be), without its
+  rules.
+- `POST /rotators` takes `rules`, a set as above with no ids: the redirector
+  and its rules are created in one transaction, and a rule refused creates no
+  redirector.
+
+A sync (`p202 sync`, the sync jobs) writes a redirector this way when the
+target advertises the feature, and in two steps (the redirector, then its
+set) when it does not.
 
 ## Example: Create Rotator with Rules
 

@@ -300,11 +300,8 @@ $mysql['city_id'] = $db->real_escape_string((string) $city_id);
 
 
 if ($user_row['maxmind_isp'] == '1') {
-	$IspData = getIspData($ip_address);
-	if (is_string($IspData)) {
-		$IspDataParts = explode(',', $IspData);
-		$IspData = $IspDataParts[0];
-	}
+	// Recorded as a redirector's ISP rule reads it (Criterion::visitorIsp()).
+	$IspData = \Prosper202\Rotator\Criterion::visitorIsp((string) getIspData($ip_address));
 	$isp_id = $locationRepo->findOrCreateIsp($IspData);
 	$mysql['isp_id'] = $db->real_escape_string((string) $isp_id);
 } else {
@@ -456,7 +453,16 @@ if ($rsParallelClick !== null) {
         }
     }
 } else {
-    $rsClick = \Prosper202\Click\ClickRecordBuilder::fromLegacyArray($mysql, $click_id, $clickIdentity);
+    $rsClick = \Prosper202\Click\ClickRecordBuilder::fromLegacyArray(
+        $mysql,
+        $click_id,
+        $clickIdentity,
+        \Prosper202\Click\RequestHeaderFlags::forRequest(
+            ($ptTemplateHit ?? false) === true
+                ? \Prosper202\Click\RequestHeaderFlags::ENTRY_PARALLEL_TEMPLATE
+                : \Prosper202\Click\RequestHeaderFlags::ENTRY_LANDING_SIMPLE
+        )
+    );
     try {
         p202WithHeldCacheWrites(static fn () => $clickRepo->recordClick($rsClick));
     } catch (\Throwable $rsWriteError) {
@@ -487,7 +493,9 @@ $mysql['click_time'] = $db->real_escape_string((string) $click_time);
 //$old_lp_site_url = 'http://'.$_SERVER['SERVER_NAME'].'/tracking202/redirect/lp.php\\\?lpip='.$landing_page_id_public;  
 
 //set the cookie
-setClickIdCookie($mysql['click_id'], $mysql['aff_campaign_id']);
+if (p202MayRecogniseVisitor($_GET, true)) {
+    setClickIdCookie($mysql['click_id'], $mysql['aff_campaign_id']);
+}
 $clickIdentity->sendCookie($_SERVER);
 //set outbound cookie
 setOutboundCookie($outbound_site_url);
@@ -502,6 +510,12 @@ echo \Prosper202\Click\FacebookPixelAssistantScript::forClick(
 	$conn, (int) $mysql['user_id'], (int) $mysql['landing_page_id'], (int) $mysql['ppc_account_id'], (int) $click_id,
 	\Prosper202\Click\FacebookPixelAssistantScript::mayTrack(trackingEnabled(), $_GET, array_key_exists('identity_signals', $tracker_row) ? $tracker_row['identity_signals'] : null),
 	\Prosper202\Click\FacebookPixelAssistantScript::bootstrapCache()
+);
+// The ChatGPT Ads pixel, on the same terms, with the proof its browser reference is posted with.
+echo \Prosper202\Click\OpenAiPixelScript::forClick(
+	$conn, (int) $mysql['user_id'], (int) $mysql['landing_page_id'], (int) $mysql['ppc_account_id'], (int) $click_id,
+	\Prosper202\Click\FacebookPixelAssistantScript::mayTrack(trackingEnabled(), $_GET, array_key_exists('identity_signals', $tracker_row) ? $tracker_row['identity_signals'] : null),
+	static fn (): ?string => \Api\V3\Apps\Android\InstallTokenKey::load($db)
 );
 ?>
 
@@ -528,10 +542,20 @@ var outbound = <?php echo json_encode((string) $outbound_site_url); ?>;
 // privacy setting holds back (p202ClickCookieJs()). The variables above are
 // what the script has always answered with (the live passes read the click
 // id from them); they set nothing.
+// The click's signed traffic source for the Landing Page Optimizer, beside
+// its subid: a visit straight to the page has no rotator link to carry it.
+echo p202ClickContextCookieJs($db, $_GET, (int) $mysql['user_id'], (string) $click_id, [
+    'acc' => (int) $mysql['ppc_account_id'],
+    'cmp' => (int) $mysql['aff_campaign_id'],
+    'lp' => (int) $mysql['landing_page_id'],
+    'kw' => (string) $keyword,
+    'c1' => (string) $c1, 'c2' => (string) $c2, 'c3' => (string) $c3, 'c4' => (string) $c4,
+    'cc' => (string) $countryCode,
+]);
 echo p202ClickCookieJs([
     'tracking202subid' => (string) $click_id,
     'tracking202outbound' => (string) $outbound_site_url,
-]);
+], $_GET);
 echo p202MintPersonalizationCookieJs($db, (int) $mysql['user_id'], $_GET, (int) $click_id, trackingEnabled());
 echo p202DcsClickJs(
     $_GET,
@@ -542,6 +566,13 @@ echo p202DcsClickJs(
     (int) $mysql['ppc_account_id']
 );
 echo \Prosper202\Click\PurLinkPageview::forDatabase($_GET, trackingEnabled(), (int) $click_id, (int) $mysql['landing_page_id'], (int) $mysql['user_id'], $db);
+// The proof a consent choice made after this pageview is sent with (ConsentIntake).
+echo \Prosper202\Consent\ConsentProof::forDatabase(
+    (int) $click_id,
+    (int) $mysql['landing_page_id'],
+    (int) $mysql['user_id'],
+    $db
+);
 ?>
 
 }());

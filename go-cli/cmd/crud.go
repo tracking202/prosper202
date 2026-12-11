@@ -204,8 +204,7 @@ func renderDeletePreviews(c *api.Client, endpoint string, ids []string) error {
 		if err != nil {
 			return withDryRunHint(err)
 		}
-		render(data)
-		return nil
+		return render(data)
 	}
 
 	previews := make([]interface{}, 0, len(ids))
@@ -237,7 +236,9 @@ func renderDeletePreviews(c *api.Client, endpoint string, ids []string) error {
 		// would exit 0 having shown the user no previews at all.
 		return fmt.Errorf("encoding delete previews: %w", err)
 	}
-	render(encoded)
+	if err := render(encoded); err != nil {
+		return err
+	}
 	if failed > 0 {
 		return partialFailureError("failed to preview %d of %d deletes", failed, len(ids))
 	}
@@ -254,8 +255,7 @@ func stageDeletes(c *api.Client, endpoint string, ids []string) error {
 		if err != nil {
 			return err
 		}
-		render(data)
-		return nil
+		return render(data)
 	}
 
 	changes := make([]interface{}, 0, len(ids))
@@ -295,7 +295,9 @@ func stageDeletes(c *api.Client, endpoint string, ids []string) error {
 		// them silently would strand the whole batch.
 		return fmt.Errorf("encoding staged changes: %w", err)
 	}
-	render(encoded)
+	if err := render(encoded); err != nil {
+		return err
+	}
 	if failed > 0 {
 		return partialFailureError("failed to stage %d of %d deletes", failed, len(ids))
 	}
@@ -1035,8 +1037,7 @@ func registerCRUD(entity crudEntity) *cobra.Command {
 				if err != nil {
 					return fmt.Errorf("encoding output: %w", err)
 				}
-				render(encoded)
-				return nil
+				return render(encoded)
 			}
 
 			if v, _ := cmd.Flags().GetString("page"); v != "" {
@@ -1069,17 +1070,17 @@ func registerCRUD(entity crudEntity) *cobra.Command {
 				}
 				var parsed map[string]interface{}
 				resp := map[string]interface{}{"data": rows}
-				if err := json.Unmarshal(data, &parsed); err == nil {
-					if pg, ok := parsed["pagination"]; ok {
-						resp["pagination"] = pg
+				_ = json.Unmarshal(data, &parsed)
+				for _, key := range []string{"pagination", "truncated"} {
+					if v, ok := parsed[key]; ok {
+						resp[key] = v
 					}
 				}
 				if data, err = json.Marshal(resp); err != nil {
 					return fmt.Errorf("encoding output: %w", err)
 				}
 			}
-			render(data)
-			return nil
+			return render(data)
 		},
 	}
 	listCmd.Flags().String("page", "", "Page number")
@@ -1126,8 +1127,7 @@ func registerCRUD(entity crudEntity) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			render(data)
-			return nil
+			return render(data)
 		},
 	}
 	if entity.PublicIDField != "" {
@@ -1172,8 +1172,7 @@ func registerCRUD(entity crudEntity) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			render(data)
-			return nil
+			return render(data)
 		},
 	}
 	for _, f := range entity.Fields {
@@ -1271,8 +1270,7 @@ func registerCRUD(entity crudEntity) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			render(data)
-			return nil
+			return render(data)
 		},
 	}
 	for _, f := range entity.Fields {
@@ -1319,7 +1317,7 @@ func registerCRUD(entity crudEntity) *cobra.Command {
 var crudEntities = []crudEntity{
 	{
 		Name:          "campaign",
-		Plural:        "campaigns (affiliate offers with URLs, payouts, and postback settings)",
+		Plural:        "campaigns (offers with URLs, payouts, and postback settings)",
 		Endpoint:      "campaigns",
 		IDField:       "aff_campaign_id",
 		PublicIDField: "aff_campaign_id_public",
@@ -1335,7 +1333,7 @@ var crudEntities = []crudEntity{
 			{Name: "aff_campaign_payout", Desc: "Default payout", Required: true},
 			{Name: "aff_campaign_currency", Desc: "Currency code (e.g. USD)"},
 			{Name: "aff_campaign_foreign_payout", Desc: "Foreign currency payout"},
-			{Name: "aff_network_id", Desc: "Category (affiliate network) id, from `p202 aff-network list`", Required: true},
+			{Name: "aff_network_id", Desc: "Category id, from `p202 aff-network list`", Required: true},
 			{Name: "aff_campaign_cloaking", Desc: "Enable cloaking (1) or not (0)", Enum: binaryValues},
 			{Name: "aff_campaign_rotate", Desc: "Enable rotation (1) or not (0)", Enum: binaryValues},
 			{Name: "payout_mode", Desc: "How conversions set a click's value, replace (latest payout, default) or accumulate (sum)", Enum: []string{"replace", "accumulate"}},
@@ -1347,7 +1345,7 @@ var crudEntities = []crudEntity{
 			{
 				Name:     "aff_network_id",
 				QueryKey: "filter[aff_network_id]",
-				Desc:     "Filter by affiliate network ID",
+				Desc:     "Filter by category ID",
 				Aliases:  []string{"filter[aff_network_id]"},
 			},
 		},
@@ -1355,10 +1353,10 @@ var crudEntities = []crudEntity{
 	{
 		Name:     "aff-network",
 		Aliases:  []string{"category"},
-		Plural:   "categories (affiliate networks)",
+		Plural:   "categories (groups of campaigns)",
 		Endpoint: "aff-networks",
 		Fields: []crudField{
-			{Name: "aff_network_name", Desc: "Network name", Required: true},
+			{Name: "aff_network_name", Desc: "Category name", Required: true},
 			{Name: "dni_network_id", Desc: "DNI network ID"},
 		},
 	},
@@ -1490,11 +1488,16 @@ func init() {
 		case "landing-page":
 			cmd.AddCommand(newLandingPageCodeCmd(e))
 			cmd.AddCommand(newLandingPageCheckCmd(e))
+			cmd.AddCommand(newLandingPageSplitTestCmd(e))
+			cmd.AddCommand(newLandingPageTestPlanCmd(e))
+			cmd.AddCommand(newLandingPagePriceTestCmd(e))
 		case "ppc-network":
 			cmd.AddCommand(newPpcNetworkVariableCmd())
 			cmd.AddCommand(newPpcNetworkChatGptAdsCmd())
 		case "ppc-account":
 			cmd.AddCommand(newPpcAccountPixelCmd())
+		case "text-ad":
+			cmd.AddCommand(newTextAdCheckCopyCmd())
 		}
 		if e.Name == "tracker" {
 			trackerCmd = cmd
@@ -1539,14 +1542,14 @@ func init() {
 				if err != nil {
 					return err
 				}
-				render(clonedData)
-				return nil
+				return render(clonedData)
 			},
 		}
 		cloneCmd.Flags().String("name", "", "Optional name override for the cloned campaign")
 		registerIdempotencyKeyFlag(cloneCmd)
 		campaignCmd.AddCommand(cloneCmd, newCampaignReplaceURLCmd())
 		campaignCmd.AddCommand(newCampaignCheckURLsCmd())
+		campaignCmd.AddCommand(newCampaignEconomicsCmd())
 	}
 
 	if trackerCmd != nil {
@@ -1576,14 +1579,17 @@ func init() {
 				if err != nil {
 					return err
 				}
-				render(data)
-				return nil
+				return render(data)
 			},
 		}
 		createWithURLCmd := &cobra.Command{
 			Use:   "create-with-url",
 			Short: "Create a tracker and return its tracking URL",
 			RunE: func(cmd *cobra.Command, args []string) error {
+				if cmd.Flags().Changed("items") {
+					raw, _ := cmd.Flags().GetString("items")
+					return runTrackerItemsCreate(cmd, trackerEntity, raw)
+				}
 				body := map[string]string{}
 				for _, f := range trackerEntity.Fields {
 					if v, _ := cmd.Flags().GetString(f.Name); v != "" {
@@ -1603,52 +1609,33 @@ func init() {
 				}
 
 				idemKey, _ := cmd.Flags().GetString("idempotency-key")
-				createdData, err := c.PostIdempotent("trackers", body, idemKey)
+				link, err := createTrackerLink(c, body, tokens, idemKey)
 				if err != nil {
 					return err
 				}
-				if changeID, staged := stagedChangeID(createdData); staged {
+				if link.staged != "" {
 					// The tracker is a proposal, so it has no tracking URL
 					// yet. Report the change instead of failing on a
 					// tracker_id that was never going to be there.
-					render(createdData)
+					if err := render(link.answer); err != nil {
+						return err
+					}
 					output.Success(
 						"Staged the tracker create as %s. Apply it with `p202 change apply %s`, "+
 							"then `p202 tracker get-url <id>` for the tracking URL.",
-						changeID, changeID)
+						link.staged, link.staged)
 					return nil
-				}
-				createdObj, err := parseDataObject(createdData)
-				if err != nil {
-					return fmt.Errorf("failed to parse tracker create response: %w", err)
-				}
-				trackerID, ok := extractIntField(createdObj, "tracker_id", "id")
-				if !ok {
-					return validationError("tracker create response did not include tracker_id").
-						WithHint("Run `p202 tracker create` and `p202 tracker get-url <id>` separately to see which step fails.")
-				}
-
-				urlData, err := c.Get(fmt.Sprintf("trackers/%d/url", trackerID), tokens)
-				if err != nil {
-					// The tracker exists now: running create-with-url again
-					// would make a second one.
-					return withHint(err, "The tracker was created (tracker_id %d); do not re-run create-with-url. Run `p202 tracker get-url %d` for its link.", trackerID, trackerID)
-				}
-				urlObj, err := parseDataObject(urlData)
-				if err != nil {
-					return fmt.Errorf("failed to parse tracker url response: %w", err)
 				}
 
 				out := map[string]interface{}{
-					"tracker":      createdObj,
-					"tracking_url": urlObj,
+					"tracker":      link.tracker,
+					"tracking_url": link.url,
 				}
 				encoded, err := json.Marshal(out)
 				if err != nil {
 					return fmt.Errorf("encoding output: %w", err)
 				}
-				render(encoded)
-				return nil
+				return render(encoded)
 			},
 		}
 		for _, f := range trackerEntity.Fields {
@@ -1658,6 +1645,9 @@ func init() {
 			}
 		}
 		registerIdempotencyKeyFlag(createWithURLCmd)
+		createWithURLCmd.Flags().String("items", "", itemsFlagUsage)
+		createWithURLCmd.Example = "  p202 tracker create-with-url --aff-campaign-id 3 --ppc-account-id 7\n" +
+			"  p202 tracker create-with-url --items '[{\"aff_campaign_id\": \"3\", \"ppc_account_id\": \"7\"}, {\"aff_campaign_id\": \"4\", \"ppc_account_id\": \"7\"}]'"
 		registerLinkTokenFlags(createWithURLCmd)
 		registerLinkTokenFlags(getURLCmd)
 
@@ -1703,8 +1693,7 @@ func init() {
 					return err
 				}
 				if len(trackers) == 0 {
-					render([]byte(`{"data":[]}`))
-					return nil
+					return render([]byte(`{"data":[]}`))
 				}
 
 				if concurrency > len(trackers) {
@@ -1828,7 +1817,9 @@ func init() {
 				if err != nil {
 					return fmt.Errorf("encoding tracker URLs: %w", err)
 				}
-				render(encoded)
+				if err := render(encoded); err != nil {
+					return err
+				}
 				if failed > 0 && refused != nil {
 					return partialFailureError("failed to fetch %d of %d tracker URLs, and %d were not fetched after a licence refusal: %v",
 						failed, len(trackers), notFetched, refused)
@@ -1847,6 +1838,7 @@ func init() {
 		bulkURLsCmd.Flags().Int("concurrency", 5, "Number of concurrent URL fetches")
 		registerLinkTokenFlags(bulkURLsCmd)
 
-		trackerCmd.AddCommand(getURLCmd, createWithURLCmd, bulkURLsCmd)
+		trackerCmd.AddCommand(getURLCmd, createWithURLCmd, bulkURLsCmd, newTrackerCheckLinksCmd())
+		addTrackerItemsToUpdate(trackerCmd, trackerEntity)
 	}
 }
