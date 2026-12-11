@@ -273,7 +273,7 @@ final class ChannelMixTest extends TestCase
         self::assertSame(['asked' => 60, 'used' => 58, 'held_back' => 2, 'from' => '2024-12-02', 'to' => $to],
             $a['weeks']);
         self::assertCount(58, $a['weekly']);
-        self::assertStringContainsString('The last 2 weeks (from ' . $made['weeks'][58]['start'] . ') are left out',
+        self::assertStringContainsString('The last 2 weeks, starting ' . $made['weeks'][58]['start'] . ', are left out',
             implode(' ', $a['notes']));
         self::assertStringContainsString('only about 62% to 90%', implode(' ', $a['notes']));
         self::assertSame($full['channels'][0]['weekly_spend'], $a['channels'][0]['weekly_spend'],
