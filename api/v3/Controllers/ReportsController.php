@@ -648,7 +648,7 @@ class ReportsController
                     SUM(l.reverses_conv_id IS NULL) AS sales,
                     -SUM(CASE WHEN l.reverses_conv_id IS NOT NULL THEN l.click_payout ELSE 0 END) AS refund_amount
                 FROM 202_conversion_logs l
-                WHERE l.user_id = ? AND $counted
+                WHERE l.user_id = ? AND l.deleted = 0 AND $counted
                 GROUP BY l.click_id, l.user_id
             ) lc ON lc.click_id = de.click_id AND lc.user_id = de.user_id
             WHERE " . implode(' AND ', $where) . '
