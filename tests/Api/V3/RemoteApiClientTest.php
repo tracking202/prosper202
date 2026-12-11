@@ -10,6 +10,7 @@ use Api\V3\Support\ServerStateStore;
 use Api\V3\Support\SyncEngine;
 use PHPUnit\Framework\TestCase;
 use Prosper202\Attribution\WebhookGuard;
+use Tests\Support\ScratchFiles;
 
 /**
  * The client a sync calls its two remotes with: each request checked by the
@@ -81,8 +82,7 @@ PHP;
         }
         $this->servers = [];
         if ($this->dir !== '') {
-            array_map('unlink', glob($this->dir . '/*') ?: []);
-            rmdir($this->dir);
+            ScratchFiles::removeDirectory($this->dir, '*');
         }
     }
 

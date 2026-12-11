@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\User;
 
 use PHPUnit\Framework\TestCase;
+use Tests\Support\ScratchFiles;
 
 /**
  * Every settings form the Account pages render, submitted as a browser
@@ -127,8 +128,7 @@ final class SettingsFormsPostedBackIntegrationTest extends TestCase
             }
         }
         if (self::$sessions !== '' && is_dir(self::$sessions)) {
-            array_map('unlink', glob(self::$sessions . '/sess_*') ?: []);
-            rmdir(self::$sessions);
+            ScratchFiles::removeDirectory(self::$sessions, 'sess_*');
         }
     }
 

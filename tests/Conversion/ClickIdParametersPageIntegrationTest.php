@@ -6,6 +6,7 @@ namespace Tests\Conversion;
 
 use PHPUnit\Framework\TestCase;
 use Prosper202\Database\DataSeeder;
+use Tests\Support\ScratchFiles;
 
 /**
  * Personal settings › Advanced › Match conversions by ad click id: the page
@@ -67,8 +68,7 @@ final class ClickIdParametersPageIntegrationTest extends TestCase
             }
         }
         if (self::$sessions !== '' && is_dir(self::$sessions)) {
-            array_map('unlink', glob(self::$sessions . '/sess_*') ?: []);
-            rmdir(self::$sessions);
+            ScratchFiles::removeDirectory(self::$sessions, 'sess_*');
         }
     }
 

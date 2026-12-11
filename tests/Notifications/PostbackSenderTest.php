@@ -8,6 +8,7 @@ use PHPUnit\Framework\TestCase;
 use Prosper202\Attribution\WebhookGuard;
 use Prosper202\Notifications\PostbackResult;
 use Prosper202\Notifications\PostbackSender;
+use Tests\Support\ScratchFiles;
 
 /**
  * The postback sender: what it lets curl do (the address pinned, no proxy,
@@ -68,8 +69,7 @@ PHP;
         }
         $this->servers = [];
         if ($this->dir !== '') {
-            array_map('unlink', glob($this->dir . '/*') ?: []);
-            rmdir($this->dir);
+            ScratchFiles::removeDirectory($this->dir, '*');
         }
     }
 

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Update;
 
 use PHPUnit\Framework\TestCase;
+use Tests\Support\ScratchFiles;
 
 /**
  * The pages, run as an account: Update › Subids takes a payout, transaction
@@ -69,8 +70,7 @@ final class SubidAndCurrencyPagesIntegrationTest extends TestCase
             }
         }
         if (self::$sessions !== '' && is_dir(self::$sessions)) {
-            array_map('unlink', glob(self::$sessions . '/sess_*') ?: []);
-            rmdir(self::$sessions);
+            ScratchFiles::removeDirectory(self::$sessions, 'sess_*');
         }
     }
 

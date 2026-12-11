@@ -11,6 +11,7 @@ use Prosper202\Database\Connection;
 use Prosper202\PaymentNotification\Receiver;
 use Prosper202\PaymentNotification\Shopify\ShopifyAdapter;
 use Tests\PaymentNotification\ShopifyAdapterTest;
+use Tests\Support\ScratchFiles;
 
 /**
  * Setup › Inbound Log's Shopify refunds panel and the Shopify card on
@@ -110,8 +111,7 @@ final class ShopifyRefundsPagesIntegrationTest extends TestCase
             }
         }
         if (self::$sessions !== '' && is_dir(self::$sessions)) {
-            array_map('unlink', glob(self::$sessions . '/sess_*') ?: []);
-            rmdir(self::$sessions);
+            ScratchFiles::removeDirectory(self::$sessions, 'sess_*');
         }
     }
 
