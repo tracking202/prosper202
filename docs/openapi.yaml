@@ -19142,15 +19142,26 @@ paths:
         A customer is active through the later of their last payment and what
         a subscription covers (today for one that is active or past due, the
         end of the paid period for one canceled or paused); trials do not
-        count. The window is the `months` complete months before this one.
-        A shifted beta-geometric curve is fitted over every cohort and
-        extended to 36 months; each cohort's own curve is pulled toward it.
-        Months active and lifetime value over 12, 24 and 36 months come with
-        a 10th to 90th percentile range from seeded draws, so the same data
-        gives the same answer. Lifetime value is months active times revenue
-        per active customer-month over the last 12 complete months, times
-        `gross_margin_pct`, discounted by `discount_rate_pct` a year; revenue
-        is the account currency's events, refunds and chargebacks subtracting.
+        count. A customer refunded in full (refunds and chargebacks equal to
+        every payment) is left out and counted in `total.refunded_customers`.
+        The window is the `months` complete months before this one. Where
+        customers without a subscription pay every few months, the last
+        `window.maturing_months` months may still bring payments, so active
+        customers are counted through `window.settled_through` (the gaps
+        between payments decide how many months, so that at most about 5% of active
+        months are missed at the edge). A shifted beta-geometric curve is
+        fitted over every cohort and extended to 36 months; each cohort's own
+        curve is pulled toward it. Months active and lifetime value over 12,
+        24 and 36 months come with a 10th to 90th percentile range from seeded
+        draws of the fit's uncertainty, so the same data gives the same
+        answer; the range does not allow for the curve's shape being wrong or
+        for what customers pay changing. Lifetime value is first-month revenue
+        per customer plus each later month active times revenue per active
+        customer in a later month, both over the last 12 complete months,
+        times `gross_margin_pct` when one is given, discounted by
+        `discount_rate_pct` a year; revenue is the account currency's events,
+        refunds and chargebacks subtracting. Without `gross_margin_pct` it is
+        revenue, not profit (`settings.value_basis`).
         Needs the `reports:read` scope and the access_to_campaign_data
         permission; it answers counts and money and names no customer.
       operationId: reportsCohortCurves
@@ -19182,15 +19193,15 @@ paths:
         in: query
         schema:
           type: number
-          default: 100
           exclusiveMinimum: true
           minimum: 0
           maximum: 100
           example: 80
         description: >-
-          Your gross margin as a percent of revenue, above 0 and at most 100;
-          lifetime value is revenue when it is left out. A number written any
-          other way (80abc, 1e2, 80%) is a 422.
+          Your gross margin as a percent of revenue, above 0 and at most 100.
+          Left out, no margin is assumed: the values are revenue and
+          `settings.value_basis` is `revenue`. A number written any other way
+          (80abc, 1e2, 80%) is a 422.
       - name: discount_rate_pct
         in: query
         schema:
@@ -19238,15 +19249,18 @@ paths:
                       first_cohort: {type: string, example: "2024-12"}
                       last_cohort: {type: string, example: "2026-11"}
                       observed_through: {type: string, example: "2026-11", description: "The last complete month read"}
+                      settled_through: {type: string, example: "2026-09", description: "The last month active customers are counted through: observed_through less maturing_months"}
+                      maturing_months: {type: integer, example: 2, description: "Months at the end where customers who pay every few months may still pay again; 0 when payments are monthly or customers subscribe"}
                       time_from: {type: integer}
                       time_to: {type: integer}
                   settings:
                     type: object
                     properties:
-                      gross_margin_pct: {type: number}
+                      gross_margin_pct: {type: number, nullable: true, description: "null when none was given"}
+                      value_basis: {type: string, enum: [revenue, gross_profit], description: "revenue when gross_margin_pct was not given, gross_profit when it was"}
                       discount_rate_pct: {type: number}
                       horizons: {type: array, items: {type: integer}, example: [12, 24, 36]}
-                      revenue_months: {type: integer, description: "Months revenue per active customer-month is read over"}
+                      revenue_months: {type: integer, description: "Months revenue_first_month and revenue_per_active_month are read over"}
                       min_customers: {type: integer, description: "Below this a cohort or a source is marked few_customers"}
                       min_source_customers: {type: integer, description: "Below this a source is marked few_customers"}
                   truncated:
@@ -27640,9 +27654,10 @@ components:
         cohort: {type: string, example: "2026-07", description: "The month of first payment, Y-m, in the account's timezone"}
         customers: {type: integer}
         months_observed: {type: integer, description: "Complete months after the first"}
-        active: {type: array, items: {type: integer}, description: "Customers active each month since the first payment, month 0 first"}
+        months_maturing: {type: integer, description: "Of those, the last ones not counted in active and retention yet (window.maturing_months, or fewer)"}
+        active: {type: array, items: {type: integer}, description: "Customers active each month since the first payment, month 0 first, through window.settled_through"}
         retention: {type: array, items: {type: number}, description: "active over customers, 0 to 1"}
-        revenue: {type: array, items: {type: number}, description: "Revenue each month since the first payment"}
+        revenue: {type: array, items: {type: number}, description: "Revenue each month since the first payment, through observed_through"}
         revenue_per_customer: {type: number}
         few_customers: {type: boolean, description: "Fewer than settings.min_customers: the cohort is given no projection and is left out of total.trend, spread and recent"}
         projected_retention:
@@ -27665,7 +27680,8 @@ components:
         customers: {type: integer}
         cohorts: {type: integer}
         few_customers: {type: boolean, description: "Fewer than settings.min_source_customers: its curve is mostly the account's"}
-        revenue_per_active_month: {type: number, nullable: true}
+        revenue_first_month: {type: number, nullable: true, description: "Revenue per customer in their first month"}
+        revenue_per_active_month: {type: number, nullable: true, description: "Revenue per active customer in each later month"}
         projected_retention:
           type: array
           nullable: true
@@ -27682,7 +27698,11 @@ components:
       properties:
         customers: {type: integer}
         cohorts: {type: integer}
-        revenue_per_active_month: {type: number, nullable: true}
+        maturing_months: {type: integer, description: "As window.maturing_months"}
+        settled_through: {type: string, description: "As window.settled_through"}
+        refunded_customers: {type: integer, description: "Customers in the window refunded in full, left out of every cohort and of revenue"}
+        revenue_first_month: {type: number, nullable: true, description: "Revenue per customer in their first month, over the last settings.revenue_months months"}
+        revenue_per_active_month: {type: number, nullable: true, description: "Revenue per active customer in each month after the first, over the last settings.revenue_months months"}
         other_currency_events: {type: integer, description: "Revenue events in another currency, counted and not added"}
         problems: {type: array, items: {type: string}, description: "Present when a part is missing, saying why"}
         curve:
@@ -27729,8 +27749,12 @@ components:
           nullable: true
           description: >-
             Whether newer cohorts keep customers better than older ones, compared across the cohorts with
-            settings.min_customers or more customers; null until four such cohorts reach month 1, and then
-            problems says when it is the customers that are too few
+            settings.min_customers or more customers at one month chosen before the result is seen (month 3
+            when five or more such cohorts reached it, else month 1): a random-effects regression of that
+            month's retention on cohort month, tested on t with cohorts less 2 degrees of freedom. It is
+            better or worse when p_value is below 0.05 and flat otherwise; in simulations of identical
+            cohorts it said better or worse in at most 5% of runs. null until four such cohorts reach month 1,
+            and then problems says when it is the customers that are too few
           properties:
             direction: {type: string, enum: [better, worse, flat]}
             month: {type: integer}
@@ -27741,6 +27765,8 @@ components:
             newer_retention: {type: number}
             change_per_month: {type: number}
             t_stat: {type: number}
+            degrees_of_freedom: {type: integer}
+            p_value: {type: number, description: "Two-sided"}
 
     LtvCohort:
       type: object

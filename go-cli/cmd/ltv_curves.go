@@ -29,24 +29,30 @@ const (
 	ltvCurvesMaxMonths       = 60
 	ltvCurvesMaxCohortRows   = 60
 	ltvCurvesMaxSourceRows   = 50
-	ltvCurvesCohortTableCols = "cohort,customers,few_customers,months_observed,retained_now,fitted_month_12,months_active_36,ltv_12,ltv_24,ltv_36"
-	ltvCurvesSourceTableCols = "id,name,customers,cohorts,few_customers,fitted_month_12,months_active_36,ltv_12,ltv_24,ltv_36"
+	ltvCurvesCohortTableCols = "cohort,customers,few_customers,months_observed,months_maturing,retained_settled,fitted_month_12,months_active_36,%[1]s_12,%[1]s_24,%[1]s_36"
+	ltvCurvesSourceTableCols = "id,name,customers,cohorts,few_customers,fitted_month_12,months_active_36,%[1]s_12,%[1]s_24,%[1]s_36"
 )
 
 var ltvCurvesCmd = &cobra.Command{
 	Use:   "curves",
 	Short: "Cohort retention and LTV curves with fitted ranges, by cohort or traffic source",
 	Long: "Customers grouped by the month they first paid: how many were still active each month after, the\n" +
-		"retention curve fitted to them and extended to 36 months with ranges, and what a starting customer\n" +
-		"is worth over 12, 24 and 36 months (months active times revenue per active customer-month over the\n" +
-		"last 12 complete months, times your gross margin). A customer is active until the later of their last\n" +
-		"payment and the end of what their subscription covers; the month in progress is left out. A cohort\n" +
-		"of fewer than 30 customers is marked few_customers and not projected, and is left out of the trend.\n\n" +
+		"retention curve fitted to them and extended to 36 months with ranges, and the revenue a starting\n" +
+		"customer brings over 12, 24 and 36 months (first-month revenue plus each later month active times\n" +
+		"revenue per active customer in a later month, both over the last 12 complete months). A customer is\n" +
+		"active until the later of their last payment and the end of what their subscription covers; the month\n" +
+		"in progress is left out, and so are customers refunded in full. Where customers pay every few months,\n" +
+		"the last months may still bring payments: retention is counted through window.settled_through and\n" +
+		"each cohort's months_maturing says how many of its months are not counted yet. A cohort of fewer than\n" +
+		"30 customers is marked few_customers and not projected, and is left out of the trend.\n\n" +
 		"--by ppc_network, ppc_account or campaign gives one row per traffic source of the customer's first\n" +
 		"click, each with its own curve; a source with fewer than 30 customers is marked few_customers.\n" +
-		"Without --gross-margin-pct lifetime value is revenue. The table shows each row's expected values; --json\n" +
-		"adds the ranges, every month's retention, the all-cohort curve, whether newer cohorts retain better\n" +
-		"or worse than older ones, and the spread between cohorts. Counts and money only: no customer is named.\n" +
+		"Without --gross-margin-pct the values are revenue (columns revenue_12 to revenue_36); with it they are\n" +
+		"gross profit (gross_profit_12 to gross_profit_36). Prosper202 does not know your margin. The ranges\n" +
+		"allow for how many customers each cohort has, not for the curve's shape. The table shows expected\n" +
+		"values; --json adds the ranges, every month's retention, the all-cohort curve, whether newer cohorts\n" +
+		"retain better or worse than older ones (a test at one month, with its p-value), and the spread\n" +
+		"between cohorts. Counts and money only: no customer is named.\n" +
 		"`p202 ltv cohorts` is revenue by months since first seen; Analyze › Cohort curves in the app shows this.",
 	Example: "  p202 ltv curves\n" +
 		"  p202 ltv curves --months 36 --gross-margin-pct 80 --discount-rate-pct 10\n" +
@@ -172,13 +178,17 @@ func ltvCurvesTable(data []byte) ([]byte, []string, error) {
 	var resp struct {
 		By        string `json:"by"`
 		Truncated *bool  `json:"truncated"`
-		Data      []struct {
+		Settings  struct {
+			ValueBasis string `json:"value_basis"`
+		} `json:"settings"`
+		Data []struct {
 			ID                 *json.Number     `json:"id"`
 			Name               *string          `json:"name"`
 			Cohort             string           `json:"cohort"`
 			Customers          json.Number      `json:"customers"`
 			Cohorts            *json.Number     `json:"cohorts"`
 			MonthsObserved     *json.Number     `json:"months_observed"`
+			MonthsMaturing     *json.Number     `json:"months_maturing"`
 			Retention          []json.Number    `json:"retention"`
 			FewCustomers       *bool            `json:"few_customers"`
 			ProjectedRetention []ltvCurvesPoint `json:"projected_retention"`
@@ -197,14 +207,15 @@ func ltvCurvesTable(data []byte) ([]byte, []string, error) {
 		}
 		return nil
 	}
+	value := ltvCurvesValueColumn(resp.Settings.ValueBasis)
 	rows := make([]map[string]interface{}, 0, len(resp.Data))
 	for _, r := range resp.Data {
 		row := map[string]interface{}{
 			"customers":        r.Customers,
 			"months_active_36": at(r.MonthsActive, 36),
-			"ltv_12":           at(r.Ltv, 12),
-			"ltv_24":           at(r.Ltv, 24),
-			"ltv_36":           at(r.Ltv, 36),
+			value + "_12":      at(r.Ltv, 12),
+			value + "_24":      at(r.Ltv, 24),
+			value + "_36":      at(r.Ltv, 36),
 			"fitted_month_12":  nil,
 		}
 		for _, p := range r.ProjectedRetention {
@@ -216,9 +227,10 @@ func ltvCurvesTable(data []byte) ([]byte, []string, error) {
 			row["cohort"] = r.Cohort
 			row["few_customers"] = r.FewCustomers
 			row["months_observed"] = r.MonthsObserved
-			row["retained_now"] = nil
+			row["months_maturing"] = r.MonthsMaturing
+			row["retained_settled"] = nil
 			if n := len(r.Retention); n > 0 {
-				row["retained_now"] = r.Retention[n-1]
+				row["retained_settled"] = r.Retention[n-1]
 			}
 		} else {
 			row["id"] = r.ID
@@ -236,7 +248,20 @@ func ltvCurvesTable(data []byte) ([]byte, []string, error) {
 	if resp.By != "" && resp.By != "cohort" {
 		columns = ltvCurvesSourceTableCols
 	}
-	return out, strings.Split(columns, ","), nil
+	return out, strings.Split(fmt.Sprintf(columns, value), ","), nil
+}
+
+// ltvCurvesValueColumn names the money columns by what the server priced
+// them as: revenue unless a gross margin was given. An answer that does not
+// say (a server from before value_basis) keeps the old name.
+func ltvCurvesValueColumn(basis string) string {
+	switch basis {
+	case "revenue":
+		return "revenue"
+	case "gross_profit":
+		return "gross_profit"
+	}
+	return "ltv"
 }
 
 // ltvCurvesNote is the line under the table: the account's all-cohort
@@ -245,20 +270,29 @@ func ltvCurvesTable(data []byte) ([]byte, []string, error) {
 func ltvCurvesNote(data []byte) string {
 	var resp struct {
 		Currency string `json:"currency"`
-		Total    struct {
-			Customers    int              `json:"customers"`
-			Cohorts      int              `json:"cohorts"`
-			Problems     []string         `json:"problems"`
-			MonthsActive []ltvCurvesRange `json:"months_active"`
-			Ltv          []struct {
+		Window   struct {
+			SettledThrough string `json:"settled_through"`
+			MaturingMonths int    `json:"maturing_months"`
+		} `json:"window"`
+		Settings struct {
+			ValueBasis string `json:"value_basis"`
+		} `json:"settings"`
+		Total struct {
+			RefundedCustomers int              `json:"refunded_customers"`
+			Customers         int              `json:"customers"`
+			Cohorts           int              `json:"cohorts"`
+			Problems          []string         `json:"problems"`
+			MonthsActive      []ltvCurvesRange `json:"months_active"`
+			Ltv               []struct {
 				Months   int          `json:"months"`
 				Expected *json.Number `json:"expected"`
 				Low      *json.Number `json:"low"`
 				High     *json.Number `json:"high"`
 			} `json:"ltv"`
 			Trend *struct {
-				Direction string `json:"direction"`
-				Month     int    `json:"month"`
+				Direction string       `json:"direction"`
+				Month     int          `json:"month"`
+				PValue    *json.Number `json:"p_value"`
 			} `json:"trend"`
 		} `json:"total"`
 	}
@@ -268,9 +302,16 @@ func ltvCurvesNote(data []byte) string {
 	var parts []string
 	if resp.Total.Cohorts > 0 {
 		line := fmt.Sprintf("All cohorts: %d customers in %d cohorts", resp.Total.Customers, resp.Total.Cohorts)
+		name := "36-month LTV"
+		switch resp.Settings.ValueBasis {
+		case "revenue":
+			name = "36-month revenue per customer"
+		case "gross_profit":
+			name = "36-month gross profit per customer"
+		}
 		for _, v := range resp.Total.Ltv {
 			if v.Months == 36 && v.Expected != nil {
-				line += fmt.Sprintf("; 36-month LTV %s %s", v.Expected.String(), resp.Currency)
+				line += fmt.Sprintf("; %s %s %s", name, v.Expected.String(), resp.Currency)
 				if v.Low != nil && v.High != nil {
 					line += fmt.Sprintf(" (likely %s to %s)", v.Low.String(), v.High.String())
 				}
@@ -282,13 +323,27 @@ func ltvCurvesNote(data []byte) string {
 			}
 		}
 		parts = append(parts, line+".")
+		if resp.Settings.ValueBasis == "revenue" && len(resp.Total.Ltv) > 0 {
+			parts = append(parts, "This is revenue, not profit: --gross-margin-pct gives gross profit.")
+		}
+		if m := resp.Window.MaturingMonths; m > 0 {
+			parts = append(parts, fmt.Sprintf("Customers here can go %d months between payments, so retention is counted through %s.",
+				m+1, resp.Window.SettledThrough))
+		}
+		if n := resp.Total.RefundedCustomers; n > 0 {
+			parts = append(parts, fmt.Sprintf("%d customers refunded in full are left out.", n))
+		}
 	}
 	if t := resp.Total.Trend; t != nil {
+		p := ""
+		if t.PValue != nil {
+			p = fmt.Sprintf(" (p = %s)", t.PValue.String())
+		}
 		switch t.Direction {
 		case "better", "worse":
-			parts = append(parts, fmt.Sprintf("Newer cohorts retain %s than older ones at month %d.", t.Direction, t.Month))
+			parts = append(parts, fmt.Sprintf("Newer cohorts retain %s than older ones at month %d%s.", t.Direction, t.Month, p))
 		case "flat":
-			parts = append(parts, fmt.Sprintf("Newer and older cohorts retain about the same at month %d.", t.Month))
+			parts = append(parts, fmt.Sprintf("No clear change between newer and older cohorts at month %d%s.", t.Month, p))
 		}
 	}
 	parts = append(parts, resp.Total.Problems...)
@@ -299,7 +354,7 @@ func init() {
 	ltvCurvesCmd.Flags().StringP("by", "b", "", "Rows per cohort (default) or per traffic source: "+strings.Join(ltvCurvesBy, ", "))
 	enumFlag(ltvCurvesCmd, "by", newEnum(ltvCurvesBy))
 	ltvCurvesCmd.Flags().String("months", "", "Months of cohorts to read, ending with last month (2-60, default 24)")
-	ltvCurvesCmd.Flags().String("gross_margin_pct", "", "Your gross margin as a percent of revenue, above 0, up to 100 (default 100: lifetime value is revenue)")
+	ltvCurvesCmd.Flags().String("gross_margin_pct", "", "Your gross margin as a percent of revenue, above 0, up to 100 (left out: values are revenue, not profit)")
 	ltvCurvesCmd.Flags().String("discount_rate_pct", "", "A yearly rate future revenue is discounted at, as a percent (0-50, default 0)")
 	ltvCurvesCmd.Flags().StringP("limit", "l", "", "Rows per page (cohorts up to 60, sources up to 50)")
 	ltvCurvesCmd.Flags().StringP("offset", "o", "", "Pagination offset")

@@ -48,15 +48,22 @@ final class CohortReportTest extends TestCase
             ['key' => self::key('2026-03'), 'counts' => [1], 'revenue' => [0.0]],
         ], $built['cohorts']);
         self::assertSame(3, $built['other_currency']);
-        // 130 over 5 + 5 + 3 + 1 customer-months.
-        self::assertEqualsWithDelta(130 / 14, CohortReport::arpa($built['cohorts'], self::key('2026-03')), 1e-12);
+        // First months: 100 over the 5 + 1 customers who started; later
+        // months: 30 over 5 + 3 customer-months.
+        $arpa = CohortReport::arpa($built['cohorts'], self::key('2026-03'));
+        self::assertIsArray($arpa);
+        self::assertEqualsWithDelta(100 / 6, $arpa['first'], 1e-12);
+        self::assertEqualsWithDelta(30 / 8, $arpa['later'], 1e-12);
     }
 
     public function testRevenuePerActiveMonthReadsOnlyTheLastTwelveMonths(): void
     {
         $cohorts = [['key' => self::key('2025-01'), 'counts' => array_fill(0, 15, 1), 'revenue' => array_fill(0, 15, 10.0)]];
         $cohorts[0]['revenue'][0] = 1000.0;
-        self::assertEqualsWithDelta(10.0, CohortReport::arpa($cohorts, self::key('2026-03')), 1e-12);
+        // The first month is before the twelve, so no first month is read.
+        self::assertSame(['first' => 0.0, 'later' => 10.0], CohortReport::arpa($cohorts, self::key('2026-03')));
+        // Nor a month after the last one asked for.
+        self::assertSame(['first' => 0.0, 'later' => 10.0], CohortReport::arpa($cohorts, self::key('2026-01')));
         self::assertNull(CohortReport::arpa([['key' => self::key('2026-03'), 'counts' => [1], 'revenue' => [0.0]]], self::key('2026-03')));
     }
 
@@ -116,7 +123,7 @@ final class CohortReportTest extends TestCase
         $cohorts = [['key' => self::key('2026-04'), 'counts' => [10, 8, 6], 'revenue' => [100.0, 80.0, 60.0]]];
         $row = CohortReport::source(4, 'Search', $cohorts, self::key('2026-06'), self::SETTINGS);
         self::assertSame(['id' => 4, 'name' => 'Search', 'customers' => 10, 'cohorts' => 1, 'few_customers' => true,
-            'revenue_per_active_month' => 10.0], array_slice($row, 0, 6));
+            'revenue_first_month' => 10.0, 'revenue_per_active_month' => 10.0], array_slice($row, 0, 7));
         self::assertCount(3, $row['ltv']);
         self::assertSame('2026-01', CohortReport::label(self::key('2026-01')));
         self::assertSame('2025-12', CohortReport::label(self::key('2025-12')));

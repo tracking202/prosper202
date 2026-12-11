@@ -436,19 +436,39 @@ tool `ltv_cohort_curves` is offered by the hosted connector too.
   past due, the end of the paid period for one that was canceled or paused.
   A yearly subscriber is active through the year paid for. Trials do not
   count. A merged customer is read through the one it was merged into.
+- **Customers refunded in full** (refunds and chargebacks equal to every
+  payment, in each currency they paid in) are left out of the cohorts and
+  of revenue, and counted in `total.refunded_customers`: a sale taken back
+  whole was not a customer staying.
+- **Maturing months.** A customer without a subscription who pays every
+  three months looks gone in the two months after each payment. Counting
+  those months as churn would cut recent cohorts short and make newer
+  cohorts look worse than older ones. So the report reads how far apart
+  customers' payments fall and counts active customers only through
+  `window.settled_through`, `window.maturing_months` months before the last
+  complete month: the fewest months that leave at most about 5% of active
+  customer-months uncounted. Revenue is still read to the last complete
+  month. With monthly payers or subscribers it is 0.
 - **The curve** is a shifted-beta-geometric fit over every cohort (each
   customer has a monthly chance of leaving; the chances vary across
   customers), extended to 36 months. Each cohort's own curve is pulled
   toward the account's, so a cohort with a month or two of history leans on
   the others. A range, `low` to `high`, is the 10th to 90th percentile of
   draws from the fit's own uncertainty, so a young account gets a wide one;
-  the draws are seeded, so the same data gives the same answer.
-- **Lifetime value** is months active times revenue per active
-  customer-month over the last 12 complete months, times `gross_margin_pct`
-  (100 when left out, so it is revenue), discounted by
-  `discount_rate_pct` a year (0–50, default 0). Revenue is the account
-  currency's events, refunds and chargebacks subtracting; events in another
-  currency are counted in `other_currency_events`, not added.
+  the draws are seeded, so the same data gives the same answer. It allows
+  for how many customers each cohort has, not for the curve's shape being
+  wrong or for what customers pay changing, so the true value can fall
+  outside it.
+- **Lifetime value** is a new customer's first-month revenue
+  (`revenue_first_month`) plus each later month active times revenue per
+  active customer in a later month (`revenue_per_active_month`), both over
+  the last 12 complete months, discounted by `discount_rate_pct` a year
+  (0–50, default 0). First payments are often larger than renewals, so the
+  two are priced apart. Without `gross_margin_pct` no margin is assumed and
+  the value is revenue, not profit (`settings.value_basis` is `revenue`);
+  with it, the value is gross profit (`gross_profit`). Revenue is the
+  account currency's events, refunds and chargebacks subtracting; events in
+  another currency are counted in `other_currency_events`, not added.
 - **A deleted conversion** was never a payment: its sale and the entry that
   took it back are both left out, so it neither makes a customer nor moves
   a month's revenue. A sale a revival posted again counts from the revival.
@@ -464,9 +484,10 @@ tool `ltv_cohort_curves` is offered by the hosted connector too.
 A value off its list or range, or a number written any other way (`80abc`,
 `1e2`, `80%`), is a `422` naming the parameter; nothing is read.
 
-A cohort row carries `customers`, `months_observed`, `active` and
-`retention` per month since the first payment (month 0 first), `revenue`
-per month, `revenue_per_customer`, `few_customers`, `projected_retention`
+A cohort row carries `customers`, `months_observed`, `months_maturing`
+(the last of those months not counted yet), `active` and `retention` per
+month since the first payment through `settled_through` (month 0 first),
+`revenue` per month, `revenue_per_customer`, `few_customers`, `projected_retention`
 (months 1, 3, 6, 12, 24 and 36), `months_active` and `ltv` (each `{months,
 expected, low, high}` for 12, 24 and 36 months; `ltv` is `null` with no
 revenue to price a month by). A cohort of fewer than 30 customers
@@ -475,25 +496,35 @@ projections `null`: what it did is shown, and a curve fitted to a handful
 of customers would say more about the handful than about the cohort. A
 source row carries `customers`, `cohorts`, `few_customers` (`true` under 30
 customers: its own curve is mostly the account's), its
-`revenue_per_active_month` and the same three projections.
+`revenue_first_month` and `revenue_per_active_month` and the same three
+projections.
 
 `total` is the whole account whatever `by` is: `customers`, `cohorts`,
-`revenue_per_active_month`, `other_currency_events`, `curve` (per month:
+`maturing_months`, `settled_through`, `refunded_customers`,
+`revenue_first_month`, `revenue_per_active_month`, `other_currency_events`, `curve` (per month:
 `observed` retention across the cohorts that reached it, how many did,
 `fitted`, `low`, `high`), `months_active`, `ltv`, `spread` (the lowest and
 highest cohort among those with three or more months and 30 or more
 customers, when at least three have), `recent` (the three newest of those),
 and `trend`: whether newer
 cohorts keep customers better, worse or the same (`direction` `better`,
-`worse` or `flat`), compared at `month`: month 3 when five or more cohorts
-reached it, else month 1, or a month up to 6 where the change is clear. It
-is `flat` unless the change across cohorts is at least twice its standard
-error. Only cohorts of 30 or more customers are compared, and `trend` is
+`worse` or `flat`), compared at one `month` chosen before the result is
+seen: month 3 when five or more cohorts reached it, else month 1. No other
+month is tried after a `flat` answer, since trying several and keeping the
+clearest finds a change between identical cohorts far more often. The test
+is a random-effects regression of that month's retention on cohort month
+(each cohort weighted by its binomial variance plus the spread between
+cohorts), on Student's t with cohorts less 2 `degrees_of_freedom`; it is
+`better` or `worse` when the two-sided `p_value` is below 0.05. In seeded
+simulations of identical cohorts, with and without seasonal swings, it
+said `better` or `worse` in at most 5% of runs; the price is that a small
+real change over few cohorts often reads `flat`. Only cohorts of 30 or more
+customers are compared, and `trend` is
 `null` until four of them reach month 1; when more cohorts than that have
 reached it but too few have 30 customers, `problems` says so. `older_cohorts` and
 `newer_cohorts` list the cohorts of the oldest and newest third it compares,
 and `older_retention` and `newer_retention` are theirs. `problems` says why a part is missing: no first payment in
-the window, every cohort only in its first month, no revenue in the
+the window, every cohort only in its first month or still maturing, no revenue in the
 account's currency (months active come without a lifetime value), or too
 few customers to compare newer cohorts with older ones. The
 answer also echoes `by`, `currency`, `window` (the first and last cohort and
@@ -501,7 +532,7 @@ the unix range read) and `settings`.
 
 ```bash
 p202 ltv curves                                   # by cohort, 24 months
-p202 ltv curves --gross-margin-pct 80 --months 36
+p202 ltv curves --gross-margin-pct 80 --months 36   # gross profit, not revenue
 p202 ltv curves --by campaign --limit 20
 ```
 

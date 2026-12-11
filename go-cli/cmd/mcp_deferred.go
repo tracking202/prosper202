@@ -181,7 +181,7 @@ var mcpDeferredToolSpecs = []mcpToolSpec{
 	// Retention and lifetime value by cohort: GET /reports/cohort-curves, a reports read of counts and money that
 	// names no customer, so hosted keys reach it.
 	{Name: "ltv_cohort_curves", Command: []string{"ltv", "curves"}, Title: "Retention and lifetime value by monthly cohort", Kind: mcpRead,
-		Note: "Months active and lifetime value come with a likely range; quote the range, not only the expected value. Lifetime value is revenue unless gross_margin_pct is given: ask for the margin rather than guess it.",
+		Note: "Months active and lifetime value come with a likely range; quote the range, not only the expected value. The money is revenue, not profit, unless gross_margin_pct is given (settings.value_basis): say so, and ask for the margin rather than guess it.",
 		Words: []string{"cohort retention", "retention curve", "retention by cohort", "cohort analysis", "lifetime value by cohort",
 			"ltv curve", "customer churn curve", "are newer customers sticking", "36 month ltv", "ltv by traffic source"}},
 

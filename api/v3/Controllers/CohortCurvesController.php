@@ -20,7 +20,9 @@ use Prosper202\Ltv\Cohort\CohortReport;
  * GET /reports/cohort-curves: customer retention by the month of first
  * payment, the curve fitted to it and extended to 36 months with ranges, and
  * lifetime value over 12, 24 and 36 months (CohortReport), for the whole
- * account by cohort or per traffic source.
+ * account by cohort or per traffic source. Lifetime value is revenue unless
+ * gross_margin_pct is given (settings.value_basis says which), and retention
+ * is read through the last settled month (window.settled_through).
  *
  * It answers counts, rates and money per cohort or source and names no
  * customer, so it is a reports read like GET /reports/payback.
@@ -75,10 +77,11 @@ class CohortCurvesController
             self::MAX_MONTHS,
             'cohort months to read, ending with last month'
         );
-        $margin = self::decimal($params, 'gross_margin_pct', 100.0, 0.0, 100.0, false, 'your gross margin as a percent'
+        $margin = self::decimal($params, 'gross_margin_pct', null, 0.0, 100.0, false, 'your gross margin as a percent'
             . ' of revenue, for example 80; lifetime value is revenue when it is left out');
-        $discount = self::decimal($params, 'discount_rate_pct', 0.0, 0.0, 50.0, true, 'a yearly rate future revenue is'
-            . ' discounted at, as a percent');
+        // Its default is 0.0, so it is never null.
+        $discount = self::decimal($params, 'discount_rate_pct', 0.0, 0.0, 50.0, true, 'a yearly rate future'
+            . ' revenue is discounted at, as a percent') ?? 0.0;
         $sourceRows = $by !== 'cohort';
         $limit = QueryInt::param(
             $params,
@@ -106,6 +109,11 @@ class CohortCurvesController
             // includes revenue from thousands of sources.
             $customers = [];
             $revenue = [];
+            $makeup = $measures->makeup($this->userId, $from, $to, $now);
+            $maturing = CohortReport::maturingMonths(
+                $measures->paymentGaps($this->userId, $zone, $to, $now),
+                $makeup['customers'] > 0 ? $makeup['without_subscription'] / $makeup['customers'] : 1.0
+            );
             $page = [];
             $truncated = false;
             $built = [];
@@ -207,15 +215,16 @@ class CohortCurvesController
             ($measures ?? null)?->clearStaging();
         }
 
-        $settings = ['gross_margin' => $margin / 100, 'discount_rate' => $discount / 100];
+        $settings = ['gross_margin' => $margin === null ? null : $margin / 100, 'discount_rate' => $discount / 100];
         $all = CohortReport::cohorts($customers, $revenue, $firstKey, $lastKey);
-        $account = CohortReport::account($all['cohorts'], $lastKey, $all['other_currency'], $settings);
+        $account = CohortReport::account($all['cohorts'], $lastKey, $all['other_currency'], $settings, $maturing);
+        $account['total']['refunded_customers'] = $makeup['refunded'];
         if ($sourceRows) {
-            $rows = array_map(static function (array $source) use ($built, $lastKey, $settings): array {
+            $rows = array_map(static function (array $source) use ($built, $lastKey, $settings, $maturing): array {
                 $own = $built[$source['id'] ?? 0];
                 $cohorts = CohortReport::built($own['cohorts'], $own['other'])['cohorts'];
 
-                return CohortReport::source($source['id'], $source['name'], $cohorts, $lastKey, $settings);
+                return CohortReport::source($source['id'], $source['name'], $cohorts, $lastKey, $settings, $maturing);
             }, $page);
         } else {
             [$rows, $truncated] = PageRows::cut(
@@ -234,11 +243,14 @@ class CohortCurvesController
                 'first_cohort' => CohortReport::label($firstKey),
                 'last_cohort' => CohortReport::label($lastKey),
                 'observed_through' => CohortReport::label($lastKey),
+                'settled_through' => CohortReport::label($lastKey - $maturing),
+                'maturing_months' => $maturing,
                 'time_from' => $from,
                 'time_to' => $to - 1,
             ],
             'settings' => [
                 'gross_margin_pct' => $margin,
+                'value_basis' => $margin === null ? 'revenue' : 'gross_profit',
                 'discount_rate_pct' => $discount,
                 'horizons' => CohortCurves::HORIZONS,
                 'revenue_months' => CohortReport::ARPA_MONTHS,
@@ -261,12 +273,12 @@ class CohortCurvesController
     private static function decimal(
         array $params,
         string $name,
-        float $default,
+        ?float $default,
         float $min,
         float $max,
         bool $minIncluded,
         string $what
-    ): float {
+    ): ?float {
         if (!array_key_exists($name, $params) || $params[$name] === '' || $params[$name] === null) {
             return $default;
         }
