@@ -42,6 +42,9 @@ const (
 	systemIntegrationsNeeds = "Needs an Admin or Super user key whose role has access_to_api_integrations (as Account › API integrations asks)"
 	// systemMaxAutoDeleteDays is AdministrationController::MAX_AUTO_DELETE_DAYS.
 	systemMaxAutoDeleteDays = 36500
+	// systemMinRequestHeadersDays is RequestFlagsRetention::MIN_DAYS; its
+	// MAX_DAYS is systemMaxAutoDeleteDays.
+	systemMinRequestHeadersDays = 1
 	// systemLoginLogMax is AdministrationController::LOGIN_LOG_MAX.
 	systemLoginLogMax = 500
 )
@@ -279,8 +282,10 @@ var systemRetentionCmd = &cobra.Command{
 
 var systemRetentionShowCmd = &cobra.Command{
 	Use:   "show",
-	Short: "Show the automatic deletion (auto_delete_days; 0 keeps everything) and any scheduled one-off deletion",
+	Short: "Show automatic deletion (0 keeps everything), request-header days and any scheduled one-off deletion",
 	Long: "auto_delete_days: click data older than this many days is deleted each night (0 keeps it).\n" +
+		"request_headers_days: each click's request headers (what bot checks read) older than this many\n" +
+		"days are deleted by the hourly run (a click deleted sooner takes them with it).\n" +
 		"scheduled_deletion: a one-off deletion `delete-before` scheduled — the cron job deletes every\n" +
 		"click all of whose visits were recorded before cutoff_time (midnight that begins `before`);\n" +
 		"clicks_remaining counts those still there. An install that scheduled one before cutoff_time\n" +
@@ -296,33 +301,56 @@ var systemRetentionShowCmd = &cobra.Command{
 // retentionState is what GET /system/retention answers, read strictly.
 type retentionState struct {
 	Data struct {
-		AutoDeleteDays *int `json:"auto_delete_days"`
+		AutoDeleteDays     *int `json:"auto_delete_days"`
+		RequestHeadersDays *int `json:"request_headers_days"`
 	} `json:"data"`
 }
 
+// systemDaysFlag reads a whole number of days from min to max, written as
+// digits with no leading zero; ok is false when the flag was not given.
+func systemDaysFlag(cmd *cobra.Command, name string, min, max int, hint string) (days int, ok bool, err error) {
+	if !cmd.Flags().Changed(name) {
+		return 0, false, nil
+	}
+	v, _ := cmd.Flags().GetString(name)
+	days, convErr := strconv.Atoi(v)
+	if convErr != nil || days < min || days > max || strconv.Itoa(days) != v {
+		return 0, false, validationError("--%s must be a whole number of days from %d to %d, got %q", name, min, max, v).
+			WithHint("%s", hint)
+	}
+	return days, true, nil
+}
+
 var systemRetentionSetCmd = &cobra.Command{
-	Use:   "set --days <n>",
-	Short: "Set the automatic click-data deletion to N days (0 keeps every click); asks when it would keep less",
-	Long: "Sets how many days of click data the cron job's automatic deletion keeps (0 to 36500; 0 keeps\n" +
-		"everything), for the whole install. When the new value keeps less than the current one (turning\n" +
-		"deletion on, or a shorter period) it asks first, because what the cron job deletes cannot be\n" +
-		"recovered; --force skips the question. Cannot be staged.\n\n" +
+	Use:   "set [--days <n>] [--request-headers-days <n>]",
+	Short: "Set automatic click-data deletion (0 keeps all) or request-header days; asks when it would keep less",
+	Long: "--days sets how many days of click data the cron job's automatic deletion keeps (0 to 36500; 0\n" +
+		"keeps everything). --request-headers-days sets how many days each click's request headers (the\n" +
+		"codes and flags bot checks read) are kept (1 to 36500; 60 unless changed); a click deleted\n" +
+		"sooner takes them with it. Give either or both; for the whole install. When a new value keeps\n" +
+		"less than the current one (turning deletion on, or a shorter period) it asks first, because what\n" +
+		"the cron job deletes cannot be recovered; --force skips the question. Cannot be staged.\n\n" +
 		systemSettingsNeeds + ", and system:write.",
-	Example: "  p202 system retention set --days 180\n  p202 system retention set --days 0",
-	Args:    cobra.NoArgs,
+	Example: "  p202 system retention set --days 180\n  p202 system retention set --days 0\n" +
+		"  p202 system retention set --request-headers-days 30",
+	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if err := refuseStagedSystem(cmd); err != nil {
 			return err
 		}
-		if !cmd.Flags().Changed("days") {
-			return validationError("--days is required: how many days of click data to keep (0 keeps everything)").
-				WithHint("E.g. --days 180; `p202 system retention show` says what is set now.")
+		days, setDays, err := systemDaysFlag(cmd, "days", 0, systemMaxAutoDeleteDays,
+			"0 keeps every click; e.g. --days 365 keeps a year.")
+		if err != nil {
+			return err
 		}
-		v, _ := cmd.Flags().GetString("days")
-		days, err := strconv.Atoi(v)
-		if err != nil || days < 0 || days > systemMaxAutoDeleteDays || strconv.Itoa(days) != v {
-			return validationError("--days must be a whole number of days from 0 to %d, got %q", systemMaxAutoDeleteDays, v).
-				WithHint("0 keeps every click; e.g. --days 365 keeps a year.")
+		headerDays, setHeaders, err := systemDaysFlag(cmd, "request-headers-days", systemMinRequestHeadersDays,
+			systemMaxAutoDeleteDays, "E.g. --request-headers-days 30; there is no setting that keeps them for good.")
+		if err != nil {
+			return err
+		}
+		if !setDays && !setHeaders {
+			return validationError("--days or --request-headers-days is required: how many days of click data, or of clicks' request headers, to keep").
+				WithHint("E.g. --days 180 or --request-headers-days 30; `p202 system retention show` says what is set now.")
 		}
 		force, _ := cmd.Flags().GetBool("force")
 		c, err := api.NewFromConfig()
@@ -334,21 +362,34 @@ var systemRetentionSetCmd = &cobra.Command{
 			return systemAdminError(err)
 		}
 		var current retentionState
-		if err := json.Unmarshal(data, &current); err != nil || current.Data.AutoDeleteDays == nil {
+		if err := json.Unmarshal(data, &current); err != nil ||
+			(setDays && current.Data.AutoDeleteDays == nil) || (setHeaders && current.Data.RequestHeadersDays == nil) {
 			if err == nil {
-				err = errors.New("auto_delete_days is missing")
+				err = errors.New("auto_delete_days or request_headers_days is missing")
 			}
 			return systemMalformed("reading the retention setting", err)
 		}
-		was := *current.Data.AutoDeleteDays
-		deletesMore := days > 0 && (was == 0 || days < was)
-		if deletesMore && !force {
-			keep := "every click"
-			if was > 0 {
-				keep = fmt.Sprintf("%d days of click data", was)
+		var questions []string
+		if setDays {
+			was := *current.Data.AutoDeleteDays
+			if days > 0 && (was == 0 || days < was) {
+				keep := "every click"
+				if was > 0 {
+					keep = fmt.Sprintf("%d days of click data", was)
+				}
+				fmt.Fprintf(os.Stderr, "Now kept: %s. This sets the cron job's automatic deletion to remove click data older than %d days, for every account on this install. Deleted clicks cannot be recovered.\n", keep, days)
+				questions = append(questions, fmt.Sprintf("%d days of click data", days))
 			}
-			fmt.Fprintf(os.Stderr, "Now kept: %s. This sets the cron job's automatic deletion to remove click data older than %d days, for every account on this install. Deleted clicks cannot be recovered.\n", keep, days)
-			ok, err := confirmAction(cmd, "Keep only %d days of click data?", days)
+		}
+		if setHeaders {
+			was := *current.Data.RequestHeadersDays
+			if headerDays < was {
+				fmt.Fprintf(os.Stderr, "Request headers are kept for %d days now. This has the cron job delete those older than %d days, for every account on this install. Deleted headers cannot be recovered.\n", was, headerDays)
+				questions = append(questions, fmt.Sprintf("%d days of request headers", headerDays))
+			}
+		}
+		if len(questions) > 0 && !force {
+			ok, err := confirmAction(cmd, "Keep only %s?", strings.Join(questions, " and "))
 			if err != nil {
 				return err
 			}
@@ -357,17 +398,29 @@ var systemRetentionSetCmd = &cobra.Command{
 				return nil
 			}
 		}
-		data, err = c.Put("system/retention", map[string]interface{}{"auto_delete_days": days})
+		body := map[string]interface{}{}
+		if setDays {
+			body["auto_delete_days"] = days
+		}
+		if setHeaders {
+			body["request_headers_days"] = headerDays
+		}
+		data, err = c.Put("system/retention", body)
 		if err != nil {
 			return systemAdminError(err)
 		}
 		if err := render(data); err != nil {
 			return err
 		}
-		if days == 0 {
-			output.Success("Automatic deletion is off; click data is kept.")
-		} else {
-			output.Success("Automatic deletion is set to click data older than %d days (was: %s).", days, retentionWords(was))
+		if setDays {
+			if days == 0 {
+				output.Success("Automatic deletion is off; click data is kept.")
+			} else {
+				output.Success("Automatic deletion is set to click data older than %d days (was: %s).", days, retentionWords(*current.Data.AutoDeleteDays))
+			}
+		}
+		if setHeaders {
+			output.Success("Request headers are kept for %d days (was: %d days), or less when their click is deleted sooner.", headerDays, *current.Data.RequestHeadersDays)
 		}
 		return nil
 	},
@@ -608,7 +661,8 @@ func init() {
 	enumFlag(systemLoginLogCmd, "status", newEnum(systemLoginStatuses, enumHint(
 		"For example --status not_completed lists the sign-ins whose password was right but that a database failure stopped; without --status every attempt is listed.")))
 
-	systemRetentionSetCmd.Flags().String("days", "", "Days of click data to keep, 0-36500 (0 keeps every click) (required)")
+	systemRetentionSetCmd.Flags().String("days", "", "Days of click data to keep, 0-36500 (0 keeps every click)")
+	systemRetentionSetCmd.Flags().String("request-headers-days", "", "Days to keep each click's request headers, 1-36500 (60 unless changed)")
 	systemRetentionSetCmd.Flags().BoolP("force", "f", false, "Set it without asking, even when it deletes more")
 
 	systemRetentionDeleteBeforeCmd.Flags().String("date", "", "Delete click data from before this day, YYYY-MM-DD in the account's time zone (required)")

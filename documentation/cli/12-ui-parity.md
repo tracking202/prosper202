@@ -109,7 +109,7 @@ Every Update write previews with `?dry_run=1` (`--dry-run`).
 | Personal Settings: the my.tracking202.com customer key, LPO pairing | — | — | — hosted service |
 | Settings: versions, cron, DataEngine, memcache, database size | `/system/info`, `/system/cron`, `/system/dataengine`, `/system/db-stats`, `/system/metrics` | `p202 system info`, `system cron`, `system dataengine`, `system db-stats`, `system metrics` | ✅ |
 | Settings: login log | `/system/login-log` | `p202 system login-log` | ✅ |
-| Settings: click-data retention, delete before a date | `/system/retention`, `/system/retention/delete-before` | `p202 system retention show/set/delete-before` | ✅ |
+| Settings: click-data retention, request header retention, delete before a date | `/system/retention`, `/system/retention/delete-before` | `p202 system retention show/set/delete-before` | ✅ |
 | Settings: ISP lookup | `/system/isp-lookup` | `p202 system isp-lookup show/enable/disable` | ✅ |
 | Settings: traffic sources in another user's account (the notice and its panel) | `/system/traffic-source-owners`, `/system/traffic-source-owners/repair`, `/system/traffic-source-owners/split` | `p202 system traffic-source-owners show/repair/split` | ✅ |
 | Settings: AutoCron, "update available" | — | — | — hosted service |

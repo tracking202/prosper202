@@ -148,11 +148,88 @@ func TestSystemIntegrationsTableListsTheIntegrations(t *testing.T) {
 }
 
 func retentionResponder(current int) func(updateRequest) (int, string) {
+	return retentionAndHeadersResponder(current, 60)
+}
+
+func retentionAndHeadersResponder(current, headers int) func(updateRequest) (int, string) {
 	return func(r updateRequest) (int, string) {
 		if r.Method == "GET" {
-			return 200, `{"data":{"auto_delete_days":` + strconv.Itoa(current) + `,"scheduled_deletion":null}}`
+			return 200, `{"data":{"auto_delete_days":` + strconv.Itoa(current) + `,"request_headers_days":` +
+				strconv.Itoa(headers) + `,"scheduled_deletion":null}}`
 		}
-		return 200, `{"data":{"previous_auto_delete_days":` + strconv.Itoa(current) + `,"auto_delete_days":30,"scheduled_deletion":null}}`
+		return 200, `{"data":{"previous_auto_delete_days":` + strconv.Itoa(current) + `,"previous_request_headers_days":` +
+			strconv.Itoa(headers) + `,"auto_delete_days":30,"request_headers_days":30,"scheduled_deletion":null}}`
+	}
+}
+
+func TestRetentionSetRequestHeaderDays(t *testing.T) {
+	t.Run("a shorter period with nobody to answer fails and writes nothing", func(t *testing.T) {
+		seen := updateServer(t, retentionAndHeadersResponder(0, 60))
+		answerPrompts(t, "")
+		_, _, err := executeCommand("system", "retention", "set", "--request-headers-days", "30")
+		assertValidationError(t, err)
+		if len(*seen) != 1 || (*seen)[0].Method != "GET" {
+			t.Errorf("requests %+v: want only the read", *seen)
+		}
+	})
+	t.Run("yes sends request_headers_days alone", func(t *testing.T) {
+		seen := updateServer(t, retentionAndHeadersResponder(0, 60))
+		answerPrompts(t, "y\n")
+		_, stderr, err := executeCommand("system", "retention", "set", "--request-headers-days", "30")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(stderr, "kept for 60 days now") || !strings.Contains(stderr, "cannot be recovered") {
+			t.Errorf("the question should say what is kept now and that it is final: %q", stderr)
+		}
+		if len(*seen) != 2 || (*seen)[1].Method != "PUT" || (*seen)[1].Body["request_headers_days"] != float64(30) {
+			t.Fatalf("requests = %+v, want the read then PUT {request_headers_days: 30}", *seen)
+		}
+		if _, sent := (*seen)[1].Body["auto_delete_days"]; sent {
+			t.Errorf("auto_delete_days was sent though --days was not given: %+v", (*seen)[1].Body)
+		}
+	})
+	t.Run("keeping them longer asks nothing", func(t *testing.T) {
+		seen := updateServer(t, retentionAndHeadersResponder(0, 30))
+		answerPrompts(t, "")
+		if _, _, err := executeCommand("system", "retention", "set", "--request-headers-days", "90"); err != nil {
+			t.Fatal(err)
+		}
+		if len(*seen) != 2 || (*seen)[1].Body["request_headers_days"] != float64(90) {
+			t.Errorf("requests = %+v", *seen)
+		}
+	})
+	t.Run("both in one write, one question", func(t *testing.T) {
+		seen := updateServer(t, retentionAndHeadersResponder(0, 60))
+		answerPrompts(t, "y\n")
+		_, stderr, err := executeCommand("system", "retention", "set", "--days", "365", "--request-headers-days", "30")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Count(stderr, "[y/N]") != 1 || !strings.Contains(stderr, "365 days of click data and 30 days of request headers") {
+			t.Errorf("want one question naming both: %q", stderr)
+		}
+		body := (*seen)[1].Body
+		if body["auto_delete_days"] != float64(365) || body["request_headers_days"] != float64(30) {
+			t.Errorf("body = %+v", body)
+		}
+	})
+	t.Run("an answer without request_headers_days is malformed", func(t *testing.T) {
+		seen := updateServer(t, func(updateRequest) (int, string) {
+			return 200, `{"data":{"auto_delete_days":0,"scheduled_deletion":null}}`
+		})
+		_, _, err := executeCommand("system", "retention", "set", "--request-headers-days", "90", "--force")
+		if code := exitCodeForError(err); code != ExitServer || len(*seen) != 1 {
+			t.Errorf("exit %d (%v), requests %+v: want a server error after the read alone", code, err, *seen)
+		}
+	})
+	for _, args := range [][]string{{"--request-headers-days", "0"}, {"--request-headers-days", "36501"}, {"--request-headers-days", "07"}, {"--request-headers-days", "a month"}} {
+		seen := updateServer(t, retentionAndHeadersResponder(0, 60))
+		_, _, err := executeCommand(append([]string{"system", "retention", "set"}, args...)...)
+		assertValidationError(t, err)
+		if hintFor(err) == "" || len(*seen) != 0 {
+			t.Errorf("%v: hint %q, sent %+v", args, hintFor(err), *seen)
+		}
 	}
 }
 

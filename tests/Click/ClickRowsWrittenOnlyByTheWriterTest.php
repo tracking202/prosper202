@@ -95,6 +95,10 @@ final class ClickRowsWrittenOnlyByTheWriterTest extends TestCase
             'DELETE FROM `…` WHERE click_id IN (…)' => "click-data retention: every click table, for an account's"
                 . ' expired clicks',
         ],
+        '202-config/Click/RequestFlagsRetention.php' => [
+            '202_click_request_flags' => "request header retention: every account's stored request headers recorded"
+                . ' before the owner\'s cutoff; the clicks themselves are left to click-data retention',
+        ],
         '202-config/DataEngine/ClickRollupSql.php' => [
             'DELETE de FROM 202_clicks AS 2c STRAIGHT_JOIN' => 'deleteEarlierVisits(): deletes `de` alone, the'
                 . ' rollup table its caller names, at a click\'s earlier visits, which it reads from 202_clicks and'
@@ -136,7 +140,7 @@ final class ClickRowsWrittenOnlyByTheWriterTest extends TestCase
     ];
 
     /** How many rewrites OTHER_REWRITERS holds. Lower it when one goes. */
-    private const REWRITE_CEILING = 25;
+    private const REWRITE_CEILING = 26;
 
     /** An UPDATE's table references, to SET. */
     private const UPDATE = '/\A\s*UPDATE\b(?:\s+(?:LOW_PRIORITY|IGNORE))*\s+(.+?)\s+SET\b/is';

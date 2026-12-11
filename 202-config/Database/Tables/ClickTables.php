@@ -382,12 +382,14 @@ final class ClickTables
     /**
      * The request headers bot checks read, for a click from 1.9.81 on
      * (Prosper202\Click\RequestHeaderFlags): one row per click, written by
-     * MysqlClickRepository, deleted with the click (ClickRetention). Codes,
-     * bits and an app's package name only: no raw header is kept. A click a
-     * tracking template's hit recorded keeps that request's row, under its own
-     * entry; a landing page's script that takes a click already recorded, and
-     * any writer that passes no flags, writes none, so no row is "not taken",
-     * not "no headers".
+     * MysqlClickRepository, deleted with the click (ClickRetention) or, sooner,
+     * once recorded_at (the click's time) is older than user 1's
+     * user_request_headers_days (RequestFlagsRetention). Codes, bits and an
+     * app's package name only: no raw header is kept. A click a tracking
+     * template's hit recorded keeps that request's row, under its own entry;
+     * a landing page's script that takes a click already recorded, and any
+     * writer that passes no flags, writes none, so no row is "not taken or
+     * expired", not "no headers".
      */
     public static function clickRequestFlags(): SchemaDefinition
     {
@@ -404,7 +406,9 @@ final class ClickTables
                 `chrome_major` smallint(5) unsigned NOT NULL DEFAULT '0',
                 `flags` smallint(5) unsigned NOT NULL DEFAULT '0',
                 `requested_with` varchar(128) CHARACTER SET ascii COLLATE ascii_bin DEFAULT NULL,
-                PRIMARY KEY (`click_id`)
+                `recorded_at` int(10) unsigned NOT NULL,
+                PRIMARY KEY (`click_id`),
+                KEY `recorded_at` (`recorded_at`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
         );
     }

@@ -2123,8 +2123,9 @@ p202 system integrations --json     # also held_notifications: sales held becaus
 p202 system integrations record-held shopify   # record the held ones now stated in the account's
                                     # currency (paykickstart, shopify or zaxaa); safe to run twice
 
-p202 system retention show          # auto_delete_days, and any scheduled one-off deletion
+p202 system retention show          # auto_delete_days, request_headers_days, and any scheduled one-off deletion
 p202 system retention set --days 180          # asks when it keeps less than now; --force skips
+p202 system retention set --request-headers-days 30   # days to keep clicks' request headers (1-36500; 60 unless changed)
 p202 system retention delete-before --date 2026-01-01 --dry-run   # what would go, per table
 p202 system retention delete-before --date 2026-01-01             # previews, then asks
 
@@ -2149,6 +2150,8 @@ remote Prosper202 service for both.
 `retention set --days N` makes the cron job delete every click recorded
 before midnight that began the day N days ago (server time), from every
 click table, in batches over its next runs; N whole days and today are kept.
+`--request-headers-days N` does the same for each click's request headers
+alone, in the hourly run; a click deleted sooner takes its headers with it.
 
 ### Traffic sources taken before 1.9.79
 

@@ -1287,7 +1287,8 @@ final class MysqlClickRepository implements ClickRepositoryInterface
      * The request headers bot checks read (RequestHeaderFlags), written as the
      * publisher is: after the click commits, a failure logged and never the
      * click's. Until the 1.9.81 upgrade makes the table, nothing is written.
-     * A re-click keeps its first visit's.
+     * A re-click keeps its first visit's. recorded_at is the click's time,
+     * which RequestFlagsRetention ages the row by.
      */
     private function recordRequestFlags(ClickRecord $click): void
     {
@@ -1298,12 +1299,13 @@ final class MysqlClickRepository implements ClickRepositoryInterface
         try {
             $this->write(
                 'INSERT INTO 202_click_request_flags (click_id, entry, http_version, fetch_dest,'
-                    . ' fetch_mode, fetch_site, ch_platform, chrome_major, flags, requested_with)'
-                    . ' VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-                'iiiiiiiiis',
+                    . ' fetch_mode, fetch_site, ch_platform, chrome_major, flags, requested_with, recorded_at)'
+                    . ' VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                'iiiiiiiiisi',
                 [
                     $click->clickId, $flags->entry, $flags->httpVersion, $flags->fetchDest, $flags->fetchMode,
                     $flags->fetchSite, $flags->chPlatform, $flags->chromeMajor, $flags->flags, $flags->requestedWith,
+                    $click->clickTime,
                 ]
             );
         } catch (\Throwable $e) {

@@ -39,7 +39,7 @@ if (!isset($userObj) || !$userObj->hasPermission('access_to_settings')) {
 
 $slack = false;
 $mysql['user_own_id'] = $db->real_escape_string((string) $_SESSION['user_own_id']);
-$user_sql = "SELECT 2u.user_name as username, maxmind_isp, user_time_register, 2up.user_auto_database_optimization_days FROM 202_users AS 2u LEFT JOIN 202_users_pref AS 2up ON (2up.user_id = 1) WHERE 2u.user_id = '" . $mysql['user_own_id'] . "'";
+$user_sql = "SELECT 2u.user_name as username, maxmind_isp, user_time_register, 2up.user_auto_database_optimization_days, 2up.user_request_headers_days FROM 202_users AS 2u LEFT JOIN 202_users_pref AS 2up ON (2up.user_id = 1) WHERE 2u.user_id = '" . $mysql['user_own_id'] . "'";
 $user_results = _mysqli_query($db, $user_sql);
 if ($user_results === false) {
     record_mysql_error($user_sql);
@@ -68,6 +68,8 @@ $adminShownRows = [
     'maxmind' => ['maxmind_isp', (int) $_SESSION['user_id']],
     // User 1's row, where AutoOptimizeDatabase() reads it.
     'auto_database_management' => ['user_auto_database_optimization_days', 1],
+    // User 1's row, where PruneRequestFlags() reads it.
+    'request_headers_days' => ['user_request_headers_days', 1],
 ];
 // The saved egress proxy as its form shows it: the URL, and the stored
 // credentials only by digest.
@@ -512,6 +514,30 @@ if (isset($_POST['auto_database_management'])) {
 	}
 }
 
+if (isset($_POST['request_headers_days'])) {
+    $postedHeaderDays = trim((string) $_POST['request_headers_days']);
+    $maxHeaderDays = \Prosper202\Click\RequestFlagsRetention::MAX_DAYS;
+    if (
+        preg_match('/^[1-9][0-9]{0,4}$/D', $postedHeaderDays) !== 1
+        || (int) $postedHeaderDays > $maxHeaderDays
+    ) {
+        $fieldErrors['request_headers_days'] = 'Enter a whole number of days from 1 to ' . $maxHeaderDays . '.';
+    } else {
+        $adminRequireShown('request_headers_days', 'database');
+        // User 1's row, where PruneRequestFlags() reads it (as
+        // PUT /api/v3/system/retention writes it).
+        $sql = "UPDATE 202_users_pref SET user_request_headers_days = '" . (int) $postedHeaderDays . "'"
+            . " WHERE user_id = '1'";
+        if (!_mysqli_query($db, $sql)) {
+            p202_account_flash('bad', 'The request header setting could not be saved; try again.');
+        } else {
+            p202_account_flash('ok', 'Request headers are kept for ' . (int) $postedHeaderDays
+                . ' days from now on, or less when the click itself is deleted sooner.');
+            p202_account_redirect('202-account/administration.php#database');
+        }
+    }
+}
+
 // The last run a scheduler recorded: a cron job's or AutoCron's, never a
 // signed-in page's ping (Prosper202\Cron\CronRun).
 $cron_log_query = "SELECT last_execution_time FROM 202_cronjob_logs WHERE id = 1";
@@ -682,6 +708,9 @@ $e = static fn (mixed $v): string => htmlspecialchars((string) $v, ENT_QUOTES, '
 $self = get_absolute_url() . '202-account/administration.php';
 $scheduledDeletion = p202_admin_scheduled_deletion();
 $autoDays = (string) ($_POST['auto_database_management'] ?? ($user_row['user_auto_database_optimization_days'] ?? '0'));
+$headerDays = (string) ($_POST['request_headers_days']
+    ?? $user_row['user_request_headers_days']
+    ?? \Prosper202\Click\RequestFlagsRetention::DEFAULT_DAYS);
 $autoCronOn = !empty($pref_row['auto_cron']);
 // After Settings left AutoCron off for a recent run, the owner may say that
 // run was not their cron job's (AutoCronSwitch::RAN_RECENTLY).
@@ -921,9 +950,30 @@ if ($proxyWarning !== null) {
 					<?php echo p202_account_field_error($fieldErrors, 'auto_database_management'); ?>
 				</form>
 
-				<details class="p202-disclosure mt-3"<?php echo isset($fieldErrors['database_management']) ? ' open' : ''; ?>>
-					<summary>Advanced <span class="p202-disclosure__hint">delete click data before a date, once</span></summary>
+				<details class="p202-disclosure mt-3"<?php echo isset($fieldErrors['database_management']) || isset($fieldErrors['request_headers_days']) ? ' open' : ''; ?>>
+					<summary>Advanced <span class="p202-disclosure__hint">request headers, and deleting click data before a date</span></summary>
 					<div class="p202-disclosure__body">
+                        <form method="post" action="<?php echo $e($self . '#database'); ?>" class="mb-3">
+                            <?php echo p202_account_token_field(); ?>
+                            <?php echo p202_account_shown_field(
+                                'request_headers_days',
+                                $adminShown('request_headers_days')
+                            ); ?>
+                            <label class="form-label" for="request_headers_days">Keep request headers for</label>
+                            <div class="input-group">
+                                <input type="number" id="request_headers_days" name="request_headers_days"
+                                    class="form-control<?php
+                                        echo p202_account_invalid($fieldErrors, 'request_headers_days'); ?>"
+                                    min="1" max="<?php echo \Prosper202\Click\RequestFlagsRetention::MAX_DAYS; ?>"
+                                    step="1" required
+                                    value="<?php echo $e($headerDays); ?>">
+                                <span class="input-group-text">days</span>
+                                <button class="btn btn-primary" type="submit">Save</button>
+                            </div>
+                            <div class="form-text">What bot checks read from each click&rsquo;s request headers.
+                                Older ones are deleted each hour, and a click deleted sooner takes them with it.</div>
+                            <?php echo p202_account_field_error($fieldErrors, 'request_headers_days'); ?>
+                        </form>
 						<form method="post" action="<?php echo $e($self . '#database'); ?>" id="erase_clicks_form" data-p202-confirm="Are you sure you want to delete all your click data from before this date? Setup data (campaigns, trackers, landing pages) is kept. This cannot be undone.">
 							<?php echo p202_account_token_field(); ?>
 							<label class="form-label" for="erase_clicks_date">Delete click data from before</label>
