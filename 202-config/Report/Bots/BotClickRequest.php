@@ -178,7 +178,7 @@ final class BotClickRequest
         $l[] = '';
         $l[] = sprintf(
             'I\'d like a review of clicks on my %s account that look invalid. My own click tracking shows %d %s %s'
-            . ' with strong signs of automated or non-genuine traffic%s.',
+            . ' that it scores as likely automated or non-genuine, on the signals below%s.',
             $p['name'],
             $likely,
             $likely === 1 ? 'click' : 'clicks',

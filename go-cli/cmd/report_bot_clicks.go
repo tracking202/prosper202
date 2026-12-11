@@ -42,7 +42,7 @@ var reportBotClicksCmd = &cobra.Command{
 	Long: "Scores every click in the window (default the last 30 days, at most 200,000 clicks) from what this install\n" +
 		"recorded: Prosper202's bot check (5) and the always-filtered list (5), a data-centre or hosting network or a\n" +
 		"crawler range (4), another click from the same address within a minute (3), three or more from it in a day (3),\n" +
-		"the small hours, 1 to 5 AM in the account's timezone (1), a landing page visit that went no further (1), and,\n" +
+		"the small hours, 1 to 5 AM in every timezone of the visitor's country (1), a landing page visit that went no further (1), and,\n" +
 		"with --targets, a country outside the ones targeted (2). A click scoring 5 or more is a likely bot, 3 or 4\n" +
 		"suspect; one that converted loses 3, unless the bot check caught it. A masked address skips the address checks\n" +
 		"and is never excluded.\n\n" +

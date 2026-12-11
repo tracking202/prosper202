@@ -191,7 +191,7 @@ Each signal adds its weight to a click's score:
 | `fast` | 3 | Another click from the same address within a minute |
 | `repeat` | 3 | Three or more clicks from the address in one day |
 | `geo` | 2 | A country outside `targets` |
-| `hour` | 1 | Between 1 and 5 AM in the account's timezone |
+| `hour` | 1 | Between 1 and 5 AM in every timezone of the click's country (the visitor's clock, not the account's; a country whose zones never all agree, such as the US, and a click with no country, never match) |
 | `noact` | 1 | A landing page visit that did not go on to the offer |
 
 A click scoring 5 or more is `likely` a bot, 3 or 4 `suspect`. A click that

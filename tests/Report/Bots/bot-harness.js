@@ -1,6 +1,7 @@
 // Runs the reference scoring on click logs read from stdin as JSON
 // ([{rows: [{ip, t, isp, country, place, conv, cost, campaign, keyword}], targets, cpc}])
-// and prints what BotClickModelParityTest compares. t is seconds, read as UTC.
+// and prints what BotClickModelParityTest compares. t is seconds, read as UTC;
+// a row's hour, when given, is the hour the engine reads.
 'use strict';
 const E = require('./bot-engine.js');
 let input = '';
@@ -11,7 +12,7 @@ process.stdin.on('end', () => {
     const R = rows.map(r => {
       const D = new Date(r.t * 1000);
       return {
-        ip: r.ip, when: { day: D.toISOString().slice(0, 10), hour: D.getUTCHours(), t: r.t * 1000 },
+        ip: r.ip, when: { day: D.toISOString().slice(0, 10), hour: r.hour == null ? D.getUTCHours() : r.hour, t: r.t * 1000 },
         ua: null, country: r.country, isp: r.isp, place: r.place, session: NaN, pages: NaN,
         conv: r.conv, cost: r.cost == null ? NaN : r.cost, campaign: r.campaign, clickid: '', keyword: r.keyword,
       };

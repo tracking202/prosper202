@@ -7940,7 +7940,9 @@ paths:
         (`botua`, 5), the always-filtered list (`listed`, 5), a data-centre or
         hosting network or a crawler range (`dc`, 4), another click from the
         same address within a minute (`fast`, 3), three or more from it in a
-        day (`repeat`, 3), 1 to 5 AM in the account's timezone (`hour`, 1), a
+        day (`repeat`, 3), 1 to 5 AM in every timezone of the click's country
+        (`hour`, 1; never for a country whose zones never all agree, such as
+        the US, or a click with no country), a
         landing page visit that went no further (`noact`, 1) and, with
         `targets`, a country outside them (`geo`, 2). A click scoring 5 or
         more is likely a bot, 3 or 4 suspect; a click that converted loses 3

@@ -2823,7 +2823,6 @@ class ReportsController
             $model->click([
                 't' => (int) $clickTime,
                 'day' => gmdate('Y-m-d', $local),
-                'hour' => (int) gmdate('G', $local),
                 'country' => is_string($countryCode) ? strtoupper($countryCode) : '',
                 'isp' => is_string($ispName) ? $ispName : '',
                 'place' => is_string($placeValue) ? $placeValue : '',
