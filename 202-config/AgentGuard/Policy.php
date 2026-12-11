@@ -78,7 +78,7 @@ final class Policy
             'caps' => ['daily_spend' => 0, 'monthly_spend' => 0, 'campaign_daily_budget' => 0],
             'steps' => ['max_budget_change_pct' => 20, 'max_bid_change_pct' => 15, 'max_changes_per_24h' => 12, 'cooldown_hours' => 24],
             'approval' => ['budget_increase_over' => 0, 'new_spend' => true],
-            'kill_switch' => ['target_cpa' => 0, 'cpa_multiple' => 2, 'hours' => 6, 'min_spend' => 0, 'roas_floor' => 0],
+            'kill_switch' => ['target_cpa' => 0, 'cpa_multiple' => 1, 'hours' => 6, 'min_spend' => 0, 'roas_floor' => 0],
             'anomaly' => ['spend_multiple' => 3, 'baseline_hours' => 24],
             'audit' => GuardEngine::AUDIT_FIELDS,
             'tools' => $tools,

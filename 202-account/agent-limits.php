@@ -39,20 +39,20 @@ $controller = new AgentGuardController($db, $userId, AgentGuardGate::forRequest(
 
 /** The form's number fields: name => [policy group, key, label, help, unit]. */
 $numberFields = [
-    'daily_spend' => ['caps', 'daily_spend', 'Daily spend cap', 'The most the account may spend in a UTC day. 0 turns it off.', 'money'],
-    'monthly_spend' => ['caps', 'monthly_spend', 'Monthly spend cap', 'The most the account may spend in a UTC month, projected from today\'s budgets. 0 turns it off.', 'money'],
+    'daily_spend' => ['caps', 'daily_spend', 'Daily spend cap', 'The most the account may spend in a day on every platform, from midnight in the account\'s time zone. 0 turns it off.', 'money'],
+    'monthly_spend' => ['caps', 'monthly_spend', 'Monthly spend cap', 'The most the account may spend in its month (its own time zone), projected from today\'s budgets. 0 turns it off.', 'money'],
     'campaign_daily_budget' => ['caps', 'campaign_daily_budget', 'Largest campaign budget', 'The largest daily budget one campaign may have. 0 turns it off.', 'money'],
     'max_budget_change_pct' => ['steps', 'max_budget_change_pct', 'Largest budget raise', 'In percent, in one change; a larger one waits for you.', '%'],
     'max_bid_change_pct' => ['steps', 'max_bid_change_pct', 'Largest bid raise', 'In percent, in one change; a larger one waits for you.', '%'],
     'max_changes_per_24h' => ['steps', 'max_changes_per_24h', 'Changes in 24 hours', 'The most changes to what spends.', ''],
     'cooldown_hours' => ['steps', 'cooldown_hours', 'Hours between raises', 'Before the same campaign may be raised again.', 'hours'],
     'budget_increase_over' => ['approval', 'budget_increase_over', 'Ask a person for raises over', 'A raise larger than this a day waits for a person. 0 turns it off.', 'money'],
-    'target_cpa' => ['kill_switch', 'target_cpa', 'Target cost per conversion', 'The kill switch watches it. 0 turns it off.', 'money'],
-    'cpa_multiple' => ['kill_switch', 'cpa_multiple', 'Trips at this multiple of the target', 'Cost per conversion over the hours below.', '×'],
-    'roas_floor' => ['kill_switch', 'roas_floor', 'Trips below this return on spend', 'Sales value over spend. 0 turns it off.', '×'],
-    'hours' => ['kill_switch', 'hours', 'Hours it reads', 'Of spend, conversions and sales.', 'hours'],
-    'min_spend' => ['kill_switch', 'min_spend', 'Spend before it may trip', 'In those hours.', 'money'],
-    'spend_multiple' => ['anomaly', 'spend_multiple', 'Spend spike', 'An hour spending this many times the usual waits for a person. 0 turns it off.', '×'],
+    'target_cpa' => ['kill_switch', 'target_cpa', 'Target cost per conversion', 'The kill switch trips when far fewer sales came than this cost per sale would bring. 0 turns it off.', 'money'],
+    'cpa_multiple' => ['kill_switch', 'cpa_multiple', 'Judged at this multiple of the target', 'It trips when so few sales at this cost would come by chance less than once in 2,400 checks. 1 judges at the target.', '×'],
+    'roas_floor' => ['kill_switch', 'roas_floor', 'Trips below this return on spend', 'Sales value over spend, judged the same way. 0 turns it off.', '×'],
+    'hours' => ['kill_switch', 'hours', 'Hours it reads', 'Of clicks, with their spend and sales, before the newest hours, too young for half their sales to be in.', 'hours'],
+    'min_spend' => ['kill_switch', 'min_spend', 'Spend before it may trip', 'In those hours. It also waits until they would bring 5 sales at the target.', 'money'],
+    'spend_multiple' => ['anomaly', 'spend_multiple', 'Spend spike', 'A full hour spending this many times the usual waits for a person. 0 turns it off.', '×'],
 ];
 $fieldErrors = [];
 $extraFlashes = [];
@@ -312,7 +312,7 @@ template_top('AI agent limits');
         <div class="p202-panel">
             <div class="p202-panel__head"><h2 class="p202-panel__title">Kill switch</h2></div>
             <div class="p202-panel__body">
-                <p class="text-secondary">While it is on, keys the limits hold may only pause. It turns on by itself when the figures trip it, in enforce mode, and stays on until you reset it.</p>
+                <p class="text-secondary">While it is on, keys the limits hold may only pause. It turns on by itself when the figures trip it, in enforce mode, and stays on until you reset it. The figures are judged once 20 sales on clicks a month old or more show how long sales take to come.</p>
                 <form method="post" id="agent-limits-kill" action="<?php echo $e(get_absolute_url() . $self); ?>">
                     <?php echo p202_account_token_field(); ?>
                     <?php if ($view['killed']) { ?>

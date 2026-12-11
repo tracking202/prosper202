@@ -322,7 +322,7 @@ var mcpDeferredToolSpecs = []mcpToolSpec{
 			"bids":           {Type: "object", Description: "Current bid of each campaign the change touches, by campaign id."},
 			"paused-budgets": {Type: "object", Description: "Daily budget of each paused campaign, by id: under a cap, every paused campaign, for turning one on."},
 		},
-		Note:  "Ask before changing a budget, bid or status on an ad platform yourself: go ahead only when may_run is true; on ask, show the user the reasons and wait for their yes. Every check is logged; will_run true logs an allowed change as made.",
+		Note:  "Ask before changing a budget, bid or status on an ad platform yourself: go ahead only when may_run is true; on ask, show the user the reasons and wait for their yes. Every check is logged; will_run true logs an allowed change as made, and its new budget counts toward the caps for 24 hours.",
 		Words: []string{"check spend limit", "may i raise the budget", "before changing a budget", "agent guardrail check", "approval rule", "spend cap check", "ai agent limits"}},
 
 	// Overview › Pacing: where this month's spend lands, and the daily budget that lands it on budget or on target.

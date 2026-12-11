@@ -34,20 +34,20 @@ var agentGuardToolName = regexp.MustCompile(`^[A-Za-z0-9_.\-]{1,64}$`)
 
 // agentGuardLimitFlags maps each limit flag to its place in the policy.
 var agentGuardLimitFlags = []struct{ flag, group, key, desc string }{
-	{"daily_cap", "caps", "daily_spend", "Most the account may spend in a UTC day, in the policy's currency (0 turns it off)"},
-	{"monthly_cap", "caps", "monthly_spend", "Most the account may spend in a UTC month, as projected from today's budgets (0 turns it off)"},
+	{"daily_cap", "caps", "daily_spend", "Most the account may spend in its own day (its time zone), on every platform, in the policy's currency (0 turns it off)"},
+	{"monthly_cap", "caps", "monthly_spend", "Most the account may spend in its own month, as projected from today's budgets (0 turns it off)"},
 	{"campaign_cap", "caps", "campaign_daily_budget", "Largest daily budget one campaign may have (0 turns it off)"},
 	{"max_budget_step", "steps", "max_budget_change_pct", "Largest budget raise in one change, in percent"},
 	{"max_bid_step", "steps", "max_bid_change_pct", "Largest bid raise in one change, in percent"},
 	{"max_changes", "steps", "max_changes_per_24h", "Most changes to what spends in 24 hours"},
 	{"cooldown_hours", "steps", "cooldown_hours", "Hours before the same campaign may be raised again"},
 	{"ask_over", "approval", "budget_increase_over", "A budget raise larger than this a day waits for a person (0 turns it off)"},
-	{"target_cpa", "kill_switch", "target_cpa", "Target cost per conversion the kill switch watches (0 turns it off)"},
-	{"cpa_multiple", "kill_switch", "cpa_multiple", "The kill switch trips when cost per conversion reaches this multiple of the target"},
-	{"kill_hours", "kill_switch", "hours", "Hours of spend and conversions the kill switch reads"},
-	{"min_spend", "kill_switch", "min_spend", "Spend in those hours before the kill switch may trip"},
-	{"roas_floor", "kill_switch", "roas_floor", "The kill switch trips when return on spend falls below this (0 turns it off)"},
-	{"spike_multiple", "anomaly", "spend_multiple", "An hour spending this many times the usual waits for a person (0 turns it off)"},
+	{"target_cpa", "kill_switch", "target_cpa", "Target cost per sale the kill switch judges sales against (0 turns it off)"},
+	{"cpa_multiple", "kill_switch", "cpa_multiple", "Judge at this multiple of the target: it trips when so few sales would come by chance less than once in 2,400 checks"},
+	{"kill_hours", "kill_switch", "hours", "Hours of clicks the kill switch reads, before the hours too young for half their sales to be in"},
+	{"min_spend", "kill_switch", "min_spend", "Spend in those hours before the kill switch may trip (it also waits until they would bring 5 sales)"},
+	{"roas_floor", "kill_switch", "roas_floor", "Return on spend judged the same way (0 turns it off)"},
+	{"spike_multiple", "anomaly", "spend_multiple", "A full hour spending this many times the usual waits for a person (0 turns it off)"},
 }
 
 var agentGuardCmd = &cobra.Command{
@@ -56,9 +56,9 @@ var agentGuardCmd = &cobra.Command{
 	Short:   "AI agent limits: spend caps, step limits, approvals and a kill switch for what agents change",
 	Long: "Limits on what an agent using a key of this account may change: spend caps (daily, monthly, per campaign),\n" +
 		"the largest step a budget or bid may take, how many changes a day, which writes wait for a person,\n" +
-		"a kill switch that trips on cost per conversion or return on spend, and a spend-spike check. Every\n" +
-		"write a held key sends is checked before it runs and logged. They hold the keys made by connecting an\n" +
-		"AI assistant, or every key (--applies-to). A person signed in is never held.\n\n" +
+		"a kill switch that trips when sales or their value fall short of a target by more than chance, and a\n" +
+		"spend-spike check. Every write a held key sends is checked before it runs and logged. They hold the\n" +
+		"keys made by connecting an AI assistant, or every key (--applies-to). A person signed in is never held.\n\n" +
 		"They start in a dry run: every write a held key sends is refused and logged with what the limits would\n" +
 		"have decided, until you switch them to enforce. An agent that changes budgets or bids on an ad platform\n" +
 		"itself asks `p202 agent-guard check` first.",

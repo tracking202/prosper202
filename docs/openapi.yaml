@@ -15541,8 +15541,10 @@ paths:
         While the kill switch is on, a key the limits hold may only pause;
         every other guarded write is refused. It stays on until a person
         resets it. The limits also turn it on themselves, in enforce mode,
-        when the cost per conversion or the return on spend over the last
-        hours passes the policy's line. Body `{}`. Same permission as PUT.
+        when the sales (or their value) over the hours of clicks the kill
+        switch reads are so far under what the policy's line would bring
+        that chance gives that few less than once in 2,400 checks. Body
+        `{}`. Same permission as PUT.
       operationId: killAgentGuard
       requestBody:
         required: false
@@ -15661,8 +15663,11 @@ paths:
         `paused_budgets` list every running and paused campaign, and a call
         that raises or turns on spend without them asks. Every check is
         logged; with `will_run`, an allowed call is logged as run and counts
-        toward the change limit and cooldown, and such checks to one account
-        are made one at a time (409 after waiting 15 seconds for another).
+        toward the change limit and cooldown, and for 24 hours its new budget
+        is laid over the budgets later checks are given, so two changes
+        checked on one stale read cannot pass a cap together. Every check to
+        one account is made one at a time (409 after waiting 15 seconds for
+        another).
         A read: a key that may read the limits may ask, a held key included.
         Prosper202 makes no call to the platform itself.
       operationId: checkAgentGuard
@@ -26099,7 +26104,12 @@ components:
         caps:
           type: object
           additionalProperties: false
-          description: 0 turns a cap off.
+          description: >-
+            0 turns a cap off. Days and months are the account's own, from
+            midnight in its time zone; spend counts every platform in the
+            spend ledger; the budgets added up are the ones given (or read
+            from ChatGPT Ads) with the budget changes logged as run in the
+            last 24 hours laid over them.
           properties:
             daily_spend: {type: number, minimum: 0}
             monthly_spend: {type: number, minimum: 0}
@@ -26129,16 +26139,33 @@ components:
         kill_switch:
           type: object
           additionalProperties: false
+          description: >-
+            Trips when the sales of `hours` hours of clicks (leaving out the
+            newest hours, too young for half their sales to be in, and
+            counting only the share of each hour's sales the measured delay
+            says is in) are fewer than a Poisson count at the line
+            `target_cpa` × `cpa_multiple` gives by chance once in 2,400
+            checks, once that line would bring 5 sales and `min_spend` is
+            spent; `roas_floor` is the same test on sales value. Checked every
+            hour, a campaign at its line trips on fewer than 1 day in 100. Not
+            judged until 20 sales of clicks 30 to 120 days old measure the
+            delay from click to sale.
           properties:
             target_cpa: {type: number, minimum: 0}
-            cpa_multiple: {type: number, minimum: 0}
+            cpa_multiple:
+              type: number
+              minimum: 0
+              description: The line the sales are judged at, as a multiple of target_cpa (1 is the target).
             hours: {type: number, minimum: 0}
             min_spend: {type: number, minimum: 0}
             roas_floor: {type: number, minimum: 0}
         anomaly:
           type: object
           additionalProperties: false
-          description: The spend-spike check.
+          description: >-
+            The spend-spike check: the last full hour's spend against the
+            median hour of the `baseline_hours` before it; the hour under way
+            is not compared.
           properties:
             spend_multiple: {type: number, minimum: 0}
             baseline_hours: {type: number, minimum: 0}
@@ -26242,7 +26269,9 @@ components:
                   type: object
                   description: >-
                     What could not be read, such as spend in another
-                    currency. A check that rests on it asks a person.
+                    currency, or a delay from click to sale too little
+                    measured for the kill switch. A check that rests on it
+                    asks a person.
                   additionalProperties:
                     type: string
 

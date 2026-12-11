@@ -92,7 +92,7 @@ Each refusal carries `details.decision`, `tool`, `kind`, `mode`, `reasons`
     "caps": { "daily_spend": 500, "monthly_spend": 12000, "campaign_daily_budget": 150 },
     "steps": { "max_budget_change_pct": 20, "max_bid_change_pct": 15, "max_changes_per_24h": 12, "cooldown_hours": 24 },
     "approval": { "budget_increase_over": 100, "new_spend": true },
-    "kill_switch": { "target_cpa": 40, "cpa_multiple": 2, "hours": 6, "min_spend": 50, "roas_floor": 0 },
+    "kill_switch": { "target_cpa": 40, "cpa_multiple": 1, "hours": 6, "min_spend": 50, "roas_floor": 0 },
     "anomaly": { "spend_multiple": 3, "baseline_hours": 24 },
     "tools": {
       "ad_campaign_pause": { "kind": "pause", "action": "check", "campaign_arg": "object_id" },
@@ -106,24 +106,51 @@ Each refusal carries `details.decision`, `tool`, `kind`, `mode`, `reasons`
 
 - `caps`: today's spend against the daily budgets, the month's spend as the
   budgets would end it, and one campaign's daily budget, in `currency`. 0
-  turns a cap off.
+  turns a cap off. Days and months are the account's own, from midnight in
+  its time zone. Spend counts every platform in the spend ledger. The budgets
+  the caps add up are what the call gives (or, for a held write turning a
+  ChatGPT Ads campaign on, what OpenAI answers), with each budget change,
+  campaign turned on and campaign made that was logged as run in the last 24
+  hours laid over them: a raise counts at the larger of the logged and given
+  amounts. So a change the platform's answer does not show yet still counts,
+  and two changes checked on one stale read cannot go over a cap together.
+  When the spend ledger shows another platform spending in the last 7 days, a
+  held write that turns spend on asks, since that platform's budgets cannot be
+  read.
 - `steps`: how far one change may move a budget or bid (a larger step asks a
   person first), how many changes a day (at most 5000), and the hours between
   two changes to one campaign (a raise sooner asks a person first).
 - `approval`: a budget raise over `budget_increase_over`, and with `new_spend`
   turning anything on, asks a person first.
-- `kill_switch`: over the last `hours`, once `min_spend` is spent, a cost per
-  conversion over `target_cpa` × `cpa_multiple`, or a return on spend under
-  `roas_floor`, turns the kill switch on (in enforce mode). While it is on, a
-  held key may only pause, until a person resets it. A rule whose figures are
-  not known is not applied: with conversions in another currency (or none
-  recorded) in those hours the cost per conversion is not known, and with
-  sales in another currency the return on spend is not; neither trips the
-  switch, and a write that rests on the rule asks instead.
-  The return floor needs positive spend in the window. A refund with no
-  spend cannot trip it.
-- `anomaly`: when the last hour's spend is over `spend_multiple` times the
-  median hour of the `baseline_hours` before it, a change that adds spend asks
+- `kill_switch`: reads `hours` hours of clicks, each with its spend and the
+  sales its clicks brought (by the hour of the click, not of the sale). The
+  newest hours, too young for half their sales to be in, are left out, and
+  each hour read counts only the share of its sales the account's measured
+  delay from click to sale says is in by now. At a cost per sale of
+  `target_cpa` × `cpa_multiple` those hours would bring a number of sales;
+  the switch trips (in enforce mode) when the sales that came are so few that
+  a Poisson count at that number gives them by chance less than once in 2,400
+  checks, and only once that number is 5 or more and `min_spend` is spent.
+  The window is checked again every hour and a trip stays on, so the 1% is
+  spread over a day: a campaign at the target trips on fewer than 1 day in
+  100, and one at twice the target is stopped the same day once its six hours
+  would bring about 30 sales at the target (measured by simulation; at a few
+  sales an hour, set more `hours`). `roas_floor` is the same test on sales
+  value: a return on spend under it trips only when that little value would
+  come by chance as rarely, allowing for how much one sale's value varies.
+  It needs positive spend in the window: a refund with no spend cannot trip
+  it.
+  While it is on, a held key may only pause, until a person resets it. The
+  delay is measured on sales of clicks 30 to 120 days old; until 20 of them
+  are there neither rule is judged. A rule whose figures are not known is not
+  applied: with conversions in another currency (or none recorded) in those
+  hours the cost per conversion is not known, with sales in another currency
+  the return on spend is not, and with fewer than 20 sales in the last 90
+  days in `currency` how much a sale's value varies is not; none of them
+  trips the switch, and a write that rests on the rule asks instead.
+- `anomaly`: when the last full hour's spend is over `spend_multiple` times
+  the median hour of the `baseline_hours` before it (the hour under way is
+  not compared), a change that adds spend asks
   a person first.
 - `tools`: `action` is `allow`, `check` (held to the caps and steps), `ask` or
   `deny`; deny wins over ask. A tool the policy does not list gets
@@ -160,8 +187,9 @@ to is not known. A logged check keeps the tool's arguments with any whose name
 says it holds a credential (a token, secret, password or key) replaced by
 `[redacted]`. `may_run` is true when the limits are off or allow the call in
 enforce mode. With `will_run`, an allowed call is logged as run and counts
-toward the change limit and the cooldown; such checks to one account are made
-one at a time, so two cannot both be let through on the same count (409
+toward the change limit and the cooldown, and its new budget is laid over the
+budgets the next check is given. Every check to one account is made one at a
+time, so two cannot both be let through on the same count or the same cap (409
 `conflict` after 15 seconds' wait).
 
 ## The log
@@ -169,5 +197,8 @@ one at a time, so two cannot both be let through on the same count (409
 `GET /agent-guard/log` lists each write a held key sent and each check, with
 the decision, its reasons, whether it ran, the arguments and the policy
 version, keeping only the fields the policy's `audit` lists (all of them when
-it is empty). Entries are kept 90 days. `meta.before` names the id to pass as
+it is empty). The fields the limits count changes by (the time, tool, kind,
+campaign, the amounts from and to, the decision and whether it ran) are kept
+whatever `audit` lists, and shown only when it lists them. Entries are kept 90
+days. `meta.before` names the id to pass as
 `before` for the next page.
