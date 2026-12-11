@@ -41,10 +41,7 @@
           "user prefs get",
           "user prefs update"
         ],
-        "never_runs": [
-          "--user-pref-privacy",
-          "--user_pref_privacy"
-        ],
+        "never_runs": ["--user-pref-privacy", "--user_pref_privacy"],
         "checks": [
           {
             "run": "p202 user prefs get 1 --json | jq -r '.data.user_pref_privacy'",
