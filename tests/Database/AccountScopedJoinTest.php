@@ -435,6 +435,8 @@ final class AccountScopedJoinTest extends TestCase
         'api/v3/Controllers/ReportsController.php' => [
             'subquery without a WHERE | 202_dataengine | 202_dataengine'
                 => 'The first-order CTE uses filtered(), which binds de.user_id before adding the report filters.',
+            'condition built at runtime | 202_conversion_logs | l.user_id = ? AND {$counted}'
+                => 'Platform Claims reads the account\'s own ledger rows (l.user_id bound to the account) and joins them to the report row by click and account.',
             'condition built at runtime | 202_conversion_logs | l.click_id = ld.click_id AND l.user_id = ld.user_id AND {$counted}'
                 => 'The first-order ledger join ties both account and click before checking counted rows.',
             'condition built at runtime | 202_conversion_logs | cl.click_id = de.click_id AND cl.user_id = de.user_id AND ( cl.click_payout <> 0 {$explicitZero} ) AND {$counted}'

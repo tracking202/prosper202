@@ -270,7 +270,7 @@ final class ChannelMixIntegrationTest extends TestCase
         self::assertEqualsWithDelta(29 * 999.0, $a['channels'][0]['spend'], 0.01);
         self::assertEqualsWithDelta(29 * 5000.0, $a['sales']['total'], 0.01);
         self::assertEqualsWithDelta(999.0, $a['channels'][0]['weekly_spend'], 0.01);
-        self::assertStringContainsString('(from 2026-11-23) is left out', implode(' ', $a['notes']));
+        self::assertStringContainsString(', starting 2026-11-23, is left out', implode(' ', $a['notes']));
     }
 
     public function testFewerWeeksThanTheModelNeedsSaySo(): void

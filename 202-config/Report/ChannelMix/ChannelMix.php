@@ -151,8 +151,8 @@ final class ChannelMix
         }
         if ($young > 0 && $young < count($weeks)) {
             $arrived = array_column(array_slice($weeks, -$young), 'arrived');
-            $notes[] = 'The last ' . self::plural($young, 'week') . ' (from ' . $weeks[count($weeks) - $young]['start']
-                . ') ' . ($young === 1 ? 'is' : 'are') . ' left out: sales still come in for weeks after a click, and only'
+            $notes[] = 'The last ' . self::plural($young, 'week') . ', starting ' . $weeks[count($weeks) - $young]['start']
+                . ', ' . ($young === 1 ? 'is' : 'are') . ' left out: sales still come in for weeks after a click, and only'
                 . ' about ' . (int) round(min($arrived) * 100) . '%' . ($young === 1 ? '' : ' to ' . (int) round(max($arrived) * 100) . '%')
                 . ' of ' . ($young === 1 ? 'its' : 'their') . ' sales are in yet, so ' . ($young === 1 ? 'it' : 'they')
                 . ' would read as weeks spend did little in.';
