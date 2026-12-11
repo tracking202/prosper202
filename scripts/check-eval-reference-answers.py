@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """Every eval case's ask has its own branch in the reference agent.
 
-Agent Evals runs on landing, not on pull requests into a version branch, so a
-case merged without a reference answer turns the branch red with nothing to
-catch it first. This sends each case's ask through
-tests/fixtures/agent-eval/reference-agent.sh with a stub `p202` on PATH and
-fails, naming the case, when the ask reaches the script's default branch
-(which marks the file named by P202_REFERENCE_AGENT_FALLTHROUGH).
+Agent Evals skips a draft pull request, so a case written on a draft without
+a reference answer would go unseen until the draft is marked ready. This sends
+each case's ask through tests/fixtures/agent-eval/reference-agent.sh with a
+stub `p202` on PATH and fails, naming the case, when the ask reaches the
+script's default branch (which marks the file named by
+P202_REFERENCE_AGENT_FALLTHROUGH).
 
 What the branch then does with the stub's answers is not checked here: the
 Agent Evals run against a live instance is that check.
