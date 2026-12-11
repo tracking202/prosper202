@@ -180,8 +180,11 @@ therefore answer without `consent_ack`, or with a non-200, never `ok` alone.
   therefore an older delivery arriving late, or comes from an install whose database
   went back (a restore forgets the choices made after its backup, and a server whose
   clock runs behind assigns versions below the old ones). Acknowledge it either way,
-  and fail closed: apply it where it narrows consent (`denied` or `unset` where
-  `granted` is stored), never where it would widen it, and keep the higher version.
+  and fail closed: apply it, flag by flag, where it narrows consent (`unset` where
+  `granted` is stored, `denied` where `granted` or `unset` is), never where it would
+  widen it, and keep the higher version. A block without a valid `version` (from an
+  older client, or `identity.consent` on any endpoint) is treated the same way once
+  the receiver holds a version for that user.
 - Every event carries `tier`: `"essential"` (operational/lifecycle — arrives for all users;
   usable for support and account operations) or `"analytics"` (behavioural — arrives only
   for consented users; usable for segmentation and marketing). Store it; never treat an

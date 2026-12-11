@@ -273,7 +273,6 @@ if (!empty($_GET['remove_user_api_key'])) {
 		p202_account_redirect('202-account/account.php');
 	}
 	$_SESSION['user_api_key'] = '';
-	$_SESSION['user_cirrus_link'] = '';
 	header('location: ' . get_absolute_url() . '202-account/account.php');
 	die();
 }
@@ -940,7 +939,6 @@ if (!empty($_POST['change_user_api_key']) && $_POST['change_user_api_key'] == '1
 				p202_account_flash('bad', 'The Tracking202 API key could not be saved; try again.');
 			} else {
 				$_SESSION['user_api_key'] = $typedKey;
-				$_SESSION['user_cirrus_link'] = $typedKey;
 
 				p202_account_flash('ok', 'You have updated your Tracking202 API Key.');
 				p202_account_redirect('202-account/account.php');
