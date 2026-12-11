@@ -148,7 +148,7 @@ echo p202_postback_auth_home_notice(
                     <span class="p202-panel__sub"><a href="<?php echo $e($base . '202-account/account.php#profile'); ?>">hide these</a></span>
                 </div>
                 <div class="p202-panel__body">
-                    <iframe class="w-100 border-0 d-block" height="420" title="Special offers" src="<?php echo $e(TRACKING202_ADS_URL . '/prosper202-home/?t202aid=' . ($_SESSION['user_cirrus_link'] ?? '')); ?>" scrolling="no"></iframe>
+                    <iframe class="w-100 border-0 d-block" height="420" title="Special offers" src="<?php echo $e(TRACKING202_ADS_URL . '/prosper202-home/'); ?>" scrolling="no"></iframe>
                 </div>
             </section>
         <?php } ?>
