@@ -95,8 +95,8 @@ func newLandingPagePriceTestCmd(entity crudEntity) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "price-test <id>",
 		Short: "Read a landing page's split test as a price test: which price wins on revenue per visitor",
-		Long: "A landing page's split test (Setup > Landing Pages > Split test) whose variants sell at different\n" +
-			"prices, read from its clicks by the variant each visitor was shown (the click's C4), from\n" +
+		Long: "A landing page's split test (Setup > Landing Pages > Split test) whose variants each sell at\n" +
+			"their own price, read from its clicks by the variant each visitor was shown (the click's C4), from\n" +
 			"GET /landing-pages/{id}/price-test.\n\n" + priceTestLong + "\n\nNeeds a key with read scope on reports.",
 		Example: "  p202 landing-page price-test 12\n" +
 			"  p202 landing-page price-test 12 --period last30 --cost-per-sale 6\n" +
@@ -129,7 +129,7 @@ func newLandingPagePriceTestCmd(entity crudEntity) *cobra.Command {
 var rotatorPriceTestCmd = &cobra.Command{
 	Use:   "price-test <rotator_id> <rule_id>",
 	Short: "Read a rotator rule's split test as a price test: which price wins on revenue per visitor",
-	Long: "A rotator rule whose destinations sell at different prices, read from the clicks by the destination\n" +
+	Long: "A rotator rule whose destinations each sell at their own price, read from the clicks by the destination\n" +
 		"each one went to, from GET /rotators/{id}/rules/{ruleId}/price-test. `p202 rotator get <id>` lists\n" +
 		"the rules and their destinations.\n\n" + priceTestLong + "\n\nNeeds a key with read scope on reports.",
 	Example: "  p202 rotator price-test 3 7\n" +

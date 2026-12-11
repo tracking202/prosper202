@@ -464,6 +464,22 @@ final class PriceTestResultsIntegrationTest extends TestCase
         }
     }
 
+    public function testClicksBeforeTheWeightsWereLastSetAreNotCounted(): void
+    {
+        $lp = self::$ids['lp'];
+        self::assertNull($this->controller()->landingPage($lp, self::window())['data']['counted_from']);
+
+        self::q('UPDATE 202_landing_page_split_tests SET split_updated_at = ' . (self::$now + 1) . " WHERE landing_page_id = $lp");
+        try {
+            $data = $this->controller()->landingPage($lp, self::window())['data'];
+        } finally {
+            self::q('UPDATE 202_landing_page_split_tests SET split_updated_at = ' . (time() - 86400 * 500) . " WHERE landing_page_id = $lp");
+        }
+        self::assertSame(self::$now + 1, $data['counted_from']);
+        self::assertSame([0], array_values(array_unique(array_column($data['versions'], 'visitors'))));
+        self::assertNull($data['first_click_at']);
+    }
+
     public function testATestWithNoSaleAsksForItsPrices(): void
     {
         $data = $this->controller()->landingPage(self::$ids['quiet'], self::window())['data'];
