@@ -242,8 +242,15 @@ final class PriceTestResultsIntegrationTest extends TestCase
         self::assertSame(['ptCheap', 'ptDear'], array_column($a['prices'], 'name'), 'only tested versions are compared');
         self::assertSame([1, 1], array_column($a['prices'], 'refunds'));
         self::assertSame([29.0, 10.0], array_column($a['prices'], 'refund_each'), 'a refund costs what it gave back');
-        self::assertContains($a['verdict']['kind'], ['clear', 'safe', 'open']);
+        self::assertSame('open', $a['verdict']['kind'], 'a test that has run under a week makes no call');
+        if ($a['verdict']['held'] !== null) {
+            self::assertSame(['short_run', 'few_buyers'], $a['verdict']['held_by']);
+        }
         self::assertNull($a['settings']['visitors_per_day'], 'under a week of clicks gives no daily traffic');
+        // Every sale was 29 or 49 before refunds: the other account's ledger
+        // rows on ptDear's click and its deleted refund add nothing back, or
+        // the spread they made would blur the averages together.
+        self::assertTrue($data['prices_differ']);
         self::assertArrayNotHasKey('segments', $data);
     }
 
@@ -323,6 +330,30 @@ final class PriceTestResultsIntegrationTest extends TestCase
         self::assertNull($isle['verdict']);
         self::assertSame([$report['money_note']], $isle['problems']);
         self::assertNull($unsafeRefund['segments']['rows'][0]['verdict']);
+    }
+
+    public function testVersionsAtOnePriceAreSaidNotToDiffer(): void
+    {
+        $data = $this->controller()->landingPage(self::$ids['lp'], self::window(['prices' => '29,29.004']))['data'];
+        self::assertFalse($data['prices_differ'], 'prices equal to the cent');
+        $data = $this->controller()->landingPage(self::$ids['lp'], self::window(['prices' => '29,29.01']))['data'];
+        self::assertTrue($data['prices_differ']);
+    }
+
+    public function testTheDifferenceWorthFindingIsReadAsAPercent(): void
+    {
+        $data = $this->controller()->landingPage(self::$ids['lp'], self::window(['prices' => '29,49', 'mde' => '5']))['data'];
+        self::assertSame(0.05, $data['analysis']['settings']['mde']);
+        self::assertSame(0.05, $data['analysis']['plan']['mde']);
+        self::assertSame(0.1, $this->controller()->landingPage(self::$ids['lp'], self::window(['prices' => '29,49']))['data']['analysis']['plan']['mde']);
+        foreach (['0', '-1', '1000.01', 'abc', '5%'] as $bad) {
+            try {
+                $this->controller()->landingPage(self::$ids['lp'], self::window(['mde' => $bad]));
+                self::fail("took mde $bad");
+            } catch (ValidationException $e) {
+                self::assertArrayHasKey('mde', $e->getFieldErrors(), $bad);
+            }
+        }
     }
 
     public function testStatedPricesAndACostAreUsed(): void

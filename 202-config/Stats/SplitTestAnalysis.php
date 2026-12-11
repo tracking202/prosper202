@@ -789,8 +789,12 @@ final class SplitTestAnalysis
             : ' If the weights changed during these dates, read only the days since the change.';
     }
 
-    /** The sequential test's p-value now: 1 over its likelihood ratio, at most 1. */
-    private static function sequentialP(float $estimate, float $variance): float
+    /**
+     * The sequential test's p-value now: 1 over its likelihood ratio, at
+     * most 1, for an estimate of a log lift with this variance. Valid however
+     * often it is read (Ville's inequality).
+     */
+    public static function sequentialP(float $estimate, float $variance): float
     {
         $logLr = self::logLikelihoodRatio($estimate, $variance);
 

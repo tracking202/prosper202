@@ -495,8 +495,9 @@ if ($editing && !$posted && isset($splitLoaded) && $splitLoaded !== null && $spl
 	}
 }
 // The same test read as a price test (GET /landing-pages/{id}/price-test),
-// shown once every variant has sold and the variants sell at different
-// prices: what each one's buyers paid, net of refunds, per visitor.
+// shown once every variant has sold and the variants sell at prices further
+// apart than their average sales vary by (prices_differ): what each one's
+// buyers paid, net of refunds, per visitor.
 $priceResults = null;
 $priceResultsError = false;
 if ($splitResults !== null) {
@@ -505,13 +506,7 @@ if ($splitResults !== null) {
 			(new \Api\V3\Controllers\PriceTestsController($db, (int) $_SESSION['user_id']))->landingPage((int) ($row['landing_page_id'] ?? 0), []),
 			$splitFigures
 		)['data'];
-		$pricesSeen = [];
-		foreach ($priceAnswer['versions'] as $priceVersion) {
-			if ($priceVersion['tested'] && $priceVersion['price'] !== null) {
-				$pricesSeen[number_format((float) $priceVersion['price'], 2, '.', '')] = true;
-			}
-		}
-		if ($priceAnswer['money_note'] !== null || count($pricesSeen) > 1) {
+		if ($priceAnswer['money_note'] !== null || $priceAnswer['prices_differ'] === true) {
 			$priceResults = $priceAnswer;
 		}
 	} catch (\Throwable $priceResultsFailure) {
@@ -783,6 +778,8 @@ if ($error) {
 							    <p class="form-text">To compare fixed prices, use <code>p202 landing-page price-test <?php echo (int) $row['landing_page_id']; ?> --prices</code>.</p>
 							<?php } elseif ($priceResults !== null) {
 								$priceAnalysis = $priceResults['analysis'];
+								// No chance shows while the call is held: the summary gives none either.
+								$priceHeld = ($priceAnalysis['verdict']['held'] ?? null) !== null;
 								$priceMoney = static fn (int|float|null $x): string => $x === null ? '–' : p202_setup_e(dollar_format((float) $x, $priceResults['currency'], $x > 0 && $x < 0.01));
 							?>
 								<h3 class="h6 mt-4 mb-2" id="price-results">Which price wins</h3>
@@ -798,17 +795,20 @@ if ($error) {
 													<td class="num"><?php echo $splitCount($priceRow['buyers']); ?></td>
 													<?php if ($priceResults['refunds_tracked']) { ?><td class="num"><?php echo $splitCount($priceRow['refunds']); ?></td><?php } ?>
 													<td class="num"><?php echo $priceMoney($priceRow['revenue_per_visitor']); ?></td>
-													<td class="num"><?php echo $priceRow['chance_best'] !== null && $priceRow['chance_best'] > 0.999 ? '&gt;99.9%' : $splitPct($priceRow['chance_best']); ?></td>
+													<td class="num"><?php echo $priceHeld ? '–' : ($priceRow['chance_best'] !== null && $priceRow['chance_best'] > 0.999 ? '&gt;99.9%' : $splitPct($priceRow['chance_best'])); ?></td>
 													<td class="num"><?php echo $priceMoney($priceRow['expected_loss']); ?></td>
 												</tr>
 											<?php } ?>
 										</tbody>
 									</table>
 								</div>
+								<?php if ($priceAnalysis['few_sales'] !== []) { ?>
+									<p class="form-text mb-1">Under <?php echo (int) \Prosper202\Stats\PriceTestAnalysis::FEW_SALES; ?> buyers so far: <?php echo p202_setup_e(implode(', ', $priceAnalysis['few_sales'])); ?>. A price with few buyers can read very differently after its next few sales.</p>
+								<?php } ?>
 								<?php if ($splitFigures && $priceResults['other_currencies'] !== []) { ?>
 									<p class="form-text mb-1"><?php echo p202_setup_e(\Prosper202\Conversion\Ledger\RevenueCurrencies::sentence(array_map(static fn (array $o): array => ['amount' => (string) $o['amount']] + $o, $priceResults['other_currencies']), $priceResults['currency'])); ?></p>
 								<?php } ?>
-								<div class="form-text">A variant's price is what its buyers paid on average. Per visitor is what a visitor is worth at that price once refunds come off. Expected loss is what you would give up per visitor, on average, by keeping a price that is not the best. To state the prices, take off a cost per sale or judge it by country, use <code>p202 landing-page price-test</code>.<?php echo !$splitFigures && $priceAnalysis['verdict']['pick'] === null ? ' What each price earns per visitor shows here once the test has the buyers to call it.' : ''; ?></div>
+								<div class="form-text">A variant's price is what its buyers paid on average. Per visitor is what a visitor is worth at that price once refunds come off. Expected loss is what you would give up per visitor, on average, by keeping a price that is not the best.<?php echo $priceHeld ? ' Chances show once the test has run a week and its prices have ' . (int) \Prosper202\Stats\SplitTestAnalysis::MIN_CONVERSIONS . ' buyers each between them.' : ''; ?> To state the prices, take off a cost per sale or judge it by country, use <code>p202 landing-page price-test</code>.<?php echo !$splitFigures && $priceAnalysis['verdict']['pick'] === null ? ' What each price earns per visitor shows here once the test has the buyers to call it.' : ''; ?></div>
 							<?php } ?>
 						</div>
 					</details>

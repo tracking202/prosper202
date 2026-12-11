@@ -232,10 +232,12 @@ variants or a rotator rule's destinations, is read as a price test at
 `p202 landing-page price-test <id>` and
 `p202 rotator price-test <rotator_id> <rule_id>`, and the MCP tools
 `landing_page_price_test` and `rotator_price_test`. Once every variant has
-sold and the variants sell at different prices, **Setup › Landing Pages**
-shows **Observed average sale prices** under **Split test** when the amounts
-can be verified. Request a profitability comparison through the API, CLI,
-or MCP tool with the fixed prices for the tested versions.
+sold and the variants sell at different prices (`prices_differ`: stated
+prices a cent or more apart, average sales further apart than 1.96 times
+their combined standard error), **Setup › Landing Pages** shows **Observed
+average sale prices** under **Split test** when the amounts can be
+verified. Request a profitability comparison through the API, CLI, or MCP
+tool with the fixed prices for the tested versions.
 
 What it counts, for each version the test sends visitors to:
 
@@ -246,10 +248,15 @@ What it counts, for each version the test sends visitors to:
   what each refund gave back is the ledger's own amount, so a partial refund
   costs what it cost. When no positive-weight version has a refund, the
   model uses a refund share of 0 and `refunds_tracked` is false. Disabled
-  versions still show their own refund history.
+  versions still show their own refund history. Otherwise each price's
+  refund share starts from every price's share together, weighed as 10
+  buyers, so a price whose few buyers have not yet asked for a refund is not
+  read as one nobody refunds.
 - A version's price is what its buyers paid on average before refunds
   (`price_from: average_sale`), unless `prices` states one per tested
-  version, comma-separated in the test's order (`price_from: stated`).
+  version, comma-separated in the test's order (`price_from: stated`). An
+  average of a few sales is itself uncertain, so `prices_differ` weighs an
+  average sale with its standard error.
 - `cost_per_sale` (0 unless set) comes off every sale.
 
 Prices and costs you enter are in the account currency. Visitors, buyers, and
@@ -262,11 +269,13 @@ What it says, in `analysis`:
 
 | Field | What it means |
 |---|---|
-| `prices[].chance_best` | The chance this price really earns the most per visitor, from 40,000 draws of each price's buyer rate and refund share (beta distributions, drawn the same way each time) |
+| `prices[].chance_best` | The chance this price really earns the most per visitor, from 40,000 draws of each price's buyer rate, refund share and, for an average sale, price (drawn the same way each time) |
 | `prices[].revenue_per_visitor` | What a visitor is worth at this price once refunds and the cost per sale come off, with its 90% range (`_low`, `_high`) |
 | `prices[].expected_loss` | The revenue per visitor you would give up, on average, by keeping this price if it is not really the best; `loss_per_month` the same at the last 7 days' traffic |
-| `verdict.kind` | `clear` (the pick is best with the confidence asked, 95% unless `confidence` says otherwise), `safe` (not certain, but what keeping it risks is under 1% of what it earns per visitor) or `open`, with a one-sentence `summary` |
-| `more` | For an open test, about how many times the visitors so far (`factor`), how many more visitors, and at the recent traffic how many more days should settle it if the rates hold; `factor: null` when even 32 times may not |
+| `verdict.kind` | `clear` (the pick is best with the confidence asked, 95% unless `confidence` says otherwise, and the sequential test agrees), `safe` (not certain, but what keeping it risks is under 1% of what it earns per visitor) or `open`, with a one-sentence `summary` |
+| `verdict.sequential_p` | The split test's sequential test of the pick's revenue per visitor against every other price's (on its log, Bonferroni over the other prices): a clear call needs it within 1 - confidence, so a test read every day calls a difference that is not there no more often than that |
+| `verdict.held`, `verdict.held_by` | A call waits until the test has run a week (`short_run`) and its prices have 30 buyers each between them (`few_buyers`): until then the verdict is `open`, `held` is the call the numbers lean to, and the summary names the price ahead with no chance |
+| `plan` | How many visitors each price needs for the sequential test to find a difference of `mde` in revenue per visitor (10% unless `mde` says otherwise, as a percent) at 80% power, and how many more visitors and days at the recent traffic that takes; sized on every price's buyers together, never on the difference seen so far. `out_of_reach` past a trillion visitors or ten years |
 | `few_sales`, `warnings` | The prices with fewer than 10 sales; `few_sales` when there are any, and `uneven_traffic` when one price had more than 1.5 times the visitors of another |
 
 A version with no sale yet has no price, so the answer is its `problems`
@@ -275,7 +284,10 @@ until it sells or `prices` states one. With `segment` (`country`, `region`,
 answer adds `segments`: the same verdict for each of the biggest groups of
 the test's clicks (10 unless `segment_limit` says up to 25), at each
 version's overall price, with `differs` where a settled pick is not the
-test's.
+test's. Reading many groups finds a winner in one by chance, so a group's
+clear call stands only when its `sequential_p` passes Holm's step-down
+across every group read; otherwise it is held (`held_by: many_segments`) and the summary says
+to go by the whole test.
 
 A role without access to campaign data reads a price test as it reads a
 split test: no visitors, buyers, revenue or refunds, and nothing those
@@ -284,11 +296,18 @@ between them, the verdict is `open` with no `pick`, and a rate, a chance or
 a revenue per visitor shows as null (on Setup › Landing Pages, as a dash).
 From there the rates show to 4 places, chances and shares to 2, revenue per
 visitor and expected loss to 2 significant figures, prices and what a
-refund gave back to the cent, and the traffic still needed and the money a
-month are left out.
+refund gave back to the cent, the visitors still needed and the money a
+month are left out, and the days still needed show to 1 significant
+figure.
 
-The numbers are the same, to 1e-9, as the price test checker's
-(`tests/Stats/PriceTestAnalysisParityTest.php` runs both).
+Where no refund is counted, the chances, ranges and call are the same, to
+1e-9, as the price test checker's
+(`tests/Stats/PriceTestAnalysisParityTest.php` runs both). The hold, the
+sequential test, the refund share's starting point, the drawn average sale
+and the plan are the app's own: the checker's flat refund prior reads a
+price with few buyers as never refunded, and its call is made the first
+time the chance crosses the line, however early and however often it was
+read before.
 
 ## What it does not do
 

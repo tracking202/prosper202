@@ -10604,6 +10604,7 @@ paths:
         - $ref: "#/components/parameters/filterPublisherId"
         - $ref: "#/components/parameters/filterClickId"
         - $ref: "#/components/parameters/splitTestConfidence"
+        - $ref: "#/components/parameters/splitTestMde"
         - $ref: "#/components/parameters/priceTestCostPerSale"
         - $ref: "#/components/parameters/priceTestPrices"
         - $ref: "#/components/parameters/priceTestSegment"
@@ -21446,10 +21447,13 @@ paths:
         its buyers (clicks with a counted sale) and net revenue, and its
         counted refunds and what they gave back, from the conversion
         ledger; and which price earns the most per visitor once refunds and
-        `cost_per_sale` come off, how sure that is, and how much more
-        traffic should settle an open test (PriceTestResult). A variant's
-        observed price is what its buyers paid on average before refunds.
-        A comparison requires stated `prices` and verified amounts in the
+        `cost_per_sale` come off, how sure that is, and how many more
+        visitors and days would find the smallest difference worth finding
+        (`mde`) (PriceTestResult). A call waits until the test has run a
+        week and its prices have 30 buyers each between them (the verdict
+        is `open` and `held` says what it leans to). A variant's observed
+        price is what its buyers paid on average before refunds. A
+        comparison requires stated `prices` and verified amounts in the
         account currency. When a comparison is withheld, `analysis` is null
         and `problems` explains why.
         `show` is `real` unless sent. Needs read scope on `landing_pages`
@@ -21482,6 +21486,7 @@ paths:
         - $ref: "#/components/parameters/filterPublisherId"
         - $ref: "#/components/parameters/filterClickId"
         - $ref: "#/components/parameters/splitTestConfidence"
+        - $ref: "#/components/parameters/splitTestMde"
         - $ref: "#/components/parameters/priceTestCostPerSale"
         - $ref: "#/components/parameters/priceTestPrices"
         - $ref: "#/components/parameters/priceTestSegment"
@@ -28918,8 +28923,11 @@ components:
         from beta posteriors by a seeded Monte Carlo (40,000 draws, so one
         set of numbers always gives one answer), revenue per visitor as
         rate x (price - refund share x what a refund gave back - cost per
-        sale). Rates and chances are fractions (0.05 is 5%); money is in
-        `currency`.
+        sale). A refund share starts from every price's share together,
+        weighed as 10 buyers, so a price with few buyers is not read as
+        never refunded. A price that is an average sale is drawn with its
+        standard error. Rates and chances are fractions (0.05 is 5%); money
+        is in `currency`.
       properties:
         test:
           type: object
@@ -28975,6 +28983,14 @@ components:
           description: >-
             Whether any positive-weight version has a counted refund. If none
             does, the analysis assumes a refund share of 0.
+        prices_differ:
+          type: boolean
+          description: >-
+            Whether the tested versions' highest and lowest prices differ:
+            by a cent or more when stated, and for average sales by more
+            than 1.96 times their combined standard error. False when every
+            version sells at one price: the test compares pages, not
+            prices.
         analysis:
           type: object
           nullable: true
@@ -28992,6 +29008,7 @@ components:
                   revenue_per_visitor: {type: number, nullable: true}
                   revenue_per_visitor_low: {type: number, nullable: true}
                   revenue_per_visitor_high: {type: number, nullable: true}
+                  refund_share: {type: number, nullable: true, description: "The share of its buyers refunded so far"}
                   chance_best: {type: number, nullable: true}
                   expected_loss: {type: number, nullable: true, description: "Revenue per visitor given up, on average, by keeping this price if it is not the best"}
                   loss_per_month: {type: number, nullable: true}
@@ -29001,16 +29018,55 @@ components:
                 kind: {type: string, enum: [clear, safe, open]}
                 pick: {type: string, nullable: true, description: "Null only for a role without campaign data while the prices are short of 30 buyers each between them"}
                 price: {type: number, nullable: true}
+                held:
+                  type: string
+                  nullable: true
+                  enum: [clear, safe, null]
+                  description: >-
+                    The call the numbers lean to while kind is open because
+                    the test is not ready for it (`held_by`); null otherwise.
+                    The summary of a held call names the price ahead and
+                    gives no chance.
+                held_by:
+                  type: array
+                  description: >-
+                    Why a call is held: `short_run` (the test has run under a
+                    week), `few_buyers` (its prices have under 30 buyers each
+                    between them), `many_segments` (a group's call that does
+                    not stand once every group read is counted, Holm's
+                    step-down).
+                  items: {type: string, enum: [short_run, few_buyers, many_segments]}
+                sequential_p:
+                  type: number
+                  nullable: true
+                  description: >-
+                    The pick's always-valid p-value against every other
+                    price (the split test's mixture sequential test on the
+                    log of one revenue per visitor over another, times the
+                    other prices' count, the largest): a clear call needs it
+                    within 1 - confidence as well as the chance, so reading
+                    the test every day does not inflate false calls. Rounded
+                    up to 2 places for a role without campaign data, null
+                    while too early for it.
                 summary: {type: string}
-            more:
+            plan:
               type: object
               nullable: true
-              additionalProperties: true
               description: >-
-                For an open test: `factor` (times the visitors so far that
-                should settle it if the rates hold, null when even 32 may
-                not), `more_visitors`, `more_visitors_per_price` and
-                `more_days`.
+                What finding a difference of `mde` in revenue per visitor
+                (a ratio of 1 + mde) takes for the sequential test a clear
+                call needs, at 80% power and the confidence asked split
+                across the comparisons with the best price, sized on every
+                price's buyers together and never on the difference seen so
+                far. Null for a role without campaign data while the
+                prices are short of 30 buyers each between them.
+              properties:
+                mde: {type: number, description: The relative difference the plan is sized for}
+                visitors_needed_per_price: {type: integer, nullable: true, description: "Null while no price has a buyer, and when out of reach"}
+                more_visitors: {type: integer, nullable: true, description: "More visitors, at the test's split, until every price has them; 0 once they do"}
+                more_visitors_per_price: {type: integer, nullable: true}
+                more_days: {type: integer, nullable: true, description: "The same in days at the current traffic, for the slowest price"}
+                out_of_reach: {type: boolean, description: "Past a trillion visitors a price or ten years: no count is given"}
             few_sales: {type: array, items: {type: string}}
             warnings: {type: array, items: {type: string, enum: [few_sales, uneven_traffic]}}
             settings: {type: object, additionalProperties: true}
@@ -29020,7 +29076,12 @@ components:
           description: Why there is no analysis yet, such as a version with no sale and no stated price.
         segments:
           type: object
-          description: With `segment`, the verdict within each of the biggest groups.
+          description: >-
+            With `segment`, the verdict within each of the biggest groups. A
+            group's clear call stands only when it passes Holm's step-down
+            across every group read, ranked by `sequential_p`; one that
+            does not is held (`held_by` many_segments) and reads differs
+            false.
           properties:
             by: {type: string}
             limit: {type: integer}

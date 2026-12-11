@@ -22,7 +22,10 @@ const priceTestLong = "The price test verdict: which price wins on revenue per v
 	"the most per visitor and the revenue per visitor given up by keeping it if it does not (expected loss),\n" +
 	"with refunds and --cost-per-sale taken off every sale. verdict.kind is clear (the pick is best with the\n" +
 	"confidence asked), safe (what it risks is under 1% of what it earns) or open, and verdict.summary says\n" +
-	"it in one sentence; an open test says how much more traffic should settle it (more).\n\n" +
+	"it in one sentence. No call is made before the test has run a week and its prices have 30 buyers each\n" +
+	"between them: verdict.held names the call it leans to. plan gives the visitors each price needs to\n" +
+	"find a --mde difference in revenue per visitor (default 10%), and the days that takes.\n" +
+	"prices_differ says whether the versions sell at different prices at all.\n\n" +
 	"Without --prices the report shows observed average sales only. For a verdict, state fixed prices, one\n" +
 	"per version the test sends visitors to, in order. --segment judges the biggest groups of the test's\n" +
 	"clicks by that breakdown at the same prices, and says where the pick differs. Counts are real clicks\n" +
@@ -35,6 +38,7 @@ func addPriceTestFlags(cmd *cobra.Command) {
 		f.Usage = strings.Replace(f.Usage, "(default all)", "(default real)", 1)
 	}
 	cmd.Flags().String("confidence", "", "How sure a clear verdict must be, a percent (default 95)")
+	cmd.Flags().String("mde", "", "Smallest difference in revenue per visitor worth finding, a percent (default 10)")
 	cmd.Flags().String("cost-per-sale", "", "What each sale costs you, in the account's currency (default 0)")
 	cmd.Flags().String("prices", "", "Each version's price, comma-separated in order (required for a winner)")
 	cmd.Flags().String("segment", "", "Also judge each group of: {values}")
@@ -53,6 +57,14 @@ func priceTestParams(cmd *cobra.Command) (map[string]string, error) {
 				WithHint("Pass a plain percent with at most two decimals, e.g. --confidence 90, 95 or 99.")
 		}
 		params["confidence"] = v
+	}
+	if v, _ := cmd.Flags().GetString("mde"); v != "" {
+		n, err := strconv.ParseFloat(v, 64)
+		if !splitTestPercentRe.MatchString(v) || err != nil || n <= 0 || n > 1000 {
+			return nil, validationError("--mde %q is not a percent above 0 and up to 1000", v).
+				WithHint("Pass a plain percent with at most two decimals, e.g. --mde 5 for a 5%% difference.")
+		}
+		params["mde"] = v
 	}
 	if v, _ := cmd.Flags().GetString("cost-per-sale"); v != "" {
 		if !priceTestAmountRe.MatchString(v) {
