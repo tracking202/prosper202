@@ -107,7 +107,8 @@ final class CohortReportMaturingTest extends TestCase
             self::LAST_KEY,
             0,
             ['gross_margin' => null, 'discount_rate' => 0.0],
-            $maturing ?? CohortReport::maturingMonths($gaps)
+            $maturing ?? CohortReport::maturingMonths($gaps),
+            $maturing ?? CohortReport::maturingMonths($gaps, 1.0, CohortReport::ACTIVE_MATURING_MISS)
         )['total'];
     }
 
@@ -121,7 +122,11 @@ final class CohortReportMaturingTest extends TestCase
                 $active = $total['months_active'][$i]['expected'];
                 $value = $total['ltv'][$i]['expected'];
                 self::assertEqualsWithDelta($months, $active, 0.10 * $months, "seed $seed: months active over $h");
-                self::assertEqualsWithDelta($revenue, $value, 0.10 * $revenue, "seed $seed: revenue over $h");
+                // The value this replaced read 110.55 for 103.76 at 36 months
+                // on seed 11, with a range of 108.42 to 112.71.
+                self::assertEqualsWithDelta($revenue, $value, 0.04 * $revenue, "seed $seed: revenue over $h");
+                self::assertLessThanOrEqual($revenue, $total['ltv'][$i]['low'], "seed $seed: the range over $h holds it");
+                self::assertGreaterThanOrEqual($revenue, $total['ltv'][$i]['high'], "seed $seed: the range over $h holds it");
             }
             self::assertNotSame('worse', $total['trend']['direction'] ?? null, "seed $seed: identical cohorts");
         }
@@ -129,11 +134,13 @@ final class CohortReportMaturingTest extends TestCase
 
     public function testCountingEveryMonthAsSettledReadsRecentMonthsAsChurn(): void
     {
-        // What the report did before months were held back: a third short.
+        // What the report did before months were held back: months active a
+        // third short. Lifetime value is read from revenue by month of age,
+        // which a month that is over has in full, so it is not.
         $total = self::total(11, 0);
         [$months, $revenue] = self::truth(36);
         self::assertLessThan(0.75 * $months, $total['months_active'][2]['expected']);
-        self::assertLessThan(0.75 * $revenue, $total['ltv'][2]['expected']);
+        self::assertEqualsWithDelta($revenue, $total['ltv'][2]['expected'], 0.10 * $revenue);
     }
 
     public function testMaturingMonthsWeighGapsByTheMonthsTheyCover(): void
@@ -148,6 +155,14 @@ final class CohortReportMaturingTest extends TestCase
         // A few repeat buyers among many subscribers hold back less.
         self::assertSame(2, CohortReport::maturingMonths([3 => 10], 1.0));
         self::assertSame(0, CohortReport::maturingMonths([3 => 10], 0.02));
+        // Months active hold back more: a settled month may miss 1%, not 5%.
+        self::assertSame(1, CohortReport::maturingMonths([1 => 1000, 3 => 30]));
+        self::assertSame(2, CohortReport::maturingMonths([1 => 1000, 3 => 30], 1.0, CohortReport::ACTIVE_MATURING_MISS));
+        try {
+            CohortReport::maturingMonths([3 => 10], 1.0, 0.0);
+            self::fail('a settled month that may miss nothing is refused');
+        } catch (\InvalidArgumentException) {
+        }
         $this->expectException(\InvalidArgumentException::class);
         CohortReport::maturingMonths([3 => 10], 1.5);
     }

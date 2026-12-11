@@ -29,7 +29,10 @@ namespace Prosper202\Ltv\Cohort;
  * from 120 refits on cohorts drawn with replacement. Both say how far chance
  * in who joined could move the answer; neither covers the curve's shape
  * being wrong past the months observed. The draws use a seeded generator,
- * so the same cohorts give the same answer.
+ * so the same cohorts give the same answer. CohortReport gives months active
+ * and lifetime value from CohortValue instead (these read 3 to 6% off in
+ * simulation, and their ranges held the true value far less often than they
+ * said); they stay here because the reference model has them.
  */
 final class CohortCurves
 {
@@ -728,6 +731,18 @@ final class CohortCurves
         }
 
         return 0.5 * log(2 * M_PI) + ($x + 0.5) * log($t) - $t + log($a);
+    }
+
+    /**
+     * nelder(), for the other cohort readers.
+     *
+     * @param callable(list<float>): float $fn
+     * @param list<float> $x0
+     * @return list<float>
+     */
+    public static function minimise(callable $fn, array $x0, int $iterations): array
+    {
+        return self::nelder($fn, $x0, $iterations);
     }
 
     /**

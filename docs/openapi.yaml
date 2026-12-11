@@ -19150,18 +19150,31 @@ paths:
         customers are counted through `window.settled_through` (the gaps
         between payments decide how many months, so that at most about 5% of active
         months are missed at the edge). A shifted beta-geometric curve is
-        fitted over every cohort and extended to 36 months; each cohort's own
-        curve is pulled toward it. Months active and lifetime value over 12,
-        24 and 36 months come with a 10th to 90th percentile range from seeded
-        draws of the fit's uncertainty, so the same data gives the same
-        answer; the range does not allow for the curve's shape being wrong or
-        for what customers pay changing. Lifetime value is first-month revenue
-        per customer plus each later month active times revenue per active
-        customer in a later month, both over the last 12 complete months,
+        fitted over every cohort and extended to 36 months for the retention
+        curve (`total.curve`, its band the 10th to 90th percentile of refits
+        on cohorts drawn again); each cohort's own curve is pulled toward it.
+        Lifetime value over 12, 24 and 36 months is what each cohort was paid
+        in each month of its age (the account currency's events, refunds and
+        chargebacks subtracting), a younger cohort's months to come carried
+        forward by how revenue grew in the cohorts that reached them, and past
+        the oldest cohort a decay fitted to revenue per starting customer;
         times `gross_margin_pct` when one is given, discounted by
-        `discount_rate_pct` a year; revenue is the account currency's events,
-        refunds and chargebacks subtracting. Without `gross_margin_pct` it is
-        revenue, not profit (`settings.value_basis`).
+        `discount_rate_pct` a year. Without `gross_margin_pct` it is revenue,
+        not profit (`settings.value_basis`). Months active are read the same
+        way from the customers counted active, through
+        `total.months_active_settled_through` (a later payment can still raise
+        a month's count, so they stop where at most about 1% of active months
+        can be missed). Each comes with a range meant to hold the true value 9
+        times in 10 (`total.range_level`): seeded redraws of each cohort's
+        customers, so the same data gives the same answer, taking in a decay
+        that stops flattening where months are past the oldest cohort. In
+        simulations of accounts with two years of cohorts the value was within
+        2% of the truth on average and the range held it 89 to 97% of the
+        time. It assumes newer cohorts go on as older ones did at the same
+        age: where a third of the customers joined leaving faster, the value
+        read 11% high at 36 months and the range missed. Months active read
+        short for a young account whose customers go months between payments
+        (10% at 12 months with eight months of cohorts).
         Needs the `reports:read` scope and the access_to_campaign_data
         permission; it answers counts and money and names no customer.
       operationId: reportsCohortCurves
@@ -27645,8 +27658,8 @@ components:
       properties:
         months: {type: integer, description: "The horizon: 12, 24 or 36"}
         expected: {type: number}
-        low: {type: number, description: "10th percentile"}
-        high: {type: number, description: "90th percentile"}
+        low: {type: number, description: "Low end of a range meant to hold the true value 9 times in 10 (total.range_level)"}
+        high: {type: number, description: "High end of that range"}
 
     LtvCohortCurveRow:
       type: object
@@ -27669,8 +27682,8 @@ components:
             properties:
               month: {type: integer, description: "1, 3, 6, 12, 24 or 36"}
               retention: {type: number}
-        months_active: {type: array, nullable: true, items: {$ref: '#/components/schemas/LtvCohortCurveRange'}, description: "null for a cohort with few_customers"}
-        ltv: {type: array, nullable: true, items: {$ref: '#/components/schemas/LtvCohortCurveRange'}, description: "null for a cohort with few_customers, or with no revenue to price a month by"}
+        months_active: {type: array, nullable: true, items: {$ref: '#/components/schemas/LtvCohortCurveRange'}, description: "The cohort's own months and, after them, the account's; null for a cohort with few_customers, or before any cohort has a month counted after its first"}
+        ltv: {type: array, nullable: true, items: {$ref: '#/components/schemas/LtvCohortCurveRange'}, description: "The cohort's own revenue by month of age and, after it, carried forward by the cohorts that reached those months; null for a cohort with few_customers, or when the cohorts were paid nothing in the account's currency"}
 
     LtvCohortCurveSourceRow:
       type: object
@@ -27701,9 +27714,11 @@ components:
         maturing_months: {type: integer, description: "As window.maturing_months"}
         settled_through: {type: string, description: "As window.settled_through"}
         refunded_customers: {type: integer, description: "Customers in the window refunded in full, left out of every cohort and of revenue"}
-        revenue_first_month: {type: number, nullable: true, description: "Revenue per customer in their first month, over the last settings.revenue_months months"}
-        revenue_per_active_month: {type: number, nullable: true, description: "Revenue per active customer in each month after the first, over the last settings.revenue_months months"}
+        revenue_first_month: {type: number, nullable: true, description: "Revenue per customer in their first month, over the last settings.revenue_months months; given to read, ltv is not worked out from it"}
+        revenue_per_active_month: {type: number, nullable: true, description: "Revenue per active customer in each month after the first, over the last settings.revenue_months months; given to read, ltv is not worked out from it"}
         other_currency_events: {type: integer, description: "Revenue events in another currency, counted and not added"}
+        range_level: {type: number, example: 0.9, description: "How often the months_active and ltv ranges are meant to hold the true value"}
+        months_active_settled_through: {type: string, example: "2026-08", description: "The last month months_active count customers through, Y-m: at or before settled_through"}
         problems: {type: array, items: {type: string}, description: "Present when a part is missing, saying why"}
         curve:
           type: array

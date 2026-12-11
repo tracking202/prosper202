@@ -453,22 +453,45 @@ tool `ltv_cohort_curves` is offered by the hosted connector too.
   customer has a monthly chance of leaving; the chances vary across
   customers), extended to 36 months. Each cohort's own curve is pulled
   toward the account's, so a cohort with a month or two of history leans on
-  the others. A range, `low` to `high`, is the 10th to 90th percentile of
-  draws from the fit's own uncertainty, so a young account gets a wide one;
-  the draws are seeded, so the same data gives the same answer. It allows
-  for how many customers each cohort has, not for the curve's shape being
-  wrong or for what customers pay changing, so the true value can fall
-  outside it.
-- **Lifetime value** is a new customer's first-month revenue
-  (`revenue_first_month`) plus each later month active times revenue per
-  active customer in a later month (`revenue_per_active_month`), both over
-  the last 12 complete months, discounted by `discount_rate_pct` a year
-  (0–50, default 0). First payments are often larger than renewals, so the
-  two are priced apart. Without `gross_margin_pct` no margin is assumed and
-  the value is revenue, not profit (`settings.value_basis` is `revenue`);
-  with it, the value is gross profit (`gross_profit`). Revenue is the
-  account currency's events, refunds and chargebacks subtracting; events in
-  another currency are counted in `other_currency_events`, not added.
+  the others. Its band, `low` to `high` in `total.curve`, is the 10th to
+  90th percentile of refits on cohorts drawn again: it allows for which
+  cohorts there happened to be, not for the curve's shape being wrong.
+- **Lifetime value** is what each cohort was paid in each month of its age
+  (revenue is known in full once a month is over), a younger cohort's months
+  still to come carried forward by how revenue grew, month of age by month
+  of age, in the cohorts that have reached them; past the oldest cohort it
+  follows a decay fitted to revenue per starting customer. It is discounted
+  by `discount_rate_pct` a year (0–50, default 0). Without
+  `gross_margin_pct` no margin is assumed and the value is revenue, not
+  profit (`settings.value_basis` is `revenue`); with it, the value is gross
+  profit (`gross_profit`). Revenue is the account currency's events, refunds
+  and chargebacks subtracting; events in another currency are counted in
+  `other_currency_events`, not added. `revenue_first_month` and
+  `revenue_per_active_month` are given to read; the value is not worked out
+  from them.
+- **Months active** are read the same way from the customers counted
+  active, through `total.months_active_settled_through`: since each cohort's
+  last counted month is carried into every month after it, they stop where
+  at most about 1% of active customer-months can be missed, earlier than
+  retention's 5%.
+- **The ranges** (`low` to `high` on months active and lifetime value) are
+  meant to hold the true value 9 times in 10 (`total.range_level`). They
+  come from 200 seeded redraws of each cohort's customers, each carried
+  forward again, so the same data gives the same answer, and where months
+  are past the oldest cohort they also take in a decay that stops
+  flattening. Simulated with two years of cohorts in three kinds of
+  account, the value was within 2% of the truth on average and the range
+  held it 89 to 97% of the time at 12, 24 and 36 months. The figure this
+  replaced (months active times one revenue rate) read up to 12.5% high at
+  36 months, and its range held the truth as rarely as 0 times in 100.
+- **What they do not allow for.** The value assumes newer cohorts go on as
+  older ones did at the same age. Where a third of the customers joined
+  leaving faster, it read 3% high at 12 months and 11% high at 36, and the
+  range missed: a change for newer customers (a price, an offer, a source)
+  shows in the newer cohorts' rows and in `trend` before it shows here.
+  Months active read short while an account is young and its customers go
+  months between payments (10% short at 12 months with eight months of
+  cohorts), and with fewer months the range is wide.
 - **A deleted conversion** was never a payment: its sale and the entry that
   took it back are both left out, so it neither makes a customer nor moves
   a month's revenue. A sale a revival posted again counts from the revival.

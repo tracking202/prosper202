@@ -37,9 +37,9 @@ var ltvCurvesCmd = &cobra.Command{
 	Use:   "curves",
 	Short: "Cohort retention and LTV curves with fitted ranges, by cohort or traffic source",
 	Long: "Customers grouped by the month they first paid: how many were still active each month after, the\n" +
-		"retention curve fitted to them and extended to 36 months with ranges, and the revenue a starting\n" +
-		"customer brings over 12, 24 and 36 months (first-month revenue plus each later month active times\n" +
-		"revenue per active customer in a later month, both over the last 12 complete months). A customer is\n" +
+		"retention curve fitted to them and extended to 36 months, and the revenue a starting customer brings\n" +
+		"over 12, 24 and 36 months (what each cohort was paid in each month of its age, a younger cohort's months\n" +
+		"to come carried forward by the cohorts that reached them). A customer is\n" +
 		"active until the later of their last payment and the end of what their subscription covers; the month\n" +
 		"in progress is left out, and so are customers refunded in full. Where customers pay every few months,\n" +
 		"the last months may still bring payments: retention is counted through window.settled_through and\n" +
@@ -48,8 +48,10 @@ var ltvCurvesCmd = &cobra.Command{
 		"--by ppc_network, ppc_account or campaign gives one row per traffic source of the customer's first\n" +
 		"click, each with its own curve; a source with fewer than 30 customers is marked few_customers.\n" +
 		"Without --gross-margin-pct the values are revenue (columns revenue_12 to revenue_36); with it they are\n" +
-		"gross profit (gross_profit_12 to gross_profit_36). Prosper202 does not know your margin. The ranges\n" +
-		"allow for how many customers each cohort has, not for the curve's shape. The table shows expected\n" +
+		"gross profit (gross_profit_12 to gross_profit_36). Prosper202 does not know your margin. Each range is\n" +
+		"meant to hold the true value 9 times in 10 (total.range_level); in simulations it did 89 to 97% of the\n" +
+		"time. The value assumes newer cohorts go on as older ones did: after a change for newer customers it\n" +
+		"lags behind, and the range can miss. The table shows expected\n" +
 		"values; --json adds the ranges, every month's retention, the all-cohort curve, whether newer cohorts\n" +
 		"retain better or worse than older ones (a test at one month, with its p-value), and the spread\n" +
 		"between cohorts. Counts and money only: no customer is named.\n" +

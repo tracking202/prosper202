@@ -110,10 +110,10 @@ class CohortCurvesController
             $customers = [];
             $revenue = [];
             $makeup = $measures->makeup($this->userId, $from, $to, $now);
-            $maturing = CohortReport::maturingMonths(
-                $measures->paymentGaps($this->userId, $zone, $to, $now),
-                $makeup['customers'] > 0 ? $makeup['without_subscription'] / $makeup['customers'] : 1.0
-            );
+            $gaps = $measures->paymentGaps($this->userId, $zone, $to, $now);
+            $share = $makeup['customers'] > 0 ? $makeup['without_subscription'] / $makeup['customers'] : 1.0;
+            $maturing = CohortReport::maturingMonths($gaps, $share);
+            $activeMaturing = CohortReport::maturingMonths($gaps, $share, CohortReport::ACTIVE_MATURING_MISS);
             $page = [];
             $truncated = false;
             $built = [];
@@ -217,14 +217,35 @@ class CohortCurvesController
 
         $settings = ['gross_margin' => $margin === null ? null : $margin / 100, 'discount_rate' => $discount / 100];
         $all = CohortReport::cohorts($customers, $revenue, $firstKey, $lastKey);
-        $account = CohortReport::account($all['cohorts'], $lastKey, $all['other_currency'], $settings, $maturing);
+        $account = CohortReport::account(
+            $all['cohorts'],
+            $lastKey,
+            $all['other_currency'],
+            $settings,
+            $maturing,
+            $activeMaturing
+        );
         $account['total']['refunded_customers'] = $makeup['refunded'];
         if ($sourceRows) {
-            $rows = array_map(static function (array $source) use ($built, $lastKey, $settings, $maturing): array {
+            $rows = array_map(static function (array $source) use (
+                $built,
+                $lastKey,
+                $settings,
+                $maturing,
+                $activeMaturing
+            ): array {
                 $own = $built[$source['id'] ?? 0];
                 $cohorts = CohortReport::built($own['cohorts'], $own['other'])['cohorts'];
 
-                return CohortReport::source($source['id'], $source['name'], $cohorts, $lastKey, $settings, $maturing);
+                return CohortReport::source(
+                    $source['id'],
+                    $source['name'],
+                    $cohorts,
+                    $lastKey,
+                    $settings,
+                    $maturing,
+                    $activeMaturing
+                );
             }, $page);
         } else {
             [$rows, $truncated] = PageRows::cut(

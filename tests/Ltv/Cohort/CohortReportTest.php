@@ -67,7 +67,7 @@ final class CohortReportTest extends TestCase
         self::assertNull(CohortReport::arpa([['key' => self::key('2026-03'), 'counts' => [1], 'revenue' => [0.0]]], self::key('2026-03')));
     }
 
-    public function testLifetimeValueIsMonthsActiveTimesRevenueTimesMargin(): void
+    public function testLifetimeValueIsRevenueByMonthOfAgeTimesMargin(): void
     {
         $cohorts = [];
         foreach (range(0, 5) as $i) {
@@ -83,10 +83,18 @@ final class CohortReportTest extends TestCase
 
         self::assertSame(20.0, $total['revenue_per_active_month']);
         self::assertArrayNotHasKey('problems', $total);
+        self::assertSame(0.9, $total['range_level']);
+        // Every active customer pays 20 a month here, so revenue by month of
+        // age is 20 times the customers counted, and the value is months
+        // active times 20 times the margin, range and all.
         foreach ($total['ltv'] as $i => $ltv) {
             $months = $total['months_active'][$i];
             self::assertSame($months['months'], $ltv['months']);
-            self::assertEqualsWithDelta($months['expected'] * 20 * 0.5, $ltv['expected'], 0.06);
+            foreach (['expected', 'low', 'high'] as $at) {
+                self::assertEqualsWithDelta($months[$at] * 20 * 0.5, $ltv[$at], 0.06, "$at over {$ltv['months']}");
+            }
+            self::assertLessThan($ltv['expected'], $ltv['low']);
+            self::assertGreaterThan($ltv['expected'], $ltv['high']);
         }
         self::assertSame('2026-01', $answer['rows'][0]['cohort']);
         self::assertSame([1.0, 0.8, 0.64, 0.51, 0.41, 0.33], $answer['rows'][0]['retention']);

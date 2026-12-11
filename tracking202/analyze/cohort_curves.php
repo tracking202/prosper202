@@ -361,20 +361,30 @@ template_top('Cohort curves');
             <?php } ?>
         </div>
         <?php
-        $methodLine = $valueName . ' is a new customer\'s first-month revenue (' . $money($total['revenue_first_month'])
-            . ') plus each later month active times revenue per active customer in a later month ('
-            . $money($total['revenue_per_active_month']) . '), both over the last ' . CohortReport::ARPA_MONTHS
-            . ' complete months, in ' . $currency
+        $level = (int) round(100 * (float) ($total['range_level'] ?? 0.9));
+        $methodLine = $valueName . ' is what each cohort was paid in each month since its customers\' first'
+            . ' payment, in ' . $currency . ', a newer cohort\'s months still to come taken from how revenue grew'
+            . ' in the cohorts that have reached them'
             . ($isProfit
                 ? ', times your ' . rtrim(rtrim(number_format((float) $answer['settings']['gross_margin_pct'], 2), '0'), '.')
                     . '% gross margin'
                 : '; it is revenue, not profit: give a gross margin to see profit')
-            . '. The ranges allow for how many customers each cohort has, not for the curve\'s shape or a change'
-            . ' in what customers pay, so the true value can fall outside them.';
+            . '. Each "likely" range is meant to hold the true value ' . ($level === 90 ? '9 times in 10' : $level . '% of the time')
+            . ', and allows for a curve that stops flattening past the oldest cohort; in simulations it did 89 to 97%'
+            . ' of the time. It assumes newer cohorts go on as older ones did at the same age: if something changed'
+            . ' for newer customers (a price, an offer, a source), the value and its range lag behind the change.'
+            . ' For reading: first-month revenue ' . $money($total['revenue_first_month']) . ' and revenue per active'
+            . ' customer in a later month ' . $money($total['revenue_per_active_month']) . ', over the last '
+            . CohortReport::ARPA_MONTHS . ' complete months.';
         if ($maturing > 0) {
             $methodLine .= ' Customers here can go ' . ($maturing + 1) . ' months between payments, so retention is'
                 . ' counted through ' . $window['settled_through'] . ': a customer who has not paid in the last '
                 . $maturing . ' months may still be active.';
+        }
+        if (($total['months_active_settled_through'] ?? $window['settled_through']) !== $window['settled_through']) {
+            $methodLine .= ' Months active are counted through ' . $total['months_active_settled_through']
+                . ', earlier still, since each month counted short would be carried into every month after it;'
+                . ' while cohorts are young they can still read short.';
         }
         if ((int) ($total['refunded_customers'] ?? 0) > 0) {
             $methodLine .= ' ' . number_format((int) $total['refunded_customers']) . ' customers refunded in full'
