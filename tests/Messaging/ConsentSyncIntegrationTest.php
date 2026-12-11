@@ -200,8 +200,14 @@ final class ConsentSyncIntegrationTest extends TestCase
         $this->assertTrue($db->query('UPDATE 202_users_pref SET eu_consent_prompt_seen = 0 WHERE user_id = ' . self::USER_ID));
         $this->assertFalse(ConsentPolicy::takePrompt($db, self::USER_ID), 'a choice made is not asked for again');
 
-        // An account with no preferences row is asked once, and gets a row.
+        // An account with no preferences row is not asked, and no row is written
+        // by drawing a page; once a save makes the row, it is asked once.
         $this->assertTrue($db->query('DELETE FROM 202_users_pref'));
+        $this->assertFalse(ConsentPolicy::takePrompt($db, self::USER_ID));
+        $none = $db->query('SELECT COUNT(*) FROM 202_users_pref WHERE user_id = ' . self::USER_ID);
+        $this->assertInstanceOf(\mysqli_result::class, $none);
+        $this->assertSame(0, (int) $none->fetch_row()[0], 'the question writes no row');
+        $this->assertTrue($db->query('INSERT INTO 202_users_pref (user_id) VALUES (' . self::USER_ID . ')'));
         $this->assertTrue(ConsentPolicy::takePrompt($db, self::USER_ID));
         $this->assertFalse(ConsentPolicy::takePrompt($db, self::USER_ID));
     }

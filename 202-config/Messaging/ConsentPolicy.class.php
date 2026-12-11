@@ -147,6 +147,9 @@ final class ConsentPolicy
      * most once per user: the question is marked asked in the same statement
      * that finds it unasked, so it never comes back, answered or not (the
      * choice stays in Account Settings). Any failure is false, no question.
+     * A user with no preferences row is not asked until a save makes one:
+     * drawing a page writes no row (AccountPageWithoutPreferencesRowIntegrationTest),
+     * and unset is off meanwhile.
      * (`eu_consent_prompt_seen` is named for when only EU/UK accounts were asked.)
      */
     public static function takePrompt(mysqli $db, int $userId): bool
@@ -159,14 +162,9 @@ final class ConsentPolicy
             );
             $conn->bind($read, 'i', [$userId]);
             $row = $conn->fetchOne($read);
-            if ($row !== null
-                && ((int) $row['eu_consent_prompt_seen'] === 1 || $row['analytics_consent'] !== 'unset')) {
+            if ($row === null
+                || (int) $row['eu_consent_prompt_seen'] === 1 || $row['analytics_consent'] !== 'unset') {
                 return false;
-            }
-            if ($row === null) {
-                $ensure = $conn->prepareWrite('INSERT IGNORE INTO `202_users_pref` (`user_id`) VALUES (?)');
-                $conn->bind($ensure, 'i', [$userId]);
-                $conn->executeUpdate($ensure);
             }
             $stmt = $conn->prepareWrite(
                 "UPDATE `202_users_pref` SET `eu_consent_prompt_seen` = 1
