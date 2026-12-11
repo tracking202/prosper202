@@ -3436,6 +3436,12 @@ class ReportsController
             ];
         }
 
+        // A list is pasted into one traffic source account's campaigns, so it
+        // is given only where the figures are that account's alone.
+        $withheld = $basis['traffic_source_accounts'] > 1
+            ? "These figures pool the cost of {$basis['traffic_source_accounts']} traffic source accounts, so a list"
+                . " pasted into one would carry the others' results: filter to one traffic source account for its lists."
+            : null;
         $data = [];
         if ($judged === null) {
             foreach ($placed as $row) {
@@ -3470,11 +3476,12 @@ class ReportsController
                 'arrived_by' => self::geoArrivedBy($curves['account'][0]),
             ],
             'placement' => self::geoPlacement(dirname(__DIR__, 3), $now),
-            'exports' => GeoExports::all($judged === null ? [] : array_map(static fn (array $r): array => [
+            'exports' => GeoExports::all($judged === null || $withheld !== null ? [] : array_map(static fn (array $r): array => [
                 'location' => $r['location'],
                 'class' => $r['class'],
                 'bid_adjustment' => $r['bid_adjustment'],
-            ], $data)),
+            ], array_filter($data, static fn (array $r): bool => !$r['ambiguous']))),
+            'exports_withheld_because' => $judged === null ? null : $withheld,
         ] + ($windows === null ? [] : ['window' => $windows['window'], 'previous' => $previous])
             + $this->money($filters, $currency) + $this->ledgerMeta($ledger);
     }
@@ -3551,6 +3558,7 @@ class ReportsController
 
         $judged = null;
         $because = null;
+        $dispersion = $this->geoDispersion($level, $filters, $where, $binds, $types, $ledger, $placed, $curves, $now);
         try {
             if ($basis['on_sales_share'] >= self::GEO_ON_SALES_REFUSE) {
                 throw new GeoConfidenceException(null, 'Most of this cost is recorded only on clicks with a sale, as a'
@@ -3572,11 +3580,13 @@ class ReportsController
                         // Unverified income sets no break-even target under CPA.
                         'income' => $unverifiedRevenue ? 0.0 : (float) $row['total_income'],
                         'arrived' => self::geoArrivedShare((float) $row['total_cost'], $arrived[self::geoId($row)] ?? null),
-                    ], array_keys($placed), array_values($placed)),
+                    ] + ($level === 'country' ? [] : ['parent' => (string) $row['country_code']]), array_keys($placed), array_values($placed)),
                     $metric,
                     $target,
-                    GeoConfidence::fraction($maxIncrease)
+                    GeoConfidence::fraction($maxIncrease),
+                    $dispersion['dispersion']
                 );
+                $judged['model']['dispersion_blocks'] = $dispersion['blocks'];
                 if ($unverifiedRevenue) {
                     $judged['model']['account_roas'] = null;
                     $judged['model']['average_sale_value'] = null;
@@ -3594,6 +3604,98 @@ class ReportsController
         }
 
         return [$placed, $unplaced, $judged, $because, $ledger, $basis];
+    }
+
+    /** The locations, most sales first, whose days geoDispersion() reads. */
+    private const int GEO_DISPERSION_LOCATIONS = 200;
+
+    /** Windows longer than this many days are read by the week for the dispersion. */
+    private const int GEO_DISPERSION_DAILY_DAYS = 92;
+
+    /**
+     * How much more the locations' sales vary than Poisson
+     * (GeoInputs::dispersion()), read from the days of the locations with
+     * enough sales to show it (two blocks of GeoInputs::BLOCK_SALES, up to
+     * GEO_DISPERSION_LOCATIONS of them), each day's cost counting as the
+     * share whose sales have had time by the account's delay curve.
+     *
+     * @param array<string, mixed> $filters
+     * @param list<string> $where
+     * @param list<int|string> $binds
+     * @param array<string, array<string, mixed>> $placed
+     * @param array{account: array{0: LagCurve}} $curves
+     * @return array{dispersion: float, blocks: int}
+     */
+    private function geoDispersion(
+        string $level,
+        array $filters,
+        array $where,
+        array $binds,
+        string $types,
+        ?LedgerCost $ledger,
+        array $placed,
+        array $curves,
+        int $now
+    ): array {
+        $busy = array_filter($placed, static fn (array $r): bool => $r['kept_sales'] >= 2 * GeoInputs::BLOCK_SALES);
+        usort($busy, static fn (array $p, array $q): int => $q['kept_sales'] <=> $p['kept_sales']);
+        $wanted = [];
+        foreach (array_slice($busy, 0, self::GEO_DISPERSION_LOCATIONS) as $r) {
+            $wanted[self::geoId($r)] = (int) $r['id'];
+        }
+        if ($wanted === []) {
+            return GeoInputs::dispersion([]);
+        }
+        $lv = self::GEO_LEVELS[$level];
+        [$from, $to] = ReportFilter::bounds($filters, fn (): string => $this->accountTimezone());
+        $span = $from === null || $to === null ? PHP_INT_MAX : $to - $from;
+        $bucket = $span <= self::GEO_DISPERSION_DAILY_DAYS * 86400 ? 86400 : 7 * 86400;
+        $cost = $ledger?->costSql() ?? 'de.cost';
+        if ($ledger !== null) {
+            $binds = [...$ledger->binds, ...$binds];
+            $types = $ledger->types . $types;
+        }
+        $ids = array_values(array_unique($wanted));
+        $where[] = "de.{$lv['id']} IN (" . implode(', ', array_fill(0, count($ids), '?')) . ')';
+        $binds = [...$binds, ...$ids];
+        $types .= str_repeat('i', count($ids));
+        $age = 'GREATEST(' . $now . ' - CAST(de.click_time AS SIGNED), 0)';
+        $region = 'NULL';
+        $regionJoin = '';
+        if ($level === 'city') {
+            [$regionJoin, $region] = self::geoCityRegion('gcity', 'gcountry');
+            $regionJoin = "LEFT JOIN 202_locations_city gcity ON gcity.city_id = de.city_id
+            LEFT JOIN 202_locations_country gcountry ON gcountry.country_id = gcity.main_country_id
+            $regionJoin";
+        }
+        $stmt = $this->prepare("SELECT de.{$lv['id']} AS location_id, $region AS region_id,
+                FLOOR(de.click_time / $bucket) AS bucket, SUM($cost) AS cost, SUM(de.leads) AS sales,
+                SUM($cost * $age) / NULLIF(SUM($cost), 0) / 86400 AS mean_age_days
+            FROM 202_dataengine de
+            {$ledger?->join}
+            $regionJoin
+            WHERE " . implode(' AND ', $where) . '
+            GROUP BY location_id, region_id, bucket
+            ORDER BY location_id, region_id, bucket');
+        $this->bind($stmt, $types, ...$binds);
+        $this->execute($stmt, 'Geo dispersion query failed');
+
+        $days = [];
+        foreach ($this->fetchAll($stmt, 'Geo dispersion query failed') as $r) {
+            if (!is_numeric($r['cost'] ?? null) || !is_numeric($r['sales'] ?? null)) {
+                throw new DatabaseException('Geo dispersion cost or sales is not a number');
+            }
+            $id = self::geoId(['id' => (int) $r['location_id'], 'region_id' => $r['region_id'] === null ? null : (int) $r['region_id']]);
+            if (!isset($wanted[$id])) {
+                continue;
+            }
+            $days[$id][] = [
+                'exposure' => (float) $r['cost'] * $curves['account'][0]->at((float) ($r['mean_age_days'] ?? 0.0)),
+                'sales' => (float) $r['sales'],
+            ];
+        }
+
+        return GeoInputs::dispersion($days);
     }
 
     /**
@@ -3792,6 +3894,7 @@ class ReportsController
 
         $total = $ledgerCost = $flatCost = $onSalesCost = 0.0;
         $flat = $onSales = [];
+        $paying = 0;
         foreach ($this->fetchAll($stmt, 'Geo cost basis query failed') as $r) {
             foreach (['cost', 'ledger_cost', 'own_cost', 'own_cost_on_sales', 'clicks', 'sale_clicks', 'priced_clicks'] as $field) {
                 if (!is_numeric($r[$field] ?? null)) {
@@ -3799,6 +3902,7 @@ class ReportsController
                 }
             }
             $total += (float) $r['cost'];
+            $paying += (float) $r['cost'] > 0.0 ? 1 : 0;
             $ledgerCost += (float) $r['ledger_cost'];
             $account = [
                 'id' => (int) $r['account_id'] > 0 ? (int) $r['account_id'] : null,
@@ -3823,6 +3927,7 @@ class ReportsController
             'on_sales_share' => $share($onSalesCost),
             'flat_cpc_accounts' => $flat,
             'on_sales_accounts' => $onSales,
+            'traffic_source_accounts' => $paying,
         ];
     }
 
@@ -4042,6 +4147,7 @@ class ReportsController
                 . " {$level} rows have cost or sales: narrow the window or the filters, or ask for a coarser level"]);
         }
 
+        $regioned = $level === 'city' ? $this->geoCountriesWithRegions() : [];
         $rows = [];
         foreach ($fetched as $row) {
             $row = ResponseSanitizer::cleanRowFields($row, ['name', 'country_name', 'region_name']);
@@ -4059,14 +4165,19 @@ class ReportsController
                 throw new DatabaseException('Geo refunded sales is not a count');
             }
             $refundedSales = (int) $refundedSales;
+            $regionId = $level === 'city' && $row['city_region_id'] !== null ? (int) $row['city_region_id'] : null;
             $rows[] = [
                 'id' => (int) $row['id'],
                 'name' => $name,
                 'country_code' => $row['country_code'] === null ? null : strtoupper((string) $row['country_code']),
                 'country_name' => $level === 'country' ? null : ($row['country_name'] === null ? null : $countryName),
-                'region_id' => $level === 'city' && $row['city_region_id'] !== null ? (int) $row['city_region_id'] : null,
+                'region_id' => $regionId,
                 'region_name' => $level === 'city' && $row['region_name'] !== null ? $regionName : null,
                 'location' => $location,
+                // One city row holds every city of its name in its country,
+                // so with no region a list cannot say which.
+                'ambiguous' => $level === 'city' && $regionId === null
+                    && isset($regioned[strtoupper((string) $row['country_code'])]),
                 'unverified_revenue' => (bool) $row['unverified_revenue'],
             ] + $metrics + [
                 'refunded_sales' => $refundedSales,
@@ -4075,6 +4186,29 @@ class ReportsController
         }
 
         return $rows;
+    }
+
+    /**
+     * The country codes (upper case) with a named region in the install's
+     * location rows: a city there whose click carries no region may be any
+     * city of its name. Location rows are the install's, not an account's.
+     *
+     * @return array<string, true>
+     */
+    private function geoCountriesWithRegions(): array
+    {
+        $unplaced = implode(', ', array_map(static fn (string $n): string => "'$n'", self::GEO_UNPLACED_NAMES));
+        $stmt = $this->prepare("SELECT DISTINCT UPPER(c.country_code) AS country_code
+            FROM 202_locations_region r
+            JOIN 202_locations_country c ON c.country_id = r.main_country_id
+            WHERE TRIM(r.region_name) NOT IN ($unplaced)");
+        $this->execute($stmt, 'Geo region countries query failed');
+        $out = [];
+        foreach ($this->fetchAll($stmt, 'Geo region countries query failed') as $r) {
+            $out[(string) $r['country_code']] = true;
+        }
+
+        return $out;
     }
 
     /**

@@ -600,31 +600,40 @@ does. `aff_campaign_id` is required and is the only parameter (any other is a
 
 `GET /reports/geo` judges each country, region or city with cost or a sale in
 the window against a target, and says how sure the answer is. A location's
-own cost per sale is shrunk toward the account's by how much it has seen
-(empirical-Bayes gamma-Poisson: the prior's strength, `model.prior_sales`, is
-fitted to the account's own locations), so ten sales in Ireland count for
-less than two hundred in the United States.
+own cost per sale is shrunk by how much it has seen (empirical-Bayes
+gamma-Poisson: the prior's strength, `model.prior_sales`, is fitted to the
+account's own locations), so ten sales in Ireland count for less than two
+hundred in the United States. A country is shrunk toward the account's
+figure; a region or city toward its own country's (`model.shrunk_toward`),
+with the location's own sales left out of its country's, so Indian cities
+are not read against an average the United States pulls down.
+Sales vary from day to day more than a steady rate would have them, so
+`model.dispersion` (1 or more) is read from the busiest locations' days (up
+to 200 of them, in blocks of about 5 expected sales; `model.dispersion_blocks`
+counts them), and every location's sales and cost count as that many times
+fewer: a run of good days is not read as surer than it is.
 The reported `model.account_roas` includes signed net income for the
-locations with usable cost. The default ROAS target is regularized for
-the model, so it can differ from the reported return.
+locations with usable cost.
 
 | Parameter | Default | |
 | --------- | ------- | - |
 | `level` | `country` | `country`, `region` or `city` |
 | `metric` | `cpa` | `cpa` judges cost per sale; `roas` judges income per unit of cost |
-| `target` | the account's, or break-even | The cost per sale or return to beat, a number above 0 |
+| `target` | break-even, or the account's | The cost per sale or return to beat, a number above 0 |
 | `max_increase` | `50` | The largest bid increase, in percent (10-300) |
 | `compare` | none | `previous` also judges the window before (see below) |
 
 It also takes the window and every report filter.
 
-With no `target`, a location is judged against the account's own cost per
-sale or return, unless the account's income is below its cost: then against
-break-even, where income pays the cost (a cost per sale of the average sale
-value, a return of 1), so no location is scaled while it loses money.
-`model.target_basis` says which (`account`, `break_even` or `set`). Income
-is what was recorded, so where it is revenue rather than profit, set a
-`target` that covers the margin.
+With no `target`, a location is judged against break-even where the sales
+carry income: a cost per sale of the average sale value, a return of 1. A
+location is worth more spend while it earns more than it costs, so in an
+account earning twice what it spends one paying 35 for a sale worth 50 is
+scaled, not pulled back toward the account's 20. Where the sales carry no
+income, or it cannot be verified, the target is the account's own cost per
+sale. `model.target_basis` says which (`break_even`, `account` or `set`).
+Income is what was recorded, so where it is revenue rather than profit, set
+a `target` that covers the margin.
 
 Each row is a breakdown row (its sums are `/reports/breakdown`'s for the same
 window and filters, spend-ledger cost included) plus a city's `region_id`
@@ -660,9 +669,10 @@ never `scale` (where it would be, it is `early` with its chance, estimate
 and range null, since they rest on that value): it is judged at the higher
 of its own sale value and the
 account's (a `pull` or `exclude` holds even if its sales are worth what they
-seemed), and it counts in the account's default target at the others'
-average sale value, so one large sale moves neither.
-- `bid_adjustment`: 0.25 is +25%, -0.3 is -30%, rounded to 5 points; 0 for
+seemed), and it counts in the account's average sale value at the others'
+average, so one large sale does not move it.
+- `bid_adjustment`: the change from the location's bid now (what its figures
+  were bought at): 0.25 is +25%, -0.3 is -30%, rounded to 5 points; 0 for
   `keep`, `early` and `exclude`. It is (performance - 1) / performance, the
   change after which the next unit of spend there earns the target, since
   the clicks a higher bid adds cost more than those it has: a location 50%
@@ -718,17 +728,31 @@ country ("Ontario, Canada"). `exports` holds the classes as text to paste:
 `google_ads` and `microsoft_ads` location bid adjustments (tab-separated,
 with the header row each platform expects), `exclusions` one location a
 line, and `budget_moves` for platforms without location bids such as Meta
-and TikTok. A list with nothing in it is null.
+and TikTok. A list with nothing in it is null. Google Ads and Microsoft
+Advertising read an uploaded adjustment as the location's whole adjustment,
+replacing the one it has, so where a location already has one, enter
+(1 + now) x (1 + change) - 1: +20% now and +35% here is +62%.
+
+A city whose clicks carry no region, in a country that has regions, is
+`ambiguous: true`: the row holds every city of its name there, Springfield,
+Illinois and Springfield, Missouri alike, so it is judged but left out of
+every list. And a list goes into one traffic source account's campaigns, so
+when the cost is more than one account's (`cost_basis.traffic_source_accounts`,
+clicks with no account counting as one), every list is null and
+`exports_withheld_because` says why: filter to one account
+(`ppc_account_id`) for its lists.
 
 ```json
 {"data": [{"id": 19, "name": "United States", "country_code": "US", "location": "United States",
   "total_cost": 4200, "total_leads": 210, "cpa": 20, "class": "scale", "bid_adjustment": 0.25,
   "chance_beats_target": 0.9986, "estimate": 20.0966, "estimate_low": 18.4627, "estimate_high": 21.9995}],
  "level": "country", "judged": true, "not_judged_because": null,
- "model": {"max_increase": 50, "metric": "cpa", "target": 24.885993, "target_set": false, "prior_sales": 6.234011,
+ "model": {"max_increase": 50, "metric": "cpa", "target": 24.885993, "target_set": false, "target_basis": "account",
+   "prior_sales": 6.234011, "shrunk_toward": "account", "dispersion": 1.2, "dispersion_blocks": 40,
    "account_sales": 210, "min_account_sales": 10},
  "unplaced": {"locations": 0, "total_clicks": 0, "total_cost": 0, "total_leads": 0, "total_income": 0},
- "exports": {"google_ads": "Location\tBid adjustment\nUnited States\t+25%", "exclusions": "United Kingdom"}}
+ "exports": {"google_ads": "Location\tBid adjustment\nUnited States\t+25%", "exclusions": "United Kingdom"},
+ "exports_withheld_because": null}
 ```
 
 A location with neither cost, a sale nor income is left out. Traffic GeoIP

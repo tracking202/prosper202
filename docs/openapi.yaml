@@ -5494,8 +5494,11 @@ paths:
       description: >-
         Each country, region or city with cost or a sale in the window, its
         cost per sale (or return on spend) judged against a target: the
-        figure shrunk toward the account's by how much the location has
-        seen (empirical-Bayes gamma-Poisson), a 10th-90th percentile range,
+        figure shrunk by how much the location has seen (empirical-Bayes
+        gamma-Poisson) toward its country's, for a region or city, and toward
+        the account's, for a country (`model.shrunk_toward`), with sales
+        that vary more than Poisson from day to day counting for less
+        (`model.dispersion`), a 10th-90th percentile range,
         the chance it beats the target, a class and a bid change. `scale`:
         at least 80% sure it beats the target by 5% or more, with a bid
         increase up to `max_increase`; `pull`: at least 80% sure it misses by
@@ -5509,9 +5512,11 @@ paths:
         fewer than 10 sales is never `scale` (its sale value rests on too few
         sales to carry into the chance; where it would be, it is `early` with
         its chance, estimate and range null): it is judged at the higher of its own
-        sale value and the account's, so a `pull` or `exclude` still holds,
-        and it counts in the account's default target at the others' average
-        sale value.
+        sale value and the account's, so a `pull` or `exclude` still holds.
+        With no `target`, the target is break-even where the sales carry
+        income (income per sale under cpa, 1 under roas) and the account's
+        own figure where they carry none or it cannot be verified
+        (`model.target_basis`).
 
 
         Locations are judged on the sales kept after refunds (`kept_sales`):
@@ -5541,7 +5546,15 @@ paths:
         ("Ontario, Canada"), the way ad platforms list it, and `exports` holds
         the classes as text to paste: Google Ads and Microsoft Advertising
         location bid adjustments, the locations to exclude, and budget moves
-        for platforms without location bids. An account with no sales or no
+        for platforms without location bids. A bid adjustment is the change
+        from what the location pays now: an upload replaces the location's
+        adjustment, so where it has one the adjustment to enter is
+        (1 + now) x (1 + change) - 1. A city whose clicks carry no region,
+        in a country that has regions, is `ambiguous` (every city of its name
+        there) and left out of the lists. When the cost is more than one
+        traffic source account's, every list is null and
+        `exports_withheld_because` says why: filter to one account
+        (`ppc_account_id`) for its lists. An account with no sales or no
         cost in the window is listed with `judged: false` and
         `not_judged_because`; `metric=roas` with no income is a 422 on
         `metric`. More than 5000 locations is a 422 on `level`, never a cut
@@ -5590,7 +5603,8 @@ paths:
           in: query
           description: >-
             The cost per sale or return to beat (a number above 0, up to 6
-            decimal places); the account's own over the window when absent
+            decimal places); when absent, break-even where the sales carry
+            income, else the account's own over the window
           schema:
             type: string
             pattern: '^[0-9]{1,12}(\.[0-9]{1,6})?$'
@@ -5643,7 +5657,7 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [data, level, available_levels, judged, not_judged_because, model, totals, unplaced, cost_basis, late_sales, placement, exports]
+                required: [data, level, available_levels, judged, not_judged_because, model, totals, unplaced, cost_basis, late_sales, placement, exports, exports_withheld_because]
                 properties:
                   data:
                     type: array
@@ -5672,6 +5686,12 @@ paths:
                         location:
                           type: string
                           description: The name to paste into an ad platform
+                        ambiguous:
+                          type: boolean
+                          description: >-
+                            A city with no region of its own, in a country
+                            with regions: the row holds every city of its name
+                            there, so it is judged but left out of `exports`
                         total_clicks:
                           type: integer
                         total_click_throughs:
@@ -5707,7 +5727,7 @@ paths:
                         bid_adjustment:
                           type: number
                           nullable: true
-                          description: "0.25 = +25%, -0.3 = -30%; 0 for keep, early and exclude. Sized as (performance - 1) / performance, where the next unit of spend earns the target, rounded to 5 points, at least 10%, capped at max_increase or a 90% cut"
+                          description: "The change from the location's bid now: 0.25 = +25%, -0.3 = -30%; 0 for keep, early and exclude. Sized as (performance - 1) / performance, where the next unit of spend earns the target, rounded to 5 points, at least 10%, capped at max_increase or a 90% cut"
                         chance_beats_target:
                           type: number
                           nullable: true
@@ -5787,9 +5807,18 @@ paths:
                     nullable: true
                     description: >-
                       The metric, the target (and whether it was set or is the
-                      account's: `target_basis` is `set`, `account`, or
-                      `break_even` where the account's income is below its
-                      cost), the account's cost per sale and return, the
+                      account's: `target_basis` is `set`, `break_even` where
+                      the sales carry income (income per sale under cpa, 1
+                      under roas), or `account` where they carry none or it
+                      cannot be verified), the account's cost per sale and
+                      return, what each location is shrunk toward
+                      (`shrunk_toward`: `country` for regions and cities,
+                      `account` for countries), the `dispersion` (1 or more:
+                      how many times Poisson the locations' sales vary from
+                      day to day, read from up to 200 of the busiest
+                      locations' days in blocks of about 5 expected sales,
+                      `dispersion_blocks` of them; sales and cost count as
+                      that many times fewer), the
                       prior's strength in sales (at least 5), the bid cap
                       (`max_increase`, in percent as asked), the range's
                       percentiles, the account's sales (`account_sales`) and
@@ -5874,6 +5903,9 @@ paths:
                               nullable: true
                             cost:
                               type: number
+                      traffic_source_accounts:
+                        type: integer
+                        description: Traffic source accounts with cost in the window (clicks with none count as one)
                   late_sales:
                     type: object
                     description: >-
@@ -5943,7 +5975,9 @@ paths:
                           address is in Account › Settings
                   exports:
                     type: object
-                    description: Tab-separated text to paste; each null when it would be empty
+                    description: >-
+                      Tab-separated text to paste; each null when it would be
+                      empty or when `exports_withheld_because` is set
                     properties:
                       google_ads:
                         type: string
@@ -5957,6 +5991,13 @@ paths:
                       budget_moves:
                         type: string
                         nullable: true
+                  exports_withheld_because:
+                    type: string
+                    nullable: true
+                    description: >-
+                      Why `exports` holds no lists though the locations were
+                      judged: the figures pool more than one traffic source
+                      account's cost. Null otherwise
                   window:
                     type: object
                     description: >-
