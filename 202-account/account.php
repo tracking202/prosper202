@@ -284,6 +284,13 @@ if (!$canPersonal) {
 				 FROM   	`202_users`
 				 WHERE  	`user_id`='" . $mysql['user_id'] . "'";
 } else {
+	// Make a missing preferences row before reading it: the usage-data question
+	// makes it later in this request, which would leave every form's version stale.
+	try {
+		p202_account_ensure_preferences_row(new \Prosper202\Database\Connection($db), (int) $_SESSION['user_id']);
+	} catch (\Throwable $noRow) {
+		error_log('202-account: the preferences row could not be made: ' . $noRow->getMessage());
+	}
 	$mysql['user_id'] = $db->real_escape_string((string)$_SESSION['user_id']);
 	$user_sql = "SELECT 	*
 				 FROM   	`202_users`
