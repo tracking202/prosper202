@@ -43,8 +43,9 @@ class ClickServerKeyValidator
      * Full licence answer for a key.
      *
      * 'paid' is the service's word on whether the key's account pays for
-     * ClickServer. Nothing in Prosper202 is gated on it: the Go CLI and AI
-     * connections need a valid key (ShellAccessCache::admits()). It is null
+     * ClickServer. Only paid-only settings read it (PaidLicence: the sign-in
+     * page ad); the Go CLI and AI connections need a valid key
+     * (ShellAccessCache::admits()). It is null
      * when the answer carried no boolean 'paid', which is "unknown", never
      * "not paid": an answer without a boolean 'paid' is no answer.
      *

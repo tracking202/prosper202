@@ -35,10 +35,10 @@ class ShellAccessCache
     public const int GRACE_SECONDS = 30 * 86400;
 
     /**
-     * The questions a LicenceAnswerStore records an answer to. Only
-     * QUESTION_VALID is asked; QUESTION_PAID is the column the Go CLI's
-     * paid-licence gate used before 1.9.80, kept so the record's shape is
-     * unchanged and a future paid tier can use it.
+     * The questions a LicenceAnswerStore records an answer to. QUESTION_VALID
+     * is what this cache and every licence gate ask; QUESTION_PAID is kept
+     * in the record only (recordLicence()), for the paid-only Settings
+     * (PaidLicence), and never in this cache's files.
      */
     public const string QUESTION_VALID = 'valid';
     public const string QUESTION_PAID = 'paid';
@@ -174,11 +174,12 @@ class ShellAccessCache
 
     /**
      * Record a licence answer from ClickServerKeyValidator: the key's
-     * validity, when the service confirmed it (confirmed()). Its 'paid' part
-     * is not recorded: a free licence admits as a paid one does. No answer,
-     * or one the service did not confirm, records nothing, so the grace
-     * period keeps reading the last confirmed one. Every path that hears
-     * from the service calls this (KeyEntryRecordsTheAnswerTest).
+     * validity, when the service confirmed it (confirmed()), and whether it
+     * is paid (a refusal is not), in the durable record only: a free licence
+     * admits as a paid one does, so this cache keeps validity alone. No
+     * answer, or one the service did not confirm, records nothing, so the
+     * grace period keeps reading the last confirmed one. Every path that
+     * hears from the service calls this (KeyEntryRecordsTheAnswerTest).
      *
      * @param array{valid: bool, paid: ?bool}|null $licence
      */
@@ -189,6 +190,14 @@ class ShellAccessCache
             return;
         }
         ShellAccessCache::recordAnswer($answers, $key, $licence['valid']);
+        if ($key === '' || $answers === null) {
+            return;
+        }
+        try {
+            $answers->saveAnswer(hash('sha256', $key), self::QUESTION_PAID, $licence['valid'] && $licence['paid'] === true, time());
+        } catch (\Throwable $e) {
+            error_log(static::class . ': ' . $e->getMessage() . '; whether the licence is paid was not recorded');
+        }
     }
 
     /**
