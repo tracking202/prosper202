@@ -197,6 +197,10 @@ final class OwnEmailNeedsCurrentPasswordIntegrationTest extends TestCase
                 'cloak_referer' => 'origin', 'user_pref_ad_settings' => 'show_all',
             ], JSON_THROW_ON_ERROR),
         ];
+        if (!isset($post['change_user_pass'])) {
+            // The profile form posts the version of what it showed: open the page first, as a browser does.
+            $env['P202_SU_OPEN_FIRST'] = '{}';
+        }
         if ($session !== null) {
             $env['P202_SU_SESSION_ID'] = $session;
         }
