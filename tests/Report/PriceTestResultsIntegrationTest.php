@@ -7,6 +7,7 @@ namespace Tests\Report;
 use Api\V3\Controllers\PriceTestsController;
 use Api\V3\Exception\NotFoundException;
 use Api\V3\Exception\ValidationException;
+use Api\V3\Support\SplitTestVersions;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -252,6 +253,24 @@ final class PriceTestResultsIntegrationTest extends TestCase
         // the spread they made would blur the averages together.
         self::assertTrue($data['prices_differ']);
         self::assertArrayNotHasKey('segments', $data);
+    }
+
+    public function testEachSaleIsSquaredAtWhatItWasBeforeItsRefunds(): void
+    {
+        $c = $this->controller();
+        $t = (new SplitTestVersions(self::$db, self::USER))->landingPage(self::$ids['lp']);
+        $scope = (new \ReflectionMethod($c, 'scope'))->invoke($c, $t, self::window());
+        $currency = (new \Api\V3\Controllers\ReportsController(self::$db, self::USER))->accountCurrency();
+        $figures = (new \ReflectionMethod($c, 'figures'))->invoke($c, $t, $scope[4], null, $currency);
+        $squares = [];
+        foreach ($t['versions'] as $v) {
+            $squares[$v['name']] = $figures[$v['key']]['gross_squares'] ?? null;
+        }
+        // ptCheap: 8 sales of 29, one refunded in full. ptDear: 5 of 49, one
+        // refunded 10, one whose refund was deleted, and the other account's
+        // ledger rows on that click, which count for nothing.
+        self::assertEqualsWithDelta(8 * 29.0 ** 2, $squares['ptCheap'], 1e-6);
+        self::assertEqualsWithDelta(5 * 49.0 ** 2, $squares['ptDear'], 1e-6);
     }
 
     public function testRevenueInAnotherCurrencyIsSaid(): void

@@ -158,22 +158,7 @@ final class PriceTestsController
      */
     private function answer(array $t, array $params, array $settings): array
     {
-        [$where, $binds, $types] = $this->versions()->clicks($params, self::OWN_PARAMS);
-        $where = [...$where, ...$t['where']];
-        $binds = [...$binds, ...$t['binds']];
-        $types .= $t['types'];
-        // As the split test does: clicks made before the variants or weights were last set were split another way.
-        $countedFrom = $this->versions()->countedFrom($t, $params);
-        if ($countedFrom !== null) {
-            $where[] = 'de.click_time >= ?';
-            $binds[] = $countedFrom;
-            $types .= 'i';
-        }
-        $in = [
-            'where' => [...$where, ...$t['in']['where']],
-            'binds' => [...$binds, ...$t['in']['binds']],
-            'types' => $types . $t['in']['types'],
-        ];
+        [$where, $binds, $types, $countedFrom, $in] = $this->scope($t, $params);
 
         $tested = array_values(array_filter($t['versions'], static fn (array $v): bool => $v['weight'] > 0));
         if ($settings['prices'] !== null && count($settings['prices']) !== count($tested)) {
@@ -491,6 +476,37 @@ final class PriceTestsController
         }
 
         return $rows;
+    }
+
+    /**
+     * The test's clicks in the window: the filters, the test's own clicks,
+     * and, as the split test does, only those made since the variants or
+     * weights were last set (they were split another way before). `$in`
+     * adds the test's versions.
+     *
+     * @param array<string, mixed> $t
+     * @param array<string, mixed> $params
+     * @return array{0: list<string>, 1: list<int|string>, 2: string, 3: int|null, 4: array{where: list<string>, binds: list<int|string>, types: string}}
+     */
+    private function scope(array $t, array $params): array
+    {
+        [$where, $binds, $types] = $this->versions()->clicks($params, self::OWN_PARAMS);
+        $where = [...$where, ...$t['where']];
+        $binds = [...$binds, ...$t['binds']];
+        $types .= $t['types'];
+        $countedFrom = $this->versions()->countedFrom($t, $params);
+        if ($countedFrom !== null) {
+            $where[] = 'de.click_time >= ?';
+            $binds[] = $countedFrom;
+            $types .= 'i';
+        }
+        $in = [
+            'where' => [...$where, ...$t['in']['where']],
+            'binds' => [...$binds, ...$t['in']['binds']],
+            'types' => $types . $t['in']['types'],
+        ];
+
+        return [$where, $binds, $types, $countedFrom, $in];
     }
 
     /**
