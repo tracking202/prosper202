@@ -299,7 +299,8 @@ final class MaxxController
 
     /**
      * A test plan for one section of an experiment (TestSizing, as
-     * TestPlansController plans a split test): its variants and their
+     * TestPlansController plans a split test, sized for a fixed-sample test
+     * since Maxx calls with its own rule): its variants and their
      * visitors and conversions read from Maxx's daily stats over `days`
      * (180 unless asked, the most Maxx answers), the baseline the rate of all of them, the traffic the
      * section's visitors of the last 7 days (of every day, before a week).
@@ -315,7 +316,7 @@ final class MaxxController
     {
         $key = self::experimentKey($key);
         self::refuseParams($params, [...TestPlanParams::PARAMS, 'section', 'days'], 'a test plan');
-        $in = TestPlanParams::read($params);
+        $in = TestPlanParams::read($params, 'fixed');
         $days = QueryInt::param($params, 'days', 180, 1, 180, 'days of stats to read');
         $experiment = $this->experiment($key);
 

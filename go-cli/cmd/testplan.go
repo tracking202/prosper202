@@ -37,12 +37,15 @@ const testPlanLong = "A test plan says how big a split test has to be before it 
 	"(planned_end), what it could catch if it stopped sooner (curve), and ways to finish faster. With\n" +
 	"--end it checks the power at that day (power_check); with clicks already in, how far along it is\n" +
 	"(progress, by the version furthest behind).\n\n" +
-	"The math is a two-proportion z-test at --confidence (default 95) and --power (default 80), two-sided\n" +
-	"unless --one-sided, with challengers corrected for each other (Bonferroni) unless --correction none.\n" +
+	"The visitors are what the split test results need to call the lift at --confidence (default 95) with\n" +
+	"--power (default 80): their sequential test, read as often as you like, two-sided, challengers sharing\n" +
+	"the confidence (Bonferroni), no call before a week and 30 conversions a version (settings.rule).\n" +
 	"Over 4 weeks is status warn, over 8 bad: long tests drift with seasons and cookie loss."
 
-// addTestPlanFlags registers the figures every plan takes.
-func addTestPlanFlags(cmd *cobra.Command, measured bool) {
+// addTestPlanFlags registers the figures every plan takes; fixed adds a
+// fixed-sample test's own (Maxx's plan: TestPlanParams refuses them for the
+// split test results' rule).
+func addTestPlanFlags(cmd *cobra.Command, measured, fixed bool) {
 	baseline := "The conversion rate the test starts from, a percent such as 3.2"
 	daily := "Visitors a day the test gets, all versions together"
 	start := "The day the test starts, YYYY-MM-DD (default today)"
@@ -55,9 +58,11 @@ func addTestPlanFlags(cmd *cobra.Command, measured bool) {
 	cmd.Flags().String("mde", "", "The smallest lift worth finding, a percent of the baseline (default 10)")
 	cmd.Flags().String("confidence", "", "How sure a winner must be, a percent below 100 (default 95)")
 	cmd.Flags().String("power", "", "The chance of catching the lift if it is real, a percent from 50 to 99.9 (default 80)")
-	cmd.Flags().Bool("one-sided", false, "Only look for a lift, not a drop (needs fewer visitors)")
-	cmd.Flags().String("correction", "", "How challengers are corrected for each other: {values} (default bonferroni)")
-	enumFlag(cmd, "correction", newEnum(testPlanCorrections))
+	if fixed {
+		cmd.Flags().Bool("one-sided", false, "Only look for a lift, not a drop (needs fewer visitors)")
+		cmd.Flags().String("correction", "", "How challengers are corrected for each other: {values} (default bonferroni)")
+		enumFlag(cmd, "correction", newEnum(testPlanCorrections))
+	}
 	cmd.Flags().String("visitors-per-day", "", daily)
 	cmd.Flags().String("cost-per-visitor", "", "What a visitor costs, in the account's currency, to price the test")
 	cmd.Flags().String("upstream", "", "The rate of an earlier step (a click to the offer), a percent: the plan says how much faster testing there would be")
@@ -92,11 +97,13 @@ func testPlanParams(cmd *cobra.Command, params map[string]string) error {
 		}
 		params[f.param] = v
 	}
-	if one, _ := cmd.Flags().GetBool("one-sided"); one {
-		params["one_sided"] = "1"
-	}
-	if v := enumValue(cmd, "correction"); v != "" {
-		params["correction"] = v
+	if cmd.Flags().Lookup("one-sided") != nil {
+		if one, _ := cmd.Flags().GetBool("one-sided"); one {
+			params["one_sided"] = "1"
+		}
+		if v := enumValue(cmd, "correction"); v != "" {
+			params["correction"] = v
+		}
 	}
 	if v, _ := cmd.Flags().GetString("visitors-per-day"); v != "" {
 		n, err := strconv.Atoi(v)
@@ -284,7 +291,7 @@ func newLandingPageTestPlanCmd(entity crudEntity) *cobra.Command {
 	if f := cmd.Flags().Lookup("show"); f != nil {
 		f.Usage = strings.Replace(f.Usage, "(default all)", "(default real)", 1)
 	}
-	addTestPlanFlags(cmd, true)
+	addTestPlanFlags(cmd, true, false)
 	cmd.Flags().String("metric", "", "What counts as a conversion: {values} (default conversions)")
 	enumFlag(cmd, "metric", newEnum(splitTestMetrics))
 	return cmd
@@ -348,8 +355,10 @@ var maxxExperimentTestPlanCmd = &cobra.Command{
 		"there are several. --baseline, --visitors-per-day and --start replace what it measured, and the\n" +
 		"answer says which were measured.\n\n" +
 		testPlanLong + "\n\n" +
-		"Maxx sends more visitors to the variants that convert, so they reach their visitors sooner and the\n" +
-		"others later; the plan assumes an even split. Its days are Maxx's (UTC).",
+		"Maxx calls with its own rule, so this plan is for a two-proportion z-test read once at its end\n" +
+		"(settings.rule fixed), two-sided unless --one-sided, Bonferroni unless --correction none. Maxx sends\n" +
+		"more visitors to the variants that convert, so they reach their visitors sooner and the others\n" +
+		"later; the plan assumes an even split. Its days are Maxx's (UTC).",
 	Example: "  p202 maxx experiment test-plan exp_hero\n" +
 		"  p202 maxx experiment test-plan exp_hero --section headline --mde 15 --end 2026-12-30 --json",
 	Args: cobra.ExactArgs(1),
@@ -392,7 +401,7 @@ var maxxExperimentTestPlanCmd = &cobra.Command{
 }
 
 func init() {
-	addTestPlanFlags(reportTestPlanCmd, false)
+	addTestPlanFlags(reportTestPlanCmd, false, false)
 	reportTestPlanCmd.Flags().Int("variants", 2, "Versions in the test, counting the control (2-10)")
 	reportTestPlanCmd.Flags().String("weights", "", "Each version's share, control first, comma-separated (70,30); the smallest sets the pace")
 	reportTestPlanCmd.Flags().Bool("per-variant", false, "--visitors-per-day counts one version's visitors, not the whole test's")
@@ -402,10 +411,10 @@ func init() {
 	if f := rotatorTestPlanCmd.Flags().Lookup("show"); f != nil {
 		f.Usage = strings.Replace(f.Usage, "(default all)", "(default real)", 1)
 	}
-	addTestPlanFlags(rotatorTestPlanCmd, true)
+	addTestPlanFlags(rotatorTestPlanCmd, true, false)
 	rotatorCmd.AddCommand(rotatorTestPlanCmd)
 
-	addTestPlanFlags(maxxExperimentTestPlanCmd, true)
+	addTestPlanFlags(maxxExperimentTestPlanCmd, true, true)
 	maxxExperimentTestPlanCmd.Flags().String("section", "", "The section to plan (required when the experiment tests several)")
 	maxxExperimentTestPlanCmd.Flags().Int("days", 180, "Days of results to measure from (1-180)")
 	maxxExperimentCmd.AddCommand(maxxExperimentTestPlanCmd)

@@ -193,10 +193,10 @@ What it says:
 
 | Field | What it means |
 |---|---|
-| `visitors_needed_per_variant` | What each version needs to catch a lift of `mde` (10% of the rate unless set) at the chosen confidence (95%) and power (80%): a two-proportion z-test, each challenger held to the confidence divided by the number of challengers (Bonferroni; `correction=none` turns it off), `one_sided` to look only for a lift |
+| `visitors_needed_per_variant` | What each version needs to catch a lift of `mde` (10% of the rate unless set) at the chosen confidence (95%) and power (80%) with the results' own test (`settings.rule` `sequential`): the count at which, with that chance, the lift crosses the boundary the results call on, two-sided, each challenger held to the confidence divided by the number of challengers (Bonferroni), and never fewer than 30 conversions a version. It is 1.7 to 2.4 times what a test read once at a fixed count needs, the price of a test that can be read every day |
 | `weeks`, `planned_end` | The days that takes, in whole weeks, and the day it can stop. `status` is `ok` up to 4 weeks, `warn` up to 8 and `bad` beyond |
 | `curve` | The smallest lift it can catch if it stops after each day |
-| `faster` | What it can catch in 2 or 4 weeks, the traffic that finishes it in 4, and how long it takes with only two versions, from a rate further up the funnel (`upstream`), or looking only for a lift |
+| `faster` | What it can catch in 2 or 4 weeks, the traffic that finishes it in 4, and how long it takes with only two versions, from a rate further up the funnel (`upstream`), or at 90% confidence |
 | `power_check` | Given an `end`: its chance of catching the lift by then, the smallest lift it can catch by then, and whether that is enough |
 | `progress` | For a test that has run: the visitors the version furthest behind has, its chance of catching the lift now, and how many days all versions need at their scheduled traffic shares |
 
@@ -206,11 +206,20 @@ way to a plan. A test's own plan is its traffic in another form, so it needs a
 role with access to campaign data, as Analyze › Test Planner does; any role can
 plan from figures it sends (`GET /reports/test-plan`).
 
-Stopping early, on the first day a version looks ahead, gives false winners:
-run it the weeks it says. A Maxx experiment shifts its traffic toward the
-version that is winning, so its plan, which assumes the split stays as it is,
-is a guide. The numbers are the same, to 1e-9, as the test duration
-planner's (`tests/Stats/TestSizingParityTest.php` runs both).
+The plan and the results use one rule, so a test run the weeks it says is
+called with the chance it says (`tests/Stats/TestSizingTest.php` holds the
+counts to the results' own). The results can be read every day: they call a
+winner only once it holds however often they are read, so a lift larger
+than the one planned for can be called sooner. `one_sided` and
+`correction=none` are refused for these plans, since the results test both
+directions and split the confidence.
+
+A Maxx experiment is called by Maxx's own engine, so its plan is a
+fixed-sample one (`settings.rule` `fixed`): a two-proportion z-test, with
+`one_sided` and `correction=none` available, the same, to 1e-9, as the test
+duration planner's (`tests/Stats/TestSizingParityTest.php` runs both). Maxx
+shifts its traffic toward the version that is winning, so its plan, which
+assumes the split stays as it is, is a guide.
 
 ## Which price wins
 

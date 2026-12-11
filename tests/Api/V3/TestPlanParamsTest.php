@@ -52,7 +52,8 @@ final class TestPlanParamsTest extends TestCase
 
     public function testTenYearsArePlanned(): void
     {
-        $plan = self::calculator(['baseline' => '1', 'mde' => '50', 'visitors_per_day' => '5']);
+        $plan = self::calculator(['baseline' => '1', 'mde' => '45', 'visitors_per_day' => '12']);
+        self::assertGreaterThan(500, $plan['weeks'], 'a plan close to the bound');
         self::assertLessThanOrEqual(TestSizing::MAX_WEEKS, $plan['weeks']);
         self::assertSame('bad', $plan['status']);
     }
@@ -69,5 +70,41 @@ final class TestPlanParamsTest extends TestCase
         }
         $plan = self::calculator(['baseline' => '3', 'visitors_per_day' => '1000', 'start' => TestPlanParams::LAST_DAY]);
         self::assertSame(4, strlen(explode('-', $plan['planned_end'])[0]), 'the last start still ends in a four-digit year');
+    }
+
+    /**
+     * The split test results' rule is two-sided and splits the confidence
+     * over the challengers, so a plan for them refuses a one-sided or
+     * uncorrected test by name; Maxx's fixed-sample plan takes both.
+     *
+     * @param array<string, string> $params
+     * @dataProvider fixedSampleOnly
+     */
+    public function testTheSplitTestRuleRefusesFixedSampleOptionsByName(array $params, string $field): void
+    {
+        $params += ['baseline' => '3.2', 'mde' => '20', 'visitors_per_day' => '1000', 'variants' => '3'];
+        try {
+            TestPlanParams::read($params);
+            self::fail("took $field");
+        } catch (ValidationException $e) {
+            self::assertSame([$field], array_keys($e->getFieldErrors()));
+        }
+        $in = TestPlanParams::read($params, 'fixed') + TestPlanParams::shape($params);
+        $in['start'] = '2026-12-01';
+        self::assertSame('fixed', TestPlanParams::plan($in)['settings']['rule']);
+    }
+
+    /** @return array<string, array{array<string, string>, string}> */
+    public static function fixedSampleOnly(): array
+    {
+        return [
+            'one-sided' => [['one_sided' => '1'], 'one_sided'],
+            'uncorrected' => [['correction' => 'none'], 'correction'],
+        ];
+    }
+
+    public function testAPlanIsForTheSplitTestRuleUnlessAskedOtherwise(): void
+    {
+        self::assertSame('sequential', self::calculator(['baseline' => '3.2', 'mde' => '20', 'visitors_per_day' => '1000'])['settings']['rule']);
     }
 }

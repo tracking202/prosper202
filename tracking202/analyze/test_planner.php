@@ -8,7 +8,13 @@
  * The figures are GET /reports/test-plan's, or, for a test that exists, GET
  * /landing-pages/{id}/test-plan's and /rotators/{id}/rules/{ruleId}/test-plan's
  * from all of its real clicks, from the same controller: it reads and refuses
- * every field, so this page only passes on what was typed.
+ * every field, so this page only passes on what was typed. Opened with
+ * nothing asked, it plans the test whose weights were set last, so a
+ * person with a test sees its plan before typing anything.
+ *
+ * Plans are sized for the split test results' own call (TestSizing's
+ * sequential rule): two-sided, the confidence split over the challengers.
+ * one_sided is still read so a link carrying it is refused, not dropped.
  */
 
 declare(strict_types=1);
@@ -33,6 +39,7 @@ foreach ($fields as $name) {
     $form[$name] = $text($name);
 }
 $asked = $text('plan') === '1';
+$prefilled = false;
 
 $planner = new TestPlansController($db, (int) ($_SESSION['user_own_id'] ?? 0));
 $tests = [];
@@ -47,6 +54,17 @@ $testKey = static fn (array $t): string => $t['kind'] === 'landing_page' ? 'lp:'
 $testNames = [];
 foreach ($tests as $t) {
     $testNames[$testKey($t)] = $t['name'];
+}
+if (!$asked && !isset($_GET['test']) && $tests !== []) {
+    $latest = $tests[0];
+    foreach ($tests as $t) {
+        if (($t['weights_set_at'] ?? 0) > ($latest['weights_set_at'] ?? 0)) {
+            $latest = $t;
+        }
+    }
+    $form['test'] = $testKey($latest);
+    $asked = true;
+    $prefilled = true;
 }
 
 $fieldErrors = [];
@@ -77,6 +95,11 @@ if ($asked) {
     } catch (\Throwable $failure) {
         error_log('Test planner failed: ' . $failure->getMessage());
         $failed = true;
+    }
+    if ($prefilled && ($fieldErrors !== [] || $refusal !== '' || $failed)) {
+        // Nobody asked: a test that cannot be planned yet (no clicks since
+        // its weights were set) leaves the page as it opens, test selected.
+        [$fieldErrors, $refusal, $failed, $answer] = [[], '', false, null];
     }
 }
 $plan = $answer['data']['plan'] ?? null;
@@ -152,18 +175,13 @@ template_top('Test Planner');
                 <?php echo $input('baseline', 'Conversion rate now (%)', 'The rate the control converts at, as a percent: 3.2 for 3.2%.', '3.2'); ?>
                 <?php echo $input('visitors_per_day', 'Visitors a day', 'All versions together.', '4000'); ?>
                 <?php echo $input('mde', 'Smallest lift worth finding (%)', 'A percent of the rate now: 10 finds 3.2% becoming 3.52%. Smaller lifts take much longer.', '10'); ?>
-                <details class="p202-disclosure mb-3"<?php echo array_intersect_key($fieldErrors, array_flip(['variants', 'weights', 'confidence', 'power', 'one_sided', 'start', 'end', 'cost_per_visitor'])) !== [] ? ' open' : ''; ?>>
+                <details class="p202-disclosure mb-3"<?php echo array_intersect_key($fieldErrors, array_flip(['variants', 'weights', 'confidence', 'power', 'start', 'end', 'cost_per_visitor'])) !== [] ? ' open' : ''; ?>>
                     <summary>Advanced <span class="p202-disclosure__hint">versions, weights, confidence, dates, cost</span></summary>
                     <div class="p202-disclosure__body">
                         <?php echo $input('variants', 'Versions', 'Counting the control, 2 to 10. A test you picked above uses its own.', '2'); ?>
                         <?php echo $input('weights', 'Weights', 'Each version\'s share, control first: 70,30. The smallest share sets the pace.', '50,50'); ?>
-                        <?php echo $input('confidence', 'Confidence (%)', 'How sure a winner must be.', '95'); ?>
+                        <?php echo $input('confidence', 'Confidence (%)', 'How sure a winner must be: the split test results read it the same way.', '95'); ?>
                         <?php echo $input('power', 'Power (%)', 'The chance of catching the lift if it is real.', '80'); ?>
-                        <div class="form-check mb-3">
-                            <input class="form-check-input" type="checkbox" id="tp-one_sided" name="one_sided" value="1"<?php echo $form['one_sided'] === '1' ? ' checked' : ''; ?>>
-                            <label class="form-check-label" for="tp-one_sided">Only look for a lift, not a drop</label>
-                            <div class="form-text">Needs fewer visitors, but a version that does worse is not called a loser.</div>
-                        </div>
                         <?php echo $input('start', 'Start (YYYY-MM-DD)', 'Today unless given; a test you picked above starts at its first click.'); ?>
                         <?php echo $input('end', 'Must end by (YYYY-MM-DD)', 'Checks whether the test has the power to answer by then.'); ?>
                         <?php echo $input('cost_per_visitor', 'Cost per visitor', 'To price the test, in your account\'s currency.'); ?>
@@ -219,7 +237,8 @@ template_top('Test Planner');
             </div>
             <p>Run it whole weeks, so every weekday counts the same. Stopped on <?php echo isset($plan['planned_end']) ? $e($day($plan['planned_end'])) : 'that day'; ?>,
                 its chance of catching a <?php echo $pct($plan['mde'], 0); ?> lift
-                (<?php echo $pct($plan['baseline_rate'], 2); ?> to <?php echo $pct($plan['baseline_rate'] + $plan['absolute_lift'], 2); ?>) is <?php echo $pct($plan['at_planned_end']['power'], 0); ?>. Stopping early, on the first day a version looks ahead, gives false winners.</p>
+                (<?php echo $pct($plan['baseline_rate'], 2); ?> to <?php echo $pct($plan['baseline_rate'] + $plan['absolute_lift'], 2); ?>) is at least <?php echo $pct($plan['at_planned_end']['power'], 0); ?>.
+                The split test results can be read every day: they call a winner only once it holds however often they are read, so a lift larger than this one can be called sooner.</p>
 
             <?php if (isset($plan['power_check'])) {
                 $check = $plan['power_check']; ?>
@@ -255,7 +274,7 @@ template_top('Test Planner');
                     <li>With only the control and one challenger: <?php echo (int) $faster['two_variants']['weeks']; ?> weeks.</li>
                 <?php } ?>
                 <?php if (isset($faster['looser'])) { ?>
-                    <li><?php echo $faster['looser']['one_sided'] ? 'Looking only for a lift' : 'At 90% confidence'; ?>: <?php echo (int) $faster['looser']['weeks']; ?> weeks.</li>
+                    <li>At 90% confidence, read the same way in the results: <?php echo (int) $faster['looser']['weeks']; ?> weeks.</li>
                 <?php } ?>
             </ul>
 
@@ -276,7 +295,7 @@ template_top('Test Planner');
                     </tbody>
                 </table>
             </div>
-            <p class="form-text">A two-proportion z-test at <?php echo $setting(1 - $plan['settings']['alpha']); ?> confidence and <?php echo $setting($plan['settings']['power']); ?> power, <?php echo $plan['settings']['sides'] === 1 ? 'one-sided' : 'two-sided'; ?><?php echo $plan['settings']['comparisons'] > 1 ? ', each of the ' . (int) $plan['settings']['comparisons'] . ' challengers held to ' . $pct($plan['settings']['alpha_each'], 2) . ' (Bonferroni)' : ''; ?>. Lifts are relative to the rate now.</p>
+            <p class="form-text">Sized for the split test results' own test, one that can be read every day: <?php echo $setting(1 - $plan['settings']['alpha']); ?> confidence and <?php echo $setting($plan['settings']['power']); ?> power, two-sided<?php echo $plan['settings']['comparisons'] > 1 ? ', each of the ' . (int) $plan['settings']['comparisons'] . ' challengers held to ' . $pct($plan['settings']['alpha_each'], 2) . ' (Bonferroni)' : ''; ?>, and no call before a week and 30 conversions a version. Lifts are relative to the rate now.</p>
         <?php } ?>
     </div>
 </div>

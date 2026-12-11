@@ -22392,7 +22392,9 @@ components:
       description: >-
         Test for an improvement only, not for a drop as well (false when
         absent): needs fewer visitors, and a worse challenger reads as no
-        better.
+        better. Only a Maxx experiment's plan takes `true`: the split test
+        results test both directions, so the other plans refuse it with a
+        422 under `one_sided`.
       schema:
         type: boolean
     testPlanCorrection:
@@ -22400,7 +22402,10 @@ components:
       in: query
       description: >-
         How confidence is shared between the challengers: `bonferroni` (the
-        default) splits it evenly, `none` tests each at the full level.
+        default) splits it evenly, `none` tests each at the full level. Only
+        a Maxx experiment's plan takes `none`: the split test results split
+        the confidence, so the other plans refuse it with a 422 under
+        `correction`.
       schema:
         type: string
         enum: [bonferroni, none]
@@ -28555,11 +28560,18 @@ components:
     TestPlan:
       type: object
       description: >-
-        How big a split test has to be: a two-proportion z-test, pooled
-        under the null and unpooled under the alternative (no continuity
-        correction), corrected across the challengers' comparisons with the
-        control, and days rounded up to whole weeks. The same method as the
-        published test duration planner. Rates, lifts and power are
+        How big a split test has to be, by `settings.rule`. `sequential`
+        (every plan but a Maxx experiment's) sizes for the split test
+        results' own call, a test that holds however often it is read: the
+        fewest visitors a version needs so that, with the chance asked for
+        (`power`), the lift crosses the results' boundary at the planned
+        count, two-sided, the confidence split over the challengers
+        (Bonferroni), and never fewer than 30 conversions a version; the
+        results can call a larger lift sooner. `fixed` (a Maxx experiment's,
+        whose engine calls with its own rule) is a two-proportion z-test,
+        pooled under the null and unpooled under the alternative (no
+        continuity correction), the published test duration planner's
+        method. Days are rounded up to whole weeks. Rates, lifts and power are
         fractions (0.032 is 3.2%). With uneven weights the version with the
         fewest visitors sets the pace. A plan longer than 520 weeks (ten
         years) is refused with a 422 under `plan`.
@@ -28613,17 +28625,18 @@ components:
                 - $ref: "#/components/schemas/TestPlanOption"
                 - type: object
                   properties:
-                    one_sided: {type: boolean, description: "true when looser means testing one way only, false when a 10% false-positive rate"}
+                    one_sided: {type: boolean, description: "true when looser means testing one way only (the fixed rule, two-sided), false when a 10% false-positive rate"}
         settings:
           type: object
           properties:
+            rule: {type: string, enum: [sequential, fixed], description: "sequential: sized for the split test results' call; fixed: a fixed-sample z-test (Maxx experiments)"}
             alpha: {type: number}
             alpha_each: {type: number}
             comparisons: {type: integer}
             sides: {type: integer, enum: [1, 2]}
             power: {type: number}
             correction: {type: string, enum: [bonferroni, none]}
-            z_alpha: {type: number}
+            z_alpha: {type: number, description: "The |z| a call needs: under the sequential rule, the results' boundary at the planned visitors"}
             z_beta: {type: number}
         start: {type: string, format: date}
         planned_end: {type: string, format: date, description: "start plus days"}

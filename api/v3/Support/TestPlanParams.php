@@ -16,6 +16,12 @@ use Prosper202\Stats\TestSizing;
  * request; a test's plan (a landing page's or rotator rule's split test, a
  * Maxx experiment) measures the baseline, the traffic, the versions and
  * their weights itself, and takes the rest, or an override, from here.
+ *
+ * A split test's plan and the calculator's are sized for the rule the split
+ * test results call with (TestSizing's `sequential`), which is two-sided and
+ * splits the confidence over the challengers: one_sided and correction=none
+ * are refused there. A Maxx experiment's is sized for a fixed-sample test
+ * (`fixed`), Maxx calling with its own rule.
  */
 final class TestPlanParams
 {
@@ -44,11 +50,12 @@ final class TestPlanParams
      * optional.
      *
      * @param array<string, mixed> $params
+     * @param 'sequential'|'fixed' $rule
      * @return array<string, mixed>
      */
-    public static function read(array $params): array
+    public static function read(array $params, string $rule = 'sequential'): array
     {
-        $in = [];
+        $in = ['rule' => $rule];
         $baseline = self::rate($params, 'baseline', 'the conversion rate the test starts from, such as 3.2');
         if ($baseline !== null) {
             $in['base'] = $baseline;
@@ -72,6 +79,9 @@ final class TestPlanParams
         }
         $in['power'] = $power / 100;
         $in['sides'] = RequestFlag::param($params, 'one_sided', false) ? 1 : 2;
+        if ($rule === 'sequential' && $in['sides'] === 1) {
+            throw new ValidationException('Invalid one_sided', ['one_sided' => 'The split test results test both directions, so their plan is two-sided: leave one_sided out']);
+        }
 
         $correction = $params['correction'] ?? '';
         if ($correction === '' || $correction === null) {
@@ -79,6 +89,9 @@ final class TestPlanParams
         }
         if (!is_string($correction) || !in_array($correction, self::CORRECTIONS, true)) {
             throw new ValidationException('Invalid correction', ['correction' => 'Valid values: ' . implode(', ', self::CORRECTIONS)]);
+        }
+        if ($rule === 'sequential' && $correction === 'none') {
+            throw new ValidationException('Invalid correction', ['correction' => 'The split test results split the confidence over the challengers (bonferroni), so their plan does too']);
         }
         $in['correction'] = $correction;
 

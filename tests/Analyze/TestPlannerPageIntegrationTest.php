@@ -110,14 +110,18 @@ final class TestPlannerPageIntegrationTest extends TestCase
         $page = static fn (int $user, string $name): int => self::insert("INSERT INTO 202_landing_pages SET user_id = $user,"
             . ' aff_campaign_id = 0, landing_page_nickname = ' . self::str($name) . ", landing_page_url = 'https://example.com/lp',"
             . ' landing_page_time = ' . time());
-        $test = static fn (int $lp, int $user) => self::row('202_landing_page_split_tests', [
+        // Weights saved before the clicks: a plan counts only clicks made
+        // under the weights in force.
+        $test = static fn (int $lp, int $user, int $setAt) => self::row('202_landing_page_split_tests', [
             'landing_page_id' => $lp, 'user_id' => $user, 'split_status' => 1, 'split_overwrite_c4' => 0,
-            'split_variants' => '[{"name":"tppShort","weight":50},{"name":"tppLong","weight":50}]', 'split_updated_at' => time() - 86400 * 30,
+            'split_variants' => '[{"name":"tppShort","weight":50},{"name":"tppLong","weight":50}]', 'split_updated_at' => $setAt,
         ]);
+        self::$ids['lpOlder'] = $page(self::OWNER, 'Autumn page');
         self::$ids['lp'] = $page(self::OWNER, 'Spring sale page');
         self::$ids['lpOther'] = $page(self::OTHER, 'Not yours page');
-        $test(self::$ids['lp'], self::OWNER);
-        $test(self::$ids['lpOther'], self::OTHER);
+        $test(self::$ids['lpOlder'], self::OWNER, time() - 86400 * 60);
+        $test(self::$ids['lp'], self::OWNER, time() - 86400 * 30);
+        $test(self::$ids['lpOther'], self::OTHER, time() - 86400);
         $short = self::insert("INSERT INTO 202_tracking_c4 SET c4 = 'tppShort'");
         $long = self::insert("INSERT INTO 202_tracking_c4 SET c4 = 'tppLong'");
         // 10 visitors on each version, 3 converting on each, over the last 10 days.
@@ -183,15 +187,27 @@ final class TestPlannerPageIntegrationTest extends TestCase
         return array_combine(array_map([self::class, 'text'], $m[1]), array_map([self::class, 'text'], $m[2]));
     }
 
-    public function testTheEmptyPageOffersTheAccountsTestsOnly(): void
+    public function testThePageOpensOnTheTestWhoseWeightsWereSetLast(): void
     {
+        // At the 10% lift asked when none is given, 2 visitors a day cannot
+        // finish within ten years: the test is selected, nothing is flashed.
         $html = self::page();
         self::assertStringContainsString('No plan yet', $html);
-        self::assertStringContainsString('<option value="lp:' . self::$ids['lp'] . '">Landing page: Spring sale page</option>', $html);
+        self::assertStringContainsString('<option value="lp:' . self::$ids['lp'] . '" selected>Landing page: Spring sale page</option>', $html);
+        self::assertStringContainsString('<option value="lp:' . self::$ids['lpOlder'] . '">Landing page: Autumn page</option>', $html);
         self::assertStringNotContainsString('Not yours page', $html);
         self::assertStringNotContainsString('p202-flash', $html);
+        self::assertStringNotContainsString('name="one_sided"', $html, 'the split test results have no one-sided test');
         self::assertMatchesRegularExpression('~<details class="p202-disclosure[^"]*">~', $html, 'the advanced fields start closed');
         self::assertDoesNotMatchRegularExpression('~<details class="p202-disclosure[^"]*" open>~', $html);
+
+        $text = self::text(self::page(['mde' => '50']));
+        self::assertStringContainsString("From Spring sale page's real clicks", $text, 'a test that can be planned is planned on opening');
+        self::assertStringContainsString('a rate of 30.00% (measured)', $text);
+
+        $html = self::page(['test' => '']);
+        self::assertStringContainsString('<option value="" selected>', $html, 'a person who chose to type figures is not given a test');
+        self::assertStringContainsString('No plan yet', $html);
     }
 
     public function testFiguresTypedArePlanned(): void
@@ -218,11 +234,12 @@ final class TestPlannerPageIntegrationTest extends TestCase
         self::assertStringNotContainsString('p202-flash', $html);
         self::assertStringNotContainsString('So far', $html, 'a test not started has no progress');
         self::assertStringContainsString('two-sided', self::text($html));
-        self::assertDoesNotMatchRegularExpression('~name="one_sided" value="1" checked~', $html);
+        self::assertStringContainsString('no call before a week and 30 conversions a version', self::text($html));
+        self::assertSame('sequential', $plan['settings']['rule']);
 
         $html = self::page(['one_sided' => '1'] + $get);
-        self::assertStringContainsString('one-sided', self::text($html));
-        self::assertMatchesRegularExpression('~name="one_sided" value="1" checked~', $html, 'the box stays ticked');
+        self::assertStringContainsString('One-sided: The split test results test both directions', self::text($html), 'an old link asking one-sided is refused, not dropped');
+        self::assertStringContainsString('No plan yet', $html);
     }
 
     public function testAPlanIsReadFromOneOfTheirTests(): void

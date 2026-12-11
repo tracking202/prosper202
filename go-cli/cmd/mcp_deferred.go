@@ -72,7 +72,7 @@ const testPlanNote = "Rates are fractions (0.032 is 3.2%); status is ok, warn (o
 // testPlanRareFlags are the plan's figures a model rarely needs (the CLI
 // keeps them); testPlanOmit adds the report filters, which narrow the clicks
 // measured and seldom matter to a plan.
-var testPlanRareFlags = []string{"one-sided", "correction", "cost-per-visitor", "upstream"}
+var testPlanRareFlags = []string{"cost-per-visitor", "upstream"}
 
 var testPlanOmit = append(append([]string{"aff-campaign-id", "aff-network-id", "ppc-account-id", "ppc-network-id", "landing-page-id",
 	"country-id", "keyword", "show", "time-from", "time-to"}, rareFilters...), testPlanRareFlags...)
@@ -295,7 +295,7 @@ var mcpDeferredToolSpecs = []mcpToolSpec{
 		Note:  "Visitors, conversions and payout micros by variant for each Prosper202 traffic source account over days (default 30). ~none is traffic with no Prosper202 click, ~other the accounts past 24 in a day; skipped lists days left out (shape: other sections; before_sources: before Maxx counted by source).",
 		Words: maxxWords("test results by traffic source", "which variant wins on each traffic source", "experiment results per account", "does the winner differ by traffic source")},
 	{Name: "maxx_experiment_test_plan", Command: []string{"maxx", "experiment", "test-plan"}, Title: "Size a Maxx experiment's section from its results", Kind: mcpRead, OpenWorld: true,
-		Args: []mcpArg{maxxExperimentKeyArg()}, Omit: testPlanRareFlags,
+		Args: []mcpArg{maxxExperimentKeyArg()}, Omit: append([]string{"one-sided", "correction"}, testPlanRareFlags...),
 		Note:  testPlanNote + " Maxx shifts traffic toward winners, so the even-split plan is a guide.",
 		Words: maxxWords("how long should the experiment run", "experiment sample size", "when can i stop the experiment")},
 	{Name: "maxx_experiment_insights", Command: []string{"maxx", "experiment", "insights"}, Title: "Segments worth splitting a Maxx test by", Kind: mcpRead, OpenWorld: true,

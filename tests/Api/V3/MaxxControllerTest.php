@@ -365,10 +365,16 @@ final class MaxxControllerTest extends TestCase
         $answer = $this->controller(self::config($draft, 'sections_draft'), self::ok(['rows' => []]))
             ->testPlan(self::EXP, ['baseline' => '3.2', 'visitors_per_day' => '4000'], '2026-03-10')['data'];
         self::assertSame(['baseline' => 'given', 'visitors_per_day' => 'given'], $answer['source']);
+        self::assertSame('fixed', $answer['plan']['settings']['rule'], 'Maxx calls with its own rule, not the split test results\'');
         self::assertSame('hero', $answer['test']['section']);
         self::assertSame('2026-03-10', $answer['plan']['start'], 'no stats yet: it starts today');
         self::assertNull($answer['measured']['first_day']);
         self::assertArrayNotHasKey('progress', $answer['plan'], 'nobody has seen it yet');
+
+        $oneSided = $this->controller(self::config($draft, 'sections_draft'), self::ok(['rows' => []]))
+            ->testPlan(self::EXP, ['baseline' => '3.2', 'visitors_per_day' => '4000', 'one_sided' => '1', 'correction' => 'none'], '2026-03-10')['data'];
+        self::assertSame(1, $oneSided['plan']['settings']['sides']);
+        self::assertLessThan($answer['plan']['visitors_needed_per_variant'], $oneSided['plan']['visitors_needed_per_variant']);
         self::assertEqualsWithDelta(0.032, $answer['plan']['baseline_rate'], 1e-12);
     }
 
