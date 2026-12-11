@@ -6,7 +6,7 @@ namespace Prosper202\Statistics;
 
 /**
  * The gamma arithmetic behind conversions per unit of spend as a Poisson
- * rate with a gamma prior (GammaPoissonPrior): ln Γ, the regularized lower
+ * rate with a gamma prior (each of RatePrior's grid points): ln Γ, the regularized lower
  * incomplete gamma, and from it the chance a gamma rate is below 1 / target
  * and its expected shortfall.
  *

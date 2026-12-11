@@ -4,16 +4,17 @@ declare(strict_types=1);
 
 namespace Prosper202\Report\Waste;
 
-use Prosper202\Statistics\GammaPoissonPrior;
+use Prosper202\Statistics\RatePrior;
 
 /**
  * The odds that each row of a breakdown is losing money, the money it is
  * expected to waste, and what to do about the rows that surely are.
  *
  * Each row's conversions per unit of spend start from how the breakdown's
- * own rows vary: a gamma prior learned from all of them (GammaPoissonPrior,
- * its shape and mean integrated over, not plugged in), so a row with little
- * spend reads as a typical row and its own traffic moves it. The spend a row's conversions are read against
+ * own rows vary: a density learned from all of them with no shape assumed
+ * (RatePrior: a gamma, a log-normal, a heavy tail or a healthy bulk with a
+ * few broken rows is read as that), so a row with little spend reads as a
+ * typical row and its own traffic moves it. The spend a row's conversions are read against
  * is its matured spend (`matured_cost`): the spend of clicks old enough for
  * their sales to be in, by the account's measured click-to-sale delay; a
  * click from today counts for the share of its sales the delay says are in.
@@ -21,9 +22,9 @@ use Prosper202\Statistics\GammaPoissonPrior;
  *  - sure_over_target: the chance its true cost per conversion is above
  *    its target (WasteModel), a whole percent rounded down, 99 at most,
  *    taken at the low end of what the account's rows allow
- *    (GammaPoissonPrior::overTarget(): the 20th percentile over the
- *    prior's uncertain shape and mean), so a breakdown of few rows does
- *    not read surer than it is;
+ *    (RatePrior::overTarget(): the 10th percentile over the density's
+ *    uncertain shape), so a breakdown of few rows does not read surer
+ *    than it is;
  *  - overspend: the spend its sales are expected not to pay for at the
  *    target, E[cost × (1 − target × rate)⁺] over the row's posterior: what
  *    it wastes if it is over target, weighted by the chance that it is;
@@ -84,8 +85,17 @@ final class WasteScorer
     /** @var ?array{0: list<array<string, mixed>>, 1: array<int, array<string, mixed>>} the last rows assessed, for score() then wordDrains() */
     private ?array $lastAssessed = null;
 
-    public function __construct(private readonly WasteModel $model, private readonly GammaPoissonPrior $prior)
-    {
+    /** Rows are judged by a prior fitted without their fold, so no row's own figures vouch for it. */
+    public const int FOLDS = 5;
+
+    /**
+     * @param list<RatePrior> $folds each fold's prior, fitted without it (empty: every row is judged by $prior)
+     */
+    public function __construct(
+        private readonly WasteModel $model,
+        private readonly RatePrior $prior,
+        private readonly array $folds = [],
+    ) {
     }
 
     /**
@@ -97,17 +107,42 @@ final class WasteScorer
     public static function fitted(WasteModel $model, array $rows): self
     {
         $fit = [];
+        $byFold = array_fill(0, self::FOLDS, []);
         foreach ($rows as $row) {
             $cost = self::figure($row, 'total_cost');
             if ($cost > 0.0) {
-                $fit[] = [self::figure($row, 'total_leads'), self::matured($row, $cost)];
+                $pair = [self::figure($row, 'total_leads'), self::matured($row, $cost)];
+                $fit[] = $pair;
+                $byFold[self::fold($row)][] = $pair;
             }
         }
+        $folds = [];
+        for ($k = 0; $k < self::FOLDS; $k++) {
+            $others = [];
+            foreach ($byFold as $j => $pairs) {
+                if ($j !== $k) {
+                    array_push($others, ...$pairs);
+                }
+            }
+            $folds[] = RatePrior::fit($others, $model->fallbackRate());
+        }
 
-        return new self($model, GammaPoissonPrior::fit($fit, $model->fallbackRate()));
+        return new self($model, RatePrior::fit($fit, $model->fallbackRate()), $folds);
     }
 
-    public function prior(): GammaPoissonPrior
+    /** @param array<string, mixed> $row */
+    private static function fold(array $row): int
+    {
+        return crc32(serialize([$row['id'] ?? null, $row['name'] ?? null])) % self::FOLDS;
+    }
+
+    /** @param array<string, mixed> $row */
+    private function priorFor(array $row): RatePrior
+    {
+        return $this->folds === [] ? $this->prior : $this->folds[self::fold($row)];
+    }
+
+    public function prior(): RatePrior
     {
         return $this->prior;
     }
@@ -187,11 +222,15 @@ final class WasteScorer
         float $convertedElsewhere = 0.0,
         ?float $maturedCost = null
     ): array {
-        $a = [$this->assess($cost, $conversions, $income, $maturedCost ?? $cost, $convertedElsewhere)];
+        $a = [$this->assess($cost, $conversions, $income, $maturedCost ?? $cost, $this->prior, $convertedElsewhere)];
         self::select($a);
 
-        $row = $this->withSpendToBeSure(['total_leads' => $conversions, 'total_income' => $income] + self::present($a[0]));
-        unset($row['total_leads'], $row['total_income']);
+        $row = self::present($a[0]);
+        $row['spend_to_be_sure'] = self::spendToBeSure(
+            $this->prior,
+            $conversions,
+            $this->model->targetCostFor($conversions, $income)
+        );
 
         return $row;
     }
@@ -209,9 +248,14 @@ final class WasteScorer
     {
         $conversions = self::figure($row, 'total_leads');
         $target = $this->model->targetCostFor($conversions, self::figure($row, 'total_income'));
-        $row['spend_to_be_sure'] = ceil($this->prior->exposureToBeSure($conversions, $target, WasteModel::SURE) * 100.0) / 100.0;
+        $row['spend_to_be_sure'] = self::spendToBeSure($this->priorFor($row), $conversions, $target);
 
         return $row;
+    }
+
+    private static function spendToBeSure(RatePrior $prior, float $conversions, float $target): float
+    {
+        return ceil($prior->exposureToBeSure($conversions, $target, WasteModel::SURE) * 100.0) / 100.0;
     }
 
     /**
@@ -237,6 +281,7 @@ final class WasteScorer
                 self::figure($row, 'total_leads'),
                 self::figure($row, 'total_income'),
                 self::matured($row, $cost),
+                $this->priorFor($row),
                 self::figure($row, 'converted_elsewhere')
             );
         }
@@ -252,12 +297,19 @@ final class WasteScorer
      *
      * @return array<string, mixed>
      */
-    private function assess(float $cost, float $conversions, float $income, float $matured, float $convertedElsewhere = 0.0): array
+    private function assess(
+        float $cost,
+        float $conversions,
+        float $income,
+        float $matured,
+        RatePrior $prior,
+        float $convertedElsewhere = 0.0
+    ): array
     {
         $m = $this->model;
         $target = $m->targetCostFor($conversions, $income);
         $matured = min($cost, max(0.0, $matured));
-        $p = $this->prior;
+        $p = $prior;
 
         [, $shortfall, $over] = $cost > 0.0 ? $p->overTarget($conversions, $matured, $target) : [0.0, 0.0, 0.0];
         $mean = $cost > 0.0 ? $p->meanRate($conversions, $matured) : 0.0;

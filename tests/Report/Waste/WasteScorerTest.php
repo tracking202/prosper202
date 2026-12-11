@@ -95,7 +95,7 @@ final class WasteScorerTest extends TestCase
         self::assertSame('cut', $j['action']);
         self::assertSame(-100, $j['bid_adjust']);
         self::assertGreaterThanOrEqual(90, $j['sure_over_target']);
-        self::assertGreaterThan(0.9, $s->prior()->outlierChance(0.0, 400.0));
+        self::assertGreaterThan(0.9, $s->prior()->overTarget(0.0, 400.0, 50.0)[2]);
         self::assertLessThan(400.0, $j['spend_to_be_sure']);
         self::assertGreaterThan(50.0, $j['spend_to_be_sure']);
     }
@@ -260,6 +260,26 @@ final class WasteScorerTest extends TestCase
         self::assertSame($find($plain)['overspend'], $find($refunded)['overspend']);
     }
 
+    /**
+     * A row is judged by a prior fitted without it: what its own figures put
+     * into the fit cannot vouch for it. Fitted once with the row selling
+     * nothing and once with it selling like the rest, it is judged the same.
+     */
+    public function testARowIsJudgedByAPriorFittedWithoutIt(): void
+    {
+        $lost = self::row('probe', 3000.0, 0.0);
+        $model = WasteModel::settle(50.0, null, null, 1000.0, 10.0, 0.0);
+        $judged = [];
+        foreach ([$lost, self::row('probe', 3000.0, 86.0)] as $inFit) {
+            $judged[] = array_intersect_key(
+                self::scorer([...self::healthy(), $inFit], $model)->score([$lost])[0],
+                array_flip(['sure', 'sure_over_target', 'overspend', 'verdict'])
+            );
+        }
+        self::assertSame($judged[0], $judged[1]);
+        self::assertSame('waste', $judged[0]['verdict']);
+    }
+
     public function testScoreSortsWasteFirstAndSkipsEmptyRows(): void
     {
         $rows = [
@@ -271,7 +291,9 @@ final class WasteScorerTest extends TestCase
         ];
         $scored = self::cpa()->score($rows);
         self::assertCount(33, $scored, 'the row with no spend and no sale is left out');
-        self::assertSame(['bid', 'cut'], array_column(array_slice($scored, 0, 2), 'name'));
+        // Nothing on eleven typical sales' spend is read as a row of another kind, all but lost.
+        self::assertSame(['cut', 'bid'], array_column(array_slice($scored, 0, 2), 'name'));
+        self::assertGreaterThan($scored[1]['overspend'], $scored[0]['overspend']);
         self::assertSame(['waste', 'waste'], array_column(array_slice($scored, 0, 2), 'verdict'));
         self::assertArrayNotHasKey('spend_to_be_sure', $scored[0], 'a search per row, asked only of the rows listed');
         self::assertSame(10, $scored[0]['total_clicks']);

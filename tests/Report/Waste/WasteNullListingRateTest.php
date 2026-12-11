@@ -17,12 +17,14 @@ use Prosper202\Report\Waste\WasteScorer;
  * the grid, including 1.3-1.4 times the target, where a prior of one
  * conversion at the target called about a quarter of such rows waste.
  *
- * The odds start from the account's rows (WasteScorer::fitted(), here with
- * none to fit, so from the account's totals): where the account's rows run
- * at twice their target, a row with little spend of its own is read like
- * them, and one at its target is called more often than one time in ten.
- * The share of calls that are wrong across the account's own rows is what
- * WasteCalibrationTest holds.
+ * The odds start from the account's rows (WasteScorer::fitted()), here 200
+ * rows of 1 to 11 targets of spend whose sales are Poisson draws at the
+ * target: where the account's rows run at twice their target, a row with
+ * little spend of its own is read like them, and one at its target is
+ * called more often than one time in ten; with no rows at all the prior is
+ * the wide reference alone, and a row with no sale is called once it has
+ * spent about one target. The share of calls that are wrong across the account's own rows
+ * is what WasteCalibrationTest holds.
  */
 final class WasteNullListingRateTest extends TestCase
 {
@@ -53,15 +55,50 @@ final class WasteNullListingRateTest extends TestCase
         return $rate;
     }
 
+    /**
+     * 200 rows of an account whose rows run at their $target: 1 to 11
+     * targets of spend each, sales drawn from a Poisson at one per $target.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private static function rowsAtTarget(float $target, ?float $valuePerSale): array
+    {
+        mt_srand(20261204);
+        $rows = [];
+        for ($i = 0; $i < 200; $i++) {
+            $cost = $target * (1.0 + mt_rand(0, 40) / 4.0);
+            $mean = $cost / $target;
+            $p = exp(-$mean);
+            $cdf = $p;
+            $u = mt_rand() / mt_getrandmax();
+            $k = 0;
+            while ($u > $cdf && $k < 1000) {
+                $k++;
+                $p *= $mean / $k;
+                $cdf += $p;
+            }
+            $rows[] = [
+                'id' => $i + 1,
+                'name' => "row $i",
+                'total_cost' => $cost,
+                'total_leads' => $k,
+                'total_income' => $valuePerSale === null ? 0.0 : $k * $valuePerSale,
+            ];
+        }
+        mt_srand();
+
+        return $rows;
+    }
+
     /** @return array<string, array{0: WasteScorer, 1: float, 2: ?float}> scorer, target, value per sale */
     public static function models(): array
     {
         return [
-            'cpa, target $50' => [WasteScorer::fitted(WasteModel::settle(50.0, null, null, 10000.0, 200.0, 0.0), []), 50.0, null],
+            'cpa, target $50' => [WasteScorer::fitted(WasteModel::settle(50.0, null, null, 10000.0, 200.0, 0.0), self::rowsAtTarget(50.0, null)), 50.0, null],
             // Break-even on $50 a sale: every row's target is $50 a conversion.
-            'roas, break-even' => [WasteScorer::fitted(WasteModel::settle(null, null, null, 10000.0, 200.0, 10000.0), []), 50.0, 50.0],
+            'roas, break-even' => [WasteScorer::fitted(WasteModel::settle(null, null, null, 10000.0, 200.0, 10000.0), self::rowsAtTarget(50.0, 50.0)), 50.0, 50.0],
             // ROAS 2 on $100 a sale, on an account at $50 a sale: every row's target is $50 a conversion.
-            'roas 2, $100 a sale' => [WasteScorer::fitted(WasteModel::settle(null, 2.0, null, 10000.0, 200.0, 20000.0), []), 50.0, 100.0],
+            'roas 2, $100 a sale' => [WasteScorer::fitted(WasteModel::settle(null, 2.0, null, 10000.0, 200.0, 20000.0), self::rowsAtTarget(50.0, 100.0)), 50.0, 100.0],
         ];
     }
 

@@ -542,7 +542,10 @@ final class ReportsControllerTest extends TestCase
         $whole = (new ReportsController($this->wasteRowsDb($rows), 1, self::noLedger()))->waste($params);
         self::assertFalse($whole['truncated']);
         self::assertSame(['free'], array_column($whole['word_drains'], 'phrase'));
-        self::assertSame("[free shoes]\n[free boots]\n[free sandals]", $whole['fixes']['google']['lists'][0]['text']);
+        // Rows with the same figures are judged by different folds' priors, so their order is not asked.
+        $exact = explode("\n", $whole['fixes']['google']['lists'][0]['text']);
+        sort($exact);
+        self::assertSame(['[free boots]', '[free sandals]', '[free shoes]'], $exact);
 
         for ($i = count($rows); $i <= ReportsController::WASTE_MAX_ROWS; $i++) {
             $rows[] = $row("row $i", 0.01);

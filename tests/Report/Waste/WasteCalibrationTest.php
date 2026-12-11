@@ -18,24 +18,24 @@ use Random\Randomizer;
  * row waste at 90% on its own, and counted its observed overspend.
  *
  * Each row's spend is log-normal around two targets; its true rate is
- * log-normal (not the gamma the model assumes) around the account's. A call
- * is false when the row's true cost per conversion is within the target,
- * and the wasted total is compared with the true overspend of the rows
- * called, cost × (1 − target × rate)⁺. What these seeds measure (20
- * accounts of 200 rows each):
+ * log-normal around the account's. A call is false when the row's true
+ * cost per conversion is within the target, and the wasted total is
+ * compared with the true overspend of the rows called,
+ * cost × (1 − target × rate)⁺. What these seeds measure (20 accounts of
+ * 200 rows each):
  *
  *   account                     old rule              model
- *   healthy (1.4, spread 0.5)   191 calls, 35% false,   68 calls, 18% false,
- *                               total 2.4x              total 1.35x
- *   wasteful (0.8, spread 0.7)  656 calls, 6% false,    1118 calls, 8% false,
+ *   healthy (1.4, spread 0.5)   191 calls, 35% false,   51 calls, 14% false,
+ *                               total 2.4x              total 1.28x
+ *   wasteful (0.8, spread 0.7)  656 calls, 6% false,    1115 calls, 8% false,
  *                               total 1.33x             total 1.04x
  *   tight (1.4, spread 0.15)    107 calls, 97% false    no calls
- *   tight, 1 row in 20 broken   227 calls, 43% false    61 calls, 16% false
+ *   tight, 1 row in 20 broken   227 calls, 43% false    65 calls, 14% false
  *
- * The model aims at 10% false calls. On rates drawn from a gamma, as it
- * assumes, it measured 8% on 400-row accounts; the log-normal rates here
- * run it over on a healthy account, where few rows are over target and
- * the calls are few (13% on 400-row accounts).
+ * The model aims at 10% false calls. Few rows are over target on a
+ * healthy account, so these seeds hold few calls (±5 points); over 200
+ * accounts each of thirteen shapes of rates (gamma, log-normal, a t with
+ * three degrees of freedom, mixes, lone broken rows) it measured 7–11%.
  */
 final class WasteCalibrationTest extends TestCase
 {
@@ -177,7 +177,7 @@ final class WasteCalibrationTest extends TestCase
         self::assertGreaterThan(2.0, $old['total_ratio'], 'the old rule, reproduced: ' . $both);
         self::assertGreaterThan(30, $new['calls'], 'the model still calls waste on a healthy account: ' . $both);
         self::assertLessThan(0.2, $new['false_share'], $both);
-        self::assertLessThan(1.45, $new['total_ratio'], $both);
+        self::assertLessThan(1.4, $new['total_ratio'], $both);
         self::assertGreaterThan(0.8, $new['total_ratio'], $both);
     }
 
