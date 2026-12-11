@@ -7,6 +7,7 @@ namespace Tests\Api\V3;
 use Api\V3\Controllers\ReportsController;
 use Api\V3\Exception\DatabaseException;
 use Api\V3\Exception\ValidationException;
+use Api\V3\Support\HourByDayAnswer;
 use Tests\TestCase;
 
 /**
@@ -1315,24 +1316,30 @@ final class ReportsControllerTest extends TestCase
         [$cells, $monday, $tuesday3pm] = self::mondayAndTuesdayAfternoon();
         $missed = 'Tuesday 3:00 PM to 12:00 AM; Wednesday, Thursday, Friday, Saturday and Sunday all day';
         $windows = [
-            'a window that ends Tuesday 15:00' => [['time_from' => '2026-06-01', 'time_to' => (string) ($tuesday3pm - 1)], $tuesday3pm + 30 * 86400],
+            'a window that ends Tuesday 15:00' => [['time_from' => '2026-06-01', 'time_to' => (string) ($tuesday3pm - 1)], $tuesday3pm + 30 * 86400, true, $missed],
             // today, with the rest of the day still to come
-            'a window that runs to now' => [['time_from' => '2026-06-01'], $tuesday3pm - 1],
-            'a window to the end of a day not over yet' => [['time_from' => '2026-06-01', 'time_to' => '2026-06-02'], $tuesday3pm - 1],
-            'no window, the clicks starting Monday' => [[], $tuesday3pm - 1],
+            'a window that runs to now' => [['time_from' => '2026-06-01'], $tuesday3pm - 1, true, $missed],
+            'a window to the end of a day not over yet' => [['time_from' => '2026-06-01', 'time_to' => '2026-06-02'], $tuesday3pm - 1, true, $missed],
+            // the last 28 whole days, which leave out today (Tuesday), in
+            // which the campaign began on Monday
+            'no window, the clicks starting Monday' => [[], $tuesday3pm - 1, false, 'Tuesday, Wednesday, Thursday, Friday, Saturday and Sunday all day'],
         ];
-        foreach ($windows as $name => [$params, $now]) {
+        foreach ($windows as $name => [$params, $now, $ranBefore, $missedHere]) {
             $db = $this->createMysqliMock([
                 'SELECT user_timezone FROM 202_users' => ['user_timezone' => 'America/New_York'],
                 'GROUP BY day_of_week, hour_of_day' => self::hourByDayRows($cells, $monday + 1800, null, $tuesday3pm - 1800),
                 // running the week before too: the window is what is short
-                'as cost_before' => self::spentBefore(true),
+                'as cost_before' => self::spentBefore($ranBefore),
             ]);
             $result = (new ReportsController($db, 1, self::noLedger()))->hourByDay($params, $now);
             self::assertTrue($result['fitted'], $name);
             self::assertNull($result['schedule'], "$name: no schedule");
             self::assertNull($result['paste'], "$name: nothing to paste");
-            self::assertStringContainsString("does not reach 129 of its 168 hours ($missed)", (string) $result['not_scheduled_reason'], $name);
+            self::assertStringContainsString(
+                sprintf('does not reach %d of its 168 hours (%s)', $missedHere === $missed ? 129 : 144, $missedHere),
+                (string) $result['not_scheduled_reason'],
+                $name
+            );
             self::assertStringContainsString(
                 $params === [] ? 'the first cost in this window, Mon 1 Jun 2026 12:30 AM, had none in the 7 days before it, so the window does not reach' : 'pick a longer window',
                 (string) $result['not_scheduled_reason'],
@@ -1728,6 +1735,46 @@ final class ReportsControllerTest extends TestCase
         self::assertDoesNotMatchRegularExpression('/^\w+\t12:00 AM\t/m', $result['paste']['google_ads'], 'no block starts at midnight');
         self::assertStringContainsString("Monday: 6:00 AM to 12:00 AM", $result['paste']['meta_tiktok']);
         self::assertStringNotContainsString('all day', $result['paste']['meta_tiktok']);
+    }
+
+    /**
+     * With no window the report reads the last four weeks of whole days, so
+     * a first look shows a week's pattern rather than today's part-day, and
+     * says so; a window asked for is read as asked.
+     */
+    public function testHourByDayWithoutAWindowReadsTheLastFourWeeksOfWholeDays(): void
+    {
+        $now = 1794268800 + 15 * 3600; // 2026-11-10 15:00 UTC
+        $prepared = [];
+        $binds = [];
+        $db = $this->bindRecordingDb([
+            'SELECT user_timezone FROM 202_users' => [['user_timezone' => 'America/New_York']],
+            // spending since before the window, so it reaches the whole week
+            'GROUP BY day_of_week, hour_of_day' => self::hourByDayRows(self::weekWithDeadNights(), $now - 60 * 86400),
+        ], $prepared, $binds);
+        $result = (new ReportsController($db, 1, self::noLedger()))->hourByDay([], $now);
+
+        $zone = new \DateTimeZone('America/New_York');
+        [$from, $to] = [$result['window']['from'], $result['window']['to']];
+        self::assertTrue($result['window']['defaulted']);
+        $local = static fn (int $t): string => (new \DateTimeImmutable('@' . $t))
+            ->setTimezone($zone)
+            ->format('Y-m-d H:i:s');
+        self::assertSame('2026-10-13 00:00:00', $local($from), '28 days before today, at midnight');
+        self::assertSame('2026-11-10 00:00:00', $local($to + 1), 'today left out');
+        self::assertSame(HourByDayAnswer::defaultWindow('America/New_York', $now), [$from, $to]);
+        $main = array_values(array_filter(
+            $binds,
+            static fn (array $b): bool => str_contains($b['sql'], 'GROUP BY day_of_week, hour_of_day')
+        ));
+        self::assertCount(1, $main);
+        self::assertContains($from, $main[0]['values']);
+        self::assertContains($to, $main[0]['values']);
+        self::assertTrue($result['fitted']);
+
+        $asked = (new ReportsController($db, 1, self::noLedger()))->hourByDay(['period' => 'today'], $now);
+        self::assertFalse($asked['window']['defaulted']);
+        self::assertLessThan(86400 + 3600, $asked['window']['to'] - $asked['window']['from'], 'today, as asked');
     }
 
     public function testHourByDaySaysWhyItCannotJudge(): void

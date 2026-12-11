@@ -2610,7 +2610,15 @@ class ReportsController
      * each ad platform. same_every_day reads the hours across the week as
      * one row, for an account too thin to read each day.
      *
-     * @param ?int $now the end of a window that runs to now (tests)
+     * Without a window it reads the last HourByDayAnswer::DEFAULT_DAYS
+     * whole days, so every weekday counts the same number of times and none
+     * is today's part-day. Each hour's recent clicks count as the share of
+     * their sales already in (hourByDayArrived()), so the last days do not
+     * read as worse for the sales still to come.
+     *
+     * @param array<string, mixed> $params
+     * @param ?int $now the moment the report is for; now by default (tests)
+     * @return array<string, mixed>
      */
     public function hourByDay(array $params, ?int $now = null): array
     {
@@ -2620,7 +2628,20 @@ class ReportsController
             unset($params[$own]);
         }
 
+        $now ??= time();
+
         $timezone = $this->accountTimezone();
+        $defaulted = true;
+        foreach (ReportFilter::WINDOW as $name) {
+            if (array_key_exists($name, $params) && $params[$name] !== '' && $params[$name] !== null) {
+                $defaulted = false;
+            }
+        }
+        if ($defaulted) {
+            [$from, $to] = HourByDayAnswer::defaultWindow($timezone, $now);
+            $params['time_from'] = (string) $from;
+            $params['time_to'] = (string) $to;
+        }
 
         [$where, $binds, $types] = $this->filtered($params, $timezone);
         $ledger = $this->ledger($params, $timezone);
@@ -2695,7 +2716,6 @@ class ReportsController
                 }
             }
         }
-        $now ??= time();
         [$from, $to] = ReportFilter::bounds($params, static fn (): string => $timezone);
         $asked = [];
         $exposureIn = function (string $purpose, int $since, int $until) use (&$asked, $params, $timezone): array {
@@ -2760,8 +2780,22 @@ class ReportsController
         }
         $reach = ['start' => $start, 'began' => $began, 'end' => $end, 'stopped' => $stopped, 'timezone' => $timezone, 'gaps' => $gaps];
 
-        return HourByDayAnswer::answer($cells, $options, $reach)
-            + ['timezone' => $timezone]
+        [$arrived, $late] = $this->hourByDayArrived(
+            array_diff_key($params, array_flip(ReportFilter::WINDOW)),
+            $cells,
+            $options['same_every_day'],
+            $timezone,
+            $from,
+            $to,
+            $now
+        );
+
+        return HourByDayAnswer::answer($cells, $options, $reach, $arrived)
+            + [
+                'window' => ['from' => $from, 'to' => $to, 'defaulted' => $defaulted],
+                'late_sales' => $late,
+                'timezone' => $timezone,
+            ]
             + $this->money($params) + $this->ledgerMeta($ledger, $timezone);
     }
 
@@ -2828,6 +2862,115 @@ class ReportsController
         }
 
         return $out;
+    }
+
+    /**
+     * The share of each hour-by-day cell's sales already in: its clicks
+     * older than the late-sales horizon count whole, its recent ones by the
+     * delay curve at their age (LateSalesEstimate::windowArrived()). The
+     * curve is GET /reports/late-sales's for the clicks these filters read,
+     * leaning on the account's under the same filters but any traffic
+     * source, then on the preset. Shares are by clicks, which the cost of
+     * a cell follows closely enough over a window.
+     *
+     * @param array<string, mixed> $filters the report's filters, no window
+     * @param array<int, array<int, array<string, int|float>>> $cells
+     * @return array{0: array<int, array<int, float>>, 1: array<string, mixed>}
+     */
+    private function hourByDayArrived(
+        array $filters,
+        array $cells,
+        bool $sameEveryDay,
+        string $timezone,
+        ?int $from,
+        ?int $to,
+        int $now
+    ): array {
+        $horizon = HourByDayAnswer::LATE_SALES_HORIZON;
+        $recentFrom = max($from ?? 0, $now - $horizon * 86400);
+        $recentTo = min($to ?? $now, $now);
+        $shares = [];
+        foreach ($cells as $d => $row) {
+            foreach ($row as $h => $cell) {
+                $shares[$d][$h] = 1.0;
+            }
+        }
+        $late = [
+            'horizon_days' => $horizon, 'curve' => null, 'median_days' => null,
+            'hours_adjusted' => 0, 'least_arrived' => 1.0,
+        ];
+        if ($recentFrom > $recentTo) {
+            return [$shares, $late];
+        }
+
+        [$where, $binds, $types] = $this->filtered($filters, $timezone);
+        $where[] = 'de.click_time >= ?';
+        $where[] = 'de.click_time <= ?';
+        array_push($binds, $recentFrom, $recentTo);
+        $types .= 'ii';
+        $local = LocalTime::datetimeSql('de.click_time', $timezone);
+        $day = $sameEveryDay ? '0' : "WEEKDAY($local)";
+        $stmt = $this->prepare("SELECT $day AS day_of_week, HOUR($local) AS hour_of_day,
+                FLOOR(de.click_time / 3600) AS hour, SUM(de.clicks) AS clicks
+            FROM 202_dataengine de
+            WHERE " . implode(' AND ', $where) . '
+            GROUP BY hour, day_of_week, hour_of_day');
+        $this->bind($stmt, $types, ...$binds);
+        $this->execute($stmt, 'Hour-by-day recent clicks query failed');
+        $recent = [];
+        foreach ($this->fetchAll($stmt, 'Hour-by-day recent clicks query failed') as $r) {
+            $d = (int) $r['day_of_week'];
+            $h = (int) $r['hour_of_day'];
+            if (!isset($shares[$d][$h])) {
+                throw new DatabaseException("Hour-by-day recent clicks query answered day {$d}, hour {$h}");
+            }
+            if ((int) $r['clicks'] > 0) {
+                $recent[$d][$h][] = [(int) $r['hour'] * 3600, (int) $r['clicks']];
+            }
+        }
+        if ($recent === []) {
+            return [$shares, $late];
+        }
+
+        $cohortTo = $now - $horizon * 86400;
+        $cohortFrom = $cohortTo - HourByDayAnswer::LATE_SALES_HISTORY * 86400;
+        $lags = static function (array $rows): array {
+            $byBucket = [];
+            foreach ($rows as $row) {
+                if ($row['bucket'] >= 0) {
+                    $byBucket[$row['bucket']] = ($byBucket[$row['bucket']] ?? 0) + $row['sales'];
+                }
+            }
+
+            return $byBucket;
+        };
+        $own = $lags($this->lateSalesLags($filters, $cohortFrom, $cohortTo, $horizon));
+        $anySource = array_diff_key($filters, ['ppc_network_id' => true, 'ppc_account_id' => true]);
+        $all = $anySource === $filters
+            ? $own
+            : $lags($this->lateSalesLags($anySource, $cohortFrom, $cohortTo, $horizon));
+        [$curve, $basis] = LateSalesEstimate::curveFor($own, $all, $horizon, HourByDayAnswer::LATE_SALES_FALLBACK);
+        $late['curve'] = $basis;
+        if ($basis === 'preset') {
+            // No delay measured on this account: a preset would credit the
+            // last days with sales they may never get (an instant pixel has
+            // none to come), so they are read as recorded, and the answer
+            // says so.
+            return [$shares, $late];
+        }
+
+        foreach ($recent as $d => $row) {
+            foreach ($row as $h => $hours) {
+                $older = max(0, (int) $cells[$d][$h]['total_clicks'] - array_sum(array_column($hours, 1)));
+                $shares[$d][$h] = LateSalesEstimate::windowArrived($curve, $older, $hours, $now);
+            }
+        }
+        $flat = array_merge(...array_map('array_values', array_values($shares)));
+        $late['median_days'] = $curve->daysTo(0.5);
+        $late['hours_adjusted'] = count(array_filter($flat, static fn (float $s): bool => $s < 0.995));
+        $late['least_arrived'] = round(min($flat), 4);
+
+        return [$shares, $late];
     }
 
     /**

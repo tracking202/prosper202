@@ -257,7 +257,9 @@ and later).
 week (or 24 with `same_every_day=1`) in the account's timezone, a sale
 counted in the hour of its click, each judged against a target on the
 install's own conversions and revenue. It takes the window and filters
-above and these:
+above and these; with no window it reads the last 28 whole days in the
+account's timezone (`window.defaulted: true`), since a shorter window shows
+no weekly pattern:
 
 | Parameter | Type | Default | Description |
 | --------- | ---- | ------- | ----------- |
@@ -271,12 +273,15 @@ above and these:
   "data": [
     {"day_of_week": 0, "day_name": "Mon", "hour_of_day": 3, "total_cost": 41.2, "total_leads": 0, "...": "...",
      "raw": null, "estimate": 58.9, "estimate_low": 39.1, "estimate_high": 91.4,
-     "chance_worse": 96, "chance_better": 1, "verdict": "losing", "lost": 33.7, "bid_adjust": null, "off": true}
+     "chance_worse": 96, "chance_better": 1, "verdict": "losing", "lost": 33.7, "bid_adjust": null, "off": true,
+     "share_arrived": 1}
   ],
   "metric": "cpa", "target": 22.4, "target_set": false, "average": 22.4, "fitted": true, "not_scheduled_reason": null,
   "summary": {"losing_hours": 31, "losing_exposure": 912.5, "lost": 402.1, "winning_hours": 18, "thin_hours": 40, "hours_off": 24, "hours_not_judged": 8, "exposure_off": 610.2},
   "schedule": [{"day_of_week": 0, "day_name": "Monday", "blocks": [{"from_hour": 0, "to_hour": 6, "off": true, "not_judged": false, "bid_adjust": null}, "..."]}],
   "paste": {"google_ads": "Day\tFrom\tTo\tBid adjustment\n...", "microsoft_ads": "...", "meta_tiktok": "..."},
+  "window": {"from": 1791777600, "to": 1794200399, "defaulted": true},
+  "late_sales": {"horizon_days": 30, "curve": "measured", "median_days": 2.1, "hours_adjusted": 61, "least_arrived": 0.42},
   "timezone": "America/New_York"
 }
 ```
@@ -284,9 +289,31 @@ above and these:
 Each hour's rate is an empirical Bayes gamma-Poisson estimate: its own
 conversions and exposure (cost, clicks or click-throughs) pulled toward what
 its hour of the day and its day of the week do, as far as its traffic is
-thin. `chance_worse` is the chance, in percent, that its true figure misses
+thin and as far as the window shows hours, days and single hours to differ
+(`prior_strength` gives each pattern's weight, in conversions, for a typical
+hour; the weight is mixed over what the window's spread allows rather than
+fixed at one guess). For `roas` and `epc` the estimate counts revenue in
+units of the average order, widened by how much order values vary, so one
+large order is not read as a pattern. `estimate_low` and `estimate_high`
+are the 10th and 90th percentiles: in seeded simulations of thin (under a
+sale an hour) and thick grids they held the true figure 78% to 91% of the
+time. `chance_worse` is the chance, in percent, that its true figure misses
 the target, `chance_better` that it beats the average; `verdict` is `losing`
 at 80 or more, `winning` at 20 or less and `unsure` between.
+
+A sale is counted in the hour of its click, so recent hours have sales still
+to come. Each hour's exposure is counted at `share_arrived`, the share of
+its sales estimated to be in already: the delay from click to sale is
+measured as `GET /reports/late-sales` measures it (the clicks of the 90 days
+before the last 30, with the same filters, leaning on every traffic source's
+delay and then on a preset when few sales were measured; `late_sales.curve`
+says which), and each of the hour's clicks from the last 30 days is counted
+at the curve's value for its age. Without this the last days read as worse
+than they are, and their bids go down for sales on their way. When no delay
+has been measured on the account (`late_sales.curve: "preset"`), nothing is
+adjusted, since a preset delay would credit an account whose sales come at
+once with sales that never come; the last days are then read as recorded.
+A click is still one sale at most.
 
 An hour with no exposure in the window (no cost for `cpa` and `roas`, no
 click-throughs for `conv_rate`, no clicks for `epc`) is not judged: its
@@ -299,14 +326,18 @@ look cheap. The schedule marks such hours `not_judged` and leaves them out of
 every paste, so pasting it never turns on an hour nothing was spent in;
 `summary.hours_not_judged` counts them.
 
-`bid_adjust` is in percent, rounded to 5: a bid goes up only where the hour
-is 8 in 10 likely to beat the average. Any increase uses a five-point step
-at or below `max_increase`, including after schedule blocks are merged.
-Changes under 10% are left at 0. `off` switches an hour off at 90% sure and
-twice as bad as the target. Each day is then merged into at most six
-running blocks, the most Google Ads takes, so an hour carries its block's
-setting: an hour less than 8 in 10 likely to beat the average can take a
-raised bid from its block. Only when a day cannot be brought to six
+`bid_adjust` is in percent, rounded to 5: a bid moves only where the hour
+is 9 in 10 likely to be at least 10% better than the average (a raise) or
+10% worse (a cut), and by as much as its estimate leans from the average; in
+seeded simulations a week where every hour truly sells alike moved under one
+hour in 168. Any increase uses a five-point step at or below
+`max_increase`, including after schedule blocks are merged. Changes under
+10% are left at 0. `off` switches an hour off at 90% sure and twice as bad
+as the target. Each day is then merged into at most six running blocks, the
+most Google Ads takes, so an hour carries its block's setting, the
+spend-weighted lean of its hours: an hour that alone would not move can take
+its block's (in simulations about 7% of the spend in moved blocks was in
+hours that truly leaned the other way). Only when a day cannot be brought to six
 otherwise is a stretch of hours not judged run with the blocks either side
 of it, at their setting. `lost` is the cost beyond what the hour's
 sales were worth at the target, for `cpa` and `roas` only.

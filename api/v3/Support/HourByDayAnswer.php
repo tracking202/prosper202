@@ -18,6 +18,12 @@ use Prosper202\Report\Daypart\HourByDaySchedule;
 final class HourByDayAnswer
 {
     public const array PARAMS = ['metric', 'target', 'max_increase', 'same_every_day'];
+    /** The whole days read when no window is given: four of each weekday. */
+    public const int DEFAULT_DAYS = 28;
+    /** GET /reports/late-sales's defaults, for the share of an hour's sales already in. */
+    public const int LATE_SALES_HORIZON = 30;
+    public const int LATE_SALES_HISTORY = 90;
+    public const string LATE_SALES_FALLBACK = 'days';
     private const array SHORT_DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
     /**
@@ -59,6 +65,30 @@ final class HourByDayAnswer
     }
 
     /**
+     * The last DEFAULT_DAYS whole days before today in $timezone, as
+     * inclusive bounds: today's part-day left out, so each weekday counts
+     * four times. Counted on the calendar and each midnight taken in the
+     * zone, so a daylight-saving change moves no bound by an hour.
+     *
+     * @return array{0: int, 1: int}
+     */
+    public static function defaultWindow(string $timezone, int $now): array
+    {
+        $zone = new \DateTimeZone($timezone);
+        $today = (new \DateTimeImmutable('@' . $now))->setTimezone($zone)->format('Y-m-d');
+        $first = (new \DateTimeImmutable($today, new \DateTimeZone('UTC')))
+            ->modify('-' . self::DEFAULT_DAYS . ' days')
+            ->format('Y-m-d');
+        $from = \DateTimeImmutable::createFromFormat('!Y-m-d', $first, $zone);
+        $to = \DateTimeImmutable::createFromFormat('!Y-m-d', $today, $zone);
+        if ($from === false || $to === false) {
+            throw new \RuntimeException("Hour by day could not read the days before $today in $timezone");
+        }
+
+        return [$from->getTimestamp(), $to->getTimestamp() - 1];
+    }
+
+    /**
      * @param array<int, array<int, array<string, int|float>>> $cells the
      *   report's metric columns by day (0 Monday, or 0 alone for every day)
      *   and hour
@@ -69,9 +99,11 @@ final class HourByDayAnswer
      *   where no click has it) and ends, and whether those are the first and
      *   last clicks with it (the campaign began, or stopped, inside the
      *   window) rather than the window's own bounds
+     * @param ?array<int, array<int, float>> $arrived each cell's share of its
+     *   sales already in (1 where left out)
      * @return array<string, mixed>
      */
-    public static function answer(array $cells, array $options, array $reach): array
+    public static function answer(array $cells, array $options, array $reach, ?array $arrived = null): array
     {
         $metric = $options['metric'];
         $metricSet = $metric !== null;
@@ -88,7 +120,10 @@ final class HourByDayAnswer
         $rows = [];
         foreach ($cells as $d => $row) {
             foreach ($row as $h => $cell) {
-                $rows[$d][$h] = ['x' => (float) $cell[$field], 'c' => (float) $cell['total_leads'], 'v' => (float) $cell['total_income']];
+                $rows[$d][$h] = [
+                    'x' => (float) $cell[$field], 'c' => (float) $cell['total_leads'], 'v' => (float) $cell['total_income'],
+                    'arrived' => $arrived[$d][$h] ?? 1.0,
+                ];
             }
         }
         $fit = HourByDayModel::fit(array_values(array_map('array_values', $rows)), $metric, $options['target'], $options['cap']);
@@ -102,7 +137,8 @@ final class HourByDayAnswer
                     'day_of_week' => $every ? null : $d,
                     'day_name' => $every ? 'Every day' : self::SHORT_DAYS[$d],
                     'hour_of_day' => $h,
-                ] + $cell + ($fitted ? self::verdict($fit['grid'][$d][$h], (float) $cell['total_clicks']) : self::noVerdict());
+                ] + $cell + ['share_arrived' => round($arrived[$d][$h] ?? 1.0, 4)]
+                    + ($fitted ? self::verdict($fit['grid'][$d][$h], (float) $cell['total_clicks']) : self::noVerdict());
             }
         }
 
@@ -192,7 +228,12 @@ final class HourByDayAnswer
                 'hours_not_judged' => $fit['hours_not_judged'],
                 'exposure_off' => self::figure($fit['exposure_off']),
             ] : null,
-            'prior_strength' => $fitted ? array_map([self::class, 'figure'], $fit['prior_strength']) : null,
+            'prior_strength' => $fitted
+                ? array_map(
+                    static fn (?float $a): ?float => $a === null ? null : self::figure($a),
+                    $fit['prior_strength']
+                )
+                : null,
             'schedule' => $schedule,
             'paste' => $paste,
         ];

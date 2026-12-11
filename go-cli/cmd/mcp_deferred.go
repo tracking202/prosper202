@@ -379,7 +379,7 @@ var mcpDeferredToolSpecs = []mcpToolSpec{
 		Words:    []string{"platform over-claiming", "attribution reality check", "ad platforms claim more conversions", "meta claims more sales", "google ads conversions vs real", "double counted conversions", "view-through conversions", "platform reported revenue"}},
 	// Analyze › Hour by Day: each hour of each weekday judged against a target, with bids and schedules to paste.
 	{Name: "report_hour_by_day", Command: []string{"report", "hour-by-day"}, Title: "Hour-by-day results, bids and ad schedules", Kind: mcpRead, Omit: append([]string{"paste"}, rareFilters...),
-		Note:  "Each hour's chance_worse, verdict and bid_adjust (off: switch it off); paste holds the Google Ads, Microsoft Ads and Meta/TikTok schedules as text for the person to paste: nothing is changed on any platform.",
+		Note:  "Each hour's chance_worse, verdict and bid_adjust (off: switch it off), recent hours counted at the share of their sales in (share_arrived); with no window, the last 28 whole days. paste holds the Google Ads, Microsoft Ads and Meta/TikTok schedules as text for the person to paste: nothing is changed on any platform.",
 		Words: []string{"hour by day", "dayparting", "ad schedule", "bid adjustments by hour", "best hours to run ads", "hours to switch off", "weekday and hour", "google ads schedule", "microsoft ads schedule", "meta dayparting", "tiktok dayparting"}},
 
 	// Media buyer skills (My Account › AI Skills): instructions written for the

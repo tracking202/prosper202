@@ -231,6 +231,24 @@ final class LateSalesEstimate
     }
 
     /**
+     * One source's curve as build() makes it: its own measured lags leaning
+     * on the account's (every source's), which lean on the preset, each by
+     * SHRINK sales' worth. [curve, basis, own weight]; basis as describe()
+     * names it.
+     *
+     * @param array<int, int> $ownLags the source's measured sales by LagCurve bucket
+     * @param array<int, int> $allLags every source's, the source's included
+     * @return array{0: LagCurve, 1: string, 2: float}
+     */
+    public static function curveFor(array $ownLags, array $allLags, int $horizonDays, string $fallback): array
+    {
+        $allMeasured = array_sum($allLags);
+        [$account] = self::shrunk(LagCurve::measured($allLags, $horizonDays), $allMeasured, LagCurve::preset($fallback, $horizonDays), 'preset');
+
+        return self::shrunk(LagCurve::measured($ownLags, $horizonDays), array_sum($ownLags), $account, $allMeasured > 0 ? 'account' : 'preset');
+    }
+
+    /**
      * A measured curve leaning on a broader one by how few sales it rests
      * on: [curve, basis, own weight].
      *
@@ -268,6 +286,22 @@ final class LateSalesEstimate
         }
 
         return $clicks === 0 ? 1.0 : $weighted / $clicks;
+    }
+
+    /**
+     * The share of a window's sales in by now: its clicks older than the
+     * curve's horizon have had all their time, the recent ones arrived()'s
+     * share of it.
+     *
+     * @param int $older the window's clicks from before the recent hours
+     * @param list<array{int, int}> $hours the recent clicks as arrived() takes them
+     */
+    public static function windowArrived(LagCurve $curve, int $older, array $hours, int $now): float
+    {
+        $recent = array_sum(array_column($hours, 1));
+        $total = $older + $recent;
+
+        return $total <= 0 ? 1.0 : ($older + $recent * self::arrived($curve, $hours, $now)) / $total;
     }
 
     /** @return array<string, int|float> */

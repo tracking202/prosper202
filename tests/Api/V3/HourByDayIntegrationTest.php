@@ -5,8 +5,11 @@ declare(strict_types=1);
 namespace Tests\Api\V3;
 
 use Api\V3\Controllers\ReportsController;
+use Api\V3\Support\HourByDayAnswer;
 use PHPUnit\Framework\TestCase;
 use Prosper202\Database\SchemaInstaller;
+use Prosper202\Report\Daypart\HourByDayMetric;
+use Prosper202\Report\Daypart\HourByDayModel;
 
 /**
  * GET /reports/hour-by-day's SQL on a real server: each click lands in its
@@ -70,6 +73,7 @@ final class HourByDayIntegrationTest extends TestCase
     {
         foreach ([self::ACCOUNT, self::OTHER] as $u) {
             self::$db->query("DELETE FROM 202_dataengine WHERE user_id = $u");
+            self::$db->query("DELETE FROM 202_conversion_logs WHERE user_id = $u");
             self::$db->query("DELETE FROM 202_users WHERE user_id = $u");
         }
     }
@@ -86,14 +90,33 @@ final class HourByDayIntegrationTest extends TestCase
             . " install_hash = '', user_hash = ''");
     }
 
-    /** A click at a UTC instant with its cost, conversions and revenue. */
-    private static function click(int $user, int $t, float $cost, int $leads = 0, float $income = 0.0): void
-    {
+    /** A click at a UTC instant with its cost, conversions and revenue; $clicks rolled into one row. */
+    private static function click(
+        int $user,
+        int $t,
+        float $cost,
+        int $leads = 0,
+        float $income = 0.0,
+        int $clicks = 1
+    ): int {
         $id = ++self::$clickId;
         self::q("INSERT INTO 202_dataengine SET user_id = $user, click_id = $id, click_time = $t,"
             . ' aff_campaign_id = 0, ppc_account_id = 0, landing_page_id = 0, keyword_id = 0, ip_id = 0,'
             . ' click_referer_site_url_id = 0, device_id = 0, click_filtered = 0, click_bot = 0,'
-            . " click_lead = $leads, clicks = 1, click_out = 1, leads = $leads, payout = 0, income = $income, cost = $cost");
+            . ' click_lead = ' . min(1, $leads) . ", clicks = $clicks, click_out = $clicks, leads = $leads,"
+            . " payout = 0, income = $income, cost = $cost");
+
+        return $id;
+    }
+
+    /** A click and its one sale $after seconds later. */
+    private static function sale(int $user, int $t, int $after): void
+    {
+        $id = self::click($user, $t, 1.0, 1, 10.0);
+        self::q("INSERT INTO 202_conversion_logs SET click_id = $id, campaign_id = 0, click_payout = 10,"
+            . " user_id = $user, click_time = $t, conv_time = " . ($t + $after) . ','
+            . " time_difference = '', pixel_type = 0, user_agent = '',"
+            . " dedupe_key = 'hbd-$id'");
     }
 
     protected function setUp(): void
@@ -249,5 +272,94 @@ final class HourByDayIntegrationTest extends TestCase
             }
         }
         self::assertEqualsWithDelta(['Sat 23' => 4.0, 'Sun 3' => 6.0], $spent, 1e-9);
+    }
+
+    /**
+     * Every hour sells alike, but a sale comes three to four days after its click,
+     * so the last days' clicks have none in yet. Read as recorded,
+     * those weekdays look a quarter worse and their bids go down; counted as
+     * the share of their sales already in (the delay measured on older
+     * clicks), they read like every other day and nothing moves. With no
+     * window, the report reads the last 28 whole days.
+     */
+    public function testSalesStillToComeDoNotMakeTheLastDaysLookWorse(): void
+    {
+        $zone = new \DateTimeZone('America/New_York');
+        $now = (new \DateTimeImmutable('2026-11-12 15:20', $zone))->getTimestamp();
+        // The delay, measured on clicks 30 to 120 days old: three to four
+        // days, spread evenly over the fourth day.
+        for ($i = 0; $i < 240; $i++) {
+            self::sale(self::ACCOUNT, $now - 40 * 86400 - $i * 3600, 3 * 86400 + ($i % 24) * 3600 + 1800);
+        }
+        // The last 28 whole days: 400 clicks an hour, $400, a sale in ten
+        // clicks ($10 a sale), coming in the same way.
+        [$from, $to] = HourByDayAnswer::defaultWindow('America/New_York', $now);
+        for ($t = $from; $t < $to; $t += 3600) {
+            $in = (int) round(40 * min(1.0, max(0.0, ($now - $t - 1800 - 3 * 86400) / 86400)));
+            self::click(self::ACCOUNT, $t + 1800, 400.0, $in, 10.0 * $in, 400);
+        }
+
+        $answer = (new ReportsController(self::$db, self::ACCOUNT))->hourByDay([], $now);
+        self::assertSame(['from' => $from, 'to' => $to, 'defaulted' => true], $answer['window']);
+        self::assertTrue($answer['fitted']);
+        self::assertSame('measured', $answer['late_sales']['curve']);
+        // 57 hours (Monday 15:00 on) with none in yet, the 23 before them
+        // partly in.
+        self::assertSame(80, $answer['late_sales']['hours_adjusted']);
+        self::assertEqualsWithDelta(0.75, $answer['late_sales']['least_arrived'], 0.01);
+        foreach ($answer['data'] as $cell) {
+            if (in_array($cell['day_name'], ['Tue', 'Wed'], true)) {
+                self::assertEqualsWithDelta(0.75, $cell['share_arrived'], 0.01, 'three of four weeks in');
+            } elseif (!in_array($cell['day_name'], ['Sun', 'Mon'], true)) {
+                self::assertGreaterThanOrEqual(0.995, $cell['share_arrived']);
+            }
+        }
+        foreach ($answer['data'] as $cell) {
+            $at = $cell['day_name'] . ' ' . $cell['hour_of_day'];
+            self::assertSame(0, $cell['bid_adjust'], $at);
+            self::assertFalse($cell['off'], $at);
+            self::assertEqualsWithDelta(10.0, $cell['estimate'], 1.0, "$at: \$400 for forty sales");
+        }
+
+        // The same cells read as recorded: the short days look worse.
+        $rows = [];
+        foreach ($answer['data'] as $cell) {
+            $rows[$cell['day_of_week']][$cell['hour_of_day']] = [
+                'x' => $cell['total_cost'], 'c' => (float) $cell['total_leads'], 'v' => $cell['total_income'],
+            ];
+        }
+        $recorded = HourByDayModel::fit(array_values($rows), HourByDayMetric::Cpa, null);
+        $lowered = 0;
+        foreach ($recorded['grid'] as $row) {
+            foreach ($row as $cell) {
+                $lowered += $cell['adj'] < 0 ? 1 : 0;
+            }
+        }
+        self::assertGreaterThan(24, $lowered, 'without the sales to come, the last days\' bids go down');
+    }
+
+    /**
+     * With no delay measured on the account (no sale on the clicks 30 to 120
+     * days old), a preset delay would credit an account whose sales come at
+     * once with sales that never come, so the hours are read as recorded and
+     * the answer says the delay is the preset's.
+     */
+    public function testWithNoDelayMeasuredTheHoursAreReadAsRecorded(): void
+    {
+        $zone = new \DateTimeZone('America/New_York');
+        $now = (new \DateTimeImmutable('2026-11-12 15:20', $zone))->getTimestamp();
+        [$from, $to] = HourByDayAnswer::defaultWindow('America/New_York', $now);
+        for ($t = $from; $t < $to; $t += 3600) {
+            self::click(self::ACCOUNT, $t + 1800, 400.0, 40, 400.0, 400);
+        }
+
+        $answer = (new ReportsController(self::$db, self::ACCOUNT))->hourByDay([], $now);
+        self::assertSame('preset', $answer['late_sales']['curve']);
+        self::assertSame(0, $answer['late_sales']['hours_adjusted']);
+        foreach ($answer['data'] as $cell) {
+            self::assertSame(1.0, (float) $cell['share_arrived']);
+            self::assertEqualsWithDelta(10.0, $cell['estimate'], 0.5, 'every hour as recorded');
+            self::assertSame(0, $cell['bid_adjust']);
+        }
     }
 }

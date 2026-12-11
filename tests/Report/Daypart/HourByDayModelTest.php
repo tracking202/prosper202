@@ -112,11 +112,17 @@ final class HourByDayModelTest extends TestCase
     public function testAThinGridLeansOnTheAverage(): void
     {
         // three sales in the week, in three different hours: nothing to
-        // tell one hour from another, so the priors take their full weight
+        // tell one hour from another, so every hour's likely range holds the
+        // average and nothing moves
         $sold = [[0, 9], [3, 14], [5, 20]];
         $fit = HourByDayModel::fit(self::grid(fn (int $d, int $h) => [2, in_array([$d, $h], $sold, true) ? 1 : 0]), HourByDayMetric::Cpa, null);
-        self::assertSame(['cells' => 200.0, 'hours' => 200.0, 'days' => 200.0], $fit['prior_strength']);
         self::assertTrue($fit['fitted']);
+        foreach ($fit['grid'] as $d => $row) {
+            foreach ($row as $h => $cell) {
+                self::assertLessThanOrEqual($fit['average'], $cell['est_lo'], "day $d hour $h");
+                self::assertGreaterThanOrEqual($fit['average'], $cell['est_hi'], "day $d hour $h");
+            }
+        }
         self::assertSame(0, $fit['hours_off']);
         self::assertGreaterThanOrEqual(166, $fit['thin_cells']);
         foreach ($fit['grid'] as $row) {

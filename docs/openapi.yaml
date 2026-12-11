@@ -6852,36 +6852,47 @@ paths:
         Every hour of every weekday (7 x 24 cells, or 24 with
         `same_every_day`) in the account's timezone, a sale counted in the
         hour of its click, each judged against a target on the install's
-        own conversions and revenue. A cell carries every report metric and
-        the model's estimate of its figure (an empirical Bayes gamma-Poisson
-        rate: a thin hour leans on its hour and day pattern until its own
-        traffic says otherwise), the likely range, the chance it misses the
+        own conversions and revenue. With no window it reads the last 28
+        whole days in the account's timezone (`window.defaulted`), since a
+        shorter window shows no weekly pattern. A cell carries every report
+        metric and the model's estimate of its figure (an empirical Bayes
+        gamma-Poisson rate: a thin hour leans on its hour, day and cell
+        patterns only as far as the window shows those patterns hold), the
+        likely range (in seeded simulations the 10th to 90th percentile range
+        held the true figure 78% to 91% of the time), the chance it misses the
         target (`chance_worse`) or beats it (`chance_better`), a `verdict`,
-        and the bid adjustment to make. Bids go up only where an hour is 8 in
-        10 likely to beat the account's average, by at most `max_increase`
-        percent; an hour is switched off (`off`) at 90% sure and twice as bad
-        as the target; each day keeps at most six running blocks, the most
-        Google Ads takes. An hour with no exposure in the window (no cost
-        for cpa and roas, no click-throughs for conv_rate, no clicks for
-        epc) is not judged: verdict `no_traffic` or, with clicks,
-        `not_judged`, no chances and no bid; its conversions feed no other
-        hour's estimate, and the schedule marks it `not_judged` and leaves it
-        out of every paste. `schedule` gives those blocks and `paste` the
-        text for Google Ads, Microsoft Advertising, and the hours to run on
-        Meta and TikTok. Nothing is changed on any platform. A schedule is
-        the whole week and an hour it leaves out does not run, so when the
-        window (from its start, or from its first click with exposure when
-        the same clicks had none in the 7 days before it; to its end or now,
-        or to its last such click when the campaign stopped inside it, with
-        none after the window and some in those hours a week earlier) does
-        not reach every hour of the week, `schedule` and
-        `paste` are null and `not_scheduled_reason` names the hours it
-        missed. A window the model
-        cannot judge (no cost for a cost metric, no conversions, no revenue
-        for a value metric) answers every cell's figures with the verdict
-        fields null, `fitted: false` and `not_fitted_reason`. Needs
-        access_to_campaign_data; servers that serve it say
-        `features.report_hour_by_day` in /capabilities (1.9.81 and later).
+        and the bid adjustment to make. A bid moves only where an hour is 9 in
+        10 likely to be at least 10% better than the account's average (a
+        raise, by at most `max_increase` percent) or 10% worse (a cut); on a
+        seeded week where every hour truly sells alike, under one hour's bid
+        in 168 moved. An hour is switched off (`off`) at 90% sure and twice as
+        bad as the target; each day keeps at most six running blocks, the
+        most Google Ads takes, and a block's bid is the spend-weighted lean of
+        its hours. Recent hours have sales still to come: each hour's clicks
+        from the last 30 days count at `share_arrived`, the share of their
+        sales already in, from the click-to-sale delay measured as GET
+        /reports/late-sales measures it; when no delay has been measured on
+        the account (`late_sales.curve` is `preset`), nothing is adjusted. An
+        hour with no exposure in the window (no cost for cpa and roas, no
+        click-throughs for conv_rate, no clicks for epc) is not judged:
+        verdict `no_traffic` or, with clicks, `not_judged`, no chances and no
+        bid; its conversions feed no other hour's estimate, and the schedule
+        marks it `not_judged` and leaves it out of every paste. `schedule`
+        gives those blocks and `paste` the text for Google Ads, Microsoft
+        Advertising, and the hours to run on Meta and TikTok. Nothing is
+        changed on any platform. A schedule is the whole week and an hour it
+        leaves out does not run, so when the window (from its start, or from
+        its first click with exposure when the same clicks had none in the 7
+        days before it; to its end or now, or to its last such click when the
+        campaign stopped inside it, with none after the window and some in
+        those hours a week earlier) does not reach every hour of the week,
+        `schedule` and `paste` are null and `not_scheduled_reason` names the
+        hours it missed. A window the model cannot judge (no cost for
+        a cost metric, no conversions, no revenue for a value metric) answers
+        every cell's figures with the verdict fields null, `fitted: false` and
+        `not_fitted_reason`. Needs access_to_campaign_data; servers that serve
+        it say `features.report_hour_by_day` in /capabilities (1.9.81 and
+        later).
       operationId: reportHourByDay
       parameters:
         - name: metric
@@ -6946,7 +6957,7 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [data, metric, metric_set, exposure, same_every_day, max_increase, fitted, not_fitted_reason, not_scheduled_reason, target, target_set, average, summary, prior_strength, schedule, paste, timezone]
+                required: [data, metric, metric_set, exposure, same_every_day, max_increase, fitted, not_fitted_reason, not_scheduled_reason, target, target_set, average, summary, prior_strength, schedule, paste, window, late_sales, timezone]
                 properties:
                   data:
                     type: array
@@ -7040,6 +7051,11 @@ paths:
                           type: boolean
                           nullable: true
                           description: Switch the hour off
+                        share_arrived:
+                          type: number
+                          minimum: 0
+                          maximum: 1
+                          description: The share of the hour's sales already in; its exposure counts at this share (1 when nothing is still to come)
                   metric:
                     type: string
                     enum: [cpa, roas, conv_rate, epc]
@@ -7101,14 +7117,22 @@ paths:
                   prior_strength:
                     type: object
                     nullable: true
-                    description: How many conversions' weight the cell, hour and day patterns carry (2 to 200)
+                    description: >-
+                      How many conversions' weight the cell, hour and day patterns
+                      carry against a cell's own: the strength each layer's
+                      posterior mixture behaves like on average (1 / E[1/a]), from
+                      0.25 to 250,000
                     properties:
                       cells:
                         type: number
+                        nullable: true
+                        description: Null with same_every_day, where a cell is its hour
                       hours:
                         type: number
                       days:
                         type: number
+                        nullable: true
+                        description: Null with same_every_day
                   schedule:
                     type: array
                     nullable: true
@@ -7151,6 +7175,49 @@ paths:
                       meta_tiktok:
                         type: string
                         description: The hours to run, a line per day
+                  window:
+                    type: object
+                    required: [from, to, defaulted]
+                    properties:
+                      from:
+                        type: integer
+                        nullable: true
+                        description: Unix seconds
+                      to:
+                        type: integer
+                        nullable: true
+                        description: Unix seconds
+                      defaulted:
+                        type: boolean
+                        description: True when no window was asked for and the last 28 whole days were read
+                  late_sales:
+                    type: object
+                    required: [horizon_days, curve, median_days, hours_adjusted, least_arrived]
+                    description: How recent hours were credited with the sales still to come
+                    properties:
+                      horizon_days:
+                        type: integer
+                        description: Clicks younger than this many days are counted at their share of sales in
+                      curve:
+                        type: string
+                        nullable: true
+                        enum: [measured, blended, account, preset, null]
+                        description: >-
+                          Which delay curve was used: these filters' own (measured),
+                          their own leaning on the account's (blended), the account's
+                          under the same filters with any traffic source (account),
+                          or none measured (preset, and nothing is adjusted); null when
+                          the window has no recent clicks
+                      median_days:
+                        type: number
+                        nullable: true
+                        description: Days until half a click's sales are in, on the curve used; null when nothing was adjusted
+                      hours_adjusted:
+                        type: integer
+                        description: Hours whose share of sales in is under 99.5%
+                      least_arrived:
+                        type: number
+                        description: The smallest share of sales in, over the hours
                   timezone:
                     type: string
                   currency:
