@@ -5891,6 +5891,10 @@ class UPGRADE
                 \Prosper202\Database\Tables\SecretTables::egressProxy(),
                 // Slack notices waiting to be sent (Prosper202\Notifications\SlackNoticeQueue).
                 \Prosper202\Database\Tables\MiscTables::slackNotices(),
+                // The address lists AI assistants' operators publish, which a
+                // click naming an assistant is checked against (Prosper202\Click\AssistantClaim).
+                // Empty until the hourly cron job fetches them.
+                \Prosper202\Database\Tables\MiscTables::assistantRanges(),
                 // When each landing page last had a click, which the landing
                 // page list reads (Prosper202\Click\LandingPageLastSeen).
                 // Pages start with none: no old click is scanned for one.

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Click;
 
 use PHPUnit\Framework\TestCase;
+use Prosper202\Click\AssistantClaim;
 use Prosper202\Click\ClickBotDetector;
 use UAParser\Parser;
 
@@ -85,22 +86,78 @@ final class ClickBotDetectorTest extends TestCase
     }
 
     /**
-     * An assistant fetching a page for a person is that person's visit: it is
-     * not a bot, even where ua-parser calls it a spider.
+     * A crawler that adds an assistant's name to its own: ua-parser calls it a
+     * spider, and the name, unproven, does not take that back. Proven, it is
+     * the assistant's visit.
+     */
+    public function testACrawlerBorrowingAnAssistantsNameIsABot(): void
+    {
+        $userAgent = 'Mozilla/5.0 (compatible; ExampleBot/2.1; Claude-User/1.0)';
+        $family = (string) Parser::create()->parse($userAgent)->device->family;
+        self::assertSame(ClickBotDetector::SPIDER_FAMILY, $family, 'ua-parser no longer calls this agent a spider');
+        $device = ['type' => '1', 'ua_device_family' => $family];
+
+        self::assertTrue(ClickBotDetector::isBot($userAgent, $device));
+        self::assertTrue(ClickBotDetector::isBot($userAgent, $device + ['assistant' => AssistantClaim::REFUTED]));
+        self::assertTrue(ClickBotDetector::isBot($userAgent, $device + ['assistant' => AssistantClaim::UNKNOWN]));
+        self::assertFalse(ClickBotDetector::isBot($userAgent, $device + ['assistant' => AssistantClaim::VERIFIED]));
+    }
+
+    /**
+     * An assistant fetching a page for a person, from an address its
+     * operator publishes, is that person's visit: it is not a bot, even where
+     * ua-parser calls it a spider.
      *
      * @dataProvider agentUserAgents
      */
-    public function testAnAgentActingForAPersonIsNotABot(string $userAgent): void
+    public function testAVerifiedAgentActingForAPersonIsNotABot(string $userAgent): void
     {
+        $verified = ['assistant' => AssistantClaim::VERIFIED];
         self::assertTrue(ClickBotDetector::isAgentForPerson($userAgent), $userAgent);
         self::assertFalse(ClickBotDetector::matchesSignature($userAgent), $userAgent);
-        self::assertFalse(ClickBotDetector::isBot($userAgent, self::ORDINARY_DEVICE), $userAgent);
+        self::assertFalse(ClickBotDetector::isBot($userAgent, self::ORDINARY_DEVICE + $verified), $userAgent);
         self::assertFalse(
-            ClickBotDetector::isBot($userAgent, ['type' => '1', 'ua_device_family' => ClickBotDetector::SPIDER_FAMILY]),
+            ClickBotDetector::isBot(
+                $userAgent,
+                ['type' => '1', 'ua_device_family' => ClickBotDetector::SPIDER_FAMILY] + $verified
+            ),
             $userAgent
         );
         // An address the old rule calls a bot still decides.
-        self::assertTrue(ClickBotDetector::isBot($userAgent, ['type' => '4', 'ua_device_family' => 'Other']), $userAgent);
+        self::assertTrue(
+            ClickBotDetector::isBot($userAgent, ['type' => '4', 'ua_device_family' => 'Other'] + $verified),
+            $userAgent
+        );
+    }
+
+    /**
+     * A name not proven by its operator's list is judged as if it were not
+     * there: the Spider family decides as it does for any other agent.
+     *
+     * @dataProvider agentUserAgents
+     */
+    public function testAnUnprovenAgentIsJudgedAsIfItNamedNoAssistant(string $userAgent): void
+    {
+        $spider = ['type' => '1', 'ua_device_family' => ClickBotDetector::SPIDER_FAMILY];
+        $claims = [
+            [], ['assistant' => AssistantClaim::REFUTED], ['assistant' => AssistantClaim::UNKNOWN],
+            ['assistant' => 'VERIFIED'], ['assistant' => true], ['assistant' => null],
+        ];
+        foreach ($claims as $claim) {
+            $shown = $userAgent . ' ' . json_encode($claim);
+            self::assertTrue(ClickBotDetector::isBot($userAgent, $spider + $claim), $shown);
+            self::assertFalse(ClickBotDetector::isBot($userAgent, self::ORDINARY_DEVICE + $claim), $shown);
+        }
+    }
+
+    public function testAnAgentNamesTheAssistantsItCarries(): void
+    {
+        self::assertSame([], ClickBotDetector::assistantsNamed('Mozilla/5.0 Chrome/129.0.0.0'));
+        self::assertSame(['ChatGPT-User'], ClickBotDetector::assistantsNamed('compatible; chatgpt-user/1.0'));
+        self::assertSame(
+            ['ChatGPT-User', 'Claude-User'],
+            ClickBotDetector::assistantsNamed('Claude-User/1.0 ChatGPT-User/1.0')
+        );
     }
 
     /** No crawler, browser or library reads as an assistant. */

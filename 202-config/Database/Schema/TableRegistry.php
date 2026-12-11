@@ -278,6 +278,9 @@ final class TableRegistry
     // DNI tables
     public const string DNI_NETWORKS = '202_dni_networks';
 
+    // The address lists AI assistants' operators publish (Prosper202\Click\AssistantRangeStore)
+    public const string ASSISTANT_RANGES = '202_assistant_ranges';
+
     // Bot202 Facebook Pixel tables
     public const string BOT202_FACEBOOK_PIXEL_ASSISTANT = '202_bot202_facebook_pixel_assistant';
     public const string BOT202_FACEBOOK_PIXEL_CONTENT_TYPE = '202_bot202_facebook_pixel_content_type';

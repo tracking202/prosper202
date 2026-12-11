@@ -323,6 +323,12 @@ function RunHourlyCronJob()
         // recorded, as the download above is, since it asks another host.
         RefreshExchangeRates();
 
+        // The address lists AI assistants' operators publish, which a click
+        // naming an assistant is checked against: each a day after its last
+        // good fetch, an hour after a failed one. After the hour is recorded,
+        // as the fetches above are.
+        RefreshAssistantRanges();
+
         // The learning jobs, after the hour is recorded and last: each holds
         // an account's history in memory, and one that ended the process
         // would otherwise have the next minute's run take the whole tier
@@ -359,6 +365,29 @@ function RefreshExchangeRates(): void
         }
     } catch (\Throwable $e) {
         error_log('Exchange rate refresh failed: ' . $e->getMessage());
+    }
+}
+
+/**
+ * The AI assistants' address lists (Prosper202\Click\AssistantRangeRefresh)
+ * that are due. A list that cannot be fetched is logged and recorded on its
+ * row, and the one fetched before is kept; only a database error lands in
+ * the catch.
+ */
+function RefreshAssistantRanges(): void
+{
+    try {
+        $refresh = new \Prosper202\Click\AssistantRangeRefresh(
+            new \Prosper202\Click\AssistantRangeStore(new \Prosper202\Database\Connection(getDatabaseConnection()))
+        );
+        $result = $refresh->runIfDue(time());
+        if ($result['fetched'] !== [] || $result['failed'] !== []) {
+            echo 'Assistant address lists: ' . count($result['fetched']) . ' refreshed, '
+                . count($result['failed']) . ' failed<br>';
+            flushOutput();
+        }
+    } catch (\Throwable $e) {
+        error_log('Assistant address list refresh failed: ' . $e->getMessage());
     }
 }
 
