@@ -213,6 +213,14 @@ func enumValue(cmd *cobra.Command, name string) string {
 	}
 	v := strings.TrimSpace(f.Value.String())
 	if spec := enumSpecs[f]; spec != nil && v != "" {
+		if spec.list {
+			// Each entry as the list names it: the server compares them exactly.
+			parts := strings.Split(v, ",")
+			for i, p := range parts {
+				parts[i], _ = spec.resolve(p)
+			}
+			return strings.Join(parts, ",")
+		}
 		if resolved, ok := spec.resolve(v); ok {
 			return resolved
 		}

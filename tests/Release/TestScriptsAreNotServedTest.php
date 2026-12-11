@@ -60,6 +60,9 @@ final class TestScriptsAreNotServedTest extends TestCase
         'tests/fixtures/agent-eval/ci/router.php' => "php -S's router for the eval instance and the upgrade check"
             . ' (install-instance.sh, upgrade-equals-install.sh), so it runs under cli-server. Requested as a page,'
             . ' the most it does is run the index.php of a directory the web root serves anyway.',
+        'tests/fixtures/benchmarks-service/router.php' => "php -S's router for the local stand-in of the shared"
+            . ' benchmarks service. Its first statement answers 404 under any SAPI but cli-server, and under php -S'
+            . ' it answers 500 until BENCHMARKS_STANDIN_DB names its SQLite file.',
         'build/test-install-config.php' => 'the test-install stack mounts it as 202-config.php, so it runs under'
             . ' every page there. Requested on its own it does what a request for 202-config.php does: connects'
             . ' to the database it names and answers nothing.',

@@ -24,7 +24,7 @@ final class DestinationStore
     public const SECRET_NAME = 'destination_credential';
     public const MAX_PER_ACCOUNT = 25;
     /** The settings every type takes. */
-    public const COMMON_SETTINGS = ['campaign_ids', 'send_user_data', 'consent'];
+    public const COMMON_SETTINGS = ['campaign_ids', 'send_user_data', 'consent', 'ip_address'];
     private const AAD = 'p202-destination-credential-v1|';
     private const COLUMNS = 'destination_id, user_id, type, name, enabled, settings, credentials, created_at, updated_at';
 
@@ -48,6 +48,9 @@ final class DestinationStore
             Ga4Destination::TYPE => new Ga4Destination(),
             GoogleAdsDestination::TYPE => new GoogleAdsDestination(),
             OpenAiAdsDestination::TYPE => new OpenAiAdsDestination(),
+            MetaCapiDestination::TYPE => new MetaCapiDestination(),
+            TikTokEventsDestination::TYPE => new TikTokEventsDestination(),
+            LinkedInCapiDestination::TYPE => new LinkedInCapiDestination(),
         ];
     }
 
@@ -276,7 +279,7 @@ final class DestinationStore
     }
 
     /**
-     * The framework's settings (campaign_ids, send_user_data, consent) and the type's.
+     * The framework's settings (campaign_ids, send_user_data, consent, ip_address) and the type's.
      *
      * @param array<string, mixed> $settings
      * @param array<string, mixed>|null $credentials
@@ -291,6 +294,12 @@ final class DestinationStore
                     throw new DestinationInputException($what . '.' . $key, $what . '.' . $key . ' is not a field this destination takes; it takes ' . implode(', ', $known) . '.');
                 }
             }
+        }
+        if ($adapter instanceof MetaCapiDestination && ($settings['action_source'] ?? '') === '') {
+            // Chosen from the account's sales, as Setup › Destinations' default is: a website event fails
+            // unsent for every sale that came by postback or API.
+            $settings['action_source'] = MetaCapiDestination::actionSourceFor($this->conn, $userId, ($settings['send_user_data'] ?? false) === true, time(),
+                is_array($settings['campaign_ids'] ?? null) ? $settings['campaign_ids'] : [])['action_source'];
         }
         [$own, $credentials] = $adapter->validate($settings, $credentials);
         $campaigns = $settings['campaign_ids'] ?? [];
@@ -311,7 +320,8 @@ final class DestinationStore
         if (isset($own['ppc_account_id'])) {
             $this->ownTrafficSource($userId, (int) $own['ppc_account_id']);
         }
-        $sendUserData = $settings['send_user_data'] ?? false;
+        // Absent takes the default; a null is refused, never read as one (CLAUDE.md #4).
+        $sendUserData = array_key_exists('send_user_data', $settings) ? $settings['send_user_data'] : false;
         if (!is_bool($sendUserData)) {
             throw new DestinationInputException('settings.send_user_data', 'send_user_data must be true or false.');
         }
@@ -328,11 +338,16 @@ final class DestinationStore
             }
         }
 
+        $ip = array_key_exists('ip_address', $settings) ? $settings['ip_address'] : VisitorIp::FULL;
+        if (!is_string($ip) || !in_array($ip, VisitorIp::VALUES, true)) {
+            throw new DestinationInputException('settings.ip_address', 'ip_address must be one of: ' . implode(', ', VisitorIp::VALUES) . '.');
+        }
+
         return [$own + [
             'campaign_ids' => array_values($ids),
             'send_user_data' => $sendUserData,
             'consent' => array_filter($consent, static fn ($v): bool => $v !== null),
-        ], $credentials];
+        ] + ($ip === VisitorIp::FULL ? [] : ['ip_address' => $ip]), $credentials];
     }
 
     /**

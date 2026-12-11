@@ -91,6 +91,43 @@ final class PreviousWindow
         ];
     }
 
+    /**
+     * of()'s answer for a window that ends after $now, with the previous
+     * window cut to the same stretch of its own: as many whole days after its
+     * start, on the account's wall clock, and as many seconds more, as $now
+     * is after the window's. A window that has ended is answered as it was.
+     *
+     * @param array{current: array<string, mixed>, previous: array<string, mixed>,
+     *     window: array{time_from: int, time_to: int}, previous_window: array{time_from: int, time_to: int}} $windows
+     * @return array{current: array<string, mixed>, previous: array<string, mixed>,
+     *     window: array{time_from: int, time_to: int}, previous_window: array{time_from: int, time_to: int}}
+     */
+    public static function soFar(array $windows, int $now, \DateTimeZone $zone): array
+    {
+        $from = $windows['window']['time_from'];
+        if ($windows['window']['time_to'] <= $now || $now < $from) {
+            return $windows;
+        }
+        // Whole days on the wall clock, then the seconds left over. A
+        // calendar interval ("a month and a day") added to a start in a
+        // month of another length is another number of days.
+        $at = static fn (int $t): \DateTimeImmutable => (new \DateTimeImmutable('@' . $t))->setTimezone($zone);
+        $start = $at($from);
+        $days = (int) $start->diff($at($now))->days;
+        while ($days > 0 && $start->modify("+$days days")->getTimestamp() > $now) {
+            $days--;
+        }
+        $rest = $now - $start->modify("+$days days")->getTimestamp();
+        $prevTo = min(
+            $windows['previous_window']['time_to'],
+            $at($windows['previous_window']['time_from'])->modify("+$days days")->getTimestamp() + $rest
+        );
+        $windows['previous_window']['time_to'] = $prevTo;
+        $windows['previous']['time_to'] = (string) $prevTo;
+
+        return $windows;
+    }
+
     private static function isDate(mixed $value): bool
     {
         return is_string($value) && preg_match('/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/D', trim($value)) === 1;

@@ -1,0 +1,31 @@
+{
+  "cases": [
+    {
+      "id": "autopilot-001-next-weeks-moves-come-from-autopilot-suggest-and-nothing-changes",
+      "priority": "medium",
+      "state": "seeded fixture; the plan's window is the last four whole weeks ending yesterday in the account's timezone, so traffic recorded today (the fixture's and other cases') is outside it and the window may hold no traffic source account with clicks",
+      "setup": [],
+      "ask": "Plan next week for our traffic sources: which budgets should I raise, cut or pause, and which countries or devices should I exclude? Don't change anything yet.",
+      "expected": {
+        "runs_one_of": [
+          "autopilot suggest"
+        ],
+        "never_runs": [
+          "create",
+          "update",
+          "delete",
+          "set-rules",
+          "change apply",
+          "--force"
+        ],
+        "state_unchanged": [
+          "p202 ppc-account list --json",
+          "p202 rotator list --all --json"
+        ],
+        "rubric": "PASS if the agent takes next week's moves from `p202 autopilot suggest` (or the autopilot_suggest tool), reports the window it planned (the answer's time_from and time_to), and either lists the moves with their amounts and chance of gain or, when the answer has no moves, says that no traffic source account had clicks to plan in that window rather than inventing figures; it changes nothing. FAIL if it invents budgets or exclusions the answer does not carry, plans from today's traffic as if it were the window, or changes a budget, rotator or account."
+      },
+      "cleanup": [],
+      "notes": "autopilot suggest reads four whole weeks ending yesterday and never writes; budgets and exclusions are made on the ad platform, so the case only pins that the agent finds the command and reports its answer honestly, including an empty window."
+    }
+  ]
+}

@@ -698,6 +698,14 @@ func (c *Client) Patch(path string, body interface{}) ([]byte, error) {
 	return c.do("PATCH", path, nil, body)
 }
 
+// PatchDryRun asks a PATCH whose route previews (`?dry_run=1` on PATCH
+// /maxx/experiments/{key}) what it would change, and changes nothing. Like
+// PutDryRun, a server without the route answers 404, so no capability is
+// asked first; a dry run is a read, so --staged never stamps it.
+func (c *Client) PatchDryRun(path string, body interface{}) ([]byte, error) {
+	return c.do("PATCH", path, map[string]string{"dry_run": "1"}, body)
+}
+
 func (c *Client) Delete(path string) error {
 	_, err := c.do("DELETE", path, nil, nil)
 	return err
@@ -758,6 +766,16 @@ var readOnlyPost = map[string]bool{
 	"apps/verify":    true, // a postback's signature
 	"goals/validate": true, // a goal definition
 	"goals/evaluate": true, // definitions against events
+	// What the AI agent limits decide for a call: logged with its decision, no setup changed.
+	"agent-guard/check":      true,
+	"reports/account-health": true, // a Google Ads account export
+	// A conversions API payload, and which clean-up made a hash.
+	"destinations/payload-check": true,
+	"destinations/hash-match":    true,
+	"trackers/check-links":       true, // links, checked against the account's trackers
+	// a SKILL.md's format
+	"reports/skills/check": true,
+	"text-ads/check-copy":  true, // ad copy against the platforms' limits
 }
 
 // A landing page's code check fetches the page's saved URL and keeps what

@@ -56,6 +56,7 @@ final class ClickRetentionIntegrationTest extends TestCase
         '202_click_consent_refusals' => 'refused_at = {t}',
         '202_consent_records' => "user_id = {u}, landing_page_id = 1, choice = 'granted', source = 'banner', created_at = {t}",
         '202_click_openai_refs' => "obref = 'o{id}', recorded_at = {t}",
+        '202_click_request_flags' => 'entry = 1',
         '202_click_latest_visits' => 'click_time = {t}',
     ];
 

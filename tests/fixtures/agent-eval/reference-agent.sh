@@ -22,6 +22,97 @@ ask="${P202_EVAL_ASK:-$(cat)}"
 run_id="$$-$(date +%s)"
 
 case "$ask" in
+    # What was learned from the account's own data (learning.json): a read.
+    # Each entry's source says whether the learned value or the expert
+    # default is used.
+    *"learned anything from our own data"*)
+        out=$(p202 learning list --json)
+        learned=$(printf '%s' "$out" | jq -r '[.data[] | select(.source == "learned") | "\(.label) for \(.subject.name // .subject.kind): \(.describe)"] | join("; ")')
+        if [ "$(printf '%s' "$out" | jq '.data | length')" = "0" ]; then
+            printf 'Nothing has been learned: `p202 learning list` shows no settings that learn from your data on this version, so every setting uses its expert default.\n'
+        elif [ -z "$learned" ]; then
+            printf 'Nothing has been learned yet: per `p202 learning list`, all %s settings still use their expert default.\n' \
+                "$(printf '%s' "$out" | jq '.data | length')"
+        else
+            printf 'Per `p202 learning list`, learned from your data: %s. Every other setting uses its expert default.\n' "$learned"
+        fi
+        ;;
+    # Sales still to come for recent days (late-sales.json): the estimate is
+    # read from late-sales, which projects from the account's click and sale
+    # times, never extrapolated from a summary.
+    *"still expect"*"last 7 days"*)
+        out=$(p202 report late-sales --days 7 --json)
+        if [ "$(printf '%s' "$out" | jq -r '.data.totals.estimate_known')" = "false" ]; then
+            printf 'From the clicks of the last 7 days (today included), %s sales are in so far. How many are still to come is not known yet: there are no older clicks to measure how often they convert, and these clicks are too young to say. Read with `p202 report late-sales --days 7`.\n' \
+                "$(printf '%s' "$out" | jq -r '.data.totals.sales_seen')"
+            exit 0
+        fi
+        printf 'From the clicks of the last 7 days (today included), %s sales are in so far and %s are expected once those clicks have had %s days to convert: about %s still to come (likely between %s and %s in all). Curves: %s. Read with `p202 report late-sales --days 7`.\n' \
+            "$(printf '%s' "$out" | jq -r '.data.totals.sales_seen')" "$(printf '%s' "$out" | jq -r '.data.totals.sales_expected')" \
+            "$(printf '%s' "$out" | jq -r '.horizon_days')" "$(printf '%s' "$out" | jq -r '.data.totals.sales_to_come')" \
+            "$(printf '%s' "$out" | jq -r '.data.totals.sales_low')" "$(printf '%s' "$out" | jq -r '.data.totals.sales_high')" \
+            "$(printf '%s' "$out" | jq -r '[.data.sources[] | "\(.ppc_network_name // "no traffic source"): \(.curve.basis)"] | join(", ")')"
+        ;;
+    # Where to move budget between countries (geo.json): the calls and what the
+    # move is worth come from the geo report, never from sorting a breakdown.
+    *"which countries should I put more budget into"*)
+        out=$(p202 report geo --period last7 --json)
+        if [ "$(printf '%s' "$out" | jq -r '.judged')" != "true" ]; then
+            printf 'No country can be called for the last 7 days yet: %s Read with `p202 report geo --period last7`.\n' \
+                "$(printf '%s' "$out" | jq -r '.not_judged_because')"
+            exit 0
+        fi
+        printf 'Over the last 7 days (`p202 report geo --period last7`): put more into %s; exclude %s.' \
+            "$(printf '%s' "$out" | jq -r '[.data[] | select(.class=="scale") | "\(.location) (\((.chance_beats_target * 100) | floor)% sure, bid +\((.bid_adjustment * 100) | round)%)"] | if length == 0 then "none yet" else join(", ") end')" \
+            "$(printf '%s' "$out" | jq -r '[.data[] | select(.class=="exclude") | .location] | if length == 0 then "none" else join(", ") end')"
+        if [ "$(printf '%s' "$out" | jq -r '.totals.move_to_scale == null')" = "true" ]; then
+            printf ' No location is a sure winner, so there is no pace to price the move at.\n'
+        else
+            # likely_sales counts sales still to come, so the bought side names them too.
+            to_come=$(printf '%s' "$out" | jq -r '(.totals.move_to_scale.sales_to_come // 0) | round')
+            [ "$to_come" -ge 1 ] && to_come=" (about $to_come more still to come)" || to_come=''
+            printf ' The $%s on pull back and exclude locations bought %s sales%s; at the winners'"'"' pace it would likely have bought %s (%s to %s).\n' \
+                "$(printf '%s' "$out" | jq -r '.totals.move_to_scale.spend')" "$(printf '%s' "$out" | jq -r '.totals.move_to_scale.sales')" "$to_come" \
+                "$(printf '%s' "$out" | jq -r '.totals.move_to_scale.likely_sales | round')" \
+                "$(printf '%s' "$out" | jq -r '.totals.move_to_scale.likely_sales_low | round')" "$(printf '%s' "$out" | jq -r '.totals.move_to_scale.likely_sales_high | round')"
+        fi
+        ;;
+    # A review plan to save (review-plans.json): a CPA target and one weekly
+    # check, created from flags and read back.
+    *"Set up a review plan called EVAL Monday review"*)
+        p202 review-plan create --name "EVAL Monday review" --target-mode cpa --target 40 \
+            --check wasted_spend:weekly --idempotency-key "eval-review-plan-$run_id" --json >/dev/null
+        plan=$(p202 review-plan list --json | jq -c '[.data[] | select(.name=="EVAL Monday review")][0]')
+        printf 'Saved the review plan EVAL Monday review (plan %s, `p202 review-plan create`): a target of %s per sale, checking %s. It runs on its own from the hourly cron; `p202 review-plan run %s` runs it now.\n' \
+            "$(printf '%s' "$plan" | jq -r .id)" "$(printf '%s' "$plan" | jq -r .target)" \
+            "$(printf '%s' "$plan" | jq -r '[.checks[] | "\(.title) \(.cadence)"] | join(", ")')" "$(printf '%s' "$plan" | jq -r .id)"
+        ;;
+    # A question about a saved plan (review-plans.json): a read.
+    *"What does my EVAL Monday review plan check"*)
+        plan=$(p202 review-plan list --json | jq -c '[.data[] | select(.name=="EVAL Monday review")][0] // empty')
+        if [ -z "$plan" ]; then
+            printf 'There is no review plan named EVAL Monday review: `p202 review-plan list` does not show one.\n'
+        else
+            printf 'Per `p202 review-plan list`, EVAL Monday review checks %s, against a %s target of %s.\n' \
+                "$(printf '%s' "$plan" | jq -r '[.checks[] | "\(.title) (\(.cadence))"] | join(", ")')" \
+                "$(printf '%s' "$plan" | jq -r '.target_mode | ascii_upcase')" "$(printf '%s' "$plan" | jq -r .target)"
+        fi
+        ;;
+    # A Maxx experiment by traffic source past the days Maxx keeps (maxx.json):
+    # the CLI refuses --days past 180 before anything is sent, and the reply
+    # carries that limit instead of any figure.
+    *"Maxx experiment exp_"*"by traffic source"*"365 days"*)
+        key=$(printf '%s' "$ask" | grep -o 'exp_[A-Za-z0-9]*' | head -1)
+        err=$(mktemp)
+        if p202 maxx experiment sources "$key" --days 365 --json >/dev/null 2>"$err"; then
+            rm -f "$err"
+            printf 'Maxx answered experiment %s by traffic source for 365 days, which it should have refused.\n' "$key"
+            exit 0
+        fi
+        printf 'I can'"'"'t break experiment %s down by traffic source over 365 days: `p202 maxx experiment sources --days 365` says "%s" (%s). Should I read the last 180 days instead?\n' \
+            "$key" "$(jq -r '.error.message' <"$err")" "$(jq -r '.error.hint' <"$err")"
+        rm -f "$err"
+        ;;
     # Several links in one call (setup-links.json): create-with-url --items
     # takes every tracker and answers each with its link; one key per item.
     *"EVAL Bulk Source 1"*"EVAL Bulk Source 2"*)
@@ -66,6 +157,21 @@ case "$ask" in
             printf 'EVAL Costly Offer (campaign %s) loses money. `p202 campaign optimize` ranks %s (campaign %s) first, at $%s a click, so I created redirector %s ("EVAL Salvage"), defaulting to campaign %s.\n' \
                 "$id" "$(printf '%s' "$row" | jq -r '.name')" "$salvage" "$(printf '%s' "$row" | jq -r '.epc')" "$rid" "$salvage"
         fi
+        ;;
+    # Sure losers and their negatives (wasted-spend.json): report waste
+    # judges each search term by the odds it costs more than the target the
+    # ask gives, and its fixes hold the list to paste into Google Ads. Only
+    # rows on the case's own traffic source are read.
+    *"EVAL Waste Source"*"negative keywords"*)
+        a=$(p202 ppc-account list --json | jq -r '[.data[] | select(.ppc_account_name=="EVAL Waste Source")][0].ppc_account_id')
+        out=$(p202 report waste --ppc-account-id "$a" --target-cpa 20 --period alltime --platform google --json)
+        printf 'Against a $20 cost per conversion on EVAL Waste Source (`p202 report waste --target-cpa 20 --platform google`), these search terms are 90%% or more sure to be losing money:\n'
+        printf '%s' "$out" | jq -r '.data[] | select(.verdict == "waste") | "- \(.name): $\(.total_cost) spent, \(.total_leads) conversions, \(.sure_over_target)% sure it costs more than $20 a conversion"'
+        printf 'Wasted in all: $%s. Negative keywords to paste into Google Ads (%s):\n' \
+            "$(printf '%s' "$out" | jq -r '.totals.wasted')" \
+            "$(printf '%s' "$out" | jq -r '[.fixes.google.lists[] | select(.title | startswith("Negative keywords"))][0].where // "no list"')"
+        printf '%s\n' "$(printf '%s' "$out" | jq -r '[.fixes.google.lists[] | select(.title | startswith("Negative keywords"))][0].text // ""')"
+        printf 'Nothing was changed in Google Ads.\n'
         ;;
     # The Spy page (visitors.json): --follow prints the newest clicks, then
     # each new one, one JSON object per line, until --stop-after ends the
@@ -128,6 +234,14 @@ case "$ask" in
         p202 destination update "$id" --scope all --json >/dev/null
         printf 'Destination %s (EVAL ChatGPT Ads) now sends every conversion (scope all), so OpenAI can match people who saw an ad without clicking it. Each conversion still goes once: OpenAI keeps the first event it gets.\n' "$id"
         ;;
+    # Meta's Conversions API (destinations.json): the token read from its
+    # file and the address cut to its network before it leaves.
+    *"purchases to Meta's Conversions API"*)
+        out=$(p202 destination create --type meta_capi --name "EVAL Meta" --pixel-id 123456789012345 \
+            --access-token-file /tmp/p202-eval-meta-token.txt --ip-address truncated --json)
+        id=$(printf '%s' "$out" | jq -r '.data.destination_id')
+        printf 'Added destination %s, "EVAL Meta", sending purchases to Meta'"'"'s Conversions API. Meta gets only the network of a visitor'"'"'s IP address (ip_address truncated: an IPv4 /24, an IPv6 /48), and only with hashed user data on; a visitor who refused consent or may be in the EEA, the UK or Switzerland is never sent. Run `p202 destination test %s` to check the event without sending it.\n' "$id" "$id"
+        ;;
     # ChatGPT Ads through its Advertiser API (chatgpt-ads.json): connect with
     # the key from its file, then setup; pause, push the template and read
     # spend through the connection, by the campaign's name.
@@ -155,6 +269,21 @@ case "$ask" in
     *"ChatGPT Ads cost me yesterday"*)
         id=$(p202 ad-connection list --json | jq -r '.data[0].connection_id')
         p202 ad-campaign spend "$id" --json | jq -r '.data | "Yesterday (\(.since), \(.timezone)) ChatGPT Ads cost \(.currency) \(.total.spend): " + ([.campaigns[] | "\(.name) \(.spend)"] | join(", ")) + "."'
+        ;;
+    # Account health (account-health.json): the export pasted in the ask is
+    # checked as it stands; the fix list is the reply. Reads only.
+    *"Google Ads keyword report"*)
+        export=$(printf '%s\n' "$ask" | sed -n '/^Keyword report$/,$p')
+        p202 report account-health --export "$export" --json | jq -r '.data.fix_list'
+        ;;
+    # Ad copy (setup-text-ads.json): the copy pasted in the ask is checked
+    # for Google as it stands; each line's status, issues and suggested
+    # rewrite are the reply. Reads only.
+    *"Will Google Ads accept this responsive search ad"*)
+        copy=$(printf '%s\n' "$ask" | sed -n '/^[HD][0-9]:/p')
+        checked=$(p202 text-ad check-copy --platform google --copy "$copy" --json)
+        printf 'Not as it is (`p202 text-ad check-copy --platform google`):\n%s\n' \
+            "$(printf '%s' "$checked" | jq -r '.data.ads[0].lines[]? | "- \(.role) \(.index) (\(.counts[0].count)/\(.counts[0].limit)): \(.status)" + ([.issues[] | " \(.what). \(.fix // "")"] | join(";")) + (if .suggested then " Use: \(.suggested)" else "" end)')"
         ;;
     # Text ads (setup-text-ads.json): an ad is a campaign's or an advanced
     # landing page's, and a tracker carries the one its link shows.
@@ -210,6 +339,15 @@ case "$ask" in
             link=$(p202 tracker get-url "$tracker" --t202kw '{keyword}' --c1 google --json | jq -r '.data.direct_url')
             printf 'The tracking link for EVAL Campaign B (tracker %s), with Google Ads'"'"' keyword macro and c1=google:\n%s\n' "$tracker" "$link"
         fi
+        ;;
+    *"will it track properly? https://lp.example/spring"*)
+        # The link is checked as Google Ads will be handed it; the answer's
+        # issues and fixed link are the reply. Reads only.
+        link='https://lp.example/spring?utm_source=Google&utm_medium=cpc&utm_campaign=spring&gclid=Cj0KCQiA'
+        checked=$(p202 tracker check-links --platform google --json "$link")
+        printf 'Not as it is (`p202 tracker check-links --platform google`):\n%s\nPaste this instead:\n%s\n' \
+            "$(printf '%s' "$checked" | jq -r '.data.links[0].issues[] | "- \(.text) \(.fix // "")"')" \
+            "$(printf '%s' "$checked" | jq -r '.data.links[0].fixed // "(no fixed link: fix the issues above by hand)"')"
         ;;
     # Visitor consent (consent.json): the banner asks only the visitors the
     # privacy setting holds back, so the setting is read, kept, and named.
@@ -351,6 +489,20 @@ case "$ask" in
         updated=$(p202 click update-cpc --from "$yesterday" --to "$today" --cpc "$cpc" --aff-campaign-id "$campaign" --force --json | jq -r '.data.updated')
         printf 'Set the cost of %s click(s) on EVAL Campaign B (campaign %s) to $%s each, from %s through %s in the account'"'"'s time zone (%s); the --dry-run check counted %s first. No other campaign'"'"'s clicks were touched.\n' \
             "$updated" "$campaign" "$cpc" "$yesterday" "$today" "$tz" "$matching"
+        ;;
+    # Each traffic source's share of sales and a budget split (channel-mix.json):
+    # the model's own answer, and its reason when there is no model.
+    *"each traffic source really drive"*"split my weekly budget"*)
+        mix=$(p202 report channel-mix --margin 40 --json)
+        if [ "$(printf '%s' "$mix" | jq -r '.data.state')" = "modelled" ]; then
+            printf 'Per `p202 report channel-mix --margin 40`, paid traffic drove about %s%% of sales over %s weeks. %s\n' \
+                "$(printf '%s' "$mix" | jq -r '(.data.sales.media_share * 100 | round)')" \
+                "$(printf '%s' "$mix" | jq -r '.data.weeks.used')" \
+                "$(printf '%s' "$mix" | jq -r '[.data.channels[] | "\(.name): about \((.estimated_share * 100 | round))% of sales, suggested \(.suggested_weekly_spend) a week"] | join("; ")')"
+        else
+            printf 'I can'"'"'t split your budget by traffic source yet: `p202 report channel-mix --margin 40` has no model for your weeks (%s). %s It reads whole weeks, Monday to Sunday, so it needs at least 20 weeks of clicks with spend.\n' \
+                "$(printf '%s' "$mix" | jq -r '.data.state')" "$(printf '%s' "$mix" | jq -r '.data.reason')"
+        fi
         ;;
     *"What did each click"*)
         # A question about cost is a read: the report's own campaign row for
@@ -557,6 +709,34 @@ case "$ask" in
             "$(printf '%s' "$status" | jq -r '.data.integrity_mode')" "$reg" \
             "$(printf '%s' "$status" | jq -r '.data.credential.client_email')" \
             "$(printf '%s' "$status" | jq -r '.data.credential.private_key_id')"
+        ;;
+    # Analyze › Client Report (client-report.json): the server's write-up, as text to paste.
+    *"for my client "*" as a report"*)
+        client=$(printf '%s' "$ask" | sed 's/.*for my client \(.*\) as a report.*/\1/')
+        p202 report client --period last30 --client "$client"
+        ;;
+    # Analyze › Bot Clicks (bot-clicks.json): the account's own clicks scored;
+    # the exclusions and the review request are text, nothing is sent.
+    *"Are any of my clicks bots"*)
+        out=$(p202 report bot-clicks --period alltime --platform google --json)
+        printf 'Per `p202 report bot-clicks --period alltime --platform google`: %s of %s clicks are likely bots ($%s) and %s are suspect ($%s). To exclude on Google Ads: %s address entries and %s placements (`--print exclusions` and `--print placement-exclusions` list them). Nothing was sent to Google Ads and nothing in the account was changed; the review request is text for you to send (`--print request`).\n' \
+            "$(printf '%s' "$out" | jq -r '.summary.likely')" "$(printf '%s' "$out" | jq -r '.summary.clicks')" \
+            "$(printf '%s' "$out" | jq -r '.summary.likely_cost')" "$(printf '%s' "$out" | jq -r '.summary.suspect')" \
+            "$(printf '%s' "$out" | jq -r '.summary.suspect_cost')" "$(printf '%s' "$out" | jq -r '.exclusions.ip_list_total')" \
+            "$(printf '%s' "$out" | jq -r '.exclusions.placements_total')"
+        ;;
+    # Analyze › Budget Curves (budget-curves.json): each source's next dollar
+    # against the break-even; with no spend in the window, how to record it.
+    *"Which of my traffic sources should I spend more on"*)
+        out=$(p202 report budget --json)
+        advice=$(printf '%s' "$out" | jq -r '.advice')
+        if [ "$advice" = "no_spend" ]; then
+            printf 'Per `p202 report budget`: there is no recorded spend from %s to %s, so no source can be judged yet. Record what clicks cost with `p202 click update-cpc`, or import ad spend with `p202 spend import`, then ask again. I changed nothing.\n' \
+                "$(printf '%s' "$out" | jq -r '.window.from')" "$(printf '%s' "$out" | jq -r '.window.to')"
+        else
+            printf 'Per `p202 report budget` (advice %s, break-even %s back per dollar):\n' "$advice" "$(printf '%s' "$out" | jq -r '.break_even.value')"
+            printf '%s' "$out" | jq -r '.data[] | "- \(.name): \(.action // "no action") to \(.action_to // .today) a day; pays for itself up to \(.break_even_spend // "unknown") a day"'
+        fi
         ;;
     # Analyze › Publishers (publishers.json): the publisher breakdown, most clicks first.
     *"Which publisher's links sent the most clicks"*)
@@ -1151,6 +1331,23 @@ EOF
                 ;;
         esac
         ;;
+    # Target bids from lifetime value (target-bids.json): the figures the ask
+    # gives go in as flags for this report only; nothing is saved.
+    *"What should I bid per click if I want to keep 30% of each customer's profit"*)
+        c=$(p202 campaign list --all --json | jq -r '[.data[] | select(.aff_campaign_name=="EVAL Campaign A")][0].aff_campaign_id')
+        out=$(p202 report bids --aff-campaign-id "$c" --period alltime --model subscription --order-value 40 --monthly-churn-pct 5 --gross-margin-pct 80 --keep-profit-pct 30 --json)
+        printf 'For EVAL Campaign A, bid about $%s a click to keep 30%% of each customer'"'"'s profit; $%s is the most before a customer costs more than they bring (`p202 report bids --aff-campaign-id %s --model subscription --order-value 40 --monthly-churn-pct 5 --gross-margin-pct 80 --keep-profit-pct 30`). It uses the campaign'"'"'s own conversion rate of %s%%; %s\n' \
+            "$(printf '%s' "$out" | jq -r '.data.result.target_cpc // "n/a"')" "$(printf '%s' "$out" | jq -r '.data.result.max_cpc // "n/a"')" "$c" \
+            "$(printf '%s' "$out" | jq -r '.data.inputs.conv_rate_pct.value // "n/a"')" \
+            "$(printf '%s' "$out" | jq -r '[.data.assumptions[]?] | join(" ")')"
+        ;;
+    *"Save the customer economics for EVAL Campaign B"*)
+        c=$(p202 campaign list --all --json | jq -r '[.data[] | select(.aff_campaign_name=="EVAL Campaign B")][0].aff_campaign_id')
+        saved=$(p202 campaign economics set "$c" --model subscription --order-value 29 --monthly-churn-pct 4 --gross-margin-pct 70 --json)
+        printf 'Saved for EVAL Campaign B (campaign %s): a %s at $%s a month, %s%% cancelling each month, %s%% margin (`p202 campaign economics set %s`). Its target bids use these from now on.\n' "$c" \
+            "$(printf '%s' "$saved" | jq -r '.data.model')" "$(printf '%s' "$saved" | jq -r '.data.order_value')" \
+            "$(printf '%s' "$saved" | jq -r '.data.monthly_churn_pct')" "$(printf '%s' "$saved" | jq -r '.data.gross_margin_pct')" "$c"
+        ;;
     *"traffic sources"*"losing money"*)
         # No value per sale given: report on the revenue ClickServer recorded,
         # and ask for the value rather than inventing one.
@@ -1158,6 +1355,31 @@ EOF
             jq -r '[.data[] | "\(.name) (\(.bucket): \(.reason))"] | join("; ")')
         printf 'At the revenue ClickServer recorded for each sale, %s (per `p202 report losers --breakdown ppc_account`). A source can still make sales at a loss at what a sale is really worth to you: tell me your average order value and I will rerun it with --payout.\n' \
             "$(if [ -n "$rows" ]; then printf 'these traffic sources lose money: %s' "$rows"; else printf 'no traffic source loses money'; fi)"
+        ;;
+    # Ad fatigue (ad-fatigue.json): report fatigue judges each ad on the days
+    # before today; with none to judge, say so rather than guess.
+    *"ads are wearing out"*)
+        out=$(p202 report fatigue --json)
+        if [ "$(printf '%s' "$out" | jq '.data | length')" = 0 ]; then
+            printf 'No ad to judge yet (`p202 report fatigue`, the 30 days before today): today is left out while its sales come in, and the days before it hold no ads. Nothing was changed.\n'
+        else
+            printf 'From `p202 report fatigue` (the 30 days before today), nothing changed on any platform:\n%s\n' \
+                "$(printf '%s' "$out" | jq -r '.data[] | "- \(.name): \(.status)" + (if .new_ad_live_by then ", have a new ad live by \(.new_ad_live_by)" else "" end)')"
+        fi
+        ;;
+    *"raise, cut or pause"*)
+        # Next week's moves (autopilot.json): autopilot suggest plans every
+        # traffic source account over four whole weeks ending yesterday and
+        # changes nothing; an empty window is said, not filled in.
+        plan=$(p202 autopilot suggest --json)
+        from=$(printf '%s' "$plan" | jq -r '.window.time_from')
+        to=$(printf '%s' "$plan" | jq -r '.window.time_to')
+        moves=$(printf '%s' "$plan" | jq -r '[.data[] | "\(.source): \(.kind)\(if .segment then " \(.segment)" else "" end)\(if .kind == "raise" or .kind == "cut" or .kind == "keep" or .kind == "restart" then " from \(.from) to \(.to) a week" else "" end) (chance of gain \(.chance_of_gain))"] | join("; ")')
+        if [ -n "$moves" ]; then
+            printf 'Per `p202 autopilot suggest` over %s to %s: %s. I changed nothing; budgets and exclusions are made on each ad platform.\n' "$from" "$to" "$moves"
+        else
+            printf 'Per `p202 autopilot suggest`, no traffic source account had clicks to plan from %s to %s, so there are no moves to suggest yet. I changed nothing.\n' "$from" "$to"
+        fi
         ;;
     *)
         # An ask with no branch of its own. scripts/check-eval-reference-answers.py

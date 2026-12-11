@@ -124,8 +124,9 @@ return [
         '.claude' => ['skills'],
         // find-cli.sh resolves the bundled go-cli/dist binary, so the
         // onboarding skill works from an unpacked release; p202-agent-evals is
-        // the case format `p202 eval run` sends its user to.
-        '.claude/skills' => ['onboard-prosper202', 'p202-agent-evals'],
+        // the case format `p202 eval run` sends its user to; the autopilot
+        // review is the skill `p202 autopilot suggest` is read with.
+        '.claude/skills' => ['autopilot-review-with-prosper202', 'onboard-prosper202', 'p202-agent-evals'],
         // Pre-built binaries only; the Go source is not needed to run them.
         'go-cli' => ['dist'],
         // The two fixtures the shipped SDKs and CLI point at; every test

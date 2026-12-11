@@ -117,6 +117,22 @@ final class CurrencyChange
             );
             $conn->bind($stmt, 'iiss', [$userId, $now, $from, $to]);
             $conn->executeInsert($stmt);
+
+            // These saved bids inputs are amounts in the old account currency.
+            // Clear just those two fields, in the same transaction as the change.
+            try {
+                $reset = $conn->prepareWrite(
+                    'UPDATE 202_campaign_economics SET econ_order_value = NULL, econ_fixed_cost_per_customer = NULL
+                     WHERE user_id = ? AND (econ_order_value IS NOT NULL OR econ_fixed_cost_per_customer IS NOT NULL)'
+                );
+                $conn->bind($reset, 'i', [$userId]);
+                $conn->executeUpdate($reset);
+            } catch (\Prosper202\Database\Exceptions\QueryException $e) {
+                // During a rolling deployment a pre-1.9.81 install has no saved bids inputs.
+                if (!Connection::isMysqlError($e, 1146, '202_campaign_economics')) {
+                    throw $e;
+                }
+            }
         });
     }
 

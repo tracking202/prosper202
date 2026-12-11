@@ -51,6 +51,12 @@ final class ClickBotDetectorTest extends TestCase
         self::assertTrue(ClickBotDetector::isBot($userAgent, self::ORDINARY_DEVICE), $userAgent);
     }
 
+    /** @return array<string, array{string}> assistants fetching for a person */
+    public static function agentUserAgents(): array
+    {
+        return self::fixture('agents');
+    }
+
     /** @dataProvider humanUserAgents */
     public function testARealBrowserIsNotABot(string $userAgent): void
     {
@@ -76,6 +82,35 @@ final class ClickBotDetectorTest extends TestCase
         $device = ['type' => '1', 'ua_device_family' => $family];
         self::assertFalse(ClickBotDetector::isBot($userAgent, $device), $userAgent);
         self::assertFalse(ClickBotDetector::isBot($userAgent, ['type' => '1']), $userAgent);
+    }
+
+    /**
+     * An assistant fetching a page for a person is that person's visit: it is
+     * not a bot, even where ua-parser calls it a spider.
+     *
+     * @dataProvider agentUserAgents
+     */
+    public function testAnAgentActingForAPersonIsNotABot(string $userAgent): void
+    {
+        self::assertTrue(ClickBotDetector::isAgentForPerson($userAgent), $userAgent);
+        self::assertFalse(ClickBotDetector::matchesSignature($userAgent), $userAgent);
+        self::assertFalse(ClickBotDetector::isBot($userAgent, self::ORDINARY_DEVICE), $userAgent);
+        self::assertFalse(
+            ClickBotDetector::isBot($userAgent, ['type' => '1', 'ua_device_family' => ClickBotDetector::SPIDER_FAMILY]),
+            $userAgent
+        );
+        // An address the old rule calls a bot still decides.
+        self::assertTrue(ClickBotDetector::isBot($userAgent, ['type' => '4', 'ua_device_family' => 'Other']), $userAgent);
+    }
+
+    /** No crawler, browser or library reads as an assistant. */
+    public function testOnlyAgentsReadAsActingForAPerson(): void
+    {
+        foreach (['bots', 'humans', 'servers'] as $group) {
+            foreach (self::fixture($group) as $name => [$ua]) {
+                self::assertFalse(ClickBotDetector::isAgentForPerson($ua), "$group: $name");
+            }
+        }
     }
 
     public function testACrawlerFrameworkStaysFlaggedThroughTheSpiderFamily(): void
@@ -157,6 +192,15 @@ final class ClickBotDetectorTest extends TestCase
         foreach ($prefixes as $prefix) {
             $hits = array_filter($agents, static fn(string $ua): bool => stripos($ua, $prefix) === 0);
             self::assertNotEmpty($hits, "no test agent starts with the prefix '$prefix'");
+        }
+
+        $assistants = $class->getConstant('AGENTS');
+        self::assertIsArray($assistants);
+        self::assertNotEmpty($assistants);
+        $agentRows = array_map(static fn(array $row): string => $row[0], self::fixture('agents'));
+        foreach ($assistants as $token) {
+            $hits = array_filter($agentRows, static fn(string $ua): bool => stripos($ua, $token) !== false);
+            self::assertNotEmpty($hits, "no test agent carries the assistant token '$token'");
         }
     }
 

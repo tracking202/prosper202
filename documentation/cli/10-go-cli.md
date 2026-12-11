@@ -113,7 +113,7 @@ listed once and hidden flags are left out. `p202 --help` points at all three.
 
 ## Commands
 
-Flags are written in kebab-case (`--aff-campaign-id`); the snake_case spelling (`--aff_campaign_id`) is accepted too.
+Flags are written in kebab-case (`--aff-campaign-id`); the snake_case spelling (`--aff_campaign_id`) is accepted too. `--category-id` is accepted for `--aff-network-id` and `--campaign-id` for `--aff-campaign-id`, on every command that has the flag and no `--campaign-id` of its own (on `app report`, for one, `--campaign-id` is a SKAN campaign); giving both names of one flag is refused.
 
 For the command that does what a given page of the web UI does, and what
 still needs the browser, see [UI parity](12-ui-parity.md).
@@ -129,16 +129,21 @@ still needs the browser, see [UI parity](12-ui-parity.md).
 | `p202 campaign delete <id>` | Delete a campaign |
 | `p202 campaign replace-url` | Rewrite offer URLs in bulk: `--match <text>` plus `--with <text>` (replace the matched part) or `--set <url>` (whole URL, `{id}`/`{slug}` filled per campaign); `--slot`, `--ids`, `--aff-network-id` narrow it; `--dry-run` lists campaign, slot, old and new URL and writes nothing; otherwise confirms first (`--force` skips), one `PUT` per campaign, exit 5 on partial failure. Each applying run saves an undo manifest of its applied slots to `~/.p202/undo/` and prints `Undo with: … --undo <file>` (`meta.undo_manifest` under `--json`); `--undo <file>` restores the old URLs only where the slot still holds that run's new URL (others `skipped`), refuses a manifest from another base URL, and exits 5 if a manifest cannot be saved after the writes (it is then printed on stderr) |
 | `p202 campaign check-urls` | Find dead offer URLs without sending clicks: once per unique host, a DNS lookup, a TCP connect and, for https, a verified TLS handshake, with no HTTP bytes sent. One row per URL slot with `status` (`ok`, `invalid_url`, `dns_failed`, `connect_failed`, `timeout`, `tls_failed`) and `detail`. `--url-contains`, `--slot`, `--ids` and `--aff-network-id` narrow it; `--timeout` is per host (default 5s). `--http` also sends a HEAD (a GET on 405) and reports `http_status`/`location`, after a click warning and a confirmation (`--force` skips it). Exits 5 when any status is not `ok` |
-| `p202 campaign optimize <id>` | A campaign's diagnosis on stderr (the MCP tool `campaign_optimize` returns it as its notes): clicks, conversions, the reports' `conv_rate` (conversions ÷ click-throughs) beside the conversions per click, EPC, and the break-even CPC (payout × conversions per click); stdout ranks the other campaigns by EPC, each row with its `aff_campaign_id`. When the campaign loses money and the top row earns more per click, the Next step is `p202 rotator create --name "Salvage" --default-campaign <that row's id>`; otherwise it says there is no salvage offer and gives `p202 report losers` for the same window and filters. A ranking or summary that cannot be read fails the command with its category, exit code and hint (stdout empty), never an empty ranking. The campaign is the argument: `--aff-campaign-id` is refused, and a configured `report.aff_campaign_id` default does not narrow the ranking |
-| `p202 aff-network list` | List affiliate networks (alias: `category`) |
+| `p202 campaign optimize <id>` | A campaign's diagnosis on stderr (the MCP tool `campaign_optimize` returns it as its notes): clicks, conversions, the reports' `conv_rate` (conversions ÷ click-throughs) beside the conversions per click, EPC, and the break-even CPC (payout × conversions per click), and a P&L verdict: PROFITABLE only when revenue exceeds a recorded cost, BREAK-EVEN, LOSING, NO COST RECORDED when no cost is recorded for the clicks, NO DATA when the window holds nothing; stdout ranks the other campaigns by EPC, each row with its `aff_campaign_id`. When the campaign loses money and the top row earns more per click, the Next step is `p202 rotator create --name "Salvage" --default-campaign <that row's id>`; otherwise it says there is no salvage offer and gives `p202 report losers` for the same window and filters. A ranking or summary that cannot be read fails the command with its category, exit code and hint (stdout empty), never an empty ranking. The campaign is the argument: `--aff-campaign-id` is refused, and a configured `report.aff_campaign_id` default does not narrow the ranking |
+| `p202 aff-network list` | List categories (alias: `category`) |
 | `p202 ppc-network list` | List PPC/traffic networks (alias: `traffic-network`) |
 | `p202 ppc-network add-chatgpt-ads` | Setup > Traffic Sources' Add ChatGPT Ads: the source, an account and the `campaign_id`/`ad_id` variables; run again, it adds only what is missing. `tracker get-url` then answers `chatgpt_ads` (destination URL and tracking template) for a tracker on it |
 | `p202 tracker list` | List trackers |
 | `p202 tracker create-with-url --items <json>` / `p202 tracker update --items <json>` | Several trackers in one call: a JSON list of up to 50 objects keyed by field name (`aff_campaign_id`, `ppc_account_id`, `text_ad_id`, …; on update each with its `id`), every item checked before anything is sent. Each item is sent as its own create or update and answered on its own in `data` (`index`, `status`: `created`/`updated`, `staged`, `error`, `unconfirmed`, `not_attempted`), with a `summary`. A refused item does not stop the others; a failure that leaves the write unknown (no answer, a 5xx) or that would meet the rest (auth, licence, rate limit) stops the items after it. Any item not done ends the command as a partial failure (exit 5) whose message names the items done, so they are not sent again. With `--idempotency-key K`, item *i* is created under `K-i`, so the same call sent again replays each create. The link flags apply to every link. MCP: `items` on `tracker_create_with_url` and `tracker_update` |
 | `p202 tracker get-url <id>` | The tracker's link as Get Links builds it: the tracking domain (or this server's address when none is set) and install directory, the traffic source's custom variables, then the built-in tokens. `--c1`..`--c4`, `--utm-source`, `--utm-medium`, `--utm-campaign`, `--utm-term`, `--utm-content`, `--t202ref`, `--t202b` and `--t202kw` fill a token with the value as given (the traffic source's macro, e.g. `--t202kw '{keyword}'`); `&`, `#`, `?`, whitespace and control characters are refused before any request. `create-with-url` and `bulk-urls` take the same flags; if `create-with-url` creates the tracker and then cannot fetch its link, the hint names the new `tracker_id` so the retry is `get-url`, not a second create |
+| `p202 tracker check-links [link...]` | Setup > Check Links: checks each link, tracking template or final URL suffix the way Google Ads, Microsoft Ads, Meta, TikTok or LinkedIn will be handed it (invisible characters, a second `?`, parameters after `#`, an unencoded inner link, a fixed click id, another platform's macros, utm case and channel), and a link with `t202id` against your trackers. Links as arguments, `--link` (repeatable) or `--file` (one a line, `-` for stdin); at most 300. `--platform google\|microsoft\|meta\|tiktok\|linkedin`, else told from each link. Prints each link's status (`ok`, `warn`, `break`), its issues and the fixed link; `--quiet` prints one line a link: the fixed link, the link as given when it needs no fix, or `# still breaks: <link>` when no fix makes it track. Reads only and exits 0 whatever is found; read `data.counts` under `--json`. MCP: `tracker_check_links` |
+| `p202 text-ad check-copy` | Setup > Check Ad Copy: checks ad copy against Google, Microsoft, Meta, TikTok and LinkedIn character limits and their style and policy rules, and suggests a tidied line where a safe change exists. One source: `--copy` (labelled lines `H1:`, `D1:`, `Path1:`, unlabelled lines, or an export with Headline and Description columns), `--file` (`-` for stdin, at most 1,000,000 bytes), `--text-ad-id` (saved text ads, up to 300) or `--all` (every saved text ad, the first 300). `--platform` narrows the platforms, `--keyword` (up to 5) names words the headlines should carry, `--unlabeled-as` says what an unlabelled pasted line is. Each line is `fix`, `check` or `fits`. Nothing is stored and no AI model is asked. Exits 0 whatever was found; read `data.summary.lines_to_fix` under `--json`. A read-only key may run it; a server without `features.ad_copy_check` answers 404 and the hint names the upgrade. MCP: `text_ad_check_copy` (through `get_more_tools`) |
 | `p202 landing-page list` | List landing pages; `--url-contains <text>` returns every landing page whose `landing_page_url` or `leave_behind_page_url` contains the text |
 | `p202 landing-page check <id>` | Has the server fetch the landing page's saved URL and say whether the page carries its code (`present`, `legacy`, `mixed`, `other_tracker`, `wrong_id`, `commented`, `absent`, or `error` with the reason). The answer is kept and shown beside the page on Setup > Landing Pages. Exits 0 whatever was found; read `data.found` under `--json`. A read-only key may run it. A page checked in the last 30 seconds is answered from that check (`data.fetched` false); each key may have 10 pages fetched a minute, and past that the 429's hint says when to run it again |
 | `p202 landing-page code <id>` | The page's tracking code, as Setup > Get LP Code hands it out: the loader script and the ways out to the offer; an advanced page's offers with `--offer campaign:<id>`/`--offer rotator:<id>`, in order. See [Setup code and traffic-source settings](#setup-code-and-traffic-source-settings) |
+| `p202 landing-page split-test <id>` | The page's split test results (`GET /landing-pages/{id}/split-test`): a one-sentence verdict, then each variant's visitors, conversions, chance of converting best and expected loss, whether visitors split as the weights say, and how many more days the test needs. The report window and filters narrow it, `--show` is `real` unless given; `--metric click_throughs` counts clicks to the offer instead of conversions; `--confidence 90`, `--mde 5` and `--control <variant>` change what is compared, and a value out of range is refused before any request. See [Split tests](../features/split-tests.md#reading-the-results) |
+| `p202 landing-page test-plan <id>` | How big the page's split test has to be (`GET /landing-pages/{id}/test-plan`): the visitors each variant needs, the weeks that takes, the day it can stop, and its progress, from its own clicks. Takes the report window and filters (`--show` is `real` unless given), `--metric`, and the plan's `--baseline`, `--visitors-per-day`, `--mde`, `--confidence`, `--power`, `--one-sided`, `--correction`, `--cost-per-visitor`, `--upstream`, `--start` and `--end`, each refused before any request when out of range. See [Split tests](../features/split-tests.md#planning-a-test) |
+| `p202 landing-page price-test <id>` | The page's split test read as a price test (`GET /landing-pages/{id}/price-test`): a one-sentence verdict on which price wins on revenue per visitor, then each price's buyers, refunds, revenue per visitor, chance of being best and expected loss. The report window and filters narrow it, `--show` is `real` unless given; `--prices 29,39,49` states the prices, `--cost-per-sale 6` takes a cost off every sale, `--confidence 90` changes how sure a clear verdict must be, and `--segment country` (with `--segment-limit`) judges the biggest groups too. A value out of range is refused before any request. See [Split tests](../features/split-tests.md#which-price-wins) |
 | `p202 ppc-network variable list\|create\|update\|delete` | A traffic source's custom variables, the `parameter=placeholder` pairs its tracking links carry (Setup > Traffic Sources) |
 | `p202 ppc-account pixel list\|create\|update\|delete` | The pixels a traffic source account fires on a conversion, with a Postback's correction URL (Setup > Traffic Sources) |
 | `p202 click list` | List clicks; `--follow` streams new ones as they arrive (the Spy page) |
@@ -169,13 +174,32 @@ still needs the browser, see [UI parity](12-ui-parity.md).
 | `p202 conversion import <file>` | Record a network's conversion export (CSV with a header row, or a JSON array of objects) against the clicks its subids name, for installs whose postbacks were never wired. Columns are auto-detected from common headers (subid: `subid`, `sub_id`, `aff_sub`, `sub1`, `click_id`, `clickid`, `s2`; payout: `payout`, `commission`, `amount`, `revenue`; transaction id: `transaction_id`, `order_id`, `txid`; time: `date`, `time`, `conversion_date`, `created_at`) and reported on stderr and in `meta.columns`; two candidate headers for one column are refused, and `--subid-column`/`--payout-column`/`--txid-column`/`--time-column` choose. The subid is read as the postback reads it (the click id: digits, no leading zero); rows are `invalid` (with the reason), `duplicate_in_file`, or ready. `--dry-run` sends nothing (`--check-clicks` adds one read-only `GET /clicks/{id}/conversions` per click). Otherwise the clicks are read first, you confirm (`--force` skips; `--staged` records proposals), and each ready row is `POST /conversions` with an `Idempotency-Key` derived from its click, transaction id, payout and time. Rows end `created`, `duplicate` (already on the click), `conflict` (the click has the transaction id with another payout or time; not sent), `click_not_found`, `failed` or `staged`; re-running the same file sends only what is not recorded yet; exit 5 if any row failed or conflicts |
 | `p202 rotator list` | List rotators |
 | `p202 rotator stats <id>` | A rotator's totals, each rule (the rule a click matched) and its default (clicks no rule matched) over the report window and filters (`GET /rotators/{id}/stats`); rules plus default add up to the totals, and a rule deleted since is listed with `deleted: true` |
+| `p202 rotator split-test <rotator_id> <rule_id>` | How a rule's destinations compare, read like `landing-page split-test` (`GET /rotators/{id}/rules/{ruleId}/split-test`); `--control` takes a destination's id. A rule with one destination is refused with a hint to add a second with `rotator rule-update` |
+| `p202 rotator test-plan <rotator_id> <rule_id>` | How big a rule's split test has to be, read like `landing-page test-plan` (`GET /rotators/{id}/rules/{ruleId}/test-plan`). A rule sending visitors to one destination is refused with a hint to give a second a weight |
+| `p202 rotator price-test <rotator_id> <rule_id>` | A rule's destinations read as a price test, like `landing-page price-test` (`GET /rotators/{id}/rules/{ruleId}/price-test`) |
 | `p202 report summary` | Performance summary. `--compare previous` answers the window before as well, under `previous` with its bounds (today against yesterday so far, this month against last month to the same day, last30 against the 30 days before it, dates as the same number of days before); a table shows the two windows as rows. Not with `--profiles`/`--all-profiles`/`--group` |
+| `p202 report client` | A window written up for a client against the one before (Analyze › Client Report): a headline, what happened, why, the campaigns behind it, what is worth knowing and up to three next steps, as text to paste; `--html` prints a standalone HTML document to save or print to PDF, `--json` the parts behind it. Needs `--period` (not `alltime`) or `--time-from` and `--time-to`; `--goal cpa\|roas` with `--target` in its unit, `--client`, `--prepared-by`, `--conversion-word`, and the filters the other `report` commands take |
 | `p202 report groups` | The Group Overview: traffic grouped by up to four dimensions (`--by ppc_network,campaign,keyword`), nested, every group with its totals; the clicks a level has no value for are its `[no …]` row, so a group is the sum of its rows. `--json` is the tree; the table, CSV and `--ndjson` are one row per group, marked by level, then a Total row |
+| `p202 report channel-mix` | What each traffic source's spend adds to total sales beyond its own clicks' credit (`GET /reports/channel-mix`, 1.9.81 and later): a weekly model of the account's complete weeks before this one (`--weeks`, 20 to 156, default 104) with each source's credited sales, the sales its spend adds, its average return and its next $1's return with the range that holds in 8 of 10 reruns, a verdict and the suggested weekly spend. `--margin` (a gross margin percentage, up to 2 decimals) sets break-even and the budget move; `--sales revenue\|conversions` what counts as a sale. Values the server would refuse are refused before any request. Takes the report filters but not `--period` or `--ppc-network-id`. The table is one row per source; stderr says the share from paid traffic, the move, the fit and each warning; `--weekly` lists each week's sales split into base and paid traffic; `--json` the whole answer. A server without the endpoint answers 404, and the hint names the version and `report timeseries --interval week --group-by ppc_network` |
 | `p202 report breakdown` | Performance by dimension, including the Analyze pages' `ip`, `referer` (domain), `referer_url`, `device_type`, `c1`-`c4`, `utm_*`, `rotator`, `rotator_rule` and `publisher` (the publisher a publisher link credited the click to); rows tied on `--sort` come in id order, so `--offset` paging neither skips nor repeats a row. Every report command takes the Analyze pages' filters: `--text-ad-id`, `--region-id`, `--isp-id`, `--browser-id`, `--platform-id`, `--device-type`, `--method-of-promotion`, `--show all\|real\|filtered\|filtered_bot\|leads`, `--keyword` (contains), `--ip` (exact), `--referer` (contains), and the periods `last14`, `thismonth`, `lastmonth`, `thisyear`, `lastyear`, `alltime` beside `today`, `yesterday`, `last7`, `last30`, `last90` (calendar periods start at the account's midnight). An unknown filter, value or `--sort` is a validation error naming it. One answer is one page (`--limit`, default 50, at most 500): `--json` carries the server's `truncated`, `limit` and `offset`, each `--ndjson` line `truncated: true`, and a table a stderr note naming the next `--offset` when rows remain; `analytics` answers the same way |
-| `p202 report breakeven` | Break-even CPC per row of one breakdown page (`--limit`, `--offset`, most clicks first), ranked by margin within the page; `truncated` and the note as `report breakdown` |
-| `p202 report losers` / `report winners` | Breakdown rows to cut (`CUT`: spend with no conversion, or a CPC above break-even) or to scale (`SCALE`: profitable and converting), checked against the attribution report: every row is classified, read 500 a request up to the 5000 with the most clicks. `total_clicks`, `total_leads`, `total_cost`, `total_net` and `avg_cpc` are the breakdown's, as `report breakdown` shows them (only the table rounds); `--payout` adds `payout` and `payout_net` (sales × payout − `total_cost`, what the rows are classified and sorted on) and leaves `total_net` the breakdown's. `--json` always has `truncated`, `true` when the answer covers only those 5000 (a table's note says so) |
+| `p202 report account-health` | A Google Ads account export checked against 55 rules, from `POST /reports/account-health`: `--file export.csv` (or `-` for stdin, or `--export` with the text; at most 4,194,304 bytes of UTF-8). `--ppc-network-id` judges the waste on the sales Prosper202 tracked from that traffic source instead of Google's count, over the export's dates or `--time-from`/`--time-to`/`--period`; `--ppc-account-id` narrows it to one account. The text output is the score, the totals, what was matched and the fix list; `--json` is the whole answer, each check with its `status` (`pass`, `review`, `fix`, `not_checked`, `not_applicable`) and `judged_on`. A missing or unreadable file, an id that is not a whole number from 1 to 16777215, an account or dates without a source are refused before any request; a server without `features.account_health` gets a hint naming 1.9.81. Nothing is stored or changed in Google Ads. The connector's `report_account_health` (listed by `get_more_tools`) is the same, taking the export's text |
+| `p202 report breakeven` | Break-even CPC per row of one breakdown page (`--limit`, `--offset`, most clicks first), ranked by margin within the page; `truncated` and the note as `report breakdown`. Each row's `verdict`: PROFITABLE (margin 0 or more), OVER-BID (the average CPC is over break-even), NO-CONVERT (cost and no conversions), NO-COST (conversions on clicks with no recorded cost, which say nothing about the margin) or NO-DATA (neither) |
+| `p202 report claims` | What each ad platform claims beside the conversions Prosper202 counted from its traffic source, from `GET /reports/claims`: `--claimed-conversions 3:480,5:260` (required; traffic source ids from `p202 ppc-network list`), `--claimed-revenue` and `--claimed-view-through` in the same `ID:NUMBER` form for sources claimed, `--click-only` to take view-through out first, and every report filter but `--ppc-network-id` (the claims name the sources). Each row has `over_claim` (claim ÷ Prosper202's count), `extra_conversions`, `likely_share` with its low and high bounds, and CPA and ROAS on the claims and on your own figures; `totals.verdict` is `over`, `under`, `matches` (within 3%) or null with no conversions. A malformed entry, a source named twice, more than 20 sources or a list naming a source `--claimed-conversions` does not is refused before any request. A table shows the comparing columns (`--wide` for all) and a note with the totals. Nothing is read from any ad platform. The connector's `report_claims` (listed by `get_more_tools`) is the same |
+| `p202 report test-plan` | How big a split test that does not exist yet has to be (`GET /reports/test-plan`): `--baseline 3.2` (the rate now, a percent) and `--visitors-per-day 4000` are required; `--variants`, `--weights 70,30` (control first) or `--per-variant`, and the plan flags of `landing-page test-plan` are optional. Each is refused before any request when out of range |
+| `p202 report bids` | A campaign's target bids from what a customer is worth over their lifetime (`--aff-campaign-id`, required): target and most CPC and cost per customer, payback months, the CPC and CPM per ad platform, each traffic source's CPC against its target, and which figures move the target most (`GET /reports/bids`; Analyze › Target Bids). Every figure is measured from the campaign or defaulted, and each says which; `--model`, `--order-value`, `--gross-margin-pct`, `--monthly-churn-pct`, `--repeat-orders-per-year`, `--horizon-months`, `--payment-fees-pct`, `--refund-rate-pct`, `--fixed-cost-per-customer`, `--conv-rate-pct`, `--close-rate-pct` and `--keep-profit-pct` override one for this answer, and `--current-cpc` the CPC compared. Not enough to work it out (no order value, no leads) is a validation error naming the flags to give |
+| `p202 campaign economics get\|set <campaign_id>` | The figures `report bids` reads for a campaign, saved (`GET`/`PATCH /campaigns/{id}/economics`, Setup's): `set` takes the same flags as `report bids`, `--platform name,ctr_pct[,converts_pct]` (repeat; replaces the list) and `--clear order-value,gross-margin-pct` (or `platforms`, `all`) to go back to measured or default |
+| `p202 report geo` | How sure each location's results are, from `GET /reports/geo` (servers that list `features.report_geo`, 1.9.81 and later): each country, region or city (`--level`, default `country`) with cost or sales, its cost per sale (`--metric cpa`, the default) or return on spend (`--metric roas`) shrunk toward the account's, `estimate_low` to `estimate_high` (10th to 90th percentile), `chance_beats_target`, a `class` (`scale`, `keep`, `early`, `pull`, `exclude`) and the `bid_adjustment` it earns (0.25 is +25%). Below 10 sales in the account every location is `early`; under `--metric roas` a location needs 10 sales of its own to be `scale`. The target is the account's own unless `--target` is given, or break-even where the account spends more than it earns (`model.target_basis`); a bid change stops where the next unit of spend just earns the target; a city row is a city in one region (`region_name`); `--max-increase` (10 to 300, default 50) caps a scale's bid increase. Traffic GeoIP could not place is summed under `unplaced`, not judged. A keep or early location carries a test budget: `call_at`, the total spend by which it is likely called (`call_toward`: `scale` or `pull`), and `stop_at`, the total spend with no more sales at which it is pulled back. `--compare previous` adds each location's `previous_class` from the window before. A table shows the judging columns and a note with the target, the spend to scale and to pull, what the pull and exclude spend bought (with the sales still to come) and would likely have bought at the winners' pace (`totals.move_to_scale`), and how many locations changed class; `--export google-ads\|microsoft-ads\|exclusions\|budget-moves\|all` prints the lists to paste. Nothing is changed on any platform. A server without the report answers 404 and the hint names the upgrade and `report breakdown --breakdown country`. The connector's `report_geo` (listed by `get_more_tools`) is the same |
+| `p202 report fatigue` | Ad fatigue, from `GET /reports/fatigue` (Analyze › Ad Fatigue): each ad's rate over its last 28 days (the latest days counting most) against its launch and against every other ad on the same days, judged on the install's own data. An ad is the spend ledger's (`--by ad`: clicks per impression, sales tied by `ad_id`; the default when imported spend has impressions and no filter is given, and it takes no click filter) or what the click carried (`--by utm_content`, `c1` to `c4`, `text_ad`: sales per click). Each ad gets a `status` (`worn`, also for a rate that stepped down to half or less and stayed there; `over_target` when it is past the target and not falling; `wearing`, `holding`, `rising`, `thin` with too little data, `off` when stopped; `wearing` takes the ad falling on its own two days running), `change_per_week` with `chance_falling` (its own trend, beyond the account's), `crosses_target` (the day its cost per sale crosses `--target`, default the revenue per sale, or with no revenue the average cost per sale plus 20%; `target_basis` says which) and `new_ad_live_by` (`--lead` days before, default 5, at most 60). The window is the 30 days before today unless `--period` or `--time-from` says otherwise; today is left out while its sales come in (`today_left_out`), and a window that starts today is refused. At most 500 ads are read (`truncated`). A table shows the judging columns and a note with what is worn and what the wear cost in the last 7 days. Nothing is changed on any platform. The connector's `report_fatigue` (listed by `get_more_tools`) is the same, with no learning write. The CLI can refit the account model with `--learn` |
+| `p202 report losers` / `report winners` | Breakdown rows to cut (`CUT`: spend with no conversion, or a CPC above break-even) or to scale (`SCALE`: profitable and converting), checked against the attribution report: every row is classified, read 500 a request up to the 5000 with the most clicks. `total_clicks`, `total_leads`, `total_cost`, `total_net` and `avg_cpc` are the breakdown's, as `report breakdown` shows them (only the table rounds); `--payout` adds `payout` and `payout_net` (sales × payout − `total_cost`, what the rows are classified and sorted on) and leaves `total_net` the breakdown's. `--json` always has `truncated`, `true` when the answer covers only those 5000 (a table's note says so). On a server that lists `features.report_waste` (1.9.81 and later), `losers` reads `GET /reports/waste` for the same window, filters, clicks (`--show`, all by default as in the breakdown) and breakdown and adds each row's `sure_over_target` (how sure the waste model is, to 99%, that it loses money) to the row and its `reason`; `--min-sure` (default 90, 0 lists every row) holds back the rows it is less sure of, and a stderr note counts them. A server without the report, a key whose role may not read campaign data, a period the model cannot judge without `--payout` (no recorded revenue to value a conversion, or revenue recorded in more than one currency), or `--max-cpc` (a cost per click the model does not judge) lists the rows without odds and a note says why; `--min-sure` with `--max-cpc` is refused |
+| `p202 report waste` | Wasted spend, from `GET /reports/waste`: each row of `--breakdown` (default `keyword`; `c1` to `c4` or `referer` for placements) judged on the install's own conversions and revenue, late sales included, with `sure_over_target` (the odds its true cost per conversion is above the target, from the row's own traffic alone: a row truly at its target is called 90% sure at most one time in ten), `action` (`cut` for a row none of whose clicks converted, else `bid_down` by `bid_adjust` percent, so a row that converted is on no list that stops its traffic; null within the target), `sure` and a `verdict` (`waste` at 90% sure or more, `watch` at 70%, `winner`, `ok`). Only real clicks are judged unless `--show` says otherwise (the owner's own, filtered and repeat clicks are left out), and a row whose left-out clicks converted is not cut. The target is break-even on recorded revenue unless `--target-roas`, `--payout` or `--target-cpa` (alone) is given. `totals.wasted` adds the overspend of the waste rows only. `--verdict` and `--limit`/`--offset` choose the rows listed; the totals and lists cover every row judged (the 5000 costliest; `truncated` says there were more). No exact negative keyword is offered that would also block a row past that cut, and a truncated search breakdown of more than 100000 rows has no exact list. A table shows the judging columns (`--wide` for all) and a note with the money wasted; `--fixes` prints, per `--platform` (`google`, `meta`, `tiktok`, `microsoft`), the exclusion, negative keyword, pause and bid lists to paste, each with where it goes and what it saves. Nothing is changed on any platform. The connector's `report_waste` (listed by `get_more_tools`) is the same |
+| `p202 report bot-clicks` | Every click in the window (default the last 30 days) scored for bot likelihood, from `GET /reports/bot-clicks`: `--targets US,CA` (the countries you buy traffic for), `--cpc` (for clicks with no cost), `--place-by referer\|c1\|…\|utm_term`, `--platform google\|microsoft\|meta\|tiktok\|other` (default `google`), `--account` (for the review request) and `--limit` (1 to 500, default 50), plus every report filter. The table lists the flagged addresses, costliest likely ones first (`--placements` for the placements), with a stderr note on the likely and suspect clicks and their cost. `--print request\|exclusions\|placement-exclusions` prints the review request, the addresses to exclude or the placements to exclude, one entry a line. Unless narrowed to a traffic source (`--ppc-account-id`), the figures cover every traffic source, and the note says so (on stderr under `--print`, so stdout stays the list). Nothing is sent and nothing is changed on any platform. An older server's 404 names the upgrade. The connector's `report_bot_clicks` (listed by `get_more_tools`) is the same |
+| `p202 report hour-by-day` | Each hour of each weekday judged against a target, from `GET /reports/hour-by-day`, in the account's timezone: `--metric cpa\|roas\|conv_rate\|epc` (default `cpa` with cost, else `conv_rate`), `--target` in the metric's unit (needs `--metric`; default the average), `--max-increase` (percent, default 50) and `--same-every-day`, plus every report filter. The table is the bid adjustment per day and hour (`off` to switch an hour off, blank for no change, `-` for an hour with no cost, or no click-throughs for `conv_rate`, which is not judged, gets no bid and is left out of every paste) with a stderr note on the hours missing the target and switched off; `--wide`, `--fields`, `--csv` and `--ndjson` give the 168 hours with every figure (`chance_worse`, `verdict`, `estimate`, `bid_adjust`). `--paste google\|microsoft\|meta` prints that platform's schedule to paste. Nothing is changed on any platform. A window it cannot judge prints why; with `--paste` that is an error (exit 1, nothing on stdout). So is `--paste` on a window that does not reach every hour of the week (counted from the first click with exposure when the campaign began inside the window, and to the last when it stopped inside it): a schedule from part of the week would switch off the hours it never saw, so the answer has none and the note says which hours were missed. The connector's `report_hour_by_day` (listed by `get_more_tools`) is the same |
 | `p202 report crosstab` | One `--metric` across two dimensions (`--rows`, `--cols`): the `--limit-rows` (default 20) row values with the highest `--metric`, ranked by the server over every row, each with every column value up to 5000. Each cell is the breakdown's figure for that row and column, as the server sent it; `truncated: true` (and a note) when rows or columns were left out |
 | `p202 report timeseries` | Performance over time (`--interval hour\|day\|week\|month`), oldest bucket first, at most 2000 buckets. A series the server cut has `truncated: true` and `limit` in `--json`, and stderr warns with the last bucket returned and a hint to narrow `--time-from`/`--time-to` or use a coarser `--interval`; 2000 buckets from a server that predates the flag get the same warning as "may be missing". `--group-by campaign\|aff_network\|ppc_network\|ppc_account\|landing_page\|country` answers a series per value, each row carrying `group_id` and `group_name` (null for clicks with none, so a period's rows add up to it ungrouped); each group's row counts against the 2000, and a cut leaves out its last period whole |
+| `p202 report pacing` | Where this month's spend lands at today's pace (`GET /reports/pacing`, 1.9.81 and later), from the account's own last 63 days through yesterday, today counting as a day left: spend, conversions and cost per sale so far and at month end with the range that holds 8 times in 10. `--budget` adds the chance the month passes it and the average daily budget to set for the days left, `--target-cpa` the daily spend that keeps the month at that cost per sale (it sets the daily budget where it binds first), `--platform none\|google\|microsoft\|meta` that platform's caps on a day and the month, and `--daily-budget` the one set now, which caps the forecast. Money flags take digits with up to 2 decimals, above zero, and are refused before any request otherwise. Takes the report filters but not `--period`. The table is the figures; stderr says the verdict, the daily budget and its warnings, and the target in words; `--schedule` (needs `--budget`) lists the spend to expect each day left; `--json` the whole answer. A server without the endpoint answers 404, and the hint names the version and `report timeseries --period thismonth --interval day` |
+| `p202 report budget` | Budget returns curves, from `GET /reports/budget-curves`: a curve per traffic source account (`--group-by campaign\|ppc_network` for the others) of what a day's spend brings back in revenue (`--goal conversions`, or conversions when nothing has revenue), each sale on the day its click was bought, late ones included, fitted to the install's own days (the last 42 ending yesterday, or 14 to 90 with `--period` or `--time-from`/`--time-to`). Today's budget (the last 7 days' average, or `--budget` in total) is moved to where the next unit of spend brings most, at most `--step` (default 0.2) of a source's budget a step: each row's `today` is what it spends now, `at_budget` its share of `--budget`, `new` one step when the verdict is `move` (`at_budget` otherwise, and no step goes past 1.5 times its highest day seen), `returns` what other budgets are likely to bring, and `gain` (`gain_low` to `gain_high`) and `chance_better` what one step is likely to add. `verdict` is `move`, `keep`, `not_enough` or `no_spend`; a source with too few days keeps its budget (`state`, `note`, `ready_in_days`). Each source is held to a break-even, `--break-even` (revenue back per dollar, default 1; 2.5 at a 40% margin) or with `--goal conversions` `--max-cpa` (no default): `break_even_spend` is where its next dollar stops paying for itself and `action` is `scale`, `hold` or `cut` to `action_to`: cut only when, even if its returns stay flat, the next dollar very likely brings less than 90% of the break-even, scale only when, even if they fall off fast, it very likely brings more than 110% (`chance_pays` is how sure its fitted curve alone is). `advice` is the one thing to do first: `spend_less`, `move`, `adjust`, `vary_spend` (change `vary_spend_of` by about 20% for a week), `wait`, `needs_max_cpa`, `not_enough`, `keep` or `no_spend`. The 20 costliest sources are planned and `left_out` counts the rest. A table shows what to do with each source in money under plain headers (`--wide` or `--fields` for the server's fields; `--csv` keeps the fields of what to do) and a note with the advice. Nothing is changed on any platform. The connector's `report_budget_curves` is the same |
+| `p202 report late-sales` | Sales still to come for the recent days (`GET /reports/late-sales`, 1.9.81 and later): for each day of `--days` (1-60, default 14, today included, in the account's days) the sales seen, the sales expected once its clicks have had `--horizon` days (3-120, default 30) to convert, a 10th-90th percentile range (`sales_low`, `sales_high`), and cost per sale and ROI both as seen and as expected. Each traffic source's delay is measured over the `--history` days (7-365, default 90) before the horizon; a source with few sales leans on the account's delay and the account's on `--fallback-curve fast\|days\|trial\|long`, and each curve's `basis` says which (`measured`, `blended`, `account`, `preset`). Takes the report filters but not `--period`. The table is a row per day then Total; `--by-source` a row per traffic source with its delay; `--json` the whole answer. Stderr notes a delay with nothing measured, measured sales later than the horizon, and an estimate not known yet: with no older clicks to measure a rate on and clicks too young to measure their own, the expected figures are empty (`estimate_known` false), never 0. No row expects more sales than it has clicks. A server without the endpoint answers 404, and the hint names the version and `report timeseries --group-by ppc_network` |
+| `p202 autopilot suggest` | Next week's moves per traffic source account, for any ad network, from the reports, the spend ledger and the conversion ledger; it changes nothing and calls no AI (see [Autopilot](#autopilot-suggest-next-weeks-moves)) |
 | `p202 report breakeven\|losers\|winners` | Each breakdown row priced against a break-even CPC: `--max-cpc`, or a payout × the row's conversions per click, the payout being `--payout` (losers and winners) or that of the campaign `--aff-campaign-id` names, read from `GET /reports/payout` where the server lists `features.report_payout` (1.9.81 and later), so a Campaign optimizer, which has campaign data but not Setup, runs these and `campaign optimize`; an older server answers it only from the Setup record (`GET /campaigns/{id}`), and the refusal's hint names the upgrade and `--payout`. A campaign payout that cannot be read (a 5xx, a refused key or role, no such campaign, an unreachable server, an answer without `aff_campaign_payout`) fails the command with its category, exit code and hint before any row is read; it never reads as 0. Rows JSON cannot carry (a figure too large to compute with) fail the command, exit 4, with nothing printed |
 | `p202 attribution model list` | List attribution models |
 | `p202 attribution export create` | Queue a multi-touch export: every group of a breakdown as CSV, now or at `--run-at`, optionally POSTed to an https `--webhook-url` (signed; public addresses only, pinned, no redirects). `export list`, `get`, `download <id> --output file`, `retry`, `delete` |
@@ -194,7 +218,7 @@ PurLink goal events are separate per-offer subjects. Use `p202 goal outcomes ID 
 | `p202 app integrity status <registration-id>` | Play Integrity for an Android app: its mode, its service account (never the key), verdict counts and today's decodes. `app integrity credential set <id> --file key.json` sets or rotates the service account (read from a file or stdin, never a flag value; refused under `--staged`); `app integrity credential clear <id>` deletes it (confirms unless `--force`; refused while the mode is observe or require, or while installs still wait for a verdict). The mode is `app update <id> --integrity-mode off\|observe\|require --integrity-cloud-project-number N`; observe and require need both the credential and the project number, which can be replaced but not cleared |
 | `p202 app schema <registration-id>` | Show the app's schema document exactly as devices fetch it (`app rotate-token <id>` replaces the app token) |
 | `p202 app verify` | Verify a postback's Apple signature — SKAdNetwork, or AdAttributionKit when the body carries a `jws-string` (stores nothing). Reads the postback from `--file <path>`, or from piped stdin when `--file` is omitted or given as `-`; with neither (stdin still a terminal) it fails naming both forms instead of blocking on a read that never returns |
-| `p202 ltv summary` | Customer lifetime value reads: `summary`, `customers [id]` (`--search`, `--segment repeat\|subscribers\|at_risk`, `--all` pages at 500), `breakdown`, `predict`, `cohorts --months 1-24`, `products`, `mrr`, `subscriptions`, `companies`, `abm`, `engagement <customer-id>`. `--cf key=value`, `--cf key.min=N`, `--cf key.max=N` (at most 3) filter summary, customers, breakdown and predict by custom field |
+| `p202 ltv summary` | Customer lifetime value reads: `summary`, `customers [id]` (`--search`, `--segment repeat\|subscribers\|at_risk`, `--all` pages at 500), `breakdown`, `predict`, `payback` (payback months and LTV:CAC per traffic source with likely ranges and a verdict; `--gross-margin-pct N`, else the margin saved on Analyze › Payback, `--by ppc_network\|ppc_account\|campaign`, `--other-spend`, `--horizon-months`), `cohorts --months 1-24`, `curves` (retention and lifetime value by first-payment month, with ranges; `--by cohort\|ppc_network\|ppc_account\|campaign`, `--months 2-60`, `--gross-margin-pct`, `--discount-rate-pct`), `products`, `mrr`, `subscriptions`, `companies`, `abm`, `engagement <customer-id>`. `--cf key=value`, `--cf key.min=N`, `--cf key.max=N` (at most 3) filter summary, customers, breakdown and predict by custom field |
 | `p202 ltv customer upsert` | Customer records: `upsert` (`--customer-ref` creates or finds, `--customer-id` updates), `update <id>`, `merge <target> --from <source>` (asks; `--force`), `erase <id>` (GDPR erasure: personal data, aliases and field values go, revenue stays; `--dry-run` lists both, asks otherwise), `alias add <id> --type --value`, `alias remove <id> <alias-id>`. Record flags `--first-name … --country`, `--field key=value`, `--alias type=value`; a flag given `""` clears that field, one not given is left alone |
 | `p202 ltv company create` | Company (ABM account) writes: `create --name [--domain]` (409 names the one that exists), `update <id> [--name] [--domain ""]`, `merge <target> --from <source>`, `delete <id>` (refused while customers are attached; `--dry-run` says why under `refused`) |
 | `p202 ltv revenue record` | Ingest from other systems: `revenue record` (`--amount`, `--event-type purchase\|one_time\|refund\|chargeback\|adjustment`, `--item`/`--items-file`, `--idempotency-key`), `engagement-event record --event` (ABM events, not `p202 event send`), `subscription upsert --external-sub-id --amount` and `subscription event <external-sub-id> --type renewal\|cancel\|refund`, `product upsert`, `next-offer impression <customer-id> [--campaign-id]`. Each names its customer with `--customer-id` or `--customer-ref`. An `--idempotency-key` (a subscription event's `--transaction-id`) replays only the request it recorded: a different one under it is exit 1 naming the key and what differs |
@@ -205,6 +229,7 @@ PurLink goal events are separate per-offer subjects. Use `p202 goal outcomes ID 
 | `p202 analytics` | Grouped performance analytics shorthand |
 | `p202 user list` | List users |
 | `p202 change list` | Review staged writes awaiting approval |
+| `p202 agent-guard show` | The AI agent limits (Account › AI agent limits, `GET /agent-guard`): on or off, which keys they hold, dry run or enforce, the caps and steps, the kill switch, and spend today and this month against the caps. `set` reads the limits and saves them whole with only what its flags change: `--enabled 0\|1`, `--applies-to ai_connections\|api_keys`, `--mode dry_run\|enforce`, `--currency`, the caps (`--daily-cap`, `--monthly-cap`, `--campaign-cap`), steps (`--max-budget-step`, `--max-bid-step` in percent, `--max-changes`, `--cooldown-hours`), approval (`--ask-over`, `--ask-new-spend 0\|1`), kill switch (`--target-cpa`, `--cpa-multiple`, `--kill-hours`, `--min-spend`, `--roas-floor`), `--spike-multiple`, or a whole policy from `--policy-file` (`-` for stdin); a value that is not a plain number is refused before any request. `kill` and `reset` turn the kill switch on and off. `log [--limit 1-500] [--before <id>]` lists the decisions, newest first, with why, and notes the next `--before`. `check --tool <name> [--args '{…}'] [--budgets '{"id":amount}'] [--bids …] [--paused-budgets …] [--will-run]` asks what the limits decide before a change made outside Prosper202, such as an ad platform's own budget tool; nothing is called on the platform. Under a daily, monthly or per-campaign cap, `--budgets` and `--paused-budgets` list every running and paused campaign, or a call that raises or turns on spend asks. Saving and the kill switch need `access_to_personal_settings`, and a key the limits hold is refused. The connector's `agent_guard_show` and `agent_guard_check` (listed by `get_more_tools`) are the same |
 | `p202 eval run` | Run behavioral evals against an agent driving this instance |
 | `p202 system health` | Health check, plus a TLS certificate check of an https base URL made first, on its own connection (verified handshake, no HTTP request). Adds `tls_status` (`ok`, `expiring` within `--cert-warn-days` (default 21), `expired`, `hostname_mismatch`, `unknown_authority`, `invalid`, `unreachable`; `not_used` for http), `tls_not_after`, `tls_days_left`, `tls_issuer` and `tls_detail`. Exits 5 with the health object on stdout when `tls_status` is not `ok`/`not_used`; an expired certificate is reported as expired with a `certbot renew` hint, not as the network error the API call then hits |
 | `p202 system info` | Account › Settings for this install: code and database versions (`database_upgrade_needed`), PHP and MySQL versions, memcache, PHP limits, clicks recorded, database size, cron last ran, DataEngine progress, and the GeoIP database (`geoip_database`: `state` current, stale, missing or unreadable, `built_on`, `age_days`) with its refresh (`geoip_refresh`: whether the MaxMind credentials are stored, never them, and how the last run ended). `system login-log [--limit 1-500] [--status passed\|failed\|not_completed]` lists sign-in attempts (user name, time, IP, status: `not_completed` is a right password a database failure stopped, which the sign-in throttle does not count). `system integrations` prints the ClickBank/JVZoo/Zaxaa/Slack/PayKickstart notification URLs and whether each secret is stored (JVZoo has two, `jvzoo` for an affiliate's Affiliate IPN and `jvzoo_vendor` for a product's JVZIPN URL; PayKickstart's `keys_stored` counts its IPN secret keys). `system metrics` prints sync counters, the job queue and alerts. Admin and a role with `access_to_settings` (`access_to_api_integrations` for integrations); a non-admin key exits 2 with a hint naming the role |
@@ -349,7 +374,7 @@ the other; rows rank by the absolute change in clicks (`--sort clicks_per_day` f
 Both windows' bounds and lengths go to stderr and to `meta` under `--json`.
 
 ```bash
-p202 analytics --group-by country --split-at 2026-09-04 --sort clicks_per_day --limit 10
+p202 analytics --group-by country --split-at "$(($(date -u +%s) - 30 * 86400))" --sort clicks_per_day --limit 10
 ```
 
 ## Forecasting
@@ -388,6 +413,88 @@ Key behaviors, each detailed in the guide:
   `--anomaly-cycles`).
 - **`--events` / `--event-tag`** fold in stored
   [forecast events](../api/18-forecast-events.md) (day interval only).
+
+## Autopilot (Suggest Next Week's Moves)
+
+`p202 autopilot suggest` (MCP tool `autopilot_suggest`) reads the last
+`--weeks` whole weeks (4 by default, 2 to 12, ending yesterday in the
+account's timezone or on `--end`) for each traffic source account with clicks,
+the ones with the most cost first (`--max-sources`, 10 by default, up to 15;
+`--ppc-network-id` narrows them to one traffic source, `--aff-campaign-id` to
+one campaign's clicks). It is the Beat the AI autopilot's model
+(`autopilot-1.0`) on your data, for you or your own Claude to review: it reads
+only, never calls an AI, and the same data, window and `--seed` give the same
+answer.
+
+```bash
+p202 autopilot suggest
+p202 autopilot suggest --ppc-network-id 3 --weeks 6
+p202 autopilot suggest --dims country,device_type,keyword --weekly-budget 2500 --json
+```
+
+Each move in `data` has a `kind`, its amount (`from`, `to`), `chance_of_gain`,
+`expected_weekly_gain`, the `roi` the model expects, and `evidence` (clicks,
+sales, cost, revenue, bot share), with `where` it is made:
+
+- **raise, cut, keep, pause, restart**: a weekly budget. `from` is last
+  week's spend, since Prosper202 does not see the ad platform's budgets. The
+  budgets share `--weekly-budget` (by default, last week's spend on the sources
+  it plans; a skipped source keeps its own; at least 100, the minimum budget)
+  and move in `--step` amounts (25 by default, at most 100) from where each
+  source starts, and add up to `weekly_planned`, never more than the pool. A
+  source the model would move less than one step from a live week of $100 or
+  more is kept there. A source that is profitable with high probability is
+  never paused or cut to feed another: it keeps last week's budget (a cut that
+  pays for itself on its own, as its price per click falls, is still
+  suggested), unless `--weekly-budget` is under what those sources spent last
+  week. With no `--weekly-budget`, or one no larger than last week's spend,
+  every raise is paid for by another source, so a kept source's reason says
+  when a larger weekly budget would let the plan raise it.
+  A cut or pause that loses money on its own says why in its reason: it fits
+  a `--weekly-budget` under last week's spend, or it pays for a raise, and
+  then `paired_with` lists the sources raised; a cut is paired with a raise
+  only when the two together gain with at least an 80% chance. Its
+  `chance_of_gain` and `expected_weekly_gain` stay its own, as on every move,
+  and `pair_chance_of_gain` and `pair_expected_weekly_gain` are the cut with
+  its share of those raises; make the two together.
+- **block, bid_up**: a segment of one of the `--dims` (country, device_type,
+  browser, hour and weekday by default; at most 6). Prosper202 does not see
+  the platform's targeting or bids, so these assume nothing is excluded or bid
+  up now. The rows past the first 15 of a dimension are summed as one row that
+  is never moved.
+- **pick_page, split_test**: the source's two landing pages with the most
+  clicks. Other pages are not compared and keep their traffic: a pick's
+  `from` and `to` are the winner's share of all the source's page clicks. On pages that run Maxx's snippet the test is a Maxx experiment
+  (`p202 maxx experiment`), and Maxx picks the page for each visitor. Without
+  Maxx, a pick is a rotator's weights when a Prosper202 rotator splits the
+  pages (`p202 rotator set-rules`, or staged with `p202 --staged`), otherwise
+  the ads' landing pages. `learned.share_of_sales_landed_by_day` says how long
+  a Maxx experiment's `--attribution-window-hours` must be to count most late
+  sales: entry a is the share of a day's clicks' sales in by the end of the
+  a-th calendar day after it, in the account's timezone, up to day 30, when
+  every sale is taken as in.
+
+The guardrails: at most 2x a source's weekly budget (a source that spent under
+$50 can still be raised to $100, the least a source runs on), a paused source
+restarts at $300 a week at most, no new budget under $100 (a source that ran
+under $100 and is profitable with high probability may be kept where it was
+when the budget has no room to raise it to $100), and at most 2 exclusions
+and 2 bid-ups per source a week. A source the plan pauses gets no segment or
+page move. `skipped` lists the accounts with no recorded cost or no sale value
+to plan with, each with why, and `not_modelled` the spend the plan leaves out,
+each with `why`: clicks that name no traffic source account, an account with
+cost and no clicks, and the accounts past `--max-sources`. A segment row past
+the bot clicks read (the 30 with the most) is given its source's bot share,
+held to the fewest bot clicks read, and `notes` says so. `learned` is the model: how late sales come (learned from the
+conversion ledger's payable sales of the window's clicks, by the account's
+calendar days, every traffic source together, since a conversion does not
+name its account; the latest days are read as of now, so a sale still to come
+for yesterday's clicks is counted as expected; a key without the conversions
+scope gets the generic curve, and `notes` says so), how a source's price per click
+rises with its spend, and the value of a sale (each account's revenue per sale,
+shrunk toward the account's; `--payout` sets it). Reversed sales are counted as
+the reports count them. Budget staging is not part of it: budgets live on the
+ad platform.
 
 ## Bulk Operations
 
@@ -605,6 +712,122 @@ update`), a sync that is off, another currency, a request OpenAI refused
 ledger refused (`spend`). A run that stops at its budget or leaves a row out
 says "Not complete"; the next run goes on.
 
+## Review Plans
+
+`p202 review-plan` keeps the plans of which reports to check, how often, and
+the point at which a row is worth acting on: a CPA past the target times the
+cut multiple (1.5 unless the check says otherwise), or for the checks that
+also scale, one well inside it. The hourly cron runs each check when it is
+due and records what it found; `run` runs them now. The same plans are on
+Analyze › Review Plans ([Review Plans API](../api/32-review-plans.md)).
+
+```bash
+p202 review-plan suggest --target 40 --from-data --problems waste,pacing
+p202 review-plan suggest --target 40 --from-data --save --name "Monday review"
+p202 review-plan create --name "Monday review" --target-mode cpa --target 40 \
+  --monthly-budget 12000 --check wasted_spend:weekly --check pacing:weekly
+p202 review-plan update 3 --target 35 --check countries:monthly --remove-check pacing
+p202 review-plan run 3                     # every check now, or --check-id 11
+p202 review-plan runs 3 --limit 5
+p202 review-plan delete 3 --dry-run        # what would go: its checks and runs
+```
+
+`suggest` ranks the checks for your answers (`--from-data` reads the budget,
+sales and order value you leave out from the last 30 days) and `--save` saves
+its plan; without `--target` there is nothing to save. `--check` takes
+`<check>:<cadence>`, the cadences being `weekly`, `monthly`, `quarterly`,
+`half`, `once` and `launch`. On `update` it adds a check or changes the
+cadence of one the plan has, keeping its runs. A check's own settings
+(`lookback_days`, `cut_multiple`, `min_cost` and the rest) go in `--plan` or
+`--file`, the whole plan as JSON; on `create` the quick flags are applied on
+top of it, and on `update` it replaces the plan, so a check left out of it
+is deleted with its runs. `delete` asks first (`--force` skips it).
+
+## Learned Settings
+
+`p202 learning` shows what Prosper202 learned from the account's own data:
+each setting that can be learned, per subject (the account, a traffic
+source, a campaign...), the value used now and why. A learned value replaces
+the expert default only where it did better on the account's past results;
+otherwise the expert default stays. The hourly cron checks each setting
+weekly. The same list is on My Account › What Prosper202 Learned
+([Learning API](../api/33-learning.md)).
+
+```bash
+p202 learning list
+p202 learning refresh                       # every setting now, for up to 25 seconds
+p202 learning refresh --key <key> --subject ppc_network:3
+p202 learning hold --key <key> --subject ppc_network:3
+p202 learning release --key <key> --subject ppc_network:3
+```
+
+`--subject` takes `account` (the default for `hold` and `release`) or
+`<kind>:<id>` with a kind of `ppc_network`, `ppc_account`, `aff_campaign` or
+`landing_page`. `hold` keeps the expert default until `release`, which learns
+that setting again at once. A refresh that meets another run learning for the
+account answers 409; try again in a minute. None of them takes `--staged`.
+
+## Maxx (Landing Page Optimizer)
+
+`p202 maxx` runs Maxx tests from the command line: the sites Maxx serves and
+the experiments that test a landing page's sections against each other. It
+goes through the install (`/api/v3/maxx`, [Maxx API](../api/31-maxx.md)),
+which asks Maxx with the install's Prosper202 customer API key, so Maxx
+Starter reads, and Maxx Pro, Scale, Agency and Prosper202 Pro also create,
+edit and publish.
+
+```bash
+p202 maxx site list
+p202 maxx site create --name "Docs" --primary-domain example.com --allowed-origin https://example.com
+p202 maxx site connect p202_abcdefgh1234        # this install's conversions reach Maxx
+p202 maxx experiment create --site-key p202_abcdefgh1234 --name "Banner position" \
+  --url-rules '[{"type":"prefix","value":"https://example.com/docs"}]' \
+  --sections "$(cat sections.json)" --goal '{"type":"conversion"}' --dry-run
+p202 maxx experiment get exp_abcdefgh1234       # shows its version
+p202 maxx experiment publish exp_abcdefgh1234 --expected-version 3
+p202 maxx experiment stats exp_abcdefgh1234 --days 14
+p202 maxx experiment sources exp_abcdefgh1234 --days 14   # by traffic source account
+p202 maxx experiment test-plan exp_abcdefgh1234 --section headline --mde 10
+p202 maxx experiment pause exp_abcdefgh1234
+```
+
+Every write takes `--dry-run`, which says what would be sent and sends
+nothing. `update`, `set-sections`, `set-goal` and `publish` need
+`--expected-version`, the version `get` shows: when someone changed the
+experiment since, the command exits 1 naming the current version and what
+changed. `update --clear-segments` ends segmentation. `delete` asks first
+(`--force` skips it). `edit-link` answers a short-lived link to Maxx's visual
+editor for a person to open. A write whose answer was lost after it was sent
+exits 4 saying it may have been made: look before running it again.
+
+## Media Buyer Skills
+
+`p202 skill` hands an AI assistant four media buying jobs as skills: an ad
+account audit, a weekly performance review, a search terms cleanup and a
+creative fatigue check. Each is a `SKILL.md` the server writes for your
+settings ([Reports API](../api/11-reports.md#media-buyer-skills)); the
+assistant then reads your figures itself with the report tools.
+
+```bash
+p202 skill list
+p202 skill show search-terms-cleanup --business leads --target 40 --markdown
+p202 skill install --business store --target 3        # every skill, into ~/.claude/skills
+p202 skill install weekly-performance-review --project --week-start sun
+p202 skill check ./my-skill                           # a SKILL.md you wrote or changed
+```
+
+The settings are `--business` (leads, store, saas, app), `--target`,
+`--currency`, `--conversion`, `--late-days` and `--week-start` (mon, sun);
+only those given are sent. `install` writes `<folder>/<skill>/SKILL.md` into
+`~/.claude/skills`, `.claude/skills` here with `--project`, or `--dir`. It
+reads every skill before writing any, and a `SKILL.md` already there with
+other text stops the install with nothing written (exit 1) unless `--force`
+is given; its answer says of each skill `written`, `unchanged` or
+`replaced`. `check` exits 1 listing each problem the check finds, so
+`p202 skill check ./my-skill && …` stops at a `SKILL.md` that fails. Given a
+folder it also checks that the skill's name is the folder's; given a file, it
+checks the name against `--folder` when that is set. For claude.ai, download the ZIPs from My Account › AI Skills.
+
 ## Config Defaults
 
 Set per-profile defaults for frequently used flags.
@@ -641,7 +864,7 @@ Claude Desktop and Cursor take the same command in their MCP settings:
   so do not set the app to always allow the delete tools; deleting a tracker
   stops its links. Each delete tool takes `dry_run: true` for a preview.
 - Traffic sources, their accounts and categories have update and delete
-  tools too (`ppc_network_update`, `ppc_account_update`, `aff_network_update`
+  tools too (`ppc_network_update`, `ppc_account_update`, `category_update`
   and their `_delete`s), so "rename Google Ads - Main to Main" renames the
   source rather than making a second one. A delete removes that one record,
   as its Setup page does: a traffic source's accounts and a category's
@@ -668,7 +891,10 @@ Claude Desktop and Cursor take the same command in their MCP settings:
   or was withheld, and a test fire; the test fire cannot be proposed, so it
   is not offered with `--staged`, nor with `--read-only`, and it does not
   take `--real`, which sends an event the platform counts),
-  `ad_connection_list` and `ad_connection_check` (Setup › Destinations ›
+  `destination_check_payload` and `destination_hash_match` (what Meta,
+  TikTok, Google or LinkedIn would refuse in a conversions API payload, and
+  which platform's clean-up gives a hash; the install answers, and nothing
+  is stored or sent to a platform), `ad_connection_list` and `ad_connection_check` (Setup › Destinations ›
   ChatGPT Ads: each connected ad account, and a fresh read of it from
   OpenAI; the check is not offered with `--staged`), `ad_campaign_list`,
   `ad_campaign_pause`, `ad_campaign_activate` and `ad_campaign_spend` (its
@@ -690,6 +916,18 @@ Claude Desktop and Cursor take the same command in their MCP settings:
   `staged_excludes` (the ones `--staged` does not offer), `hosted_omits`
   (arguments the hosted server leaves out) and `words` (the words each tool
   is found by).
+- The `maxx_*` tools (deferred: `get_more_tools` finds them by "landing page
+  test", "a/b test", "maxx" and the like) run Maxx from the install, as
+  `p202 maxx` does: `maxx_site_list`, `_create`, `_seen`, `_rotate_ingest`,
+  `_revoke`, `_connect`, and `maxx_experiment_list`, `_get`, `_create`,
+  `_update`, `_set_sections`, `_set_goal`, `_publish`, `_pause`,
+  `_archive`, `_delete`, `_changes`, `_stats`, `_insights`, `_live` and
+  `_edit_link`. Every write takes `dry_run: true`, and every write but
+  `maxx_experiment_edit_link` can be proposed with `--staged`. The hosted
+  server offers them too, to connections approved with the `maxx` area
+  (connect again if yours was approved before 1.9.81). Tracking202 also
+  runs a Maxx-only MCP server on Maxx itself; both reach the same sites and
+  experiments.
 - With `--staged`, a write returns a change id and changes nothing; you apply
   it with `p202 change apply <id>`. The assistant is not offered the apply and
   discard tools.
@@ -700,6 +938,10 @@ Claude Desktop and Cursor take the same command in their MCP settings:
   is added, changed, moved or removed by sending the set without or with it,
   and an empty list removes every rule (servers from 1.9.81).
   `dry_run: true` answers what would change.
+- The category tools were `aff_network_list`, `_create`, `_update` and
+  `_delete` before 1.9.81. A call by the older name runs the `category_` tool,
+  and `p202 mcp tools` lists the pairs under `renamed`; a later version drops
+  the older names.
 - `p202 mcp tools` lists the tools as JSON. `p202 mcp call <tool> --input
   '<json>'` runs one as the app would (`--input -` reads the JSON from stdin).
 - An error comes back as the same JSON envelope as below, naming CLI flags
@@ -708,7 +950,11 @@ Claude Desktop and Cursor take the same command in their MCP settings:
 For claude.ai and other hosted AI apps, Tracking202 runs an MCP server at
 `https://mcp.tracking202.com/mcp`. You add that address as a connector, then
 sign in and approve the connection on your own install (Prosper202 1.9.78 or
-later, on https), choosing read only, propose changes, or read and change. The
+later, on https), choosing read only, propose changes, or read and change. Under Advanced,
+"Also read my customers' records" (off unless ticked, from 1.9.81) lets it read
+Customer LTV too, which carries each customer's name, email, phone and
+address; without it, it still reads payback and LTV:CAC per traffic source
+(`ltv_payback`). The
 connection is an API key labelled `AI: <app> via mcp.tracking202.com` in
 My Account › Personal Settings › API keys; remove it there to disconnect. Your install approves it with
 an active free ClickServer licence (your my.tracking202.com key, confirmed by Tracking202; no paid subscription), as the CLI needs; the hosted connector needs the same active free licence, and no paid subscription. The key keeps the access it was approved with: when a later version lets a connection do

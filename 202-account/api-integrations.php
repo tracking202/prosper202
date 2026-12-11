@@ -159,20 +159,18 @@ function apiint_dni_id(mixed $value): ?int
 }
 
 /**
- * rtr.php caches the Landing Page Optimizer t202ctx prefs (lpo_status, lpo_bridge_config,
- * lpo_ctx_kw) for 3 minutes under md5(<exact SELECT> . systemHash()). Any
- * pref change that alters minting behavior (keyword privacy opt-out, connect/
- * disconnect) must drop that key so live redirects pick the change up
- * immediately, not at TTL expiry (review finding). Keep the SELECT byte-
- * identical to rtr.php's.
+ * The t202ctx minters (rtr.php, the landing page script) cache the Landing
+ * Page Optimizer prefs (lpo_status, lpo_bridge_config, lpo_ctx_kw) for 3
+ * minutes under ClickContext::prefCacheKey(). Any pref change that alters
+ * minting behavior (keyword privacy opt-out, connect/disconnect) must drop
+ * that key so live clicks pick the change up immediately, not at TTL expiry.
  */
 function lpo_ctx_pref_cache_bust($userId)
 {
 	if (empty($GLOBALS['memcacheWorking']) || empty($GLOBALS['memcache'])) {
 		return;
 	}
-	$sql = "SELECT lpo_status, lpo_bridge_config, lpo_ctx_kw FROM 202_users_pref WHERE user_id='" . (int) $userId . "'";
-	$GLOBALS['memcache']->delete(md5($sql . systemHash()));
+	$GLOBALS['memcache']->delete(\Prosper202\Lpo\ClickContext::prefCacheKey((int) $userId));
 }
 $mysql['add_dni'] = $db->real_escape_string((string)($_GET['add_dni_network'] ?? ''));
 $slack = false;
@@ -756,7 +754,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 			p202_account_flash('bad', 'The network could not be removed; try again.');
 		} elseif ($db->affected_rows > 0) {
 			// Only the network this user owned: the classic query retired
-			// the affiliate network of whatever id it was handed.
+			// the category of whatever id it was handed.
 			$sql = "UPDATE 202_aff_networks SET aff_network_deleted = '1', aff_network_time = '" . time() . "' WHERE dni_network_id = '" . $mysql['deleteDniNetworkId'] . "' AND user_id = '" . $mysql['user_id'] . "'";
 			if (_mysqli_query($db, $sql)) {
 				p202_account_flash('ok', 'The network is removed. Its offers stay in your campaigns; they stop updating.');
@@ -1012,7 +1010,7 @@ template_top('API Integrations');
 	<div class="p202-page-header__icon"><i class="bi bi-plug"></i></div>
 	<div class="p202-page-header__text">
 		<h1 class="p202-page-header__title">API integrations</h1>
-		<p class="p202-page-header__desc">Connect Prosper202 to your affiliate networks and tools. Everything here is optional; connect only what you use.</p>
+		<p class="p202-page-header__desc">Connect Prosper202 to your ad networks, partners and tools. Everything here is optional; connect only what you use.</p>
 	</div>
 </div>
 
@@ -1176,7 +1174,7 @@ template_top('API Integrations');
 				<?php } ?>
 			</div>
 			<div class="p202-panel__body">
-				<p class="text-secondary">Search, apply to and set up offers from your affiliate networks without leaving Prosper202.</p>
+				<p class="text-secondary">Search, apply to and set up offers from your partner networks without leaving Prosper202.</p>
 				<?php
 				foreach (['dni_network', 'dni_network_auth'] as $dniErrorKey) {
 					if (isset($error[$dniErrorKey])) {

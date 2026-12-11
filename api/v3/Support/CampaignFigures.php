@@ -24,6 +24,42 @@ final class CampaignFigures
         'total_clicks', 'total_click_throughs', 'total_leads', 'total_income', 'total_cost', 'total_net',
     ];
 
+    /**
+     * A split test's absolute figures (SplitTestsController): each
+     * version's visitors, conversions and revenue, and the counts read from
+     * them. The chances, lifts, rates and revenue per visitor stay, as a
+     * report's ratios do, once the test has the conversions a call waits
+     * for (SplitTestAnalysis::masked()).
+     */
+    public const array SPLIT_TEST = [
+        'visitors', 'conversions', 'revenue', 'revenue_squares', 'expected_visitors', 'clicks_outside_test',
+        'visitors_needed_per_version', 'visitors_needed_per_version_for_mde', 'more_visitors', 'more_visitors_for_mde', 'more_visitors_to_call',
+        'visitors_per_day',
+    ];
+
+    /**
+     * A price test's absolute figures (PriceTestsController): each
+     * version's visitors, buyers, refunds and money, the traffic they came
+     * in, the traffic still needed and the loss a month that traffic puts a
+     * price at. The prices, rates, chances and revenue per visitor stay.
+     */
+    public const array PRICE_TEST = [
+        'visitors', 'buyers', 'revenue', 'refunds', 'refunded', 'more_visitors', 'more_visitors_per_price',
+        'visitors_per_day', 'monthly_visitors', 'loss_per_month',
+    ];
+
+    /**
+     * GET /reports/late-sales's counts and money beside the report's: the
+     * sales seen, to come and expected, the range, the income expected, and
+     * the sales and clicks its delay curves and rates were measured on, and
+     * a curve's own weight, sales / (sales + 20), which gives its sales back.
+     * The ratios (cost per sale, ROI, share arrived, sales per click) stay.
+     */
+    public const array LATE_SALES = [
+        'sales_seen', 'sales_to_come', 'sales_expected', 'sales_low', 'sales_high', 'income_expected',
+        'sales_measured', 'sales_after_horizon', 'history_clicks', 'own_weight',
+    ];
+
     /** GET /reports/payout's money: the campaign's default payout. */
     public const array PAYOUT = ['aff_campaign_payout'];
 

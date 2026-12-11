@@ -8,7 +8,7 @@ use PHPUnit\Framework\TestCase;
 use Tests\Support\SourceScan;
 
 /**
- * K3QP: nothing sends the network tag. Adding an affiliate network, a DNI
+ * K3QP: nothing sends the network tag. Adding a category, a DNI
  * network or a traffic source posted its name and the install hash to
  * my.tracking202.com/api/v2/tag/user/{hash}/{type}, with no timeout and the
  * curl error echoed into the page; its only effects were an Intercom tag

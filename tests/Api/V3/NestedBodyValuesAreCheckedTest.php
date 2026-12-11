@@ -81,6 +81,16 @@ final class NestedBodyValuesAreCheckedTest extends TestCase
      * contain the text).
      */
     private const REGISTERED = [
+        'CategoryAliases::body' => [
+            'rows' => [
+                'why' => 'Not a read: index.php renames each bulk row\'s category keys to the stored names and '
+                    . 'hands the rows on whole to Controller::bulkUpsert(), whose create() and update() refuse '
+                    . 'each row\'s unknown keys. A rows value that is not a list is left as sent for it to refuse.',
+                'contains' => [
+                    'CategoryAliases::body' => "\$payload['rows'] = self::rows(\$payload['rows'], \$keys, 'rows');",
+                ],
+            ],
+        ],
         'MysqlCustomerCrmRepository::upsert' => [
             'aliases' => [
                 'why' => 'The repository behind POST /ltv/customers and PATCH /ltv/customers/{id}; both check '
@@ -115,11 +125,41 @@ final class NestedBodyValuesAreCheckedTest extends TestCase
                 'calls' => 'upsert',
             ],
         ],
+        'MaxxController::replacePart' => [
+            'goal' => [
+                'why' => 'Free-form by design here: Maxx\'s own schema, forwarded whole to Maxx, which checks every key and value and refuses one by field (a 422 naming it, MaxxController::refusal()). This only refuses what is not an object.',
+                'contains' => ['MaxxController::refusal' => 'self::FIELD_CODES[$code] ?? \'body\''],
+            ],
+        ],
+        'MaxxController::experimentFieldErrors' => [
+            'goal' => [
+                'why' => 'Free-form by design here: Maxx\'s own schema, forwarded whole to Maxx, which checks every key and value and refuses one by field (a 422 naming it, MaxxController::refusal()). This only refuses what is not an object.',
+                'contains' => ['MaxxController::refusal' => 'self::FIELD_CODES[$code] ?? \'body\''],
+            ],
+            'segments' => [
+                'why' => 'Free-form by design here: Maxx\'s own schema, forwarded whole to Maxx, which checks every key and value and refuses one by field (a 422 naming it, MaxxController::refusal()). This only refuses what is not an object.',
+                'contains' => ['MaxxController::refusal' => 'self::FIELD_CODES[$code] ?? \'body\''],
+            ],
+        ],
         'LtvController::createIntegration' => [
             'config' => [
                 'why' => 'Free-form by design: the provider\'s own settings, stored as sent and read by nothing '
                     . 'here, so no key is refused. It must be an object, which this handler checks.',
                 'contains' => ['LtvController::createIntegration' => 'array_is_list($payload[\'config\'])'],
+            ],
+        ],
+        'AgentGuardController::put' => [
+            'policy' => [
+                'why' => 'Checked whole by Policy::errors(), which refuses every unknown key and every value that is '
+                    . 'not its type by its place in the body (policy.caps.daily_spend), before anything reads it.',
+                'contains' => ['AgentGuardController::put' => '$errors += Policy::errors($payload[\'policy\']);'],
+            ],
+        ],
+        'AgentGuardController::check' => [
+            'args' => [
+                'why' => 'Free-form by design: the arguments of a tool an agent runs elsewhere, under the names that '
+                    . 'tool gives them; the policy names the ones the limits read. It must be an object, which this handler checks.',
+                'contains' => ['AgentGuardController::check' => '!is_array($args) || ($args !== [] && array_is_list($args))'],
             ],
         ],
         'RotatorsController::ruleParts' => [

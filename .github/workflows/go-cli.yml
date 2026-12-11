@@ -32,6 +32,7 @@ on:
       - '202-config/Database/Tables/MiscTables.php'
       - 'tests/fixtures/rotator-criterion-values.json'
       - 'documentation/tools--resources/999-common-network-subid-parameters.md'
+      - '202-config/Skills/skills.json'
   pull_request:
     paths:
       - 'go-cli/**'
@@ -54,6 +55,7 @@ on:
       - '202-config/Database/Tables/MiscTables.php'
       - 'tests/fixtures/rotator-criterion-values.json'
       - 'documentation/tools--resources/999-common-network-subid-parameters.md'
+      - '202-config/Skills/skills.json'
 
 # A new push to a pull request cancels that PR's older run, which no longer
 # describes its head and would hold runners the newer run is queued for.

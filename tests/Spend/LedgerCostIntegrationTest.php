@@ -266,6 +266,9 @@ final class LedgerCostIntegrationTest extends TestCase
         }
         self::assertEqualsWithDelta(5.0, $all['groups']['totals']['total_cost'], 1e-9);
         self::assertEqualsWithDelta(5.0, array_sum(array_column($all['groups']['data'], 'total_cost')), 1e-9);
+
+        // Geo confidence says how much of the cost the ledger split evenly over its clicks.
+        self::assertSame(0.6, $reports->geo($window)['cost_basis']['ledger_share']);
     }
 
     /**

@@ -60,6 +60,7 @@ final class DryRunRoutesTest extends TestCase
     {
         [$reads, $listed] = $this->sides(self::indexSource());
         self::assertSame([
+            'PATCH /maxx/experiments/{key}',
             'POST /ad-connections/{id}/ad-groups/{objectId}/activate',
             'POST /ad-connections/{id}/ad-groups/{objectId}/pause',
             'POST /ad-connections/{id}/ad-groups/{objectId}/template',
@@ -76,8 +77,18 @@ final class DryRunRoutesTest extends TestCase
             'POST /conversions/subids/reset',
             'POST /conversions/uploads',
             'POST /conversions/uploads/{id}/undo',
+            'POST /maxx/experiments',
+            'POST /maxx/experiments/{key}/archive',
+            'POST /maxx/experiments/{key}/pause',
+            'POST /maxx/experiments/{key}/publish',
+            'POST /maxx/sites',
+            'POST /maxx/sites/{siteKey}/connect',
+            'POST /maxx/sites/{siteKey}/revoke',
+            'POST /maxx/sites/{siteKey}/rotate-ingest',
             'POST /spend-ledger',
             'POST /system/retention/delete-before',
+            'PUT /maxx/experiments/{key}/goal',
+            'PUT /maxx/experiments/{key}/sections',
             'PUT /rotators/{id}/rules',
         ], $reads, 'the writes whose handlers preview');
         self::assertSame($reads, $listed, '$writePreviewRouter lists exactly the writes whose handlers preview');

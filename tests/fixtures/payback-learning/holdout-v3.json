@@ -1,0 +1,12 @@
+{
+  "purpose": "Third sealed evaluation set for the learned payback model, written and hashed before the third round of tuning (young sources and past launches, coverage per book, small books, partial costs). holdout.json and holdout-v2.json have been looked at and are development data from here on. Ten seeds per kind, so a kind's 80% coverage is read on 40 ranges. The launches kind (an account with five past source launches and a young one) is new in this round and was written before this set.",
+  "kinds": ["steady", "falling", "seasonal", "worse_source", "annual", "repeat_buyers", "mixed", "small", "launches"],
+  "seeds": [9401, 9402, 9403, 9404, 9405, 9406, 9407, 9408, 9409, 9410],
+  "young": {
+    "kinds": ["new_source", "launches"],
+    "since_days": [7, 14, 30, 60, 90],
+    "seeds": [9501, 9502, 9503, 9504, 9505, 9506]
+  },
+  "development_seeds": [1, 2, 3, 9001, 9002, 9003, 9004, 9005, 9201, 9202, 9203, 9204, 9205, 9206],
+  "development_young_seeds": [1, 2, 3, 9101, 9102, 9103, 9104, 9301, 9302, 9303, 9304, 9305, 9306]
+}

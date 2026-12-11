@@ -256,10 +256,13 @@ final readonly class Auth
         'events',
         'destinations',
         'ad-connections',
+        'maxx',
+        'learning',
         'users',
         'system',
         'sync',
         'staged-changes',
+        'agent-guard',
     ];
 
     /**

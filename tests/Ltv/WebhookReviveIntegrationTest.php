@@ -84,6 +84,8 @@ final class WebhookReviveIntegrationTest extends TestCase
         if (self::$db !== null) {
             self::$db->query('TRUNCATE TABLE 202_ltv_webhooks');
             self::$db->query('TRUNCATE TABLE 202_ltv_webhook_deliveries');
+            self::$db->query('DELETE FROM 202_conversion_logs WHERE user_id = ' . self::USER);
+            self::$db->query('DELETE FROM 202_clicks WHERE user_id = ' . self::USER);
             self::$db->query('DELETE FROM 202_users_pref WHERE user_id IN (' . self::USER . ', ' . self::OTHER . ')');
             self::$db->close();
             self::$db = null;
@@ -578,7 +580,17 @@ final class WebhookReviveIntegrationTest extends TestCase
             . " lpo_bridge_config = '" . self::$db?->real_escape_string((string) $state) . "'");
         self::q("UPDATE 202_ltv_webhooks SET status = 'dead' WHERE webhook_id = " . $hook['webhookId']);
 
-        EventBridge::emit(self::conn(), self::USER, 'conversion.recorded', ['click_id' => 77, 'payout' => 1.5]);
+        $sales = [];
+        $now = time();
+        foreach ([990811001 => 1.5, 990811002 => 2.0] as $clickId => $payout) {
+            self::q("INSERT INTO 202_clicks SET click_id = $clickId, click_time = $now, ppc_account_id = 0, click_cpc = 0,"
+                . ' user_id = ' . self::USER);
+            self::q("INSERT INTO 202_conversion_logs SET click_id = $clickId, campaign_id = 0, click_payout = $payout,"
+                . ' user_id = ' . self::USER . ", click_time = $now, conv_time = $now, time_difference = '',"
+                . " pixel_type = 0, user_agent = '', dedupe_key = 'lpo-revive-sale', consent_withheld = 0");
+            $sales[] = ['click_id' => $clickId, 'conv_id' => (int) self::$db?->insert_id, 'payout' => $payout];
+        }
+        EventBridge::emit(self::conn(), self::USER, 'conversion.recorded', $sales[0]);
         self::assertSame(1, self::dispatch()['held'], 'the optimizer\'s event is held while its webhook is dead');
 
         $answer = (new LtvController(self::$db ?? throw new \LogicException(), self::USER))
@@ -586,7 +598,7 @@ final class WebhookReviveIntegrationTest extends TestCase
         self::assertSame([true, 1], [$answer['data']['revived'], $answer['data']['requeued']]);
 
         self::assertSame(1, self::dispatch()['delivered']);
-        EventBridge::emit(self::conn(), self::USER, 'conversion.recorded', ['click_id' => 78, 'payout' => 2.0]);
+        EventBridge::emit(self::conn(), self::USER, 'conversion.recorded', $sales[1]);
         self::assertSame(1, self::dispatch()['delivered'], 'a new event goes as it did before the webhook died');
 
         $requests = self::receiver()->requests();
@@ -599,7 +611,8 @@ final class WebhookReviveIntegrationTest extends TestCase
                 'signed with the secret the pairing handed over'
             );
             $body = json_decode($request['body'], true, 8, JSON_THROW_ON_ERROR);
-            self::assertSame(77 + $i, $body['data']['payload']['click_id']);
+            self::assertSame($sales[$i]['click_id'], $body['data']['payload']['click_id']);
+            self::assertSame($sales[$i]['conv_id'], $body['data']['payload']['conv_id']);
         }
 
         // The pairing's own record still names this webhook and its key.

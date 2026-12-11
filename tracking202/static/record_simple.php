@@ -453,7 +453,16 @@ if ($rsParallelClick !== null) {
         }
     }
 } else {
-    $rsClick = \Prosper202\Click\ClickRecordBuilder::fromLegacyArray($mysql, $click_id, $clickIdentity);
+    $rsClick = \Prosper202\Click\ClickRecordBuilder::fromLegacyArray(
+        $mysql,
+        $click_id,
+        $clickIdentity,
+        \Prosper202\Click\RequestHeaderFlags::forRequest(
+            ($ptTemplateHit ?? false) === true
+                ? \Prosper202\Click\RequestHeaderFlags::ENTRY_PARALLEL_TEMPLATE
+                : \Prosper202\Click\RequestHeaderFlags::ENTRY_LANDING_SIMPLE
+        )
+    );
     try {
         p202WithHeldCacheWrites(static fn () => $clickRepo->recordClick($rsClick));
     } catch (\Throwable $rsWriteError) {
@@ -484,7 +493,9 @@ $mysql['click_time'] = $db->real_escape_string((string) $click_time);
 //$old_lp_site_url = 'http://'.$_SERVER['SERVER_NAME'].'/tracking202/redirect/lp.php\\\?lpip='.$landing_page_id_public;  
 
 //set the cookie
-setClickIdCookie($mysql['click_id'], $mysql['aff_campaign_id']);
+if (p202MayRecogniseVisitor($_GET, true)) {
+    setClickIdCookie($mysql['click_id'], $mysql['aff_campaign_id']);
+}
 $clickIdentity->sendCookie($_SERVER);
 //set outbound cookie
 setOutboundCookie($outbound_site_url);
@@ -531,10 +542,20 @@ var outbound = <?php echo json_encode((string) $outbound_site_url); ?>;
 // privacy setting holds back (p202ClickCookieJs()). The variables above are
 // what the script has always answered with (the live passes read the click
 // id from them); they set nothing.
+// The click's signed traffic source for the Landing Page Optimizer, beside
+// its subid: a visit straight to the page has no rotator link to carry it.
+echo p202ClickContextCookieJs($db, $_GET, (int) $mysql['user_id'], (string) $click_id, [
+    'acc' => (int) $mysql['ppc_account_id'],
+    'cmp' => (int) $mysql['aff_campaign_id'],
+    'lp' => (int) $mysql['landing_page_id'],
+    'kw' => (string) $keyword,
+    'c1' => (string) $c1, 'c2' => (string) $c2, 'c3' => (string) $c3, 'c4' => (string) $c4,
+    'cc' => (string) $countryCode,
+]);
 echo p202ClickCookieJs([
     'tracking202subid' => (string) $click_id,
     'tracking202outbound' => (string) $outbound_site_url,
-]);
+], $_GET);
 echo p202MintPersonalizationCookieJs($db, (int) $mysql['user_id'], $_GET, (int) $click_id, trackingEnabled());
 echo p202DcsClickJs(
     $_GET,
