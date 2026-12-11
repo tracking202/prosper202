@@ -206,6 +206,7 @@ final class UserDeletionPurgeTest extends TestCase
         '202_landing_page_last_seen' => 'the traffic record: when a kept landing page last had one of the kept clicks',
         '202_landing_page_split_tests' => 'account setup: the split test of a kept landing page',
         '202_text_ads' => 'account setup, kept with the soft-deleted user',
+        '202_campaign_economics' => 'account setup: the unit economics of a kept campaign',
         '202_trackers' => 'account setup, kept with the soft-deleted user',
         '202_rotators' => 'account setup, kept with the soft-deleted user',
         '202_offers' => 'account setup, kept with the soft-deleted user',
@@ -225,9 +226,13 @@ final class UserDeletionPurgeTest extends TestCase
         '202_click_latest_visits' => 'the traffic record: clicks are kept',
         '202_click_consent_refusals' => 'the traffic record: clicks are kept, and with each the consent'
             . ' its visitor withheld, which holds for as long as the click is there',
+        '202_consent_records' => 'the traffic record: clicks are kept, and with each the consent choices'
+            . ' its visitor made, the account\'s record that consent was given',
+        '202_consent_notices' => 'the wording the kept consent records were given under',
         '202_clicks_filter_reason' => 'the traffic record: clicks are kept, and why each filtered one is',
         '202_clicks_publisher' => 'the traffic record: clicks are kept, and the publisher a publisher link credited each to (a removed publisher keeps its soft-deleted row, so the credit still names it)',
         '202_clicks_ad_ids' => 'the traffic record: clicks are kept, and which of them carry each ad click id',
+        '202_click_request_flags' => 'the traffic record: clicks are kept, and the request headers bot checks read for each (codes and bits, no raw header)',
         '202_cpa_trackers' => 'the traffic record: clicks are kept',
         '202_google' => 'the traffic record: clicks are kept',
         '202_bing' => 'the traffic record: clicks are kept',

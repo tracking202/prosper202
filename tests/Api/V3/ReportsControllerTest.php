@@ -343,6 +343,209 @@ final class ReportsControllerTest extends TestCase
         self::assertSame([500, 1000], [$result['limit'], $result['offset']]);
     }
 
+    // ─── waste ──────────────────────────────────────────────────────
+
+    /** Three keywords over the window: a sure loser, a seller, a small zero-conversion row. */
+    /**
+     * @param list<array<string, mixed>> $otherCurrencies ledger rows in a currency not the account's
+     */
+    private function wasteDb(array $otherCurrencies = [], float $accountIncome = 200.0): \mysqli
+    {
+        $rows = [
+            ['id' => 1, 'name' => 'free stuff', 'total_clicks' => 100, 'total_leads' => 0, 'total_income' => 0, 'total_cost' => 100],
+            ['id' => 2, 'name' => 'running shoes', 'total_clicks' => 50, 'total_leads' => 10, 'total_income' => 200, 'total_cost' => 50],
+            ['id' => 3, 'name' => 'free tips', 'total_clicks' => 10, 'total_leads' => 0, 'total_income' => 0, 'total_cost' => 10],
+        ];
+
+        return $this->createMysqliMock([
+            'converted_name' => [],
+            '202_conversion_logs' => $otherCurrencies,
+            'user_account_currency' => [],
+            'GROUP BY' => $rows,
+            'FROM 202_dataengine' => ['total_clicks' => 160, 'total_leads' => 10, 'total_income' => $accountIncome, 'total_cost' => 160],
+        ]);
+    }
+
+    public function testWasteRefusesToValueConversionsByRevenueInSeveralCurrencies(): void
+    {
+        $eur = [['currency' => 'EUR', 'conversions' => 1, 'amount' => '10']];
+        try {
+            (new ReportsController($this->wasteDb($eur), 1, self::noLedger()))->waste([]);
+            self::fail('judged rows by revenue summed across currencies');
+        } catch (ValidationException $e) {
+            self::assertStringContainsString('another currency', $e->getFieldErrors()['payout'] ?? '');
+        }
+
+        foreach ([['target_cpa' => '5'], ['payout' => '20']] as $params) {
+            $answer = (new ReportsController($this->wasteDb($eur), 1, self::noLedger()))->waste($params);
+            self::assertSame('free stuff', $answer['data'][0]['name'], json_encode($params) . ' does not read the revenue');
+            self::assertNotSame([], $answer['other_currencies']);
+        }
+    }
+
+    public function testWasteByCostAloneIsJudgedWhenRefundsTakeTheRevenueBelowZero(): void
+    {
+        $answer = (new ReportsController($this->wasteDb([], -40.0), 1, self::noLedger()))->waste(['target_cpa' => '5']);
+        self::assertSame('cut', array_column($answer['data'], null, 'name')['free stuff']['action']);
+
+        try {
+            (new ReportsController($this->wasteDb([], -40.0), 1, self::noLedger()))->waste([]);
+            self::fail('valued conversions by a net refund');
+        } catch (ValidationException $e) {
+            self::assertArrayHasKey('target_cpa', $e->getFieldErrors(), 'the model asks for a target, as with no revenue');
+        }
+    }
+
+    public function testWastePagesItsListedRowsAndKeepsTheTotalsWhole(): void
+    {
+        $all = (new ReportsController($this->wasteDb(), 1, self::noLedger()))->waste([]);
+        self::assertSame(['free stuff', 'free tips', 'running shoes'], array_column($all['data'], 'name'));
+        self::assertSame([3, 3, 0], [$all['listed'], $all['matching'], $all['offset']]);
+
+        $page = (new ReportsController($this->wasteDb(), 1, self::noLedger()))->waste(['limit' => '1', 'offset' => '1']);
+        self::assertSame(['free tips'], array_column($page['data'], 'name'));
+        self::assertSame([1, 3, 1, 1], [$page['listed'], $page['matching'], $page['limit'], $page['offset']]);
+        self::assertSame($all['totals'], $page['totals'], 'the totals cover every row judged, whatever the page');
+        self::assertSame($all['fixes'], $page['fixes']);
+
+        $past = (new ReportsController($this->wasteDb(), 1, self::noLedger()))->waste(['offset' => '9']);
+        self::assertSame([[], 0, 3], [$past['data'], $past['listed'], $past['matching']]);
+    }
+
+    public function testWasteWithinItsTargetHasNoAction(): void
+    {
+        $all = (new ReportsController($this->wasteDb(), 1, self::noLedger()))->waste([]);
+        $byName = array_column($all['data'], null, 'name');
+        self::assertSame('cut', $byName['free stuff']['action']);
+        self::assertNull($byName['running shoes']['action']);
+        self::assertNull($byName['running shoes']['bid_adjust']);
+    }
+
+    /**
+     * @param list<array<string, mixed>> $rows
+     * @param list<array<string, mixed>> $window every row of the breakdown, id and veto_name, as the exact
+     *     list's check reads them
+     */
+    private function wasteRowsDb(array $rows, array $window = []): \mysqli
+    {
+        return $this->createMysqliMock([
+            'veto_name' => $window,
+            'converted_name' => [],
+            '202_conversion_logs' => [],
+            'user_account_currency' => [],
+            'GROUP BY' => $rows,
+            'FROM 202_dataengine' => [
+                'total_clicks' => 100, 'total_leads' => 2, 'total_income' => 0, 'total_cost' => 1504,
+            ],
+        ]);
+    }
+
+    /**
+     * The phrase negatives are read from every row judged, and a breakdown
+     * cut at WASTE_MAX_ROWS has rows nobody read, a converting one perhaps:
+     * it lists none. An exact negative leaves out a row that was never
+     * judged.
+     */
+    public function testWasteListsNoPhraseNegativesPastItsCutAndSparesRowsItNeverJudged(): void
+    {
+        $row = static fn (string $name, float $cost): array => [
+            'id' => crc32($name), 'name' => $name, 'total_clicks' => 5, 'total_leads' => 0, 'total_income' => 0,
+            'total_cost' => $cost,
+        ];
+        $rows = [
+            $row('free shoes', 500.0), $row('free boots', 500.0), $row('free sandals', 500.0),
+            $row('[cheap trial]', 300.0), $row('Cheap Trial', 0.0),
+        ];
+        $params = ['target_cpa' => '20', 'platform' => 'google'];
+
+        $whole = (new ReportsController($this->wasteRowsDb($rows), 1, self::noLedger()))->waste($params);
+        self::assertFalse($whole['truncated']);
+        self::assertSame(['free'], array_column($whole['word_drains'], 'phrase'));
+        self::assertSame("[free shoes]\n[free boots]\n[free sandals]", $whole['fixes']['google']['lists'][0]['text']);
+
+        for ($i = count($rows); $i <= ReportsController::WASTE_MAX_ROWS; $i++) {
+            $rows[] = $row("row $i", 0.01);
+        }
+        $cut = (new ReportsController($this->wasteRowsDb($rows), 1, self::noLedger()))->waste($params);
+        self::assertTrue($cut['truncated']);
+        self::assertSame([], $cut['word_drains']);
+        self::assertStringContainsString('[free shoes]', $cut['fixes']['google']['lists'][0]['text']);
+    }
+
+    /**
+     * The breakdown is cut at its costliest rows, and a converting twin of
+     * a costly waste row ("free shoes", $1, one sale, beside "[free shoes]")
+     * sorts last by cost. The exact negative would block it, so it is not
+     * offered; with no twin past the cut it still is, and when the rows
+     * past the cut are too many to check, no exact negative is.
+     */
+    public function testAnExactNegativeNeverBlocksAConvertingRowPastTheCut(): void
+    {
+        $row = static fn (int $id, string $name, float $cost, int $leads = 0): array => [
+            'id' => $id, 'name' => $name, 'total_clicks' => 5, 'total_leads' => $leads,
+            'total_income' => $leads * 300, 'total_cost' => $cost,
+        ];
+        $rows = [$row(1, '[free shoes]', 30000.0), $row(2, '[free boots]', 20000.0)];
+        for ($i = 0; $i < ReportsController::WASTE_MAX_ROWS; $i++) {
+            $rows[] = $row(100 + $i, "filler $i", 10.0);
+        }
+        $rows[] = $row(9, 'boots sale', 5.0, 1);
+        $rows[] = $row(10, 'free shoes', 1.0, 1);
+        $window = array_map(static fn (array $r): array => ['id' => $r['id'], 'veto_name' => $r['name']], $rows);
+        // What the costliest-first read answers: one row past the cut.
+        $rows = array_slice($rows, 0, ReportsController::WASTE_MAX_ROWS + 1);
+        $params = ['target_cpa' => '20', 'platform' => 'google'];
+
+        $answer = (new ReportsController($this->wasteRowsDb($rows, $window), 1, self::noLedger()))->waste($params);
+        self::assertTrue($answer['truncated']);
+        $lists = array_column($answer['fixes']['google']['lists'], null, 'title');
+        $exact = $lists['Negative keywords, exact match']['text'] ?? null;
+        self::assertSame('[free boots]', $exact, 'the converting "free shoes" past the cut is spared');
+
+        $noTwin = array_values(array_filter($window, static fn (array $r): bool => $r['id'] !== 10));
+        $answer = (new ReportsController($this->wasteRowsDb($rows, $noTwin), 1, self::noLedger()))->waste($params);
+        $lists = array_column($answer['fixes']['google']['lists'], null, 'title');
+        self::assertSame("[free shoes]\n[free boots]", $lists['Negative keywords, exact match']['text'] ?? null);
+
+        $tooMany = $noTwin;
+        for ($i = count($tooMany); $i <= ReportsController::WASTE_VETO_MAX_ROWS; $i++) {
+            $tooMany[] = ['id' => 100000 + $i, 'veto_name' => "unread $i"];
+        }
+        $answer = (new ReportsController($this->wasteRowsDb($rows, $tooMany), 1, self::noLedger()))->waste($params);
+        $titles = array_column($answer['fixes']['google']['lists'], 'title');
+        self::assertNotContains('Negative keywords, exact match', $titles);
+    }
+
+    /**
+     * @return iterable<string, array{array<string, string>, string}>
+     */
+    public static function refusedWasteParams(): iterable
+    {
+        yield 'offset not a number' => [['offset' => 'x'], 'offset'];
+        yield 'negative offset' => [['offset' => '-1'], 'offset'];
+        yield 'limit past the cap' => [['limit' => '501'], 'limit'];
+        yield 'target not a number' => [['target_cpa' => 'abc'], 'target_cpa'];
+        yield 'zero target' => [['target_roas' => '0'], 'target_roas'];
+        yield 'cost target with a payout' => [['target_cpa' => '5', 'payout' => '10'], 'target_cpa'];
+        yield 'unknown verdict' => [['verdict' => 'waste,bad'], 'verdict'];
+        yield 'unknown platform' => [['platform' => 'yahoo'], 'platform'];
+        yield 'unknown breakdown' => [['breakdown' => 'moon'], 'breakdown'];
+    }
+
+    /**
+     * @param array<string, string> $params
+     * @dataProvider refusedWasteParams
+     */
+    public function testWasteRefusesWhatItCannotRead(array $params, string $field): void
+    {
+        try {
+            (new ReportsController($this->wasteDb(), 1, self::noLedger()))->waste($params);
+            self::fail('accepted ' . json_encode($params));
+        } catch (ValidationException $e) {
+            self::assertArrayHasKey($field, $e->getFieldErrors(), $e->getMessage());
+        }
+    }
+
     // ─── breakdown truncation ───────────────────────────────────────
 
     /**
@@ -888,10 +1091,605 @@ final class ReportsControllerTest extends TestCase
         return $rows;
     }
 
+    public function testBotClicksRefusesWhatItCannotReadBeforeAnyQuery(): void
+    {
+        $prepared = [];
+        $binds = [];
+        $controller = new ReportsController($this->bindRecordingDb([], $prepared, $binds), 1, self::noLedger());
+        $refused = [
+            [['targets' => 'USA'], 'targets'],
+            [['targets' => 'US,c4'], 'targets'],
+            [['targets' => 'US,,CA'], 'targets'],
+            [['targets' => 'US,CA,'], 'targets'],
+            [['targets' => 'US CA'], 'targets'],
+            [['targets' => ['US']], 'targets'],
+            [['targets' => implode(',', array_map(
+                static fn (int $i): string => chr(65 + intdiv($i, 26)) . chr(65 + $i % 26),
+                range(0, 100)
+            ))], 'targets'],
+            [['cpc' => '0'], 'cpc'],
+            [['cpc' => '1.2abc'], 'cpc'],
+            [['cpc' => '-1'], 'cpc'],
+            [['place_by' => 'referer_url'], 'place_by'],
+            [['platform' => 'myspace'], 'platform'],
+            [['account' => "a\nb"], 'account'],
+            [['account' => str_repeat('x', 65)], 'account'],
+            [['limit' => '0'], 'limit'],
+            [['limit' => '501'], 'limit'],
+            [['limit' => '10x'], 'limit'],
+            [['sort' => 'clicks'], 'sort'],
+        ];
+        foreach ($refused as [$bad, $field]) {
+            try {
+                $controller->botClicks($bad);
+                self::fail('accepted ' . json_encode($bad));
+            } catch (ValidationException $e) {
+                self::assertArrayHasKey($field, $e->getFieldErrors(), json_encode($bad));
+            }
+        }
+        self::assertSame([], $prepared, 'refused before any statement');
+    }
+
+    public function testBotClicksRefusesMoreClicksThanItScoresAtOnce(): void
+    {
+        $prepared = [];
+        $binds = [];
+        $tooMany = [
+            'SELECT COUNT(*) AS clicks FROM 202_dataengine' => [['clicks' => ReportsController::BOT_CLICKS_MAX + 1]],
+        ];
+        $db = $this->bindRecordingDb($tooMany, $prepared, $binds);
+        try {
+            (new ReportsController($db, 1, self::noLedger()))
+                ->botClicks(['time_from' => '2026-01-01', 'time_to' => '2026-06-30']);
+            self::fail('scored more clicks than the cap');
+        } catch (ValidationException $e) {
+            self::assertStringContainsString(
+                'at most 200000 are scored at once',
+                $e->getFieldErrors()['time_from'] ?? ''
+            );
+        }
+        $engineReads = array_filter(
+            $prepared,
+            static fn (string $sql): bool => str_contains($sql, 'FROM 202_dataengine')
+        );
+        self::assertCount(1, $engineReads, 'only the count ran');
+
+        try {
+            (new ReportsController($this->createMysqliMock($tooMany), 1, self::noLedger()))->botClicks([]);
+            self::fail('scored more clicks than the cap');
+        } catch (ValidationException $e) {
+            self::assertArrayHasKey('period', $e->getFieldErrors(), 'with no window, the default period is named');
+        }
+    }
+
+    public function testBotClicksAnswersAnUnreadableCountAsAFailure(): void
+    {
+        $db = $this->createMysqliMock(['SELECT COUNT(*) AS clicks FROM 202_dataengine' => [['clicks' => 'many']]]);
+        $this->expectException(DatabaseException::class);
+        (new ReportsController($db, 1, self::noLedger()))->botClicks(['period' => 'last7']);
+    }
+
     /**
      * The ledger has no part in these reports: the fakes answer the report's
      * own statements only (LedgerCostIntegrationTest runs the ledger's).
      */
+    /**
+     * @param list<array{0: int, 1: int, 2: int, 3: int, 4: float, 5: float}> $cells day, hour, clicks, leads, cost, income
+     * @return list<array<string, int|float>>
+     */
+    private static function hourByDayRows(array $cells, ?int $firstCost = null, ?int $firstClick = null, ?int $lastCost = null): array
+    {
+        // Spent in for longer than any window these tests ask about, and
+        // still running, unless a test says when it began or stopped.
+        $firstClick ??= $firstCost ?? time() - 40 * 86400;
+        $firstCost ??= $firstClick;
+        $lastCost ??= 4000000000;
+
+        return array_map(static fn (array $c): array => [
+            'day_of_week' => $c[0], 'hour_of_day' => $c[1],
+            'total_clicks' => $c[2], 'total_click_throughs' => $c[2], 'total_leads' => $c[3],
+            'total_income' => $c[5], 'total_cost' => $c[4], 'total_net' => $c[5] - $c[4],
+            'epc' => 0, 'avg_cpc' => 0, 'conv_rate' => 0, 'roi' => 0, 'cpa' => 0,
+            'first_cost_at' => $c[4] > 0 ? (string) $firstCost : null,
+            'first_click_through_at' => $c[2] > 0 ? (string) $firstClick : null,
+            'first_click_at' => $c[2] > 0 ? (string) $firstClick : null,
+            'last_cost_at' => $c[4] > 0 ? (string) $lastCost : null,
+            'last_click_through_at' => $c[2] > 0 ? (string) $lastCost : null,
+            'last_click_at' => $c[2] > 0 ? (string) $lastCost : null,
+        ], $cells);
+    }
+
+    /**
+     * A campaign running around the clock, 40 clicks an hour at $20 with a
+     * sale every other hour (more in the evening), from Monday 1 June 2026
+     * 00:00 New York time to Tuesday 15:00.
+     *
+     * @return array{0: list<array{0: int, 1: int, 2: int, 3: int, 4: float, 5: float}>, 1: int, 2: int}
+     *   the cells, Monday's midnight, and Tuesday 15:00
+     */
+    private static function mondayAndTuesdayAfternoon(): array
+    {
+        $monday = (new \DateTimeImmutable('2026-06-01 00:00', new \DateTimeZone('America/New_York')))->getTimestamp();
+        $cells = [];
+        for ($i = 0; $i < 24 + 15; $i++) {
+            $h = $i % 24;
+            $cells[] = [intdiv($i, 24), $h, 40, $h >= 18 && $h <= 21 ? 3 : $i % 2, 20.0, 60.0];
+        }
+
+        return [$cells, $monday, $monday + (24 + 15) * 3600];
+    }
+
+    /**
+     * A window that reaches only part of the week gives no schedule: the
+     * hours it never reached would be left out of it, and an hour left out
+     * of a pasted schedule does not run. Monday and Tuesday to 15:00 of a
+     * campaign that runs all week would have switched off Tuesday evening
+     * and Wednesday to Sunday.
+     */
+    public function testHourByDayWritesNoScheduleFromPartOfTheWeek(): void
+    {
+        [$cells, $monday, $tuesday3pm] = self::mondayAndTuesdayAfternoon();
+        $missed = 'Tuesday 3:00 PM to 12:00 AM; Wednesday, Thursday, Friday, Saturday and Sunday all day';
+        $windows = [
+            'a window that ends Tuesday 15:00' => [['time_from' => '2026-06-01', 'time_to' => (string) ($tuesday3pm - 1)], $tuesday3pm + 30 * 86400],
+            // today, with the rest of the day still to come
+            'a window that runs to now' => [['time_from' => '2026-06-01'], $tuesday3pm - 1],
+            'a window to the end of a day not over yet' => [['time_from' => '2026-06-01', 'time_to' => '2026-06-02'], $tuesday3pm - 1],
+            'no window, the clicks starting Monday' => [[], $tuesday3pm - 1],
+        ];
+        foreach ($windows as $name => [$params, $now]) {
+            $db = $this->createMysqliMock([
+                'SELECT user_timezone FROM 202_users' => ['user_timezone' => 'America/New_York'],
+                'GROUP BY day_of_week, hour_of_day' => self::hourByDayRows($cells, $monday + 1800, null, $tuesday3pm - 1800),
+                // running the week before too: the window is what is short
+                'as cost_before' => self::spentBefore(true),
+            ]);
+            $result = (new ReportsController($db, 1, self::noLedger()))->hourByDay($params, $now);
+            self::assertTrue($result['fitted'], $name);
+            self::assertNull($result['schedule'], "$name: no schedule");
+            self::assertNull($result['paste'], "$name: nothing to paste");
+            self::assertStringContainsString("does not reach 129 of its 168 hours ($missed)", (string) $result['not_scheduled_reason'], $name);
+            self::assertStringContainsString(
+                $params === [] ? 'the first cost in this window, Mon 1 Jun 2026 12:30 AM, had none in the 7 days before it, so the window does not reach' : 'pick a longer window',
+                (string) $result['not_scheduled_reason'],
+                $name
+            );
+            $judged = array_filter($result['data'], static fn (array $c): bool => in_array($c['verdict'], ['losing', 'winning', 'unsure'], true));
+            self::assertCount(39, $judged, "$name: the hours it reached are still judged");
+            self::assertNotNull($result['data'][19]['chance_worse'], "$name: Monday 7pm is judged");
+        }
+    }
+
+    /**
+     * A campaign that began inside the window reaches the week from its
+     * first spend, not from the window's start: free clicks before it say
+     * nothing about the hours it would run.
+     */
+    public function testHourByDayCountsTheWeekFromTheFirstSpend(): void
+    {
+        [$cells, $monday, $tuesday3pm] = self::mondayAndTuesdayAfternoon();
+        $db = $this->createMysqliMock([
+            'SELECT user_timezone FROM 202_users' => ['user_timezone' => 'America/New_York'],
+            'as cost_prior_grid' => [],
+            'GROUP BY day_of_week, hour_of_day' => self::hourByDayRows($cells, $monday + 1800, $monday - 60 * 86400, $tuesday3pm - 1800),
+            'as cost_before' => self::spentBefore(false),
+            // and it went on after the window
+            'as cost_after' => self::lookAround('after', true),
+            'as cost_existed' => self::lookAround('existed', false, false),
+        ]);
+        $result = (new ReportsController($db, 1, self::noLedger()))->hourByDay(['time_from' => '2026-05-04', 'time_to' => '2026-06-02'], $tuesday3pm + 30 * 86400);
+        self::assertSame('cpa', $result['metric']);
+        self::assertNull($result['paste'], 'four weeks of window, two days of spend');
+        self::assertStringContainsString(
+            'the first cost in this window, Mon 1 Jun 2026 12:30 AM, had none in the 7 days before it, so the window does not reach 120 of its 168 hours (Wednesday, Thursday, Friday, Saturday and Sunday all day) while it ran',
+            (string) $result['not_scheduled_reason']
+        );
+        self::assertStringEndsWith('a schedule needs a week in which it ran throughout', (string) $result['not_scheduled_reason']);
+        self::assertStringNotContainsString('stopped', (string) $result['not_scheduled_reason'], 'it ran to the end of the window it was given');
+
+        // On clicks, the clicks reach the whole window.
+        $db = $this->createMysqliMock([
+            'SELECT user_timezone FROM 202_users' => ['user_timezone' => 'America/New_York'],
+            'as cost_prior_grid' => [],
+            'GROUP BY day_of_week, hour_of_day' => self::hourByDayRows($cells, $monday + 1800, $monday - 60 * 86400, $tuesday3pm - 1800),
+            'as cost_before' => self::spentBefore(false),
+            // and it went on after the window
+            'as cost_after' => self::lookAround('after', true),
+            'as cost_existed' => self::lookAround('existed', false, false),
+        ]);
+        $result = (new ReportsController($db, 1, self::noLedger()))->hourByDay(['time_from' => '2026-05-04', 'time_to' => '2026-06-02', 'metric' => 'conv_rate'], $tuesday3pm + 30 * 86400);
+        self::assertNull($result['not_scheduled_reason']);
+        self::assertNotNull($result['paste']);
+    }
+
+    /**
+     * Paid 7am to 11pm and free traffic around the clock, over four weeks:
+     * every hour of the week was reached, so the 56 hours with clicks but
+     * no cost are not judged and left out of every paste, as before.
+     */
+    public function testHourByDayLeavesOutFreeHoursOfAWholeWeek(): void
+    {
+        $cells = [];
+        for ($d = 0; $d < 7; $d++) {
+            for ($h = 0; $h < 24; $h++) {
+                $paid = $h >= 7 && $h < 23;
+                $cells[] = [$d, $h, $paid ? 200 : 30, $paid ? ($h >= 18 && $h <= 21 ? 10 : 5) : 2, $paid ? 120.0 : 0.0, 150.0];
+            }
+        }
+        $start = (new \DateTimeImmutable('2026-05-04 07:00', new \DateTimeZone('America/New_York')))->getTimestamp();
+        $db = $this->createMysqliMock([
+            'SELECT user_timezone FROM 202_users' => ['user_timezone' => 'America/New_York'],
+            'as cost_prior_grid' => [],
+            'GROUP BY day_of_week, hour_of_day' => self::hourByDayRows($cells, $start, $start - 7 * 3600),
+            // begun inside the window, which still reaches the week from then
+            'as cost_before' => self::spentBefore(false, false),
+        ]);
+        $result = (new ReportsController($db, 1, self::noLedger()))->hourByDay(['time_from' => '2026-05-04', 'time_to' => '2026-05-31'], $start + 60 * 86400);
+        self::assertNull($result['not_scheduled_reason'], 'begun at 7am on the first day, and the later Mondays reach its midnight to 7am');
+        self::assertSame(56, $result['summary']['hours_not_judged']);
+        self::assertSame(0, $result['summary']['hours_off']);
+        foreach ($result['data'] as $cell) {
+            if ($cell['total_cost'] == 0) {
+                self::assertSame(['not_judged', null], [$cell['verdict'], $cell['bid_adjust']], $cell['day_name'] . ' ' . $cell['hour_of_day']);
+            }
+        }
+        self::assertSame(str_repeat("7:00 AM to 11:00 PM\n", 7), preg_replace('/^\w+: /m', '', $result['paste']['meta_tiktok'] . "\n"));
+    }
+
+    /** @return list<array<string, int|null>> the look-back's row */
+    private static function spentBefore(bool $cost, bool $clicks = true): array
+    {
+        return self::lookAround('before', $cost, $clicks);
+    }
+
+    /**
+     * The row of one look around the window (before, after, existed,
+     * week_earlier): whether its stretch had cost, and clicks.
+     *
+     * @return list<array<string, int|null>>
+     */
+    private static function lookAround(string $purpose, bool $cost, bool $clicks = true): array
+    {
+        return [[
+            "cost_$purpose" => $clicks ? (int) $cost : null,
+            "click_through_$purpose" => $clicks ? 1 : null,
+            "click_$purpose" => $clicks ? 1 : null,
+        ]];
+    }
+
+    /**
+     * A campaign that runs 7am to 11pm (paid only: no clicks at night),
+     * judged over windows whose first spend comes after their start. When
+     * it spent in the week before the window, the window's own start is
+     * where the week is reached from, so the nights are left out of the
+     * schedule; when it did not, it began inside the window, and the hours
+     * before it began are hours nothing was seen in.
+     */
+    public function testHourByDayReachesTheWeekFromTheWindowWhenItRanBefore(): void
+    {
+        $zone = new \DateTimeZone('America/New_York');
+        $day = static fn (string $local): int => (new \DateTimeImmutable($local, $zone))->getTimestamp();
+        $parted = [];
+        for ($d = 0; $d < 7; $d++) {
+            for ($h = 7; $h < 23; $h++) {
+                $parted[] = [$d, $h, 200, $h >= 18 && $h <= 21 ? 10 : 5, 100.0, 150.0];
+            }
+        }
+        $around = [];
+        for ($d = 0; $d < 7; $d++) {
+            for ($h = 0; $h < 24; $h++) {
+                $around[] = [$d, $h, $h < 3 ? 4 : 200, $h < 3 ? 0 : 5, $h < 3 ? 2.0 : 100.0, 150.0];
+            }
+        }
+        // The last spend is 10:30pm too: the hours after it are its nights,
+        // which it was silent in a week earlier as well, and it went on
+        // after the window where the window ended before now.
+        $cases = [
+            'an exact week, from 7am' => [$parted, $day('2026-06-01 07:00'), ['time_from' => '2026-06-01', 'time_to' => '2026-06-07'], $day('2026-06-20 12:00'), $day('2026-06-07 22:30')],
+            // last7 asked at 5am: midnight 7 days ago to now
+            'the last 7 days at 5am, from 7am' => [$parted, $day('2026-06-03 07:00'), ['time_from' => '2026-06-03'], $day('2026-06-10 05:00'), $day('2026-06-09 22:30')],
+            'a quiet first hour, from 1:20am' => [$around, $day('2026-06-01 01:20'), ['time_from' => '2026-06-01', 'time_to' => '2026-06-07'], $day('2026-06-20 12:00'), null],
+        ];
+        $nightsAsBefore = [
+            'as cost_after' => self::lookAround('after', true),
+            'as cost_existed' => self::lookAround('existed', true),
+            'as cost_week_earlier' => self::lookAround('week_earlier', false),
+        ];
+        foreach ($cases as $name => [$cells, $firstCost, $params, $now, $lastCost]) {
+            $db = $this->createMysqliMock([
+                'SELECT user_timezone FROM 202_users' => ['user_timezone' => 'America/New_York'],
+                'as cost_prior_grid' => [],
+                'GROUP BY day_of_week, hour_of_day' => self::hourByDayRows($cells, $firstCost, null, $lastCost),
+                'as cost_before' => self::spentBefore(true),
+            ] + $nightsAsBefore);
+            $result = (new ReportsController($db, 1, self::noLedger()))->hourByDay($params, $now);
+            self::assertNull($result['not_scheduled_reason'], $name);
+            self::assertNotNull($result['paste'], $name);
+            if ($cells === $parted) {
+                self::assertSame(56, $result['summary']['hours_not_judged'], "$name: the nights");
+                self::assertSame(str_repeat("7:00 AM to 11:00 PM\n", 7), preg_replace('/^\w+: /m', '', $result['paste']['meta_tiktok'] . "\n"), $name);
+            }
+
+            // Nothing in the week before: it began inside the window.
+            $db = $this->createMysqliMock([
+                'SELECT user_timezone FROM 202_users' => ['user_timezone' => 'America/New_York'],
+                'as cost_prior_grid' => [],
+                'GROUP BY day_of_week, hour_of_day' => self::hourByDayRows($cells, $firstCost, null, $lastCost),
+                'as cost_before' => self::spentBefore(false, false),
+            ] + $nightsAsBefore);
+            $result = (new ReportsController($db, 1, self::noLedger()))->hourByDay($params, $now);
+            self::assertNull($result['paste'], "$name, begun inside the window");
+            self::assertStringContainsString('had none in the 7 days before it', (string) $result['not_scheduled_reason'], $name);
+        }
+    }
+
+    /**
+     * A campaign that ran around the clock for weeks and stopped inside the
+     * window (paused, out of budget): the hours after its last spend were
+     * not seen running, so a schedule would switch them off for good. It
+     * ran in those hours a week earlier, so the silence is a stop, not its
+     * schedule. A campaign that goes on after the window, or that stops on
+     * the window's last day, is held to the same.
+     */
+    public function testHourByDayWritesNoScheduleWhenTheCampaignStoppedInsideTheWindow(): void
+    {
+        $zone = new \DateTimeZone('America/New_York');
+        $day = static fn (string $local): int => (new \DateTimeImmutable($local, $zone))->getTimestamp();
+        $through = static function (int $days, int $hours): array {
+            $cells = [];
+            for ($i = 0; $i < $days * 24 + $hours; $i++) {
+                $h = $i % 24;
+                $cells[] = [intdiv($i, 24), $h, 40, $h >= 18 && $h <= 21 ? 3 : $i % 2, 20.0, 60.0];
+            }
+
+            return $cells;
+        };
+        $week = ['time_from' => '2026-06-01', 'time_to' => '2026-06-07'];
+        $ranBefore = [
+            'as cost_before' => self::lookAround('before', true),
+            'as cost_existed' => self::lookAround('existed', true),
+            'as cost_week_earlier' => self::lookAround('week_earlier', true),
+        ];
+        $answer = function (array $cells, int $lastCost, array $after) use ($day, $week, $ranBefore): array {
+            $db = $this->createMysqliMock([
+                'SELECT user_timezone FROM 202_users' => ['user_timezone' => 'America/New_York'],
+                'as cost_prior_grid' => [],
+                'GROUP BY day_of_week, hour_of_day' => self::hourByDayRows($cells, $day('2026-06-01 00:30'), null, $lastCost),
+                'as cost_after' => $after,
+            ] + $ranBefore);
+
+            return (new ReportsController($db, 1, self::noLedger()))->hourByDay($week, $day('2026-06-20 12:00'));
+        };
+
+        // Stopped at Friday 00:00, nothing since.
+        $stopped = $answer($through(4, 0), $day('2026-06-04 23:30'), self::lookAround('after', false, false));
+        self::assertTrue($stopped['fitted']);
+        self::assertNull($stopped['paste'], 'Friday to Sunday would have been switched off');
+        self::assertNull($stopped['schedule']);
+        self::assertStringContainsString(
+            'the campaign stopped inside the window: its last cost, Thu 4 Jun 2026 11:30 PM, had none after it, so the window does not reach 72 of its 168 hours (Friday, Saturday and Sunday all day) while it ran',
+            (string) $stopped['not_scheduled_reason']
+        );
+        self::assertStringNotContainsString('first cost', (string) $stopped['not_scheduled_reason'], 'it ran before the window');
+
+        // Resumed spend does not make a pause into a recurring schedule
+        // when we saw activity in those hours the previous week.
+        $control = $answer($through(4, 0), $day('2026-06-04 23:30'), self::lookAround('after', true));
+        self::assertStringContainsString('72 of its 168 hours', (string) $control['not_scheduled_reason']);
+        self::assertNull($control['paste']);
+
+        // A campaign that kept running all week.
+        $running = $answer($through(7, 0), $day('2026-06-07 23:30'), self::lookAround('after', false, false));
+        self::assertNull($running['not_scheduled_reason'], 'its last spend is in the last hour of the window');
+        self::assertNotNull($running['paste']);
+        self::assertStringNotContainsString('off all day', $running['paste']['meta_tiktok']);
+
+        // Began Monday, stopped Tuesday 15:00, and never ran before: its
+        // silence a week earlier is from before it existed, not a schedule.
+        [$cells, $monday, $tuesday3pm] = self::mondayAndTuesdayAfternoon();
+        $db = $this->createMysqliMock([
+            'SELECT user_timezone FROM 202_users' => ['user_timezone' => 'America/New_York'],
+            'as cost_prior_grid' => [],
+            'GROUP BY day_of_week, hour_of_day' => self::hourByDayRows($cells, $monday + 1800, null, $tuesday3pm - 1800),
+            'as cost_before' => self::lookAround('before', false, false),
+            'as cost_after' => self::lookAround('after', false, false),
+            'as cost_existed' => self::lookAround('existed', false, false),
+            'as cost_week_earlier' => self::lookAround('week_earlier', false, false),
+        ]);
+        $brief = (new ReportsController($db, 1, self::noLedger()))->hourByDay($week, $day('2026-06-20 12:00'));
+        self::assertNull($brief['paste']);
+        self::assertStringContainsString(
+            'the first cost in this window, Mon 1 Jun 2026 12:30 AM, had none in the 7 days before it, and the campaign stopped inside the window: its last cost, Tue 2 Jun 2026 2:30 PM, had none after it, so the window does not reach 129 of its 168 hours',
+            (string) $brief['not_scheduled_reason']
+        );
+
+        // Stopped on the window's last day, at noon.
+        $lastDay = $answer($through(6, 12), $day('2026-06-07 11:30'), self::lookAround('after', false, false));
+        self::assertNull($lastDay['paste']);
+        self::assertStringContainsString(
+            'its last cost, Sun 7 Jun 2026 11:30 AM, had none after it, so the window does not reach 12 of its 168 hours (Sunday 12:00 PM to 12:00 AM)',
+            (string) $lastDay['not_scheduled_reason']
+        );
+    }
+
+    public function testHourByDayRefusesAnUnreadableFirstClick(): void
+    {
+        $rows = self::hourByDayRows(self::weekWithDeadNights());
+        foreach ([
+            'missing' => static function (array $row): array {
+                unset($row['first_cost_at']);
+
+                return $row;
+            },
+            'not a time' => static fn (array $row): array => ['first_cost_at' => 'soon'] + $row,
+        ] as $name => $spoil) {
+            $db = $this->createMysqliMock(['GROUP BY day_of_week, hour_of_day' => array_map($spoil, $rows)]);
+            try {
+                (new ReportsController($db, 1, self::noLedger()))->hourByDay([]);
+                self::fail("$name: read as a time");
+            } catch (DatabaseException $e) {
+                self::assertStringContainsString('first_cost_at', (string) $e->getPrevious()?->getMessage(), $name);
+            }
+        }
+
+        // A look around the window, when it is asked, must answer.
+        $late = self::hourByDayRows(self::weekWithDeadNights(), 2000000000);
+        foreach ([
+            'no row' => [],
+            'a column missing' => [['cost_before' => 1, 'click_before' => 1]],
+            'not a flag' => [['cost_before' => 'yes', 'click_through_before' => 1, 'click_before' => 1]],
+        ] as $name => $answer) {
+            $db = $this->createMysqliMock(['GROUP BY day_of_week, hour_of_day' => $late, 'as cost_before' => $answer]);
+            try {
+                (new ReportsController($db, 1, self::noLedger()))->hourByDay(['time_from' => '2033-05-01'], 2000000000 + 30 * 86400);
+                self::fail("$name: read as an answer");
+            } catch (DatabaseException $e) {
+                self::assertStringContainsString('look-around', (string) $e->getPrevious()?->getMessage(), $name);
+            }
+        }
+    }
+
+    /** @return list<array{0: int, 1: int, 2: int, 3: int, 4: float, 5: float}> */
+    private static function weekWithDeadNights(bool $cost = true): array
+    {
+        $cells = [];
+        for ($d = 0; $d < 7; $d++) {
+            for ($h = 0; $h < 24; $h++) {
+                $leads = $h < 6 ? 0 : ($h >= 18 && $h <= 21 ? 10 : 5);
+                $cells[] = [$d, $h, 200, $leads, $cost ? 100.0 : 0.0, $leads * 30.0];
+            }
+        }
+
+        return $cells;
+    }
+
+    public function testHourByDayJudgesEachHourOfEachDay(): void
+    {
+        $db = $this->createMysqliMock([
+            'SELECT user_timezone FROM 202_users' => ['user_timezone' => 'America/New_York'],
+            'GROUP BY day_of_week, hour_of_day' => self::hourByDayRows(self::weekWithDeadNights()),
+        ]);
+        $result = (new ReportsController($db, 1, self::noLedger()))->hourByDay(['period' => 'last30']);
+
+        self::assertTrue($result['fitted']);
+        self::assertNull($result['not_fitted_reason']);
+        self::assertSame(['cpa', false, 'cost', 'America/New_York'], [$result['metric'], $result['metric_set'], $result['exposure'], $result['timezone']]);
+        self::assertCount(168, $result['data']);
+        $night = $result['data'][2];
+        self::assertSame([0, 'Mon', 2], [$night['day_of_week'], $night['day_name'], $night['hour_of_day']]);
+        self::assertSame(['losing', true, null], [$night['verdict'], $night['off'], $night['bid_adjust']]);
+        self::assertSame(99, $night['chance_worse'], 'never shown as certain');
+        self::assertSame(100.0, $night['total_cost'], 'the report figures ride along');
+        $evening = $result['data'][6 * 24 + 19];
+        self::assertSame([6, 'Sun', 19, 50, false], [$evening['day_of_week'], $evening['day_name'], $evening['hour_of_day'], $evening['bid_adjust'], $evening['off']]);
+        self::assertSame(42, $result['summary']['hours_off']);
+        self::assertSame(42, $result['summary']['losing_hours']);
+        self::assertCount(7, $result['schedule']);
+        self::assertSame(['from_hour' => 0, 'to_hour' => 6, 'off' => true, 'not_judged' => false, 'bid_adjust' => null], $result['schedule'][0]['blocks'][0]);
+        self::assertStringStartsWith("Day\tFrom\tTo\tBid adjustment\nMonday\t6:00 AM\t", $result['paste']['google_ads']);
+        self::assertStringContainsString("Sunday: 6:00 AM to 12:00 AM", $result['paste']['meta_tiktok']);
+        self::assertSame(50, $result['max_increase']);
+    }
+
+    public function testHourByDayReadsTheEveryDayRowAndClicksWithoutCost(): void
+    {
+        $prepared = [];
+        $binds = [];
+        $hours = array_values(array_filter(self::weekWithDeadNights(false), static fn (array $c): bool => $c[0] === 0));
+        $db = $this->bindRecordingDb(['GROUP BY day_of_week, hour_of_day' => self::hourByDayRows($hours)], $prepared, $binds);
+        $result = (new ReportsController($db, 1, self::noLedger()))->hourByDay(['same_every_day' => '1', 'max_increase' => '20']);
+
+        $sql = implode("\n", $prepared);
+        self::assertStringContainsString('0 as day_of_week', $sql, 'the days read as one row');
+        self::assertStringNotContainsString('WEEKDAY(', $sql);
+        self::assertSame(['conv_rate', 'click_throughs', true], [$result['metric'], $result['exposure'], $result['same_every_day']]);
+        self::assertCount(24, $result['data']);
+        self::assertSame([null, 'Every day'], [$result['data'][0]['day_of_week'], $result['data'][0]['day_name']]);
+        self::assertSame(20, $result['data'][19]['bid_adjust'], 'held to max_increase');
+        self::assertNull($result['data'][19]['lost'], 'no money is lost on clicks');
+        self::assertNull($result['summary']['lost']);
+        self::assertSame('Every day', $result['schedule'][0]['day_name']);
+        // off 0-6, then 6-18 as bid, 18-22 raised, 22-24 as bid
+        self::assertSame(1 + 7 * 3, count(explode("\n", $result['paste']['google_ads'])), 'three running blocks written for each of the seven days');
+    }
+
+    /**
+     * Nights with free clicks and sales but no cost, and hours with no
+     * clicks at all: neither is judged, neither gets a bid, and the schedule
+     * and every paste leave them out.
+     */
+    public function testHourByDayLeavesHoursWithNoCostUnjudged(): void
+    {
+        $cells = [];
+        for ($d = 0; $d < 7; $d++) {
+            for ($h = 0; $h < 24; $h++) {
+                if ($h < 3) {
+                    $cells[] = [$d, $h, 50, 3, 0.0, 90.0];
+                } elseif ($h >= 6) {
+                    $cells[] = [$d, $h, 200, $h >= 18 && $h <= 21 ? 10 : 5, 100.0, 150.0];
+                }
+            }
+        }
+        $db = $this->createMysqliMock(['GROUP BY day_of_week, hour_of_day' => self::hourByDayRows($cells)]);
+        $result = (new ReportsController($db, 1, self::noLedger()))->hourByDay(['metric' => 'cpa']);
+        self::assertTrue($result['fitted']);
+        $free = $result['data'][1];
+        self::assertSame(['not_judged', null, null, null, false, 3], [$free['verdict'], $free['chance_worse'], $free['chance_better'], $free['bid_adjust'], $free['off'], $free['total_leads']]);
+        $empty = $result['data'][4];
+        self::assertSame(['no_traffic', null, null, false], [$empty['verdict'], $empty['chance_worse'], $empty['bid_adjust'], $empty['off']]);
+        self::assertSame(['from_hour' => 0, 'to_hour' => 6, 'off' => false, 'not_judged' => true, 'bid_adjust' => null], $result['schedule'][0]['blocks'][0]);
+        self::assertSame(42, $result['summary']['hours_not_judged']);
+        self::assertSame(0, $result['summary']['hours_off']);
+        self::assertStringStartsWith("Day\tFrom\tTo\tBid adjustment\nMonday\t6:00 AM\t", $result['paste']['google_ads']);
+        self::assertDoesNotMatchRegularExpression('/^\w+\t12:00 AM\t/m', $result['paste']['google_ads'], 'no block starts at midnight');
+        self::assertStringContainsString("Monday: 6:00 AM to 12:00 AM", $result['paste']['meta_tiktok']);
+        self::assertStringNotContainsString('all day', $result['paste']['meta_tiktok']);
+    }
+
+    public function testHourByDaySaysWhyItCannotJudge(): void
+    {
+        $db = $this->createMysqliMock(['GROUP BY day_of_week, hour_of_day' => self::hourByDayRows(self::weekWithDeadNights(false))]);
+        $result = (new ReportsController($db, 1, self::noLedger()))->hourByDay(['metric' => 'cpa']);
+        self::assertFalse($result['fitted']);
+        self::assertStringContainsString('conv_rate', (string) $result['not_fitted_reason']);
+        self::assertCount(168, $result['data']);
+        self::assertNull($result['data'][0]['verdict']);
+        self::assertSame(['cpa', true], [$result['metric'], $result['metric_set']]);
+        self::assertNull($result['schedule']);
+        self::assertNull($result['paste']);
+    }
+
+    public function testHourByDayRefusesWhatItCannotRead(): void
+    {
+        $controller = new ReportsController($this->createMysqliMock(), 1, self::noLedger());
+        $refused = [
+            [['metric' => 'cpc'], 'metric'],
+            [['metric' => ['cpa']], 'metric'],
+            [['target' => '25'], 'target'],
+            [['metric' => 'cpa', 'target' => '0'], 'target'],
+            [['metric' => 'cpa', 'target' => '25abc'], 'target'],
+            [['max_increase' => '1000'], 'max_increase'],
+            [['max_increase' => '-5'], 'max_increase'],
+            [['same_every_day' => 'yes please'], 'same_every_day'],
+            [['sort' => 'hour_of_day'], 'sort'],
+        ];
+        foreach ($refused as [$bad, $field]) {
+            try {
+                $controller->hourByDay($bad);
+                self::fail('accepted ' . json_encode($bad));
+            } catch (ValidationException $e) {
+                self::assertArrayHasKey($field, $e->getFieldErrors(), json_encode($bad));
+            }
+        }
+    }
+
+    public function testHourByDayRefusesACellOutsideTheWeek(): void
+    {
+        $db = $this->createMysqliMock(['GROUP BY day_of_week, hour_of_day' => self::hourByDayRows([[7, 3, 10, 1, 5.0, 0.0]])]);
+        $this->expectException(DatabaseException::class);
+        (new ReportsController($db, 1, self::noLedger()))->hourByDay([]);
+    }
+
     private static function noLedger(): \Closure
     {
         return static fn (?int $from, ?int $to): ?\Prosper202\Spend\LedgerCost => null;

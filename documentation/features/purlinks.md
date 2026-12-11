@@ -176,7 +176,12 @@ fires no deferred pixel. The links fall back to the tracker's redirect, which
 applies its own rules. A deferred-pixel request that refuses consent fires
 nothing and leaves the conversion for a later request that consents.
 
-The account's privacy setting (Settings › Privacy) does not stop PurLinks: a
+A visitor the account's privacy setting holds back who has not yet said yes
+(the [consent banner](consent.md), the page's consent tool, or
+`p202.consent(true)`) is treated the same way until they do: the pageview
+issues no click-out, and the links fall back to the tracker's redirect.
+
+Once such a visitor has said yes, the privacy setting does not stop PurLinks: a
 PurLink stores nothing in the visitor's browser, unless the page turns on
 [keeping the first click's SubID](#keeping-the-first-clicks-subid), and
 records what the tracker's redirect would. The setting does stop that kept

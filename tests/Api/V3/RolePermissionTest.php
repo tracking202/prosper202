@@ -51,8 +51,13 @@ final class RolePermissionTest extends TestCase
         'GET /reports/daypart' => '$reportFigures',
         'GET /reports/weekpart' => '$reportFigures',
         'GET /reports/groups' => '$reportFigures',
+        'GET /reports/late-sales' => '$lateSalesFigures',
         'GET /reports/payout' => '$payoutFigures',
         'GET /rotators/{id}/stats' => '$reportFigures',
+        'GET /rotators/{id}/rules/{ruleId}/split-test' => '$splitTestFigures',
+        'GET /landing-pages/{id}/split-test' => '$splitTestFigures',
+        'GET /rotators/{id}/rules/{ruleId}/price-test' => '$priceTestFigures',
+        'GET /landing-pages/{id}/price-test' => '$priceTestFigures',
         'GET /spend-ledger' => '$spendFigures',
         'GET /spend-ledger/conversions' => '$platformConversionFigures',
     ];
@@ -83,9 +88,12 @@ final class RolePermissionTest extends TestCase
         ['#^/events$#', 'goal events, sent by the account\'s own sites; no page'],
         ['#^/staged-changes(/|$)#', 'a proposal; applying runs the target route, its checks included, as the applier'],
         ['#^/capabilities$#', 'what the server offers; no account data'],
+        ['#^/agent-guard(/log|/check)?$#', 'the AI agent limits that hold the caller\'s own key, their log and a check against them; changing them asks access_to_personal_settings'],
         ['#^/me$#', 'who the caller is and what it may do; every role may read its own'],
         ['#^/$#', 'the API root'],
+        ['#^/reports/test-plan$#', 'a calculator over the figures the request gives; reads no account data but its zone'],
         ['#^/users/roles$#', 'the role catalogue (names), not an account\'s data'],
+        ['#^/reports/skills(/|$)#', 'instructions for an AI assistant, written for the settings sent and the account\'s currency; no figure from the account (SkillsController)'],
         ['#^/apps/\{id\}/install-token$#', 'tracking plumbing a landing page\'s server fetches (AppsRoutePermissionTest)'],
     ];
 
@@ -322,6 +330,30 @@ final class RolePermissionTest extends TestCase
             $route = $routes[($match['handler'])()];
             self::assertSame($middleware, $route['middleware'], "$method $path (line {$route['line']})");
         }
+    }
+
+    /**
+     * A test's own plan is its traffic put through settings the caller
+     * chooses (the lift, the window, the filters), so a masked plan would
+     * still give the traffic back: both routes ask for campaign data, as the
+     * Test Planner page does, and answer unmasked.
+     */
+    public function testATestsOwnPlanAsksForCampaignData(): void
+    {
+        $seen = 0;
+        foreach ($this->mainRoutes() as $route) {
+            if (!in_array($route['path'], ['/landing-pages/{id}/test-plan', '/rotators/{id}/rules/{ruleId}/test-plan'], true)) {
+                continue;
+            }
+            $seen++;
+            self::assertSame(
+                "\$auth->requirePermission(\$db,'access_to_campaign_data');",
+                ltrim($this->firstStatement($route['handler'])),
+                "{$route['path']} (line {$route['line']}) asks for campaign data first"
+            );
+            self::assertStringNotContainsString('$campaignFigures', $route['handler'], "{$route['path']} is refused, not masked");
+        }
+        self::assertSame(2, $seen, 'both test-plan routes are read');
     }
 
     /** The mask hides what the pages hide: CampaignDataMask's metrics, as the reports name them. */

@@ -126,6 +126,7 @@ scope is missing and what grants it, in its message and in fields:
 | `key_scope` | The key's own scope, comma-separated |
 | `key_source` | `ai_connection` for a key an AI app's connection made (its label is `AI: <app> via mcp.tracking202.com`), `api_key` for any other, `unknown` when the key's row could not be read |
 | `connect_access` | Unless `key_source` is `api_key`: the approval page's access to choose when connecting the AI app again (`read`, `propose` or `write`; never less than the connection has now), or `null` when no connection's key can hold the scope (users, system, sync) |
+| `connect_customer_records` | Beside `connect_access`: `true` when the approval page's Advanced › "Also read my customers' records" must be ticked as well: the scope is Customer LTV's (`ltv:read`, which no connection gets unless the person approving ticks it), or the connection has them now and approving again should keep them |
 | `remedy` | What grants it: for a connection, connect the AI app again and choose that access; for any other key, a new key whose scope includes the missing token; for `unknown`, both. The message ends with it |
 
 The message keeps its first sentence as before, so a reader matching it still
@@ -145,6 +146,7 @@ limit that user — a scope can narrow a key further, never past its role:
 | The Update routes (`/clicks/cpc`, `/conversions/subids…`, `/conversions/uploads`), and recording one conversion (`POST /conversions`) | `access_to_update_section`; deleting subids also `delete_individual_subids` | the Update section ([Update](26-update.md)) |
 | Writing the spend ledger (`POST /spend-ledger`) | `access_to_update_section` | Update › CPC, which it stands in for ([Spend Ledger](29-spend-ledger.md)) |
 | Removing one conversion (`DELETE /conversions/{id}`) | `delete_individual_subids` and `access_to_update_section` | Update › Delete Subids |
+| Learning the ad fatigue report's settings now (`POST /reports/fatigue/learn`) | `access_to_update_section` and `access_to_campaign_data` | Update › CPC's write of account data, as the spend ledger ([Reports](11-reports.md)) |
 | `/system/version`, `/db-stats`, `/cron`, `/errors`, `/dataengine`, `/metrics`, and the rest of Account › Settings (`/system/info`, `/login-log`, `/retention`, `/isp-lookup`), and `/system/traffic-source-owners` (its repair also asks for a user who may act on both users, as Account › Users does) | Admin, and `access_to_settings` | Account › Settings |
 | The Setup code and an account's pixels, reads included: `GET /landing-pages/{id}/code`, `POST /landing-pages/{id}/check`, `GET /conversions/postback-code`, `/ppc-accounts/{id}/pixels` | `access_to_setup_section` | Get LP Code, Postback / Pixel, Traffic Sources ([Setup](27-setup.md)) |
 | A traffic source's custom variables, reads included: `/ppc-networks/{id}/variables` | `remove_traffic_source` and `access_to_setup_section` | Traffic Sources' variables dialog, shown only to a role with both |
@@ -559,7 +561,8 @@ meaning, is the Errors section of `docs/openapi.yaml` (the `Error` schema's
 generic code of its status (`conflict` for a 409, `server_error` for a 500).
 
 A `403` for the key's scope adds `code`, `required_scope`, `key_scope`,
-`key_source`, `remedy` and, for an AI connection, `connect_access`
+`key_source`, `remedy` and, for an AI connection, `connect_access` and
+`connect_customer_records`
 ([A key without the scope](#a-key-without-the-scope)).
 
 ## Status Codes
@@ -732,6 +735,8 @@ checked: put it where only the server's user can write.
 | Update | Past clicks' CPC, mark/delete/reset subids, revenue report upload (with `?dry_run=1`) | [Update](26-update.md) |
 | Setup | Landing-page code, conversion pixels and postback URLs, a traffic source's custom variables, an account's pixels | [Setup](27-setup.md) |
 | Reports | Summary, breakdown, timeseries, daypart, weekpart | [Reports](11-reports.md) |
+| Review Plans | Saved report checks with action points, run on a schedule and on request (delete with `?dry_run=1`) | [Review Plans](32-review-plans.md) |
+| Learning | Settings learned from the account's own data, used only where they beat the expert default on past results: list, refresh, hold, release | [Learning](33-learning.md) |
 | Spend Ledger | What each ad platform billed per ad per hour: write (with `?dry_run=1`) and read | [Spend Ledger](29-spend-ledger.md) |
 | Maxx | The landing page optimizer's sites and experiments: create, edit, publish, pause, read stats (with `?dry_run=1`) | [Maxx](31-maxx.md) |
 | Rotators | CRUD + nested rules, criteria, redirects | [Rotators](12-rotators.md) |
@@ -744,6 +749,7 @@ checked: put it where only the server's user can write.
 | Sync | Jobs, planning, change feed, audit | [Sync](16-sync.md) |
 | Capabilities | Version and feature discovery | [Capabilities](17-capabilities.md) |
 | Me | Who is signed in: user, account, roles, permissions and flags, switches, install version | [Me](30-me.md) |
+| AI agent limits | Spend caps, step limits, approval rules, kill switch and log for the writes an AI agent makes with a key; a check before a change made elsewhere | [AI agent limits](32-agent-guard.md) |
 
 ## Discovery Endpoints (No Auth Required)
 

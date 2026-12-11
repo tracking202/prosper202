@@ -1317,7 +1317,7 @@ func registerCRUD(entity crudEntity) *cobra.Command {
 var crudEntities = []crudEntity{
 	{
 		Name:          "campaign",
-		Plural:        "campaigns (affiliate offers with URLs, payouts, and postback settings)",
+		Plural:        "campaigns (offers with URLs, payouts, and postback settings)",
 		Endpoint:      "campaigns",
 		IDField:       "aff_campaign_id",
 		PublicIDField: "aff_campaign_id_public",
@@ -1333,7 +1333,7 @@ var crudEntities = []crudEntity{
 			{Name: "aff_campaign_payout", Desc: "Default payout", Required: true},
 			{Name: "aff_campaign_currency", Desc: "Currency code (e.g. USD)"},
 			{Name: "aff_campaign_foreign_payout", Desc: "Foreign currency payout"},
-			{Name: "aff_network_id", Desc: "Category (affiliate network) id, from `p202 aff-network list`", Required: true},
+			{Name: "aff_network_id", Desc: "Category id, from `p202 aff-network list`", Required: true},
 			{Name: "aff_campaign_cloaking", Desc: "Enable cloaking (1) or not (0)", Enum: binaryValues},
 			{Name: "aff_campaign_rotate", Desc: "Enable rotation (1) or not (0)", Enum: binaryValues},
 			{Name: "payout_mode", Desc: "How conversions set a click's value, replace (latest payout, default) or accumulate (sum)", Enum: []string{"replace", "accumulate"}},
@@ -1345,7 +1345,7 @@ var crudEntities = []crudEntity{
 			{
 				Name:     "aff_network_id",
 				QueryKey: "filter[aff_network_id]",
-				Desc:     "Filter by affiliate network ID",
+				Desc:     "Filter by category ID",
 				Aliases:  []string{"filter[aff_network_id]"},
 			},
 		},
@@ -1353,10 +1353,10 @@ var crudEntities = []crudEntity{
 	{
 		Name:     "aff-network",
 		Aliases:  []string{"category"},
-		Plural:   "categories (affiliate networks)",
+		Plural:   "categories (groups of campaigns)",
 		Endpoint: "aff-networks",
 		Fields: []crudField{
-			{Name: "aff_network_name", Desc: "Network name", Required: true},
+			{Name: "aff_network_name", Desc: "Category name", Required: true},
 			{Name: "dni_network_id", Desc: "DNI network ID"},
 		},
 	},
@@ -1488,11 +1488,16 @@ func init() {
 		case "landing-page":
 			cmd.AddCommand(newLandingPageCodeCmd(e))
 			cmd.AddCommand(newLandingPageCheckCmd(e))
+			cmd.AddCommand(newLandingPageSplitTestCmd(e))
+			cmd.AddCommand(newLandingPageTestPlanCmd(e))
+			cmd.AddCommand(newLandingPagePriceTestCmd(e))
 		case "ppc-network":
 			cmd.AddCommand(newPpcNetworkVariableCmd())
 			cmd.AddCommand(newPpcNetworkChatGptAdsCmd())
 		case "ppc-account":
 			cmd.AddCommand(newPpcAccountPixelCmd())
+		case "text-ad":
+			cmd.AddCommand(newTextAdCheckCopyCmd())
 		}
 		if e.Name == "tracker" {
 			trackerCmd = cmd
@@ -1544,6 +1549,7 @@ func init() {
 		registerIdempotencyKeyFlag(cloneCmd)
 		campaignCmd.AddCommand(cloneCmd, newCampaignReplaceURLCmd())
 		campaignCmd.AddCommand(newCampaignCheckURLsCmd())
+		campaignCmd.AddCommand(newCampaignEconomicsCmd())
 	}
 
 	if trackerCmd != nil {
@@ -1832,7 +1838,7 @@ func init() {
 		bulkURLsCmd.Flags().Int("concurrency", 5, "Number of concurrent URL fetches")
 		registerLinkTokenFlags(bulkURLsCmd)
 
-		trackerCmd.AddCommand(getURLCmd, createWithURLCmd, bulkURLsCmd)
+		trackerCmd.AddCommand(getURLCmd, createWithURLCmd, bulkURLsCmd, newTrackerCheckLinksCmd())
 		addTrackerItemsToUpdate(trackerCmd, trackerEntity)
 	}
 }

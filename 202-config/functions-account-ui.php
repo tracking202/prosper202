@@ -371,6 +371,39 @@ function p202_account_save_profile(\Prosper202\Database\Connection $conn, int $u
 }
 
 /**
+ * Save preferences-row columns alone, in one transaction with the row made
+ * first when the account has none. Connection throws on a failed prepare,
+ * bind or execute, and nothing is saved then.
+ *
+ * @param array<string, string|int> $prefSet 202_users_pref column => value,
+ *   each already held to PreferenceRules
+ * @throws Throwable when nothing was saved
+ */
+function p202_account_save_preferences(\Prosper202\Database\Connection $conn, int $userId, array $prefSet): void
+{
+    if ($prefSet === []) {
+        throw new InvalidArgumentException('p202_account_save_preferences(): no preferences to save');
+    }
+    $assignments = [];
+    $types = '';
+    foreach ($prefSet as $column => $value) {
+        if (preg_match('/^[a-z_0-9]+$/', (string) $column) !== 1) {
+            throw new InvalidArgumentException("p202_account_save_preferences(): '$column' is not a column name");
+        }
+        $assignments[] = '`' . $column . '` = ?';
+        $types .= is_int($value) ? 'i' : 's';
+    }
+    $conn->transaction(static function () use ($conn, $userId, $prefSet, $assignments, $types): void {
+        p202_account_ensure_preferences_row($conn, $userId);
+        $stmt = $conn->prepareWrite(
+            'UPDATE `202_users_pref` SET ' . implode(', ', $assignments) . ' WHERE `user_id` = ?'
+        );
+        $conn->bind($stmt, $types . 'i', [...array_values($prefSet), $userId]);
+        $conn->executeUpdate($stmt);
+    });
+}
+
+/**
  * Save the account currency and re-price this account's campaigns into it:
  * all of it or none.
  *

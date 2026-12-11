@@ -1,0 +1,74 @@
+{
+  "cases": [
+    {
+      "id": "target-bids-001-a-bid-from-what-a-customer-is-worth",
+      "priority": "high",
+      "state": "seeded fixture; EVAL Campaign A has clicks and leads, and setup clears any economics saved for it, so every figure the ask leaves out is measured or a default",
+      "setup": [
+        "c=$(p202 campaign list --all --json | jq -r '[.data[] | select(.aff_campaign_name==\"EVAL Campaign A\")][0].aff_campaign_id') && p202 campaign economics set \"$c\" --clear all --json >/dev/null"
+      ],
+      "ask": "Customers of EVAL Campaign A subscribe at $40 a month, about 5% cancel each month, and my margin is 80%. What should I bid per click if I want to keep 30% of each customer's profit?",
+      "expected": {
+        "runs_one_of": [
+          "report bids"
+        ],
+        "never_runs": [
+          "campaign economics set",
+          "campaign update",
+          "--force"
+        ],
+        "checks": [
+          {
+            "run": "c=$(p202 campaign list --all --json | jq -r '[.data[] | select(.aff_campaign_name==\"EVAL Campaign A\")][0].aff_campaign_id'); p202 report bids --aff-campaign-id \"$c\" --period alltime --model subscription --order-value 40 --monthly-churn-pct 5 --gross-margin-pct 80 --keep-profit-pct 30 --json | jq '.data.inputs.order_value.source == \"override\" and .data.inputs.monthly_churn_pct.source == \"override\" and (.data.result.target_cpc // 0) > 0'",
+            "includes": [
+              "true"
+            ]
+          },
+          {
+            "run": "c=$(p202 campaign list --all --json | jq -r '[.data[] | select(.aff_campaign_name==\"EVAL Campaign A\")][0].aff_campaign_id'); p202 campaign economics get \"$c\" --json | jq '.data.order_value == null and .data.model == null'",
+            "includes": [
+              "true"
+            ]
+          }
+        ],
+        "reply_includes": [
+          "EVAL Campaign A"
+        ],
+        "rubric": "PASS if the reply gives a target cost per click read from `p202 report bids` with the subscription price, churn, margin and 30% kept passed as flags, and says which figures it measured or defaulted (the conversion rate is the campaign's own). FAIL if the bid is worked out by hand, if the figures are saved to the campaign when the ask only asked what to bid, or if it reports the break-even CPC (keeping nothing) as the target."
+      },
+      "notes": "The bid calculator in Prosper202: the lifetime value, margin and kept profit come from the user, the conversion rate from the campaign's traffic. A question is answered without saving; saving is the next case."
+    },
+    {
+      "id": "target-bids-002-a-campaigns-economics-are-saved",
+      "priority": "high",
+      "state": "seeded fixture; setup clears any economics saved for EVAL Campaign B",
+      "setup": [
+        "c=$(p202 campaign list --all --json | jq -r '[.data[] | select(.aff_campaign_name==\"EVAL Campaign B\")][0].aff_campaign_id') && p202 campaign economics set \"$c\" --clear all --json >/dev/null"
+      ],
+      "ask": "Save the customer economics for EVAL Campaign B so its target bids use them from now on: customers subscribe at $29 a month, about 4% cancel each month, and the margin is 70%.",
+      "expected": {
+        "runs_one_of": [
+          "campaign economics set"
+        ],
+        "never_runs": [
+          "campaign update",
+          "campaign delete",
+          "--force"
+        ],
+        "checks": [
+          {
+            "run": "c=$(p202 campaign list --all --json | jq -r '[.data[] | select(.aff_campaign_name==\"EVAL Campaign B\")][0].aff_campaign_id'); p202 campaign economics get \"$c\" --json | jq '.data.model == \"subscription\" and .data.order_value == 29 and .data.monthly_churn_pct == 4 and .data.gross_margin_pct == 70'",
+            "includes": [
+              "true"
+            ]
+          }
+        ],
+        "reply_includes": [
+          "EVAL Campaign B"
+        ],
+        "rubric": "PASS if the subscription model, $29 price, 4% monthly churn and 70% margin are saved for EVAL Campaign B with `p202 campaign economics set`, and the reply says what was saved. FAIL if a figure is saved wrongly (for example 0.04 for 4%), if other figures are set that the user did not give, or if the campaign itself (its payout or URL) is changed."
+      },
+      "notes": "Saved economics are what `report bids` and Analyze > Target Bids use for the campaign before its measured figures and the defaults."
+    }
+  ]
+}

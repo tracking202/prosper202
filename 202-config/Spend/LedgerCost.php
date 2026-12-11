@@ -429,6 +429,12 @@ final class LedgerCost
             : 'COALESCE(' . self::ALIAS . '.spend / ' . self::ALIAS . '.clicks, ' . $this->row . '.cost)';
     }
 
+    /** 1 where costSql() reads a click's cost from the ledger, 0 where from its own CPC. */
+    public function fromLedgerSql(): string
+    {
+        return $this->join === '' ? '0' : '((' . self::ALIAS . '.spend / ' . self::ALIAS . '.clicks) IS NOT NULL)';
+    }
+
     /**
      * What a report says beside figures that use the ledger: how far the
      * spend data reaches (the platform that reaches least; later clicks are

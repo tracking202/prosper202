@@ -100,6 +100,11 @@ final class OutboundCurlCallsAreListedTest extends TestCase
             'the operator constant MESSAGING_API_URL, https (http only to loopback)',
             self::FIXED_ROUTE,
         ],
+        '202-config/Benchmarks/BenchmarksClient.php' => [
+            1,
+            'the operator constant BENCHMARKS_API_URL, https (http only to loopback), no redirects',
+            self::FIXED_ROUTE,
+        ],
         '202-config/Messaging/ChatPassClient.class.php' => [
             1,
             'the operator constant CHAT_PASS_URL, https (http only to loopback)',

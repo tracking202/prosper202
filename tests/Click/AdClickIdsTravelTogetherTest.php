@@ -65,10 +65,14 @@ final class AdClickIdsTravelTogetherTest extends TestCase
         '202-config/Destinations/GoogleAdsDestination.php' => [4, 'the Google Ads upload: Google matches a click'
             . ' by gclid, wbraid or gbraid only, and never takes a ttclid, msclkid or fbclid'],
         'tracking202/setup/destinations.php' => [1, 'says which ids a Google Ads upload carries'],
+        '202-config/Destinations/Capi/PayloadCheck.php' => [4, 'checks a Google Ads or Data Manager body someone pasted:'
+            . ' Google matches only its own ids'],
         '202-config/Click/ParallelTrackingClick.php' => [1, 'finds the click Google Ads parallel tracking'
             . ' recorded: Google appends the gclid to both the template and the final URL'],
         'tracking202/static/record_simple.php' => [2, 'ParallelTrackingClick::hold() and find() by the visit\'s gclid'],
         'tracking202/static/record_adv.php' => [2, 'as record_simple.php'],
+        '202-config/Links/TrackingLinkLint.php' => [2, 'Check Links: Google Ads\' own row (its click id) and its'
+            . ' macros, beside each other platform\'s; CLICK_IDS names every id'],
     ];
 
     public function testEveryStatementThatNamesTheGclidNamesEveryAdClickId(): void

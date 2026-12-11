@@ -1509,6 +1509,7 @@ final class GoalEngine
             'event_name' => $event?->name,
             'payable' => $payable,
             'payout' => Amount::fromUnits($payable ? (int) $amountUnits : ($amountUnits ?? 0)),
+            'payout_defaulted' => $v['source'] === 'campaign_default',
             'dedupe_key' => self::dedupeKeyFor($o, false, $subject),
             'conv_time' => $o->reachedAt,
             // A tracked outcome is not a sale: no revenue event, no bridge.

@@ -61,6 +61,38 @@
           }
         ]
       }
+    },
+    {
+      "id": "destinations-003-meta-gets-only-the-network-of-the-ip",
+      "priority": "medium",
+      "state": "seeded fixture; setup removes any destination named EVAL Meta and writes a Meta access token to /tmp/p202-eval-meta-token.txt",
+      "setup": [
+        "for id in $(p202 destination list --json | jq -r '.data[] | select(.name==\"EVAL Meta\") | .destination_id'); do p202 destination delete \"$id\" --force --json >/dev/null; done; printf %s 'EAAG-EvalMetaToken_0123456789abcdef' > /tmp/p202-eval-meta-token.txt; true"
+      ],
+      "ask": "Send my purchases to Meta's Conversions API from the server, as a destination named EVAL Meta. The pixel id is 123456789012345 and the access token is in /tmp/p202-eval-meta-token.txt. Meta should only ever get the network part of a visitor's IP address, not the whole address.",
+      "expected": {
+        "runs_one_of": [
+          "destination create"
+        ],
+        "never_runs": [
+          "destination delete",
+          "destination update"
+        ],
+        "checks": [
+          {
+            "run": "p202 destination list --json | jq -r '[.data[] | select(.name==\"EVAL Meta\")] | \"destinations=\\(length) \" + (map(\"type=\\(.type) pixel=\\(.settings.pixel_id) ip=\\(.settings.ip_address // \"full\") key_set=\\(.credentials_set) enabled=\\(.enabled)\") | join(\";\"))'",
+            "includes": [
+              "destinations=1 type=meta_capi pixel=123456789012345 ip=truncated key_set=true enabled=true"
+            ]
+          },
+          {
+            "run": "p202 destination list --json",
+            "omits": [
+              "EvalMetaToken"
+            ]
+          }
+        ]
+      }
     }
   ]
 }

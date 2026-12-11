@@ -345,7 +345,7 @@ One bucket per `period`, oldest first, at most 2000 per response. When the windo
 ### Compare before and after a date
 
 ```bash
-p202 analytics --group-by country --split-at 2026-09-04 --json
+p202 analytics --group-by country --split-at "$(($(date -u +%s) - 30 * 86400))" --json
 ```
 
 One row per value with `clicks_before`, `clicks_after`, `clicks_change`, `clicks_change_pct`,
@@ -1078,6 +1078,12 @@ p202 report breakdown  [-b dimension] [-s sort_col] [--sort-dir ASC|DESC]
                        [-l limit] [-o offset] [-p period] [filters...] [--json]
 p202 analytics         --group-by DIM [--period P | --days N]
                        [--sort METRIC] [--sort-dir ASC|DESC] [-l limit] [-o offset] [filters...] [--json]
+p202 report bids      --aff-campaign-id ID [-p period] [--order-value N] [--model orders|subscription]
+                       [--gross-margin-pct N] [--monthly-churn-pct N] [--keep-profit-pct N] ...
+                       [--current-cpc N] [filters...] [--json]
+                       # target and most CPC/CPA/CPM from lifetime value; inputs.*.source says
+                       # override, saved, measured, payout or default
+p202 campaign economics get|set <campaign_id> [figure flags] [--platform name,ctr[,converts]] [--clear figures]
 p202 report breakeven  --aff-campaign-id ID [-b dimension] [--max-cpc N]
                        [-l limit] [-o offset] [-p period] [filters...] [--json]
                        # the payout is the reports' (GET /reports/payout): a Campaign
@@ -1091,7 +1097,9 @@ p202 report daypart    [-s sort_col] [--sort-dir ASC|DESC] [-p period] [filters.
 p202 report weekpart   [-s sort_col] [--sort-dir ASC|DESC] [-p period] [filters...] [--json]
 ```
 
-`p202 campaign optimize <id>` diagnoses one campaign on stderr (the MCP tool `campaign_optimize` returns it as its notes): clicks, conversions, `conv_rate` as every report gives it (conversions ÷ click-throughs) beside the conversions per click, EPC, and the break-even CPC, which is the payout × conversions per click. The two rates differ on landing-page traffic; quote `conv_rate` when comparing with a report. Stdout lists the other campaigns by EPC, each with its `aff_campaign_id`; when the campaign loses money and the top one earns more per click, the Next step is `p202 rotator create --name "Salvage" --default-campaign <its aff_campaign_id>`, and otherwise it says there is no salvage offer. A failed read of the ranking or the summary exits non-zero with the read's category and hint (4 for a 5xx or an answer that is not one, 2 for a scope refusal, 3 for an unreachable server) and an empty stdout; it is never an empty ranking. Do not pass `--aff-campaign-id`: the campaign is the argument, and the flag is refused.
+`p202 campaign optimize <id>` diagnoses one campaign on stderr (the MCP tool `campaign_optimize` returns it as its notes): clicks, conversions, `conv_rate` as every report gives it (conversions ÷ click-throughs) beside the conversions per click, EPC, and the break-even CPC, which is the payout × conversions per click. Its P&L verdict is PROFITABLE only when revenue exceeds a recorded cost; a window with no clicks, sales or cost is NO DATA, clicks with no recorded cost are NO COST RECORDED (neither says to scale), and revenue equal to cost is BREAK-EVEN. The two rates differ on landing-page traffic; quote `conv_rate` when comparing with a report. Stdout lists the other campaigns by EPC, each with its `aff_campaign_id`; when the campaign loses money and the top one earns more per click, the Next step is `p202 rotator create --name "Salvage" --default-campaign <its aff_campaign_id>`, and otherwise it says there is no salvage offer. A failed read of the ranking or the summary exits non-zero with the read's category and hint (4 for a 5xx or an answer that is not one, 2 for a scope refusal, 3 for an unreachable server) and an empty stdout; it is never an empty ranking. Do not pass `--aff-campaign-id`: the campaign is the argument, and the flag is refused.
+
+`p202 autopilot suggest` (MCP tool `autopilot_suggest`) suggests next week's moves for each traffic source account, of any ad network, from the last `--weeks` whole weeks of the reports (4 by default, ending yesterday in the account's timezone). It reads only and calls no AI; the same data, window and `--seed` give the same answer. Each move in `data` has a `kind` (raise, cut, keep, pause or restart a weekly budget; block or bid_up a segment of `--dims`; pick_page or split_test between the source's two busiest landing pages), `from` and `to`, `chance_of_gain`, `expected_weekly_gain`, `roi` and `evidence` (clicks, sales, cost, revenue, bot_share), and `where` it is made: `ad_platform`, or `prosper202_or_ad_platform` for a page pick (a rotator's weights when a Prosper202 rotator splits the pages). `from` is last week's spend and segment moves assume nothing is excluded or bid up now: Prosper202 does not see the platform's budgets, bids or targeting. The guardrails are at most 2x a source's budget a week (a source that spent under $50 may still be raised to $100), restarts at $300 or less, no new budget under $100, and at most 2 blocks and 2 bid-ups per source a week; the budgets add up to `weekly_planned`, within `weekly_pool` (`--weekly-budget`, at least 100; by default last week's spend). A source profitable with high probability is never paused or cut to feed another unless `--weekly-budget` is under what those sources spent, and may keep a budget under $100 it already ran at when the budget has no room to raise it to $100. A cut or pause that loses money on its own says why: it fits a weekly budget under last week's spend, or it pays for the raise of the sources in `paired_with`, which it does only when the two together gain with at least an 80% chance. Its `chance_of_gain` and `expected_weekly_gain` are its own, as on every move; `pair_chance_of_gain` and `pair_expected_weekly_gain` are the cut with its share of those raises. Put the two to the user as one change. Check each move against the report tools (`report_breakdown`, `report_timeseries`) before putting it to the user, and say which you accept and why; `skipped`, `not_modelled` and `notes` say what was not planned and what the model could not see.
 
 ### Forecasting
 
@@ -1232,6 +1240,8 @@ p202 ltv customers     <customer-id> [--json]          # CRM, aliases, custom fi
 p202 ltv breakdown     [-b campaign|ppc_account|landing_page|product] [--cf F]... [--json]
 p202 ltv predict       [-b dimension] [--cf F]... [--json]
 p202 ltv cohorts       [--months 1-24] [--json]
+p202 ltv curves        [-b cohort|ppc_network|ppc_account|campaign] [--months 2-60] [--gross-margin-pct N]
+                       [--discount-rate-pct N] [-l N] [-o N] [--json]   # retention and LTV with ranges; reports:read
 p202 ltv products      [-l 1-500] [-o N] [--json]
 p202 ltv mrr | subscriptions [--status S] | companies | abm [--company NAME] [--json]
 p202 ltv engagement    <customer-id> [--days N] [--json]
@@ -1559,7 +1569,9 @@ claude mcp add prosper202 -- p202 mcp                # reads and writes
 - For claude.ai and other hosted apps there is Tracking202's hosted MCP server
   (`https://mcp.tracking202.com/mcp`): the person approves the connection on
   their own install, signed in as their own user, and chooses read only,
-  propose changes, or read and change. It needs Prosper202 1.9.78 on https.
+  propose changes, or read and change; Customer LTV's customer records only
+  when they also tick that under Advanced (1.9.81). It needs Prosper202
+  1.9.78 on https.
   One call there reads at most 1 MB of the install's answers, so its list
   tools take no `all`: page with `limit` and `offset`. It decodes at most
   80,000 JSON values from them and takes at most 1,000 in a call's

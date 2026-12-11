@@ -175,6 +175,10 @@ class CapabilitiesController
                     // variables and an account's pixels under
                     // /ppc-networks/{id}/variables and /ppc-accounts/{id}/pixels.
                     'setup_section' => true,
+                    // POST /trackers/check-links: Setup › Check Links, links
+                    // checked as an ad platform is handed them and held to
+                    // the caller's trackers. Reads only (trackers:read).
+                    'tracking_link_check' => true,
                     // Account › Settings and the API integrations page's
                     // URLs for this install, behind Admin and the pages'
                     // permissions (access_to_settings,
@@ -199,12 +203,93 @@ class CapabilitiesController
                     // together. A sync writes a redirector this way when
                     // the target advertises it.
                     'rotator_with_rules' => true,
+                    // GET /reports/claims: each ad platform's claimed
+                    // conversions beside the traffic source's own count
+                    // (`p202 report claims`, the connector's report_claims).
+                    'report_claims' => true,
+                    // GET /reports/channel-mix: what each traffic source's
+                    // spend adds to total sales, from the account's weeks
+                    // (`p202 report channel-mix`, the connector's
+                    // report_channel_mix).
+                    'report_channel_mix' => true,
+                    // GET /reports/pacing: this month's spend forecast and
+                    // the daily budget that lands it on budget or target
+                    // (`p202 report pacing`, the connector's report_pacing).
+                    'report_pacing' => true,
+                    // GET /reports/skills[/{id}] and POST /reports/skills/check:
+                    // the media buyer skills (SKILL.md for an AI assistant)
+                    // written for the settings sent, and the format check
+                    // (`p202 skill`, the connector's skill_list and skill_show).
+                    'report_skills' => true,
                     // GET /reports/payout?aff_campaign_id=: a campaign's
                     // default payout under the reports' rules (reports:read,
                     // masked for a role without access_to_campaign_data), so
                     // `report losers|winners|breakeven` and `campaign
                     // optimize` run for a role without Setup.
                     'report_payout' => true,
+                    // The account's AI agent limits: GET and PUT /agent-guard,
+                    // POST /agent-guard/kill and /reset, GET /agent-guard/log,
+                    // and POST /agent-guard/check. A write a key they hold
+                    // sends is refused with 403 guard_ask, guard_denied or
+                    // guard_dry_run when they do not allow it. Not stageable.
+                    'agent_guard' => true,
+                    // GET /reports/geo: each country's, region's or city's
+                    // chance of beating the CPA or ROAS target and the bid
+                    // change it earns (`p202 report geo`).
+                    'report_geo' => true,
+                    // GET /reports/waste: each breakdown row's odds of losing
+                    // money, the wasted total, and lists to paste into each
+                    // ad platform. `report losers` reads each row's
+                    // `sure_over_target` from it, page by page (`offset`).
+                    'report_waste' => true,
+                    // GET /reports/fatigue: each ad's trend, the odds it is
+                    // wearing out, the day it will cost more per sale than
+                    // the target and the day its replacement should be live
+                    // (access_to_campaign_data).
+                    'report_fatigue' => true,
+                    // GET /reports/client: a report to hand a client, this
+                    // window against the one before, as fields, text and an
+                    // HTML document.
+                    'report_client' => true,
+                    // POST /reports/account-health: a Google Ads export
+                    // checked against the account health rules, its waste
+                    // judged on a traffic source's tracked sales when one is
+                    // named. Stores nothing (reports:read), behind
+                    // access_to_campaign_data. Not stageable.
+                    'account_health' => true,
+                    // GET /reports/bids?aff_campaign_id=: a campaign's target
+                    // and most-to-pay cost per sale, click and 1,000 views
+                    // from what a customer is worth over a horizon, and
+                    // GET|PATCH /campaigns/{id}/economics, the figures the
+                    // owner gives it (BidReport). `report breakeven` stays
+                    // payout-based: lifetime value is this report's.
+                    'report_bids' => true,
+                    // GET /reports/late-sales: the recent days' sales still
+                    // to come by traffic source, from each source's measured
+                    // click-to-sale delay (`p202 report late-sales`).
+                    'report_late_sales' => true,
+                    // POST /text-ads/check-copy: pasted ad copy, or the
+                    // account's saved text ads, checked against each ad
+                    // platform's limits and its style and policy rules.
+                    // Stores nothing (text-ads:read), behind
+                    // access_to_setup_section. Not stageable.
+                    'ad_copy_check' => true,
+                    // GET /reports/bot-clicks: each click scored for bot
+                    // likelihood, what the likely ones cost, a review request
+                    // for one ad platform and the addresses and placements
+                    // to exclude there.
+                    'report_bot_clicks' => true,
+                    // GET /reports/hour-by-day: each weekday hour's odds
+                    // against a target (the hour-by-day model), bid adjustments,
+                    // hours to switch off, and the schedule as text for
+                    // Google Ads, Microsoft Advertising, Meta and TikTok.
+                    'report_hour_by_day' => true,
+                    // /reports/review-plans: saved checks with action points,
+                    // run hourly when due and on POST /{id}/run.
+                    'review_plans' => true,
+                    // /learning: values learned from the account's own data in
+                    // place of expert defaults; refresh, hold and release.
+                    'learning' => true,
                     // App measurement. `app_platforms` is what the registry
                     // (/apps) accepts a registration for. `app_postbacks` is
                     // one entry per platform-signed postback protocol the
@@ -272,6 +357,15 @@ class CapabilitiesController
                     // The dimensions GET /reports/breakdown takes as
                     // `breakdown`, read from ReportsController itself.
                     'report_breakdowns' => ReportsController::breakdownDimensions(),
+                    // GET /reports/budget-curves: a spend-to-return curve per
+                    // source and today's budget moved where it earns most.
+                    'report_budget_curves' => [
+                        'group_by' => array_keys(\Api\V3\Controllers\BudgetCurvesController::GROUPS),
+                        'goals' => array_keys(\Api\V3\Controllers\BudgetCurvesController::GOALS),
+                        'min_days' => \Api\V3\Controllers\BudgetCurvesController::MIN_DAYS,
+                        'max_days' => \Api\V3\Controllers\BudgetCurvesController::MAX_DAYS,
+                        'max_groups' => \Api\V3\Controllers\BudgetCurvesController::MAX_GROUPS,
+                    ],
                     'conversion_ledger' => [
                         'sources' => array_map(static fn (\Prosper202\Conversion\Ledger\ConversionSource $s): string => $s->value, \Prosper202\Conversion\Ledger\ConversionSource::cases()),
                         'match_methods' => \Prosper202\Conversion\Ledger\MatchMethod::values(),

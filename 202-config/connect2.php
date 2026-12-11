@@ -434,19 +434,27 @@ function p202ClickOwner(int $clickId): ?array
  * (RequestSignals::consentGiven()).
  * One decision for both: a visitor held back from the cookie was still
  * matched by address.
+ * The signed click context (t202ctx) asks it too, with no campaign
+ * setting: rtr.php's URL token and the tracking202ctx cookie.
  *
  * @param array<string, mixed> $get
  */
 function p202MayRecogniseVisitor(array $get, bool $campaignAllows): bool
 {
-    return trackingEnabled() && \Prosper202\Identity\RequestSignals::consentGiven($get, $campaignAllows);
+    return trackingEnabled() && \Prosper202\Identity\RequestSignals::consentGiven(
+        \Prosper202\Identity\RequestSignals::withGlobalPrivacyControl($get, $_SERVER),
+        $campaignAllows
+    );
 }
 
 /**
  * The identity signals a click request carries (ClickIdentity::fromRequest())
  * under the privacy setting in force: a visitor held back has no p202vid
  * read, minted or sent, as they are set no click cookie. It was set under
- * every setting.
+ * every setting. A visitor held back is linked by nothing else either (the
+ * page's p202lpid, a signed customer id) until the request carries their
+ * yes, p202_consent=1. A browser that sends Global Privacy Control refuses,
+ * under every setting (RequestSignals::withGlobalPrivacyControl()).
  *
  * @param array<string, mixed> $get
  */
@@ -455,10 +463,11 @@ function p202ClickIdentity(array $get, bool $campaignAllows, bool $mayMint = tru
     $recognised = p202MayRecogniseVisitor($get, $campaignAllows);
 
     return \Prosper202\Identity\ClickIdentity::fromRequest(
-        $get,
+        \Prosper202\Identity\RequestSignals::withGlobalPrivacyControl($get, $_SERVER),
         $recognised ? $_COOKIE : [],
         $campaignAllows,
-        $mayMint && $recognised
+        $mayMint && $recognised,
+        !trackingEnabled()
     );
 }
 
@@ -471,9 +480,9 @@ function p202ClickIdentity(array $get, bool $campaignAllows, bool $mayMint = tru
  *
  * @param array<string, string> $cookies name => value
  */
-function p202ClickCookieJs(array $cookies): string
+function p202ClickCookieJs(array $cookies, array $get = []): string
 {
-    if (!trackingEnabled()) {
+    if (!p202MayRecogniseVisitor($get, true)) {
         return '';
     }
     $js = '';
@@ -487,6 +496,39 @@ function p202ClickCookieJs(array $cookies): string
     }
 
     return $js;
+}
+
+/**
+ * The tracking202ctx cookie (ClickContext) for the click the landing page
+ * script just recorded: set only for a visitor the privacy setting tracks who
+ * has not refused (p202_consent, Global Privacy Control), for an account that
+ * mints a token. Otherwise one an earlier pageview set is expired, so the Maxx
+ * loader never sends another click's context with this visit.
+ *
+ * @param array<string, mixed> $get
+ * @param array{acc?: int, cmp?: int, lp?: int, kw?: string, c1?: string, c2?: string, c3?: string, c4?: string, cc?: string} $click
+ */
+function p202ClickContextCookieJs(\mysqli $db, array $get, int $userId, string $clickId, array $click): string
+{
+    $recognised = p202MayRecogniseVisitor($get, true);
+    $token = $recognised ? \Prosper202\Lpo\ClickContext::tokenFor($db, $userId, $clickId, $click) : '';
+    $set = $token !== '' ? p202ClickCookieJs([\Prosper202\Lpo\ClickContext::COOKIE => $token], $get) : '';
+    $script = '';
+    $request = $get['p202_context_request'] ?? null;
+    if (is_string($request) && preg_match('/\A[0-9a-f]{32}\z/', $request) === 1) {
+        $arguments = json_encode([
+            ['subid' => $recognised ? $clickId : '', 't202ctx' => $token],
+            $request,
+        ]);
+        if ($arguments === false) {
+            error_log('p202 click context: the recorder response could not be encoded');
+        } else {
+            $script = 'if(typeof window.p202ClickContextReady==="function"){window.p202ClickContextReady('
+                . substr($arguments, 1, -1) . ');}' . "\n";
+        }
+    }
+
+    return $script . ($set !== '' ? $set : 'createCookie("' . \Prosper202\Lpo\ClickContext::COOKIE . '","",-1);' . "\n");
 }
 
 /**

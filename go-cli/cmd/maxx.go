@@ -370,6 +370,11 @@ var (
 			params := map[string]string{}
 			return params, maxxIntParam(cmd, params, "days", "days", 1, 180, "Maxx keeps 180 days of daily results.")
 		})
+	maxxExperimentSourcesCmd = maxxExperimentReadCmd("sources", "Results by Prosper202 traffic source", "/sources",
+		func(cmd *cobra.Command) (map[string]string, error) {
+			params := map[string]string{}
+			return params, maxxIntParam(cmd, params, "days", "days", 1, 180, "Maxx keeps 180 days of daily results.")
+		})
 	maxxExperimentInsightsCmd = maxxExperimentReadCmd("insights", "Segments worth splitting a test by", "/insights", nil)
 	maxxExperimentLiveCmd     = maxxExperimentReadCmd("live", "Today's live counters", "/live", nil)
 )
@@ -657,12 +662,13 @@ func init() {
 	maxxExperimentChangesCmd.Flags().Int("since-id", 0, "Only changes after this one")
 	maxxExperimentChangesCmd.Flags().Int("limit", 200, "Changes to return (1-500)")
 	maxxExperimentStatsCmd.Flags().Int("days", 30, "Days of results (1-180)")
+	maxxExperimentSourcesCmd.Flags().Int("days", 30, "Days of results (1-180)")
 
 	maxxSiteCmd.AddCommand(maxxSiteListCmd, maxxSiteCreateCmd, maxxSiteSeenCmd, maxxSiteRotateIngestCmd, maxxSiteRevokeCmd, maxxSiteConnectCmd)
 	maxxExperimentCmd.AddCommand(maxxExperimentListCmd, maxxExperimentGetCmd, maxxExperimentCreateCmd, maxxExperimentUpdateCmd,
 		maxxExperimentSetSectionsCmd, maxxExperimentSetGoalCmd, maxxExperimentPublishCmd, maxxExperimentPauseCmd,
 		maxxExperimentArchiveCmd, maxxExperimentDeleteCmd, maxxExperimentChangesCmd, maxxExperimentStatsCmd,
-		maxxExperimentInsightsCmd, maxxExperimentLiveCmd, maxxExperimentEditLinkCmd)
+		maxxExperimentSourcesCmd, maxxExperimentInsightsCmd, maxxExperimentLiveCmd, maxxExperimentEditLinkCmd)
 	maxxCmd.AddCommand(maxxSiteCmd, maxxExperimentCmd)
 	rootCmd.AddCommand(maxxCmd)
 }
