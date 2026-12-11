@@ -718,10 +718,28 @@ final class LtvDatabaseIntegrationTest extends TestCase
         $custom = $customers->resolveOrCreateByAlias(1, 'custom', '123', [], null, 1700000000);
         self::assertNotSame($merchant, $custom, 'the same value under different types is two identities');
 
+        $link = (new IdentityKeys(self::$conn))->forUser(1)['link'];
+        $sig = static fn (string $canonical): string => \Prosper202\Identity\CustomerId::sign($link, $canonical);
         $p13n = new \Prosper202\Ltv\MysqlPersonalizationRepository(self::$conn);
-        self::assertSame($merchant, $p13n->resolveVisitorCustomer(1, ['cust' => '123', 'cust_type' => 'merchant_id'], 0, true));
-        self::assertSame($custom, $p13n->resolveVisitorCustomer(1, ['cust' => '123'], 0, true), 'untyped refs default to custom, like ingest');
-        self::assertNull($p13n->resolveVisitorCustomer(1, ['cust' => '123', 'cust_type' => 'bogus'], 0, true), 'unknown types resolve nobody');
+        $merchantRef = ['cust' => '123', 'cust_type' => 'merchant_id'];
+        self::assertSame(
+            $merchant,
+            $p13n->resolveVisitorCustomer(1, $merchantRef + ['cust_sig' => $sig('merchant_id:123')], 0, true)
+        );
+        self::assertSame(
+            $custom,
+            $p13n->resolveVisitorCustomer(1, ['cust' => '123', 'cust_sig' => $sig('custom:123')], 0, true),
+            'untyped refs default to custom, like ingest'
+        );
+        self::assertNull(
+            $p13n->resolveVisitorCustomer(1, ['cust' => '123', 'cust_type' => 'bogus', 'cust_sig' => $sig('custom:123')], 0, true),
+            'unknown types resolve nobody'
+        );
+        self::assertNull($p13n->resolveVisitorCustomer(1, ['cust' => '123'], 0, true), 'an unsigned ref resolves nobody');
+        self::assertNull(
+            $p13n->resolveVisitorCustomer(1, $merchantRef + ['cust_sig' => $sig('custom:123')], 0, true),
+            'a signature of the custom id does not vouch for the merchant id'
+        );
     }
 
     /**
@@ -2295,6 +2313,46 @@ CHILD;
         // Deleted campaigns are invisible to every tier, browsing included.
         self::$db->query('UPDATE 202_aff_campaigns SET aff_campaign_deleted=1 WHERE aff_campaign_id=7');
         self::assertNull($recs->nextOffer(1, $browser, 1700000100), 'a deleted campaign must never be suggested');
+    }
+
+    public function testTheBeaconStampsAndMintsOnlyForASignedRef(): void
+    {
+        $now = time();
+        self::$db->query('INSERT IGNORE INTO 202_users_pref SET user_id=1');
+        self::$db->query("UPDATE 202_users_pref SET user_ltv_personalization_fields='first_name' WHERE user_id=1");
+
+        try {
+            $customers = new MysqlCustomerRepository(self::$conn);
+            $cid = $customers->resolveOrCreateByAlias(1, 'custom', 'beacon-1', [], null, $now);
+            $link = (new IdentityKeys(self::$conn))->forUser(1)['link'];
+            $sign = static fn (string $canonical): string => \Prosper202\Identity\CustomerId::sign($link, $canonical);
+            $stamped = fn (int $click): int => (int) $this->scalar(
+                "SELECT COUNT(*) FROM 202_clicks_tracking WHERE click_id=$click AND customer_id=$cid"
+            );
+            $tokens = fn (): int => (int) $this->scalar(
+                "SELECT COUNT(*) FROM 202_personalization_tokens WHERE customer_id=$cid"
+            );
+
+            $refs = [
+                9401 => ['cust' => 'beacon-1'],
+                9402 => ['cust' => 'beacon-1', 'cust_sig' => str_repeat('0', 64)],
+                9403 => ['cust' => 'beacon-1', 'cust_sig' => $sign('custom:beacon-2')],
+            ];
+            foreach ($refs as $click => $get) {
+                $js = p202MintPersonalizationCookieJs(self::$db, 1, $get, $click);
+                self::assertSame('', $js, "click $click: no token");
+                self::assertSame(0, $stamped($click), "click $click: the visit is not stamped as the customer's");
+            }
+            self::assertSame(0, $tokens());
+
+            $signed = ['cust' => 'beacon-1', 'cust_sig' => $sign('custom:beacon-1')];
+            $js = p202MintPersonalizationCookieJs(self::$db, 1, $signed, 9404);
+            self::assertStringContainsString("createCookie('tracking202p13n'", $js, 'a signed ref still personalizes');
+            self::assertSame(1, $stamped(9404));
+            self::assertSame(1, $tokens());
+        } finally {
+            self::$db->query("UPDATE 202_users_pref SET user_ltv_personalization_fields='' WHERE user_id=1");
+        }
     }
 
     public function testSealWinnerRecordsExactlyOneImpression(): void

@@ -51,6 +51,10 @@ Then add `cust=<id>&cust_type=<type>&cust_sig=<sig>` to the link or postback.
 An id without a valid signature is still recorded for lifetime value, and
 links nothing.
 
+Landing page personalization shows a customer's fields only for a signed id.
+When the account names a c-param (`c1`–`c4`) as its customer id, sign that
+value as `custom:<value>` and send it as `cust_sig`.
+
 A REST API caller is already authenticated, so `customer_ref` on
 `POST /api/v3/conversions` links without a signature.
 
