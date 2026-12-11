@@ -98,6 +98,7 @@ final class PacingIntegrationTest extends TestCase
     {
         foreach ([self::USER, self::OTHER, self::MIDNIGHT_TRANSITION_USER] as $u) {
             self::$db->query("DELETE FROM 202_dataengine WHERE user_id = $u");
+            self::$db->query("DELETE FROM 202_spend_ledger WHERE user_id = $u");
             self::$db->query("DELETE FROM 202_ppc_networks WHERE user_id = $u");
             self::$db->query("DELETE FROM 202_users WHERE user_id = $u");
         }
@@ -270,7 +271,11 @@ final class PacingIntegrationTest extends TestCase
             self::assertSame([
                 'date' => '2026-12-03',
                 'spend' => 0.0,
+                'spend_complete' => true,
+                'unallocated' => 0.0,
                 'conversions' => 0.0,
+                'conversions_to_come' => 0.0,
+                'sales_complete' => true,
                 'revenue' => null,
             ], $currentZero['days'][2]);
             self::assertSame(0.0, $currentZero['days'][3]['revenue']);
@@ -457,5 +462,112 @@ final class PacingIntegrationTest extends TestCase
         self::assertSame($today, $answer['today']);
         self::assertTrue($answer['tracked'], 'the complete history includes the click before today');
         self::assertEqualsWithDelta(0.0, $answer['so_far']['spend'], 1e-9);
+    }
+
+    /**
+     * Ledger spend no click carries is the account's: in the unfiltered
+     * month, named in a filtered one. The days after the last one the ledger
+     * holds whole are forecast, not read.
+     */
+    public function testLedgerSpendNoClickCarriesCountsAndUnfinishedDaysAreForecast(): void
+    {
+        // Written directly: the ledger's own writer refuses an hour after the
+        // real clock, and this account's now is a fixed day.
+        foreach (['2026-11-20 12:00:00' => 30, '2026-12-03 12:00:00' => 50, '2026-12-08 15:00:00' => 20] as $at => $spend) {
+            self::q('INSERT INTO 202_spend_ledger SET user_id = ' . self::USER . ", platform = 'openai_ads',"
+                . " account_ref = 'adacct_pace', ad_ref = 'ad_Z', hour_start = " . self::localTime($at)
+                . ", spend = $spend, currency = 'USD', created_at = 0, updated_at = 0");
+        }
+        try {
+            $a = $this->pacing(['budget' => '3100']);
+            self::assertEqualsWithDelta(907.0 + 70.0, $a['so_far']['spend'], 1e-9);
+            self::assertEqualsWithDelta(70.0, $a['so_far']['unallocated'], 1e-9);
+            self::assertTrue($a['so_far']['unallocated_included']);
+            self::assertEqualsWithDelta(150.0, $a['days'][2]['spend'], 1e-9);
+            self::assertEqualsWithDelta(50.0, $a['days'][2]['unallocated'], 1e-9);
+            // The ledger reaches 4pm on the 8th: the 8th and the 9th are not whole.
+            self::assertSame('2026-12-07', $a['so_far']['spend_complete_through']);
+            // On days this steady, the two days the ledger lifted are far off
+            // their neighbours: named, left out of the pace, still counted.
+            self::assertSame(
+                [['date' => '2026-11-20', 'reason' => 'odd_day', 'spend' => 130.0],
+                    ['date' => '2026-12-03', 'reason' => 'odd_day', 'spend' => 150.0],
+                    ['date' => '2026-12-08', 'reason' => 'spend_incomplete', 'spend' => 120.0],
+                    ['date' => '2026-12-09', 'reason' => 'spend_incomplete', 'spend' => 100.0]],
+                $a['left_out']
+            );
+            self::assertGreaterThanOrEqual(220.0 + 707.0 + 50.0, $a['so_far']['spend_expected']);
+            self::assertFalse($a['days'][7]['spend_complete']);
+            self::assertTrue($a['days'][6]['spend_complete']);
+
+            $search = $this->pacing(['ppc_network_id' => (string) self::$networks['search']]);
+            self::assertEqualsWithDelta(900.0, $search['so_far']['spend'], 1e-9);
+            self::assertEqualsWithDelta(70.0, $search['so_far']['unallocated'], 1e-9);
+            self::assertFalse($search['so_far']['unallocated_included']);
+            self::assertStringContainsString('not in these figures', implode(' ', $search['notes']));
+        } finally {
+            self::q('DELETE FROM 202_spend_ledger WHERE user_id = ' . self::USER);
+        }
+    }
+
+    public function testThePageWithNoBudgetPlansAgainstLastMonth(): void
+    {
+        $answer = (new PacingController(self::$db, self::USER, null, self::$now, true))->pacing([]);
+        $a = $answer['data'];
+        // November: 30 days at $100 and the $5 that was November 30th in New York.
+        self::assertSame(['month' => '2026-11', 'spend' => 3005.0, 'usable' => true], $a['last_month']);
+        self::assertSame('last_month', $a['budget_source']);
+        self::assertEqualsWithDelta(3005.0, $a['budget'], 1e-9);
+        self::assertNotNull($a['plan']);
+
+        $api = $this->pacing([]);
+        self::assertNull($api['budget']);
+        self::assertNull($api['plan']);
+    }
+
+    /**
+     * The sales still to come on recent days' clicks (GET /reports/late-sales)
+     * count in the month's sales and cost per sale; a day under 95% arrived is
+     * not complete. Too many traffic sources for one estimate leaves the days
+     * as seen, and says so.
+     */
+    public function testSalesStillToComeCountInTheMonth(): void
+    {
+        $late = new class (self::$db, self::USER) extends \Api\V3\Controllers\ReportsController {
+            public bool $refuse = false;
+
+            public function lateSales(array $params, ?int $now = null): array
+            {
+                if ($this->refuse) {
+                    throw new \Api\V3\Exception\ValidationException('Too many traffic sources', ['days' => 'too many']);
+                }
+                \PHPUnit\Framework\Assert::assertSame('43', $params['days']);
+                $day = static fn (string $date, float $toCome, int $seen): array => [
+                    'date' => $date, 'total_clicks' => 1, 'total_cost' => 100.0, 'total_income' => 0.0,
+                    'sales_seen' => $seen, 'estimate_known' => true, 'sales_to_come' => $toCome,
+                    'sales_expected' => $seen + $toCome, 'sales_low' => $seen, 'sales_high' => $seen + 4,
+                    'share_arrived' => $seen / ($seen + $toCome), 'income_expected' => 0.0,
+                ];
+
+                return ['data' => ['days' => [
+                    $day('2026-12-07', 0.1, 4), $day('2026-12-08', 1.0, 4), $day('2026-12-09', 3.0, 4),
+                    ['date' => '2026-12-10', 'estimate_known' => false],
+                ]]];
+            }
+        };
+        $a = (new PacingController(self::$db, self::USER, $late, self::$now))->pacing([])['data'];
+        self::assertEqualsWithDelta(4.1, $a['so_far']['conversions_to_come'], 1e-9);
+        self::assertEqualsWithDelta(41.1, $a['so_far']['conversions_expected'], 1e-9);
+        self::assertEqualsWithDelta(907.0 / 41.1, $a['so_far']['cpa'], 1e-9);
+        self::assertEqualsWithDelta(907.0 / 37.0, $a['so_far']['cpa_seen'], 1e-9);
+        self::assertTrue($a['days'][6]['sales_complete'], '4 of 4.1 is past 95%');
+        self::assertFalse($a['days'][7]['sales_complete']);
+        self::assertEqualsWithDelta(3.0, $a['days'][8]['conversions_to_come'], 1e-9);
+        self::assertStringContainsString('more sales are expected', implode(' ', $a['notes']));
+
+        $late->refuse = true;
+        $b = (new PacingController(self::$db, self::USER, $late, self::$now))->pacing([])['data'];
+        self::assertEqualsWithDelta(0.0, $b['so_far']['conversions_to_come'], 1e-9);
+        self::assertStringContainsString('Too many traffic sources', implode(' ', $b['notes']));
     }
 }

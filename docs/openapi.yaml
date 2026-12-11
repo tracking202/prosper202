@@ -6389,8 +6389,19 @@ paths:
         Where this month's spend, conversions and cost per sale land if
         nothing changes, from the account's own last 63 days through
         yesterday in its timezone (the days of GET /reports/timeseries with
-        interval=day under the same filters), with the range that holds 8
-        times in 10 over 2,000 simulated months. With `budget`, the chance
+        interval=day under the same filters), with the 10th to 90th
+        percentile of 2,000 simulated months (in seeded simulations it held
+        the month's end 73% to 85% of the time, depending on how the spend
+        moves). Spend is a damped-trend exponential smoothing of each day's
+        log spend over its weekday's share; a lone day far off its
+        neighbours is left out of the pace (left_out, odd_day). Where the
+        spend ledger is in the days, the days after the last one it holds
+        whole are forecast, with their recorded spend as a floor
+        (spend_incomplete), and, unfiltered, ledger spend no click carries
+        is in the days (so_far.unallocated). Sales still to come on recent
+        days' clicks, from GET /reports/late-sales, count in the conversion
+        rate, the month's sales and the cost per sale; a day is complete
+        once 95% of its expected sales are in. With `budget`, the chance
         the month passes it and the plan: the average daily budget to set
         for the days left, today included, that lands on it, or on the
         target cost per sale where that binds first. Takes the report
@@ -6472,7 +6483,7 @@ paths:
                 properties:
                   data:
                     type: object
-                    required: [month, budget, target_cpa, daily_budget, platform, tracked, notes, today, timezone, currency]
+                    required: [month, budget, budget_source, last_month, target_cpa, daily_budget, platform, tracked, notes, today, timezone, currency]
                     properties:
                       month:
                         type: object
@@ -6490,6 +6501,24 @@ paths:
                             nullable: true
                             description: Yesterday; null on the 1st
                       budget: {type: number, nullable: true}
+                      budget_source:
+                        type: string
+                        nullable: true
+                        enum: [asked, last_month, null]
+                        description: >-
+                          asked when `budget` was sent; null with none. The
+                          API plans against no budget it was not sent (the
+                          page's first look uses last_month.spend, and says so).
+                      last_month:
+                        type: object
+                        required: [month, spend, usable]
+                        description: Last calendar month's spend under the same filters, as a budget to suggest
+                        properties:
+                          month: {type: string, example: "2026-11"}
+                          spend: {type: number}
+                          usable:
+                            type: boolean
+                            description: Tracked from its first week, with spend in it
                       target_cpa: {type: number, nullable: true}
                       daily_budget: {type: number, nullable: true}
                       platform:
@@ -6507,10 +6536,37 @@ paths:
                       so_far:
                         type: object
                         properties:
-                          spend: {type: number}
-                          conversions: {type: number}
+                          spend: {type: number, description: Recorded, unallocated ledger spend included when unfiltered}
+                          spend_expected:
+                            type: number
+                            description: The recorded spend, with the days after spend_complete_through at their expected spend (never less than recorded)
+                          spend_complete_through: {type: string, format: date, description: The last day whose spend data is whole}
+                          conversions: {type: number, description: Seen so far}
+                          conversions_to_come: {type: number, description: Expected still to come on this month's clicks}
+                          conversions_expected: {type: number}
                           revenue: {type: number, nullable: true, description: Signed observed net revenue this month through yesterday. Null when this month contains no verified revenue evidence.}
-                          cpa: {type: number, nullable: true}
+                          revenue_expected: {type: number, nullable: true, description: revenue plus the revenue expected still to come on this month's clicks; null when revenue is}
+                          cpa: {type: number, nullable: true, description: spend_expected over conversions_expected}
+                          cpa_seen: {type: number, nullable: true, description: spend over the conversions seen so far}
+                          unallocated:
+                            type: number
+                            description: This month's ledger spend that no click carries the ad of
+                          unallocated_included:
+                            type: boolean
+                            description: Whether unallocated is in spend (unfiltered) or only named (a report filter is set)
+                      left_out:
+                        type: array
+                        description: >-
+                          Days the pace was not fitted on: spend_incomplete
+                          (after spend_complete_through: forecast, recorded
+                          spend kept as a floor) and odd_day (a lone day far
+                          off its neighbours; its spend still counts)
+                        items:
+                          type: object
+                          properties:
+                            date: {type: string, format: date}
+                            reason: {type: string, enum: [spend_incomplete, odd_day]}
+                            spend: {type: number}
                       forecast:
                         type: object
                         properties:
@@ -6539,9 +6595,9 @@ paths:
                         type: object
                         properties:
                           last_7_days: {type: number}
-                          level: {type: number}
-                          trend_per_day: {type: number}
-                          day_to_day_spread: {type: number}
+                          level: {type: number, description: Expected spend of an average day now, before the weekday pattern}
+                          trend_per_day: {type: number, description: The level's change per day now; the trend fades by 8% a day}
+                          day_to_day_spread: {type: number, description: Standard deviation of a day's log spend around the level}
                           conversions_per_dollar: {type: number}
                           cost_per_sale: {type: number, nullable: true}
                           overdispersion: {type: number}
@@ -6622,7 +6678,11 @@ paths:
                           properties:
                             date: {type: string, format: date}
                             spend: {type: number}
+                            spend_complete: {type: boolean}
+                            unallocated: {type: number, description: The day's ledger spend no click carries}
                             conversions: {type: number}
+                            conversions_to_come: {type: number}
+                            sales_complete: {type: boolean, description: At least 95% of the day's expected sales are in}
                             revenue: {type: number, nullable: true}
                       notes:
                         type: array

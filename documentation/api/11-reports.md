@@ -1204,15 +1204,20 @@ far runs through yesterday.
   "data": {
     "month": {"month": "2026-12", "start": "2026-12-01", "end": "2026-12-31", "days": 31,
               "days_done": 9, "days_left": 22, "through": "2026-12-09"},
-    "budget": 60000, "target_cpa": 27, "daily_budget": null,
+    "budget": 60000, "budget_source": "asked", "last_month": {"month": "2026-11", "spend": 27310.4, "usable": true},
+    "target_cpa": 27, "daily_budget": null,
     "platform": {"id": "meta", "label": "Meta", "note": "Meta's developer docs say an ad set can spend up to 25% more ..."},
     "tracked": true, "verdict": "under",
-    "so_far": {"spend": 8264.52, "conversions": 337, "revenue": null, "cpa": 24.52},
+    "so_far": {"spend": 8264.52, "spend_expected": 8264.52, "spend_complete_through": "2026-12-09",
+               "conversions": 337, "conversions_to_come": 21.4, "conversions_expected": 358.4,
+               "revenue": null, "revenue_expected": null, "cpa": 23.06, "cpa_seen": 24.52,
+               "unallocated": 0, "unallocated_included": true},
+    "left_out": [{"date": "2026-11-27", "reason": "odd_day", "spend": 96.1}],
     "forecast": {"spend": {"low": 22646.13, "mid": 26528.85, "high": 30977.33},
                  "conversions": {"low": 905, "mid": 1065, "high": 1256},
                  "cpa": 24.91, "revenue": null, "roas": null, "chance_over_budget": 0,
                  "capped_share": 0, "day_cap": null, "month_cap": null},
-    "pace": {"last_7_days": 994.83, "level": 887.85, "trend_per_day": -7.4, "day_to_day_spread": 0.3,
+    "pace": {"last_7_days": 994.83, "level": 887.85, "trend_per_day": -7.4, "day_to_day_spread": 0.27,
              "conversions_per_dollar": 0.04, "cost_per_sale": 25.01, "overdispersion": 1},
     "plan": {"remaining": 51735.48, "days_left": 22, "even_pace": 2351.61, "daily_budget": 1293.28,
              "set_by": "target", "change_vs_last_7_days": 0.3, "day_cap": 1616.61, "month_cap": null,
@@ -1225,8 +1230,10 @@ far runs through yesterday.
     "weekday_pattern": {"sun": 1.06, "mon": 1.08, "tue": 1.01, "wed": 1, "thu": 0.92, "fri": 0.93, "sat": 0.99},
     "weeks_seen": 7,
     "path": [{"date": "2026-12-10", "low": 8763, "mid": 9030.5, "high": 9453.27}, "..."],
-    "days": [{"date": "2026-12-01", "spend": 633.39, "conversions": 30, "revenue": null}, "..."],
-    "notes": [],
+    "days": [{"date": "2026-12-01", "spend": 633.39, "spend_complete": true, "unallocated": 0, "conversions": 30,
+              "conversions_to_come": 0.2, "sales_complete": true, "revenue": null}, "..."],
+    "notes": ["1 day far off the days around it was left out of the pace (2026-11-27); its spend still counts in the month.",
+              "About 21 more sales are expected on this month's clicks from the usual delay between click and sale; ..."],
     "today": "2026-12-10", "timezone": "America/New_York", "currency": "USD"
   },
   "other_currencies": []
@@ -1250,22 +1257,52 @@ cost included (`spend_ledger` says so, as there).
 
 How it is worked out:
 
+- **Which days.** Where spend-ledger cost is in the days, the last day the
+  ledger holds whole for every platform that wrote to it in the last 14 days
+  is `so_far.spend_complete_through`; the days after it are still being
+  imported and partly costed at click CPC, so they are forecast like the days
+  left, with what they recorded as the least they come to, and listed in
+  `left_out` as `spend_incomplete`. `so_far.spend_expected` is the month's
+  spend with them at their expected spend. Without a report filter, ledger
+  spend that no click carries the ad of is in the days and in
+  `so_far.unallocated`; with one it belongs to no filtered view, so it is
+  only named (`unallocated_included: false`). A platform with nothing newer
+  than 14 days is taken to have stopped and named in a note.
 - **Spend.** Each weekday's share of spend (`weekday_pattern`) comes from
-  the days, a day with no clicks counting as nothing spent; a weighted trend
-  through the last 21 days, taken out of the weekday pattern and halving in
-  weight every 7 days back, gives `pace.level` and `pace.trend_per_day`, and
-  the days left are simulated 2,000 times with the days' own spread; `forecast.spend` is the 10th, 50th and 90th percentile
-  of the month (8 times in 10 the month lands between `low` and `high`).
-  With `daily_budget` and a `platform`, each simulated day and month is held
-  to the platform's caps, and `capped_share` is how often they bit.
-- **Conversions.** Sales per dollar over the last 42 days, recent days
-  counting more, with the days' own overdispersion; cost per sale and, where
-  the days carry revenue, revenue and ROAS follow. Pacing shows monetary
-  results only when the report's revenue amounts reconcile with counted
-  transactions in the account currency. Spend and conversion pacing remain
-  available when revenue cannot be verified. An observed day needs its own
-  revenue evidence, and the month-to-date total needs evidence from this
-  month. Earlier days can still inform the forecast.
+  the days, a day with no clicks counting as nothing spent. The log of each
+  day's spend over its weekday's share follows exponential smoothing with a
+  damped trend (the trend fades by 8% a day); every pair of smoothing weights
+  on a grid is weighted by its likelihood on the days (no trend as likely as
+  any trend), and each of the 2,000 simulated months draws one, draws the
+  day-to-day spread from its posterior, and plays the days left out with that
+  model's own errors. So the range is wide where the spend wanders and narrow
+  where it is steady. `pace.level` is an average day now and
+  `pace.trend_per_day` its change per day. A lone day more than 3.5 robust
+  standard deviations off the days around it (at least a 5% spread assumed)
+  is left out of the fit and listed in `left_out` as `odd_day`; its spend
+  still counts in the month. Two such days in a row the same way are a
+  change, and kept. `forecast.spend` is the 10th, 50th and 90th percentile of
+  the month: on seeded simulated accounts (steady noise, persistent swings,
+  slow drift, a trend, heavy tails, odd days) the month landed between `low`
+  and `high` 73% to 85% of the time (tests/Report/Pacing/PaceEngineCalibrationTest.php).
+  With `daily_budget` and a `platform`, each simulated day and month left is
+  held to the platform's caps, and `capped_share` is how often they bit.
+- **Conversions.** Sales per dollar over the last 42 days whose spend is
+  whole, recent days counting more, each day's sales those seen plus those
+  still to come on its clicks from [Sales still to come](#sales-still-to-come)
+  (one sale per click; a day is complete once 95% of its expected sales are
+  in), with the days' own overdispersion. The month's sales are those seen,
+  those still to come (with their range) and those on the spend still to
+  come; `so_far.cpa` is the month's expected spend over its expected sales
+  (`cpa_seen` counts only the sales in). Diminishing returns (`elasticity`)
+  are read only from complete days. With too many traffic sources for one
+  late-sales estimate, the days count only the sales seen, and a note says so. Cost per
+  sale and, where the days carry revenue, revenue and ROAS follow. Pacing
+  shows monetary results only when the report's revenue amounts reconcile
+  with counted transactions in the account currency. Spend and conversion
+  pacing remain available when revenue cannot be verified. An observed day
+  needs its own revenue evidence, and the month-to-date total needs evidence
+  from this month. Earlier days can still inform the forecast.
 - **The plan.** The budget left over the days left is the even pace
   (`even_pace`); `schedule` spreads it by the weekday pattern so the last day
   lands on the budget. `daily_budget` is the even pace, or the target's daily
@@ -1292,6 +1329,12 @@ How it is worked out:
   left for the target to limit), `no_conversions` or `no_recent_spend`.
   `next_sale_cost` is what one more sale costs at the margin; `rough` is
   `true` when the daily spend is far from any spend seen.
+
+`last_month` is last calendar month's spend under the same filters; it is
+`usable` when tracking began by its 7th and it has spend. The API plans
+against no budget it was not sent (`budget_source` is `asked` or `null`);
+Overview › Pacing, with no budget entered, plans against a usable last
+month's spend and says so on the page (`budget_source: "last_month"`).
 
 With no clicks in the 63 days the answer is the month, what was asked, and
 `tracked: false` with a note. Nothing is read from an ad platform: the caller
