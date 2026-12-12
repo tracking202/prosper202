@@ -90,7 +90,7 @@ var destinationStrategyCmd = &cobra.Command{
 
 var destinationSetStrategyCmd = &cobra.Command{
 	Use:   "set-strategy <id> (--on | --off | --remove) [settings]",
-	Short: "Switch the ChatGPT Ads optimization strategy on or off, or change its rules",
+	Short: "Turn the ChatGPT Ads optimization strategy on or off, or change its rules",
 	Long: "With the strategy on, a sale goes to OpenAI as the goal event only after --hold-days, and only if it was\n" +
 		"not refunded past --max-refund-pct in that time, was a new customer's first (--new-customers-only) and meets\n" +
 		"--min-value and --min-profit. Other sales go as the custom event p202_sale (--others custom) or not at all\n" +

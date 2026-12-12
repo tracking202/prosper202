@@ -427,7 +427,7 @@ var skillCheckCmd = &cobra.Command{
 
 var skillUpdatesCmd = &cobra.Command{
 	Use:   "updates [skill]",
-	Short: "Signed skill updates: list, check now, or set auto, pinned or off",
+	Short: "Signed skill updates: list, check, or set auto, pinned or off",
 	Long: "A skill with a version (chatgpt-ads) can be replaced between releases by an update signed\n" +
 		"with a key this release trusts. The server checks once a day, verifies each update when it\n" +
 		"installs it and again each time it serves it, and serves the skill as shipped when one fails.\n\n" +

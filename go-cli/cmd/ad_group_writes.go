@@ -243,7 +243,7 @@ var adCampaignSetTargetCmd = &cobra.Command{
 
 var adCampaignCreateAdGroupCmd = &cobra.Command{
 	Use:   "create-ad-group <connection-id> <campaign-id> --name <name> --theme <key> --like <ad-group-id> --hint …",
-	Short: "Create an ad group for one theme, bidding copied from another",
+	Short: "Create an ad group for one theme, copying another's bids",
 	Long: "Makes an ad group in the campaign with the hints of one theme, bidding and audience multipliers copied\n" +
 		"from --like (an ad group of the same campaign; --target sets Target CPA instead), and p202_theme=<theme>\n" +
 		"added to its tracking template so its clicks read by theme and the landing page can match its wording. It\n" +

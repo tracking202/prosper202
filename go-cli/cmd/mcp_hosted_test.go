@@ -54,10 +54,6 @@ var mcpWriteToolInput = map[string]map[string]interface{}{
 	"learning_release":             {"key": "test.threshold"},
 
 	"ad_campaign_activate":        {"id": "cmpn_1"},
-	"ad_campaign_set_hints":       {"id": "adgrp_1", "add": []interface{}{"budget trips"}},
-	"ad_campaign_set_target":      {"id": "adgrp_1", "target": "10"},
-	"ad_campaign_create_ad_group": {"id": "cmpn_1", "name": "Budget trips", "theme": "budget", "like": "adgrp_1", "hint": []interface{}{"budget trips"}},
-	"destination_set_strategy":    {"on": true},
 	"ppc_account_pixel_create":    {"type_id": "4", "code": "https://network.example/pb?c=[[subid]]"},
 	"ppc_account_pixel_update":    {"code": "https://network.example/pb?c=[[subid]]"},
 	"text_ad_create":              {"text_ad_name": "T", "text_ad_headline": "H", "text_ad_description": "D", "text_ad_display_url": "example.com", "aff_campaign_id": "1"},
@@ -66,6 +62,13 @@ var mcpWriteToolInput = map[string]map[string]interface{}{
 	"rotator_update":              {"name": "S"},
 	"click_filter_update":         {"repeat_window": "6h"},
 	"click_filter_list_add":       {"address": "203.0.113.0/24", "action": "filter"},
+	"goal_create":                 {"campaign_id": "1", "definition": map[string]interface{}{"name": "G", "trigger": map[string]interface{}{"event": "signup"}}},
+	"goal_update":                 {"definition": map[string]interface{}{"name": "G", "trigger": map[string]interface{}{"event": "signup"}}},
+	"api_key_create":              {"scope": "events:write"},
+	"ad_campaign_set_hints":       {"id": "adgrp_1", "add": []interface{}{"budget trips"}},
+	"ad_campaign_set_target":      {"id": "adgrp_1", "target": "10"},
+	"ad_campaign_create_ad_group": {"id": "cmpn_1", "name": "Budget trips", "theme": "budget", "like": "adgrp_1", "hint": []interface{}{"budget trips"}},
+	"destination_set_strategy":    {"on": true},
 	"rotator_set_rules": {"rules": []interface{}{map[string]interface{}{
 		"rule_name": "Mobile",
 		"criteria":  []interface{}{map[string]interface{}{"type": "device", "value": "mobile"}},
@@ -708,6 +711,7 @@ var mcpNotHostedInput = map[string]string{
 	"review_plan_update":        `{"id":"4","target":"35"}`,
 	"learning_hold":             `{"key":"test.threshold"}`,
 	"learning_release":          `{"key":"test.threshold"}`,
+	"api_key_create":            `{"user_id":"4","scope":"events:write"}`,
 }
 
 // mcpHitPrefix counts the requests to a path under prefix, past the version
