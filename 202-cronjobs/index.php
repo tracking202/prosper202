@@ -257,6 +257,9 @@ function RunHourlyCronJob()
         PruneAppRetention();
         PrunePurLinkExitOrder();
 
+        // Clicks' request headers past user 1's user_request_headers_days.
+        PruneRequestFlags();
+
         // The inbound log keeps each account's newest requests (InboundLog::KEEP_PER_ACCOUNT).
         PruneInboundLog();
 
@@ -761,6 +764,29 @@ function PrunePurLinkExitOrder(): void
         error_log('PurLink exit retention: backlog remains; the next hourly run continues');
     } catch (\Throwable $error) {
         error_log('PurLink exit retention failed: ' . $error->getMessage());
+    }
+}
+
+/**
+ * Delete the request headers bot checks read (202_click_request_flags) once
+ * older than user 1's user_request_headers_days, ahead of their clicks
+ * (Prosper202\Click\RequestFlagsRetention). A backlog drains over the
+ * following hours; a failure is logged and the tier goes on.
+ */
+function PruneRequestFlags(): void
+{
+    try {
+        $conn = new \Prosper202\Database\Connection(getDatabaseConnection());
+        $retention = new \Prosper202\Click\RequestFlagsRetention($conn);
+        $report = $retention->run(time() + \Prosper202\Click\RequestFlagsRetention::RUN_SECONDS);
+        if ($report['rows'] > 0) {
+            echo ' Request headers: ' . (int) $report['rows'] . ' click(s)\' headers older than '
+                . date('Y-m-d', (int) $report['cutoff']) . ' deleted'
+                . ($report['complete'] ? '' : ', more next run') . '<br>';
+            flushOutput();
+        }
+    } catch (\Throwable $error) {
+        error_log('Request header retention failed: ' . $error->getMessage());
     }
 }
 

@@ -844,7 +844,10 @@ paths:
         For the whole install (every account's clicks), as the cron job reads
         it from user 1's preferences: `auto_delete_days` — click data older
         than this many days is deleted, in batches, by the cron job's runs
-        (0 keeps it all) — and the
+        (0 keeps it all) — `request_headers_days` — how many days a click's
+        request headers (the codes and flags bot checks read) are kept, 60
+        unless changed; the cron job's hourly tier deletes older ones, and a
+        click deleted sooner takes its headers with it — and the
         one-off deletion `POST /system/retention/delete-before` scheduled, if
         any (`scheduled_deletion`: the cron job deletes every click all of
         whose rows were recorded before `cutoff_time`; `before` is the day it
@@ -867,19 +870,25 @@ paths:
           $ref: "#/components/responses/Forbidden"
     put:
       tags: [System]
-      summary: Set automatic click-data deletion
+      summary: Set automatic click-data deletion and request header retention
       description: |
-        What the page's "Delete click data older than … days" saves: a whole
-        number of days from 0 (keep every click) to 36500, as a JSON integer
-        or a string of digits; anything else is a `422`, never read as another
-        number. Written to user 1's preferences, the row the cron job reads,
-        whoever calls. The answer is the new state with
-        `previous_auto_delete_days`.
+        What the page's "Delete click data older than … days" saves
+        (`auto_delete_days`: a whole number of days from 0, keep every click,
+        to 36500) and its Advanced › "Keep request headers for … days"
+        (`request_headers_days`: 1 to 36500), as a JSON integer or a string
+        of digits; anything else is a `422`, never read as another number.
+        Send either or both: one not sent stays as it is. Written to user 1's
+        preferences, the row the cron job reads, whoever calls. The answer is
+        the new state with `previous_auto_delete_days` and
+        `previous_request_headers_days`. A stored request header retention
+        that is not a number of days is a `409` unless the request sets
+        `request_headers_days`, which replaces it.
 
         With N days, the cron job deletes every click recorded before
         midnight that began the day N days ago (server time): N whole days
         and today are kept. A click with a newer row (a rotator re-click) is
-        kept whole until that row ages out.
+        kept whole until that row ages out. Request headers age the same way
+        by their click's time, an hour's run at a time.
 
         Admin (or Super user) with `access_to_settings`, and `system:write`.
         Not stageable (`?staged=1` is a `422`).
@@ -890,12 +899,16 @@ paths:
           application/json:
             schema:
               type: object
-              required: [auto_delete_days]
+              minProperties: 1
               additionalProperties: false
               properties:
                 auto_delete_days:
                   type: integer
                   minimum: 0
+                  maximum: 36500
+                request_headers_days:
+                  type: integer
+                  minimum: 1
                   maximum: 36500
       responses:
         "200":
@@ -906,6 +919,12 @@ paths:
                 $ref: "#/components/schemas/SystemRetention"
         "403":
           $ref: "#/components/responses/Forbidden"
+        "409":
+          description: The stored request header retention is not a number of days and the request does not set `request_headers_days`; nothing was written
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "422":
           $ref: "#/components/responses/ValidationError"
 
@@ -24412,6 +24431,18 @@ components:
             previous_auto_delete_days:
               type: integer
               description: In the answer to PUT only
+            request_headers_days:
+              type: integer
+              description: >-
+                A click's request headers older than this many days are deleted
+                by the hourly cron run (60 unless changed); a click deleted
+                sooner takes them with it
+            previous_request_headers_days:
+              type: integer
+              nullable: true
+              description: >-
+                In the answer to PUT only; null when the stored value it
+                replaced was not a number of days
             scheduled_deletion:
               type: object
               nullable: true

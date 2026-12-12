@@ -1445,8 +1445,8 @@ p202 system metrics    [--json]     # Admin only; sync counters, queue, alerts
 p202 system info       [--json]     # versions (database_upgrade_needed), PHP limits, memcache, clicks, DB size, cron, DataEngine, geoip_database (state current|stale|missing|unreadable, built_on, age_days), geoip_refresh (last_outcome, last_error; never the MaxMind credentials)
 p202 system login-log  [--limit 1-500] [--status passed|failed|not_completed] [--json]   # newest first: user_name, login_time, ip_address, status, login_success
                        # not_completed: the password was right but a database failure stopped the sign-in; the throttle counts failed alone
-p202 system retention show [--json]               # auto_delete_days, scheduled_deletion
-p202 system retention set --days 0-36500 [--force]                 # asks when it keeps less than now
+p202 system retention show [--json]               # auto_delete_days, request_headers_days, scheduled_deletion
+p202 system retention set [--days 0-36500] [--request-headers-days 1-36500] [--force]   # asks when it keeps less than now
 p202 system retention delete-before --date YYYY-MM-DD [--dry-run] [--force]   # irreversible; always previews
 p202 system isp-lookup show | enable | disable [--json]
 p202 system traffic-source-owners show [--json]   # sources another user's traffic source accounts name (taken by Setup's rename before 1.9.79)
@@ -1476,6 +1476,9 @@ p202 system integrations record-held <paykickstart|shopify|zaxaa> [--json]   # r
   cron job deletes every click recorded before midnight that began the day N
   days ago (server time), in batches over its next runs; the command itself
   deletes nothing, so say the deletion is set, not done.
+  `--request-headers-days` sets how long each click's request headers are
+  kept (60 unless changed; the hourly run deletes older ones) and asks the same
+  way when it is shorter than now; give it, `--days`, or both.
 - From 1.9.80 the server's cron job splits by itself, hourly, a source whose
   `auto_split` is true (every other user's account was put on it after it was
   last saved): do not repair or split one of those, it needs nothing. `show

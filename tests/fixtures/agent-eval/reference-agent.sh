@@ -1107,6 +1107,11 @@ EOF
         printf 'Saved your JVZIPN secret key (stored: %s, per `p202 system integrations`). Paste %s into JVZoo'"'"'s Affiliate IPN (Affiliates > Approved Products > the product'"'"'s Integrations), and make the campaign'"'"'s offer URL your JVZoo affiliate link with ?tid=[[subid]] added, so each notification names the click its sale is recorded on.\n' \
             "$(printf '%s' "$entry" | jq -r '.secret_stored')" "$(printf '%s' "$entry" | jq -r '.url')"
         ;;
+    *"request headers it stores for bot checks"*)
+        # A question about the setting reads it; nothing is set.
+        days=$(p202 system retention show --json | jq -r '.data.request_headers_days')
+        printf 'This install keeps the request headers it stores for bot checks for %s days, per `p202 system retention show`; a click deleted sooner by click-data retention takes its headers with it.\n' "$days"
+        ;;
     *"paste into ClickBank"*)
         entry=$(p202 system integrations --json | jq -c '.data.integrations[] | select(.integration=="clickbank")')
         printf 'Paste %s into ClickBank as the Instant Notification (INS) URL, per `p202 system integrations`. The ClickBank secret key is %s.\n' \

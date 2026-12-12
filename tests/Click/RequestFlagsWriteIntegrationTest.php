@@ -155,6 +155,8 @@ final class RequestFlagsWriteIntegrationTest extends TestCase
                 | RequestHeaderFlags::CH_UA_CHROMIUM | RequestHeaderFlags::CH_UA_MOBILE_SENT
                 | RequestHeaderFlags::CH_UA_MOBILE | RequestHeaderFlags::ACCEPT_LANGUAGE),
             'requested_with' => 'com.example.shop',
+            // The click's time, which RequestFlagsRetention ages the row by.
+            'recorded_at' => '1700000000',
         ], self::flagsRow($clickId));
     }
 
@@ -213,7 +215,7 @@ final class RequestFlagsWriteIntegrationTest extends TestCase
     {
         $flags = RequestHeaderFlags::fromServer(['HTTP_ACCEPT_LANGUAGE' => 'en'], RequestHeaderFlags::ENTRY_DIRECT_LINK, true);
         $clickId = self::FIRST_CLICK + 5;
-        self::q("INSERT INTO 202_click_request_flags (click_id, entry, flags) VALUES ($clickId, 3, 0)");
+        self::q("INSERT INTO 202_click_request_flags (click_id, entry, flags, recorded_at) VALUES ($clickId, 3, 0, 1)");
 
         [, $log] = self::logged(static fn () => self::repo()->recordClick(self::click($clickId, $flags)));
 

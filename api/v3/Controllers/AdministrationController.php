@@ -10,6 +10,7 @@ use Api\V3\Exception\ValidationException;
 use Api\V3\Exception\WriteCommittedException;
 use Api\V3\Support\PayloadKeys;
 use Prosper202\Click\ClickRetention;
+use Prosper202\Click\RequestFlagsRetention;
 use Prosper202\Click\TrackingBaseUrl;
 use Prosper202\Click\UnsavedClickRedirects;
 use Prosper202\Database\Connection;
@@ -36,8 +37,10 @@ use Prosper202\User\SignInOutcome;
  * - GET  /system/info                     what the page's tiles and System and
  *                                         PHP limits panels show
  * - GET  /system/login-log                the sign-in attempts it lists
- * - GET  /system/retention                automatic click-data deletion, and a
- *   PUT  /system/retention                one-off deletion already scheduled
+ * - GET  /system/retention                automatic click-data deletion, how
+ *   PUT  /system/retention                long clicks' request headers are
+ *                                         kept, and a one-off deletion
+ *                                         already scheduled
  * - POST /system/retention/delete-before  schedule the one-off deletion
  *                                         (`?dry_run=1` previews it)
  * - GET  /system/isp-lookup               the MaxMind ISP and carrier lookup
@@ -54,9 +57,10 @@ use Prosper202\User\SignInOutcome;
  * and AdministrationRoutesPermissionTest pins it (CLAUDE.md #5).
  *
  * Which preferences row each setting lives on is the reader's, not the
- * page's. The cron job reads automatic deletion and the one-off deletion from
- * user 1's row only (202-cronjobs/index.php, AutoOptimizeDatabase() and
- * ClearOldClicks()), so they are read and written there: a value on any
+ * page's. The cron job reads automatic deletion, the one-off deletion and
+ * the request headers' retention from user 1's row only
+ * (202-cronjobs/index.php, AutoOptimizeDatabase(), ClearOldClicks() and
+ * PruneRequestFlags()), so they are read and written there: a value on any
  * other row is one nothing acts on. ISP lookup is read by the redirects from
  * the row of the tracker's owner, so it is the caller's own, as on the page.
  *
@@ -300,8 +304,10 @@ final class AdministrationController
 
     /**
      * Automatic deletion (click data older than auto_delete_days goes, from
-     * the first cron run after midnight; 0 keeps it all) and the one-off
-     * deletion scheduled through delete-before, if any: the cron job
+     * the first cron run after midnight; 0 keeps it all), how long a click's
+     * request headers are kept (request_headers_days, deleted by the hourly
+     * cron tier; never longer than the click, which takes them with it), and
+     * the one-off deletion scheduled through delete-before, if any: the cron job
      * deletes, in batches, every click all of whose rows were recorded
      * before cutoff_time — or, for an id an earlier version scheduled
      * (cutoff_time null), every click whose id is below through_click_id.
@@ -314,41 +320,105 @@ final class AdministrationController
     }
 
     /**
-     * Set automatic deletion, as the page's Save does: a whole number of
-     * days from 0 (keep everything) to 36500.
+     * Set automatic deletion and how long request headers are kept, as the
+     * page's Save buttons do: auto_delete_days a whole number of days from 0
+     * (keep everything) to 36500, request_headers_days one from 1 to 36500.
+     * Either or both; what is not sent stays as it is.
      *
-     * @param array<string, mixed> $payload {auto_delete_days}
+     * @param array<string, mixed> $payload {auto_delete_days?, request_headers_days?}
      * @return array{data: array<string, mixed>}
      */
     public function setRetention(array $payload): array
     {
-        PayloadKeys::refuseUnknown($payload, ['auto_delete_days'], 'the retention setting', self::NO_PREVIEW);
-        if (!array_key_exists('auto_delete_days', $payload)) {
-            throw new ValidationException('auto_delete_days is required', [
-                'auto_delete_days' => 'is required: a whole number of days from 0 (keep every click) to ' . self::MAX_AUTO_DELETE_DAYS,
+        PayloadKeys::refuseUnknown(
+            $payload,
+            ['auto_delete_days', 'request_headers_days'],
+            'the retention setting',
+            self::NO_PREVIEW
+        );
+        if (!array_key_exists('auto_delete_days', $payload) && !array_key_exists('request_headers_days', $payload)) {
+            throw new ValidationException('auto_delete_days or request_headers_days is required', [
+                'auto_delete_days' => 'a whole number of days from 0 (keep every click) to ' . self::MAX_AUTO_DELETE_DAYS,
+                'request_headers_days' => 'a whole number of days from ' . RequestFlagsRetention::MIN_DAYS . ' to '
+                    . RequestFlagsRetention::MAX_DAYS . ' to keep clicks\' request headers',
             ]);
         }
-        $raw = $payload['auto_delete_days'];
-        // Read before any cast (CLAUDE.md #18): a JSON integer, or a string
-        // of digits as the form posts it. true, 1.5, "30 days" and null
-        // are refused, never read as some other number of days.
+        $days = null;
+        if (array_key_exists('auto_delete_days', $payload)) {
+            $days = self::wholeDays($payload['auto_delete_days'], 0, self::MAX_AUTO_DELETE_DAYS);
+            if ($days === null) {
+                throw new ValidationException('Invalid auto_delete_days', [
+                    'auto_delete_days' => 'must be a whole number of days from 0 (keep every click) to ' . self::MAX_AUTO_DELETE_DAYS,
+                ]);
+            }
+        }
+        $headerDays = null;
+        if (array_key_exists('request_headers_days', $payload)) {
+            $headerDays = self::wholeDays(
+                $payload['request_headers_days'],
+                RequestFlagsRetention::MIN_DAYS,
+                RequestFlagsRetention::MAX_DAYS
+            );
+            if ($headerDays === null) {
+                throw new ValidationException('Invalid request_headers_days', [
+                    'request_headers_days' => 'must be a whole number of days from ' . RequestFlagsRetention::MIN_DAYS
+                        . ' to ' . RequestFlagsRetention::MAX_DAYS,
+                ]);
+            }
+        }
+
+        return ['data' => $this->guard(function () use ($days, $headerDays): array {
+            $before = $this->ownerPrefs();
+            try {
+                $previousHeaderDays = RequestFlagsRetention::days($before['user_request_headers_days'] ?? null);
+            } catch (\UnexpectedValueException $e) {
+                // An unreadable stored value is replaced by a request that
+                // sets it, and refused by one that leaves it, before writing.
+                if ($headerDays === null) {
+                    throw new ConflictException('the stored request header retention is not a number of days;'
+                        . ' send request_headers_days to set it', ['field' => 'request_headers_days'], $e);
+                }
+                $previousHeaderDays = null;
+            }
+            // A field not sent binds NULL and keeps its value.
+            $stmt = $this->conn->prepareWrite('UPDATE 202_users_pref SET'
+                . ' user_auto_database_optimization_days = COALESCE(?, user_auto_database_optimization_days),'
+                . ' user_request_headers_days = COALESCE(?, user_request_headers_days) WHERE user_id = ?');
+            $this->conn->bind($stmt, 'iii', [$days, $headerDays, self::INSTALL_OWNER]);
+            $this->conn->executeUpdate($stmt);
+            try {
+                $state = $this->retentionState($this->ownerPrefs());
+            } catch (\Throwable $e) {
+                throw new WriteCommittedException(
+                    'the retention setting',
+                    $e,
+                    'The retention setting was saved, but it could not be read back afterwards. '
+                    . 'GET /system/retention shows what is stored.'
+                );
+            }
+
+            return [
+                'previous_auto_delete_days' => (int) ($before['user_auto_database_optimization_days'] ?? 0),
+                'previous_request_headers_days' => $previousHeaderDays,
+            ] + $state;
+        })];
+    }
+
+    /**
+     * A JSON integer, or a string of digits as the form posts it, from $min
+     * to $max; null for anything else. Read before any cast (CLAUDE.md #18):
+     * true, 1.5, "30 days" and null are refused, never read as some other
+     * number of days.
+     */
+    private static function wholeDays(mixed $raw, int $min, int $max): ?int
+    {
         $digits = is_int($raw) ? (string) $raw : (is_string($raw) ? $raw : null);
-        if ($digits === null || preg_match('/^(0|[1-9][0-9]{0,4})$/D', $digits) !== 1 || (int) $digits > self::MAX_AUTO_DELETE_DAYS) {
-            throw new ValidationException('Invalid auto_delete_days', [
-                'auto_delete_days' => 'must be a whole number of days from 0 (keep every click) to ' . self::MAX_AUTO_DELETE_DAYS,
-            ]);
+        if ($digits === null || preg_match('/^(0|[1-9][0-9]{0,4})$/D', $digits) !== 1) {
+            return null;
         }
         $days = (int) $digits;
 
-        return ['data' => $this->guard(function () use ($days): array {
-            $before = $this->ownerPrefs();
-            $stmt = $this->conn->prepareWrite('UPDATE 202_users_pref SET user_auto_database_optimization_days = ? WHERE user_id = ?');
-            $this->conn->bind($stmt, 'ii', [$days, self::INSTALL_OWNER]);
-            $this->conn->executeUpdate($stmt);
-
-            return ['previous_auto_delete_days' => (int) ($before['user_auto_database_optimization_days'] ?? 0)]
-                + $this->retentionState($this->ownerPrefs());
-        })];
+        return $days < $min || $days > $max ? null : $days;
     }
 
     // ─── POST /system/retention/delete-before ───────────────────────────
@@ -517,6 +587,7 @@ final class AdministrationController
 
         return [
             'auto_delete_days' => (int) ($prefs['user_auto_database_optimization_days'] ?? 0),
+            'request_headers_days' => RequestFlagsRetention::days($prefs['user_request_headers_days'] ?? null),
             'scheduled_deletion' => $scheduled,
         ];
     }
@@ -525,7 +596,8 @@ final class AdministrationController
     private function ownerPrefs(): array
     {
         $row = $this->one(
-            'SELECT user_auto_database_optimization_days, user_delete_data_before, user_delete_data_clickid FROM 202_users_pref WHERE user_id = ? LIMIT 1',
+            'SELECT user_auto_database_optimization_days, user_delete_data_before, user_delete_data_clickid,'
+                . ' user_request_headers_days FROM 202_users_pref WHERE user_id = ? LIMIT 1',
             'i',
             [self::INSTALL_OWNER]
         );

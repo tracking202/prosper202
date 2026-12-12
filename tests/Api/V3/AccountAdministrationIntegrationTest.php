@@ -7,6 +7,7 @@ namespace Tests\Api\V3;
 use Api\V3\Controllers\AdministrationController;
 use Api\V3\Controllers\LtvController;
 use Api\V3\Exception\ConflictException;
+use Api\V3\Exception\DatabaseException;
 use Api\V3\Exception\NotFoundException;
 use Api\V3\Exception\ValidationException;
 use PHPUnit\Framework\TestCase;
@@ -131,7 +132,9 @@ final class AccountAdministrationIntegrationTest extends TestCase
             }
         }
         self::q("UPDATE 202_users SET user_timezone = 'UTC' WHERE user_id = " . self::ADMIN);
-        $this->ownerBefore = self::row('SELECT user_auto_database_optimization_days, user_delete_data_before, user_delete_data_clickid, maxmind_isp, user_tracking_domain FROM 202_users_pref WHERE user_id = 1');
+        $this->ownerBefore = self::row('SELECT user_auto_database_optimization_days, user_delete_data_before,'
+            . ' user_delete_data_clickid, maxmind_isp, user_tracking_domain, user_request_headers_days'
+            . ' FROM 202_users_pref WHERE user_id = 1');
         $admin = self::row('SELECT user_tracking_domain FROM 202_users_pref WHERE user_id = ' . self::ADMIN);
         $this->adminDomainBefore = (string) ($admin['user_tracking_domain'] ?? '');
 
@@ -167,13 +170,16 @@ final class AccountAdministrationIntegrationTest extends TestCase
             self::q("DELETE FROM `$table` WHERE click_id IN (101, 102, 103, 104)");
         }
         if ($this->ownerBefore !== null) {
-            $stmt = self::$db->prepare('UPDATE 202_users_pref SET user_auto_database_optimization_days = ?, user_delete_data_before = ?, user_delete_data_clickid = ?, maxmind_isp = ?, user_tracking_domain = ? WHERE user_id = 1');
+            $stmt = self::$db->prepare('UPDATE 202_users_pref SET user_auto_database_optimization_days = ?,'
+                . ' user_delete_data_before = ?, user_delete_data_clickid = ?, maxmind_isp = ?,'
+                . ' user_tracking_domain = ?, user_request_headers_days = ? WHERE user_id = 1');
             $days = (int) $this->ownerBefore['user_auto_database_optimization_days'];
             $cutoff = $this->ownerBefore['user_delete_data_before'] === null ? null : (int) $this->ownerBefore['user_delete_data_before'];
             $marker = $this->ownerBefore['user_delete_data_clickid'] === null ? null : (int) $this->ownerBefore['user_delete_data_clickid'];
             $isp = (int) $this->ownerBefore['maxmind_isp'];
             $domain = (string) $this->ownerBefore['user_tracking_domain'];
-            $stmt->bind_param('iiiis', $days, $cutoff, $marker, $isp, $domain);
+            $headerDays = (int) $this->ownerBefore['user_request_headers_days'];
+            $stmt->bind_param('iiiisi', $days, $cutoff, $marker, $isp, $domain, $headerDays);
             self::assertTrue($stmt->execute());
             $stmt->close();
         }
@@ -351,6 +357,54 @@ final class AccountAdministrationIntegrationTest extends TestCase
         self::refused(ValidationException::class, fn () => $this->admin()->setRetention([]), 'auto_delete_days');
         self::refused(ValidationException::class, fn () => $this->admin()->setRetention(['auto_delete_days' => 5, 'days' => 5]), 'days');
         self::assertSame('0', self::row('SELECT user_auto_database_optimization_days AS d FROM 202_users_pref WHERE user_id = 1')['d'], 'a refused value is not written');
+    }
+
+    public function testRequestHeaderRetentionIsUserOnesSettingAndEitherFieldMaySetAlone(): void
+    {
+        self::q('UPDATE 202_users_pref SET user_auto_database_optimization_days = 0, user_request_headers_days = 60'
+            . ' WHERE user_id = 1');
+        self::assertSame(60, $this->admin()->retention()['data']['request_headers_days']);
+
+        $set = $this->admin()->setRetention(['request_headers_days' => 14])['data'];
+        self::assertSame(60, $set['previous_request_headers_days']);
+        self::assertSame(14, $set['request_headers_days']);
+        self::assertSame(0, $set['previous_auto_delete_days']);
+        self::assertSame(0, $set['auto_delete_days'], 'a body without auto_delete_days leaves it');
+        $headerDays = 'SELECT user_request_headers_days AS d FROM 202_users_pref WHERE user_id = ';
+        self::assertSame('14', self::row($headerDays . '1')['d']);
+        self::assertSame('60', self::row($headerDays . self::ADMIN)['d']);
+
+        $both = $this->admin()->setRetention(['auto_delete_days' => 400, 'request_headers_days' => '36500'])['data'];
+        self::assertSame(400, $both['auto_delete_days']);
+        self::assertSame(36500, $both['request_headers_days']);
+        $alone = $this->admin()->setRetention(['auto_delete_days' => 0])['data'];
+        self::assertSame(36500, $alone['request_headers_days'], 'a body without request_headers_days leaves it');
+
+        foreach ([0, 36501, -1, '30 days', true, 1.5, '030', null, '', [30]] as $bad) {
+            $headersOnly = ['request_headers_days' => $bad];
+            $paired = ['auto_delete_days' => 30, 'request_headers_days' => $bad];
+            self::refused(ValidationException::class, fn () => $this->admin()->setRetention($headersOnly), 'request_headers_days');
+            self::refused(ValidationException::class, fn () => $this->admin()->setRetention($paired), 'request_headers_days');
+        }
+        self::refused(ValidationException::class, fn () => $this->admin()->setRetention([]), 'request_headers_days');
+        $row = self::row('SELECT user_auto_database_optimization_days AS a, user_request_headers_days AS h'
+            . ' FROM 202_users_pref WHERE user_id = 1');
+        self::assertSame(['a' => '0', 'h' => '36500'], $row, 'a refused body writes neither field');
+
+        self::q('UPDATE 202_users_pref SET user_request_headers_days = 0 WHERE user_id = 1');
+        try {
+            $this->admin()->retention();
+            self::fail('a stored 0 is not a number of days');
+        } catch (DatabaseException $e) {
+            self::assertInstanceOf(\UnexpectedValueException::class, $e->getPrevious());
+            self::assertStringContainsString('user_request_headers_days is', $e->getPrevious()->getMessage());
+        }
+        self::refused(ConflictException::class, fn () => $this->admin()->setRetention(['auto_delete_days' => 30]));
+        $autoDays = self::row('SELECT user_auto_database_optimization_days AS d FROM 202_users_pref WHERE user_id = 1');
+        self::assertSame('0', $autoDays['d'], 'the refusal wrote nothing');
+        $repaired = $this->admin()->setRetention(['request_headers_days' => 45])['data'];
+        self::assertNull($repaired['previous_request_headers_days']);
+        self::assertSame(45, $repaired['request_headers_days']);
     }
 
     public function testTheLoginLogServesWhoWhenWhereAndNeverThePassword(): void
