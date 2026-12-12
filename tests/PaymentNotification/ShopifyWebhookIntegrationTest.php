@@ -85,6 +85,9 @@ final class ShopifyWebhookIntegrationTest extends TestCase
         $db = self::requireScratch();
         self::q('DELETE FROM 202_shopify_pending_refunds WHERE user_id IN (' . self::ACCOUNT . ', ' . self::OTHER . ')');
         self::q('DELETE FROM 202_shopify_refund_transactions WHERE user_id IN (' . self::ACCOUNT . ', ' . self::OTHER . ')');
+        foreach (['202_ltv_webhook_deliveries', '202_ltv_webhooks'] as $table) {
+            self::q("DELETE FROM $table WHERE user_id IN (" . self::ACCOUNT . ', ' . self::OTHER . ')');
+        }
         $range = 'BETWEEN ' . self::CLICK . ' AND ' . (self::CLICK + 99);
         foreach ([...self::CLICK_TABLES, '202_conversion_logs'] as $table) {
             self::q("DELETE FROM $table WHERE click_id $range");
@@ -127,6 +130,8 @@ final class ShopifyWebhookIntegrationTest extends TestCase
         $users = self::ACCOUNT . ', ' . self::OTHER;
         self::q("DELETE FROM 202_shopify_pending_refunds WHERE user_id IN ($users)");
         self::q("DELETE FROM 202_shopify_refund_transactions WHERE user_id IN ($users)");
+        self::q("DELETE FROM 202_ltv_webhook_deliveries WHERE user_id IN ($users)");
+        self::q("DELETE FROM 202_ltv_webhooks WHERE user_id IN ($users)");
         self::q("DELETE FROM 202_aff_campaigns WHERE user_id IN ($users)");
         self::q("DELETE FROM 202_users_pref WHERE user_id IN ($users)");
         self::q("DELETE FROM 202_integration_secrets WHERE user_id IN ($users)");
@@ -712,6 +717,32 @@ final class ShopifyWebhookIntegrationTest extends TestCase
             array_column(self::conversions(), 'click_payout'));
         self::assertOutcome(OutcomeKind::DUPLICATE, 200, $this->deliver('refunds/create',
             ShopifyAdapterTest::refund(['id' => 9100003, 'refund_line_items' => []])));
+    }
+
+    public function testTheSaleIsBridgedAndItsPartialRefundIsNot(): void
+    {
+        (new \Prosper202\Ltv\MysqlWebhookRepository(new Connection(self::requireScratch())))
+            ->create(self::ACCOUNT, 'https://8.8.8.8/v1/hooks/p202?site=pk_live_test', ['*']);
+        $bridged = static function (): array {
+            $result = self::requireScratch()->query('SELECT payload FROM 202_ltv_webhook_deliveries'
+                . ' WHERE user_id = ' . self::ACCOUNT . " AND event_name = 'conversion.recorded' ORDER BY delivery_id");
+            self::assertInstanceOf(\mysqli_result::class, $result);
+
+            return array_map(
+                static fn (array $r): float => (float) json_decode($r['payload'], true)['data']['payload']['payout'],
+                $result->fetch_all(MYSQLI_ASSOC)
+            );
+        };
+
+        self::assertOutcome(OutcomeKind::RECORDED, 200, $this->deliver('orders/paid', self::order()));
+        self::assertSame([59.0], $bridged());
+
+        $refund = $this->deliver('refunds/create', ShopifyAdapterTest::refund(['refund_line_items' => []]));
+        self::assertOutcome(OutcomeKind::REVERSED, 200, $refund);
+        $rows = self::conversions();
+        self::assertSame(['59.00000', '-20.00000'], array_column($rows, 'click_payout'));
+        self::assertNotNull($rows[1]['reverses_conv_id']);
+        self::assertSame([59.0], $bridged(), 'a partial refund is never sent as conversion.recorded');
     }
 
     /**

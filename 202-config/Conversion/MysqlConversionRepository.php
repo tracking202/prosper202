@@ -1052,8 +1052,11 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
 
         // Landing Page Optimizer bridge: post-commit, NEW conversions only (duplicates and
         // missing clicks never emit). EventBridge swallows its own failures, so a
-        // bridge hiccup never breaks recording.
-        if ($result['clickFound'] && !$result['duplicate'] && empty($data['skip_bridge'])) {
+        // bridge hiccup never breaks recording. A reversal or a negative amount is never a conversion.
+        if (
+            $result['clickFound'] && !$result['duplicate'] && empty($data['skip_bridge'])
+            && ($result['reversesConvId'] ?? null) === null && (float) ($result['payout'] ?? 0) >= 0
+        ) {
             $consentWithheld = true;
             try {
                 $consentWithheld = ConsentWithheld::ofConversion($this->conn, $userId, $clickId, (int) $result['convId']);
