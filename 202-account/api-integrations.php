@@ -346,7 +346,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 				// The mode and its credentials are saved together or not at all.
 				$pbSaved = $pbStore->setMode($pbUser, $pbMode, time());
 				p202_account_flash('ok', match ($pbMode) {
-					\Prosper202\Conversion\PostbackAuth\PostbackAuthMode::OFF => 'Every postback and pixel for this account is accepted again, with or without credentials.',
+					\Prosper202\Conversion\PostbackAuth\PostbackAuthMode::OFF => 'Every postback and pixel for this account is accepted again, with or without credentials, until you change it.',
 					\Prosper202\Conversion\PostbackAuth\PostbackAuthMode::TOKEN => 'Postbacks and pixels without your token or a signature are now refused.',
 					\Prosper202\Conversion\PostbackAuth\PostbackAuthMode::SIGNED => 'Only signed postbacks are accepted now: the token alone is refused, and so are the pixels on your pages, which a browser cannot sign.',
 				});
@@ -1024,7 +1024,8 @@ template_top('API Integrations');
 				<?php if ($pbAuth === null) { ?>
 					<span class="p202-pill p202-pill--warn">Unreadable</span>
 				<?php } elseif ($pbAuth->mode === \Prosper202\Conversion\PostbackAuth\PostbackAuthMode::OFF) { ?>
-					<span class="p202-pill p202-pill--warn">Not required</span>
+					<span class="p202-pill p202-pill--warn"><?php echo $pbAuth->switchAhead() === null ? 'Not required'
+						: ($pbAuth->switchHeld(time()) ? 'Not required: switch on hold' : $e('Not required until ' . date('M j, Y', $pbAuth->switchAhead()))); ?></span>
 				<?php } elseif ($pbAuth->mode === \Prosper202\Conversion\PostbackAuth\PostbackAuthMode::TOKEN) { ?>
 					<span class="p202-pill p202-pill--good">Token or signature</span>
 				<?php } else { ?>
@@ -1058,6 +1059,27 @@ template_top('API Integrations');
 						pixel can read its token: for senders that can sign, signed mode is the stronger choice. A pixel
 						on a page cannot sign, so
 						<strong>Signed postbacks only</strong> refuses the pixels on your pages.</p>
+					<?php if ($pbAuth->switchHeld($pbNow)) { ?>
+						<div class="alert alert-warning" role="status" id="postback-auth-switch" data-postback-switch="<?php echo (int) $pbAuth->switchAhead(); ?>" data-postback-switch-held="1">
+							<strong><?php echo $e('Requiring the token was due on ' . date('M j, Y', (int) $pbAuth->switchAhead()) . ' and is on hold.'); ?></strong>
+							Some of your senders may still post without it (any that did are listed below), or the Inbound Log is
+							too short to show that none does, and requiring it now could refuse their conversions. Give each its URL from Setup › Postback / Pixel; the token will be required once the Inbound
+							Log holds <?php echo (int) \Prosper202\Conversion\PostbackAuth\PostbackAuthStore::HOLD_WINDOW_DAYS; ?> full days
+							with none arriving without it. To require it now, or to keep accepting them without it (<strong>Not required</strong>),
+							choose below and save.</div>
+					<?php } elseif ($pbAuth->switchAhead() !== null) { ?>
+						<div class="alert alert-warning" role="status" id="postback-auth-switch" data-postback-switch="<?php echo (int) $pbAuth->switchAhead(); ?>">
+							<strong><?php echo $e('From ' . date('M j, Y g:i a', $pbAuth->switchAhead()) . ', this account will require the token.'); ?></strong>
+							The 1.9.81 upgrade set this date for accounts it found accepting postbacks and pixels without it. From then,
+							one that carries neither the token nor a signature is refused, nothing is recorded for it, and the Inbound
+							Log says why. If some of your senders still post without it on that date, the switch waits until
+							<?php echo (int) \Prosper202\Conversion\PostbackAuth\PostbackAuthStore::HOLD_WINDOW_DAYS; ?> days pass with none. Give each sender listed below its URL from Setup › Postback / Pixel before then. To keep
+							accepting them without the token, choose <strong>Not required</strong> below and save; you can change it
+							again at any time.</div>
+					<?php } elseif ($pbAuth->switchedAt() !== null) { ?>
+						<p id="postback-auth-switched-on" data-postback-switch="<?php echo (int) $pbAuth->switchedAt(); ?>"><?php echo $e('The token has been required since ' . date('M j, Y g:i a', $pbAuth->switchedAt())
+							. ', when the switch announced after the 1.9.81 upgrade took effect. Choose Not required below to accept postbacks and pixels without it again.'); ?></p>
+					<?php } ?>
 					<?php
 					$pbOff = $pbAuth->mode === \Prosper202\Conversion\PostbackAuth\PostbackAuthMode::OFF;
 					$pbWithout = $pbReady['without_credentials'] ?? 0;

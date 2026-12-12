@@ -24024,6 +24024,14 @@ components:
         mode:
           type: string
           enum: ["off", token, signed]
+        token_required_from:
+          type: integer
+          nullable: true
+          description: >-
+            Unix seconds. For an account the 1.9.81 upgrade found at `off`: when the token
+            is due (mode still `off`; once passed, the switch is held while any postback of
+            the last 7 days came without the token), or when the switch took effect (mode
+            `token`). Null when there is no such switch; choosing a mode clears it.
         token:
           type: string
           example: "0123456789abcdef0123456789abcdef"

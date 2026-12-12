@@ -40,6 +40,10 @@ final class PostbackAuthReadiness
     public const MAX_CLICK_LOOKUPS = 2000;
     private const CHUNK = 200;
 
+    /** One row per bucket InboundLog::prune() keeps apart: its size and oldest kept request. */
+    public const COVERAGE_SQL = 'SELECT accepted, COUNT(*) AS kept, MIN(received_at) AS oldest FROM '
+        . TableRegistry::INBOUND_LOG . ' WHERE user_id = ? GROUP BY accepted';
+
     public function __construct(private readonly Connection $conn)
     {
     }
@@ -216,13 +220,22 @@ final class PostbackAuthReadiness
      */
     private function coversSince(int $userId, int $since): int
     {
-        $stmt = $this->conn->prepareRead(
-            'SELECT accepted, COUNT(*) AS kept, MIN(received_at) AS oldest FROM ' . TableRegistry::INBOUND_LOG
-            . ' WHERE user_id = ? GROUP BY accepted'
-        );
+        $stmt = $this->conn->prepareRead(self::COVERAGE_SQL);
         $this->conn->bind($stmt, 'i', [$userId]);
+
+        return self::coverageOf($this->conn->fetchAll($stmt), $since);
+    }
+
+    /**
+     * coversSince() over COVERAGE_SQL's rows (bound to the account's id):
+     * a bucket the prune has filled may have lost rows newer than $since.
+     *
+     * @param list<array<string, mixed>> $buckets
+     */
+    public static function coverageOf(array $buckets, int $since): int
+    {
         $covers = $since;
-        foreach ($this->conn->fetchAll($stmt) as $row) {
+        foreach ($buckets as $row) {
             $cap = (int) $row['accepted'] === 1 ? InboundLog::KEEP_PER_ACCOUNT : InboundLog::KEEP_REFUSED;
             if ((int) $row['kept'] >= $cap) {
                 $covers = max($covers, (int) $row['oldest']);

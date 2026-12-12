@@ -1297,6 +1297,47 @@ if (!function_exists('_upgrade_postback_auth_table')) {
     }
 }
 
+if (!function_exists('_upgrade_schedule_postback_token')) {
+    /**
+     * For the 1.9.81 rung: 202_postback_auth given token_required_from,
+     * mode_chosen_at and switch_checked_at, then each account still at `off`
+     * that has not chosen it is due to require the token
+     * PostbackAuthStore::SWITCH_DAYS from now (held while its postbacks still
+     * come without it). Home and Account › API integrations announce the date, and
+     * choosing Not required before or after it keeps the account at off. A
+     * date already set is never moved, so a re-run of the rung changes
+     * nothing; an account that chose a mode in between is left alone.
+     */
+    function _upgrade_schedule_postback_token(?int $now = null): bool
+    {
+        $columns = _upgrade_conversion_ledger_probe('SHOW COLUMNS FROM `202_postback_auth`', 'Field', 'Null');
+        if ($columns === null) {
+            _upgrade_note('could not read the columns of 202_postback_auth; the 1.9.81 upgrade will retry.');
+            return false;
+        }
+        // Where the installer puts them (ConversionTables::postbackAuth()).
+        foreach ([
+            'token_required_from' => '`token_required_from` int(10) unsigned DEFAULT NULL AFTER `auth_mode`',
+            'mode_chosen_at' => '`mode_chosen_at` int(10) unsigned DEFAULT NULL AFTER `token_required_from`',
+            'switch_checked_at' => '`switch_checked_at` int(10) unsigned DEFAULT NULL AFTER `mode_chosen_at`',
+        ] as $column => $sql) {
+            if (!array_key_exists($column, $columns) && _upgrade_query('ALTER TABLE `202_postback_auth` ADD COLUMN ' . $sql) === false) {
+                _upgrade_note('could not add 202_postback_auth.' . $column . '; the 1.9.81 upgrade will retry.');
+                return false;
+            }
+        }
+        $from = ($now ?? time()) + \Prosper202\Conversion\PostbackAuth\PostbackAuthStore::SWITCH_DAYS * 86400;
+        if (_upgrade_query('UPDATE `202_postback_auth` SET token_required_from = ' . (int) $from
+            . " WHERE auth_mode = 'off' AND token_required_from IS NULL AND mode_chosen_at IS NULL") === false) {
+            _upgrade_note('could not set the date accounts left with postback authentication off start requiring'
+                . ' the token; the 1.9.81 upgrade will retry.');
+            return false;
+        }
+
+        return true;
+    }
+}
+
 if (!function_exists('_upgrade_same_ip_fallback')) {
     /**
      * 202_users_pref.user_pref_same_ip_fallback (Prosper202\Conversion\
@@ -5877,7 +5918,10 @@ class UPGRADE
             if (!$hide_login_ok) {
                 _upgrade_note('could not rewrite the retired hide_login ad choice; the 1.9.81 upgrade will retry.');
             }
-            $moved_ok = $pixel_type_ok && $secrets_ok && $grants_ok && $explicit_zero_ok && $hide_login_ok;
+            // Accounts still at postback authentication off start requiring the
+            // token SWITCH_DAYS from now, announced on Home (_upgrade_schedule_postback_token()).
+            $switch_ok = _upgrade_schedule_postback_token();
+            $moved_ok = $pixel_type_ok && $secrets_ok && $grants_ok && $explicit_zero_ok && $hide_login_ok && $switch_ok;
             $step_ok = _upgrade_measurement_tables([
                 \Prosper202\Database\Tables\ConversionTables::shopifyPendingRefunds(),
                 \Prosper202\Database\Tables\ConversionTables::shopifyRefundTransactions(),
@@ -5961,8 +6005,9 @@ class UPGRADE
                 }
             } else {
                 _upgrade_note('a table of the 1.9.81 step could not be reconciled (the list above), the ChatGPT Ads'
-                    . ' Pixel type seeded, the Shopify webhook secret moved into the secrets store, or the publishers'
-                    . ' each account could credit not granted; leaving version at 1.9.80 so the next run retries.');
+                    . ' Pixel type seeded, the Shopify webhook secret moved into the secrets store, the publishers'
+                    . ' each account could credit not granted, or the postback token switch not dated;'
+                    . ' leaving version at 1.9.80 so the next run retries.');
             }
         }
 

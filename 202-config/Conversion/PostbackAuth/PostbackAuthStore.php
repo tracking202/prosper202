@@ -33,16 +33,35 @@ use Prosper202\OfflineConversion\StoredRow;
  * and setMode() replace it with a new one.
  * Every read is on the primary, so outside mode off a credential rotated
  * a moment ago is refused at once.
+ *
+ * The switch (6MNT): the 1.9.81 rung dates token_required_from SWITCH_DAYS
+ * ahead for an account it finds at `off`. Once the date has come, a read
+ * checks at most once per RECHECK_SECONDS (switch_checked_at) whether any
+ * postback or pixel of the last HOLD_WINDOW_DAYS came without the token. If
+ * one did, or the Inbound Log's prune has dropped part of that window, the
+ * switch is held and the account stays at `off`; if none did,
+ * `token` is stored, with token_required_from now the moment it became
+ * required, and later refusals cannot undo it. Choosing a mode (setMode())
+ * clears the date, so an owner who chooses Not required keeps it. Before the
+ * 1.9.81 upgrade has added those columns, the row reads without them: no switch.
  */
 final class PostbackAuthStore
 {
     public const SECRET_NAME = 'postback_token';
     public const MAX_GRACE_SECONDS = 30 * 86400;
     public const DEFAULT_GRACE_SECONDS = 7 * 86400;
+    /** How far ahead of the 1.9.81 upgrade an account left at `off` starts requiring the token. */
+    public const SWITCH_DAYS = 30;
+    /** A switch is held while a postback or pixel of this many days came without the token (Home's count). */
+    public const HOLD_WINDOW_DAYS = PostbackAuthReadiness::WINDOW_DAYS;
+    /** How often a held switch is looked at again: one read of the Inbound Log per account per hour at most. */
+    public const RECHECK_SECONDS = 3600;
     private const CIPHER = 'aes-256-gcm';
     /** How an owner recovers from a credential that cannot be read; each of these replaces it. */
     private const RECOVERY = 'rotate both credentials (Account › API Integrations › Postback authentication, or'
         . ' POST /conversions/postback-auth/rotate) to make new ones';
+    /** The 1.9.81 columns: when `off` turns into `token`, and when the owner last chose. */
+    private const SCHEDULE_COLUMNS = ', token_required_from, mode_chosen_at, switch_checked_at';
     private const COLUMNS = 'auth_mode, token_sealed, token_created_at, previous_token_sealed, previous_token_expires_at,'
         . ' secret_sealed, secret_created_at, previous_secret_sealed, previous_secret_expires_at';
     /** Each credential's columns: current, made at, the one it replaced, that one's end. */
@@ -59,6 +78,9 @@ final class PostbackAuthStore
             . ' previous_secret_expires_at = ?, updated_at = ? WHERE user_id = ?',
     ];
 
+    /** Whether the 1.9.81 columns are there; null until a read has told. */
+    private ?bool $hasSchedule = null;
+
     public function __construct(private readonly Connection $conn)
     {
     }
@@ -68,11 +90,23 @@ final class PostbackAuthStore
      * a request that presents none needs, so an unreadable credential never
      * stands in the way of an account in mode off.
      */
-    public function mode(int $userId): PostbackAuthMode
+    public function mode(int $userId, ?int $now = null): PostbackAuthMode
     {
-        $row = $this->row($userId, false);
+        return $this->requirement($userId, $now)->mode;
+    }
 
-        return $row === null ? PostbackAuthMode::TOKEN : self::modeOf($userId, $row);
+    /**
+     * The mode in force at $now with the date the token is (or became)
+     * required by the switch, if any, and no credential opened.
+     */
+    public function requirement(int $userId, ?int $now = null): PostbackAuthSettings
+    {
+        $row = $this->switched($userId, $this->row($userId, false), $now ?? time());
+        if ($row === null) {
+            return PostbackAuthSettings::none();
+        }
+
+        return PostbackAuthSettings::modeOnly(self::modeOf($userId, $row), self::switchOf($row), self::checkedOf($row));
     }
 
     /**
@@ -82,14 +116,14 @@ final class PostbackAuthStore
      *
      * @param list<PostbackCredential>|null $credentials
      */
-    public function settings(int $userId, ?array $credentials = null): PostbackAuthSettings
+    public function settings(int $userId, ?array $credentials = null, ?int $now = null): PostbackAuthSettings
     {
-        $row = $this->row($userId, false);
+        $row = $this->switched($userId, $this->row($userId, false), $now ?? time());
         if ($row === null) {
             return PostbackAuthSettings::none();
         }
 
-        return $this->fromRow($userId, $row, $credentials ?? PostbackCredential::cases());
+        return $this->fromRow($userId, $row, $credentials ?? PostbackCredential::cases(), $now ?? time());
     }
 
     /**
@@ -102,12 +136,12 @@ final class PostbackAuthStore
      */
     public function ensureCredentials(int $userId, int $now): PostbackAuthSettings
     {
-        $row = $this->row($userId, false);
+        $row = $this->switched($userId, $this->row($userId, false), $now);
         if ($row !== null) {
             self::modeOf($userId, $row);
             $key = self::hasSealed($row) ? $this->loadKey() : null;
             if ($key !== null && $this->allReadable($userId, $row, $key)) {
-                return $this->fromRow($userId, $row, PostbackCredential::cases());
+                return $this->fromRow($userId, $row, PostbackCredential::cases(), $now);
             }
         }
 
@@ -154,15 +188,20 @@ final class PostbackAuthStore
     /**
      * The mode, and credentials to go with it, in one transaction: either
      * both are stored or neither is, so a failure leaves the mode as it was.
+     * The owner's choice: it ends any switch to the token still ahead and
+     * is kept from the 1.9.81 rung (mode_chosen_at).
      */
     public function setMode(int $userId, PostbackAuthMode $mode, int $now): PostbackAuthSettings
     {
         return $this->conn->transaction(function () use ($userId, $mode, $now): PostbackAuthSettings {
             $this->lockRow($userId, $now);
             $stmt = $this->conn->prepareWrite(
-                'UPDATE `' . TableRegistry::POSTBACK_AUTH . '` SET auth_mode = ?, updated_at = ? WHERE user_id = ?'
+                'UPDATE `' . TableRegistry::POSTBACK_AUTH . '` SET auth_mode = ?, updated_at = ?'
+                . ($this->hasSchedule !== false ? ', token_required_from = NULL, switch_checked_at = NULL, mode_chosen_at = ?' : '')
+                . ' WHERE user_id = ?'
             );
-            $this->conn->bind($stmt, 'sii', [$mode->value, $now, $userId]);
+            $this->conn->bind($stmt, $this->hasSchedule !== false ? 'siii' : 'sii', $this->hasSchedule !== false
+                ? [$mode->value, $now, $now, $userId] : [$mode->value, $now, $userId]);
             $this->conn->executeUpdate($stmt);
 
             return $this->ensureLocked($userId, $now, $this->lockRow($userId, $now));
@@ -203,7 +242,7 @@ final class PostbackAuthStore
             'The postback settings of account ' . $userId . ' were written but cannot be read back'
         );
 
-        return $this->fromRow($userId, $stored, PostbackCredential::cases())->withRecovery($replaced, $keyRecreated);
+        return $this->fromRow($userId, $stored, PostbackCredential::cases(), $now)->withRecovery($replaced, $keyRecreated);
     }
 
     private static function generate(PostbackCredential $credential): string
@@ -211,13 +250,31 @@ final class PostbackAuthStore
         return $credential === PostbackCredential::TOKEN ? PostbackToken::generate() : PostbackSigningSecret::generate();
     }
 
-    /** @return array<string, mixed>|null the account's row as stored, locked when $forUpdate */
+    /**
+     * The account's row as stored, locked when $forUpdate. On a database the
+     * 1.9.81 upgrade has not reached yet (files deployed first), read without
+     * the schedule columns: no switch, as before.
+     *
+     * @return array<string, mixed>|null
+     */
     private function row(int $userId, bool $forUpdate): ?array
     {
-        $stmt = $this->conn->prepareWrite(
-            'SELECT ' . self::COLUMNS . ' FROM `' . TableRegistry::POSTBACK_AUTH . '` WHERE user_id = ? '
-            . ($forUpdate ? 'FOR UPDATE' : 'LIMIT 1')
-        );
+        $sql = static fn (string $columns): string => 'SELECT ' . $columns . ' FROM `' . TableRegistry::POSTBACK_AUTH
+            . '` WHERE user_id = ? ' . ($forUpdate ? 'FOR UPDATE' : 'LIMIT 1');
+        $stmt = null;
+        if ($this->hasSchedule !== false) {
+            try {
+                $stmt = $this->conn->prepareWrite($sql(self::COLUMNS . self::SCHEDULE_COLUMNS));
+                $this->hasSchedule = true;
+            } catch (\RuntimeException $error) {
+                if (!Connection::isMysqlError($error, 1054, '')
+                    || preg_match('/token_required_from|mode_chosen_at|switch_checked_at/', $error->getMessage()) !== 1) {
+                    throw $error;
+                }
+                $this->hasSchedule = false;
+            }
+        }
+        $stmt ??= $this->conn->prepareWrite($sql(self::COLUMNS));
         $this->conn->bind($stmt, 'i', [$userId]);
 
         return $this->conn->fetchOne($stmt);
@@ -278,6 +335,97 @@ final class PostbackAuthStore
         return $mode;
     }
 
+    /**
+     * The switch's date: under `off` when the token is due, under `token`
+     * when the switch made it required; null for none (or a mode chosen).
+     *
+     * @param array<string, mixed> $row
+     */
+    private static function switchOf(array $row): ?int
+    {
+        if (StoredRow::text($row, 'auth_mode') === PostbackAuthMode::SIGNED->value) {
+            return null;
+        }
+
+        return array_key_exists('token_required_from', $row) ? StoredRow::nullableInt($row, 'token_required_from') : null;
+    }
+
+    /** @param array<string, mixed> $row */
+    private static function checkedOf(array $row): ?int
+    {
+        return array_key_exists('switch_checked_at', $row) ? StoredRow::nullableInt($row, 'switch_checked_at') : null;
+    }
+
+    /**
+     * $row after the switch was looked at, when it is due and has not been
+     * looked at in RECHECK_SECONDS: `token` stored when the Inbound Log holds
+     * the whole of the last HOLD_WINDOW_DAYS and no postback or pixel of it
+     * came without the token, else held (only
+     * switch_checked_at written). A write that finds the row changed (an
+     * owner choosing meanwhile) changes nothing. A failed look leaves the
+     * account at off, as stored, and is logged: refusing every postback over
+     * a log that could not be read would lose them, and off is what it had.
+     *
+     * @param array<string, mixed>|null $row
+     * @return array<string, mixed>|null
+     */
+    private function switched(int $userId, ?array $row, int $now): ?array
+    {
+        if ($row === null || StoredRow::text($row, 'auth_mode') !== PostbackAuthMode::OFF->value) {
+            return $row;
+        }
+        $from = self::switchOf($row);
+        $checked = self::checkedOf($row);
+        if ($from === null || $now < $from || ($checked !== null && $now - $checked < self::RECHECK_SECONDS && $checked >= $from)) {
+            return $row;
+        }
+        try {
+            $held = $this->tokenlessSince($userId, $now - self::HOLD_WINDOW_DAYS * 86400);
+            $stmt = $this->conn->prepareWrite($held
+                ? 'UPDATE `' . TableRegistry::POSTBACK_AUTH . '` SET switch_checked_at = ?'
+                    . " WHERE user_id = ? AND auth_mode = 'off' AND token_required_from = ?"
+                : 'UPDATE `' . TableRegistry::POSTBACK_AUTH . "` SET auth_mode = 'token', token_required_from = ?,"
+                    . " switch_checked_at = ?, updated_at = ? WHERE user_id = ? AND auth_mode = 'off' AND token_required_from = ?");
+            if ($held) {
+                $this->conn->bind($stmt, 'iii', [$now, $userId, $from]);
+            } else {
+                $this->conn->bind($stmt, 'iiiii', [$now, $now, $now, $userId, $from]);
+            }
+            $this->conn->executeUpdate($stmt);
+        } catch (\Throwable $error) {
+            error_log('Postback authentication: the switch to the token for account ' . $userId
+                . ' could not be checked; it stays at off for now: ' . $error->getMessage());
+
+            return $row;
+        }
+
+        return $this->row($userId, false);
+    }
+
+    /**
+     * Whether a postback or pixel of the account since $since may have come
+     * without the token (or with a wrong one): one the Inbound Log kept did,
+     * or the log's prune has dropped requests of that window, any of which
+     * could have been one. A busy account whose log is shorter than the
+     * window stays held: refusing a sender nobody can show has stopped loses
+     * its conversions, and off is what the account had.
+     */
+    private function tokenlessSince(int $userId, int $since): bool
+    {
+        $stmt = $this->conn->prepareWrite(
+            'SELECT 1 FROM `' . TableRegistry::INBOUND_LOG . "` WHERE user_id = ? AND received_at >= ? AND auth IN ('none', 'invalid')"
+            . " AND endpoint IN ('" . implode("', '", \Prosper202\InboundLog\InboundLog::POSTBACK_ENDPOINTS) . "') LIMIT 1"
+        );
+        $this->conn->bind($stmt, 'ii', [$userId, $since]);
+        if ($this->conn->fetchOne($stmt) !== null) {
+            return true;
+        }
+        $buckets = $this->conn->prepareWrite(PostbackAuthReadiness::COVERAGE_SQL);
+        $this->conn->bind($buckets, 'i', [$userId]);
+
+        return PostbackAuthReadiness::coverageOf($this->conn->fetchAll($buckets), $since) > $since;
+    }
+
     /** @param array<string, mixed> $row */
     private static function hasSealed(array $row): bool
     {
@@ -310,7 +458,7 @@ final class PostbackAuthStore
      * @param array<string, mixed> $row
      * @param list<PostbackCredential> $credentials the ones to open; the others are left null
      */
-    private function fromRow(int $userId, array $row, array $credentials): PostbackAuthSettings
+    private function fromRow(int $userId, array $row, array $credentials, int $now): PostbackAuthSettings
     {
         $mode = self::modeOf($userId, $row);
         $sealed = [];
@@ -342,6 +490,8 @@ final class PostbackAuthStore
             StoredRow::nullableInt($row, 'secret_created_at'),
             $open('previous_secret_sealed', $secret),
             StoredRow::nullableInt($row, 'previous_secret_expires_at'),
+            tokenRequiredFrom: self::switchOf($row),
+            switchCheckedAt: self::checkedOf($row),
         );
     }
 
