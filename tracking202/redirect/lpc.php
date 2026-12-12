@@ -58,22 +58,24 @@ $redirect_site_url = \Prosper202\Click\PurLinkDestination::choose(
 // The visitor's click, by its cookie, read exactly (ClickId): anything else
 // is no click, as no cookie was.
 $lpcClickId = \Prosper202\Click\ClickId::parse(getCookie202('tracking202subid'));
-// No cookie: the visitor id lp.php found the click by (LandingPageVisitorClick).
+// No cookie (a visitor held back by the privacy setting): the click lp.php
+// found by the page's visitor id, which it hands on with the visitor's yes
+// (LandingPageVisitorClick), under the setting of the page's account.
 if ($lpcClickId === null && \Prosper202\Identity\RequestSignals::landingPageId($_GET) !== null) {
     p202ApplyOwnerPrivacy($tracker_row['user_id']);
-    try {
-        $lpcClickId = \Prosper202\Click\LandingPageVisitorClick::find(
-            \Prosper202\Repository\LookupRepositoryFactory::connection($db),
-            $tracker_row,
-            $_GET,
-            $_SERVER,
-            !trackingEnabled(),
-            time()
-        );
-    } catch (\Throwable $lpcVisitorReadError) {
-        // The visitor goes on to the offer, as with no cookie; the miss is logged.
-        error_log('p202 landing page ' . $landingId . ': its visitor\'s click could not be read: '
-            . \Prosper202\Click\PageUpdate::failureText($lpcVisitorReadError));
+    if (\Prosper202\Click\LandingPageVisitorClick::mayName($_GET, $_SERVER, !trackingEnabled())) {
+        try {
+            $lpcClickId = \Prosper202\Click\LandingPageVisitorClick::find(
+                \Prosper202\Repository\LookupRepositoryFactory::connection($db),
+                (string) $landingId,
+                $_GET,
+                $tracker_row,
+                time()
+            );
+        } catch (\Throwable $lpcVisitorError) {
+            error_log('lpc.php: the click of landing page ' . $landingId . '\'s visitor id could not be read: '
+                . \Prosper202\Click\PageUpdate::failureText($lpcVisitorError));
+        }
     }
 }
 $mysql['click_id'] = $lpcClickId === null ? '' : (string) $lpcClickId;

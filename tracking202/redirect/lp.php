@@ -154,6 +154,15 @@ if ($cloaking_on == true) {
     $cloaking_site_url .= \Prosper202\Click\PurLinkDestination::query(
         $vars[\Prosper202\Click\PurLinkDestination::PARAM] ?? null
     );
+    // And the page's visitor id, which finds the click there when no cookie does.
+    $lpVisitorId = \Prosper202\Identity\RequestSignals::landingPageId($vars);
+    if ($lpVisitorId !== null && \Prosper202\Identity\RequestSignals::consentGiven($vars)) {
+        $cloaking_site_url .= '&p202lpid=' . $lpVisitorId;
+        // A held-back visitor's id names a click there only with their yes.
+        if (\Prosper202\Identity\RequestSignals::consentSaidYes($vars)) {
+            $cloaking_site_url .= '&p202_consent=1';
+        }
+    }
 }
 
 $redirect_site_url = rotateTrackerUrl($db, $tracker_row);
@@ -172,27 +181,26 @@ $redirect_site_url = \Prosper202\Click\PurLinkDestination::choose(
 $lpClickId = \Prosper202\Click\ClickId::parse(
     getCookie202('tracking202subid_a_' . $tracker_row['aff_campaign_id'])
 );
-// No cookie: a visitor held back is set none, even after their yes. The
-// page's visitor id names their click (LandingPageVisitorClick), under the
-// setting of the page's account.
-$lpByVisitorId = false;
+// No cookie (a visitor the privacy setting holds back is set none, even
+// after their yes): the click the page's own visitor id was seen on, read
+// from this link's query, under the setting of the page's account.
 if ($lpClickId === null && \Prosper202\Identity\RequestSignals::landingPageId($vars) !== null) {
     p202ApplyOwnerPrivacy($tracker_row['user_id']);
-    try {
-        $lpClickId = \Prosper202\Click\LandingPageVisitorClick::find(
-            \Prosper202\Repository\LookupRepositoryFactory::connection($db),
-            $tracker_row,
-            $vars,
-            $_SERVER,
-            !trackingEnabled(),
-            time()
-        );
-    } catch (\Throwable $lpVisitorReadError) {
-        // The visitor goes on to the offer, as with no cookie; the miss is logged.
-        error_log('p202 landing page ' . $tracker_row['landing_page_id_public'] . ': its visitor\'s click could not be read: '
-            . \Prosper202\Click\PageUpdate::failureText($lpVisitorReadError));
+    if (\Prosper202\Click\LandingPageVisitorClick::mayName($vars, $_SERVER, !trackingEnabled())) {
+        try {
+            $lpClickId = \Prosper202\Click\LandingPageVisitorClick::find(
+                \Prosper202\Repository\LookupRepositoryFactory::connection($db),
+                (string) $lpPublicId,
+                $vars,
+                $tracker_row,
+                time()
+            );
+        } catch (\Throwable $lpVisitorError) {
+            // The visitor goes on to the offer, as with no cookie; the miss is logged.
+            error_log('lp.php: the click of landing page ' . $lpPublicId . '\'s visitor id could not be read: '
+                . \Prosper202\Click\PageUpdate::failureText($lpVisitorError));
+        }
     }
-    $lpByVisitorId = $lpClickId !== null;
 }
 if ($lpClickId !== null) {
     $lpRecorded = false;
@@ -217,11 +225,6 @@ if ($lpClickId !== null) {
     }
 }
 $mysql['click_id'] = $lpClickId === null ? '' : (string) $lpClickId;
-// The cloaked hop reads the cookie too: it is handed the visitor id that
-// found the click here, never the click id, which anyone can count up to.
-if ($cloaking_on == true && $lpByVisitorId && $lpClickId !== null) {
-    $cloaking_site_url .= \Prosper202\Click\LandingPageVisitorClick::handOn($vars);
-}
 
 $redirect_site_url = replaceTrackerPlaceholders(
     $db,

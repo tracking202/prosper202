@@ -362,9 +362,26 @@ final class LandingPageVisitorClickServedIntegrationTest extends TestCase
         );
     }
 
-    public function testACloakedPagesSecondHopIsHandedNothingWithoutAClick(): void
+    public function testACloakedPagesSecondHopFindsNoClickWithoutTheYes(): void
     {
         $hop = $this->offerFrom(self::CLOAKED_PAGE, '&p202lpid=' . self::CLOAKED_ID);
-        self::assertStringNotContainsString('p202lpid', $hop);
+        $parts = parse_url($hop);
+        parse_str((string) ($parts['query'] ?? ''), $query);
+        self::assertArrayNotHasKey('p202_consent', $query, $hop);
+        self::assertStringNotContainsString((string) self::CLOAKED_CLICK, $hop, 'the hop is never handed the click id');
+
+        [$status, , $body] = $this->get((string) $parts['path'] . '?' . $parts['query']);
+        self::assertSame(200, $status, $body);
+        self::assertStringContainsString(
+            'url=' . htmlspecialchars(self::PLACE . '?sid=', ENT_QUOTES, 'UTF-8') . '"',
+            $body,
+            'a held-back visitor\'s id without their yes names no click'
+        );
+        [, , $gpc] = $this->get((string) $parts['path'] . '?' . $parts['query'] . '&p202_consent=1', '', ['Sec-GPC: 1']);
+        self::assertStringContainsString(
+            'url=' . htmlspecialchars(self::PLACE . '?sid=', ENT_QUOTES, 'UTF-8') . '"',
+            $gpc,
+            'nor with it under Global Privacy Control'
+        );
     }
 }
