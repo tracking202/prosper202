@@ -21,8 +21,8 @@ Prosper202 — PHP 8.3 self-hosted campaign tracking and marketing analytics pla
   to pushing one branch asks for it.
 - CI runs on a PR into a version branch as on one into master. Keep version
   branch names free of `/` (`pr-checks.yml`'s `branches: ["*"]` would not
-  match). Agent Evals and upgrade-equals-install run on pushes to master
-  only, so read them on the PR before merging.
+  match). Agent Evals skips a draft unless it edits the workflow: read it
+  on the PR once it is ready, before merging.
 - `scripts/check-pr-branch.sh` (PR checks) holds the four rules above: the
   base is the branch `version.php` names, that version is not tagged, and
   master takes only what is listed.
@@ -189,8 +189,8 @@ reporting a user-facing capability complete, run it end to end the way a
 user will (live-instance recipe under Development environment notes), and
 add a case under `tests/fixtures/agent-eval/cases/` when it is agent-facing.
 Report which paths were exercised, not suite totals. A case lands with its
-answer in `reference-agent.sh`: Agent Evals runs only after landing
-(`scripts/check-eval-reference-answers.py`).
+answer in `reference-agent.sh`, checked on drafts too, where Agent Evals
+does not run (`scripts/check-eval-reference-answers.py`).
 
 ### 11. Fail-open defaults on a security value
 - A value that cannot be parsed never resolves to the most permissive

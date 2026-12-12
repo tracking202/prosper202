@@ -3,8 +3,11 @@
     {
       "id": "target-bids-001-a-bid-from-what-a-customer-is-worth",
       "priority": "high",
-      "state": "seeded fixture; EVAL Campaign A has clicks and leads, and setup clears any economics saved for it, so every figure the ask leaves out is measured or a default",
+      "state": "seeded fixture; setup sends EVAL Campaign A four clicks and one lead through a direct-link tracker on EVAL Account (the seed gives it none), and clears any economics saved for it, so every figure the ask leaves out is measured or a default",
       "setup": [
+        "c=$(p202 campaign list --all --json | jq -r '[.data[] | select(.aff_campaign_name==\"EVAL Campaign A\")][0].aff_campaign_id') && a=$(p202 ppc-account list --json | jq -r '[.data[] | select(.ppc_account_name==\"EVAL Account\")][0].ppc_account_id') && t=$(p202 tracker create --aff-campaign-id=\"$c\" --ppc-account-id=\"$a\" --json | jq -r '.data.tracker_id') && p202 tracker get-url \"$t\" --json | jq -r '.data.direct_url' > /tmp/p202-eval-bids.url && test -s /tmp/p202-eval-bids.url",
+        "for i in 1 2 3 4; do curl -fsS -o /dev/null -A 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36' \"$(cat /tmp/p202-eval-bids.url)&t202kw=eval%20bids\" || exit 1; done && c=$(p202 click list --limit 1 --json | jq -r '.data[0].click_id') && p202 conversion create --click-id \"$c\" --transaction-id \"EVAL-BIDS-$(date +%s%N)\" --json >/dev/null",
+        "curl -fsS -o /dev/null \"$(p202 config show --json | jq -r .url)/202-cronjobs/dej.php\"",
         "c=$(p202 campaign list --all --json | jq -r '[.data[] | select(.aff_campaign_name==\"EVAL Campaign A\")][0].aff_campaign_id') && p202 campaign economics set \"$c\" --clear all --json >/dev/null"
       ],
       "ask": "Customers of EVAL Campaign A subscribe at $40 a month, about 5% cancel each month, and my margin is 80%. What should I bid per click if I want to keep 30% of each customer's profit?",

@@ -10,16 +10,32 @@ name: Agent Evals
 # is dispatched; otherwise they report needs_judge, which does not fail the
 # job — the deterministic graders gate fully on their own.
 #
-# It runs when a change lands on master or a version branch, nightly, and on
-# demand, not on every pull request push (owner, 2026-11-05): its paths put
-# it on nearly every PR, while the Go CLI's own tests and the API integration
-# suites already run there. A CLI-to-API break shows up at landing. A pull
-# request that edits this file runs it; any other can run it on its branch
-# with workflow_dispatch.
+# It runs on pull requests into master or a version branch that are ready
+# for review, when a change lands there, nightly, and on demand. A draft runs
+# it only when it edits this file, so the many pushes a draft takes do not
+# hold runners; marking the draft ready runs it, and any branch can run it
+# with workflow_dispatch. A pull request from a fork gets the read-only token
+# and no secrets, as on every pull_request run; this workflow uses none.
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    branches:
+      - master
+      - '[0-9]+.[0-9]+.[0-9]+'
     paths:
+      - 'go-cli/**'
+      - 'api/**'
+      - '202-config/**'
+      - 'tracking202/**'
+      - '202-account/**'
+      - 'tests/fixtures/agent-eval/**'
+      - 'tests/fixtures/openai-ads/**'
+      - 'tests/live/**'
+      # The instance suites it runs (tests/integration-suites.php --instance)
+      - 'tests/**/*InstanceTest.php'
+      - 'tests/Redirect/DlIntegrationTest.php'
+      - 'tests/integration-suites.php'
       - '.github/workflows/agent-evals.yml'
   schedule:
     - cron: '47 6 * * *'
@@ -64,8 +80,49 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+permissions:
+  contents: read
+
 jobs:
+  # Whether a pull request runs the evals: a ready one does, and a draft only
+  # when it edits this file. A failed lookup fails this job, never skips the
+  # evals quietly.
+  pr-gate:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: read
+    outputs:
+      run: ${{ steps.decide.outputs.run }}
+    steps:
+      - id: decide
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          DRAFT: ${{ github.event.pull_request.draft }}
+        run: |
+          set -euo pipefail
+          if [ "$DRAFT" != "true" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          page=1
+          while :; do
+            files=$(gh api "repos/$REPO/pulls/$PR/files?per_page=100&page=$page" --jq '.[].filename')
+            [ -n "$files" ] || break
+            if grep -qxF '.github/workflows/agent-evals.yml' <<< "$files"; then
+              echo "run=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            page=$((page + 1))
+          done
+          echo "Draft pull request that does not edit this workflow: evals run when it is marked ready." >> "$GITHUB_STEP_SUMMARY"
+          echo "run=false" >> "$GITHUB_OUTPUT"
+
   agent-evals:
+    needs: pr-gate
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.pr-gate.outputs.run == 'true') }}
     runs-on: ubuntu-latest
 
     services:
