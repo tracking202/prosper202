@@ -130,12 +130,19 @@ final class DestinationsIntegrationTest extends TestCase
         self::assertSame([], self::deliveries($off), 'a disabled destination');
         self::assertSame([], self::deliveries($foreign), 'another account\'s destination');
 
-        // A replay is a duplicate and queues nothing; a reversal is not a sale.
+        // A replay is a duplicate and queues nothing; a reversal is not a sale, but GA4 takes it as a correction
+        // where the sale is queued, and only there.
         $this->record(100, 'ORD-1');
-        (new MysqlConversionRepository(new Connection(self::$db)))->record(1, [
-            'click_id' => 100, 'transaction_id' => 'ORD-1', 'reversal' => true, 'source' => 'api',
-        ], MatchMethod::CLICK_ID);
         self::assertCount(1, self::deliveries($all));
+        $refund = (int) (new MysqlConversionRepository(new Connection(self::$db)))->record(1, [
+            'click_id' => 100, 'transaction_id' => 'ORD-1', 'reversal' => true, 'source' => 'api',
+        ], MatchMethod::CLICK_ID)['convId'];
+        $rows = self::deliveries($all);
+        self::assertCount(2, $rows);
+        self::assertSame([(string) $refund, 'correction', 'pending'], [$rows[1]['conv_id'], $rows[1]['kind'], $rows[1]['status']]);
+        self::assertSame([], self::deliveries($other), 'a destination that does not hold the sale');
+        self::assertSame([], self::deliveries($off));
+        self::assertSame([], self::deliveries($foreign));
     }
 
     public function testTheWorkerRetriesWithBackoffThenSends(): void
@@ -376,8 +383,10 @@ final class DestinationsIntegrationTest extends TestCase
         $this->record(103, 'ORD-40');
         $this->worker()->sendDue(10, 5, time() + 1);
         $second = $this->record(103, 'ORD-41');
-        self::assertSame(1, $this->worker()->sendDue(10, 5, time() + 2)['sent']);
-        self::assertSame(['ORD-40', 'ORD-40'], array_map(static fn (array $b): string => $b['events'][0]['params']['transaction_id'], $this->bodies), 'GA4 counts the sale once');
+        // GA4 keeps the purchase it received first, so the replacing one is not sent again under its id.
+        self::assertSame(1, $this->worker()->sendDue(10, 5, time() + 2)['withheld']);
+        self::assertSame(['ORD-40'], array_map(static fn (array $b): string => $b['events'][0]['params']['transaction_id'], $this->bodies), 'GA4 counts the sale once');
+        self::assertStringContainsString('replaces', (string) self::$db->query("SELECT last_error FROM 202_destination_deliveries WHERE conv_id = $second")->fetch_row()[0]);
         $pixel = TrafficSourcePixels::withConversionEventId(new Connection(self::$db), [], 1, 103, $second, 'ORD-41');
         self::assertSame('ORD-40', $pixel[TrafficSourcePixels::EVENT_ID], 'the browser pixel names the sale as the server event does');
 
@@ -386,7 +395,7 @@ final class DestinationsIntegrationTest extends TestCase
         $this->record(104, 'ORD-42');
         $this->record(104, 'ORD-43');
         $this->worker()->sendDue(10, 5, time() + 3);
-        self::assertSame(['ORD-42', 'ORD-43'], array_map(static fn (array $b): string => $b['events'][0]['params']['transaction_id'], array_slice($this->bodies, 2)));
+        self::assertSame(['ORD-42', 'ORD-43'], array_map(static fn (array $b): string => $b['events'][0]['params']['transaction_id'], array_slice($this->bodies, 1)));
     }
 
     public function testTheFactsCarryTheVisitorsAddressOnlyUnmaskedAndWithUserDataAndThePageTheClickCameFrom(): void
@@ -1604,7 +1613,7 @@ final class DestinationsIntegrationTest extends TestCase
         $otherCampaign = $this->record(101, 'ORD-B2');
         $old = $this->record(102, 'ORD-B3');
         self::fixture('UPDATE 202_conversion_logs SET conv_time = ' . (time() - 5 * 86400) . " WHERE conv_id = $old");
-        (new MysqlConversionRepository(new Connection(self::$db)))->record(1, ['click_id' => 100, 'transaction_id' => 'ORD-B1', 'reversal' => true, 'source' => 'api'], MatchMethod::CLICK_ID);
+        $refund = (int) (new MysqlConversionRepository(new Connection(self::$db)))->record(1, ['click_id' => 100, 'transaction_id' => 'ORD-B1', 'reversal' => true, 'payout' => '-4.90', 'source' => 'api'], MatchMethod::CLICK_ID)['convId'];
         $this->click(200, user: 2, campaign: 40);
         $this->record(200, 'ORD-B4', 2);
 
@@ -1614,8 +1623,31 @@ final class DestinationsIntegrationTest extends TestCase
         self::assertSame(['queued' => 1, 'more' => false], $this->worker()->backfill(1, $id, 3, time()));
         self::assertSame([(string) $kept], array_column(self::deliveries($id), 'conv_id'), 'not the other campaign\'s, the older one, the reversal or another account\'s');
         self::assertSame(0, $this->worker()->backfill(1, $id, 3, time())['queued'], 'a conversion with a row is not queued twice');
-        self::assertSame(1, $this->worker()->sendDue(10, 5, time() + 1)['sent']);
+        // GA4 gets the sale at its full value, so the refund recorded before it went follows, in the same run, as a refund event.
+        self::assertSame(2, $this->worker()->sendDue(10, 5, time() + 1)['sent']);
         self::assertNotSame($otherCampaign, $kept);
+        self::assertSame('19.9', (string) $this->bodies[0]['events'][0]['params']['value']);
+        self::assertSame([[(string) $kept, 'conversion'], [(string) $refund, 'correction']], array_map(static fn (array $r): array => [$r['conv_id'], $r['kind']], self::deliveries($id)));
+        self::assertSame(0, $this->worker()->sendDue(10, 5, time() + 2)['sent'], 'each once');
+        self::assertSame(['refund', 'ORD-B1', 4.9], [$this->bodies[1]['events'][0]['name'], $this->bodies[1]['events'][0]['params']['transaction_id'], $this->bodies[1]['events'][0]['params']['value']]);
+        // A refund that counts again after its correction was cancelled goes then; one that went is not sent twice.
+        self::assertSame(0, $this->worker()->queueRestatements([$refund], time()), 'a refund that went is left as it went');
+        // A sale takes one reversal, so the refund that counts again is another sale's.
+        $this->click(103, campaign: 31);
+        $sale = $this->record(103, 'ORD-B5');
+        self::assertSame(1, $this->worker()->sendDue(10, 5, time() + 3)['sent']);
+        $late = (int) (new MysqlConversionRepository(new Connection(self::$db)))->record(1, ['click_id' => 103, 'transaction_id' => 'ORD-B5', 'reversal' => true, 'payout' => '-1.00', 'source' => 'api'], MatchMethod::CLICK_ID)['convId'];
+        self::assertNotSame($sale, $late);
+        self::fixture("UPDATE 202_conversion_logs SET deleted = 1 WHERE conv_id = $late");
+        self::assertSame(0, $this->worker()->sendDue(10, 5, time() + 4)['sent']);
+        $row = static fn (int $convId): array => array_values(array_filter(self::deliveries($id), static fn (array $r): bool => $r['conv_id'] === (string) $convId))[0];
+        self::assertSame(['correction', 'cancelled'], [$row($late)['kind'], $row($late)['status']]);
+        self::assertSame(0, $this->worker()->queueRestatements([$late], time() + 4), 'not while it does not count');
+        self::fixture("UPDATE 202_conversion_logs SET deleted = 0 WHERE conv_id = $late");
+        self::assertSame(1, $this->worker()->queueRestatements([$late], time() + 5));
+        self::assertSame(1, $this->worker()->sendDue(10, 5, time() + 6)['sent']);
+        self::assertSame(['refund', 'ORD-B5', 1.0], [$this->bodies[3]['events'][0]['name'], $this->bodies[3]['events'][0]['params']['transaction_id'], (float) $this->bodies[3]['events'][0]['params']['value']]);
+        self::assertSame(0, $this->worker()->queueRestatements([$late], time() + 7), 'a refund that went is left as it went');
 
         $this->expectException(\Prosper202\Destinations\DestinationInputException::class);
         $this->worker()->backfill(1, $id, 4, time());
@@ -2023,6 +2055,70 @@ final class DestinationsIntegrationTest extends TestCase
         self::assertSame(['S-1' => 15, 'S-3' => 12], $sent, 'net of the 4.90 refund; the positive control at its own amount');
         $held = array_values(array_filter(self::deliveries($meta), static fn (array $d): bool => $d['status'] === 'withheld'));
         self::assertStringContainsString('refunded in full', (string) $held[0]['last_error']);
+    }
+
+    /**
+     * A platform that takes no refund back is sent the sale's expected
+     * kept value: net of the refunds known, times one minus the refund
+     * rate, the destination's own when set, else the account's learned one.
+     */
+    public function testAConversionsApiIsSentTheExpectedKeptValue(): void
+    {
+        $store = $this->capiStore();
+        $fixed = $this->meta($store, '100000000031', ['refund_rate' => 0.1]);
+        $learned = $this->meta($store, '100000000032');
+        self::fixture("INSERT INTO 202_learned_settings SET user_id=1, setting_key='refund_rate', subject_kind='account', subject_id=0, learner_version=1,
+            status='learned', value_json='{\"rate\":0.2}', default_json='{\"rate\":0}', fitted_at=" . time() . ', checked_at=' . time());
+        self::fixture("INSERT INTO 202_learned_settings SET user_id=2, setting_key='refund_rate', subject_kind='account', subject_id=0, learner_version=1,
+            status='learned', value_json='{\"rate\":0.5}', default_json='{\"rate\":0}', fitted_at=" . time() . ', checked_at=' . time());
+        $queue = new DestinationQueue(new Connection(self::$db), $store, static fn (string $ip): bool => false);
+        try {
+            $this->fbClick(130);
+            $this->sale(130, 'K-1', '20.00');
+            $this->fbClick(131);
+            $this->sale(131, 'K-2', '19.90');
+            $this->sale(131, 'K-2', '-4.90');
+            self::assertSame(4, $queue->sendDue(20, 5, time() + 1)['sent']);
+            $sent = [];
+            foreach ($this->capi as $r) {
+                $pixel = (string) preg_replace('~.*/(1000000000[0-9]+)/events.*~', '$1', $r['url']);
+                $sent[$pixel][$r['body']['data'][0]['event_id']] = $r['body']['data'][0]['custom_data']['value'];
+            }
+            self::assertEquals([
+                '100000000031' => ['K-1' => 18, 'K-2' => 13.5],
+                '100000000032' => ['K-1' => 16, 'K-2' => 12],
+            ], $sent, 'the destination\'s 10%, else the account\'s own learned 20% (not another account\'s 50%), after the 4.90 refund');
+        } finally {
+            self::fixture('DELETE FROM 202_learned_settings WHERE user_id IN (1, 2)');
+        }
+        self::assertNotSame([], self::deliveries($fixed));
+        self::assertNotSame([], self::deliveries($learned));
+    }
+
+    /** @return iterable<string, array{string, mixed}> */
+    public static function refusedRefundRates(): iterable
+    {
+        yield 'above 90%' => ['meta', 0.95];
+        yield 'negative' => ['meta', -0.1];
+        yield 'a string' => ['meta', '0.1'];
+        yield 'null' => ['meta', null];
+        yield 'on GA4, which takes refunds back' => ['ga4', 0.1];
+    }
+
+    /** @dataProvider refusedRefundRates */
+    public function testARefundRateIsRefusedNotStored(string $type, mixed $rate): void
+    {
+        try {
+            if ($type === 'ga4') {
+                $this->destination(['refund_rate' => $rate]);
+            } else {
+                $this->meta($this->capiStore(), '100000000033', ['refund_rate' => $rate]);
+            }
+            self::fail('stored');
+        } catch (\Prosper202\Destinations\DestinationInputException $e) {
+            self::assertSame('settings.refund_rate', $e->field);
+        }
+        self::assertSame('0', (string) self::$db->query('SELECT COUNT(*) FROM 202_destinations')->fetch_row()[0]);
     }
 
     /** @dataProvider refundsDuringResolution */

@@ -336,7 +336,7 @@ final class DestinationsController
         $where = ['user_id = ?', 'destination_id = ?'];
         $types = 'ii';
         $binds = [$this->userId, $id];
-        foreach (['kind' => [DestinationQueue::KIND_CONVERSION, DestinationQueue::KIND_TEST]] as $param => $allowed) {
+        foreach (['kind' => [DestinationQueue::KIND_CONVERSION, DestinationQueue::KIND_CORRECTION, DestinationQueue::KIND_TEST]] as $param => $allowed) {
             if (isset($params[$param]) && $params[$param] !== '') {
                 if (!in_array($params[$param], $allowed, true)) {
                     throw new ValidationException('Invalid filter value', [$param => 'Must be one of: ' . implode(', ', $allowed)]);

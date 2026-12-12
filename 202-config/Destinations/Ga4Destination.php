@@ -12,8 +12,12 @@ use Prosper202\Attribution\WebhookSender;
  * request every outbound webhook uses). /mp/collect answers 2xx even for an
  * event it drops, so a test fire goes to /debug/mp/collect, which says what
  * is wrong and records nothing.
+ *
+ * A refund recorded against a sale already sent goes as a refund event
+ * under the sale's transaction id (sendCorrection()); the sale itself is
+ * sent at its full value.
  */
-final class Ga4Destination implements DestinationType
+final class Ga4Destination implements CorrectingDestination
 {
     public const TYPE = 'ga4';
     public const HOST = 'www.google-analytics.com';
@@ -154,11 +158,83 @@ final class Ga4Destination implements DestinationType
         if (!$test && $now - $facts->convTime > self::MAX_AGE_SECONDS) {
             return new SendResult(false, false, null, 'not sent: the conversion is more than 72 hours old, which GA4 no longer takes', $summary);
         }
+
+        return $this->post($settings, $secret, $body, $test, $facts->beforeTransport, $summary);
+    }
+
+    public function correctionStyle(): string
+    {
+        return CorrectingDestination::REFUND;
+    }
+
+    public function platform(): string
+    {
+        return 'GA4';
+    }
+
+    /**
+     * A refund event under the sale's transaction id, for the one refund
+     * the correction stands for: GA4 takes the purchase's revenue down by
+     * its value.
+     */
+    public function sendCorrection(array $settings, array $credentials, Correction $correction, int $now): SendResult
+    {
+        if ($correction->refund === null) {
+            throw new \LogicException('GA4 is sent a refund, never a restatement');
+        }
+        try {
+            $body = self::refundBody($settings, $correction, $now);
+        } catch (DestinationInputException $e) {
+            return new SendResult(false, false, null, $e->getMessage());
+        }
+
+        return $this->post($settings, (string) ($credentials['api_secret'] ?? ''), $body, false, $correction->beforeTransport, self::summary($body));
+    }
+
+    /**
+     * The refund event's body: the purchase's client id, user id and
+     * consent, no user data, and the refund's time when GA4 still takes it
+     * (else GA4 dates it when it arrives).
+     *
+     * @param array<string, mixed> $settings
+     * @return array<string, mixed>
+     * @throws DestinationInputException when the click carries no client id where the settings say it does
+     */
+    public static function refundBody(array $settings, Correction $correction, int $now): array
+    {
+        $body = ['client_id' => self::clientId($settings, $correction->clickId, $correction->click, true)];
+        if (($settings['user_id_source'] ?? 'none') === 'customer' && $correction->customerId !== null && $correction->customerId > 0) {
+            $body['user_id'] = 'p202c.' . $correction->customerId;
+        }
+        if ($correction->refundTime <= $now && $now - $correction->refundTime < self::MAX_AGE_SECONDS - 3600) {
+            $body['timestamp_micros'] = $correction->refundTime * 1_000_000;
+        }
+        $consent = self::consent($settings);
+        if ($consent !== []) {
+            $body['consent'] = $consent;
+        }
+        $body['events'] = [['name' => 'refund', 'params' => [
+            'currency' => $correction->currency,
+            'value' => round((float) $correction->refund, 2),
+            'transaction_id' => $correction->eventId,
+        ]]];
+
+        return $body;
+    }
+
+    /**
+     * Post a body to the Measurement Protocol, or its validation endpoint on a test.
+     *
+     * @param array<string, mixed> $body
+     * @param array<string, mixed> $summary
+     */
+    private function post(array $settings, string $secret, array $body, bool $test, ?\Closure $beforeTransport, array $summary): SendResult
+    {
         $json = json_encode($body, JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR);
         $url = 'https://' . self::HOST . ($test ? '/debug/mp/collect' : '/mp/collect')
             . '?measurement_id=' . rawurlencode((string) $settings['measurement_id']) . '&api_secret=' . rawurlencode($secret);
         $this->sender ??= new WebhookSender();
-        $sent = $this->sender->post($url, $json, ['Content-Type: application/json', 'User-Agent: Prosper202-Destinations/1'], [443], beforeTransport: $facts->beforeTransport);
+        $sent = $this->sender->post($url, $json, ['Content-Type: application/json', 'User-Agent: Prosper202-Destinations/1'], [443], beforeTransport: $beforeTransport);
         $redact = static fn (string $text): string => $secret === '' ? $text : str_replace([$secret, rawurlencode($secret)], '…', $text);
 
         if ($sent['refused'] !== null) {
@@ -204,13 +280,7 @@ final class Ga4Destination implements DestinationType
      */
     public static function body(array $settings, ConversionFacts $facts, ?int $testTime = null): array
     {
-        $source = (string) ($settings['client_id_source'] ?? 'click');
-        $clientId = $source === 'click' || $facts->convId === null
-            ? 'p202.' . $facts->clickId
-            : trim((string) ($facts->click[$source] ?? ''));
-        if ($clientId === '') {
-            throw new DestinationInputException('settings.client_id_source', 'not sent: the click has no GA client id in ' . $source);
-        }
+        $clientId = self::clientId($settings, $facts->clickId, $facts->click, $facts->convId !== null);
         $params = [
             'currency' => $facts->currency,
             'value' => round((float) $facts->value, 2),
@@ -230,13 +300,7 @@ final class Ga4Destination implements DestinationType
             $body['user_id'] = 'p202c.' . $facts->customerId;
         }
         $body['timestamp_micros'] = ($testTime ?? $facts->convTime) * 1_000_000;
-        $consent = [];
-        foreach (['ad_user_data', 'ad_personalization'] as $signal) {
-            $stated = $settings['consent'][$signal] ?? null;
-            if (is_string($stated)) {
-                $consent[$signal] = strtoupper($stated);
-            }
-        }
+        $consent = self::consent($settings);
         if ($consent !== []) {
             $body['consent'] = $consent;
         }
@@ -272,6 +336,41 @@ final class Ga4Destination implements DestinationType
             'user_data' => array_keys($body['user_data'] ?? []),
             'consent' => $body['consent'] ?? null,
         ];
+    }
+
+    /**
+     * The GA client id: the click's own, or the one the settings say the
+     * click carries (a test fire's made-up click carries none).
+     *
+     * @param array<string, mixed> $settings
+     * @param array<string, string> $click
+     */
+    private static function clientId(array $settings, int $clickId, array $click, bool $real): string
+    {
+        $source = (string) ($settings['client_id_source'] ?? 'click');
+        $clientId = $source === 'click' || !$real ? 'p202.' . $clickId : trim((string) ($click[$source] ?? ''));
+        if ($clientId === '') {
+            throw new DestinationInputException('settings.client_id_source', 'not sent: the click has no GA client id in ' . $source);
+        }
+
+        return $clientId;
+    }
+
+    /**
+     * @param array<string, mixed> $settings
+     * @return array<string, string>
+     */
+    private static function consent(array $settings): array
+    {
+        $consent = [];
+        foreach (['ad_user_data', 'ad_personalization'] as $signal) {
+            $stated = $settings['consent'][$signal] ?? null;
+            if (is_string($stated)) {
+                $consent[$signal] = strtoupper($stated);
+            }
+        }
+
+        return $consent;
     }
 
     /** @return list<string>|null the debug endpoint's messages, null when its answer is not its JSON */

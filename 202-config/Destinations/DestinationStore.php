@@ -24,7 +24,7 @@ final class DestinationStore
     public const SECRET_NAME = 'destination_credential';
     public const MAX_PER_ACCOUNT = 25;
     /** The settings every type takes. */
-    public const COMMON_SETTINGS = ['campaign_ids', 'send_user_data', 'consent', 'ip_address'];
+    public const COMMON_SETTINGS = ['campaign_ids', 'send_user_data', 'consent', 'ip_address', RefundRate::SETTING];
     private const AAD = 'p202-destination-credential-v1|';
     private const COLUMNS = 'destination_id, user_id, type, name, enabled, settings, credentials, created_at, updated_at';
 
@@ -279,7 +279,7 @@ final class DestinationStore
     }
 
     /**
-     * The framework's settings (campaign_ids, send_user_data, consent, ip_address) and the type's.
+     * The framework's settings (campaign_ids, send_user_data, consent, ip_address, refund_rate) and the type's.
      *
      * @param array<string, mixed> $settings
      * @param array<string, mixed>|null $credentials
@@ -343,11 +343,22 @@ final class DestinationStore
             throw new DestinationInputException('settings.ip_address', 'ip_address must be one of: ' . implode(', ', VisitorIp::VALUES) . '.');
         }
 
+        // Absent, the account's learned rate (or the default) applies; a fixed one is kept only when given.
+        $refundRate = null;
+        if (array_key_exists(RefundRate::SETTING, $settings)) {
+            if ($adapter instanceof CorrectingDestination) {
+                throw new DestinationInputException('settings.' . RefundRate::SETTING, RefundRate::SETTING . ' is not a setting this destination takes: '
+                    . $adapter->platform() . ' takes each refund back, so its sales go at their value.');
+            }
+            $refundRate = RefundRate::parse($settings[RefundRate::SETTING]);
+        }
+
         return [$own + [
             'campaign_ids' => array_values($ids),
             'send_user_data' => $sendUserData,
             'consent' => array_filter($consent, static fn ($v): bool => $v !== null),
-        ] + ($ip === VisitorIp::FULL ? [] : ['ip_address' => $ip]), $credentials];
+        ] + ($ip === VisitorIp::FULL ? [] : ['ip_address' => $ip])
+          + ($refundRate === null ? [] : [RefundRate::SETTING => $refundRate]), $credentials];
     }
 
     /**

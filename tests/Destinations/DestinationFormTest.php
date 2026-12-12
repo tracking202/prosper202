@@ -90,6 +90,27 @@ final class DestinationFormTest extends TestCase
         self::assertSame(['developer_token' => 'devTOKEN_replaced99'], $patch['credentials']);
     }
 
+    public function testExpectedRefundsAreReadAsAShareAndBlankLearnsThem(): void
+    {
+        $stored = ['destination_id' => 6, 'type' => 'openai_ads', 'name' => 'ChatGPT Ads', 'settings' => [
+            'pixel_id' => 'px_4821', 'event_type' => 'order_created', 'scope' => 'oppref', 'campaign_ids' => [], 'send_user_data' => false,
+            'consent' => [], 'refund_rate' => 0.1,
+        ]];
+        $post = ['name' => 'ChatGPT Ads', 'pixel_id' => 'px_4821', 'conversions_api_key' => '', 'event_type' => 'order_created', 'custom_event_name' => '',
+            'scope' => 'oppref', 'all_campaigns' => '1'];
+        $read = static fn (string $percent): mixed => DestinationForm::patch($post + ['refund_rate_percent' => $percent], $stored, new OpenAiAdsDestination())['settings']['refund_rate'] ?? 'learned';
+        self::assertSame([0.04, 0.025, 0.0, 0.9, 'learned'], [$read('4'), $read(' 2.5 '), $read('0'), $read('90'), $read('')]);
+        self::assertSame(0.1, DestinationForm::patch($post, $stored, new OpenAiAdsDestination())['settings']['refund_rate'], 'a form without the field keeps it');
+        foreach (['4%', '90.5', '-1', '1e1', '4.125', 'four'] as $bad) {
+            try {
+                $read($bad);
+                self::fail("$bad accepted");
+            } catch (DestinationInputException $e) {
+                self::assertSame('settings.refund_rate', $e->field, $bad);
+            }
+        }
+    }
+
     /** @return iterable<string, array{0: array<string, mixed>, 1: string}> */
     public static function refusedForms(): iterable
     {

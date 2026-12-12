@@ -12,6 +12,7 @@ use Prosper202\Destinations\GoogleAdsDestination;
 use Prosper202\Destinations\LinkedInCapiDestination;
 use Prosper202\Destinations\MetaCapiDestination;
 use Prosper202\Destinations\OpenAiAdsDestination;
+use Prosper202\Destinations\RefundRate;
 use Prosper202\Destinations\TikTokEventsDestination;
 use Prosper202\Destinations\VisitorIp;
 
@@ -511,7 +512,7 @@ function p202_destination_edit(array $d, array $campaigns, ?array $posted, array
         'settings.customer_id', 'settings.login_customer_id', 'settings.conversion_action', 'settings.campaign_conversion_actions', 'credentials.developer_token',
         'credentials.oauth_client_id', 'credentials.oauth_client_secret', 'settings.campaign_ids', 'settings.consent.ad_user_data', 'settings.consent.ad_personalization',
         'settings.pixel_id', 'settings.event_type', 'settings.custom_event_name', 'settings.event_types', 'settings.scope', 'settings.ppc_account_id', 'credentials.conversions_api_key',
-        'settings.event_source_id', 'settings.event_source', 'settings.action_source', 'settings.test_event_code', 'settings.conversion_rule_id', 'settings.ip_address', 'credentials.access_token'];
+        'settings.event_source_id', 'settings.event_source', 'settings.action_source', 'settings.test_event_code', 'settings.conversion_rule_id', 'settings.ip_address', 'settings.' . RefundRate::SETTING, 'credentials.access_token'];
     $oaiTypes = array_keys(OpenAiAdsDestination::EVENT_TYPES);
     $keep = 'Leave blank to keep the stored one.';
     ob_start(); ?>
@@ -672,7 +673,18 @@ function p202_destination_edit(array $d, array $campaigns, ?array $posted, array
                     <?php echo p202_setup_feedback($errors, 'settings.ip_address'); ?>
                     <div class="form-text">Sent only with hashed user data on. Network only cuts it before it leaves this server; a network names no visitor, so it never counts as the identifier a platform requires.</div>
                 </div>
-                <?php } ?>
+                    <?php
+                    $rate = $settings[RefundRate::SETTING] ?? null;
+                    echo $field(
+                        'refund_rate_percent',
+                        'settings.' . RefundRate::SETTING,
+                        'Expected refunds (%)',
+                        $text('refund_rate_percent', is_int($rate) || is_float($rate) ? rtrim(rtrim(number_format($rate * 100, 2, '.', ''), '0'), '.') : ''),
+                        'This platform takes no refund back, so each sale goes at its value less this share, and a sale refunded in full before it goes is not sent. Blank learns it from your own refunds, and uses none until they predict better than none.',
+                        'text',
+                        'Learned from your refunds'
+                    );
+                } ?>
                 <?php if (!$isOai && !$isCapi) { ?>
                 <div class="row g-3 mb-2">
                     <?php foreach (['ad_user_data' => 'Ad User Data', 'ad_personalization' => 'Ad Personalization'] as $key => $label) { ?>
@@ -747,7 +759,7 @@ function p202_destination_log(array $d, array $rows, ?string $status, int $page,
                                 $row['click_id'] !== null => '<a href="' . p202_setup_e($base) . 'tracking202/logs/?click_id=' . (int) $row['click_id']
                                     . '" title="This click\'s conversions in Conversion Logs">' . (int) $row['conv_id'] . '</a>',
                                 default => (string) (int) $row['conv_id'],
-                            }; ?>
+                            } . ($row['kind'] === DestinationQueue::KIND_CORRECTION ? ' <span class="text-body-secondary">correction</span>' : ''); ?>
                         <tr>
                             <td><?php echo p202_setup_e($when((int) $row['created_at'])); ?></td>
                             <td><?php echo $conversion; ?></td>
@@ -755,7 +767,7 @@ function p202_destination_log(array $d, array $rows, ?string $status, int $page,
                             <td class="num"><?php echo (int) $row['attempts']; ?></td>
                             <td><?php echo p202_setup_e(trim(($row['last_status_code'] !== null ? $row['last_status_code'] . ' ' : '') . (string) ($row['last_error'] ?? ''))); ?></td>
                             <td>
-                                <?php if ($row['kind'] === DestinationQueue::KIND_CONVERSION && in_array($row['status'], DestinationQueue::RESENDABLE, true)) { ?>
+                                <?php if (in_array($row['kind'], DestinationQueue::SENT_KINDS, true) && in_array($row['status'], DestinationQueue::RESENDABLE, true)) { ?>
                                 <form method="post" action="<?php echo $link($status, $page); ?>">
                                     <?php echo p202_setup_token_field($token); ?>
                                     <input type="hidden" name="action" value="resend"><input type="hidden" name="destination_id" value="<?php echo $id; ?>"><input type="hidden" name="delivery_id" value="<?php echo (int) $row['delivery_id']; ?>">

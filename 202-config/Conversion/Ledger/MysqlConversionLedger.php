@@ -6,6 +6,8 @@ namespace Prosper202\Conversion\Ledger;
 
 use Prosper202\Click\LatestVisit;
 use Prosper202\Database\Connection;
+use Prosper202\Destinations\DestinationQueue;
+use Throwable;
 
 /**
  * The database half of the conversion ledger: the only code that writes a
@@ -463,6 +465,10 @@ final class MysqlConversionLedger
      * while it was being processed and must not be deleted. It also clears
      * the worker's failure state: the change may be what fixes the row.
      *
+     * A change of what counts ('counted_state') also tells the ad platforms
+     * that hold the sale: a restatement, or a refund that counts again
+     * (DestinationQueue::queueRestatements()).
+     *
      * @param list<int> $convIds
      */
     public function enqueue(array $convIds, string $reason): void
@@ -477,6 +483,17 @@ final class MysqlConversionLedger
             );
             $this->conn->bind($stmt, 'iis', [(int) $convId, $now, $reason]);
             $this->conn->executeUpdate($stmt);
+        }
+        if ($reason === 'counted_state' && $convIds !== []) {
+            // A failure to queue is logged and loses the restatement, never the change.
+            try {
+                $this->conn->withSavepoint(fn (): int => (new DestinationQueue($this->conn))->queueRestatements(array_map('intval', $convIds), $now));
+            } catch (Throwable $e) {
+                if (Connection::isRetryableLockError($e) || $this->conn->isRollbackOnly()) {
+                    throw $e;
+                }
+                error_log('Conversions ' . implode(', ', array_map('intval', $convIds)) . ' changed but were not queued for their destinations\' restatements: ' . $e->getMessage());
+            }
         }
     }
 
