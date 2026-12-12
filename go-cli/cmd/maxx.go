@@ -73,7 +73,8 @@ var maxxCmd = &cobra.Command{
 		"  p202 maxx experiment create --site-key p202_… --name \"Banner test\" --url-rules '[…]' --sections '[…]'\n" +
 		"  p202 maxx experiment get exp_…                         (its version)\n" +
 		"  p202 maxx experiment publish exp_… --expected-version 3 --dry-run\n" +
-		"  p202 maxx experiment stats exp_… --days 14",
+		"  p202 maxx experiment stats exp_… --days 14\n" +
+		"  p202 maxx experiment results exp_…                     (which variant is winning)",
 }
 
 var maxxSiteCmd = &cobra.Command{Use: "site", Short: "Maxx sites: the domains tests run on, their snippet and postback URL"}
@@ -375,9 +376,34 @@ var (
 			params := map[string]string{}
 			return params, maxxIntParam(cmd, params, "days", "days", 1, 180, "Maxx keeps 180 days of daily results.")
 		})
+	maxxExperimentResultsCmd  = maxxExperimentResultsCommand()
 	maxxExperimentInsightsCmd = maxxExperimentReadCmd("insights", "Segments worth splitting a test by", "/insights", nil)
 	maxxExperimentLiveCmd     = maxxExperimentReadCmd("live", "Today's live counters", "/live", nil)
 )
+
+// maxxExperimentResultsCommand reads an experiment as a split test, per section.
+func maxxExperimentResultsCommand() *cobra.Command {
+	cmd := maxxExperimentReadCmd("results", "Which variant is winning, and the days left", "/results",
+		func(cmd *cobra.Command) (map[string]string, error) {
+			params := map[string]string{}
+			if err := maxxIntParam(cmd, params, "days", "days", 1, 180, "Maxx keeps 180 days of daily results."); err != nil {
+				return nil, err
+			}
+			return params, splitTestSettings(cmd, params)
+		})
+	cmd.Long = "Each section's variants as a split test: the chance each converts best, the conversion rate given up\n" +
+		"by keeping it if it does not (expected loss), its lift over the section's control with an interval,\n" +
+		"the verdict in one sentence and the days left. Maxx moves traffic toward the variants that are\n" +
+		"winning, so there is no sample ratio check or z-test, and the days left come from the slowest\n" +
+		"variant still in the running at its traffic of the last 7 days. A call waits for a week, 30\n" +
+		"conversions per variant between them and the visitors to confirm it (verdict.held). Only days Maxx\n" +
+		"recorded after the variants, goal or attribution window last changed are counted (counted_after).\n\n" +
+		"  p202 maxx experiment results exp_… --confidence 90"
+	cmd.Flags().Int("days", 180, "Days back to read (1-180)")
+	cmd.Flags().String("confidence", "", "How sure a verdict must be, as a percent below 100 (default 95; 90 and 99 are common)")
+	cmd.Flags().String("mde", "", "The smallest difference worth finding, as a percent of the control's rate (default 10)")
+	return cmd
+}
 
 var maxxExperimentCreateCmd = &cobra.Command{
 	Use:   "create --site-key <p202_…> --name <name> [--url-rules JSON] [--sections JSON] [--goal JSON]",
@@ -668,7 +694,7 @@ func init() {
 	maxxExperimentCmd.AddCommand(maxxExperimentListCmd, maxxExperimentGetCmd, maxxExperimentCreateCmd, maxxExperimentUpdateCmd,
 		maxxExperimentSetSectionsCmd, maxxExperimentSetGoalCmd, maxxExperimentPublishCmd, maxxExperimentPauseCmd,
 		maxxExperimentArchiveCmd, maxxExperimentDeleteCmd, maxxExperimentChangesCmd, maxxExperimentStatsCmd,
-		maxxExperimentSourcesCmd, maxxExperimentInsightsCmd, maxxExperimentLiveCmd, maxxExperimentEditLinkCmd)
+		maxxExperimentSourcesCmd, maxxExperimentResultsCmd, maxxExperimentInsightsCmd, maxxExperimentLiveCmd, maxxExperimentEditLinkCmd)
 	maxxCmd.AddCommand(maxxSiteCmd, maxxExperimentCmd)
 	rootCmd.AddCommand(maxxCmd)
 }

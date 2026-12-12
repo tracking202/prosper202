@@ -246,6 +246,16 @@ month are left out.
 The numbers are the same, to 1e-9, as the price test checker's
 (`tests/Stats/PriceTestAnalysisParityTest.php` runs both).
 
+## Maxx tests
+
+A Maxx experiment is read the same way, one section at a time:
+`GET /maxx/experiments/{key}/results`, `p202 maxx experiment results <key>`,
+and the MCP tool `maxx_experiment_results`. Maxx moves visitors toward the
+variants that are winning, so there is no sample ratio check and no z-test,
+and the days left are the slowest contender's. Only days recorded after the
+variants, the goal or the attribution window last changed are counted
+([Maxx API](../api/31-maxx.md#results)).
+
 ## What it does not do
 
 - With parallel tracking, the C4 the ad platform's tracking template sends

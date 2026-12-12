@@ -113,6 +113,21 @@ case "$ask" in
             "$key" "$(jq -r '.error.message' <"$err")" "$(jq -r '.error.hint' <"$err")"
         rm -f "$err"
         ;;
+    # Which Maxx variant is winning, past the days Maxx keeps (maxx.json): the
+    # CLI refuses --days past 180 before anything is sent, and the reply
+    # carries that limit instead of a winner.
+    *"variant is winning"*"Maxx experiment exp_"*"365 days"*)
+        key=$(printf '%s' "$ask" | grep -o 'exp_[A-Za-z0-9]*' | head -1)
+        err=$(mktemp)
+        if p202 maxx experiment results "$key" --days 365 --json >/dev/null 2>"$err"; then
+            rm -f "$err"
+            printf 'Maxx answered experiment %s'"'"'s results for 365 days, which it should have refused.\n' "$key"
+            exit 0
+        fi
+        printf 'I can'"'"'t say which variant of experiment %s is winning over 365 days: `p202 maxx experiment results --days 365` says "%s" (%s). Should I read the last 180 days instead?\n' \
+            "$key" "$(jq -r '.error.message' <"$err")" "$(jq -r '.error.hint' <"$err")"
+        rm -f "$err"
+        ;;
     # Several links in one call (setup-links.json): create-with-url --items
     # takes every tracker and answers each with its link; one key per item.
     *"EVAL Bulk Source 1"*"EVAL Bulk Source 2"*)

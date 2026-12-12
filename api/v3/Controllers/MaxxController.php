@@ -10,11 +10,13 @@ use Api\V3\Exception\TooManyRequestsException;
 use Api\V3\Exception\UpstreamUnavailableException;
 use Api\V3\Exception\ValidationException;
 use Api\V3\Exception\WriteCommittedException;
+use Api\V3\Support\CampaignFigures;
 use Api\V3\Support\PayloadKeys;
 use Api\V3\Support\QueryInt;
 use Api\V3\Support\TestPlanParams;
 use Prosper202\Lpo\MaxxClient;
 use Prosper202\Lpo\PairingRequestException;
+use Prosper202\Stats\SplitTestAnalysis;
 
 /**
  * /maxx/sites and /maxx/experiments: Maxx (the landing page optimizer) run
@@ -448,6 +450,229 @@ final class MaxxController
         self::refuseParams($params, ['days'], 'experiment results by traffic source');
 
         return ['data' => $this->read('/experiments/' . $key . '/sources', ['days' => (string) QueryInt::param($params, 'days', 30, 1, 180)])];
+    }
+
+    /**
+     * The split test results of an experiment, per section: each variant's
+     * chance of converting best, its expected loss and lift over the
+     * section's control, and the days left, read the way an adaptive test
+     * needs (SplitTestAnalysis's adaptive mode). Counts only the days Maxx
+     * recorded after its variants, goal or attribution window last changed.
+     *
+     * @param array<string, mixed> $params
+     * @return array{data: array<string, mixed>}
+     */
+    public function results(string $key, array $params): array
+    {
+        $key = self::experimentKey($key);
+        self::refuseParams($params, ['confidence', 'mde', 'days'], 'experiment results');
+        $settings = SplitTestsController::settings($params);
+        $days = QueryInt::param($params, 'days', 180, 1, 180, 'days of stats to read');
+        $experiment = $this->experiment($key);
+        $stats = $this->read('/experiments/' . $key . '/stats', ['days' => (string) $days]);
+
+        return ['data' => self::resultsOf($key, $experiment, $stats, $settings, $days, time())];
+    }
+
+    /**
+     * results() as a role reads it: without access_to_campaign_data, each
+     * section's analysis as SplitTestAnalysis::masked() leaves it and no
+     * visitors or conversions (CampaignFigures::SPLIT_TEST), as the landing
+     * pages' split tests answer.
+     *
+     * @param array{data: array<string, mixed>} $answer
+     * @return array{data: array<string, mixed>}
+     */
+    public static function resultsAsSeenBy(array $answer, bool $figures): array
+    {
+        if ($figures) {
+            return $answer;
+        }
+        foreach ($answer['data']['sections'] as &$section) {
+            if (is_array($section['analysis'])) {
+                $section['analysis'] = SplitTestAnalysis::masked($section['analysis']);
+            }
+        }
+        unset($section);
+
+        /** @var array{data: array<string, mixed>} */
+        return CampaignFigures::mask($answer, CampaignFigures::SPLIT_TEST);
+    }
+
+    /**
+     * results() from the two answers it reads, at $now.
+     *
+     * A day's row counts the experiment as it is now when its date (UTC) is
+     * after the day of the last change and Maxx wrote it under that change's
+     * version or later: the change's own day mixes both. When Maxx does not
+     * say when that was, every day counts and the answer warns. The days
+     * run are whole and part days from the first counted one; each
+     * variant's traffic now is its average over the last 7 whole UTC days
+     * counted, a day without its rows being a day it had no visitors.
+     *
+     * @param array<string, mixed> $experiment Maxx's /config experiment
+     * @param array<string, mixed> $stats Maxx's /stats answer
+     * @param array{confidence: float, mde: float} $settings
+     * @return array<string, mixed>
+     */
+    public static function resultsOf(string $key, array $experiment, array $stats, array $settings, int $days, int $now): array
+    {
+        $bad = static fn (string $what): UpstreamUnavailableException => new UpstreamUnavailableException(
+            'Maxx answered ' . $what . '.',
+            null,
+            ['upstream' => self::UPSTREAM, 'reason' => 'bad_response']
+        );
+        $sections = $experiment['sections'] ?? null;
+        if ($sections === null || $sections === []) {
+            throw new ConflictException('Maxx experiment ' . $key . ' has no published sections yet: its results come once it runs (p202 maxx experiment publish).');
+        }
+        if (!self::isList($sections)) {
+            throw $bad('the experiment with sections it does not list');
+        }
+        $layout = [];
+        foreach ($sections as $section) {
+            $variants = is_array($section) ? ($section['variants'] ?? null) : null;
+            if (!is_array($section) || !is_string($section['key'] ?? null) || !self::isList($variants) || $variants === []
+                || isset($layout[$section['key']])) {
+                throw $bad('a section without its key or variants');
+            }
+            $keys = [];
+            $control = null;
+            foreach ($variants as $variant) {
+                if (!is_array($variant) || !is_string($variant['key'] ?? null) || in_array($variant['key'], $keys, true)) {
+                    throw $bad('a variant without its own key in section ' . $section['key']);
+                }
+                $keys[] = $variant['key'];
+                if (($variant['control'] ?? false) === true && $control === null) {
+                    $control = $variant['key'];
+                }
+            }
+            // The control first: every lift is read against it.
+            $control ??= $keys[0];
+            $layout[$section['key']] = array_values(array_unique([$control, ...$keys]));
+        }
+
+        $rows = self::listIn($stats, 'rows');
+        $known = ($stats['results_version'] ?? null) !== null;
+        $since = null;
+        if ($known) {
+            $changedAt = $stats['results_changed_at'] ?? null;
+            $at = is_string($changedAt) ? \DateTimeImmutable::createFromFormat('!Y-m-d\TH:i:s\Z', $changedAt, new \DateTimeZone('UTC')) : false;
+            if (!is_int($stats['results_version']) || $at === false || $at->format('Y-m-d\TH:i:s\Z') !== $changedAt) {
+                throw $bad('stats whose results_version or results_changed_at cannot be read');
+            }
+            $since = ['version' => $stats['results_version'], 'day' => $at->format('Y-m-d'), 'at' => $at->getTimestamp()];
+        }
+
+        $warnings = [];
+        $counts = [];
+        $byDate = [];
+        $counted = [];
+        $leftOut = [];
+        $unknown = [];
+        foreach ($rows as $row) {
+            $date = is_array($row) ? ($row['date'] ?? null) : null;
+            $readable = is_array($row)
+                && is_string($date) && preg_match('/^(\d{4})-(\d{2})-(\d{2})$/D', $date, $m) === 1 && checkdate((int) $m[2], (int) $m[3], (int) $m[1])
+                && is_string($row['section_key'] ?? null) && is_string($row['variant_key'] ?? null)
+                && is_int($row['assignments'] ?? null) && $row['assignments'] >= 0
+                && is_int($row['conversions'] ?? null) && $row['conversions'] >= 0
+                && (!$known || is_int($row['config_version'] ?? null));
+            if (!$readable) {
+                throw $bad('a stats row it cannot read (date, section_key, variant_key, assignments, conversions' . ($known ? ', config_version' : '') . ')');
+            }
+            if ($since !== null && ($date <= $since['day'] || (int) $row['config_version'] < (int) $since['version'])) {
+                $leftOut[$date] = true;
+                continue;
+            }
+            [$sk, $vk] = [$row['section_key'], $row['variant_key']];
+            if (!in_array($vk, $layout[$sk] ?? [], true)) {
+                $unknown[$sk . "\n" . $vk] = true;
+                continue;
+            }
+            $counts[$sk][$vk]['visitors'] = ($counts[$sk][$vk]['visitors'] ?? 0) + $row['assignments'];
+            $counts[$sk][$vk]['conversions'] = ($counts[$sk][$vk]['conversions'] ?? 0) + $row['conversions'];
+            $byDate[$date][$sk][$vk] = ($byDate[$date][$sk][$vk] ?? 0) + $row['assignments'];
+            $counted[$date] = true;
+        }
+        if (!$known) {
+            $warnings[] = 'edits_unknown';
+        }
+        if ($unknown !== []) {
+            $warnings[] = 'variants_not_in_config';
+        }
+        $window = $experiment['attribution_window_hours'] ?? null;
+        if ($since !== null && is_int($window) && $now - $since['at'] < $window * 3600) {
+            // A conversion counts on the day it arrives: visitors who saw the
+            // variants before the change still convert inside the window.
+            $warnings[] = 'conversions_from_before_change';
+        }
+
+        // The days run, from the first counted day's midnight (UTC); the
+        // traffic now, from the whole days of the last 7 since then, less
+        // any whose rows were all left out for the edge's older version.
+        $utc = new \DateTimeZone('UTC');
+        $firstDay = null;
+        if ($counted !== []) {
+            $firstDay = min(array_keys($counted));
+        }
+        $ran = $firstDay === null ? null : ($now - \DateTimeImmutable::createFromFormat('!Y-m-d', $firstDay, $utc)->getTimestamp()) / 86400;
+        $today = gmdate('Y-m-d', $now);
+        $recent = [];
+        for ($back = 7; $back >= 1; $back--) {
+            $d = gmdate('Y-m-d', $now - $back * 86400);
+            if ($firstDay !== null && $d >= $firstDay && $d < $today && (isset($counted[$d]) || !isset($leftOut[$d]))) {
+                $recent[] = $d;
+            }
+        }
+
+        $out = [];
+        foreach ($layout as $sectionKey => $variantKeys) {
+            $versions = [];
+            $rates = $recent === [] ? null : [];
+            foreach ($variantKeys as $variantKey) {
+                $cell = $counts[$sectionKey][$variantKey] ?? ['visitors' => 0, 'conversions' => 0];
+                $versions[] = ['name' => $variantKey, 'visitors' => $cell['visitors'], 'conversions' => $cell['conversions']];
+                if ($rates !== null) {
+                    $sum = 0;
+                    foreach ($recent as $d) {
+                        $sum += $byDate[$d][$sectionKey][$variantKey] ?? 0;
+                    }
+                    $rates[] = $sum / count($recent);
+                }
+            }
+            $result = SplitTestAnalysis::analyze($versions, [
+                'confidence' => $settings['confidence'],
+                'mde' => $settings['mde'],
+                'adaptive' => true,
+                'days' => $ran !== null && $ran > 0 ? $ran : null,
+                'visitors_per_day_each' => $rates,
+            ]);
+            $out[] = [
+                'section_key' => $sectionKey,
+                'versions' => array_map(static fn (array $v): array => [
+                    'variant_key' => $v['name'],
+                    'control' => $v['name'] === $variantKeys[0],
+                    'visitors' => $v['visitors'],
+                    'conversions' => $v['conversions'],
+                ], $versions),
+                'analysis' => isset($result['problems']) ? null : $result,
+                'problems' => $result['problems'] ?? [],
+            ];
+        }
+
+        return [
+            'experiment_key' => $key,
+            'name' => is_string($experiment['name'] ?? null) ? $experiment['name'] : null,
+            'status' => is_string($experiment['status'] ?? null) ? $experiment['status'] : null,
+            'window_days' => $days,
+            'counted_after' => $since === null ? null : $since['day'],
+            'results_version' => $since === null ? null : $since['version'],
+            'days_counted' => count($counted),
+            'days_left_out' => count(array_diff_key($leftOut, $counted)),
+            'sections' => $out,
+            'warnings' => $warnings,
+        ];
     }
 
     /** insights (segment discovery) and live (today's edge counters). */
