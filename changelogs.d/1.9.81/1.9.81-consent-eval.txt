@@ -1,0 +1,1 @@
+-- Changed: p202 search finds p202 user prefs update for a consent banner, a cookie banner, visitor consent, a privacy policy link and the page's own consent tool (IAB TCF, Google Consent Mode); it found the landing page commands instead. Two agent-eval cases (consent.json) hold that an agent switches the banner on with its policy link and leaves the privacy setting to the user.
