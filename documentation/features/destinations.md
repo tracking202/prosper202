@@ -505,6 +505,17 @@ API that is `{"real": true, "confirm_counted": true}`: `real` alone is refused,
 because the event is counted. After a
 test, confirm the first real conversions in Ads Manager › Conversions.
 
+**Optimization strategy (opt-in).** A ChatGPT Ads destination can choose
+which sales OpenAI learns from: new customers only, a minimum value or
+profit, and no refund within a holding window (3 days by default). A sale
+that qualifies goes as the destination's event type, with its value as
+revenue or profit; one that does not goes as the custom event `p202_sale`,
+which OpenAI can report but does not bid on, or is withheld. What was left
+out, and why, is counted under the destination. Off until you switch it on, per destination.
+The full guide is [Choose what OpenAI learns from](chatgpt-ads.md#7-choose-what-openai-learns-from-optimization-strategy);
+the same from a script: `p202 destination set-strategy` and
+`p202 destination strategy`.
+
 ## Meta, TikTok and LinkedIn
 
 Each new conversion goes to **Meta's Conversions API**, **TikTok's Events
@@ -665,7 +676,9 @@ printf %s "$EMAIL" | p202 destination hash-match --value-file - --hash 5e88…
 | `GET` | `/destinations` | List (credentials never served; `credentials_set`) |
 | `POST` | `/destinations` | Add: `type`, `name`, `settings`, `credentials` |
 | `GET` | `/destinations/{id}` | One |
-| `PATCH` | `/destinations/{id}` | `name`, `enabled`, `settings` (replaced whole), `credentials` (replaced whole) |
+| `PATCH` | `/destinations/{id}` | `name`, `enabled`, `settings` (replaced whole: a ChatGPT Ads destination's `optimize` is part of it, so leaving it out turns the strategy off), `credentials` (replaced whole) |
+| `GET` | `/destinations/{id}/strategy` | ChatGPT Ads: the optimization strategy's reads (`parts`: `preview`, `target`, `ad_groups`, `goal_counts`, `attribution`; `days` up to 90; `breakeven`; `campaign_ref`). Reads only |
+| `POST` | `/destinations/{id}/strategy` | ChatGPT Ads: `optimize`, the strategy's settings, or `null` to remove it; every other setting is kept (`?dry_run=1` previews) |
 | `DELETE` | `/destinations/{id}` | Delete (`?dry_run=1` previews) |
 | `POST` | `/destinations/{id}/test` | Test fire |
 | `POST` | `/destinations/{id}/oauth/start` | Google Ads: the consent screen's `authorisation_url` and the `redirect_uri` to register |

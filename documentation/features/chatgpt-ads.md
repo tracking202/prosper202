@@ -266,6 +266,79 @@ traffic source account linked to the ad connection. The alert on Home
 then has a pause button for each: it shows what pausing changes, and pauses
 only when you confirm.
 
+## 7. Choose what OpenAI learns from (optimization strategy)
+
+OpenAI's bidding learns from the conversions you send it. By default every
+sale goes as it happens, including a returning customer's, a small order and
+one refunded the next day. The **optimization strategy** is an option on the
+ChatGPT Ads destination that sends only the sales you would pay to get again:
+
+- **Wait before deciding.** A sale is held for 3 days (0 to 6: OpenAI refuses
+  events more than 7 days old) and then sent, or not.
+- **Refunds.** A sale refunded or charged back past 50% (you can change it)
+  during the wait does not count.
+- **New customers only** (on by default). A customer's later sales do not
+  count; a sale whose customer is unknown is counted as new, and the preview
+  says how many there were.
+- **Minimum value or profit**, if you set one.
+- **Value sent**: revenue, or profit (revenue less refunds, times the margin
+  you give, else the campaign's, then the account's).
+
+A sale that does not count goes as the custom event `p202_sale` (OpenAI can
+report it but does not bid on it), or is not sent at all if you pick
+*withhold*. The strategy needs a standard event type as the goal, since OpenAI
+cannot bid on a custom event.
+
+Turn it on under **Setup › Destinations › ChatGPT Ads**, or:
+
+```bash
+p202 destination set-strategy 3 --on --dry-run     # what it would have sent from the last 30 days' sales
+p202 destination set-strategy 3 --on
+p202 destination set-strategy 3 --value profit --margin-pct 35 --min-value 20
+```
+
+`p202 destination strategy 3` reads it against your own data, on or off, and
+changes nothing:
+
+- **preview**: of the last 30 days' sales, how many would go as the goal, how
+  many would not and why (refunded, returning customer, below the minimum).
+- **target**: a target cost per goal event from your breakeven and what a
+  customer is worth, with a low and high range. With fewer than 30 goal events
+  it says how many more it needs and suggests no number; it never guesses.
+- **ad_groups**: spend, clicks, sales and cost per goal event for each ad group,
+  with a verdict (making money, losing, warning, not sure yet) and the spend it
+  would take to know. OpenAI does not say which context hint matched, so keep
+  one theme of hints to an ad group if you want to know which theme works.
+- **goal_counts**: goal events per campaign, against what OpenAI's bidding needs.
+- **attribution**: last click beside a multi-touch model for each traffic source.
+
+### Change ad groups from here
+
+Each change can be previewed with `--dry-run` and, with `--staged`, proposed for
+a person to approve before it reaches OpenAI:
+
+```bash
+p202 ad-campaign set-hints 1 adgrp_12 --add "budget weekend trips" --dry-run
+p202 ad-campaign set-target 1 adgrp_12 --target 42.50 --dry-run
+p202 ad-campaign create-ad-group 1 cmpn_101 --name "Budget trips" --theme budget \
+    --like adgrp_12 --hints-file budget.txt --dry-run
+```
+
+- **Context hints**: OpenAI replaces an ad group's list whole. The change is sent
+  with the list it was made from; if the hints changed at OpenAI since (someone
+  edited them in Ads Manager, or a proposal waited), it is refused and nothing is
+  sent. The answer keeps the previous list.
+- **Target cost**: an exact amount in the ad account's currency. The billing event
+  and audience bid multipliers are kept. An ad group on another bidding strategy
+  moves to Target CPA only with `--switch-strategy`.
+- **New ad group for one theme**: its bidding is copied from another ad group of
+  the same campaign, it starts paused, and `p202_theme=<theme>` is added to its
+  tracking template. The landing page can read `p202_theme` to match its
+  headline and wording to the theme of the ad that brought the visitor.
+
+To theme an existing ad group, add `p202_theme=<theme>` to its template with
+`p202 ad-campaign set-template <connection> <adgrp_…> --level ad-groups`.
+
 ## Without an Advertiser API key
 
 You can still track clicks (steps 1 and 2), keep a pixel on the page from
@@ -289,9 +362,10 @@ and on a money-loss alert), and the template push.
 
 An AI assistant connected through `p202 mcp` can check the connected ad
 account, read the destination's delivery log and send it a test event, list,
-pause and activate campaigns, and read spend and the spend sync's status. Ask
-for a pause or an activate as a dry run first: it changes the campaign at
-OpenAI at once. Connecting the ad account, running setup and sending a real
+pause and activate campaigns, read spend and the spend sync's status, read and
+change the optimization strategy, and change an ad group's hints or target or
+make a themed one. Ask for each change as a dry run first: it changes the
+campaign at OpenAI at once. Connecting the ad account, running setup and sending a real
 test event are done on the page or with the CLI commands above. Of the ad account tools, the
 hosted Prosper202 connector offers the campaign tools and the connection list
 only.

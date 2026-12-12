@@ -994,9 +994,14 @@ p202 destination deliveries <id> [--status pending|sent|failed|withheld|cancelle
 p202 destination resend <id> (--delivery-id N | --status failed|withheld) [--json]   # sent again with all their tries; `more` true: run again
 p202 destination backfill <id> --days N [--json]        # queue the last N days' conversions it has no delivery for (GA4 1-3, Google Ads 1-90)
 p202 destination delete <id> [--force] [--dry-run] [--json]                # unsent rows cancelled; the log stays
+p202 destination strategy <id> [--parts preview,target,ad_groups,goal_counts,attribution] [--days 30] [--breakeven N] [--campaign-id cmpn_…]
+                       # ChatGPT Ads: what the optimization strategy would send, a target cost (none under 30 goal events), ad groups by verdict; changes nothing
+p202 destination set-strategy <id> (--on|--off|--remove) [--hold-days 0-6] [--max-refund-pct 1-100] [--new-customers-only=false]
+                       [--min-value N|none] [--min-profit N|none] [--others custom|withhold] [--value revenue|profit] [--margin-pct N|none] [--dry-run]
+                       # settings left out keep what they are; --staged works here
 ```
 
-The API secret is read from a file or piped stdin (`-`), never a flag value. `--staged` is refused: the
+The API secret is read from a file or piped stdin (`-`), never a flag value. `--staged` is refused (except on `set-strategy`): the
 routes are not stageable. A `withheld` delivery is never retried by itself: for example a guessed click, the privacy setting (`eu`, the default, holds
 back every visitor who may be in Europe whatever consent is stated), or, with the setting `disabled`, a visitor who may be in Europe without
 both consent signals stated `granted` (`last_error` says which); `destination resend` has it checked again.
@@ -1056,6 +1061,10 @@ p202 ad-campaign pause|activate <conn> <id> [--level …] [--dry-run]
 p202 ad-campaign set-template <conn> <id> [--level …] [--template QS] [--dry-run]   # default: the generic ChatGPT Ads template, not the tracker's; a --template setting oppref is refused (OpenAI adds it itself)
 p202 ad-campaign attach-events <conn> <cmpn_…> [--event-setting-id ces_…]... [--dry-run]   # default: the ones setup made
 p202 ad-campaign spend <conn> [--since YYYY-MM-DD --until YYYY-MM-DD]   # by campaign; default yesterday in the ad account's zone
+p202 ad-campaign set-hints <conn> <adgrp_…> (--hint H ... | --hints-file F | --add H ... --remove H ...) [--dry-run]   # sent with the list read just before: 409 reason stale if it changed at OpenAI; previous kept
+p202 ad-campaign set-target <conn> <adgrp_…> --target 42.50 [--switch-strategy] [--dry-run]   # Target CPA; billing event and multipliers kept
+p202 ad-campaign create-ad-group <conn> <cmpn_…> --name N --theme KEY --like <adgrp_…> (--hint H ... | --hints-file F) [--target N] [--template QS] [--status paused|active] [--dry-run]
+                       # bidding copied from --like (same campaign); p202_theme=KEY added to the template; starts paused
 ```
 
 Every write changes the campaign at OpenAI at once: run it with `--dry-run` first, which answers `change` (from, to)
