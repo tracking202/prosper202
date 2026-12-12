@@ -164,11 +164,22 @@ final class OpenAiAdsDestination implements DestinationType
 
             return (int) $text;
         };
+        $pick = static function (string $key, string $field, array $allowed) use ($post): string {
+            $text = DestinationForm::text($post, $key);
+            if ($text === '') {
+                return $allowed[0];
+            }
+            if (!in_array($text, $allowed, true)) {
+                throw new DestinationInputException('settings.optimize.' . $field, 'optimize.' . $field . ' must be one of: ' . implode(', ', $allowed) . '.');
+            }
+
+            return $text;
+        };
         $out = [
             'enabled' => ($post['opt_enabled'] ?? '') === '1',
             'new_customers_only' => ($post['opt_new_customers_only'] ?? '') === '1',
-            'others' => DestinationForm::text($post, 'opt_others') === 'withhold' ? 'withhold' : 'custom',
-            'value' => DestinationForm::text($post, 'opt_value') === 'profit' ? 'profit' : 'revenue',
+            'others' => $pick('opt_others', 'others', ['custom', 'withhold']),
+            'value' => $pick('opt_value', 'value', ['revenue', 'profit']),
         ];
         foreach (['hold_days' => 'opt_hold_days', 'max_refund_pct' => 'opt_max_refund_pct'] as $field => $key) {
             $n = $whole($key, $field);

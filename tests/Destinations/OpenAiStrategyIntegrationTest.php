@@ -12,6 +12,8 @@ use Prosper202\Attribution\WebhookSender;
 use Prosper202\Conversion\Ledger\MatchMethod;
 use Prosper202\Conversion\MysqlConversionRepository;
 use Prosper202\Database\Connection;
+use Prosper202\Destinations\DestinationForm;
+use Prosper202\Destinations\DestinationInputException;
 use Prosper202\Destinations\DestinationQueue;
 use Prosper202\Destinations\DestinationStore;
 use Prosper202\Destinations\OpenAiAdsDestination;
@@ -227,6 +229,52 @@ final class OpenAiStrategyIntegrationTest extends TestCase
             self::fail('a strategy change carries only the strategy');
         } catch (ValidationException) {
             self::assertSame('px_4821', $store->get(1, $dest)['settings']['pixel_id']);
+        }
+    }
+
+    public function testThePageEditSetsTheStrategyAndAnEditWithoutItsFieldsKeepsIt(): void
+    {
+        $store = $this->store();
+        $dest = $this->destination($store, null);
+        $type = $store->type(OpenAiAdsDestination::TYPE);
+        $form = ['name' => 'ChatGPT Ads', 'all_campaigns' => '1', 'pixel_id' => 'px_4821', 'event_type' => 'order_created', 'custom_event_name' => '', 'scope' => 'all', 'ppc_account_id' => ''];
+        $strategy = ['opt_present' => '1', 'opt_enabled' => '1', 'opt_hold_days' => '2', 'opt_max_refund_pct' => '', 'opt_new_customers_only' => '1',
+            'opt_min_value' => '25.00', 'opt_min_profit' => '', 'opt_value' => 'profit', 'opt_margin_pct' => '35', 'opt_others' => 'withhold'];
+
+        $store->update(1, $dest, DestinationForm::patch($form + $strategy, $store->get(1, $dest), $type), time(), true);
+        $optimize = $store->get(1, $dest)['settings']['optimize'];
+        self::assertSame([true, 2, 50, true, '25.00000', 'profit', 35, 'withhold'], [$optimize['enabled'], $optimize['hold_days'], $optimize['max_refund_pct'],
+            $optimize['new_customers_only'], $optimize['min_value'], $optimize['value'], $optimize['margin_pct'], $optimize['others']], 'a blank refund share takes the default');
+        $since = $optimize['since'];
+        self::assertIsInt($since, 'switching it on stamps when');
+
+        // A save of the same form keeps it on, and keeps when it was switched on.
+        $store->update(1, $dest, DestinationForm::patch($form + $strategy, $store->get(1, $dest), $type), time() + 5, true);
+        self::assertSame($since, $store->get(1, $dest)['settings']['optimize']['since']);
+
+        // An edit that does not carry the strategy's fields (a form without them) leaves it as it is.
+        $store->update(1, $dest, DestinationForm::patch(['name' => 'Renamed'] + $form, $store->get(1, $dest), $type), time() + 10, true);
+        $kept = $store->get(1, $dest);
+        self::assertSame(['Renamed', true, '25.00000'], [$kept['name'], $kept['settings']['optimize']['enabled'], $kept['settings']['optimize']['min_value']]);
+
+        // Unticking switches it off and keeps the settings for next time.
+        $store->update(1, $dest, DestinationForm::patch(['opt_enabled' => ''] + $strategy + $form, $store->get(1, $dest), $type), time() + 15, true);
+        $off = $store->get(1, $dest)['settings']['optimize'];
+        self::assertSame([false, '25.00000'], [$off['enabled'], $off['min_value']]);
+
+        foreach (['opt_others' => 'send', 'opt_value' => 'margin', 'opt_hold_days' => '2.5', 'opt_margin_pct' => '35%'] as $key => $bad) {
+            try {
+                DestinationForm::patch([$key => $bad] + $strategy + $form, $store->get(1, $dest), $type);
+                self::fail($key . ' ' . $bad . ' is refused, never read as a default');
+            } catch (DestinationInputException $e) {
+                self::assertStringStartsWith('settings.optimize.', $e->field);
+            }
+        }
+        try {
+            $store->update(1, $dest, DestinationForm::patch(['opt_hold_days' => '7'] + $strategy + $form, $store->get(1, $dest), $type), time() + 20, true);
+            self::fail('a wait past 6 days is refused by the store');
+        } catch (DestinationInputException) {
+            self::assertFalse($store->get(1, $dest)['settings']['optimize']['enabled'], 'nothing was written');
         }
     }
 }
