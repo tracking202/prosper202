@@ -7,6 +7,7 @@ namespace Tests\Http;
 use PHPUnit\Framework\TestCase;
 use Prosper202\Http\CloudflareRanges;
 use Prosper202\Http\TrustedProxies;
+use Tests\Support\ScratchDir;
 
 /**
  * P202_TRUSTED_PROXIES: unset is Cloudflare's ranges, `none` and empty are
@@ -29,8 +30,7 @@ final class TrustedProxiesTest extends TestCase
     protected function tearDown(): void
     {
         putenv($this->before === false ? TrustedProxies::ENV : TrustedProxies::ENV . '=' . $this->before);
-        array_map('unlink', glob($this->dir . '/*') ?: []);
-        rmdir($this->dir);
+        ScratchDir::remove($this->dir);
     }
 
     /** @return iterable<string, array{string, list<string>, list<string>}> setting, trusted, not trusted */
