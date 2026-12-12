@@ -19,7 +19,7 @@ func TestPriceTestCommandsReadTheirEndpointsWithEveryFlag(t *testing.T) {
 			_, requests := depthServer(t, func(string, url.Values) (int, string) {
 				return 200, `{"data":{"analysis":{"verdict":{"kind":"open","summary":"Too early to call: 29 leads."}}}}`
 			})
-			args := append(append([]string{}, c.args...), "--confidence", "90", "--cost-per-sale", "4.5",
+			args := append(append([]string{}, c.args...), "--confidence", "90", "--mde", "5", "--cost-per-sale", "4.5",
 				"--prices", "29,39.99", "--segment", "country", "--segment-limit", "5", "--period", "last30")
 			out, _, err := executeCommand(append(append(args, reportFilterArgs...), "--json")...)
 			if err != nil {
@@ -29,7 +29,7 @@ func TestPriceTestCommandsReadTheirEndpointsWithEveryFlag(t *testing.T) {
 			if len(got) != 1 || got[0].path != c.path {
 				t.Fatalf("requests = %+v, want one to %s", got, c.path)
 			}
-			want := map[string]string{"confidence": "90", "cost_per_sale": "4.5", "prices": "29,39.99", "segment": "country", "segment_limit": "5"}
+			want := map[string]string{"confidence": "90", "mde": "5", "cost_per_sale": "4.5", "prices": "29,39.99", "segment": "country", "segment_limit": "5"}
 			for k, v := range reportFilterQuery {
 				want[k] = v
 			}
@@ -50,6 +50,7 @@ func TestPriceTestCommandsReadTheirEndpointsWithEveryFlag(t *testing.T) {
 func TestPriceTestSettingsAreRefusedBeforeAnyRequest(t *testing.T) {
 	for _, bad := range [][]string{
 		{"--confidence", "100"}, {"--confidence", "50"}, {"--confidence", "0.95"},
+		{"--mde", "0"}, {"--mde", "1000.01"}, {"--mde", "5%"},
 		{"--cost-per-sale", "-1"}, {"--cost-per-sale", "$4"}, {"--cost-per-sale", "4,50"},
 		{"--prices", "29,0"}, {"--prices", "29,abc"}, {"--prices", "29,,39"},
 		{"--segment-limit", "3"}, {"--segment", "country", "--segment-limit", "0"}, {"--segment", "country", "--segment-limit", "26"},

@@ -2689,9 +2689,14 @@ paths:
         from copying, a second `?`, parameters after `#`, an unencoded link
         inside a parameter, spaces, a fixed click id (`gclid=Cj0...` pasted
         from one click), another platform's macros or a macro in the wrong
-        case, utm parameters in the wrong case or missing, and utm values
-        Google Analytics would put in the wrong channel or spell two ways
-        across the links. `fixed` is the link with every fix made, or null
+        case, utm parameters in the wrong case or missing, a parameter
+        Prosper202 reads sent with brackets (`c1[]=`, which PHP reads as a
+        list, so the click records no `c1`), and utm values Google Analytics
+        would put in the wrong channel or spell two ways across the links. A
+        missing `utm_source` or an unpaid channel on a Google Ads link, and a
+        missing `utm_source` on a Microsoft Ads link, is a warning: the
+        platform's auto-tagging, an account setting the check cannot see,
+        sets the source when it is on. `fixed` is the link with every fix made, or null
         when there is nothing to fix or the link would still break (a
         foreign macro with no equivalent, a `t202id` that names none of the
         caller's trackers).
@@ -4865,11 +4870,15 @@ paths:
             the same figures, filtered the same way. A named period steps back
             by its own unit in the account's zone (today against yesterday up
             to the same time, thismonth against last month up to the same day,
-            lastmonth against the whole month before, last30 against the 30
-            whole days before its start); time_from and time_to given as dates
-            are the same number of days before, any other pair the same number
-            of seconds before. Both windows are then answered with explicit
-            bounds, read from one clock, in `window` and `previous`. A 422 on
+            lastmonth against the whole month before, last30 against the same
+            span 31 days earlier up to the same time of day, so the two are
+            equally long); time_from and time_to given as dates are the same
+            number of days before, any other pair the same number of seconds
+            before. Both windows are then answered with explicit bounds, read
+            from one clock, and their length in days, in `window` and
+            `previous`. A calendar unit against a shorter one (thismonth on the
+            31st against all of February) stays unequal: compare totals per
+            day there. A 422 on
             `compare` for alltime, for a window missing a bound, and for a
             period given with time bounds.
           schema:
@@ -4922,25 +4931,41 @@ paths:
                             type: integer
                             nullable: true
                             description: >-
-                              The distinct people among the clicks: a person is
-                              a visitor of the identity graph (keys merged into
-                              one count as one), and each click with no visitor
-                              key counts as one more. Null when masked. From
-                              1.9.81.
+                              The distinct people among the clicks:
+                              `identified_visitors` plus the people estimated
+                              among the `unidentified_clicks` at the
+                              identified clicks' people per click (at least
+                              one when there are any; it assumes they repeat
+                              as identified visitors do). With no identified
+                              click to learn that ratio from, each
+                              unidentified click counts as one person, an
+                              upper bound. Before this release each
+                              unidentified click always counted as one person.
+                              Null when masked. From 1.9.81.
+                          identified_visitors:
+                            type: integer
+                            nullable: true
+                            description: >-
+                              The distinct people among the clicks that carry
+                              a visitor key: a person is a visitor of the
+                              identity graph, keys merged into one counting as
+                              one. Counted, not estimated. Null when masked.
+                              From 1.9.81.
                           unidentified_clicks:
                             type: integer
                             nullable: true
                             description: >-
-                              How many of `unique_visitors` are clicks with no
-                              visitor key (the visitor refused consent, or
-                              capture is off), so nothing tied them to another
-                              click. Null when masked. From 1.9.81.
+                              The clicks with no visitor key (the visitor
+                              refused consent, or capture is off), so nothing
+                              tied them to a person. Null when masked. From
+                              1.9.81.
                           total_conversions:
                             type: integer
                             nullable: true
                             description: >-
                               The clicks' counted conversions in the ledger,
-                              reversals left out. `total_leads` counts clicks
+                              goal outcomes included, reversals left out.
+                              `total_leads` counts clicks
                               that converted, so a click with two sales is one
                               lead and two conversions. Null when masked. From
                               1.9.81.
@@ -4967,9 +4992,12 @@ paths:
                           refund_rate:
                             type: number
                             description: >-
-                              total_refunds / total_conversions * 100, 0 when
-                              there are no conversions. A ratio, so a masked
-                              answer keeps it. From 1.9.81.
+                              The share of the clicks' sales (counted
+                              conversions that are not goal outcomes) with at
+                              least one counted reversal, * 100; 0 when there
+                              are no sales. Two partial refunds of one sale are
+                              one refunded sale, so it never passes 100. A
+                              ratio, so a masked answer keeps it. From 1.9.81.
                   unmatched_conversions:
                     type: object
                     description: >-
@@ -5009,24 +5037,29 @@ paths:
                     type: object
                     description: >-
                       With compare=previous: the seconds `data` covers, as
-                      Unix timestamps, both ends included.
+                      Unix timestamps, both ends included, and how many days
+                      that is (seconds / 86400, to 4 decimals).
                     properties:
                       time_from:
                         type: integer
                       time_to:
                         type: integer
+                      days:
+                        type: number
                   previous:
                     type: object
                     description: >-
                       With compare=previous: the window before, as `time_from`
-                      and `time_to`, and its summary, answered as the summary
-                      of that window alone (`data`, `other_currencies`,
-                      `spend_ledger`).
+                      and `time_to`, its length in `days`, and its summary,
+                      answered as the summary of that window alone (`data`,
+                      `other_currencies`, `spend_ledger`).
                     properties:
                       time_from:
                         type: integer
                       time_to:
                         type: integer
+                      days:
+                        type: number
                       data:
                         $ref: "#/components/schemas/ReportMetrics"
                       other_currencies:
@@ -5234,17 +5267,29 @@ paths:
         why (conversion rate, click price, order value), the campaigns that
         drove the change, what is worth knowing (two or more days with spend
         and no conversions where some were expected, a weaker second half),
-        the key figures and up to three next steps. A change is called only
-        when it is 3% or more and too large for the traffic behind it to be
-        chance; the others are marked `could_be_chance`. Its figures are
-        /reports/summary's, /reports/breakdown's by campaign and
-        /reports/timeseries' by day. Revenue, order value and return on ad
-        spend are unavailable for a window with revenue in another or
-        unknown currency. Spend and conversion comparisons remain available. It reads
-        totals only, never a visitor's or customer's details. Needs a window
-        with both ends: a period other than alltime, or time_from and time_to.
-        Asks access_to_campaign_data. Servers that serve it say
-        `features.report_client` in /capabilities (1.9.81 and later).
+        the key figures and up to three next steps. With no window it covers
+        last month, whole; alltime, or only one of time_from and time_to, is a
+        422 naming period. `show` counts all clicks (the default) or real ones,
+        as the Overview does, and the report says which (`clicks_counted`,
+        `basis`). A change is called only when it is 3% or more and a two-sided
+        test at the 5% level on the counts behind the rate cannot put it down
+        to chance; the others are marked `could_be_chance`. A campaign is named
+        to cut or to grow only when it passes Holm's step-down at 5% across
+        every campaign with at least 5% of the spend, so over campaigns that
+        are in truth alike a report names one in under 1 in 20. A window within
+        30 days of now is read with its late sales, from the account's measured
+        delay from click to sale (`late_sales`): while less than 95% of either
+        window's sales are in, the figures that rest on conversions are
+        compared at what they are expected to reach, never more than one sale
+        per click, marked `not_final`, and nothing is called better or worse
+        and no campaign named on them. Its figures are /reports/summary's,
+        /reports/breakdown's by campaign and /reports/timeseries' by day.
+        Revenue, order value and return on ad spend are unavailable for a
+        window with revenue in another or unknown currency. Spend and
+        conversion comparisons remain available. It reads totals only, never a
+        visitor's or customer's details. Asks access_to_campaign_data. Servers
+        that serve it say `features.report_client` in /capabilities (1.9.81
+        and later).
       operationId: reportClient
       parameters:
         - name: goal
@@ -5306,7 +5351,16 @@ paths:
         - $ref: "#/components/parameters/filterPlatform"
         - $ref: "#/components/parameters/filterDeviceType"
         - $ref: "#/components/parameters/filterMethodOfPromotion"
-        - $ref: "#/components/parameters/filterShow"
+        - name: show
+          in: query
+          description: >-
+            Which clicks count: all (the default) or real, which leaves
+            filtered clicks and their cost out as the Overview does under Show:
+            real. Any other value is a 422.
+          schema:
+            type: string
+            enum: [all, real]
+            default: all
         - $ref: "#/components/parameters/filterKeyword"
         - $ref: "#/components/parameters/filterIp"
         - $ref: "#/components/parameters/filterReferer"
@@ -5329,9 +5383,14 @@ paths:
                     description: >-
                       headline, what_happened, why, worth_knowing and next_steps
                       (each with id, title and why) as sentences; figures (each
-                      with metric, value, previous, change_pct, could_be_chance
-                      and better); campaigns, more_campaigns, goal, target,
-                      period_label, previous_label, tracking_gap and trend
+                      with metric, value (what it is expected to reach), recorded
+                      (what is in so far), previous, change_pct, could_be_chance,
+                      better and not_final); campaigns, more_campaigns, goal,
+                      target, period_label, previous_label, recorded (false when
+                      the window recorded nothing), clicks_counted (all or real),
+                      basis (a sentence saying which clicks were counted),
+                      late_sales (share_arrived, previous_share_arrived, complete
+                      and threshold, 0.95), tracking_gap and trend
                     additionalProperties: true
                   client:
                     type: string
@@ -5345,13 +5404,47 @@ paths:
                     type: string
                   window:
                     type: object
+                    description: >-
+                      The window's `time_from` and `time_to` (Unix timestamps,
+                      both ends included) and its length in `days`
                     additionalProperties: true
                   previous_window:
                     type: object
+                    description: >-
+                      The window before, as `window`; for a window that ends
+                      after now, cut to as long as the window has run so far,
+                      and `days` is that cut length
                     additionalProperties: true
                   campaigns_truncated:
                     type: boolean
                     description: More than 500 campaigns had traffic in a window. Account totals remain complete and the report omits campaign-level explanations for changes.
+                  late_sales:
+                    type: object
+                    nullable: true
+                    description: >-
+                      The delay curve the late sales were read with: null when
+                      both windows ended more than horizon_days before now
+                    properties:
+                      horizon_days:
+                        type: integer
+                        description: Clicks younger than this many days still have sales to come
+                      measured_sales:
+                        type: integer
+                        description: Converted clicks the curve was measured on
+                      measured_weight:
+                        type: number
+                        description: The measured curve's weight against the fallback curve, 0 to 1
+                      fallback_curve:
+                        type: string
+                        description: The preset the curve leans on
+                      history_window:
+                        type: object
+                        description: The clicks the delay was measured on, in unix seconds
+                        properties:
+                          from:
+                            type: integer
+                          to:
+                            type: integer
                   unmatched_conversions:
                     type: object
                     description: Account-level inbound conversions that could not be matched to a click in the current report window.
@@ -5401,8 +5494,11 @@ paths:
       description: >-
         Each country, region or city with cost or a sale in the window, its
         cost per sale (or return on spend) judged against a target: the
-        figure shrunk toward the account's by how much the location has
-        seen (empirical-Bayes gamma-Poisson), a 10th-90th percentile range,
+        figure shrunk by how much the location has seen (empirical-Bayes
+        gamma-Poisson) toward its country's, for a region or city, and toward
+        the account's, for a country (`model.shrunk_toward`), with sales
+        that vary more than Poisson from day to day counting for less
+        (`model.dispersion`), a 10th-90th percentile range,
         the chance it beats the target, a class and a bid change. `scale`:
         at least 80% sure it beats the target by 5% or more, with a bid
         increase up to `max_increase`; `pull`: at least 80% sure it misses by
@@ -5416,9 +5512,11 @@ paths:
         fewer than 10 sales is never `scale` (its sale value rests on too few
         sales to carry into the chance; where it would be, it is `early` with
         its chance, estimate and range null): it is judged at the higher of its own
-        sale value and the account's, so a `pull` or `exclude` still holds,
-        and it counts in the account's default target at the others' average
-        sale value.
+        sale value and the account's, so a `pull` or `exclude` still holds.
+        With no `target`, the target is break-even where the sales carry
+        income (income per sale under cpa, 1 under roas) and the account's
+        own figure where they carry none or it cannot be verified
+        (`model.target_basis`).
 
 
         Locations are judged on the sales kept after refunds (`kept_sales`):
@@ -5448,7 +5546,15 @@ paths:
         ("Ontario, Canada"), the way ad platforms list it, and `exports` holds
         the classes as text to paste: Google Ads and Microsoft Advertising
         location bid adjustments, the locations to exclude, and budget moves
-        for platforms without location bids. An account with no sales or no
+        for platforms without location bids. A bid adjustment is the change
+        from what the location pays now: an upload replaces the location's
+        adjustment, so where it has one the adjustment to enter is
+        (1 + now) x (1 + change) - 1. A city whose clicks carry no region,
+        in a country that has regions, is `ambiguous` (every city of its name
+        there) and left out of the lists. When the cost is more than one
+        traffic source account's, every list is null and
+        `exports_withheld_because` says why: filter to one account
+        (`ppc_account_id`) for its lists. An account with no sales or no
         cost in the window is listed with `judged: false` and
         `not_judged_because`; `metric=roas` with no income is a 422 on
         `metric`. More than 5000 locations is a 422 on `level`, never a cut
@@ -5497,7 +5603,8 @@ paths:
           in: query
           description: >-
             The cost per sale or return to beat (a number above 0, up to 6
-            decimal places); the account's own over the window when absent
+            decimal places); when absent, break-even where the sales carry
+            income, else the account's own over the window
           schema:
             type: string
             pattern: '^[0-9]{1,12}(\.[0-9]{1,6})?$'
@@ -5550,7 +5657,7 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [data, level, available_levels, judged, not_judged_because, model, totals, unplaced, cost_basis, late_sales, placement, exports]
+                required: [data, level, available_levels, judged, not_judged_because, model, totals, unplaced, cost_basis, late_sales, placement, exports, exports_withheld_because]
                 properties:
                   data:
                     type: array
@@ -5579,6 +5686,12 @@ paths:
                         location:
                           type: string
                           description: The name to paste into an ad platform
+                        ambiguous:
+                          type: boolean
+                          description: >-
+                            A city with no region of its own, in a country
+                            with regions: the row holds every city of its name
+                            there, so it is judged but left out of `exports`
                         total_clicks:
                           type: integer
                         total_click_throughs:
@@ -5614,7 +5727,7 @@ paths:
                         bid_adjustment:
                           type: number
                           nullable: true
-                          description: "0.25 = +25%, -0.3 = -30%; 0 for keep, early and exclude. Sized as (performance - 1) / performance, where the next unit of spend earns the target, rounded to 5 points, at least 10%, capped at max_increase or a 90% cut"
+                          description: "The change from the location's bid now: 0.25 = +25%, -0.3 = -30%; 0 for keep, early and exclude. Sized as (performance - 1) / performance, where the next unit of spend earns the target, rounded to 5 points, at least 10%, capped at max_increase or a 90% cut"
                         chance_beats_target:
                           type: number
                           nullable: true
@@ -5694,9 +5807,18 @@ paths:
                     nullable: true
                     description: >-
                       The metric, the target (and whether it was set or is the
-                      account's: `target_basis` is `set`, `account`, or
-                      `break_even` where the account's income is below its
-                      cost), the account's cost per sale and return, the
+                      account's: `target_basis` is `set`, `break_even` where
+                      the sales carry income (income per sale under cpa, 1
+                      under roas), or `account` where they carry none or it
+                      cannot be verified), the account's cost per sale and
+                      return, what each location is shrunk toward
+                      (`shrunk_toward`: `country` for regions and cities,
+                      `account` for countries), the `dispersion` (1 or more:
+                      how many times Poisson the locations' sales vary from
+                      day to day, read from up to 200 of the busiest
+                      locations' days in blocks of about 5 expected sales,
+                      `dispersion_blocks` of them; sales and cost count as
+                      that many times fewer), the
                       prior's strength in sales (at least 5), the bid cap
                       (`max_increase`, in percent as asked), the range's
                       percentiles, the account's sales (`account_sales`) and
@@ -5781,6 +5903,9 @@ paths:
                               nullable: true
                             cost:
                               type: number
+                      traffic_source_accounts:
+                        type: integer
+                        description: Traffic source accounts with cost in the window (clicks with none count as one)
                   late_sales:
                     type: object
                     description: >-
@@ -5850,7 +5975,9 @@ paths:
                           address is in Account › Settings
                   exports:
                     type: object
-                    description: Tab-separated text to paste; each null when it would be empty
+                    description: >-
+                      Tab-separated text to paste; each null when it would be
+                      empty or when `exports_withheld_because` is set
                     properties:
                       google_ads:
                         type: string
@@ -5864,26 +5991,39 @@ paths:
                       budget_moves:
                         type: string
                         nullable: true
+                  exports_withheld_because:
+                    type: string
+                    nullable: true
+                    description: >-
+                      Why `exports` holds no lists though the locations were
+                      judged: the figures pool more than one traffic source
+                      account's cost. Null otherwise
                   window:
                     type: object
-                    description: With compare=previous, the seconds `data` covers
+                    description: >-
+                      With compare=previous, the seconds `data` covers and how
+                      many days that is (seconds / 86400, to 4 decimals)
                     properties:
                       time_from:
                         type: integer
                       time_to:
                         type: integer
+                      days:
+                        type: number
                   previous:
                     type: object
                     description: >-
-                      With compare=previous: the window before, whether it was
-                      judged and why not (no sales or cost, roas with no income,
-                      more than 5000 locations, a start before 1970), and its
-                      class totals
+                      With compare=previous: the window before and its length
+                      in `days`, whether it was judged and why not (no sales or
+                      cost, roas with no income, more than 5000 locations, a
+                      start before 1970), and its class totals
                     properties:
                       time_from:
                         type: integer
                       time_to:
                         type: integer
+                      days:
+                        type: number
                       judged:
                         type: boolean
                       not_judged_because:
@@ -5918,7 +6058,8 @@ paths:
 
 
         `over_claim` is the claim divided by the source's own conversions
-        (null when it had none); `likely_share` is what the claims alone
+        (null when it had none), counted as `counting` says; claimed revenue
+        is compared with the revenue before refunds. `likely_share` is what the claims alone
         suggest each platform drove if the sales two platforms both claim
         were split evenly over the sources claimed, with
         `likely_share_low` and `likely_share_high` its bounds (assuming the
@@ -5972,6 +6113,18 @@ paths:
           schema:
             type: string
             enum: ["0", "1", "true", "false"]
+        - name: counting
+          in: query
+          description: >-
+            How the platforms count. every (the default) counts each
+            purchase, as ad platforms count purchases, so a click that bought
+            twice is two and a refunded sale stays counted; one counts each
+            click that bought once, for a platform set to count one
+            conversion per click.
+          schema:
+            type: string
+            enum: [every, one]
+            default: every
         - $ref: "#/components/parameters/period"
         - $ref: "#/components/parameters/windowFrom"
         - $ref: "#/components/parameters/windowTo"
@@ -6000,7 +6153,7 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [data, totals, click_only, currency, other_currencies, platforms]
+                required: [data, totals, click_only, counting, currency, other_currencies, platforms]
                 properties:
                   data:
                     type: array
@@ -6031,7 +6184,10 @@ paths:
                           description: The claim as compared, view-through taken out under click_only
                         tracked_conversions:
                           type: integer
-                          description: The conversions Prosper202 counted for the source
+                          description: >-
+                            The conversions Prosper202 counted for the source: every
+                            counted sale under counting=every, each click that bought
+                            under counting=one
                         extra_conversions:
                           type: number
                           description: counted_conversions minus tracked_conversions
@@ -6058,6 +6214,13 @@ paths:
                           nullable: true
                         tracked_revenue:
                           type: number
+                          description: The source's revenue after refunds
+                        tracked_revenue_before_refunds:
+                          type: number
+                          description: The source's revenue before refunds, which claimed revenue is compared with
+                        refunded:
+                          type: number
+                          description: What refunds took back from the source's sales
                         revenue_over_claim:
                           type: number
                           nullable: true
@@ -6107,6 +6270,10 @@ paths:
                         type: number
                       claimed_sources_revenue:
                         type: number
+                      revenue_before_refunds:
+                        type: number
+                      claimed_sources_revenue_before_refunds:
+                        type: number
                       claimed_revenue:
                         type: number
                         nullable: true
@@ -6114,6 +6281,9 @@ paths:
                         type: number
                   click_only:
                     type: boolean
+                  counting:
+                    type: string
+                    enum: [every, one]
                   currency:
                     type: string
                   other_currencies:
@@ -6155,10 +6325,35 @@ paths:
         `payout` (the campaign's payout when no sale amount was recorded) or
         `default`. A figure that is needed and found nowhere (an order value,
         a conversion rate) is listed in `problems`, and `result` is null.
+
+        The measured conversion rate is the window's leads per click,
+        shrunk toward the account's other campaigns (a Beta-binomial
+        posterior whose strength their spread measures; Jeffreys' prior
+        when they have fewer than 10 sales) and taken at its 20th
+        percentile, so a few lucky sales do not raise the bid. The measured
+        order value is the first counted sale per lead (under the
+        subscription model the average MRR, or without enough subscriptions
+        the average payment), before refunds when a refund rate is applied,
+        and the refund rate the share of income refunded, so refunds come off
+        once and repeat orders on a click are not added to the first order.
+        Monthly churn is the last 90 days'
+        cancellations per subscriber-month at risk (past-due subscriptions
+        count as at risk), a Gamma-Poisson posterior taken at its 80th
+        percentile, so no cancellation yet is not 0%. Revenue after the
+        first sale is discounted at 10% a year (`result.discount_rate_pct`),
+        the repeat-order rate halves every 12 months
+        (`result.repeat_half_life_months`), and a refunded customer buys
+        nothing after. `measured.conversion_rate` and `measured.churn` give
+        each posterior's prior, mean and the value used.
+
         `platforms` gives each ad platform's target and most CPC and CPM
-        from its click-through rate; `traffic_sources` prices each source's
-        own conversion rate at the campaign's customer value; `drivers`
-        ranks the figures by how far a 20% change moves the target CPC.
+        from the click-through rate saved for it; none is assumed.
+        `traffic_sources` prices each source's conversion rate, shrunk
+        toward the campaign's and taken at its 20th percentile
+        (`conv_rate_used_pct`), at the campaign's customer value, and calls
+        its CPC under or over the target only from 10 sales
+        (`too_few_sales` below); `drivers` ranks the figures by how far a
+        20% change moves the target CPC.
         Analyze › Target Bids and `p202 report bids` show this answer.
         Servers that serve it say `features.report_bids` in /capabilities
         (1.9.81 and later).
@@ -6208,6 +6403,7 @@ paths:
           in: query
           description: >-
             For this answer only: subscribers who cancel each month, in percent
+            (measured: the 80th percentile of the last 90 days' hazard)
           schema:
             type: number
         - name: repeat_orders_per_year
@@ -6238,7 +6434,8 @@ paths:
         - name: refund_rate_pct
           in: query
           description: >-
-            For this answer only: the share of first-sale value refunded, in percent
+            For this answer only: the share of first-sale value refunded, in percent; a
+            refunded customer is counted as buying nothing after
           schema:
             type: number
         - name: fixed_cost_per_customer
@@ -6251,6 +6448,7 @@ paths:
           in: query
           description: >-
             For this answer only: clicks that become a lead or a sale, in percent
+            (measured: the 20th percentile of the shrunk posterior)
           schema:
             type: number
         - name: close_rate_pct
@@ -6308,9 +6506,11 @@ paths:
                       platforms_source:
                         type: string
                         description: >-
-                          `saved` (the campaign's economics) or `default`. This route takes no
-                          platforms of its own; `override` is Analyze › Target Bids trying a form.
-                        enum: [override, saved, default]
+                          `saved` (the campaign's economics) or `none` (no platform given; no
+                          click-through rate is assumed and `platforms` is empty). This route
+                          takes no platforms of its own; `override` is Analyze › Target Bids
+                          trying a form.
+                        enum: [override, saved, none]
                       assumptions:
                         type: array
                         description: The defaults that stand in for something only the owner knows, in sentences
@@ -6320,9 +6520,16 @@ paths:
                         type: object
                         description: >-
                           The campaign's own figures, whether or not they were used: clicks, leads,
-                          income and refunds in the window; customers, repeat orders, subscriptions,
-                          churn and monthly price from all of its customers. Revenue and refund amounts
-                          are null when they cannot be verified in the account currency.
+                          income, refund amount, refund rate (the share of income refunded) and
+                          the average order before refunds in the window; conversion_rate
+                          (observed_pct, prior_pct, prior_basis `account` or `none`, prior_clicks,
+                          posterior_mean_pct, used_pct, quantile_pct, sales_needed_for_verdict);
+                          customers and repeat orders from all of its customers; subscriptions
+                          active, past due and cancelled in the last 90 days, subscriber_months_90d,
+                          monthly_churn_pct (the observed hazard) and churn (prior_pct, prior_basis
+                          `account` or `default`, prior_subscriber_months, posterior_mean_pct,
+                          used_pct, quantile_pct). Revenue and refund amounts are null when they
+                          cannot be verified in the account currency.
                         additionalProperties: true
                       problems:
                         type: array
@@ -6339,7 +6546,8 @@ paths:
                           max_cpc, first_sale_cpc, target_roas, breakeven_roas,
                           first_sale_roas, platform_roas_target, platform_roas_breakeven,
                           payback_months_target (null when the target does not pay back
-                          within the horizon) and first_sale_loss.
+                          within the horizon), first_sale_loss, discount_rate_pct and
+                          repeat_half_life_months (null for a subscription).
                       profit_curve:
                         type: array
                         items:
@@ -6356,7 +6564,9 @@ paths:
                         description: >-
                           The cost per click paid now (cpc, source), what it costs per
                           customer, the profit it leaves, the conversion rates it needs,
-                          and `verdict`: under_target, above_target or over_max.
+                          and `verdict`: under_target, above_target, over_max, or
+                          too_few_sales when the measured rate has fewer than 10 sales
+                          behind it.
                       platforms:
                         type: array
                         items:
@@ -6364,6 +6574,11 @@ paths:
                           additionalProperties: true
                       traffic_sources:
                         type: array
+                        description: >-
+                          Each source's ppc_network_id, name, clicks, leads, conv_rate_pct (observed),
+                          conv_rate_used_pct (shrunk, its 20th percentile), avg_cpc, target_cpc,
+                          max_cpc and verdict: under_target, above_target, over_max, no_leads,
+                          too_few_sales (under 10 sales) or no_cost.
                         items:
                           type: object
                           additionalProperties: true
@@ -6389,8 +6604,19 @@ paths:
         Where this month's spend, conversions and cost per sale land if
         nothing changes, from the account's own last 63 days through
         yesterday in its timezone (the days of GET /reports/timeseries with
-        interval=day under the same filters), with the range that holds 8
-        times in 10 over 2,000 simulated months. With `budget`, the chance
+        interval=day under the same filters), with the 10th to 90th
+        percentile of 2,000 simulated months (in seeded simulations it held
+        the month's end 79% to 86% of the time, depending on how the spend
+        moves, and 89% for an account two weeks old). Spend is a damped-trend exponential smoothing of each day's
+        log spend over its weekday's share; a lone day far off its
+        neighbours is left out of the pace (left_out, odd_day). Where the
+        spend ledger is in the days, the days after the last one it holds
+        whole are forecast, with their recorded spend as a floor
+        (spend_incomplete), and, unfiltered, ledger spend no click carries
+        is in the days (so_far.unallocated). Sales still to come on recent
+        days' clicks, from GET /reports/late-sales, count in the conversion
+        rate, the month's sales and the cost per sale; a day is complete
+        once 95% of its expected sales are in. With `budget`, the chance
         the month passes it and the plan: the average daily budget to set
         for the days left, today included, that lands on it, or on the
         target cost per sale where that binds first. Takes the report
@@ -6472,7 +6698,7 @@ paths:
                 properties:
                   data:
                     type: object
-                    required: [month, budget, target_cpa, daily_budget, platform, tracked, notes, today, timezone, currency]
+                    required: [month, budget, budget_source, last_month, target_cpa, daily_budget, platform, tracked, notes, today, timezone, currency]
                     properties:
                       month:
                         type: object
@@ -6490,6 +6716,24 @@ paths:
                             nullable: true
                             description: Yesterday; null on the 1st
                       budget: {type: number, nullable: true}
+                      budget_source:
+                        type: string
+                        nullable: true
+                        enum: [asked, last_month, null]
+                        description: >-
+                          asked when `budget` was sent; null with none. The
+                          API plans against no budget it was not sent (the
+                          page's first look uses last_month.spend, and says so).
+                      last_month:
+                        type: object
+                        required: [month, spend, usable]
+                        description: Last calendar month's spend under the same filters, as a budget to suggest
+                        properties:
+                          month: {type: string, example: "2026-11"}
+                          spend: {type: number}
+                          usable:
+                            type: boolean
+                            description: Tracked from its first week, with spend in it
                       target_cpa: {type: number, nullable: true}
                       daily_budget: {type: number, nullable: true}
                       platform:
@@ -6507,10 +6751,37 @@ paths:
                       so_far:
                         type: object
                         properties:
-                          spend: {type: number}
-                          conversions: {type: number}
+                          spend: {type: number, description: Recorded, unallocated ledger spend included when unfiltered}
+                          spend_expected:
+                            type: number
+                            description: The recorded spend, with the days after spend_complete_through at their expected spend (never less than recorded)
+                          spend_complete_through: {type: string, format: date, description: The last day whose spend data is whole}
+                          conversions: {type: number, description: Seen so far}
+                          conversions_to_come: {type: number, description: Expected still to come on this month's clicks}
+                          conversions_expected: {type: number}
                           revenue: {type: number, nullable: true, description: Signed observed net revenue this month through yesterday. Null when this month contains no verified revenue evidence.}
-                          cpa: {type: number, nullable: true}
+                          revenue_expected: {type: number, nullable: true, description: revenue plus the revenue expected still to come on this month's clicks; null when revenue is}
+                          cpa: {type: number, nullable: true, description: spend_expected over conversions_expected}
+                          cpa_seen: {type: number, nullable: true, description: spend over the conversions seen so far}
+                          unallocated:
+                            type: number
+                            description: This month's ledger spend that no click carries the ad of
+                          unallocated_included:
+                            type: boolean
+                            description: Whether unallocated is in spend (unfiltered) or only named (a report filter is set)
+                      left_out:
+                        type: array
+                        description: >-
+                          Days the pace was not fitted on: spend_incomplete
+                          (after spend_complete_through: forecast, recorded
+                          spend kept as a floor) and odd_day (a lone day far
+                          off its neighbours; its spend still counts)
+                        items:
+                          type: object
+                          properties:
+                            date: {type: string, format: date}
+                            reason: {type: string, enum: [spend_incomplete, odd_day]}
+                            spend: {type: number}
                       forecast:
                         type: object
                         properties:
@@ -6539,9 +6810,9 @@ paths:
                         type: object
                         properties:
                           last_7_days: {type: number}
-                          level: {type: number}
-                          trend_per_day: {type: number}
-                          day_to_day_spread: {type: number}
+                          level: {type: number, description: Expected spend of an average day now, before the weekday pattern}
+                          trend_per_day: {type: number, description: The level's change per day now; the trend fades by 8% a day}
+                          day_to_day_spread: {type: number, description: Standard deviation of a day's log spend around the level}
                           conversions_per_dollar: {type: number}
                           cost_per_sale: {type: number, nullable: true}
                           overdispersion: {type: number}
@@ -6622,7 +6893,11 @@ paths:
                           properties:
                             date: {type: string, format: date}
                             spend: {type: number}
+                            spend_complete: {type: boolean}
+                            unallocated: {type: number, description: The day's ledger spend no click carries}
                             conversions: {type: number}
+                            conversions_to_come: {type: number}
+                            sales_complete: {type: boolean, description: At least 95% of the day's expected sales are in}
                             revenue: {type: number, nullable: true}
                       notes:
                         type: array
@@ -6852,36 +7127,47 @@ paths:
         Every hour of every weekday (7 x 24 cells, or 24 with
         `same_every_day`) in the account's timezone, a sale counted in the
         hour of its click, each judged against a target on the install's
-        own conversions and revenue. A cell carries every report metric and
-        the model's estimate of its figure (an empirical Bayes gamma-Poisson
-        rate: a thin hour leans on its hour and day pattern until its own
-        traffic says otherwise), the likely range, the chance it misses the
+        own conversions and revenue. With no window it reads the last 28
+        whole days in the account's timezone (`window.defaulted`), since a
+        shorter window shows no weekly pattern. A cell carries every report
+        metric and the model's estimate of its figure (an empirical Bayes
+        gamma-Poisson rate: a thin hour leans on its hour, day and cell
+        patterns only as far as the window shows those patterns hold), the
+        likely range (in seeded simulations the 10th to 90th percentile range
+        held the true figure 78% to 91% of the time), the chance it misses the
         target (`chance_worse`) or beats it (`chance_better`), a `verdict`,
-        and the bid adjustment to make. Bids go up only where an hour is 8 in
-        10 likely to beat the account's average, by at most `max_increase`
-        percent; an hour is switched off (`off`) at 90% sure and twice as bad
-        as the target; each day keeps at most six running blocks, the most
-        Google Ads takes. An hour with no exposure in the window (no cost
-        for cpa and roas, no click-throughs for conv_rate, no clicks for
-        epc) is not judged: verdict `no_traffic` or, with clicks,
-        `not_judged`, no chances and no bid; its conversions feed no other
-        hour's estimate, and the schedule marks it `not_judged` and leaves it
-        out of every paste. `schedule` gives those blocks and `paste` the
-        text for Google Ads, Microsoft Advertising, and the hours to run on
-        Meta and TikTok. Nothing is changed on any platform. A schedule is
-        the whole week and an hour it leaves out does not run, so when the
-        window (from its start, or from its first click with exposure when
-        the same clicks had none in the 7 days before it; to its end or now,
-        or to its last such click when the campaign stopped inside it, with
-        none after the window and some in those hours a week earlier) does
-        not reach every hour of the week, `schedule` and
-        `paste` are null and `not_scheduled_reason` names the hours it
-        missed. A window the model
-        cannot judge (no cost for a cost metric, no conversions, no revenue
-        for a value metric) answers every cell's figures with the verdict
-        fields null, `fitted: false` and `not_fitted_reason`. Needs
-        access_to_campaign_data; servers that serve it say
-        `features.report_hour_by_day` in /capabilities (1.9.81 and later).
+        and the bid adjustment to make. A bid moves only where an hour is 9 in
+        10 likely to be at least 10% better than the account's average (a
+        raise, by at most `max_increase` percent) or 10% worse (a cut); on a
+        seeded week where every hour truly sells alike, under one hour's bid
+        in 168 moved. An hour is switched off (`off`) at 90% sure and twice as
+        bad as the target; each day keeps at most six running blocks, the
+        most Google Ads takes, and a block's bid is the spend-weighted lean of
+        its hours. Recent hours have sales still to come: each hour's clicks
+        from the last 30 days count at `share_arrived`, the share of their
+        sales already in, from the click-to-sale delay measured as GET
+        /reports/late-sales measures it; when no delay has been measured on
+        the account (`late_sales.curve` is `preset`), nothing is adjusted. An
+        hour with no exposure in the window (no cost for cpa and roas, no
+        click-throughs for conv_rate, no clicks for epc) is not judged:
+        verdict `no_traffic` or, with clicks, `not_judged`, no chances and no
+        bid; its conversions feed no other hour's estimate, and the schedule
+        marks it `not_judged` and leaves it out of every paste. `schedule`
+        gives those blocks and `paste` the text for Google Ads, Microsoft
+        Advertising, and the hours to run on Meta and TikTok. Nothing is
+        changed on any platform. A schedule is the whole week and an hour it
+        leaves out does not run, so when the window (from its start, or from
+        its first click with exposure when the same clicks had none in the 7
+        days before it; to its end or now, or to its last such click when the
+        campaign stopped inside it, with none after the window and some in
+        those hours a week earlier) does not reach every hour of the week,
+        `schedule` and `paste` are null and `not_scheduled_reason` names the
+        hours it missed. A window the model cannot judge (no cost for
+        a cost metric, no conversions, no revenue for a value metric) answers
+        every cell's figures with the verdict fields null, `fitted: false` and
+        `not_fitted_reason`. Needs access_to_campaign_data; servers that serve
+        it say `features.report_hour_by_day` in /capabilities (1.9.81 and
+        later).
       operationId: reportHourByDay
       parameters:
         - name: metric
@@ -6946,7 +7232,7 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [data, metric, metric_set, exposure, same_every_day, max_increase, fitted, not_fitted_reason, not_scheduled_reason, target, target_set, average, summary, prior_strength, schedule, paste, timezone]
+                required: [data, metric, metric_set, exposure, same_every_day, max_increase, fitted, not_fitted_reason, not_scheduled_reason, target, target_set, average, summary, prior_strength, schedule, paste, window, late_sales, timezone]
                 properties:
                   data:
                     type: array
@@ -7040,6 +7326,11 @@ paths:
                           type: boolean
                           nullable: true
                           description: Switch the hour off
+                        share_arrived:
+                          type: number
+                          minimum: 0
+                          maximum: 1
+                          description: The share of the hour's sales already in; its exposure counts at this share (1 when nothing is still to come)
                   metric:
                     type: string
                     enum: [cpa, roas, conv_rate, epc]
@@ -7101,14 +7392,22 @@ paths:
                   prior_strength:
                     type: object
                     nullable: true
-                    description: How many conversions' weight the cell, hour and day patterns carry (2 to 200)
+                    description: >-
+                      How many conversions' weight the cell, hour and day patterns
+                      carry against a cell's own: the strength each layer's
+                      posterior mixture behaves like on average (1 / E[1/a]), from
+                      0.25 to 250,000
                     properties:
                       cells:
                         type: number
+                        nullable: true
+                        description: Null with same_every_day, where a cell is its hour
                       hours:
                         type: number
                       days:
                         type: number
+                        nullable: true
+                        description: Null with same_every_day
                   schedule:
                     type: array
                     nullable: true
@@ -7151,6 +7450,49 @@ paths:
                       meta_tiktok:
                         type: string
                         description: The hours to run, a line per day
+                  window:
+                    type: object
+                    required: [from, to, defaulted]
+                    properties:
+                      from:
+                        type: integer
+                        nullable: true
+                        description: Unix seconds
+                      to:
+                        type: integer
+                        nullable: true
+                        description: Unix seconds
+                      defaulted:
+                        type: boolean
+                        description: True when no window was asked for and the last 28 whole days were read
+                  late_sales:
+                    type: object
+                    required: [horizon_days, curve, median_days, hours_adjusted, least_arrived]
+                    description: How recent hours were credited with the sales still to come
+                    properties:
+                      horizon_days:
+                        type: integer
+                        description: Clicks younger than this many days are counted at their share of sales in
+                      curve:
+                        type: string
+                        nullable: true
+                        enum: [measured, blended, account, preset, null]
+                        description: >-
+                          Which delay curve was used: these filters' own (measured),
+                          their own leaning on the account's (blended), the account's
+                          under the same filters with any traffic source (account),
+                          or none measured (preset, and nothing is adjusted); null when
+                          the window has no recent clicks
+                      median_days:
+                        type: number
+                        nullable: true
+                        description: Days until half a click's sales are in, on the curve used; null when nothing was adjusted
+                      hours_adjusted:
+                        type: integer
+                        description: Hours whose share of sales in is under 99.5%
+                      least_arrived:
+                        type: number
+                        description: The smallest share of sales in, over the hours
                   timezone:
                     type: string
                   currency:
@@ -7658,7 +8000,9 @@ paths:
         (`botua`, 5), the always-filtered list (`listed`, 5), a data-centre or
         hosting network or a crawler range (`dc`, 4), another click from the
         same address within a minute (`fast`, 3), three or more from it in a
-        day (`repeat`, 3), 1 to 5 AM in the account's timezone (`hour`, 1), a
+        day (`repeat`, 3), 1 to 5 AM in every timezone of the click's country
+        (`hour`, 1; never for a country whose zones never all agree, such as
+        the US, or a click with no country), a
         landing page visit that went no further (`noact`, 1) and, with
         `targets`, a country outside them (`geo`, 2). A click scoring 5 or
         more is likely a bot, 3 or 4 suspect; a click that converted loses 3
@@ -7863,17 +8207,18 @@ paths:
       summary: Wasted spend, with the odds per row and lists to paste into ad platforms
       description: >-
         The odds that each row of a breakdown is losing money, the money the
-        sure ones waste, and lists of them to paste into Google Ads, Meta,
-        TikTok and Microsoft Advertising. Rows are judged on this install's
-        own clicks, conversions and revenue, late and repeat sales included,
-        against the account's own totals over the same window and filters
-        (a Gamma-Poisson model). A row's odds rest on its own figures
-        alone (the one-sided Poisson test against its target): a row with
-        no spend is 0% sure, a row with no conversions is 90% sure from 2.3
-        times its target, and a row whose true cost per conversion is at
-        its target is called 90% sure at most one time in ten. Its
-        `est_cpa` starts from one conversion at the account's cost per
-        conversion (`model.prior_cpa`).
+        rows called waste are expected to waste, and lists of them to paste
+        into Google Ads, Meta, TikTok and Microsoft Advertising. Rows are
+        judged on this install's own clicks, conversions and revenue, late
+        and repeat sales included, over the same window and filters, by a
+        Gamma-Poisson model whose prior is learned from the breakdown's own
+        rows (`model.prior`): a row with almost no spend reads as a typical
+        row, so it is never sure, and its own traffic moves it. Each row's
+        conversions are read against its matured spend (`matured_cost`): a
+        click younger than `delay.horizon_days` counts for the share of its
+        sales the account's measured click-to-sale delay says are in by now
+        (`delay`; null when the window ends before that horizon, when all
+        spend counts whole).
 
 
         Only real clicks are judged unless `show` is given (`show` is
@@ -7895,15 +8240,20 @@ paths:
 
 
         Each row carries `sure_over_target` (the chance, in whole percent up
-        to 99, that its true cost per conversion is above the target), an
-        `action` (`cut` when none of its clicks converted, including those
-        `show` leaves out; else `bid_down` by `bid_adjust`, so a row that
-        converted is on no exclusion, negative or pause list; null within
-        its target),
-        `sure` (the odds the action rests on: a bid-down is judged against the target plus 25%),
-        a `verdict` (`waste` at 90% sure and overspent, `watch` at 70%,
-        `winner`, `ok`), its `overspend` and `spend_to_be_sure`.
-        `totals.wasted` adds the overspend of the waste rows only.
+        to 99, that its true cost per conversion is above the target, read
+        at the 20th percentile over the prior's uncertain shape and mean),
+        an `action` for a row at least 70% sure (`cut` when none of its
+        clicks converted, including those `show` leaves out; else `bid_down`
+        by `bid_adjust`, the cut the 75th percentile of its rate needs to
+        reach the target, so a row that converted is on no exclusion,
+        negative or pause list), `sure`, a `verdict` and its
+        expected `overspend`. `waste` goes to the largest set of rows with an
+        action and matured spend of at least their target cost per
+        conversion, surest first, expected to hold at most
+        `model.false_share_max` (one in ten) of rows within their target;
+        `watch` to any other row at least 70% sure; `winner` to a row 90%
+        sure to beat its target by 25% on 2 or more conversions; else `ok`.
+        `totals.wasted` adds the expected overspend of the waste rows only.
 
 
         The costliest 5000 rows are judged. The `truncated` flag means
@@ -8009,10 +8359,10 @@ paths:
                               enum: [waste, watch, winner, ok]
                             sure:
                               type: integer
-                              description: Whole percent, 0 to 99, that the action is right.
+                              description: Whole percent, 0 to 99, that the verdict is right; for a winner, that it beats the target by 25%, else `sure_over_target`.
                             sure_over_target:
                               type: integer
-                              description: Whole percent, 0 to 99, that the row's cost per conversion is above the target.
+                              description: Whole percent, 0 to 99, that the row's cost per conversion is above the target, at the cautious end of what the breakdown's rows allow.
                             action:
                               type: string
                               enum: [cut, bid_down]
@@ -8024,15 +8374,26 @@ paths:
                               description: -100 for a cut (a row none of whose clicks converted), else -10 to -90 in fives; null with action.
                             overspend:
                               type: number
-                              description: What it spent beyond what its sales allow at the target.
+                              description: >-
+                                The spend its sales are expected not to pay for at the target,
+                                E[cost × (1 − target × rate)⁺] over the row's posterior. Never
+                                negative, and smaller than the spend beyond its sales on a row with
+                                few conversions.
+                            matured_cost:
+                              type: number
+                              description: The share of `total_cost` whose sales are in by now, by `delay`; the spend the row's conversions are read against.
                             est_cpa:
                               type: number
+                              description: The cost per conversion at the row's posterior mean rate.
                             target_cpa:
                               type: number
                               description: The most a conversion of this row may cost.
                             spend_to_be_sure:
                               type: number
-                              description: Spend needed for the cut or bid-down confidence to reach 90% at the current conversion count, rounded up to cents.
+                              description: >-
+                                The matured spend at which, with its conversions so far,
+                                `sure_over_target` would reach 90%, rounded up to cents. Below
+                                `matured_cost` when it is already that sure.
                             converted_elsewhere:
                               type: integer
                               description: Conversions on the row's clicks that `show` leaves out (0 under `show=all`). A row with any is bid down, never cut.
@@ -8044,7 +8405,7 @@ paths:
                     properties:
                       wasted:
                         type: number
-                        description: The overspend of the rows 90% sure or more to be wasting money.
+                        description: The expected overspend of the rows called waste.
                       wasted_rows:
                         type: integer
                       cut:
@@ -8053,13 +8414,19 @@ paths:
                         type: number
                       watch:
                         type: number
-                        description: The overspend of rows 70-89% sure, not in `wasted`.
+                        description: The expected overspend of rows 70% sure or more not called waste, not in `wasted`.
                       watch_rows:
                         type: integer
                       spend:
                         type: number
                       rows:
                         type: integer
+                      false_share:
+                        type: number
+                        nullable: true
+                        description: >-
+                          The share of the waste rows expected to be within their target after all,
+                          from their whole-percent odds; null with no waste rows.
                   account:
                     type: object
                     properties:
@@ -8089,15 +8456,36 @@ paths:
                       value_per_conversion:
                         type: number
                         nullable: true
-                      prior_cpa:
-                        type: number
-                      prior_conversions:
-                        type: number
-                      waste_sureness:
+                      prior:
+                        type: object
+                        description: The prior learned from the rows judged.
+                        properties:
+                          rows:
+                            type: integer
+                            description: Rows with spend the prior was fitted to.
+                          conversions_read:
+                            type: number
+                          typical_cpa:
+                            type: number
+                            description: The cost per conversion of a typical row, which a row with no spend starts from.
+                          spread:
+                            type: number
+                            description: How much the rows' conversion rates differ, as a share of their mean.
+                          conversions:
+                            type: number
+                            description: What a row starts from, in conversions, under the likeliest shape.
+                          spend:
+                            type: number
+                            description: What a row starts from, in spend, under the likeliest shape.
+                      false_share_max:
                         type: number
                       watch_sureness:
                         type: number
-                      bid_margin:
+                      sureness:
+                        type: number
+                      winner_margin:
+                        type: number
+                      bid_quantile:
                         type: number
                   word_drains_limited:
                     type: boolean
@@ -8107,7 +8495,7 @@ paths:
                     description: >-
                       Search breakdowns only: words and pairs in three or more
                       waste rows that together earn under a quarter of their
-                      cost and are 90% sure to lose money. A word or pair in
+                      cost and are 90% sure, judged together, to lose money. A word or pair in
                       any row that is not waste is left out (the negative
                       would block it too), and a truncated answer has none.
                       Their overspend overlaps the rows' own.
@@ -8180,6 +8568,40 @@ paths:
                     type: boolean
                   rows_judged:
                     type: integer
+                  delay:
+                    type: object
+                    nullable: true
+                    description: >-
+                      The click-to-sale delay recent spend is matured by. Measured on the
+                      converted clicks of `history_window` under the same filters, blended
+                      with `fallback_curve` by `measured_weight` (sales measured over sales
+                      measured plus 20). Null when the window has no spend or ends more than
+                      `horizon_days` ago.
+                    properties:
+                      horizon_days:
+                        type: integer
+                      history_window:
+                        type: object
+                        properties:
+                          from:
+                            type: integer
+                          to:
+                            type: integer
+                      sales_measured:
+                        type: integer
+                        description: Converted clicks whose first sale came within the horizon.
+                      sales_after_horizon:
+                        type: integer
+                      measured_weight:
+                        type: number
+                      fallback_curve:
+                        type: string
+                      median_days:
+                        type: number
+                        description: Days from click to half of the sales.
+                      days_to_90:
+                        type: number
+                        description: Days from click to 90% of the sales.
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
@@ -8440,6 +8862,10 @@ paths:
                         spend_7d:
                           type: number
                           nullable: true
+                          description: >-
+                            Spend over the report's last 7 days (to its settled
+                            day), the same week for every ad: 0 for an ad that
+                            stopped before it
                         sales_7d:
                           type: integer
                           nullable: true
@@ -8491,6 +8917,13 @@ paths:
                               type: integer
                               nullable: true
                               description: 0 when already over; null when beyond 90 days
+                            surely:
+                              type: boolean
+                              nullable: true
+                              description: >-
+                                When in_days is 0, whether even the high end of
+                                its last 7 days' sales (95%) would cost more than
+                                the target; null otherwise
                             earliest_in_days:
                               type: integer
                               nullable: true
@@ -8567,6 +9000,8 @@ paths:
                       spend_7d:
                         type: number
                         nullable: true
+                        description: >-
+                          Every ad's spend over the report's last 7 days
                       spend_tired_7d:
                         type: number
                         nullable: true
@@ -9605,8 +10040,16 @@ paths:
         returns never below zero. For each traffic source, the sales its
         spend adds through whichever clicks, beside the sales its own clicks
         are credited with; what $1 returns on average and what the next 10%
-        of spend returns, each with the range in 8 of 10 reruns on resampled
-        weeks; and the one budget move the model can stand behind, if any.
+        of spend returns, each with an 80% range from a block bootstrap of the
+        weeks (measured on simulated weeks with autocorrelated noise to hold
+        the true return about 8 times in 10); and the one budget move the
+        model can stand behind, if any. A source whose spend follows last
+        week's sales, or moves with sales week by week once trend and season
+        are out, reads follows_demand or moves_with_sales and is given no
+        budget: the weeks cannot tell its return from demand. The last weeks
+        whose sales are not 95% in yet, by the account's delay from click to
+        sale (as GET /reports/late-sales measures it), are left out of the
+        fit (weeks.held_back), and a note says so.
         A week's spend is its clicks' cost by traffic source and its sales
         the revenue or conversions on that week's clicks (GET
         /reports/timeseries with interval=week, grouped by ppc_network, under
@@ -9707,12 +10150,18 @@ paths:
                           media_share: {type: number, nullable: true, description: from_media over total}
                       weeks:
                         type: object
-                        required: [asked, used, from, to]
+                        required: [asked, used, held_back, from, to]
                         properties:
                           asked: {type: integer}
                           used:
                             type: integer
                             description: From the first week with any clicks; the weeks before it are left out, and a note says so
+                          held_back:
+                            type: integer
+                            description: >-
+                              The last weeks left out because under 95% of
+                              their sales are in yet (a note says how much);
+                              each source's weekly_spend still reads them
                           from: {type: string, format: date, nullable: true}
                           to: {type: string, format: date, nullable: true}
                       margin: {type: number, nullable: true, description: The margin asked, as a share (0.4 for 40)}
@@ -9785,7 +10234,7 @@ paths:
                             level: {type: string, enum: [serious, caution]}
                             code:
                               type: string
-                              enum: [few_weeks, under_a_year, many_channels, move_together, steady_spend, low_fit, tracks_sales]
+                              enum: [few_weeks, under_a_year, many_channels, move_together, little_spend, steady_spend, low_fit, follows_demand, tracks_sales]
                             title: {type: string}
                             detail: {type: string}
                       notes:
@@ -9929,6 +10378,13 @@ paths:
         only: no model is asked, nothing is stored and nothing is changed in
         Google Ads, so a key with `reports:read` may call it; role
         permission `access_to_campaign_data`. Not stageable, no dry run.
+        The checks for spend with no conversions (kw-waste, st-waste,
+        camp-zero) compare each row with the rows counted the same way: a
+        row is flagged only when its chance of no sales at their rate, given
+        its spend, is small enough to pass Benjamini-Hochberg at a 5% false
+        discovery rate across the rows tested, and its money (`money_kind`
+        `likely_waste`) is its spend less what its sales are still likely to
+        be worth at that rate, shrunk toward the average (empirical Bayes).
         With `ppc_network_id`, the traffic source the account's clicks were
         sent through, the waste checks (kw-waste, camp-zero, cpa-outlier)
         judge spend on the sales Prosper202 tracked from that source instead
@@ -9936,20 +10392,35 @@ paths:
         of the same text (one export row of that text only; a text in
         several places keeps Google's count), and a campaign those of the
         utm_campaign of the same name, or the sum of its keywords when every
-        keyword that spent was matched; each only where Prosper202 saw at
-        least half of the clicks Google counted on it. The other checks keep
-        Google's count, and one more, tracked-gap, compares the two counts
-        on the rows matched and says when the dates end too recently for
-        every sale to have arrived; while either holds, a matched row with no
-        sales tracked that Google counted conversions on is listed for
-        review, not to pause, with both counts. The sales are read over the export's own
-        dates, or `time_from` and `time_to` (or `period`). `tracked` says
-        what was matched, and each scored check's `judged_on` whose count it
-        used. An export of more than 25,000 rows is a 422.
+        keyword that spent was matched; each only where Prosper202 saw
+        between half and one and a half times the clicks Google counted on
+        it (more is other accounts' or other traffic's clicks counted with
+        its own). A matched row is expected sales on the share of its clicks
+        Prosper202 saw. The other checks keep Google's count, and one more,
+        tracked-gap, fails when Prosper202's clicks from the source are over
+        one and a half times the export's (the scope is wider than the
+        account) or its tracked sales are under half or over twice Google's
+        on the rows matched, warns when its clicks are under half the
+        export's, and warns when under 95% of the dates' sales are expected
+        in by now by the source's click-to-sale delay (the late sales curve,
+        or an assumed delay with too few sales measured). While the tracked
+        count may be short (under half of Google's, or under 95% of the sales
+        in), a matched row with no sales tracked that Google counted
+        conversions on is listed for review, not to pause, with both counts.
+        With no
+        `ppc_account_id`, the source account the export names (its Account
+        or Customer ID column) is read when it is one of the source's. The
+        sales are read over the export's own dates, or `time_from` and
+        `time_to` (or `period`), in `export_time_zone` when given and the
+        account's zone otherwise. `tracked` says what was matched, and each
+        scored check's `judged_on` whose count it used. An export of more
+        than 25,000 rows is a 422.
         `currency` comes from the export's monetary headers, currency column,
         or explicitly denominated amounts. Currencies on price assets are ignored.
         If the export names no reporting currency, the account currency is used.
-        Mixed or contradictory reporting currencies return a 422.
+        Mixed or contradictory reporting currencies return a 422. Prosper202's
+        revenue in another currency never stands for Google's conversion value
+        (`tracked.conversions.revenue_currency_matches`).
         Present when `features.account_health` is in
         /capabilities (1.9.81 and later).
       operationId: checkAccountHealth
@@ -9975,7 +10446,10 @@ paths:
                   type: integer
                   minimum: 1
                   maximum: 16777215
-                  description: Only this account of the traffic source; needs ppc_network_id
+                  description: Only this account of the traffic source; needs ppc_network_id. Omitted, the account the export names (Account or Customer ID column) when it is one of the source's, else every account
+                export_time_zone:
+                  type: string
+                  description: With ppc_network_id and not period, the Google Ads account's time zone (an IANA name such as America/New_York); the export's dates are read in it. Omitted, the Prosper202 account's zone
                 time_from:
                   type: string
                   description: With ppc_network_id, the first day of sales to read (YYYY-MM-DD) in place of the export's dates
@@ -10427,8 +10901,10 @@ paths:
         them by weight. This reads each destination's clicks in the window
         (the destination a click was sent to, its rule_redirect_id) and says
         which converts best and how sure that is, whether the visitors split
-        as the weights say, and how many more visitors and days would
-        confirm the difference (SplitTestResult). Destinations with weight 0
+        as the weights say, and how many more visitors and days would find
+        the smallest difference worth finding (SplitTestResult). The window
+        is read as asked: if the weights changed in it, read only the days
+        since. Destinations with weight 0
         are listed and not compared; more than 10 at a weight above 0 is
         answered with analysis null and the limit in problems. `show` is
         `real` unless sent. Needs
@@ -10602,6 +11078,7 @@ paths:
         - $ref: "#/components/parameters/filterPublisherId"
         - $ref: "#/components/parameters/filterClickId"
         - $ref: "#/components/parameters/splitTestConfidence"
+        - $ref: "#/components/parameters/splitTestMde"
         - $ref: "#/components/parameters/priceTestCostPerSale"
         - $ref: "#/components/parameters/priceTestPrices"
         - $ref: "#/components/parameters/priceTestSegment"
@@ -15200,8 +15677,10 @@ paths:
         While the kill switch is on, a key the limits hold may only pause;
         every other guarded write is refused. It stays on until a person
         resets it. The limits also turn it on themselves, in enforce mode,
-        when the cost per conversion or the return on spend over the last
-        hours passes the policy's line. Body `{}`. Same permission as PUT.
+        when the sales (or their value) over the hours of clicks the kill
+        switch reads are so far under what the policy's line would bring
+        that chance gives that few less than once in 2,400 checks. Body
+        `{}`. Same permission as PUT.
       operationId: killAgentGuard
       requestBody:
         required: false
@@ -15320,8 +15799,11 @@ paths:
         `paused_budgets` list every running and paused campaign, and a call
         that raises or turns on spend without them asks. Every check is
         logged; with `will_run`, an allowed call is logged as run and counts
-        toward the change limit and cooldown, and such checks to one account
-        are made one at a time (409 after waiting 15 seconds for another).
+        toward the change limit and cooldown, and for 24 hours its new budget
+        is laid over the budgets later checks are given, so two changes
+        checked on one stale read cannot pass a cap together. Every check to
+        one account is made one at a time (409 after waiting 15 seconds for
+        another).
         A read: a key that may read the limits may ask, a held key included.
         Prosper202 makes no call to the platform itself.
       operationId: checkAgentGuard
@@ -18883,15 +19365,39 @@ paths:
         A customer is active through the later of their last payment and what
         a subscription covers (today for one that is active or past due, the
         end of the paid period for one canceled or paused); trials do not
-        count. The window is the `months` complete months before this one.
-        A shifted beta-geometric curve is fitted over every cohort and
-        extended to 36 months; each cohort's own curve is pulled toward it.
-        Months active and lifetime value over 12, 24 and 36 months come with
-        a 10th to 90th percentile range from seeded draws, so the same data
-        gives the same answer. Lifetime value is months active times revenue
-        per active customer-month over the last 12 complete months, times
-        `gross_margin_pct`, discounted by `discount_rate_pct` a year; revenue
-        is the account currency's events, refunds and chargebacks subtracting.
+        count. A customer refunded in full (refunds and chargebacks equal to
+        every payment) is left out and counted in `total.refunded_customers`.
+        The window is the `months` complete months before this one. Where
+        customers without a subscription pay every few months, the last
+        `window.maturing_months` months may still bring payments, so active
+        customers are counted through `window.settled_through` (the gaps
+        between payments decide how many months, so that at most about 5% of active
+        months are missed at the edge). A shifted beta-geometric curve is
+        fitted over every cohort and extended to 36 months for the retention
+        curve (`total.curve`, its band the 10th to 90th percentile of refits
+        on cohorts drawn again); each cohort's own curve is pulled toward it.
+        Lifetime value over 12, 24 and 36 months is what each cohort was paid
+        in each month of its age (the account currency's events, refunds and
+        chargebacks subtracting), a younger cohort's months to come carried
+        forward by how revenue grew in the cohorts that reached them, and past
+        the oldest cohort a decay fitted to revenue per starting customer;
+        times `gross_margin_pct` when one is given, discounted by
+        `discount_rate_pct` a year. Without `gross_margin_pct` it is revenue,
+        not profit (`settings.value_basis`). Months active are read the same
+        way from the customers counted active, through
+        `total.months_active_settled_through` (a later payment can still raise
+        a month's count, so they stop where at most about 1% of active months
+        can be missed). Each comes with a range meant to hold the true value 9
+        times in 10 (`total.range_level`): seeded redraws of each cohort's
+        customers, so the same data gives the same answer, taking in a decay
+        that stops flattening where months are past the oldest cohort. In
+        simulations of accounts with two years of cohorts the value was within
+        2% of the truth on average and the range held it 89 to 97% of the
+        time. It assumes newer cohorts go on as older ones did at the same
+        age: where a third of the customers joined leaving faster, the value
+        read 11% high at 36 months and the range missed. Months active read
+        short for a young account whose customers go months between payments
+        (10% at 12 months with eight months of cohorts).
         Needs the `reports:read` scope and the access_to_campaign_data
         permission; it answers counts and money and names no customer.
       operationId: reportsCohortCurves
@@ -18923,15 +19429,15 @@ paths:
         in: query
         schema:
           type: number
-          default: 100
           exclusiveMinimum: true
           minimum: 0
           maximum: 100
           example: 80
         description: >-
-          Your gross margin as a percent of revenue, above 0 and at most 100;
-          lifetime value is revenue when it is left out. A number written any
-          other way (80abc, 1e2, 80%) is a 422.
+          Your gross margin as a percent of revenue, above 0 and at most 100.
+          Left out, no margin is assumed: the values are revenue and
+          `settings.value_basis` is `revenue`. A number written any other way
+          (80abc, 1e2, 80%) is a 422.
       - name: discount_rate_pct
         in: query
         schema:
@@ -18979,15 +19485,18 @@ paths:
                       first_cohort: {type: string, example: "2024-12"}
                       last_cohort: {type: string, example: "2026-11"}
                       observed_through: {type: string, example: "2026-11", description: "The last complete month read"}
+                      settled_through: {type: string, example: "2026-09", description: "The last month active customers are counted through: observed_through less maturing_months"}
+                      maturing_months: {type: integer, example: 2, description: "Months at the end where customers who pay every few months may still pay again; 0 when payments are monthly or customers subscribe"}
                       time_from: {type: integer}
                       time_to: {type: integer}
                   settings:
                     type: object
                     properties:
-                      gross_margin_pct: {type: number}
+                      gross_margin_pct: {type: number, nullable: true, description: "null when none was given"}
+                      value_basis: {type: string, enum: [revenue, gross_profit], description: "revenue when gross_margin_pct was not given, gross_profit when it was"}
                       discount_rate_pct: {type: number}
                       horizons: {type: array, items: {type: integer}, example: [12, 24, 36]}
-                      revenue_months: {type: integer, description: "Months revenue per active customer-month is read over"}
+                      revenue_months: {type: integer, description: "Months revenue_first_month and revenue_per_active_month are read over"}
                       min_customers: {type: integer, description: "Below this a cohort or a source is marked few_customers"}
                       min_source_customers: {type: integer, description: "Below this a source is marked few_customers"}
                   truncated:
@@ -19069,8 +19578,10 @@ paths:
         paying customer cost, its lifetime value against that cost, each with
         its likely range (80%), a confidence and a verdict. The cost is the
         reports' (the same total_cost as GET /reports/breakdown) over the
-        window, divided by the new customers first seen in the window whose
-        first click came through the source and who have paid; customers on
+        window, divided by the new customers acquired in the window whose
+        first click came through the source and who have paid (acquired when
+        that click was made, the time its spend is counted at, or for a
+        customer with no source when first seen); customers on
         a trial are counted apart (new_on_trial) and widen the range. Revenue
         per account (billing MRR over paying customers, less refunds),
         customer churn (cancellations in the last 90 days over the months
@@ -19082,7 +19593,8 @@ paths:
         currency, blended with the account's while the source has little
         history (measured.basis is source, blended or account). Expansion is
         cut back where it would retain more than 120% of a year's revenue.
-        Lifetime value is gross profit summed over horizon_months; payback
+        Lifetime value is gross profit summed over horizon_months, not
+        discounted to today (settings.ltv_basis); payback
         is the month the running gross profit reaches the cost, fractional,
         or null when it never does within 600 months. The verdict is scale,
         keep, unsure (customers_to_settle says how many more paying customers
@@ -19232,6 +19744,12 @@ paths:
                         type: integer
                         description: "Months of subscriptions the account's churn counts as in every source's blend"
                       likely_range: {type: number, description: "The probability the likely ranges hold, 0.8"}
+                      ltv_basis:
+                        type: string
+                        enum: [undiscounted]
+                        description: >-
+                          Lifetime value sums gross profit over horizon_months as it is earned, with no
+                          discount for money that comes later
                   measured_over:
                     type: object
                     properties:
@@ -21289,8 +21807,10 @@ paths:
         variant and records it as the click's C4. This reads each variant's
         clicks on the page in the window and says which converts best and
         how sure that is, whether the visitors split as the weights say, and
-        how many more visitors and days would confirm the difference
-        (SplitTestResult). Variants with weight 0 are listed and not
+        how many more visitors and days would find the smallest difference
+        worth finding (SplitTestResult). Clicks from before the variants or
+        their weights were last set are not counted (`counted_from`).
+        Variants with weight 0 are listed and not
         compared; `clicks_outside_test` counts the page's clicks with no
         variant's C4. `show` is `real` unless sent. Needs read scope on
         `landing_pages` and on `reports`; a role without campaign data gets
@@ -21444,10 +21964,13 @@ paths:
         its buyers (clicks with a counted sale) and net revenue, and its
         counted refunds and what they gave back, from the conversion
         ledger; and which price earns the most per visitor once refunds and
-        `cost_per_sale` come off, how sure that is, and how much more
-        traffic should settle an open test (PriceTestResult). A variant's
-        observed price is what its buyers paid on average before refunds.
-        A comparison requires stated `prices` and verified amounts in the
+        `cost_per_sale` come off, how sure that is, and how many more
+        visitors and days would find the smallest difference worth finding
+        (`mde`) (PriceTestResult). A call waits until the test has run a
+        week and its prices have 30 buyers each between them (the verdict
+        is `open` and `held` says what it leans to). A variant's observed
+        price is what its buyers paid on average before refunds. A
+        comparison requires stated `prices` and verified amounts in the
         account currency. When a comparison is withheld, `analysis` is null
         and `problems` explains why.
         `show` is `real` unless sent. Needs read scope on `landing_pages`
@@ -21480,6 +22003,7 @@ paths:
         - $ref: "#/components/parameters/filterPublisherId"
         - $ref: "#/components/parameters/filterClickId"
         - $ref: "#/components/parameters/splitTestConfidence"
+        - $ref: "#/components/parameters/splitTestMde"
         - $ref: "#/components/parameters/priceTestCostPerSale"
         - $ref: "#/components/parameters/priceTestPrices"
         - $ref: "#/components/parameters/priceTestSegment"
@@ -22390,7 +22914,9 @@ components:
       description: >-
         Test for an improvement only, not for a drop as well (false when
         absent): needs fewer visitors, and a worse challenger reads as no
-        better.
+        better. Only a Maxx experiment's plan takes `true`: the split test
+        results test both directions, so the other plans refuse it with a
+        422 under `one_sided`.
       schema:
         type: boolean
     testPlanCorrection:
@@ -22398,7 +22924,10 @@ components:
       in: query
       description: >-
         How confidence is shared between the challengers: `bonferroni` (the
-        default) splits it evenly, `none` tests each at the full level.
+        default) splits it evenly, `none` tests each at the full level. Only
+        a Maxx experiment's plan takes `none`: the split test results split
+        the confidence, so the other plans refuse it with a 422 under
+        `correction`.
       schema:
         type: string
         enum: [bonferroni, none]
@@ -23338,11 +23867,13 @@ components:
         money_kind:
           type: string
           nullable: true
-          enum: [no_conversions, above_average_cost, spend_affected, budget_room]
+          enum: [no_conversions, likely_waste, above_average_cost, spend_affected, budget_room]
           description: >-
-            What money is: spend with no conversions, spend above the average
-            cost per conversion, spend the problem touches, or budget a
-            campaign could still use; null with no money
+            What money is: spend with no conversions, spend with no
+            conversions less what its conversions are still likely to be
+            worth (the zero-sales checks), spend above the average cost per
+            conversion, spend the problem touches, or budget a campaign could
+            still use; null with no money
         fix: {type: string, nullable: true}
         needs: {type: string, nullable: true, description: "What a not_checked check needs from the export"}
         why: {type: string, nullable: true}
@@ -23445,6 +23976,11 @@ components:
               properties:
                 id: {type: integer}
                 name: {type: string}
+                from: {type: string, enum: [request, export], description: "ppc_account_id, or the account the export names"}
+            export_accounts:
+              type: array
+              items: {type: string}
+              description: The Account and Customer ID values the export's rows name
             window:
               type: object
               properties:
@@ -23452,13 +23988,29 @@ components:
                 time_to: {type: string, nullable: true}
                 period: {type: string, nullable: true}
                 from_export: {type: boolean}
-                sales_may_still_arrive: {type: boolean, description: "The window ends within the last 7 days, in the account's time zone"}
+                time_zone: {type: string, description: The zone the dates were read in}
+                time_zone_from: {type: string, enum: [export_time_zone, prosper202]}
+                start: {type: integer, nullable: true, description: The first second read, unix time}
+                end: {type: integer, nullable: true, description: The last second read, unix time}
+                sales_arrived_share: {type: number, description: "The share of the window's sales expected in by now, by the source's click-to-sale delay"}
+                delay_basis:
+                  type: string
+                  enum: [measured, blended, account, preset]
+                  description: "Whose delay: the source's measured lags (blended: leaning on the account's), the account's (every source's), or an assumed one (too few sales measured)"
+                delay_median_days: {type: number, description: Days from click to half the sales on that delay}
+                sales_may_still_arrive: {type: boolean, description: sales_arrived_share is under 0.95}
+            clicks:
+              type: object
+              properties:
+                google: {type: number, nullable: true, description: The export's clicks where its totals come from}
+                prosper202: {type: integer, description: "Prosper202's clicks from the source (and account) over the window"}
             keywords:
               type: object
               properties:
                 matched: {type: integer}
                 in_several_places: {type: integer}
                 too_few_clicks: {type: integer, description: Keywords matched by text on which Prosper202 saw under half of the clicks Google counted; they keep Google's count}
+                too_many_clicks: {type: integer, description: Keywords matched by text on which Prosper202 saw over one and a half times the clicks Google counted (other accounts' or other traffic's); they keep Google's count}
                 not_found: {type: integer}
                 matched_spend_share: {type: number}
                 not_found_by_spend:
@@ -23485,6 +24037,7 @@ components:
                 prosper202_total: {type: integer}
                 prosper202_revenue: {type: number}
                 revenue_currency: {type: string}
+                revenue_currency_matches: {type: boolean, description: "Whether Prosper202's revenue is in the answer's currency; when not, conversion value is Google's throughout"}
             search_terms: {type: string, enum: [google]}
             judged_on:
               type: object
@@ -23667,14 +24220,27 @@ components:
           type: string
           enum: [flagged, clear, due, failed, unavailable]
           description: >-
-            flagged: rows past an action point; clear: none; due: a check
-            done on a page, now due; failed: it could not run;
-            unavailable: this server lacks what it needs
-        flagged_rows: {type: integer}
+            flagged: rows to cut or scale, or a month off pace; clear:
+            none (rows to watch may still be listed); due: a check done on
+            a page, now due; failed: it could not run; unavailable: this
+            server lacks what it needs
+        flagged_rows:
+          type: integer
+          description: Rows to cut or scale; rows only to watch are not counted
         result:
           type: object
           nullable: true
-          description: What the check read (action points, rows to cut or scale, pacing figures)
+          description: >-
+            What the check read. A rows check: the action points, rows_read,
+            rows_judged, cut, scale and watch counts, share_arrived (the
+            spend-weighted share of the window's eventual sales in by now,
+            from the late-sales curve), false_call_rate (0.1, the
+            Benjamini-Hochberg level across the rows judged) and rows, each
+            with action (cut, scale or watch), conversions as seen,
+            conversions_expected once the rest are in, cpa and roas on
+            those, and chance_if_on_target (how often a row exactly on
+            target looks as far off; null for a return with no order value
+            to read). A pacing check: the pacing figures.
         result_unreadable: {type: boolean, description: Present in the recorded list}
 
     SkillSettings:
@@ -23769,6 +24335,13 @@ components:
           type: number
           nullable: true
           description: sales_seen over sales_expected (1 when none are expected)
+        curve_share_arrived:
+          type: number
+          nullable: true
+          description: >-
+            The delay curve's share of this spend's eventual sales that are
+            in by now, weighted by spend; served even when estimate_known is
+            false, and null with no spend
         income_expected:
           type: number
           nullable: true
@@ -25722,7 +26295,12 @@ components:
         caps:
           type: object
           additionalProperties: false
-          description: 0 turns a cap off.
+          description: >-
+            0 turns a cap off. Days and months are the account's own, from
+            midnight in its time zone; spend counts every platform in the
+            spend ledger; the budgets added up are the ones given (or read
+            from ChatGPT Ads) with the budget changes logged as run in the
+            last 24 hours laid over them.
           properties:
             daily_spend: {type: number, minimum: 0}
             monthly_spend: {type: number, minimum: 0}
@@ -25752,16 +26330,33 @@ components:
         kill_switch:
           type: object
           additionalProperties: false
+          description: >-
+            Trips when the sales of `hours` hours of clicks (leaving out the
+            newest hours, too young for half their sales to be in, and
+            counting only the share of each hour's sales the measured delay
+            says is in) are fewer than a Poisson count at the line
+            `target_cpa` × `cpa_multiple` gives by chance once in 2,400
+            checks, once that line would bring 5 sales and `min_spend` is
+            spent; `roas_floor` is the same test on sales value. Checked every
+            hour, a campaign at its line trips on fewer than 1 day in 100. Not
+            judged until 20 sales of clicks 30 to 120 days old measure the
+            delay from click to sale.
           properties:
             target_cpa: {type: number, minimum: 0}
-            cpa_multiple: {type: number, minimum: 0}
+            cpa_multiple:
+              type: number
+              minimum: 0
+              description: The line the sales are judged at, as a multiple of target_cpa (1 is the target).
             hours: {type: number, minimum: 0}
             min_spend: {type: number, minimum: 0}
             roas_floor: {type: number, minimum: 0}
         anomaly:
           type: object
           additionalProperties: false
-          description: The spend-spike check.
+          description: >-
+            The spend-spike check: the last full hour's spend against the
+            median hour of the `baseline_hours` before it; the hour under way
+            is not compared.
           properties:
             spend_multiple: {type: number, minimum: 0}
             baseline_hours: {type: number, minimum: 0}
@@ -25865,7 +26460,9 @@ components:
                   type: object
                   description: >-
                     What could not be read, such as spend in another
-                    currency. A check that rests on it asks a person.
+                    currency, or a delay from click to sale too little
+                    measured for the kill switch. A check that rests on it
+                    asks a person.
                   additionalProperties:
                     type: string
 
@@ -26471,17 +27068,47 @@ components:
         chance_of_no_effect: {type: number}
         verdict:
           type: string
-          enum: [no_effect, unclear, clear, pays_back, below_break_even, near_break_even]
+          enum: [no_effect, unclear, clear, pays_back, below_break_even, near_break_even, follows_demand, moves_with_sales]
           description: >-
-            The last three only with a margin. unclear also when the source
-            spent in under 8 weeks or under 2% of all spend: too little to
-            measure, whatever its return reads as (a little_spend warning says so)
+            pays_back, below_break_even and near_break_even only with a
+            margin, by where the return range sits against break_even.
+            unclear also when the source spent in under 8 weeks or under 2% of
+            all spend: too little to measure, whatever its return reads as (a
+            little_spend warning says so). follows_demand when last week's
+            sales predict its spend (demand.follows_sales); moves_with_sales
+            when its spend and sales move together (demand.moves_with_sales
+            0.7 or more) and it would otherwise read as an effect: its return
+            may be demand that would have come anyway. Below break-even stands
+            for such a source, since demand can only have raised its return.
+        demand:
+          type: object
+          description: >-
+            Whether the source's budget looks set by demand. follows_sales_t is
+            the Newey-West t of last week's sales (trend and season out) in a
+            regression of this week's spend on it, the source's own last two
+            weeks and the other sources' spend; follows_sales when it is 2.5
+            or more in size, or 1.5 or more with moves_with_sales 0.6 or more.
+            moves_with_sales is the correlation of spend and sales once trend
+            and season are out.
+          properties:
+            checked: {type: boolean, description: False with too few weeks for the regression (follows_sales_t null)}
+            follows_sales: {type: boolean}
+            follows_sales_t: {type: number, nullable: true}
+            moves_with_sales: {type: number}
+        evidence:
+          type: string
+          enum: [observational, correlational]
+          description: >-
+            observational for every source (read from how sales moved with
+            spend, not from a test); correlational where its spend follows or
+            moves with sales, so the figures cannot be read as an effect
         may_receive_budget:
           type: boolean
           description: >-
             Whether a move may put money into it: it spends a week now, spent
-            in at least 8 weeks and at least 2% of all spend, and its return is
-            clearly above zero. It is eligibility, not advice: plan says what to do
+            in at least 8 weeks and at least 2% of all spend, its return is
+            clearly above zero, and its spend neither follows nor moves with
+            sales. It is eligibility, not advice: plan says what to do
         suggested_weekly_spend: {type: number}
     OtherCurrencyRevenue:
       type: object
@@ -27361,8 +27988,8 @@ components:
       properties:
         months: {type: integer, description: "The horizon: 12, 24 or 36"}
         expected: {type: number}
-        low: {type: number, description: "10th percentile"}
-        high: {type: number, description: "90th percentile"}
+        low: {type: number, description: "Low end of a range meant to hold the true value 9 times in 10 (total.range_level)"}
+        high: {type: number, description: "High end of that range"}
 
     LtvCohortCurveRow:
       type: object
@@ -27370,9 +27997,10 @@ components:
         cohort: {type: string, example: "2026-07", description: "The month of first payment, Y-m, in the account's timezone"}
         customers: {type: integer}
         months_observed: {type: integer, description: "Complete months after the first"}
-        active: {type: array, items: {type: integer}, description: "Customers active each month since the first payment, month 0 first"}
+        months_maturing: {type: integer, description: "Of those, the last ones not counted in active and retention yet (window.maturing_months, or fewer)"}
+        active: {type: array, items: {type: integer}, description: "Customers active each month since the first payment, month 0 first, through window.settled_through"}
         retention: {type: array, items: {type: number}, description: "active over customers, 0 to 1"}
-        revenue: {type: array, items: {type: number}, description: "Revenue each month since the first payment"}
+        revenue: {type: array, items: {type: number}, description: "Revenue each month since the first payment, through observed_through"}
         revenue_per_customer: {type: number}
         few_customers: {type: boolean, description: "Fewer than settings.min_customers: the cohort is given no projection and is left out of total.trend, spread and recent"}
         projected_retention:
@@ -27384,8 +28012,8 @@ components:
             properties:
               month: {type: integer, description: "1, 3, 6, 12, 24 or 36"}
               retention: {type: number}
-        months_active: {type: array, nullable: true, items: {$ref: '#/components/schemas/LtvCohortCurveRange'}, description: "null for a cohort with few_customers"}
-        ltv: {type: array, nullable: true, items: {$ref: '#/components/schemas/LtvCohortCurveRange'}, description: "null for a cohort with few_customers, or with no revenue to price a month by"}
+        months_active: {type: array, nullable: true, items: {$ref: '#/components/schemas/LtvCohortCurveRange'}, description: "The cohort's own months and, after them, the account's; null for a cohort with few_customers, or before any cohort has a month counted after its first"}
+        ltv: {type: array, nullable: true, items: {$ref: '#/components/schemas/LtvCohortCurveRange'}, description: "The cohort's own revenue by month of age and, after it, carried forward by the cohorts that reached those months; null for a cohort with few_customers, or when the cohorts were paid nothing in the account's currency"}
 
     LtvCohortCurveSourceRow:
       type: object
@@ -27395,7 +28023,8 @@ components:
         customers: {type: integer}
         cohorts: {type: integer}
         few_customers: {type: boolean, description: "Fewer than settings.min_source_customers: its curve is mostly the account's"}
-        revenue_per_active_month: {type: number, nullable: true}
+        revenue_first_month: {type: number, nullable: true, description: "Revenue per customer in their first month"}
+        revenue_per_active_month: {type: number, nullable: true, description: "Revenue per active customer in each later month"}
         projected_retention:
           type: array
           nullable: true
@@ -27412,8 +28041,14 @@ components:
       properties:
         customers: {type: integer}
         cohorts: {type: integer}
-        revenue_per_active_month: {type: number, nullable: true}
+        maturing_months: {type: integer, description: "As window.maturing_months"}
+        settled_through: {type: string, description: "As window.settled_through"}
+        refunded_customers: {type: integer, description: "Customers in the window refunded in full, left out of every cohort and of revenue"}
+        revenue_first_month: {type: number, nullable: true, description: "Revenue per customer in their first month, over the last settings.revenue_months months; given to read, ltv is not worked out from it"}
+        revenue_per_active_month: {type: number, nullable: true, description: "Revenue per active customer in each month after the first, over the last settings.revenue_months months; given to read, ltv is not worked out from it"}
         other_currency_events: {type: integer, description: "Revenue events in another currency, counted and not added"}
+        range_level: {type: number, example: 0.9, description: "How often the months_active and ltv ranges are meant to hold the true value"}
+        months_active_settled_through: {type: string, example: "2026-08", description: "The last month months_active count customers through, Y-m: at or before settled_through"}
         problems: {type: array, items: {type: string}, description: "Present when a part is missing, saying why"}
         curve:
           type: array
@@ -27459,8 +28094,12 @@ components:
           nullable: true
           description: >-
             Whether newer cohorts keep customers better than older ones, compared across the cohorts with
-            settings.min_customers or more customers; null until four such cohorts reach month 1, and then
-            problems says when it is the customers that are too few
+            settings.min_customers or more customers at one month chosen before the result is seen (month 3
+            when five or more such cohorts reached it, else month 1): a random-effects regression of that
+            month's retention on cohort month, tested on t with cohorts less 2 degrees of freedom. It is
+            better or worse when p_value is below 0.05 and flat otherwise; in simulations of identical
+            cohorts it said better or worse in at most 5% of runs. null until four such cohorts reach month 1,
+            and then problems says when it is the customers that are too few
           properties:
             direction: {type: string, enum: [better, worse, flat]}
             month: {type: integer}
@@ -27471,6 +28110,8 @@ components:
             newer_retention: {type: number}
             change_per_month: {type: number}
             t_stat: {type: number}
+            degrees_of_freedom: {type: integer}
+            p_value: {type: number, description: "Two-sided"}
 
     LtvCohort:
       type: object
@@ -27550,7 +28191,8 @@ components:
         annual_share: {type: number, nullable: true, description: Active subscriptions billed yearly, as a fraction}
         canceled_in_window: {type: integer, description: "Paying subscriptions in the account's currency canceled in the last 90 days"}
         exposure_months: {type: number, description: "Months subscriptions were billing in the last 90 days, each from its first payment"}
-        churn_events: {type: number, nullable: true, description: "The cancellations churn rests on, the account's share included: what the churn range is from"}
+        churn_events: {type: number, nullable: true, description: "The cancellations churn's range rests on, half an event added and the rest of the account's share included"}
+        churn_exposure: {type: number, nullable: true, description: "The months of billing churn_events were counted over: the churn range is the Gamma(churn_events, churn_exposure) 10th to 90th percentile"}
         own_share: {type: number, nullable: true, description: "The source's own history's weight in its blended rates, 0 to 1"}
         other_currency_active:
           type: integer
@@ -28553,11 +29195,18 @@ components:
     TestPlan:
       type: object
       description: >-
-        How big a split test has to be: a two-proportion z-test, pooled
-        under the null and unpooled under the alternative (no continuity
-        correction), corrected across the challengers' comparisons with the
-        control, and days rounded up to whole weeks. The same method as the
-        published test duration planner. Rates, lifts and power are
+        How big a split test has to be, by `settings.rule`. `sequential`
+        (every plan but a Maxx experiment's) sizes for the split test
+        results' own call, a test that holds however often it is read: the
+        fewest visitors a version needs so that, with the chance asked for
+        (`power`), the lift crosses the results' boundary at the planned
+        count, two-sided, the confidence split over the challengers
+        (Bonferroni), and never fewer than 30 conversions a version; the
+        results can call a larger lift sooner. `fixed` (a Maxx experiment's,
+        whose engine calls with its own rule) is a two-proportion z-test,
+        pooled under the null and unpooled under the alternative (no
+        continuity correction), the published test duration planner's
+        method. Days are rounded up to whole weeks. Rates, lifts and power are
         fractions (0.032 is 3.2%). With uneven weights the version with the
         fewest visitors sets the pace. A plan longer than 520 weeks (ten
         years) is refused with a 422 under `plan`.
@@ -28611,17 +29260,18 @@ components:
                 - $ref: "#/components/schemas/TestPlanOption"
                 - type: object
                   properties:
-                    one_sided: {type: boolean, description: "true when looser means testing one way only, false when a 10% false-positive rate"}
+                    one_sided: {type: boolean, description: "true when looser means testing one way only (the fixed rule, two-sided), false when a 10% false-positive rate"}
         settings:
           type: object
           properties:
+            rule: {type: string, enum: [sequential, fixed], description: "sequential: sized for the split test results' call; fixed: a fixed-sample z-test (Maxx experiments)"}
             alpha: {type: number}
             alpha_each: {type: number}
             comparisons: {type: integer}
             sides: {type: integer, enum: [1, 2]}
             power: {type: number}
             correction: {type: string, enum: [bonferroni, none]}
-            z_alpha: {type: number}
+            z_alpha: {type: number, description: "The |z| a call needs: under the sequential rule, the results' boundary at the planned visitors"}
             z_beta: {type: number}
         start: {type: string, format: date}
         planned_end: {type: string, format: date, description: "start plus days"}
@@ -28686,21 +29336,28 @@ components:
       type: object
       description: >-
         A split test's versions and the analysis of the ones it sends
-        visitors to: a beta-binomial model with a flat
-        prior sampled by a seeded Monte Carlo (40,000 draws, so one set of
-        numbers always gives one answer), a two-proportion z-test against
-        the control with Holm's correction, a chi-square sample ratio
-        mismatch check, and visitors needed at 80% power. Rates, chances and
-        lifts are fractions (0.05 is 5%). For a role without campaign data
-        the counts are null, as are z, the p-values, chi_square,
-        detectable_lift_now and standard_error, and the rest is rounded:
-        rates to 0.0001, chances and lifts to 0.01, losses and revenue per
-        visitor to two significant figures, days to one. Until the
+        visitors to. The chances and lift ranges come from a model of each
+        version's log conversion rate with a sceptical prior on the
+        difference (most real differences are within about 10%, a few are
+        large), sampled by a seeded Monte Carlo (40,000 draws, so one set of
+        numbers always gives one answer). A call rests on a sequential test
+        that stays right however often the test is read (a mixture
+        likelihood ratio, Bonferroni-split over the challengers), so a
+        result can be checked every day. A conversion is a click that kept
+        a sale: one refunded in full does not count. Also given: a
+        two-proportion z-test against the control with Holm's correction,
+        for reference; a chi-square sample ratio mismatch check; and the
+        visitors that would find the smallest difference worth finding
+        (`mde`) at 80% power. Rates, chances and lifts are fractions (0.05
+        is 5%). For a role without campaign data the counts are null, as
+        are z, the p-values, chi_square, the visitors and pace in the plan
+        and standard_error, and the rest is rounded: rates to 0.0001,
+        chances and lifts to 0.01, losses and revenue per visitor to two
+        significant figures, days to one. Until the
         versions have 30 conversions each between them, that role gets
         nothing read from the counts: conversion_rate, chance_best,
         expected_loss, the lifts, the chances against the control,
-        sample_ratio.p_value and furthest_off, observed_lift and the days
-        left are null, revenue_per_visitor is absent, verdict.best and
+        sample_ratio.p_value and furthest_off and the days left are null, revenue_per_visitor is absent, verdict.best and
         verdict.held are null, and the verdict is running (or srm) with a
         summary that says only that it is too early.
       properties:
@@ -28728,6 +29385,17 @@ components:
               conversions: {type: integer, nullable: true}
               revenue: {type: number, nullable: true}
         first_click_at: {type: integer, nullable: true, description: "The first click in the window on a version at a weight above 0 (unix time)"}
+        counted_from:
+          type: integer
+          nullable: true
+          description: >-
+            A landing page's test: when its variants or their weights were
+            last set (unix time), when the window asked for starts before
+            that. Clicks before it are not counted, so a change of weights
+            does not read as uneven traffic. Null when the window is read as
+            asked, and always for a redirector rule, whose weight changes are
+            not recorded (its sample ratio summary says to read only the days
+            since a change).
         currency: {type: string, nullable: true, description: The verified common ledger currency of the variants}
         revenue_note: {type: string, nullable: true, description: Why monetary comparisons are unavailable}
         problems:
@@ -28749,7 +29417,12 @@ components:
                   visitors: {type: integer, nullable: true}
                   conversions: {type: integer, nullable: true}
                   conversion_rate: {type: number, nullable: true}
-                  chance_best: {type: number, nullable: true, description: The chance this version really converts best}
+                  chance_best:
+                    type: number
+                    nullable: true
+                    description: >-
+                      The chance this version really converts best. The page
+                      does not show it while a call is held (verdict.held_by)
                   expected_loss:
                     type: number
                     nullable: true
@@ -28766,6 +29439,15 @@ components:
                   lift_median: {type: number, nullable: true}
                   chance_beats_control: {type: number, nullable: true}
                   chance_within_mde: {type: number, nullable: true}
+                  sequential_p_value:
+                    type: number
+                    nullable: true
+                    description: >-
+                      The sequential test's p-value against the control, valid
+                      at every look; a call needs it below (1 - confidence)
+                      split over the challengers
+                  sequential_lift_low: {type: number, nullable: true, description: "The lower end of the sequential test's interval on the lift, valid at every look"}
+                  sequential_lift_high: {type: number, nullable: true}
                   z: {type: number, nullable: true}
                   p_value: {type: number, nullable: true}
                   p_value_holm: {type: number, nullable: true}
@@ -28780,25 +29462,19 @@ components:
             plan:
               type: object
               properties:
-                observed_lift: {type: number, nullable: true}
-                visitors_needed_per_version: {type: integer, nullable: true}
-                more_visitors: {type: integer, nullable: true}
-                more_days: {type: integer, nullable: true}
-                visitors_needed_per_version_for_mde: {type: integer, nullable: true}
-                more_visitors_for_mde: {type: integer, nullable: true}
-                more_days_for_mde: {type: integer, nullable: true}
-                detectable_lift_now: {type: number, nullable: true}
-                more_visitors_to_call:
+                mde: {type: number, description: The smallest difference worth finding that the plan is sized for}
+                visitors_needed_per_version:
                   type: integer
                   nullable: true
                   description: >-
-                    The visitors, at the test's split, until the difference
-                    the call rests on is confirmed at 90% power with the
-                    visitors each version really has (the plan above assumes
-                    equal versions and 80%); 0 once it is, null when the
-                    versions convert the same (no wait arrives)
-                more_days_to_call: {type: integer, nullable: true, description: The same in days at the current traffic}
-                observed_lift_to_call: {type: number, nullable: true, description: The difference that wait is sized for; null when the control has no conversions}
+                    The visitors each version needs for the sequential test
+                    to find a difference of `mde` at 80% power, from the
+                    control's rate (all versions' rate while the control has
+                    fewer than 10 conversions); never sized on the difference
+                    seen so far
+                more_visitors: {type: integer, nullable: true, description: "More visitors, at the test's split, until every version has them; 0 once they do"}
+                more_days: {type: integer, nullable: true, description: The same in days at the current traffic}
+                detectable_lift_now: {type: number, nullable: true}
                 days_run: {type: number, nullable: true}
                 visitors_per_day: {type: number, nullable: true}
             verdict:
@@ -28809,31 +29485,38 @@ components:
                 held:
                   type: string
                   nullable: true
-                  enum: [winner, control, beats_control, null]
+                  enum: [winner, control, flat, beats_control, null]
                   description: >-
                     The call the numbers lean to while kind is running because
-                    the test does not have the numbers for it yet; null otherwise
+                    the test does not have the numbers for it yet; null
+                    otherwise. The summary of a held call gives no chance
                 held_by:
                   type: array
                   description: >-
                     What holds the call: fewer conversions between the
                     versions than 30 for each (few_conversions; a role
-                    without campaign data reads sample_size instead), a run of under 7
-                    days (short_run: a window shorter than a week is always
-                    one), or fewer visitors than more_visitors_to_call says
-                    (sample_size). A flat verdict is not held
+                    without campaign data reads sample_size instead), or a
+                    run of under 7 days (short_run: a window shorter than a
+                    week is always one). A flat verdict is held as the
+                    others are; it needs the sequential interval inside half
+                    of `mde` either side and the chance of beating the
+                    control between 20% and 80%
                   items: {type: string, enum: [short_run, few_conversions, sample_size]}
                 summary: {type: string, description: One plain sentence that says what the numbers say and what to do}
             revenue_per_visitor:
               type: object
               description: >-
-                Present when some version earned (and, for a role without
-                campaign data, once the versions have 30 conversions each
-                between them); each version's revenue per visitor compared
-                the same way
+                Present when some version earned and all of the window's
+                revenue is in `currency` (and, for a role without campaign
+                data, once the versions have 30 conversions each between
+                them); each version's revenue per visitor compared the same
+                way. A version with fewer than 2 sales takes the spread of
+                all versions' revenue, and while it does, or while the call
+                is held, `held` is true and the chances are null
               properties:
-                best: {type: string}
-                chance_best: {type: number}
+                best: {type: string, nullable: true}
+                chance_best: {type: number, nullable: true}
+                held: {type: boolean}
                 versions:
                   type: array
                   items:
@@ -28843,15 +29526,22 @@ components:
                       revenue: {type: number, nullable: true}
                       revenue_per_visitor: {type: number}
                       standard_error: {type: number, nullable: true}
-                      chance_best: {type: number}
-                      expected_loss_per_visitor: {type: number}
-                      chance_beats_control: {type: number}
+                      chance_best: {type: number, nullable: true}
+                      expected_loss_per_visitor: {type: number, nullable: true}
+                      chance_beats_control: {type: number, nullable: true}
             settings:
               type: object
               properties:
                 confidence: {type: number}
                 mde: {type: number}
+                flat_band: {type: number, description: "Half of mde: how close to the control a version must be shown to be for a flat call"}
                 draws: {type: integer}
+                weights_known:
+                  type: boolean
+                  description: >-
+                    Whether the window starts at the test's last change of
+                    weights (a landing page's test); when false, the sample
+                    ratio summary says to read only the days since a change
             warnings:
               type: array
               items: {type: string, enum: [short_run, few_conversions]}
@@ -28863,8 +29553,11 @@ components:
         from beta posteriors by a seeded Monte Carlo (40,000 draws, so one
         set of numbers always gives one answer), revenue per visitor as
         rate x (price - refund share x what a refund gave back - cost per
-        sale). Rates and chances are fractions (0.05 is 5%); money is in
-        `currency`.
+        sale). A refund share starts from every price's share together,
+        weighed as 10 buyers, so a price with few buyers is not read as
+        never refunded. A price that is an average sale is drawn with its
+        standard error. Rates and chances are fractions (0.05 is 5%); money
+        is in `currency`.
       properties:
         test:
           type: object
@@ -28892,6 +29585,14 @@ components:
               price: {type: number, nullable: true}
               price_from: {type: string, nullable: true, enum: [stated, average_sale]}
         first_click_at: {type: integer, nullable: true, description: "The first click in the window on a version at a weight above 0 (unix time)"}
+        counted_from:
+          type: integer
+          nullable: true
+          description: >-
+            A landing page's test: when its variants or their weights were
+            last set (unix time), when the window asked for starts before
+            that; clicks before it are not counted. Null when the window is
+            read as asked, and always for a redirector rule.
         currency:
           type: string
           description: The account's currency for stated prices and verified monetary fields.
@@ -28912,6 +29613,14 @@ components:
           description: >-
             Whether any positive-weight version has a counted refund. If none
             does, the analysis assumes a refund share of 0.
+        prices_differ:
+          type: boolean
+          description: >-
+            Whether the tested versions' highest and lowest prices differ:
+            by a cent or more when stated, and for average sales by more
+            than 1.96 times their combined standard error. False when every
+            version sells at one price: the test compares pages, not
+            prices.
         analysis:
           type: object
           nullable: true
@@ -28929,6 +29638,7 @@ components:
                   revenue_per_visitor: {type: number, nullable: true}
                   revenue_per_visitor_low: {type: number, nullable: true}
                   revenue_per_visitor_high: {type: number, nullable: true}
+                  refund_share: {type: number, nullable: true, description: "The share of its buyers refunded so far"}
                   chance_best: {type: number, nullable: true}
                   expected_loss: {type: number, nullable: true, description: "Revenue per visitor given up, on average, by keeping this price if it is not the best"}
                   loss_per_month: {type: number, nullable: true}
@@ -28938,16 +29648,55 @@ components:
                 kind: {type: string, enum: [clear, safe, open]}
                 pick: {type: string, nullable: true, description: "Null only for a role without campaign data while the prices are short of 30 buyers each between them"}
                 price: {type: number, nullable: true}
+                held:
+                  type: string
+                  nullable: true
+                  enum: [clear, safe, null]
+                  description: >-
+                    The call the numbers lean to while kind is open because
+                    the test is not ready for it (`held_by`); null otherwise.
+                    The summary of a held call names the price ahead and
+                    gives no chance.
+                held_by:
+                  type: array
+                  description: >-
+                    Why a call is held: `short_run` (the test has run under a
+                    week), `few_buyers` (its prices have under 30 buyers each
+                    between them), `many_segments` (a group's call that does
+                    not stand once every group read is counted, Holm's
+                    step-down).
+                  items: {type: string, enum: [short_run, few_buyers, many_segments]}
+                sequential_p:
+                  type: number
+                  nullable: true
+                  description: >-
+                    The pick's always-valid p-value against every other
+                    price (the split test's mixture sequential test on the
+                    log of one revenue per visitor over another, times the
+                    other prices' count, the largest): a clear call needs it
+                    within 1 - confidence as well as the chance, so reading
+                    the test every day does not inflate false calls. Rounded
+                    up to 2 places for a role without campaign data, null
+                    while too early for it.
                 summary: {type: string}
-            more:
+            plan:
               type: object
               nullable: true
-              additionalProperties: true
               description: >-
-                For an open test: `factor` (times the visitors so far that
-                should settle it if the rates hold, null when even 32 may
-                not), `more_visitors`, `more_visitors_per_price` and
-                `more_days`.
+                What finding a difference of `mde` in revenue per visitor
+                (a ratio of 1 + mde) takes for the sequential test a clear
+                call needs, at 80% power and the confidence asked split
+                across the comparisons with the best price, sized on every
+                price's buyers together and never on the difference seen so
+                far. Null for a role without campaign data while the
+                prices are short of 30 buyers each between them.
+              properties:
+                mde: {type: number, description: The relative difference the plan is sized for}
+                visitors_needed_per_price: {type: integer, nullable: true, description: "Null while no price has a buyer, and when out of reach"}
+                more_visitors: {type: integer, nullable: true, description: "More visitors, at the test's split, until every price has them; 0 once they do"}
+                more_visitors_per_price: {type: integer, nullable: true}
+                more_days: {type: integer, nullable: true, description: "The same in days at the current traffic, for the slowest price"}
+                out_of_reach: {type: boolean, description: "Past a trillion visitors a price or ten years: no count is given"}
             few_sales: {type: array, items: {type: string}}
             warnings: {type: array, items: {type: string, enum: [few_sales, uneven_traffic]}}
             settings: {type: object, additionalProperties: true}
@@ -28957,7 +29706,12 @@ components:
           description: Why there is no analysis yet, such as a version with no sale and no stated price.
         segments:
           type: object
-          description: With `segment`, the verdict within each of the biggest groups.
+          description: >-
+            With `segment`, the verdict within each of the biggest groups. A
+            group's clear call stands only when it passes Holm's step-down
+            across every group read, ranked by `sequential_p`; one that
+            does not is held (`held_by` many_segments) and reads differs
+            false.
           properties:
             by: {type: string}
             limit: {type: integer}

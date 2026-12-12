@@ -109,14 +109,16 @@ final class TestPlansController
      * page's menu: landing pages with a split test, and rotator rules with
      * two destinations or more (what landingPage() and rotatorRule() accept;
      * a test whose weights leave one version is refused when planned).
+     * weights_set_at is when a landing page's weights were last saved (the
+     * planner opens on the latest); rotator rules keep no such time.
      *
-     * @return list<array{kind: 'landing_page'|'rotator_rule', id: int, rule_id?: int, name: string}>
+     * @return list<array{kind: 'landing_page'|'rotator_rule', id: int, rule_id?: int, name: string, weights_set_at?: int}>
      */
     public function tests(): array
     {
         $tests = [];
         $stmt = $this->prepare(
-            'SELECT lp.landing_page_id, lp.landing_page_nickname
+            'SELECT lp.landing_page_id, lp.landing_page_nickname, st.split_updated_at
                FROM ' . TableRegistry::LANDING_PAGE_SPLIT_TESTS . ' AS st
                JOIN 202_landing_pages AS lp ON lp.landing_page_id = st.landing_page_id AND lp.user_id = st.user_id
               WHERE st.user_id = ? AND lp.landing_page_deleted = 0
@@ -126,7 +128,10 @@ final class TestPlansController
         $this->execute($stmt, 'Split test list failed');
         $result = $this->resultOf($stmt, 'Split test list failed');
         while ($row = $result->fetch_assoc()) {
-            $tests[] = ['kind' => 'landing_page', 'id' => (int) $row['landing_page_id'], 'name' => (string) $row['landing_page_nickname']];
+            $tests[] = [
+                'kind' => 'landing_page', 'id' => (int) $row['landing_page_id'], 'name' => (string) $row['landing_page_nickname'],
+                'weights_set_at' => (int) $row['split_updated_at'],
+            ];
         }
         $stmt->close();
 
@@ -175,7 +180,7 @@ final class TestPlansController
         if (count($tested) > 10) {
             throw new ConflictException('The test sends visitors to ' . count($tested) . ' versions: a plan covers 2 to 10.');
         }
-        [$first, $end, $recent] = $tests->span($read['clicks_of']($tested), $params);
+        [$first, $end, $recent] = $tests->span($read['clicks_of']($tested), $params, $read['counted_from']);
         $visitors = array_sum(array_column($tested, 'visitors'));
         $conversions = array_sum(array_column($tested, 'conversions'));
         $days = $first === null ? null : max(1.0, ($end - $first) / 86400);
@@ -228,6 +233,7 @@ final class TestPlansController
                 'conversions' => $v['conversions'],
             ], $read['versions']),
             'measured' => [
+                'counted_from' => $read['counted_from'],
                 'first_click_at' => $first,
                 'days' => $days,
                 'baseline_rate' => $measuredRate,

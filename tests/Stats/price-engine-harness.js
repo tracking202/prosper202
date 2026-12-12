@@ -15,10 +15,6 @@ const out = cases.map(({ rows, options }) => {
       vs_previous: p.vsPrev ? { price_change: p.vsPrev.priceUp, buyer_rate_change: p.vsPrev.buyers } : null,
     })),
     verdict: { kind: r.kind, pick: r.pick },
-    more: r.more === null ? null : r.more.factor === null ? { factor: null } : {
-      factor: r.more.factor, more_visitors: r.more.extra, more_visitors_per_price: r.more.perPrice,
-      pick: r.more.pick, more_days: r.more.days,
-    },
     few_sales: r.few,
     uneven: r.uneven,
   };

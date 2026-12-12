@@ -1436,6 +1436,10 @@ the percent changes; `--json` and `--csv` carry every column, and `--fields` pic
 - **Summary**: both sides' exact bounds, lengths and totals go to stderr, and under `--json` to `meta`
   (`split_at`, `window.{source,time_from,time_to}`, `before`/`after` with `time_from`, `time_to`,
   `seconds`, `days`, `rows` and the totals and per-day rates, `sort`, `rows`, `returned`).
+- **Recent days**: a sale is counted on its click's day, so a side that ends in the last 30 days may
+  still be collecting sales, and its conversions and revenue read low until they arrive. Each side's
+  `sales_still_coming` says so, and when the after side is one, `meta.note` and the stderr summary do
+  too. Compare clicks there, or read each day's expected final count with `p202 report late-sales`.
 - The split must fall inside the window with both sides non-empty; that, the window and the sort flags
   are checked before any request.
 
@@ -1500,7 +1504,16 @@ repeats) after margin, payment fees, refunds and a cost per customer, and the
 CPC, cost per customer and CPM per ad platform that keep `--keep-profit-pct`
 of it (30% by default; the "most" figures keep none). Each figure is measured
 from the campaign's clicks, leads and customers in the window, or defaulted,
-and the table's notes and `--json`'s `inputs` say which. The figure flags
+and the table's notes and `--json`'s `inputs` say which. A measured rate is
+read with care: the conversion rate is weighed with the account's other
+campaigns and taken at its 20th percentile, churn (the last 90 days'
+cancellations per subscriber-month, past-due ones still at risk) at its 80th,
+and with fewer than 10 sales no CPC is called under or over its target
+(`too_few_sales`). The order value is the first sale per lead (under the
+subscription model the price, or the average payment), with refunds taken off
+once; later revenue is discounted at 10% a year, repeat orders halve every 12
+months, and a refunded customer buys nothing after. No ad platform's CTR is assumed: the CPM rows
+are for the platforms saved with `--platform`. The figure flags
 override one for this answer only; `campaign economics set` saves them for
 the campaign, and Analyze › Target Bids edits the same record. With no order
 value or no leads to measure, the command fails as a validation error whose

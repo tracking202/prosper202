@@ -7,6 +7,7 @@ namespace Tests\User;
 use PHPUnit\Framework\TestCase;
 use Prosper202\Database\DataSeeder;
 use Prosper202\User\ShownSettings;
+use Tests\Support\ScratchFiles;
 
 /**
  * Personal settings for a user with no 202_users_pref row (J3AW). The install,
@@ -77,8 +78,7 @@ final class AccountPageWithoutPreferencesRowIntegrationTest extends TestCase
             }
         }
         if (self::$sessions !== '' && is_dir(self::$sessions)) {
-            array_map('unlink', glob(self::$sessions . '/sess_*') ?: []);
-            rmdir(self::$sessions);
+            ScratchFiles::removeDirectory(self::$sessions, 'sess_*');
         }
     }
 

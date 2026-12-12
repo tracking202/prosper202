@@ -36,6 +36,11 @@ final class PlanSuggestionTest extends TestCase
             {
                 return ['data' => $this->totals, 'currency' => 'USD'];
             }
+
+            public function lateSales(array $params): array
+            {
+                throw new \LogicException('not read');
+            }
         };
     }
 

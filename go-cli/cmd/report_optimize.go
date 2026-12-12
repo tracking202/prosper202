@@ -1209,9 +1209,13 @@ func init() {
 		"payout_net (sales × payout − total_cost, with --payout) is the command's own.\n\n" +
 		"Each row also says how sure the waste model is that it loses money (sure_over_target, a whole percent to 99, and\n" +
 		"in its reason): the chance its true cost per conversion is above break-even, read from `p202 report waste` for the\n" +
-		"same window, filters, clicks and payout. The odds come from the row's own traffic alone, so a row truly at\n" +
-		"break-even is called 90% sure at most one time in ten. Rows under --min-sure (default 90) aren't listed; a\n" +
-		"stderr note counts them.\n" +
+		"same window, filters, clicks and payout. A row with a few clicks starts out as the breakdown's typical row and\n" +
+		"its own traffic moves it, so it is not called a loser on noise. Rows under --min-sure (default 90) aren't listed;\n" +
+		"a stderr note counts them.\n" +
+		"--min-sure is applied to each row on its own: every row listed is at least that sure, so at most 100 − --min-sure\n" +
+		"percent of the listed rows (10% at the default) are expected to be within break-even, and fewer, since most are\n" +
+		"surer. `p202 report waste` chooses its waste rows together instead: the largest set, surest first, expected to\n" +
+		"hold at most one in ten within the target, which admits some rows under 90% that this list leaves out.\n" +
 		"On a server without the waste report, or a key whose role may not read it, the rows are listed without odds.\n\n" +
 		triageReadNote
 	winners := triageCmd("winners", "Rows to SCALE: profitable, converting keywords/geos; closers come back as CLOSER", true)
@@ -1244,5 +1248,5 @@ func init() {
 	winners.Flags().String("first-touch-model", "", "Attribution model id for the closer check (default: the first active First touch model)")
 	winners.Flags().Bool("no-attribution-check", false, "List classic last-click winners only, without the first-touch closer check")
 	losers.Flags().Int64("min-assists", 1, "A CUT row with at least this many assisted sales comes back as TEST (0 turns the assists rule off)")
-	losers.Flags().Int64("min-sure", 90, "List only rows this % sure to lose money (0 to 99; 0: all)")
+	losers.Flags().Int64("min-sure", 90, "List only rows at least this % sure to lose money (0 to 99; 0: all)")
 }

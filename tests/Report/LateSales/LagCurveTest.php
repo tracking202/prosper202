@@ -101,4 +101,17 @@ final class LagCurveTest extends TestCase
         $this->expectException(\InvalidArgumentException::class);
         LagCurve::preset('days', 10)->blend(0.5, LagCurve::preset('days', 11));
     }
+
+    /** A click counts for the share at the middle of its hour (first two days) or day. */
+    public function testBucketMiddlesAreReadAtTheMiddleOfEachHourThenDay(): void
+    {
+        $curve = LagCurve::preset('days', 30);
+        $middles = $curve->atBucketMiddles();
+        self::assertCount(LagCurve::bucketCount(30), $middles);
+        self::assertSame(48 + 28, count($middles));
+        self::assertEqualsWithDelta($curve->at(0.5 / 24), $middles[0], 1e-12);
+        self::assertEqualsWithDelta($curve->at(47.5 / 24), $middles[47], 1e-12);
+        self::assertEqualsWithDelta($curve->at(2.5), $middles[48], 1e-12);
+        self::assertEqualsWithDelta($curve->at(29.5), $middles[75], 1e-12);
+    }
 }

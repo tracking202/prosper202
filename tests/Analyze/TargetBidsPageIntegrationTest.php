@@ -7,7 +7,9 @@ namespace Tests\Analyze;
 use Api\V3\Controllers\UsersController;
 use PHPUnit\Framework\TestCase;
 use Prosper202\Bids\CampaignEconomics;
+use Prosper202\Bids\Evidence;
 use Prosper202\Database\Connection;
+use Tests\Support\ScratchFiles;
 
 /**
  * Analyze › Target Bids run as the signed-in account against the scratch
@@ -18,6 +20,8 @@ use Prosper202\Database\Connection;
  *
  * The campaign pays 30 a lead and took 1,000 clicks and 20 leads from two
  * sources: 600 clicks and 18 leads at 0.70 a click, and 400 and 2 at 0.20.
+ * A second campaign spent less (100 clicks, 1 lead, 10 of cost), so the
+ * page opens on the first when none is picked.
  *
  * Needs a 202-config.php (connect.php exits without one) and P202_TEST_DB_*.
  *
@@ -34,6 +38,7 @@ final class TargetBidsPageIntegrationTest extends TestCase
 
     private static string $sessions = '';
     private static int $campaign = 0;
+    private static int $smaller = 0;
 
     /** @var list<string>|null 202_version as this class found it, put back after */
     private static ?array $versions = null;
@@ -78,8 +83,7 @@ final class TargetBidsPageIntegrationTest extends TestCase
             self::$db = null;
         }
         if (self::$sessions !== '' && is_dir(self::$sessions)) {
-            array_map('unlink', glob(self::$sessions . '/sess_*') ?: []);
-            rmdir(self::$sessions);
+            ScratchFiles::removeDirectory(self::$sessions, 'sess_*');
         }
     }
 
@@ -121,16 +125,22 @@ final class TargetBidsPageIntegrationTest extends TestCase
         $networks = "INSERT INTO 202_ppc_networks SET user_id = $owner, ppc_network_time = 0, ppc_network_name = ";
         $search = self::insert($networks . "'bidspage search'");
         $social = self::insert($networks . "'bidspage social'");
-        $rows = [[99095101, $search, 600, 18, 900, 420], [99095102, $social, 400, 2, 100, 80]];
-        foreach ($rows as [$click, $network, $clicks, $leads, $income, $cost]) {
+        self::$smaller = self::insert("INSERT INTO 202_aff_campaigns SET user_id = $owner, aff_network_id = 0,"
+            . " aff_campaign_name = 'Trial plan', aff_campaign_url = 'https://shop.example/trial',"
+            . ' aff_campaign_payout = 30, aff_campaign_foreign_payout = 0, aff_campaign_time = 0');
+        $rows = [
+            [99095101, $search, 600, 18, 900, 420, self::$campaign],
+            [99095102, $social, 400, 2, 100, 80, self::$campaign],
+            [99095103, $search, 100, 1, 30, 10, self::$smaller],
+        ];
+        foreach ($rows as [$click, $network, $clicks, $leads, $income, $cost, $campaign]) {
             $at = time() - 3600;
             self::q("INSERT INTO 202_dataengine SET user_id = $owner, click_id = $click,"
                 . " click_time = $at"
-                . ', aff_campaign_id = ' . self::$campaign . ", ppc_network_id = $network, country_id = 0,"
+                . ", aff_campaign_id = $campaign, ppc_network_id = $network, country_id = 0,"
                 . ' ppc_account_id = 0, landing_page_id = 0, keyword_id = 0, ip_id = 0, click_referer_site_url_id = 0,'
                 . " device_id = 0, click_filtered = 0, click_bot = 0, click_lead = $leads, payout = 0,"
                 . " clicks = $clicks, click_out = $clicks, leads = $leads, income = $income, cost = $cost");
-            $campaign = self::$campaign;
             self::q("INSERT INTO 202_conversion_logs SET user_id = $owner, click_id = $click, campaign_id = $campaign,
                 click_time = $at, conv_time = $at, click_payout = $income, time_difference = '',
                 user_agent = '', pixel_type = 0, currency = 'USD', dedupe_key = 'bids-page:$click'");
@@ -227,13 +237,31 @@ final class TargetBidsPageIntegrationTest extends TestCase
     {
         $html = self::page(['aff_campaign_id' => (string) self::$campaign]);
 
-        self::assertSame('$0.70', self::tile($html, 'Target CPC'));
+        // 20 leads in 1,000 clicks, taken at the 20th percentile of its
+        // posterior (the other campaign's 1 sale is too few to lean on).
+        $rate = Evidence::conversionRate(20, 1000, null, null)['lower'];
+        self::assertSame('$' . number_format(35 * $rate, 2), self::tile($html, 'Target CPC'));
+        self::assertSame('$0.58', self::tile($html, 'Target CPC'), 'not the 0.70 the raw 2% gave');
         self::assertSame('$35.00', self::tile($html, 'Target cost per customer'));
-        self::assertMatchesRegularExpression('~id="bids-platforms".*Google Search.*\$0\.70.*\$1\.00~s', $html);
+        self::assertStringContainsString('No ad platforms given', $html, 'no CTR is made up for a platform');
+        self::assertStringNotContainsString('Google Search', $html);
+        self::assertMatchesRegularExpression('~id="bids-sources".*Too few sales to judge~s', $html, 'social: 2 sales');
         self::assertMatchesRegularExpression('~id="bids-sources".*bidspage search.*bidspage social~s', $html);
         self::assertStringContainsString('id="bids-drivers"', $html);
         self::assertStringContainsString('name="token" value="p202pagerunnertoken"', $html);
         self::assertStringContainsString('Save for this campaign', $html, 'the account may change Setup');
+    }
+
+    public function testWithNoCampaignPickedThePageOpensOnTheOneThatSpentMost(): void
+    {
+        $html = self::page();
+
+        self::assertSame('$0.58', self::tile($html, 'Target CPC'));
+        self::assertStringContainsString('Showing the campaign with the most spend in this range', $html);
+        self::assertMatchesRegularExpression(
+            '~<option value="' . self::$campaign . '" selected>Starter plan</option>~',
+            $html
+        );
     }
 
     public function testATryShowsTheFiguresAndSavesNothing(): void
@@ -241,8 +269,8 @@ final class TargetBidsPageIntegrationTest extends TestCase
         $html = self::page([], self::figures(['act' => 'try']));
 
         self::assertStringContainsString('These bids use the figures you tried. Nothing was saved.', $html);
-        self::assertSame('$4.79', self::tile($html, 'Target CPC'));
-        self::assertSame('6.4 mo', self::tile($html, 'Payback at target'));
+        self::assertSame('$3.84', self::tile($html, 'Target CPC'));
+        self::assertSame('6.3 mo', self::tile($html, 'Payback at target'));
         self::assertNull($this->saved());
     }
 
@@ -260,7 +288,7 @@ final class TargetBidsPageIntegrationTest extends TestCase
             $saved
         );
         $html = self::page(['aff_campaign_id' => (string) self::$campaign, 'saved' => '1']);
-        self::assertSame('$4.79', self::tile($html, 'Target CPC'), 'the saved figures give the bids');
+        self::assertSame('$3.84', self::tile($html, 'Target CPC'), 'the saved figures give the bids');
     }
 
     public function testAPostWithoutTheSessionsTokenChangesNothing(): void
@@ -332,14 +360,15 @@ final class TargetBidsPageIntegrationTest extends TestCase
     {
         $trial = self::figures(['act' => 'try', 'order_value' => '100', 'fixed_cost_per_customer' => '10']);
         $usd = self::page([], $trial);
-        self::assertSame('$9.64', self::tile($usd, 'Target CPC'));
+        // The campaign's measured click-to-sale rate, read at its cautious quantile.
+        self::assertSame('$7.73', self::tile($usd, 'Target CPC'));
         self::assertStringContainsString('These bids use the figures you tried.', $usd);
 
         self::changeCurrency('EUR');
         $stale = self::page([], $trial);
         self::assertStringContainsString('The account currency changed.', $stale);
         self::assertStringNotContainsString('These bids use the figures you tried.', $stale);
-        self::assertStringNotContainsString('€9.64', $stale);
+        self::assertStringNotContainsString('€7.73', $stale);
 
         $staleCpc = self::page([], array_replace($trial, [
             'order_value' => '',
@@ -354,7 +383,7 @@ final class TargetBidsPageIntegrationTest extends TestCase
             'order_value' => '85',
             'fixed_cost_per_customer' => '8',
         ]));
-        self::assertSame('€8.20', self::tile($fresh, 'Target CPC'));
+        self::assertSame('€6.57', self::tile($fresh, 'Target CPC'));
         self::assertStringContainsString('These bids use the figures you tried.', $fresh);
         self::assertNull($this->saved());
     }

@@ -130,6 +130,7 @@ template_top('Check Links');
                     <i class="bi bi-link-45deg p202-empty__icon"></i>
                     <strong class="p202-empty__title">Nothing checked yet</strong>
                     <div>Paste a link and press Check links. You get each problem in plain words, and the link with every fix made.</div>
+                    <div class="mt-2">To check every link you have made, press Check these links under the list in <a href="<?php echo p202_setup_e($base . 'tracking202/setup/get_trackers.php'); ?>">Setup › Get Links</a>.</div>
                 </div>
             </div>
         </section>

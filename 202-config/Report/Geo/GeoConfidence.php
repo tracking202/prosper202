@@ -52,9 +52,9 @@ use Prosper202\Statistics\GammaPoisson;
  *    estimate or range, as they rest on that value), is judged at the
  *    higher of its own sale value and the account's (a pull back or
  *    exclusion then holds even if its few sales are worth what they
- *    seemed), and counts in the account's default target and average sale
- *    value at that average, not at its own. A location past VALUE_SALES
- *    with one large sale among them still counts at its own value;
+ *    seemed), and counts in the account's average sale value at that
+ *    average, not at its own. A location past VALUE_SALES with one large
+ *    sale among them still counts at its own value;
  *  - a location is scaled or pulled back only when 80% sure it beats or
  *    misses the target by EDGE, not merely at all (chance_beats_target
  *    stays the chance of beating it at all, so a keep can show 80% or
@@ -62,7 +62,19 @@ use Prosper202\Statistics\GammaPoisson;
  *  - a bid change is sized by breakEvenChange(), not by how far the
  *    location beats or misses the target;
  *  - under roas the doubt in a location's sale value widens its chance and
- *    range (SALE_VALUE_CV2), where the model held the value to a point.
+ *    range (SALE_VALUE_CV2), where the model held the value to a point;
+ *  - with no target set and income in the locations, the target is
+ *    break-even (income over sales under cpa, 1 under roas), not the
+ *    account's average, which in an account earning more than it spends
+ *    pulled back locations that make money; with no income it is the
+ *    account's own;
+ *  - where every location names a parent (a city its country), each is
+ *    shrunk toward its parent's rate, left out of it, and each parent toward
+ *    the account's (nestedPriors()), not every location toward the account;
+ *  - sales and cost are divided by the dispersion it is handed
+ *    (quasi-Poisson; GeoInputs::dispersion() measures it from the days), so
+ *    sales that vary more than Poisson from day to day are not read as
+ *    surer than they are.
  *
  * Pure arithmetic with no I/O.
  */
@@ -202,13 +214,21 @@ final class GeoConfidence
      * account's and the account's own target are then per unit of cost
      * whose sales are in, and `sales_to_come` is its estimate of the rest.
      *
-     * @param list<array{key: string, cost: float, sales: float, income: float, arrived?: float}> $locations
+     * A location may carry `parent`, its country: when every location
+     * does, each is shrunk toward its country's rate (the country's own
+     * shrunk toward the account's, its own sales left out) in place of the
+     * account's (nestedPriors()).
+     *
+     * @param list<array{key: string, cost: float, sales: float, income: float, arrived?: float, parent?: string}> $locations
      * @param string $metric cpa (cost per sale) or roas (income per unit of cost)
      * @param ?float $target the cost per sale or return to beat; when null
-     *   the account's own, or break-even (income pays the cost: a cost per
-     *   sale of the average sale value, a return of 1) where the account's
-     *   income is below its cost (model.target_basis says which)
+     *   break-even where the account has income (income pays the cost: a
+     *   cost per sale of the average sale value, a return of 1), else the
+     *   account's own cost per sale (model.target_basis says which)
      * @param float $maxIncrease the largest bid increase, 0.1 = +10%
+     * @param float $dispersion how much more a location's sales vary than
+     *   Poisson (quasi-Poisson, at least 1): its sales and cost count as
+     *   that many times fewer (GeoInputs::dispersion() reads it)
      * @return array{
      *     model: array<string, mixed>,
      *     rows: array<string, array<string, mixed>>,
@@ -216,8 +236,11 @@ final class GeoConfidence
      * } rows keyed by the location's key, in sort order
      * @throws GeoConfidenceException when the locations cannot be judged
      */
-    public static function judge(array $locations, string $metric, ?float $target, float $maxIncrease): array
+    public static function judge(array $locations, string $metric, ?float $target, float $maxIncrease, float $dispersion = 1.0): array
     {
+        if (!is_finite($dispersion) || $dispersion < 1.0) {
+            throw new \InvalidArgumentException("The dispersion must be 1 or more; got $dispersion");
+        }
         $paid = $noCost = [];
         $sales = $observedIncome = 0.0;
         foreach ($locations as $l) {
@@ -243,7 +266,7 @@ final class GeoConfidence
                 . ' costs: record cost (Update › CPC or the spend ledger) or pick another window.');
         }
         try {
-            $judged = self::run($paid, $metric, $target, $maxIncrease, true);
+            $judged = self::run($paid, $metric, $target, $maxIncrease, true, $dispersion);
         } catch (GeoConfidenceException $e) {
             throw $e;
         } catch (\RuntimeException $e) {
@@ -319,7 +342,7 @@ final class GeoConfidence
      */
     public static function model(array $locations, string $metric, ?float $target, float $maxIncrease): array
     {
-        return self::run($locations, $metric, $target, $maxIncrease, false);
+        return self::run($locations, $metric, $target, $maxIncrease, false, 1.0);
     }
 
     /**
@@ -338,7 +361,8 @@ final class GeoConfidence
         string $metric,
         ?float $target,
         float $maxIncrease,
-        bool $floors
+        bool $floors,
+        float $phi
     ): array {
         if (!in_array($metric, self::METRICS, true)) {
             throw new \InvalidArgumentException("No metric named $metric");
@@ -387,50 +411,46 @@ final class GeoConfidence
         $accountCpa = $exposed / $sales;
         $accountRoas = $value / $exposed;
         $aov = $value / $sales;
-        $targetRoas = $accountRoas;
         if ($floors && $valueSales > 0.0 && $valueIncome > 0.0) {
-            // The sale value of the locations with enough sales to have one;
-            // the rest count at it, cost and sales kept.
+            // The sale value of the locations with enough sales to have one.
             $aov = $valueIncome / $valueSales;
-            $targetRoas = 0.0;
-            foreach ($locations as $l) {
-                $mature = $l['sales'] >= self::VALUE_SALES;
-                $targetRoas += $mature ? $l['income'] : $l['sales'] * $aov;
-            }
-            $targetRoas /= $exposed;
         }
         $targetSet = $target !== null;
         $targetBasis = $targetSet ? 'set' : 'account';
-        $target ??= $metric === 'cpa' ? $accountCpa : $targetRoas;
-        // judge(): an account whose income is below its cost would have its
-        // locations scaled while they lose money, so its target is break-even,
-        // where income pays the cost. It stays put as spend moves.
+        $target ??= $metric === 'cpa' ? $accountCpa : $accountRoas;
+        // judge(): with income, a location is worth more spend while it
+        // earns more than it costs, so with no target set the bar is
+        // break-even, not the account's average, which in an account that
+        // earns more than it spends would pull back locations that make
+        // money. It stays put as spend moves.
         if ($floors && !$targetSet && $value > 0.0) {
-            $breakEven = $metric === 'cpa' ? $value / $sales : 1.0;
-            if ($metric === 'cpa' ? $target > $breakEven : $target < $breakEven) {
-                $target = $breakEven;
-                $targetBasis = 'break_even';
-            }
+            $target = $metric === 'cpa' ? $value / $sales : 1.0;
+            $targetBasis = 'break_even';
         }
         $fixedTarget = $targetBasis !== 'account';
 
-        $items = array_map(static fn (array $l): array => ['C' => (float) $l['sales'], 'E' => $exposure[$l['key']] * $rate], $locations);
-        $a0 = 1.0 / (1.0 / self::strength($items) + 1.0 / $sales);
+        // judge(): sales that vary $phi times more than Poisson count as
+        // $phi times fewer, on as many times less cost (quasi-Poisson).
+        $items = array_map(static fn (array $l): array => ['C' => $l['sales'] / $phi, 'E' => $exposure[$l['key']] * $rate / $phi], $locations);
+        $a0 = 1.0 / (1.0 / self::strength($items) + $phi / $sales);
         if ($floors) {
             $a0 = max(self::MIN_PRIOR_SALES, $a0);
         }
+        $nested = $floors ? self::nestedPriors($locations, $exposure, $rate, $sales, $phi) : null;
         $young = $floors && $sales < self::MIN_ACCOUNT_SALES;
         // The prior the account would have once location $key spent x more
-        // with no sale, for stop_at; null where that pass is too dear.
-        $priorAt = static fn (string $key): ?\Closure => count($locations) > self::EXACT_PRIOR_LOCATIONS ? null
-            : static function (float $x) use ($locations, $exposure, $key, $sales, $exposed): float {
+        // with no sale, for stop_at; null where that pass is too dear, or
+        // where each location's prior is its country's, which its own spend
+        // does not move.
+        $priorAt = static fn (string $key): ?\Closure => $nested !== null || count($locations) > self::EXACT_PRIOR_LOCATIONS ? null
+            : static function (float $x) use ($locations, $exposure, $key, $sales, $exposed, $phi): float {
                 $rate = $sales / ($exposed + $x);
                 $moved = array_map(static fn (array $l): array => [
-                    'C' => (float) $l['sales'],
-                    'E' => ($exposure[$l['key']] + ($l['key'] === $key ? $x : 0.0)) * $rate,
+                    'C' => $l['sales'] / $phi,
+                    'E' => ($exposure[$l['key']] + ($l['key'] === $key ? $x : 0.0)) * $rate / $phi,
                 ], $locations);
 
-                return max(self::MIN_PRIOR_SALES, 1.0 / (1.0 / self::strength($moved) + 1.0 / $sales));
+                return max(self::MIN_PRIOR_SALES, 1.0 / (1.0 / self::strength($moved) + $phi / $sales));
             };
 
         $rows = [];
@@ -441,8 +461,9 @@ final class GeoConfidence
             $e = $exposure[$l['key']];
             $c = (float) $l['sales'];
             $v = (float) $l['income'];
-            $a = $c + $a0;
-            $b = $e + $a0 / $rate;
+            $prior = $nested[$l['key']] ?? ['a0' => $a0, 'rate' => $rate];
+            $a = $c / $phi + $prior['a0'];
+            $b = $e / $phi + $prior['a0'] / $prior['rate'];
             $locRate = $a / $b;
             $locAov = $metric === 'roas' ? ($v + self::VALUE_PRIOR_SALES * $aov) / ($c + self::VALUE_PRIOR_SALES) : $aov;
             $fewSales = $floors && $metric === 'roas' && $c < self::VALUE_SALES;
@@ -511,7 +532,8 @@ final class GeoConfidence
             }
 
             [$stopAt, $callAt, $callToward] = $floors && !$young && !$heldBack && ($class === 'keep' || $class === 'early')
-                ? self::testSpend($c, $s, $e, $a0, $need, $exposed, $sales, $fixedTarget, $metric === 'roas', $priorAt($l['key']))
+                ? self::testSpend($c, $s, $e, $prior['a0'], $need, $exposed, $sales, $fixedTarget, $metric === 'roas',
+                    $priorAt($l['key']), $phi, $nested === null ? null : $prior['rate'])
                 : [null, null, null];
 
             $rows[$l['key']] = [
@@ -558,6 +580,8 @@ final class GeoConfidence
                 'sales_per_cost' => $rate,
                 'average_sale_value' => $aov,
                 'prior_sales' => $a0,
+                'shrunk_toward' => $nested === null ? 'account' : 'country',
+                'dispersion' => $phi,
                 'max_increase' => $maxIncrease,
                 'min_account_sales' => $floors ? self::MIN_ACCOUNT_SALES : null,
                 'account_sales' => $sales,
@@ -566,7 +590,7 @@ final class GeoConfidence
             ],
             'rows' => $rows,
             'totals' => self::totals($rows, $locations)
-                + ['move_to_scale' => $floors ? self::moveToScale($rows, $locations, $winners, $a0, $rate, $aov, $metric) : null],
+                + ['move_to_scale' => $floors ? self::moveToScale($rows, $locations, $winners, $a0, $rate, $aov, $metric, $phi) : null],
         ];
     }
 
@@ -647,16 +671,18 @@ final class GeoConfidence
         float $sales,
         bool $targetSet,
         bool $valueDoubt,
-        ?\Closure $priorAt
+        ?\Closure $priorAt,
+        float $phi,
+        ?float $priorRate
     ): array {
-        $a = $c + $a0;
-        $b = $s + $a0 * $spend / $sales;
+        $a = $c / $phi + $a0;
+        $b = $s / $phi + $a0 / ($priorRate ?? $sales / $spend);
         $cap = self::MAX_TEST_ACCOUNTS * $spend;
-        $at = static function (float $p, float $x, ?float $prior = null) use ($c, $s, $a0, $need, $spend, $sales, $targetSet, $valueDoubt): array {
+        $at = static function (float $p, float $x, ?float $prior = null) use ($c, $s, $a0, $need, $spend, $sales, $targetSet, $valueDoubt, $phi, $priorRate): array {
             $prior ??= $a0;
-            $rate = ($sales + $p * $x) / ($spend + $x);
-            $shape = $c + $p * $x + $prior;
-            $scale = $s + $x + $prior / $rate;
+            $rate = $priorRate ?? ($sales + $p * $x) / ($spend + $x);
+            $shape = ($c + $p * $x) / $phi + $prior;
+            $scale = ($s + $x) / $phi + $prior / $rate;
             if ($valueDoubt) {
                 $wide = 1.0 / (1.0 / $shape + self::SALE_VALUE_CV2 / ($c + $p * $x + self::VALUE_PRIOR_SALES));
                 $scale *= $wide / $shape;
@@ -761,7 +787,8 @@ final class GeoConfidence
         float $a0,
         float $rate,
         float $aov,
-        string $metric
+        string $metric,
+        float $phi
     ): ?array {
         $moved = ['cost' => 0.0, 'sales' => 0.0, 'to_come' => 0.0, 'income' => 0.0, 'income_to_come' => 0.0];
         foreach ($locations as $l) {
@@ -777,8 +804,8 @@ final class GeoConfidence
         if (!($winners['cost'] > 0.0) || !($moved['cost'] > 0.0)) {
             return null;
         }
-        $a = $winners['sales'] + $a0;
-        $b = $winners['exposure'] + $a0 / $rate;
+        $a = $winners['sales'] / $phi + $a0;
+        $b = $winners['exposure'] / $phi + $a0 / $rate;
         $value = $metric === 'roas'
             ? ($winners['income'] + self::VALUE_PRIOR_SALES * $aov) / ($winners['sales'] + self::VALUE_PRIOR_SALES)
             : null;
@@ -819,6 +846,53 @@ final class GeoConfidence
         }
 
         return ($lo + $hi) / 2.0;
+    }
+
+    /**
+     * judge(): each location's prior when every location names its country
+     * (`parent`): its country's rate, that country's sales and cost less
+     * the location's own shrunk toward the account's rate (prior strength
+     * fitted over the countries as strength() fits locations), and a
+     * strength fitted over the locations against those rates, less sure by
+     * the country rate's own doubt (its shape). Leaving the location's own
+     * sales out of its country's keeps them from counting twice, so a
+     * country's only city leans on the account, as if it had no country.
+     * Null when any location names none. In units of $phi.
+     *
+     * @param list<array{key: string, cost: float, sales: float, income: float, parent?: string}> $locations
+     * @param array<string, float> $exposure
+     * @return ?array<string, array{a0: float, rate: float}>
+     */
+    private static function nestedPriors(array $locations, array $exposure, float $rate, float $sales, float $phi): ?array
+    {
+        $countries = [];
+        foreach ($locations as $l) {
+            if (!isset($l['parent']) || !is_string($l['parent']) || $l['parent'] === '') {
+                return null;
+            }
+            $countries[$l['parent']] ??= ['C' => 0.0, 'E' => 0.0];
+            $countries[$l['parent']]['C'] += $l['sales'] / $phi;
+            $countries[$l['parent']]['E'] += $exposure[$l['key']] / $phi;
+        }
+        $top = array_map(static fn (array $g): array => ['C' => $g['C'], 'E' => $g['E'] * $rate], array_values($countries));
+        $aTop = max(self::MIN_PRIOR_SALES, 1.0 / (1.0 / self::strength($top) + $phi / $sales));
+
+        $centres = $items = [];
+        foreach ($locations as $l) {
+            $g = $countries[$l['parent']];
+            $c = $l['sales'] / $phi;
+            $e = $exposure[$l['key']] / $phi;
+            $shape = max(0.0, $g['C'] - $c) + $aTop;
+            $centre = $shape / (max(0.0, $g['E'] - $e) + $aTop / $rate);
+            $centres[$l['key']] = [$shape, $centre];
+            $items[] = ['C' => $c, 'E' => $e * $centre];
+        }
+        $strength = self::strength($items);
+
+        return array_map(static fn (array $sc): array => [
+            'a0' => max(self::MIN_PRIOR_SALES, 1.0 / (1.0 / $strength + 1.0 / $sc[0])),
+            'rate' => $sc[1],
+        ], $centres);
     }
 
     /**

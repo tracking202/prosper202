@@ -9,7 +9,9 @@ use Prosper202\Alerts\AccountActivity;
 use Prosper202\Alerts\AlertKind;
 use Prosper202\Alerts\AlertRun;
 use Prosper202\Alerts\AlertSettings;
+use Prosper202\Alerts\ClickIdShare;
 use Prosper202\Alerts\ClickIdsMissingDetector;
+use Prosper202\Alerts\MysqlAlertStore;
 use Prosper202\Click\ClickRecordBuilder;
 use Prosper202\Click\MysqlClickRepository;
 use Prosper202\Database\Connection;
@@ -17,9 +19,11 @@ use Tests\Report\ScratchReportDatabase;
 
 /**
  * The missing click id alert read from clicks the click writer recorded: a
- * traffic source whose clicks carried gclid and stopped is alerted; one that
- * never carried an id, one still carrying it, filtered clicks and another
- * account's clicks are not.
+ * traffic source whose clicks carried gclid at these hours on the days
+ * before and stopped is alerted; one that never carried an id, one still
+ * carrying it, filtered clicks and another account's clicks are not. The
+ * incident it opens is kept until the source is clear again, so it is told
+ * once (ClickIdShareSimulationTest runs the decision over simulated weeks).
  *
  * @group integration
  */
@@ -81,6 +85,7 @@ final class ClickIdsMissingIntegrationTest extends TestCase
 
     private static function clearClicks(): void
     {
+        self::q('DELETE FROM 202_alert_state WHERE user_id IN (' . self::OWNER . ', ' . self::OTHER . ')');
         foreach (self::TABLES as $table) {
             self::q(
                 "DELETE FROM $table WHERE click_id BETWEEN " . self::FIRST_CLICK . ' AND ' . (self::FIRST_CLICK + 9999)
@@ -129,17 +134,56 @@ final class ClickIdsMissingIntegrationTest extends TestCase
         );
     }
 
-    /** The usual day: both owner sources and the other account's, Google's with gclid. */
-    private static function usualDay(): void
+    /** The alert run's record of an alert sent. */
+    private static function sent(\Prosper202\Alerts\Alert $alert): void
     {
-        self::clicks(self::OWNER, self::ID, 60, 26 * 3600, 4 * 3600, true);
-        self::clicks(self::OWNER, self::ID + 1, 60, 26 * 3600, 4 * 3600, false);
-        self::clicks(self::OTHER, self::ID + 2, 60, 26 * 3600, 4 * 3600, true);
+        (new MysqlAlertStore(new Connection(self::requireScratch())))->recordAttempt($alert, true, 1, self::$now);
     }
 
-    public function testASourceWhoseClicksStoppedCarryingTheirIdIsAlerted(): void
+    /** @return array<string, int> the open incidents' rows: "source:kind" => the hour each opened */
+    private static function openRows(int $user): array
     {
-        self::usualDay();
+        $rows = [];
+        $result = self::requireScratch()->query(
+            "SELECT aff_campaign_id, alert_kind, incident_key FROM 202_alert_state WHERE user_id = $user"
+            . " AND alert_kind LIKE 'click\\_ids\\_missing.%'"
+        );
+        self::assertNotFalse($result);
+        foreach ($result->fetch_all(MYSQLI_ASSOC) as $row) {
+            $rows[$row['aff_campaign_id'] . ':' . $row['alert_kind']] = (int) $row['incident_key'];
+        }
+
+        return $rows;
+    }
+
+    /**
+     * $perDay clicks on each of $days days before, in the 6 hours ending at
+     * this time of day and the $later hours after it.
+     */
+    private static function daysBefore(
+        int $user,
+        int $account,
+        int $perDay,
+        bool $gclid,
+        int $days = 3,
+        int $later = 0
+    ): void {
+        for ($day = 1; $day <= $days; $day++) {
+            self::clicks($user, $account, $perDay, $day * 86400 + 5 * 3600, $day * 86400 - $later * 3600 + 60, $gclid);
+        }
+    }
+
+    /** The usual days: both owner sources and the other account's, Google's with gclid. */
+    private static function usualDays(): void
+    {
+        self::daysBefore(self::OWNER, self::ID, 20, true);
+        self::daysBefore(self::OWNER, self::ID + 1, 20, false);
+        self::daysBefore(self::OTHER, self::ID + 2, 20, true);
+    }
+
+    public function testASourceWhoseClicksStoppedCarryingTheirIdIsAlertedOncePerIncident(): void
+    {
+        self::usualDays();
         self::clicks(self::OWNER, self::ID, 25, 2 * 3600, 60, false);      // auto-tagging off
         self::clicks(self::OWNER, self::ID + 1, 25, 2 * 3600, 60, false);  // never carried one
         self::clicks(self::OTHER, self::ID + 2, 25, 2 * 3600, 60, true);   // theirs still carries it
@@ -147,47 +191,80 @@ final class ClickIdsMissingIntegrationTest extends TestCase
         $alerts = self::detect(self::OWNER);
         self::assertCount(1, $alerts);
         $alert = $alerts[0];
+        $hour = intdiv(self::$now, 3600);
         self::assertSame(AlertKind::ClickIdsMissing, $alert->kind);
         self::assertSame(0, $alert->campaignId, 'about the account, not a campaign');
-        self::assertSame(intdiv(self::$now, 86400), $alert->incidentKey, 'once a day while it lasts');
+        self::assertSame($hour, $alert->incidentKey, 'the hour the incident opened');
         self::assertStringStartsWith(
             'Clicks from one traffic source stopped carrying the ad platform\'s click ID.',
             $alert->message
         );
-        self::assertStringContainsString(
-            'Google Ads (gclid, gbraid or wbraid): 0% of 25 clicks in the last 3 hours, against 100% in the 24 hours '
-            . 'before',
+        self::assertMatchesRegularExpression(
+            '/Google Ads \(gclid, gbraid or wbraid\): 0% of \d+ clicks in the last (hour|\d hours), against a usual'
+            . ' 100% at these hours over the 7 days before/',
             $alert->message
         );
         self::assertStringContainsString('Setup › Check Links', $alert->message);
-        self::assertSame([[
-            'ppc_network_id' => self::ID,
-            'traffic_source' => 'Google Ads',
-            'platform' => 'Google Ads',
-            'click_ids' => ['gclid', 'gbraid', 'wbraid'],
-            'clicks' => 25,
-            'clicks_with_id' => 0,
-            'share_with_id' => 0,
-            'usual_share_with_id' => 1,
-        ]], json_decode((string) $alert->facts['sources'], true, 8, JSON_THROW_ON_ERROR));
+        $sources = json_decode((string) $alert->facts['sources'], true, 8, JSON_THROW_ON_ERROR);
+        self::assertCount(1, $sources);
+        self::assertSame(self::ID, $sources[0]['ppc_network_id']);
+        self::assertSame('Google Ads', $sources[0]['traffic_source']);
+        self::assertSame(['gclid', 'gbraid', 'wbraid'], $sources[0]['click_ids']);
+        self::assertSame(0, $sources[0]['clicks_with_id']);
+        self::assertEquals(1, $sources[0]['usual_share_with_id']);
+        self::assertLessThan(ClickIdShare::ALPHA, $sources[0]['p_value']);
+        self::assertSame($hour * 3600, $sources[0]['since']);
+        self::assertSame([self::ID . ':click_ids_missing.google' => $hour], self::openRows(self::OWNER));
 
         self::assertSame([], self::detect(self::OTHER), 'the other account\'s source still carries its ids');
+        self::assertSame([], self::openRows(self::OTHER));
+
+        // An hour later, still without: the same incident, which the run does not send again.
+        self::sent($alert);
+        self::$now += 3600;
+        self::clicks(self::OWNER, self::ID, 25, 3600, 60, false);
+        $again = self::detect(self::OWNER);
+        self::assertCount(1, $again);
+        self::assertSame($hour, $again[0]->incidentKey);
+    }
+
+    public function testARecoveredSourceClosesItsIncidentAndAnotherDropIsANewOne(): void
+    {
+        self::daysBefore(self::OWNER, self::ID, 40, true, 3, 4);  // the hours this test moves through
+        self::clicks(self::OWNER, self::ID, 25, 2 * 3600, 60, false);
+        $first = self::detect(self::OWNER);
+        self::assertCount(1, $first);
+        self::sent($first[0]);
+
+        // Fixed: the last hour carries gclid again.
+        self::$now += 3600;
+        self::clicks(self::OWNER, self::ID, 25, 3600, 60, true);
+        self::assertSame([], self::detect(self::OWNER));
+        self::assertSame([], self::openRows(self::OWNER), 'clear closes it');
+
+        // Broken again two hours later: told again, under the new hour.
+        self::$now += 2 * 3600;
+        self::clicks(self::OWNER, self::ID, 25, 3600, 60, false);
+        $second = self::detect(self::OWNER);
+        self::assertCount(1, $second);
+        self::assertSame(intdiv(self::$now, 3600), $second[0]->incidentKey);
+        self::assertNotSame($first[0]->incidentKey, $second[0]->incidentKey);
     }
 
     public function testASourceStillCarryingItsIdIsNotAlerted(): void
     {
-        self::usualDay();
+        self::usualDays();
         self::clicks(self::OWNER, self::ID, 25, 2 * 3600, 60, true);
         self::assertSame([], self::detect(self::OWNER));
 
-        // The same hours with half of them without: at the threshold, alerted.
+        // Half of them without: at the threshold, not beyond chance below it.
         self::clicks(self::OWNER, self::ID, 25, 2 * 3600, 60, false);
-        self::assertCount(1, self::detect(self::OWNER), 'half the usual share is a drop');
+        self::assertSame([], self::detect(self::OWNER), 'half the usual share is not a drop below half');
     }
 
     public function testFilteredClicksAreNotCounted(): void
     {
-        self::usualDay();
+        self::usualDays();
         self::clicks(self::OWNER, self::ID, 25, 2 * 3600, 60, true);
         self::clicks(self::OWNER, self::ID, 200, 2 * 3600, 60, false, 1); // bots, with no gclid
         self::assertSame([], self::detect(self::OWNER));
@@ -195,32 +272,27 @@ final class ClickIdsMissingIntegrationTest extends TestCase
 
     public function testAClickNamingAnotherAccountsTrafficSourceIsNotGroupedUnderIt(): void
     {
-        self::clicks(self::OWNER, self::ID + 2, 60, 26 * 3600, 4 * 3600, true);
+        self::daysBefore(self::OWNER, self::ID + 2, 20, true);
         self::clicks(self::OWNER, self::ID + 2, 25, 2 * 3600, 60, false);
         self::assertSame([], self::detect(self::OWNER));
     }
 
     public function testTooFewRecentClicksSayNothing(): void
     {
-        self::usualDay();
-        self::clicks(self::OWNER, self::ID, ClickIdsMissingDetector::MIN_RECENT_CLICKS - 1, 2 * 3600, 60, false);
+        self::usualDays();
+        // Binomial(n, 0.5) gives n zeros with chance 0.5^n; 0.5^13 is above the
+        // per-test level of 0.001 / 12, 0.5^14 below it.
+        self::clicks(self::OWNER, self::ID, 13, 2 * 3600, 60, false);
         self::assertSame([], self::detect(self::OWNER));
         self::clicks(self::OWNER, self::ID, 1, 30, 30, false);
-        self::assertCount(1, self::detect(self::OWNER), 'at the minimum it does');
+        self::assertCount(1, self::detect(self::OWNER), 'one more is beyond chance');
     }
 
     public function testAThinBaselineSaysNothing(): void
     {
-        self::clicks(
-            self::OWNER,
-            self::ID,
-            ClickIdsMissingDetector::MIN_BASELINE_CLICKS - 1,
-            26 * 3600,
-            4 * 3600,
-            true
-        );
+        self::daysBefore(self::OWNER, self::ID, 30, true, 1);
         self::clicks(self::OWNER, self::ID, 25, 2 * 3600, 60, false);
-        self::assertSame([], self::detect(self::OWNER));
+        self::assertSame([], self::detect(self::OWNER), 'one day before is too few');
     }
 
     public function testItIsAmongTheDetectorsTheHourlyRunUsesAndRunsLast(): void

@@ -274,3 +274,41 @@ func TestPacingABudgetSpentExactlyIsNotOver(t *testing.T) {
 		}
 	}
 }
+
+// The month so far counts the sales still to come and the unfinished days at their expected spend, and a
+// first look with no budget names last month's spend as one to try.
+func TestPacingCountsSalesStillToComeAndOffersLastMonth(t *testing.T) {
+	a, err := parsePacing([]byte(`{"data":{"currency":"USD","tracked":true,"budget":null,"month":{"month":"2026-12","days_done":9,"days_left":22},` +
+		`"last_month":{"month":"2026-11","spend":30531.36,"usable":true},` +
+		`"so_far":{"spend":8000,"spend_expected":8264.52,"conversions":337,"conversions_to_come":10.8,"conversions_expected":347.8,"cpa":23.76},` +
+		`"forecast":{"spend":{"low":1,"mid":2,"high":3},"conversions":{"low":1,"mid":2,"high":3},"cpa":24}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := a.figureRows()
+	if rows[0]["so_far"] != "8264.52 USD" || rows[1]["so_far"] != "348" {
+		t.Errorf("so far: spend %v, conversions %v", rows[0]["so_far"], rows[1]["so_far"])
+	}
+	got := strings.Join(a.lines(false), "\n")
+	for _, want := range []string{
+		"Conversions so far: 337 in, about 11 still to come on this month's clicks.",
+		"No --budget given. Last month (2026-11) spent 30531.36 USD: `--budget 30531.36` plans against that.",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("lines do not say %q:\n%s", want, got)
+		}
+	}
+
+	// A server from before these fields answers with what it has.
+	old, err := parsePacing([]byte(`{"data":{"currency":"USD","tracked":true,"budget":60000,"so_far":{"spend":8000,"conversions":337}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows = old.figureRows()
+	if rows[0]["so_far"] != "8000.00 USD" || rows[1]["so_far"] != "337" {
+		t.Errorf("an older answer: spend %v, conversions %v", rows[0]["so_far"], rows[1]["so_far"])
+	}
+	if strings.Contains(strings.Join(old.lines(false), "\n"), "Last month") {
+		t.Error("with a budget, last month is not offered")
+	}
+}

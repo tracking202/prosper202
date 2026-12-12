@@ -4,37 +4,48 @@ declare(strict_types=1);
 
 namespace Prosper202\Report\Waste;
 
-use Prosper202\Statistics\GammaPoisson;
+use Prosper202\Statistics\RatePrior;
 
 /**
- * The odds that each row of a breakdown is losing money, and what to do
- * about the ones that surely are.
+ * The odds that each row of a breakdown is losing money, the money it is
+ * expected to waste, and what to do about the rows that surely are.
  *
- * Every row is scored with GammaPoisson against its target cost per
- * conversion (WasteModel). The odds that it is over the target rest on its
- * own figures alone: one conversion on no spend, which makes them the
- * one-sided Poisson test, 1 - P(X <= conversions | spend / target). A row
- * with no spend is 0% sure, one with no conversions is 90% sure from 2.3
- * times its target, and a row truly at its target is called 90% sure at
- * most one time in ten, whatever it spent. est_cpa starts from one
- * conversion at the account's cost per conversion.
- *  - sure_over_target: the chance its true cost per conversion is above the
- *    target, as a whole percent (99 at most: nothing here is certain);
+ * Each row's conversions per unit of spend start from how the breakdown's
+ * own rows vary: a density learned from all of them with no shape assumed
+ * (RatePrior: a gamma, a log-normal, a heavy tail or a healthy bulk with a
+ * few broken rows is read as that), so a row with little spend reads as a
+ * typical row and its own traffic moves it. The spend a row's conversions are read against
+ * is its matured spend (`matured_cost`): the spend of clicks old enough for
+ * their sales to be in, by the account's measured click-to-sale delay; a
+ * click from today counts for the share of its sales the delay says are in.
+ * A row with no `matured_cost` is read as fully matured.
+ *  - sure_over_target: the chance its true cost per conversion is above
+ *    its target (WasteModel), a whole percent rounded down, 99 at most,
+ *    taken at the low end of what the account's rows allow
+ *    (RatePrior::overTarget(): the 10th percentile over the density's
+ *    uncertain shape), so a breakdown of few rows does not read surer
+ *    than it is;
+ *  - overspend: the spend its sales are expected not to pay for at the
+ *    target, E[cost × (1 − target × rate)⁺] over the row's posterior: what
+ *    it wastes if it is over target, weighted by the chance that it is;
  *  - action: cut when no click of the row converted, here or among the
  *    clicks the report leaves out (`converted_elsewhere`); else bid down by
- *    the share it misses (10% to 90%, in fives). A row that converted is
- *    never cut, so no list that stops traffic names it. Null with
- *    bid_adjust for a row within its target;
- *  - sure: the odds its verdict rests on. A cut is judged against the
- *    target, a bid-down against the target plus 25%, so a row a little over
- *    the line is not called overpriced on noise;
- *  - verdict: waste (overspent and 90% sure), watch (overspent and 70%
- *    sure), winner (90% sure it beats the target by 25%, with 2 or more
- *    conversions), else ok;
- *  - overspend: what it spent beyond what its sales allow at the target.
- *    The report's wasted total adds the overspend of the waste rows only.
- *  - spend_to_be_sure: what it would have to spend with its conversions so
- *    far for the cut or bid-down confidence to reach 90%, rounded up to cents.
+ *    what the 75th percentile of its rate needs to reach the target, in
+ *    fives rounded toward 0, at most 90%. A row that converted is never
+ *    cut, so no list that stops traffic names it. Null for a row under 70%
+ *    sure to be over target, or whose bid-down rounds to 0;
+ *  - verdict: waste for the rows chosen together (select()): each at least
+ *    70% sure, with an action, and with matured spend of at least its
+ *    target cost per conversion, the largest such set, surest first, whose
+ *    rows are expected to be within their target at most 10% of the time;
+ *    watch for any other row 70% sure; winner (90% sure it beats the target
+ *    by 25%, with 2 or more conversions); else ok;
+ *  - sure: the odds the verdict rests on: sure_over_target, or for a winner
+ *    the chance it beats the target by 25%;
+ *  - est_cpa: the cost per conversion at the row's posterior mean rate;
+ *  - spend_to_be_sure (withSpendToBeSure(), for the rows an answer lists):
+ *    the matured spend at which, with its conversions so far, its odds of
+ *    being over target would reach 90%, rounded up to cents.
  *
  * Ported from the Wasted Spend Finder's engine, which reads an ad
  * platform's export; here the conversions and revenue are Prosper202's own,
@@ -68,35 +79,105 @@ final class WasteScorer
     private const int DRAIN_VOCABULARY_MAX = 32768;
     /** At most this many phrase negatives. */
     private const int DRAIN_MAX = 15;
-    /** A phrase negative's rows earn under this share of what they spent. */
+    /** A phrase negative's rows are expected to earn under this share of what they spent. */
     private const float DRAIN_MAX_SHARE = 0.25;
 
-    public function __construct(private readonly WasteModel $model)
+    /** @var ?array{0: list<array<string, mixed>>, 1: array<int, array<string, mixed>>} the last rows assessed, for score() then wordDrains() */
+    private ?array $lastAssessed = null;
+
+    /** Rows are judged by a prior fitted without their fold, so no row's own figures vouch for it. */
+    public const int FOLDS = 5;
+
+    /**
+     * @param list<RatePrior> $folds each fold's prior, fitted without it (empty: every row is judged by $prior)
+     */
+    public function __construct(
+        private readonly WasteModel $model,
+        private readonly RatePrior $prior,
+        private readonly array $folds = [],
+    ) {
+    }
+
+    /**
+     * A scorer whose prior is fitted to $rows: every row with spend, by its
+     * conversions and matured spend.
+     *
+     * @param list<array<string, mixed>> $rows
+     */
+    public static function fitted(WasteModel $model, array $rows): self
     {
+        $fit = [];
+        $byFold = array_fill(0, self::FOLDS, []);
+        foreach ($rows as $row) {
+            $cost = self::figure($row, 'total_cost');
+            if ($cost > 0.0) {
+                $pair = [self::figure($row, 'total_leads'), self::matured($row, $cost)];
+                $fit[] = $pair;
+                $byFold[self::fold($row)][] = $pair;
+            }
+        }
+        $folds = [];
+        for ($k = 0; $k < self::FOLDS; $k++) {
+            $others = [];
+            foreach ($byFold as $j => $pairs) {
+                if ($j !== $k) {
+                    array_push($others, ...$pairs);
+                }
+            }
+            $folds[] = RatePrior::fit($others, $model->fallbackRate());
+        }
+
+        return new self($model, RatePrior::fit($fit, $model->fallbackRate()), $folds);
+    }
+
+    /** @param array<string, mixed> $row */
+    private static function fold(array $row): int
+    {
+        return crc32(serialize([$row['id'] ?? null, $row['name'] ?? null])) % self::FOLDS;
+    }
+
+    /** @param array<string, mixed> $row */
+    private function priorFor(array $row): RatePrior
+    {
+        return $this->folds === [] ? $this->prior : $this->folds[self::fold($row)];
+    }
+
+    public function prior(): RatePrior
+    {
+        return $this->prior;
+    }
+
+    /** @return array<string, mixed> the prior as an answer states it */
+    public function describePrior(): array
+    {
+        $p = $this->prior;
+        [$conversions, $spend] = $p->central();
+
+        return [
+            'rows' => $p->rows,
+            'conversions_read' => $p->conversions,
+            'typical_cpa' => round(1.0 / $p->typicalRate(), 2),
+            'spread' => round($p->spread(), 3),
+            'conversions' => round($conversions, 3),
+            'spend' => round($spend, 2),
+        ];
     }
 
     /**
      * Each row with spend or conversions, scored, waste first and then by
-     * overspend times its odds. A row with neither has nothing to judge and
-     * is left out.
+     * expected overspend. A row with neither has nothing to judge and is
+     * left out.
      *
      * @param list<array<string, mixed>> $rows breakdown rows: id, name, total_clicks, total_leads, total_income,
-     *     total_cost, and optionally converted_elsewhere (conversions on clicks of the row the report leaves out)
+     *   total_cost, matured_cost when some of the spend is too recent for its sales to be in, and
+     *   optionally converted_elsewhere (conversions on clicks of the row the report leaves out)
      * @return list<array<string, mixed>>
      */
     public function score(array $rows): array
     {
         $scored = [];
-        foreach ($rows as $row) {
-            if (!self::judged($row)) {
-                continue;
-            }
-            $scored[] = $row + $this->judge(
-                self::figure($row, 'total_cost'),
-                self::figure($row, 'total_leads'),
-                self::figure($row, 'total_income'),
-                self::figure($row, 'converted_elsewhere')
-            );
+        foreach ($this->assessAll($rows) as $i => $a) {
+            $scored[] = array_merge($rows[$i], self::present($a));
         }
         usort($scored, static function (array $a, array $b): int {
             $wa = $a['verdict'] === self::VERDICT_WASTE;
@@ -105,14 +186,10 @@ final class WasteScorer
                 return $wa ? -1 : 1;
             }
 
-            return ($b['overspend'] * $b['odds']) <=> ($a['overspend'] * $a['odds']);
+            return $b['overspend'] <=> $a['overspend'];
         });
 
-        return array_map(static function (array $row): array {
-            unset($row['odds']);
-
-            return $row;
-        }, $scored);
+        return $scored;
     }
 
     /**
@@ -133,132 +210,218 @@ final class WasteScorer
     }
 
     /**
-     * One row's figures judged.
+     * One row's figures judged as if it were the only row (its waste
+     * verdict chosen among itself).
      *
-     * @return array{verdict: string, sure: int, sure_over_target: int, odds: float, action: ?string,
-     *   bid_adjust: ?int, overspend: float, est_cpa: float, target_cpa: float, spend_to_be_sure: float}
+     * @return array<string, mixed>
      */
-    public function judge(float $cost, float $conversions, float $income, float $convertedElsewhere = 0.0): array
-    {
-        $a = $this->assess($cost, $conversions, $income, $convertedElsewhere);
-        $prior = WasteModel::PRIOR_CONVERSIONS;
-        $estimatePriorSpend = $this->model->priorCpa * $prior;
-        $oddsPriorSpend = self::oddsPriorSpend();
+    public function judge(
+        float $cost,
+        float $conversions,
+        float $income,
+        float $convertedElsewhere = 0.0,
+        ?float $maturedCost = null
+    ): array {
+        $a = [$this->assess($cost, $conversions, $income, $maturedCost ?? $cost, $this->prior, $convertedElsewhere)];
+        self::select($a);
 
-        return [
-            'verdict' => $a['verdict'],
-            'sure' => self::percent($a['odds']),
-            'sure_over_target' => self::percent($a['over_target']),
-            'odds' => $a['odds'],
-            'action' => $a['action'],
-            'bid_adjust' => $a['bid_adjust'],
-            'overspend' => $a['overspend'],
-            'est_cpa' => round(GammaPoisson::shrunkCost($conversions, $cost, $prior, $estimatePriorSpend), 2),
-            'target_cpa' => round($a['target'], 2),
-            'spend_to_be_sure' => ceil(GammaPoisson::spendToBeSure(
-                $conversions,
-                $a['action_target'],
-                $prior,
-                $oddsPriorSpend,
-                WasteModel::WASTE_SURENESS
-            ) * 100) / 100,
-        ];
+        $row = self::present($a[0]);
+        $row['spend_to_be_sure'] = self::spendToBeSure(
+            $this->prior,
+            $conversions,
+            $this->model->targetCostFor($conversions, $income)
+        );
+
+        return $row;
     }
 
     /**
-     * The prior spend the odds start from: none. With one prior conversion
-     * on no spend, the chance of being over a target is the one-sided
-     * Poisson test against it, so the odds come from the row's own figures
-     * and a row at its target is called 90% sure at most one time in ten.
-     * A prior spend of one conversion at the target called 27% of rows
-     * with no conversions 90% sure at 1.3 times their target when every
-     * one of them was at it (WasteNullListingRateTest).
+     * A scored row with `spend_to_be_sure`: the matured spend at which, with
+     * its conversions so far, its odds of being over target would reach
+     * 90% (WasteModel::SURE), rounded up to cents. A search per row, so
+     * asked only of the rows an answer lists.
+     *
+     * @param array<string, mixed> $row a row score() returned
+     * @return array<string, mixed>
      */
-    private static function oddsPriorSpend(): float
+    public function withSpendToBeSure(array $row): array
     {
-        return 0.0;
+        $conversions = self::figure($row, 'total_leads');
+        $target = $this->model->targetCostFor($conversions, self::figure($row, 'total_income'));
+        $row['spend_to_be_sure'] = self::spendToBeSure($this->priorFor($row), $conversions, $target);
+
+        return $row;
+    }
+
+    private static function spendToBeSure(RatePrior $prior, float $conversions, float $target): float
+    {
+        return ceil($prior->exposureToBeSure($conversions, $target, WasteModel::SURE) * 100.0) / 100.0;
     }
 
     /**
-     * The verdict and what it rests on, without the figures only judge() shows.
+     * Every judged row of $rows assessed, keyed as $rows is, with the waste
+     * verdict chosen across them.
      *
-     * @return array{verdict: string, odds: float, over_target: float, action: ?string, bid_adjust: ?int,
-     *   overspend: float, target: float, action_target: float}
+     * @param list<array<string, mixed>> $rows
+     * @return array<int, array<string, mixed>>
      */
-    private function assess(float $cost, float $conversions, float $income, float $convertedElsewhere = 0.0): array
+    private function assessAll(array $rows): array
+    {
+        if ($this->lastAssessed !== null && $this->lastAssessed[0] === $rows) {
+            return $this->lastAssessed[1];
+        }
+        $assessed = [];
+        foreach ($rows as $i => $row) {
+            if (!self::judged($row)) {
+                continue;
+            }
+            $cost = self::figure($row, 'total_cost');
+            $assessed[$i] = $this->assess(
+                $cost,
+                self::figure($row, 'total_leads'),
+                self::figure($row, 'total_income'),
+                self::matured($row, $cost),
+                $this->priorFor($row),
+                self::figure($row, 'converted_elsewhere')
+            );
+        }
+        self::select($assessed);
+        $this->lastAssessed = [$rows, $assessed];
+
+        return $assessed;
+    }
+
+    /**
+     * The posterior figures of one row, with a verdict that select() may
+     * still raise to waste.
+     *
+     * @return array<string, mixed>
+     */
+    private function assess(
+        float $cost,
+        float $conversions,
+        float $income,
+        float $matured,
+        RatePrior $prior,
+        float $convertedElsewhere = 0.0
+    ): array
     {
         $m = $this->model;
         $target = $m->targetCostFor($conversions, $income);
-        $prior = WasteModel::PRIOR_CONVERSIONS;
-        $priorSpend = self::oddsPriorSpend();
+        $matured = min($cost, max(0.0, $matured));
+        $p = $prior;
 
-        $overTarget = GammaPoisson::chanceCostAbove($conversions, $cost, $target, $prior, $priorSpend);
-        // A winner keeps one prior conversion on its target's spend: on no
-        // spend, the prior's conversion would call rows at the line winners.
-        $beatsMargin = 1.0 - GammaPoisson::chanceCostAbove(
-            $conversions,
-            $cost,
-            $target / WasteModel::BID_MARGIN,
-            $prior,
-            $target * $prior
-        );
-        $overspend = $m->overspend($cost, $conversions, $income);
+        [, $shortfall, $over] = $cost > 0.0 ? $p->overTarget($conversions, $matured, $target) : [0.0, 0.0, 0.0];
+        $mean = $cost > 0.0 ? $p->meanRate($conversions, $matured) : 0.0;
+        // The chance it beats the target by WINNER_MARGIN decides only a
+        // winner, so it is read only where one is possible: under watch,
+        // with 2 sales, and with a mean rate that leaves the chance able to
+        // reach SURE (Markov: P(rate > r) <= mean / r).
+        $beats = match (true) {
+            $cost <= 0.0 => 1.0,
+            $conversions >= 2.0 && $over < WasteModel::WATCH_SURENESS && $mean * $target / WasteModel::WINNER_MARGIN >= WasteModel::SURE
+                => 1.0 - $p->chanceRateBelow($conversions, $matured, WasteModel::WINNER_MARGIN / $target),
+            default => 0.0,
+        };
+        $overspend = $cost * $shortfall;
 
-        $share = $m->allowedSpend($conversions, $income) / max(1e-9, $cost);
-        // A row that converted anywhere is bid down, never cut: a cut ends
-        // up on a list that stops its traffic (an exact negative, an
-        // exclusion, a pause).
-        if ($conversions <= 0.0 && $convertedElsewhere <= 0.0) {
-            $action = self::ACTION_CUT;
-            $adjust = -100;
-            $actionTarget = $target;
-            $odds = $overTarget;
-        } else {
-            $action = self::ACTION_BID_DOWN;
-            // Halves round up (-12.5 to -10), not away from zero as round() would.
-            $adjust = (int) max(-90, min(-10, floor(($share - 1.0) * 100.0 / 5.0 + 0.5) * 5));
-            $actionTarget = $target * WasteModel::BID_MARGIN;
-            $odds = GammaPoisson::chanceCostAbove($conversions, $cost, $actionTarget, $prior, $priorSpend);
-        }
-
-        if ($overspend <= 0.0) {
-            // Within its target: nothing to cut or bid down.
-            $action = null;
-            $adjust = null;
+        $action = null;
+        $adjust = null;
+        if ($cost > 0.0 && $over >= WasteModel::WATCH_SURENESS) {
+            // A row that converted anywhere is bid down, never cut: a cut ends
+            // up on a list that stops its traffic (an exact negative, an
+            // exclusion, a pause).
+            if ($conversions <= 0.0 && $convertedElsewhere <= 0.0) {
+                [$action, $adjust] = [self::ACTION_CUT, -100];
+            } else {
+                $share = $target * $p->rateQuantile($conversions, $matured, WasteModel::BID_QUANTILE);
+                $step = (int) min(90, 5 * floor(max(0.0, 1.0 - $share) * 100.0 / 5.0 + 1e-9));
+                if ($step > 0) {
+                    [$action, $adjust] = [self::ACTION_BID_DOWN, -$step];
+                }
+            }
         }
 
         $verdict = match (true) {
-            $overspend > 0.0 && $odds >= WasteModel::WASTE_SURENESS => self::VERDICT_WASTE,
-            $overspend > 0.0 && $odds >= WasteModel::WATCH_SURENESS => self::VERDICT_WATCH,
-            $beatsMargin >= WasteModel::WASTE_SURENESS && $conversions >= 2.0 => self::VERDICT_WINNER,
+            $over >= WasteModel::WATCH_SURENESS => self::VERDICT_WATCH,
+            $beats >= WasteModel::SURE && $conversions >= 2.0 => self::VERDICT_WINNER,
             default => self::VERDICT_OK,
         };
 
         return [
             'verdict' => $verdict,
-            'odds' => $odds,
-            'over_target' => $overTarget,
+            'over' => $over,
+            'beats' => $beats,
+            'eligible' => $action !== null && $matured >= $target,
             'action' => $action,
             'bid_adjust' => $adjust,
             'overspend' => $overspend,
             'target' => $target,
-            'action_target' => $actionTarget,
+            'matured' => $matured,
+            'est_cpa' => $cost > 0.0 ? 1.0 / $mean : 0.0,
         ];
     }
 
     /**
-     * Words and pairs of words that recur in three or more rows whose spend,
-     * together, earned under a quarter of what it cost, and that the model is
-     * 90% sure lose money: phrase negatives that block every search
-     * containing them. Only cut rows (waste, and no click of them converted)
-     * make one, and a word or pair found in any other row is left out: one
-     * that is not waste, one bid down because it converted, one never judged
-     * (no spend and no conversions), or one in $vetoGrams (gramsOf() of rows
-     * whose clicks converted outside the ones judged). The negative would
-     * block that row too. A truncated breakdown has none, since the rows past the cut were
-     * never read. A pair is left out when a single word in it already
-     * covers as many rows. The biggest overspend first, fifteen at most.
-     * Their overspend overlaps the rows' own, so it is never added to them.
+     * Calls waste the largest set of eligible rows, surest first, whose
+     * chances of being within their target average at most
+     * FALSE_SHARE_MAX: the posterior expected share of the calls that are
+     * wrong. A row left out stays watch.
+     *
+     * @param array<int, array<string, mixed>> $assessed
+     */
+    private static function select(array &$assessed): void
+    {
+        $candidates = array_keys(array_filter($assessed, static fn (array $a): bool => $a['eligible']));
+        usort($candidates, static fn (int $x, int $y): int
+            => [1.0 - $assessed[$x]['over'], -$assessed[$x]['overspend'], $x] <=> [1.0 - $assessed[$y]['over'], -$assessed[$y]['overspend'], $y]);
+        $wrong = 0.0;
+        foreach ($candidates as $k => $i) {
+            $wrong += 1.0 - $assessed[$i]['over'];
+            if ($wrong > WasteModel::FALSE_SHARE_MAX * ($k + 1)) {
+                break;
+            }
+            $assessed[$i]['verdict'] = self::VERDICT_WASTE;
+        }
+    }
+
+    /**
+     * An assessment as a row shows it.
+     *
+     * @param array<string, mixed> $a
+     * @return array<string, mixed>
+     */
+    private static function present(array $a): array
+    {
+        return [
+            'verdict' => $a['verdict'],
+            'sure' => self::percent($a['verdict'] === self::VERDICT_WINNER ? $a['beats'] : $a['over']),
+            'sure_over_target' => self::percent($a['over']),
+            'action' => $a['action'],
+            'bid_adjust' => $a['bid_adjust'],
+            'overspend' => $a['overspend'],
+            'matured_cost' => round($a['matured'], 2),
+            'est_cpa' => round($a['est_cpa'], 2),
+            'target_cpa' => round($a['target'], 2),
+        ];
+    }
+
+    /**
+     * Words and pairs of words that recur in three or more rows whose
+     * spend, together, is expected to earn under a quarter of what it cost,
+     * and that the model is 90% sure lose money: phrase negatives that block
+     * every search containing them. Only cut rows (waste, and no click of
+     * them converted) make one, and a word or pair found in any other row is
+     * left out: one that is not waste, one bid down because it converted,
+     * one never judged (no spend and no conversions), or one in $vetoGrams
+     * (gramsOf() of rows whose clicks converted outside the ones judged).
+     * The negative would block that row too. A truncated breakdown has
+     * none, since the rows past the cut were never read. A pair is left out
+     * when a single word in it already covers as many rows. The biggest
+     * expected overspend first, fifteen at most. Their overspend overlaps
+     * the rows' own, so it is never added to them. A phrase's rows are
+     * judged together under the rows' prior, which is wider than one for a
+     * sum of rows: their odds are, if anything, understated.
      *
      * @param list<array<string, mixed>> $rows breakdown rows of search terms or keywords
      * @param bool $truncated whether rows past these exist (the breakdown was cut), or the vetoes could not all be read
@@ -272,19 +435,13 @@ final class WasteScorer
         if ($truncated || ($candidates ?? self::wordDrainCandidates($rows)) === null) {
             return [];
         }
+        $assessed = $this->assessAll($rows);
         $grams = [];
         $kept = $vetoGrams;
-        foreach ($rows as $row) {
-            $cut = false;
-            if (self::judged($row)) {
-                $a = $this->assess(
-                    self::figure($row, 'total_cost'),
-                    self::figure($row, 'total_leads'),
-                    self::figure($row, 'total_income'),
-                    self::figure($row, 'converted_elsewhere')
-                );
-                $cut = $a['verdict'] === self::VERDICT_WASTE && $a['action'] === self::ACTION_CUT;
-            }
+        foreach ($rows as $i => $row) {
+            $cut = isset($assessed[$i])
+                && $assessed[$i]['verdict'] === self::VERDICT_WASTE
+                && $assessed[$i]['action'] === self::ACTION_CUT;
             $name = $row['name'] ?? null;
             $own = is_string($name) ? self::gramsOf($name) : [];
             if (!$cut) {
@@ -293,8 +450,9 @@ final class WasteScorer
             }
             foreach (array_keys($own) as $gram) {
                 $gram = (string) $gram;
-                $g = $grams[$gram] ?? ['cost' => 0.0, 'conv' => 0.0, 'income' => 0.0, 'rows' => 0, 'examples' => []];
+                $g = $grams[$gram] ?? ['cost' => 0.0, 'matured' => 0.0, 'conv' => 0.0, 'income' => 0.0, 'rows' => 0, 'examples' => []];
                 $g['cost'] += self::figure($row, 'total_cost');
+                $g['matured'] += $assessed[$i]['matured'];
                 $g['conv'] += self::figure($row, 'total_leads');
                 $g['income'] += self::figure($row, 'total_income');
                 $g['rows']++;
@@ -306,18 +464,17 @@ final class WasteScorer
         }
 
         $m = $this->model;
-        $prior = WasteModel::PRIOR_CONVERSIONS;
         $drains = [];
         foreach ($grams as $phrase => $g) {
             if ($g['rows'] < self::DRAIN_MIN_ROWS || $g['cost'] <= 0.0 || isset($kept[$phrase])) {
                 continue;
             }
             $target = $m->targetCostFor($g['conv'], $g['income']);
-            $priorSpend = self::oddsPriorSpend();
-            $odds = GammaPoisson::chanceCostAbove($g['conv'], $g['cost'], $target, $prior, $priorSpend);
-            $overspend = $m->overspend($g['cost'], $g['conv'], $g['income']);
-            $earns = $m->allowedSpend($g['conv'], $g['income']);
-            if ($odds < WasteModel::WASTE_SURENESS || $overspend <= 0.0 || $earns >= self::DRAIN_MAX_SHARE * $g['cost']) {
+            [, $shortfall, $odds] = $this->prior->overTarget($g['conv'], $g['matured'], $target);
+            $overspend = $g['cost'] * $shortfall;
+            // The share of its spend its sales are expected to pay for: target × mean rate.
+            $earns = $target * $this->prior->meanRate($g['conv'], $g['matured']);
+            if ($odds < WasteModel::SURE || $overspend <= 0.0 || $earns >= self::DRAIN_MAX_SHARE) {
                 continue;
             }
             $drains[] = [
@@ -424,23 +581,27 @@ final class WasteScorer
     }
 
     /**
-     * The totals of scored rows: the wasted total (the waste rows'
-     * overspend; nothing below 90% sure counts), split into cuts and
-     * bid-downs, and what is still being watched.
+     * The totals of scored rows: the wasted total (the waste rows' expected
+     * overspend), split into cuts and bid-downs, what is still being
+     * watched, and `false_share`, at most the share of the waste rows
+     * expected to be within their target after all (from their whole-percent
+     * odds, so rounded against the claim).
      *
      * @param list<array<string, mixed>> $scored
      * @return array{wasted: float, wasted_rows: int, cut: float, bid_down: float, watch: float, watch_rows: int,
-     *   spend: float, rows: int}
+     *   spend: float, rows: int, false_share: ?float}
      */
     public static function totals(array $scored): array
     {
         $t = ['wasted' => 0.0, 'wasted_rows' => 0, 'cut' => 0.0, 'bid_down' => 0.0, 'watch' => 0.0, 'watch_rows' => 0, 'spend' => 0.0, 'rows' => count($scored)];
+        $wrong = 0.0;
         foreach ($scored as $row) {
             $t['spend'] += self::figure($row, 'total_cost');
             if ($row['verdict'] === self::VERDICT_WASTE) {
                 $t['wasted'] += $row['overspend'];
                 $t['wasted_rows']++;
                 $t[$row['action'] === self::ACTION_CUT ? 'cut' : 'bid_down'] += $row['overspend'];
+                $wrong += (100 - (int) $row['sure_over_target']) / 100.0;
             } elseif ($row['verdict'] === self::VERDICT_WATCH) {
                 $t['watch'] += $row['overspend'];
                 $t['watch_rows']++;
@@ -449,6 +610,7 @@ final class WasteScorer
         foreach (['wasted', 'cut', 'bid_down', 'watch', 'spend'] as $money) {
             $t[$money] = round($t[$money], 2);
         }
+        $t['false_share'] = $t['wasted_rows'] > 0 ? round($wrong / $t['wasted_rows'], 3) : null;
 
         return $t;
     }
@@ -456,6 +618,17 @@ final class WasteScorer
     private static function percent(float $odds): int
     {
         return (int) min(99, floor($odds * 100.0));
+    }
+
+    /**
+     * The row's matured spend: `matured_cost` when it carries one, else its
+     * whole cost.
+     *
+     * @param array<string, mixed> $row
+     */
+    private static function matured(array $row, float $cost): float
+    {
+        return array_key_exists('matured_cost', $row) ? min($cost, self::figure($row, 'matured_cost')) : $cost;
     }
 
     /** @param array<string, mixed> $row */

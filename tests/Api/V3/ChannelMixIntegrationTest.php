@@ -15,8 +15,9 @@ use Prosper202\Database\SchemaInstaller;
  * account's own complete weeks in its timezone, read through the reports' own
  * weekly series by traffic source; this week, the weeks before the window and
  * another account's clicks are left out; a report filter narrows the weeks;
- * and a grouped read that comes back cut short is read again in halves to the
- * same answer.
+ * a grouped read that comes back cut short is read again in halves to the
+ * same answer; and the last weeks still collecting sales are held back by
+ * the account's own delay from click to sale.
  *
  * Skips unless a scratch database is configured (P202_TEST_DB_HOST,
  * P202_TEST_DB_PORT, P202_TEST_DB_USER, P202_TEST_DB_PASS, P202_TEST_DB_NAME);
@@ -123,6 +124,7 @@ final class ChannelMixIntegrationTest extends TestCase
             self::q("INSERT INTO 202_users SET user_id = $u, user_name = 'mix$u', user_email = 'mix$u@example.com',"
                 . " user_dash_email = '', user_pass = 'x', user_timezone = '" . self::ZONE . "',"
                 . " user_time_register = 0, install_hash = '', user_hash = ''");
+            self::q("INSERT INTO 202_users_pref SET user_id = $u, user_account_currency = 'USD'");
         }
         $sources = [
             'search' => [self::USER, 'Search'],
@@ -191,7 +193,7 @@ final class ChannelMixIntegrationTest extends TestCase
         self::q("INSERT INTO 202_conversion_logs
             (click_id, user_id, campaign_id, click_payout, click_time, conv_time, time_difference,
              pixel_type, user_agent, dedupe_key, currency)
-            SELECT click_id, user_id, 0, income, click_time, click_time, '', 0, '', 'channel-mix-revenue', 'USD'
+            SELECT click_id, user_id, 0, income, click_time, click_time + 600, '', 0, '', 'channel-mix-revenue', 'USD'
               FROM 202_dataengine WHERE user_id IN ($accounts) AND income <> 0");
     }
 
@@ -216,7 +218,8 @@ final class ChannelMixIntegrationTest extends TestCase
         $a = $this->mix([]);
         self::assertSame('modelled', $a['state'], (string) $a['reason']);
         self::assertSame(self::ZONE, $a['timezone']);
-        self::assertSame(['asked' => 30, 'used' => 30, 'from' => '2026-05-04', 'to' => '2026-11-29'], $a['weeks']);
+        self::assertSame(['asked' => 30, 'used' => 30, 'held_back' => 0, 'from' => '2026-05-04', 'to' => '2026-11-29'],
+            $a['weeks']);
         self::assertSame('2026-W19', $a['weekly'][0]['week']);
         self::assertSame('2026-W48', $a['weekly'][29]['week']);
 
@@ -243,16 +246,31 @@ final class ChannelMixIntegrationTest extends TestCase
     {
         $a = $this->mix(['ppc_account_id' => '1']);
         self::assertSame(['Search'], array_column($a['channels'], 'name'));
-        self::assertEqualsWithDelta(self::$sums['search_income'], $a['sales']['total'], 0.01);
+        // The delay is measured on Search's sales alone, a third as many: leaning more on the preset, it holds
+        // back the last week, Search's $120 on Sunday night and its sale on the Tuesday before.
+        self::assertSame(1, $a['weeks']['held_back']);
+        $last = round(1.8 * (200.0 + 120.0 * ((29 * 7) % 5)), 2) + 120.0;
+        self::assertEqualsWithDelta(self::$sums['search_income'] - $last, $a['sales']['total'], 0.01);
     }
 
-    public function testTheOtherAccountSeesOnlyItsOwn(): void
+    /**
+     * The other account's sales come ten minutes after the click as well, but
+     * its delay is measured on its own sales alone, a third as many, so the
+     * curve leans more on the `days` preset and its last week, under 95% in,
+     * is left out, and the answer says so. Its spend a week now is still read
+     * from it.
+     */
+    public function testTheOtherAccountSeesOnlyItsOwnAndItsYoungWeeksAreHeldBack(): void
     {
         $a = $this->mix([], self::OTHER);
         self::assertSame(['Search'], array_column($a['channels'], 'name'));
         self::assertSame(self::$networks['theirs'], $a['channels'][0]['ppc_network_id']);
-        self::assertEqualsWithDelta(30 * 999.0, $a['channels'][0]['spend'], 0.01);
-        self::assertEqualsWithDelta(30 * 5000.0, $a['sales']['total'], 0.01);
+        self::assertSame(['asked' => 30, 'used' => 29, 'held_back' => 1, 'from' => '2026-05-04', 'to' => '2026-11-22'],
+            $a['weeks']);
+        self::assertEqualsWithDelta(29 * 999.0, $a['channels'][0]['spend'], 0.01);
+        self::assertEqualsWithDelta(29 * 5000.0, $a['sales']['total'], 0.01);
+        self::assertEqualsWithDelta(999.0, $a['channels'][0]['weekly_spend'], 0.01);
+        self::assertStringContainsString(', starting 2026-11-23, is left out', implode(' ', $a['notes']));
     }
 
     public function testFewerWeeksThanTheModelNeedsSaySo(): void
@@ -260,8 +278,9 @@ final class ChannelMixIntegrationTest extends TestCase
         $a = (new ChannelMixController(self::$db, self::USER, null, self::local('2026-06-03 10:00:00'), self::RERUNS))
             ->channelMix(['weeks' => '20'])['data'];
         self::assertSame('too_few_weeks', $a['state']);
-        // May 3rd's click (the week of April 27th) and the four weeks after it.
-        self::assertStringContainsString('there are 5', (string) $a['reason']);
+        // May 3rd's click (the week of April 27th) and the four weeks after it, less the last two, whose
+        // sales are not all in: May 3rd's click has no measured sale behind it, so the preset delay holds.
+        self::assertStringContainsString('there are 3', (string) $a['reason']);
     }
 
     public function testAGroupedReadCutShortIsReadAgainInHalvesToTheSameAnswer(): void
@@ -338,7 +357,7 @@ final class ChannelMixIntegrationTest extends TestCase
         $user = self::USER;
         self::$db->begin_transaction();
         try {
-            self::q("INSERT INTO 202_users_pref SET user_id = $user, user_account_currency = 'EUR'");
+            self::q("UPDATE 202_users_pref SET user_account_currency = 'EUR' WHERE user_id = $user");
             self::q("UPDATE 202_conversion_logs SET currency = 'EUR'
                      WHERE user_id = $user AND click_id IN (
                         SELECT click_id FROM 202_dataengine WHERE user_id = $user AND ppc_account_id <> 1
@@ -358,7 +377,10 @@ final class ChannelMixIntegrationTest extends TestCase
 
             $scoped = $this->mix(['ppc_account_id' => '2']);
             self::assertSame('revenue', $scoped['sales']['measure']);
-            self::assertEqualsWithDelta(self::$sums['social_income'], $scoped['sales']['total'], 0.01);
+            // The last week, still collecting sales, is held back.
+            self::assertSame(1, $scoped['weeks']['held_back']);
+            $last = round(0.6 * (150.0 + 90.0 * ((29 * 3) % 4)), 2);
+            self::assertEqualsWithDelta(self::$sums['social_income'] - $last, $scoped['sales']['total'], 0.01);
 
             $conversions = $this->mix(['sales' => 'conversions']);
             self::assertSame('conversions', $conversions['sales']['measure']);

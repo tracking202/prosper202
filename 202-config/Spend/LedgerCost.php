@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Prosper202\Spend;
 
 use Prosper202\Database\Connection;
+use Prosper202\Report\LocalTime;
 
 /**
  * A report's cost read from the spend ledger where it has the click's ad
@@ -185,6 +186,56 @@ final class LedgerCost
             $staged ?? 0,
             $tied,
         );
+    }
+
+    /**
+     * The spend of [$from, $to] (inclusive) that no click carries, per day
+     * of $timezone (Y-m-d => spend, days with none left out): the hours of
+     * each ledger ad in $currency that no click of the account carried the
+     * ad in, matched as forReport() matches them. Pacing adds it to an
+     * unfiltered account's days, since it was spent.
+     *
+     * @return array<string, float>
+     */
+    public static function unallocatedByDay(Connection $conn, int $userId, int $from, int $to, string $currency, string $timezone): array
+    {
+        [$lo, $hi] = self::hours($from, $to);
+        $local = "DATE_FORMAT(" . LocalTime::datetimeSql('hour_start', $timezone) . ", '%Y-%m-%d')";
+        $stmt = $conn->prepareRead("SELECT $local AS day, CAST(SUM(spend) AS DECIMAL(40,24)) AS spend FROM 202_spend_ledger"
+            . ' WHERE user_id = ? AND currency = ? AND hour_start >= ? AND hour_start <= ? GROUP BY day');
+        $conn->bind($stmt, 'isii', [$userId, $currency, $lo, $hi]);
+        $out = [];
+        foreach ($conn->fetchAll($stmt) as $row) {
+            $out[(string) $row['day']] = (float) $row['spend'];
+        }
+        if ($out === []) {
+            return [];
+        }
+        $platformOf = self::ledgerAds($conn, $userId, $currency, $lo, $hi);
+        $sets = self::setsFor($conn, $userId, $platformOf, self::marks($conn, $userId));
+        $plan = $sets === [] ? null : self::plan($conn, $userId, $currency, $lo, $hi, $sets);
+        if ($plan !== null) {
+            [$stats, $binds, $types] = $plan['stats'];
+            $carried = "DATE_FORMAT(" . LocalTime::datetimeSql('g.h * 3600', $timezone) . ", '%Y-%m-%d')";
+            $stmt = $conn->prepareRead("SELECT $carried AS day, CAST(SUM(g.spend) AS DECIMAL(40,24)) AS spend"
+                . " FROM ($stats) g WHERE g.clicks > 0 AND g.ledger_rows > 0 GROUP BY day");
+            $conn->bind($stmt, $types, $binds);
+            foreach ($conn->fetchAll($stmt) as $row) {
+                $day = (string) $row['day'];
+                if (!isset($out[$day])) {
+                    throw new \RuntimeException("Spend carried by clicks on $day, a day the ledger holds none of");
+                }
+                $out[$day] -= (float) $row['spend'];
+            }
+        }
+        foreach ($out as $day => $spend) {
+            if ($spend < 0.005) {
+                unset($out[$day]);
+            }
+        }
+        ksort($out);
+
+        return $out;
     }
 
     /**

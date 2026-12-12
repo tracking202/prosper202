@@ -60,7 +60,7 @@ func mcpDeferredListing(root *cobra.Command, readOnly, staged bool) (map[string]
 const mcpGetMoreTools = "get_more_tools"
 
 // splitTestNote is what a model needs to read a split test's answer.
-const splitTestNote = "The verdict's summary says what the test found in one sentence; give it as it is. Counts are real clicks unless show is set."
+const splitTestNote = "The verdict's summary says what the test found in one sentence; give it as it is, and quote no chance while the call is held. Counts are real clicks unless show is set."
 
 // splitTestWords are the tasks the split test tools are found by.
 var splitTestWords = []string{"split test", "a/b test", "ab test", "which variant is winning", "statistical significance",
@@ -72,7 +72,7 @@ const testPlanNote = "Rates are fractions (0.032 is 3.2%); status is ok, warn (o
 // testPlanRareFlags are the plan's figures a model rarely needs (the CLI
 // keeps them); testPlanOmit adds the report filters, which narrow the clicks
 // measured and seldom matter to a plan.
-var testPlanRareFlags = []string{"one-sided", "correction", "cost-per-visitor", "upstream"}
+var testPlanRareFlags = []string{"cost-per-visitor", "upstream"}
 
 var testPlanOmit = append(append([]string{"aff-campaign-id", "aff-network-id", "ppc-account-id", "ppc-network-id", "landing-page-id",
 	"country-id", "keyword", "show", "time-from", "time-to"}, rareFilters...), testPlanRareFlags...)
@@ -94,7 +94,7 @@ var priceTestWords = []string{"price test", "pricing test", "which price wins", 
 // mcpDeferredToolSpecs is the one registration list of deferred tools.
 var mcpDeferredToolSpecs = []mcpToolSpec{
 	// Split tests: a landing page's variants (its C4) and a rotator rule's
-	// destinations, read by SplitTestAnalysis (the split test checker's method).
+	// destinations, read by SplitTestAnalysis.
 	{Name: "landing_page_split_test", Command: []string{"landing-page", "split-test"}, Title: "Read a landing page's split test", Kind: mcpRead,
 		Args: []mcpArg{idArg("id", "Landing page id (from landing_page_list).", true)}, Omit: rareFilters, Note: splitTestNote,
 		Words: splitTestWords},
@@ -181,7 +181,7 @@ var mcpDeferredToolSpecs = []mcpToolSpec{
 	// Retention and lifetime value by cohort: GET /reports/cohort-curves, a reports read of counts and money that
 	// names no customer, so hosted keys reach it.
 	{Name: "ltv_cohort_curves", Command: []string{"ltv", "curves"}, Title: "Retention and lifetime value by monthly cohort", Kind: mcpRead,
-		Note: "Months active and lifetime value come with a likely range; quote the range, not only the expected value. Lifetime value is revenue unless gross_margin_pct is given: ask for the margin rather than guess it.",
+		Note: "Months active and lifetime value come with a range meant to hold the truth 9 times in 10; quote it, not only the expected value. It assumes newer cohorts go on as older ones did, so it lags a change for newer customers. The money is revenue, not profit, unless gross_margin_pct is given (settings.value_basis): say so, and ask for the margin rather than guess it.",
 		Words: []string{"cohort retention", "retention curve", "retention by cohort", "cohort analysis", "lifetime value by cohort",
 			"ltv curve", "customer churn curve", "are newer customers sticking", "36 month ltv", "ltv by traffic source"}},
 
@@ -210,7 +210,7 @@ var mcpDeferredToolSpecs = []mcpToolSpec{
 
 	// Target bids from a campaign's lifetime value (Analyze › Target Bids), and the economics they read.
 	{Name: "report_bids", Command: []string{"report", "bids"}, Title: "Target bids from lifetime value", Kind: mcpRead, Omit: rareFilters, Required: []string{"aff-campaign-id"},
-		Note:  "inputs says where each figure came from (override, saved, measured, payout, default); give a figure to override it for this answer.",
+		Note:  "inputs says where each figure came from (override, saved, measured, payout, default); give a figure to override it for this answer. Measured rates are cautious: a conversion rate at its 20th percentile, churn at its 80th.",
 		Words: []string{"target bid", "target cpc", "how much can i bid", "max cpc from lifetime value", "target cpa", "payback period", "target roas", "bid calculator"}},
 	{Name: "campaign_economics_get", Command: []string{"campaign", "economics", "get"}, Title: "A campaign's unit economics", Kind: mcpRead,
 		Args:  []mcpArg{idArg("campaign_id", "Campaign id (from campaign_list).", true)},
@@ -295,7 +295,7 @@ var mcpDeferredToolSpecs = []mcpToolSpec{
 		Note:  "Visitors, conversions and payout micros by variant for each Prosper202 traffic source account over days (default 30). ~none is traffic with no Prosper202 click, ~other the accounts past 24 in a day; skipped lists days left out (shape: other sections; before_sources: before Maxx counted by source).",
 		Words: maxxWords("test results by traffic source", "which variant wins on each traffic source", "experiment results per account", "does the winner differ by traffic source")},
 	{Name: "maxx_experiment_test_plan", Command: []string{"maxx", "experiment", "test-plan"}, Title: "Size a Maxx experiment's section from its results", Kind: mcpRead, OpenWorld: true,
-		Args: []mcpArg{maxxExperimentKeyArg()}, Omit: testPlanRareFlags,
+		Args: []mcpArg{maxxExperimentKeyArg()}, Omit: append([]string{"one-sided", "correction"}, testPlanRareFlags...),
 		Note:  testPlanNote + " Maxx shifts traffic toward winners, so the even-split plan is a guide.",
 		Words: maxxWords("how long should the experiment run", "experiment sample size", "when can i stop the experiment")},
 	{Name: "maxx_experiment_insights", Command: []string{"maxx", "experiment", "insights"}, Title: "Segments worth splitting a Maxx test by", Kind: mcpRead, OpenWorld: true,
@@ -322,17 +322,17 @@ var mcpDeferredToolSpecs = []mcpToolSpec{
 			"bids":           {Type: "object", Description: "Current bid of each campaign the change touches, by campaign id."},
 			"paused-budgets": {Type: "object", Description: "Daily budget of each paused campaign, by id: under a cap, every paused campaign, for turning one on."},
 		},
-		Note:  "Ask before changing a budget, bid or status on an ad platform yourself: go ahead only when may_run is true; on ask, show the user the reasons and wait for their yes. Every check is logged; will_run true logs an allowed change as made.",
+		Note:  "Ask before changing a budget, bid or status on an ad platform yourself: go ahead only when may_run is true; on ask, show the user the reasons and wait for their yes. Every check is logged; will_run true logs an allowed change as made, and its new budget counts toward the caps for 24 hours.",
 		Words: []string{"check spend limit", "may i raise the budget", "before changing a budget", "agent guardrail check", "approval rule", "spend cap check", "ai agent limits"}},
 
 	// Overview › Pacing: where this month's spend lands, and the daily budget that lands it on budget or on target.
 	{Name: "report_pacing", Command: []string{"report", "pacing"}, Title: "Monthly spend pacing", Kind: mcpRead, Omit: append([]string{"schedule"}, rareFilters...),
-		Note:  "This month's spend, conversions and cost per sale so far and at month end if nothing changes (low to high holds 8 times in 10), from the account's own last 63 days. With budget: verdict, the chance of passing it, and plan, whose daily_budget is the average daily budget to set for the days left (today included) and whose flags warn about it. With target_cpa: target, whose state says whether it binds. The caller gives the budget, the target, the daily budget set now and the platform; nothing is read from an ad platform.",
+		Note:  "This month's spend, conversions and cost per sale so far and at month end if nothing changes (low to high: 10th to 90th percentile), from the account's own last 63 days; sales still to come on recent clicks count, and days the spend data has not finished are forecast (left_out). With no budget, last_month is one to suggest. With budget: verdict, the chance of passing it, and plan, whose daily_budget is the average daily budget to set for the days left (today included) and whose flags warn about it. With target_cpa: target, whose state says whether it binds. The caller gives the budget, the target, the daily budget set now and the platform; nothing is read from an ad platform.",
 		Words: []string{"spend pacing", "budget pacing", "monthly budget", "month end spend", "spend forecast", "on track for budget", "over budget", "underspend", "daily budget to set", "target cost per sale"}},
 
 	// Analyze › Geo Confidence: how sure each country's, region's or city's results are, and the bid change each earns.
 	{Name: "report_geo", Command: []string{"report", "geo"}, Title: "How sure each location's results are", Kind: mcpRead, Omit: append([]string{"export"}, rareFilters...),
-		Note:  "Each location's class (scale, keep, early, pull, exclude), bid_adjustment (0.25 = +25%), chance_beats_target and estimate range; call_at: total spend that likely calls it (call_toward); stop_at: total spend with no sale that pulls it. move_to_scale prices losers at winners' pace; likely_* counts sales_to_come. exports holds the lists to paste, for the person to paste: nothing is changed on any platform. unplaced is the spend GeoIP could not place. Judged on kept_sales; recent cost counts by arrived. Tell the person cost_basis and placement warnings.",
+		Note:  "Each location's class (scale, keep, early, pull, exclude), bid_adjustment (0.25 = +25% on the bid now), chance_beats_target and estimate range; call_at: total spend that likely calls it (call_toward); stop_at: total spend with no sale that pulls it. move_to_scale prices losers at winners' pace; likely_* counts sales_to_come. exports: lists to paste, none with exports_withheld_because; nothing changes anywhere. unplaced: spend GeoIP could not place. Judged on kept_sales; recent cost counts by arrived. Tell the person cost_basis and placement warnings.",
 		Words: []string{"geo bid adjustments", "location bid adjustments", "which countries to scale", "country performance", "region performance", "city performance", "exclude countries", "geo targeting", "how sure", "location exclusions"}},
 
 	// Analyze › Wasted Spend: the odds each row loses money, the money wasted, and lists to paste into ad platforms.
@@ -345,7 +345,7 @@ var mcpDeferredToolSpecs = []mcpToolSpec{
 	// Analyze › Client Report: a window written up in sentences, from totals only.
 	{Name: "report_client", Command: []string{"report", "client"}, Title: "Client report for a date range", Kind: mcpRead,
 		Omit:  append([]string{"html"}, rareFilters...),
-		Note:  "A window written up for a client against the one before: give period or time_from and time_to. text is the report to paste; data its parts.",
+		Note:  "A window written up for a client against the one before; last month when no period or time_from and time_to is given. show is all or real, and the report says which it counted. A recent window is marked not final until 95% of its late sales are in. text is the report to paste; data its parts.",
 		Words: []string{"client report", "report for a client", "monthly report", "performance summary to send", "write up the month", "what happened and why"}},
 
 	// Analyze › Ad Fatigue: which ads are wearing out, how sure, and when to have a new one live.
@@ -357,7 +357,7 @@ var mcpDeferredToolSpecs = []mcpToolSpec{
 	{Name: "report_account_health", Command: []string{"report", "account-health"}, Title: "Check a Google Ads account export for waste and setup problems", Kind: mcpRead,
 		Omit:     []string{"file"},
 		Required: []string{"export"},
-		Note:     "Pass the export's text. With ppc_network_id the waste checks use the sales Prosper202 tracked from that source. fix_list lists the fixes, biggest first.",
+		Note:     "Pass the export's text. With ppc_network_id the waste checks use the sales Prosper202 tracked from that source (the account the export names, else every account; export_time_zone is the Google Ads account's zone). A row with spend and no sales is flagged only beyond chance at the others' rate; its money is likely_waste. fix_list lists the fixes, biggest first.",
 		Words:    []string{"google ads audit", "account health", "audit my ad account", "wasted ad spend", "negative keywords", "match types", "quality score"}},
 	// Overview › Late Sales: the recent days' sales still to come, by traffic source.
 	{Name: "report_late_sales", Command: []string{"report", "late-sales"}, Title: "Sales still to come", Kind: mcpRead, Omit: append([]string{"by-source"}, rareFilters...),
@@ -379,7 +379,7 @@ var mcpDeferredToolSpecs = []mcpToolSpec{
 		Words:    []string{"platform over-claiming", "attribution reality check", "ad platforms claim more conversions", "meta claims more sales", "google ads conversions vs real", "double counted conversions", "view-through conversions", "platform reported revenue"}},
 	// Analyze › Hour by Day: each hour of each weekday judged against a target, with bids and schedules to paste.
 	{Name: "report_hour_by_day", Command: []string{"report", "hour-by-day"}, Title: "Hour-by-day results, bids and ad schedules", Kind: mcpRead, Omit: append([]string{"paste"}, rareFilters...),
-		Note:  "Each hour's chance_worse, verdict and bid_adjust (off: switch it off); paste holds the Google Ads, Microsoft Ads and Meta/TikTok schedules as text for the person to paste: nothing is changed on any platform.",
+		Note:  "Each hour's chance_worse, verdict and bid_adjust (off: switch it off), recent hours counted at the share of their sales in (share_arrived); with no window, the last 28 whole days. paste holds the Google Ads, Microsoft Ads and Meta/TikTok schedules as text for the person to paste: nothing is changed on any platform.",
 		Words: []string{"hour by day", "dayparting", "ad schedule", "bid adjustments by hour", "best hours to run ads", "hours to switch off", "weekday and hour", "google ads schedule", "microsoft ads schedule", "meta dayparting", "tiktok dayparting"}},
 
 	// Media buyer skills (My Account › AI Skills): instructions written for the
@@ -422,7 +422,7 @@ var mcpDeferredToolSpecs = []mcpToolSpec{
 		Words: []string{"delete review plan", "remove review plan", "review plans"}},
 	// Overview › Channel Mix: what each traffic source's spend adds to total sales, and the budget move that pays.
 	{Name: "report_channel_mix", Command: []string{"report", "channel-mix"}, Title: "Channel mix: what each traffic source adds", Kind: mcpRead, Omit: append([]string{"weekly"}, rareFilters...),
-		Note:  "A weekly model of total sales against each traffic source's spend (weeks, default 104). Each of channels gives tracked_sales, what its spend adds through whichever clicks (contribution, estimated_share), what $1 returns on average and at the margin (return, next_return), a verdict and suggested_weekly_spend. plan is the one budget move the model stands behind, if any; margin (gross margin %) judges it against break_even. Read warnings first: a holdout test, not this model, proves a move. Totals only, no customer records",
+		Note:  "A weekly model of total sales against each traffic source's spend (weeks, default 104). Each of channels gives tracked_sales, what its spend adds through whichever clicks (contribution, estimated_share), what $1 returns on average and at the margin (return, next_return), a verdict and suggested_weekly_spend. plan is the one budget move the model stands behind, if any; margin (gross margin %) judges it against break_even. A verdict of follows_demand or moves_with_sales means spend rises with sales and its return may be demand: no budget goes to it. Read warnings first: a holdout test, not this model, proves a move. Totals only, no customer records",
 		Words: []string{"channel mix", "marketing mix", "media mix", "mix model", "incrementality", "incremental sales", "beyond last click", "budget allocation", "where to move budget", "which channel to cut", "diminishing returns", "carryover"}},
 
 	// What Prosper202 learned (My Account › What Prosper202 Learned): values learned from the account's own

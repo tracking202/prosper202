@@ -18,8 +18,8 @@ use Prosper202\Stats\PriceTestAnalysis;
  */
 final class PriceTestFiguresAreMaskedTest extends TestCase
 {
-    /** Keys a masked answer may carry at full precision: the settings and the multiple of traffic a call waits for. */
-    private const EXACT = ['confidence', 'tolerance', 'cost_per_sale', 'draws', 'factor', 'refund_rate'];
+    /** Keys a masked answer may carry at full precision: the settings, which no count is read from. */
+    private const EXACT = ['confidence', 'tolerance', 'cost_per_sale', 'draws', 'mde', 'days', 'refund_rate'];
 
     /**
      * @param list<array{0: string, 1: float, 2: int, 3: int, 4?: int|null, 5?: float|null}> $rows name, price, visitors, buyers, refunds, refund_each
@@ -39,7 +39,7 @@ final class PriceTestFiguresAreMaskedTest extends TestCase
     {
         return [
             self::analysis([['A', 29.0, 4123, 151, 7, 25.5], ['B', 39.0, 4077, 98, 3, 39.0]], ['monthly_visitors' => 9000.0, 'visitors_per_day' => 300.0]),
-            self::analysis([['A', 29.0, 2000, 41], ['B', 33.333333, 2010, 38], ['C', 39.0, 1990, 31]], ['visitors_per_day' => 120.0]),
+            self::analysis([['A', 29.0, 2000, 41], ['B', 33.333333, 2010, 38], ['C', 39.0, 1990, 31]], ['visitors_per_day' => 1200.0]),
             self::analysis([['A', 19.0, 1200, 40], ['B', 49.0, 1230, 22]], ['cost_per_sale' => 4.5]),
             self::analysis([['A', 29.0, 300, 3, 1, 29.0], ['B', 39.0, 310, 9, 0]]),
         ];
@@ -65,9 +65,10 @@ final class PriceTestFiguresAreMaskedTest extends TestCase
 
         $counts = array_values(array_filter(
             array_keys($keys),
-            static fn (string $key): bool => preg_match('/visitors$|^buyers$|^refunds$|^revenue$|^refunded$|_per_month$|more_visitors/', $key) === 1
+            static fn (string $key): bool => preg_match('/visitors$|^buyers$|^refunds$|^revenue$|^refunded$|_per_month$|more_visitors|visitors_needed/', $key) === 1
         ));
         self::assertContains('more_visitors_per_price', $counts, 'the walk reads what more traffic is needed');
+        self::assertContains('visitors_needed_per_price', $counts, 'the walk reads the traffic the plan sizes');
         self::assertSame([], array_values(array_diff($counts, CampaignFigures::PRICE_TEST)));
     }
 
@@ -78,6 +79,7 @@ final class PriceTestFiguresAreMaskedTest extends TestCase
      */
     public function testEveryFigureLeftIsRoundedToWhatTheRoleNeeds(): void
     {
+        $rounded = 0;
         foreach (self::analyses() as $i => $analysis) {
             $masked = self::asTheRoleReadsIt($analysis)['data']['analysis'];
             $walk = static function (array $node, string $path) use (&$walk, $i): void {
@@ -92,7 +94,7 @@ final class PriceTestFiguresAreMaskedTest extends TestCase
                     }
                     $places = match (true) {
                         str_starts_with((string) $key, 'buyer_rate') && $key !== 'buyer_rate_change' => 4,
-                        in_array($key, ['price', 'refund_each', 'per_sale', 'refund_share', 'chance_best', 'price_change', 'buyer_rate_change'], true) => 2,
+                        in_array($key, ['price', 'refund_each', 'per_sale', 'refund_share', 'chance_best', 'price_change', 'buyer_rate_change', 'sequential_p'], true) => 2,
                         default => null,
                     };
                     $figures = match (true) {
@@ -108,7 +110,13 @@ final class PriceTestFiguresAreMaskedTest extends TestCase
                 }
             };
             $walk($masked, 'analysis');
+            if ($masked['verdict']['sequential_p'] !== null) {
+                // A p-value is never rounded down to look surer than it is.
+                self::assertGreaterThanOrEqual($analysis['verdict']['sequential_p'], $masked['verdict']['sequential_p'], "case $i");
+                $rounded++;
+            }
         }
+        self::assertGreaterThan(0, $rounded, 'a case reads a p-value');
     }
 
     /**
@@ -141,13 +149,14 @@ final class PriceTestFiguresAreMaskedTest extends TestCase
     {
         $full = self::analyses()[1];
         self::assertSame('open', $full['verdict']['kind']);
-        self::assertIsInt($full['more']['more_visitors']);
-        self::assertIsInt($full['more']['more_days']);
+        self::assertIsInt($full['plan']['more_visitors']);
+        self::assertIsInt($full['plan']['more_days']);
         $masked = self::asTheRoleReadsIt($full)['data']['analysis'];
-        self::assertNull($masked['more']['more_visitors']);
-        self::assertNull($masked['more']['more_visitors_per_price']);
-        $days = $masked['more']['more_days'];
-        self::assertSame((int) round($full['more']['more_days'], -(int) floor(log10($full['more']['more_days']))), $days);
+        self::assertNull($masked['plan']['visitors_needed_per_price']);
+        self::assertNull($masked['plan']['more_visitors']);
+        self::assertNull($masked['plan']['more_visitors_per_price']);
+        $days = $masked['plan']['more_days'];
+        self::assertSame((int) round($full['plan']['more_days'], -(int) floor(log10($full['plan']['more_days']))), $days);
         self::assertStringContainsString(number_format($days) . ' more days', $masked['verdict']['summary']);
         self::assertNotNull($masked['verdict']['pick']);
     }
@@ -195,8 +204,8 @@ final class PriceTestFiguresAreMaskedTest extends TestCase
             }
         }
         self::assertNull($masked['prices'][1]['vs_previous']['buyer_rate_change']);
-        self::assertSame(['kind' => 'open', 'pick' => null, 'price' => null], array_diff_key($masked['verdict'], ['summary' => 1]));
-        self::assertNull($masked['more']);
+        self::assertSame(['kind' => 'open', 'pick' => null, 'price' => null, 'held' => null, 'held_by' => [], 'sequential_p' => null], array_diff_key($masked['verdict'], ['summary' => 1]));
+        self::assertNull($masked['plan']);
         self::assertStringStartsWith('Too early to call', $masked['verdict']['summary']);
         foreach (['A', 'B', '%'] as $said) {
             self::assertStringNotContainsString($said, $masked['verdict']['summary']);

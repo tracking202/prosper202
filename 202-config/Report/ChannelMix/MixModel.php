@@ -15,14 +15,29 @@ namespace Prosper202\Report\ChannelMix;
  * below zero. The fit is ridge regression on standardised columns, its
  * shrinkage chosen by generalised cross-validation (GCV); each channel's
  * carryover and saturation are chosen one channel at a time by the same
- * score, three passes. A channel the fit wants negative is dropped.
+ * score, three passes, the score counting one degree of freedom for each
+ * carryover above 0 and each saturation that bends, since choosing them
+ * fits the weeks too. A channel the fit wants negative is dropped.
  *
- * Ranges come from a block bootstrap: the fit's misses are resampled in
- * blocks of 4 weeks and refitted, each rerun redrawing every channel's
- * carryover and saturation, and the shrinkage, in proportion to how well
- * they fit. The figures reported are the reruns' medians. The random
- * stream is seeded from the data's shape, so the same weeks give the same
- * answer.
+ * Ranges come from a block wild bootstrap: each rerun keeps every week's
+ * miss in its week, flips the sign of whole runs of weeks together (the
+ * run as long as the misses' week-to-week correlation calls for,
+ * Politis-White on an AR(1), 2 to 13 weeks), refits, and redraws every
+ * channel's carryover and saturation, and the shrinkage, in proportion to
+ * how well they fit. Misses keep their size where they had it and their
+ * run where weeks miss together, so the ranges are not narrowed by either;
+ * the 80% ranges were measured to hold the truth at about that rate on
+ * autocorrelated noise (MixModelTest). The figures reported are the
+ * reruns' medians. The random stream is seeded from the data's shape, so
+ * the same weeks give the same answer.
+ *
+ * demandChecks() asks whether a channel's budget follows sales: whether
+ * last week's sales, trend and season out, predict this week's spend
+ * (Newey-West t, its own lags and the other channels held), and how far
+ * its spend and sales move together once trend and season are out. What
+ * neither can see is a budget that follows this week's demand alone: the
+ * weeks read the same as spend that makes sales, so ChannelMix reads a
+ * strong correlation as unidentified rather than as an effect.
  *
  * Pure arithmetic: no database, no clock, no request.
  */
@@ -42,8 +57,12 @@ final class MixModel
     public const int HOLDOUT_WEEKS = 8;
     /** The share of spend a "next dollar" return adds. */
     public const float NEXT_SPEND = 0.1;
+    /** The demand check's regression needs this many more weeks than columns. */
+    public const int FEEDBACK_SPARE_ROWS = 20;
 
-    private const int BLOCK = 4;
+    /** The shortest and longest runs of weeks the bootstrap flips together. */
+    private const int MIN_BLOCK = 2;
+    private const int MAX_BLOCK = 13;
     private const int SEED = 424242;
 
     private function __construct()
@@ -90,7 +109,7 @@ final class MixModel
         for ($j = 0; $j < $C; $j++) {
             $cache[$j] = $colsFor($j, 2, 2);
         }
-        $cur = self::bestLam($y, $base, $cache);
+        $cur = self::bestLam($y, $base, $cache, self::shapeDf($hp));
         if ($cur === null) {
             return null;
         }
@@ -104,7 +123,9 @@ final class MixModel
                         $trial = $cache;
                         $trial[$j] = $colsFor($j, $t, $k);
                         $f = self::fitOnce($y, $base, $trial, $cur['l']);
-                        $sc[] = ['t' => $t, 'k' => $k, 'g' => $f === null ? INF : $f['gcv']];
+                        $trialHp = $hp;
+                        $trialHp[$j] = ['t' => $t, 'k' => $k];
+                        $sc[] = ['t' => $t, 'k' => $k, 'g' => $f === null ? INF : self::score($f, self::shapeDf($trialHp))];
                     }
                 }
                 $scores[$j] = $sc;
@@ -120,7 +141,7 @@ final class MixModel
                     $changed = true;
                 }
             }
-            $cur = self::bestLam($y, $base, $cache);
+            $cur = self::bestLam($y, $base, $cache, self::shapeDf($hp));
             if ($cur === null) {
                 return null;
             }
@@ -131,8 +152,9 @@ final class MixModel
         $lam = $cur['l'];
         $fit = $cur['f'];
 
-        // Each channel's settings weighted by how well they fit, tempered (n/4, not n/2)
-        // so settings that fit nearly as well keep a real share in the reruns.
+        // Each channel's settings weighted by how well they fit, tempered (n/8, not n/2)
+        // so settings that fit nearly as well keep a real share in the reruns: which
+        // curve the weeks follow is itself uncertain, and the ranges have to carry it.
         $hw = [];
         foreach ($scores as $sc) {
             $hw[] = self::fitWeights(array_column($sc, 'g'), $n);
@@ -140,7 +162,7 @@ final class MixModel
         $lamScores = [];
         foreach (self::LAMS as $l) {
             $f = self::fitOnce($y, $base, $cache, $l);
-            $lamScores[] = $f === null ? INF : $f['gcv'];
+            $lamScores[] = $f === null ? INF : self::score($f, self::shapeDf($hp));
         }
         $lw = self::fitWeights($lamScores, $n);
 
@@ -156,12 +178,14 @@ final class MixModel
 
         $point = self::effects($X, $spendTot, $fit['chB'], $hp);
 
-        // Block bootstrap of the misses, with settings redrawn from their weights.
-        $infl = sqrt($n / max(1, $n - $fit['df']));
+        // Block wild bootstrap of the misses, with settings redrawn from their weights.
+        // The misses are scaled up for every parameter the fit spent, the curve's included.
+        $infl = sqrt($n / max(1, $n - $fit['df'] - self::shapeDf($hp)));
         $res = [];
         foreach ($y as $i => $v) {
             $res[] = ($v - $fit['pred'][$i]) * $infl;
         }
+        $block = self::blockLength($res);
         $B = $reruns ?? max(120, min(300, (int) round(300 * 600 / ($n * $C))));
         $rng = new MixRandom(self::SEED + $n * 31 + $C);
         $pick = static function (array $w) use ($rng): int {
@@ -179,11 +203,14 @@ final class MixModel
         $bootMroi = [];
         $kinds = count(self::KMULT);
         for ($b = 0; $b < $B; $b++) {
+            // Each week keeps its own miss, so a busy season's larger misses stay in it, and
+            // each run of $block weeks has its sign flipped together, so misses that run on
+            // for weeks stay together. The runs start at a random week.
             $ys = array_fill(0, $n, 0.0);
-            for ($i = 0; $i < $n; $i += self::BLOCK) {
-                $s = (int) floor($rng->next() * ($n - self::BLOCK + 1));
-                for ($k = 0; $k < self::BLOCK && $i + $k < $n; $k++) {
-                    $ys[$i + $k] = $fit['pred'][$i + $k] + $res[$s + $k];
+            for ($i = -(int) floor($rng->next() * $block); $i < $n; $i += $block) {
+                $sign = $rng->next() < 0.5 ? -1.0 : 1.0;
+                for ($k = max(0, $i); $k < $i + $block && $k < $n; $k++) {
+                    $ys[$k] = $fit['pred'][$k] + $sign * $res[$k];
                 }
             }
             $set = [];
@@ -308,14 +335,10 @@ final class MixModel
                 }
             }
         }
-        $tracksSales = [];
-        if (!$seasonal && $n >= 26) {
-            foreach ($X as $j => $x) {
-                $r = self::corr($x, $y);
-                if ($r > 0.85) {
-                    $tracksSales[] = ['channel' => $j, 'r' => $r];
-                }
-            }
+        $demand = self::demandChecks($X, $y, $base);
+        foreach ($demand as $j => $d) {
+            $chans[$j]['responds_t'] = $d['t'];
+            $chans[$j]['moves_r'] = $d['r'];
         }
 
         return [
@@ -332,9 +355,178 @@ final class MixModel
             'lambda' => $lam,
             'reruns' => count($bootMroi),
             'together' => $together,
-            'tracks_sales' => $tracksSales,
             'boot_mroi' => $bootMroi,
         ];
+    }
+
+    /**
+     * Whether each channel's spend looks set by demand rather than the other
+     * way round, which the fit cannot tell apart: a budget raised when sales
+     * would have risen anyway is credited with those sales.
+     *
+     * `t` asks whether spend follows sales: the t statistic of this week's
+     * sales (less trend and season) in a regression of next week's spend on
+     * it, with the spend's own last two weeks, the other channels' spend this
+     * week, and trend and season next week held fixed. Spend set
+     * independently of sales is not predicted by them once its own past is
+     * known; spend raised after good weeks is. The standard error is Newey
+     * and West's with each week's residual scaled for its leverage (HC3), so
+     * a run of weeks or one large week does not make chance read as a
+     * finding. Null where there are too few weeks for the regression.
+     *
+     * `r` is the correlation of spend and sales week by week once trend and
+     * season are taken out of both: near 1, the weeks cannot say whether the
+     * spend moved the sales or the sales moved the spend.
+     *
+     * @param list<list<float>> $X
+     * @param list<float> $y
+     * @param list<array{v: list<float>}> $base
+     * @return list<array{t: ?float, r: float}>
+     */
+    public static function demandChecks(array $X, array $y, array $base): array
+    {
+        $n = count($y);
+        $C = count($X);
+        $design = static function (int $i) use ($base): array {
+            $row = [1.0];
+            foreach ($base as $b) {
+                $row[] = $b['v'][$i];
+            }
+
+            return $row;
+        };
+        $baseRows = array_map($design, range(0, $n - 1));
+        $yDev = self::olsResiduals($baseRows, $y);
+        $out = [];
+        foreach ($X as $j => $x) {
+            $xDev = self::olsResiduals($baseRows, $x);
+            $r = $yDev === null || $xDev === null ? 0.0 : self::corr($xDev, $yDev);
+            $t = null;
+            $rows = [];
+            $next = [];
+            for ($i = 1; $i < $n - 1; $i++) {
+                $row = $design($i + 1);
+                $row[] = $x[$i];
+                $row[] = $x[$i - 1];
+                foreach ($X as $k => $other) {
+                    if ($k !== $j) {
+                        $row[] = $other[$i];
+                    }
+                }
+                $row[] = $yDev === null ? 0.0 : $yDev[$i];
+                $rows[] = $row;
+                $next[] = $x[$i + 1];
+            }
+            if ($yDev !== null && count($rows) - count($rows[0] ?? []) >= self::FEEDBACK_SPARE_ROWS) {
+                $t = self::hacT($rows, $next);
+            }
+            $out[] = ['t' => $t, 'r' => $r];
+        }
+
+        return $out;
+    }
+
+    /**
+     * Least-squares residuals of $y on $rows; null when the columns are collinear.
+     *
+     * @param list<list<float>> $rows
+     * @param list<float> $y
+     * @return ?list<float>
+     */
+    private static function olsResiduals(array $rows, array $y): ?array
+    {
+        $p = count($rows[0]);
+        $XtX = array_fill(0, $p, array_fill(0, $p, 0.0));
+        $Xty = array_fill(0, $p, 0.0);
+        foreach ($rows as $i => $row) {
+            for ($a = 0; $a < $p; $a++) {
+                $Xty[$a] += $row[$a] * $y[$i];
+                for ($b = 0; $b < $p; $b++) {
+                    $XtX[$a][$b] += $row[$a] * $row[$b];
+                }
+            }
+        }
+        $beta = self::solve($XtX, $Xty);
+        if ($beta === null) {
+            return null;
+        }
+        $out = [];
+        foreach ($rows as $i => $row) {
+            $fit = 0.0;
+            foreach ($row as $a => $v) {
+                $fit += $v * $beta[$a];
+            }
+            $out[] = $y[$i] - $fit;
+        }
+
+        return $out;
+    }
+
+    /**
+     * The t statistic of the last column's coefficient in a least-squares fit,
+     * with a Newey-West (Bartlett, floor(4·(n/100)^(2/9)) lags) standard error
+     * of residuals scaled by 1/(1 − leverage). Null when the columns are
+     * collinear or the error is not positive.
+     *
+     * @param list<list<float>> $rows
+     * @param list<float> $y
+     */
+    private static function hacT(array $rows, array $y): ?float
+    {
+        $n = count($rows);
+        $p = count($rows[0]);
+        $XtX = array_fill(0, $p, array_fill(0, $p, 0.0));
+        $Xty = array_fill(0, $p, 0.0);
+        foreach ($rows as $i => $row) {
+            for ($a = 0; $a < $p; $a++) {
+                $Xty[$a] += $row[$a] * $y[$i];
+                for ($b = 0; $b < $p; $b++) {
+                    $XtX[$a][$b] += $row[$a] * $row[$b];
+                }
+            }
+        }
+        $inv = self::inverse($XtX);
+        if ($inv === null) {
+            return null;
+        }
+        $beta = array_fill(0, $p, 0.0);
+        for ($a = 0; $a < $p; $a++) {
+            for ($b = 0; $b < $p; $b++) {
+                $beta[$a] += $inv[$a][$b] * $Xty[$b];
+            }
+        }
+        $last = $p - 1;
+        $c = $inv[$last];
+        $score = [];
+        foreach ($rows as $i => $row) {
+            $fit = 0.0;
+            $lev = 0.0;
+            $dot = 0.0;
+            foreach ($row as $a => $v) {
+                $fit += $v * $beta[$a];
+                $dot += $c[$a] * $v;
+                $u = 0.0;
+                foreach ($row as $b => $w) {
+                    $u += $inv[$a][$b] * $w;
+                }
+                $lev += $v * $u;
+            }
+            $score[] = $dot * ($y[$i] - $fit) / max(1e-6, 1 - $lev);
+        }
+        $lags = (int) floor(4 * ($n / 100) ** (2 / 9));
+        $var = 0.0;
+        foreach ($score as $v) {
+            $var += $v * $v;
+        }
+        for ($l = 1; $l <= $lags; $l++) {
+            $g = 0.0;
+            for ($i = $l; $i < $n; $i++) {
+                $g += $score[$i] * $score[$i - $l];
+            }
+            $var += 2 * (1 - $l / ($lags + 1)) * $g;
+        }
+
+        return $var > 0 && is_finite($var) ? $beta[$last] / sqrt($var) : null;
     }
 
     /**
@@ -476,7 +668,7 @@ final class MixModel
      * @param list<array{v: list<float>, pen: float}> $baseCols
      * @param list<list<float>> $chanCols
      * @param ?list<int> $idx the weeks to fit on; all when null
-     * @return ?array{b0: float, chB: list<float>, pred: list<float>, rss: float, df: float, gcv: float,
+     * @return ?array{n: int, b0: float, chB: list<float>, pred: list<float>, rss: float, df: float, gcv: float,
      *     active: list<bool>}
      */
     public static function fitOnce(array $y, array $baseCols, array $chanCols, float $lam, ?array $idx = null): ?array
@@ -599,6 +791,7 @@ final class MixModel
             $dof = max(1, $n - $df);
 
             return [
+                'n' => $n,
                 'b0' => $b0,
                 'chB' => $chB,
                 'pred' => $pred,
@@ -720,14 +913,15 @@ final class MixModel
      * @param list<float> $y
      * @param list<array{v: list<float>, pen: float}> $base
      * @param list<list<float>> $chs
+     * @param int $shapeDf the parameters the channels' curves spent (shapeDf())
      * @return ?array{l: float, f: array<string, mixed>}
      */
-    private static function bestLam(array $y, array $base, array $chs): ?array
+    private static function bestLam(array $y, array $base, array $chs, int $shapeDf): ?array
     {
         $best = null;
         foreach (self::LAMS as $l) {
             $f = self::fitOnce($y, $base, $chs, $l);
-            if ($f !== null && ($best === null || $f['gcv'] < $best['f']['gcv'])) {
+            if ($f !== null && ($best === null || self::score($f, $shapeDf) < self::score($best['f'], $shapeDf))) {
                 $best = ['l' => $l, 'f' => $f];
             }
         }
@@ -736,7 +930,65 @@ final class MixModel
     }
 
     /**
-     * Weights for settings from their GCV scores: e^(−(n/4)·ln(g/g0)), summing to 1.
+     * A fit's GCV score with the parameters its channels' curves spent counted as
+     * degrees of freedom: a curve chosen from the data is fitted to it like a
+     * coefficient, and an uncounted one lets a steep curve win on noise (and a
+     * steep curve credits a channel with sales below any spend it ever had).
+     *
+     * @param array{rss: float, df: float} $f
+     */
+    private static function score(array $f, int $shapeDf): float
+    {
+        $n = $f['n'];
+        $dof = max(1.0, $n - $f['df'] - $shapeDf);
+
+        return $n * $f['rss'] / ($dof * $dof);
+    }
+
+    /**
+     * The parameters a set of channel curves spends: one for each carryover
+     * above zero and one for each saturation that is not a straight line.
+     *
+     * @param array<int, array{t: int, k: int}> $hp
+     */
+    private static function shapeDf(array $hp): int
+    {
+        $df = 0;
+        foreach ($hp as $h) {
+            $df += (self::THETAS[$h['t']] > 0 ? 1 : 0) + (self::KMULT[$h['k']] < 1e3 ? 1 : 0);
+        }
+
+        return $df;
+    }
+
+    /**
+     * How many weeks the bootstrap flips together: the rule for an AR(1)
+     * series (Politis and White's optimal block, (2ρ/(1 − ρ²))^(2/3)·n^(1/3)),
+     * from the misses' week-to-week correlation, between MIN_BLOCK and
+     * MAX_BLOCK and at most a quarter of the weeks.
+     *
+     * @param list<float> $res
+     */
+    public static function blockLength(array $res): int
+    {
+        $n = count($res);
+        $m = array_sum($res) / $n;
+        $c0 = 0.0;
+        $c1 = 0.0;
+        for ($i = 0; $i < $n; $i++) {
+            $c0 += ($res[$i] - $m) ** 2;
+            if ($i > 0) {
+                $c1 += ($res[$i] - $m) * ($res[$i - 1] - $m);
+            }
+        }
+        $rho = $c0 > 0 ? max(0.0, min(0.9, $c1 / $c0)) : 0.0;
+        $b = (int) ceil((2 * $rho / (1 - $rho * $rho)) ** (2 / 3) * $n ** (1 / 3));
+
+        return max(self::MIN_BLOCK, min(self::MAX_BLOCK, intdiv($n, 4), $b));
+    }
+
+    /**
+     * Weights for settings from their scores: e^(−(n/8)·ln(g/g0)), summing to 1.
      *
      * @param list<float> $scores
      * @return list<float>
@@ -746,7 +998,7 @@ final class MixModel
         $g0 = min($scores);
         $w = [];
         foreach ($scores as $g) {
-            $w[] = is_finite($g) && $g0 > 0 ? exp(-($n / 4) * log($g / $g0)) : 0.0;
+            $w[] = is_finite($g) && $g0 > 0 ? exp(-($n / 8) * log($g / $g0)) : 0.0;
         }
         $W = array_sum($w);
         if (!($W > 0) || !is_finite($W)) {

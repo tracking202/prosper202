@@ -1,0 +1,1 @@
+-- Changed: `p202 analytics --split-at` says when a side ends in the last 30 days: sales are counted on the click's day, so that side may still be collecting sales and its conversions and revenue read low. Each side's `meta` carries `sales_still_coming`, and `meta.note` and the table's summary say so for the after side.

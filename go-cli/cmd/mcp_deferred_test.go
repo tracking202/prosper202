@@ -107,7 +107,11 @@ func TestMCPDeferredToolsStayInBudget(t *testing.T) {
 	// Price Tests brings it to 104,721.
 	// Raised to 107,100 when learning and Price Tests merged, bringing it to 107,017.
 	// With report_geo's notes merged on top it measured 107,405.
-	const budget = 107500
+	// Raised to 107,750 for the price-test tools' mde parameter, which met
+	// it at 107,735.
+	// Raised to 109,200 for the accuracy fixes' notes on late sales, default
+	// windows and ranges across the report tools, which met it at 109,164.
+	const budget = 109200
 	if len(body) > budget {
 		t.Fatalf("the deferred tools are %d characters, over their %d budget", len(body), budget)
 	}

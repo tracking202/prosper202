@@ -66,6 +66,9 @@ final class ClientReportHtml
         if ($report['compared'] && $report['previous_label'] !== null) {
             $sub[] = 'Compared with ' . $report['previous_label'] . '.';
         }
+        if (($report['basis'] ?? '') !== '') {
+            $sub[] = $report['basis'];
+        }
         if ($by !== '') {
             $sub[] = 'Prepared by ' . $by . '.';
         }
@@ -93,7 +96,8 @@ final class ClientReportHtml
             $out .= '<tr><th scope="row">' . $e($figure['label']) . '</th><td>' . $e($figure['value_text']) . '</td>';
             if ($report['compared']) {
                 $tone = $figure['better'] === true ? 'good' : ($figure['better'] === false ? 'bad' : 'neutral');
-                $change = ($figure['change'] ?? '–') . ($figure['could_be_chance'] ? ' (could be chance)' : '');
+                $doubt = $figure['could_be_chance'] ? ' (could be chance)' : '';
+                $change = ($figure['change'] ?? '–') . (!empty($figure['not_final']) ? ' (not final)' : $doubt);
                 $out .= '<td data-tone="before">' . $e((string) $figure['previous_text']) . '</td>'
                     . '<td data-tone="' . $tone . '">' . $e($change) . '</td>';
             }

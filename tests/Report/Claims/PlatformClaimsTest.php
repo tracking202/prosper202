@@ -140,4 +140,25 @@ final class PlatformClaimsTest extends TestCase
         self::assertSame('matches', PlatformClaims::verdict(0.0, 0, 40));
         self::assertNull(PlatformClaims::verdict(5.0, 0, 0));
     }
+
+    public function testClaimedRevenueIsHeldToTheRevenueBeforeRefunds(): void
+    {
+        // Facebook kept 15,000 after 1,000 of refunds: the platform still credits the 16,000 it saw sold.
+        $tracked = self::tracked();
+        $tracked[3]['refunds'] = 1000.0;
+        $out = PlatformClaims::compare(
+            [['id' => 3, 'conversions' => 300.0, 'revenue' => 16000.0, 'view_through' => null]],
+            $tracked,
+            ['conversions' => 1000, 'revenue' => 50000.0, 'refunds' => 1500.0],
+            false
+        );
+        $meta = $out['data'][0];
+        self::assertSame(15000.0, $meta['tracked_revenue']);
+        self::assertSame(16000.0, $meta['tracked_revenue_before_refunds']);
+        self::assertSame(1000.0, $meta['refunded']);
+        self::assertSame(1.0, $meta['revenue_over_claim']);
+        self::assertSame(2.5, $meta['roas_tracked']);
+        self::assertSame(51500.0, $out['totals']['revenue_before_refunds']);
+        self::assertSame(16000.0, $out['totals']['claimed_sources_revenue_before_refunds']);
+    }
 }

@@ -9,6 +9,7 @@ use Prosper202\Database\Connection;
 use Prosper202\Database\DataSeeder;
 use Prosper202\User\PasswordChange;
 use Prosper202\User\ResetKeyNotUsable;
+use Tests\Support\ScratchFiles;
 
 /**
  * A password-reset link sets one password, however many times it is
@@ -81,8 +82,7 @@ final class PasswordResetLinkUsedOnceIntegrationTest extends TestCase
             }
         }
         if (self::$sessions !== '' && is_dir(self::$sessions)) {
-            array_map('unlink', glob(self::$sessions . '/*') ?: []);
-            rmdir(self::$sessions);
+            ScratchFiles::removeDirectory(self::$sessions, '*');
         }
     }
 

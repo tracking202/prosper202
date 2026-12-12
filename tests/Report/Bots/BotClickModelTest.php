@@ -22,7 +22,7 @@ final class BotClickModelTest extends TestCase
     private static function click(int $t, array $over = []): array
     {
         return $over + [
-            't' => $t, 'day' => gmdate('Y-m-d', $t), 'hour' => (int) gmdate('G', $t), 'country' => 'US',
+            't' => $t, 'day' => gmdate('Y-m-d', $t), 'country' => 'US',
             'isp' => 'Comcast Cable',
             'place' => '', 'conv' => false, 'cost' => 1.0, 'bot' => false, 'listed' => false, 'crawler' => false,
             'clicked_out' => null, 'campaign' => '', 'keyword' => '', 'click_id' => false, 'filtered' => false,
@@ -243,6 +243,33 @@ final class BotClickModelTest extends TestCase
         $r = $m->result();
         self::assertSame(0, self::signals($r)['geo']);
         self::assertStringContainsString('name the countries you target', implode("\n", $r['not_checked']));
+    }
+
+    public function testTheSmallHoursAreTheVisitorsNotTheAccounts(): void
+    {
+        $twoThirtyUtc = self::NOON - 9 * 3600 - 1800; // 2025-12-01 02:30 UTC
+        self::assertTrue(BotClickModel::nightWhereClicked($twoThirtyUtc, 'GB'));
+        // the same instant is 08:00 in India and 11:30 in Japan
+        self::assertFalse(BotClickModel::nightWhereClicked($twoThirtyUtc, 'IN'));
+        self::assertFalse(BotClickModel::nightWhereClicked($twoThirtyUtc, 'JP'));
+        // 02:30 in Tokyo
+        self::assertTrue(BotClickModel::nightWhereClicked(self::NOON - 9 * 3600 - 1800 - 9 * 3600 + 24 * 3600, 'JP'));
+        // the US spans Hawaii to New York: no instant is the small hours in all of it
+        for ($h = 0; $h < 24; $h++) {
+            self::assertFalse(BotClickModel::nightWhereClicked(self::NOON + $h * 3600, 'US'), "US at +$h h");
+        }
+        self::assertFalse(BotClickModel::nightWhereClicked($twoThirtyUtc, ''));
+        self::assertFalse(BotClickModel::nightWhereClicked($twoThirtyUtc, 'XX'));
+
+        // A data-centre click at 02:30 UTC (an account in London reads 2:30 AM)
+        // from India is mid-morning there: 4, suspect, not likely.
+        $m = new BotClickModel();
+        $m->add('198.51.100.1', true, [self::click($twoThirtyUtc, ['country' => 'IN', 'isp' => 'DigitalOcean LLC'])]);
+        $m->add('198.51.100.2', true, [self::click($twoThirtyUtc, ['country' => 'GB', 'isp' => 'DigitalOcean LLC'])]);
+        $r = $m->result();
+        self::assertSame(1, $r['likely']);
+        self::assertSame(1, $r['suspect']);
+        self::assertSame(1, self::signals($r)['hour']);
     }
 
     public function testStreamingAnAddressAnswersAsAddingItWhole(): void

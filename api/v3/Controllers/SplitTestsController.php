@@ -29,8 +29,15 @@ use Prosper202\Stats\SplitTestAnalysis;
  *
  * A version is the clicks that reached it in the window (202_dataengine, one
  * row per click at its latest visit); its conversions are the clicks that
- * converted (or, for a landing page with metric=click_throughs, that clicked
- * through to the offer), and its revenue what those clicks earned. Only
+ * converted and kept a sale (SplitTestVersions::keptSale(): one a click,
+ * however many it made, and none for a click whose sales were all refunded),
+ * or, for a landing page with metric=click_throughs, that clicked through to
+ * the offer; its revenue is what those clicks earned net of refunds. A
+ * landing page's test counts from when its variants or weights were last set
+ * (`counted_from`): clicks made under other weights are no sample of these
+ * ones. A redirector rule keeps no such time, so its window is the one
+ * asked for, and a split that does not follow the weights says the weights
+ * may have changed in it. Only
  * versions the test sends visitors to (weight above 0) are compared; the
  * rest are listed with their clicks. The window and filters are the
  * reports' (ReportFilter); `show` is `real` unless asked, since a filtered
@@ -119,8 +126,16 @@ final class SplitTestsController
 
         return ['data' => [
             'test' => $read['test'],
+            'counted_from' => $read['counted_from'],
             'clicks_outside_test' => $read['outside'],
-        ] + $this->analysis($read['versions'], $params, $settings, $read['clicks_of'])];
+        ] + $this->analysis(
+            $read['versions'],
+            $params,
+            $settings,
+            $read['counted_from'],
+            $read['weights_known'],
+            $read['clicks_of']
+        )];
     }
 
     /** @param array<string, mixed> $params */
@@ -130,10 +145,11 @@ final class SplitTestsController
     }
 
     /**
-     * Read the page's variants and provide the query scope for their clicks.
+     * Read the page's variants and provide the query scope for their clicks,
+     * from when its variants or weights were last set (counted_from).
      *
      * @param array<string, mixed> $params
-     * @return array{test: array<string, mixed>, versions: list<array<string, mixed>>, outside: int, clicks_of: callable}
+     * @return array{test: array<string, mixed>, versions: list<array<string, mixed>>, outside: int, counted_from: ?int, weights_known: bool, clicks_of: callable}
      */
     public function landingPageVersions(int $landingPageId, array $params, string $metric): array
     {
@@ -142,7 +158,14 @@ final class SplitTestsController
         $where = [...$where, ...$t['where']];
         $binds = [...$binds, ...$t['binds']];
         $types .= $t['types'];
-        $converted = $metric === 'conversions' ? 'de.leads > 0' : 'de.click_out > 0';
+        // Clicks made before the variants or weights were last set were split another way.
+        $countedFrom = $this->versions()->countedFrom($t, $params);
+        if ($countedFrom !== null) {
+            $where[] = 'de.click_time >= ?';
+            $binds[] = $countedFrom;
+            $types .= 'i';
+        }
+        $converted = $metric === 'conversions' ? SplitTestVersions::keptSale() : 'de.click_out > 0';
         $rows = $this->versionRows(
             $t['group'],
             $t['from'],
@@ -163,6 +186,8 @@ final class SplitTestsController
             'test' => $t['test'] + ['metric' => $metric],
             'versions' => $versions,
             'outside' => $outside,
+            'counted_from' => $countedFrom,
+            'weights_known' => $t['weights_known'],
             'clicks_of' => fn (array $tested): array => $this->versions()->testedClicks(
                 $t, $where, $binds, $types, array_column($tested, 'key')
             ),
@@ -182,15 +207,17 @@ final class SplitTestsController
         $settings = self::settings($params);
         $read = $this->rotatorRuleVersions($rotatorId, $ruleId, $params);
 
-        return ['data' => ['test' => $read['test']]
-            + $this->analysis($read['versions'], $params, $settings, $read['clicks_of'])];
+        return ['data' => ['test' => $read['test'], 'counted_from' => null]
+            + $this->analysis($read['versions'], $params, $settings, null, $read['weights_known'], $read['clicks_of'])];
     }
 
     /**
-     * Read the rule's destinations and provide the query scope for their clicks.
+     * Read the rule's destinations and provide the query scope for their
+     * clicks. A rule keeps no time its weights were set, so its window is the
+     * one asked for (counted_from null).
      *
      * @param array<string, mixed> $params
-     * @return array{test: array<string, mixed>, versions: list<array<string, mixed>>, clicks_of: callable}
+     * @return array{test: array<string, mixed>, versions: list<array<string, mixed>>, counted_from: null, weights_known: bool, clicks_of: callable}
      */
     public function rotatorRuleVersions(int $rotatorId, int $ruleId, array $params): array
     {
@@ -199,7 +226,7 @@ final class SplitTestsController
         $where = [...$where, ...$t['where']];
         $binds = [...$binds, ...$t['binds']];
         $types .= $t['types'];
-        $rows = $this->versionRows($t['group'], $t['from'], $where, $binds, $types, 'de.leads > 0');
+        $rows = $this->versionRows($t['group'], $t['from'], $where, $binds, $types, SplitTestVersions::keptSale());
 
         $versions = [];
         foreach ($t['versions'] as $d) {
@@ -210,6 +237,8 @@ final class SplitTestsController
         return [
             'test' => $t['test'] + ['metric' => 'conversions'],
             'versions' => $versions,
+            'counted_from' => null,
+            'weights_known' => $t['weights_known'],
             'clicks_of' => fn (array $tested): array => $this->versions()->testedClicks(
                 $t, $where, $binds, $types, array_column($tested, 'key')
             ),
@@ -219,11 +248,11 @@ final class SplitTestsController
     /**
      * @param array{0: string, 1: list<string>, 2: list<int|string>, 3: string}|null $clicks
      * @param array<string, mixed> $params
-     * @return array{0: ?int, 1: int, 2: int}
+     * @return array{0: ?int, 1: int, 2: int, 3: ?int}
      */
-    public function span(?array $clicks, array $params): array
+    public function span(?array $clicks, array $params, ?int $countedFrom): array
     {
-        return $this->versions()->span($clicks, $params);
+        return $this->versions()->span($clicks, $params, $countedFrom);
     }
 
     /**
@@ -308,12 +337,20 @@ final class SplitTestsController
      * @param list<array<string, mixed>> $versions
      * @param array<string, mixed> $params
      * @param array{confidence: float, mde: float} $settings
+     * @param int|null $countedFrom when the window was moved to the time the weights were set
+     * @param bool $weightsKnown whether every click counted was split by the weights listed
      * @param callable(list<array<string, mixed>>): array{0: string, 1: list<string>, 2: list<int|string>, 3: string} $clicksOf
      *        the FROM, WHERE, binds and types of the clicks on the versions given, which are never none
      * @return array<string, mixed>
      */
-    private function analysis(array $versions, array $params, array $settings, callable $clicksOf): array
-    {
+    private function analysis(
+        array $versions,
+        array $params,
+        array $settings,
+        ?int $countedFrom,
+        bool $weightsKnown,
+        callable $clicksOf
+    ): array {
         $tested = array_values(array_filter($versions, static fn (array $v): bool => $v['weight'] > 0));
         $control = $params['control'] ?? '';
         if ($control !== '') {
@@ -349,7 +386,7 @@ final class SplitTestsController
 
         // The pace is the tested versions' own: clicks outside the test or on a
         // version at weight 0 are no visitors the test still needs.
-        [$first, $end, $recent] = $this->versions()->span($tested === [] ? null : $clicksOf($tested), $params);
+        [$first, $end, $recent] = $this->versions()->span($tested === [] ? null : $clicksOf($tested), $params, $countedFrom);
         $days = $first === null ? null : max(1.0, ($end - $first) / 86400);
         $perDay = $days === null ? null : ($days >= 7 ? $recent / 7 : null);
 
@@ -388,6 +425,7 @@ final class SplitTestsController
                 'confidence' => $settings['confidence'],
                 'mde' => $settings['mde'],
                 'weights' => array_map(static fn (array $v): int => $v['weight'], $tested),
+                'weights_known' => $weightsKnown,
                 'days' => $days,
                 'visitors_per_day' => $perDay,
             ]

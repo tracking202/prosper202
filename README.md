@@ -446,6 +446,7 @@ Housekeeping that used to take a script:
                                                     # record an exported conversion file against its clicks, re-runnable
 ./p202 analytics --group-by country --split-at "$(($(date -u +%s) - 30 * 86400))"
                                                     # compare countries before vs. after 30 days ago
+                                                    # (recent sales still arriving: compare clicks)
 ./p202 system health                                # API reachability and the TLS certificate's expiry
 ```
 

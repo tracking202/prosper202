@@ -6,6 +6,7 @@ namespace Tests\Api\V3;
 
 use PHPUnit\Framework\TestCase;
 use Prosper202\Database\DataSeeder;
+use Tests\Support\ScratchFiles;
 
 /**
  * POST /spend-ledger/sync/{id}/run as api/v3/index.php serves it: `php -S`
@@ -112,14 +113,8 @@ final class SpendSyncServedIntegrationTest extends TestCase
             }
         }
         self::$server = self::$openAi = null;
-        foreach (['cert.pem', 'key.pem'] as $file) {
-            @unlink(self::$tls . '/' . $file);
-        }
-        @rmdir(self::$tls);
-        foreach (glob(self::$state . '/{,.}[!.]*', GLOB_BRACE) ?: [] as $file) {
-            @unlink($file);
-        }
-        @rmdir(self::$state);
+        ScratchFiles::removeDirectory(self::$tls, '{cert,key}.pem', GLOB_BRACE);
+        ScratchFiles::removeDirectory(self::$state, '{,.}[!.]*', GLOB_BRACE);
         @unlink(self::$log);
         if (self::$db !== null) {
             self::q(self::$stored !== null

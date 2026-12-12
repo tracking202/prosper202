@@ -30,8 +30,8 @@ func serveReport(t *testing.T, path, body string) *[]map[string][]string {
 }
 
 const comparedSummary = `{"data":{"total_clicks":6,"total_leads":2,"total_income":30,"currency":"USD"},` +
-	`"other_currencies":[],"window":{"time_from":1772859600,"time_to":1773287999},` +
-	`"previous":{"time_from":1772427600,"time_to":1772859599,"data":{"total_clicks":4,"total_leads":2,"total_income":20,"currency":"USD"},"other_currencies":[]}}`
+	`"other_currencies":[],"window":{"time_from":1772859600,"time_to":1773287999,"days":4.9583},` +
+	`"previous":{"time_from":1772427600,"time_to":1772859599,"days":5,"data":{"total_clicks":4,"total_leads":2,"total_income":20,"currency":"USD"},"other_currencies":[]}}`
 
 func TestReportSummaryCompareAsksForThePreviousWindowAndShowsBoth(t *testing.T) {
 	queries := serveReport(t, "/api/v3/reports/summary", comparedSummary)
@@ -50,6 +50,9 @@ func TestReportSummaryCompareAsksForThePreviousWindowAndShowsBoth(t *testing.T) 
 		!strings.Contains(lines[2], "previous") || !strings.Contains(lines[2], "4") {
 		t.Errorf("rows are not this window's 6 clicks and the previous one's 4:\n%s", stdout)
 	}
+	if !strings.Contains(lines[0], "days") || !strings.Contains(lines[1], "4.9583") || !strings.Contains(lines[2], ",5") {
+		t.Errorf("each row must say how many days its window is, so unequal windows are compared per day:\n%s", stdout)
+	}
 }
 
 func TestReportSummaryCompareUnderJSONIsTheServersAnswer(t *testing.T) {
@@ -59,7 +62,7 @@ func TestReportSummaryCompareUnderJSONIsTheServersAnswer(t *testing.T) {
 		t.Fatalf("report summary --compare --json: %v", err)
 	}
 	var got struct {
-		Window   map[string]int64 `json:"window"`
+		Window   map[string]float64 `json:"window"`
 		Previous struct {
 			TimeFrom int64                  `json:"time_from"`
 			Data     map[string]interface{} `json:"data"`

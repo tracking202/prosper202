@@ -8,6 +8,7 @@ use Api\V3\Support\AiConnect;
 use PHPUnit\Framework\TestCase;
 use Prosper202\Database\DataSeeder;
 use Prosper202\Setup\ChatGptAdsSource;
+use Tests\Support\ScratchFiles;
 
 /**
  * ChatGPT Ads connections and campaigns as api/v3/index.php serves them, to the keys an AI connection holds:
@@ -116,14 +117,8 @@ final class AdCampaignsServedIntegrationTest extends TestCase
             }
         }
         self::$server = self::$openAi = null;
-        foreach (['cert.pem', 'key.pem'] as $file) {
-            @unlink(self::$tls . '/' . $file);
-        }
-        @rmdir(self::$tls);
-        foreach (glob(self::$state . '/{,.}[!.]*', GLOB_BRACE) ?: [] as $file) {
-            @unlink($file);
-        }
-        @rmdir(self::$state);
+        ScratchFiles::removeDirectory(self::$tls, '{cert,key}.pem', GLOB_BRACE);
+        ScratchFiles::removeDirectory(self::$state, '{,.}[!.]*', GLOB_BRACE);
         @unlink(self::$log);
         if (self::$db !== null) {
             self::q(self::$stored !== null

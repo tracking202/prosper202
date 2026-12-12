@@ -85,6 +85,30 @@ final class PaybackUncertainty
     }
 
     /**
+     * The 80% range of a rate measured as $events over $exposure, as
+     * multiples of $point, the figure the report shows: the 10th and 90th
+     * percentiles of Gamma($events, $exposure), $events at least MIN_EVENTS.
+     * Unlike rateFactors(), the ends do not assume $point is $events over
+     * $exposure: a point that adds a sixth of an event, or borrows another
+     * rate, keeps the range its counts give. Each end is kept on its own
+     * side of the point.
+     *
+     * @return array{0: float, 1: float}
+     */
+    public static function rangeAround(float $point, float $events, float $exposure): array
+    {
+        if (!($point > 0) || !($exposure > 0)) {
+            throw new \InvalidArgumentException('A rate range needs a rate and an exposure above 0');
+        }
+        $alpha = max(self::MIN_EVENTS, $events);
+
+        return [
+            min(1.0, self::gammaQuantile($alpha, $exposure, self::LOW) / $point),
+            max(1.0, self::gammaQuantile($alpha, $exposure, self::HIGH) / $point),
+        ];
+    }
+
+    /**
      * A figure's low and high end from what moving each of two independent
      * inputs to its own end does to it: $towardLow and $towardHigh are the
      * figure with one input moved, each a pair of [first input, second

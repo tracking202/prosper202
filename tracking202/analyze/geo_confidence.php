@@ -16,6 +16,7 @@ declare(strict_types=1);
 
 use Api\V3\Controllers\ReportsController;
 use Api\V3\Exception\ValidationException;
+use Prosper202\Report\Geo\GeoInputs;
 use Prosper202\Report\Geo\MoveHeadline;
 use Prosper202\Report\Geo\WorldMap;
 use Tracking202\Analyze\AnalyzeReportController;
@@ -40,6 +41,10 @@ if ($input->speaks && $errors === []) {
 }
 
 $time = grab_timeframe();
+$read = GeoInputs::pageWindow($input->window !== null, (int) $time['from'], (int) $time['to'], date_default_timezone_get(), time());
+if ($read['widened']) {
+    $time = ['from' => $read['from'], 'to' => $read['to'], 'user_pref_time_predefined' => ''];
+}
 $window = AnalyzeReportController::windowOf($time);
 $rangeSpec = ['range' => $window['range'], 'from' => $window['from'], 'to' => $window['to']];
 if (isset($errors['range'])) {
@@ -150,7 +155,7 @@ $filters = [
         'label' => 'Target',
         'type' => 'text',
         'value' => $asked['target'],
-        'placeholder' => "your account's own, or break-even",
+        'placeholder' => "break-even, or your account's own",
         'hint' => 'The cost per sale to beat, or for return on spend the income each dollar of cost must earn (2 means twice the cost). Where income is revenue rather than profit, set one that covers your costs.',
         'error' => $fieldErrors['target'] ?? '',
         'advanced' => true,
@@ -183,8 +188,8 @@ $bidText = static function (array $row): string {
     return ($adjustment > 0 ? '+' : '-') . number_format(abs($adjustment) * 100) . '%';
 };
 $exportTitles = [
-    'google_ads' => ['Google Ads', 'Location bid adjustments: paste into Locations, then Edit, Upload.'],
-    'microsoft_ads' => ['Microsoft Advertising', 'Location bid adjustments: paste into Locations, then Bulk edit.'],
+    'google_ads' => ['Google Ads', 'Location bid adjustments: paste into Locations, then Edit, Upload. Each is the change from what the location pays now and replaces its adjustment: where it has one, enter (1 + now) × (1 + change) − 1 (+20% now and +35% here is +62%).'],
+    'microsoft_ads' => ['Microsoft Advertising', 'Location bid adjustments: paste into Locations, then Bulk edit. Each is the change from what the location pays now and replaces its adjustment: where it has one, enter (1 + now) × (1 + change) − 1 (20 now and 35 here is 62).'],
     'exclusions' => ['Locations to exclude', 'Paste into each campaign\'s excluded locations.'],
     'budget_moves' => ['Budget moves', 'For Meta, TikTok and other platforms without location bids.'],
 ];
@@ -200,6 +205,10 @@ template_top('Geo Confidence');
     </div>
 </div>
 
+<?php if ($read['widened'] && $errors === []) {
+    echo p202_flash('info', 'Your saved range is shorter than a week, too short to call most locations,'
+        . ' so this page reads the last ' . GeoInputs::DEFAULT_DAYS . ' whole days. Pick a range above to read another.');
+} ?>
 <?php if ($errors !== []) {
     echo p202_flash('bad', 'The range was not applied: ' . implode(' ', $errors) . ' The report still shows your previous range.');
 } ?>
@@ -217,7 +226,7 @@ template_top('Geo Confidence');
     'id' => 'geo',
     'range' => $rangeSpec,
     'filters' => $filters,
-    'note' => 'Judged against your account\'s own result, or break-even when your account spends more than it earns, unless you set a target. A location is called only when it is 80% sure or more to beat or miss it by 5%.',
+    'note' => 'Judged against break-even (a sale costing what it earns) where your sales carry income, or your account\'s own result where they carry none, unless you set a target. A location is called only when it is 80% sure or more to beat or miss it by 5%.',
 ]); ?>
 
 <?php if ($fieldErrors === [] && $report === null) { ?>
@@ -279,7 +288,7 @@ template_top('Geo Confidence');
             <div class="p202-tile is-muted">
                 <div class="p202-tile__label">Target</div>
                 <div class="p202-tile__value"><?php echo $metric === 'cpa' ? $money((float) $model['target']) : $e(number_format((float) $model['target'], 2) . 'x'); ?></div>
-                <div class="p202-tile__sub"><?php echo $model['target_set'] ? 'as set' : ($model['target_basis'] === 'break_even' ? 'break-even: your account spends more than it earns' : "your account's own"); ?></div>
+                <div class="p202-tile__sub"><?php echo $model['target_set'] ? 'as set' : ($model['target_basis'] === 'break_even' ? 'break-even: a sale costs what it earns' : "your account's own: your sales carry no income"); ?></div>
             </div>
             <div class="p202-tile<?php echo $classes['scale']['locations'] > 0 ? ' is-good' : ''; ?>">
                 <div class="p202-tile__label">Scale</div>
@@ -367,7 +376,8 @@ template_top('Geo Confidence');
             <tbody>
                 <?php foreach ($report['data'] as $row) { ?>
                     <tr>
-                        <td><?php echo $e($row['location']); ?></td>
+                        <td><?php echo $e($row['location']);
+                            if ($row['ambiguous'] ?? false) { ?><div class="form-text">every city of this name GeoIP gave no region for, so not in the lists below</div><?php } ?></td>
                         <td><?php if ($row['class'] !== null) { ?><span class="<?php echo $classTone[$row['class']]; ?>"><?php echo $e($classLabels[$row['class']]); ?></span><?php
                             if ($comparable) {
                                 $was = $row['previous_class'] ?? null;
@@ -394,7 +404,7 @@ template_top('Geo Confidence');
             </tbody>
         </table>
     </div>
-    <?php if ($report['judged'] || $report['unplaced']['locations'] > 0) { ?><p class="form-text"><?php if ($report['judged']) { ?>Each location starts from your account's average and its own sales move it, so a few lucky sales are not called a winner. Range is the 10th to 90th percentile. Scale and Pull back are 80% sure or more to beat or miss the target by 5%, half the smallest bid change, so a Keep can show 80% or more: likely ahead, by less than a bid change is worth. Exclude is 90% sure with enough seen. A bid change goes as far as the next dollar there still earns the target: a location 50% ahead gets +35%, not +50%, since the clicks a higher bid adds cost more than those it has. Under ROAS the chance also allows for how far one sale's value can stray. Sales are those kept after refunds; cost from the last 30 days counts only the share whose sales have had time to arrive, by how long your sales took over the 90 days before, and "to come" is what that cost will likely still bring. Test budget, for a location not yet called: about where its pace so far would call it, and the most it can spend with no further sale before it is pulled back, each its total spend in this range. <?php echo $e($floorsNote); ?><?php } ?><?php if ($report['unplaced']['locations'] > 0) { ?> <?php echo $unplacedLine($report['unplaced']); ?><?php } ?></p><?php } ?>
+    <?php if ($report['judged'] || $report['unplaced']['locations'] > 0) { ?><p class="form-text"><?php if ($report['judged']) { ?>Each city starts from its country's result, and each country or region from your account's, and its own sales move it, so a few lucky sales are not called a winner. Sales are read as varying from day to day as much as your locations' do, so a run of good days is not either. Range is the 10th to 90th percentile. Scale and Pull back are 80% sure or more to beat or miss the target by 5%, half the smallest bid change, so a Keep can show 80% or more: likely ahead, by less than a bid change is worth. Exclude is 90% sure with enough seen. A bid change goes as far as the next dollar there still earns the target: a location 50% ahead gets +35%, not +50%, since the clicks a higher bid adds cost more than those it has. Under ROAS the chance also allows for how far one sale's value can stray. Sales are those kept after refunds; cost from the last 30 days counts only the share whose sales have had time to arrive, by how long your sales took over the 90 days before, and "to come" is what that cost will likely still bring. Test budget, for a location not yet called: about where its pace so far would call it, and the most it can spend with no further sale before it is pulled back, each its total spend in this range. <?php echo $e($floorsNote); ?><?php } ?><?php if ($report['unplaced']['locations'] > 0) { ?> <?php echo $unplacedLine($report['unplaced']); ?><?php } ?></p><?php } ?>
 
     <?php
     $accountSales = $report['judged'] ? (float) $report['model']['account_sales'] : 0.0;
@@ -413,6 +423,9 @@ template_top('Geo Confidence');
             there, so it is left out of your average too.</p>
     <?php } ?>
 
+    <?php if (($report['exports_withheld_because'] ?? null) !== null) {
+        echo p202_flash('info', 'No lists to paste: ' . (string) $report['exports_withheld_because']);
+    } ?>
     <?php $lists = array_filter($report['exports'], static fn (?string $t): bool => $t !== null);
     if ($lists !== []) { ?>
         <h2 class="h5 mt-4">Paste into your ad platforms</h2>

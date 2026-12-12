@@ -6,7 +6,7 @@ namespace Prosper202\Report\ReviewPlan;
 
 /**
  * The reports a review check reads, as the v3 API answers them for one
- * account (ReportsController's breakdown, daypart and summary).
+ * account (ReportsController's breakdown, daypart, summary and late-sales).
  */
 interface ReportReader
 {
@@ -27,4 +27,10 @@ interface ReportReader
      * @return array<string, mixed>
      */
     public function summary(array $params): array;
+
+    /**
+     * @param array<string, mixed> $params
+     * @return array<string, mixed>
+     */
+    public function lateSales(array $params): array;
 }

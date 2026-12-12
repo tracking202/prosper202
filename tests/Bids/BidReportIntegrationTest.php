@@ -12,10 +12,11 @@ use Api\V3\Support\BidReport;
 use PHPUnit\Framework\TestCase;
 use Prosper202\Bids\BidEngine;
 use Prosper202\Bids\CampaignEconomics;
+use Prosper202\Bids\Evidence;
 use Prosper202\Conversion\Ledger\MysqlConversionLedger;
-use Prosper202\DataEngine\ClickRollupSql;
 use Prosper202\Database\Connection;
 use Prosper202\Database\SchemaInstaller;
+use Prosper202\DataEngine\ClickRollupSql;
 use Prosper202\Ltv\MysqlCustomerRepository;
 use Prosper202\Ltv\MysqlSubscriptionRepository;
 
@@ -46,6 +47,8 @@ final class BidReportIntegrationTest extends TestCase
     private static int $others = 0;
     private static int $deleted = 0;
     private static int $incomeOnly = 0;
+    private static int $churnCampaign = 0;
+    private static int $social = 0;
 
     public static function setUpBeforeClass(): void
     {
@@ -154,7 +157,8 @@ final class BidReportIntegrationTest extends TestCase
      * payout. The customers campaign has 25 subscriptions of 40 a month
      * (5 cancelled in the last 90 days) and 25 customers who each ordered
      * twice over a year. The income-only campaign has 250 of income from
-     * 100 clicks and no leads.
+     * 100 clicks and no leads. The churn campaign has 20 subscriptions active
+     * and 4 past due, all 200 days old, and none cancelled.
      */
     private static function seed(): void
     {
@@ -166,9 +170,10 @@ final class BidReportIntegrationTest extends TestCase
         self::$others = self::campaign(self::OTHER, 'bids not yours', 30);
         self::$deleted = self::campaign($u, 'bids deleted', 30, 1);
         self::$incomeOnly = self::campaign($u, 'bids income only', 30);
+        self::$churnCampaign = self::campaign($u, 'bids churn', 10);
         $network = "INSERT INTO 202_ppc_networks SET user_id = $u, ppc_network_time = 0, ppc_network_name = ";
         $search = self::q($network . "'bids search'");
-        $social = self::q($network . "'bids social'");
+        $social = self::$social = self::q($network . "'bids social'");
         self::row($u, self::$traffic, $search, 600, 18, '900.00000', '420.00000');
         self::row($u, self::$traffic, $social, 400, 2, '100.00000', '80.00000');
         self::row(self::OTHER, self::$others, 0, 1000, 500, '99999.00000', '1.00000');
@@ -191,6 +196,21 @@ final class BidReportIntegrationTest extends TestCase
                 . " amount = 40, currency = 'USD', status = '$status', mrr = 40, started_at = " . ($now - $year)
                 . ", current_period_start = $now, current_period_end = $now, canceled_at = "
                 . ($status === 'canceled' ? $now - 86400 : 'NULL') . ", created_at = $now, updated_at = $now");
+        }
+        for ($n = 1; $n <= 24; $n++) {
+            $click = self::CLICK_BASE + 6000 + $n;
+            $since = $now - 200 * 86400;
+            self::q("INSERT INTO 202_clicks SET click_id = $click, user_id = $u,"
+                . ' aff_campaign_id = ' . self::$churnCampaign
+                . ", ppc_account_id = 0, click_cpc = 0, click_time = $since");
+            $customer = self::q("INSERT INTO 202_customers SET user_id = $u, primary_ref = 'bids-churn-$n',"
+                . " first_seen_time = $since, last_activity_time = $now, first_click_id = $click, order_count = 1,"
+                . " created_at = $now, updated_at = $now");
+            $status = $n <= 4 ? 'past_due' : 'active';
+            self::q("INSERT INTO 202_subscriptions SET user_id = $u, customer_id = $customer,"
+                . " external_sub_id = 'bids-churn-$n', amount = 30, currency = 'USD', status = '$status', mrr = 30,"
+                . " started_at = $since, current_period_start = $now, current_period_end = $now, canceled_at = NULL,"
+                . " created_at = $now, updated_at = $now");
         }
     }
 
@@ -375,40 +395,54 @@ final class BidReportIntegrationTest extends TestCase
     {
         $d = $this->bids(['aff_campaign_id' => (string) self::$traffic]);
 
+        // 20 leads in 1,000 clicks and no other campaign with sales to lean
+        // on: Jeffreys' prior, and the rate taken at its 20th percentile.
+        $rate = Evidence::conversionRate(20, 1000, null, null)['lower'];
         self::assertSame([], $d['problems']);
-        self::assertSame(['value' => 2.0, 'source' => 'measured'], $d['inputs']['conv_rate_pct']);
+        self::assertSame(['value' => round($rate * 100, 6), 'source' => 'measured'], $d['inputs']['conv_rate_pct']);
+        self::assertEqualsWithDelta(1.665, $rate * 100, 0.001, 'under the 2% measured');
+        self::assertSame(2.0, $d['measured']['conv_rate_pct']);
+        self::assertSame('none', $d['measured']['conversion_rate']['prior_basis']);
         self::assertSame(['value' => 50.0, 'source' => 'measured'], $d['inputs']['order_value']);
+        self::assertSame(['value' => 0.0, 'source' => 'default'], $d['inputs']['refund_rate_pct'], 'no refund to apply');
         self::assertSame(['value' => 'orders', 'source' => 'default'], $d['inputs']['model']);
         self::assertSame('default', $d['inputs']['gross_margin_pct']['source']);
-        self::assertSame('default', $d['platforms_source']);
+        self::assertSame('none', $d['platforms_source'], 'no platform CTR is assumed');
+        self::assertSame([], $d['platforms']);
         self::assertSame(0.5, $d['current']['cpc']);
         self::assertSame('measured', $d['current']['source']);
         self::assertNotSame([], $d['assumptions']);
+        self::assertSame(10.0, $d['result']['discount_rate_pct']);
+        self::assertSame(12.0, $d['result']['repeat_half_life_months']);
 
         $engine = BidEngine::analyze([
             'model' => 'orders', 'price' => 50.0, 'churn' => 0.05, 'repeat' => 0.0, 'horizon' => 12,
-            'margin' => 1.0, 'fees' => 0.0, 'refunds' => 0.0, 'fixed' => 0.0, 'cr' => 0.02, 'close' => 1.0,
-            'keep' => 0.3, 'current' => 0.5, 'platforms' => [],
+            'margin' => 1.0, 'fees' => 0.0, 'refunds' => 0.0, 'fixed' => 0.0, 'cr' => round($rate, 8),
+            'close' => 1.0, 'keep' => 0.3, 'current' => 0.5, 'platforms' => [], 'discount' => 0.1, 'halfLife' => 12.0,
         ]);
         self::assertEqualsWithDelta($engine['tgtCpc'], $d['result']['target_cpc'], 1e-6);
-        self::assertEqualsWithDelta(0.7, $d['result']['target_cpc'], 1e-6, '50 × 2% × 70%');
-        self::assertEqualsWithDelta(1.0, $d['result']['max_cpc'], 1e-6);
-        self::assertSame('under_target', $d['current']['verdict']);
+        self::assertEqualsWithDelta(50 * $rate * 0.7, $d['result']['target_cpc'], 1e-6, '50 × rate × 70%');
+        self::assertEqualsWithDelta(50 * $rate, $d['result']['max_cpc'], 1e-6);
+        self::assertSame('under_target', $d['current']['verdict'], '20 leads are enough to say');
 
         $sources = array_column($d['traffic_sources'], null, 'name');
         self::assertSame(['bids search', 'bids social'], array_keys($sources));
+        $campaignMean = Evidence::conversionRate(20, 1000, null, null)['mean'];
+        $search = Evidence::conversionRate(18, 600, $campaignMean, null)['lower'];
         self::assertEqualsWithDelta(
-            35 * 0.03,
+            35 * $search,
             $sources['bids search']['target_cpc'],
             1e-6,
-            'its own 3% at a 35 target per customer'
+            'its own 3%, shrunk toward the campaign\'s 2%, at a 35 target per customer'
         );
+        self::assertLessThan(0.03, $search);
+        self::assertGreaterThan(0.02, $search);
         self::assertEqualsWithDelta(0.7, $sources['bids search']['avg_cpc'], 1e-6);
         self::assertSame('under_target', $sources['bids search']['verdict']);
         self::assertSame(
-            'above_target',
+            'too_few_sales',
             $sources['bids social']['verdict'],
-            '0.5% of 35 is 0.175, of 50 is 0.25, and it pays 0.20'
+            '2 sales in 400 clicks say too little to call 0.20 a click over or under its target'
         );
     }
 
@@ -425,17 +459,52 @@ final class BidReportIntegrationTest extends TestCase
             'platforms' => [['name' => 'Search', 'ctr_pct' => 6.0, 'converts_pct' => 200.0]],
         ]));
 
-        $data = $this->bids(['aff_campaign_id' => (string) $campaign]);
+        try {
+            $data = $this->bids(['aff_campaign_id' => (string) $campaign]);
 
-        self::assertSame([], $data['problems']);
-        self::assertSame(40.0, $data['result']['max_cpc']);
-        self::assertSame(50.0, $data['platforms'][0]['max_cpc']);
-        self::assertSame(35.0, $data['platforms'][0]['target_cpc']);
-        self::assertSame(3000.0, $data['platforms'][0]['max_cpm']);
-        self::assertSame(150, $data['traffic_sources'][0]['leads']);
-        self::assertSame(100.0, $data['traffic_sources'][0]['conv_rate_pct']);
-        self::assertSame(50.0, $data['traffic_sources'][0]['max_cpc']);
-        self::assertSame(35.0, $data['traffic_sources'][0]['target_cpc']);
+            self::assertSame([], $data['problems']);
+            self::assertSame(40.0, $data['result']['max_cpc']);
+            self::assertSame(50.0, $data['platforms'][0]['max_cpc']);
+            self::assertSame(35.0, $data['platforms'][0]['target_cpc']);
+            self::assertSame(3000.0, $data['platforms'][0]['max_cpm']);
+            self::assertSame(100, $data['traffic_sources'][0]['leads'], 'no more leads than clicks');
+            self::assertSame(100.0, $data['traffic_sources'][0]['conv_rate_pct']);
+            // 100 of 100 clicks, shrunk toward the 80% given and taken at its
+            // 20th percentile: under 100% before the close rate halves it.
+            $used = Evidence::conversionRate(100, 100, 0.8, Evidence::priorClicks([[100, 100]]))['lower'];
+            self::assertEqualsWithDelta(round($used * 100, 6), $data['traffic_sources'][0]['conv_rate_used_pct'], 1e-6);
+            self::assertEqualsWithDelta(100 * $used * 0.5, $data['traffic_sources'][0]['max_cpc'], 1e-5);
+            self::assertEqualsWithDelta(70 * $used * 0.5, $data['traffic_sources'][0]['target_cpc'], 1e-5);
+            self::assertLessThan(50.0, $data['traffic_sources'][0]['max_cpc']);
+        } finally {
+            // The other tests' conversion rates lean on the account's campaigns:
+            // this one's 150 leads on 100 clicks is not to be among them.
+            self::q('DELETE FROM 202_dataengine WHERE user_id = ' . self::USER . " AND aff_campaign_id = $campaign");
+        }
+    }
+
+    public function testUnderTenSalesTheCPCIsNotJudged(): void
+    {
+        // The campaign's social traffic alone: 2 leads in 400 clicks.
+        $d = $this->bids(['aff_campaign_id' => (string) self::$traffic, 'ppc_network_id' => (string) self::$social]);
+
+        self::assertSame(2, $d['measured']['leads']);
+        self::assertSame(
+            ['value' => round(Evidence::conversionRate(2, 400, null, null)['lower'] * 100, 6), 'source' => 'measured'],
+            $d['inputs']['conv_rate_pct']
+        );
+        self::assertSame('too_few_sales', $d['current']['verdict'], 'its 0.20 a click is neither under nor over');
+        self::assertNotNull($d['result'], 'the bids are still given');
+        self::assertNotSame([], array_filter(
+            $d['assumptions'],
+            static fn (string $a): bool => str_starts_with($a, 'Fewer than 10 leads')
+        ));
+
+        $given = $this->bids([
+            'aff_campaign_id' => (string) self::$traffic, 'ppc_network_id' => (string) self::$social,
+            'conv_rate_pct' => '0.5',
+        ]);
+        self::assertNotSame('too_few_sales', $given['current']['verdict'], 'a rate given is the owner\'s evidence');
     }
 
     public function testSavedFiguresBeatMeasuredAndARequestBeatsSaved(): void
@@ -450,7 +519,12 @@ final class BidReportIntegrationTest extends TestCase
         self::assertSame(['value' => 100.0, 'source' => 'saved'], $saved['inputs']['order_value']);
         self::assertSame(['value' => 50.0, 'source' => 'saved'], $saved['inputs']['keep_profit_pct']);
         self::assertSame('measured', $saved['inputs']['conv_rate_pct']['source']);
-        self::assertEqualsWithDelta(1.0, $saved['result']['target_cpc'], 1e-6, '100 × 2% × 50%');
+        self::assertEqualsWithDelta(
+            100 * Evidence::conversionRate(20, 1000, null, null)['lower'] * 0.5,
+            $saved['result']['target_cpc'],
+            1e-6,
+            '100 × the rate × 50%'
+        );
 
         $asked = $this->bids([
             'aff_campaign_id' => (string) self::$traffic, 'order_value' => '200', 'current_cpc' => '3',
@@ -509,11 +583,25 @@ final class BidReportIntegrationTest extends TestCase
         self::assertSame(['value' => 'subscription', 'source' => 'measured'], $d['inputs']['model']);
         self::assertSame(['value' => 40.0, 'source' => 'measured'], $d['inputs']['order_value']);
         self::assertSame('measured', $d['inputs']['monthly_churn_pct']['source']);
+        // 20 at risk all 90 days and 5 until yesterday: subscriber-months,
+        // not a headcount, under the cancellations.
+        $months = (20 * 90 + 5 * 89) * 86400 / 2629800;
+        self::assertEqualsWithDelta($months, $d['measured']['subscriber_months_90d'], 0.01);
         self::assertEqualsWithDelta(
-            5 / 25 / 3 * 100,
+            (1 - exp(-5 / $months)) * 100,
+            $d['measured']['monthly_churn_pct'],
+            0.01,
+            'the observed hazard'
+        );
+        // The other campaign's 24 subscriptions (82 subscriber-months, none
+        // cancelled) are the prior's mean.
+        $others = 24 * 90 * 86400 / 2629800;
+        $prior = Evidence::churn(0, $others, 0.05)['mean'];
+        self::assertSame('account', $d['measured']['churn']['prior_basis']);
+        self::assertEqualsWithDelta(
+            Evidence::churn(5, $months, $prior)['upper'] * 100,
             $d['inputs']['monthly_churn_pct']['value'],
-            0.5,
-            '5 of 25 at risk over three months'
+            0.01
         );
         self::assertSame(25, $d['measured']['customers']);
         self::assertEqualsWithDelta(1.0, (float) $d['measured']['repeat_orders_per_year'], 0.05);
@@ -545,17 +633,26 @@ final class BidReportIntegrationTest extends TestCase
             self::assertSame(5, $before['measured']['subscriptions_canceled_90d']);
             self::assertSame(['value' => 47.0, 'source' => 'measured'], $before['inputs']['order_value']);
             self::assertSame(47.0, $before['result']['first_sale_revenue']);
-            self::assertEqualsWithDelta(47 * (2 - 5 / 25 / 3), $before['result']['lifetime_revenue'], 0.00001);
+            // The second month: survived at the measured churn, discounted a month at 10% a year.
+            $second = static fn (array $d): float => (1 - $d['inputs']['monthly_churn_pct']['value'] / 100)
+                * 1.1 ** (-1 / 12);
+            self::assertEqualsWithDelta(47 * (1 + $second($before)), $before['result']['lifetime_revenue'], 0.0001);
             self::assertSame(19, $boundary['measured']['subscriptions_active']);
             self::assertSame(6, $boundary['measured']['subscriptions_canceled_90d']);
             self::assertSame(['value' => 10.0, 'source' => 'payout'], $boundary['inputs']['order_value']);
             self::assertSame(10.0, $boundary['result']['first_sale_revenue']);
-            self::assertEqualsWithDelta(10 * (2 - 6 / 25 / 3), $boundary['result']['lifetime_revenue'], 0.00001);
+            self::assertEqualsWithDelta(10 * (1 + $second($boundary)), $boundary['result']['lifetime_revenue'], 0.0001);
+            self::assertGreaterThan(
+                $before['measured']['monthly_churn_pct'],
+                $boundary['measured']['monthly_churn_pct'],
+                'the cancellation counts once it takes effect'
+            );
             $after = $read($at + 1);
+            // Exposure runs to the observation, so a second later differs only in the last places.
             foreach (['subscriptions_active', 'subscriptions_canceled_90d', 'monthly_price', 'monthly_churn_pct'] as $metric) {
-                self::assertSame($boundary['measured'][$metric], $after['measured'][$metric]);
+                self::assertEqualsWithDelta($boundary['measured'][$metric], $after['measured'][$metric], 1e-4);
             }
-            self::assertSame($boundary['result'], $after['result']);
+            self::assertEqualsWithDelta($boundary['result'], $after['result'], 1e-4);
 
             self::$db->query("UPDATE 202_subscriptions SET status = 'paused', canceled_at = NULL,
                 status_before_cancel = NULL WHERE subscription_id = $id");
@@ -566,10 +663,10 @@ final class BidReportIntegrationTest extends TestCase
             foreach ([$at - 1, $at, $at + 1] as $observation) {
                 $canceled = $read($observation);
                 foreach (['subscriptions_active', 'subscriptions_canceled_90d', 'monthly_churn_pct'] as $metric) {
-                    self::assertSame($paused['measured'][$metric], $canceled['measured'][$metric], $metric);
+                    self::assertEqualsWithDelta($paused['measured'][$metric], $canceled['measured'][$metric], 1e-4, $metric);
                 }
                 self::assertSame($paused['inputs']['model'], $canceled['inputs']['model']);
-                self::assertSame($paused['result'], $canceled['result']);
+                self::assertEqualsWithDelta($paused['result'], $canceled['result'], 1e-4);
             }
 
             $startsLater = $at + 60;
@@ -580,7 +677,7 @@ final class BidReportIntegrationTest extends TestCase
                 $booking = $read($observation);
                 self::assertSame(19, $booking['measured']['subscriptions_active']);
                 self::assertSame(5, $booking['measured']['subscriptions_canceled_90d']);
-                self::assertSame($paused['result'], $booking['result']);
+                self::assertEqualsWithDelta($paused['result'], $booking['result'], 1e-4);
             }
         } finally {
             self::$db->query("UPDATE 202_subscriptions SET amount = 40, mrr = 40, status = 'active',
@@ -641,17 +738,40 @@ final class BidReportIntegrationTest extends TestCase
             $current = (new BidReport(self::$db, $userId, $now))->read($params)['data']['measured'];
             self::assertSame(19, $current['subscriptions_active']);
             self::assertSame(5, $current['subscriptions_canceled_90d']);
-            self::assertEqualsWithDelta(5 / 24 / 3 * 100, $current['monthly_churn_pct'], 0.00001);
+            // Five cancellations over the months at risk, as a month's chance of cancelling.
+            self::assertEqualsWithDelta(
+                (1 - exp(-5 / $current['subscriber_months_90d'])) * 100,
+                $current['monthly_churn_pct'],
+                0.001
+            );
             self::assertSame(40.0, $current['monthly_price']);
 
             $next = (new BidReport(self::$db, $userId, $tomorrow))->read($params)['data']['measured'];
             self::assertSame(20, $next['subscriptions_active']);
             self::assertSame(5, $next['subscriptions_canceled_90d']);
-            self::assertEqualsWithDelta(5 / 25 / 3 * 100, $next['monthly_churn_pct'], 0.00001);
+            self::assertEqualsWithDelta(
+                (1 - exp(-5 / $next['subscriber_months_90d'])) * 100,
+                $next['monthly_churn_pct'],
+                0.001
+            );
             self::assertSame(41.0, $next['monthly_price']);
         } finally {
             self::$db->rollback();
         }
+    }
+
+    public function testNoCancellationIsNotNoChurnAndPastDueIsAtRisk(): void
+    {
+        $d = $this->bids(['aff_campaign_id' => (string) self::$churnCampaign, 'conv_rate_pct' => '1']);
+
+        self::assertSame(['value' => 'subscription', 'source' => 'measured'], $d['inputs']['model']);
+        self::assertSame(4, $d['measured']['subscriptions_past_due']);
+        self::assertEqualsWithDelta(24 * 90 * 86400 / 2629800, $d['measured']['subscriber_months_90d'], 0.01);
+        self::assertSame(0.0, $d['measured']['monthly_churn_pct'], 'none cancelled in 90 days');
+        self::assertSame('measured', $d['inputs']['monthly_churn_pct']['source']);
+        self::assertGreaterThan(2.0, $d['inputs']['monthly_churn_pct']['value'], 'not 0%');
+        self::assertLessThan(15.0, $d['inputs']['monthly_churn_pct']['value']);
+        self::assertSame(['value' => 30.0, 'source' => 'measured'], $d['inputs']['order_value']);
     }
 
     public function testAnOrdersModelIsNotPricedAtASubscriptionsPrice(): void
@@ -751,7 +871,12 @@ final class BidReportIntegrationTest extends TestCase
         self::assertSame('measured', $repeat['source']);
         self::assertEqualsWithDelta(1.0, $repeat['value'], 0.001);
         self::assertSame(50.0, $read['result']['first_sale_revenue']);
-        self::assertEqualsWithDelta(50 * (1 + 11 / 12 * $repeat['value']), $read['result']['lifetime_revenue'], 0.00001);
+        // Months 1 to 11, the rate halving every 12 months and each month discounted at 10% a year.
+        $months = 0.0;
+        for ($m = 1; $m <= 11; $m++) {
+            $months += 0.5 ** ($m / 12) * 1.1 ** (-$m / 12);
+        }
+        self::assertEqualsWithDelta(50 * (1 + $months / 12 * $repeat['value']), $read['result']['lifetime_revenue'], 0.0001);
 
         $small = self::soldCampaign('bids accumulated with refunds', array_fill(0, 10, ['50.00000', '20.00000']), 390, '80.00000');
         $smallParams = ['aff_campaign_id' => (string) $small];
@@ -851,7 +976,9 @@ final class BidReportIntegrationTest extends TestCase
         $conversionOnly = $this->bids($params);
         self::assertSame(10, $conversionOnly['measured']['conversions']);
         self::assertSame(['value' => 30.0, 'source' => 'payout'], $conversionOnly['inputs']['order_value']);
-        self::assertSame(3.0, $conversionOnly['result']['max_cpc']);
+        $used = $conversionOnly['inputs']['conv_rate_pct'];
+        self::assertSame('measured', $used['source']);
+        self::assertEqualsWithDelta(30 * $used['value'] / 100, $conversionOnly['result']['max_cpc'], 1e-5);
 
         $user = self::USER;
         self::q("UPDATE 202_conversion_logs SET explicit_zero_payout = 1
@@ -927,11 +1054,14 @@ final class BidReportIntegrationTest extends TestCase
         self::assertSame([], $d['problems']);
         self::assertSame(['value' => 100.0, 'source' => 'measured'], $d['inputs']['order_value']);
         self::assertSame(['value' => 20.0, 'source' => 'measured'], $d['inputs']['refund_rate_pct']);
-        self::assertSame(['value' => 2.5, 'source' => 'measured'], $d['inputs']['conv_rate_pct']);
+        self::assertSame(2.5, $d['measured']['conv_rate_pct']);
+        $used = $d['inputs']['conv_rate_pct'];
+        self::assertSame('measured', $used['source']);
+        self::assertLessThan(2.5, $used['value'], 'the measured rate, read cautiously');
         self::assertEqualsWithDelta(80.0, $d['result']['max_cpa'], 1e-6, 'what a customer brought in: 2,000 / 25');
         self::assertEqualsWithDelta(56.0, $d['result']['target_cpa'], 1e-6);
-        self::assertEqualsWithDelta(2.0, $d['result']['max_cpc'], 1e-6, '80 × 2.5%');
-        self::assertEqualsWithDelta(1.4, $d['result']['target_cpc'], 1e-6);
+        self::assertEqualsWithDelta(80 * $used['value'] / 100, $d['result']['max_cpc'], 1e-5);
+        self::assertEqualsWithDelta(56 * $used['value'] / 100, $d['result']['target_cpc'], 1e-5);
         self::assertSame(80.0, $d['measured']['income_per_lead']);
         self::assertSame(100.0, $d['measured']['income_per_lead_before_refunds']);
         self::assertSame(7, $d['measured']['refunds']);
@@ -978,7 +1108,7 @@ final class BidReportIntegrationTest extends TestCase
         self::assertSame(['value' => 0.0, 'source' => 'default'], $d['inputs']['refund_rate_pct']);
         self::assertSame(['value' => 80.0, 'source' => 'measured'], $d['inputs']['order_value']);
         self::assertEqualsWithDelta(80.0, $d['result']['max_cpa'], 1e-6);
-        self::assertEqualsWithDelta(2.0, $d['result']['max_cpc'], 1e-6, '80 × 2.5%');
+        self::assertEqualsWithDelta(80 * $d['inputs']['conv_rate_pct']['value'] / 100, $d['result']['max_cpc'], 1e-5);
 
         $rate = $this->bids(['aff_campaign_id' => (string) $campaign, 'refund_rate_pct' => '25']);
         self::assertSame(['value' => 100.0, 'source' => 'measured'], $rate['inputs']['order_value']);

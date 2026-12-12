@@ -91,52 +91,53 @@ final class GammaPoissonTest extends TestCase
         GammaPoisson::lowerRegularized(1.0, NAN);
     }
 
-    public function testChanceCostAboveIsTheGammaOfPriorPlusRow(): void
+    /**
+     * The chance below 1 / target is P(a, b / target), and the shortfall
+     * E[(1 − target × rate)⁺] is checked against the gamma density
+     * integrated numerically (Simpson's rule on [0, 1 / target]).
+     */
+    public function testBelowAndShortfallMatchNumericalIntegration(): void
     {
-        // One prior conversion at $50, no conversions, $300 spent, target $50.
-        self::assertEqualsWithDelta(1.0 - exp(-7.0), GammaPoisson::chanceCostAbove(0.0, 300.0, 50.0, 1.0, 50.0), 1e-12);
-        self::assertEqualsWithDelta(
-            GammaPoisson::lowerRegularized(11.0, 21.0),
-            GammaPoisson::chanceCostAbove(10.0, 1000.0, 50.0, 1.0, 50.0),
-            1e-15
-        );
-        // More spend for the same conversions only makes it surer.
-        $last = 0.0;
-        foreach ([0.0, 50.0, 200.0, 800.0, 3200.0] as $spend) {
-            $p = GammaPoisson::chanceCostAbove(2.0, $spend, 40.0, 1.0, 40.0);
-            self::assertGreaterThan($last, $p);
-            $last = $p;
+        $cases = [[1.0, 50.0, 50.0], [3.0, 400.0, 50.0], [11.0, 1050.0, 50.0], [0.6, 20.0, 40.0], [250.0, 9000.0, 35.0]];
+        foreach ($cases as [$a, $b, $target]) {
+            [$below, $share] = GammaPoisson::belowAndShortfall($a, $b, $target);
+            $p = GammaPoisson::lowerRegularized($a, $b / $target);
+            self::assertEqualsWithDelta($p, $below, 1e-15, "P($a, $b / $target)");
+            $c = 1.0 / $target;
+            $n = 20000;
+            $h = $c / $n;
+            $lnNorm = $a * log($b) - GammaPoisson::lnGamma($a);
+            // At 0 the density is b for a shape of 1, 0 above it, and
+            // unbounded below it (counted as 0, read with the looser check).
+            $f = static fn (float $r): float => $r <= 0.0
+                ? ($a === 1.0 ? $b : 0.0)
+                : exp($lnNorm + ($a - 1.0) * log($r) - $b * $r) * (1.0 - $target * $r);
+            $sum = $f(0.0) + $f($c);
+            for ($i = 1; $i < $n; $i++) {
+                $sum += ($i % 2 === 1 ? 4.0 : 2.0) * $f($i * $h);
+            }
+            // A shape under 1 has an integrable spike at 0 that Simpson's rule
+            // reads coarsely: a looser check there.
+            $tolerance = $a < 1.0 ? 2e-3 : 1e-7;
+            self::assertEqualsWithDelta($sum * $h / 3.0, $share, $tolerance, "shortfall of Gamma($a, $b) at $target");
         }
+        // One prior conversion at $50 and $300 spent with no sale, target $50:
+        // P(1, 7) = 1 − e^−7, and the shortfall 1 − e^−7 − 1/7 (1 − 8 e^−7).
+        [$below, $share] = GammaPoisson::belowAndShortfall(1.0, 350.0, 50.0);
+        self::assertEqualsWithDelta(1.0 - exp(-7.0), $below, 1e-12);
+        self::assertEqualsWithDelta(1.0 - exp(-7.0) - (1.0 - 8.0 * exp(-7.0)) / 7.0, $share, 1e-12);
     }
 
-    public function testChanceRefusesANonPositiveTarget(): void
+    public function testBelowAndShortfallRefuseWhatIsNotAGamma(): void
     {
-        $this->expectException(\InvalidArgumentException::class);
-        GammaPoisson::chanceCostAbove(1.0, 10.0, 0.0, 1.0, 50.0);
-    }
-
-    public function testCountsMustBeFiniteAndNotNegative(): void
-    {
-        $this->expectException(\InvalidArgumentException::class);
-        GammaPoisson::chanceCostAbove(-1.0, 10.0, 5.0, 1.0, 50.0);
-    }
-
-    public function testShrunkCostPullsTowardThePrior(): void
-    {
-        // (prior spend + spend) / (prior conversions + conversions)
-        self::assertEqualsWithDelta(350.0, GammaPoisson::shrunkCost(0.0, 300.0, 1.0, 50.0), 1e-12);
-        self::assertEqualsWithDelta(1050.0 / 11.0, GammaPoisson::shrunkCost(10.0, 1000.0, 1.0, 50.0), 1e-12);
-    }
-
-    public function testSpendToBeSureLandsOnTheSureness(): void
-    {
-        foreach ([[0.0, 50.0], [3.0, 50.0], [12.0, 20.0]] as [$conversions, $target]) {
-            $spend = GammaPoisson::spendToBeSure($conversions, $target, 1.0, 45.0, 0.9);
-            self::assertGreaterThan(0.0, $spend);
-            self::assertEqualsWithDelta(0.9, GammaPoisson::chanceCostAbove($conversions, $spend, $target, 1.0, 45.0), 1e-6);
+        foreach ([[0.0, 1.0, 50.0], [1.0, 0.0, 50.0], [1.0, 1.0, 0.0], [NAN, 1.0, 50.0]] as $args) {
+            try {
+                GammaPoisson::belowAndShortfall(...$args);
+                self::fail('accepted ' . json_encode($args));
+            } catch (\InvalidArgumentException) {
+                self::assertTrue(true);
+            }
         }
-        // Zero conversions, prior $50 at target $50: P(1, (50+s)/50) = 0.9 at s = 50 ln 10 - 50.
-        self::assertEqualsWithDelta(50.0 * log(10.0) - 50.0, GammaPoisson::spendToBeSure(0.0, 50.0, 1.0, 50.0, 0.9), 1e-4);
     }
 
     /**
@@ -161,18 +162,5 @@ final class GammaPoissonTest extends TestCase
         foreach ([1e4, 1e5, 1e6] as $a) {
             self::assertEqualsWithDelta(0.5 + 1.0 / (3.0 * sqrt(2.0 * M_PI * $a)), GammaPoisson::lowerRegularized($a, $a), 1e-5, "P($a, $a)");
         }
-    }
-
-    public function testSpendToBeSureReachesTheSurenessPastFiftyTargets(): void
-    {
-        $spend = GammaPoisson::spendToBeSure(10000.0, 50.0, 1.0, 50.0, 0.9);
-        self::assertGreaterThan(50.0 * 50.0, $spend);
-        self::assertEqualsWithDelta(0.9, GammaPoisson::chanceCostAbove(10000.0, $spend, 50.0, 1.0, 50.0), 1e-6);
-    }
-
-    public function testSpendToBeSureRefusesASurenessOutsideZeroToOne(): void
-    {
-        $this->expectException(\InvalidArgumentException::class);
-        GammaPoisson::spendToBeSure(1.0, 50.0, 1.0, 50.0, 1.0);
     }
 }

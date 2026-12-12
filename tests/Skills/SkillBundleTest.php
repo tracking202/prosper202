@@ -9,6 +9,7 @@ use Prosper202\Skills\SkillArchive;
 use Prosper202\Skills\SkillBundle;
 use Prosper202\Skills\SkillFormat;
 use Prosper202\Skills\SkillSettings;
+use Tests\Support\ScratchFiles;
 
 /**
  * Every skill, written for every kind of setting, is a SKILL.md the skill
@@ -92,6 +93,37 @@ final class SkillBundleTest extends TestCase
         self::assertStringContainsString('Conversions are recorded on the day of the click', $markdown);
     }
 
+    /** A week still collecting sales is compared at its expected final count, and the window covers every week compared. */
+    public function testWeeklyReviewComparesWeeksAtTheSameCompleteness(): void
+    {
+        $markdown = SkillBundle::load()->render(
+            'weekly-performance-review',
+            SkillSettings::read(['late_days' => '7'], 'USD')
+        );
+
+        self::assertStringContainsString('## Comparing weeks', $markdown);
+        self::assertStringContainsString('`days: 49`', $markdown);
+        self::assertStringNotContainsString('`days: 14`', $markdown);
+        self::assertStringContainsString('never a young week', $markdown);
+        self::assertStringContainsString('2.563', $markdown);
+        self::assertStringContainsString('1.2533 × the mean absolute deviation', $markdown);
+        self::assertStringContainsString('do not vary enough to call one odd', $markdown);
+
+        $args = null;
+        foreach (json_decode((string) file_get_contents(__DIR__ . '/../../202-config/Skills/skills.json'), true, 512, JSON_THROW_ON_ERROR)['skills'] ?? [] as $skill) {
+            if (($skill['id'] ?? null) !== 'weekly-performance-review') {
+                continue;
+            }
+            foreach ($skill['calls'] ?? [] as $tool) {
+                if (($tool['tool'] ?? null) === 'report_late_sales') {
+                    $args = $tool['args'] ?? null;
+                }
+            }
+        }
+        self::assertIsArray($args, 'skills.json lists report_late_sales for the weekly review');
+        self::assertSame(49, $args['days'] ?? null);
+    }
+
     public function testTheSettingsReachTheText(): void
     {
         $bundle = SkillBundle::load();
@@ -144,7 +176,7 @@ final class SkillBundleTest extends TestCase
             self::assertNotNull($refused, 'A text missing a placeholder loaded.');
             self::assertStringContainsString('{{prosper202_note}}', $refused->getMessage());
         } finally {
-            array_map('unlink', glob($dir . '/skill-text/*') ?: []);
+            ScratchFiles::removeMatching($dir . '/skill-text', '*');
             @unlink($dir . '/skills.json');
             @rmdir($dir . '/skill-text');
             @rmdir($dir);

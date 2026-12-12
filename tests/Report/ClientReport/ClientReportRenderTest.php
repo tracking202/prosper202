@@ -29,7 +29,8 @@ final class ClientReportRenderTest extends TestCase
     {
         $text = ClientReportText::render(self::report(), ['client' => 'Acme', 'prepared_by' => 'Sam']);
 
-        self::assertStringStartsWith("Acme: Ad performance report, November 2026\nCompared with October 2026.\nPrepared by Sam.\n\nLeads up 40%", $text);
+        self::assertStringStartsWith("Acme: Ad performance report, November 2026\nCompared with October 2026.\n"
+            . "Counts every click recorded, filtered ones and their cost included.\nPrepared by Sam.\n\nLeads up 40%", $text);
         $at = static fn (string $heading): int|false => strpos($text, "\n" . $heading . "\n");
         $order = array_map($at, ['What happened', 'Why', 'Key figures', 'By campaign', 'What to do next']);
         self::assertNotContains(false, $order);
@@ -48,7 +49,8 @@ final class ClientReportRenderTest extends TestCase
             'current' => ['from' => '2026-11-01', 'to' => '2026-11-30'], 'previous' => null]);
 
         $text = ClientReportText::render($report);
-        self::assertStringStartsWith("Ad performance report, November 2026\n\nNo ad spend was recorded in this period.\n\nKey figures\n", $text);
+        self::assertStringStartsWith("Ad performance report, November 2026\nCounts every click recorded, filtered ones and their cost included.\n\n"
+            . "No ad spend was recorded in this period.\n\nKey figures\n", $text);
         self::assertStringNotContainsString('What happened', $text);
         self::assertStringNotContainsString('<h2>What happened</h2>', ClientReportHtml::body($report));
     }

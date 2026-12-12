@@ -13,9 +13,16 @@ use Prosper202\Ltv\Cohort\CohortCurves;
  * one answer drift unless something compares them (CLAUDE.md #24), so
  * cohort-curves-reference-answers.json holds what the JavaScript answers for
  * each case (its input beside its answer), and CohortCurves has to give the
- * same answer field by field: the fits, the seeded draws behind every range,
- * the refits behind the all-cohort band, the trend and the verdict. The
- * reference engine is not in this repository.
+ * same answer field by field: the fits, the seeded draws behind every range
+ * and the refits behind the all-cohort band. The reference engine is not in
+ * this repository.
+ *
+ * The comparison of newer cohorts with older ones (`trend`, `verdict`) is the
+ * one part held to something else: the reference read |t| >= 2 as
+ * significant whatever the cohorts, and tried other months after a flat
+ * answer, which called identical cohorts different about one time in four.
+ * CohortTrendTest holds the test that replaced it; here the two are compared
+ * case by case, and where they part it is said why.
  *
  * The cases: two years of cohorts with a discount; a few short cohorts;
  * three cohorts (the fewest the refits run on) and two (none); reactivations
@@ -42,13 +49,30 @@ final class CohortCurvesParityTest extends TestCase
             }
             self::assertIsArray($ours, "case $i");
             self::assertSame(array_keys($case['answer']), array_keys($ours), "case $i: the fields");
-            self::assertSameAnswer($case['answer'], $ours, "case $i");
-            $verdicts[] = $ours['verdict']['dir'] ?? null;
+            $expected = $case['answer'];
+            unset($expected['trend'], $expected['verdict']);
+            $mine = $ours;
+            unset($mine['trend'], $mine['verdict']);
+            self::assertSameAnswer($expected, $mine, "case $i");
+            self::assertSame(
+                array_column($case['answer']['trend'], 'k'),
+                array_column($ours['trend'], 'k'),
+                "case $i: the months compared"
+            );
+            $verdicts[$i] = [$case['answer']['verdict']['dir'] ?? null, $ours['verdict']['dir'] ?? null];
         }
-        // The cases reach each answer the verdict can give.
-        self::assertContains('better', $verdicts);
-        self::assertContains('worse', $verdicts);
-        self::assertContains('flat', $verdicts);
+        // Where the reference saw no difference, neither does the test that
+        // replaced it. Case 4 is where they part: four cohorts of 70 to 100
+        // whose month-1 shares fall two points a month, in a line so straight
+        // that the reference's t was -13 on two degrees of freedom; what
+        // chance alone moves cohorts that size is twice that, so it is flat.
+        foreach ($verdicts as $i => [$theirs, $mine]) {
+            if ($theirs === 'flat') {
+                self::assertSame('flat', $mine, "case $i: the verdict");
+            }
+        }
+        self::assertSame(['worse', 'flat'], $verdicts[4]);
+        self::assertSame(['better', 'better'], $verdicts[6]);
     }
 
     public function testTheSameCohortsGiveTheSameAnswer(): void

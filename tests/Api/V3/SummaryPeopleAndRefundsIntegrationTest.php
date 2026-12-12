@@ -138,6 +138,10 @@ final class SummaryPeopleAndRefundsIntegrationTest extends TestCase
         $conversion(2, '5.00000');
         $s3 = $conversion(3, '7.00000');
         $conversion(3, '-2.00000', ['reverses_conv_id' => $s3]);
+        // A second partial refund of the same sale: one more refund, still one refunded sale.
+        $conversion(3, '-1.00000', ['reverses_conv_id' => $s3]);
+        // A goal outcome: a counted conversion, but not a sale a refund could take back.
+        $conversion(2, '1.00000', ['source' => 'goal', 'source_ref' => 'goal:1:1']);
         $conversion(3, '-7.00000', ['reverses_conv_id' => $s3, 'deleted' => 1]);
         $replaced = $conversion(3, '4.00000', ['superseded_reason' => 'replace']);
         $conversion(3, '-4.00000', ['reverses_conv_id' => $replaced]);
@@ -190,7 +194,7 @@ final class SummaryPeopleAndRefundsIntegrationTest extends TestCase
     private static function people(array $data): array
     {
         return [
-            $data['unique_visitors'], $data['unidentified_clicks'], $data['total_conversions'],
+            $data['unique_visitors'], $data['identified_visitors'], $data['unidentified_clicks'], $data['total_conversions'],
             $data['total_refunds'], $data['total_refund_amount'], $data['refund_rate'],
         ];
     }
@@ -198,11 +202,14 @@ final class SummaryPeopleAndRefundsIntegrationTest extends TestCase
     public function testTheSummaryCountsPeopleConversionsAndRefundsByHand(): void
     {
         [$all] = $this->summary();
-        // People: keys 1+2, key 3, key 9, and clicks 4 and 5 with no key here.
-        // Conversions: the sales of clicks 1, 2 and 3; refunds: click 1's
-        // and click 3's partial one (not the deleted one, nor the reversal of
-        // the replaced sale).
-        self::assertSame([5, 2, 3, 2, 12.0, 66.6667], self::people($all));
+        // Identified people: keys 1+2, key 3 and key 9, over five clicks with
+        // a key; clicks 4 and 5 have none here, so they are 2 x 3/5 = 1.2,
+        // one more person, not two. Conversions: the sales of clicks 1, 2
+        // and 3 and click 2's goal outcome; refunds: click 1's and click 3's
+        // two partial ones (not the deleted one, nor the reversal of the
+        // replaced sale). Two of the three sales were refunded: 66.67%, not
+        // three refunds over four conversions.
+        self::assertSame([4, 3, 2, 4, 3, 13.0, 66.6667], self::people($all));
         self::assertSame(7, $all['total_clicks']);
     }
 
@@ -210,11 +217,11 @@ final class SummaryPeopleAndRefundsIntegrationTest extends TestCase
     public function testFiltersNarrowThemAndAPersonIsCountedOnce(): void
     {
         [$a] = $this->summary(['aff_campaign_id' => (string) self::$ids['campA']]);
-        self::assertSame([3, 1, 2, 1, 10.0, 50.0], self::people($a), 'keys 1+2, key 3 and click 5');
+        self::assertSame([3, 2, 1, 3, 1, 10.0, 50.0], self::people($a), 'keys 1+2, key 3 and click 5');
         [$b] = $this->summary(['aff_campaign_id' => (string) self::$ids['campB']]);
-        self::assertSame([3, 1, 1, 1, 2.0, 100.0], self::people($b), 'key 3, key 9 and click 4');
+        self::assertSame([3, 2, 1, 1, 2, 3.0, 100.0], self::people($b), 'key 3, key 9 and click 4');
         [$all] = $this->summary();
-        self::assertSame(5, $all['unique_visitors'], 'key 3 is on both campaigns');
+        self::assertSame(3, $all['identified_visitors'], 'key 3 is on both campaigns');
         self::assertSame($a['unidentified_clicks'] + $b['unidentified_clicks'], $all['unidentified_clicks']);
         self::assertSame($a['total_refunds'] + $b['total_refunds'], $all['total_refunds']);
     }
@@ -222,7 +229,7 @@ final class SummaryPeopleAndRefundsIntegrationTest extends TestCase
     public function testAWindowWithNoClicksIsZero(): void
     {
         [$none] = $this->summary(['time_from' => '1000', 'time_to' => '2000']);
-        self::assertSame([0, 0, 0, 0, 0.0, 0.0], self::people($none));
+        self::assertSame([0, 0, 0, 0, 0, 0.0, 0.0], self::people($none));
     }
 
     public function testUnmatchedConversionsAreTheAccountsRefusalsThatNamedNoClick(): void

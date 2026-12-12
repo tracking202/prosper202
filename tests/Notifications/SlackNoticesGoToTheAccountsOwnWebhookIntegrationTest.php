@@ -8,6 +8,7 @@ use PHPUnit\Framework\TestCase;
 use Prosper202\Database\Connection;
 use Prosper202\Notifications\SlackNoticeQueue;
 use Prosper202\Notifications\SlackWebhook;
+use Tests\Support\ScratchFiles;
 
 /**
  * 974K: a notice goes to the account's own webhook, or none; never account 1's.
@@ -103,8 +104,7 @@ final class SlackNoticesGoToTheAccountsOwnWebhookIntegrationTest extends TestCas
             }
         }
         if (self::$sessions !== '' && is_dir(self::$sessions)) {
-            array_map('unlink', glob(self::$sessions . '/sess_*') ?: []);
-            rmdir(self::$sessions);
+            ScratchFiles::removeDirectory(self::$sessions, 'sess_*');
         }
     }
 

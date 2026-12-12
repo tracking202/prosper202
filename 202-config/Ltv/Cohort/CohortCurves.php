@@ -8,7 +8,9 @@ namespace Prosper202\Ltv\Cohort;
  * Retention curves fitted to monthly customer cohorts, extended past what each
  * cohort has seen, with ranges. It is a port of a JavaScript model, and
  * CohortCurvesParityTest holds it to that model's recorded answers, so a
- * change here is a change there.
+ * change here is a change there; the one deliberate difference is the
+ * comparison of newer cohorts with older ones (`trend`, `verdict`), whose
+ * test the reference gets wrong (trend()).
  *
  * A cohort is the customers whose first payment fell in one month,
  * counted again in each month after (`counts[t]`, customers still active t
@@ -24,8 +26,13 @@ namespace Prosper202\Ltv\Cohort;
  * own retention where it has it and its fitted curve after, discounted at the
  * annual rate. Its 10th to 90th percentile range comes from 300 draws of the
  * curve's parameters (the fit's Laplace approximation); the all-cohort range
- * from 120 refits on cohorts drawn with replacement. The draws use a seeded
- * generator, so the same cohorts give the same answer.
+ * from 120 refits on cohorts drawn with replacement. Both say how far chance
+ * in who joined could move the answer; neither covers the curve's shape
+ * being wrong past the months observed. The draws use a seeded generator,
+ * so the same cohorts give the same answer. CohortReport gives months active
+ * and lifetime value from CohortValue instead (these read 3 to 6% off in
+ * simulation, and their ranges held the true value far less often than they
+ * said); they stay here because the reference model has them.
  */
 final class CohortCurves
 {
@@ -40,6 +47,12 @@ final class CohortCurves
 
     /** Cohorts that have reached a month before a trend at it is measured. */
     public const int TREND_MIN_COHORTS = 4;
+
+    /** Cohorts that have reached month 3 before the verdict reads month 3 rather than month 1. */
+    public const int VERDICT_MIN_COHORTS = 5;
+
+    /** The verdict's two-sided significance level: identical cohorts are called different at most this often. */
+    public const float VERDICT_ALPHA = 0.05;
 
     /** A cohort counts as seasoned once it has this many months after its first. */
     public const int SEASONED_MONTHS = 3;
@@ -99,30 +112,7 @@ final class CohortCurves
      */
     private function run(array $input, float $annualDiscount, bool $perCohort, int $minCustomers): ?array
     {
-        usort($input, static fn (array $x, array $y): int => $x['key'] <=> $y['key']);
-        $cs = [];
-        foreach ($input as $i => $cohort) {
-            $vals = array_map('floatval', array_values($cohort['counts']));
-            if ($vals === [] || !($vals[0] > 0)) {
-                throw new \InvalidArgumentException('A cohort needs customers in its first month');
-            }
-            $w = $vals;
-            for ($t = 1, $n = count($w); $t < $n; $t++) {
-                if ($w[$t] > $w[$t - 1] + 1e-9) {
-                    $w[$t] = $w[$t - 1];
-                }
-            }
-            $base = $vals[0];
-            $cs[] = [
-                'key' => (int) $cohort['key'],
-                'i' => $i,
-                'T' => count($vals) - 1,
-                'w' => $w,
-                'r' => array_map(static fn (float $v): float => $v / $base, $vals),
-                'wt' => min(self::WEIGHT_CAP, $base),
-                'compared' => $base >= $minCustomers,
-            ];
-        }
+        $cs = self::prepared($input, $minCustomers);
         $usable = array_values(array_filter($cs, static fn (array $c): bool => $c['T'] >= 1));
         if ($usable === []) {
             return null;
@@ -283,10 +273,80 @@ final class CohortCurves
     }
 
     /**
-     * Newer cohorts against older ones at each of TREND_MONTHS: a regression
-     * of retention at that month on the cohort's month, weighted by the root
-     * of the cohort's size (capped at 400), over the cohorts that have reached
-     * it, with the average of the oldest and newest thirds.
+     * The newer-against-older comparison alone (`trend` and `verdict` of
+     * analyse()), without fitting any curve.
+     *
+     * @param list<array{key: int, counts: list<int|float>}> $cohorts
+     * @return array{trend: list<array<string, mixed>>, verdict: ?array<string, mixed>}
+     */
+    public static function comparison(array $cohorts, int $minCustomers = 0): array
+    {
+        $compared = array_values(array_filter(
+            self::prepared($cohorts, $minCustomers),
+            static fn (array $c): bool => $c['compared']
+        ));
+        $trend = self::trend($compared);
+
+        return ['trend' => $trend, 'verdict' => self::verdict($trend)];
+    }
+
+    /**
+     * The cohorts in key order, each with its months observed (T), counts
+     * held to never rise (w), shares of its first month (r), weight and size.
+     *
+     * @param list<array{key: int, counts: list<int|float>}> $input
+     * @return list<array<string, mixed>>
+     */
+    private static function prepared(array $input, int $minCustomers): array
+    {
+        usort($input, static fn (array $x, array $y): int => $x['key'] <=> $y['key']);
+        $cs = [];
+        foreach ($input as $i => $cohort) {
+            $vals = array_map('floatval', array_values($cohort['counts']));
+            if ($vals === [] || !($vals[0] > 0)) {
+                throw new \InvalidArgumentException('A cohort needs customers in its first month');
+            }
+            $w = $vals;
+            for ($t = 1, $n = count($w); $t < $n; $t++) {
+                if ($w[$t] > $w[$t - 1] + 1e-9) {
+                    $w[$t] = $w[$t - 1];
+                }
+            }
+            $base = $vals[0];
+            $cs[] = [
+                'key' => (int) $cohort['key'],
+                'i' => $i,
+                'T' => count($vals) - 1,
+                'w' => $w,
+                'r' => array_map(static fn (float $v): float => $v / $base, $vals),
+                'wt' => min(self::WEIGHT_CAP, $base),
+                'n' => $base,
+                'compared' => $base >= $minCustomers,
+            ];
+        }
+
+        return $cs;
+    }
+
+    /**
+     * Newer cohorts against older ones at each of TREND_MONTHS, over the
+     * cohorts that have reached it: the change in retention at that month
+     * per month of cohort, and whether it is more than chance.
+     *
+     * A cohort's retention at month k is a share of its customers, so even
+     * identical cohorts differ by binomial chance, more for small ones; and
+     * real cohorts differ by more than that (a season, a promotion). The
+     * test is a meta-regression of each cohort's share on its month with
+     * both: each cohort weighed by 1 / (p(1 - p) / n + tau^2), p the pooled
+     * share (what every cohort would keep if none differed), tau^2 the
+     * spread beyond chance (DerSimonian-Laird), and the slope's standard
+     * error by Knapp-Hartung, never below what binomial chance alone gives,
+     * read against Student's t with cohorts - 2 degrees of freedom. A |t| of
+     * 2 read as significant on three or four cohorts called one comparison
+     * in four "better" or "worse" between identical cohorts; this test calls
+     * at most one in twenty (CohortTrendTest).
+     *
+     * The average of the oldest and newest thirds is given beside it, to read.
      *
      * @param list<array<string, mixed>> $cs
      * @return list<array<string, mixed>>
@@ -296,40 +356,16 @@ final class CohortCurves
         $trend = [];
         foreach (self::TREND_MONTHS as $k) {
             $pts = array_values(array_filter($cs, static fn (array $c): bool => $c['T'] >= $k));
-            if (count($pts) < self::TREND_MIN_COHORTS) {
+            $m = count($pts);
+            if ($m < self::TREND_MIN_COHORTS) {
                 continue;
             }
-            $xs = array_map(static fn (array $c): float => (float) $c['key'], $pts);
-            $ys = array_map(static fn (array $c): float => $c['r'][$k], $pts);
-            $ws = array_map(static fn (array $c): float => sqrt($c['wt']), $pts);
-            $wSum = 0.0;
-            $mx = 0.0;
-            $my = 0.0;
-            foreach ($xs as $i => $x) {
-                $wSum += $ws[$i];
-                $mx += $ws[$i] * $x;
-                $my += $ws[$i] * $ys[$i];
-            }
-            $mx /= $wSum;
-            $my /= $wSum;
-            $sxx = 0.0;
-            $sxy = 0.0;
-            foreach ($xs as $i => $x) {
-                $sxx += $ws[$i] * ($x - $mx) ** 2;
-                $sxy += $ws[$i] * ($x - $mx) * ($ys[$i] - $my);
-            }
-            $slope = $sxx > 0 ? $sxy / $sxx : 0.0;
-            $rss = 0.0;
-            foreach ($xs as $i => $x) {
-                $rss += $ws[$i] * ($ys[$i] - $my - $slope * ($x - $mx)) ** 2;
-            }
-            $sq = 0.0;
-            foreach ($ws as $w) {
-                $sq += $w * $w;
-            }
-            $neff = $wSum * $wSum / $sq;
-            $se = $sxx > 0 ? sqrt($rss / $wSum * $neff / max(1, $neff - 2) / ($sxx / $wSum * $neff)) : INF;
-            $third = max(1, intdiv(count($pts), 3));
+            $test = self::slopeTest(
+                array_map(static fn (array $c): float => (float) $c['key'], $pts),
+                array_map(static fn (array $c): float => max(0.0, min(1.0, $c['r'][$k])), $pts),
+                array_map(static fn (array $c): float => $c['n'], $pts)
+            );
+            $third = max(1, intdiv($m, 3));
             $old = array_slice($pts, 0, $third);
             $new = array_slice($pts, -$third);
             $avg = static function (array $g) use ($k): float {
@@ -344,10 +380,12 @@ final class CohortCurves
             };
             $trend[] = [
                 'k' => $k,
-                'n' => count($pts),
-                'slope' => $slope,
-                'se' => is_finite($se) ? $se : null,
-                't' => $se > 0 && is_finite($se) ? $slope / $se : 0.0,
+                'n' => $m,
+                'slope' => $test['slope'],
+                'se' => $test['se'],
+                't' => $test['t'],
+                'df' => $m - 2,
+                'p' => $test['p'],
                 'oldAvg' => $avg($old),
                 'newAvg' => $avg($new),
                 'oldKeys' => [$old[0]['key'], $old[count($old) - 1]['key']],
@@ -359,19 +397,150 @@ final class CohortCurves
     }
 
     /**
-     * The trend that speaks for the account: month 3 when five or more
-     * cohorts have reached it, else month 1, else the first measured; a flat
-     * answer gives way to the clearest month up to 6 measured on five or more
-     * cohorts with |t| of 2 or more.
+     * The slope of shares $y on $x, cohorts of $n customers, as trend()
+     * describes: slope, its standard error (null when there is no spread to
+     * read), t and the two-sided p-value on count($x) - 2 degrees of freedom.
+     *
+     * @param list<float> $x
+     * @param list<float> $y
+     * @param list<float> $n
+     * @return array{slope: float, se: ?float, t: float, p: float}
+     */
+    public static function slopeTest(array $x, array $y, array $n): array
+    {
+        $m = count($x);
+        if ($m < 3 || count($y) !== $m || count($n) !== $m) {
+            throw new \InvalidArgumentException('A slope test needs three or more cohorts, each with a share and a size');
+        }
+        $sumN = array_sum($n);
+        $pooled = 0.0;
+        foreach ($y as $i => $v) {
+            $pooled += $v * $n[$i];
+        }
+        $pooled /= $sumN;
+        $flat = ['slope' => 0.0, 'se' => null, 't' => 0.0, 'p' => 1.0];
+        if ($pooled <= 0.0 || $pooled >= 1.0) {
+            return $flat;
+        }
+        $v = array_map(static fn (float $size): float => $pooled * (1 - $pooled) / $size, $n);
+        $fit = static function (array $w) use ($x, $y): array {
+            $sw = array_sum($w);
+            $mx = 0.0;
+            $my = 0.0;
+            foreach ($w as $i => $wi) {
+                $mx += $wi * $x[$i];
+                $my += $wi * $y[$i];
+            }
+            $mx /= $sw;
+            $my /= $sw;
+            $sxx = 0.0;
+            $sxy = 0.0;
+            foreach ($w as $i => $wi) {
+                $sxx += $wi * ($x[$i] - $mx) ** 2;
+                $sxy += $wi * ($x[$i] - $mx) * ($y[$i] - $my);
+            }
+            $slope = $sxx > 0 ? $sxy / $sxx : 0.0;
+            $q = 0.0;
+            foreach ($w as $i => $wi) {
+                $q += $wi * ($y[$i] - $my - $slope * ($x[$i] - $mx)) ** 2;
+            }
+
+            return ['sw' => $sw, 'mx' => $mx, 'sxx' => $sxx, 'slope' => $slope, 'q' => $q];
+        };
+        $w = array_map(static fn (float $vi): float => 1 / $vi, $v);
+        $fixed = $fit($w);
+        if (!($fixed['sxx'] > 0)) {
+            return $flat;
+        }
+        $sw2 = 0.0;
+        $sw2x2 = 0.0;
+        foreach ($w as $i => $wi) {
+            $sw2 += $wi * $wi;
+            $sw2x2 += $wi * $wi * ($x[$i] - $fixed['mx']) ** 2;
+        }
+        $c = $fixed['sw'] - $sw2 / $fixed['sw'] - $sw2x2 / $fixed['sxx'];
+        $tau2 = $c > 0 ? max(0.0, ($fixed['q'] - ($m - 2)) / $c) : 0.0;
+        $re = $fit(array_map(static fn (float $vi): float => 1 / ($vi + $tau2), $v));
+        $se = sqrt(max(1.0, $re['q'] / ($m - 2)) / $re['sxx']);
+        $t = $re['slope'] / $se;
+
+        return ['slope' => $re['slope'], 'se' => $se, 't' => $t, 'p' => self::tTwoSided($t, $m - 2)];
+    }
+
+    /** P(|T| >= |t|) for Student's t with $df degrees of freedom. */
+    public static function tTwoSided(float $t, int $df): float
+    {
+        if ($df < 1) {
+            throw new \InvalidArgumentException('Student\'s t needs a degree of freedom');
+        }
+
+        return self::betaRegularized($df / ($df + $t * $t), $df / 2, 0.5);
+    }
+
+    /** The regularized incomplete beta function I_x(a, b), by its continued fraction. */
+    private static function betaRegularized(float $x, float $a, float $b): float
+    {
+        if ($x <= 0.0) {
+            return 0.0;
+        }
+        if ($x >= 1.0) {
+            return 1.0;
+        }
+        $front = exp(self::lgamma($a + $b) - self::lgamma($a) - self::lgamma($b) + $a * log($x) + $b * log(1 - $x));
+        if ($x > ($a + 1) / ($a + $b + 2)) {
+            return 1 - $front * self::betaFraction(1 - $x, $b, $a) / $b;
+        }
+
+        return $front * self::betaFraction($x, $a, $b) / $a;
+    }
+
+    /** The continued fraction of I_x(a, b) (modified Lentz). */
+    private static function betaFraction(float $x, float $a, float $b): float
+    {
+        $tiny = 1e-300;
+        $c = 1.0;
+        $d = 1 - ($a + $b) * $x / ($a + 1);
+        $d = 1 / (abs($d) < $tiny ? $tiny : $d);
+        $h = $d;
+        for ($m = 1; $m <= 300; $m++) {
+            $m2 = 2 * $m;
+            $num = $m * ($b - $m) * $x / (($a + $m2 - 1) * ($a + $m2));
+            $d = 1 + $num * $d;
+            $d = 1 / (abs($d) < $tiny ? $tiny : $d);
+            $c = 1 + $num / $c;
+            $c = abs($c) < $tiny ? $tiny : $c;
+            $h *= $d * $c;
+            $num = -($a + $m) * ($a + $b + $m) * $x / (($a + $m2) * ($a + $m2 + 1));
+            $d = 1 + $num * $d;
+            $d = 1 / (abs($d) < $tiny ? $tiny : $d);
+            $c = 1 + $num / $c;
+            $c = abs($c) < $tiny ? $tiny : $c;
+            $delta = $d * $c;
+            $h *= $delta;
+            if (abs($delta - 1) < 3e-14) {
+                break;
+            }
+        }
+
+        return $h;
+    }
+
+    /**
+     * The one comparison that speaks for the account, chosen before its
+     * result is seen: month 3 when VERDICT_MIN_COHORTS or more cohorts have
+     * reached it, else month 1. It is better or worse when the slope's
+     * p-value is below VERDICT_ALPHA, and flat otherwise; no other month is
+     * tried after a flat answer, since trying several and keeping the
+     * clearest finds a difference between identical cohorts far more often.
      *
      * @param list<array<string, mixed>> $trend
-     * @return ?array{k: int, n: int, t: float, dir: string}
+     * @return ?array{k: int, n: int, t: float, p: float, dir: string}
      */
     private static function verdict(array $trend): ?array
     {
         $main = null;
         foreach ($trend as $t) {
-            if ($t['k'] === 3 && $t['n'] >= 5) {
+            if ($t['k'] === 3 && $t['n'] >= self::VERDICT_MIN_COHORTS) {
                 $main = $t;
                 break;
             }
@@ -384,23 +553,12 @@ final class CohortCurves
                 }
             }
         }
-        $main ??= $trend[0] ?? null;
         if ($main === null) {
             return null;
         }
-        if (abs($main['t']) < 2) {
-            $alts = array_values(array_filter(
-                $trend,
-                static fn (array $t): bool => $t['k'] <= 6 && $t['n'] >= 5 && abs($t['t']) >= 2
-            ));
-            usort($alts, static fn (array $x, array $y): int => abs($y['t']) <=> abs($x['t']));
-            if ($alts !== []) {
-                $main = $alts[0];
-            }
-        }
-        $dir = abs($main['t']) < 2 ? 'flat' : ($main['slope'] > 0 ? 'better' : 'worse');
+        $dir = $main['p'] < self::VERDICT_ALPHA ? ($main['slope'] > 0 ? 'better' : 'worse') : 'flat';
 
-        return ['k' => $main['k'], 'n' => $main['n'], 't' => $main['t'], 'dir' => $dir];
+        return ['k' => $main['k'], 'n' => $main['n'], 't' => $main['t'], 'p' => $main['p'], 'dir' => $dir];
     }
 
     /**
@@ -573,6 +731,18 @@ final class CohortCurves
         }
 
         return 0.5 * log(2 * M_PI) + ($x + 0.5) * log($t) - $t + log($a);
+    }
+
+    /**
+     * nelder(), for the other cohort readers.
+     *
+     * @param callable(list<float>): float $fn
+     * @param list<float> $x0
+     * @return list<float>
+     */
+    public static function minimise(callable $fn, array $x0, int $iterations): array
+    {
+        return self::nelder($fn, $x0, $iterations);
     }
 
     /**

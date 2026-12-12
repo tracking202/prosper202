@@ -379,6 +379,7 @@ final class PaybackReport
             'growth_weight' => $weight,
             'annual_share' => $raw['active'] > 0 ? $raw['annual'] / $raw['active'] : null,
             'churn_events' => $raw['canceled'] + PaybackUncertainty::MIN_EVENTS,
+            'churn_exposure' => $raw['exposure'],
             'own_share' => 1.0,
         ], $raw, 'account');
         if ($raw['paying'] < self::FEW_PAYING_CUSTOMERS) {
@@ -429,6 +430,11 @@ final class PaybackReport
             ? ($raw['exposure'] > 0 ? 1.0 : 0.0)
             : $raw['exposure'] / ($raw['exposure'] + $k);
         $basis = $ownShare >= 0.5 ? 'source' : ($ownShare > 0 ? 'blended' : 'account');
+        // What the range rests on: the source's own counts and at most $k
+        // months of the rest of the account's, never its own counted twice.
+        $restExposure = max(0.0, (float) $account['exposure_months'] - $raw['exposure']);
+        $restCanceled = max(0, (int) $account['canceled_in_window'] - $raw['canceled']);
+        $restWeight = $restExposure > 0 ? min(1.0, $k / $restExposure) : 0.0;
         $growth = $blend($raw['kept_change'], $raw['kept_starting'], $account['survivor_growth'], $revenueWeight);
         $logoChurn = $blend($raw['canceled'], $raw['exposure'], $accountLogo, $k);
         $revenueChurn = $blend($raw['lost_and_contraction'], $raw['starting'], $account['revenue_churn'], $revenueWeight);
@@ -462,7 +468,8 @@ final class PaybackReport
             'contraction' => $contraction,
             'growth_weight' => $weight,
             'annual_share' => $blend($raw['annual'], $raw['active'], $account['annual_share'], $prior),
-            'churn_events' => $raw['canceled'] + ($accountLogo === null ? 0.0 : $accountLogo * $k),
+            'churn_events' => $raw['canceled'] + $restWeight * $restCanceled + PaybackUncertainty::MIN_EVENTS,
+            'churn_exposure' => $raw['exposure'] + $restWeight * $restExposure,
             'own_share' => $ownShare,
         ], $raw, $basis);
         if ($basis !== 'source') {
@@ -586,6 +593,7 @@ final class PaybackReport
             'canceled_in_window' => (int) $raw['canceled'],
             'exposure_months' => (float) $raw['exposure'],
             'churn_events' => $rates['churn_events'],
+            'churn_exposure' => $rates['churn_exposure'],
             'own_share' => $rates['own_share'],
             'other_currency_active' => (int) $raw['other_currency_active'],
             'basis' => $basis,
@@ -683,8 +691,9 @@ final class PaybackReport
 
     /**
      * The likely range of a view's cost, payback and LTV:CAC, its confidence
-     * and its verdict. Churn moves by the 80% range of the cancellations it
-     * was measured on (customer and revenue churn by the same factor); the
+     * and its verdict. Churn moves by the 80% range of the cancellations and
+     * months it was measured on, churn_events over churn_exposure (customer
+     * and revenue churn by the same factor); the
      * cost by that of the new paying customers it is spread over, those
      * still on a trial ($trial) counted as paying at the low end. The engine
      * is run with each input at each end and the two moves are added in
@@ -704,7 +713,11 @@ final class PaybackReport
 
             return isset($again['problems']) ? null : $again[$view];
         };
-        [$low, $high] = PaybackUncertainty::rateFactors((float) $measured['churn_events']);
+        $point = (float) $measured['logo_churn'];
+        $exposure = (float) $measured['churn_exposure'];
+        [$low, $high] = $point > 0 && $exposure > 0
+            ? PaybackUncertainty::rangeAround($point, (float) $measured['churn_events'], $exposure)
+            : PaybackUncertainty::rateFactors((float) $measured['churn_events']);
         $churn = static function (float $factor) use ($in): array {
             $scaled = static fn (?float $rate): ?float => $rate === null ? null : min(0.99, $rate * $factor);
 
@@ -947,7 +960,7 @@ final class PaybackReport
             $customers = max((float) ($in['paid_customers'] ?? 0.0), (float) ($in['all_customers'] ?? 0.0));
             $model['problems']['spend'] = $customers > 0
                 ? 'Nothing was spent on it in this range, so there is no cost to pay back.'
-                : 'None of the customers first seen through it in this range has paid yet, so there is no cost'
+                : 'None of the customers it brought in this range has paid yet, so there is no cost'
                     . ' per paying customer.';
         }
 

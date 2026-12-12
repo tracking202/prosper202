@@ -12,9 +12,11 @@ use Prosper202\Report\TsvCell;
  * on what the breakdown's rows are (kindOf()): search terms become negative
  * keywords, placements an exclusion list, locations and devices targeting
  * changes, IPs an IP exclusion list, and the rest rows to pause or bid down.
- * Only rows the model is 90% sure are wasting money are listed (waste), and
- * only a row none of whose clicks converted is put on a list that stops its
- * traffic (WasteScorer's cut): a row that converted is bid down.
+ * Only the rows called waste are listed: those chosen so that, by the
+ * model, at most one in ten of them is within its target after all
+ * (WasteScorer), and only a row none of whose clicks converted is put on a
+ * list that stops its traffic (WasteScorer's cut): a row that converted is
+ * bid down.
  *
  * A row's name is the visitor's or the platform's text: every line is one
  * line, with no tab or control character in it, so a pasted list cannot run
@@ -50,7 +52,7 @@ final class WasteFixes
         'device_type' => 'Device', 'device' => 'Device model', 'platform' => 'Operating system', 'browser' => 'Browser',
     ];
 
-    private const string NOTHING_SURE = 'Nothing here is 90% sure to be wasting money yet.';
+    private const string NOTHING_SURE = 'Nothing here is sure enough yet to be called wasting money.';
     private const string NO_NAME = 'The rows wasting money have no name to paste: '
         . 'their clicks recorded none for this breakdown.';
 

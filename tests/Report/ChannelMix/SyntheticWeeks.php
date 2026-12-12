@@ -70,4 +70,20 @@ final class SyntheticWeeks
             ['id' => 8, 'name' => 'Newsletter sponsors', 'spend' => 900, 'roi' => 0.0, 'k' => 1e9, 'theta' => 0.0],
         ];
     }
+
+    /**
+     * Three sources that pay back, none of whose spend makes most of the
+     * weeks' swings in sales, and one that does not.
+     *
+     * @return list<array{id: ?int, name: string, spend: float, roi: float, k: float, theta: float}>
+     */
+    public static function fourSources(): array
+    {
+        return [
+            ['id' => 3, 'name' => 'Google Ads', 'spend' => 2500, 'roi' => 3.0, 'k' => 12000, 'theta' => 0.3],
+            ['id' => 4, 'name' => 'Bing', 'spend' => 2500, 'roi' => 3.0, 'k' => 12000, 'theta' => 0.2],
+            ['id' => 5, 'name' => 'Meta', 'spend' => 2200, 'roi' => 1.1, 'k' => 4000, 'theta' => 0.15],
+            ['id' => 6, 'name' => 'TikTok', 'spend' => 2000, 'roi' => 3.0, 'k' => 12000, 'theta' => 0.1],
+        ];
+    }
 }

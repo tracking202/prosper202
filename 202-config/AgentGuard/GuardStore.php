@@ -119,9 +119,9 @@ final class GuardStore
      * are removed a batch at a time as new ones are written.
      *
      * A field the policy's audit list leaves out is not stored, except the
-     * ones the limits count changes by (time, tool, kind, campaign, decision,
-     * whether it ran, mode, policy version); entries() leaves those out of
-     * what it answers.
+     * ones the limits count changes by (time, tool, kind, campaign, the
+     * amounts from and to, decision, whether it ran, mode, policy version);
+     * entries() leaves those out of what it answers.
      *
      * @param array<string, mixed> $res GuardEngine::evaluate()'s answer
      * @param array<string, mixed> $args the arguments the tool was checked with, secrets already left out
@@ -154,8 +154,8 @@ final class GuardStore
             mb_substr((string) $res['tool'], 0, 64),
             (string) $res['kind'],
             $campaign === null ? null : mb_substr((string) $campaign, 0, self::CAMPAIGN_WIDTH),
-            $kept('from') ? self::finiteOrNull($res['from'] ?? null) : null,
-            $kept('to') ? self::finiteOrNull($res['to'] ?? null) : null,
+            self::finiteOrNull($res['from'] ?? null),
+            self::finiteOrNull($res['to'] ?? null),
             $kept('change_pct') ? self::finiteOrNull($res['change_pct'] ?? null) : null,
             (string) $res['decision'],
             $executed ? 1 : 0,
@@ -217,6 +217,29 @@ final class GuardStore
         }
 
         return $out;
+    }
+
+    /**
+     * The changes to budgets and to what runs that were logged as run in
+     * the 24 hours before $nowMs, oldest first, for the caps to lay over the
+     * budgets a call read (GuardState::countedBudgets()).
+     *
+     * @return list<array{kind: string, campaign: ?string, to: ?float, log_id: int}>
+     */
+    public function budgetChangesSince(int $userId, int $nowMs): array
+    {
+        $stmt = $this->conn->prepareWrite('SELECT log_id, kind, campaign, to_value FROM ' . TableRegistry::AGENT_GUARD_LOG
+            . " WHERE user_id = ? AND executed = 1 AND created_ms >= ? AND created_ms <= ? AND kind IN ('budget', 'enable', 'create')"
+            . ' ORDER BY created_ms DESC, log_id DESC LIMIT ?');
+        $this->conn->bind($stmt, 'iiii', [$userId, $nowMs - 86400000, $nowMs, Policy::MAX_CHANGES_PER_24H * 2]);
+
+        // The newest are kept when there are more; laid over oldest first.
+        return array_reverse(array_map(static fn (array $r): array => [
+            'kind' => (string) $r['kind'],
+            'campaign' => $r['campaign'] === null ? null : (string) $r['campaign'],
+            'to' => $r['to_value'] === null ? null : (float) $r['to_value'],
+            'log_id' => (int) $r['log_id'],
+        ], $this->conn->fetchAll($stmt)));
     }
 
     /**

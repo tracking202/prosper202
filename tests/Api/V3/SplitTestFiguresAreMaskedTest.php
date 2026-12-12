@@ -21,7 +21,7 @@ use Prosper202\Stats\SplitTestAnalysis;
 final class SplitTestFiguresAreMaskedTest extends TestCase
 {
     /** Keys a masked answer may carry at full precision: settings, and shares of the test's own weights. */
-    private const EXACT = ['split_share', 'days_run', 'confidence', 'mde', 'draws'];
+    private const EXACT = ['split_share', 'days_run', 'confidence', 'mde', 'flat_band', 'draws'];
 
     /** @return array<string, mixed> */
     private static function equalTest(): array
@@ -103,7 +103,9 @@ final class SplitTestFiguresAreMaskedTest extends TestCase
                     }
                     $places = match (true) {
                         $key === 'conversion_rate' => 4,
-                        str_starts_with((string) $key, 'chance'), str_starts_with((string) $key, 'lift'), str_starts_with((string) $key, 'observed_lift') => 2,
+                        str_starts_with((string) $key, 'chance'),
+                        str_starts_with((string) $key, 'lift'),
+                        str_starts_with((string) $key, 'sequential_lift') => 2,
                         default => null,
                     };
                     $figures = match (true) {
@@ -126,8 +128,8 @@ final class SplitTestFiguresAreMaskedTest extends TestCase
      * The formulas a count was worked back by, run on the full answer and on
      * the masked one, for each test: from the full answer each gives the
      * count; from the masked one the figures they need are gone, a rate is no
-     * longer the exact fraction, and for a test of some size the chance that
-     * stands in for the statistic leaves a range wider than 5% either side.
+     * longer the exact fraction, and for a test of some size the chance read
+     * back through the model itself leaves a range more than 10% wide.
      * A test short of the floor keeps no rate or chance at all
      * (testBelowTheFloorNothingReadFromTheCountsIsLeft).
      */
@@ -164,24 +166,46 @@ final class SplitTestFiguresAreMaskedTest extends TestCase
         }
         self::assertSame(3, $read, 'the tests at or above the floor are read');
 
+        // The model itself, run on every count the masked rates allow (the
+        // conversions each rate rounds from): the masked chance it gives
+        // back fits a range of counts more than 10% wide around the real one.
         $full = self::equalTest();
         $masked = self::asTheRoleReadsIt($full)['data']['analysis'];
         [$ma, $mb] = $masked['versions'];
-        $estimates = [];
-        foreach ([-0.005, 0.005] as $dc) {
-            foreach ([-0.00005, 0.00005] as $dr) {
-                $z = Distributions::inverseNormalCdf($mb['chance_beats_control'] + $dc);
-                $estimates[] = $fromZ($z, $ma['conversion_rate'] - $dr, $mb['conversion_rate'] + $dr, 0.5);
+        $chance = static fn (int $n, int $a, int $b): float => SplitTestAnalysis::analyze([
+            ['name' => 'A', 'visitors' => $n, 'conversions' => $a],
+            ['name' => 'B', 'visitors' => $n, 'conversions' => $b],
+        ], ['days' => 20, 'draws' => 1000])['versions'][1]['chance_beats_control'];
+        $fits = [];
+        for ($n = 8000; $n <= 25000; $n += 50) {
+            $a = [
+                (int) ceil(($ma['conversion_rate'] - 0.00005) * $n),
+                (int) floor(($ma['conversion_rate'] + 0.00005) * $n - 1e-9),
+            ];
+            $b = [
+                (int) ceil(($mb['conversion_rate'] - 0.00005) * $n),
+                (int) floor(($mb['conversion_rate'] + 0.00005) * $n - 1e-9),
+            ];
+            if ($a[0] > $a[1] || $b[0] > $b[1]) {
+                continue;
+            }
+            // The chance grows with B's conversions over A's, so the extremes bound it.
+            $shown = $mb['chance_beats_control'];
+            if ($chance($n, $a[1], $b[0]) < $shown + 0.005 && $chance($n, $a[0], $b[1]) >= $shown - 0.005) {
+                $fits[] = $n;
             }
         }
-        self::assertLessThan(0.95 * 24690, min($estimates));
-        self::assertGreaterThan(1.05 * 24690, max($estimates));
+        self::assertNotSame([], $fits);
+        self::assertLessThanOrEqual(12345, min($fits));
+        self::assertGreaterThanOrEqual(12345, max($fits));
+        self::assertGreaterThan(1.1, max($fits) / min($fits));
         // The lift's interval narrows as one over the square root of the count.
         $width = $mb['lift_high'] - $mb['lift_low'];
         self::assertGreaterThan(1.1, (($width + 0.01) / ($width - 0.01)) ** 2);
         // Days left with the days run give the pace, so they keep one figure.
-        self::assertSame(50, $masked['plan']['more_days_to_call']);
-        self::assertNotSame($full['plan']['more_days_to_call'], $masked['plan']['more_days_to_call']);
+        $days = $full['plan']['more_days'];
+        self::assertSame((int) round($days, -((int) floor(log10($days)))), $masked['plan']['more_days']);
+        self::assertNotSame($full['plan']['more_days'], $masked['plan']['more_days']);
     }
 
     public function testTheMaskedSentenceSaysNothingOfConversionsShort(): void
@@ -256,7 +280,7 @@ final class SplitTestFiguresAreMaskedTest extends TestCase
         }
 
         $without = static function (array $a): array {
-            unset($a['settings']);
+            unset($a['settings'], $a['plan']['mde']);
 
             return $a;
         };
@@ -331,15 +355,15 @@ final class SplitTestFiguresAreMaskedTest extends TestCase
     public function testTheFullRoleSeesEverything(): void
     {
         $analysis = SplitTestAnalysis::analyze([
-            ['name' => 'A', 'visitors' => 300, 'conversions' => 2],
-            ['name' => 'B', 'visitors' => 310, 'conversions' => 9],
+            ['name' => 'A', 'visitors' => 3000, 'conversions' => 5],
+            ['name' => 'B', 'visitors' => 3000, 'conversions' => 40],
         ], ['days' => 9]);
         $answer = ['data' => [
-            'versions' => [['name' => 'A', 'visitors' => 300, 'conversions' => 2, 'revenue' => 0.0]],
+            'versions' => [['name' => 'A', 'visitors' => 3000, 'conversions' => 5, 'revenue' => 0.0]],
             'analysis' => $analysis,
         ]];
         self::assertSame($answer, SplitTestsController::asSeenBy($answer, true));
-        self::assertSame(2 / 300, $analysis['versions'][0]['conversion_rate']);
+        self::assertSame(5 / 3000, $analysis['versions'][0]['conversion_rate']);
         self::assertSame('winner', $analysis['verdict']['held']);
     }
 

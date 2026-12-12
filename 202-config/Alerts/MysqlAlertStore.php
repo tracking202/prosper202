@@ -211,6 +211,32 @@ final class MysqlAlertStore
         return max(1, (int) ($row['alerted_at'] ?? $now) + $every - $now);
     }
 
+    /**
+     * Records that a detector's condition opened for $subjectId (a traffic
+     * source for ClickIdsMissingDetector) at $key, under its own $kind so it
+     * is never read as an incident sent. Kept until closeWatch().
+     */
+    public function openWatch(int $userId, int $subjectId, string $kind, int $key, int $now): void
+    {
+        $stmt = $this->conn->prepareWrite(
+            'INSERT INTO 202_alert_state (user_id, aff_campaign_id, alert_kind, incident_key, alerted_at, delivered, attempts)'
+            . ' VALUES (?, ?, ?, ?, ?, 0, 0)'
+            . ' ON DUPLICATE KEY UPDATE incident_key = VALUES(incident_key), alerted_at = VALUES(alerted_at)'
+        );
+        $this->conn->bind($stmt, 'iisii', [$userId, $subjectId, $kind, $key, $now]);
+        $this->conn->executeUpdate($stmt);
+    }
+
+    /** Removes openWatch()'s record: the condition no longer holds. */
+    public function closeWatch(int $userId, int $subjectId, string $kind): void
+    {
+        $stmt = $this->conn->prepareWrite(
+            'DELETE FROM 202_alert_state WHERE user_id = ? AND aff_campaign_id = ? AND alert_kind = ?'
+        );
+        $this->conn->bind($stmt, 'iis', [$userId, $subjectId, $kind]);
+        $this->conn->executeUpdate($stmt);
+    }
+
     public static function incidentId(Alert $alert): string
     {
         return $alert->kind->stateKey() . ':' . $alert->campaignId;

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Setup;
 
 use PHPUnit\Framework\TestCase;
+use Tests\Support\ScratchFiles;
 
 /**
  * The Setup and Get Links pages name a campaign, category, traffic source and
@@ -94,8 +95,7 @@ final class SetupPagesAccountScopeIntegrationTest extends TestCase
             }
         }
         if (self::$sessions !== '' && is_dir(self::$sessions)) {
-            array_map('unlink', glob(self::$sessions . '/sess_*') ?: []);
-            rmdir(self::$sessions);
+            ScratchFiles::removeDirectory(self::$sessions, 'sess_*');
         }
     }
 
@@ -267,6 +267,31 @@ final class SetupPagesAccountScopeIntegrationTest extends TestCase
         $link = 'https://mine.example:8443/lp?x=1&t202id=' . self::LINK_ON_MINE . '&myvar={mine}&t202kw=#top';
         self::assertSame(\Api\V3\Controllers\TrackersController::buildLandingPageUrl('https://mine.example:8443/lp?x=1#top', self::LINK_ON_MINE, '&myvar={mine}&t202kw='), $link);
         self::assertStringContainsString('data-p202-copy="' . htmlspecialchars($link, ENT_QUOTES) . '"', $out, 'the link to copy');
+    }
+
+    /**
+     * Get Links' one press: its form carries every link the list gives to
+     * copy, and its own fields, posted to Check Links, check each of them.
+     */
+    public function testGetLinksPostsItsOwnLinksToCheckLinks(): void
+    {
+        $out = self::page('tracking202/setup/get_trackers.php');
+        self::assertSame(1, preg_match('~<form[^>]*action="[^"]*check_links\.php"[^>]*>(.*?)</form>~s', $out, $form), 'the form that checks the list');
+        self::assertSame(1, preg_match('~<textarea name="links" hidden>(.*?)</textarea>~s', $form[1], $area));
+        self::assertSame(1, preg_match('~name="token" value="([^"]+)"~', $form[1], $token), 'the form carries the token');
+        $links = explode("\n", html_entity_decode($area[1], ENT_QUOTES));
+        preg_match_all('~data-p202-copy="([^"]*t202id=[^"]*)"~', $out, $copy);
+        $given = array_values(array_unique(array_map(static fn (string $l): string => html_entity_decode($l, ENT_QUOTES), $copy[1])));
+        self::assertNotSame([], $given);
+        foreach ($given as $link) {
+            self::assertContains($link, $links, 'each link the list gives is checked');
+        }
+        self::assertStringContainsString('t202id=' . self::LINK_ON_MINE, $area[1]);
+
+        $checked = self::page('tracking202/setup/check_links.php', [], ['links' => html_entity_decode($area[1], ENT_QUOTES), 'token' => html_entity_decode($token[1], ENT_QUOTES)]);
+        $n = count($links);
+        self::assertStringContainsString('>' . $n . ' link' . ($n === 1 ? '' : 's') . ' checked</h2>', $checked, 'every link posted was checked');
+        self::assertStringContainsString('Tracker ' . self::LINK_ON_MINE . ':', $checked, 'the account\'s link is held to its tracker');
     }
 
     public function testGetLinksOpensTheAccountsLinkToEdit(): void

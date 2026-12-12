@@ -9,7 +9,8 @@ namespace Prosper202\Report\Bots;
  * real visitor, and totals what they cost. Each click collects the signals it
  * shows, each signal a weight; 5 or more is "likely", 3 or 4 "suspect". A
  * click that converted loses 3, unless Prosper202's bot check flagged it, so
- * a short visit or an odd hour alone never condemns a buyer.
+ * a short visit or an odd hour alone never condemns a buyer. The odd hour is
+ * the visitor's (nightWhereClicked()), never the account's.
  *
  * Fed one address at a time, each address's clicks in time order
  * (startAddress(), click(), endAddress(), or add() for a whole list), and it
@@ -36,7 +37,7 @@ final class BotClickModel
         'fast' => [3, 'Clicked again within a minute from the same IP'],
         'repeat' => [3, 'Same IP clicked 3 or more times in a day'],
         'noact' => [1, 'Left the landing page without going on to the offer'],
-        'hour' => [1, 'Clicked between 1 and 5 AM'],
+        'hour' => [1, 'Clicked between 1 and 5 AM where the visitor was'],
         'geo' => [2, 'Outside your target countries'],
     ];
 
@@ -172,7 +173,7 @@ final class BotClickModel
      * One address's clicks, in any order (sorted here by time, stably). See
      * startAddress() for $address and $usable.
      *
-     * @param list<array{t: int, day: string, hour: int, country: string, isp: string, place: string,
+     * @param list<array{t: int, day: string, country: string, isp: string, place: string,
      *   conv: bool, cost: float, bot: bool, listed: bool, crawler: bool, clicked_out: ?bool,
      *   campaign: string, keyword: string, click_id: bool, filtered: bool}> $clicks
      */
@@ -218,7 +219,7 @@ final class BotClickModel
      * for the repeat check is a run of clicks with the same day: a day the
      * clock comes back to (a zone change at midnight) counts again.
      *
-     * @param array{t: int, day: string, hour: int, country: string, isp: string, place: string,
+     * @param array{t: int, day: string, country: string, isp: string, place: string,
      *   conv: bool, cost: float, bot: bool, listed: bool, crawler: bool, clicked_out: ?bool,
      *   campaign: string, keyword: string, click_id: bool, filtered: bool} $c
      */
@@ -369,7 +370,7 @@ final class BotClickModel
         if ($c['clicked_out'] === false) {
             $signals[] = 'noact';
         }
-        if ($c['hour'] >= 1 && $c['hour'] < 5) {
+        if (self::nightWhereClicked($c['t'], $c['country'])) {
             $signals[] = 'hour';
         }
         if (
@@ -671,6 +672,37 @@ final class BotClickModel
         }
         for ($i = 1; $i <= 4; $i++) {
             if ((int) $m[$i] > 255) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * Whether instant $t is between 1 and 5 AM in every time zone of the
+     * click's country. The account's clock says nothing about a visitor's: a
+     * 3 AM click in the account's zone is mid-afternoon in another country.
+     * A country whose zones never agree on the small hours (the US spans
+     * Hawaii to New York) and a click with no country read as not night.
+     */
+    public static function nightWhereClicked(int $t, string $country): bool
+    {
+        static $zones = [];
+        if (preg_match('/^[A-Z]{2}$/D', $country) !== 1) {
+            return false;
+        }
+        $zones[$country] ??= array_map(
+            static fn (string $name): \DateTimeZone => new \DateTimeZone($name),
+            \DateTimeZone::listIdentifiers(\DateTimeZone::PER_COUNTRY, $country)
+        );
+        if ($zones[$country] === []) {
+            return false;
+        }
+        $at = new \DateTimeImmutable('@' . $t);
+        foreach ($zones[$country] as $zone) {
+            $hour = (int) $at->setTimezone($zone)->format('G');
+            if ($hour < 1 || $hour >= 5) {
                 return false;
             }
         }

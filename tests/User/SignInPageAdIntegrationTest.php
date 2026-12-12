@@ -7,6 +7,7 @@ namespace Tests\User;
 use PHPUnit\Framework\TestCase;
 use Prosper202\Database\DataSeeder;
 use Prosper202\User\ShownSettings;
+use Tests\Support\ScratchFiles;
 
 /**
  * The sign-in page's ad (W3ZX), run as the web server runs the pages
@@ -83,10 +84,7 @@ final class SignInPageAdIntegrationTest extends TestCase
                 }
             }
         }
-        if (self::$sessions !== '' && is_dir(self::$sessions)) {
-            array_map('unlink', glob(self::$sessions . '/sess_*') ?: []);
-            rmdir(self::$sessions);
-        }
+        ScratchFiles::removeDirectory(self::$sessions, 'sess_*');
     }
 
     protected function setUp(): void

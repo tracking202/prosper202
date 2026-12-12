@@ -264,6 +264,7 @@ final class ReviewPlanIntegrationTest extends TestCase
             public function breakdown(array $params): array { throw new \RuntimeException('report read failed'); }
             public function daypart(array $params): array { throw new \RuntimeException('report read failed'); }
             public function summary(array $params): array { throw new \RuntimeException('report read failed'); }
+            public function lateSales(array $params): array { throw new \RuntimeException('report read failed'); }
         };
         $log = ini_set('error_log', '/dev/null');
         try {
@@ -341,6 +342,11 @@ final class ReviewPlanIntegrationTest extends TestCase
             public function summary(array $params): array
             {
                 return $this->step()->summary($params);
+            }
+
+            public function lateSales(array $params): array
+            {
+                return $this->step()->lateSales($params);
             }
         };
         $log = ini_set('error_log', '/dev/null');

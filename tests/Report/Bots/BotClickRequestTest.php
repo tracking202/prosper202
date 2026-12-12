@@ -22,7 +22,7 @@ final class BotClickRequestTest extends TestCase
     private static function click(int $t, array $over = []): array
     {
         return $over + [
-            't' => $t, 'day' => gmdate('Y-m-d', $t), 'hour' => 12, 'country' => 'US', 'isp' => 'Comcast Cable',
+            't' => $t, 'day' => gmdate('Y-m-d', $t), 'country' => 'US', 'isp' => 'Comcast Cable',
             'place' => '', 'conv' => false, 'cost' => 1.0, 'bot' => false, 'listed' => false, 'crawler' => false,
             'clicked_out' => null, 'campaign' => 'Spring sale', 'keyword' => 'running shoes', 'click_id' => false,
             'filtered' => false,
@@ -55,7 +55,7 @@ final class BotClickRequestTest extends TestCase
         $text = BotClickRequest::draft(self::scored(), 'google', 'USD', null, true);
 
         self::assertStringStartsWith("Subject: Invalid click investigation request\n", $text);
-        self::assertStringContainsString('shows 11 clicks on 2026-06-01 with strong signs', $text);
+        self::assertStringContainsString('shows 11 clicks on 2026-06-01 that it scores as likely automated', $text);
         self::assertStringContainsString('costing about $20.00', $text);
         self::assertStringContainsString('Account: [your 10-digit Customer ID]', $text);
         self::assertStringContainsString('Campaigns: Spring sale', $text);
@@ -149,7 +149,7 @@ final class BotClickRequestTest extends TestCase
     {
         $text = BotClickRequest::draft(self::scored(false), 'google', 'USD');
         self::assertStringNotContainsString('costing about', $text);
-        self::assertStringContainsString('with strong signs of automated or non-genuine traffic.', $text);
+        self::assertStringContainsString('that it scores as likely automated or non-genuine, on the signals below.', $text);
     }
 
     public function testTheRequestListsAtMostItsShareOfAddresses(): void

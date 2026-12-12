@@ -35,11 +35,15 @@ var reportHourByDayCmd = &cobra.Command{
 	Long: "Judges every hour of every weekday (7 x 24, in the account's timezone, a sale counted in the hour of its click)\n" +
 		"on this install's own conversions and revenue: its estimated figure, how likely it is to miss the target\n" +
 		"(chance_worse) or beat it (chance_better), a verdict (losing at 80% or more, winning, unsure), a bid\n" +
-		"adjustment in percent, and whether to switch the hour off. A thin hour leans on its hour and day pattern until\n" +
-		"its own traffic says otherwise, so a quiet hour is not cut on noise. Bids go up only where an hour is 8 in 10\n" +
-		"likely to beat the average, by at most --max-increase percent; an hour is switched off at 90% sure and twice as\n" +
-		"bad as the target; each day keeps at most six running blocks, the most Google Ads takes, and an hour takes its\n" +
+		"adjustment in percent, and whether to switch the hour off. A thin hour leans on its hour and day pattern, as\n" +
+		"far as the window shows hours and days to differ, until its own traffic says otherwise, so a quiet hour is not\n" +
+		"cut on noise. A bid moves only where an hour is 9 in 10 likely to be at least 10% better (a raise, by at most\n" +
+		"--max-increase percent) or worse (a cut) than the average; an hour is switched off at 90% sure and twice as bad\n" +
+		"as the target; each day keeps at most six running blocks, the most Google Ads takes, and an hour takes its\n" +
 		"block's adjustment.\n\n" +
+		"Recent hours have sales still to come: each hour's spend (or clicks) counts at the share of its sales in\n" +
+		"(share_arrived), from the delay between click and sale that report late-sales measures, so the last days are\n" +
+		"not cut for sales on their way. Without --period or a window it reads the last 28 whole days.\n\n" +
 		"An hour with no exposure (no cost for cpa and roas, no click-throughs for conv_rate) is not judged: verdict\n" +
 		"no_traffic, or not_judged when it had clicks, no bid, and its sales count toward no other hour. The schedule\n" +
 		"leaves it out of every paste, so pasting never turns on an hour nothing was spent in (unless a day needs it\n" +
@@ -208,8 +212,15 @@ type hourByDayAnswer struct {
 		HoursNotJudged int          `json:"hours_not_judged"`
 		ExposureOff    json.Number  `json:"exposure_off"`
 	} `json:"summary"`
-	Paste    map[string]string `json:"paste"`
-	Timezone string            `json:"timezone"`
+	Paste  map[string]string `json:"paste"`
+	Window *struct {
+		Defaulted bool `json:"defaulted"`
+	} `json:"window"`
+	LateSales *struct {
+		Curve         *string `json:"curve"`
+		HoursAdjusted int     `json:"hours_adjusted"`
+	} `json:"late_sales"`
+	Timezone string `json:"timezone"`
 }
 
 // hourByDayGridFields are the grid's columns: the day, then the hours 0 to 23.
@@ -324,6 +335,20 @@ func hourByDayNote(a hourByDayAnswer) string {
 	if s.HoursNotJudged > 0 {
 		note += fmt.Sprintf(" %d hour(s) with no %s are not judged and are left out of the schedule.", s.HoursNotJudged,
 			strings.ReplaceAll(a.Exposure, "_", "-"))
+	}
+	if a.LateSales != nil && a.LateSales.HoursAdjusted == 0 && a.LateSales.Curve != nil && *a.LateSales.Curve == "preset" {
+		note += " No delay from click to sale is measured yet, so the last days are read as recorded and may look worse than they will be."
+	}
+	if a.LateSales != nil && a.LateSales.HoursAdjusted > 0 {
+		basis := "measured"
+		if a.LateSales.Curve != nil {
+			basis = *a.LateSales.Curve
+		}
+		note += fmt.Sprintf(" %d hour(s) have sales still to come and are counted at the share already in (delay curve: %s).",
+			a.LateSales.HoursAdjusted, basis)
+	}
+	if a.Window != nil && a.Window.Defaulted {
+		note += " Read the last 28 whole days; pass --period for another window."
 	}
 	note += " Schedules to paste: add --paste google, microsoft or meta."
 	return note

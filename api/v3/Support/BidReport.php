@@ -8,6 +8,7 @@ use Api\V3\Controllers\ReportsController;
 use Api\V3\Exception\ValidationException;
 use Prosper202\Bids\BidEngine;
 use Prosper202\Bids\CampaignEconomics;
+use Prosper202\Bids\Evidence;
 use Prosper202\Bids\MeasuredCustomers;
 use Prosper202\Database\Connection;
 
@@ -23,35 +24,48 @@ use Prosper202\Database\Connection;
  * a default (`default`), and the answer names which. The measured ones:
  *
  *  - conversion rate: leads per click (the clicks the ads paid for, not
- *    the click-throughs the reports' conv_rate divides by), as `p202
- *    report breakeven` reads it;
- *  - order value: income per lead (before refunds when a refund rate is
- *    applied, after them when none is), or under the subscription model a
- *    subscription's average MRR when the campaign's customers have enough
- *    subscriptions; the campaign's payout when the window has no recorded
- *    sale amount;
+ *    the click-throughs the reports' conv_rate divides by), shrunk toward
+ *    the account's other campaigns and taken at its 20th percentile
+ *    (Evidence::conversionRate()): a few lucky sales do not set the bid;
+ *  - order value: under the orders model the first counted sale per lead
+ *    (repeat orders come in through repeat orders a year, not added to the
+ *    first order); under the subscription model a subscription's average
+ *    MRR when the campaign's customers have enough subscriptions, else the
+ *    average payment, (income + refunded amount) / conversions, so a
+ *    click's renewals are averaged rather than summed. Each is before
+ *    refunds when a refund rate is applied and after them when none is, so
+ *    refunds are taken off once. The campaign's payout when the window has
+ *    no recorded sale amount;
  *  - refund rate: the share of the income before refunds that the
  *    summary's refunds took back (a partial refund counts as its part);
  *  - repeat orders, monthly churn and a subscription's price:
  *    MeasuredCustomers, over all of the campaign's customers (churn over
- *    the last 90 days), not the report's window: a lifetime is not seen
+ *    the last 90 days, an exposure hazard taken at its 80th percentile,
+ *    Evidence::churn()), not the report's window: a lifetime is not seen
  *    in a week of clicks;
  *  - the cost per click paid now: the window's average CPC.
  *
+ * Future revenue is discounted at DISCOUNT_RATE_PCT a year and the repeat
+ * rate halves every REPEAT_HALF_LIFE_MONTHS; the answer says so.
+ *
  * Beside the campaign's bids, each traffic source's: its own leads per
- * click priced at the campaign's customer value, against what it costs.
+ * click, shrunk toward the campaign's rate and taken at its 20th
+ * percentile, priced at the campaign's customer value, against what it
+ * costs. A cost per click is called under or over its target only when
+ * Evidence::MIN_SALES sales stand behind the rate (`too_few_sales`).
  *
  * @phpstan-import-type Economics from CampaignEconomics
  */
 final class BidReport
 {
-    public const array DEFAULT_PLATFORMS = [
-        ['name' => 'Google Search', 'ctr_pct' => 6.0, 'converts_pct' => 100.0],
-        ['name' => 'Microsoft Ads', 'ctr_pct' => 3.0, 'converts_pct' => 100.0],
-        ['name' => 'Meta', 'ctr_pct' => 1.5, 'converts_pct' => 100.0],
-        ['name' => 'TikTok', 'ctr_pct' => 1.0, 'converts_pct' => 100.0],
-        ['name' => 'LinkedIn', 'ctr_pct' => 0.5, 'converts_pct' => 100.0],
-    ];
+    /** A year's rate future revenue is discounted at, in percent. */
+    public const float DISCOUNT_RATE_PCT = 10.0;
+
+    /** Months for a customer's repeat-order rate to halve. */
+    public const float REPEAT_HALF_LIFE_MONTHS = 12.0;
+
+    /** The account's campaigns read for the conversion rate's prior, most clicks first. */
+    public const int PRIOR_CAMPAIGNS_MAX = 500;
 
     /** What an input is when nothing gives it. order_value and conv_rate_pct have none. */
     public const array DEFAULTS = [
@@ -119,6 +133,8 @@ final class BidReport
         ?float $current,
         bool $useSaved = true
     ): array {
+        $account = $window;
+        unset($account['aff_campaign_id']);
         $window['aff_campaign_id'] = (string) $campaignId;
         $reports = new ReportsController($this->db, $this->userId);
         $campaign = $reports->payout(['aff_campaign_id' => (string) $campaignId])['data'];
@@ -128,6 +144,10 @@ final class BidReport
             'breakdown' => 'ppc_network', 'sort' => 'total_clicks', 'sort_dir' => 'DESC',
             'limit' => (string) self::SOURCES_MAX,
         ]);
+        $siblings = $reports->breakdown($account + [
+            'breakdown' => 'campaign', 'sort' => 'total_clicks', 'sort_dir' => 'DESC',
+            'limit' => (string) self::PRIOR_CAMPAIGNS_MAX,
+        ])['data'];
         $conn = new Connection($this->db);
         $stored = $useSaved ? (new CampaignEconomics($conn))->load($this->userId, $campaignId) : null;
         $saved = $stored ?? CampaignEconomics::none();
@@ -141,7 +161,8 @@ final class BidReport
         $firstOrder = $traffic['total_income'] != 0 || $traffic['total_conversions'] > 0 || $traffic['total_refunds'] > 0
             ? $reports->firstOrderAmounts($window, (string) $traffic['currency'])
             : ['gross' => 0.0, 'refunded' => 0.0, 'sales' => 0, 'verified' => true, 'explicit_zero' => false];
-        $measured = self::measured($traffic, $customers, (float) $campaign['aff_campaign_payout'], $firstOrder);
+        $rate = self::campaignRate($campaignId, $traffic, $siblings);
+        $measured = self::measured($traffic, $customers, (float) $campaign['aff_campaign_payout'], $firstOrder, $rate);
         [$inputs, $platforms, $assumptions] = self::resolve($overrides, $saved, $measured);
         $currentSource = 'override';
         if ($current === null && $traffic['total_clicks'] > 0 && $traffic['avg_cpc'] > 0) {
@@ -191,10 +212,58 @@ final class BidReport
             'drivers' => [],
         ];
         if ($problems === []) {
-            $data = self::answered($data, BidEngine::analyze($engine), $engine, $currentSource, $sources['data']);
+            // The rate is the campaign's measure only when it was measured:
+            // a rate given for it is the owner's evidence, not these sales.
+            $rateMeasured = $inputs['conv_rate_pct']['source'] === 'measured';
+            $data = self::answered(
+                $data,
+                BidEngine::analyze($engine),
+                $engine,
+                $currentSource,
+                $sources['data'],
+                $rateMeasured ? (int) $traffic['total_leads'] : null,
+                $rate
+            );
         }
 
         return ['data' => $data, 'other_currencies' => $summary['other_currencies']];
+    }
+
+    /**
+     * The campaign's conversion rate as Evidence reads it: shrunk toward the
+     * account's other campaigns over the same window (their pooled rate, once
+     * Evidence::PRIOR_MEAN_MIN_SALES sales stand behind it), with a strength
+     * the campaigns' spread measures.
+     *
+     * @param array<string, mixed> $traffic the summary's data
+     * @param list<array<string, mixed>> $siblings the campaign breakdown's rows
+     * @return array{observed: ?float, prior_mean: ?float, prior_clicks: float, mean: float, lower: float,
+     *     quantile: float, sales: int, clicks: int}
+     */
+    private static function campaignRate(int $campaignId, array $traffic, array $siblings): array
+    {
+        $units = [];
+        $otherSales = 0;
+        $otherClicks = 0;
+        foreach ($siblings as $row) {
+            $sales = (int) $row['total_leads'];
+            $clicks = (int) $row['total_clicks'];
+            $units[] = [min($sales, $clicks), $clicks];
+            if ((int) $row['id'] !== $campaignId) {
+                $otherSales += min($sales, $clicks);
+                $otherClicks += $clicks;
+            }
+        }
+        $priorMean = $otherSales >= Evidence::PRIOR_MEAN_MIN_SALES && $otherClicks > $otherSales
+            ? $otherSales / $otherClicks : null;
+        $clicks = (int) $traffic['total_clicks'];
+
+        return Evidence::conversionRate(
+            min((int) $traffic['total_leads'], $clicks),
+            $clicks,
+            $priorMean,
+            $priorMean === null ? null : Evidence::priorClicks($units)
+        );
     }
 
     /**
@@ -261,22 +330,30 @@ final class BidReport
      * sale, ClickValueCalculator rule 4), and the engine takes the refund
      * rate off the price: so the price a refund rate is applied to is the
      * income before refunds, and the measured rate is the share of that
-     * income refunded, so that price × (1 − rate) is the value per lead
-     * again whether a refund was of all of a sale or part of it. `income`
+     * income refunded, so that price × (1 − rate) is the value kept again
+     * whether a refund was of all of a sale or part of it. `income`
      * is the income before refunds: what tells "no sales" from "every sale
      * refunded". The orders model takes the first counted sale per lead
-     * because it projects the later purchases separately.
+     * because it projects the later purchases separately; the subscription
+     * model, without enough subscriptions to price, the average payment,
+     * since a click's income sums its renewals.
      *
      * @param array<string, mixed> $traffic the summary's data
      * @param array<string, mixed> $customers MeasuredCustomers::forCampaign()
      * @param array{gross: float, refunded: float, sales: int, verified: bool, explicit_zero: bool} $firstOrder
+     * @param array<string, mixed> $rate campaignRate()
      * @return array{shown: array<string, mixed>, inputs: array<string, mixed>, payout: float, income: float, revenue_verified: bool,
      *     order_values: array{subscription: ?float, orders: ?float},
      *     gross_order_values: array{subscription: ?float, orders: ?float},
      *     refund_rates: array{subscription: ?float, orders: ?float}}
      */
-    private static function measured(array $traffic, array $customers, float $payout, array $firstOrder): array
-    {
+    private static function measured(
+        array $traffic,
+        array $customers,
+        float $payout,
+        array $firstOrder,
+        array $rate
+    ): array {
         $clicks = (int) $traffic['total_clicks'];
         $leads = (int) $traffic['total_leads'];
         $income = (float) $traffic['total_income'];
@@ -285,14 +362,30 @@ final class BidReport
         $conversions = (int) $traffic['total_conversions'];
         $inputs = [];
         if ($clicks > 0 && $leads > 0) {
-            $inputs['conv_rate_pct'] = min(100.0, $leads / $clicks * 100);
+            $inputs['conv_rate_pct'] = min(100.0, $rate['lower'] * 100);
         }
-        $subscriptions = $customers['subscriptions_active'] + $customers['subscriptions_canceled_90d'];
-        $enoughSubs = $subscriptions >= MeasuredCustomers::MIN_SAMPLE;
+        $atRisk = $customers['subscriptions_active'] + $customers['subscriptions_past_due']
+            + $customers['subscriptions_canceled_90d'];
+        $enoughSubs = $atRisk >= MeasuredCustomers::MIN_SAMPLE;
+        $churn = null;
+        if ($customers['subscriber_months_90d'] > 0) {
+            $otherMonths = $customers['account_subscriber_months_90d'] - $customers['subscriber_months_90d'];
+            $otherCancels = $customers['account_canceled_90d'] - $customers['subscriptions_canceled_90d'];
+            $default = self::DEFAULTS['monthly_churn_pct'] / 100;
+            $priorBasis = $otherMonths >= Evidence::CHURN_PRIOR_MEAN_MIN_MONTHS ? 'account' : 'default';
+            $prior = $priorBasis === 'account'
+                ? Evidence::churn(max(0, $otherCancels), $otherMonths, $default)['mean']
+                : $default;
+            $churn = Evidence::churn(
+                $customers['subscriptions_canceled_90d'],
+                $customers['subscriber_months_90d'],
+                $prior
+            ) + ['prior_basis' => $priorBasis];
+        }
         if ($enoughSubs) {
             $inputs['model'] = 'subscription';
-            if ($customers['monthly_churn_pct'] !== null && $customers['monthly_churn_pct'] < 100) {
-                $inputs['monthly_churn_pct'] = $customers['monthly_churn_pct'];
+            if ($churn !== null && $churn['upper'] < 1) {
+                $inputs['monthly_churn_pct'] = $churn['upper'] * 100;
             }
         }
         // The order value is measured for the model the answer ends up with
@@ -300,8 +393,11 @@ final class BidReport
         // A subscription's MRR is a price, before refunds, in both.
         $verified = $firstOrder['verified'];
         $canMeasurePerLead = $verified && $leads > 0 && ($gross > 0 || $firstOrder['explicit_zero']);
-        $perLead = $canMeasurePerLead ? max(0.0, $income) / $leads : null;
-        $grossPerLead = $canMeasurePerLead ? max(0.0, $gross) / $leads : null;
+        // A lead is at least one payment, also where the ledger holds no
+        // counted row of it (a click from before the ledger).
+        $payments = max($conversions, $leads);
+        $perPayment = $canMeasurePerLead ? max(0.0, $income) / $payments : null;
+        $grossPerPayment = $canMeasurePerLead ? max(0.0, $gross) / $payments : null;
         $orderGross = $firstOrder['gross'];
         $orderRefund = max(0.0, $firstOrder['refunded']);
         $orderSales = $firstOrder['sales'];
@@ -311,12 +407,14 @@ final class BidReport
         $enoughPrices = $customers['subscriptions_priced'] >= MeasuredCustomers::MIN_SAMPLE;
         $mrr = $enoughSubs && $enoughPrices && $customers['monthly_price'] > 0
             ? (float) $customers['monthly_price'] : null;
-        $orderValues = ['subscription' => $mrr ?? $perLead, 'orders' => $netFirst];
-        $grossOrderValues = ['subscription' => $mrr ?? $grossPerLead, 'orders' => $grossFirst];
+        $orderValues = ['subscription' => $mrr ?? $perPayment, 'orders' => $netFirst];
+        $grossOrderValues = ['subscription' => $mrr ?? $grossPerPayment, 'orders' => $grossFirst];
         $refundShare = $gross > 0 ? min(100.0, $refunded / $gross * 100) : 0.0;
         if ($customers['customers'] >= MeasuredCustomers::MIN_SAMPLE && $customers['repeat_orders_per_year'] !== null) {
             $inputs['repeat_orders_per_year'] = min(365.0, $customers['repeat_orders_per_year']);
         }
+        $pct = static fn (?float $v): ?float => $v === null ? null : round($v * 100, 6);
+
         return [
             'inputs' => $inputs,
             'shown' => [
@@ -326,8 +424,19 @@ final class BidReport
                 'cost' => round((float) $traffic['total_cost'], 5),
                 'avg_cpc' => round((float) $traffic['avg_cpc'], 5),
                 'conv_rate_pct' => $clicks > 0 ? round($leads / $clicks * 100, 6) : null,
+                'conversion_rate' => [
+                    'observed_pct' => $pct($rate['observed']),
+                    'prior_pct' => $pct($rate['prior_mean']),
+                    'prior_basis' => $rate['prior_mean'] === null ? 'none' : 'account',
+                    'prior_clicks' => round($rate['prior_clicks'], 2),
+                    'posterior_mean_pct' => $pct($rate['mean']),
+                    'used_pct' => $pct($rate['lower']),
+                    'quantile_pct' => round($rate['quantile'] * 100, 6),
+                    'sales_needed_for_verdict' => Evidence::MIN_SALES,
+                ],
                 'income_per_lead' => $verified && $leads > 0 ? round($income / $leads, 5) : null,
                 'income_per_lead_before_refunds' => $verified && $leads > 0 ? round($gross / $leads, 5) : null,
+                'average_order_value' => $verified ? self::rounded($grossPerPayment) : null,
                 'payout' => round($payout, 5),
                 'conversions' => $conversions,
                 'refunds' => (int) $traffic['total_refunds'],
@@ -336,8 +445,18 @@ final class BidReport
                 'customers' => $customers['customers'],
                 'repeat_orders_per_year' => self::rounded($customers['repeat_orders_per_year']),
                 'subscriptions_active' => $customers['subscriptions_active'],
+                'subscriptions_past_due' => $customers['subscriptions_past_due'],
                 'subscriptions_canceled_90d' => $customers['subscriptions_canceled_90d'],
-                'monthly_churn_pct' => self::rounded($customers['monthly_churn_pct']),
+                'subscriber_months_90d' => round($customers['subscriber_months_90d'], 4),
+                'monthly_churn_pct' => $pct($churn['observed'] ?? null),
+                'churn' => $churn === null ? null : [
+                    'prior_pct' => $pct($churn['prior']),
+                    'prior_basis' => $churn['prior_basis'],
+                    'prior_subscriber_months' => $churn['prior_months'],
+                    'posterior_mean_pct' => $pct($churn['mean']),
+                    'used_pct' => $pct($churn['upper']),
+                    'quantile_pct' => round($churn['quantile'] * 100, 6),
+                ],
                 'monthly_price' => self::rounded($customers['monthly_price']),
                 'min_sample' => MeasuredCustomers::MIN_SAMPLE,
             ],
@@ -409,10 +528,12 @@ final class BidReport
                 $inputs[$field]['value'] = round($input['value'], 6);
             }
         }
+        // No platform's click-through rate is assumed: a CPM per platform is
+        // shown for the platforms the owner names, with their own CTRs.
         $platforms = match (true) {
             ($overrides['platforms'] ?? null) !== null => ['list' => $overrides['platforms'], 'source' => 'override'],
             $saved['platforms'] !== null => ['list' => $saved['platforms'], 'source' => 'saved'],
-            default => ['list' => self::DEFAULT_PLATFORMS, 'source' => 'default'],
+            default => ['list' => [], 'source' => 'none'],
         };
 
         $assumptions = [];
@@ -423,9 +544,33 @@ final class BidReport
             $assumptions[] = 'Gross margin is taken as 100%, the order value all profit.'
                 . ' Give the margin if the sale has costs of goods.';
         }
+        $shown = $measured['shown'];
+        if ($inputs['conv_rate_pct']['source'] === 'measured') {
+            $cr = $shown['conversion_rate'];
+            $assumptions[] = 'The conversion rate is ' . self::pct($cr['used_pct']) . ', not the '
+                . self::pct($cr['observed_pct']) . ' measured: ' . $shown['leads'] . ' leads in '
+                . number_format((int) $shown['clicks']) . ' clicks'
+                . ($cr['prior_basis'] === 'account'
+                    ? ', weighed with the account\'s other campaigns (' . self::pct($cr['prior_pct']) . ')'
+                    : '')
+                . ', taken at the rate it is at least with 80% probability, so a few lucky sales do not raise the bid.';
+            if ($shown['leads'] < Evidence::MIN_SALES) {
+                $assumptions[] = 'Fewer than ' . Evidence::MIN_SALES . ' leads stand behind the conversion rate:'
+                    . ' the bids are a careful first estimate, and no CPC is called under or over its target yet.';
+            }
+        }
         if ($inputs['model']['value'] === 'subscription' && $inputs['monthly_churn_pct']['source'] === 'default') {
             $assumptions[] = 'Monthly churn is taken as ' . self::DEFAULTS['monthly_churn_pct']
                 . '%: too few of the campaign\'s subscriptions to measure it.';
+        }
+        if ($inputs['model']['value'] === 'subscription' && $inputs['monthly_churn_pct']['source'] === 'measured') {
+            $churn = $shown['churn'];
+            $assumptions[] = 'Monthly churn is ' . self::pct($churn['used_pct']) . ': '
+                . $shown['subscriptions_canceled_90d'] . ' cancellations in '
+                . number_format((float) $shown['subscriber_months_90d'], 1)
+                . ' subscriber-months of the last 90 days (past-due ones still at risk), weighed with '
+                . ($churn['prior_basis'] === 'account' ? 'the account\'s other campaigns' : 'a 5% prior')
+                . ' and taken at the churn it is under with 80% probability.';
         }
         if ($inputs['model']['value'] === 'orders' && $inputs['repeat_orders_per_year']['source'] === 'default') {
             $assumptions[] = 'No repeat orders are counted: too few of the campaign\'s customers to measure them.';
@@ -433,6 +578,14 @@ final class BidReport
         if ($inputs['keep_profit_pct']['source'] === 'default') {
             $assumptions[] = 'The target keeps ' . self::DEFAULTS['keep_profit_pct']
                 . '% of each customer\'s profit; the most to bid keeps none.';
+        }
+        if ($inputs['horizon_months']['value'] > 1) {
+            $assumptions[] = 'Revenue after the first sale is discounted at ' . self::pct(self::DISCOUNT_RATE_PCT)
+                . ' a year' . ($inputs['model']['value'] === 'orders'
+                    ? ', and the repeat-order rate is taken to halve every '
+                        . (int) self::REPEAT_HALF_LIFE_MONTHS . ' months'
+                    : '')
+                . '. A refunded customer is counted as buying nothing after.';
         }
         if ($inputs['order_value']['source'] === 'payout') {
             $assumptions[] = 'The order value is the campaign\'s payout: no sale amount was recorded in this window.';
@@ -464,6 +617,8 @@ final class BidReport
             'close' => $pct('close_rate_pct'),
             'keep' => $pct('keep_profit_pct'),
             'current' => $current,
+            'discount' => self::DISCOUNT_RATE_PCT / 100,
+            'halfLife' => self::REPEAT_HALF_LIFE_MONTHS,
             'platforms' => array_map(static fn (array $p): array => [
                 'name' => $p['name'],
                 'ctr' => $p['ctr_pct'] / 100,
@@ -477,10 +632,19 @@ final class BidReport
      * @param array<string, mixed> $a BidEngine::analyze()
      * @param array<string, mixed> $engine
      * @param list<array<string, mixed>> $sources the ppc_network breakdown's rows
+     * @param ?int $rateSales the sales behind the campaign's rate when it was measured, null when it was given
+     * @param array<string, mixed> $rate campaignRate()
      * @return array<string, mixed>
      */
-    private static function answered(array $data, array $a, array $engine, string $currentSource, array $sources): array
-    {
+    private static function answered(
+        array $data,
+        array $a,
+        array $engine,
+        string $currentSource,
+        array $sources,
+        ?int $rateSales,
+        array $rate
+    ): array {
         $r = static fn (?float $v): ?float => self::rounded($v);
         $data['result'] = [
             'click_to_customer_rate_pct' => $r($a['rate'] * 100),
@@ -501,7 +665,10 @@ final class BidReport
             'platform_roas_breakeven' => $r($a['platformRoasBreak']),
             'payback_months_target' => $r($a['paybackTarget']),
             'first_sale_loss' => $a['firstLoss'],
+            'discount_rate_pct' => self::DISCOUNT_RATE_PCT,
+            'repeat_half_life_months' => $engine['model'] === 'orders' ? self::REPEAT_HALF_LIFE_MONTHS : null,
         ];
+        $tooFew = $rateSales !== null && $rateSales < Evidence::MIN_SALES;
         $curve = [];
         foreach ($a['curve'] as $month => $profit) {
             $curve[] = ['month' => $month, 'profit' => $r($profit)];
@@ -518,7 +685,7 @@ final class BidReport
                 'needed_conv_rate_pct' => $c['needRate'] === null ? null : $r($c['needRate'] * 100),
                 'needed_conv_rate_for_target_pct' => $c['needRateTgt'] === null ? null : $r($c['needRateTgt'] * 100),
                 'payback_months' => $r($c['payback']),
-                'verdict' => self::verdict($c['cpc'], $a['tgtCpc'], $a['maxCpc']),
+                'verdict' => $tooFew ? 'too_few_sales' : self::verdict($c['cpc'], $a['tgtCpc'], $a['maxCpc']),
             ];
         }
         foreach ($a['platforms'] as $p) {
@@ -532,27 +699,47 @@ final class BidReport
                 'max_cpm' => $r($p['maxCpm']),
             ];
         }
+        // Each source's rate is shrunk toward the campaign's (its posterior
+        // mean when the rate was measured, the rate given otherwise), with a
+        // strength the sources' spread measures, and taken at its 20th
+        // percentile, as the campaign's is.
         $close = $engine['close'];
+        $toward = $rateSales !== null ? $rate['mean'] : $engine['cr'];
+        $units = array_map(
+            static fn (array $row): array => [min((int) $row['total_leads'], (int) $row['total_clicks']),
+                (int) $row['total_clicks']],
+            $sources
+        );
+        $strength = $toward > 0 && $toward < 1 ? Evidence::priorClicks($units) : null;
         foreach ($sources as $row) {
             $clicks = (int) $row['total_clicks'];
-            $leads = (int) $row['total_leads'];
-            $conversion = $clicks > 0 ? min(1.0, $leads / $clicks) : null;
-            $rate = ($conversion ?? 0.0) * $close;
+            $leads = min((int) $row['total_leads'], $clicks);
+            $estimate = Evidence::conversionRate(
+                $leads,
+                $clicks,
+                $toward > 0 && $toward < 1 ? $toward : null,
+                $strength
+            );
+            $sourceRate = $estimate['lower'] * $close;
             $avgCpc = (float) $row['avg_cpc'];
-            $target = $a['tgtCpa'] * $rate;
-            $max = $a['maxCpa'] * $rate;
+            $target = $a['tgtCpa'] * $sourceRate;
+            $max = $a['maxCpa'] * $sourceRate;
             $data['traffic_sources'][] = [
                 'ppc_network_id' => (int) $row['id'],
                 'name' => (string) $row['name'],
                 'clicks' => $clicks,
                 'leads' => $leads,
-                'conv_rate_pct' => $conversion !== null ? $r($conversion * 100) : null,
+                'conv_rate_pct' => $clicks > 0 ? $r($leads / $clicks * 100) : null,
+                'conv_rate_used_pct' => $r($estimate['lower'] * 100),
                 'avg_cpc' => $r($avgCpc),
                 'target_cpc' => $r($target),
                 'max_cpc' => $r($max),
-                'verdict' => $leads === 0
-                    ? 'no_leads'
-                    : ($avgCpc > 0 ? self::verdict($avgCpc, $target, $max) : 'no_cost'),
+                'verdict' => match (true) {
+                    $leads === 0 => 'no_leads',
+                    $leads < Evidence::MIN_SALES => 'too_few_sales',
+                    $avgCpc > 0 => self::verdict($avgCpc, $target, $max),
+                    default => 'no_cost',
+                },
             ];
         }
         foreach ($a['tornado'] as $d) {
@@ -587,6 +774,11 @@ final class BidReport
         }
 
         return $cpc <= $max ? 'above_target' : 'over_max';
+    }
+
+    private static function pct(?float $v): string
+    {
+        return $v === null ? '–' : rtrim(rtrim(number_format($v, 2, '.', ''), '0'), '.') . '%';
     }
 
     private static function rounded(?float $v): ?float

@@ -50,7 +50,7 @@ final class PriceTestsController
 
     private const UNVERIFIED_MONEY = 'Sale or refund amounts could not be verified in the account currency for the tested clicks.';
 
-    public const OWN_PARAMS = ['confidence', 'cost_per_sale', 'prices', 'segment', 'segment_limit'];
+    public const OWN_PARAMS = ['confidence', 'mde', 'cost_per_sale', 'prices', 'segment', 'segment_limit'];
 
     /** The breakdowns a price test can be read by. */
     public const SEGMENTS = ['country', 'region', 'device_type', 'platform', 'browser', 'ppc_network', 'ppc_account'];
@@ -153,20 +153,12 @@ final class PriceTestsController
     /**
      * @param array<string, mixed> $t SplitTestVersions' test
      * @param array<string, mixed> $params
-     * @param array{confidence: float, cost: float, prices: list<float>|null, segment: string|null, segment_limit: int} $settings
+     * @param array{confidence: float, mde: float, cost: float, prices: list<float>|null, segment: string|null, segment_limit: int} $settings
      * @return array<string, mixed>
      */
     private function answer(array $t, array $params, array $settings): array
     {
-        [$where, $binds, $types] = $this->versions()->clicks($params, self::OWN_PARAMS);
-        $where = [...$where, ...$t['where']];
-        $binds = [...$binds, ...$t['binds']];
-        $types .= $t['types'];
-        $in = [
-            'where' => [...$where, ...$t['in']['where']],
-            'binds' => [...$binds, ...$t['in']['binds']],
-            'types' => $types . $t['in']['types'],
-        ];
+        [$where, $binds, $types, $countedFrom, $in] = $this->scope($t, $params);
 
         $tested = array_values(array_filter($t['versions'], static fn (array $v): bool => $v['weight'] > 0));
         if ($settings['prices'] !== null && count($settings['prices']) !== count($tested)) {
@@ -192,18 +184,21 @@ final class PriceTestsController
             }
         }
 
+        $spread = self::saleSpread($t['versions'], $figures);
         $versions = [];
         $at = 0;
         foreach ($t['versions'] as $v) {
             $f = $figures[$v['key']] ?? self::none();
             $price = null;
             $source = null;
+            $sd = null;
             if ($v['weight'] > 0 && $settings['prices'] !== null) {
                 $price = $settings['prices'][$at];
                 $source = 'stated';
             } elseif ($f['buyers'] > 0 && !$f['money_unverified']) {
                 $price = round(($f['revenue'] + $f['refunded']) / $f['buyers'], 4);
                 $source = 'average_sale';
+                $sd = $spread !== null ? $price * sqrt($spread / $f['buyers']) : null;
             }
             if ($v['weight'] > 0) {
                 $at++;
@@ -220,32 +215,37 @@ final class PriceTestsController
                 'refunded' => $f['money_unverified'] ? null : $f['refunded'],
                 'price' => $price,
                 'price_from' => $source,
-            ] + ['key' => $v['key']];
+            ] + ['key' => $v['key'], 'price_sd' => $sd];
         }
 
         // The pace is the tested versions' own, as the split test's is.
         $testedKeys = array_column(array_filter($versions, static fn (array $v): bool => $v['tested']), 'key');
         [$first, $end, $recent] = $this->versions()->span(
             $testedKeys === [] ? null : $this->versions()->testedClicks($t, $where, $binds, $types, array_values($testedKeys)),
-            $params
+            $params,
+            $countedFrom
         );
         $days = $first === null ? null : max(1.0, ($end - $first) / 86400);
         $perDay = $days !== null && $days >= 7 ? $recent / 7 : null;
         $options = [
             'confidence' => $settings['confidence'],
+            'mde' => $settings['mde'],
             'cost_per_sale' => $settings['cost'],
             'visitors_per_day' => $perDay,
             'monthly_visitors' => $perDay !== null ? $perDay * 30 : null,
+            'days' => $days,
         ];
         $testedRows = array_values(array_filter($versions, static fn (array $v): bool => $v['tested']));
 
         $answer = [
             'test' => $t['test'],
-            'versions' => array_map(static fn (array $v): array => array_diff_key($v, ['key' => 1]), $versions),
+            'versions' => array_map(static fn (array $v): array => array_diff_key($v, ['key' => 1, 'price_sd' => 1]), $versions),
             'first_click_at' => $first,
+            'counted_from' => $countedFrom,
             ...$reports->money(array_diff_key($params, array_flip(self::OWN_PARAMS)), $currency),
             'money_note' => $moneyNote,
             'refunds_tracked' => $refundsTracked,
+            'prices_differ' => self::pricesDiffer($testedRows),
         ];
         $problems = $moneyNote === null ? self::unpriced($testedRows) : [$moneyNote];
         if ($problems === [] && $settings['prices'] === null) {
@@ -268,6 +268,7 @@ final class PriceTestsController
                 $currency,
                 $refundsTracked,
                 $settings,
+                $days,
                 $result['verdict'] ?? null
             );
         }
@@ -295,8 +296,9 @@ final class PriceTestsController
 
     /**
      * The tested versions as PriceTestAnalysis reads them. $figures are the
-     * counts to judge (the test's, or one segment's); the price and what a
-     * refund gives back are each version's overall ones.
+     * counts to judge (the test's, or one segment's); the price, its
+     * standard error and what a refund gives back are each version's
+     * overall ones.
      *
      * @param list<array<string, mixed>> $tested
      * @param array<string, array<string, mixed>> $figures
@@ -312,6 +314,7 @@ final class PriceTestsController
             return [
                 'name' => $v['name'],
                 'price' => (float) $v['price'],
+                'price_sd' => $v['price_sd'],
                 'visitors' => (int) $f['visitors'],
                 'buyers' => (int) $f['buyers'],
                 'refunds' => $refundsTracked ? (int) $f['refunds'] : null,
@@ -329,7 +332,8 @@ final class PriceTestsController
      * @param array{where: list<string>, binds: list<int|string>, types: string} $in
      * @param list<array<string, mixed>> $tested
      * @param array<string, array<string, mixed>> $overallFigures
-     * @param array{confidence: float, cost: float, prices: list<float>|null, segment: string|null, segment_limit: int} $settings
+     * @param array{confidence: float, mde: float, cost: float, prices: list<float>|null, segment: string|null, segment_limit: int} $settings
+     * @param float|null $days how long the test has run, which holds a group's call as it holds the test's
      * @param array<string, mixed>|null $overall the test's verdict
      * @return array<string, mixed>
      */
@@ -341,6 +345,7 @@ final class PriceTestsController
         string $currency,
         bool $refundsTracked,
         array $settings,
+        ?float $days,
         ?array $overall
     ): array {
         $segment = (string) $settings['segment'];
@@ -403,9 +408,10 @@ final class PriceTestsController
             }
             $result = PriceTestAnalysis::analyze(self::prices($judged, $g['figures'], $overallFigures, $refundsTracked), [
                 'confidence' => $settings['confidence'],
+                'mde' => $settings['mde'],
                 'cost_per_sale' => $settings['cost'],
                 'draws' => self::SEGMENT_DRAWS,
-                'search_more' => false,
+                'days' => $days,
             ]);
             if (isset($result['problems'])) {
                 $row['problems'] = $result['problems'];
@@ -420,6 +426,7 @@ final class PriceTestsController
             }
             $rows[] = $row;
         }
+        $rows = self::holm($rows, $settings['confidence']);
 
         return [
             'by' => $segment,
@@ -428,6 +435,78 @@ final class PriceTestsController
             'rows' => $rows,
             'more' => max(0, count($groups) - count($shown)),
         ];
+    }
+
+    /**
+     * Holm's step-down across the segments' clear calls: read together, each
+     * group's call at the confidence asked would name a winner in some group
+     * by chance alone far more often than 1 in 20. The calls are ranked by
+     * their pick's sequential p-value (`verdict.sequential_p`), and the r-th
+     * of m judged groups stands only if it is within
+     * (1 - confidence) / (m - r + 1) and every call ranked before it stood.
+     * A call that does not stand is held (`held_by` many_segments), as a
+     * call is held for a short run. Safe calls rest on what keeping the pick
+     * risks, not on a test of a difference, and stand as they are.
+     *
+     * @param list<array<string, mixed>> $rows
+     * @return list<array<string, mixed>>
+     */
+    private static function holm(array $rows, float $confidence): array
+    {
+        $judged = array_keys(array_filter($rows, static fn (array $r): bool => is_array($r['verdict'])));
+        $m = count($judged);
+        $clear = [];
+        foreach ($judged as $i) {
+            if ($rows[$i]['verdict']['kind'] !== 'clear') {
+                continue;
+            }
+            $clear[$i] = (float) $rows[$i]['verdict']['sequential_p'];
+        }
+        asort($clear);
+        $rank = 0;
+        $standing = true;
+        foreach ($clear as $i => $error) {
+            $rank++;
+            $standing = $standing && $error <= (1 - $confidence) / ($m - $rank + 1);
+            if ($standing) {
+                continue;
+            }
+            $rows[$i]['verdict'] = PriceTestAnalysis::heldAmongGroups($rows[$i]['verdict']);
+            $rows[$i]['differs'] = false;
+        }
+
+        return $rows;
+    }
+
+    /**
+     * The test's clicks in the window: the filters, the test's own clicks,
+     * and, as the split test does, only those made since the variants or
+     * weights were last set (they were split another way before). `$in`
+     * adds the test's versions.
+     *
+     * @param array<string, mixed> $t
+     * @param array<string, mixed> $params
+     * @return array{0: list<string>, 1: list<int|string>, 2: string, 3: int|null, 4: array{where: list<string>, binds: list<int|string>, types: string}}
+     */
+    private function scope(array $t, array $params): array
+    {
+        [$where, $binds, $types] = $this->versions()->clicks($params, self::OWN_PARAMS);
+        $where = [...$where, ...$t['where']];
+        $binds = [...$binds, ...$t['binds']];
+        $types .= $t['types'];
+        $countedFrom = $this->versions()->countedFrom($t, $params);
+        if ($countedFrom !== null) {
+            $where[] = 'de.click_time >= ?';
+            $binds[] = $countedFrom;
+            $types .= 'i';
+        }
+        $in = [
+            'where' => [...$where, ...$t['in']['where']],
+            'binds' => [...$binds, ...$t['in']['binds']],
+            'types' => $types . $t['in']['types'],
+        ];
+
+        return [$where, $binds, $types, $countedFrom, $in];
     }
 
     /**
@@ -457,11 +536,14 @@ final class PriceTestsController
         $counted = LedgerReportSql::countedPredicate('l');
         // Keep one row per click observation. Verify its income and refund amounts
         // alongside the totals so a concurrent ledger update cannot mix snapshots.
+        // gross_squares: each buyer's sale before refunds (its net income
+        // and what its refunds gave back), squared, for how much a sale's
+        // amount varies.
         $stmt = $this->prepare(
             "SELECT $rollup, COUNT(*) AS visitors, COALESCE(SUM(buyer), 0) AS buyers,
                     SUM(income) AS revenue, COUNT(DISTINCT IF(has_refund, click_id, NULL)) AS refunds,
-                    SUM(refunded) AS refunded, MAX(money_unverified) AS money_unverified,
-                    MAX(refund_unverified) AS refund_unverified
+                    SUM(refunded) AS refunded, COALESCE(SUM(IF(buyer, POW(income + refunded, 2), 0)), 0) AS gross_squares,
+                    MAX(money_unverified) AS money_unverified, MAX(refund_unverified) AS refund_unverified
                FROM (
                     SELECT $select, de.click_id, de.leads > 0 AS buyer, COALESCE(de.income, 0) AS income,
                            MAX(l.reverses_conv_id IS NOT NULL) AS has_refund,
@@ -481,7 +563,7 @@ final class PriceTestsController
         $result = $this->resultOf($stmt, 'Price test query failed');
         $out = [];
         while ($row = $result->fetch_assoc()) {
-            self::numbers($stmt, $row, ['visitors', 'buyers', 'revenue', 'refunds', 'refunded']);
+            self::numbers($stmt, $row, ['visitors', 'buyers', 'revenue', 'refunds', 'refunded', 'gross_squares']);
             $out[self::key($row, $segment !== null)] = [
                 'version_key' => (string) $row['version_key'],
                 'segment_id' => $row['segment_id'] ?? null,
@@ -489,6 +571,7 @@ final class PriceTestsController
                 'visitors' => (int) $row['visitors'],
                 'buyers' => (int) $row['buyers'],
                 'revenue' => round((float) $row['revenue'], 5),
+                'gross_squares' => (float) $row['gross_squares'],
                 'refunds' => (int) $row['refunds'],
                 'refunded' => round((float) $row['refunded'], 5),
                 'money_unverified' => (bool) $row['money_unverified'],
@@ -522,22 +605,81 @@ final class PriceTestsController
         }
     }
 
-    /** @return array{visitors: int, buyers: int, revenue: float, refunds: int, refunded: float, money_unverified: bool} */
+    /** @return array{visitors: int, buyers: int, revenue: float, gross_squares: float, refunds: int, refunded: float, money_unverified: bool} */
     private static function none(): array
     {
         return [
-            'visitors' => 0, 'buyers' => 0, 'revenue' => 0.0, 'refunds' => 0, 'refunded' => 0.0, 'money_unverified' => false,
+            'visitors' => 0, 'buyers' => 0, 'revenue' => 0.0, 'gross_squares' => 0.0, 'refunds' => 0, 'refunded' => 0.0,
+            'money_unverified' => false,
         ];
     }
 
     /**
-     * confidence (a percent above 50 and below 100; 95 when absent);
-     * cost_per_sale (what each sale costs to make, 0 or more, in the
+     * How much a sale's amount varies, relative to its version's average
+     * sale: the variance of a buyer's sale before refunds over the square
+     * of its version's average, pooled across the versions with two buyers
+     * or more (weighted by buyers less one). Null while none has two. A
+     * version's average sale then has a standard error of its average times
+     * the square root of this over its buyers: pooling lets a version with
+     * one or two sales borrow the others' spread.
+     *
+     * @param list<array<string, mixed>> $versions
+     * @param array<string, array<string, int|float>> $figures
+     */
+    private static function saleSpread(array $versions, array $figures): ?float
+    {
+        $sum = 0.0;
+        $weight = 0;
+        foreach ($versions as $v) {
+            $f = $figures[$v['key']] ?? self::none();
+            $b = (int) $f['buyers'];
+            $mean = $b > 0 ? ($f['revenue'] + $f['refunded']) / $b : 0.0;
+            if ($b < 2 || !($mean > 0)) {
+                continue;
+            }
+            $variance = max(0.0, ($f['gross_squares'] - $b * $mean ** 2) / ($b - 1));
+            $sum += ($b - 1) * $variance / $mean ** 2;
+            $weight += $b - 1;
+        }
+
+        return $weight > 0 ? $sum / $weight : null;
+    }
+
+    /**
+     * Whether the tested versions sell at different prices: stated prices
+     * that differ to the cent, or average sales whose highest and lowest are
+     * further apart than chance makes likely (1.96 times their combined
+     * standard error; to the cent while no spread is known). A test whose
+     * versions sell the same thing at the same price is a split test, not a
+     * price test, though its revenue per visitor still compares.
+     *
+     * @param list<array<string, mixed>> $tested
+     */
+    private static function pricesDiffer(array $tested): bool
+    {
+        $priced = array_values(array_filter($tested, static fn (array $v): bool => $v['price'] !== null));
+        if (count($priced) < 2) {
+            return false;
+        }
+        usort($priced, static fn (array $a, array $b): int => $a['price'] <=> $b['price']);
+        $low = $priced[0];
+        $high = $priced[count($priced) - 1];
+        if ($low['price_sd'] === null && $high['price_sd'] === null) {
+            return round($high['price'] - $low['price'], 2) > 0;
+        }
+
+        return $high['price'] - $low['price'] > 1.96 * sqrt(($low['price_sd'] ?? 0.0) ** 2 + ($high['price_sd'] ?? 0.0) ** 2);
+    }
+
+    /**
+     * confidence (a percent above 50 and below 100; 95 when absent); mde
+     * (the smallest difference in revenue per visitor worth finding, a
+     * percent above 0 and at most 1000; 10 when absent); cost_per_sale (what each sale costs to make, 0 or more, in the
      * account's currency); prices (one per tested version, comma-separated,
      * above 0); segment (one of SEGMENTS); segment_limit (1 to 25, 10).
      *
      * @param array<string, mixed> $params
-     * @return array{confidence: float, cost: float, prices: list<float>|null, segment: string|null, segment_limit: int}
+     * @return array{confidence: float, mde: float, cost: float, prices: list<float>|null, segment: string|null, segment_limit: int}
      */
     private static function settings(array $params): array
     {
@@ -545,6 +687,11 @@ final class PriceTestsController
         $confidence = SplitTestVersions::percent($params, 'confidence', 95.0, $percent);
         if (!($confidence > 50 && $confidence < 100)) {
             throw new ValidationException('Invalid confidence', ['confidence' => ucfirst($percent)]);
+        }
+        $mdeText = 'a percent above 0 and at most 1000, such as 5 for a 5% difference in revenue per visitor';
+        $mde = SplitTestVersions::percent($params, 'mde', PriceTestAnalysis::DEFAULT_MDE * 100, $mdeText);
+        if (!($mde > 0 && $mde <= 1000)) {
+            throw new ValidationException('Invalid mde', ['mde' => ucfirst($mdeText)]);
         }
         $cost = 0.0;
         if (array_key_exists('cost_per_sale', $params) && $params['cost_per_sale'] !== '') {
@@ -595,6 +742,7 @@ final class PriceTestsController
 
         return [
             'confidence' => $confidence / 100,
+            'mde' => $mde / 100,
             'cost' => $cost,
             'prices' => $prices,
             'segment' => $segment,

@@ -21,7 +21,10 @@ use Prosper202\Conversion\Ledger\RevenueCurrencies;
  * per click), cost per click and, judged on return, the value of each sale.
  *
  * A change is "real" when it is 3% or more and, where it rests on counts,
- * its log-ratio z score is 1.96 or more (about 95% sure it is not chance).
+ * its log-ratio z score is 1.96 or more: a two-sided test at the 5% level,
+ * one figure at a time. Where the window's late sales are still to come
+ * (options.arrived), the figures that rest on conversions are read at what
+ * they are expected to reach and none of them is called.
  */
 final class ClientReport
 {
@@ -32,6 +35,18 @@ final class ClientReport
 
     /** The next steps the report keeps. */
     public const int NEXT_STEPS = 3;
+
+    /**
+     * The share of a window's sales that has to have arrived, by the
+     * late-sales curve, before the window counts as complete.
+     */
+    public const float COMPLETE = 0.95;
+
+    /** On return, the sales a campaign needs before its revenue is tested rather than its count of sales. */
+    private const int ROAS_MIN_SALES = 5;
+
+    /** The figures that rest on conversions, and so wait for late sales. */
+    private const array LATE = ['conv', 'value', 'cpa', 'roas', 'aov', 'cvr'];
 
     /** Which way is better for each figure: 1 up, -1 down, 0 neither (spend). */
     private const array GOOD = [
@@ -51,6 +66,12 @@ final class ClientReport
     private string $goal;
     private ?float $target;
 
+    /** The window's late sales (or the one before's) are still to come: nothing that rests on conversions is called. */
+    private bool $pending = false;
+
+    /** Measured 1 + the squared coefficient of variation of a sale's value (options.sale_value_spread), or null. */
+    private ?float $saleSpread;
+
     /**
      * @param array{cost: float|int, clicks: float|int, conv: float|int, value: float|int} $current
      * @param ?array{cost: float|int, clicks: float|int, conv: float|int, value: float|int} $previous
@@ -63,8 +84,13 @@ final class ClientReport
      *   to_date?: bool, goal?: string, target?: ?float, conversion_word?: string,
      *   campaigns_truncated?: array{current: bool, previous: bool},
      *   other_currencies?: list<array{currency: ?string, conversions: int, amount: float|string}>,
-     *   previous_other_currencies?: list<array{currency: ?string, conversions: int, amount: float|string}>
-     * } $options to_date: the window ends after now, so its last day is not over
+     *   previous_other_currencies?: list<array{currency: ?string, conversions: int, amount: float|string}>,
+     *   arrived?: array{current?: ?float, previous?: ?float}, clicks_counted?: string, sale_value_spread?: ?float
+     * } $options to_date: the window ends after now, so its last day is not over; arrived: the share of
+     *   each window's sales that has arrived by the late-sales curve (absent: all of them); a day of $days
+     *   may carry its own `arrived`; clicks_counted: 'real' (filtered clicks left out) or 'all';
+     *   sale_value_spread: the window's sum of squared sale values times its sales over its revenue squared
+     *   (1 + the squared coefficient of variation of a sale's value), which the revenue test's noise rests on
      * @return array<string, mixed>
      */
     public static function build(array $current, ?array $previous, array $campaigns, array $days, array $options): array
@@ -86,6 +112,12 @@ final class ClientReport
             $target = null;
         }
         $this->target = $target !== null && $target > 0 ? (float) $target : null;
+        $spread = $options['sale_value_spread'] ?? null;
+        $usable = (is_float($spread) || is_int($spread)) && $spread >= 1.0 && !is_infinite((float) $spread);
+        if ($spread !== null && !$usable) {
+            throw new \InvalidArgumentException('A sale value spread is 1 or more, not ' . var_export($spread, true));
+        }
+        $this->saleSpread = $spread === null ? null : (float) $spread;
     }
 
     public static function plural(string $w): string
@@ -229,12 +261,63 @@ final class ClientReport
         return ClientReportFormat::count($n) . ' ' . (round($n) == 1 ? $this->one : $this->many);
     }
 
+    /** A share of sales arrived, as given: absent is all of them. */
+    private static function share(mixed $share): float
+    {
+        if ($share === null) {
+            return 1.0;
+        }
+        if (!is_float($share) && !is_int($share) || !($share >= 0.0 && $share <= 1.0)) {
+            throw new \InvalidArgumentException(
+                'A share of sales arrived is in [0, 1], not ' . var_export($share, true)
+            );
+        }
+
+        return (float) $share;
+    }
+
+    /**
+     * Totals as they are expected to end once the late sales are in: the
+     * conversions and revenue recorded over the share arrived, no more than
+     * one sale per click. A window at COMPLETE or above is taken as it is.
+     *
+     * @param array{cost?: float|int, clicks?: float|int, conv?: float|int, value?: float|int} $t
+     * @return array{cost: float, clicks: float, conv: float, value: float}
+     */
+    public static function expected(array $t, float $share): array
+    {
+        $t = ['cost' => (float) ($t['cost'] ?? 0), 'clicks' => (float) ($t['clicks'] ?? 0),
+            'conv' => (float) ($t['conv'] ?? 0), 'value' => (float) ($t['value'] ?? 0)];
+        if ($share >= self::COMPLETE || !($share > 0.0)) {
+            return $t;
+        }
+        $scale = 1.0 / $share;
+        if ($t['conv'] > 0 && $t['conv'] * $scale > $t['clicks']) {
+            $scale = max(1.0, $t['clicks'] / $t['conv']);
+        }
+        // Rounded so an expected count reads as one (200, not 199.99999999999997).
+        $t['conv'] = round($t['conv'] * $scale, 6);
+        $t['value'] = round($t['value'] * $scale, 6);
+
+        return $t;
+    }
+
+    /** What a change that is not called is, said after a comma. */
+    private static function doubtful(array $m): string
+    {
+        return !empty($m['pending']) ? 'not final' : 'a change that could be chance';
+    }
+
     private function report(array $current, ?array $previous, array $campaigns, array $days, array $o): array
     {
         $f = $this->f;
         $one = $this->one;
         $many = $this->many;
         $Many = ucfirst($many);
+        $counted = $o['clicks_counted'] ?? 'all';
+        if (!in_array($counted, ['all', 'real'], true)) {
+            throw new \InvalidArgumentException("clicks_counted is all or real, not $counted");
+        }
         $money = static fn (?float $x): string => $f->money($x);
         $x = static fn (?float $v): string => ClientReportFormat::times($v);
         $whole = static fn (float $fraction): string => ClientReportFormat::wholePercent($fraction);
@@ -245,8 +328,15 @@ final class ClientReport
 
         $currentRevenueVerified = empty($o['other_currencies']);
         $previousRevenueVerified = empty($o['previous_other_currencies']);
-        $curT = self::derive($current, $currentRevenueVerified);
-        $prevT = $previous === null ? null : self::derive($previous, $previousRevenueVerified);
+        // A window whose clicks' late sales are still to come (less than
+        // COMPLETE of them in, by the late-sales curve) is read at what it is
+        // expected to reach (expected()); `$seen` keeps what was recorded.
+        $shareNow = self::share($o['arrived']['current'] ?? null);
+        $shareBefore = self::share($o['arrived']['previous'] ?? null);
+        $seen = self::derive($current, $currentRevenueVerified);
+        $curT = self::derive(self::expected($current, $shareNow), $currentRevenueVerified);
+        $prevSeen = $previous === null ? null : self::derive($previous, $previousRevenueVerified);
+        $prevT = $previous === null ? null : self::derive(self::expected($previous, $shareBefore), $previousRevenueVerified);
         $hasClicks = $curT['clicks'] > 0;
         $hasValue = $curT['value'] > 0;
         $goal = $this->goal !== '' ? $this->goal : ($hasValue && $curT['value'] > $curT['cost'] * 0.2 ? 'roas' : 'cpa');
@@ -255,6 +345,7 @@ final class ClientReport
         $c = $curT;
         $p = $prevT;
         $ok = $p !== null && ($p['cost'] > 0 || $p['conv'] > 0);
+        $this->pending = $shareNow < self::COMPLETE || ($ok && $shareBefore < self::COMPLETE);
 
         $keys = ['cost', 'conv'];
         if ($hasValue) {
@@ -276,6 +367,12 @@ final class ClientReport
         foreach ($keys as $k) {
             $M[$k] = $ok ? self::compare($k, $c, $p) : ['metric' => $k, 'value' => $c[$k], 'previous' => $p[$k] ?? null,
                 'change_pct' => null, 'new' => false, 'direction' => 0, 'real' => false, 'better' => 0];
+            // Before its late sales are in, a figure that rests on conversions
+            // is compared at what it is expected to reach and never called.
+            $held = $this->pending && in_array($k, self::LATE, true);
+            $M[$k]['pending'] = $held;
+            $M[$k]['real'] = $M[$k]['real'] && !$held;
+            $M[$k]['doubt'] = $held ? 'not final' : 'could be chance';
         }
 
         // The windows' names.
@@ -325,7 +422,8 @@ final class ClientReport
         $lead = !$ok || ($mv['change_pct'] === null && !$mv['new'])
             ? $plainNow
             : ($mv['direction'] === 0 ? 'Steady ' . strtolower($subj)
-                : $subj . ($mv['direction'] > 0 ? ' up ' : ' down ') . $vp . ($chance($mv) ? ' (could be chance)' : ''));
+                : $subj . ($mv['direction'] > 0 ? ' up ' : ' down ') . $vp
+                    . ($chance($mv) ? ' (' . $mv['doubt'] . ')' : ''));
         $belowZero = $c['cost'] < 0 ? 'the spend recorded was ' . $money($c['cost']) . ', below zero' : '';
         if (!($c['cost'] > 0)) {
             $headline = $c['conv'] <= 0 && !$hasValue
@@ -351,7 +449,10 @@ final class ClientReport
                 !$effKnown => $lead . ($eff['value'] !== null ? ', ' . $effNow : '') . '.',
                 $mv['change_pct'] === null && !$mv['new'] => $lead . ', ' . $effNow . '.',
                 $chance($mv) || $chance($eff) => $lead . '; ' . $steadyEff
-                    . ($eff['direction'] === 0 ? ' steady' : ($eff['direction'] > 0 ? ' up ' : ' down ') . $ep . ($chance($eff) ? ' (could be chance)' : '')) . '.',
+                    . ($eff['direction'] === 0
+                        ? ' steady'
+                        : ($eff['direction'] > 0 ? ' up ' : ' down ') . $ep . ($chance($eff) ? ' (' . $eff['doubt'] . ')' : ''))
+                    . '.',
                 $v > 0 && $ef > 0 => $subj . ' up ' . $vp . ', ' . ($roasGoal ? 'at a better return on ad spend.' : 'and each one cheaper.'),
                 $v > 0 && $ef < 0 => $subj . ' up ' . $vp . ', but ' . ($roasGoal ? 'at a lower return on ad spend.' : 'each one cost more.'),
                 $v < 0 && $ef > 0 => $roasGoal ? 'Less revenue, but a better return on ad spend.' : 'Fewer ' . $many . ', but each one cheaper.',
@@ -364,7 +465,21 @@ final class ClientReport
             };
         }
 
+        // A window still waiting for its late sales leads with what is in and
+        // what it is expected to reach, and calls nothing.
+        if ($this->pending && ($seen['conv'] > 0 || $hasValue)) {
+            $soFar = $roasGoal && $hasValue
+                ? $money($seen['value']) . ' in revenue so far, about ' . $money($c['value'])
+                : ucfirst($this->counted($seen['conv'])) . ' so far, about ' . ClientReportFormat::count($c['conv']);
+            $headline = $soFar . ' once late sales are in'
+                . ($ok && ($mv['change_pct'] !== null || $mv['new'])
+                    ? ' (' . ($mv['direction'] === 0 ? 'about the same as ' : ($mv['direction'] > 0 ? 'up ' : 'down ') . $vp . ' on ')
+                        . $vsShort . ', not final).'
+                    : '; not final.');
+        }
+
         // What happened.
+        $late = $this->pending ? ' once late sales are in' : '';
         if ($c['cost'] > 0) {
             $spendNote = $ok
                 ? ' (' . ($M['cost']['new'] ? 'none was recorded in'
@@ -372,14 +487,20 @@ final class ClientReport
                         : ($M['cost']['direction'] === 0 ? 'about the same as' : ClientReportFormat::change($M['cost']['change_pct'], false) . ' on'))) . ' ' . $vsShort . ')'
                 : '';
             $convNote = $ok && ($conv['change_pct'] !== null || $conv['new'])
-                ? ' (' . ($conv['direction'] === 0 ? 'flat' : ClientReportFormat::change($conv['change_pct'], $conv['new']) . ($chance($conv) ? ', could be chance' : '')) . ')'
+                ? ' (' . ($conv['direction'] === 0
+                    ? 'flat' . ($conv['pending'] ? ', not final' : '')
+                    : ClientReportFormat::change($conv['change_pct'], $conv['new'])
+                        . ($chance($conv) ? ', ' . $conv['doubt'] : '')) . ')'
                 : '';
             $opening = !empty($o['to_date']) || !preg_match('/^([A-Z][a-z]+ )?\d{4}$/', ClientReportFormat::range($cur['from'], $cur['to'])) ? 'From ' : 'In ';
             if ($cur['from'] === $cur['to']) {
                 $opening = 'On ';
             }
             $happened[] = $opening . $curLabel . ', the ads spent ' . $money($c['cost']) . $spendNote
-                . ' and brought ' . $this->counted($c['conv']) . $convNote . '.';
+                . ' and brought ' . ($this->pending
+                    ? $this->counted($seen['conv']) . ' so far, about ' . ClientReportFormat::count($c['conv'])
+                        . ' expected once late sales are in'
+                    : $this->counted($c['conv'])) . $convNote . '.';
             $before = static fn (array $m, string $was): string => $m['change_pct'] === null && !$m['new']
                 ? ', against ' . $was . ' before.'
                 : ($m['direction'] === 0
@@ -387,14 +508,19 @@ final class ClientReport
                 : ', ' . ($m['direction'] > 0 ? 'up' : 'down') . ' from ' . $was . '.');
             if ($roasGoal && $hasValue) {
                 [$roasNow, $roasBefore] = $xs($c['roas'], $ok ? $p['roas'] : null);
-                $happened[] = 'Revenue was ' . $money($c['value']) . ', a return of ' . $roasNow . ' on ad spend'
+                $happened[] = ($this->pending
+                    ? 'Revenue so far is ' . $money($seen['value']) . ', about ' . $money($c['value']) . $late
+                        . ', a return of about '
+                    : 'Revenue was ' . $money($c['value']) . ', a return of ') . $roasNow . ' on ad spend'
                     . ($ok && $p['roas'] !== null ? $before($M['roas'], $roasBefore) : '.');
                 if ($this->target !== null && $c['roas'] !== null) {
                     $happened[] = 'The target is ' . $x($this->target) . ($c['roas'] >= $this->target ? ', so this is on target.' : ', so this is short of it.');
                 }
             } elseif ($c['conv'] > 0) {
                 [$cpaNow, $cpaBefore] = $moneys($c['cpa'], $ok ? $p['cpa'] : null);
-                $s = 'Each ' . $one . ' cost ' . $cpaNow . ($ok && $p['cpa'] !== null ? $before($M['cpa'], $cpaBefore) : '.');
+                $s = 'Each ' . $one . ($this->pending ? ' is on course to cost about ' : ' cost ')
+                    . $cpaNow . $late
+                    . ($ok && $p['cpa'] !== null ? $before($M['cpa'], $cpaBefore) : '.');
                 if ($this->target !== null && $goal === 'cpa') {
                     $s .= ' The target is ' . $money($this->target) . ($c['cpa'] <= $this->target
                         ? ', so this is on target.'
@@ -402,7 +528,7 @@ final class ClientReport
                 }
                 $happened[] = $s;
             }
-            if ($ok && !$eff['real'] && $eff['direction'] !== 0 && $eff['change_pct'] !== null) {
+            if ($ok && !$eff['real'] && !$eff['pending'] && $eff['direction'] !== 0 && $eff['change_pct'] !== null) {
                 $happened[] = 'With ' . $this->counted(min($c['conv'], $p['conv'])) . ' in the smaller period, '
                     . ClientReportFormat::aPercent((int) $whole($eff['change_pct'])) . ' move in '
                     . ($roasGoal ? 'return on ad spend' : 'cost per ' . $one) . ' can happen by chance.';
@@ -411,18 +537,26 @@ final class ClientReport
 
         if (!($c['cost'] > 0) && ($c['conv'] > 0 || $hasValue)) {
             $convNote = $ok && ($conv['change_pct'] !== null || $conv['new'])
-                ? ' (' . ($conv['direction'] === 0 ? 'flat' : ClientReportFormat::change($conv['change_pct'], $conv['new']) . ($chance($conv) ? ', could be chance' : '')) . ')'
+                ? ' (' . ($conv['direction'] === 0
+                    ? 'flat' . ($conv['pending'] ? ', not final' : '')
+                    : ClientReportFormat::change($conv['change_pct'], $conv['new'])
+                        . ($chance($conv) ? ', ' . $conv['doubt'] : '')) . ')'
                 : '';
             $opening = $cur['from'] === $cur['to'] ? 'On ' : (!empty($o['to_date']) || !preg_match('/^([A-Z][a-z]+ )?\d{4}$/', ClientReportFormat::range($cur['from'], $cur['to'])) ? 'From ' : 'In ');
-            $happened[] = $opening . $curLabel . ', Prosper202 recorded ' . $this->counted($c['conv']) . $convNote
+            $happened[] = $opening . $curLabel . ', Prosper202 recorded '
+                . ($this->pending
+                    ? $this->counted($seen['conv']) . ' so far, about ' . ClientReportFormat::count($c['conv']) . ' expected' . $late
+                    : $this->counted($c['conv'])) . $convNote
                 . ($c['cost'] < 0 ? ' and a recorded spend of ' . $money($c['cost']) . ', below zero.' : ' and no ad spend.');
             if ($hasValue) {
                 $rv = $M['value'];
                 [$valueNow, $valueBefore] = $moneys($c['value'], $ok ? $p['value'] : null);
-                $happened[] = 'Revenue was ' . $valueNow . (!$ok || $rv['change_pct'] === null ? '.'
+                $happened[] = ($this->pending
+                    ? 'Revenue so far is ' . $money($seen['value']) . ', about ' . $valueNow . $late
+                    : 'Revenue was ' . $valueNow) . (!$ok || $rv['change_pct'] === null ? '.'
                     : ($rv['direction'] === 0 ? ', about the same as before.'
                         : ', ' . ($rv['direction'] > 0 ? 'up' : 'down') . ' from ' . $valueBefore
-                            . ($rv['real'] ? '.' : ', a change that could be chance.')));
+                            . ($rv['real'] ? '.' : ', ' . self::doubtful($rv) . '.')));
             }
         }
 
@@ -478,17 +612,20 @@ final class ClientReport
                 // its own test could not tell it from chance; "stayed close"
                 // only when none did.
                 $big = array_values(array_filter($sorted, static fn (array $part): bool => abs($part['g']) >= 0.06));
-                $named = fn (array $part): string => $say($part) . ($M[$part['k']]['real'] ? '' : ', a change that could be chance');
+                $named = fn (array $part): string => $say($part)
+                    . ($M[$part['k']]['real'] ? '' : ', ' . self::doubtful($M[$part['k']]));
                 $ups = array_values(array_filter($big, static fn (array $part): bool => $part['g'] > 0));
                 $downs = array_values(array_filter($big, static fn (array $part): bool => $part['g'] < 0));
                 if ($big === []) {
-                    $why[] = 'Click prices and conversion rates stayed close to ' . $vsShort . '.';
+                    $why[] = 'Click prices and conversion rates stayed close to ' . $vsShort
+                        . ($this->pending ? ', going by the ' . $many . ' expected' : '') . '.';
                 } elseif ($eff['direction'] === 0 && $ups !== [] && $downs !== []) {
                     $why[] = $effName . ' held because two changes cancelled out: ' . $named($ups[0]) . ', while ' . $named($downs[0]) . '.';
                 } else {
                     $effPct = $eff['change_pct'];
                     $why[] = $effName . ($eff['direction'] === 0 || $effPct === null ? ' held'
-                        : ' ' . ($effPct > 0 ? 'rose ' : 'fell ') . $whole($effPct) . '%' . ($chance($eff) ? ', a change that could be chance' : ''))
+                        : ' ' . ($effPct > 0 ? 'rose ' : 'fell ') . $whole($effPct) . '%'
+                            . ($chance($eff) ? ', ' . self::doubtful($eff) : ''))
                         . ': ' . implode('; ', array_map($named, $big)) . '.';
                 }
             }
@@ -543,15 +680,19 @@ final class ClientReport
                     $shift = ['cp' => $cp, 's1' => $s1, 's0' => $s0, 'd' => $s1 - $s0];
                 }
             }
-            if ($shift !== null && $shift['d'] >= 0.08 && $shift['cp']['c']['cpa'] !== null && $c['cpa'] !== null && $c['conv'] >= 5) {
+            // Campaign rows are what was recorded, so they are set against the
+            // account's recorded cost per conversion, not the expected one.
+            $acctCpa = $seen['cpa'];
+            $shiftReadable = $shift !== null && $shift['d'] >= 0.08 && $shift['cp']['c']['cpa'] !== null;
+            if ($shiftReadable && $acctCpa !== null && $seen['conv'] >= 5) {
                 $its = $shift['cp']['c']['cpa'];
-                $cheaper = $its < $c['cpa'] * 0.9;
-                $dearer = $its > $c['cpa'] * 1.1;
+                $cheaper = $its < $acctCpa * 0.9;
+                $dearer = $its > $acctCpa * 1.1;
                 if ($cheaper || $dearer) {
-                    [$itsText, $averageText] = $moneys($its, $c['cpa']);
+                    [$itsText, $averageText] = $moneys($its, $acctCpa);
                     $why[] = 'Spend moved toward ' . $shift['cp']['name'] . ' (' . $whole($shift['s1']) . '% of spend, against ' . $whole($shift['s0']) . '% before), which '
                         . ($cheaper ? 'brings ' . $many . ' at ' . $itsText . ', below' : 'costs ' . $itsText . ' per ' . $one . ', above')
-                        . ' the ' . $averageText . ' average.';
+                        . ' the ' . $averageText . ' average' . ($this->pending ? ' so far' : '') . '.';
                 }
             }
             $fresh = array_values(array_filter($camps, static fn (array $cp): bool => $cp['p'] === null && $cp['c']['cost'] > 0 && $cp['c']['cost'] >= $c['cost'] * 0.03));
@@ -570,13 +711,18 @@ final class ClientReport
         // Checks inside the window: a run of days with spend and nothing recorded, and a trend between its halves.
         $gap = null;
         $trend = null;
+        // Only days whose sales are in (COMPLETE or more arrived): a recent day
+        // with spend and no sales yet is late sales, not a tracking gap.
+        $isSettled = static fn (array $d): bool => self::share($d['arrived'] ?? null) >= self::COMPLETE;
+        $settled = array_values(array_filter($days, $isSettled));
         $series = array_map(static fn (array $d): array => ['date' => (string) $d['date']]
-            + self::derive($d, $currentRevenueVerified), $days);
+            + self::derive($d, $currentRevenueVerified), $settled);
         if (count($series) >= 7 && $c['conv'] > 0) {
             $runs = [];
             $run = [];
             // The last day of a window so far is not over: its conversions may still come.
-            foreach (!empty($o['to_date']) ? array_slice($series, 0, -1) : $series as $d) {
+            $unfinishedLast = !empty($o['to_date']) && count($settled) === count($days);
+            foreach ($unfinishedLast ? array_slice($series, 0, -1) : $series as $d) {
                 if ($d['conv'] <= 0 && $d['cost'] > 0) {
                     $run[] = $d;
                 } else {
@@ -589,9 +735,12 @@ final class ClientReport
             if ($run !== []) {
                 $runs[] = $run;
             }
+            $allSettled = count($settled) === count($days);
+            $settledCost = $allSettled ? $c['cost'] : array_sum(array_column($series, 'cost'));
+            $settledConv = $allSettled ? $c['conv'] : array_sum(array_column($series, 'conv'));
             foreach ($runs as $r) {
                 $rc = array_sum(array_column($r, 'cost'));
-                $perUnit = $c['cost'] - $rc > 0 ? $c['conv'] / ($c['cost'] - $rc) : 0.0;
+                $perUnit = $settledCost - $rc > 0 ? $settledConv / ($settledCost - $rc) : 0.0;
                 $expected = $rc * $perUnit;
                 if (count($r) >= 2 && $expected >= 4.6 && ($gap === null || $expected > $gap['expected'])) {
                     $gap = ['from' => $r[0]['date'], 'to' => $r[count($r) - 1]['date'], 'days' => count($r), 'cost' => $rc, 'expected' => $expected];
@@ -650,7 +799,7 @@ final class ClientReport
             $convLead = !$ok || ($conv['change_pct'] === null && !$conv['new']) ? ucfirst($this->counted($c['conv']))
                 : ($conv['direction'] === 0 ? 'Steady ' . $many
                     : $Many . ($conv['direction'] > 0 ? ' up ' : ' down ') . ($conv['new'] ? 'from none' : $whole((float) $conv['change_pct']) . '%')
-                        . ($chance($conv) ? ' (could be chance)' : ''));
+                        . ($chance($conv) ? ' (' . $conv['doubt'] . ')' : ''));
             $headline = $convLead . ', but ' . $gap['days'] . ' days recorded none.';
             array_unshift($why, 'Part of any change comes from the ' . $gap['days'] . ' days with no ' . $many . ' recorded, set out below.');
         }
@@ -659,6 +808,22 @@ final class ClientReport
             [$first, $second] = $isRoas ? $xs($trend['first'], $trend['second']) : $moneys($trend['first'], $trend['second']);
             $warn[] = ($isRoas ? 'Return on ad spend ' : 'Cost per ' . $one . ' ') . ($trend['worse'] ? 'got worse' : 'improved')
                 . ' through the period: ' . $first . ' in the first half, ' . $second . ' in the second.';
+        }
+
+        if ($this->pending) {
+            $notIn = [];
+            if ($shareNow < self::COMPLETE) {
+                $notIn[] = 'about ' . $whole($shareNow) . '% of the sales expected from clicks in ' . $curLabel
+                    . ' have arrived';
+            }
+            if ($ok && $prevLabel !== null && $shareBefore < self::COMPLETE) {
+                $notIn[] = 'about ' . $whole($shareBefore) . '% of those from ' . $prevLabel;
+            }
+            array_unshift($warn, 'Sales still come in after the click: going by how this account\'s sales have arrived before, '
+                . implode(', and ', $notIn) . '. The figures for ' . $many . ($hasValue ? ' and revenue' : '')
+                . ' are read at what they are expected to reach, and no change in them, and no campaign,'
+                . ' is called better or worse until '
+                . $whole(self::COMPLETE) . '% are in.');
         }
 
         foreach (['other_currencies' => 'Current period', 'previous_other_currencies' => 'Comparison period'] as $key => $label) {
@@ -679,6 +844,7 @@ final class ClientReport
         $figures = [];
         foreach ($keys as $k) {
             $m = $M[$k];
+            $held = $m['pending'];
             // A figure called steady may read the same as before; one called a change may not.
             [$valueText, $previousText] = !$ok ? [$this->value($k, $m['value']), null]
                 : ($m['direction'] !== 0 ? $this->valuePair($k, $m['value'], $m['previous']) : [$this->value($k, $m['value']), $this->value($k, $m['previous'])]);
@@ -686,12 +852,16 @@ final class ClientReport
                 'metric' => $k,
                 'label' => $this->label($k),
                 'value' => $m['value'],
+                'not_final' => $held,
+                'recorded' => $held ? $seen[$k] : $m['value'],
                 'previous' => $ok ? $m['previous'] : null,
                 'change_pct' => $m['change_pct'] === null ? null : round($m['change_pct'] * 100, 1),
                 'change' => $ok ? ($m['change_pct'] === null && !$m['new'] ? null : ($m['direction'] === 0 ? 'steady' : ClientReportFormat::change($m['change_pct'], $m['new']))) : null,
-                'could_be_chance' => $ok && $m['direction'] !== 0 && !$m['real'],
+                'could_be_chance' => $ok && $m['direction'] !== 0 && !$m['real'] && !$held,
                 'better' => $ok && $m['real'] && $m['better'] !== 0 ? $m['better'] > 0 : null,
-                'value_text' => $valueText,
+                'value_text' => $held
+                    ? 'about ' . $valueText . ' expected, ' . $this->value($k, $seen[$k]) . ' so far'
+                    : $valueText,
                 'previous_text' => $previousText,
             ];
         }
@@ -722,6 +892,7 @@ final class ClientReport
             'campaigns' => $rows,
             'more_campaigns' => max(0, count($listed) - self::CAMPAIGN_ROWS),
             'compared' => $ok,
+            'recorded' => $seen['cost'] != 0 || $seen['clicks'] > 0 || $seen['conv'] != 0 || $seen['value'] != 0,
             'currency' => $f->currency(),
             'goal' => $goal,
             'goal_set' => $this->goal !== '',
@@ -729,6 +900,17 @@ final class ClientReport
             'conversion_word' => $one,
             'period_label' => $curLabel,
             'previous_label' => $ok ? $prevLabel : null,
+            'clicks_counted' => $counted,
+            'basis' => $counted === 'real'
+                ? 'Counts real clicks only, as your other reports do: clicks Prosper202 filtered out'
+                    . ' (bots, repeats, your own) and their cost are left out.'
+                : 'Counts every click recorded, filtered ones and their cost included.',
+            'late_sales' => [
+                'share_arrived' => round($shareNow, 3),
+                'previous_share_arrived' => $ok ? round($shareBefore, 3) : null,
+                'complete' => !$this->pending,
+                'threshold' => self::COMPLETE,
+            ],
             'tracking_gap' => $gap === null ? null : [
                 'from' => $gap['from'], 'to' => $gap['to'], 'days' => $gap['days'],
                 'cost' => round($gap['cost'], 2), 'expected_conversions' => round($gap['expected'], 1),
@@ -776,40 +958,14 @@ final class ClientReport
                 $money($c['cost']) . ' was spent with none recorded. Before changing anything else, send a test ' . $one . ' and confirm it reaches Prosper202.');
         }
 
-        // Each campaign against the rest of the account.
-        $vf = $roasGoal ? 2.0 : 1.0;
-        $rate = static fn (array $t): ?float => $t['cost'] > 0 ? ($roasGoal ? $t['value'] : $t['conv']) / $t['cost'] : null;
-        $loser = null;
-        $winner = null;
-        if (count($camps) >= 2 && $c['cost'] > 0 && ($roasGoal ? $c['value'] > 0 : $c['conv'] > 0)) {
-            $rA = $rate($c);
-            foreach ($camps as $cp) {
-                $t = $cp['c'];
-                if ($t['cost'] < $c['cost'] * 0.05) {
-                    continue;
-                }
-                $rest = ['cost' => $c['cost'] - $t['cost'], 'conv' => $c['conv'] - $t['conv'], 'value' => $c['value'] - $t['value']];
-                if (!($rest['cost'] > 0) || !($rest['conv'] > 0)) {
-                    continue;
-                }
-                $r1 = $rate($t);
-                $r0 = $rate($rest);
-                $z = $t['conv'] > 0 && $r1 > 0 ? self::z($r1, $r0, $t['conv'], $rest['conv'], $vf) : null;
-                $expected = $t['cost'] * ($rest['conv'] / $rest['cost']);
-                $onTarget = $this->target !== null && ($roasGoal ? $r1 >= $this->target : $t['conv'] > 0 && $t['cost'] / $t['conv'] <= $this->target);
-                $bad = !$onTarget && ($t['conv'] <= 0 ? $expected >= 3 : ($z !== null && $z <= -1.645 && $r1 < $rA * 0.77));
-                $good = $t['conv'] >= 5 && $z !== null && $z >= 1.645 && $r1 > $rA * 1.25;
-                if ($bad) {
-                    $excess = $roasGoal ? $t['cost'] - $t['value'] / ($c['value'] / $c['cost']) : $t['cost'] - $t['conv'] * ($rest['cost'] / $rest['conv']);
-                    if ($loser === null || $excess > $loser['excess']) {
-                        $loser = ['cp' => $cp, 'excess' => $excess, 'r0' => $r0];
-                    }
-                }
-                if ($good && ($winner === null || $t['conv'] > $winner['cp']['c']['conv'])) {
-                    $winner = ['cp' => $cp, 'r0' => $r0];
-                }
-            }
-        }
+        // Each campaign against the rest of the account (CampaignVerdicts):
+        // a verdict needs the gap called after allowing for every campaign
+        // compared, and its shrunk size past the threshold. Not on a window
+        // whose late sales are still to come, where a campaign that sells
+        // slowly reads worse than it is.
+        [$loser, $winner, $compared] = $this->pending ? [null, null, 0] : $this->campaignVerdicts($c, $camps, $roasGoal);
+        $chanceLine = ' A gap this wide would turn up by chance less than 1 time in 20'
+            . ($compared > 1 ? ', allowing for the ' . $compared . ' campaigns compared.' : '.');
         if ($loser !== null) {
             $cp = $loser['cp'];
             $t = $cp['c'];
@@ -822,7 +978,10 @@ final class ClientReport
                 : ($roasGoal
                     ? 'It returned ' . implode(' on ' . $money($t['cost']) . ', against ', ClientReportFormat::timesPair($t['roas'], $loser['r0'])) . ' for the rest of the account.'
                     : 'It brought ' . $this->counted($t['conv']) . ' at ' . $moneys($t['cpa'], 1 / $loser['r0'], ' each, against ') . ' for the rest of the account.')
-                . ' That gap is too big to be chance.' . ($move > 0 ? ' Moving ' . $money($move) . ' ' . $per . ' to stronger campaigns should lift results at the same spend.' : '');
+                . $chanceLine
+                . ($move > 0
+                    ? ' Moving ' . $money($move) . ' ' . $per . ' to stronger campaigns should lift results at the same spend.'
+                    : '');
             $push(70 + min(20, $loser['excess'] / max(1, $c['cost']) * 100), 'cut_campaign',
                 $t['conv'] <= 0 ? 'Pause or rebuild ' . $cp['name'] : 'Cut the budget for ' . $cp['name'] . ' by about a third', $why);
         }
@@ -832,7 +991,8 @@ final class ClientReport
                 ($roasGoal
                     ? 'It returned ' . $xs($t['roas'], $winner['r0'], ', against ') . ' for the rest.'
                     : 'It brought ' . $many . ' at ' . $moneys($t['cpa'], 1 / $winner['r0'], ', against ') . ' for the rest.')
-                . ' Raise its budget 15 to 20% if budget is what holds it back, then check its ' . ($roasGoal ? 'return' : 'cost per ' . $one)
+                . $chanceLine . ' Raise its budget 15 to 20% if budget is what holds it back, then check its '
+                . ($roasGoal ? 'return' : 'cost per ' . $one)
                 . ' after a week. Results usually ease a little as a campaign grows.');
         }
         if ($ok && $gap === null && isset($M['cvr']) && $M['cvr']['real'] && $M['cvr']['change_pct'] !== null && $M['cvr']['change_pct'] <= -0.1) {
@@ -852,7 +1012,8 @@ final class ClientReport
             $push(55, 'hold_budgets', 'Hold budgets until the extra spend proves itself',
                 'Spend rose ' . $whole($costPct) . '% but ' . $many . ' '
                 . ($conv['direction'] === 0 ? 'were about the same'
-                    : ($conv['direction'] > 0 ? 'rose only ' : 'fell ') . $whole($convPct) . '%' . ($conv['real'] ? '' : ', a change that could be chance'))
+                    : ($conv['direction'] > 0 ? 'rose only ' : 'fell ') . $whole($convPct) . '%'
+                        . ($conv['real'] ? '' : ', ' . self::doubtful($conv)))
                 . '. Keep budgets where they are for two weeks and move money only to campaigns that beat the average.');
         }
         if ($trend !== null && $trend['worse']) {
@@ -890,5 +1051,140 @@ final class ClientReport
             static fn (array $a): array => ['id' => $a['id'], 'title' => $a['title'], 'why' => $a['why']],
             array_slice($acts, 0, self::NEXT_STEPS)
         );
+    }
+
+    /**
+     * The campaign to cut and the one to grow, each against the rest of the
+     * account, and how many campaigns were compared. Every campaign with 5%
+     * or more of the spend is compared, and a gap is called by Holm's
+     * procedure over all of them (CampaignVerdicts), so a report calls a
+     * campaign that converts like the rest less than 1 time in 20 however
+     * many it compares. A called gap is a verdict when it is wide enough to
+     * act on: a return or conversions per unit of spend under 77% of the
+     * rest's to cut, over 125% (on 5 conversions or more) to grow. A
+     * campaign on target is never cut.
+     *
+     * @return array{0: ?array, 1: ?array, 2: int}
+     */
+    private function campaignVerdicts(array $c, array $camps, bool $roasGoal): array
+    {
+        if (count($camps) < 2 || !($c['cost'] > 0) || !($roasGoal ? $c['value'] > 0 : $c['conv'] > 0)) {
+            return [null, null, 0];
+        }
+        $rate = static fn (array $t): ?float => $t['cost'] > 0 ? ($roasGoal ? $t['value'] : $t['conv']) / $t['cost'] : null;
+        $eligible = [];
+        foreach ($camps as $i => $cp) {
+            if ($cp['c']['cost'] > 0 && $cp['c']['cost'] >= $c['cost'] * 0.05) {
+                $eligible[$i] = $cp['c'];
+            }
+        }
+        $byPosition = array_values($eligible);
+        $position = array_flip(array_keys($eligible));
+        $tested = [];
+        foreach ($eligible as $i => $t) {
+            $cp = $camps[$i];
+            $rest = ['cost' => $c['cost'] - $t['cost'], 'conv' => $c['conv'] - $t['conv'], 'value' => $c['value'] - $t['value']];
+            if (!($rest['cost'] > 0) || !($rest['conv'] > 0) || ($roasGoal && !($rest['value'] > 0))) {
+                continue;
+            }
+            $a = (int) round(max(0.0, $t['conv']));
+            $b = (int) round($rest['conv']);
+            if ($roasGoal && $t['value'] > 0 && $a >= self::ROAS_MIN_SALES) {
+                $spread = $this->saleSpread ?? self::revenueSpread($byPosition, $position[$i]);
+                // Revenue: the log ratio of the returns, its noise that of the
+                // sales behind each times the spread of a sale's value
+                // ($spread, 1 + its squared coefficient of variation), and the
+                // log's second-order bias ($spread / 2 per sale) taken back out.
+                // Each side's sales are the fewer of those seen and those its
+                // share of spend would bring: a count high by chance does not
+                // narrow its own test.
+                $share = $t['cost'] / ($t['cost'] + $rest['cost']);
+                $a0 = min($a, ($a + $b) * $share);
+                $b0 = min($b, ($a + $b) * (1 - $share));
+                $theta = log($rate($t) / $rate($rest)) + $spread / 2 * (1 / $a0 - 1 / $b0);
+                $p = CampaignVerdicts::normalTwoSided($theta / sqrt($spread * (1 / $a0 + 1 / $b0)));
+            } elseif (!$roasGoal || $a < self::ROAS_MIN_SALES) {
+                // (On return, a campaign with fewer than ROAS_MIN_SALES sales is
+                // judged on its count of them: the log of a sum of one or two
+                // sale values has a tail no normal test covers.)
+                // Conversions per unit of spend: given both sides' conversions,
+                // the campaign's share of them is binomial in its share of spend.
+                $theta = log((($a + 0.5) / $t['cost']) / (($b + 0.5) / $rest['cost']));
+                $p = CampaignVerdicts::binomialTwoSided($a, $a + $b, $t['cost'] / ($t['cost'] + $rest['cost']));
+            } else {
+                continue; // sales with no revenue: a return of 0 that no count explains
+            }
+            $tested[$i] = ['cp' => $cp, 'rest' => $rest, 'theta' => $theta, 'p' => $p,
+                'r1' => $rate($t), 'r0' => $rate($rest)];
+        }
+        if ($tested === []) {
+            return [null, null, 0];
+        }
+        $called = CampaignVerdicts::holm(array_map(static fn (array $x): float => $x['p'], $tested));
+
+        $loser = null;
+        $winner = null;
+        foreach ($tested as $i => $x) {
+            if (!$called[$i]) {
+                continue;
+            }
+            $t = $x['cp']['c'];
+            $rest = $x['rest'];
+            $ratio = exp($x['theta']);
+            $onTarget = $this->target !== null && ($roasGoal ? $x['r1'] >= $this->target : $t['conv'] > 0 && $t['cost'] / $t['conv'] <= $this->target);
+            if (!$onTarget && $ratio < 0.77 && $x['theta'] < 0) {
+                $excess = $roasGoal ? $t['cost'] - $t['value'] / ($c['value'] / $c['cost']) : $t['cost'] - $t['conv'] * ($rest['cost'] / $rest['conv']);
+                if ($loser === null || $excess > $loser['excess']) {
+                    $loser = ['cp' => $x['cp'], 'excess' => $excess, 'r0' => $x['r0']];
+                }
+            }
+            if ($t['conv'] >= 5 && $ratio > 1.25 && $x['theta'] > 0 && ($winner === null || $t['conv'] > $winner['cp']['c']['conv'])) {
+                $winner = ['cp' => $x['cp'], 'r0' => $x['r0']];
+            }
+        }
+
+        return [$loser, $winner, count($tested)];
+    }
+
+    /**
+     * How much more a campaign's revenue varies than its count of sales,
+     * per sale: 1 + the squared coefficient of variation of a sale's value,
+     * which the totals cannot show. Read, for the campaign at $skip, from the
+     * other campaigns compared, as a quasi-Poisson dispersion (Pearson's
+     * statistic over its degrees of freedom: each one's revenue against its
+     * spend at their return), so a campaign far from the rest does not widen
+     * its own test; never under 2, a sale's value as varied as its mean.
+     * Other campaigns that truly differ raise it, which only makes the test
+     * more careful.
+     *
+     * @param list<array{cost: float, value: float, conv: float}> $tested
+     */
+    private static function revenueSpread(array $tested, int $skip): float
+    {
+        $cost = 0.0;
+        $value = 0.0;
+        $conv = 0.0;
+        foreach ($tested as $i => $t) {
+            if ($i !== $skip) {
+                $cost += $t['cost'];
+                $value += $t['value'];
+                $conv += $t['conv'];
+            }
+        }
+        $k = count($tested) - 1;
+        if ($k < 2 || !($value > 0) || !($conv > 0)) {
+            return 2.0;
+        }
+        $ret = $value / $cost;
+        $perSale = $value / $conv;
+        $x2 = 0.0;
+        foreach ($tested as $i => $t) {
+            if ($i !== $skip) {
+                $expected = $t['cost'] * $ret;
+                $x2 += ($t['value'] - $expected) ** 2 / ($expected * $perSale);
+            }
+        }
+
+        return max(2.0, $x2 / ($k - 1));
     }
 }

@@ -8,6 +8,7 @@ use Api\V3\Controllers\ReportsController;
 use PHPUnit\Framework\TestCase;
 use Prosper202\GeoIp\CityDatabase;
 use Prosper202\Http\UnlistedProxySighting;
+use Tests\Support\ScratchFiles;
 
 /** ReportsController::geoPlacement(): what decides where a visitor was placed, said without a path or an address. */
 final class GeoPlacementTest extends TestCase
@@ -22,8 +23,7 @@ final class GeoPlacementTest extends TestCase
 
     protected function tearDown(): void
     {
-        array_map('unlink', glob($this->root . '/202-config/temp/*') ?: []);
-        rmdir($this->root . '/202-config/temp');
+        ScratchFiles::removeDirectory($this->root . '/202-config/temp', '*');
         rmdir($this->root . '/202-config');
         rmdir($this->root);
     }

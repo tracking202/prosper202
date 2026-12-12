@@ -13,7 +13,8 @@ const ltvCurvesCohortAnswer = `{"data":[
   "ltv":[{"months":12,"expected":305,"low":250,"high":360},{"months":24,"expected":480,"low":390,"high":600},
          {"months":36,"expected":570,"low":400,"high":750}]}],
  "total":{"customers":40,"cohorts":1,"revenue_per_active_month":50,"other_currency_events":0,
-  "ltv":[{"months":36,"expected":570,"low":400,"high":750}],"trend":{"direction":"better","month":3}},
+  "ltv":[{"months":36,"expected":570,"low":400,"high":750}],"trend":{"direction":"better","month":3,"p_value":0.012}},
+ "window":{"settled_through":"2026-11","maturing_months":0},"settings":{"gross_margin_pct":80.5,"value_basis":"gross_profit"},
  "by":"cohort","currency":"USD","truncated":true,"limit":1,"offset":0}`
 
 func TestLtvCurvesSendsWhatTheServerReads(t *testing.T) {
@@ -42,9 +43,44 @@ func TestLtvCurvesSendsWhatTheServerReads(t *testing.T) {
 			t.Errorf("table lacks %q:\n%s", cell, stdout)
 		}
 	}
-	if !strings.Contains(stderr, "All cohorts: 40 customers in 1 cohorts; 36-month LTV 570 USD (likely 400 to 750).") ||
-		!strings.Contains(stderr, "Newer cohorts retain better than older ones at month 3.") {
+	if !strings.Contains(stdout, "GROSS_PROFIT_36") && !strings.Contains(stdout, "gross_profit_36") {
+		t.Errorf("a margin given does not name the money columns gross profit:\n%s", stdout)
+	}
+	if !strings.Contains(stderr, "All cohorts: 40 customers in 1 cohorts; 36-month gross profit per customer 570 USD (likely 400 to 750).") ||
+		!strings.Contains(stderr, "Newer cohorts retain better than older ones at month 3 (p = 0.012).") ||
+		strings.Contains(stderr, "not profit") {
 		t.Errorf("stderr note = %q", stderr)
+	}
+}
+
+func TestLtvCurvesWithoutAMarginCallsTheValuesRevenue(t *testing.T) {
+	answer := `{"data":[{"cohort":"2026-07","customers":40,"months_observed":4,"months_maturing":2,"active":[40,31,28],
+  "retention":[1,0.775,0.7],"revenue":[2000,1500,1300,600,200],"few_customers":false,
+  "projected_retention":[{"month":12,"retention":0.4}],"months_active":[{"months":36,"expected":12}],
+  "ltv":[{"months":12,"expected":300},{"months":24,"expected":450},{"months":36,"expected":540,"low":480,"high":600}]}],
+ "total":{"customers":40,"cohorts":1,"refunded_customers":3,"ltv":[{"months":36,"expected":540,"low":480,"high":600}],
+  "trend":{"direction":"flat","month":1,"p_value":0.41}},
+ "window":{"settled_through":"2026-09","maturing_months":2},"settings":{"gross_margin_pct":null,"value_basis":"revenue"},
+ "by":"cohort","currency":"USD","truncated":false,"limit":60,"offset":0}`
+	newLtvServer(t, func(ltvRequest) (int, string) { return 200, answer })
+	stdout, stderr, err := executeCommand("ltv", "curves")
+	if err != nil {
+		t.Fatalf("ltv curves: %v", err)
+	}
+	lower := strings.ToLower(stdout)
+	if !strings.Contains(lower, "revenue_36") || strings.Contains(lower, "ltv_36") || !strings.Contains(lower, "months_maturing") {
+		t.Errorf("table columns:\n%s", stdout)
+	}
+	for _, want := range []string{
+		"36-month revenue per customer 540 USD (likely 480 to 600).",
+		"This is revenue, not profit: --gross-margin-pct gives gross profit.",
+		"can go 3 months between payments, so retention is counted through 2026-09.",
+		"3 customers refunded in full are left out.",
+		"No clear change between newer and older cohorts at month 1 (p = 0.41).",
+	} {
+		if !strings.Contains(stderr, want) {
+			t.Errorf("stderr note lacks %q: %q", want, stderr)
+		}
 	}
 }
 

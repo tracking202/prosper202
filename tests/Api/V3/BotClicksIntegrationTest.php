@@ -238,10 +238,13 @@ final class BotClicksIntegrationTest extends TestCase
         self::click(self::ACCOUNT, self::ip('198.51.100.30'), self::NOON + 60, $listed);
         $crawler = ['reason' => 'crawler_range', 'landing' => true, 'out' => false];
         self::click(self::ACCOUNT, self::ip('198.51.100.31'), self::NOON + 70, $crawler);
-        // 07:30 UTC is 3:30 AM in New York: the small hours (1) with a data centre (4) is likely.
-        // 04:30 UTC is 0:30 AM there: a data centre alone is suspect.
-        self::click(self::ACCOUNT, self::ip('192.0.2.40'), self::NOON - 30600, ['isp' => 'OVH SAS']);
-        self::click(self::ACCOUNT, self::ip('192.0.2.41'), self::NOON - 41400, ['isp' => 'OVH SAS']);
+        // 07:30 UTC is 2:30 AM in Colombia, the visitor's one zone: the small hours (1) with a
+        // data centre (4) is likely. 04:30 UTC is 11:30 PM there: a data centre alone is
+        // suspect. The account's New York clock (3:30 AM and 0:30 AM) decides neither; from
+        // the US, whose zones never all share the small hours, 07:30 UTC is not night.
+        self::click(self::ACCOUNT, self::ip('192.0.2.40'), self::NOON - 30600, ['isp' => 'OVH SAS', 'country' => 'CO']);
+        self::click(self::ACCOUNT, self::ip('192.0.2.41'), self::NOON - 41400, ['isp' => 'OVH SAS', 'country' => 'CO']);
+        self::click(self::ACCOUNT, self::ip('192.0.2.42'), self::NOON - 30600, ['isp' => 'OVH SAS']);
         // A buyer on a home network, and a masked address that clicks three times in ten seconds.
         self::click(self::ACCOUNT, self::ip('192.0.2.50'), self::NOON + 80, ['leads' => 1]);
         $masked = self::ip('192.0.2.0');
@@ -262,7 +265,7 @@ final class BotClicksIntegrationTest extends TestCase
 
         self::assertSame('America/New_York', $answer['timezone']);
         self::assertFalse($answer['period_defaulted']);
-        self::assertSame(22, $s['clicks'], 'the account\'s clicks only, the owner\'s own left out');
+        self::assertSame(23, $s['clicks'], 'the account\'s clicks only, the owner\'s own left out');
         $rows = self::byAddress($answer);
         $split = $rows['198.51.100.20'];
         self::assertSame([3, 0, 3], [$split['clicks'], $split['likely'], $split['suspect']], 'two rows, one address');
@@ -274,10 +277,13 @@ final class BotClicksIntegrationTest extends TestCase
         self::assertSame(['listed' => 1], $rows['198.51.100.30']['signals']);
         self::assertSame(1, $rows['198.51.100.31']['likely'], 'a crawler range (4) and no click on to the offer (1)');
         self::assertEqualsCanonicalizing(['dc', 'noact'], array_keys($rows['198.51.100.31']['signals']));
-        self::assertSame(1, $rows['192.0.2.40']['likely'], '3:30 AM on the account\'s clock');
+        self::assertSame(1, $rows['192.0.2.40']['likely'], '2:30 AM on the visitor\'s clock');
         self::assertSame(['dc', 'hour'], array_keys($rows['192.0.2.40']['signals']));
         $early = $rows['192.0.2.41'];
         self::assertSame([0, 1], [$early['likely'], $early['suspect']], '0:30 AM is not the small hours');
+        $us = $rows['192.0.2.42'];
+        self::assertSame([0, 1], [$us['likely'], $us['suspect']], 'not the small hours across the US');
+        self::assertSame(['dc'], array_keys($us['signals']));
         self::assertArrayNotHasKey('192.0.2.50', $rows, 'a buyer on a home network is not flagged');
         self::assertArrayNotHasKey('192.0.2.0', $rows, 'a masked address skips the minute and repeat checks');
         foreach (['203.0.113.5', '203.0.113.6', '203.0.113.7'] as $address) {
@@ -293,7 +299,7 @@ final class BotClicksIntegrationTest extends TestCase
             $s['likely'],
             'nine farm clicks, the bot, the listed one, the crawler, the small hours and the one with no address'
         );
-        self::assertSame(4, $s['suspect']);
+        self::assertSame(5, $s['suspect'], 'with the data-centre click from the US at the same hour');
         self::assertSame(2, $s['likely_already_filtered']);
         self::assertSame(1, $s['likely_with_click_id']);
         self::assertSame(1, $s['conversions']);

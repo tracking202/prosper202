@@ -407,7 +407,7 @@ final class GeoConfidenceIntegrationTest extends TestCase
             ['key' => 'Lossland', 'cost' => 1000.0, 'sales' => 2.0, 'income' => 100.0],
             ['key' => 'Midland', 'cost' => 1000.0, 'sales' => 30.0, 'income' => 1500.0],
             ['key' => 'Tinyland', 'cost' => 5.0, 'sales' => 0.0, 'income' => 0.0],
-        ], 'cpa', null, 0.5);
+        ], 'cpa', null, 0.5, (float) $answer['model']['dispersion']);
         self::assertSame(array_keys($want['rows']), array_column($answer['data'], 'location'), 'served in the model\'s order');
         foreach ($want['rows'] as $location => $j) {
             self::assertSame($j['class'], $rows[$location]['class'], $location);
@@ -420,6 +420,9 @@ final class GeoConfidenceIntegrationTest extends TestCase
         self::assertEqualsWithDelta($want['model']['target'], $answer['model']['target'], 1e-6);
         self::assertSame(92.0, $answer['model']['account_sales'], 'the page says how many of the sales it needs');
         self::assertSame(GeoConfidence::MIN_ACCOUNT_SALES, $answer['model']['min_account_sales']);
+        self::assertSame('account', $answer['model']['shrunk_toward'], 'countries toward the account');
+        self::assertGreaterThanOrEqual(1.0, $answer['model']['dispersion']);
+        self::assertNull($answer['exports_withheld_because'], 'one traffic source account');
         self::assertSame(['locations' => 1, 'total_clicks' => 10, 'total_cost' => 50.0, 'total_leads' => 1,
             'refunded_sales' => 0, 'kept_sales' => 1, 'total_income' => 50.0], $answer['unplaced']);
         self::assertSame(1.0, $rows['Geoland']['arrived'], 'two months on, every sale has had time');
@@ -466,6 +469,15 @@ final class GeoConfidenceIntegrationTest extends TestCase
         self::assertSame('break_even', $answer['model']['target_basis']);
         self::assertSame(1.0, $answer['model']['target']);
         self::assertSame([], array_keys(array_filter($cities, static fn (array $c): bool => $c['class'] === 'scale')));
+        // Geoland has regions, so its row with none holds every Capital whose region GeoIP did not know.
+        self::assertSame('exclude', $cities['Capital, Geoland']['class']);
+        self::assertStringContainsString('Capital, South, Geoland', (string) $answer['exports']['exclusions']);
+        foreach ($answer['exports'] as $list) {
+            self::assertNotContains('Capital, Geoland', explode("\n", (string) $list), 'not one place to bid on');
+        }
+        self::assertTrue($cities['Capital, Geoland']['ambiguous']);
+        self::assertFalse($cities['Capital, North, Geoland']['ambiguous']);
+        self::assertSame('country', $answer['model']['shrunk_toward'], 'each city toward its own country');
 
         $recent = self::byLocation($this->geo($day + ['level' => 'city', 'metric' => 'roas'], self::SAME_NAME, time()));
         foreach (['Capital, North, Geoland', 'Capital, South, Geoland'] as $where) {
@@ -521,7 +533,9 @@ final class GeoConfidenceIntegrationTest extends TestCase
         $original = $this->geo($ask, self::USER, $now);
         self::assertTrue($original['judged']);
         self::assertNotNull($original['exports']['google_ads']);
-        $cpa = $this->geo([], self::USER, $now);
+        // A target set, since income that cannot be verified sets no break-even one.
+        $cpaAsk = ['target' => '50'];
+        $cpa = $this->geo($cpaAsk, self::USER, $now);
         self::assertNotNull($cpa['model']['account_roas']);
         self::assertNotNull($cpa['model']['average_sale_value']);
         $cpaWithoutRevenue = $cpa['model'];
@@ -543,18 +557,19 @@ final class GeoConfidenceIntegrationTest extends TestCase
                 self::assertNull($answer['model']);
                 self::assertSame([null, null, null, null], array_values($answer['exports']));
                 self::assertTrue($this->geo($ask + ['ppc_account_id' => '1'], self::USER, $now)['judged']);
-                $currencyLimitedCpa = $this->geo([], self::USER, $now);
+                $currencyLimitedCpa = $this->geo($cpaAsk, self::USER, $now);
                 self::assertTrue($currencyLimitedCpa['judged']);
                 self::assertSame($cpaWithoutRevenue, $currencyLimitedCpa['model']);
                 self::assertSame($cpa['data'], $currencyLimitedCpa['data']);
-                self::assertSame($cpa['exports'], $currencyLimitedCpa['exports']);
+                self::assertSame([null, null, null, null], array_values($currencyLimitedCpa['exports']), 'two accounts now');
+                self::assertStringContainsString('2 traffic source accounts', (string) $currencyLimitedCpa['exports_withheld_because']);
             }
         } finally {
             self::q("UPDATE 202_conversion_logs SET currency = 'USD', click_payout = 2000, payable = 1 $where");
             self::q("UPDATE 202_dataengine SET ppc_account_id = 1 $where");
         }
         self::assertSame($original, $this->geo($ask, self::USER, $now));
-        self::assertSame($cpa, $this->geo([], self::USER, $now));
+        self::assertSame($cpa, $this->geo($cpaAsk, self::USER, $now));
     }
 
     /**
@@ -609,7 +624,8 @@ final class GeoConfidenceIntegrationTest extends TestCase
         self::assertEqualsWithDelta(-20.0 / 300.0, $roas['Lossland']['seen'], 1e-4);
         $cpa = $this->geo([], self::CORRECTED);
         $what = 'the sales with no cost are not in the target';
-        self::assertEqualsWithDelta(1400.0 / 61.0, $cpa['model']['target'], 1e-4, $what);
+        self::assertSame('break_even', $cpa['model']['target_basis']);
+        self::assertEqualsWithDelta(3000.0 / 61.0, $cpa['model']['target'], 1e-4, $what);
 
         $cities = $this->geo(['level' => 'city', 'metric' => 'roas'], self::CORRECTED);
         self::assertTrue($cities['judged']);
@@ -640,11 +656,11 @@ final class GeoConfidenceIntegrationTest extends TestCase
         $rows = self::byLocation($answer);
 
         self::assertSame(['Geoland', 'Lossland', 'Midland'], self::sorted(array_keys($rows)));
-        self::assertSame(['time_from' => self::WEEK_END - 7 * 86400, 'time_to' => self::WEEK_END], $answer['window']);
+        self::assertSame(['time_from' => self::WEEK_END - 7 * 86400, 'time_to' => self::WEEK_END, 'days' => 7.0], $answer['window']);
         self::assertTrue($answer['previous']['judged']);
         self::assertSame(self::WEEK_END - 7 * 86400 - 1, $answer['previous']['time_to'], 'the week before ends where this one starts');
         self::assertContains($rows['Lossland']['class'], ['pull', 'exclude']);
-        self::assertContains($rows['Lossland']['previous_class'], ['keep', 'early']);
+        self::assertNotContains($rows['Lossland']['previous_class'], ['pull', 'exclude'], 'a sale cost 33 then, below its 50');
 
         $then = GeoConfidence::judge([
             ['key' => 'Geoland', 'cost' => 1000.0, 'sales' => 60.0, 'income' => 3000.0],
@@ -746,11 +762,12 @@ final class GeoConfidenceIntegrationTest extends TestCase
         self::assertSame(40, $answer['late_sales']['sales_measured']);
         self::assertSame(30, $answer['late_sales']['horizon_days']);
 
+        self::assertNull($answer['model']['account_roas'], 'its income is not verified, so it sets no break-even target');
         $judge = static fn (bool $late): array => GeoConfidence::judge([
-            ['key' => 'Geoland', 'cost' => 1000.0, 'sales' => 30.0, 'income' => 1500.0] + ($late ? ['arrived' => $arrived['Geoland']] : []),
-            ['key' => 'Lossland', 'cost' => 1000.0, 'sales' => 2.0, 'income' => 100.0] + ($late ? ['arrived' => $arrived['Lossland']] : []),
-            ['key' => 'Midland', 'cost' => 1008.0, 'sales' => 33.0, 'income' => 1530.0] + ($late ? ['arrived' => $arrived['Midland']] : []),
-        ], 'cpa', null, 0.5);
+            ['key' => 'Geoland', 'cost' => 1000.0, 'sales' => 30.0, 'income' => 0.0] + ($late ? ['arrived' => $arrived['Geoland']] : []),
+            ['key' => 'Lossland', 'cost' => 1000.0, 'sales' => 2.0, 'income' => 0.0] + ($late ? ['arrived' => $arrived['Lossland']] : []),
+            ['key' => 'Midland', 'cost' => 1008.0, 'sales' => 33.0, 'income' => 0.0] + ($late ? ['arrived' => $arrived['Midland']] : []),
+        ], 'cpa', null, 0.5, (float) $answer['model']['dispersion']);
         $want = $judge(true);
         foreach ($want['rows'] as $location => $j) {
             self::assertSame($j['class'], $rows[$location]['class'], $location);
@@ -794,6 +811,14 @@ final class GeoConfidenceIntegrationTest extends TestCase
         $varied = $this->geo(['ppc_account_id' => '9'], self::PRICED)['cost_basis'];
         self::assertSame([0.0, 0.0, []], [$varied['flat_cpc_share'], $varied['on_sales_share'], $varied['flat_cpc_accounts']]);
         self::assertSame(0.0, $this->geo([])['cost_basis']['flat_cpc_share'], 'CPCs that differ are not one price');
+
+        // Three accounts' results pooled: a list pasted into one would carry the others'.
+        self::assertSame(3, $basis['traffic_source_accounts']);
+        self::assertSame([null, null, null, null], array_values($all['exports']));
+        self::assertStringContainsString('3 traffic source accounts', (string) $all['exports_withheld_because']);
+        $one = $this->geo(['ppc_account_id' => '7'], self::PRICED);
+        self::assertSame(1, $one['cost_basis']['traffic_source_accounts']);
+        self::assertNull($one['exports_withheld_because']);
     }
 
     public function testMalformedAsksNameTheirField(): void

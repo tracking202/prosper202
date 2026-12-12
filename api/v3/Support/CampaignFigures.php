@@ -45,7 +45,7 @@ final class CampaignFigures
      */
     public const array PRICE_TEST = [
         'visitors', 'buyers', 'revenue', 'refunds', 'refunded', 'more_visitors', 'more_visitors_per_price',
-        'visitors_per_day', 'monthly_visitors', 'loss_per_month',
+        'visitors_needed_per_price', 'visitors_per_day', 'monthly_visitors', 'loss_per_month',
     ];
 
     /**
@@ -69,7 +69,8 @@ final class CampaignFigures
      * `unmatched_conversions` is hidden as `conversions`, in OTHER_CURRENCIES.
      */
     public const array SUMMARY = [
-        'unique_visitors', 'unidentified_clicks', 'total_conversions', 'total_refunds', 'total_refund_amount',
+        'unique_visitors', 'identified_visitors', 'unidentified_clicks', 'total_conversions', 'total_refunds',
+        'total_refund_amount',
     ];
 
     /**

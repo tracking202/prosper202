@@ -29,7 +29,11 @@ final class AccountAudit
         'excess' => 'Spent above the account’s average cost',
         'stake' => 'Spend on the flagged items',
         'missed' => 'Spend you’re missing (budget room)',
+        'likely' => 'Spent with no sales, less what its sales are still likely to be worth',
     ];
+
+    /** The checks that flag spend with no sales, judged by ZeroSales unless the reference rules are asked for. */
+    public const array ZERO_SALES = ['camp-zero', 'kw-waste', 'st-waste'];
 
     private const array POINTS = ['pass' => 1.0, 'warn' => 0.5, 'fail' => 0.0];
 
@@ -116,8 +120,16 @@ final class AccountAudit
      *     may have sales it has not tracked yet (TrackedSales::doubts()): a
      *     row with none tracked that Google counted conversions on is then
      *     one to review, not to pause
+     * @param bool $referenceRules judge ZERO_SALES by the reference checker's
+     *     fixed thresholds (spend of 2× the average cost per conversion, 1×
+     *     for a search term), which flag rows by chance alone; only the
+     *     comparison with the reference (AccountAuditParityTest) asks for them
      */
-    public function __construct(private readonly string $symbol = '$', private readonly array $doubts = [])
+    public function __construct(
+        private readonly string $symbol = '$',
+        private readonly array $doubts = [],
+        private readonly bool $referenceRules = false,
+    )
     {
     }
 
@@ -171,7 +183,7 @@ final class AccountAudit
         });
         $money = array_values(array_filter(
             $issues,
-            static fn (array $r): bool => ($r['money'] ?? 0) > 0 && $r['leak'] !== '' && (($r['kind'] ?? null) === null || $r['kind'] === 'excess')
+            static fn (array $r): bool => ($r['money'] ?? 0) > 0 && $r['leak'] !== '' && in_array($r['kind'] ?? null, [null, 'excess', 'likely'], true)
         ));
         usort($money, static fn (array $a, array $b): int => $b['money'] <=> $a['money']);
         $grade = $score === null ? null
@@ -902,6 +914,9 @@ final class AccountAudit
                 if (!is_finite($d->cpa)) {
                     return self::skip('No conversions in the account to compare against (see the first check).');
                 }
+                if (!$this->referenceRules) {
+                    return $this->zeroSales('camp-zero', $d->campaigns, static fn (): bool => true);
+                }
                 $bad = self::byCostDesc(self::filter(
                     $d->campaigns,
                     static fn ($c): bool => $c->cost >= 2 * $d->cpa && is_finite($c->conv) && $c->conv <= 0
@@ -1103,22 +1118,37 @@ final class AccountAudit
                 if (!is_finite($d->cpa)) {
                     return self::skip('Needs conversions.');
                 }
-                $o = self::filter($d->campaigns, static fn ($c): bool => $c->conv > 0 && $c->cost / $c->conv > 2 * $d->cpa && $c->cost > $d->cpa * 2);
-                usort($o, static fn ($a, $b): int => ($b->cost - $b->conv * $d->cpa) <=> ($a->cost - $a->conv * $d->cpa));
+                // Conversions counted on part of a campaign's clicks (TrackedSales'
+                // coverage) stand for conv / cover, and the average with them.
+                $conv = fn ($c): float => $this->referenceRules ? $c->conv : $c->conv / (is_float($c->cover ?? null) && $c->cover > 0 ? $c->cover : 1.0);
+                $cpa = $d->cpa;
+                $seen = $scaled = 0.0;
+                foreach ($d->campaigns as $c) {
+                    if (is_finite($c->conv) && $c->conv > 0) {
+                        $seen += $c->conv;
+                        $scaled += $conv($c);
+                    }
+                }
+                if ($scaled > 0) {
+                    $cpa = $d->cpa * $seen / $scaled;
+                }
+                $o = self::filter($d->campaigns, static fn ($c): bool => $c->conv > 0 && $c->cost / $conv($c) > 2 * $cpa && $c->cost > $cpa * 2);
+                usort($o, static fn ($a, $b): int => ($b->cost - $conv($b) * $cpa) <=> ($a->cost - $conv($a) * $cpa));
                 if ($o === []) {
-                    return self::s('pass', ['ev' => 'No campaign pays more than twice the account average of ' . $this->money($d->cpa) . '.']);
+                    return self::s('pass', ['ev' => 'No campaign pays more than twice the account average of ' . $this->money($cpa) . '.']);
                 }
                 $m = 0.0;
                 foreach ($o as $c) {
-                    $m += $c->cost - $c->conv * $d->cpa;
+                    $m += $c->cost - $conv($c) * $cpa;
                 }
 
                 return self::s('warn', [
-                    'ev' => self::pl(count($o), 'campaign pays', 'campaigns pay') . ' more than twice the account average (' . $this->money($d->cpa) . ') per conversion.',
-                    'items' => array_map(fn ($c): string => "{$c->name}: " . $this->money($c->cost / $c->conv) . ' per conversion on ' . $this->money($c->cost), $o),
+                    'ev' => self::pl(count($o), 'campaign pays', 'campaigns pay') . ' more than twice the account average (' . $this->money($cpa) . ') per conversion.',
+                    'items' => array_map(fn ($c): string => "{$c->name}: " . $this->money($c->cost / $conv($c)) . ' per conversion on ' . $this->money($c->cost), $o),
                     'money' => $m,
                     'kind' => 'excess',
-                    'fix' => 'Some campaigns cost more for a reason (competitor terms, a pricier product). If these conversions aren’t worth more, lower bids or targets, or move budget away. The money shown is spend above the account average cost.',
+                    'fix' => 'Some campaigns cost more for a reason (competitor terms, a pricier product). If these conversions aren’t worth more, lower bids or targets, or move budget away. The money shown is spend above the account average cost.'
+                        . ($scaled > $seen ? ' Where Prosper202 saw only part of a campaign\'s clicks, its sales stand for that part (5 sales on 80% of the clicks count as 6.25).' : ''),
                 ]);
 
             case 'display-exp':
@@ -1245,6 +1275,9 @@ final class AccountAudit
                 }
                 if (!is_finite($d->cpa)) {
                     return self::skip('No conversions in the account to compare against.');
+                }
+                if (!$this->referenceRules) {
+                    return $this->zeroSales('kw-waste', $d->keywords, static fn ($k): bool => $k->live === true);
                 }
                 $bad = self::byCostDesc(self::filter(
                     $d->keywords,
@@ -1415,6 +1448,9 @@ final class AccountAudit
                 }
                 if (!is_finite($d->cpa)) {
                     return self::skip('No conversions to compare against.');
+                }
+                if (!$this->referenceRules) {
+                    return $this->zeroSales('st-waste', $d->terms, static fn ($t): bool => stripos($t->added, 'excluded') === false);
                 }
                 $bad = self::byCostDesc(self::filter(
                     $d->terms,
@@ -1879,6 +1915,120 @@ final class AccountAudit
         }
 
         throw new \LogicException("No check named $id");
+    }
+
+    /**
+     * A ZERO_SALES check judged by ZeroSales: the rows that spent with no
+     * conversions by more than chance, against the rows counted the same
+     * way, and their spend less what it is still likely to be worth. A row
+     * whose conversions are unavailable is neither tested nor counted. With
+     * doubts, a flagged row Google counted conversions on is one to review
+     * first (sureOrReview()), and its spend is the stake, not likely waste.
+     *
+     * @param list<\stdClass> $rows keywords, search terms or campaigns
+     * @param callable(\stdClass): bool $tested whether a row can be flagged (a live keyword, a term not excluded)
+     * @return array<string, mixed>
+     */
+    private function zeroSales(string $id, array $rows, callable $tested): array
+    {
+        [$one, $many] = ['kw-waste' => ['keyword', 'keywords'], 'st-waste' => ['search term', 'search terms'], 'camp-zero' => ['campaign', 'campaigns']][$id];
+        $in = [];
+        $add = static function (string $group, int|string $key, float $cost, float $cover, mixed $sales, bool $test) use (&$in): void {
+            $in[$group]['cost'][$key] = $cost;
+            $in[$group]['cover'][$key] = $cover;
+            $in[$group]['sales'][$key] = is_float($sales) && is_finite($sales) && $sales > 0 ? $sales : 0.0;
+            $in[$group]['test'][$key] = $test;
+        };
+        foreach ($rows as $i => $r) {
+            if (!is_finite($r->cost) || $r->cost <= 0 || !is_float($r->conv) || !is_finite($r->conv)) {
+                continue;
+            }
+            $group = is_string($r->countedBy ?? null) ? $r->countedBy : TrackedSales::GOOGLE;
+            $add($group, $i, $r->cost, is_float($r->cover ?? null) ? $r->cover : 1.0, $r->conv, $tested($r));
+            // Google counts every row: a row judged on Prosper202's count
+            // still gives Google's rate its spend and Google's conversions.
+            if ($group !== TrackedSales::GOOGLE && is_float($r->googleConv ?? null)) {
+                $add(TrackedSales::GOOGLE, "google:$i", $r->cost, 1.0, $r->googleConv, false);
+            }
+        }
+        $j = ZeroSales::columns($in);
+        unset($in);
+        if ($j['tested'] === 0) {
+            return self::skip('No ' . $one . ' to compare against: the ' . $many . ' counted the same way have no conversions.');
+        }
+        $flagged = array_keys(array_filter($j['rows'], static fn (array $o): bool => $o['flagged']));
+        usort($flagged, static fn (int|string $a, int|string $b): int => $j['rows'][$b]['money'] <=> $j['rows'][$a]['money']);
+        $tests = self::pl($j['tested'], $one, $many);
+        $fdr = Numbers::text(ZeroSales::FDR * 100) . '%';
+        if ($flagged === []) {
+            $near = count(array_filter($j['rows'], static fn (array $o): bool => $o['p'] < 1 && $o['expected'] >= 2));
+
+            return self::s('pass', ['ev' => 'No ' . $one . ' has spent with no conversions by more than chance across ' . $tests
+                . ($near > 0 ? ' (' . self::pl($near, $one . ' was', $many . ' were') . ' expected 2 or more at the rate of the others and had none, which chance alone gives across that many)' : '')
+                . '.']);
+        }
+        $isReview = fn (int|string $k): bool => $this->doubts !== []
+            && is_float($rows[$k]->googleConv ?? null) && is_finite($rows[$k]->googleConv) && $rows[$k]->googleConv > 0;
+        $review = array_values(array_filter($flagged, $isReview));
+        $sure = array_values(array_filter($flagged, static fn (int|string $k): bool => !$isReview($k)));
+        $say = static fn (float $x): string => Numbers::fixed($x, 1);
+        $item = function (int|string $k) use ($rows, $j, $id, $say): string {
+            $r = $rows[$k];
+            $tail = ', 0 conversions where ' . $say($j['rows'][$k]['expected']) . ' were expected';
+
+            return match ($id) {
+                'kw-waste' => "{$r->raw} (" . ($r->match !== '' ? $r->match : 'match?') . '): ' . $this->money($r->cost) . $tail . ', ' . self::where($r),
+                'st-waste' => "{$r->raw}: " . $this->money($r->cost) . $tail . ', ' . self::where($r),
+                default => "{$r->name}: " . $this->money($r->cost) . $tail,
+            };
+        };
+        $reviewItems = array_map(fn (int|string $k): string => $item($k) . self::bothCounts($rows[$k]), self::top($review, 12));
+        $range = static function (array $keys) use ($j, $say): string {
+            $expected = array_map(static fn (int|string $k): float => $j['rows'][$k]['expected'], $keys);
+
+            return count($keys) === 1 ? $say($expected[0]) : $say(min($expected)) . ' to ' . $say(max($expected));
+        };
+        $against = ' were expected at the rate of the ' . $many . ' counted the same way: more than chance across ' . $tests
+            . ' (Benjamini-Hochberg, ' . $fdr . ' false discovery rate)';
+        $them = static fn (int $n): string => $n === 1 ? 'it' : 'them';
+        if ($sure === []) {
+            return self::s('warn', [
+                'ev' => self::pl(count($review), $one . ' has', $many . ' have') . ' spent with no sales Prosper202 tracked where '
+                    . $range($review) . $against . ', but Google counted conversions on ' . $them(count($review)) . '.',
+                'items' => $reviewItems,
+                'money' => array_sum(array_map(static fn (int|string $k): float => $rows[$k]->cost, $review)),
+                'kind' => 'stake',
+                'fix' => 'Don’t ' . ($id === 'camp-zero' ? 'pause or cut ' : 'pause ') . $them(count($review)) . ' yet: ' . $this->reviewWhy(count($review))
+                    . ' Find which count is right first (see “Prosper202 tracks the sales Google counts”), then '
+                    . ($id === 'camp-zero' ? 'cut the budget of any that still has no sales.' : 'pause or lower the bids of any that still has no sales.'),
+            ]);
+        }
+        $money = array_sum(array_map(static fn (int|string $k): float => $j['rows'][$k]['money'], $sure));
+        $out = [
+            'ev' => self::pl(count($sure), $one . ' has', $many . ' have') . ' spent with no conversions where '
+                . $range($sure) . $against . '.'
+                . ($review === [] ? '' : ' Google counted conversions on ' . self::pl(count($review), 'more ' . $one, 'more ' . $many) . ' with none tracked; ' . (count($review) === 1 ? 'it is' : 'they are') . ' to review first.'),
+            'items' => [...array_map($item, self::top($sure, 12)), ...$reviewItems],
+            'money' => $money,
+            'kind' => 'likely',
+        ];
+        $note = ' The money is their spend less what their conversions are still likely to be worth at the average cost per conversion.'
+            . ($review === [] ? '' : ' Leave the ones marked “review first” as they are for now: ' . $this->reviewWhy(count($review)));
+
+        return self::s('fail', $out + match ($id) {
+            'kw-waste' => [
+                'copy' => implode("\n", array_map(static fn (int|string $k): string => self::pasteRow([$rows[$k]->campaign, $rows[$k]->adgroup, $rows[$k]->raw, $rows[$k]->match]), $sure)),
+                'fix' => 'Pause them, or lower their bids by half and give them two more weeks. Check the search terms each one matched first; the keyword may be fine and the matching too loose.' . $note,
+            ],
+            'st-waste' => [
+                'copy' => implode("\n", array_map(static fn (int|string $k): string => "[{$rows[$k]->text}]", $sure)),
+                'copyLabel' => 'Copy as exact match negatives',
+                'fix' => 'Add the irrelevant ones as negatives. Exact match negatives (the copied list) block only that search; use phrase for a word that is never right for you.' . $note,
+            ],
+            default => [
+                'fix' => 'Check the campaign’s conversion tracking first (a broken tag looks the same). If it’s tracking, pause it or cut its budget and move the money to campaigns that convert.' . $note,
+            ],
+        });
     }
 
     /** @return array<string, mixed> */

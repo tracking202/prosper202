@@ -16,6 +16,7 @@ declare(strict_types=1);
 
 use Api\V3\Controllers\ReportsController;
 use Api\V3\Exception\ValidationException;
+use Api\V3\Support\HourByDayAnswer;
 use Tracking202\Analyze\AnalyzeReportController;
 use Tracking202\Report\ReportFilterInput;
 use Tracking202\Report\ReportPrefsStore;
@@ -38,6 +39,14 @@ if ($input->speaks && $errors === []) {
 }
 
 $time = grab_timeframe();
+// A window of a day or two shows no weekly pattern. Unless this request
+// names a window, a saved range that short reads the last four weeks of
+// whole days instead, and says so; the saved range is left as it is.
+$widened = $input->window === null && (int) $time['to'] - (int) $time['from'] < 6 * 86400;
+if ($widened) {
+    [$from, $to] = HourByDayAnswer::defaultWindow(date_default_timezone_get(), time());
+    $time = ['from' => $from, 'to' => $to, 'user_pref_time_predefined' => ''];
+}
 $window = AnalyzeReportController::windowOf($time);
 $rangeSpec = ['range' => $window['range'], 'from' => $window['from'], 'to' => $window['to']];
 if (isset($errors['range'])) {
@@ -219,6 +228,12 @@ template_top('Hour by Day');
     'note' => 'Sales count in the hour of the click, in your account\'s time zone. A thin hour leans on its hour and day pattern until its own traffic says otherwise.',
 ]); ?>
 
+<?php if ($widened && $errors === []) {
+    echo p202_flash('info', 'Your saved range is shorter than a week, which shows no weekly pattern,'
+        . ' so this page reads the last ' . HourByDayAnswer::DEFAULT_DAYS . ' whole days.'
+        . ' Pick a range above to read another.');
+} ?>
+
 <?php if ($fieldErrors === [] && $report === null) { ?>
     <?php echo p202_flash('bad', 'The report could not be read. Try again in a moment; if it keeps happening, the server log says why.'); ?>
 <?php } elseif ($fieldErrors !== []) {
@@ -328,7 +343,23 @@ template_top('Hour by Day');
             </tbody>
         </table>
     </div>
-    <p class="form-text">Each figure is the bid adjustment for that hour, in percent; blank is no change, and a dash is an hour with no <?php echo $e($exposureWord); ?> in this window: it is not judged, its sales do not count toward any other hour, and the schedule leaves it out, unless a day needs it run with the hours either side to keep to six blocks, when it shows their adjustment in grey. Hover an hour for its <?php echo $e(strtolower($metrics[$metric])); ?>, the likely range, and the odds it misses the target; screen readers read them with each hour. An hour's own bid goes up only where it is 8 in 10 likely to beat your average, by at most <?php echo (int) $report['max_increase']; ?>%; each day then has at most six blocks, the most Google Ads takes, and an hour takes its block's adjustment, so a less certain hour can share a neighbour's raise.</p>
+    <p class="form-text">Each figure is the bid adjustment for that hour, in percent; blank is no change, and a dash is an hour with no <?php echo $e($exposureWord); ?> in this window: it is not judged, its sales do not count toward any other hour, and the schedule leaves it out, unless a day needs it run with the hours either side to keep to six blocks, when it shows their adjustment in grey. Hover an hour for its <?php echo $e(strtolower($metrics[$metric])); ?>, the likely range, and the odds it misses the target; screen readers read them with each hour. An hour's own bid moves only where it is 9 in 10 likely to be at least 10% better or worse than your average, and by about how much it likely is (a raise at most <?php echo (int) $report['max_increase']; ?>%); elsewhere the difference may be chance. Each day then has at most six blocks, the most Google Ads takes, and an hour takes its block's adjustment, so a less certain hour can share a neighbour's.</p>
+    <?php $late = $report['late_sales'];
+    $horizon = (int) $late['horizon_days'];
+    $half = $late['median_days'] === null ? ''
+        : ' (half of a click\'s sales arrive within '
+            . rtrim(rtrim(number_format((float) $late['median_days'], 1), '0'), '.') . ' days)';
+    if ((int) $late['hours_adjusted'] > 0) { ?>
+        <p class="form-text">Some sales of the last <?php echo $horizon; ?> days' clicks have not come in
+            yet<?php echo $e($half); ?>, so <?php echo number_format((int) $late['hours_adjusted']); ?> hours
+            are judged on the sales their clicks will have once those arrive, estimated the way the late-sales
+            report (GET /reports/late-sales) does; As recorded is what is in so far.</p>
+    <?php } elseif ($late['curve'] === 'preset') { ?>
+        <p class="form-text">No delay between click and sale is measured yet (the clicks <?php echo $horizon; ?>
+            to <?php echo $horizon + HourByDayAnswer::LATE_SALES_HISTORY; ?> days old have no sales), so the last
+            days are read as recorded: if your sales come in days after the click, those days look worse than they
+            will be.</p>
+    <?php } ?>
 
     <?php
     $losing = array_values(array_filter($report['data'], static fn (array $c): bool => $c['verdict'] === 'losing'));

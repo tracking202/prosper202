@@ -478,12 +478,14 @@
     const lead = isFinite(opts.lead) && opts.lead >= 0 ? Math.min(60, Math.round(opts.lead)) : 5;
     const fall = fallOf(opts), prior = priorOf(opts);
     const salesSettled = Number.isFinite(opts.salesSettled) ? opts.salesSettled : null;
-    const tot = { impr: 0, clicks: 0, spend: 0, conv: 0, revenue: 0 }, sold = { clicks: 0, spend: 0, conv: 0, revenueUnits: 0, hasRevenue: false };
+    const tot = { impr: 0, clicks: 0, spend: 0, conv: 0, revenue: 0 }, sold = { impr: 0, clicks: 0, spend: 0, conv: 0, revenueUnits: 0, hasRevenue: false };
     D.ads.forEach(a => a.days.forEach(r => {
       tot.impr += r.impr; tot.clicks += r.clicks; tot.spend += r.spend || 0; tot.conv += r.conv || 0; tot.revenue += r.revenue || 0;
-      if (salesSettled == null || r.d <= salesSettled) { sold.clicks += r.clicks; sold.spend += r.spend || 0; sold.conv += r.conv || 0; const revenue = r.revenue || 0; const units = Math.sign(revenue) * Math.round(Math.abs(revenue) * 100000); sold.revenueUnits += units; sold.hasRevenue ||= units !== 0; }
+      if (salesSettled == null || r.d <= salesSettled) { sold.impr += r.impr; sold.clicks += r.clicks; sold.spend += r.spend || 0; sold.conv += r.conv || 0; const revenue = r.revenue || 0; const units = Math.sign(revenue) * Math.round(Math.abs(revenue) * 100000); sold.revenueUnits += units; sold.hasRevenue ||= units !== 0; }
     }));
     const pooledCvr = D.hasConv && sold.clicks > 0 ? sold.conv / sold.clicks : null;
+    // events that are the sales (opts.events 'sales'): the rate is the sale rate, and it is what is pulled toward the account's
+    const pooledRate = opts.events === 'sales' && D.hasConv && sold.impr > 0 && sold.clicks > 0 ? sold.clicks / sold.impr : null;
     const avgCpa = D.hasConv && D.hasSpend && sold.conv > 0 && sold.spend > 0 ? sold.spend / sold.conv : null;
     const userTarget = isFinite(opts.target) && opts.target > 0;
     // without a target of your own: what a sale brings in, the cost per sale past which an ad loses money; with no revenue,
@@ -548,14 +550,14 @@
       const t0 = act.length ? act[0].d : 0;
       act.forEach(r => { r.t = r.d - t0; r.x = r.d - D.first; });
       const last = act.length ? act[act.length - 1].d : null;
-      const win = act.filter(r => r.d > last - WINDOW), r7 = act.filter(r => r.d > last - 7);
+      const win = act.filter(r => r.d > last - WINDOW), r7 = act.filter(r => r.d > D.last - 7); // the report's last 7 days, not the ad's
       // the hours it showed at: each day against the mix of its last week, so a move to hours that click less is not wear
       const mixed = win.length > 0 && win.every(r => r.mix > 0), mixNow = mixed ? mixOf(r7) : null;
       win.forEach(r => { r.known = prior.weekday[(r.d + 4) % 7]; r.hour = mixNow != null ? Math.log(r.mix / mixNow) : 0; r.off = (off.has(r.d) ? off.get(r.d) : 0) + r.hour + r.known; });
       const mixThen = mixNow != null ? mixOf(win.filter(r => r.d < win[0].d + 7)) : null;
       // the days whose sales are all in, and their last week: what the sale rate and cost per sale read
       const sale = settledSales == null ? act : act.filter(r => r.d <= settledSales);
-      const saleLast = sale.length ? sale[sale.length - 1].d : last, s7 = sale.filter(r => r.d > saleLast - 7);
+      const saleEnd = settledSales == null ? D.last : Math.min(settledSales, D.last), s7 = sale.filter(r => r.d > saleEnd - 7);
       const o = {
         name: ad.name, days: act, win, first: act.length ? t0 : null, last, launched: act.length > 0 && t0 > D.first, ageDays: act.length ? last - t0 + 1 : 0, activeDays: act.length,
         stopped: last != null && last < D.last - 2,
@@ -597,6 +599,7 @@
       o.launchFell = step ? null : launchFall(early, win.slice(-7), f.phi);
       // conversion rate per click, pulled toward the account's rate with 5 conversions' worth of weight
       o.cvr = pooledCvr ? (sum(sale, 'conv') + 5) / (sum(sale, 'clicks') + 5 / pooledCvr) : null;
+      if (o.cvr != null && pooledRate != null) { const e = sum(sale, 'clicks'), x = sum(sale, 'impr'); o.cvr = e > 0 && x > 0 ? ((e + 5) / (x + 5 / pooledRate)) / (e / x) : 1; }
       o.cpaNow = o.cpm7 != null && o.cvr ? o.cpm7 / (1000 * o.ctrNow * o.cvr) : null;
       o.crossIn = null; o.crossLo = null; o.crossHi = null; o.overSure = false;
       if (o.cpaNow != null && target) {

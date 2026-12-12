@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Analyze;
 
 use PHPUnit\Framework\TestCase;
+use Tests\Support\ScratchFiles;
 
 /**
  * Analyze › Platform Claims run as the signed-in account against the scratch
@@ -73,8 +74,7 @@ final class PlatformClaimsPageIntegrationTest extends TestCase
             self::$db = null;
         }
         if (self::$sessions !== '' && is_dir(self::$sessions)) {
-            array_map('unlink', glob(self::$sessions . '/sess_*') ?: []);
-            rmdir(self::$sessions);
+            ScratchFiles::removeDirectory(self::$sessions, 'sess_*');
         }
     }
 
@@ -169,10 +169,11 @@ final class PlatformClaimsPageIntegrationTest extends TestCase
         $claims = ['conv' => [$tiktok => '50', $native => '40'], 'click_only' => '1'];
         $missing = self::page($claims + ['view' => [$tiktok => '10']]);
         self::assertStringContainsString('Enter view-through under Advanced for Native.', $missing);
-        self::assertStringNotContainsString('Prosper202 counted', $missing);
+        self::assertStringNotContainsString('>Prosper202 counted</div>', $missing, 'no report');
 
         $complete = self::page($claims + ['view' => [$tiktok => '10', $native => '0']]);
         self::assertStringContainsString('clicks only</div>', $complete);
         self::assertStringNotContainsString('Enter view-through under Advanced for Native.', $complete);
+        self::assertStringContainsString('>Prosper202 counted</div>', $complete);
     }
 }

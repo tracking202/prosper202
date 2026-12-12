@@ -212,6 +212,39 @@ final class AnalyzeReportController
         require __DIR__ . '/templates/report.php';
     }
 
+    /** Payback's shortest window, in days: a shorter shared range is shown over PAYBACK_DEFAULT_DAYS. */
+    public const int PAYBACK_MIN_DAYS = 28;
+
+    public const int PAYBACK_DEFAULT_DAYS = 90;
+
+    /**
+     * Analyze › Payback's window: the reports' shared one, unless this
+     * request did not choose it and it is shorter than PAYBACK_MIN_DAYS
+     * (today, a week): a day's spend over a day's paying customers is no
+     * cost per customer. Then the PAYBACK_DEFAULT_DAYS days to the end of
+     * today in $zone, as a custom window, with `widened` true; the shared
+     * range stays as it is.
+     *
+     * @param array<string, mixed> $time grab_timeframe()
+     * @return array<string, mixed> $time with `widened`
+     */
+    public static function paybackWindow(array $time, bool $chosenHere, string $zone, int $now): array
+    {
+        $span = (int) ($time['to'] ?? 0) - (int) ($time['from'] ?? 0) + 1;
+        // An hour short of whole days, for a range across a daylight-saving change.
+        if ($chosenHere || $span >= self::PAYBACK_MIN_DAYS * 86400 - 3600) {
+            return $time + ['widened' => false];
+        }
+        $today = (new \DateTimeImmutable('@' . $now))->setTimezone(new \DateTimeZone($zone))->setTime(0, 0, 0);
+
+        return [
+            'from' => $today->modify('-' . (self::PAYBACK_DEFAULT_DAYS - 1) . ' days')->getTimestamp(),
+            'to' => $today->modify('+1 day')->getTimestamp() - 1,
+            'user_pref_time_predefined' => '',
+            'widened' => true,
+        ];
+    }
+
     /**
      * The stored window as the range picker shows it.
      *

@@ -41,14 +41,40 @@ final class ChannelMix
      */
     private const int MIN_SPEND_WEEKS = 8;
     private const float MIN_SPEND_SHARE = 0.02;
+    /**
+     * A source whose spend next week is predicted by this week's sales with
+     * |t| at least this (MixModel::demandChecks()) has a budget that follows
+     * sales: about 2% of sources set independently of sales reach it by
+     * chance, measured by simulation.
+     */
+    public const float FOLLOWS_T = 2.5;
+    /**
+     * ...or at least this when its spend and sales move together (MOVES_R).
+     * By simulation: a budget proportional to a demand that runs on for weeks
+     * is caught 9 times in 10 at 104 weeks, and a source with independent
+     * spend that drives most of the sales is caught 1 time in 15.
+     */
+    public const float FOLLOWS_T_MOVING = 1.5;
+    public const float MOVES_R = 0.6;
+    /**
+     * Spend and sales this correlated once trend and season are out cannot be
+     * told apart: the channel's spend alone matches half the weeks' swings in
+     * sales, so a budget that follows demand would read as all of its return.
+     * Such a source may lose budget (its return can only be overstated) but
+     * not gain it.
+     */
+    public const float MOVES_WITH_R = 0.7;
+    /** A week is modelled once this share of its sales are in (the account's delay from click to sale). */
+    public const float MATURE_SHARE = 0.95;
 
     private function __construct()
     {
     }
 
     /**
-     * @param list<array{week: string, start: string, revenue: float, conversions: float}> $weeks the
-     *        complete weeks asked for, oldest first: the account's total sales in each
+     * @param list<array{week: string, start: string, revenue: float, conversions: float, arrived?: float}> $weeks
+     *        the complete weeks asked for, oldest first: the account's total sales in each, and the share of
+     *        the week's sales in by now (1 when not given)
      * @param list<array{id: ?int, name: string, spend: array<int, float>, revenue: array<int, float>,
      *     conversions: array<int, float>}> $sources
      *        each source's spend and last-click sales by week index; missing values are zero
@@ -117,10 +143,32 @@ final class ChannelMix
                 . self::plural($first, 'week') . ' before it had none.';
         }
         $weeks = array_slice($weeks, $first);
+        // The last weeks whose sales are still coming in would read as weeks spend did little in: they are
+        // left out of the fit. Their spend still says what a source spends a week now (channelsOf()).
+        $young = 0;
+        while ($young < count($weeks) && ($weeks[count($weeks) - 1 - $young]['arrived'] ?? 1.0) < self::MATURE_SHARE) {
+            $young++;
+        }
+        if ($young > 0 && $young < count($weeks)) {
+            $arrived = array_column(array_slice($weeks, -$young), 'arrived');
+            $notes[] = 'The last ' . self::plural($young, 'week') . ', starting ' . $weeks[count($weeks) - $young]['start']
+                . ', ' . ($young === 1 ? 'is' : 'are') . ' left out: sales still come in for weeks after a click, and only'
+                . ' about ' . (int) round(min($arrived) * 100) . '%' . ($young === 1 ? '' : ' to ' . (int) round(max($arrived) * 100) . '%')
+                . ' of ' . ($young === 1 ? 'its' : 'their') . ' sales are in yet, so ' . ($young === 1 ? 'it' : 'they')
+                . ' would read as weeks spend did little in.';
+            $heldRevenue = array_column(array_slice($weeks, -$young), 'revenue');
+            $weeks = array_slice($weeks, 0, -$young);
+        } else {
+            $young = 0;
+            $heldRevenue = [];
+        }
         $n = count($weeks);
         $sales = array_map(static fn (array $w): float => (float) $w[$measure], $weeks);
+        // The held-back weeks' revenue is not part of the weeks modelled.
         $totalSales = $measure === 'revenue'
-            ? ($trackedRevenue['total'] ?? array_sum(array_map(Amount::toUnits(...), $weeklyRevenue)) / (10 ** Amount::SCALE))
+            ? (isset($trackedRevenue['total'])
+                ? (Amount::toUnits($trackedRevenue['total']) - array_sum(array_map(Amount::toUnits(...), $heldRevenue))) / (10 ** Amount::SCALE)
+                : array_sum(array_map(Amount::toUnits(...), array_slice($weeklyRevenue, 0, $count - $young))) / (10 ** Amount::SCALE))
             : array_sum($sales);
         $conversions = array_sum(array_column($weeks, 'conversions'));
 
@@ -137,6 +185,7 @@ final class ChannelMix
             'weeks' => [
                 'asked' => $count,
                 'used' => $n,
+                'held_back' => $young,
                 'from' => $n > 0 ? $weeks[0]['start'] : null,
                 'to' => $n > 0 ? self::lastDay($weeks[$n - 1]['start']) : null,
             ],
@@ -163,10 +212,10 @@ final class ChannelMix
         $spending = [];
         $unspent = 0;
         foreach ($sources as $source) {
-            $spend = array_sum($source['spend']);
+            $spend = self::sumIn($source['spend'], $first, $first + $n);
             if ($spend > 0) {
                 $spending[] = $source + ['total' => $spend];
-            } elseif (array_sum($source[$measure]) > 0) {
+            } elseif (self::sumIn($source[$measure], $first, $first + $n) > 0) {
                 $unspent++;
             }
         }
@@ -196,7 +245,7 @@ final class ChannelMix
             return $answer;
         }
 
-        $channels = self::channelsOf($spending, $notes, $count, $first);
+        $channels = self::channelsOf($spending, $notes, $count, $first, $n);
         $model = MixModel::analyse(array_map(static fn (int $i): array => [
             'd' => self::dayOf($weeks[$i]['start']),
             'y' => $sales[$i],
@@ -224,11 +273,17 @@ final class ChannelMix
         $notes[] = 'Sales are counted in the week of the click that led to them, and only the sales Prosper202'
             . ' tracked are counted.';
 
-        $now = array_map(static fn (array $c): float => self::weekNow($c['spend']), $channels);
+        $now = array_map(static fn (array $c): float => self::weekNow($c['recent']), $channels);
         $measured = self::measured($model, $channels);
-        [$give, $take] = self::movable($model, $now, $measured);
+        $follows = array_map(static fn (array $m): bool => self::followsSales($m), $model['channels']);
+        $moves = array_map(static fn (array $m): bool => $m['moves_r'] >= self::MOVES_WITH_R, $model['channels']);
+        [$give, $take] = self::movable($model, $now, $measured, $follows, $moves);
         $ranking = MixModel::ranking($model, $give, $take);
         $plan = self::plan($model, $now, $give, $take, $ranking, $breakEven);
+        $notes[] = 'These figures are read from how sales rose and fell with each source\'s spend over the weeks, not'
+            . ' from a test that held spend back: where a budget goes up when sales would have risen anyway, the'
+            . ' model credits the source with them. Pausing a source in some weeks, or some regions, measures it'
+            . ' directly.';
         $out = [];
         foreach ($model['channels'] as $j => $m) {
             $c = $channels[$j];
@@ -272,7 +327,14 @@ final class ChannelMix
                 'effect_found' => !$m['dropped'] && $range['hi'] !== null && $range['hi'] > 1e-9,
                 'clear' => $m['clear'],
                 'chance_of_no_effect' => self::ratio($m['p_zero']),
-                'verdict' => self::verdict($m, $breakEven, $measured[$j]),
+                'verdict' => self::verdict($m, $breakEven, $measured[$j], $follows[$j], $moves[$j]),
+                'demand' => [
+                    'checked' => $m['responds_t'] !== null,
+                    'follows_sales' => $follows[$j],
+                    'follows_sales_t' => $m['responds_t'] === null ? null : round($m['responds_t'], 2),
+                    'moves_with_sales' => round($m['moves_r'], 4),
+                ],
+                'evidence' => $follows[$j] || $moves[$j] ? 'correlational' : 'observational',
                 'may_receive_budget' => $take[$j],
                 'suggested_weekly_spend' => self::money(max(0.0, $suggested)),
             ];
@@ -314,7 +376,7 @@ final class ChannelMix
             'seasonal' => $model['seasonal'],
             'reruns' => $model['reruns'],
         ];
-        $answer['warnings'] = self::warnings($model, $channels, $n, $measured);
+        $answer['warnings'] = self::warnings($model, $channels, $n, $measured, $follows);
         $answer['notes'] = $notes;
         foreach ($weeks as $i => $week) {
             $answer['weekly'][] = [
@@ -337,10 +399,11 @@ final class ChannelMix
      * @param list<array{id: ?int, name: string, spend: array<int, float>, revenue: array<int, float>,
      *     conversions: array<int, float>, total: float}> $spending
      * @param list<string> $notes
-     * @return list<array{id: ?int, name: string, kind: string, spend: array<int, float>, revenue: array<int, float>,
-     *     conversions: array<int, float>, total: float}>
+     * @return list<array{id: ?int, name: string, kind: string, spend: list<float>, revenue: list<float>,
+     *     conversions: list<float>, total: float, recent: list<float>}> the weeks used, from $first, and
+     *     `recent`, the spend of every week from $first, held-back weeks included
      */
-    private static function channelsOf(array $spending, array &$notes, int $count, int $first): array
+    private static function channelsOf(array $spending, array &$notes, int $count, int $first, int $used): array
     {
         $channels = array_map(
             static fn (array $s): array => $s + ['kind' => $s['id'] === null ? 'none' : 'source'],
@@ -360,7 +423,7 @@ final class ChannelMix
                     }
                 }
             }
-            $other['total'] = array_sum($other['spend']);
+            $other['total'] = self::sumIn($other['spend'], $first, $first + $used);
             $notes[] = 'The ' . count($rest) . ' smallest of ' . count($channels) . ' traffic sources by spend are'
                 . ' modelled together as Other traffic sources: the model can tell at most '
                 . MixModel::MAX_CHANNELS . ' channels apart.';
@@ -370,8 +433,9 @@ final class ChannelMix
         $names = array_count_values(array_map(static fn (array $c): string => $c['name'], $channels));
         $empty = array_fill(0, $count, 0.0);
         foreach ($channels as $i => $c) {
+            $channels[$i]['recent'] = array_slice(array_replace($empty, $c['spend']), $first);
             foreach (['spend', 'revenue', 'conversions'] as $field) {
-                $channels[$i][$field] = array_slice(array_replace($empty, $c[$field]), $first);
+                $channels[$i][$field] = array_slice(array_replace($empty, $c[$field]), $first, $used);
             }
             if ($names[$c['name']] > 1 && $c['id'] !== null) {
                 $channels[$i]['name'] = $c['name'] . ' (#' . $c['id'] . ')';
@@ -379,6 +443,23 @@ final class ChannelMix
         }
 
         return array_values($channels);
+    }
+
+    /**
+     * The sum of $values (by week index, missing values zero) over the weeks [$from, $to).
+     *
+     * @param array<int, float> $values
+     */
+    private static function sumIn(array $values, int $from, int $to): float
+    {
+        $sum = 0.0;
+        foreach ($values as $i => $v) {
+            if ($i >= $from && $i < $to) {
+                $sum += $v;
+            }
+        }
+
+        return $sum;
     }
 
     /**
@@ -418,22 +499,43 @@ final class ChannelMix
     }
 
     /**
+     * Whether a channel's budget follows sales: next week's spend predicted
+     * by this week's sales with |t| ≥ FOLLOWS_T, or with t ≥ FOLLOWS_T_MOVING
+     * when its spend and sales move together (r ≥ MOVES_R): the closer the
+     * two move, the more of the channel's return rests on that, and the less
+     * evidence it takes that the spend is the one following.
+     *
+     * @param array<string, mixed> $m a channel of MixModel's answer
+     */
+    private static function followsSales(array $m): bool
+    {
+        $t = $m['responds_t'];
+
+        return $t !== null && (abs($t) >= self::FOLLOWS_T || ($t >= self::FOLLOWS_T_MOVING && $m['moves_r'] >= self::MOVES_R));
+    }
+
+    /**
      * Which channels money may leave (any spending a week now) and which it
      * may go to: spending a week now, measured(), and with a return clearly
-     * above zero. A source tried briefly can read as the best next dollar by chance.
+     * above zero. A source tried briefly can read as the best next dollar by
+     * chance. A source whose budget follows sales is neither: its return
+     * holds demand it did not make, so neither a cut nor a raise rests on it.
+     * One whose spend moves with sales may give but not take.
      *
      * @param array<string, mixed> $model
      * @param list<float> $now
      * @param list<bool> $measured
+     * @param list<bool> $follows
+     * @param list<bool> $moves whose spend moves with sales (MOVES_WITH_R): they may lose budget, not gain it
      * @return array{list<bool>, list<bool>}
      */
-    private static function movable(array $model, array $now, array $measured): array
+    private static function movable(array $model, array $now, array $measured, array $follows, array $moves): array
     {
         $give = [];
         $take = [];
         foreach ($model['channels'] as $j => $c) {
-            $give[] = $now[$j] > 0;
-            $take[] = $now[$j] > 0 && $measured[$j] && $c['clear'];
+            $give[] = $now[$j] > 0 && !$follows[$j];
+            $take[] = $now[$j] > 0 && $measured[$j] && $c['clear'] && !$follows[$j] && !$moves[$j];
         }
 
         return [$give, $take];
@@ -511,25 +613,35 @@ final class ChannelMix
         return ['kind' => 'none', 'from' => null, 'to' => null, 'amount' => null];
     }
 
-    /** @param array<string, mixed> $c a channel of MixModel's answer */
-    private static function verdict(array $c, ?float $breakEven, bool $measured): string
+    /**
+     * A source whose budget follows last week's sales reads follows_demand.
+     * One whose spend moves with sales week by week reads moves_with_sales
+     * where it would otherwise read as an effect: the weeks cannot tell its
+     * return from demand's. Below break-even stands for it, since demand can
+     * only have made its return look larger.
+     *
+     * @param array<string, mixed> $c a channel of MixModel's answer
+     */
+    private static function verdict(array $c, ?float $breakEven, bool $measured, bool $follows, bool $moves): string
     {
         $range = $c['roi_range'];
+        if ($follows) {
+            return 'follows_demand';
+        }
         if ($c['dropped'] || ($range['hi'] !== null && $range['hi'] <= 1e-9)) {
             return 'no_effect';
         }
         if (!$c['clear'] || !$measured) {
             return 'unclear';
         }
-        if ($breakEven === null) {
-            return 'clear';
-        }
-
-        return match (true) {
+        $verdict = match (true) {
+            $breakEven === null => 'clear',
             $range['lo'] >= $breakEven => 'pays_back',
             $range['hi'] < $breakEven => 'below_break_even',
             default => 'near_break_even',
         };
+
+        return $moves && $verdict !== 'below_break_even' ? 'moves_with_sales' : $verdict;
     }
 
     /**
@@ -538,9 +650,10 @@ final class ChannelMix
      * @param array<string, mixed> $model
      * @param list<array<string, mixed>> $channels
      * @param list<bool> $measured
+     * @param list<bool> $follows
      * @return list<array{level: string, code: string, title: string, detail: string}>
      */
-    private static function warnings(array $model, array $channels, int $n, array $measured): array
+    private static function warnings(array $model, array $channels, int $n, array $measured, array $follows): array
     {
         $C = count($channels);
         $out = [];
@@ -583,10 +696,21 @@ final class ChannelMix
                 . ')', 'Something else drives most week-to-week changes, such as promotions, pricing, stock or'
                 . ' press, and the model cannot see those.');
         }
-        foreach ($model['tracks_sales'] as $t) {
-            $add('caution', 'tracks_sales', $channels[$t['channel']]['name'] . ' spend tracks sales very closely'
-                . ' (r = ' . number_format($t['r'], 2) . ')', 'If this budget goes up when demand is high, the'
-                . ' model credits the source with demand it did not create.');
+        foreach ($model['channels'] as $j => $c) {
+            if ($follows[$j]) {
+                $add('serious', 'follows_demand', $channels[$j]['name'] . '\'s spend follows your sales', 'Its spend'
+                    . ' in a week is predicted by the sales of the week before (t = ' . number_format($c['responds_t'], 1)
+                    . '), as when a budget is raised after good weeks. The model then credits it with sales that'
+                    . ' would have come anyway, so its return is not read as an effect and no budget is moved to or'
+                    . ' from it. Hold its spend steady for a few weeks, or pause it in some weeks, to measure it.');
+            } elseif ($c['moves_r'] >= self::MOVES_WITH_R) {
+                $add('caution', 'tracks_sales', $channels[$j]['name'] . ' spend moves with sales week by week'
+                    . ' (r = ' . number_format($c['moves_r'], 2) . ')', 'Once trend and season are taken out, its'
+                    . ' spend and your sales still rise and fall together, so the weeks cannot say whether the spend'
+                    . ' moved the sales or a budget set by demand moved with them. If its budget goes up when demand'
+                    . ' is high (branded search often does), the model credits it with demand it did not create. No'
+                    . ' budget is moved to it on these figures; pause it in some weeks, or some regions, to measure it.');
+            }
         }
 
         return $out;

@@ -28,6 +28,12 @@ use Prosper202\Report\LocalTime;
  * made: neither it nor the adjustment that took it back is counted
  * (EVENT_NOT_VOIDED).
  *
+ * A customer whose refunds and chargebacks took back everything they paid,
+ * in each currency they paid in, is left out of the cohorts, revenue and all:
+ * they never kept anything, and counted as a customer who stayed until their
+ * last payment they read as retention that did not happen. makeup() counts
+ * them, so the report can say how many.
+ *
  * With a source dimension each row also carries the source of the customer's
  * first click, read at that click's latest visit; each dimension row is joined
  * from the click's own account (CLAUDE.md #27), so a click naming another
@@ -629,31 +635,133 @@ final class CohortMeasures
     }
 
     /**
-     * One row per paying customer of the account: first payment, the moment
-     * they were last active (both unix seconds) and their first click. Binds,
-     * in order: user (voids), user, now (payment cutoff), now, now, user, user.
-     * Read payments in customer order to avoid walking the account's full
-     * time index and sorting the ledger again for the customer groups.
+     * Who first paid in [$from, $to): `refunded`, the customers then
+     * refunded in full, whom every other read here leaves out; and of the
+     * others, `customers` and how many have no subscription
+     * (`without_subscription`), whose activity ends with their last payment.
+     *
+     * @return array{refunded: int, customers: int, without_subscription: int}
      */
-    private function paying(): string
+    public function makeup(int $userId, int $from, int $to, int $now): array
     {
-        return "SELECT c.customer_id, c.user_id, c.first_click_id, p.first_paid,
+        $stmt = $this->conn->prepareRead(
+            'SELECT COALESCE(SUM(cu.kept = 0), 0) AS refunded, COALESCE(SUM(cu.kept = 1), 0) AS customers,
+                    COALESCE(SUM(cu.kept = 1 AND cu.covered_until IS NULL), 0) AS without_subscription
+             FROM (' . $this->paying(null) . ') cu
+             WHERE cu.first_paid >= ? AND cu.first_paid < ?'
+        );
+        $this->conn->bind($stmt, 'iiiiiiiii', [$userId, $userId, $now, $now, $now, $userId, $userId, $from, $to]);
+        $rows = $this->conn->fetchAll($stmt);
+        if (count($rows) !== 1) {
+            throw new \UnexpectedValueException('Who first paid is not one row');
+        }
+
+        return [
+            'refunded' => self::count($rows[0]['refunded'], 'refunded customers'),
+            'customers' => self::count($rows[0]['customers'], 'customers'),
+            'without_subscription' => self::count($rows[0]['without_subscription'], 'customers without a subscription'),
+        ];
+    }
+
+    /**
+     * How far apart in calendar months, in the account's zone, the payments
+     * of each customer fall who pays without a subscription, before $to:
+     * months apart => how many times, one per pair of consecutive months a
+     * customer paid in. CohortReport::maturingMonths() reads it. Customers
+     * with a subscription are active through what it covers, so how often
+     * they pay says nothing about when they left.
+     *
+     * @return array<int, int>
+     */
+    public function paymentGaps(int $userId, string $timezone, int $to, int $now): array
+    {
+        $paid = LocalTime::datetimeSql('pr.occurred_at', $timezone, $now);
+        $stmt = $this->conn->prepareRead(
+            "SELECT g.gap, COUNT(*) AS pairs
+             FROM (
+                 SELECT FLOOR(pm.ym / 100) * 12 + MOD(pm.ym, 100)
+                        - LAG(FLOOR(pm.ym / 100) * 12 + MOD(pm.ym, 100))
+                            OVER (PARTITION BY pm.customer_id ORDER BY pm.ym) AS gap
+                 FROM (
+                     SELECT DISTINCT pr.customer_id, EXTRACT(YEAR_MONTH FROM $paid) AS ym
+                     FROM 202_revenue_events pr
+                     INNER JOIN 202_customers c ON c.customer_id = pr.customer_id AND c.user_id = pr.user_id
+                     LEFT JOIN (
+                         SELECT DISTINCT idempotency_key FROM 202_revenue_events
+                         WHERE user_id = ? AND idempotency_key LIKE 'void:conv:%'
+                     ) vd ON vd.idempotency_key = CASE
+                         WHEN pr.conv_id IS NOT NULL THEN CONCAT('void:conv:', pr.conv_id)
+                         WHEN pr.idempotency_key LIKE 'reinstate:conv:%'
+                             THEN CONCAT('void:', SUBSTRING(pr.idempotency_key, 11))
+                     END
+                     WHERE pr.user_id = ? AND pr.amount > 0 AND pr.event_type IN ('purchase', 'renewal', 'one_time')
+                       AND pr.occurred_at < ? AND c.merged_into_customer_id IS NULL AND vd.idempotency_key IS NULL
+                       AND NOT EXISTS (SELECT 1 FROM 202_subscriptions sb
+                           WHERE sb.user_id = pr.user_id AND sb.customer_id = pr.customer_id
+                             AND sb.status <> 'trialing')
+                 ) pm
+             ) g
+             WHERE g.gap IS NOT NULL
+             GROUP BY g.gap"
+        );
+        $this->conn->bind($stmt, 'iii', [$userId, $userId, $to]);
+        $gaps = [];
+        foreach ($this->conn->fetchAll($stmt) as $row) {
+            $gap = self::count($row['gap'], 'payment gap');
+            $gaps[$gap] = self::count($row['pairs'], 'payment pairs');
+        }
+
+        return $gaps;
+    }
+
+    /**
+     * One row per paying customer of the account: first payment, the moment
+     * they were last active (both unix seconds), their first click, when a
+     * subscription of theirs covers them to (null with none) and whether they
+     * kept anything they paid (`kept`); only those who did unless $kept is
+     * false (only those refunded in full) or null (both). Binds, in order:
+     * user (voids), user, now (event cutoff), now, now, user, user. Read
+     * events in customer order to avoid walking the account's full time
+     * index and sorting the ledger again for the customer groups.
+     *
+     * Refunded in full is per currency: what they paid in it, less the
+     * refunds and chargebacks in it, is nothing (half a cent or less) in
+     * every currency they paid in.
+     */
+    private function paying(?bool $kept = true): string
+    {
+        $pay = "pr.amount > 0 AND pr.event_type IN ('purchase', 'renewal', 'one_time')";
+        $which = $kept === null ? '' : ' AND p.kept = ' . ($kept ? '1' : '0');
+
+        return "SELECT c.customer_id, c.user_id, c.first_click_id, p.first_paid, p.kept, s.covered_until,
                        GREATEST(p.last_paid, COALESCE(s.covered_until, 0)) AS last_active
                 FROM 202_customers c
                 INNER JOIN (
-                    SELECT pr.customer_id, MIN(pr.occurred_at) AS first_paid, MAX(pr.occurred_at) AS last_paid
-                    FROM 202_revenue_events pr FORCE INDEX (user_customer_time)
-                    LEFT JOIN (
-                        SELECT DISTINCT idempotency_key FROM 202_revenue_events
-                        WHERE user_id = ? AND idempotency_key LIKE 'void:conv:%'
-                    ) vd ON vd.idempotency_key = CASE
-                        WHEN pr.conv_id IS NOT NULL THEN CONCAT('void:conv:', pr.conv_id)
-                        WHEN pr.idempotency_key LIKE 'reinstate:conv:%'
-                            THEN CONCAT('void:', SUBSTRING(pr.idempotency_key, 11))
-                    END
-                    WHERE pr.user_id = ? AND pr.occurred_at <= ? AND pr.amount > 0
-                      AND pr.event_type IN ('purchase', 'renewal', 'one_time') AND vd.idempotency_key IS NULL
-                    GROUP BY pr.customer_id
+                    SELECT pc.customer_id, MIN(pc.first_paid) AS first_paid, MAX(pc.last_paid) AS last_paid,
+                           MAX(pc.paid - pc.taken_back) > 0.005 AS kept
+                    FROM (
+                        SELECT pr.customer_id,
+                               MIN(CASE WHEN $pay THEN pr.occurred_at END) AS first_paid,
+                               MAX(CASE WHEN $pay THEN pr.occurred_at END) AS last_paid,
+                               SUM(CASE WHEN $pay THEN pr.amount ELSE 0 END) AS paid,
+                               SUM(CASE WHEN pr.event_type IN ('refund', 'chargeback') THEN -pr.amount ELSE 0 END)
+                                   AS taken_back
+                        FROM 202_revenue_events pr FORCE INDEX (user_customer_time)
+                        LEFT JOIN (
+                            SELECT DISTINCT idempotency_key FROM 202_revenue_events
+                            WHERE user_id = ? AND idempotency_key LIKE 'void:conv:%'
+                        ) vd ON vd.idempotency_key = CASE
+                            WHEN pr.conv_id IS NOT NULL THEN CONCAT('void:conv:', pr.conv_id)
+                            WHEN pr.idempotency_key LIKE 'reinstate:conv:%'
+                                THEN CONCAT('void:', SUBSTRING(pr.idempotency_key, 11))
+                        END
+                        WHERE pr.user_id = ? AND pr.occurred_at <= ?
+                          AND pr.event_type IN ('purchase', 'renewal', 'one_time', 'refund', 'chargeback')
+                          AND vd.idempotency_key IS NULL
+                        GROUP BY pr.customer_id, pr.currency
+                    ) pc
+                    GROUP BY pc.customer_id
+                    HAVING MIN(pc.first_paid) IS NOT NULL
                 ) p ON p.customer_id = c.customer_id
                 LEFT JOIN (
                     SELECT sb.customer_id,
@@ -664,7 +772,7 @@ final class CohortMeasures
                     WHERE sb.user_id = ? AND sb.status <> 'trialing'
                     GROUP BY sb.customer_id
                 ) s ON s.customer_id = c.customer_id
-                WHERE c.user_id = ? AND c.merged_into_customer_id IS NULL";
+                WHERE c.user_id = ? AND c.merged_into_customer_id IS NULL$which";
     }
 
     /**

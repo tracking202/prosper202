@@ -24,6 +24,10 @@ use Prosper202\Report\Bots\BotClickModel;
  * expected wildcards and IP list are the engine's excluded addresses put
  * through that rule (portWildcards()).
  *
+ * The small hours depart too: the engine reads the hour of the clock it is
+ * given, and the port the visitor's, in every zone of the click's country,
+ * so the engine is handed the port's answer as an hour.
+ *
  * Two more depart on purpose. The port offers an address for exclusion only
  * with BotClickModel::EXCLUDE_LIKELY likely clicks (these logs carry no bot
  * check, list or crawler flag, which lift that floor), so the engine's
@@ -202,7 +206,13 @@ final class BotClickModelParityTest extends TestCase
         }
         $cases = self::cases();
         $input = array_map(
-            static fn (array $c): array => ['rows' => $c[1], 'targets' => $c[2], 'cpc' => $c[3]],
+            // The engine reads the hour it is given; the port reads the
+            // visitor's (nightWhereClicked()), so the engine is handed the
+            // port's answer as an hour, 2 for night and 12 otherwise.
+            static fn (array $c): array => ['rows' => array_map(
+                static fn (array $r): array => $r + ['hour' => BotClickModel::nightWhereClicked($r['t'], $r['country']) ? 2 : 12],
+                $c[1]
+            ), 'targets' => $c[2], 'cpc' => $c[3]],
             $cases
         );
 
@@ -241,7 +251,7 @@ final class BotClickModelParityTest extends TestCase
             $noAddress = [];
             foreach ($rows as $r) {
                 $click = [
-                    't' => $r['t'], 'day' => gmdate('Y-m-d', $r['t']), 'hour' => (int) gmdate('G', $r['t']),
+                    't' => $r['t'], 'day' => gmdate('Y-m-d', $r['t']),
                     'country' => $r['country'], 'isp' => $r['isp'], 'place' => $r['place'], 'conv' => $r['conv'],
                     'cost' => $r['cost'] ?? 0.0, 'bot' => false, 'listed' => false, 'crawler' => false,
                     'clicked_out' => null,

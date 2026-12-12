@@ -689,6 +689,14 @@ the commands lack the word, not the capability. Measurements are in
 - **`StaticSqlSchemaTest`** prepares every static v3 statement on a real
   server. It is `@group integration` and drops and recreates tables: point
   `P202_TEST_DB_*` at a scratch database, never a live instance's.
+- **Run the tests as a user who cannot write `/`, never as root.** A
+  teardown runs after a skipped setUp, with its directory property still
+  `''`, and three V3 teardowns globbed `'' . '/{,.}[!.]*'` and unlinked the
+  top of the filesystem. What a glob matched is deleted through
+  `Tests\Support\ScratchFiles`, which reads `''` as nothing made and refuses
+  a directory outside the temp dir (`ScratchFilesOnlyDeleteInsideTheTempDirTest`).
+  A plant that disables a delete guard runs against a decoy, never a real
+  directory: planting this one against `tests/` deleted four tracked files.
 - **`git checkout <file>` restores from the index**, not your working copy.
   When planting a defect, back the file up to the scratchpad or stage first,
   and re-run the suite after restoring.

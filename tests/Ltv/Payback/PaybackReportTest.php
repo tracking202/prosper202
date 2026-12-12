@@ -429,6 +429,45 @@ final class PaybackReportTest extends TestCase
         self::assertContains($paid['total']['paid']['verdict'], PaybackReport::VERDICTS);
     }
 
+    public function testTwoPayingCustomersAndNoCancellationAreTooLittleToScale(): void
+    {
+        $report = self::report(
+            [['id' => 1, 'name' => 'Search', 'cost' => 200.0]],
+            [self::newRow(1, 2)],
+            [self::subs(1, 2, 100.0, 2, 0, 0)],
+            [self::move(1, 200.0, 0.0, 0.0, 0.0)]
+        );
+        $row = $report['rows'][0];
+        // The source is the whole account: its range rests on the account's
+        // own six months, not on them again as sixty months of the account's.
+        self::assertEqualsWithDelta(0.5, $row['measured']['churn_events'], 1e-12);
+        self::assertEqualsWithDelta(6.0, $row['measured']['churn_exposure'], 1e-12);
+        self::assertSame('low', $row['confidence']);
+        self::assertLessThan(1.0, $row['ltv_cac_low'], 'no cancellation in six months leaves a churn that loses money');
+        self::assertSame('unsure', $row['verdict'], 'it was scale');
+        self::assertSame('unsure', $report['total']['paid']['verdict']);
+    }
+
+    public function testASourcesRangeCountsAtMostThePriorMonthsOfTheRestOfTheAccount(): void
+    {
+        $report = self::report(
+            [['id' => 1, 'name' => 'Search', 'cost' => 6000.0], ['id' => 2, 'name' => 'Social', 'cost' => 900.0]],
+            [self::newRow(1, 30), self::newRow(2, 3)],
+            [self::subs(1, 40, 2000.0, 40, 0, 6), self::subs(2, 5, 1000.0, 5, 0, 0)],
+            [self::move(1, 10000.0, 300.0, 100.0, 200.0), self::move(2, 4000.0, 0.0, 0.0, 0.0)]
+        );
+        [$search, $social] = $report['rows'];
+        // Social's 15 months and none cancelled, with 60 of Search's 138 months and their share of its 6.
+        $weight = 60 / 138;
+        self::assertEqualsWithDelta(0.5 + 6 * $weight, $social['measured']['churn_events'], 1e-12);
+        self::assertEqualsWithDelta(15.0 + 60.0, $social['measured']['churn_exposure'], 1e-12);
+        // Search's 138 months and 6, with Social's 15 months whole.
+        self::assertEqualsWithDelta(6.5, $search['measured']['churn_events'], 1e-12);
+        self::assertEqualsWithDelta(153.0, $search['measured']['churn_exposure'], 1e-12);
+        self::assertEqualsWithDelta(6.5, $report['total']['measured']['churn_events'], 1e-12);
+        self::assertEqualsWithDelta(153.0, $report['total']['measured']['churn_exposure'], 1e-12);
+    }
+
     public function testNoCancellationYetIsAShortHistoryNotALifetimeOfTheWholeHorizon(): void
     {
         $report = self::report(

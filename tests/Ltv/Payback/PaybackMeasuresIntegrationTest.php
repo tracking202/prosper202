@@ -193,17 +193,32 @@ final class PaybackMeasuresIntegrationTest extends TestCase
                 current_period_end, canceled_at, created_at, updated_at) VALUES
             (30, 1, 4, 's30', 'USD', 'month', 1, 'trialing', 0, $in, $in, $in, NULL, $in, $in)");
         $measures = new PaybackMeasures(new Connection(self::$db));
-        $from = self::utc('2026-11-01 00:00');
-        $to = self::utc('2026-11-30 23:59');
         $row = static fn (?string $name, int $all, int $paying, int $trial): array
             => ['name' => $name, 'new_customers' => $all, 'new_paying' => $paying, 'new_on_trial' => $trial];
 
+        // The tracked customers clicked in October and were first seen in
+        // November: they are October's, when the spend on their clicks was.
+        // Customer 5, seen in September before their click, stays September's.
         self::assertSame([
             '20' => $row('Social', 2, 2, 0),
             // Customer 3's active subscription makes them paying though no
-            // revenue has been rolled up; customer 4 is not paying yet.
-            'none' => $row(null, 2, 1, 1),
-        ], self::byId($measures->newCustomers(1, 'ppc_network', $from, $to)));
+            // revenue has been rolled up.
+            'none' => $row(null, 1, 1, 0),
+        ], self::byId($measures->newCustomers(
+            1,
+            'ppc_network',
+            self::utc('2026-10-01 00:00'),
+            self::utc('2026-10-31 23:59')
+        )));
+        // November holds customer 4 alone, with no click, by when first seen: not paying yet.
+        self::assertSame([
+            'none' => $row(null, 1, 0, 1),
+        ], self::byId($measures->newCustomers(
+            1,
+            'ppc_network',
+            self::utc('2026-11-01 00:00'),
+            self::utc('2026-11-30 23:59')
+        )));
 
         self::assertSame([
             '10' => $row('Search', 1, 1, 0),
@@ -682,8 +697,9 @@ final class PaybackMeasuresIntegrationTest extends TestCase
             (1, 901, $click, 2, 1, 900), (1, 902, $click, 3, 1, 10)");
         try {
             $controller = new PaybackController(self::$db, 1);
+            // From October, when the customers' clicks were made.
             $params = ['by' => 'ppc_account', 'gross_margin_pct' => '80',
-                'time_from' => (string) self::utc('2026-11-01 00:00'),
+                'time_from' => (string) self::utc('2026-10-01 00:00'),
                 'time_to' => (string) self::utc('2026-11-30 23:59')];
             $now = self::utc('2026-12-15 12:00');
             $whole = $controller->payback($params, $now);

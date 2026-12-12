@@ -199,6 +199,6 @@ for ($i = 0; $i < AccountHealthController::CAMPAIGN_PAGES * ReportsController::B
     $campaigns[] = ['name' => "c$i", 'clicks' => 9, 'conversions' => 1, 'revenue' => 1.0];
 }
 $m = TrackedSales::apply($d, $keywords, $campaigns, static fn (string $s): string => $s);
-$answer = HealthCheck::answer($d, 'USD', 'account', ['keywords' => $m['keywords'], 'judged_on' => $m['judged_on']], TrackedSales::gapCheck($m, false, 'Google Ads'));
+$answer = HealthCheck::answer($d, 'USD', 'account', ['keywords' => $m['keywords'], 'judged_on' => $m['judged_on']], TrackedSales::gapCheck($m, 'Google Ads'));
 $out = json_encode(['data' => $answer], JSON_THROW_ON_ERROR);
 echo json_encode(['rows' => array_sum($d->read), 'longest' => array_reduce($d->keywords, static fn (int $m, object $k): int => max($m, strlen((string) $k->raw)), 0), 'checked' => $answer['checked'], 'seconds' => microtime(true) - $start, 'peak' => memory_get_peak_usage(), 'answer_bytes' => strlen($out)]), "\n";

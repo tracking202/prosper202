@@ -122,15 +122,39 @@ A run records `status`, `flagged_rows`, the window it read (`window_from`,
 
 | `status` | Meaning |
 | -------- | ------- |
-| `flagged` | Rows past an action point (`result.rows`, each with `action`: `cut` or `scale`) or a month off pace |
-| `clear` | The check ran and found nothing to act on |
+| `flagged` | Rows to cut or scale (`result.rows`, each with `action`: `cut`, `scale` or `watch`) or a month off pace |
+| `clear` | The check ran and found nothing to act on; `result.rows` may still list rows to `watch` |
 | `due` | A page check's time has come: `result` names the page and command |
 | `failed` | The check could not run; `result.reason` says so, and the server's error log has the detail. A scheduled run is tried again an hour later |
 | `unavailable` | Prosper202 does not do this check |
 
 A rows result carries the action points it used (`cut_at`, `scale_at`,
-`min_cost`, `min_conversions`), `rows_read` and `rows_kept`, and `complete`
-false when the report had more rows than it read. A stored result that can
+`min_cost`, `min_conversions`), `rows_read`, `rows_judged` (rows that spent
+`min_cost`), `rows_kept`, the counts `cut`, `scale` and `watch`, and
+`complete` false when the report had more rows than it read.
+
+Being past an action point is not enough to act on. A row on target that
+spent C at a target cost per conversion T expects C ÷ T conversions, and its
+count is Poisson: a $60 row at a $40 target has none 22% of the time. Each
+row past a point carries `chance_if_on_target`, how often a row exactly on
+target would look as far off (at most so many conversions for a cut, at
+least so many for a scale), and the rows are cut or scaled only where
+Benjamini-Hochberg across the rows judged keeps the share of calls that are
+chance under `false_call_rate` (0.1). A row past the cut point that is not
+yet called is listed with `action: watch`; one past the scale point that is
+not is left out. In `roas` mode income is counted in the check's average
+order value at twice the spread of a count, so one large order is not read
+as many sales; with no sale in the check to take an order value from, a row
+past the cut point is only watched and `chance_if_on_target` is `null`.
+
+Sales still to come are counted. `share_arrived` is the spend-weighted share
+of the window's eventual sales that the account's delay curve
+(`GET /reports/late-sales`, `curve_share_arrived`) says are in by now; days
+older than the curve's 60 days and windows ending more than 30 days ago
+count as whole (1). A row's `conversions_expected` is its conversions
+divided by it, and `cpa` and `roas` are judged on what is expected, so a
+window ending yesterday is not read as worse than it will be. Each row
+lists `conversions` as seen. A stored result that can
 no longer be read is answered with `result: null` and
 `result_unreadable: true`, never as an empty result.
 

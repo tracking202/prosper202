@@ -50,24 +50,39 @@ type accountHealthCheck struct {
 			TrafficSource struct {
 				Name string `json:"name"`
 			} `json:"traffic_source"`
+			PpcAccount *struct {
+				Name string `json:"name"`
+				From string `json:"from"`
+			} `json:"ppc_account"`
 			Keywords struct {
 				Matched         int  `json:"matched"`
 				InSeveralPlaces int  `json:"in_several_places"`
 				TooFewClicks    int  `json:"too_few_clicks"`
+				TooManyClicks   int  `json:"too_many_clicks"`
 				NotFound        int  `json:"not_found"`
 				Truncated       bool `json:"truncated"`
 			} `json:"keywords"`
+			Clicks struct {
+				Google     *json.Number `json:"google"`
+				Prosper202 *json.Number `json:"prosper202"`
+			} `json:"clicks"`
 			Campaigns struct {
 				ByUtm      int `json:"matched_by_utm_campaign"`
 				ByKeywords int `json:"matched_by_keywords"`
 				NotMatched int `json:"not_matched"`
 			} `json:"campaigns"`
 			Conversions struct {
-				Google *json.Number `json:"google"`
-				Used   *json.Number `json:"used"`
+				Google                 *json.Number `json:"google"`
+				Used                   *json.Number `json:"used"`
+				RevenueCurrency        string       `json:"revenue_currency"`
+				RevenueCurrencyMatches *bool        `json:"revenue_currency_matches"`
 			} `json:"conversions"`
 			Window struct {
-				SalesMayStillArrive bool `json:"sales_may_still_arrive"`
+				TimeZone            string       `json:"time_zone"`
+				TimeZoneFrom        string       `json:"time_zone_from"`
+				SalesArrivedShare   *json.Number `json:"sales_arrived_share"`
+				DelayBasis          string       `json:"delay_basis"`
+				SalesMayStillArrive bool         `json:"sales_may_still_arrive"`
 			} `json:"window"`
 		} `json:"tracked"`
 		FixList *string `json:"fix_list"`
@@ -112,12 +127,20 @@ func accountHealthBody(cmd *cobra.Command) (map[string]interface{}, error) {
 			return nil, validationError("--ppc-account-id needs --ppc-network-id, the traffic source the account belongs to").
 				WithHint("Find the source with `p202 ppc-account list`, then pass both.")
 		}
-		for _, w := range reportWindowFlags {
+		for _, w := range append(append([]string{}, reportWindowFlags...), "export_time_zone") {
 			if cmd.Flags().Changed(w) {
 				return nil, validationError("--%s applies with --ppc-network-id only: the dates Prosper202 reads that traffic source's sales for", healthFlag(w)).
 					WithHint("Name the traffic source the export's clicks were sent through with --ppc-network-id, or drop --%s.", healthFlag(w))
 			}
 		}
+	}
+	if cmd.Flags().Changed("export_time_zone") {
+		zone, _ := cmd.Flags().GetString("export_time_zone")
+		if cmd.Flags().Changed("period") {
+			return nil, validationError("--export-time-zone applies to dates, not to --period").
+				WithHint("Give --time-from and --time-to, or neither to use the export's dates.")
+		}
+		body["export_time_zone"] = zone
 	}
 	for _, w := range reportWindowFlags {
 		v, _ := cmd.Flags().GetString(w)
@@ -183,16 +206,26 @@ var reportAccountHealthCmd = &cobra.Command{
 		"checks judge spend on the sales Prosper202 tracked from that source, not on Google's conversion\n" +
 		"count: a keyword takes the sales of Prosper202's keyword of the same text, and a campaign those\n" +
 		"of the utm_campaign of the same name, or of its keywords when every one that spent was matched,\n" +
-		"each only where Prosper202 saw at least half of Google's clicks. The other checks keep Google's\n" +
-		"count, and one more compares the two.\n" +
-		"The dates are the export's own, or --time-from and --time-to (or --period). tracked in the\n" +
-		"answer says what was matched; each check's judged_on says whose count it used.\n\n" +
+		"each only where Prosper202 saw between half and one and a half times Google's clicks; a matched\n" +
+		"row is expected sales on the share of its clicks Prosper202 saw. The other checks keep Google's\n" +
+		"count, and one more compares the two counts, the two click totals, and how much of the dates'\n" +
+		"sales the source's click-to-sale delay expects in by now.\n" +
+		"The dates are the export's own, or --time-from and --time-to (or --period), read in\n" +
+		"--export-time-zone (the Google Ads account's zone) or else the Prosper202 account's. Without\n" +
+		"--ppc-account-id, the account the export's Account or Customer ID column names is read when it is\n" +
+		"one of the source's. tracked in the answer says what was matched; each check's judged_on says\n" +
+		"whose count it used.\n\n" +
+		"A keyword, search term or campaign that spent with no conversions is flagged only when that is\n" +
+		"more than chance at the rate of the others counted the same way (Benjamini-Hochberg, 5% false\n" +
+		"discovery rate across the rows tested); its money is its spend less what its sales are still\n" +
+		"likely to be worth.\n\n" +
 		"Nothing is stored and nothing is changed in Google Ads, and no AI model is asked: the checks are\n" +
 		"rules. The command exits 0 whatever was found. Needs a role with access_to_campaign_data; a\n" +
 		"read-only key may run it.",
 	Example: "  p202 report account-health --file account-export.csv\n" +
 		"  p202 report account-health --file export.tsv --ppc-network-id 3 --json\n" +
 		"  p202 report account-health --file export.csv --ppc-network-id 3 --time-from 2026-11-01 --time-to 2026-11-30\n" +
+		"  p202 report account-health --file export.csv --ppc-network-id 3 --export-time-zone America/Los_Angeles\n" +
 		"  pbpaste | p202 report account-health --file -",
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
@@ -263,11 +296,41 @@ func printAccountHealth(cmd *cobra.Command, data []byte) error {
 		if t.Conversions.Used != nil {
 			used = t.Conversions.Used.String()
 		}
-		_, _ = fmt.Fprintf(out, "Waste checks judged on %s's tracked sales: %s conversions in place of Google's %s; keywords %d matched, %d in several places, %d with under half of Google's clicks, %d not found; campaigns %d by utm_campaign, %d by keywords, %d not matched\n",
-			t.TrafficSource.Name, used, google, t.Keywords.Matched, t.Keywords.InSeveralPlaces, t.Keywords.TooFewClicks, t.Keywords.NotFound,
+		scope := t.TrafficSource.Name + ", every account"
+		if t.PpcAccount != nil {
+			scope = t.TrafficSource.Name + " > " + t.PpcAccount.Name
+			if t.PpcAccount.From == "export" {
+				scope += " (the account the export names)"
+			}
+		}
+		_, _ = fmt.Fprintf(out, "Waste checks judged on the tracked sales of %s: %s conversions in place of Google's %s; keywords %d matched, %d in several places, %d with under half of Google's clicks, %d with over one and a half times them, %d not found; campaigns %d by utm_campaign, %d by keywords, %d not matched\n",
+			scope, used, google, t.Keywords.Matched, t.Keywords.InSeveralPlaces, t.Keywords.TooFewClicks, t.Keywords.TooManyClicks, t.Keywords.NotFound,
 			t.Campaigns.ByUtm, t.Campaigns.ByKeywords, t.Campaigns.NotMatched)
+		if t.Clicks.Prosper202 != nil && t.Clicks.Google != nil {
+			zone := t.Window.TimeZone
+			if t.Window.TimeZoneFrom == "prosper202" {
+				zone += ", Prosper202's zone; pass --export-time-zone if the Google Ads account's differs"
+			}
+			_, _ = fmt.Fprintf(out, "Clicks over the dates (%s): Prosper202 %s, Google %s\n", zone, t.Clicks.Prosper202.String(), t.Clicks.Google.String())
+		}
+		if t.Conversions.RevenueCurrencyMatches != nil && !*t.Conversions.RevenueCurrencyMatches {
+			_, _ = fmt.Fprintf(out, "Prosper202's revenue is in %s, not %s: conversion value is Google's throughout\n", t.Conversions.RevenueCurrency, d.Currency)
+		}
 		if t.Window.SalesMayStillArrive {
-			_, _ = fmt.Fprintln(out, "The dates end within the last week, so sales from those days may still arrive")
+			share := "Some"
+			if t.Window.SalesArrivedShare != nil {
+				if f, err := t.Window.SalesArrivedShare.Float64(); err == nil {
+					share = fmt.Sprintf("About %.0f%%", f*100)
+				}
+			}
+			basis := "by the source's measured click-to-sale delay"
+			switch t.Window.DelayBasis {
+			case "preset":
+				basis = "by an assumed click-to-sale delay (too few sales measured)"
+			case "account":
+				basis = "by the click-to-sale delay of all of Prosper202's sales"
+			}
+			_, _ = fmt.Fprintf(out, "%s of the dates' sales are expected in by now, %s; the rest may still arrive\n", share, basis)
 		}
 		if t.Keywords.Truncated {
 			_, _ = fmt.Fprintln(out, "Prosper202's keyword report had more rows than were read; keywords past them keep Google's count")
@@ -289,5 +352,6 @@ func init() {
 	enumFlag(reportAccountHealthCmd, "period", newEnum(reportPeriods))
 	reportAccountHealthCmd.Flags().String("time_from", "", "With --ppc-network-id: "+timeFromHelp)
 	reportAccountHealthCmd.Flags().String("time_to", "", "With --ppc-network-id: "+timeToHelp)
+	reportAccountHealthCmd.Flags().String("export_time_zone", "", "With --ppc-network-id: the Google Ads account's time zone (America/New_York); the export's dates are read in it")
 	reportCmd.AddCommand(reportAccountHealthCmd)
 }

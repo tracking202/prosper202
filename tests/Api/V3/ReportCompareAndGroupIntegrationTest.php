@@ -234,8 +234,9 @@ final class ReportCompareAndGroupIntegrationTest extends TestCase
         $zone = new \DateTimeZone(self::ZONE);
         $at = static fn (string $t): int => (new \DateTimeImmutable($t, $zone))->getTimestamp();
         self::assertSame(
-            ['time_from' => $at('2026-03-07 00:00:00'), 'time_to' => $at('2026-03-11 23:59:59')],
-            $answer['window']
+            ['time_from' => $at('2026-03-07 00:00:00'), 'time_to' => $at('2026-03-11 23:59:59'), 'days' => 4.9583],
+            $answer['window'],
+            'five days, one of them 23 hours'
         );
         self::assertSame(
             $at('2026-03-02 00:00:00'),
@@ -243,6 +244,7 @@ final class ReportCompareAndGroupIntegrationTest extends TestCase
             'five whole days before, though one is 23 hours'
         );
         self::assertSame($at('2026-03-06 23:59:59'), $answer['previous']['time_to']);
+        self::assertSame(5.0, $answer['previous']['days']);
 
         $current = $this->reports()->summary(['time_from' => '2026-03-07', 'time_to' => '2026-03-11']);
         $previous = $this->reports()->summary(['time_from' => '2026-03-02', 'time_to' => '2026-03-06']);

@@ -33,10 +33,12 @@ var reportChannelMixCmd = &cobra.Command{
 		"each traffic source's spend, with spend carrying over into later weeks and levelling off as it\n" +
 		"grows, plus a trend and (from a year of weeks) a yearly season. For each traffic source it gives\n" +
 		"the sales its spend adds, through whichever clicks, beside the sales its own clicks\n" +
-		"are credited with; what $1 returns on average and what the next $1 returns; and the range in 8\n" +
-		"of 10 reruns of the model on resampled weeks. Then the one budget move the model can stand\n" +
-		"behind, if any: with --margin, a source whose next $1 clearly falls short of break-even or\n" +
-		"clearly clears it. Nothing is read from an ad platform.\n\n" +
+		"are credited with; what $1 returns on average and what the next $1 returns; and an 80% range\n" +
+		"from reruns of the model (on test weeks with a known answer, it held the true return about 8\n" +
+		"times in 10). Then the one budget move the model can stand behind, if any: with --margin, a\n" +
+		"source whose next $1 clearly falls short of break-even or clearly clears it. A source whose\n" +
+		"spend rises and falls with demand is given no budget: the weeks cannot tell its return from\n" +
+		"demand's. Nothing is read from an ad platform.\n\n" +
 		"The weeks are whole weeks (Monday to Sunday, in the account's timezone) back from this one, so\n" +
 		"it takes the report filters but no window and no --ppc-network-id: it splits sales across\n" +
 		"every traffic source. The table gives each source; --weekly lists each week's sales split into\n" +
@@ -239,6 +241,8 @@ var mixVerdicts = map[string]string{
 	"pays_back":        "pays back",
 	"below_break_even": "below break-even",
 	"near_break_even":  "near break-even",
+	"follows_demand":   "follows your sales",
+	"moves_with_sales": "moves with sales",
 }
 
 func (a channelMixAnswer) channelColumns() []string {

@@ -22,7 +22,10 @@ const priceTestLong = "The price test verdict: which price wins on revenue per v
 	"the most per visitor and the revenue per visitor given up by keeping it if it does not (expected loss),\n" +
 	"with refunds and --cost-per-sale taken off every sale. verdict.kind is clear (the pick is best with the\n" +
 	"confidence asked), safe (what it risks is under 1% of what it earns) or open, and verdict.summary says\n" +
-	"it in one sentence; an open test says how much more traffic should settle it (more).\n\n" +
+	"it in one sentence. No call is made before the test has run a week and its prices have 30 buyers each\n" +
+	"between them: verdict.held names the call it leans to. plan gives the visitors each price needs to\n" +
+	"find a --mde difference in revenue per visitor (default 10%), and the days that takes.\n" +
+	"prices_differ says whether the versions sell at different prices at all.\n\n" +
 	"Without --prices the report shows observed average sales only. For a verdict, state fixed prices, one\n" +
 	"per version the test sends visitors to, in order. --segment judges the biggest groups of the test's\n" +
 	"clicks by that breakdown at the same prices, and says where the pick differs. Counts are real clicks\n" +
@@ -35,6 +38,7 @@ func addPriceTestFlags(cmd *cobra.Command) {
 		f.Usage = strings.Replace(f.Usage, "(default all)", "(default real)", 1)
 	}
 	cmd.Flags().String("confidence", "", "How sure a clear verdict must be, a percent (default 95)")
+	cmd.Flags().String("mde", "", "Smallest difference in revenue per visitor worth finding, a percent (default 10)")
 	cmd.Flags().String("cost-per-sale", "", "What each sale costs you, in the account's currency (default 0)")
 	cmd.Flags().String("prices", "", "Each version's price, comma-separated in order (required for a winner)")
 	cmd.Flags().String("segment", "", "Also judge each group of: {values}")
@@ -53,6 +57,14 @@ func priceTestParams(cmd *cobra.Command) (map[string]string, error) {
 				WithHint("Pass a plain percent with at most two decimals, e.g. --confidence 90, 95 or 99.")
 		}
 		params["confidence"] = v
+	}
+	if v, _ := cmd.Flags().GetString("mde"); v != "" {
+		n, err := strconv.ParseFloat(v, 64)
+		if !splitTestPercentRe.MatchString(v) || err != nil || n <= 0 || n > 1000 {
+			return nil, validationError("--mde %q is not a percent above 0 and up to 1000", v).
+				WithHint("Pass a plain percent with at most two decimals, e.g. --mde 5 for a 5%% difference.")
+		}
+		params["mde"] = v
 	}
 	if v, _ := cmd.Flags().GetString("cost-per-sale"); v != "" {
 		if !priceTestAmountRe.MatchString(v) {
@@ -95,8 +107,8 @@ func newLandingPagePriceTestCmd(entity crudEntity) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "price-test <id>",
 		Short: "Read a landing page's split test as a price test: which price wins on revenue per visitor",
-		Long: "A landing page's split test (Setup > Landing Pages > Split test) whose variants sell at different\n" +
-			"prices, read from its clicks by the variant each visitor was shown (the click's C4), from\n" +
+		Long: "A landing page's split test (Setup > Landing Pages > Split test) whose variants each sell at\n" +
+			"their own price, read from its clicks by the variant each visitor was shown (the click's C4), from\n" +
 			"GET /landing-pages/{id}/price-test.\n\n" + priceTestLong + "\n\nNeeds a key with read scope on reports.",
 		Example: "  p202 landing-page price-test 12\n" +
 			"  p202 landing-page price-test 12 --period last30 --cost-per-sale 6\n" +
@@ -129,7 +141,7 @@ func newLandingPagePriceTestCmd(entity crudEntity) *cobra.Command {
 var rotatorPriceTestCmd = &cobra.Command{
 	Use:   "price-test <rotator_id> <rule_id>",
 	Short: "Read a rotator rule's split test as a price test: which price wins on revenue per visitor",
-	Long: "A rotator rule whose destinations sell at different prices, read from the clicks by the destination\n" +
+	Long: "A rotator rule whose destinations each sell at their own price, read from the clicks by the destination\n" +
 		"each one went to, from GET /rotators/{id}/rules/{ruleId}/price-test. `p202 rotator get <id>` lists\n" +
 		"the rules and their destinations.\n\n" + priceTestLong + "\n\nNeeds a key with read scope on reports.",
 	Example: "  p202 rotator price-test 3 7\n" +

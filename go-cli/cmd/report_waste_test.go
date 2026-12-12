@@ -50,10 +50,10 @@ func wasteServer(t *testing.T, advertise bool, respond func(path string, q url.V
 }
 
 const wasteBody = `{"data":[
- {"id":7,"name":"cheap flights","verdict":"waste","sure":99,"sure_over_target":99,"action":"cut","bid_adjust":null,"overspend":80,"total_cost":80,"total_leads":0,"est_cpa":null,"target_cpa":null,"extra":"x"},
- {"id":8,"name":"running shoes","verdict":"winner","sure":97,"sure_over_target":3,"action":null,"bid_adjust":null,"overspend":-40,"total_cost":60,"total_leads":4,"est_cpa":15,"target_cpa":25,"extra":"y"}],
+ {"id":7,"name":"cheap flights","verdict":"waste","sure":99,"sure_over_target":99,"action":"cut","bid_adjust":null,"overspend":71.2,"total_cost":80,"matured_cost":80,"total_leads":0,"est_cpa":310.5,"target_cpa":25,"extra":"x"},
+ {"id":8,"name":"running shoes","verdict":"winner","sure":97,"sure_over_target":3,"action":null,"bid_adjust":null,"overspend":0.4,"total_cost":60,"matured_cost":52.1,"total_leads":4,"est_cpa":15,"target_cpa":25,"extra":"y"}],
  "breakdown":"keyword",
- "totals":{"wasted":182.5,"wasted_rows":3,"cut":150,"bid_down":32.5,"watch":20,"watch_rows":1,"spend":242,"rows":5},
+ "totals":{"wasted":182.5,"wasted_rows":3,"cut":150,"bid_down":32.5,"watch":20,"watch_rows":1,"spend":242,"rows":5,"false_share":0.04},
  "model":{"mode":"roas"},
  "fixes":{"google":{"name":"Google Ads","lists":[{"title":"Negative keywords","where":"Tools › Shared library › Negative keyword lists","text":"[cheap flights]","count":1,"saves":80,"overlaps":false},
    {"title":"Bid changes","where":"Keywords","text":"cheap flights\t-50%","count":1,"saves":32.5,"overlaps":true}],"note":null},
@@ -108,8 +108,9 @@ func TestReportWasteTableSaysWhatIsWasted(t *testing.T) {
 	if !strings.Contains(stdout, "cheap flights") || strings.Contains(stdout, "extra") {
 		t.Errorf("table: the judging columns only:\n%s", stdout)
 	}
-	want := "Wasted: $182.50 of $242.00 spend, on 3 row(s) 90% sure or more (cuts $150.00, lower bids $32.50). " +
-		"Watching $20.00 on 1 row(s). 2 of 4 listed: --offset 2 reads on. Lists to paste: add --fixes"
+	want := "Wasted: $182.50 of $242.00 spend, on 3 row(s) (cuts $150.00, lower bids $32.50). " +
+		"Watching $20.00 on 1 row(s). About 4% of the rows called waste are expected to be within the target after all. " +
+		"2 of 4 listed: --offset 2 reads on. Lists to paste: add --fixes"
 	if !strings.Contains(stderr, want) {
 		t.Errorf("stderr = %q, want it to contain %q", stderr, want)
 	}
