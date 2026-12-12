@@ -8,6 +8,7 @@ use PHPUnit\Framework\TestCase;
 use Prosper202\Attribution\WebhookGuard;
 use Prosper202\Attribution\WebhookSender;
 use Prosper202\Destinations\ConversionFacts;
+use Prosper202\Destinations\Correction;
 use Prosper202\Destinations\DestinationInputException;
 use Prosper202\Destinations\GoogleAdsDestination;
 use Prosper202\Destinations\SendResult;
@@ -386,6 +387,18 @@ final class GoogleAdsDestinationTest extends TestCase
         $old = $this->ads()->send($this->settings(), self::credentials(), self::facts(clickTime: self::NOW - 91 * 86400), false, self::NOW);
         self::assertSame([false, false, null], [$old->delivered, $old->retry, $old->waitUntil]);
         self::assertStringContainsString('90 days', $old->reason);
+        self::assertSame([], $this->sent);
+    }
+
+    public function testACorrectionThatCouldGoOnlyPastTheAgeLimitFailsAtOnce(): void
+    {
+        $correction = static fn (int $saleTime, int $sentAt): Correction => new Correction(7, 6, 5, 30, 'ORD-1', ['gclid' => 'Cj0KCQ-gclid'], 'USD', 'America/New_York', $saleTime, $sentAt, '10.00', null, self::NOW - 60);
+        $late = $this->ads()->sendCorrection($this->settings(), self::credentials(), $correction(self::NOW - 53 * 86400 - 43200, self::NOW - 3600), self::NOW);
+        self::assertSame([false, false, null], [$late->delivered, $late->retry, $late->waitUntil], 'the 24-hour wait would end past 54 days');
+        self::assertStringContainsString('54 days', $late->reason);
+
+        $waits = $this->ads()->sendCorrection($this->settings(), self::credentials(), $correction(self::NOW - 50 * 86400, self::NOW - 3600), self::NOW);
+        self::assertSame([false, true, self::NOW - 3600 + GoogleAdsDestination::ADJUSTMENT_HOLD], [$waits->delivered, $waits->retry, $waits->waitUntil]);
         self::assertSame([], $this->sent);
     }
 

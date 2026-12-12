@@ -216,7 +216,10 @@ final class DestinationQueue
      * and holds the row's order (a conversion sent under its event id): the
      * worker sends the order's value then, or retracts it when nothing of it
      * counts. An order not yet sent needs none; its send reads the value as
-     * it is then.
+     * it is then. A destination that adds refunds up
+     * (CorrectingDestination::REFUND) is queued a refund that counts again
+     * when its correction was cancelled while it did not; one that went is
+     * left as it went.
      *
      * @param list<int> $convIds
      */
@@ -225,7 +228,7 @@ final class DestinationQueue
         $queued = 0;
         foreach (array_unique($convIds) as $convId) {
             // The order the row belongs to: a reversal's is its sale's.
-            $stmt = $this->conn->prepareWrite('SELECT r.click_id, r.user_id, s.conv_id AS sale_id, s.transaction_id FROM 202_conversion_logs r
+            $stmt = $this->conn->prepareWrite('SELECT r.click_id, r.user_id, r.reverses_conv_id, r.deleted, r.payable, r.click_payout, s.conv_id AS sale_id, s.transaction_id FROM 202_conversion_logs r
                 JOIN 202_conversion_logs s ON s.conv_id = COALESCE(r.reverses_conv_id, r.conv_id) AND s.user_id = r.user_id
                 WHERE r.conv_id = ?');
             $this->conn->bind($stmt, 'i', [(int) $convId]);
@@ -236,6 +239,9 @@ final class DestinationQueue
             $userId = (int) $row['user_id'];
             $clickId = (int) $row['click_id'];
             $eventId = DestinationEventId::of($this->conn, $userId, $clickId, (int) $row['sale_id'], isset($row['transaction_id']) ? (string) $row['transaction_id'] : null);
+            // Counted as prepareCorrection() counts a refund.
+            $refundCounts = $row['reverses_conv_id'] !== null && (int) $row['deleted'] === 0 && (int) $row['payable'] === 1
+                && -Amount::toUnits((string) $row['click_payout']) > 0;
             try {
                 $stmt = $this->conn->prepareWrite('SELECT d.destination_id, d.type FROM `' . TableRegistry::DESTINATIONS . "` d
                     WHERE d.user_id = ? AND d.enabled = 1 AND d.deleted_at IS NULL
@@ -251,14 +257,15 @@ final class DestinationQueue
             }
             $this->conn->bind($stmt, 'ii', [$userId, $clickId]);
             foreach ($this->conn->fetchAll($stmt) as $destination) {
-                if ($this->correctionStyle((string) $destination['type']) !== CorrectingDestination::RESTATE) {
+                $style = $this->correctionStyle((string) $destination['type']);
+                if ($style !== CorrectingDestination::RESTATE && !($style === CorrectingDestination::REFUND && $refundCounts)) {
                     continue;
                 }
                 // Only an order the platform holds: a new sale beside it goes at its own value when it is sent.
                 if ($this->sentUnderEventId((int) $destination['destination_id'], $userId, $clickId, 0, $eventId) === null) {
                     continue;
                 }
-                $queued += $this->queueCorrectionRow($userId, (int) $destination['destination_id'], (int) $convId, true, $now);
+                $queued += $this->queueCorrectionRow($userId, (int) $destination['destination_id'], (int) $convId, $style === CorrectingDestination::RESTATE, $now);
             }
         }
 

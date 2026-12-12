@@ -392,8 +392,9 @@ final class GoogleAdsDestination implements CorrectingDestination, AuthorisedDes
         if (self::clickType($correction->click) === 'wbraid') {
             return new SendResult(false, false, null, 'not sent: Google Ads takes no correction of a conversion it matched by wbraid', $summary);
         }
-        if ($now - $correction->saleTime > self::ADJUSTMENT_MAX_AGE) {
-            return new SendResult(false, false, null, 'not sent: the sale is more than 54 days old, and Google Ads takes no correction of an older conversion', $summary);
+        // Judged when it could go: a correction that must wait out the hold past the limit never can.
+        if (max($now, $correction->sentAt + self::ADJUSTMENT_HOLD) - $correction->saleTime > self::ADJUSTMENT_MAX_AGE) {
+            return new SendResult(false, false, null, 'not sent: the sale is more than 54 days old by the time Google Ads would take a correction, and it takes none of an older conversion', $summary);
         }
         if ($now < $correction->sentAt + self::ADJUSTMENT_HOLD) {
             return new SendResult(false, true, null, 'waiting: Google Ads takes a correction 24 hours after the conversion was sent', $summary, waitUntil: $correction->sentAt + self::ADJUSTMENT_HOLD);

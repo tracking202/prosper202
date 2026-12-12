@@ -466,7 +466,8 @@ final class MysqlConversionLedger
      * the worker's failure state: the change may be what fixes the row.
      *
      * A change of what counts ('counted_state') also tells the ad platforms
-     * that hold the sale and restate it (DestinationQueue::queueRestatements()).
+     * that hold the sale: a restatement, or a refund that counts again
+     * (DestinationQueue::queueRestatements()).
      *
      * @param list<int> $convIds
      */
