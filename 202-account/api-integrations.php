@@ -1307,6 +1307,7 @@ template_top('API Integrations');
 	// Connected is lpo_status; whether the optimizer gets events is its
 	// webhook's status. A read that fails is said as such, never "Connected".
 	$lpo_webhook = null;
+	$lpo_snippet = null;
 	if ($lpo_connected) {
 		try {
 			$lpo_webhook = \Prosper202\Lpo\PairingWebhook::state(
@@ -1316,6 +1317,16 @@ template_top('API Integrations');
 			);
 		} catch (Throwable $lpo_status_error) {
 			error_log('lpo card: the pairing webhook could not be read: ' . $lpo_status_error->getMessage());
+		}
+		try {
+			$lpo_snippet = \Prosper202\Lpo\SiteSnippet::forPairing(
+				new \Prosper202\Ltv\MysqlWebhookRepository(new \Prosper202\Database\Connection($db)),
+				(int) $_SESSION['user_id'],
+				(string) ($user_row['lpo_bridge_config'] ?? ''),
+				$lpo_site_key
+			);
+		} catch (Throwable $lpo_snippet_error) {
+			error_log('lpo card: the snippet could not be built: ' . $lpo_snippet_error->getMessage());
 		}
 	}
 	[$lpo_problem_kind, $lpo_problem] = $lpo_connected
@@ -1352,7 +1363,13 @@ template_top('API Integrations');
 					<?php if ($lpo_problem !== '') {
 						echo p202_flash($lpo_problem_kind, $lpo_problem);
 					} ?>
-					<?php echo $endpoint('Site key', $lpo_site_key); ?>
+					<?php if ($lpo_snippet !== null) { ?>
+						<?php echo $endpoint('Snippet for your landing pages', $lpo_snippet); ?>
+					<?php } else { ?>
+						<p class="mb-3">The snippet for your landing pages could not be built from this install's pairing. Copy it from <a href="<?php echo $e($lpo_saas_base); ?>/api/customers/sites" target="_blank" rel="noopener">Sites</a> in the optimizer, or disconnect and connect again.</p>
+					<?php } ?>
+					<p class="mb-3"><span class="text-secondary">Site key:</span>
+						<span data-saved-secret><?php echo $e(SavedSecret::hint($lpo_site_key)); ?></span></p>
 					<div class="p202-toolbar">
 						<?php if ($lpo_revive) { ?>
 							<a href="<?php echo $e($base . 'tracking202/analyze/ltv.php?view=settings'); ?>"

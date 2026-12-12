@@ -17182,8 +17182,10 @@ paths:
                               read whose key counts, the gates let the CLI through, and this is licensed.
                           sponsored_ads:
                             type: string
-                            enum: [show_all, hide_login, hide_all]
-                            description: Personal Settings' ad setting.
+                            enum: [show_all, hide_all]
+                            description: >-
+                              Personal Settings' ad setting, for the offers panel. The sign-in page's ad
+                              is the install's setting (Account › Settings, paid licences only).
                       install:
                         type: object
                         properties:
@@ -30141,7 +30143,13 @@ components:
             listed, and are refused here, as are the parameters a postback
             already reads.
         user_pref_cloak_referer: {type: string, enum: [origin, never]}
-        user_pref_ad_settings: {type: string, enum: [show_all, hide_login, hide_all]}
+        user_pref_ad_settings:
+          type: string
+          enum: [show_all, hide_all]
+          description: >-
+            Whether the offers panel shows. hide_login was removed in 1.9.81 and is
+            refused (422) naming the setting that replaces it: an admin of a paid
+            install hides the sign-in page's ad on Account › Settings › Sign-in page ad.
         user_account_currency:
           type: string
           description: >-
