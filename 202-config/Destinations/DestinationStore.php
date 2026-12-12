@@ -151,6 +151,17 @@ final class DestinationStore
             $settings = self::decode((string) $row['settings']);
             $storedSettings = $settings;
             $credentials = null;
+            if (array_key_exists('optimize', $patch)) {
+                // The strategy alone (setStrategy()): the stored settings, read under this lock, keep the rest.
+                if (array_key_exists('settings', $patch) || ($patch['optimize'] !== null && !is_array($patch['optimize']))) {
+                    throw new DestinationInputException('optimize', 'optimize is an object, set apart from settings.');
+                }
+                unset($settings['optimize']);
+                if ($patch['optimize'] !== null) {
+                    $settings['optimize'] = $patch['optimize'];
+                }
+                $patch['settings'] = $settings;
+            }
             if (array_key_exists('settings', $patch) || array_key_exists('credentials', $patch)) {
                 // A null is refused below, never read as "keep" (CLAUDE.md #4).
                 $settings = array_key_exists('settings', $patch) ? $patch['settings'] : $settings;
@@ -193,6 +204,20 @@ final class DestinationStore
         });
 
         return $updated ? $this->get($userId, $destinationId) : null;
+    }
+
+    /**
+     * Set a ChatGPT Ads destination's optimization strategy ($optimize, as
+     * StrategySettings::validate() takes it; null takes it off) and keep its
+     * other settings as stored, read under the update's row lock. Null when
+     * the account has no such destination.
+     *
+     * @param array<string, mixed>|null $optimize
+     * @return array<string, mixed>|null
+     */
+    public function setStrategy(int $userId, int $destinationId, ?array $optimize, int $now): ?array
+    {
+        return $this->update($userId, $destinationId, ['optimize' => $optimize], $now);
     }
 
     /** Soft delete; what it had queued and not sent is cancelled. Whether there was one. */

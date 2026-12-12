@@ -421,6 +421,29 @@ final class DestinationQueue
     }
 
     /**
+     * A ChatGPT Ads destination of the account loaded as a send loads it, for
+     * the strategy's reads; null when the account has no such destination.
+     *
+     * @return array<string, mixed>|null
+     * @throws DestinationInputException when the destination is of another type or cannot be read
+     */
+    public function forStrategy(int $userId, int $destinationId): ?array
+    {
+        $d = $this->destination($userId, $destinationId);
+        if ($d === null) {
+            return null;
+        }
+        if (is_string($d)) {
+            throw new DestinationInputException('destination', $d);
+        }
+        if (!$d['adapter'] instanceof OpenAiAdsDestination) {
+            throw new DestinationInputException('destination', 'The optimization strategy is for a ChatGPT Ads destination; this one sends to ' . $d['type'] . '.');
+        }
+
+        return $d;
+    }
+
+    /**
      * Put rows that ended failed or withheld back in the queue with all their
      * tries: one ($deliveryId), or the destination's of $status made in the
      * last RESEND_DAYS, at most RESEND_BATCH a call. The send's checks run
