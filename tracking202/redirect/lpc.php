@@ -58,6 +58,24 @@ $redirect_site_url = \Prosper202\Click\PurLinkDestination::choose(
 // The visitor's click, by its cookie, read exactly (ClickId): anything else
 // is no click, as no cookie was.
 $lpcClickId = \Prosper202\Click\ClickId::parse(getCookie202('tracking202subid'));
+// No cookie: the visitor id lp.php found the click by (LandingPageVisitorClick).
+if ($lpcClickId === null && \Prosper202\Identity\RequestSignals::landingPageId($_GET) !== null) {
+    p202ApplyOwnerPrivacy($tracker_row['user_id']);
+    try {
+        $lpcClickId = \Prosper202\Click\LandingPageVisitorClick::find(
+            \Prosper202\Repository\LookupRepositoryFactory::connection($db),
+            $tracker_row,
+            $_GET,
+            $_SERVER,
+            !trackingEnabled(),
+            time()
+        );
+    } catch (\Throwable $lpcVisitorReadError) {
+        // The visitor goes on to the offer, as with no cookie; the miss is logged.
+        error_log('p202 landing page ' . $landingId . ': its visitor\'s click could not be read: '
+            . \Prosper202\Click\PageUpdate::failureText($lpcVisitorReadError));
+    }
+}
 $mysql['click_id'] = $lpcClickId === null ? '' : (string) $lpcClickId;
 
 $redirect_site_url = replaceTrackerPlaceholders(
