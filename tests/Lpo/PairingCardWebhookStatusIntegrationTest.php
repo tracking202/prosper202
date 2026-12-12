@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Lpo;
 
 use PHPUnit\Framework\TestCase;
+use Prosper202\Lpo\SiteSnippet;
 use Tests\Support\ScratchFiles;
 
 /**
@@ -29,6 +30,10 @@ final class PairingCardWebhookStatusIntegrationTest extends TestCase
     private const OTHER = 990971;
     private const HOOK = 97012;
     private const THEIR_HOOK = 97013;
+    private const SITE_KEY = 'p202_cardTestKey0123456789abcdefWXYZ';
+    private const SNIPPET = '<script async src="https://lpo.example/b.js" data-site="'
+        . self::SITE_KEY . '"></script>';
+    private const NO_SNIPPET = 'The snippet for your landing pages could not be built from this install\'s pairing.';
 
     private const NOT_RECEIVING = 'The optimizer is not receiving events: its webhook (#' . self::HOOK . ')';
     private const PAIR_AGAIN = 'Disconnect, then connect again to pair a new one.';
@@ -133,6 +138,27 @@ final class PairingCardWebhookStatusIntegrationTest extends TestCase
         self::assertStringNotContainsString('ltv.php?view=settings', $card);
     }
 
+    public function testTheCardOffersTheSnippetAndShowsTheKeyOnlyInsideIt(): void
+    {
+        self::hook('active');
+        $card = self::decoded(self::card());
+        self::assertStringContainsString('<pre class="p202-code__value">' . self::SNIPPET . '</pre>', $card);
+        self::assertStringContainsString('data-p202-copy="' . self::SNIPPET . '"', $card);
+        self::assertStringContainsString('<span data-saved-secret>Saved, ends in WXYZ</span>', $card);
+        self::assertStringNotContainsString(self::SITE_KEY, str_replace(self::SNIPPET, '', $card));
+        self::assertStringNotContainsString(self::NO_SNIPPET, $card);
+    }
+
+    public function testAWebhookAddressForAnotherKeyBuildsNoSnippet(): void
+    {
+        self::hook('active', 'https://lpo.example/v1/hooks/p202?site=p202_someOtherKey0123456789');
+        $card = self::decoded(self::card());
+        self::assertStringContainsString(self::NO_SNIPPET, $card);
+        self::assertStringContainsString('Saved, ends in WXYZ', $card);
+        self::assertStringNotContainsString(self::SITE_KEY, $card);
+        self::assertStringNotContainsString('b.js', $card);
+    }
+
     public function testADeadWebhookSaysTheOptimizerGetsNothingAndWhereToReviveIt(): void
     {
         self::hook('dead');
@@ -161,6 +187,8 @@ final class PairingCardWebhookStatusIntegrationTest extends TestCase
             self::decoded($card)
         );
         self::assertStringNotContainsString('ltv.php?view=settings', $card, 'nothing there to revive');
+        self::assertStringContainsString(self::NO_SNIPPET, self::decoded($card));
+        self::assertStringNotContainsString(self::SITE_KEY, self::decoded($card));
     }
 
     public function testAnotherAccountsWebhookUnderThePairedIdIsNoWebhookOfThisAccount(): void
@@ -211,6 +239,7 @@ final class PairingCardWebhookStatusIntegrationTest extends TestCase
         }
         self::assertStringContainsString('p202-pill p202-pill--warn">Status unknown<', $card);
         self::assertStringNotContainsString('>Connected<', $card);
+        self::assertStringNotContainsString(self::SITE_KEY, self::decoded($card), 'no snippet from an unread webhook');
         self::assertStringContainsString(
             'The status of the optimizer\'s webhook could not be read just now, so whether it receives events'
                 . ' cannot be told. Reload the page to try again.',
@@ -226,11 +255,12 @@ final class PairingCardWebhookStatusIntegrationTest extends TestCase
         self::assertStringNotContainsString('p202-flash', $card);
     }
 
-    private static function hook(string $status): void
+    private static function hook(string $status, ?string $url = null): void
     {
         $t = time();
         self::row('202_ltv_webhooks', [
-            'webhook_id' => self::HOOK, 'user_id' => self::USER, 'webhook_url' => 'https://lpo.example/hook',
+            'webhook_id' => self::HOOK, 'user_id' => self::USER,
+            'webhook_url' => $url ?? 'https://lpo.example' . SiteSnippet::HOOK_PATH . self::SITE_KEY,
             'webhook_secret' => 'secret', 'subscribed_events' => '', 'status' => $status,
             'created_at' => $t, 'updated_at' => $t,
         ]);
@@ -238,8 +268,8 @@ final class PairingCardWebhookStatusIntegrationTest extends TestCase
 
     private static function pair(string $bridgeConfig): void
     {
-        self::q("UPDATE 202_users_pref SET lpo_status = 'active', lpo_site_key = 'site-key', lpo_bridge_config = "
-            . self::str($bridgeConfig) . ' WHERE user_id = ' . self::USER);
+        self::q("UPDATE 202_users_pref SET lpo_status = 'active', lpo_site_key = "
+            . self::str(self::SITE_KEY) . ', lpo_bridge_config = ' . self::str($bridgeConfig) . ' WHERE user_id = ' . self::USER);
     }
 
     /** The Landing Page Optimizer card as the page draws it, from its <section> to its end. */

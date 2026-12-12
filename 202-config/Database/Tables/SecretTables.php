@@ -36,6 +36,7 @@ final class SecretTables
             self::geoipRefresh(),
             self::licenceAnswers(),
             self::egressProxy(),
+            self::signInPage(),
             self::integrationSecrets(),
             self::integrationSecretEvents(),
         ];
@@ -62,6 +63,27 @@ final class SecretTables
                 PRIMARY KEY (`proxy_id`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci
               COMMENT='The egress proxy outbound requests go through, and its credentials'"
+        );
+    }
+
+    /**
+     * The sign-in page's settings (Prosper202\User\SignInPageAd), set on
+     * Account › Settings. One row, page_id 1: whether the page's ad is
+     * hidden, which a paid licence only honours. No secret, but the
+     * install's, as the egress proxy is. From 1.9.81, added by its rung.
+     */
+    public static function signInPage(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::SIGN_IN_PAGE,
+            "CREATE TABLE IF NOT EXISTS `" . TableRegistry::SIGN_IN_PAGE . "` (
+                `page_id` tinyint(3) unsigned NOT NULL,
+                `hide_ad` tinyint(1) unsigned NOT NULL DEFAULT '0',
+                `updated_at` int(10) unsigned DEFAULT NULL,
+                `updated_by` int(10) unsigned DEFAULT NULL,
+                PRIMARY KEY (`page_id`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci
+              COMMENT='The sign-in page settings: whether a paid install hides its ad'"
         );
     }
 

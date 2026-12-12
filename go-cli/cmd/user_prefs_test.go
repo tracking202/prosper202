@@ -135,6 +135,25 @@ func TestUserPrefsUpdateRefusesAChoiceTheServerDoesNotOfferBeforeAnyRequest(t *t
 	}
 }
 
+// hide_login hid nothing (the sign-in page has no signed-in user) and was
+// removed in 1.9.81: refused before any request, naming its replacement.
+func TestUserPrefsUpdateRefusesHideLoginNamingTheInstallSetting(t *testing.T) {
+	_, seen := goalServer(t, 200, `{"data":{}}`)
+	_, _, err := executeCommand("user", "prefs", "update", "1", "--user-pref-ad-settings", "hide_login")
+	if err == nil || !strings.Contains(err.Error(), "show_all, hide_all") {
+		t.Fatalf("err = %v, want the two choices listed", err)
+	}
+	if got := exitCodeForError(err); got != exitCodeForError(validationError("x")) {
+		t.Errorf("exit code = %d, want the validation one", got)
+	}
+	if hint := hintFor(err); !strings.Contains(hint, "Account › Settings › Sign-in page ad") || !strings.Contains(hint, "paid") {
+		t.Errorf("hint = %q, want the paid install setting named", hint)
+	}
+	if len(*seen) != 0 {
+		t.Errorf("requests = %+v", *seen)
+	}
+}
+
 // The server answers a secret only as {"stored": <bool>}; a table names that
 // state, and JSON keeps the API's own shape.
 const prefsWithStoredSecrets = `{"data":{"user_id":1,"user_pref_limit":50,"user_tracking_domain":"t.example",` +

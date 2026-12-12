@@ -20,8 +20,12 @@ final class MeController
 {
     use StatementHelpers;
 
-    /** The values Personal Settings offers (PreferenceRules); the pages show ads for anything but hide_all. */
-    private const AD_SETTINGS = ['show_all', 'hide_login', 'hide_all'];
+    /**
+     * The values Personal Settings offers (PreferenceRules); the pages show
+     * ads for anything but hide_all. The sign-in page's ad is the install's
+     * setting (SignInPageAd), not this.
+     */
+    private const AD_SETTINGS = ['show_all', 'hide_all'];
 
     public function __construct(
         private readonly \mysqli $db,
