@@ -134,10 +134,10 @@ final class PostbackAuthHomeNoticeTest extends TestCase
         $html = p202_postback_auth_off_notice(PostbackAuthMode::OFF, self::ready(1250, 37), self::BASE, $at, true);
         $text = (string) preg_replace('/\s+/', ' ', html_entity_decode(strip_tags($html)));
         self::assertStringContainsString('data-postback-switch-held="1"', $html);
-        self::assertStringContainsString('Requiring it was due on ' . date('M j, Y', $at) . ' and is on hold, because some of your senders still post without it', $text);
+        self::assertStringContainsString('Requiring it was due on ' . date('M j, Y', $at) . ' and is on hold, because some of your senders may still post without it', $text);
         self::assertStringContainsString('37 of the 1,250 that arrived in the last 7 days came without it', $text);
         self::assertStringContainsString('give each sender its URL from Setup › Postback / Pixel.', $text);
-        self::assertStringContainsString('once 7 days pass with none arriving without it', $text);
+        self::assertStringContainsString('once the Inbound Log holds 7 full days with none arriving without it', $text);
         self::assertStringNotContainsString('they will need it', $text, 'no date ahead is promised');
     }
 

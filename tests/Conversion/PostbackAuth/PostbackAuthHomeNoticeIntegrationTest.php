@@ -140,7 +140,7 @@ final class PostbackAuthHomeNoticeIntegrationTest extends TestCase
         self::q('UPDATE 202_postback_auth SET token_required_from = ' . (time() - 86400) . ' WHERE user_id = ' . self::A);
         $held = $this->notice();
         self::assertStringContainsString('data-postback-switch-held="1"', $held);
-        self::assertStringContainsString('is on hold, because some of your senders still post without it', $held);
+        self::assertStringContainsString('is on hold, because some of your senders may still post without it', $held);
         self::assertStringContainsString('1 of the 1 that arrived in the last 7 days came without it', $held);
         self::assertStringContainsString('give each sender its URL from Setup › Postback / Pixel.', $held);
 

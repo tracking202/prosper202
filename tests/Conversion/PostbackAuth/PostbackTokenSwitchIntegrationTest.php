@@ -10,6 +10,7 @@ use Prosper202\Conversion\PostbackAuth\PostbackAuthGate;
 use Prosper202\Conversion\PostbackAuth\PostbackAuthMode;
 use Prosper202\Conversion\PostbackAuth\PostbackAuthStore;
 use Prosper202\Database\Connection;
+use Prosper202\InboundLog\InboundLog;
 
 /**
  * The switch the 1.9.81 rung dates for an account left at off (6MNT): off
@@ -196,6 +197,35 @@ final class PostbackTokenSwitchIntegrationTest extends TestCase
         self::assertSame('token_required_since_switch', $gate->check(self::A, 'gpb', 'subid=1', $later + 1)?->reason);
     }
 
+    public function testTheSwitchStaysHeldWhileThePrunedLogCannotVouchForTheWindow(): void
+    {
+        self::leftOff(self::A);
+        self::assertTrue(self::rung(self::NOW));
+        $from = self::NOW + PostbackAuthStore::SWITCH_DAYS * 86400;
+        $user = self::A;
+        // A quiet sender's tokenless postback, then a busy offer's tokened ones.
+        self::recorded('none', $from - 2 * 86400, 1);
+        self::recorded('token', $from - 86400, InboundLog::KEEP_PER_ACCOUNT);
+        self::assertGreaterThan(0, (new InboundLog(self::$db))->prune());
+        $left = self::$db->query(
+            "SELECT COUNT(*) FROM 202_inbound_log WHERE user_id = $user AND auth = 'none'"
+        );
+        self::assertSame('0', (string) $left->fetch_row()[0], 'pruned away');
+
+        $held = self::store()->requirement($user, $from);
+        self::assertSame(PostbackAuthMode::OFF, $held->mode, 'log too short: held');
+        self::assertTrue($held->switchHeld($from));
+        self::assertSame('off', self::storedMode());
+
+        // Kept requests reaching back the whole window, none tokenless: required.
+        $before = $from - PostbackAuthStore::HOLD_WINDOW_DAYS * 86400 - 1;
+        self::q("UPDATE 202_inbound_log SET received_at = $before"
+            . " WHERE user_id = $user ORDER BY inbound_id LIMIT 1");
+        $later = $from + PostbackAuthStore::RECHECK_SECONDS;
+        $switched = self::store()->requirement($user, $later);
+        self::assertSame(PostbackAuthMode::TOKEN, $switched->mode);
+    }
+
     public function testRequestsRefusedAfterTheSwitchDoNotUndoIt(): void
     {
         self::leftOff(self::A);
@@ -297,6 +327,16 @@ final class PostbackTokenSwitchIntegrationTest extends TestCase
     {
         $entry = new \Prosper202\InboundLog\Entry('gpb', 'GET', 200, 'unknown_click', 'x', self::A, null, null, null, [], $auth);
         self::assertTrue((new \Prosper202\InboundLog\InboundLog(self::$db))->append($entry, $at));
+    }
+
+    /** $count recorded (backed) postbacks of account A at $at, presenting $auth. */
+    private static function recorded(string $auth, int $at, int $count): void
+    {
+        $auth = self::$db->real_escape_string($auth);
+        $row = '(' . self::A . ", $at, 'gpb', 'GET', 200, 'recorded', 1, '[]', '$auth')";
+        self::q('INSERT INTO 202_inbound_log (user_id, received_at, endpoint, method,'
+            . ' http_status, outcome, accepted, fields, auth) VALUES '
+            . implode(', ', array_fill(0, $count, $row)));
     }
 
     /** The 1.9.81 rung's step, on the scratch database (_upgrade_query() reads the global $db). */

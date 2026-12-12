@@ -38,7 +38,8 @@ use Prosper202\OfflineConversion\StoredRow;
  * ahead for an account it finds at `off`. Once the date has come, a read
  * checks at most once per RECHECK_SECONDS (switch_checked_at) whether any
  * postback or pixel of the last HOLD_WINDOW_DAYS came without the token. If
- * one did, the switch is held and the account stays at `off`; if none did,
+ * one did, or the Inbound Log's prune has dropped part of that window, the
+ * switch is held and the account stays at `off`; if none did,
  * `token` is stored, with token_required_from now the moment it became
  * required, and later refusals cannot undo it. Choosing a mode (setMode())
  * clears the date, so an owner who chooses Not required keeps it. Before the
@@ -357,8 +358,9 @@ final class PostbackAuthStore
 
     /**
      * $row after the switch was looked at, when it is due and has not been
-     * looked at in RECHECK_SECONDS: `token` stored when no postback or pixel
-     * of the last HOLD_WINDOW_DAYS came without the token, else held (only
+     * looked at in RECHECK_SECONDS: `token` stored when the Inbound Log holds
+     * the whole of the last HOLD_WINDOW_DAYS and no postback or pixel of it
+     * came without the token, else held (only
      * switch_checked_at written). A write that finds the row changed (an
      * owner choosing meanwhile) changes nothing. A failed look leaves the
      * account at off, as stored, and is logged: refusing every postback over
@@ -400,7 +402,14 @@ final class PostbackAuthStore
         return $this->row($userId, false);
     }
 
-    /** Whether any postback or pixel of the account since $since came without the token (or with a wrong one). */
+    /**
+     * Whether a postback or pixel of the account since $since may have come
+     * without the token (or with a wrong one): one the Inbound Log kept did,
+     * or the log's prune has dropped requests of that window, any of which
+     * could have been one. A busy account whose log is shorter than the
+     * window stays held: refusing a sender nobody can show has stopped loses
+     * its conversions, and off is what the account had.
+     */
     private function tokenlessSince(int $userId, int $since): bool
     {
         $stmt = $this->conn->prepareWrite(
@@ -408,8 +417,13 @@ final class PostbackAuthStore
             . " AND endpoint IN ('" . implode("', '", \Prosper202\InboundLog\InboundLog::POSTBACK_ENDPOINTS) . "') LIMIT 1"
         );
         $this->conn->bind($stmt, 'ii', [$userId, $since]);
+        if ($this->conn->fetchOne($stmt) !== null) {
+            return true;
+        }
+        $buckets = $this->conn->prepareWrite(PostbackAuthReadiness::COVERAGE_SQL);
+        $this->conn->bind($buckets, 'i', [$userId]);
 
-        return $this->conn->fetchOne($stmt) !== null;
+        return PostbackAuthReadiness::coverageOf($this->conn->fetchAll($buckets), $since) > $since;
     }
 
     /** @param array<string, mixed> $row */

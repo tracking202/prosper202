@@ -148,8 +148,9 @@ function p202_postback_auth_off_notice(PostbackAuthMode $mode, ?array $ready, st
         . ' choose Not required in Account › API integrations.';
     if ($held && $switchAt !== null) {
         $switch = ' Requiring it was due on ' . date('M j, Y', $switchAt) . ' and is on hold, because some of your'
-            . ' senders still post without it: requiring it now would refuse their conversions. It will be required'
-            . ' once ' . PostbackAuthStore::HOLD_WINDOW_DAYS . ' days pass with none arriving without it. To keep'
+            . ' senders may still post without it: requiring it now could refuse their conversions. It will be required'
+            . ' once the Inbound Log holds ' . PostbackAuthStore::HOLD_WINDOW_DAYS . ' full days with none arriving'
+            . ' without it. To keep'
             . ' accepting them without it, choose Not required in Account › API integrations.';
     }
 

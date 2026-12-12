@@ -1062,10 +1062,10 @@ template_top('API Integrations');
 					<?php if ($pbAuth->switchHeld($pbNow)) { ?>
 						<div class="alert alert-warning" role="status" id="postback-auth-switch" data-postback-switch="<?php echo (int) $pbAuth->switchAhead(); ?>" data-postback-switch-held="1">
 							<strong><?php echo $e('Requiring the token was due on ' . date('M j, Y', (int) $pbAuth->switchAhead()) . ' and is on hold.'); ?></strong>
-							Some of your senders still post without it (listed below), and requiring it now would refuse their
-							conversions. Give each its URL from Setup › Postback / Pixel; the token will be required once
-							<?php echo (int) \Prosper202\Conversion\PostbackAuth\PostbackAuthStore::HOLD_WINDOW_DAYS; ?> days pass with none
-							arriving without it. To require it now, or to keep accepting them without it (<strong>Not required</strong>),
+							Some of your senders may still post without it (listed below), and requiring it now could refuse their
+							conversions. Give each its URL from Setup › Postback / Pixel; the token will be required once the Inbound
+							Log holds <?php echo (int) \Prosper202\Conversion\PostbackAuth\PostbackAuthStore::HOLD_WINDOW_DAYS; ?> full days
+							with none arriving without it. To require it now, or to keep accepting them without it (<strong>Not required</strong>),
 							choose below and save.</div>
 					<?php } elseif ($pbAuth->switchAhead() !== null) { ?>
 						<div class="alert alert-warning" role="status" id="postback-auth-switch" data-postback-switch="<?php echo (int) $pbAuth->switchAhead(); ?>">

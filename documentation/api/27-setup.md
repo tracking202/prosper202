@@ -373,7 +373,10 @@ On that date the switch takes effect only if none of the last 7 days'
 postbacks and pixels came without the token (or with a wrong one). If some
 did, it is **held**: the account stays at `off`, Home says the switch is on
 hold because senders still post without the token, with the count, and it is
-looked at again every hour; it takes effect once 7 days pass with none. Once
+looked at again every hour; it takes effect once 7 days pass with none. An
+account so busy that its Inbound Log (the newest 5,000 requests) holds less
+than 7 days stays held, since the log cannot show that no sender still posts
+without the token; require the token yourself once its senders carry it. Once
 it takes effect the account is in `token` mode for good (requests refused
 afterwards do not undo it), `token_required_from` becomes the moment it did,
 a request with neither the token nor a signature is refused, and its Inbound
