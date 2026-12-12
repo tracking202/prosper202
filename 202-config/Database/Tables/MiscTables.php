@@ -68,6 +68,8 @@ final class MiscTables
             self::dniNetworks(),
             // Slack notices waiting to be sent
             self::slackNotices(),
+            // The address lists AI assistants' operators publish
+            self::assistantRanges(),
             // Bot202 Facebook Pixel tables
             self::bot202FacebookPixelAssistant(),
             self::bot202FacebookPixelContentType(),
@@ -108,6 +110,32 @@ final class MiscTables
                 KEY `user_id` (`user_id`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci
               COMMENT='Slack notices waiting to be posted to the account''s webhook'"
+        );
+    }
+
+    /**
+     * The address list each AI assistant's operator publishes for its agent
+     * (Prosper202\Click\AssistantSources), one row per operator, as the
+     * hourly cron job last fetched it (Prosper202\Click\AssistantRangeRefresh):
+     * prefixes is a JSON list of address/length, NULL until a fetch has
+     * succeeded; a failed fetch keeps the list and records attempted_at and
+     * failure. A click naming an assistant is checked against its row
+     * (Prosper202\Click\AssistantClaim). From 1.9.81, added by its rung.
+     */
+    public static function assistantRanges(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::ASSISTANT_RANGES,
+            "CREATE TABLE IF NOT EXISTS `" . TableRegistry::ASSISTANT_RANGES . "` (
+                `operator` varchar(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                `prefixes` mediumtext DEFAULT NULL,
+                `creation_time` varchar(64) DEFAULT NULL,
+                `fetched_at` int(10) unsigned NOT NULL DEFAULT '0',
+                `attempted_at` int(10) unsigned NOT NULL DEFAULT '0',
+                `failure` varchar(255) DEFAULT NULL,
+                PRIMARY KEY (`operator`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci
+              COMMENT='Address lists AI assistants'' operators publish, as last fetched'"
         );
     }
 
