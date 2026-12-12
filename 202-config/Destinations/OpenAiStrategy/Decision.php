@@ -18,6 +18,7 @@ final class Decision
         'below_min_value' => 'below the minimum order value',
         'below_min_profit' => 'below the minimum profit',
         'no_margin' => 'no margin is known to work out its profit',
+        'other_currency' => 'recorded in a currency other than the account\'s, so not compared with the minimums',
     ];
 
     /**

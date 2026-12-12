@@ -280,7 +280,8 @@ ChatGPT Ads destination that sends only the sales you would pay to get again:
 - **New customers only** (on by default). A customer's later sales do not
   count; a sale whose customer is unknown is counted as new, and the preview
   says how many there were.
-- **Minimum value or profit**, if you set one.
+- **Minimum value or profit**, if you set one. It is in the account's currency,
+  so a sale recorded in another currency does not count while a minimum is set.
 - **Value sent**: revenue, or profit (revenue less refunds, times the margin
   you give, else the campaign's, then the account's).
 

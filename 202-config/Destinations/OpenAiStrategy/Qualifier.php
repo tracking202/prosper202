@@ -7,6 +7,7 @@ namespace Prosper202\Destinations\OpenAiStrategy;
 use Prosper202\Attribution\CountedAmount;
 use Prosper202\Bids\CampaignEconomics;
 use Prosper202\Conversion\Ledger\Amount;
+use Prosper202\Conversion\Ledger\RowCurrency;
 use Prosper202\Database\Connection;
 use Prosper202\Destinations\OpenAiAdsDestination;
 use Prosper202\Ltv\Payback\PaybackMargin;
@@ -29,6 +30,8 @@ final class Qualifier
     private array $campaignMargins = [];
     /** @var array<int, ?float> the account's Payback margin, by account */
     private array $accountMargins = [];
+    /** @var array<int, string> the account's currency, by account (RowCurrency::UNKNOWN without one) */
+    private array $accountCurrencies = [];
 
     public function __construct(private readonly Connection $conn)
     {
@@ -36,8 +39,8 @@ final class Qualifier
 
     /**
      * The decision for a conversion row (conv_id, campaign_id, conv_time,
-     * click_payout, payable, deleted, superseded_reason, reverses_conv_id,
-     * customer_id) under strategy $strategy of a destination with $settings.
+     * click_payout, currency, payable, deleted, superseded_reason,
+     * reverses_conv_id, customer_id) under strategy $strategy of a destination with $settings.
      *
      * @param array<string, mixed> $settings
      * @param array<string, mixed> $strategy StrategySettings' shape
@@ -72,7 +75,11 @@ final class Qualifier
         }
         $profit = $margin === null ? null : (int) round($net * $margin / 100);
         // An event that carries no amount (a booking, a lead) is not judged by the money rules.
-        if ($gross > 0) {
+        $thresholds = is_string($strategy['min_value'] ?? null) || is_string($strategy['min_profit'] ?? null);
+        if ($gross > 0 && $thresholds && !$this->inAccountCurrency($userId, $conv)) {
+            // The minimums are in the account's currency; a sale recorded in another is not compared with them.
+            $reasons[] = 'other_currency';
+        } elseif ($gross > 0) {
             if (is_string($strategy['min_value'] ?? null) && $net < Amount::toUnits($strategy['min_value'])) {
                 $reasons[] = 'below_min_value';
             }
@@ -121,6 +128,26 @@ final class Qualifier
         }
 
         return $this->accountMargins[$userId] !== null ? [$this->accountMargins[$userId], 'account'] : [null, null];
+    }
+
+    /**
+     * Whether the row's recorded currency is the account's; false when either
+     * is not known, so a minimum is never compared across currencies.
+     *
+     * @param array<string, mixed> $conv
+     */
+    private function inAccountCurrency(int $userId, array $conv): bool
+    {
+        if (!array_key_exists('currency', $conv)) {
+            throw new \InvalidArgumentException('a conversion row judged against a minimum needs its currency');
+        }
+        $row = RowCurrency::read($conv['currency']);
+        if (!array_key_exists($userId, $this->accountCurrencies)) {
+            $this->accountCurrencies[$userId] = RowCurrency::ofAccount($this->conn, $userId);
+        }
+        $account = $this->accountCurrencies[$userId];
+
+        return $row !== RowCurrency::UNKNOWN && $account !== RowCurrency::UNKNOWN && $row === $account;
     }
 
     /**

@@ -145,6 +145,27 @@ final class OpenAiStrategyIntegrationTest extends TestCase
         self::assertCount(4, array_unique([$first, $repeat, $small, $refunded]));
     }
 
+    public function testASaleInAnotherCurrencyIsNotComparedWithTheMinimums(): void
+    {
+        $store = $this->store();
+        $dest = $this->destination($store, ['enabled' => true, 'hold_days' => 0, 'min_value' => '10.00']);
+        $plain = $this->destination($store, ['enabled' => true, 'hold_days' => 0]);
+        $this->sale(110, 'ORD-USD', '40.00', 21);
+        $eur = $this->sale(111, 'ORD-EUR', '40.00', 22);
+        self::fixture("UPDATE 202_conversion_logs SET currency='EUR' WHERE conv_id=$eur");
+
+        $out = $this->queue($store)->sendDue(20, 5, time() + 120);
+        self::assertSame(4, $out['sent'], json_encode([$out, self::deliveries($dest), self::deliveries($plain)]));
+        $types = [];
+        foreach ($this->bodies as $body) {
+            $event = $body['events'][0];
+            $types[$event['id']][] = [$event['type'], $event['data']['currency'] ?? null];
+        }
+        self::assertSame([['order_created', 'USD'], ['order_created', 'USD']], $types['ORD-USD']);
+        self::assertContains(['custom', 'EUR'], $types['ORD-EUR'], 'a 40 EUR sale is not judged against a 10.00 USD minimum');
+        self::assertContains(['order_created', 'EUR'], $types['ORD-EUR'], 'with no minimum, the currency decides nothing');
+    }
+
     public function testWithheldSalesAreNotSentWhenOthersIsWithhold(): void
     {
         $store = $this->store();
