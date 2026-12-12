@@ -5947,6 +5947,8 @@ class UPGRADE
                 // expert defaults, and each change of them (Prosper202\Learning).
                 \Prosper202\Database\Tables\MiscTables::learnedSettings(),
                 \Prosper202\Database\Tables\MiscTables::learnedSettingHistory(),
+                // Signed updates of the bundled media buyer skills (Prosper202\Skills).
+                \Prosper202\Database\Tables\MiscTables::skillUpdates(),
             ]) && $moved_ok;
             if ($step_ok) {
                 // Redirector criterion values the API stored untrimmed before

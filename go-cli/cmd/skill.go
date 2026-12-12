@@ -17,15 +17,16 @@ import (
 )
 
 // Media buyer skills: instructions an AI assistant follows to audit an ad
-// account, review a week, clean up search terms or check creatives for
-// fatigue, reading the figures itself with the report tools. The server
-// writes each one for the settings given (reports/skills); `skill install`
-// puts them where Claude Code finds them.
+// account, review a week, clean up search terms, check creatives for fatigue
+// or run ChatGPT Ads, reading the figures itself with the report tools. The
+// server writes each one for the settings given (reports/skills); `skill
+// install` puts them where Claude Code finds them. A skill with a version
+// can be replaced by a signed update between releases (`skill updates`).
 
 var skillCmd = &cobra.Command{
 	Use:     "skill",
 	Aliases: []string{"skills"},
-	Short:   "Media buyer skills for an AI assistant: audit, weekly review, search terms, creative fatigue",
+	Short:   "Media buyer skills for an AI assistant: audit, weekly review, search terms, creatives, ChatGPT Ads",
 	Long: "Each skill is a SKILL.md that tells an AI assistant how to do one media buying job with\n" +
 		"Prosper202's report tools. It holds your settings, never a figure from your data: the\n" +
 		"assistant reads those itself, through its own connection's access.\n\n" +
@@ -33,7 +34,8 @@ var skillCmd = &cobra.Command{
 		"  p202 skill show ad-account-audit --business store --target 3\n" +
 		"  p202 skill install --business leads --target 40      # into ~/.claude/skills\n" +
 		"  p202 skill install weekly-performance-review --project\n" +
-		"  p202 skill check ./my-skill                           # exits 1 listing any problems",
+		"  p202 skill check ./my-skill                           # exits 1 listing any problems\n" +
+		"  p202 skill updates                                    # signed updates in use",
 }
 
 // skillIDPattern is a skill's name, which is also its folder: install
@@ -51,6 +53,7 @@ func registerSkillSettingFlags(cmd *cobra.Command) {
 	cmd.Flags().String("late-days", "", "Days a conversion can arrive after its click; the latest days are read as incomplete (0-90, default 3)")
 	cmd.Flags().String("week-start", "", "First day of the account's week")
 	enumFlag(cmd, "week-start", newEnum([]string{"mon", "sun"}, enumFoldCase()))
+	cmd.Flags().Bool("bundled", false, "The skills as this release shipped them, not a signed update")
 }
 
 // skillSettingParams sends only the settings given: the server's defaults
@@ -66,6 +69,9 @@ func skillSettingParams(cmd *cobra.Command) map[string]string {
 			}
 			params[strings.ReplaceAll(name, "-", "_")] = v
 		}
+	}
+	if bundled, _ := cmd.Flags().GetBool("bundled"); bundled {
+		params["source"] = "bundled"
 	}
 	return params
 }
@@ -110,16 +116,12 @@ var skillShowCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		data, err := c.Get("reports/skills/"+args[0], skillSettingParams(cmd))
+		data, skill, err := fetchSkill(c, args[0], skillSettingParams(cmd))
 		if err != nil {
 			return err
 		}
 		if !markdown {
 			return render(data)
-		}
-		skill, err := decodeSkill(data, args[0])
-		if err != nil {
-			return err
 		}
 		fmt.Print(skill.Markdown)
 		return nil
@@ -127,8 +129,91 @@ var skillShowCmd = &cobra.Command{
 }
 
 type skillAnswer struct {
-	ID       string `json:"id"`
-	Markdown string `json:"skill_md"`
+	ID       string   `json:"id"`
+	Markdown string   `json:"skill_md"`
+	Source   string   `json:"source"`
+	Version  string   `json:"version"`
+	Tools    []string `json:"tools"`
+	Proposes []string `json:"proposes"`
+}
+
+// skillGetter is the one call fetchSkill makes (api.Client in use).
+type skillGetter interface {
+	Get(path string, params map[string]string) ([]byte, error)
+}
+
+// fetchSkill reads one skill. A signed update can name a tool this CLI's
+// connector does not have yet (an update written for a newer release); the
+// skill as shipped is then fetched instead, and a note says why.
+func fetchSkill(c skillGetter, id string, params map[string]string) ([]byte, skillAnswer, error) {
+	data, err := c.Get("reports/skills/"+id, params)
+	if err != nil {
+		return nil, skillAnswer{}, err
+	}
+	skill, err := decodeSkill(data, id)
+	if err != nil {
+		return nil, skillAnswer{}, err
+	}
+	if skill.Source != "update" {
+		return data, skill, nil
+	}
+	missing, err := skillToolsMissing(skill)
+	if err != nil || len(missing) == 0 {
+		return data, skill, err
+	}
+	bundled := map[string]string{"source": "bundled"}
+	for k, v := range params {
+		if k != "source" {
+			bundled[k] = v
+		}
+	}
+	data, err = c.Get("reports/skills/"+id, bundled)
+	if err != nil {
+		return nil, skillAnswer{}, err
+	}
+	shipped, err := decodeSkill(data, id)
+	if err != nil {
+		return nil, skillAnswer{}, err
+	}
+	if !jsonOutput && !ndjsonOutput && !quietOutput {
+		fmt.Fprintf(os.Stderr, "Note: the update of %s (version %s) calls %s, which this CLI's connector lacks, so the skill as the server's release shipped it is used. Upgrade the CLI to use the update.\n",
+			id, skill.Version, strings.Join(missing, ", "))
+	}
+	return data, shipped, nil
+}
+
+// skillToolsMissing lists the tools a skill calls or proposes that this
+// CLI's connector does not offer.
+func skillToolsMissing(skill skillAnswer) ([]string, error) {
+	known, err := connectorToolNames()
+	if err != nil {
+		return nil, err
+	}
+	var missing []string
+	for _, name := range append(append([]string{}, skill.Tools...), skill.Proposes...) {
+		if !known[name] {
+			missing = append(missing, name)
+		}
+	}
+	return missing, nil
+}
+
+// connectorToolNames is every tool `p202 mcp` can offer: the catalogue and
+// the tools get_more_tools finds.
+func connectorToolNames() (map[string]bool, error) {
+	cat, err := buildMCPCatalog(rootCmd, false, false)
+	if err != nil {
+		return nil, fmt.Errorf("listing the connector's tools: %w", err)
+	}
+	deferred, err := buildMCPDeferredTools(rootCmd, false, false)
+	if err != nil {
+		return nil, fmt.Errorf("listing the connector's tools: %w", err)
+	}
+	names := map[string]bool{}
+	for _, t := range append(cat.Tools, deferred...) {
+		names[t.Name] = true
+	}
+	return names, nil
 }
 
 // decodeSkill reads a GET reports/skills/{id} answer, which must be the
@@ -232,11 +317,7 @@ var skillInstallCmd = &cobra.Command{
 			if _, seen := texts[id]; seen {
 				continue
 			}
-			data, err := c.Get("reports/skills/"+id, params)
-			if err != nil {
-				return err
-			}
-			skill, err := decodeSkill(data, id)
+			_, skill, err := fetchSkill(c, id, params)
 			if err != nil {
 				return err
 			}
@@ -344,7 +425,65 @@ var skillCheckCmd = &cobra.Command{
 	},
 }
 
+var skillUpdatesCmd = &cobra.Command{
+	Use:   "updates [skill]",
+	Short: "Signed skill updates: list, check now, or set auto, pinned or off",
+	Long: "A skill with a version (chatgpt-ads) can be replaced between releases by an update signed\n" +
+		"with a key this release trusts. The server checks once a day, verifies each update when it\n" +
+		"installs it and again each time it serves it, and serves the skill as shipped when one fails.\n\n" +
+		"  p202 skill updates                          # each skill's mode, versions and any problem\n" +
+		"  p202 skill updates --check                  # check now (admins)\n" +
+		"  p202 skill updates chatgpt-ads --mode pinned   # auto, pinned (keep, fetch nothing) or off (admins)",
+	Args: cobra.MaximumNArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		check, _ := cmd.Flags().GetBool("check")
+		mode := cmd.Flags().Lookup("mode").Changed
+		skill := ""
+		if len(args) == 1 {
+			if err := checkSkillID(args[0]); err != nil {
+				return err
+			}
+			skill = args[0]
+		}
+		switch {
+		case check && mode:
+			return validationError("--check and --mode are two separate requests").
+				WithHint("Run `p202 skill updates --check`, then `p202 skill updates <skill> --mode <mode>`.")
+		case mode && skill == "":
+			return validationError("--mode needs the skill it is for").
+				WithHint("Run `p202 skill updates chatgpt-ads --mode pinned`; `p202 skill updates` lists the skills that take updates.")
+		case skill != "" && !check && !mode:
+			return validationError("a skill was named with neither --check nor --mode").
+				WithHint("Add --check to check that skill now, or --mode auto|pinned|off to set its updates.")
+		}
+		c, err := api.NewFromConfig()
+		if err != nil {
+			return err
+		}
+		var data []byte
+		switch {
+		case check:
+			body := map[string]interface{}{}
+			if skill != "" {
+				body["skill"] = skill
+			}
+			data, err = c.Post("reports/skills/updates/check", body)
+		case mode:
+			data, err = c.Patch("reports/skills/updates/"+skill, map[string]interface{}{"mode": enumValue(cmd, "mode")})
+		default:
+			data, err = c.Get("reports/skills/updates", nil)
+		}
+		if err != nil {
+			return err
+		}
+		return render(data)
+	},
+}
+
 func init() {
+	skillUpdatesCmd.Flags().Bool("check", false, "Check for updates now: every skill in auto mode, or the skill named")
+	skillUpdatesCmd.Flags().String("mode", "", "Set the named skill's updates")
+	enumFlag(skillUpdatesCmd, "mode", newEnum([]string{"auto", "pinned", "off"}, enumFoldCase()))
 	registerSkillSettingFlags(skillListCmd)
 	registerSkillSettingFlags(skillShowCmd)
 	skillShowCmd.Flags().Bool("markdown", false, "Print the SKILL.md alone")
@@ -353,6 +492,6 @@ func init() {
 	skillInstallCmd.Flags().Bool("project", false, "Install into .claude/skills in the current folder")
 	skillInstallCmd.Flags().Bool("force", false, "Replace a SKILL.md that is there with other text")
 	skillCheckCmd.Flags().String("folder", "", "The name of the folder the SKILL.md will go in, which its name must match (default: the folder given)")
-	skillCmd.AddCommand(skillListCmd, skillShowCmd, skillInstallCmd, skillCheckCmd)
+	skillCmd.AddCommand(skillListCmd, skillShowCmd, skillInstallCmd, skillCheckCmd, skillUpdatesCmd)
 	rootCmd.AddCommand(skillCmd)
 }

@@ -323,6 +323,11 @@ function RunHourlyCronJob()
         // recorded, as the download above is, since it asks another host.
         RefreshExchangeRates();
 
+        // Signed updates of the media buyer skills that take them, each
+        // checked once a day; nothing is fetched while this release trusts
+        // no signing key. After the hour is recorded: an outbound fetch.
+        CheckSkillUpdates();
+
         // The learning jobs, after the hour is recorded and last: each holds
         // an account's history in memory, and one that ended the process
         // would otherwise have the next minute's run take the whole tier
@@ -359,6 +364,25 @@ function RefreshExchangeRates(): void
         }
     } catch (\Throwable $e) {
         error_log('Exchange rate refresh failed: ' . $e->getMessage());
+    }
+}
+
+/**
+ * Fetch and verify updates of the skills that take them
+ * (Prosper202\Skills\SkillUpdates::check()), each at most once a day. A
+ * failure is recorded on the skill's row, or logged, and the tier goes on.
+ */
+function CheckSkillUpdates(): void
+{
+    try {
+        $updates = \Prosper202\Skills\SkillUpdates::forInstall(new \Prosper202\Database\Connection(getDatabaseConnection()));
+        foreach ($updates->check(time(), null, true) as $result) {
+            if ($result['result'] === 'installed') {
+                echo 'Skill update: ' . $result['skill'] . ' ' . ($result['version'] ?? '') . ' installed<br>';
+            }
+        }
+    } catch (\Throwable $e) {
+        error_log('Skill update check failed: ' . $e->getMessage());
     }
 }
 

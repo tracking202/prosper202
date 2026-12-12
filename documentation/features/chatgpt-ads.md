@@ -309,7 +309,9 @@ changes nothing:
   with a verdict (making money, losing, warning, not sure yet) and the spend it
   would take to know. OpenAI does not say which context hint matched, so keep
   one theme of hints to an ad group if you want to know which theme works.
-- **goal_counts**: goal events per campaign, against what OpenAI's bidding needs.
+- **goal_counts**: the goal events Prosper202 sent beside the goal conversions
+  OpenAI reported. They differ by design (OpenAI counts by the date of the ad's
+  click, in its own window); a gap of more than about a quarter is worth a look.
 - **attribution**: last click beside a multi-touch model for each traffic source.
 
 ### Change ad groups from here

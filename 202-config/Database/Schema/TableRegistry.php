@@ -241,6 +241,9 @@ final class TableRegistry
     // defaults (Prosper202\Learning), and each change of them
     public const string LEARNED_SETTINGS = '202_learned_settings';
     public const string LEARNED_SETTING_HISTORY = '202_learned_setting_history';
+    // Signed updates of the media buyer skills that ship with the app
+    // (Prosper202\Skills\SkillUpdateStore), one row per skill
+    public const string SKILL_UPDATES = '202_skill_updates';
 
     // App measurement (AppTables): the registry both platforms share, and
     // the Apple signal source's postbacks and SKAN encodings

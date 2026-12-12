@@ -31,7 +31,7 @@ var destinationStrategyCmd = &cobra.Command{
 	Long: "Reads the strategy (on or off) against your own data: which of the last --days of sales would go as the\n" +
 		"goal and why the others would not (preview), a target cost per goal from breakeven and customer value with\n" +
 		"how sure it is (target; it says when there are too few sales), clicks, sales and spend by ad group and by\n" +
-		"p202_theme (ad_groups), goal events per campaign (goal_counts), and last click beside multi-touch\n" +
+		"p202_theme (ad_groups), goal events sent beside those OpenAI counted (goal_counts), and last click beside multi-touch\n" +
 		"(attribution). Nothing is changed or sent.\n\n" +
 		"  p202 destination strategy 3\n" +
 		"  p202 destination strategy 3 --parts target --breakeven 40",
