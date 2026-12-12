@@ -86,6 +86,7 @@ final class DestinationStore
         $adapter = $this->type($type);
         $name = self::name($name);
         [$settings, $credentials] = $this->settings($userId, $adapter, $settings, $credentials);
+        $settings = self::strategySince($adapter, null, $settings, $now);
         $id = $this->atomically(function () use ($userId, $type, $name, $settings, $credentials, $now): int {
             $count = $this->conn->prepareWrite('SELECT COUNT(*) AS n FROM `' . TableRegistry::DESTINATIONS . '` WHERE user_id = ? AND deleted_at IS NULL FOR UPDATE');
             $this->conn->bind($count, 'i', [$userId]);
@@ -148,6 +149,7 @@ final class DestinationStore
                 $enabled = $patch['enabled'];
             }
             $settings = self::decode((string) $row['settings']);
+            $storedSettings = $settings;
             $credentials = null;
             if (array_key_exists('settings', $patch) || array_key_exists('credentials', $patch)) {
                 // A null is refused below, never read as "keep" (CLAUDE.md #4).
@@ -169,6 +171,7 @@ final class DestinationStore
                     $given += array_intersect_key($stored, array_flip($adapter->credentialKeys()));
                 }
                 [$settings, $credentials] = $this->settings($userId, $adapter, $settings, $given);
+                $settings = self::strategySince($adapter, $storedSettings, $settings, $now);
                 if ($credentials !== null && $adapter instanceof AuthorisedDestination && $stored !== []) {
                     // Typed credentials never carry the grant; it stays while it is the same client's.
                     $credentials = $adapter->keptOnReplace($stored, $credentials);
@@ -544,6 +547,29 @@ final class DestinationStore
         } catch (\JsonException | \RuntimeException) {
             return null;
         }
+    }
+
+    /**
+     * The ChatGPT Ads optimization strategy's `since`: kept while the
+     * strategy stays on, set when it is switched on (StrategySettings::withSince()).
+     *
+     * @param array<string, mixed>|null $stored
+     * @param array<string, mixed> $settings
+     * @return array<string, mixed>
+     */
+    private static function strategySince(DestinationType $adapter, ?array $stored, array $settings, int $now): array
+    {
+        if (!$adapter instanceof OpenAiAdsDestination) {
+            return $settings;
+        }
+        $was = is_array($stored['optimize'] ?? null) ? $stored['optimize'] : null;
+        $next = OpenAiStrategy\StrategySettings::withSince($was, is_array($settings['optimize'] ?? null) ? $settings['optimize'] : null, $now);
+        unset($settings['optimize']);
+        if ($next !== null) {
+            $settings['optimize'] = $next;
+        }
+
+        return $settings;
     }
 
     /** @return array<string, mixed> */

@@ -1,0 +1,167 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Prosper202\Destinations\OpenAiStrategy;
+
+use Prosper202\Attribution\CountedAmount;
+use Prosper202\Bids\CampaignEconomics;
+use Prosper202\Conversion\Ledger\Amount;
+use Prosper202\Database\Connection;
+use Prosper202\Destinations\OpenAiAdsDestination;
+use Prosper202\Ltv\Payback\PaybackMargin;
+
+/**
+ * Puts one conversion through the optimization strategy's rules, reading the
+ * ledger as it stands: the refunds and chargebacks recorded against it (its
+ * reversals, CountedAmount's rule), the customer's earlier conversions, and
+ * the margin that turns its value into profit.
+ *
+ * A customer is new when none of their earlier conversions (theirs, or of a
+ * customer record merged into theirs) goes as the same event type through
+ * this destination: a booking before a sale does not make the sale a
+ * returning customer's when bookings and sales go as different events. A
+ * conversion with no customer recorded counts as new, and says so.
+ */
+final class Qualifier
+{
+    /** @var array<int, ?float> the campaign's saved gross margin, by campaign */
+    private array $campaignMargins = [];
+    /** @var array<int, ?float> the account's Payback margin, by account */
+    private array $accountMargins = [];
+
+    public function __construct(private readonly Connection $conn)
+    {
+    }
+
+    /**
+     * The decision for a conversion row (conv_id, campaign_id, conv_time,
+     * click_payout, payable, deleted, superseded_reason, reverses_conv_id,
+     * customer_id) under strategy $strategy of a destination with $settings.
+     *
+     * @param array<string, mixed> $settings
+     * @param array<string, mixed> $strategy StrategySettings' shape
+     * @param array<string, mixed> $conv
+     * @param int|null $asOf judge refunds as known at this time (a preview judges each past sale at the end of
+     *        its wait); null for every refund recorded now
+     */
+    public function decide(int $userId, array $settings, array $strategy, array $conv, bool $primary = false, ?int $asOf = null): Decision
+    {
+        $gross = Amount::toUnits((string) $conv['click_payout']);
+        $counted = CountedAmount::of($this->conn, $conv, $primary, $asOf);
+        $net = $counted ?? 0;
+        $campaignId = (int) $conv['campaign_id'];
+        [$margin, $source] = $this->margin($userId, $campaignId, $strategy);
+        $basis = (string) ($strategy['value'] ?? 'revenue');
+        $customer = (int) ($conv['customer_id'] ?? 0);
+        $unknown = $customer <= 0;
+        $netText = Amount::fromUnits($net);
+        if ($counted === null) {
+            // Not a sale any more: refunded in full, or no longer payable. Nothing to report.
+            return new Decision(false, false, $gross > 0 ? ['refunded'] : [], null, $netText, $unknown, $margin, $source, $basis);
+        }
+        $reasons = [];
+        if ($gross > 0 && $net < $gross) {
+            $share = ($gross - $net) * 100 / $gross;
+            if ($share >= (int) $strategy['max_refund_pct']) {
+                $reasons[] = 'refunded';
+            }
+        }
+        if (($strategy['new_customers_only'] ?? true) === true && !$unknown && $this->returning($userId, $settings, $conv, $customer, $primary)) {
+            $reasons[] = 'returning_customer';
+        }
+        $profit = $margin === null ? null : (int) round($net * $margin / 100);
+        // An event that carries no amount (a booking, a lead) is not judged by the money rules.
+        if ($gross > 0) {
+            if (is_string($strategy['min_value'] ?? null) && $net < Amount::toUnits($strategy['min_value'])) {
+                $reasons[] = 'below_min_value';
+            }
+            if (is_string($strategy['min_profit'] ?? null)) {
+                if ($profit === null) {
+                    $reasons[] = 'no_margin';
+                } elseif ($profit < Amount::toUnits($strategy['min_profit'])) {
+                    $reasons[] = 'below_min_profit';
+                }
+            }
+        }
+        $amount = match ($basis) {
+            'profit' => $profit === null ? null : Amount::fromUnits($profit),
+            default => $netText,
+        };
+        $goal = $reasons === [];
+        $send = $goal || ($strategy['others'] ?? 'custom') === 'custom';
+
+        return new Decision($goal, $send, $reasons, $amount, $netText, $unknown, $margin, $source, $basis);
+    }
+
+    /**
+     * The gross margin, in percent, that turns a sale of $campaignId into
+     * profit, and where it came from: the strategy's own, else the campaign's
+     * saved economics (Analyze › Target Bids), else the account's Payback
+     * margin; [null, null] when none is set.
+     *
+     * @param array<string, mixed> $strategy
+     * @return array{0: ?float, 1: ?string}
+     */
+    public function margin(int $userId, int $campaignId, array $strategy): array
+    {
+        $own = $strategy['margin_pct'] ?? null;
+        if (is_int($own) || is_float($own)) {
+            return [(float) $own, 'destination'];
+        }
+        if (!array_key_exists($campaignId, $this->campaignMargins)) {
+            $saved = (new CampaignEconomics($this->conn))->load($userId, $campaignId);
+            $this->campaignMargins[$campaignId] = $saved['gross_margin_pct'] ?? null;
+        }
+        if ($this->campaignMargins[$campaignId] !== null) {
+            return [$this->campaignMargins[$campaignId], 'campaign'];
+        }
+        if (!array_key_exists($userId, $this->accountMargins)) {
+            $this->accountMargins[$userId] = (new PaybackMargin($this->conn))->saved($userId);
+        }
+
+        return $this->accountMargins[$userId] !== null ? [$this->accountMargins[$userId], 'account'] : [null, null];
+    }
+
+    /**
+     * Whether the customer has an earlier conversion that this destination
+     * sends as the same event type as this one.
+     *
+     * @param array<string, mixed> $settings
+     * @param array<string, mixed> $conv
+     */
+    private function returning(int $userId, array $settings, array $conv, int $customerId, bool $primary): bool
+    {
+        $read = fn (string $sql) => $primary ? $this->conn->prepareWrite($sql) : $this->conn->prepareRead($sql);
+        // A merged record's conversions keep its id; the merge leaves a pointer one step deep.
+        $stmt = $read('SELECT COALESCE(merged_into_customer_id, customer_id) AS terminal FROM 202_customers WHERE customer_id = ? AND user_id = ? LIMIT 1');
+        $this->conn->bind($stmt, 'ii', [$customerId, $userId]);
+        $row = $this->conn->fetchOne($stmt);
+        $terminal = $row === null ? $customerId : (int) $row['terminal'];
+        $stmt = $read('SELECT customer_id FROM 202_customers WHERE user_id = ? AND (customer_id = ? OR merged_into_customer_id = ?)');
+        $this->conn->bind($stmt, 'iii', [$userId, $terminal, $terminal]);
+        $ids = array_values(array_unique([$customerId, $terminal, ...array_map(static fn (array $r): int => (int) $r['customer_id'], $this->conn->fetchAll($stmt))]));
+        $ids = array_slice($ids, 0, 500);
+        $type = OpenAiAdsDestination::eventType($settings, (int) $conv['campaign_id']);
+        $campaigns = is_array($settings['campaign_ids'] ?? null) ? array_values(array_filter($settings['campaign_ids'], 'is_int')) : [];
+        $stmt = $read('SELECT DISTINCT cl.campaign_id FROM 202_conversion_logs cl
+            WHERE cl.user_id = ? AND cl.customer_id IN (' . implode(',', array_fill(0, count($ids), '?')) . ')
+              AND cl.deleted = 0 AND cl.superseded_by IS NULL AND cl.reverses_conv_id IS NULL AND cl.conv_id <> ?
+              AND (cl.conv_time < ? OR (cl.conv_time = ? AND cl.conv_id < ?))
+            LIMIT 1000');
+        $convTime = (int) $conv['conv_time'];
+        $convId = (int) $conv['conv_id'];
+        $this->conn->bind($stmt, 'i' . str_repeat('i', count($ids)) . 'iiii', [$userId, ...$ids, $convId, $convTime, $convTime, $convId]);
+        foreach ($this->conn->fetchAll($stmt) as $earlier) {
+            $campaign = (int) $earlier['campaign_id'];
+            if ($campaigns !== [] && !in_array($campaign, $campaigns, true)) {
+                continue;
+            }
+            if (OpenAiAdsDestination::eventType($settings, $campaign) === $type) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+}
