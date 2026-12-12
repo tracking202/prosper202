@@ -43,6 +43,9 @@ final class SkillUpdates
     public static function forInstall(Connection $db): self
     {
         if (!defined('PROSPER202_VERSION')) {
+            require_once dirname(__DIR__) . '/version.php';
+        }
+        if (!defined('PROSPER202_VERSION')) {
             throw new \RuntimeException('PROSPER202_VERSION is not defined, so skill updates cannot be checked against the running version.');
         }
 
