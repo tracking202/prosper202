@@ -42,7 +42,7 @@ final class AiConnect
     public const READ_AREAS = [
         'reports', 'attribution', 'campaigns', 'trackers', 'landing-pages', 'ppc-networks', 'ppc-accounts',
         'aff-networks', 'text-ads', 'rotators', 'clicks', 'conversions', 'staged-changes', 'ad-connections',
-        'maxx',
+        'maxx', 'goals',
         // The account's AI agent limits: what they are, and POST /agent-guard/check before a write made elsewhere.
         'agent-guard',
     ];
@@ -53,6 +53,8 @@ final class AiConnect
         'ad-connections',
         // Maxx tests: made, changed, published and paused at Maxx with the install's customer key.
         'maxx',
+        // Goals: the hosted tools create and edit them (goal_create, goal_update).
+        'goals',
     ];
 
     /**

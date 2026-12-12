@@ -8,6 +8,7 @@ use Api\V3\Controllers\UsersController;
 use PHPUnit\Framework\TestCase;
 use Prosper202\Bids\CampaignEconomics;
 use Prosper202\Database\Connection;
+use Tests\Support\ScratchDir;
 
 /**
  * Analyze › Target Bids run as the signed-in account against the scratch
@@ -77,10 +78,7 @@ final class TargetBidsPageIntegrationTest extends TestCase
             self::$db->close();
             self::$db = null;
         }
-        if (self::$sessions !== '' && is_dir(self::$sessions)) {
-            array_map('unlink', glob(self::$sessions . '/sess_*') ?: []);
-            rmdir(self::$sessions);
-        }
+        ScratchDir::remove(self::$sessions);
     }
 
     protected function setUp(): void
