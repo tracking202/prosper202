@@ -141,6 +141,17 @@ final class PostbackAuthHomeNoticeTest extends TestCase
         self::assertStringNotContainsString('they will need it', $text, 'no date ahead is promised');
     }
 
+    public function testASwitchHeldByAShortLogSaysSoAndPromisesNoDate(): void
+    {
+        $at = self::SINCE - 86400;
+        $covers = self::SINCE + 5 * 86400;
+        $html = p202_postback_auth_off_notice(PostbackAuthMode::OFF, self::ready(5000, 0, 0, $covers), self::BASE, $at, true);
+        $text = (string) preg_replace('/\s+/', ' ', html_entity_decode(strip_tags($html)));
+        self::assertStringContainsString('which reach back to ' . date('M j', $covers), $text);
+        self::assertStringContainsString('it will not be required by itself', $text);
+        self::assertStringNotContainsString('senders may still post without it', $text);
+    }
+
     public function testAfterTheSwitchHomeSaysWhatWasRefusedAndNothingOnceNoneWas(): void
     {
         $at = self::SINCE - 86400;

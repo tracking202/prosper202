@@ -152,6 +152,12 @@ function p202_postback_auth_off_notice(PostbackAuthMode $mode, ?array $ready, st
             . ' once the Inbound Log holds ' . PostbackAuthStore::HOLD_WINDOW_DAYS . ' full days with none arriving'
             . ' without it. To keep'
             . ' accepting them without it, choose Not required in Account › API integrations.';
+        if ($ready !== null && $ready['without_credentials'] === 0 && $ready['covers_since'] > $ready['since']) {
+            $switch = ' Requiring it was due on ' . date('M j, Y', $switchAt) . ' and is on hold, because your'
+                . ' Inbound Log keeps only your newest requests, which reach back to ' . date('M j', $ready['covers_since'])
+                . ': too short to show that no sender still posts without it, so it will not be required by itself.'
+                . ' Require it yourself once every sender carries it, or choose Not required in Account › API integrations.';
+        }
     }
 
     return '<div class="alert alert-warning p202-flash" role="status" id="postback-auth-off"'
