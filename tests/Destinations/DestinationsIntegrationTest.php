@@ -1632,15 +1632,22 @@ final class DestinationsIntegrationTest extends TestCase
         self::assertSame(['refund', 'ORD-B1', 4.9], [$this->bodies[1]['events'][0]['name'], $this->bodies[1]['events'][0]['params']['transaction_id'], $this->bodies[1]['events'][0]['params']['value']]);
         // A refund that counts again after its correction was cancelled goes then; one that went is not sent twice.
         self::assertSame(0, $this->worker()->queueRestatements([$refund], time()), 'a refund that went is left as it went');
-        $late = (int) (new MysqlConversionRepository(new Connection(self::$db)))->record(1, ['click_id' => 100, 'transaction_id' => 'ORD-B1', 'reversal' => true, 'payout' => '-1.00', 'source' => 'api'], MatchMethod::CLICK_ID)['convId'];
+        // A sale takes one reversal, so the refund that counts again is another sale's.
+        $this->click(103, campaign: 31);
+        $sale = $this->record(103, 'ORD-B5');
+        self::assertSame(1, $this->worker()->sendDue(10, 5, time() + 3)['sent']);
+        $late = (int) (new MysqlConversionRepository(new Connection(self::$db)))->record(1, ['click_id' => 103, 'transaction_id' => 'ORD-B5', 'reversal' => true, 'payout' => '-1.00', 'source' => 'api'], MatchMethod::CLICK_ID)['convId'];
+        self::assertNotSame($sale, $late);
         self::fixture("UPDATE 202_conversion_logs SET deleted = 1 WHERE conv_id = $late");
-        self::assertSame(0, $this->worker()->sendDue(10, 5, time() + 3)['sent']);
-        self::assertSame([(string) $late, 'cancelled'], [self::deliveries($id)[2]['conv_id'], self::deliveries($id)[2]['status']]);
-        self::assertSame(0, $this->worker()->queueRestatements([$late], time() + 3), 'not while it does not count');
+        self::assertSame(0, $this->worker()->sendDue(10, 5, time() + 4)['sent']);
+        $row = static fn (int $convId): array => array_values(array_filter(self::deliveries($id), static fn (array $r): bool => $r['conv_id'] === (string) $convId))[0];
+        self::assertSame(['correction', 'cancelled'], [$row($late)['kind'], $row($late)['status']]);
+        self::assertSame(0, $this->worker()->queueRestatements([$late], time() + 4), 'not while it does not count');
         self::fixture("UPDATE 202_conversion_logs SET deleted = 0 WHERE conv_id = $late");
-        self::assertSame(1, $this->worker()->queueRestatements([$late], time() + 4));
-        self::assertSame(1, $this->worker()->sendDue(10, 5, time() + 5)['sent']);
-        self::assertSame(['refund', 1.0], [$this->bodies[2]['events'][0]['name'], (float) $this->bodies[2]['events'][0]['params']['value']]);
+        self::assertSame(1, $this->worker()->queueRestatements([$late], time() + 5));
+        self::assertSame(1, $this->worker()->sendDue(10, 5, time() + 6)['sent']);
+        self::assertSame(['refund', 'ORD-B5', 1.0], [$this->bodies[3]['events'][0]['name'], $this->bodies[3]['events'][0]['params']['transaction_id'], (float) $this->bodies[3]['events'][0]['params']['value']]);
+        self::assertSame(0, $this->worker()->queueRestatements([$late], time() + 7), 'a refund that went is left as it went');
 
         $this->expectException(\Prosper202\Destinations\DestinationInputException::class);
         $this->worker()->backfill(1, $id, 4, time());
