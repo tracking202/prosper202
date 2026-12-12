@@ -6,6 +6,7 @@ namespace Tests\Ltv;
 
 use PHPUnit\Framework\TestCase;
 use Prosper202\Database\Connection;
+use Prosper202\Identity\CustomerId;
 use Prosper202\Ltv\MysqlPersonalizationRepository;
 use Tests\Support\FakeMysqliConnection;
 
@@ -16,6 +17,34 @@ use Tests\Support\FakeMysqliConnection;
  */
 final class PersonalizationTest extends TestCase
 {
+    private const LINK_KEY = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+    private const HASH_KEY = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
+
+    /** The account's signature of a ref, as the operator's server computes it. */
+    private static function sig(string $ref, string $type = 'custom', string $key = self::LINK_KEY): string
+    {
+        return CustomerId::sign($key, (string) CustomerId::canonical($ref, $type));
+    }
+
+    private static function withKeys(FakeMysqliConnection $fake, string $link = self::LINK_KEY): FakeMysqliConnection
+    {
+        $fake->whenQueryContainsReturnRows(
+            'FROM 202_identity_keys',
+            [['hash_key' => self::HASH_KEY, 'link_key' => $link]]
+        );
+
+        return $fake;
+    }
+
+    private static function repoReading(
+        FakeMysqliConnection $read,
+        string $link = self::LINK_KEY
+    ): MysqlPersonalizationRepository {
+        return new MysqlPersonalizationRepository(
+            new Connection(self::withKeys(new FakeMysqliConnection(), $link), $read)
+        );
+    }
+
     public function testMintStoresHashNotRawToken(): void
     {
         $write = new FakeMysqliConnection();
@@ -43,15 +72,15 @@ final class PersonalizationTest extends TestCase
     {
         require_once __DIR__ . '/../../202-config/static-endpoint-helpers.php';
 
-        $fake = new FakeMysqliConnection();
-        // The beacon carries an explicit cust ref that resolves to customer 501.
+        $fake = self::withKeys(new FakeMysqliConnection());
+        // The beacon carries an explicit, signed cust ref that resolves to customer 501.
         $fake->whenQueryContainsReturnRows('FROM 202_customer_aliases', [['customer_id' => 501]]);
         $fake->whenQueryContainsReturnRows('merged_into_customer_id', [['merged_into_customer_id' => null]]);
         // No personalization-fields pref row: the allowlist is empty, so the
         // account has personalization OFF — but that must only suppress the
         // token, not the ABM stamping.
 
-        $js = p202MintPersonalizationCookieJs($fake, 7, ['cust' => 'stamp-1'], 999);
+        $js = p202MintPersonalizationCookieJs($fake, 7, ['cust' => 'stamp-1', 'cust_sig' => self::sig('stamp-1')], 999);
 
         self::assertSame('', $js, 'no token cookie when personalization is off');
         $stamps = $fake->statementsContaining('INSERT INTO 202_clicks_tracking');
@@ -431,9 +460,10 @@ final class PersonalizationTest extends TestCase
         // data into a token. The query must carry the declared type, and an
         // unknown type must not fall back to an untyped match.
         $read = new FakeMysqliConnection();
-        $repo = new MysqlPersonalizationRepository(new Connection(new FakeMysqliConnection(), $read));
+        $repo = self::repoReading($read);
 
-        $repo->resolveVisitorCustomer(7, ['cust' => '123', 'cust_type' => 'merchant_id'], 0);
+        $typed = ['cust' => '123', 'cust_type' => 'merchant_id'];
+        $repo->resolveVisitorCustomer(7, $typed + ['cust_sig' => self::sig('123', 'merchant_id')], 0);
         $lookups = $read->statementsContaining('FROM 202_customer_aliases');
         self::assertCount(1, $lookups);
         self::assertStringContainsString('alias_type = ?', $lookups[0]->sql);
@@ -441,13 +471,218 @@ final class PersonalizationTest extends TestCase
         self::assertContains('merchant_id', $lookups[0]->boundValues);
 
         $untyped = new FakeMysqliConnection();
-        $repo = new MysqlPersonalizationRepository(new Connection(new FakeMysqliConnection(), $untyped));
-        $repo->resolveVisitorCustomer(7, ['cust' => '123'], 0);
+        $repo = self::repoReading($untyped);
+        $repo->resolveVisitorCustomer(7, ['cust' => '123', 'cust_sig' => self::sig('123')], 0);
         self::assertContains('custom', $untyped->statementsContaining('FROM 202_customer_aliases')[0]->boundValues, 'untyped refs default to custom, mirroring ingest');
 
         $bogus = new FakeMysqliConnection();
-        $repo = new MysqlPersonalizationRepository(new Connection(new FakeMysqliConnection(), $bogus));
-        self::assertNull($repo->resolveVisitorCustomer(7, ['cust' => '123', 'cust_type' => 'nonsense'], 0));
+        $repo = self::repoReading($bogus);
+        $nonsense = ['cust' => '123', 'cust_type' => 'nonsense', 'cust_sig' => self::sig('123')];
+        self::assertNull($repo->resolveVisitorCustomer(7, $nonsense, 0));
         self::assertCount(0, $bogus->statementsContaining('FROM 202_customer_aliases'), 'unknown types must not query at all');
+    }
+
+    /**
+     * @return array<string, array{0: array<string, mixed>, 1: string}>
+     */
+    public static function refsThatResolveNobody(): array
+    {
+        $other = str_repeat('c', 64);
+
+        return [
+            'unsigned cust' => [['cust' => '123'], 'cust'],
+            'blank signature' => [['cust' => '123', 'cust_sig' => ''], 'cust'],
+            'signature not 64 hex' => [['cust' => '123', 'cust_sig' => 'abc'], 'cust'],
+            'signature as a list' => [['cust' => '123', 'cust_sig' => [self::sig('123')]], 'cust'],
+            'signature of another id' => [['cust' => '123', 'cust_sig' => self::sig('124')], 'cust'],
+            'signature made with another key' => [
+                ['cust' => '123', 'cust_sig' => self::sig('123', 'custom', $other)], 'cust',
+            ],
+            'signature of the same value under another type' => [
+                ['cust' => '123', 'cust_type' => 'merchant_id', 'cust_sig' => self::sig('123')], 'cust',
+            ],
+            'customer_ref unsigned' => [['customer_ref' => '123'], 'cust'],
+            'tampered signature' => [
+                ['cust' => '123', 'cust_sig' => substr(self::sig('123'), 0, 63) . 'x'], 'cust',
+            ],
+            'c-param unsigned' => [['c2' => 'crm-9'], 'cparam'],
+            'c-param under another value\'s signature' => [
+                ['c2' => 'crm-9', 'cust_sig' => self::sig('crm-8')], 'cparam',
+            ],
+            'c-param signed under a typed id' => [
+                ['c2' => 'crm-9', 'cust_sig' => self::sig('crm-9', 'merchant_id')], 'cparam',
+            ],
+        ];
+    }
+
+    /**
+     * @dataProvider refsThatResolveNobody
+     * @param array<string, mixed> $get
+     */
+    public function testAUrlRefWithoutTheAccountsSignatureResolvesNobody(array $get, string $path): void
+    {
+        $write = self::withKeys(new FakeMysqliConnection());
+        $read = new FakeMysqliConnection();
+        // Every ref would resolve if it were looked up.
+        $read->whenQueryContainsReturnRows('FROM 202_customer_aliases', [['customer_id' => 501]]);
+        $read->whenQueryContainsReturnRows('user_ltv_customer_cparam', [['user_ltv_customer_cparam' => 2]]);
+        $repo = new MysqlPersonalizationRepository(new Connection($write, $read));
+
+        self::assertNull($repo->resolveVisitorCustomer(7, $get, 0));
+        self::assertCount(
+            0,
+            $read->statementsContaining('FROM 202_customer_aliases'),
+            $path . ': an unverified ref is not looked up'
+        );
+    }
+
+    public function testAMissingOrMalformedSignatureIsRefusedBeforeTheKeysAreRead(): void
+    {
+        $refs = [['cust' => '123'], ['cust' => '123', 'cust_sig' => 'abc'], ['cust' => '123', 'cust_sig' => ['x']]];
+        foreach ($refs as $get) {
+            $write = new FakeMysqliConnection();
+            $repo = new MysqlPersonalizationRepository(new Connection($write, new FakeMysqliConnection()));
+            self::assertNull($repo->resolveVisitorCustomer(7, $get, 0));
+            self::assertCount(
+                0,
+                $write->statementsContaining('202_identity_keys'),
+                'no key read or mint for ' . json_encode($get)
+            );
+        }
+    }
+
+    public function testASignedRefResolvesAsBefore(): void
+    {
+        $cases = [
+            'custom' => [['cust' => 'abc-1', 'cust_sig' => self::sig('abc-1')], 'custom', 'abc-1'],
+            'typed' => [
+                ['cust' => '123', 'cust_type' => 'merchant_id', 'cust_sig' => self::sig('123', 'merchant_id')],
+                'merchant_id', '123',
+            ],
+            'long names' => [
+                ['customer_ref' => '123', 'customer_ref_type' => 'esp_id', 'cust_sig' => self::sig('123', 'esp_id')],
+                'esp_id', '123',
+            ],
+            'upper-case hex signature' => [
+                ['cust' => 'abc-1', 'cust_sig' => strtoupper(self::sig('abc-1'))], 'custom', 'abc-1',
+            ],
+            'padded ref' => [['cust' => '  abc-1 ', 'cust_sig' => self::sig('abc-1')], 'custom', 'abc-1'],
+            'upper-case email digest' => [
+                [
+                    'cust' => strtoupper(str_repeat('ab', 32)),
+                    'cust_type' => 'email_sha256',
+                    'cust_sig' => self::sig(str_repeat('ab', 32), 'email_sha256'),
+                ],
+                'email_sha256', str_repeat('ab', 32),
+            ],
+        ];
+        foreach ($cases as $name => [$get, $type, $value]) {
+            $read = new FakeMysqliConnection();
+            $read->whenQueryContainsReturnRows('FROM 202_customer_aliases', [['customer_id' => 501]]);
+            $repo = self::repoReading($read);
+
+            self::assertSame(501, $repo->resolveVisitorCustomer(7, $get, 0), $name);
+            $lookup = $read->statementsContaining('FROM 202_customer_aliases');
+            self::assertCount(1, $lookup, $name);
+            self::assertSame(
+                [7, $type, hash('sha256', $value, true)],
+                $lookup[0]->boundValues,
+                $name . ': the signed value is the one looked up'
+            );
+        }
+    }
+
+    public function testASignedCParamValueResolves(): void
+    {
+        $read = new FakeMysqliConnection();
+        $read->whenQueryContainsReturnRows('FROM 202_customer_aliases', [['customer_id' => 502]]);
+        $read->whenQueryContainsReturnRows('user_ltv_customer_cparam', [['user_ltv_customer_cparam' => 2]]);
+        $repo = self::repoReading($read);
+
+        self::assertSame(502, $repo->resolveVisitorCustomer(7, ['c2' => 'crm-9', 'cust_sig' => self::sig('crm-9')], 0));
+        self::assertSame(
+            [7, 'custom', hash('sha256', 'crm-9', true)],
+            $read->statementsContaining('FROM 202_customer_aliases')[0]->boundValues
+        );
+    }
+
+    public function testAnUnreadableLinkingKeyResolvesNobody(): void
+    {
+        $read = new FakeMysqliConnection();
+        $read->whenQueryContainsReturnRows('FROM 202_customer_aliases', [['customer_id' => 501]]);
+        $repo = self::repoReading($read, 'not-hex');
+
+        $thrown = null;
+        try {
+            $repo->resolveVisitorCustomer(7, ['cust' => '123', 'cust_sig' => self::sig('123')], 0);
+        } catch (\RuntimeException $e) {
+            $thrown = $e;
+        }
+        if ($thrown === null) {
+            self::fail('a linking key that cannot be read must not let the ref through');
+        }
+        self::assertStringContainsString('identity keys', $thrown->getMessage());
+        self::assertCount(0, $read->statementsContaining('FROM 202_customer_aliases'));
+    }
+
+    public function testTheBeaconStampsAndMintsNothingForAForgedRef(): void
+    {
+        require_once __DIR__ . '/../../202-config/static-endpoint-helpers.php';
+
+        $build = static function (): FakeMysqliConnection {
+            $fake = self::withKeys(new FakeMysqliConnection());
+            $fake->whenQueryContainsReturnRows('FROM 202_customer_aliases', [['customer_id' => 501]]);
+            $fake->whenQueryContainsReturnRows('merged_into_customer_id', [['merged_into_customer_id' => null]]);
+            $fake->whenQueryContainsReturnRows('user_ltv_personalization_fields', [[
+                'user_ltv_personalization_fields' => 'first_name',
+            ]]);
+
+            return $fake;
+        };
+
+        $refs = [
+            'unsigned' => ['cust' => 'victim', 'cust_sig' => ''],
+            'forged' => ['cust' => 'victim', 'cust_sig' => str_repeat('0', 64)],
+        ];
+        foreach ($refs as $name => $get) {
+            $fake = $build();
+            self::assertSame('', p202MintPersonalizationCookieJs($fake, 7, $get, 999), $name . ': no token');
+            self::assertCount(0, $fake->statementsContaining('INSERT INTO 202_personalization_tokens'), $name);
+            self::assertCount(
+                0,
+                $fake->statementsContaining('INSERT INTO 202_clicks_tracking'),
+                $name . ': the visit is not stamped as the customer\'s'
+            );
+            self::assertCount(0, $fake->statementsContaining('last_activity_time = GREATEST'), $name);
+        }
+
+        $fake = $build();
+        $js = p202MintPersonalizationCookieJs($fake, 7, ['cust' => 'victim', 'cust_sig' => self::sig('victim')], 999);
+        self::assertStringContainsString('createCookie(\'tracking202p13n\'', $js, 'the signed ref still personalizes');
+        self::assertCount(1, $fake->statementsContaining('INSERT INTO 202_clicks_tracking'));
+        self::assertCount(1, $fake->statementsContaining('INSERT INTO 202_personalization_tokens'));
+    }
+
+    public function testTheBeaconFailsClosedWhenTheLinkingKeyCannotBeRead(): void
+    {
+        require_once __DIR__ . '/../../202-config/static-endpoint-helpers.php';
+
+        $fake = self::withKeys(new FakeMysqliConnection(), 'not-hex');
+        $fake->whenQueryContainsReturnRows('FROM 202_customer_aliases', [['customer_id' => 501]]);
+        $fake->whenQueryContainsReturnRows(
+            'user_ltv_personalization_fields',
+            [['user_ltv_personalization_fields' => 'first_name']]
+        );
+
+        $log = ini_set('error_log', '/dev/null');
+        try {
+            $signed = ['cust' => 'victim', 'cust_sig' => self::sig('victim')];
+            $js = p202MintPersonalizationCookieJs($fake, 7, $signed, 999);
+        } finally {
+            ini_set('error_log', (string) $log);
+        }
+        self::assertSame('', $js);
+        self::assertCount(0, $fake->statementsContaining('INSERT INTO 202_clicks_tracking'));
+        self::assertCount(0, $fake->statementsContaining('INSERT INTO 202_personalization_tokens'));
     }
 }
