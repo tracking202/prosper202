@@ -317,8 +317,8 @@ function p202_account_sign_in_attempt_pill(mixed $stored): string
 }
 
 /**
- * Make the user's 202_users_pref row if there is none, inside the caller's
- * transaction. A user made outside the install, Account > Users and the API
+ * Make the user's 202_users_pref row if there is none (inside the caller's
+ * transaction, when there is one). A user made outside the install, Account > Users and the API
  * can have no row, and an UPDATE of it then stored nothing while the page
  * said the setting was saved (J3AW). Every column but the key has a default.
  */

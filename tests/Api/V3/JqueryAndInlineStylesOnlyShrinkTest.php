@@ -76,7 +76,7 @@ final class JqueryAndInlineStylesOnlyShrinkTest extends TestCase
     /** @var array<string, int> Inline style attributes each file still has. */
     private const INLINE_STYLE_ALLOWED = [
         '202-account/api-integrations.php' => 2,
-        '202-account/disclosure.php' => 5,
+        '202-account/disclosure.php' => 1,
         '202-account/ui-kit.php' => 7,
         '202-config/Conversion/TrafficSourcePixels.php' => 2,
         '202-config/ReportBasicForm.class.php' => 8,
