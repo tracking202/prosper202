@@ -80,6 +80,9 @@ $adminShown = static function (string $form) use ($db, $adminShownRows, $egressS
             (new \Prosper202\Http\EgressProxyStore(new \Prosper202\Database\Connection($db)))->read()
         );
     }
+    if ($form === 'sign_in_ad') {
+        return ['hide_ad' => (new \Prosper202\User\SignInPageAd(new \Prosper202\Database\Connection($db)))->hidden()];
+    }
     if ($form === 'geoip') {
         $refresh = new \Prosper202\GeoIp\RefreshStore(new \Prosper202\Database\Connection($db));
 
@@ -228,6 +231,32 @@ if (isset($_POST['maxmind'])) {
     }
 
     p202_account_redirect('202-account/administration.php#maxmind');
+}
+
+// The sign-in page's ad, for the whole install (Prosper202\User\SignInPageAd):
+// only a licence the licence service last said is paid may hide it, so the
+// save asks the same record the page reads, and refuses when it is not paid.
+if (isset($_POST['sign_in_ad'])) {
+    $hideSignInAd = \Prosper202\Http\PostedSwitch::read($_POST['sign_in_ad'], 'hide', 'show');
+    if ($hideSignInAd === null) {
+        p202_account_flash('bad', 'The sign-in page ad is set Shown or Hidden, and the form sent neither, so nothing was changed.');
+        p202_account_redirect('202-account/administration.php#sign-in-ad');
+    }
+    $adminRequireShown('sign_in_ad', 'sign-in-ad');
+    if ($hideSignInAd && \Prosper202\License\PaidLicence::ofThisInstall($db) !== true) {
+        p202_account_flash('bad', 'Hiding the sign-in page ad needs a paid licence on this install, and this install\'s'
+            . ' licence is not known to be paid, so the ad stays.');
+        p202_account_redirect('202-account/administration.php#sign-in-ad');
+    }
+    try {
+        (new \Prosper202\User\SignInPageAd(new \Prosper202\Database\Connection($db)))
+            ->save($hideSignInAd, (int) ($_SESSION['user_id'] ?? 0), time());
+        p202_account_flash('ok', $hideSignInAd ? 'The sign-in page no longer shows its ad.' : 'The sign-in page shows its ad.');
+    } catch (\Throwable $failed) {
+        error_log('administration.php: the sign-in page ad setting could not be saved: ' . $failed->getMessage());
+        p202_account_flash('bad', 'The sign-in page ad setting could not be saved just now; nothing changed. Try again.');
+    }
+    p202_account_redirect('202-account/administration.php#sign-in-ad');
 }
 
 // The GeoIP database's refresh (Prosper202\GeoIp): the install's MaxMind
@@ -692,6 +721,14 @@ $autoCronAsksToConfirm = !$autoCronOn && ($_GET['autocron'] ?? null) === 'confir
         time()
     );
 $maxmindOn = !empty($pref_row['maxmind_isp']);
+// The sign-in page ad: what is saved, and whether the licence lets it count.
+try {
+    $signInAdHidden = (new \Prosper202\User\SignInPageAd(new \Prosper202\Database\Connection($db)))->hidden();
+} catch (\Throwable $failed) {
+    error_log('administration.php: the sign-in page ad setting could not be read: ' . $failed->getMessage());
+    $signInAdHidden = null;
+}
+$signInAdPaid = \Prosper202\License\PaidLicence::ofThisInstall($db);
 $geoDirShown = getenv('P202_GEO_DIR') ?: getTrackingDomain() . get_absolute_url() . '202-config/geo/';
 $geoipNow = time();
 $geoipDatabase = \Prosper202\GeoIp\CityDatabase::status(\Prosper202\GeoIp\CityDatabase::PATH, $geoipNow);
@@ -988,6 +1025,35 @@ if ($proxyWarning !== null) {
 					<div class="form-text mb-2">Needs the <a href="http://click202.com/tracking202/redirect/dl.php?t202id=9159015&amp;t202kw=p202setup" target="_blank" rel="noopener">MaxMind ISP database</a> (GeoIP2-ISP.mmdb, or legacy GeoIPISP.dat) in <code><?php echo $e($geoDirShown); ?></code>. Live traffic picks up a change within five minutes.</div>
 					<button class="btn btn-secondary btn-sm" type="submit">Save</button>
 				</form>
+			</div>
+		</section>
+
+		<section class="p202-panel mt-4" id="sign-in-ad">
+			<div class="p202-panel__head">
+				<h2 class="p202-panel__title">Sign-in page ad</h2>
+				<?php echo $yesNo(!($signInAdHidden === true && $signInAdPaid === true), 'Shown', 'Hidden'); ?>
+			</div>
+			<div class="p202-panel__body">
+				<?php if ($signInAdHidden === null) { ?>
+				<div class="form-text">The setting could not be read just now, so the sign-in page shows its ad. Reload to try again.</div>
+				<?php } else { ?>
+				<form method="post" action="<?php echo $e($self . '#sign-in-ad'); ?>">
+					<?php echo p202_account_token_field(); ?>
+                    <?php echo p202_account_shown_field('sign_in_ad', $adminShown('sign_in_ad')); ?>
+					<fieldset<?php echo $signInAdPaid === true ? '' : ' disabled'; ?>>
+					<div class="d-flex gap-3 mb-2" role="radiogroup" aria-label="Sign-in page ad">
+						<div class="form-check"><input class="form-check-input" type="radio" name="sign_in_ad" id="sign_in_ad_show" value="show"<?php echo $signInAdHidden ? '' : ' checked'; ?>><label class="form-check-label" for="sign_in_ad_show">Shown</label></div>
+						<div class="form-check"><input class="form-check-input" type="radio" name="sign_in_ad" id="sign_in_ad_hide" value="hide"<?php echo $signInAdHidden ? ' checked' : ''; ?>><label class="form-check-label" for="sign_in_ad_hide">Hidden</label></div>
+					</div>
+					<div class="form-text mb-2" id="sign-in-ad-note"><?php echo $e(match ($signInAdPaid) {
+						true => 'Hides the ad under the sign-in form for everyone who opens the sign-in page. Paid licences only.',
+						false => 'Hiding the sign-in page ad needs a paid licence; this install\'s licence is free, so the ad always shows.',
+						null => 'Hiding the sign-in page ad needs a paid licence, and this install\'s is not confirmed yet: sign out and in again to check it.',
+					}); ?></div>
+					<button class="btn btn-secondary btn-sm" type="submit">Save</button>
+					</fieldset>
+				</form>
+				<?php } ?>
 			</div>
 		</section>
 	</div>
