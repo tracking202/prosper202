@@ -104,7 +104,7 @@ final class SessionEndsWithUserIntegrationTest extends TestCase
             self::row('202_users_pref', ['user_id' => $user]);
             self::row('202_user_role', ['user_id' => $user, 'role_id' => 2]);
             // A remember-me key on each, so a refusal can be seen to revoke the right one.
-            self::row('202_auth_keys', ['user_id' => $user, 'auth_key' => 'key' . $user, 'expires' => time() + 86400]);
+            self::row('202_auth_keys', ['user_id' => $user, 'auth_key' => self::key($user), 'expires' => time() + 86400]);
         }
         // The key's licence was confirmed an hour ago, so the licence check,
         // which gets no answer here (cookieOnly()), is within its grace period.
@@ -138,7 +138,15 @@ final class SessionEndsWithUserIntegrationTest extends TestCase
     /** The remember-me cookie for USER's stored key, as remember_me_on_auth() signs it. */
     private static function cookie(int $user): string
     {
-        return $user . '-key' . $user . '-' . hash_hmac('sha256', $user . '-key' . $user, self::secret($user));
+        $named = $user . '-' . self::key($user);
+
+        return $named . '-' . hash_hmac('sha256', $named, self::secret($user));
+    }
+
+    /** The user's stored remember-me key: 48 characters, as remember_me_on_auth() makes them. */
+    private static function key(int $user): string
+    {
+        return substr("key{$user}" . str_repeat('k', 48), 0, 48);
     }
 
     /** The user's remember-me secret: 48 characters, as the column holds them. */
@@ -540,12 +548,27 @@ final class SessionEndsWithUserIntegrationTest extends TestCase
      */
     public function testACookieIsReadOnceARequest(): void
     {
-        $forged = self::USER . '-key' . self::USER . '-' . str_repeat('0', 64);
+        $forged = self::USER . '-' . self::key(self::USER) . '-' . str_repeat('0', 64);
         $none = self::request('202-login.php', ['P202_SU_SESSION' => 'none']);
         $refused = self::request('202-login.php', ['P202_SU_SESSION' => 'none', 'P202_SU_REMEMBER' => $forged]);
         self::assertNull($refused['result']['uncaught'], $refused['output']);
         self::assertNotContains('user_id', $refused['result']['session_keys']);
         self::assertSame(1, self::questions($refused) - self::questions($none), 'the key read, once');
+    }
+
+    /**
+     * A cookie in any other shape than the one the sign-in writes is refused
+     * before the database is asked anything.
+     */
+    public function testACookieInAnotherShapeReadsNothing(): void
+    {
+        $none = self::request('202-login.php', ['P202_SU_SESSION' => 'none']);
+        foreach (['short key' => self::USER . '-key-' . str_repeat('0', 64), 'id with a letter' => self::USER . 'x-' . self::key(self::USER) . '-' . str_repeat('0', 64)] as $why => $cookie) {
+            $refused = self::request('202-login.php', ['P202_SU_SESSION' => 'none', 'P202_SU_REMEMBER' => $cookie]);
+            self::assertNull($refused['result']['uncaught'], $refused['output']);
+            self::assertNotContains('user_id', $refused['result']['session_keys'], $why);
+            self::assertSame(self::questions($none), self::questions($refused), $why . ': no read');
+        }
     }
 
     /**
