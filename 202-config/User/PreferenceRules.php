@@ -66,13 +66,21 @@ final class PreferenceRules
         'user_pref_consent_tools' => ['0', '1'],
         'user_pref_same_ip_fallback' => ['0', '1'],
         'user_pref_cloak_referer' => ['origin', 'never'],
-        'user_pref_ad_settings' => ['show_all', 'hide_login', 'hide_all'],
+        'user_pref_ad_settings' => ['show_all', 'hide_all'],
         'user_pref_limit' => self::REPORT_ROW_LIMITS,
         'user_pref_time_predefined' => self::REPORT_RANGES,
         'user_cpc_or_cpv' => ['cpc', 'cpv'],
         'chart_time_range' => ['hours', 'days'],
         'user_ltv_customer_cparam' => ['0', '1', '2', '3', '4'],
     ];
+
+    /**
+     * Why user_pref_ad_settings no longer takes hide_login, which hid nothing:
+     * the sign-in page has no signed-in user to read it from.
+     */
+    public const HIDE_LOGIN_RETIRED = 'hide_login was removed in 1.9.81: the sign-in page has no signed-in user, so a'
+        . ' personal choice never hid its ad. An admin of a paid install hides it for everyone on '
+        . SignInPageAd::WHERE . '. This takes show_all or hide_all (the offers panel).';
 
     /** Integer columns among CHOICES: bound as 'i'. */
     private const INTEGER_COLUMNS = [
@@ -156,6 +164,9 @@ final class PreferenceRules
      */
     private static function check(string $column, mixed $value, array $currencies): int|string
     {
+        if ($column === 'user_pref_ad_settings' && $value === 'hide_login') {
+            throw new \InvalidArgumentException(self::HIDE_LOGIN_RETIRED);
+        }
         if (isset(self::CHOICES[$column])) {
             // A JSON number is accepted for the integer columns (50, not
             // "50"); anything else must be one of the strings exactly — no
