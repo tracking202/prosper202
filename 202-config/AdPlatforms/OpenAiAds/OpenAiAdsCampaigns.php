@@ -35,8 +35,14 @@ use Prosper202\Setup\ChatGptAdsSource;
  * does not settle it the answer is UNCONFIRMED, saying it may have been
  * applied (CLAUDE.md #13).
  *
- * Not here (spec 7 G): creating campaigns, ads or creatives, budgets and
- * bids, audiences, feeds, bulk jobs.
+ * An ad group's context hints (replaced as a whole, refused when the list at
+ * OpenAI is not the one the change was made against), its target cost per
+ * conversion, and a new ad group for one theme, its bidding copied from an
+ * ad group of the same campaign and the theme's key in its tracking
+ * template (THEME_PARAM).
+ *
+ * Not here: creating campaigns, ads or creatives, budgets, audiences, feeds,
+ * bulk jobs.
  */
 final class OpenAiAdsCampaigns
 {
@@ -48,6 +54,18 @@ final class OpenAiAdsCampaigns
     private const SPEND_PAGE = 2000;
     private const SPEND_MAX_PAGES = 5;
     private const OBJECT_ID = '/\A[a-z]+_[A-Za-z0-9-]{1,64}\z/D';
+    /** OpenAI's limit on an ad group's context_hints. */
+    public const MAX_HINTS = 2000;
+    /** Prosper202's own bound on one hint: OpenAI documents none. */
+    public const MAX_HINT_CHARS = 500;
+    /** The tracking template parameter that names an ad group's theme on the landing page. */
+    public const THEME_PARAM = 'p202_theme';
+    public const THEME = '/\A[a-z0-9_-]{1,40}\z/D';
+    /** The largest target accepted, in account-currency major units (OpenAI's max_bid_micros bound is far above it). */
+    public const MAX_TARGET = '1000000';
+    /** The kind an AdConnectionInputException carries when OpenAI's object changed since the change was made. */
+    public const STALE = 'stale';
+    private const CAMPAIGN_GROUP_PAGES = 5;
 
     public function __construct(private readonly AdConnectionStore $store, private readonly AdvertiserApi $api)
     {
@@ -241,6 +259,374 @@ final class OpenAiAdsCampaigns
     }
 
     /**
+     * Replace an ad group's context hints. OpenAI replaces the list whole, so a write names the list it was made
+     * against ($expected, the dry run's `expected`) and is refused when OpenAI's differs (someone changed it since):
+     * the previous list is answered, to put back. Null when the account has no such connection.
+     *
+     * @param list<string> $hints
+     * @param list<string>|null $expected
+     * @return array<string, mixed>|null
+     */
+    public function setHints(int $userId, int $connectionId, string $adGroupId, array $hints, ?array $expected, bool $dryRun): ?array
+    {
+        $hints = self::hints($hints, 'hints');
+        $key = $this->key($userId, $connectionId);
+        if ($key === null) {
+            return null;
+        }
+        $adGroupId = self::objectId($adGroupId, 'id');
+        $current = self::shape('ad-groups', $this->read($key, 'ad-groups', $adGroupId));
+        $had = $current['context_hints'];
+        if (!is_array($had)) {
+            throw new AdPlatformUnavailable(AdPlatformUnavailable::UNREADABLE, 'OpenAI\'s answer for ' . $adGroupId . ' has no readable list of its context hints, so they cannot be replaced: nothing was sent.');
+        }
+        $diff = self::hintDiff($had, $hints);
+        $previous = ['context_hints' => $had];
+        if ($dryRun) {
+            return self::preview('set-hints', 'ad-groups', $current, ['context_hints' => $diff]) + ['expected' => $had, 'previous' => $previous]
+                + ($diff['added'] === [] && $diff['removed'] === [] ? ['unchanged' => true] : []);
+        }
+        if ($expected === null) {
+            throw new AdConnectionInputException('expected', 'expected is required: the hints the change was made against, as the dry run answers them (expected), so a list someone changed since is not overwritten. Nothing was sent.');
+        }
+        $expected = self::hints($expected, 'expected', true);
+        if (!self::sameList($had, $expected)) {
+            $now = self::hintDiff($expected, $had);
+            throw new AdConnectionInputException('expected', $adGroupId . '\'s context hints changed at OpenAI since this change was made ('
+                . count($now['added']) . ' added, ' . count($now['removed']) . ' removed): make the change again from the list it has now. Nothing was sent.', self::STALE);
+        }
+        if ($diff['added'] === [] && $diff['removed'] === []) {
+            return ['dry_run' => false, 'unchanged' => true, 'action' => 'set-hints', 'level' => 'ad-groups', 'record' => $current, 'previous' => $previous];
+        }
+        $done = $this->written(
+            $this->api->post($key, 'ad_groups/' . $adGroupId, ['context_hints' => $hints]),
+            $key,
+            'ad-groups',
+            $adGroupId,
+            'replace the context hints of ' . $adGroupId,
+            static fn (array $record): bool => is_array($record['context_hints']) && self::sameList($record['context_hints'], $hints)
+        );
+
+        return ['action' => 'set-hints', 'level' => 'ad-groups', 'record' => $done, 'change' => ['context_hints' => $diff], 'previous' => $previous];
+    }
+
+    /**
+     * Set an ad group's target average cost per conversion (Target CPA), in the ad account's currency. An ad group
+     * on another bid strategy is moved to Target CPA only when $switch says so, since that changes how it bids. The
+     * billing event and audience multipliers are kept. OpenAI documents no way to remove a target. Null when the
+     * account has no such connection.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function setTarget(int $userId, int $connectionId, string $adGroupId, string $target, bool $switch, bool $dryRun): ?array
+    {
+        $micros = self::micros($target, 'target');
+        $key = $this->key($userId, $connectionId);
+        if ($key === null) {
+            return null;
+        }
+        $adGroupId = self::objectId($adGroupId, 'id');
+        $current = self::shape('ad-groups', $this->read($key, 'ad-groups', $adGroupId));
+        $bidding = $current['bidding_config'];
+        if ($bidding === null || $bidding['billing_event_type'] === null) {
+            throw new AdPlatformUnavailable(AdPlatformUnavailable::UNREADABLE, 'OpenAI\'s answer for ' . $adGroupId . ' has no readable bidding settings, so its target cannot be set: nothing was sent.');
+        }
+        $on = $bidding['target_strategy'] === 'target_cpa';
+        if (!$on && !$switch) {
+            $now = $bidding['target_strategy'] ?? $bidding['strategy'] ?? 'automatic bidding';
+            throw new AdConnectionInputException('switch_strategy', $adGroupId . ' bids by ' . $now . ', not Target CPA: send switch_strategy true to move it to Target CPA at this target (it changes how the ad group bids), or change it in ChatGPT Ads Manager. Nothing was sent.');
+        }
+        $to = ['strategy' => 'target_cpa', 'target_micros' => $micros];
+        $change = [
+            'strategy' => ['from' => $bidding['target_strategy'] ?? $bidding['strategy'], 'to' => 'target_cpa'],
+            'target_micros' => ['from' => $bidding['target_micros'], 'to' => $micros],
+        ];
+        $previous = ['bidding_config' => $bidding];
+        $same = $on && $bidding['target_micros'] === $micros;
+        if ($dryRun) {
+            return self::preview('set-target', 'ad-groups', $current, $change) + ['previous' => $previous] + ($same ? ['unchanged' => true] : []);
+        }
+        if ($same) {
+            return ['dry_run' => false, 'unchanged' => true, 'action' => 'set-target', 'level' => 'ad-groups', 'record' => $current, 'previous' => $previous];
+        }
+        $body = ['billing_event_type' => $bidding['billing_event_type']] + $to;
+        if ($bidding['custom_audience_bid_multipliers'] !== null) {
+            $body['custom_audience_bid_multipliers'] = $bidding['custom_audience_bid_multipliers'];
+        }
+        $done = $this->written(
+            $this->api->post($key, 'ad_groups/' . $adGroupId, ['bidding_config' => $body]),
+            $key,
+            'ad-groups',
+            $adGroupId,
+            'set the target of ' . $adGroupId,
+            static fn (array $record): bool => ($record['bidding_config']['target_strategy'] ?? null) === 'target_cpa'
+                && ($record['bidding_config']['target_micros'] ?? null) === $micros
+        );
+
+        return ['action' => 'set-target', 'level' => 'ad-groups', 'record' => $done, 'change' => $change, 'previous' => $previous];
+    }
+
+    /**
+     * Create an ad group for one theme in a campaign: its context hints, its bidding copied from $spec['like'] (an
+     * ad group of the same campaign, whose billing event OpenAI requires the new one to match) or Target CPA at
+     * $spec['target'], and the theme's key in its tracking template so the landing page can tell the themes apart.
+     * Paused unless $spec['status'] is active. Null when the account has no such connection.
+     *
+     * @param array{name: string, hints: list<string>, theme: string, like: string, template?: ?string, target?: ?string, status?: string} $spec
+     * @return array<string, mixed>|null
+     */
+    public function createAdGroup(int $userId, int $connectionId, string $campaignId, array $spec, bool $dryRun): ?array
+    {
+        $name = trim($spec['name']);
+        if (mb_strlen($name) < 3 || mb_strlen($name) > 1000 || preg_match('/[\x00-\x1f\x7f]/', $name) === 1) {
+            throw new AdConnectionInputException('name', 'name must be 3 to 1000 characters with no control characters.');
+        }
+        $hints = self::hints($spec['hints'], 'hints');
+        if ($hints === []) {
+            throw new AdConnectionInputException('hints', 'hints must name at least one context hint: the theme the ad group is shown for.');
+        }
+        $theme = $spec['theme'];
+        if (preg_match(self::THEME, $theme) !== 1) {
+            throw new AdConnectionInputException('theme', 'theme must be a key of 1 to 40 lowercase letters, digits, _ or -, such as budget_travel: it goes into the tracking template as ' . self::THEME_PARAM . '.');
+        }
+        $status = $spec['status'] ?? 'paused';
+        if ($status !== 'paused' && $status !== 'active') {
+            throw new AdConnectionInputException('status', 'status must be paused (the default) or active.');
+        }
+        $micros = isset($spec['target']) ? self::micros($spec['target'], 'target') : null;
+        $given = isset($spec['template']) ? self::template($spec['template']) : null;
+        $key = $this->key($userId, $connectionId);
+        if ($key === null) {
+            return null;
+        }
+        $campaignId = self::objectId($campaignId, 'id');
+        $like = self::objectId($spec['like'], 'like_ad_group');
+        $model = self::shape('ad-groups', $this->campaignGroup($key, $campaignId, $like));
+        $bidding = $model['bidding_config'];
+        if ($bidding === null || $bidding['billing_event_type'] === null) {
+            throw new AdPlatformUnavailable(AdPlatformUnavailable::UNREADABLE, 'OpenAI\'s answer for ' . $like . ' has no readable bidding settings to copy: nothing was sent.');
+        }
+        $bid = ['billing_event_type' => $bidding['billing_event_type']];
+        if ($micros !== null) {
+            $bid += ['strategy' => 'target_cpa', 'target_micros' => $micros];
+        } elseif ($bidding['target_strategy'] !== null && $bidding['target_micros'] !== null) {
+            $bid += ['strategy' => $bidding['target_strategy'], 'target_micros' => $bidding['target_micros']];
+        } elseif ($bidding['strategy'] === 'fixed_bid' && $bidding['max_bid_micros'] !== null) {
+            $bid += ['strategy' => 'fixed_bid', 'max_bid_micros' => $bidding['max_bid_micros']];
+        } elseif (in_array($bidding['strategy'], ['maximize_clicks', 'maximize_conversions'], true)) {
+            $bid += ['strategy' => $bidding['strategy']];
+        }
+        // Anything else (automated_bid, none) is OpenAI's default AutoBid: strategy and bid left out.
+        if ($bidding['custom_audience_bid_multipliers'] !== null) {
+            $bid['custom_audience_bid_multipliers'] = $bidding['custom_audience_bid_multipliers'];
+        }
+        $template = self::themed($given ?? $model['query_string_template'] ?? TrackingTemplate::default(), $theme);
+        $body = [
+            'campaign_id' => $campaignId,
+            'name' => $name,
+            'status' => $status,
+            'context_hints' => $hints,
+            'bidding_config' => $bid,
+            'landing_page_configuration' => ['query_string_template' => $template],
+        ];
+        if ($dryRun) {
+            return ['dry_run' => true, 'action' => 'create-ad-group', 'level' => 'ad-groups', 'campaign_id' => $campaignId, 'like_ad_group' => $model, 'create' => $body];
+        }
+        $sorted = $hints;
+        sort($sorted);
+        $idempotency = hash('sha256', implode("\n", [(string) $userId, (string) $connectionId, $campaignId, $name, $theme, $template, $status, json_encode($bid, JSON_THROW_ON_ERROR), ...$sorted]));
+        $answer = $this->api->post($key, 'ad_groups', $body, $idempotency);
+        $made = static fn (array $record): bool => $record['name'] === $name && $record['query_string_template'] === $template
+            && is_array($record['context_hints']) && self::sameList($record['context_hints'], $hints);
+        if ($answer->isOk()) {
+            $record = self::shape('ad-groups', $answer->json);
+            if (is_string($record['id']) && preg_match(self::OBJECT_ID, $record['id']) === 1 && $made($record)) {
+                return ['action' => 'create-ad-group', 'level' => 'ad-groups', 'campaign_id' => $campaignId, 'record' => $record, 'created' => true];
+            }
+        } elseif ($answer->kind !== AdvertiserAnswer::UNAVAILABLE || str_starts_with((string) $answer->error, 'not sent')) {
+            $this->called($answer, 'create the ad group ' . $name);
+        }
+        // An answer that could be a create that landed: never "try again" (CLAUDE.md #13).
+        throw new AdPlatformUnavailable(AdPlatformUnavailable::UNCONFIRMED, 'OpenAI took the request to create the ad group ' . $name . ' in ' . $campaignId
+            . ', but its answer does not show the ad group: it may have been created. List the campaign\'s ad groups (p202 ad-campaign list --level ad-groups --campaign-id '
+            . $campaignId . ') before sending it again; the same request sent again is recognised by OpenAI for a while and not made twice.');
+    }
+
+    /**
+     * An ad group of a campaign, found by listing the campaign's ad groups (OpenAI's ad group has no campaign id
+     * to compare), so a bidding model from another campaign is refused.
+     *
+     * @return array<string, mixed>
+     */
+    private function campaignGroup(#[\SensitiveParameter] string $key, string $campaignId, string $adGroupId): array
+    {
+        $after = null;
+        for ($page = 0; $page < self::CAMPAIGN_GROUP_PAGES; $page++) {
+            $query = ['campaign_id' => $campaignId, 'limit' => self::MAX_PAGE_LIMIT];
+            if ($after !== null) {
+                $query['after'] = $after;
+            }
+            $answer = $this->called($this->api->get($key, 'ad_groups', $query), 'list the ad groups of ' . $campaignId);
+            $rows = $answer['data'] ?? null;
+            if (!is_array($rows) || !array_is_list($rows)) {
+                throw new AdPlatformUnavailable(AdPlatformUnavailable::UNREADABLE, 'OpenAI\'s answer has no list of ' . $campaignId . '\'s ad groups.');
+            }
+            foreach ($rows as $row) {
+                if (is_array($row) && ($row['id'] ?? null) === $adGroupId) {
+                    return $row;
+                }
+            }
+            $last = $answer['last_id'] ?? null;
+            if (($answer['has_more'] ?? false) !== true || !is_string($last) || $last === '') {
+                throw new AdConnectionInputException('like_ad_group', $adGroupId . ' is not an ad group of ' . $campaignId . ': name one of its own (p202 ad-campaign list --level ad-groups --campaign-id ' . $campaignId . '), whose bidding the new one copies.');
+            }
+            $after = self::cursor($last);
+        }
+        throw new AdConnectionInputException('like_ad_group', $adGroupId . ' was not among the first ' . (self::CAMPAIGN_GROUP_PAGES * self::MAX_PAGE_LIMIT) . ' ad groups of ' . $campaignId . ': name one of its newer ad groups.');
+    }
+
+    /**
+     * Context hints as OpenAI takes them: a list of text, each trimmed, not empty, without control characters and
+     * at most MAX_HINT_CHARS, none twice, at most MAX_HINTS. $asSent reads a list that came from OpenAI (expected),
+     * keeping each hint as it is.
+     *
+     * @return list<string>
+     */
+    public static function hints(mixed $hints, string $field, bool $asSent = false): array
+    {
+        if (!is_array($hints) || !array_is_list($hints)) {
+            throw new AdConnectionInputException($field, $field . ' must be a list of context hints (text).');
+        }
+        if (count($hints) > self::MAX_HINTS) {
+            throw new AdConnectionInputException($field, $field . ' has ' . count($hints) . ' hints; OpenAI takes at most ' . self::MAX_HINTS . ' an ad group.');
+        }
+        $out = [];
+        $seen = [];
+        foreach ($hints as $i => $hint) {
+            if (!is_string($hint)) {
+                throw new AdConnectionInputException($field, $field . '[' . $i . '] must be text.');
+            }
+            if ($asSent) {
+                $out[] = $hint;
+                continue;
+            }
+            $hint = trim($hint);
+            if ($hint === '' || mb_strlen($hint) > self::MAX_HINT_CHARS || preg_match('/[\x00-\x1f\x7f]/', $hint) === 1) {
+                throw new AdConnectionInputException($field, $field . '[' . $i . '] must be 1 to ' . self::MAX_HINT_CHARS . ' characters with no control characters.');
+            }
+            if (isset($seen[$hint])) {
+                throw new AdConnectionInputException($field, $field . '[' . $i . '] repeats "' . $hint . '": give each hint once.');
+            }
+            $seen[$hint] = true;
+            $out[] = $hint;
+        }
+
+        return $out;
+    }
+
+    /**
+     * A money amount in the account currency as exact micros: digits with up to 6 decimals, above 0, at most
+     * MAX_TARGET. Read as text, never through a float.
+     */
+    public static function micros(mixed $amount, string $field): int
+    {
+        if (!is_string($amount) || preg_match('/\A(\d{1,7})(?:\.(\d{1,6}))?\z/D', $amount, $m) !== 1) {
+            throw new AdConnectionInputException($field, $field . ' must be an amount in the ad account\'s currency, as text with up to 6 decimals, such as "42.50".');
+        }
+        $micros = (int) $m[1] * 1_000_000 + (int) str_pad($m[2] ?? '', 6, '0');
+        if ($micros < 1 || $micros > (int) self::MAX_TARGET * 1_000_000) {
+            throw new AdConnectionInputException($field, $field . ' must be above 0 and at most ' . self::MAX_TARGET . '.');
+        }
+
+        return $micros;
+    }
+
+    /** $template with THEME_PARAM set to $theme: replaced where it is, added at the end where it is not. */
+    public static function themed(string $template, string $theme): string
+    {
+        $template = self::template($template);
+        $parts = [];
+        $set = false;
+        foreach (explode('&', $template) as $part) {
+            if ($part === '') {
+                continue;
+            }
+            if (strtolower(explode('=', $part, 2)[0]) === self::THEME_PARAM) {
+                if (!$set) {
+                    $parts[] = self::THEME_PARAM . '=' . $theme;
+                    $set = true;
+                }
+                continue;
+            }
+            $parts[] = $part;
+        }
+        if (!$set) {
+            $parts[] = self::THEME_PARAM . '=' . $theme;
+        }
+
+        return self::template(implode('&', $parts));
+    }
+
+    /**
+     * @param list<string> $from
+     * @param list<string> $to
+     * @return array{added: list<string>, removed: list<string>, kept: int, from_count: int, to_count: int}
+     */
+    private static function hintDiff(array $from, array $to): array
+    {
+        $added = array_values(array_diff($to, $from));
+        $removed = array_values(array_diff($from, $to));
+
+        return ['added' => $added, 'removed' => $removed, 'kept' => count($to) - count($added), 'from_count' => count($from), 'to_count' => count($to)];
+    }
+
+    /**
+     * @param list<string> $a
+     * @param list<string> $b
+     */
+    private static function sameList(array $a, array $b): bool
+    {
+        sort($a);
+        sort($b);
+
+        return $a === $b;
+    }
+
+    /**
+     * An ad group's bidding settings as OpenAI answers them, each field null where its answer has none.
+     *
+     * @return array{billing_event_type: ?string, strategy: ?string, target_strategy: ?string, max_bid_micros: ?int, target_micros: ?int, custom_audience_bid_multipliers: ?list<array<string, mixed>>}|null
+     */
+    private static function bidding(mixed $config): ?array
+    {
+        if (!is_array($config)) {
+            return null;
+        }
+        $string = static fn (string $k): ?string => is_string($config[$k] ?? null) ? $config[$k] : null;
+        $int = static fn (string $k): ?int => is_int($config[$k] ?? null) ? $config[$k] : null;
+        $multipliers = null;
+        if (is_array($config['custom_audience_bid_multipliers'] ?? null) && array_is_list($config['custom_audience_bid_multipliers'])) {
+            $multipliers = [];
+            foreach ($config['custom_audience_bid_multipliers'] as $m) {
+                if (!is_array($m) || !is_string($m['custom_audience_id'] ?? null) || !is_int($m['bid_multiplier_micros'] ?? null)) {
+                    $multipliers = null;
+                    break;
+                }
+                $multipliers[] = ['custom_audience_id' => $m['custom_audience_id'], 'bid_multiplier_micros' => $m['bid_multiplier_micros']];
+            }
+        }
+
+        return [
+            'billing_event_type' => $string('billing_event_type'),
+            'strategy' => $string('strategy'),
+            'target_strategy' => $string('target_strategy'),
+            'max_bid_micros' => $int('max_bid_micros'),
+            'target_micros' => $int('target_micros'),
+            'custom_audience_bid_multipliers' => $multipliers,
+        ];
+    }
+
+    /**
      * Spend (major units of the ad account's currency, as OpenAI's Reporting reference says of spend, CPC and CPM;
      * budgets, unlike it, are micros), impressions and clicks by campaign over whole days in the ad account's own time zone ($since to $until,
      * both included; yesterday when both are null), as OpenAI reports them now. Null when the account has no such
@@ -423,6 +809,13 @@ final class OpenAiAdsCampaigns
                 'end_time' => is_int($row['end_time'] ?? null) ? $row['end_time'] : null,
                 // null when OpenAI's answer has no list of ids: not the same as none (attachEventSettings).
                 'conversion_event_setting_ids' => self::idList($row['conversion_event_setting_ids'] ?? null),
+            ];
+        }
+        if ($level === 'ad-groups') {
+            $shaped += [
+                // null when OpenAI's answer has no list: not the same as none (setHints).
+                'context_hints' => self::idList($row['context_hints'] ?? null),
+                'bidding_config' => self::bidding($row['bidding_config'] ?? null),
             ];
         }
         if ($level === 'ads') {

@@ -11847,6 +11847,181 @@ paths:
         "503":
           $ref: "#/components/responses/UpstreamUnavailable"
 
+  /ad-connections/{id}/ad-groups/{objectId}/hints:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: integer}}
+      - {name: objectId, in: path, required: true, schema: {type: string}, description: "The ad group's id, adgrp_…"}
+    post:
+      tags: [Ad Connections]
+      summary: Replace a ChatGPT Ads ad group's context hints
+      description: >-
+        OpenAI replaces the list whole (at most 2000 hints). `?dry_run=1`
+        answers the hints added, removed and kept, and `expected`: the list
+        the ad group has now. The write sends that list back as `expected`
+        and is refused with a 409 (details.reason stale) when the ad group's
+        hints changed since, so a list someone else edited is not
+        overwritten. The answer carries `previous`, the list before, to put
+        back. Each hint is trimmed, given once, and at most 500 characters.
+      operationId: setAdConnectionAdGroupHints
+      parameters:
+        - {name: dry_run, in: query, required: false, schema: {type: string, enum: ["1"]}, description: "Read the object and answer what would change; nothing is sent"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [hints]
+              additionalProperties: false
+              properties:
+                hints: {type: array, maxItems: 2000, items: {type: string, maxLength: 500}}
+                expected: {type: array, maxItems: 2000, items: {type: string}}
+      responses:
+        "200":
+          description: What was done (or, with dry_run, would be)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/AdPlatformChange"
+        "202":
+          description: Staged for a person to approve, with the dry run's answer attached
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        "409":
+          description: OpenAI refused the request itself (details.reason refused), or the hints changed at OpenAI since the change was made (details.reason stale)
+        "429":
+          $ref: "#/components/responses/UpstreamRateLimited"
+        "502":
+          $ref: "#/components/responses/UpstreamUnreadable"
+        "503":
+          $ref: "#/components/responses/UpstreamUnavailable"
+
+  /ad-connections/{id}/ad-groups/{objectId}/target:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: integer}}
+      - {name: objectId, in: path, required: true, schema: {type: string}, description: "The ad group's id, adgrp_…"}
+    post:
+      tags: [Ad Connections]
+      summary: Set a ChatGPT Ads ad group's target cost per conversion
+      description: >-
+        Sets Target CPA (`bidding_config.target_micros`), from `target` in
+        the ad account's currency as text with up to 6 decimals, converted
+        exactly. An ad group on another bid strategy is moved to Target CPA
+        only with `switch_strategy` true. The billing event and audience
+        bid multipliers are kept. OpenAI documents no way to remove a
+        target; change the strategy in ChatGPT Ads Manager for that.
+      operationId: setAdConnectionAdGroupTarget
+      parameters:
+        - {name: dry_run, in: query, required: false, schema: {type: string, enum: ["1"]}, description: "Read the object and answer what would change; nothing is sent"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [target]
+              additionalProperties: false
+              properties:
+                target: {type: string, pattern: '^\d{1,7}(\.\d{1,6})?$'}
+                switch_strategy: {type: boolean, default: false}
+      responses:
+        "200":
+          description: What was done (or, with dry_run, would be)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/AdPlatformChange"
+        "202":
+          description: Staged for a person to approve, with the dry run's answer attached
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        "409":
+          description: OpenAI refused the request itself (details.reason refused)
+        "429":
+          $ref: "#/components/responses/UpstreamRateLimited"
+        "502":
+          $ref: "#/components/responses/UpstreamUnreadable"
+        "503":
+          $ref: "#/components/responses/UpstreamUnavailable"
+
+  /ad-connections/{id}/campaigns/{objectId}/ad-groups:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: integer}}
+      - {name: objectId, in: path, required: true, schema: {type: string}, description: "The campaign's id, cmpn_…"}
+    post:
+      tags: [Ad Connections]
+      summary: Create a ChatGPT Ads ad group for one theme
+      description: >-
+        Creates an ad group in the campaign with the theme's context hints,
+        paused unless `status` is active. Its bidding is copied from
+        `like_ad_group`, an ad group of the same campaign (OpenAI requires
+        the billing event to match the campaign's), or set to Target CPA at
+        `target`. Its tracking template is `template`, else the like ad
+        group's, else the generic ChatGPT Ads template, with
+        `p202_theme=<theme>` set so the landing page can tell the themes
+        apart. The request carries an idempotency key made from its
+        contents, so the same create sent again is not made twice while
+        OpenAI remembers it.
+      operationId: createAdConnectionAdGroup
+      parameters:
+        - {name: dry_run, in: query, required: false, schema: {type: string, enum: ["1"]}, description: "Read the object and answer what would change; nothing is sent"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, hints, theme, like_ad_group]
+              additionalProperties: false
+              properties:
+                name: {type: string, minLength: 3, maxLength: 1000}
+                hints: {type: array, minItems: 1, maxItems: 2000, items: {type: string, maxLength: 500}}
+                theme: {type: string, pattern: '^[a-z0-9_-]{1,40}$'}
+                like_ad_group: {type: string}
+                template: {type: string, maxLength: 2048}
+                target: {type: string, pattern: '^\d{1,7}(\.\d{1,6})?$'}
+                status: {type: string, enum: [paused, active], default: paused}
+      responses:
+        "200":
+          description: What was done (or, with dry_run, would be)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/AdPlatformChange"
+        "202":
+          description: Staged for a person to approve, with the dry run's answer attached
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        "409":
+          description: OpenAI refused the request itself (details.reason refused)
+        "429":
+          $ref: "#/components/responses/UpstreamRateLimited"
+        "502":
+          $ref: "#/components/responses/UpstreamUnreadable"
+        "503":
+          $ref: "#/components/responses/UpstreamUnavailable"
+
   /ad-connections/{id}/ads:
     parameters:
       - {name: id, in: path, required: true, schema: {type: integer}}
