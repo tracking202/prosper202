@@ -5877,7 +5877,15 @@ class UPGRADE
             if (!$explicit_zero_ok) {
                 _upgrade_note('could not add explicit zero payout provenance; the 1.9.81 upgrade will retry.');
             }
-            $moved_ok = $pixel_type_ok && $secrets_ok && $grants_ok && $explicit_zero_ok;
+            // Personal Settings' "Hide Ads On Login Screen" (hide_login) hid
+            // nothing: the sign-in page has no signed-in user. Its rows show
+            // every ad, as show_all says; the install's setting replaces it.
+            $hide_login_ok = _upgrade_query("UPDATE `202_users_pref` SET `user_pref_ad_settings` = 'show_all'"
+                . " WHERE `user_pref_ad_settings` = 'hide_login'") !== false;
+            if (!$hide_login_ok) {
+                _upgrade_note('could not rewrite the retired hide_login ad choice; the 1.9.81 upgrade will retry.');
+            }
+            $moved_ok = $pixel_type_ok && $secrets_ok && $grants_ok && $explicit_zero_ok && $hide_login_ok;
             $step_ok = _upgrade_measurement_tables([
                 \Prosper202\Database\Tables\ConversionTables::shopifyPendingRefunds(),
                 \Prosper202\Database\Tables\ConversionTables::shopifyRefundTransactions(),
@@ -5901,6 +5909,8 @@ class UPGRADE
                 \Prosper202\Database\Tables\ClickTables::reClickBackfill(),
                 // The egress proxy set on Account › Settings (Prosper202\Http\EgressProxyStore).
                 \Prosper202\Database\Tables\SecretTables::egressProxy(),
+                // Whether a paid install hides the sign-in page's ad (Prosper202\User\SignInPageAd).
+                \Prosper202\Database\Tables\SecretTables::signInPage(),
                 // Slack notices waiting to be sent (Prosper202\Notifications\SlackNoticeQueue).
                 \Prosper202\Database\Tables\MiscTables::slackNotices(),
                 // When each landing page last had a click, which the landing
