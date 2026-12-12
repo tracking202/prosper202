@@ -14,8 +14,10 @@ use Tests\Support\SourceScan;
  * Account › API integrations wrote the account's IPQS, ClickBank and Zaxaa
  * keys, its Slack webhook and its JVZIPN key into each card's input, and a
  * refused save wrote back what was posted; PayKickstart showed the last four
- * characters of an 8-character key. The page now says only whether a secret
- * is saved and how a long one ends (SavedSecret), and an empty field keeps it.
+ * characters of an 8-character key, and the Landing Page Optimizer card its
+ * site key. The page now says only whether a secret is saved and how a long
+ * one ends (SavedSecret), and an empty field keeps it; the optimizer's key
+ * reaches the page only inside the loader tag the card offers to copy.
  *
  * What it reads, per file, from the tokens (every served file that names a
  * preference secret, and the page and 202-account/ajax/ in full):
@@ -94,9 +96,10 @@ final class IntegrationSecretsAreNotRenderedTest extends TestCase
                 => 'whether the account has a customer API key: a comparison with \'\'',
         ],
         self::PAGE => [
-            '<?php echo $endpoint(\'Site key\', $lpo_site_key); ?>' => 'the Landing Page Optimizer\'s site key,'
-                . ' which the hosted service issues at pairing and the card shows to copy; the API answers it as'
-                . ' stored-only, and whether the page should too is left to its owner (backlog 03VE)',
+            '<?php echo $endpoint(\'Snippet for your landing pages\', $lpo_snippet); ?>'
+                => 'the Landing Page Optimizer\'s loader tag, built on the server, carries the site key because'
+                . ' the landing page needs it; the key is a secret until the optimizer is shown to take it only'
+                . ' as a site\'s name, so the card shows SavedSecret::hint() of it and no bare key (owner, 4HSN)',
             'p202_account_flash(\'ok\', $keyOutcome === \'kept\' ? \'Nothing changed: your saved \''
                 . ' . $keyLabel . \' is kept.\''
                 => 'processApiKeyUpdate()\'s answer, \'saved\' or \'kept\', picks one of two fixed sentences; it is'
