@@ -41,7 +41,7 @@ func readHintsFile(file string) ([]string, error) {
 		if err != nil {
 			return nil, validationError("reading --hints-file: %v", err).WithHint("Pass a text file with one context hint a line, or - for piped stdin.")
 		}
-		defer f.Close()
+		defer func() { _ = f.Close() }()
 		r = f
 	}
 	var hints []string
