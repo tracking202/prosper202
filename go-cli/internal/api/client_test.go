@@ -535,6 +535,14 @@ func TestHintFor(t *testing.T) {
 	if h := HintFor(&APIError{Status: 503, Message: "Service unavailable"}); !strings.Contains(h, "system health") {
 		t.Errorf("another 503's hint = %q", h)
 	}
+	// A write an ad platform may have made: running it again could make it twice.
+	unconfirmed := HintFor(parseAPIError(502, []byte(`{"error":true,"status":502,"message":"Google Ads took the changes, but the campaign does not show 1 of the 2 as made.","details":{"upstream":"google_ads","reason":"unconfirmed"}}`)))
+	if !strings.Contains(unconfirmed, "may have been made") || !strings.Contains(unconfirmed, "Google Ads") || strings.Contains(unconfirmed, "Wait a minute and run the same command again") {
+		t.Errorf("an unconfirmed write's hint = %q", unconfirmed)
+	}
+	if h := HintFor(parseAPIError(502, []byte(`{"error":true,"status":502,"message":"no answer","details":{"upstream":"google_ads","reason":"unreadable_answer"}}`))); !strings.Contains(h, "run the same command again") {
+		t.Errorf("an unusable answer's hint = %q", h)
+	}
 	if h := HintFor(nil); h != "" {
 		t.Error("nil should produce no hint")
 	}

@@ -222,8 +222,17 @@ func upstreamOf(apiErr *APIError) string {
 		return ""
 	case "openai_ads":
 		return "OpenAI's Advertiser API"
+	case "google_ads":
+		return "Google Ads"
 	}
 	return name
+}
+
+// upstreamReason is the details.reason of an upstream failure ("" if none).
+func upstreamReason(apiErr *APIError) string {
+	details, _ := apiErr.Raw["details"].(map[string]interface{})
+	reason, _ := details["reason"].(string)
+	return reason
 }
 
 // Hinted is implemented by errors that carry their own recovery hint.
@@ -378,6 +387,9 @@ func HintFor(err error) string {
 			return "Nothing on this request is wrong: the install's files are newer than its database. An admin opens 202-config/upgrade.php on the site (signed in) to run the upgrade; then retry."
 		// A service the install had to ask (an ad platform) was not reached,
 		// or answered what cannot be used: the install itself is fine.
+		// A write the service may have made: running it again could make it twice.
+		case apiErr.Status == 502 && upstreamOf(apiErr) != "" && upstreamReason(apiErr) == "unconfirmed":
+			return "The write may have been made: " + upstreamOf(apiErr) + " did not confirm it either way. Read where things stand before running the same command again."
 		case (apiErr.Status == 502 || apiErr.Status == 503) && upstreamOf(apiErr) != "":
 			return "Nothing in the request was refused, and no key was judged: the install could not get a usable answer from " + upstreamOf(apiErr) + ". Wait a minute and run the same command again; if it persists, check that service's status."
 		case apiErr.Status >= 500:

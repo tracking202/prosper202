@@ -13769,6 +13769,201 @@ paths:
         "422":
           $ref: "#/components/responses/ValidationError"
 
+  /destinations/{id}/google-ads/campaigns:
+    get:
+      tags: [Destinations]
+      summary: The campaigns of a connected Google Ads destination's account
+      description: >-
+        Read from Google now, with the destination's own credentials and
+        account, and not stored. The account's enabled and paused campaigns,
+        by name, at most 1000 (`notes` says when there are more).
+        `location_bids` is false where POST
+        /destinations/{id}/google-ads/geo-bids writes no bid adjustment:
+        a campaign other than Search, Display or Shopping (nothing is
+        written to it), or one bid by Smart Bidding (only exclusions are
+        written); `note` says which. 422 when the destination is not Google
+        Ads, is not connected, has no account picked, or Google refused.
+        Servers that serve it list `features.google_ads_geo_bids` in
+        /capabilities (1.9.81 and later).
+      operationId: listDestinationGoogleAdsCampaigns
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: integer}}
+      responses:
+        "200":
+          description: The campaigns, by name
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      customer_id: {type: string}
+                      campaigns:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            id: {type: string}
+                            name: {type: string}
+                            status: {type: string, description: "ENABLED or PAUSED"}
+                            channel: {type: string, description: "Google's advertising channel type: SEARCH, DISPLAY, SHOPPING, PERFORMANCE_MAX, ..."}
+                            bidding_strategy_type: {type: string}
+                            location_bids: {type: boolean}
+                            note: {type: string, nullable: true}
+                      notes: {type: array, items: {type: string}}
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        "429":
+          $ref: "#/components/responses/UpstreamRateLimited"
+        "502":
+          $ref: "#/components/responses/UpstreamUnreadable"
+        "503":
+          $ref: "#/components/responses/UpstreamUnavailable"
+
+  /destinations/{id}/google-ads/geo-bids:
+    post:
+      tags: [Destinations]
+      summary: Write Geo Confidence's calls to a Google Ads campaign
+      description: |
+        Servers that serve it list `features.google_ads_geo_bids` in
+        /capabilities (1.9.81 and later).
+
+        Judges the locations as GET /reports/geo does with `report` (its
+        query parameters, as an object) and writes the calls to one campaign
+        of the destination's Google Ads account: a location bid adjustment
+        for each location judged `scale` or `pull`, an excluded location for
+        each judged `exclude`. Locations judged `keep` or `early` are not
+        touched.
+
+        Where the campaign shows is never widened. A bid is changed on a
+        location the campaign targets, or set on one inside a location it
+        targets (a state of a targeted country); a location outside its
+        targets is left alone, and so is every bid on a campaign that
+        targets every location. An exclusion is never added for a location
+        the campaign targets, or one holding a targeted location. Smart
+        Bidding campaigns (target CPA or ROAS, maximise conversions or
+        conversion value) take only exclusions, since Google does not use
+        their location bid adjustments. Only Search, Display and Shopping
+        campaigns are changed. Each location is matched to Google's by its
+        name and country; one that matches none, or several, is listed in
+        `left_alone` with the reason.
+
+        `report` must name the traffic source whose clicks Google sent
+        (`ppc_account_id` or `ppc_network_id`), so only those clicks decide
+        the campaign's bids; `all_traffic_sources: true` judges on every
+        source's clicks instead.
+
+        `?dry_run=1` writes nothing: it answers the changes, Google's own
+        check of them (`google_check`) and `plan`. Applying takes that plan
+        back; when the campaign or the report no longer gives the same
+        changes the answer is 409 and nothing is written. The changes are
+        sent as one request that Google applies whole or not at all, and
+        `applied` is what the campaign shows afterwards. 502 with
+        `details.reason` `unconfirmed` when the campaign does not show the
+        changes made (or could not be read back): they may have been, so
+        preview again before applying. Role permissions
+        `access_to_setup_section` and `access_to_campaign_data`.
+      operationId: applyDestinationGoogleAdsGeoBids
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: integer}}
+        - {name: dry_run, in: query, required: false, schema: {type: string, enum: ["1"]}, description: "Read the campaign and answer what would change; nothing is written"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [campaign_id]
+              properties:
+                campaign_id: {type: string, description: "The Google Ads campaign's ID (GET /destinations/{id}/google-ads/campaigns lists them)"}
+                report:
+                  type: object
+                  additionalProperties: {oneOf: [{type: string}, {type: integer}]}
+                  description: "GET /reports/geo's parameters: level, metric, target, max_increase and its filters (time_from, time_to, period, ppc_account_id, ppc_network_id, aff_campaign_id, ...)"
+                plan: {type: string, pattern: "^[0-9a-f]{16}$", description: "The plan the preview answered; required to apply"}
+                all_traffic_sources: {type: boolean, default: false}
+      responses:
+        "200":
+          description: What would change (dry run) or what changed
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      dry_run: {type: boolean}
+                      destination_id: {type: integer}
+                      customer_id: {type: string}
+                      campaign:
+                        type: object
+                        properties:
+                          id: {type: string}
+                          name: {type: string}
+                          status: {type: string}
+                          channel: {type: string}
+                          bidding_strategy_type: {type: string}
+                      report:
+                        type: object
+                        properties:
+                          level: {type: string, enum: [country, region, city]}
+                          metric: {type: string, enum: [cpa, roas]}
+                          target: {type: number, nullable: true}
+                          all_traffic_sources: {type: boolean}
+                      changes:
+                        type: array
+                        items:
+                          $ref: "#/components/schemas/GoogleAdsGeoBidChange"
+                      left_alone:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            location: {type: string}
+                            class: {type: string}
+                            why: {type: string, enum: [smart_bidding, not_found, ambiguous, duplicate, out_of_range, excluded, unchanged, targeted, outside]}
+                            reason: {type: string}
+                      warnings: {type: array, items: {type: string}}
+                      plan: {type: string, description: "The changes' fingerprint: send it back to apply them"}
+                      plan_matches: {type: boolean, nullable: true, description: "Dry run only: whether the plan sent is this one (null when none was sent)"}
+                      google_check:
+                        type: object
+                        description: Dry run only. Google's own check of the changes, writing nothing; `accepted` is null when Google could not be asked
+                        properties:
+                          accepted: {type: boolean, nullable: true}
+                          message: {type: string, nullable: true}
+                      applied:
+                        type: array
+                        description: Applying only. The changes the campaign shows made
+                        items:
+                          $ref: "#/components/schemas/GoogleAdsGeoBidChange"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: "The plan sent is not the changes the campaign and the report give now; nothing was written. `details.plan` is the current one, `details.previewed` the one sent"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        "429":
+          $ref: "#/components/responses/UpstreamRateLimited"
+        "502":
+          $ref: "#/components/responses/UpstreamUnreadable"
+        "503":
+          $ref: "#/components/responses/UpstreamUnavailable"
+
   /destinations/{id}/deliveries:
     get:
       tags: [Destinations]
@@ -23172,9 +23367,10 @@ components:
         account without an id, currency or time zone, or a refusal of the
         account read that is not about the key). `details.reason` is
         `unreadable_answer`. Nothing was stored. On a ChatGPT Ads campaign
-        write, `details.reason` `unconfirmed` is a write whose answer, and
-        a read of the object after it, do not show it done: it may have been
-        applied, so read the object before sending it again.
+        write or a Google Ads location bid change, `details.reason`
+        `unconfirmed` is a write whose answer, and a read of the object after
+        it, do not show it done: it may have been applied, so read the
+        object before sending it again.
       content:
         application/json:
           schema:
@@ -23834,6 +24030,21 @@ components:
                 type: integer
               share:
                 type: number
+    GoogleAdsGeoBidChange:
+      type: object
+      properties:
+        location: {type: string, description: "The location as GET /reports/geo names it"}
+        class: {type: string, enum: [scale, pull, exclude]}
+        action: {type: string, enum: [set_bid, add_bid, exclude], description: "set_bid changes the campaign's bid on a location it targets; add_bid sets one inside a targeted location; exclude excludes it"}
+        google_location:
+          type: object
+          properties:
+            id: {type: string, description: "Google's location (geo target constant) ID"}
+            name: {type: string, description: "Google's full name for it"}
+        from: {type: number, nullable: true, description: "The bid adjustment now, a fraction (0.1 is +10%); for add_bid, the containing location's; null when none is set"}
+        to: {type: number, nullable: true, description: "The bid adjustment written, a fraction; null for an exclusion"}
+        via: {type: string, nullable: true, description: "add_bid only: the targeted location it lies inside"}
+
     UpstreamFailure:
       allOf:
         - $ref: "#/components/schemas/Error"
@@ -23843,8 +24054,8 @@ components:
             details:
               type: object
               properties:
-                upstream: {type: string, enum: [openai_ads]}
-                reason: {type: string, enum: [unreachable, rate_limited, unreadable_answer]}
+                upstream: {type: string, enum: [openai_ads, google_ads]}
+                reason: {type: string, enum: [unreachable, rate_limited, unreadable_answer, unconfirmed]}
                 connection:
                   $ref: "#/components/schemas/AdConnection"
                 steps:

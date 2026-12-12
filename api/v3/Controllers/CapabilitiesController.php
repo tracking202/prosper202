@@ -237,6 +237,11 @@ class CapabilitiesController
                     // chance of beating the CPA or ROAS target and the bid
                     // change it earns (`p202 report geo`).
                     'report_geo' => true,
+                    // GET /destinations/{id}/google-ads/campaigns and POST
+                    // /destinations/{id}/google-ads/geo-bids: the geo
+                    // report's changes written to a Google Ads campaign,
+                    // previewed with ?dry_run=1 and applied with its plan.
+                    'google_ads_geo_bids' => true,
                     // GET /reports/waste: each breakdown row's odds of losing
                     // money, the wasted total, and lists to paste into each
                     // ad platform. `report losers` reads each row's

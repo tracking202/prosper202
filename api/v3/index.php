@@ -1128,7 +1128,17 @@ try {
             $cls = \Api\V3\Controllers\DestinationsController::class;
             $r->get('/{id}/google-ads/accounts', fn($ctx) => $crud($cls)->googleAdsAccounts(PathId::of($ctx)));
             $r->get('/{id}/google-ads/conversion-actions', fn($ctx) => $crud($cls)->googleAdsConversionActions(PathId::of($ctx), $queryParams));
+            $r->get('/{id}/google-ads/campaigns', fn($ctx) => $crud($cls)->googleAdsCampaigns(PathId::of($ctx)));
         }, [$setupSection]);
+        // Geo Confidence's calls written to a Google Ads campaign: Setup's
+        // destination, judged on the account's campaign data. Previews with
+        // ?dry_run=1; applying takes back the plan the preview answered.
+        $router->group('/destinations', function (Router $r) use ($crud, $payload, $queryParams) {
+            $cls = \Api\V3\Controllers\DestinationsController::class;
+            $r->post('/{id}/google-ads/geo-bids', fn($ctx) => $crud($cls)->googleAdsGeoBids(PathId::of($ctx), $payload, writeDryRunRequested($queryParams)));
+        }, [$setupSection, static function () use ($auth, $db): void {
+            $auth->requirePermission($db, 'access_to_campaign_data');
+        }]);
         $router->group('/destinations', function (Router $r) use ($crud, $queryParams) {
             $cls = \Api\V3\Controllers\DestinationsController::class;
             $r->get('/{id}/deliveries', fn($ctx) => $crud($cls)->deliveries(PathId::of($ctx), $queryParams));
@@ -1980,7 +1990,7 @@ try {
                 'attribution'   => '/attribution/{models|reports/breakdown|reports/journeys|conversions/{id}/journey|queue|exports}',
                 'apps'          => '/apps/{id|skan-encodings|postbacks|report|notifications|verify|schema|installs}[/installs|/install-token|/store-link|/integrity|/integrity-credential]',
                 'goals'         => '/goals/{id|validate|evaluate}',
-                'destinations'  => '/destinations[/payload-check|/hash-match|/{id}][/test|/deliveries[/resend]|/backfill|/oauth/start|/google-ads/accounts|/google-ads/conversion-actions|/google-ads/pick]',
+                'destinations'  => '/destinations[/payload-check|/hash-match|/{id}][/test|/deliveries[/resend]|/backfill|/oauth/start|/google-ads/accounts|/google-ads/conversion-actions|/google-ads/campaigns|/google-ads/pick|/google-ads/geo-bids]',
                 'ad_connections' => '/ad-connections[/{id}][/check|/setup|/spend|/campaigns|/ad-groups|/ads[/{id}[/pause|/activate|/template|/event-settings]]]',
                 'maxx'          => '/maxx/{sites[/{siteKey}/seen|/rotate-ingest|/revoke|/connect]|experiments[/{key}[/sections|/goal|/publish|/pause|/archive|/changes|/stats|/sources|/test-plan|/insights|/live|/edit-link]]}',
                 'events'        => '/events',
@@ -2132,6 +2142,7 @@ try {
         $r->post('/uploads/{id}/undo', $writePreview);
     });
     $writePreviewRouter->post('/system/retention/delete-before', $writePreview);
+    $writePreviewRouter->post('/destinations/{id}/google-ads/geo-bids', $writePreview);
     $writePreviewRouter->put('/rotators/{id}/rules', $writePreview);
     $writePreviewRouter->group('/ad-connections/{id}', function (Router $r) use ($writePreview) {
         $r->post('/campaigns/{objectId}/pause', $writePreview);

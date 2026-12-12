@@ -985,6 +985,10 @@ p202 destination connect <id> [--json]                  # Google Ads: authorisat
 p202 destination accounts <id> [--json]                 # Google Ads, connected: the accounts it can send to, read from Google
 p202 destination conversion-actions <id> [--customer-id N [--login-customer-id N]] [--json]   # the account's click-upload actions
 p202 destination pick <id> [--account NAME|ID] [--action NAME|ID] [--json]   # sets both from Google's lists; several to choose from is a 422 listing them
+p202 destination campaigns <id> [--json]                # Google Ads, account picked: its campaigns; location_bids false = no bid changes there (note says why)
+p202 destination geo-bids <id> --campaign ID (--ppc-account-id N|--ppc-network-id N|--all-traffic-sources) [report geo's --period/--time-from/--time-to/filters/--level/--metric/--target/--max-increase]
+                       --dry-run [--json]                # changes nothing: changes, left_alone, warnings, google_check, plan
+p202 destination geo-bids <id> ...same flags... --plan PLAN [--json]   # writes those changes as one; 409 = moved since the preview, preview again
 p202 destination update <id> [--enable|--disable] [--name S] [any create flag]   # only the flags given change
 p202 destination test <id> [--json]                     # made-up conversion to GA4's /debug/mp/collect: valid + messages
 p202 destination test <id> --real [--json]              # ChatGPT Ads with an ad connection: a real event (saved, counted), then arrived: true|false; state not_listed = taken, not shown yet; unread = taken, list not read; stream_off = look in Ads Manager
@@ -1005,6 +1009,13 @@ failed until `destination resend` after the cause is fixed.
 A Google Ads destination with `status` `needs_authorisation` holds its conversions `pending` (no tries used)
 until a person opens `connect`'s `authorisation_url`; an agent cannot complete that step. `needs_account` is one
 connected with no account picked yet: `destination pick <id>` sets it by name from Google's lists (`--customer-id`/`--conversion-action` on `update` still work).
+`destination geo-bids` writes `report geo`'s calls to one Google Ads campaign: a bid adjustment for each location judged
+`scale` or `pull` that the campaign targets or holds inside a target, an exclusion for each judged `exclude`. Targeting is never widened, Smart
+Bidding campaigns take exclusions only, and only Search, Display and Shopping campaigns are changed. It changes a person's live ad account:
+run `--dry-run` first, show the person `changes`, `left_alone` and `google_check`, and apply only on their yes, with the `plan` the preview
+answered. With `--period` the window moves, so a later apply can answer 409; `--time-from`/`--time-to` hold it still. A 502 with
+`details.reason` `unconfirmed` means the changes may have been made: preview again before applying. Servers with it list
+`features.google_ads_geo_bids`.
 `destination create --type google_ads` needs only `--name` and `--credentials-file`; the IDs are optional. A click under 6 hours
 old also waits; one with no gclid/wbraid/gbraid and no hashed data is `withheld`. While conversions wait on
 something only a person can fix (a developer token Google has not approved, lost access, a wrong customer ID or

@@ -729,6 +729,56 @@ through a proxy `P202_TRUSTED_PROXIES` does not list, which places those
 visitors where the proxy is. The proxy's address is shown in Account ›
 Settings, to administrators.
 
+### Writing the calls to a Google Ads campaign
+
+A Google Ads destination that is connected and has an account picked
+(`documentation/features/destinations.md`) can take the calls itself. In the
+app, Geo Confidence shows an *Apply to Google Ads* panel to a user with the
+Setup section when some location is judged `scale`, `pull` or `exclude`:
+choose a campaign, preview the changes, then press *Apply*. In the API,
+`GET /destinations/{id}/google-ads/campaigns` lists the account's campaigns
+and `POST /destinations/{id}/google-ads/geo-bids` previews (`?dry_run=1`)
+and applies; in the CLI, `p202 destination campaigns <id>` and
+`p202 destination geo-bids <id> --campaign <ID> --dry-run`, then the same
+with `--plan`.
+
+- **What is written.** A location judged `scale` or `pull` gets its
+  `bid_adjustment` as the campaign's location bid adjustment; one judged
+  `exclude` is excluded from the campaign. `keep` and `early` are not
+  touched. Each location is matched to Google's location by name and
+  country; one that matches none, or several, is left alone with the reason.
+- **What is never done.** Where the campaign shows is never widened: a bid is
+  set only on a location the campaign targets or one inside a target (a
+  state of a targeted country), and an exclusion is never added for a
+  location the campaign targets or one that holds a target. A campaign that
+  targets every location takes exclusions but no new bids. Smart Bidding
+  campaigns (target CPA or ROAS, maximise conversions or conversion value)
+  take exclusions only, since Google sets their bids per location itself.
+  Only Search, Display and Shopping campaigns are changed, at most 1000
+  locations at once.
+- **Preview, then apply what was shown.** The preview changes nothing: it
+  lists `changes` (each with the bid before and after), `left_alone` with
+  the reasons, `warnings`, Google's own check of the changes (`google_check`:
+  `accepted` true, false with Google's message, or null when Google could
+  not be asked), and a `plan`. Applying sends the plan back; if the campaign
+  or the report moved since, the answer is a `409` and nothing is written.
+  A fixed `time_from` and `time_to` keep the report from moving.
+- **One change, read back.** The changes are sent to Google as one change,
+  which Google makes whole or not at all, and the campaign is read back. The
+  answer lists what the campaign now shows (`applied`). When Google refused
+  the change, it is a `422` naming Google's reason and nothing was made.
+  When the answer is unclear, it is a `502` with `details.reason`
+  `unconfirmed`: the change may have been made, so preview again, which
+  leaves out what is already done, before applying again.
+- **Which clicks.** The report must name the traffic source whose clicks
+  Google sent (`ppc_account_id` or `ppc_network_id`), or say
+  `all_traffic_sources: true`, so that another source's sales do not move
+  Google's bids.
+
+It needs both `access_to_setup_section` and `access_to_campaign_data`.
+Servers that serve it list `features.google_ads_geo_bids` in
+`/capabilities` (1.9.81 and later).
+
 ## Platform claims
 
 `GET /reports/claims?claimed_conversions=3:480,5:260&period=last30` puts the
