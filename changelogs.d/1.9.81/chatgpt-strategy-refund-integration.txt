@@ -1,0 +1,1 @@
+Reconcile ChatGPT Ads optimization with refund corrections: strategy goal and custom events keep their selected net revenue or profit value without an additional expected-refund reduction. Preserve historical hold-end previews, validate actual net at dispatch for every initial sale including GA4, and rebuild an event when a refund arrives before transport.

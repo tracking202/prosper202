@@ -8,6 +8,7 @@ use PHPUnit\Framework\TestCase;
 use Prosper202\Attribution\WebhookGuard;
 use Prosper202\Attribution\WebhookSender;
 use Prosper202\Destinations\ConversionFacts;
+use Prosper202\Destinations\Correction;
 use Prosper202\Destinations\DestinationInputException;
 use Prosper202\Destinations\GoogleAdsDestination;
 use Prosper202\Destinations\SendResult;
@@ -389,6 +390,18 @@ final class GoogleAdsDestinationTest extends TestCase
         self::assertSame([], $this->sent);
     }
 
+    public function testACorrectionThatCouldGoOnlyPastTheAgeLimitFailsAtOnce(): void
+    {
+        $correction = static fn (int $saleTime, int $sentAt): Correction => new Correction(7, 6, 5, 30, 'ORD-1', ['gclid' => 'Cj0KCQ-gclid'], 'USD', 'America/New_York', $saleTime, $sentAt, '10.00', null, self::NOW - 60);
+        $late = $this->ads()->sendCorrection($this->settings(), self::credentials(), $correction(self::NOW - 53 * 86400 - 43200, self::NOW - 3600), self::NOW);
+        self::assertSame([false, false, null], [$late->delivered, $late->retry, $late->waitUntil], 'the 24-hour wait would end past 54 days');
+        self::assertStringContainsString('54 days', $late->reason);
+
+        $waits = $this->ads()->sendCorrection($this->settings(), self::credentials(), $correction(self::NOW - 50 * 86400, self::NOW - 3600), self::NOW);
+        self::assertSame([false, true, self::NOW - 3600 + GoogleAdsDestination::ADJUSTMENT_HOLD], [$waits->delivered, $waits->retry, $waits->waitUntil]);
+        self::assertSame([], $this->sent);
+    }
+
     public function testEveryWaitEndsWhenTheClickTimeIsUnknown(): void
     {
         // No first-visit row: the click's time is unknown, and its conversion's is a floor on its age.
@@ -566,5 +579,24 @@ final class GoogleAdsDestinationTest extends TestCase
         $generic = GoogleAdsDestination::answer(200, '{"partialFailureError":{"code":3,"message":"something"}}', false, $facts, self::NOW);
         self::assertSame([false, false, 'Google Ads refused it: something'], [$generic->delivered, $generic->retry, $generic->reason]);
         self::assertInstanceOf(SendResult::class, $generic);
+    }
+
+    /** @return iterable<string, array{string, bool, bool}> Google's error code, whether the row retracts, and whether it reads as sent */
+    public static function adjustmentErrors(): iterable
+    {
+        yield 'already retracted, retracting' => ['CONVERSION_ALREADY_RETRACTED', true, true];
+        yield 'already retracted, restating' => ['CONVERSION_ALREADY_RETRACTED', false, false];
+        yield 'a later restatement held' => ['MORE_RECENT_RESTATEMENT_FOUND', false, true];
+        yield 'expired' => ['CONVERSION_EXPIRED', false, false];
+    }
+
+    /** @dataProvider adjustmentErrors */
+    public function testGoogleAdjustmentAnswersAreRead(string $code, bool $retract, bool $delivered): void
+    {
+        $correction = new \Prosper202\Destinations\Correction(2, 1, 9, 31, 'ORD-1', [], 'USD', 'UTC', 1, 1, $retract ? null : '15.00000', null, 1, null, static function (): void {
+        });
+        $body = json_encode(['partialFailureError' => ['code' => 3, 'message' => 'm', 'details' => [['errors' => [['errorCode' => ['conversionAdjustmentUploadError' => $code], 'message' => 'x']]]]], 'results' => [[]]]);
+        $result = GoogleAdsDestination::adjustmentAnswer(200, (string) $body, $retract, $correction, 100);
+        self::assertSame([$delivered, false], [$result->delivered, $result->retry], $result->reason);
     }
 }

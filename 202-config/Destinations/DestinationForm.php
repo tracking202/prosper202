@@ -46,6 +46,18 @@ final class DestinationForm
                 $settings['ip_address'] = $ip;
             }
         }
+        if (array_key_exists('refund_rate_percent', $post)) {
+            // Blank uses the account's own refunds (RefundRate); a percent is kept as the share it names, and a type
+            // whose platform takes refunds back refuses one (DestinationStore).
+            unset($settings[RefundRate::SETTING]);
+            $percent = $str('refund_rate_percent');
+            if ($percent !== '') {
+                if (preg_match('/\A[0-9]{1,2}(\.[0-9]{1,2})?\z/D', $percent) !== 1) {
+                    throw new DestinationInputException('settings.' . RefundRate::SETTING, 'Expected refunds must be a percent from 0 to ' . (RefundRate::MAX * 100) . ', such as 4 or 2.5, or blank to learn it from your refunds.');
+                }
+                $settings[RefundRate::SETTING] = RefundRate::parse(round((float) $percent / 100, 4));
+            }
+        }
         if ($type->takesConsent()) {
             $settings['consent'] = array_filter(['ad_user_data' => $str('ad_user_data'), 'ad_personalization' => $str('ad_personalization')], static fn (string $v): bool => $v !== '');
         }

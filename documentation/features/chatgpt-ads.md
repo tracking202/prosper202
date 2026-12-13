@@ -275,8 +275,8 @@ ChatGPT Ads destination that sends only the sales you would pay to get again:
 
 - **Wait before deciding.** A sale is held for 3 days (0 to 6: OpenAI refuses
   events more than 7 days old) and then sent, or not.
-- **Refunds.** A sale refunded or charged back past 50% (you can change it)
-  during the wait does not count.
+- **Refunds.** A sale refunded or charged back by 50% or more (you can change
+  the threshold) during the wait does not count.
 - **New customers only** (on by default). A customer's later sales do not
   count; a sale whose customer is unknown is counted as new, and the preview
   says how many there were.
@@ -289,6 +289,26 @@ A sale that does not count goes as the custom event `p202_sale` (OpenAI can
 report it but does not bid on it), or is not sent at all if you pick
 *withhold*. The strategy needs a standard event type as the goal, since OpenAI
 cannot bid on a custom event.
+
+The strategy owns the value of both its goal and custom server events.
+Revenue is the sale less recorded refunds; profit is that net revenue times
+the selected margin. The destination's **Expected refunds** setting and the
+account's learned refund rate do not reduce either value again, even with a
+zero-day hold. Those rates still apply when the strategy is off and to sales
+recorded before it was enabled. A fully refunded sale is withheld; choosing
+profit without a known margin can send an event without an amount.
+
+For example, a $100 sale with a $20 refund has $80 net revenue and, at a 40%
+margin, $32 profit. With a maximum refund share of 25%, minimum revenue of
+$75 and minimum profit of $30, it qualifies after its hold. It sends $80 in
+revenue mode or $32 in profit mode even if Expected refunds is 10%. An event
+outside the strategy sends $72 under the same 10% setting.
+
+The preview evaluates refunds recorded by the scheduled end of each sale's
+hold. A live delivery uses the refunds known when it actually sends, so a
+later refund can change or withhold a delayed delivery without rewriting the
+historical preview. A hold does not guarantee that no refunds will follow;
+ChatGPT Ads cannot correct an event already accepted.
 
 Turn it on under **Setup › Destinations › ChatGPT Ads**, or:
 
