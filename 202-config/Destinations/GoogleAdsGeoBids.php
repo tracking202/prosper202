@@ -23,11 +23,14 @@ use Prosper202\AdPlatforms\AdPlatformUnavailable;
  *    campaign show there, and on a campaign that targets everywhere it
  *    would narrow it to that one place;
  *  - an exclusion is added only where it removes part of the campaign's
- *    reach, never a location the campaign targets itself or one holding a
- *    targeted location, which would stop the campaign there;
+ *    reach, never a location the campaign targets itself or one that holds,
+ *    or could hold, a targeted location, which would stop the campaign
+ *    there; a campaign that also targets a radius or a location group takes
+ *    no exclusion;
+ *  - no bid is set inside a location the campaign excludes;
  *  - on a campaign bid by Smart Bidding (target CPA or ROAS, maximise
- *    conversions or conversion value) location bid adjustments are not used
- *    by Google, so none is written; exclusions still are;
+ *    conversions or conversion value), or by a strategy Google does not
+ *    name, location bid adjustments are not written; exclusions still are;
  *  - only Search, Display and Shopping campaigns are changed.
  *
  * A location whose Google location cannot be named with certainty (no
@@ -62,6 +65,13 @@ final class GoogleAdsGeoBids
     /** Names looked up in one search. */
     private const LOOKUP_BATCH = 100;
     public const LEVELS = ['country', 'region', 'city'];
+    /**
+     * How broad a Google location type is, for telling which targets cannot
+     * lie inside a place of a level (0 country, 1 region, 3 city); a type
+     * not listed may lie inside anything.
+     */
+    private const TYPE_RANK = ['Country' => 0, 'State' => 1, 'Province' => 1, 'Region' => 1, 'Territory' => 1, 'Prefecture' => 1,
+        'Autonomous Community' => 1, 'Governorate' => 1, 'Union Territory' => 1, 'Canton' => 1, 'Emirate' => 1, 'Oblast' => 1, 'City' => 3];
 
     public function __construct(private readonly GoogleAdsApi $api)
     {
@@ -127,7 +137,7 @@ final class GoogleAdsGeoBids
             throw new DestinationInputException('report', count($acting) . ' locations are judged scale, pull back or exclude; at most '
                 . self::MAX_CHANGES . ' are written at once. Narrow the report (a coarser level or a filter).');
         }
-        $smart = in_array($campaign['bidding_strategy_type'], self::SMART_BIDDING, true);
+        $smart = !self::adjustsBids($campaign['bidding_strategy_type']);
         $places = $this->places($credentials, $customerId, $loginCustomerId, $level, $acting, $token);
 
         $changes = [];
@@ -141,8 +151,9 @@ final class GoogleAdsGeoBids
             };
             $exclude = $row['class'] === 'exclude';
             if (!$exclude && $smart) {
-                $alone('smart_bidding', 'The campaign is bid by ' . self::words($campaign['bidding_strategy_type'])
-                    . ', which sets its own bid in each location and does not use location bid adjustments.');
+                $alone('smart_bidding', self::strategyKnown($campaign['bidding_strategy_type'])
+                    ? 'The campaign is bid by ' . self::words($campaign['bidding_strategy_type']) . ', which sets its own bid in each location and does not use location bid adjustments.'
+                    : 'Google Ads did not say how the campaign is bid, so no location bid adjustment is written to it.');
                 continue;
             }
             $place = $places[$i];
@@ -165,9 +176,19 @@ final class GoogleAdsGeoBids
                     $alone('targeted', 'The campaign targets it by name, so excluding it would stop the campaign there: remove it from the campaign\'s locations in Google Ads if that is what you want.');
                     continue;
                 }
+                if ($targets['other'] !== []) {
+                    $alone('other_targeting', 'The campaign also targets ' . ($targets['other'][0] === 'PROXIMITY' ? 'a radius' : 'a location group')
+                        . ', which cannot be placed against this location, so excluding it could stop the campaign there. Exclude it in Google Ads if that is what you want.');
+                    continue;
+                }
                 $inside = array_values(array_filter($targets['positive'], static fn (array $t): bool => self::within($place, $t['place'])));
                 if ($inside !== []) {
                     $alone('targeted', 'The campaign targets ' . $inside[0]['place']['canonical'] . ' inside it, so excluding it would stop the campaign there.');
+                    continue;
+                }
+                $unplaced = self::unplaceable($targets['positive'], $place, $level);
+                if ($unplaced !== null) {
+                    $alone('targeted', 'The campaign targets ' . $unplaced['place']['canonical'] . ', which Google\'s location names do not place inside or outside it, so excluding it could stop the campaign there.');
                     continue;
                 }
                 if ($targets['positive'] !== [] && self::container($targets['positive'], $place) === null) {
@@ -200,6 +221,11 @@ final class GoogleAdsGeoBids
                 $operations[] = ['update' => ['resourceName' => $own['resource'], 'bidModifier' => $modifier], 'updateMask' => 'bidModifier'];
                 continue;
             }
+            $excludedBy = array_values(array_filter($targets['negative'], static fn (array $t): bool => self::within($t['place'], $place)));
+            if ($excludedBy !== []) {
+                $alone('excluded', 'It lies inside ' . $excludedBy[0]['place']['canonical'] . ', which the campaign excludes, so it has no bid to change.');
+                continue;
+            }
             $container = self::container($targets['positive'], $place);
             if ($container === null) {
                 $alone('outside', $targets['positive'] === []
@@ -219,7 +245,8 @@ final class GoogleAdsGeoBids
             $warnings[] = 'The campaign is ' . strtolower($campaign['status']) . ': the changes take effect when it runs.';
         }
         if ($smart && array_filter($acting, static fn (array $r): bool => $r['class'] !== 'exclude') !== []) {
-            $warnings[] = 'The campaign is bid by ' . self::words($campaign['bidding_strategy_type']) . ', so no bid adjustment is written; only exclusions are.';
+            $warnings[] = (self::strategyKnown($campaign['bidding_strategy_type']) ? 'The campaign is bid by ' . self::words($campaign['bidding_strategy_type'])
+                : 'Google Ads did not say how the campaign is bid') . ', so no bid adjustment is written; only exclusions are.';
         }
 
         return [
@@ -380,9 +407,9 @@ final class GoogleAdsGeoBids
      * The campaign's targeted location $place lies strictly inside, the
      * nearest one when several hold it.
      *
-     * @param list<array{place: Place, modifier: ?float}> $positive
+     * @param list<array{place: Place, modifier: ?float, type: string}> $positive
      * @param Place $place
-     * @return array{place: Place, modifier: ?float}|null
+     * @return array{place: Place, modifier: ?float, type: string}|null
      */
     private static function container(array $positive, array $place): ?array
     {
@@ -395,6 +422,37 @@ final class GoogleAdsGeoBids
         }
 
         return $best;
+    }
+
+    /**
+     * A targeted location that could lie inside $place although its name
+     * does not say so (a postal code names no city, a county is not named
+     * by the city that holds it), so an exclusion of $place could cut it.
+     * A target of a level no narrower than $place's cannot lie inside it,
+     * nor can one whose name places it under a different parent.
+     *
+     * @param list<array{place: Place, modifier: ?float, type: string}> $positive
+     * @param Place $place
+     * @return array{place: Place, modifier: ?float, type: string}|null
+     */
+    private static function unplaceable(array $positive, array $place, string $level): ?array
+    {
+        $rank = ['country' => 0, 'region' => 1, 'city' => 3][$level];
+        // A target inside $place names, above itself, the chain $place's own name gives, as far as its name goes.
+        $chain = array_reverse(self::parts($place['canonical']));
+        foreach ($positive as $target) {
+            if ($target['place']['country_code'] !== $place['country_code'] || self::within($target['place'], $place) || self::within($place, $target['place'])
+                || (self::TYPE_RANK[$target['type']] ?? PHP_INT_MAX) <= $rank) {
+                continue;
+            }
+            $theirs = array_reverse(array_slice(self::parts($target['place']['canonical']), 1));
+            $n = min(count($chain), count($theirs));
+            if (array_slice($chain, 0, $n) === array_slice($theirs, 0, $n)) {
+                return $target;
+            }
+        }
+
+        return null;
     }
 
     /** @return list<string> */
@@ -566,20 +624,34 @@ final class GoogleAdsGeoBids
      * The campaign's location criteria: each by its Google location, and
      * the targeted (not excluded) ones with their place.
      *
-     * @return array{by_resource: array<string, array{resource: string, negative: bool, modifier: ?float}>, positive: list<array{place: Place, modifier: ?float}>}
+     * `other` lists the types of targeted radii and location groups.
+     *
+     * @return array{by_resource: array<string, array{resource: string, negative: bool, modifier: ?float}>, positive: list<array{place: Place, modifier: ?float, type: string}>, negative: list<array{place: Place, modifier: ?float, type: string}>, other: list<string>}
      */
     private function targets(array $credentials, string $customerId, ?string $loginCustomerId, string $campaignId, string $token): array
     {
-        $read = $this->search($customerId, $loginCustomerId, 'SELECT campaign_criterion.resource_name, campaign_criterion.negative,'
+        $read = $this->search($customerId, $loginCustomerId, 'SELECT campaign_criterion.resource_name, campaign_criterion.type, campaign_criterion.negative,'
             . ' campaign_criterion.bid_modifier, campaign_criterion.location.geo_target_constant FROM campaign_criterion'
-            . " WHERE campaign.id = " . $campaignId . " AND campaign_criterion.type = 'LOCATION' AND campaign_criterion.status != 'REMOVED'", $credentials, $token, 'read the campaign\'s locations');
+            . " WHERE campaign.id = " . $campaignId . " AND campaign_criterion.type IN ('LOCATION', 'PROXIMITY', 'LOCATION_GROUP') AND campaign_criterion.status != 'REMOVED'", $credentials, $token, 'read the campaign\'s locations');
         if ($read['more']) {
             throw new DestinationInputException('campaign_id', 'The campaign has more locations than Google Ads answers in one page; change it in Google Ads.');
         }
         $byResource = [];
+        $other = [];
         foreach ($read['rows'] as $row) {
             $criterion = is_array($row['campaignCriterion'] ?? null) ? $row['campaignCriterion'] : [];
             $resource = $criterion['resourceName'] ?? null;
+            $type = $criterion['type'] ?? null;
+            if ($type !== 'LOCATION') {
+                if (!is_string($resource) || !in_array($type, ['PROXIMITY', 'LOCATION_GROUP'], true)) {
+                    throw new AdPlatformUnavailable(AdPlatformUnavailable::UNREADABLE, 'Google Ads answered a campaign criterion that is not a location, radius or location group, which is not what was asked.');
+                }
+                // A radius or location group reaches places no location name can be compared with: only one marked negative is known not to.
+                if (($criterion['negative'] ?? false) !== true) {
+                    $other[] = $type;
+                }
+                continue;
+            }
             $geo = $criterion['location']['geoTargetConstant'] ?? null;
             if (!is_string($resource) || !is_string($geo) || preg_match('/\AgeoTargetConstants\/[1-9][0-9]{0,18}\z/D', $geo) !== 1) {
                 throw new AdPlatformUnavailable(AdPlatformUnavailable::UNREADABLE, 'Google Ads answered a campaign location without its location, which is not what its API documents.');
@@ -591,25 +663,32 @@ final class GoogleAdsGeoBids
                 'modifier' => is_int($modifier) || is_float($modifier) ? (float) $modifier : null,
             ];
         }
-        $positive = [];
-        $wanted = array_keys(array_filter($byResource, static fn (array $c): bool => !$c['negative']));
+        $described = [];
+        $wanted = array_keys($byResource);
         foreach (array_chunk($wanted, self::LOOKUP_BATCH) as $batch) {
             foreach ($this->constants($credentials, $customerId, $loginCustomerId, 'geo_target_constant.resource_name IN ('
                 . implode(', ', array_map(static fn (string $r): string => "'" . $r . "'", $batch)) . ')', $token, false) as $place) {
-                if (!isset($byResource[$place['resource']]) || $byResource[$place['resource']]['negative']) {
-                    continue;
+                if (isset($byResource[$place['resource']])) {
+                    $described[$place['resource']] = ['place' => self::place($place), 'modifier' => $byResource[$place['resource']]['modifier'], 'type' => $place['type']];
                 }
-                $positive[$place['resource']] = ['place' => self::place($place), 'modifier' => $byResource[$place['resource']]['modifier']];
             }
         }
-        // What lies inside the campaign's reach is decided from every target: one unread would read as reach the campaign lacks, or none at all.
-        if (count($positive) !== count($wanted)) {
-            throw new AdPlatformUnavailable(AdPlatformUnavailable::UNREADABLE, 'Google Ads did not describe ' . (count($wanted) - count($positive))
-                . ' of the campaign\'s ' . count($wanted) . ' targeted locations, so where it shows cannot be told.');
+        // What lies inside the campaign's reach is decided from every location: one unread would read as reach the campaign lacks, or none at all.
+        if (count($described) !== count($wanted)) {
+            throw new AdPlatformUnavailable(AdPlatformUnavailable::UNREADABLE, 'Google Ads did not describe ' . (count($wanted) - count($described))
+                . ' of the campaign\'s ' . count($wanted) . ' locations, so where it shows cannot be told.');
         }
-        $positive = array_values($positive);
+        $positive = [];
+        $negative = [];
+        foreach ($described as $resource => $target) {
+            if ($byResource[$resource]['negative']) {
+                $negative[] = $target;
+            } else {
+                $positive[] = $target;
+            }
+        }
 
-        return ['by_resource' => $byResource, 'positive' => $positive];
+        return ['by_resource' => $byResource, 'positive' => $positive, 'negative' => $negative, 'other' => $other];
     }
 
     /** @return array{id: string, name: string, status: string, channel: string, bidding_strategy_type: string, location_bids: bool, note: ?string} */
@@ -642,8 +721,10 @@ final class GoogleAdsGeoBids
         $note = null;
         if (!in_array($channel, self::CHANNELS, true)) {
             $note = 'A ' . self::words($channel) . ' campaign: location bids and exclusions are written only to Search, Display and Shopping campaigns.';
-        } elseif (in_array($strategy, self::SMART_BIDDING, true)) {
-            $note = 'Bid by ' . self::words($strategy) . ', which does not use location bid adjustments: only exclusions are written.';
+        } elseif (!self::adjustsBids($strategy)) {
+            $note = self::strategyKnown($strategy)
+                ? 'Bid by ' . self::words($strategy) . ', which does not use location bid adjustments: only exclusions are written.'
+                : 'Google Ads did not say how it is bid: only exclusions are written.';
         }
 
         return [
@@ -704,10 +785,21 @@ final class GoogleAdsGeoBids
         throw new AdPlatformUnavailable($token['status'] === 429 ? AdPlatformUnavailable::RATE_LIMITED : AdPlatformUnavailable::UNREACHABLE, $token['error']);
     }
 
-    /** A 4xx other than the rate limit: Google refused the request itself, so asking again changes nothing. */
+    /** A 4xx other than the rate limit or a timeout: Google refused the request itself, so asking again changes nothing. */
     private static function refusal(int $status): bool
     {
-        return $status >= 400 && $status < 500 && $status !== 429;
+        return $status >= 400 && $status < 500 && $status !== 429 && $status !== 408;
+    }
+
+    /** Whether location bid adjustments are written under $strategy: not under smart bidding, nor a strategy Google did not name. */
+    private static function adjustsBids(string $strategy): bool
+    {
+        return self::strategyKnown($strategy) && !in_array($strategy, self::SMART_BIDDING, true);
+    }
+
+    private static function strategyKnown(string $strategy): bool
+    {
+        return $strategy !== 'UNKNOWN' && $strategy !== 'UNSPECIFIED';
     }
 
     private static function campaignId(string $id): string

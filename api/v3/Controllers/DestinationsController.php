@@ -339,7 +339,7 @@ final class DestinationsController
     public function googleAdsCampaigns(int $id): array
     {
         return ['data' => $this->answeringGoogle(function () use ($id): ?array {
-            $destination = $this->picker()->connected($this->userId, $id);
+            $destination = $this->picker()->connected($this->userId, $id, true);
             if ($destination === null) {
                 return null;
             }
@@ -406,7 +406,7 @@ final class DestinationsController
         $campaignId = trim((string) $campaignId);
 
         return ['data' => $this->answeringGoogle(function () use ($id, $campaignId, $report, $plan, $dryRun, $allSources): ?array {
-            $destination = $this->picker()->connected($this->userId, $id);
+            $destination = $this->picker()->connected($this->userId, $id, true);
             if ($destination === null) {
                 return null;
             }

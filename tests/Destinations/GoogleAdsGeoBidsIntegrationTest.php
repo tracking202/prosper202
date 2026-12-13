@@ -217,6 +217,15 @@ final class GoogleAdsGeoBidsIntegrationTest extends TestCase
             }
         }
         self::assertStringContainsString('not connected yet', self::refused(fn () => $this->api()->googleAdsGeoBids($unconnected, $body, true))['status']);
+
+        // One the operator switched off changes nothing and lists nothing, and the panel does not offer it.
+        $store = new DestinationStore(new Connection(self::$db));
+        $off = $this->destination();
+        self::assertNotNull($store->update(1, $off, ['enabled' => false], time()));
+        foreach ([fn () => $this->api()->googleAdsGeoBids($off, $body, false), fn () => $this->api()->googleAdsCampaigns($off)] as $call) {
+            self::assertStringContainsString('switched off', self::refused($call)['enabled']);
+        }
+        self::assertArrayNotHasKey($off, GeoGoogleAdsPanel::destinations($store, 1)[0]);
         self::assertSame([], $this->google->queries);
 
         $campaigns = $this->api()->googleAdsCampaigns($this->destination())['data'];

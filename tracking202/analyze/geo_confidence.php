@@ -500,7 +500,7 @@ template_top('Geo Confidence');
                 if ($gads['applied'] !== null) {
                     $applied = $gads['applied'];
                     $done = $applied['applied'];
-                    echo p202_flash('good', $done === []
+                    echo p202_flash('ok', $done === []
                         ? 'Nothing needed changing in ' . $applied['campaign']['name'] . '.'
                         : 'Applied ' . count($done) . (count($done) === 1 ? ' change' : ' changes') . ' to ' . $applied['campaign']['name'] . '. Read back from Google Ads, the campaign shows each one.');
                     if ($done !== []) {

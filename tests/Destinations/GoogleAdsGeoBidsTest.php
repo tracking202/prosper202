@@ -117,6 +117,83 @@ final class GoogleAdsGeoBidsTest extends TestCase
         $this->assertSame([], $countries['operations']);
     }
 
+    public function testARadiusOrLocationGroupLeavesExclusionsAlone(): void
+    {
+        foreach (['PROXIMITY' => 'a radius', 'LOCATION_GROUP' => 'a location group'] as $type => $words) {
+            $this->setUp();
+            $this->g->criteria = [];
+            $this->g->otherCriteria = [['id' => '7', 'type' => $type, 'negative' => false]];
+            $plan = $this->plan('region', [self::row('Texas, US', 'Texas', 'US', 'exclude', -0.9)]);
+            $this->assertSame(['Texas, US' => 'other_targeting'], self::why($plan));
+            $this->assertStringContainsString('also targets ' . $words, $plan['left_alone'][0]['reason']);
+            $this->assertSame([], $plan['operations']);
+        }
+
+        // One marked negative narrows the campaign and reaches nothing.
+        $this->setUp();
+        $this->g->otherCriteria = [['id' => '7', 'type' => 'PROXIMITY', 'negative' => true]];
+        $this->assertSame([], self::why($this->plan('region', [self::row('Texas, US', 'Texas', 'US', 'exclude', -0.9)])));
+        $this->assertStringContainsString("campaign_criterion.type IN ('LOCATION', 'PROXIMITY', 'LOCATION_GROUP')", implode("\n", $this->g->queries));
+    }
+
+    public function testATargetWhoseNameDoesNotPlaceItKeepsAnExclusionThatCouldHoldItAway(): void
+    {
+        $this->g->places['1026481'] = ['name' => 'Dallas', 'canonical' => 'Dallas,Texas,United States', 'country' => 'US', 'type' => 'City', 'status' => 'ENABLED'];
+        $this->g->places['9031900'] = ['name' => '75201', 'canonical' => '75201,Texas,United States', 'country' => 'US', 'type' => 'Postal Code', 'status' => 'ENABLED'];
+        $this->g->places['9061000'] = ['name' => '62701', 'canonical' => '62701,Illinois,United States', 'country' => 'US', 'type' => 'Postal Code', 'status' => 'ENABLED'];
+        $this->g->criteria = [
+            '21176' => ['id' => '1', 'negative' => false, 'modifier' => null],
+            '9031900' => ['id' => '2', 'negative' => false, 'modifier' => null],
+        ];
+        $dallas = [self::row('Dallas, Texas, US', 'Dallas', 'US', 'exclude', -0.9, 'Texas')];
+        $plan = $this->plan('city', $dallas);
+        $this->assertSame(['Dallas, Texas, US' => 'targeted'], self::why($plan));
+        $this->assertStringContainsString('75201,Texas,United States', $plan['left_alone'][0]['reason']);
+
+        // A postal code its name places in another state, or another city, is no reason to hold back.
+        $this->setUp();
+        $this->g->places = (new FakeGoogleAds())->places + ['1026481' => ['name' => 'Dallas', 'canonical' => 'Dallas,Texas,United States', 'country' => 'US', 'type' => 'City', 'status' => 'ENABLED'],
+            '9061000' => ['name' => '62701', 'canonical' => '62701,Illinois,United States', 'country' => 'US', 'type' => 'Postal Code', 'status' => 'ENABLED']];
+        $this->g->criteria = [
+            '21176' => ['id' => '1', 'negative' => false, 'modifier' => null],
+            '9061000' => ['id' => '2', 'negative' => false, 'modifier' => null],
+            '1026339' => ['id' => '3', 'negative' => false, 'modifier' => null],
+        ];
+        $this->assertSame(['exclude'], array_column($this->plan('city', $dallas)['changes'], 'action'));
+    }
+
+    public function testABidInsideAnExcludedLocationIsLeftAlone(): void
+    {
+        $this->g->criteria['21176'] = ['id' => '2', 'negative' => true, 'modifier' => null];
+        $plan = $this->plan('city', [self::row('Austin, Texas, US', 'Austin', 'US', 'scale', 0.25, 'Texas')]);
+        $this->assertSame(['Austin, Texas, US' => 'excluded'], self::why($plan));
+        $this->assertStringContainsString('inside Texas,United States, which the campaign excludes', $plan['left_alone'][0]['reason']);
+        $this->assertSame([], $plan['operations']);
+    }
+
+    public function testABidStrategyGoogleDidNotNameTakesOnlyExclusions(): void
+    {
+        $this->g->campaigns[self::CAMPAIGN]['strategy'] = 'UNKNOWN';
+        $plan = $this->plan('region', [self::row('California, US', 'California', 'US', 'scale', 0.25)]);
+        $this->assertSame(['California, US' => 'smart_bidding'], self::why($plan));
+        $this->assertSame([], $plan['operations']);
+        $this->assertSame(['Google Ads did not say how the campaign is bid, so no bid adjustment is written; only exclusions are.'], $plan['warnings']);
+    }
+
+    public function testCriteriaThatAreNotAListOfRowsAreUnreadableNotFewerLocations(): void
+    {
+        foreach (['{"results":{"a":{"campaignCriterion":{}}}}', '{"results":"none"}', '{"results":[1]}', '{"results":[[{"campaignCriterion":{}}]]}'] as $body) {
+            $this->setUp();
+            $this->g->criteriaBody = $body;
+            try {
+                $this->plan('region', [self::row('Texas, US', 'Texas', 'US', 'exclude', -0.9)]);
+                $this->fail('planned on criteria that are not a list of rows: ' . $body);
+            } catch (AdPlatformUnavailable $e) {
+                $this->assertStringContainsString('not a list of rows', $e->getMessage());
+            }
+        }
+    }
+
     public function testSmartBiddingTakesOnlyExclusionsAndSaysSo(): void
     {
         $this->g->campaigns[self::CAMPAIGN]['strategy'] = 'TARGET_ROAS';
@@ -276,6 +353,11 @@ final class GoogleAdsGeoBidsTest extends TestCase
         // Google's own failure says nothing about the write either.
         $this->setUp();
         $this->g->mutateAnswer = ['status' => 503, 'body' => '{"error":{"code":503,"message":"The service is currently unavailable.","status":"UNAVAILABLE"}}', 'apply' => false];
+        $this->assertUnconfirmed($rows, 'does not show 2 of the 2', 'Google Ads did not confirm the changes');
+
+        // A timeout from whatever stood between does not show the write was refused.
+        $this->setUp();
+        $this->g->mutateAnswer = ['status' => 408, 'body' => '{"error":{"code":408,"message":"Request timed out."}}', 'apply' => false];
         $this->assertUnconfirmed($rows, 'does not show 2 of the 2', 'Google Ads did not confirm the changes');
 
         // The rate limit held it back: nothing was made, and asking again is safe.

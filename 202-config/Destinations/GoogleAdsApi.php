@@ -86,12 +86,12 @@ final class GoogleAdsApi
         if ($answer['error'] !== null) {
             return ['rows' => [], 'more' => false, 'error' => $answer['error'], 'status' => $answer['status']];
         }
-        $rows = [];
-        foreach ((array) ($answer['json']['results'] ?? []) as $row) {
-            if (is_array($row)) {
-                $rows[] = $row;
-            }
+        // No results key is Google's way of saying none; anything else that is not a list of rows is not an answer, never fewer rows.
+        $results = $answer['json']['results'] ?? [];
+        if (!is_array($results) || !array_is_list($results) || array_filter($results, static fn (mixed $r): bool => !is_array($r) || array_is_list($r) && $r !== []) !== []) {
+            return ['rows' => [], 'more' => false, 'error' => 'Google Ads answered a search with results that are not a list of rows.', 'status' => $answer['status']];
         }
+        $rows = $results;
         $next = $answer['json']['nextPageToken'] ?? null;
 
         return ['rows' => $rows, 'more' => is_string($next) && $next !== '', 'error' => null, 'status' => $answer['status']];

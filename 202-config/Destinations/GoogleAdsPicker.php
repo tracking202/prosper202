@@ -209,7 +209,7 @@ final class GoogleAdsPicker
      * @return array{settings: array<string, mixed>, credentials: array<string, mixed>}|null
      * @throws DestinationInputException
      */
-    public function connected(int $userId, int $destinationId): ?array
+    public function connected(int $userId, int $destinationId, bool $switchedOn = false): ?array
     {
         try {
             $destination = $this->store->forSending($userId, $destinationId);
@@ -227,6 +227,9 @@ final class GoogleAdsPicker
         }
         if (!(new GoogleAdsDestination())->authorised($destination['credentials'])) {
             throw new DestinationInputException('status', 'Google Ads is not connected yet: connect it first (Connect Google Ads on Setup › Destinations, or `p202 destination connect ' . $destinationId . '`).');
+        }
+        if ($switchedOn && $destination['enabled'] !== true) {
+            throw new DestinationInputException('enabled', 'This destination is switched off, so nothing is changed through it: switch it on first (Setup › Destinations, or `p202 destination update ' . $destinationId . ' --enable`).');
         }
 
         return ['settings' => $destination['settings'], 'credentials' => $destination['credentials']];

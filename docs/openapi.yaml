@@ -13929,7 +13929,7 @@ paths:
                           properties:
                             location: {type: string}
                             class: {type: string}
-                            why: {type: string, enum: [smart_bidding, not_found, ambiguous, duplicate, out_of_range, excluded, unchanged, targeted, outside]}
+                            why: {type: string, enum: [smart_bidding, not_found, ambiguous, duplicate, out_of_range, excluded, unchanged, targeted, outside, other_targeting]}
                             reason: {type: string}
                       warnings: {type: array, items: {type: string}}
                       plan: {type: string, description: "The changes' fingerprint: send it back to apply them"}

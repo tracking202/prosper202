@@ -749,13 +749,16 @@ with `--plan`.
   country; one that matches none, or several, is left alone with the reason.
 - **What is never done.** Where the campaign shows is never widened: a bid is
   set only on a location the campaign targets or one inside a target (a
-  state of a targeted country), and an exclusion is never added for a
-  location the campaign targets or one that holds a target. A campaign that
-  targets every location takes exclusions but no new bids. Smart Bidding
-  campaigns (target CPA or ROAS, maximise conversions or conversion value)
-  take exclusions only, since Google sets their bids per location itself.
-  Only Search, Display and Shopping campaigns are changed, at most 1000
-  locations at once.
+  state of a targeted country) and not inside a location it excludes, and an
+  exclusion is never added for a location the campaign targets or one that
+  holds, or could hold, a target (a targeted postal code names no city, so a
+  city in its state is left alone). A campaign that also targets a radius or
+  a location group takes no exclusions. A campaign that targets every
+  location takes exclusions but no new bids. Smart Bidding campaigns (target
+  CPA or ROAS, maximise conversions or conversion value), and any whose bid
+  strategy Google does not name, take exclusions only. A destination that is
+  switched off changes nothing. Only Search, Display and Shopping campaigns
+  are changed, at most 1000 locations at once.
 - **Preview, then apply what was shown.** The preview changes nothing: it
   lists `changes` (each with the bid before and after), `left_alone` with
   the reasons, `warnings`, Google's own check of the changes (`google_check`:

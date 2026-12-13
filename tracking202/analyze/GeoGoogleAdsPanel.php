@@ -29,7 +29,8 @@ final class GeoGoogleAdsPanel
 
     /**
      * The account's Google Ads destinations that can be written to, id =>
-     * name, and how many more are not connected yet.
+     * name, and how many more are not connected yet; one switched off is
+     * neither.
      *
      * @return array{0: array<int, string>, 1: int}
      */
@@ -38,7 +39,7 @@ final class GeoGoogleAdsPanel
         $ready = [];
         $waiting = 0;
         foreach ($store->list($userId) as $destination) {
-            if ($destination['type'] !== GoogleAdsDestination::TYPE) {
+            if ($destination['type'] !== GoogleAdsDestination::TYPE || $destination['enabled'] !== true) {
                 continue;
             }
             if (in_array($destination['status'], ['ready', 'needs_account'], true)) {

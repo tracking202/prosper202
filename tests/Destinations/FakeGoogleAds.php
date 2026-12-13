@@ -41,6 +41,8 @@ final class FakeGoogleAds
     public array $campaigns = [self::CAMPAIGN => ['name' => 'Brand US', 'status' => 'ENABLED', 'channel' => 'SEARCH', 'strategy' => 'MANUAL_CPC']];
     /** @var array<string, array{id: string, negative: bool, modifier: ?float}> the campaign's criteria by geo id; it targets the United States */
     public array $criteria = ['2840' => ['id' => '1', 'negative' => false, 'modifier' => null]];
+    /** @var list<array{id: string, type: string, negative: bool}> the campaign's radius and location group criteria */
+    public array $otherCriteria = [];
     /** @var list<array<string, mixed>> every mutate body sent */
     public array $mutates = [];
     /** @var list<string> every GAQL query sent */
@@ -53,6 +55,8 @@ final class FakeGoogleAds
     public ?array $checkAnswer = null;
     /** @var (callable(): void)|null run after a mutate that writes is applied */
     public $afterMutate = null;
+    /** What a read of the campaign's criteria answers instead of them. */
+    public ?string $criteriaBody = null;
     /** The campaign's locations answer 500 once a mutate that writes was sent. */
     public bool $readBackFails = false;
     /** @var array{status: int, body: string, error?: ?string} */
@@ -86,6 +90,10 @@ final class FakeGoogleAds
                     return ['status' => 500, 'body' => '{"error":{"code":500,"message":"Internal error encountered.","status":"INTERNAL"}}'] + $ok;
                 }
 
+                if ($this->criteriaBody !== null && str_contains((string) $body['query'], 'FROM campaign_criterion')) {
+                    return ['body' => $this->criteriaBody] + $ok;
+                }
+
                 return ['body' => $this->search((string) $body['query'])] + $ok;
             }
             if (str_ends_with($url, '/campaignCriteria:mutate')) {
@@ -112,9 +120,17 @@ final class FakeGoogleAds
             foreach ($this->criteria as $geo => $c) {
                 $results[] = ['campaignCriterion' => array_filter([
                     'resourceName' => 'customers/' . self::CUSTOMER . '/campaignCriteria/' . self::CAMPAIGN . '~' . $c['id'],
+                    'type' => 'LOCATION',
                     'negative' => $c['negative'],
                     'bidModifier' => $c['modifier'],
                     'location' => ['geoTargetConstant' => 'geoTargetConstants/' . $geo],
+                ], static fn ($v): bool => $v !== null)];
+            }
+            foreach ($this->otherCriteria as $c) {
+                $results[] = ['campaignCriterion' => array_filter([
+                    'resourceName' => 'customers/' . self::CUSTOMER . '/campaignCriteria/' . self::CAMPAIGN . '~' . $c['id'],
+                    'type' => $c['type'],
+                    'negative' => $c['negative'] ? true : null,
                 ], static fn ($v): bool => $v !== null)];
             }
         } elseif (str_contains($query, 'FROM campaign')) {
