@@ -845,6 +845,16 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
                 }
                 error_log('Conversion ' . $convId . ' of user ' . $userId . ' was recorded but not queued for its destinations: ' . $e->getMessage());
             }
+        } elseif ($reverses !== null && $payable) {
+            // A refund goes back as a correction to the destinations that take one and had the sale.
+            try {
+                $this->conn->withSavepoint(fn (): int => (new DestinationQueue($this->conn))->queueCorrections($userId, $convId, (int) $reverses['conv_id'], time()));
+            } catch (Throwable $e) {
+                if (Connection::isRetryableLockError($e) || $this->conn->isRollbackOnly()) {
+                    throw $e;
+                }
+                error_log('Refund ' . $convId . ' of user ' . $userId . ' was recorded but not queued as a correction for its destinations: ' . $e->getMessage());
+            }
         }
 
         if ($clickSideUpdate !== null) {

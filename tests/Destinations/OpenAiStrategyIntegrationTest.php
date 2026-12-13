@@ -60,9 +60,15 @@ final class OpenAiStrategyIntegrationTest extends TestCase
         $this->bodies = [];
     }
 
-    private function store(): DestinationStore
+    private function store(?\Closure $beforeResolve = null): DestinationStore
     {
-        $guard = new WebhookGuard(static fn (string $host): array => ['203.0.113.10'], '203.0.113.0/24');
+        $guard = new WebhookGuard(static function (string $host) use ($beforeResolve): array {
+            if ($beforeResolve !== null) {
+                $beforeResolve();
+            }
+
+            return ['203.0.113.10'];
+        }, '203.0.113.0/24');
         $transport = function (array $options): array {
             $this->bodies[] = json_decode((string) $options[CURLOPT_POSTFIELDS], true);
 
@@ -78,9 +84,13 @@ final class OpenAiStrategyIntegrationTest extends TestCase
     }
 
     /** @param array<string, mixed> $optimize */
-    private function destination(DestinationStore $store, ?array $optimize): int
+    private function destination(DestinationStore $store, ?array $optimize, ?float $refundRate = null): int
     {
-        $id = (int) $store->create(1, OpenAiAdsDestination::TYPE, 'ChatGPT Ads', ['pixel_id' => 'px_4821', 'scope' => 'all', 'event_type' => 'order_created'], ['conversions_api_key' => 'oai-capi-Key_0123456789abcdef'], time())['destination_id'];
+        $settings = ['pixel_id' => 'px_4821', 'scope' => 'all', 'event_type' => 'order_created'];
+        if ($refundRate !== null) {
+            $settings['refund_rate'] = $refundRate;
+        }
+        $id = (int) $store->create(1, OpenAiAdsDestination::TYPE, 'ChatGPT Ads', $settings, ['conversions_api_key' => 'oai-capi-Key_0123456789abcdef'], time())['destination_id'];
         if ($optimize !== null) {
             $store->setStrategy(1, $id, $optimize, time() - 60);
         }
@@ -106,6 +116,263 @@ final class OpenAiStrategyIntegrationTest extends TestCase
     private static function deliveries(int $destinationId): array
     {
         return self::$db->query("SELECT conv_id, status, last_error FROM 202_destination_deliveries WHERE destination_id = $destinationId AND kind = 'conversion' ORDER BY conv_id")->fetch_all(MYSQLI_ASSOC);
+    }
+
+    private function refund(int $click, string $transaction, string $payout): int
+    {
+        return (int) (new MysqlConversionRepository(new Connection(self::$db)))->record(1, [
+            'click_id' => $click, 'payout' => $payout, 'transaction_id' => $transaction, 'source' => 'api',
+        ], MatchMethod::CLICK_ID)['convId'];
+    }
+
+    private static function conversionTime(int $convId): int
+    {
+        return (int) self::$db->query("SELECT conv_time FROM 202_conversion_logs WHERE conv_id=$convId")->fetch_row()[0];
+    }
+
+    private static function openTestConnection(): \mysqli
+    {
+        return new \mysqli(
+            (string) getenv('P202_TEST_DB_HOST'),
+            (string) (getenv('P202_TEST_DB_USER') ?: 'root'),
+            (string) (getenv('P202_TEST_DB_PASS') ?: ''),
+            (string) (getenv('P202_TEST_DB_NAME') ?: 'prosper202'),
+            (int) (getenv('P202_TEST_DB_PORT') ?: 3306)
+        );
+    }
+
+    public function testStrategyGoalAndCustomEventsKeepNetRevenueOrProfitWithoutASecondDiscount(): void
+    {
+        $store = $this->store();
+        $destinations = [];
+        foreach (['revenue', 'profit'] as $basis) {
+            $destinations[$basis] = $this->destination($store, [
+                'enabled' => true, 'hold_days' => 0, 'min_value' => '75.00', 'min_profit' => '30.00',
+                'value' => $basis, 'margin_pct' => 40,
+            ], 0.1);
+        }
+        $this->sale(100, 'QUALIFIED', '100.00', 9);
+        $this->sale(101, 'RETURNING', '100.00', 9);
+        $this->sale(102, 'REFUND-LIMIT', '100.00', 10);
+        $this->refund(100, 'QUALIFIED', '-20.00');
+        $this->refund(101, 'RETURNING', '-20.00');
+        $this->refund(102, 'REFUND-LIMIT', '-50.00');
+
+        $out = $this->queue($store)->sendDue(20, 5, time() + 60);
+        self::assertSame(6, $out['sent'], json_encode($out));
+        $amounts = [];
+        foreach ($this->bodies as $body) {
+            $event = $body['events'][0];
+            $id = $event['id'];
+            self::assertContains($id, ['QUALIFIED', 'RETURNING', 'REFUND-LIMIT']);
+            self::assertSame($id === 'QUALIFIED' ? 'order_created' : 'custom', $event['type']);
+            self::assertSame($id === 'QUALIFIED' ? null : 'p202_sale', $event['custom_event_name'] ?? null);
+            self::assertSame('USD', $event['data']['currency']);
+            $amounts[$id][] = $event['data']['amount'];
+        }
+        sort($amounts['QUALIFIED']);
+        sort($amounts['RETURNING']);
+        sort($amounts['REFUND-LIMIT']);
+        self::assertSame([3200, 8000], $amounts['QUALIFIED']);
+        self::assertSame([3200, 8000], $amounts['RETURNING']);
+        self::assertSame([2000, 5000], $amounts['REFUND-LIMIT']);
+        foreach ($destinations as $basis => $destination) {
+            $rows = self::$db->query("SELECT summary FROM 202_destination_deliveries WHERE destination_id=$destination AND kind='conversion' AND status='sent'")->fetch_all(MYSQLI_ASSOC);
+            self::assertCount(3, $rows);
+            foreach ($rows as $row) {
+                $summary = json_decode((string) $row['summary'], true, 512, JSON_THROW_ON_ERROR);
+                self::assertSame($basis, $summary['value']);
+                $expected = $summary['id'] === 'REFUND-LIMIT' ? [5000, 2000] : [8000, 3200];
+                self::assertSame($expected[$basis === 'revenue' ? 0 : 1], $summary['amount']);
+                if ($summary['id'] === 'REFUND-LIMIT') {
+                    self::assertContains('refunded', $summary['excluded']);
+                }
+            }
+        }
+    }
+
+    public function testALearnedRefundRateAppliesOnlyOutsideTheStrategy(): void
+    {
+        self::fixture("DELETE FROM 202_learned_settings WHERE user_id=1 AND setting_key='refund_rate'");
+        self::fixture("INSERT INTO 202_learned_settings SET user_id=1, setting_key='refund_rate', subject_kind='account', subject_id=0, learner_version=1,
+            status='learned', value_json='{\"rate\":0.1}', default_json='{\"rate\":0}', fitted_at=" . time() . ', checked_at=' . time());
+        try {
+            $store = $this->store();
+            $this->destination($store, [
+                'enabled' => true, 'hold_days' => 0, 'value' => 'profit', 'margin_pct' => 40,
+                'min_value' => '75.00', 'min_profit' => '30.00',
+            ]);
+            $this->destination($store, null);
+            $this->sale(100, 'LEARNED', '100.00', 9);
+            $this->refund(100, 'LEARNED', '-20.00');
+
+            $out = $this->queue($store)->sendDue(20, 5, time() + 60);
+            self::assertSame(2, $out['sent'], json_encode($out));
+            $amounts = [];
+            foreach ($this->bodies as $body) {
+                $event = $body['events'][0];
+                self::assertSame(['LEARNED', 'order_created'], [$event['id'], $event['type']]);
+                $amounts[] = $event['data']['amount'];
+            }
+            sort($amounts);
+            self::assertSame([3200, 7200], $amounts);
+        } finally {
+            self::fixture("DELETE FROM 202_learned_settings WHERE user_id=1 AND setting_key='refund_rate'");
+        }
+    }
+
+    public function testTheExactHoldBoundaryKeepsRetriesAndSendsOnlyOnce(): void
+    {
+        $store = $this->store();
+        $dest = $this->destination($store, ['enabled' => true, 'hold_days' => 3], 0.1);
+        $sale = $this->sale(100, 'HOLD-BOUNDARY', '100.00', 9);
+        $at = self::conversionTime($sale);
+        $until = $at + 3 * 86400;
+        $queue = $this->queue($store);
+
+        $early = $queue->sendDue(20, 5, $until - 1);
+        self::assertSame([0, 1], [$early['sent'], $early['retrying']], json_encode($early));
+        self::assertSame([], $this->bodies);
+        $waiting = self::$db->query("SELECT status, attempts, next_attempt_at FROM 202_destination_deliveries WHERE destination_id=$dest AND conv_id=$sale AND kind='conversion'")->fetch_assoc();
+        self::assertSame(['pending', 0, $until], [$waiting['status'], (int) $waiting['attempts'], (int) $waiting['next_attempt_at']]);
+        self::assertSame(0, $queue->sendDue(20, 5, $until - 1)['retrying']);
+
+        $due = $queue->sendDue(20, 5, $until);
+        self::assertSame(1, $due['sent'], json_encode($due));
+        self::assertCount(1, $this->bodies);
+        $event = $this->bodies[0]['events'][0];
+        self::assertSame(['HOLD-BOUNDARY', $at * 1000, 10000], [$event['id'], $event['timestamp_ms'], $event['data']['amount']]);
+        self::assertSame(0, $queue->sendDue(20, 5, $until + 1)['sent']);
+        self::assertCount(1, $this->bodies);
+    }
+
+    public function testDisabledAndPreActivationSalesUseExpectedKeptRevenue(): void
+    {
+        $store = $this->store();
+        $this->destination($store, ['enabled' => false, 'hold_days' => 3, 'value' => 'profit', 'margin_pct' => 40], 0.1);
+        $before = $this->destination($store, null, 0.1);
+        $sale = $this->sale(100, 'BEFORE-ACTIVATION', '100.00', 9);
+        $this->refund(100, 'BEFORE-ACTIVATION', '-20.00');
+        $at = self::conversionTime($sale);
+        $store->setStrategy(1, $before, ['enabled' => true, 'hold_days' => 3, 'value' => 'profit', 'margin_pct' => 40], $at + 1);
+        self::assertSame(0.1, $store->get(1, $before)['settings']['refund_rate']);
+
+        $out = $this->queue($store)->sendDue(20, 5, $at + 60);
+        self::assertSame(2, $out['sent'], json_encode($out));
+        foreach ($this->bodies as $body) {
+            $event = $body['events'][0];
+            self::assertSame(['order_created', 7200], [$event['type'], $event['data']['amount']]);
+        }
+    }
+
+    public function testAFullRefundIsWithheldUnderBothStrategiesForOtherSales(): void
+    {
+        $store = $this->store();
+        $destinations = [];
+        foreach (['custom', 'withhold'] as $others) {
+            $destinations[] = $this->destination($store, [
+                'enabled' => true, 'hold_days' => 1, 'others' => $others, 'max_refund_pct' => 100,
+            ], 0.1);
+        }
+        $sale = $this->sale(100, 'FULL-REFUND', '100.00', 9);
+        $this->refund(100, 'FULL-REFUND', '-100.00');
+
+        $out = $this->queue($store)->sendDue(20, 5, self::conversionTime($sale) + 86400);
+        self::assertSame([0, 2], [$out['sent'], $out['withheld']], json_encode($out));
+        self::assertSame([], $this->bodies);
+        foreach ($destinations as $destination) {
+            self::assertSame('withheld', self::deliveries($destination)[0]['status']);
+        }
+        self::assertSame(0, (int) self::$db->query("SELECT COUNT(*) FROM 202_destination_deliveries WHERE kind='correction'")->fetch_row()[0]);
+    }
+
+    public function testHistoricalPreviewUsesTheHoldCutoffButDispatchSeesALaterFullRefund(): void
+    {
+        $store = $this->store();
+        $dest = $this->destination($store, [
+            'enabled' => true, 'hold_days' => 1, 'min_value' => '75.00', 'value' => 'profit', 'margin_pct' => 40,
+        ], 0.1);
+        $sale = $this->sale(100, 'LATE-REFUND', '100.00', 9);
+        $until = self::conversionTime($sale) + 86400;
+        $refund = $this->refund(100, 'LATE-REFUND', '-100.00');
+        self::fixture("UPDATE 202_conversion_logs SET conv_time=" . ($until + 1) . " WHERE conv_id=$refund");
+        $queue = $this->queue($store);
+        $destination = $queue->forStrategy(1, $dest);
+        self::assertNotNull($destination);
+
+        $look = $queue->strategyLook($destination, $sale, $destination['settings']['optimize']);
+        self::assertSame('decided', $look['kind']);
+        self::assertTrue($look['decision']->goal);
+        self::assertSame([100.0, 40.0], [(float) $look['decision']->net, (float) $look['decision']->amount]);
+        $out = $queue->sendDue(20, 5, $until + 2);
+        self::assertSame([0, 1], [$out['sent'], $out['withheld']], json_encode($out));
+        self::assertSame([], $this->bodies);
+    }
+
+    public function testARefundDuringResolutionRebuildsTheStrategyDecisionBeforeTransport(): void
+    {
+        $other = self::openTestConnection();
+        try {
+            $createStore = $this->store();
+            $dest = $this->destination($createStore, [
+                'enabled' => true, 'hold_days' => 0, 'min_value' => '75.00', 'min_profit' => '30.00',
+                'value' => 'profit', 'margin_pct' => 40,
+            ], 0.1);
+            $sale = $this->sale(100, 'REFUND-AT-HANDOFF', '100.00', 9);
+            $recorded = false;
+            $store = $this->store(static function () use ($other, &$recorded): void {
+                if (!$recorded) {
+                    (new MysqlConversionRepository(new Connection($other)))->record(1, [
+                        'click_id' => 100, 'transaction_id' => 'REFUND-AT-HANDOFF', 'payout' => '-30.00', 'source' => 'api',
+                    ], MatchMethod::CLICK_ID);
+                    $recorded = true;
+                }
+            });
+            $queue = $this->queue($store);
+            $now = time() + 60;
+
+            $first = $queue->sendDue(20, 5, $now);
+            self::assertTrue($recorded);
+            self::assertSame([0, 1], [$first['sent'], $first['retrying']], json_encode($first));
+            self::assertSame([], $this->bodies);
+            $waiting = self::$db->query("SELECT status, attempts FROM 202_destination_deliveries WHERE destination_id=$dest AND conv_id=$sale AND kind='conversion'")->fetch_assoc();
+            self::assertSame(['pending', 0], [$waiting['status'], (int) $waiting['attempts']]);
+
+            $second = $queue->sendDue(20, 5, $now + 1);
+            self::assertSame(1, $second['sent'], json_encode($second));
+            self::assertCount(1, $this->bodies);
+            $event = $this->bodies[0]['events'][0];
+            self::assertSame(['REFUND-AT-HANDOFF', 'custom', 'p202_sale', 2800], [
+                $event['id'], $event['type'], $event['custom_event_name'], $event['data']['amount'],
+            ]);
+            self::assertSame(0, $queue->sendDue(20, 5, $now + 2)['sent']);
+            self::assertCount(1, $this->bodies);
+        } finally {
+            $other->close();
+        }
+    }
+
+    public function testProfitWithoutAMarginOmitsTheAmountForGoalAndCustomEvents(): void
+    {
+        self::fixture('DELETE FROM 202_campaign_economics WHERE user_id=1 AND aff_campaign_id=31');
+        self::fixture('UPDATE 202_users_pref SET user_payback_margin_pct=NULL WHERE user_id=1');
+        $store = $this->store();
+        $this->destination($store, ['enabled' => true, 'hold_days' => 0, 'value' => 'profit'], 0.1);
+        $this->destination($store, ['enabled' => true, 'hold_days' => 0, 'value' => 'profit', 'min_profit' => '30.00'], 0.1);
+        $this->sale(100, 'MISSING-MARGIN', '100.00', 9);
+        $this->refund(100, 'MISSING-MARGIN', '-20.00');
+
+        $out = $this->queue($store)->sendDue(20, 5, time() + 60);
+        self::assertSame(2, $out['sent'], json_encode($out));
+        $types = [];
+        foreach ($this->bodies as $body) {
+            $event = $body['events'][0];
+            $types[] = $event['type'];
+            self::assertArrayNotHasKey('amount', $event['data']);
+            self::assertArrayNotHasKey('currency', $event['data']);
+        }
+        sort($types);
+        self::assertSame(['custom', 'order_created'], $types);
     }
 
     public function testASaleWaitsOutTheHoldThenGoesAsTheGoalOrAsTheCustomEventWhenARuleExcludesIt(): void
