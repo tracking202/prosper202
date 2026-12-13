@@ -12,6 +12,7 @@ use Prosper202\Destinations\GoogleAdsDestination;
 use Prosper202\Destinations\LinkedInCapiDestination;
 use Prosper202\Destinations\MetaCapiDestination;
 use Prosper202\Destinations\OpenAiAdsDestination;
+use Prosper202\Destinations\OpenAiStrategy\StrategySettings;
 use Prosper202\Destinations\TikTokEventsDestination;
 use Prosper202\Destinations\VisitorIp;
 
@@ -554,6 +555,7 @@ function p202_destination_edit(array $d, array $campaigns, ?array $posted, array
                     </select>
                     <?php echo p202_setup_feedback($errors, 'settings.ppc_account_id'); ?>
                 </div>
+                <?php echo p202_destination_strategy_fields($id, $settings, $posted, $errors); ?>
                 <?php } elseif ($isCapi) {
                     $spec = p202_destination_capi_spec((string) $d['type']);
                     [$idKey, $idLabel, $idHelp] = $spec['id'];
@@ -700,6 +702,135 @@ function p202_destination_edit(array $d, array $campaigns, ?array $posted, array
         </div>
     </details>
     <?php return (string) ob_get_clean();
+}
+
+/**
+ * The ChatGPT Ads optimization strategy's fields in a destination's edit
+ * form: the stored strategy (or the defaults), or what was posted when the
+ * save was refused.
+ *
+ * @param array<string, mixed> $settings
+ * @param array<string, mixed>|null $posted
+ * @param array<string, string> $errors
+ */
+function p202_destination_strategy_fields(int $id, array $settings, ?array $posted, array $errors): string
+{
+    $stored = array_merge(StrategySettings::defaults(), is_array($settings['optimize'] ?? null) ? $settings['optimize'] : []);
+    $shown = static function (string $key) use ($stored, $posted): string {
+        if ($posted !== null) {
+            return is_string($posted['opt_' . $key] ?? null) ? $posted['opt_' . $key] : '';
+        }
+        $v = $stored[$key] ?? null;
+
+        return is_bool($v) ? ($v ? '1' : '') : (is_scalar($v) ? (string) $v : '');
+    };
+    $on = static fn (string $key): string => $shown($key) === '1' ? ' checked' : '';
+    $input = static function (string $key, string $label, string $help, string $placeholder = '') use ($id, $errors, $shown): string {
+        $name = 'opt_' . $key;
+
+        return '<div class="col-12 col-sm-6"><label class="form-label" for="e' . $id . '_' . $name . '">' . p202_setup_e($label) . '</label>'
+            . '<input type="text" inputmode="decimal" class="form-control' . p202_setup_invalid($errors, 'settings.optimize.' . $key) . '" id="e' . $id . '_' . $name . '" name="' . $name . '" value="' . p202_setup_e($shown($key)) . '" placeholder="' . p202_setup_e($placeholder) . '">'
+            . p202_setup_feedback($errors, 'settings.optimize.' . $key)
+            . '<div class="form-text">' . p202_setup_e($help) . '</div></div>';
+    };
+    $select = static function (string $key, string $label, array $choices) use ($id, $shown): string {
+        $current = $shown($key);
+        // A stored value the form does not list is still offered, selected (CLAUDE.md #4).
+        $choices[$current] ??= $current;
+
+        return '<div class="col-12 col-sm-6"><label class="form-label" for="e' . $id . '_opt_' . $key . '">' . p202_setup_e($label) . '</label>'
+            . '<select class="form-select" id="e' . $id . '_opt_' . $key . '" name="opt_' . $key . '">' . p202_setup_options($choices, $current) . '</select></div>';
+    };
+    ob_start(); ?>
+                <div class="mb-3">
+                    <input type="hidden" name="opt_present" value="1">
+                    <span class="form-label d-block">Optimization strategy</span>
+                    <div class="form-check mb-2">
+                        <input class="form-check-input" type="checkbox" id="e<?php echo $id; ?>_opt_enabled" name="opt_enabled" value="1"<?php echo $on('enabled'); ?>>
+                        <label class="form-check-label" for="e<?php echo $id; ?>_opt_enabled">Send OpenAI only the sales worth paying for again</label>
+                    </div>
+                    <div class="form-text mb-2">Off by default. A sale waits, then goes as the event type above only if it was not refunded and meets the rules below; the rest go as the custom event <?php echo StrategySettings::OTHER_EVENT; ?>, which OpenAI reports but does not bid on. Preview it before you switch it on.</div>
+                    <div class="row g-3 mb-2">
+                        <?php echo $input('hold_days', 'Wait (days)', 'From 0 to 6: OpenAI refuses events more than 7 days old.', (string) StrategySettings::DEFAULT_HOLD_DAYS);
+                        echo $input('max_refund_pct', 'Refunded past (%)', 'A sale refunded more than this during the wait does not count.', (string) StrategySettings::DEFAULT_MAX_REFUND_PCT); ?>
+                    </div>
+                    <div class="form-check mb-2">
+                        <input class="form-check-input" type="checkbox" id="e<?php echo $id; ?>_opt_new_customers_only" name="opt_new_customers_only" value="1"<?php echo $on('new_customers_only'); ?>>
+                        <label class="form-check-label" for="e<?php echo $id; ?>_opt_new_customers_only">New customers only</label>
+                    </div>
+                    <details class="p202-disclosure mb-2">
+                        <summary>Advanced <span class="p202-disclosure__hint">minimums, value sent, sales that do not count</span></summary>
+                        <div class="p202-disclosure__body">
+                            <div class="row g-3 mb-2">
+                                <?php echo $input('min_value', 'Minimum order value', 'Optional, in the sale\'s currency.');
+                                echo $input('min_profit', 'Minimum profit', 'Optional: revenue less refunds, times the margin.');
+                                echo $select('value', 'Value sent', ['revenue' => 'Revenue', 'profit' => 'Profit']);
+                                echo $input('margin_pct', 'Margin (%)', 'For profit; blank uses the campaign\'s, then the account\'s.');
+                                echo $select('others', 'Sales that do not count', ['custom' => 'Send as ' . StrategySettings::OTHER_EVENT, 'withhold' => 'Do not send']); ?>
+                            </div>
+                        </div>
+                    </details>
+                </div>
+    <?php return (string) ob_get_clean();
+}
+
+/**
+ * What the strategy would have done with recent sales (StrategyRead's
+ * preview and target), as flashes.
+ *
+ * @param array<string, mixed> $read
+ */
+function p202_destination_strategy_flash(array $read): string
+{
+    $p = (array) ($read['preview'] ?? []);
+    if (!isset($p['checked'], $p['goal'], $p['excluded'])) {
+        return '';
+    }
+    $days = (int) ($p['days'] ?? 30);
+    $as = ($read['on'] ?? false) === true ? 'With the strategy as it is' : 'If the strategy were switched on with these settings';
+    if ((int) $p['checked'] === 0) {
+        return p202_flash('info', $as . ': no sales this destination takes in the last ' . $days . ' days, so there is nothing to preview yet.');
+    }
+    $amount = static function (array $sums): string {
+        $parts = [];
+        foreach ($sums as $currency => $text) {
+            $parts[] = $text . ' ' . $currency;
+        }
+
+        return $parts === [] ? '' : ' (' . implode(', ', $parts) . ')';
+    };
+    $text = $as . ', of ' . number_format((int) $p['checked']) . ' sales of the last ' . $days . ' days, '
+        . number_format((int) $p['goal']['n']) . ' would go as the goal' . $amount((array) ($p['goal']['amount'] ?? [])) . ' and '
+        . number_format((int) $p['excluded']['n']) . ' would not count' . $amount((array) ($p['excluded']['net'] ?? [])) . '.';
+    $why = [];
+    foreach ((array) ($p['excluded']['reasons'] ?? []) as $r) {
+        $why[] = number_format((int) ($r['n'] ?? 0)) . ' ' . (string) ($r['words'] ?? $r['code'] ?? '');
+    }
+    if ($why !== []) {
+        $text .= ' Not counted: ' . implode('; ', $why) . '.';
+    }
+    if ((int) ($p['not_sent']['n'] ?? 0) > 0) {
+        $text .= ' ' . number_format((int) $p['not_sent']['n']) . ' would not be sent for other reasons (the delivery log says which).';
+    }
+    $out = p202_flash('info', $text);
+    foreach ((array) ($p['notes'] ?? []) as $note) {
+        $out .= p202_flash('warn', (string) $note);
+    }
+    foreach ((array) ($read['target'] ?? []) as $t) {
+        if (!is_array($t)) {
+            continue;
+        }
+        $type = (string) ($t['event_type'] ?? '');
+        $notes = implode(' ', array_map('strval', (array) ($t['notes'] ?? [])));
+        if (is_string($t['suggested'] ?? null)) {
+            $range = is_array($t['value'] ?? null) ? ' Each is worth ' . $t['value']['low'] . ' to ' . $t['value']['high'] . ' in profit (80% range).' : '';
+            $out .= p202_flash('info', 'Target cost per ' . $type . ':' . $range . ' ' . $notes);
+        } elseif (is_string($t['reason'] ?? null)) {
+            $out .= p202_flash('info', 'Target cost per ' . $type . ': not suggested yet. ' . $t['reason'] . ($notes !== '' ? ' ' . $notes : ''));
+        }
+    }
+
+    return $out;
 }
 
 /**

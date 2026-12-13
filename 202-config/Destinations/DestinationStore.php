@@ -86,6 +86,7 @@ final class DestinationStore
         $adapter = $this->type($type);
         $name = self::name($name);
         [$settings, $credentials] = $this->settings($userId, $adapter, $settings, $credentials);
+        $settings = self::strategySince($adapter, null, $settings, $now);
         $id = $this->atomically(function () use ($userId, $type, $name, $settings, $credentials, $now): int {
             $count = $this->conn->prepareWrite('SELECT COUNT(*) AS n FROM `' . TableRegistry::DESTINATIONS . '` WHERE user_id = ? AND deleted_at IS NULL FOR UPDATE');
             $this->conn->bind($count, 'i', [$userId]);
@@ -148,7 +149,19 @@ final class DestinationStore
                 $enabled = $patch['enabled'];
             }
             $settings = self::decode((string) $row['settings']);
+            $storedSettings = $settings;
             $credentials = null;
+            if (array_key_exists('optimize', $patch)) {
+                // The strategy alone (setStrategy()): the stored settings, read under this lock, keep the rest.
+                if (array_key_exists('settings', $patch) || ($patch['optimize'] !== null && !is_array($patch['optimize']))) {
+                    throw new DestinationInputException('optimize', 'optimize is an object, set apart from settings.');
+                }
+                unset($settings['optimize']);
+                if ($patch['optimize'] !== null) {
+                    $settings['optimize'] = $patch['optimize'];
+                }
+                $patch['settings'] = $settings;
+            }
             if (array_key_exists('settings', $patch) || array_key_exists('credentials', $patch)) {
                 // A null is refused below, never read as "keep" (CLAUDE.md #4).
                 $settings = array_key_exists('settings', $patch) ? $patch['settings'] : $settings;
@@ -169,6 +182,7 @@ final class DestinationStore
                     $given += array_intersect_key($stored, array_flip($adapter->credentialKeys()));
                 }
                 [$settings, $credentials] = $this->settings($userId, $adapter, $settings, $given);
+                $settings = self::strategySince($adapter, $storedSettings, $settings, $now);
                 if ($credentials !== null && $adapter instanceof AuthorisedDestination && $stored !== []) {
                     // Typed credentials never carry the grant; it stays while it is the same client's.
                     $credentials = $adapter->keptOnReplace($stored, $credentials);
@@ -190,6 +204,20 @@ final class DestinationStore
         });
 
         return $updated ? $this->get($userId, $destinationId) : null;
+    }
+
+    /**
+     * Set a ChatGPT Ads destination's optimization strategy ($optimize, as
+     * StrategySettings::validate() takes it; null takes it off) and keep its
+     * other settings as stored, read under the update's row lock. Null when
+     * the account has no such destination.
+     *
+     * @param array<string, mixed>|null $optimize
+     * @return array<string, mixed>|null
+     */
+    public function setStrategy(int $userId, int $destinationId, ?array $optimize, int $now): ?array
+    {
+        return $this->update($userId, $destinationId, ['optimize' => $optimize], $now);
     }
 
     /** Soft delete; what it had queued and not sent is cancelled. Whether there was one. */
@@ -544,6 +572,29 @@ final class DestinationStore
         } catch (\JsonException | \RuntimeException) {
             return null;
         }
+    }
+
+    /**
+     * The ChatGPT Ads optimization strategy's `since`: kept while the
+     * strategy stays on, set when it is switched on (StrategySettings::withSince()).
+     *
+     * @param array<string, mixed>|null $stored
+     * @param array<string, mixed> $settings
+     * @return array<string, mixed>
+     */
+    private static function strategySince(DestinationType $adapter, ?array $stored, array $settings, int $now): array
+    {
+        if (!$adapter instanceof OpenAiAdsDestination) {
+            return $settings;
+        }
+        $was = is_array($stored['optimize'] ?? null) ? $stored['optimize'] : null;
+        $next = OpenAiStrategy\StrategySettings::withSince($was, is_array($settings['optimize'] ?? null) ? $settings['optimize'] : null, $now);
+        unset($settings['optimize']);
+        if ($next !== null) {
+            $settings['optimize'] = $next;
+        }
+
+        return $settings;
     }
 
     /** @return array<string, mixed> */

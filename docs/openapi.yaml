@@ -13888,6 +13888,110 @@ paths:
         "422":
           $ref: "#/components/responses/ValidationError"
 
+  /destinations/{id}/strategy:
+    get:
+      tags: [Destinations]
+      summary: A ChatGPT Ads destination's optimization strategy, read
+      description: >-
+        What the per-destination optimization strategy would do and is
+        doing, from this install's own data. `preview` replays the last
+        `days` of sales through the rules (new customers only, minimum
+        value or profit, no refund during the wait) and counts what each
+        rule excluded. `target` suggests a target cost per goal event from
+        the profit each goal event brings within 90 days (a sale's own
+        profit, or for a step such as a booking the profit of the sales its
+        customer made after it), shown as a mean with a 90% range; the
+        suggestion is the low end less 30%, and below 30 events it says
+        how many more are needed instead. `ad_groups` reads cost, goal
+        events and Prosper202's clicks, leads and income by ad group (each
+        ad group read as one theme), with a verdict only when the data is
+        90% sure. `goal_counts` compares the goal events sent with those
+        OpenAI reports. `attribution` shows last-click beside multi-touch
+        for ChatGPT traffic sources. When the strategy is off, every part
+        is read as if it were switched on with its defaults (`read_as`).
+        Role permissions `access_to_setup_section` and
+        `access_to_campaign_data`.
+      operationId: getDestinationStrategy
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: integer}}
+        - {name: parts, in: query, description: "Comma-separated: preview, target, ad_groups, goal_counts, attribution. All when left out.", schema: {type: string}}
+        - {name: days, in: query, schema: {type: integer, minimum: 1, maximum: 90, default: 30}}
+        - {name: breakeven, in: query, description: "A cost per goal event to judge ad groups against, in the account currency; the measured one when left out.", schema: {type: string, pattern: '^\d{1,9}(\.\d{1,2})?$'}}
+        - {name: campaign_ref, in: query, description: "One ChatGPT Ads campaign id for the ad-group read.", schema: {type: string, maxLength: 128}}
+      responses:
+        "200":
+          description: The strategy read
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      destination_id: {type: integer}
+                      on: {type: boolean}
+                      read_as: {type: string, enum: [stored, switched_on]}
+                      strategy:
+                        $ref: "#/components/schemas/DestinationStrategy"
+                      preview: {type: object, nullable: true, additionalProperties: true}
+                      target: {type: object, nullable: true, additionalProperties: true}
+                      ad_groups: {type: object, nullable: true, additionalProperties: true}
+                      goal_counts: {type: object, nullable: true, additionalProperties: true}
+                      attribution: {type: object, nullable: true, additionalProperties: true}
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+    post:
+      tags: [Destinations]
+      summary: Set a ChatGPT Ads destination's optimization strategy
+      description: >-
+        Sets only the strategy (`optimize`), keeping the destination's other
+        settings; null takes it off. With `dry_run=1` nothing changes and
+        the answer shows the change and, when it switches the strategy on,
+        what the rules would have done with the last 30 days of sales. An
+        API key that may only propose stages it for a person to approve,
+        with that preview attached. A strategy on needs a standard event
+        type as the goal, since OpenAI cannot bid on a custom event. Role
+        permissions `access_to_setup_section` and `access_to_campaign_data`.
+      operationId: setDestinationStrategy
+      parameters:
+        - {name: id, in: path, required: true, schema: {type: integer}}
+        - $ref: "#/components/parameters/dryRun"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [optimize]
+              additionalProperties: false
+              properties:
+                optimize:
+                  allOf:
+                    - $ref: "#/components/schemas/DestinationStrategy"
+                  nullable: true
+      responses:
+        "200":
+          description: The destination with its new strategy, or the dry run's change and preview
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: {type: object, additionalProperties: true}
+        "202":
+          description: Staged for a person to approve
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
   # ─── Goals ───────────────────────────────────────────────────────────
 
   /goals:
@@ -32268,6 +32372,25 @@ components:
           description: >-
             Meta, TikTok or LinkedIn access token for its conversions API (Meta: a system user token from Events Manager;
             TikTok: the Events API token; LinkedIn: an OAuth token with the rw_conversions scope).
+    DestinationStrategy:
+      type: object
+      description: >-
+        A ChatGPT Ads destination's optimization strategy. Sales that
+        qualify are sent as the campaign's goal event once the wait is
+        over; sales that do not are sent as the custom event `p202_sale`
+        (`others: custom`) or not at all (`others: withhold`).
+      required: [enabled]
+      properties:
+        enabled: {type: boolean}
+        hold_days: {type: integer, minimum: 0, maximum: 6, default: 3, description: "Days to wait before deciding about a sale; OpenAI refuses events more than 7 days old."}
+        max_refund_pct: {type: integer, minimum: 1, maximum: 100, default: 50, description: "The share refunded or charged back during the wait at which a sale no longer qualifies."}
+        new_customers_only: {type: boolean, default: true}
+        min_value: {type: string, nullable: true, description: "A minimum sale amount in the account currency."}
+        min_profit: {type: string, nullable: true, description: "A minimum profit per sale in the account currency."}
+        others: {type: string, enum: [custom, withhold], default: custom}
+        value: {type: string, enum: [revenue, profit], default: revenue}
+        margin_pct: {type: number, nullable: true, minimum: 0, maximum: 100, description: "Gross margin used for profit; the campaign's, then the account's, when left out."}
+        since: {type: integer, readOnly: true, description: "When the strategy was switched on, kept by Prosper202."}
     DestinationDelivery:
       type: object
       properties:

@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Prosper202\Destinations;
 
 use Prosper202\Attribution\CountedAmount;
+use Prosper202\Destinations\OpenAiStrategy\Qualifier;
+use Prosper202\Destinations\OpenAiStrategy\StrategySettings;
 use Prosper202\Click\FirstVisit;
 use Prosper202\Click\LatestVisit;
 use Prosper202\Click\OpenAiBrowserRef;
@@ -68,6 +70,8 @@ final class DestinationQueue
     public const NO_CURRENCY = 'withheld: nothing recorded which currency this conversion\'s amount is in';
     /** What a conversion of a visitor who refused consent says, on every try, a send again included. */
     public const REFUSED = \Prosper202\Conversion\AdPlatformConsent::REFUSED;
+    /** How a delivery the ChatGPT Ads optimization strategy held back starts its reason. */
+    public const STRATEGY_HELD = 'withheld by the optimization strategy: ';
     /** The minutely cron's budget. */
     public const RUN_SECONDS = 15;
     /** How far back, and how many of the newest sales, a test fire's forecast checks (forecast()). */
@@ -367,6 +371,79 @@ final class DestinationQueue
     }
 
     /**
+     * What the ChatGPT Ads optimization strategy $strategy makes of
+     * conversion $convId under $destination's other settings, nothing sent:
+     * every check a send makes runs first (campaign, consent, privacy, the
+     * click's id, the destination's scope), and the sale is judged as if its
+     * wait were over, with the refunds recorded by then.
+     *  - decided: it would go, as the goal or not (`decision`);
+     *  - refunded: refunded in full by the end of its wait, so not sent;
+     *  - not_sent: something other than the strategy holds it back (`reason`);
+     *  - skip: not a sale this destination takes (deleted, replaced, another campaign).
+     *
+     * @param array<string, mixed> $destination a ChatGPT Ads destination
+     * @param array<string, mixed> $strategy StrategySettings' shape
+     * @return array{kind: string, decision?: OpenAiStrategy\Decision, reason?: string}
+     */
+    public function strategyLook(array $destination, int $convId, array $strategy): array
+    {
+        $adapter = $destination['adapter'];
+        if (!$adapter instanceof OpenAiAdsDestination) {
+            throw new \LogicException('the optimization strategy is looked at only for a ChatGPT Ads destination');
+        }
+        // Every sale that fails a rule is looked at, whatever the destination does with it.
+        $strategy['others'] = 'custom';
+        try {
+            $facts = $this->prepare($destination, $convId, null, $strategy);
+        } catch (\JsonException | DestinationInputException $e) {
+            return ['kind' => 'not_sent', 'reason' => 'not sent: ' . $e->getMessage()];
+        }
+        if ($facts instanceof ConversionFacts) {
+            $held = OpenAiAdsDestination::outOfScope($destination['settings'], $facts);
+            if ($held !== null) {
+                return ['kind' => 'not_sent', 'reason' => $held];
+            }
+            if ($facts->strategy === null) {
+                throw new \LogicException('a conversion put through the strategy came back without its decision');
+            }
+
+            return ['kind' => 'decided', 'decision' => $facts->strategy];
+        }
+        [$status, $result] = $facts;
+        if ($status === 'cancelled') {
+            return ['kind' => 'skip'];
+        }
+        if (str_starts_with($result->reason, self::STRATEGY_HELD)) {
+            return ['kind' => 'refunded'];
+        }
+
+        return ['kind' => 'not_sent', 'reason' => $result->reason];
+    }
+
+    /**
+     * A ChatGPT Ads destination of the account loaded as a send loads it, for
+     * the strategy's reads; null when the account has no such destination.
+     *
+     * @return array<string, mixed>|null
+     * @throws DestinationInputException when the destination is of another type or cannot be read
+     */
+    public function forStrategy(int $userId, int $destinationId): ?array
+    {
+        $d = $this->destination($userId, $destinationId);
+        if ($d === null) {
+            return null;
+        }
+        if (is_string($d)) {
+            throw new DestinationInputException('destination', $d);
+        }
+        if (!$d['adapter'] instanceof OpenAiAdsDestination) {
+            throw new DestinationInputException('destination', 'The optimization strategy is for a ChatGPT Ads destination; this one sends to ' . $d['type'] . '.');
+        }
+
+        return $d;
+    }
+
+    /**
      * Put rows that ended failed or withheld back in the queue with all their
      * tries: one ($deliveryId), or the destination's of $status made in the
      * last RESEND_DAYS, at most RESEND_BATCH a call. The send's checks run
@@ -532,7 +609,7 @@ final class DestinationQueue
      */
     private function deliver(array $destination, int $convId, int $now): array
     {
-        $facts = $this->prepare($destination, $convId);
+        $facts = $this->prepare($destination, $convId, $now);
         if (!$facts instanceof ConversionFacts) {
             return $facts;
         }
@@ -569,10 +646,17 @@ final class DestinationQueue
      * it is not sent: every check a send makes before it reaches the
      * platform, reading only.
      *
+     * $now is the send's time, which the ChatGPT Ads optimization strategy's
+     * wait is measured against; null (a forecast, a preview) decides as if
+     * the wait were over. $strategy puts the conversion through that
+     * strategy whatever the destination's own says (a preview of settings
+     * not yet saved).
+     *
      * @param array<string, mixed> $destination
+     * @param array<string, mixed>|null $strategy
      * @return ConversionFacts|array{0: string, 1: SendResult}
      */
-    private function prepare(array $destination, int $convId): ConversionFacts|array
+    private function prepare(array $destination, int $convId, ?int $now = null, ?array $strategy = null): ConversionFacts|array
     {
         $userId = $destination['user_id'];
         // The primary, not a replica: a row a lagging replica lacks is not a deleted one.
@@ -640,6 +724,33 @@ final class DestinationQueue
         }
         $clickId = (int) $conv['click_id'];
         $value = (string) $conv['click_payout'];
+        $decision = null;
+        if ($destination['adapter'] instanceof OpenAiAdsDestination) {
+            $strategy ??= StrategySettings::inForce($destination['settings'], (int) $conv['conv_time']);
+        } else {
+            $strategy = null;
+        }
+        if ($strategy !== null) {
+            $hold = (int) $strategy['hold_days'];
+            $until = (int) $conv['conv_time'] + $hold * 86400;
+            if ($now !== null && $now < $until) {
+                return ['pending', new SendResult(false, false, null, 'waiting until ' . gmdate('Y-m-d H:i', $until) . ' UTC, the end of the optimization strategy\'s '
+                    . $hold . '-day wait, before deciding whether this sale goes to ChatGPT Ads as the goal', waitUntil: $until)];
+            }
+            // A look back (no $now) judges the sale by what was known when its wait ended.
+            $decision = (new Qualifier($this->conn))->decide($userId, $destination['settings'], $strategy, $conv, true, $now === null ? $until : null);
+            if (!$decision->send) {
+                $sendsOthers = ($strategy['others'] ?? 'custom') === 'custom';
+                $why = match (true) {
+                    $decision->reasons === [] => 'it is no longer a paid sale',
+                    $sendsOthers => 'refunded in full before it was sent, so there is no sale to report',
+                    default => $decision->words() . ', and sales that do not qualify are not sent (optimize.others is withhold)',
+                };
+
+                return ['withheld', new SendResult(false, false, null, self::STRATEGY_HELD . $why)];
+            }
+            $value = $decision->net;
+        }
         if ($destination['adapter'] instanceof ConversionsApiDestination) {
             // These platforms take one event a sale and no adjustment: the
             // value goes once, net of what is known when it goes.
@@ -719,9 +830,10 @@ final class DestinationQueue
                 $userId,
                 $clickId,
                 $convId,
-                $destination['adapter'] instanceof ConversionsApiDestination ? $value : null,
+                $destination['adapter'] instanceof ConversionsApiDestination || $decision !== null ? $value : null,
                 $currency,
             ),
+            strategy: $decision,
         );
     }
 

@@ -398,7 +398,10 @@ final class TrafficSourcePixels
      * sends the conversion's campaign as (OpenAiAdsDestination::eventType():
      * the account's enabled destination for the pixel that takes the
      * campaign, else order_created), with the click's oppref and the payout
-     * in minor units. Null for a code that holds no pixel id, or without an
+     * in minor units. With that destination's optimization strategy on, the
+     * custom event a sale that does not qualify goes as, never the goal, or
+     * nothing when those sales are withheld (OpenAiAdsDestination::pixelEvent()).
+     * Null for a code that holds no pixel id, or without an
      * event id, which would let the event be counted twice. A destination
      * that cannot be read throws: under a guessed type the event would be
      * counted twice too.
@@ -414,17 +417,15 @@ final class TrafficSourcePixels
         }
         $campaignId = is_numeric($tokens[self::EVENT_CAMPAIGN] ?? null) ? (int) $tokens[self::EVENT_CAMPAIGN] : 0;
         $settings = self::chatGptAdsDestination($conn, $ppcAccountId, $pixelId, $campaignId);
-        $type = OpenAiAdsDestination::eventType($settings, $campaignId);
-        if (!isset(OpenAiAdsDestination::EVENT_TYPES[$type])) {
-            $type = 'order_created';
+        // With the destination's optimization strategy on, never the goal (OpenAiAdsDestination::pixelEvent()).
+        $event = OpenAiAdsDestination::pixelEvent($settings, $campaignId);
+        if ($event === null) {
+            return null;
         }
+        $type = $event['type'];
         $query = ['pid' => $pixelId, 'event' => $type, 'event_id' => $eventId];
-        $custom = is_string($settings['custom_event_name'] ?? null) ? $settings['custom_event_name'] : '';
         if ($type === 'custom') {
-            if ($custom === '') {
-                return null;
-            }
-            $query['custom_event_name'] = $custom;
+            $query['custom_event_name'] = (string) ($event['custom_event_name'] ?? '');
         }
         $oppref = is_string($tokens['oppref'] ?? null) ? trim($tokens['oppref']) : '';
         if ($oppref !== '') {
