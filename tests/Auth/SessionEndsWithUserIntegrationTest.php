@@ -6,7 +6,7 @@ namespace Tests\Auth;
 
 use PHPUnit\Framework\TestCase;
 use Prosper202\Database\DataSeeder;
-use Tests\Support\ScratchFiles;
+use Tests\Support\ScratchDir;
 
 /**
  * A signed-in session ends when its user is switched off, removed, or their
@@ -87,9 +87,7 @@ final class SessionEndsWithUserIntegrationTest extends TestCase
                 }
             }
         }
-        if (self::$sessions !== '' && is_dir(self::$sessions)) {
-            ScratchFiles::removeDirectory(self::$sessions, 'sess_*');
-        }
+        ScratchDir::remove(self::$sessions);
     }
 
     protected function setUp(): void

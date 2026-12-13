@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Fraud;
 
-use Tests\Support\ScratchFiles;
+use Tests\Support\ScratchDir;
 
 /**
  * A stand-in for IPQualityScore's IP lookup under `php -S` on a free loopback
@@ -157,6 +157,6 @@ PHP;
             proc_close($this->proc);
             $this->proc = null;
         }
-        ScratchFiles::removeDirectory($this->dir, '*');
+        ScratchDir::remove($this->dir);
     }
 }

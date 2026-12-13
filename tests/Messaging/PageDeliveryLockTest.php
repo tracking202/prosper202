@@ -6,7 +6,7 @@ namespace Tests\Messaging;
 
 use PHPUnit\Framework\TestCase;
 use Prosper202\Cron\CronLock;
-use Tests\Support\ScratchFiles;
+use Tests\Support\ScratchDir;
 
 require_once __DIR__ . '/../../202-config/Messaging/MessagingService.class.php';
 
@@ -40,7 +40,7 @@ final class PageDeliveryLockTest extends TestCase
             proc_terminate($proc, 9);
             proc_close($proc);
         }
-        ScratchFiles::removeDirectory($this->dir, '*');
+        ScratchDir::remove($this->dir);
     }
 
     private function deliveryLock(): string

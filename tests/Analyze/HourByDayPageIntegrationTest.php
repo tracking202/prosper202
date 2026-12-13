@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace Tests\Analyze;
 
 use PHPUnit\Framework\TestCase;
-use Tests\Support\ScratchFiles;
+use Tests\Support\ScratchDir;
 
 /**
  * Analyze › Hour by Day, run as the signed-in account against the scratch
@@ -79,7 +79,7 @@ final class HourByDayPageIntegrationTest extends TestCase
             self::$db->close();
             self::$db = null;
         }
-        ScratchFiles::removeDirectory(self::$sessions, 'sess_*');
+        ScratchDir::remove(self::$sessions);
     }
 
     private static function cleanUp(): void

@@ -11,7 +11,7 @@ use Prosper202\Database\Connection;
 use Prosper202\InboundLog\Entry;
 use Prosper202\InboundLog\InboundLog;
 use Prosper202\InboundLog\Redactor;
-use Tests\Support\ScratchFiles;
+use Tests\Support\ScratchDir;
 
 /**
  * Setup › Inbound Log, Conversion Logs' download and the cron health
@@ -115,9 +115,7 @@ final class InboundLogPagesIntegrationTest extends TestCase
                 }
             }
         }
-        if (self::$sessions !== '' && is_dir(self::$sessions)) {
-            ScratchFiles::removeDirectory(self::$sessions, 'sess_*');
-        }
+        ScratchDir::remove(self::$sessions);
     }
 
     protected function setUp(): void

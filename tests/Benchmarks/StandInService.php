@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Benchmarks;
 
-use Tests\Support\ScratchFiles;
+use Tests\Support\ScratchDir;
 
 /**
  * tests/fixtures/benchmarks-service/router.php under `php -S` on a free
@@ -108,7 +108,7 @@ final class StandInService
     public function stop(): void
     {
         $this->terminate();
-        ScratchFiles::removeDirectory($this->dir, '*');
+        ScratchDir::remove($this->dir);
     }
 
     /** A loopback port nothing listens on. */

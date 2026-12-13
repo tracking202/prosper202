@@ -6,7 +6,7 @@ namespace Tests\Lpo;
 
 use PHPUnit\Framework\TestCase;
 use Prosper202\Lpo\SiteSnippet;
-use Tests\Support\ScratchFiles;
+use Tests\Support\ScratchDir;
 
 /**
  * My Account › API Integrations' Landing Page Optimizer card says whether the
@@ -117,9 +117,7 @@ final class PairingCardWebhookStatusIntegrationTest extends TestCase
                 }
             }
         }
-        if (self::$sessions !== '' && is_dir(self::$sessions)) {
-            ScratchFiles::removeDirectory(self::$sessions, 'sess_*');
-        }
+        ScratchDir::remove(self::$sessions);
     }
 
     protected function setUp(): void

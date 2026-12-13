@@ -6,7 +6,7 @@ namespace Tests\Setup;
 
 use PHPUnit\Framework\TestCase;
 use Prosper202\Setup\DniNetworks;
-use Tests\Support\ScratchFiles;
+use Tests\Support\ScratchDir;
 
 /**
  * Account › API integrations shows the signed-in account's own Direct Network
@@ -101,9 +101,7 @@ final class ApiIntegrationsAccountScopeIntegrationTest extends TestCase
                 }
             }
         }
-        if (self::$sessions !== '' && is_dir(self::$sessions)) {
-            ScratchFiles::removeDirectory(self::$sessions, 'sess_*');
-        }
+        ScratchDir::remove(self::$sessions);
     }
 
     private static function cleanUp(): void

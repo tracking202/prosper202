@@ -21,7 +21,7 @@ use Prosper202\PaymentNotification\Shopify\ShopifyWebhookSecret;
 use Prosper202\PaymentNotification\Shopify\RefundSettlementStore;
 use Prosper202\PaymentNotification\Shopify\SettlementCoordinator;
 use Prosper202\PaymentNotification\Verification;
-use Tests\Support\ScratchFiles;
+use Tests\Support\ScratchDir;
 
 /**
  * Shopify's order webhooks end to end on a real server: the secret read
@@ -974,7 +974,8 @@ final class ShopifyWebhookIntegrationTest extends TestCase
         fclose($pipes[1]);
         fclose($pipes[2]);
         self::assertNotSame(2, proc_close($proc), 'the runner could not set up: ' . self::$runnerErr);
-        ScratchFiles::removeDirectory($sessions, '*');
+        ScratchDir::remove($sessions);
+
         return $out;
     }
 

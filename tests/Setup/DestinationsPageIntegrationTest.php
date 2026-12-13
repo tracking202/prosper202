@@ -11,7 +11,7 @@ use Prosper202\Database\Connection;
 use Prosper202\Destinations\DestinationStore;
 use Prosper202\Destinations\Ga4Destination;
 use Prosper202\Destinations\GoogleAdsDestination;
-use Tests\Support\ScratchFiles;
+use Tests\Support\ScratchDir;
 
 /**
  * tracking202/setup/destinations.php as the web server runs it, signed in
@@ -109,7 +109,7 @@ final class DestinationsPageIntegrationTest extends TestCase
             proc_close(self::$openAi);
             self::$openAi = null;
         }
-        ScratchFiles::removeDirectory(self::$openAiTls, '{cert,key}.pem', GLOB_BRACE);
+        ScratchDir::remove(self::$openAiTls);
         putenv(AdvertiserApi::ENV_ENDPOINT);
         putenv(AdvertiserApi::ENV_CA_FILE);
         if (self::$db !== null) {
@@ -118,9 +118,7 @@ final class DestinationsPageIntegrationTest extends TestCase
                 self::q('UPDATE 202_users_pref SET user_pref_privacy = ' . self::str(self::$installPrivacy) . ' WHERE user_id = 1');
             }
         }
-        if (self::$sessions !== '' && is_dir(self::$sessions)) {
-            ScratchFiles::removeDirectory(self::$sessions, 'sess_*');
-        }
+        ScratchDir::remove(self::$sessions);
     }
 
     private static function cleanUp(): void
@@ -166,7 +164,7 @@ final class DestinationsPageIntegrationTest extends TestCase
      */
     private static function page(array $get = [], array $post = [], bool $token = true): string
     {
-        ScratchFiles::removeMatching(self::$sessions, 'sess_*');
+        ScratchDir::clear(self::$sessions, 'sess_*');
         if ($post !== [] && $token) {
             $post['token'] = 'SESSION';
         }

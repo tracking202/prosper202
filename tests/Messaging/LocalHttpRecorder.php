@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Messaging;
 
-use Tests\Support\ScratchFiles;
+use Tests\Support\ScratchDir;
 
 /**
  * A `php -S` on a free loopback port that records every request it gets
@@ -148,6 +148,6 @@ final class LocalHttpRecorder
     {
         proc_terminate($this->process);
         proc_close($this->process);
-        ScratchFiles::removeDirectory($this->dir, '*');
+        ScratchDir::remove($this->dir);
     }
 }

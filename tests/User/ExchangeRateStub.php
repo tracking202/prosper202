@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\User;
 
-use Tests\Support\ScratchFiles;
+use Tests\Support\ScratchDir;
 
 /**
  * A stand-in for the hosted exchange-rate service under `php -S` on a free
@@ -155,6 +155,6 @@ PHP;
             proc_close($this->proc);
             $this->proc = null;
         }
-        ScratchFiles::removeDirectory($this->dir, '*');
+        ScratchDir::remove($this->dir);
     }
 }

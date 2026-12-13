@@ -10,7 +10,7 @@ use Prosper202\Attribution\WebhookSender;
 use Prosper202\Http\EgressProxy;
 use Prosper202\Notifications\PostbackResult;
 use Prosper202\Notifications\PostbackSender;
-use Tests\Support\ScratchFiles;
+use Tests\Support\ScratchDir;
 
 /**
  * The egress proxy (P202_EGRESS_PROXY): what reads as one and what is
@@ -75,9 +75,7 @@ PHP;
             proc_close($process);
         }
         $this->processes = [];
-        if ($this->dir !== '') {
-            ScratchFiles::removeDirectory($this->dir, '*');
-        }
+        ScratchDir::remove($this->dir);
     }
 
     /** @return array{0: int, 1: string} port, log */

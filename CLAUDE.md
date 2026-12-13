@@ -693,8 +693,8 @@ the commands lack the word, not the capability. Measurements are in
   teardown runs after a skipped setUp, with its directory property still
   `''`, and three V3 teardowns globbed `'' . '/{,.}[!.]*'` and unlinked the
   top of the filesystem. What a glob matched is deleted through
-  `Tests\Support\ScratchFiles`, which reads `''` as nothing made and refuses
-  a directory outside the temp dir (`ScratchFilesOnlyDeleteInsideTheTempDirTest`).
+  `Tests\Support\ScratchDir`, which reads `''` as nothing made and refuses
+  a directory outside the temp dir (`TestsDeleteOnlyThroughScratchDirTest`).
   A plant that disables a delete guard runs against a decoy, never a real
   directory: planting this one against `tests/` deleted four tracked files.
 - **`git checkout <file>` restores from the index**, not your working copy.

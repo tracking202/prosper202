@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace Tests\Standalone;
 
 use PHPUnit\Framework\TestCase;
-use Tests\Support\ScratchFiles;
+use Tests\Support\ScratchDir;
 
 /**
  * Every session cookie of the install decides its Secure flag from one
@@ -113,7 +113,7 @@ final class SessionCookieSecureTest extends TestCase
                 self::assertSame($secure === '1', $result['secure'], 'X-Forwarded-Proto: ' . $proto . ' from ' . $peer);
             }
         } finally {
-            ScratchFiles::removeDirectory($saved, '*');
+            ScratchDir::remove($saved);
         }
     }
 

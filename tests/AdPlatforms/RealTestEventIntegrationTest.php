@@ -16,7 +16,7 @@ use Prosper202\Database\Connection;
 use Prosper202\Destinations\DestinationStore;
 use Prosper202\Destinations\OpenAiAdsDestination;
 use Tests\Apps\Android\AndroidDatabase;
-use Tests\Support\ScratchFiles;
+use Tests\Support\ScratchDir;
 
 /**
  * "Send a real test event" end to end over the real transports: a
@@ -58,7 +58,7 @@ final class RealTestEventIntegrationTest extends TestCase
             proc_terminate(self::$server);
             proc_close(self::$server);
         }
-        ScratchFiles::removeDirectory(self::$tls, '{cert,key}.pem', GLOB_BRACE);
+        ScratchDir::remove(self::$tls);
         putenv(AdvertiserApi::ENV_ENDPOINT);
         putenv(AdvertiserApi::ENV_CA_FILE);
         self::databaseTearDownAfterClass();

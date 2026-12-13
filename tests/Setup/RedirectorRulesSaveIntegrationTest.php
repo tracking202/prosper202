@@ -8,7 +8,7 @@ use Api\V3\Controllers\RotatorsController;
 use Api\V3\Exception\ValidationException;
 use PHPUnit\Framework\TestCase;
 use Prosper202\Rotator\IpCriterion;
-use Tests\Support\ScratchFiles;
+use Tests\Support\ScratchDir;
 
 /**
  * Setup › Redirectors' save (tracking202/ajax/rotator.php, posted by
@@ -90,9 +90,7 @@ final class RedirectorRulesSaveIntegrationTest extends TestCase
                 }
             }
         }
-        if (self::$sessions !== '' && is_dir(self::$sessions)) {
-            ScratchFiles::removeDirectory(self::$sessions, 'sess_*');
-        }
+        ScratchDir::remove(self::$sessions);
     }
 
     protected function setUp(): void

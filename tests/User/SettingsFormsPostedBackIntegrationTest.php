@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace Tests\User;
 
 use PHPUnit\Framework\TestCase;
-use Tests\Support\ScratchFiles;
+use Tests\Support\ScratchDir;
 
 /**
  * Every settings form the Account pages render, submitted as a browser
@@ -127,9 +127,7 @@ final class SettingsFormsPostedBackIntegrationTest extends TestCase
                 }
             }
         }
-        if (self::$sessions !== '' && is_dir(self::$sessions)) {
-            ScratchFiles::removeDirectory(self::$sessions, 'sess_*');
-        }
+        ScratchDir::remove(self::$sessions);
     }
 
     /** Every row of the two accounts, in every table that names its account by user_id: the saves write several. */

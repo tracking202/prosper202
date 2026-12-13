@@ -12,7 +12,7 @@ use Prosper202\Conversion\TrafficSourcePixels;
 use Prosper202\Database\Connection;
 use Prosper202\DataEngine\ClickRollupSql;
 use Prosper202\Rotator\RecordedLink;
-use Tests\Support\ScratchFiles;
+use Tests\Support\ScratchDir;
 
 /**
  * 202_google's key is (click_id, gclid), so a click can have two rows. Each
@@ -310,7 +310,7 @@ final class GoogleRowsReadOncePerClickIntegrationTest extends TestCase
             foreach ($versions as $version) {
                 self::q('INSERT INTO 202_version SET version = ' . self::str($version));
             }
-            ScratchFiles::removeDirectory($sessions, 'sess_*');
+            ScratchDir::remove($sessions);
         }
 
         $lines = explode("\n", rtrim($out, "\n"));

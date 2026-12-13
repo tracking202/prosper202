@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Connect;
 
-use Tests\Support\ScratchFiles;
+use Tests\Support\ScratchDir;
 
 /**
  * Tracking202's MCP server as the install sees it, on a free loopback port
@@ -145,7 +145,7 @@ final class StubRelay
     {
         proc_terminate($this->process);
         proc_close($this->process);
-        ScratchFiles::removeDirectory($this->dir, '*');
+        ScratchDir::remove($this->dir);
     }
 
     /**

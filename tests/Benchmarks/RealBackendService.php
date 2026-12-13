@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Benchmarks;
 
-use Tests\Support\ScratchFiles;
+use Tests\Support\ScratchDir;
 
 final class RealBackendService
 {
@@ -164,8 +164,8 @@ final class RealBackendService
             proc_close($this->process);
         }
         $this->process = null;
-        if (isset($this->directory) && is_dir($this->directory)) {
-            ScratchFiles::removeDirectory($this->directory, '*');
+        if (isset($this->directory)) {
+            ScratchDir::remove($this->directory);
         }
     }
 

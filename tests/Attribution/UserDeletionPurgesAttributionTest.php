@@ -11,7 +11,7 @@ use Prosper202\Attribution\ExportFiles;
 use Prosper202\Database\Tables\AttributionTables;
 use Prosper202\User\UserDataPurge;
 use Tests\Attribution\Support\AttributionDatabase;
-use Tests\Support\ScratchFiles;
+use Tests\Support\ScratchDir;
 
 /**
  * Deleting a user removes the MTA engine's state for them (plan §7.2): every
@@ -35,7 +35,7 @@ final class UserDeletionPurgesAttributionTest extends TestCase
 
     protected function tearDown(): void
     {
-        ScratchFiles::removeDirectory($this->exportDir, '{,.}[!.]*', GLOB_BRACE);
+        ScratchDir::remove($this->exportDir);
     }
 
     /**

@@ -7,7 +7,7 @@ namespace Tests\Http;
 use PHPUnit\Framework\TestCase;
 use Prosper202\Http\TrustedProxies;
 use Prosper202\Http\UnlistedProxySighting;
-use Tests\Support\ScratchFiles;
+use Tests\Support\ScratchDir;
 
 /**
  * Forwarding headers from a peer nobody listed: recorded at most once a
@@ -28,9 +28,7 @@ final class UnlistedProxySightingTest extends TestCase
 
     protected function tearDown(): void
     {
-        ScratchFiles::removeDirectory($this->root . '/202-config/temp', '*');
-        rmdir($this->root . '/202-config');
-        rmdir($this->root);
+        ScratchDir::remove($this->root);
     }
 
     public function testNothingIsWrittenForAListedPeerOrARequestWithoutHeaders(): void

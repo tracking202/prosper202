@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace Tests\Ltv;
 
 use Prosper202\Ltv\WebhookDispatcher;
-use Tests\Support\ScratchFiles;
+use Tests\Support\ScratchDir;
 
 /**
  * A webhook receiver on a free loopback port (`php -S`, four workers): it
@@ -197,6 +197,6 @@ final class LocalWebhookReceiver
     {
         proc_terminate($this->process);
         proc_close($this->process);
-        ScratchFiles::removeDirectory($this->dir, '*');
+        ScratchDir::remove($this->dir);
     }
 }
