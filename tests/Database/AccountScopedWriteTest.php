@@ -279,7 +279,6 @@ final class AccountScopedWriteTest extends TestCase
             'no user_id tie | 202_conversion_logs | conv_id = ?' => 'the row recordLocked() just inserted, by its insert id, under the click lock',
             'no user_id tie | 202_conversion_logs | conv_id = ? AND deleted = 1 AND superseded_reason IN ( \'replay\' , \'reevaluation\' ) AND superseded_by IS NULL' => 'a row read just before under the click lock `WHERE … AND user_id = ? … FOR UPDATE`, by its id',
             'no user_id tie | 202_conversion_logs | conv_id = ? AND deleted = 0 AND superseded_reason IN ( \'replay\' , \'reevaluation\' )' => 'a row read just before under the click lock `WHERE … AND user_id = ? … FOR UPDATE`, by its id',
-            'no user_id tie | 202_conversion_logs | conv_id = ? #2' => 'the rows read just before `WHERE click_id = ? AND user_id = ? … FOR UPDATE`, by their ids',
         ],
         '202-config/Conversion/RevenueUploadImporter.php' => [
             'no user_id tie | 202_conversion_uploads | batch_id = ?' => 'the upload batch this import inserted for the account, by its insert id',
@@ -441,7 +440,7 @@ final class AccountScopedWriteTest extends TestCase
         ],
     ];
 
-    private const REVIEWED_CEILING = 135;
+    private const REVIEWED_CEILING = 134;
 
     private const STATEMENT_ENDS = ['ORDER', 'LIMIT'];
 

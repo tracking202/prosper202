@@ -11,6 +11,7 @@ the same thing.
 | Method | Path | The page | Writes |
 | ------ | ---- | -------- | ------ |
 | `POST` | `/clicks/cpc` | Update CPC | `click_cpc` of the clicks a check counted |
+| `POST` | `/clicks/delete` | (none) | deletes clicks with their conversions and goal outcomes |
 | `POST` | `/conversions/subids` | Update Subids | a `subid_upload` conversion per click, once |
 | `POST` | `/conversions/subids/delete` | Delete Subids | clears each click's conversions |
 | `POST` | `/conversions/subids/reset` | Reset Campaign Subids | clears a category's or campaign's converted clicks |
@@ -22,10 +23,11 @@ the same thing.
 
 - **Permission.** The role permission the pages ask for:
   `access_to_update_section` on every endpoint, and
-  `delete_individual_subids` as well on `/conversions/subids/delete` (a
-  Campaign manager has the Update section but not that). A role without it is
+  `delete_individual_subids` as well on `/conversions/subids/delete` and
+  `/clicks/delete` (a Campaign manager has the Update section but not that). A role without it is
   a `403` naming the permission — on a dry run too.
-- **Scope.** `clicks:write` for `/clicks/cpc`, `conversions:write` for the
+- **Scope.** `clicks:write` for `/clicks/cpc`, both `clicks:write` and
+  `conversions:write` for `/clicks/delete`, `conversions:write` for the
   rest. A preview needs the write scope, as a `DELETE ?dry_run=1` does.
 - **Preview.** `?dry_run=1` answers what the write would do
   (`"dry_run": true`) and writes nothing. It goes in the query string; in the
@@ -227,6 +229,76 @@ body and statuses as Update Subids, with `cleared` (`would_clear`). A dry run
 also counts each click's live conversions (`conversions` per line and in
 total), which is what the delete removes.
 
+## Delete clicks — `POST /clicks/delete`
+
+Deletes clicks of the account so that no report counts them, test clicks for
+instance: every visit's row in every click table, each live conversion
+(cleared as Delete Subids clears it: the row stays, marked deleted, its
+customer revenue voided, its postbacks cancelled or retracted), and the goal
+rows of the click and of its PurLink subjects (events, progress, outcomes).
+The hours the clicks were in are queued for the data engine, so the reports
+leave them out once its cron job rebuilds them. It cannot be undone. At most
+500 clicks a request.
+
+Name the clicks one of two ways:
+
+- **`click_ids`**: a list of click ids, such as `[940001, 940002]`. An id that
+  is not a click of the account is a `422` naming it, and nothing is deleted.
+- **`filter`**: an object of `GET /clicks`'s filters (the reports' filters
+  plus `click_lead`, `click_bot` and `filter_reason`; no paging), with a
+  window (`period`, or `time_from` and `time_to`) and at least one filter
+  besides it. A click is selected when any of its visits matches, and the
+  whole click is deleted.
+
+**1. Check** (`?dry_run=1`): what would go. Each click as it is now (its
+latest visit), and the totals: `clicks`, `visits`, `conversions`,
+`revenue_events_voided`, `goal_outcomes` (`goal_outcomes_live` of them
+current), `goal_events`, `goal_progress`, `goal_subjects`,
+`purlink_goal_subjects`, the postbacks a delete cancels
+(`postbacks_unsent_cancelled`) or retracts (`postbacks_may_have_been_sent`),
+and `rows`, per click table. By filter it also answers `matching` and
+`through_click_id`, the highest click id among them (0 for none).
+
+```bash
+curl -X POST "$P202/api/v3/clicks/delete?dry_run=1" -H "Authorization: Bearer $KEY" \
+  -d '{"filter": {"period": "today", "ip": "203.0.113.9"}}'
+```
+
+```json
+{
+  "data": {
+    "dry_run": true, "mode": "filter", "matching": 2, "through_click_id": 940007,
+    "clicks": [
+      {"click_id": 940003, "aff_campaign_id": 12, "click_time": 1797189130, "click_lead": 1, "visits": 1, "conversions": 1, "goal_outcomes": 2},
+      {"click_id": 940007, "aff_campaign_id": 12, "click_time": 1797189190, "click_lead": 0, "visits": 2, "conversions": 0, "goal_outcomes": 0}
+    ],
+    "would_delete": {"clicks": 2, "visits": 3, "conversions": 1, "revenue_events_voided": 1, "goal_outcomes": 3, "goal_outcomes_live": 2,
+                     "goal_events": 2, "goal_progress": 1, "goal_subjects": 1, "purlink_goal_subjects": 0,
+                     "postbacks_unsent_cancelled": 0, "postbacks_may_have_been_sent": 0, "rows": {"202_clicks": 3, "...": 0}},
+    "kept": {"conversions": "...", "revenue_events": "...", "customers": "...", "attribution": "..."},
+    "note": "..."
+  }
+}
+```
+
+**2. Delete**: the same body without `?dry_run=1`. By filter it also carries
+`expect_clicks` (the check's `matching`) and `through_click_id`. Only the
+clicks up to that id are taken, so a click recorded after the check is never
+deleted, and if they no longer number `expect_clicks` the answer is a `409`
+with `expect_clicks`, `matching` and `through_click_id` in `details`, and
+nothing is deleted: check again. By ids neither field is sent. The answer has
+`deleted`: `clicks_deleted`, `already_gone` (a click deleted since the check,
+or by an earlier request), `conversions`, the goal counts and `rows`.
+
+Each click is deleted in its own transaction, in id order. If one fails after
+others were deleted, those stay deleted and the answer is a `500` saying how
+many; send the same `click_ids` again (a deleted one counts as
+`already_gone`), or check a filter again.
+
+A click an app install is attributed to is refused (`422` at the check, `409`
+if one arrived since), and nothing is deleted: the install's own goal
+outcomes would keep counting what its conversions paid. Leave it out.
+
 ## Reset Campaign Subids — `POST /conversions/subids/reset`
 
 Clears every conversion of a category, or of one campaign in it, so a report
@@ -373,6 +445,7 @@ and deletes what is left. A batch already undone answers `removed: 0`.
 
 ```bash
 p202 click update-cpc --from 2026-10-01 --to 2026-10-07 --cpc 0.25 --aff-campaign-id 12
+p202 click delete --period today --ip 203.0.113.9 --dry-run
 p202 conversion mark-subids subids.txt
 p202 conversion delete-subids subids.txt --dry-run
 p202 conversion reset-subids --aff-network-id 3 --aff-campaign-id 12

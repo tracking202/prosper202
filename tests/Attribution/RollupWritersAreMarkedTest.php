@@ -74,6 +74,9 @@ final class RollupWritersAreMarkedTest extends TestCase
         '202-config/Update/CpcUpdate.php' => self::MARKS,
         // Click-data retention: both of the cron job's deletions.
         '202-config/Click/ClickRetention.php' => self::MARKS,
+        // POST /clicks/delete: counts the click tables' rows for its preview,
+        // and deletes them through ClickRetention::deleteClicksInTransaction().
+        '202-config/Click/ClickDeletion.php' => 'reads: counts the rows of the click tables (ClickRetention::TABLES) it deletes through ClickRetention::deleteClicksInTransaction(), which marks them in the same transaction',
         '202-config/Attribution/ModelRepository.php' => self::ROLLUP,
         '202-config/User/UserDataPurge.php' => self::ROLLUP,
         '202-config/Report/RollupDirty.php' => 'the marks themselves: they read the click rows they mark',

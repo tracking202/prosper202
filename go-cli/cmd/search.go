@@ -71,7 +71,8 @@ var searchSynonymGroups = [][]string{
 	{"revenue", "income"},
 	{"profit", "net"},
 	{"cost", "spend"},
-	{"delete", "remove"},
+	// "get rid of": "rid" says nothing else.
+	{"delete", "remove", "rid"},
 	{"create", "add", "new"},
 	// "change my timezone", "edit a campaign": the words people use for an
 	// update. "change" is also the staged-changes command's name, which a

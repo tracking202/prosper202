@@ -21,7 +21,7 @@ use Tests\Support\SqlLiteralText;
  *    outbox that make the click's value explainable.
  * 2. Only the engine writes a subject's goal state: INSERT, UPDATE or
  *    DELETE of 202_goal_outcomes, _progress, _events and _subjects appears
- *    in GoalEngine, and — deletes only — in UserDataPurge.
+ *    in GoalEngine, and — deletes only — in UserDataPurge and ClickDeletion.
  * 3. Every read of 202_goal_outcomes goes through
  *    MysqlGoalRepository::liveOutcomes()/countLiveOutcomes(), whose filter
  *    always carries `superseded_at IS NULL`. The one other reader is the
@@ -43,6 +43,8 @@ final class GoalWritersTest extends TestCase
     private const STATE_WRITERS = [
         '202-config/Goals/GoalEngine.php' => 'any',
         '202-config/User/UserDataPurge.php' => 'delete',
+        // A deleted click's subjects go with it (ClickDeletionIntegrationTest).
+        '202-config/Click/ClickDeletion.php' => 'delete',
     ];
 
     private const OUTCOME_READERS = [
@@ -52,6 +54,9 @@ final class GoalWritersTest extends TestCase
         // was told outlives the row that told it (plan §5.7 (2)).
         '202-config/Goals/GoalEngine.php' => 2,
         '202-config/User/UserDataPurge.php' => 1,        // the purge's DELETE … FROM
+        // A click deletion's preview and its DELETE: it removes retired rows
+        // too, so it counts them, and reports the live ones apart.
+        '202-config/Click/ClickDeletion.php' => 2,
         // The app report's aggregates (GROUP BY over outcomes joined to
         // their installs), which liveOutcomes()' paged rows cannot answer;
         // each carries the live filter itself, which

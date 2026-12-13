@@ -1,0 +1,375 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Click;
+
+use Api\V3\Controllers\ClicksController;
+use Api\V3\Exception\ConflictException;
+use Api\V3\Exception\ValidationException;
+use PHPUnit\Framework\TestCase;
+use Prosper202\Click\ClickDeletion;
+use Prosper202\Click\ClickDeletionRefused;
+use Prosper202\Click\ClickRetention;
+use Prosper202\Conversion\Ledger\MatchMethod;
+use Prosper202\Conversion\MysqlConversionRepository;
+use Prosper202\Database\Connection;
+use Prosper202\Database\SchemaInstaller;
+
+/**
+ * Deleting clicks with what they produced (POST /clicks/delete), on a real
+ * schema: the click's rows go from every click table, its conversions are
+ * deleted as Delete Subids deletes them (the click no longer a lead, the
+ * customer's revenue voided), its goal rows and its PurLink subjects' go,
+ * and nothing of another click or another account is touched. The preview
+ * counts exactly what the delete then removes.
+ *
+ * @group integration
+ */
+final class ClickDeletionIntegrationTest extends TestCase
+{
+    private static ?\mysqli $db = null;
+
+    private const T = 1_780_000_000;
+
+    /** Click tables beside 202_clicks that a deleted click must leave. */
+    private const CHILD_ROWS = [
+        '202_clicks_spy' => 'user_id = {u}, aff_campaign_id = 7, click_time = {t}',
+        '202_clicks_advance' => '',
+        '202_clicks_record' => 'click_id_public = {id}',
+        '202_clicks_site' => '',
+        '202_clicks_tracking' => '',
+        '202_dataengine' => 'user_id = {u}, click_time = {t}',
+        '202_click_latest_visits' => 'click_time = {t}',
+    ];
+
+    public static function setUpBeforeClass(): void
+    {
+        $host = getenv('P202_TEST_DB_HOST');
+        if ($host === false || $host === '') {
+            return;
+        }
+        if (!function_exists('_mysqli_query')) {
+            require_once __DIR__ . '/../../202-config/functions.php';
+        }
+        mysqli_report(MYSQLI_REPORT_STRICT);
+        try {
+            $db = @mysqli_connect(
+                $host,
+                (string) (getenv('P202_TEST_DB_USER') ?: 'root'),
+                (string) (getenv('P202_TEST_DB_PASS') ?: ''),
+                (string) (getenv('P202_TEST_DB_NAME') ?: 'prosper202'),
+                (int) (getenv('P202_TEST_DB_PORT') ?: 3306)
+            );
+        } catch (\Throwable) {
+            return;
+        }
+        if (!$db) {
+            return;
+        }
+        $db->query("SET SESSION sql_mode=''");
+        (new SchemaInstaller($db))->install();
+        $db->query("SET SESSION sql_mode='STRICT_TRANS_TABLES'");
+        self::$db = $db;
+    }
+
+    public static function tearDownAfterClass(): void
+    {
+        self::$db?->close();
+        self::$db = null;
+    }
+
+    protected function setUp(): void
+    {
+        if (!self::$db) {
+            self::markTestSkipped('No test database configured (set P202_TEST_DB_HOST).');
+        }
+        $tables = array_merge(ClickRetention::TABLES, [
+            '202_conversion_logs', '202_aff_campaigns', '202_attribution_pending', '202_users_pref',
+            '202_goal_subjects', '202_goal_events', '202_goal_progress', '202_goal_outcomes', '202_purlink_goal_subjects',
+            '202_app_installs', '202_customers', '202_customer_aliases', '202_revenue_events', '202_revenue_line_items',
+            '202_notification_pending', '202_dataengine_dirty_hours',
+        ]);
+        foreach (array_unique($tables) as $t) {
+            $exists = self::$db->query("SHOW TABLES LIKE '" . self::$db->real_escape_string($t) . "'");
+            if ($exists instanceof \mysqli_result && $exists->num_rows === 1) {
+                self::fixture('TRUNCATE TABLE ' . $t);
+            }
+        }
+        self::fixture('INSERT INTO 202_users_pref SET user_id = 1');
+        self::fixture('INSERT INTO 202_users_pref SET user_id = 2');
+        foreach ([[7, 1], [8, 1], [9, 2]] as [$campaign, $user]) {
+            self::fixture("INSERT INTO 202_aff_campaigns SET aff_campaign_id = $campaign, user_id = $user, aff_network_id = 1,
+                aff_campaign_name = 'c$campaign', aff_campaign_url = 'http://x', aff_campaign_payout = 10, aff_campaign_time = 1,
+                aff_campaign_foreign_payout = 10, payout_mode = 'replace'");
+        }
+    }
+
+    private static function fixture(string $sql): void
+    {
+        self::$db->query("SET SESSION sql_mode=''");
+        try {
+            if (self::$db->query($sql) !== true) {
+                throw new \RuntimeException('fixture failed: ' . self::$db->error . ' in ' . $sql);
+            }
+        } finally {
+            self::$db->query("SET SESSION sql_mode='STRICT_TRANS_TABLES'");
+        }
+    }
+
+    private static function n(string $sql): int
+    {
+        return (int) self::$db->query($sql)->fetch_row()[0];
+    }
+
+    /** A click of $user on $campaign, with a row in each child table. */
+    private static function click(int $id, int $campaign, int $user = 1, int $time = self::T, int $ip = 1): void
+    {
+        self::fixture("INSERT INTO 202_clicks SET click_id = $id, user_id = $user, aff_campaign_id = $campaign, click_payout = 10,
+            click_cpc = 0, click_lead = 0, click_time = $time");
+        self::fixture("INSERT INTO 202_clicks_advance SET click_id = $id, ip_id = $ip");
+        foreach (self::CHILD_ROWS as $table => $set) {
+            if ($table === '202_clicks_advance') {
+                continue;
+            }
+            $set = strtr($set, ['{u}' => (string) $user, '{t}' => (string) $time, '{id}' => (string) $id]);
+            self::fixture("INSERT INTO $table SET click_id = $id" . ($set === '' ? '' : ", $set"));
+        }
+    }
+
+    /** Goal rows of one subject: an event, progress, a live and a superseded outcome. */
+    private static function goalRows(string $type, int $subjectId, int $user, ?int $convId = null): void
+    {
+        $conv = $convId === null ? 'NULL' : (string) $convId;
+        self::fixture("INSERT INTO 202_goal_subjects SET subject_type = '$type', subject_id = $subjectId, user_id = $user, created_at = 1, updated_at = 1");
+        self::fixture("INSERT INTO 202_goal_events SET subject_type = '$type', subject_id = $subjectId, user_id = $user, event_id = 'e$subjectId',
+            name = 'signup', properties = '{}', occurred_at = 1, received_at = 1, fingerprint = 'f'");
+        self::fixture("INSERT INTO 202_goal_progress SET subject_type = '$type', subject_id = $subjectId, goal_id = 1, goal_version = 1, user_id = $user");
+        self::fixture("INSERT INTO 202_goal_outcomes SET user_id = $user, subject_type = '$type', subject_id = $subjectId, goal_id = 1, goal_version = 1,
+            n = 1, event_id = 'e$subjectId', reached_at = 1, value_source = 'goal', conversion_id = $conv, created_at = 1");
+        self::fixture("INSERT INTO 202_goal_outcomes SET user_id = $user, subject_type = '$type', subject_id = $subjectId, goal_id = 1, goal_version = 1,
+            n = 2, event_id = 'e$subjectId', reached_at = 1, value_source = 'goal', superseded_at = 2, created_at = 1");
+    }
+
+    private static function deletion(): ClickDeletion
+    {
+        $conn = new Connection(self::$db);
+
+        return new ClickDeletion($conn, new MysqlConversionRepository($conn), new ClickRetention($conn));
+    }
+
+    /** @return array<string, mixed> */
+    private static function record(int $clickId, string $txn, ?string $customer = null): array
+    {
+        $data = ['click_id' => $clickId, 'source' => 'postback', 'payout' => '5', 'transaction_id' => $txn];
+        if ($customer !== null) {
+            $data += ['customer_ref' => $customer, 'customer_ref_type' => 'custom'];
+        }
+
+        return (new MysqlConversionRepository(new Connection(self::$db)))->record(1, $data, MatchMethod::CLICK_ID);
+    }
+
+    /** Every row in every table that names $clickId, by table. */
+    private static function rowsOf(int $clickId): array
+    {
+        $out = [];
+        foreach (ClickRetention::TABLES as $table) {
+            $n = self::n("SELECT COUNT(*) FROM `$table` WHERE click_id = $clickId");
+            if ($n > 0) {
+                $out[$table] = $n;
+            }
+        }
+
+        return $out;
+    }
+
+    public function testAClickGoesWithItsConversionsGoalRowsAndPurLinkSubjectsAndThePreviewCountedIt(): void
+    {
+        self::click(100, 7);
+        // A redirector re-click: a second visit of click 100.
+        self::fixture('INSERT INTO 202_clicks SET click_id = 100, user_id = 1, aff_campaign_id = 8, click_payout = 10, click_cpc = 0, click_time = ' . (self::T + 60));
+        self::click(101, 7);              // the account's other click
+        self::click(200, 9, 2);           // another account's click
+        $a = self::record(100, 'A', 'cust-1');
+        $b = self::record(100, 'B');
+        self::record(101, 'C');
+        self::assertSame(1, self::n('SELECT click_lead FROM 202_clicks WHERE click_id = 100 ORDER BY click_time DESC LIMIT 1'));
+
+        self::goalRows('click', 100, 1, (int) $b['convId']);
+        // A second retired outcome, so the live count and the retired count differ.
+        self::fixture("INSERT INTO 202_goal_outcomes SET user_id = 1, subject_type = 'click', subject_id = 100, goal_id = 1, goal_version = 1,
+            n = 3, event_id = 'e100', reached_at = 1, value_source = 'goal', superseded_at = 3, created_at = 1");
+        self::fixture('INSERT INTO 202_purlink_goal_subjects SET subject_id = 5000, user_id = 1, click_id = 100, landing_page_id = 1, campaign_id = 7');
+        self::goalRows('purlink', 5000, 1);
+        // Rows that only share a number with click 100 or its subject.
+        self::goalRows('install', 100, 1);
+        self::goalRows('click', 101, 1);
+        self::goalRows('purlink', 5001, 2);
+        self::fixture('INSERT INTO 202_purlink_goal_subjects SET subject_id = 5001, user_id = 2, click_id = 200, landing_page_id = 1, campaign_id = 9');
+
+        $live = self::n('SELECT COUNT(*) FROM 202_conversion_logs WHERE click_id = 100 AND user_id = 1 AND deleted = 0');
+        $before = self::rowsOf(100);
+        self::assertSame(2, $before['202_clicks'], 'two visits');
+
+        $preview = self::deletion()->preview(1, [100]);
+        self::assertSame(1, $preview['totals']['clicks']);
+        self::assertSame(2, $preview['totals']['visits']);
+        self::assertSame($live, $preview['totals']['conversions']);
+        self::assertSame(5, $preview['totals']['goal_outcomes'], 'three of the click\'s and two of its PurLink subject\'s');
+        self::assertSame(2, $preview['totals']['goal_outcomes_live']);
+        self::assertSame(2, $preview['totals']['goal_events']);
+        self::assertSame(2, $preview['totals']['goal_progress']);
+        self::assertSame(2, $preview['totals']['goal_subjects']);
+        self::assertSame(1, $preview['totals']['purlink_goal_subjects']);
+        self::assertSame(2, $preview['totals']['revenue_events_voided'], 'A named the customer, and B on the same click is the same customer\'s');
+        self::assertSame([['click_id' => 100, 'aff_campaign_id' => 8, 'click_time' => self::T + 60, 'click_lead' => 1, 'visits' => 2,
+            'conversions' => $live, 'goal_outcomes' => 2]], $preview['clicks'], 'the click as it is now: its latest visit');
+        foreach ($before as $table => $n) {
+            self::assertSame($n, $preview['rows'][$table], "$table counted");
+        }
+        self::assertSame($before, self::rowsOf(100), 'the preview wrote nothing');
+
+        $done = self::deletion()->delete(1, [100]);
+
+        self::assertSame(1, $done['clicks_deleted']);
+        self::assertSame(0, $done['already_gone']);
+        self::assertSame($live, $done['conversions']);
+        foreach (['goal_outcomes', 'goal_events', 'goal_progress', 'goal_subjects', 'purlink_goal_subjects'] as $k) {
+            self::assertSame($preview['totals'][$k], $done[$k], "$k: the delete removed what the preview counted");
+        }
+        foreach ($before as $table => $n) {
+            self::assertSame($n, $done['rows'][$table], "$table: the rows deleted");
+        }
+        self::assertSame([], self::rowsOf(100), 'no click table names click 100');
+        self::assertSame(0, self::n('SELECT COUNT(*) FROM 202_conversion_logs WHERE click_id = 100 AND deleted = 0'), 'its conversions are deleted');
+        self::assertGreaterThan(0, self::n('SELECT COUNT(*) FROM 202_conversion_logs WHERE click_id = 100'), 'the conversion rows stay, marked deleted');
+        self::assertSame(0.0, (float) self::$db->query("SELECT total_revenue FROM 202_customers WHERE primary_ref = 'cust-1'")->fetch_row()[0], 'the customer\'s revenue is voided');
+        self::assertSame(0, self::n("SELECT COUNT(*) FROM 202_goal_outcomes WHERE (subject_type = 'click' AND subject_id = 100) OR (subject_type = 'purlink' AND subject_id = 5000)"));
+        self::assertSame(0, self::n("SELECT COUNT(*) FROM 202_goal_subjects WHERE (subject_type = 'click' AND subject_id = 100) OR (subject_type = 'purlink' AND subject_id = 5000)"));
+        self::assertSame(0, self::n('SELECT COUNT(*) FROM 202_purlink_goal_subjects WHERE click_id = 100'));
+
+        // Untouched: the account's other click, the install subject 100,
+        // and the other account's click and subject.
+        self::assertSame(2, self::n("SELECT COUNT(*) FROM 202_goal_outcomes WHERE subject_type = 'install' AND subject_id = 100"));
+        self::assertSame(2, self::n("SELECT COUNT(*) FROM 202_goal_outcomes WHERE subject_type = 'click' AND subject_id = 101"));
+        self::assertSame(2, self::n("SELECT COUNT(*) FROM 202_goal_outcomes WHERE subject_type = 'purlink' AND subject_id = 5001"));
+        self::assertSame(1, self::n('SELECT COUNT(*) FROM 202_purlink_goal_subjects WHERE click_id = 200'));
+        self::assertSame(1, self::n('SELECT COUNT(*) FROM 202_conversion_logs WHERE click_id = 101 AND deleted = 0'));
+        self::assertNotSame([], self::rowsOf(101));
+        self::assertNotSame([], self::rowsOf(200));
+        self::assertSame(1, self::n('SELECT click_lead FROM 202_clicks WHERE click_id = 101'));
+        self::assertGreaterThan(0, (int) $a['convId']);
+
+        // Again: nothing left to delete.
+        $again = self::deletion()->delete(1, [100]);
+        self::assertSame(['clicks_deleted' => 0, 'already_gone' => 1], array_intersect_key($again, ['clicks_deleted' => 1, 'already_gone' => 1]));
+    }
+
+    public function testAnotherAccountsClickIsNeverDeletedAndAClickWithAnInstallIsRefusedWhole(): void
+    {
+        self::click(200, 9, 2);
+        self::assertSame([], self::deletion()->owned(1, [200]));
+        $done = self::deletion()->delete(1, [200]);
+        self::assertSame(1, $done['already_gone'], 'the lock reads another account\'s click as gone');
+        self::assertNotSame([], self::rowsOf(200));
+
+        self::click(100, 7);
+        self::record(100, 'A');
+        self::fixture("INSERT INTO 202_app_installs SET user_id = 1, click_id = 100, install_uuid = 'i1'");
+        $before = self::rowsOf(100);
+        try {
+            self::deletion()->delete(1, [100]);
+            self::fail('a click an install names was deleted');
+        } catch (ClickDeletionRefused $e) {
+            self::assertSame([100 => 1], $e->installsByClick);
+        }
+        self::assertSame($before, self::rowsOf(100), 'nothing of the click was deleted');
+        self::assertSame(1, self::n('SELECT COUNT(*) FROM 202_conversion_logs WHERE click_id = 100 AND deleted = 0'));
+    }
+
+    public function testTheEndpointPreviewsThenDeletesAFilterOnlyWhileItStillSelectsTheSameClicks(): void
+    {
+        self::click(100, 7, 1, self::T, 1);
+        self::click(101, 7, 1, self::T + 10, 1);
+        self::click(102, 7, 1, self::T + 20, 2);
+        self::click(103, 8, 1, self::T + 30, 1);  // another campaign
+        self::click(200, 9, 2, self::T, 1);       // another account
+        $api = new ClicksController(self::$db, 1);
+        $window = ['time_from' => (string) (self::T - 100), 'time_to' => (string) (self::T + 1000)];
+
+        foreach ([
+            'no window' => [['aff_campaign_id' => 7], 'needs a window'],
+            'only a window' => [$window, 'at least one filter besides the window'],
+            'paging' => [$window + ['aff_campaign_id' => 7, 'limit' => 5], 'filter.limit'],
+        ] as $case => [$filter, $said]) {
+            try {
+                $api->delete(['filter' => $filter], true);
+                self::fail("$case: accepted");
+            } catch (ValidationException $e) {
+                self::assertStringContainsString($said, json_encode($e->getFieldErrors()), $case);
+            }
+        }
+
+        $check = $api->delete(['filter' => $window + ['aff_campaign_id' => 7]], true)['data'];
+        self::assertTrue($check['dry_run']);
+        self::assertSame(3, $check['matching']);
+        self::assertSame(102, $check['through_click_id']);
+        self::assertSame([100, 101, 102], array_column($check['clicks'], 'click_id'));
+
+        // A click recorded after the check, with a higher id, is not taken.
+        self::click(104, 7, 1, self::T + 40, 1);
+        // One taken out of the selection after the check: the count moved.
+        $moved = $check;
+        self::fixture('UPDATE 202_clicks SET aff_campaign_id = 8 WHERE click_id = 101');
+        try {
+            $api->delete(['filter' => $window + ['aff_campaign_id' => 7], 'expect_clicks' => $moved['matching'], 'through_click_id' => $moved['through_click_id']], false);
+            self::fail('a moved selection was deleted');
+        } catch (ConflictException $e) {
+            self::assertSame(['expect_clicks' => 3, 'matching' => 2, 'through_click_id' => 102], $e->getDetails());
+        }
+        self::assertNotSame([], self::rowsOf(100), 'nothing was deleted');
+
+        try {
+            $api->delete(['filter' => $window + ['aff_campaign_id' => 7]], false);
+            self::fail('a filter delete without the check\'s figures was accepted');
+        } catch (ValidationException $e) {
+            self::assertArrayHasKey('expect_clicks', $e->getFieldErrors());
+        }
+
+        $done = $api->delete(['filter' => $window + ['aff_campaign_id' => 7], 'expect_clicks' => 2, 'through_click_id' => 102], false)['data'];
+        self::assertFalse($done['dry_run']);
+        self::assertSame(2, $done['deleted']['clicks_deleted']);
+        self::assertSame([], self::rowsOf(100));
+        self::assertSame([], self::rowsOf(102));
+        foreach ([101, 103, 104, 200] as $kept) {
+            self::assertNotSame([], self::rowsOf($kept), "click $kept stays");
+        }
+
+        // By id: another account's id is refused, naming it, and nothing goes.
+        try {
+            $api->delete(['click_ids' => [103, 200]], false);
+            self::fail('another account\'s click id was accepted');
+        } catch (ValidationException $e) {
+            self::assertStringContainsString('200', $e->getFieldErrors()['click_ids']);
+        }
+        self::assertNotSame([], self::rowsOf(103));
+        foreach ([
+            [['click_ids' => [103, 103]], 'listed twice'],
+            [['click_ids' => []], 'must be a list'],
+            [['click_ids' => [103], 'filter' => $window], 'not both'],
+            [['click_ids' => [103], 'expect_clicks' => 1], 'goes with filter'],
+            [['click_ids' => [103], 'dry_run' => 1], 'query string'],
+            [[], 'is required'],
+        ] as [$body, $said]) {
+            try {
+                $api->delete($body, false);
+                self::fail('accepted ' . json_encode($body));
+            } catch (ValidationException $e) {
+                self::assertStringContainsString($said, json_encode($e->getFieldErrors()), json_encode($body));
+            }
+        }
+        $byId = $api->delete(['click_ids' => [103]], false)['data'];
+        self::assertSame(1, $byId['deleted']['clicks_deleted']);
+        self::assertSame([], self::rowsOf(103));
+    }
+}
