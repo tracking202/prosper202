@@ -13497,7 +13497,10 @@ paths:
       description: >-
         One section of the experiment planned from Maxx's daily stats: its
         variants, the rate of all their visitors (the baseline), their
-        visitors of the last 7 days (the traffic), the first day with
+        visitors a day over the 7 whole days before today (the traffic;
+        over every whole day before a week, and today's so far only when it
+        started today, whether Maxx lists today among the rows or apart
+        under today), the first day with
         visitors (the start), and how far it has come (TestPlanForTest).
         Maxx moves traffic toward the variants that convert, so the plan's
         even split is an approximation (test.allocation adaptive). A draft

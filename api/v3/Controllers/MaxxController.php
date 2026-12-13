@@ -303,7 +303,10 @@ final class MaxxController
      * since Maxx calls with its own rule): its variants and their
      * visitors and conversions read from Maxx's daily stats over `days`
      * (180 unless asked, the most Maxx answers), the baseline the rate of all of them, the traffic the
-     * section's visitors of the last 7 days (of every day, before a week).
+     * section's visitors a day over the 7 whole days before today (over every
+     * whole day, before a week; today's alone when it started today). Today
+     * is still counting, so it counts toward the totals and not the rate,
+     * whether Maxx lists it among the rows or apart under `today`.
      * Maxx shifts traffic toward the variants that convert, so the plan's
      * even split is the slowest case for the leaders and the fastest for the
      * variants it starves: `allocation` says so. A draft with no stats yet is
@@ -359,10 +362,19 @@ final class MaxxController
         }
 
         $today ??= gmdate('Y-m-d');
-        $recentFrom = gmdate('Y-m-d', (int) strtotime($today . ' UTC') - 6 * 86400);
+        $recentFrom = gmdate('Y-m-d', (int) strtotime($today . ' UTC') - 7 * 86400);
+        $stats = $this->read('/experiments/' . $key . '/stats', ['days' => (string) $days]);
+        $rows = self::listIn($stats, 'rows');
+        if (array_key_exists('today', $stats)) {
+            if (!is_array($stats['today'])) {
+                throw new UpstreamUnavailableException('Maxx answered a today that is not an object.', null, ['upstream' => self::UPSTREAM, 'reason' => 'bad_response']);
+            }
+            $rows = [...$rows, ...self::listIn($stats['today'], 'rows')];
+        }
         $first = null;
         $recent = 0;
-        foreach (self::listIn($this->read('/experiments/' . $key . '/stats', ['days' => (string) $days]), 'rows') as $row) {
+        $whole = 0;
+        foreach ($rows as $row) {
             if (!is_array($row) || ($row['section_key'] ?? null) !== $wanted) {
                 continue;
             }
@@ -378,14 +390,23 @@ final class MaxxController
             $variants[$variant]['visitors'] += $row['assignments'];
             $variants[$variant]['conversions'] += $row['conversions'];
             $first = $first === null || $date < $first ? $date : $first;
-            if ($date >= $recentFrom) {
-                $recent += $row['assignments'];
+            if ($date < $today) {
+                $whole += $row['assignments'];
+                if ($date >= $recentFrom) {
+                    $recent += $row['assignments'];
+                }
             }
         }
         $visitors = array_sum(array_column($variants, 'visitors'));
         $conversions = array_sum(array_column($variants, 'conversions'));
         $ran = $first === null ? null : max(1, (int) ((strtotime($today . ' UTC') - strtotime($first . ' UTC')) / 86400) + 1);
-        $measuredDaily = $ran === null ? null : ($ran >= 7 ? $recent / 7 : $visitors / $ran);
+        $wholeDays = $ran === null ? 0 : $ran - 1;
+        $measuredDaily = match (true) {
+            $ran === null => null,
+            $wholeDays >= 7 => $recent / 7,
+            $wholeDays >= 1 => $whole / $wholeDays,
+            default => (float) $visitors,
+        };
         $measuredRate = $visitors > 0 && $conversions > 0 ? $conversions / $visitors : null;
 
         $source = ['baseline' => isset($in['base']) ? 'given' : 'measured', 'visitors_per_day' => isset($in['daily']) ? 'given' : 'measured'];
