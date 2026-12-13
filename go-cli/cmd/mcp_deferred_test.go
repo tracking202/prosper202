@@ -111,8 +111,9 @@ func TestMCPDeferredToolsStayInBudget(t *testing.T) {
 	// With report_geo's notes merged on top it measured 107,405.
 	// Raised to 118,000 when 1.9.80's goal tools, api_key_create and
 	// identity_key_get merged, bringing it to 117,936.
-	// Raised to 125,600 for the ChatGPT Ads strategy read and change and the three
-	// ad group writes, bringing it to 125,541.
+	// Raised to 121,200 for the ChatGPT Ads strategy read and change, bringing it
+	// to 121,108. Raised to 125,600 for the three ad group writes, bringing it to 125,517.
+	// The skill tools' bundled option brings it to 125,534.
 	const budget = 125600
 	if len(body) > budget {
 		t.Fatalf("the deferred tools are %d characters, over their %d budget", len(body), budget)
