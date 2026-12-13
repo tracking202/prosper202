@@ -222,9 +222,11 @@ final class GoogleAdsGeoBidsIntegrationTest extends TestCase
         $store = new DestinationStore(new Connection(self::$db));
         $off = $this->destination();
         self::assertNotNull($store->update(1, $off, ['enabled' => false], time()));
-        foreach ([fn () => $this->api()->googleAdsGeoBids($off, $body, false), fn () => $this->api()->googleAdsCampaigns($off)] as $call) {
+        // A well-formed plan, so the apply reaches the destination's own check.
+        foreach ([fn () => $this->api()->googleAdsGeoBids($off, $body + ['plan' => str_repeat('0', 16)], false), fn () => $this->api()->googleAdsCampaigns($off)] as $call) {
             self::assertStringContainsString('switched off', self::refused($call)['enabled']);
         }
+        require_once dirname(__DIR__, 2) . '/tracking202/analyze/GeoGoogleAdsPanel.php';
         self::assertArrayNotHasKey($off, GeoGoogleAdsPanel::destinations($store, 1)[0]);
         self::assertSame([], $this->google->queries);
 
