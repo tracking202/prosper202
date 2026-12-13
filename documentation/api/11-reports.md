@@ -1628,8 +1628,7 @@ fetched or used.
   use and fetches nothing, `off` serves the skill as shipped. Admins only.
 
 Servers that serve these routes list `features.report_skill_updates` in
-`/capabilities` (1.9.81 and later). The format and how signing keys are added
-and retired are in `RELEASING.md` under "Signed skill updates".
+`/capabilities` (1.9.81 and later).
 
 ## Metrics Returned
 

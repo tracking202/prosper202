@@ -723,7 +723,7 @@ the commands lack the word, not the capability. Measurements are in
   `NoLegacyBootstrapClassesTest`, `ComponentClassIsConsumedTest`. Layout,
   theme and event handlers are covered by the local browser passes (`node
   tests/browser/run.js`, with `--cdn` here; baseline in `lib/checks.js`).
-  The UI standard (`documentation/features/ui-standard.md`): a form shows
+  The UI standard (`docs/engineering/ui-standard.md`): a form shows
   the common case, the rest sits under a closed `.p202-disclosure` labelled
   Advanced, and a value the app can find is never asked for.
 

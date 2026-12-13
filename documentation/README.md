@@ -100,8 +100,6 @@ A legacy PHP/Symfony Console CLI also ships at `bin/p202` (run `php bin/p202 lis
 
 ### Features
 
-- [Multi-touch Attribution Engine](features/advanced-attribution-engine.md)
-- [The Prosper202 UI Standard](features/ui-standard.md)
 - [Integration secrets](features/integration-secrets.md) — the sealed store, the key kept outside the database (`P202_SECRETS_KEY`), rotation with an overlap, and which secrets are in it
 - [Visitor identity](features/visitor-identity.md) — how clicks are linked to one person, with first-party signals only
 - [Visitor consent](features/consent.md) — asking before a visitor is linked: the built-in banner, your own consent tool (IAB TCF, Google Consent Mode, or one line of JavaScript), and the record of each choice
@@ -115,7 +113,6 @@ A legacy PHP/Symfony Console CLI also ships at `bin/p202` (run `php bin/p202 lis
 - [Destinations: conversions to your ad platforms, from your server](features/destinations.md) — GA4 Measurement Protocol and Google Ads click conversions (developer token and OAuth client setup), the delivery log, privacy and hashed data, test fires
 - [ChatGPT Ads: from your first ad to conversions and real cost](features/chatgpt-ads.md) — the ChatGPT Ads traffic source and tracking template, connecting the ad account, sending conversions to OpenAI, pulling what OpenAI billed into your reports, and pausing campaigns
 - [Shared benchmarks](features/shared-benchmarks.md) — opting in per tool, exactly what is sent and when, the privacy settings, the sent log, and deleting what was shared
-- [Measurement rewrite plan](features/measurement-rewrite-plan.md) — app measurement (iOS and Android), goals, the conversion ledger and multi-touch attribution: the design, what was built, and the release gate
 
 ### Partnering With Us
 

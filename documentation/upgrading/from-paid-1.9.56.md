@@ -6,9 +6,7 @@ clicks, conversions and users are kept, and so are tables 1.9.80 no longer
 reads.
 
 The tracking code you already pasted into landing pages, network postback
-settings and ad accounts keeps working. The suite
-`tests/Upgrade/Paid1956ContractsServedIntegrationTest.php` checks each
-address below on a database shaped like a paid 1.9.56 one, after the upgrade.
+settings and ad accounts keeps working.
 
 ## What keeps working without changes
 

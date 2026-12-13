@@ -9,9 +9,9 @@
 - **Model changes** are fanned out 1,000 conversions per model per run, so a
   change on a large account settles over several runs; `recompute_pending`
   on the model says when it has.
-- **Reports** group `202_attribution_credits` by `(model_id, conv_time)`
-  joined to the clicks' dimensions. The target is under two seconds for 30
-  days at a million conversions; an hourly rollup is added only if
-  measurement shows the grouped query missing it.
+- **Reports** use hourly summaries where available and calculate
+  unsummarized or changed periods from the underlying attribution data.
+  Changing the default model or a campaign's model can temporarily slow
+  reports while summaries are refreshed.
 - **Retention.** Credits and journeys live as long as the conversions they
   describe; deleting a user removes their models, credits and journeys.

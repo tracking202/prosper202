@@ -18,7 +18,7 @@ use Prosper202\Database\Connection;
  * and MysqlUserRepository::softDelete() — goes through deleteUser(), so the
  * cascade is one list rather than three (CLAUDE.md #5; UserDeletionPurgeTest
  * refuses any other writer of user_deleted = 1). The cascade, table by table, and what later PRs add to
- * it, is written down in documentation/features/measurement-rewrite-plan.md
+ * it, is written down in docs/engineering/measurement-rewrite-plan.md
  * §7.2. In short:
  *
  *  - the MTA engine's per-user state (PR 9: models, journeys and their

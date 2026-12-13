@@ -1,6 +1,6 @@
 # Maxx current-page click context
 
-The Maxx loader and the Prosper202 landing script must be released together. An older landing script does not expose current-page readiness; the updated loader leaves a detected Prosper202 page unassigned when readiness cannot be established. Reusing a cookie would allow a previous page's click to claim the current assignment.
+Maxx current-page attribution requires compatible versions of the Maxx loader and Prosper202 landing script. An older landing script does not expose current-page readiness; the updated loader leaves a detected Prosper202 page unassigned when readiness cannot be established. Reusing a cookie would allow a previous page's click to claim the current assignment.
 
 ## Browser contract
 
@@ -35,25 +35,3 @@ Before sending a `conversion.recorded` delivery to the account's paired Maxx web
 The dispatcher captures the paired-webhook classification before claiming the row, so disconnecting and pairing again cannot turn an already claimed Maxx conversion into an unrestricted generic delivery. A pairing-read failure leaves the row unclaimed. A consent-read or lock failure after claiming leaves the row pending until its lease expires, without counting an HTTP attempt. The guard holds the click and consent locks through the HTTP send, so a slow endpoint can delay other writes for that click until the request ends.
 
 The Worker also rejects an envelope whose consent marker is true. Old queued envelopes without the marker still undergo the Prosper202 dispatch-time check.
-
-## Focused checks
-
-Run these JavaScript checks from the Prosper202 repository root:
-
-```sh
-node tests/Lpo/click-context-harness.js tracking202/static/landing.php
-node tests/Consent/consent-harness.js tracking202/static/landing.php
-node tests/Setup/landing-subid-orig-harness.js tracking202/static/landing.php
-```
-
-With PHP, Composer dependencies and a disposable MySQL or MariaDB test database configured through `P202_TEST_DB_*`, run each integration file separately:
-
-```sh
-vendor/bin/phpunit -c phpunit.ci.xml --group integration --exclude-group pending --no-coverage tests/Lpo/ClickContextCookieServedIntegrationTest.php
-vendor/bin/phpunit -c phpunit.ci.xml --group integration --exclude-group pending --no-coverage tests/StaticEndpoint/ConversionBridgeIntegrationTest.php
-vendor/bin/phpunit tests/Lpo/ClickContextScriptTest.php
-```
-
-The served test also needs a test-only `202-config.php` pointing at the same disposable database. The conversion integration test exercises the real ledger, queue, and dispatcher with a captured HTTP transport; the browser-to-Worker regression in Bandit exercises the actual recorder, postback and forwarded source report.
-
-For an isolated service fixture, record a conversion through `/tracking202/static/gpb.php` using `subid`, `amount`, a unique `txid`, and the account's configured postback authentication (`p202_token`, or its signed-postback alternative). Drain the real queue with `php 202-cronjobs/ltv_webhooks.php --budget=10`. Require the corresponding delivery row to be `delivered`; a successful process exit alone does not prove delivery.

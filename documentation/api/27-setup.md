@@ -37,9 +37,8 @@ through the real route, permission included), and the deletes preview with
 
 ## Landing-page code — `GET /landing-pages/{id}/code`
 
-Built by `Prosper202\Setup\LandingPageCode`, the class Get LP Code builds its
-code with, so the strings are the page's byte for byte (a test holds them to
-what the page served before the class existed). Every snippet starts from
+Returns the same snippets shown by Get LP Code, byte for byte. Every
+snippet starts from
 `base_url`: the tracker link's base (the caller's own tracking domain, or the
 host the request arrived at when none is set, plus the install directory) written
 scheme-relative, `//track.example.com/`, as the page writes it — the code then
@@ -200,8 +199,7 @@ GET /landing-pages?with=last_seen
 
 ## Pixels and postback URLs — `GET /conversions/postback-code`
 
-What Postback / Pixel shows, built by `Prosper202\Setup\PostbackCode` (the
-page's own script writes the same strings; a test runs it and compares):
+Returns the same code shown by Postback / Pixel:
 
 | Field | What it is |
 | ----- | ---------- |

@@ -12,7 +12,7 @@ This plan covers three things:
   `documentation/api/19-attribution-postbacks.md`.
 - **A rewrite of the multi-touch attribution (MTA) engine.** It was first
   shipped in 1.9.56 and is documented in
-  `documentation/features/advanced-attribution-engine.md` and `ATTRIBUTION_SETUP.md`.
+  `docs/engineering/advanced-attribution-engine.md` and `ATTRIBUTION_SETUP.md`.
 
 ## Constraints
 
@@ -4812,7 +4812,7 @@ unchanged.
 
 ### 10.1 Why this is in the plan
 
-`documentation/features/ui-standard.md` moves pages from Bootstrap 3 and Flat
+`docs/engineering/ui-standard.md` moves pages from Bootstrap 3 and Flat
 UI Pro to the v2 shell (Bootstrap 5.3 and the Prosper202 theme) one family at a
 time. One family has moved: Setup › Mobile Apps and Analyze › Mobile Apps
 (#153). A grep for `'ui' => 'v2'` finds those two pages and the admin-only UI

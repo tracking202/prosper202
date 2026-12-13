@@ -614,8 +614,7 @@ change with it.
 - Before 1.9.79 no default install ran this, so a subscription that stopped
   renewing stayed `active` and counted in MRR. The first runs after the
   upgrade move them, oldest first, in batches of 500 for up to 20 seconds an
-  hour (30,000 took 3 seconds on a test install, so only a very large
-  backlog takes more than one run). One that lapsed long ago goes straight to `canceled`, dated when it
+  hour. One that lapsed long ago goes straight to `canceled`, dated when it
   would have been canceled, so it counts in churn only if that falls in the
   last 90 days.
 - Each change queues a `subscription.changed` webhook event, as the API's
@@ -625,9 +624,7 @@ change with it.
   as the change, and only for a change that took effect in the last 7 days,
   the time the sender keeps an unsent delivery: the first run after the
   upgrade announces the last week's lapses, not every subscription that
-  lapsed since it was recorded (on a test install with 30,000 lapsed over
-  two years, 561 events, where announcing all would have queued 30,000 for
-  each webhook, hours of sending ahead of every live event). The run's line
+  lapsed since it was recorded. The run's line
   says how many it did not announce.
 - The customer rollups (`order_count`, `total_revenue`, `refunded_amount`,
   `mrr`, `active_subscription_count`) are also recomputed from the ledger

@@ -93,8 +93,7 @@ The same date rule as `ClickRetention` selects IDs: a click with **any** visit
 at/after the cutoff is retained whole. A row exactly at midnight is retained.
 Every batch deletes matching IDs from the same 15 click tables, with
 `202_clicks` last. Conversion, attribution-credit/journey, customer, and revenue
-ledgers stay. A PHPUnit test holds the tool's deletion list to
-`ClickRetention::TABLES`.
+ledgers stay.
 
 Before deletion, affected click, journey-conversion, and credit-conversion hours
 are marked in `202_attribution_rollup_dirty`, for accounts having attribution
@@ -116,23 +115,7 @@ controller as a guarantee that tracking will never slow down. Deleted InnoDB
 rows can free space for reuse without reducing the table file's size on disk;
 this tool does not run `OPTIMIZE TABLE` or repartition anything.
 
-## Verification
+## References
 
-```bash
-python3 scripts/tests/p202-adaptive-delete-test.py
-vendor/bin/phpunit --configuration phpunit.ci.xml --filter AdaptiveDeletionScriptTest tests/Click
-```
-
-Source references: [Linux /proc counters](https://www.kernel.org/doc/html/latest/filesystems/proc.html),
+[Linux /proc counters](https://www.kernel.org/doc/html/latest/filesystems/proc.html),
 [MariaDB query timeout limitations](https://mariadb.com/docs/server/ha-and-performance/optimization-and-tuning/query-optimizations/aborting-statements).
-
-Local validation used MariaDB 11.4.13 with repository-derived schemas, 3,006
-expired synthetic IDs across three accounts, cutoff-boundary and repeat-visit
-fixtures, and retained ledger rows. The Linux preview, bounded commit, induced
-SQL failure/rollback, resumption, exact attribution hour coverage, duplicate-run
-refusal, and SIGTERM between transactions were exercised. Docker's shared
-filesystem was below the production disk threshold: the unmodified tool
-correctly paused; a separate test harness simulated healthy free space to
-exercise deletion while keeping the delivered guard unchanged. CPU, memory,
-swap, and database measurements came from the test Linux instance. This was
-not a production load test or a verification of the live backup.

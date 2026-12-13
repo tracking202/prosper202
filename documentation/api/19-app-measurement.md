@@ -558,7 +558,7 @@ registers the app within it claims them.
 | `effective_at` | integer | Read-only | Unix time the encoding's current meaning started to apply; every create and update sets it |
 
 An encoding says which value means which **goal** was reached; what reaching
-it is worth is the goal's (plan §4.5), unless the encoding overrides it. An
+it is worth is the goal's, unless the encoding overrides it. An
 account-wide encoding (`registration_id` 0) names an account goal. The iOS
 SDK evaluates goals **on the device** (Apple's postback carries only the
 value, so nothing else could decide which value to set), so an encoding can
@@ -700,8 +700,7 @@ of one set.
 The repository ships **P202Attribution** ([`sdk/ios-attribution/`](../../sdk/ios-attribution/)),
 a small dependency-free Swift helper that fetches and caches this document
 (offline-safe, ETag-aware, token-keyed cache), evaluates the goals on the
-device with the same evaluator the server runs (both are held to the
-vectors in `tests/fixtures/app-sdk-contract/goals/`), and turns
+device with the same evaluation rules as the server, and turns
 `try P202Attribution.shared.logEvent("level_reached", properties: ["level": .int(3)])`
 into the right `SKAdNetwork.updatePostbackConversionValue` and
 AdAttributionKit `Postback.updateConversionValue` calls — an event that

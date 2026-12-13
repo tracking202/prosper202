@@ -36,6 +36,7 @@ build/staging-config.php
 !/docs/cli-agent.md
 !/docs/cli.md
 !/docs/openapi.yaml
+!/docs/engineering/
 phpstan-errors.txt
 task-plan-*
 multi-touch-qa-runbook.md

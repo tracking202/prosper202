@@ -65,10 +65,9 @@ Secrets sealed with the database's key keep opening after you configure an
 external key; each is sealed with the external key the next time it is
 saved.
 
-## What is not in the store yet
+## Secrets stored in plaintext
 
-The Shopify webhook secret is the first. These are still plaintext and move
-in later releases: the ClickBank, JVZoo, Zaxaa and PayKickstart keys, the
+The following secrets are still stored in plaintext: the ClickBank, JVZoo, Zaxaa and PayKickstart keys, the
 IPQualityScore and RevContent credentials and the Slack webhook URL in
 `202_users_pref`; the DNI network API keys (`202_dni_networks.apiKey`); the
 LTV webhook and attribution export signing secrets. The Play Integrity

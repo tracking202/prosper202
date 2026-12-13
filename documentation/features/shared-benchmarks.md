@@ -30,9 +30,7 @@ ads or customers, dates, the currency and the time zone are never sent.
 | `fatigue.wear` (Ad fatigue, defined but not offered) | `wear_by_age`: the median weekly change in an ad's conversion rate at 0-13, 14-41 and 42+ days, on a 0.02 grid in [-0.40, 0.20] | `source_type` |
 
 `fatigue.wear` has no source on the install, so the page offers no switch for
-it and nothing is sent. The fatigue model learns from clicks per impression on
-the spend ledger and its prior has no typical slope by ad age, so the figure
-has nowhere to go until the model takes an age-dependent prior mean.
+it and nothing is sent.
 
 ### Kinds of traffic
 
@@ -55,14 +53,8 @@ reached it. `price_band` is the mean monthly payment per paying customer.
 When payback sharing is on, each refit of the payback model also reads the
 benchmark of the account's cell (or the wider group the service falls back
 to) and the model's notes (page, API `learning.shared_benchmark`, CLI) show
-its median churn of each band. It is not blended into the account's churn
-curve: in a simulation of 1000 contributing accounts the blend made young
-accounts' forecasts much less biased but missed the 80% range more often on
-small books, so it stays shown and not blended
-(`PaybackBenchmarkPrior::BLEND_BY_DEFAULT`). Blended, it weighs as at most
-three months of the account's own new subscribers, fading out between 6 and
-12 months of history, and only while the account's own backtests are too
-few to choose a curve.
+its median churn of each band. These benchmark medians are shown for
+comparison; they are not blended into the account's churn forecast.
 
 The daily cron sends a half-year's contribution once. It is sent again, with
 `replaces: true`, only when the account's group or the rounded values change;
@@ -71,8 +63,7 @@ stays queued and the next run posts the same bytes; a queued send whose
 half-year closed expires unsent. Every send, its status and the service's
 answer are in the sent log (`202_benchmark_sends`).
 
-The preview on the page and the bytes the cron posts come from one place
-(`Prosper202\Benchmarks\NextContribution`), so what is shown is what is sent.
+The preview shows the same data that the daily job will send.
 
 ## Privacy
 
@@ -139,35 +130,17 @@ a refusal of the key or the install is never kept as a read's answer. Any
 other refusal (one that names a field, or a code about the request's body)
 is kept as refused after one call.
 
-## For developers
+## Service configuration
 
-- A tool plugs in with a `Prosper202\Benchmarks\Definition` registered in
-  `Registry::definitions()`, and a `ContributionSource` that answers its
-  window figures. `Registry::forDatabase()` wires the real sources (the cron,
-  the page's preview and deletes all build the registry with it); a tool
-  without one answers nothing (`NullContributionSource`) and nothing is sent.
-  `payback.lifetime` is `Sources\PaybackLifetimeSource`
-  (`Ltv\Payback\Learning\PaybackLifetimeFigures`).
-- `BenchmarkPriorSource` reads the published benchmark for a tool's prior,
-  cached a day.
-- The service URL is `BENCHMARKS_API_URL` (`connect.php`, with an
-  environment override): https, or http to a loopback address only, with no
-  redirects.
-- `tests/fixtures/benchmarks-service/router.php` is a local stand-in built
-  from the wire contract:
-  `BENCHMARKS_STANDIN_DB=/tmp/standin.sqlite php -S 127.0.0.1:8788 tests/fixtures/benchmarks-service/router.php`,
-  then `BENCHMARKS_API_URL=http://127.0.0.1:8788/api/v3/benchmarks`.
-  Its authentication answers with the codes above: `BENCHMARKS_STANDIN_UNBOUND_KEYS`,
-  `BENCHMARKS_STANDIN_INVALID_KEYS` and `BENCHMARKS_STANDIN_BLOCKED_INSTALLS`
-  (comma-separated) and `BENCHMARKS_STANDIN_AUTH_DOWN` choose what it refuses,
-  and `BENCHMARKS_STANDIN_NO_CODES` drops the codes.
+The service URL is `BENCHMARKS_API_URL`, with an environment override. It
+requires HTTPS, or HTTP to a loopback address, and does not follow redirects.
 
-### Contribution acknowledgements and read caching
+## Contribution acknowledgements and read caching
 
 The receiver acknowledges a contribution with HTTP 200 and
 `ok`, `status`, `tool`, `version`, `period`, and `sha256`. Its status is
 `stored`, `already_stored`, or `replaced`. It does not return a contribution
-`receipt_id`. `ContributionSender` accepts that response and records its
+`receipt_id`. Prosper202 accepts that response and records its
 status with a null receipt and null answer; the remote SHA-256 is not stored
 as a local receipt. The SHA-256 covers the receiver's canonical JSON of
 `group` and `values`, not the complete request or the local payload bytes.
@@ -179,119 +152,9 @@ completed deletion returns zero counts and a fresh receipt. The local send
 row stores the receipt in `receipt_id` and the counts and sentence in
 `answer`.
 
-`BenchmarkReader` validates successful benchmark and privacy responses
+Prosper202 validates successful benchmark and privacy responses
 before caching them. It applies the same check when reading an existing
 cache entry, so malformed responses cached by an older installation are
 fetched again. Ordinary uncoded read 403 and 404 responses still remain
 cached for one day; authentication failures and malformed successful
-responses do not. The stand-in's `BENCHMARKS_STANDIN_RESPONSE_FILE` test
-setting points to a JSON object mapping endpoint names to HTTP 200 response
-bodies. Cache regressions change that file between requests to prove
-immediate recovery after a malformed response.
-
-### Regression against the actual backend
-
-`tests/Benchmarks/RealBackendSharingIntegrationTest.php` starts the backend
-in its own PHP process and sends requests through the install's actual
-client, sender, reader, and deletion queue. The fixture loads the backend's
-real routes, middleware aliases, authentication, controller, validator,
-store, migration, and release builder. It uses a private temporary SQLite
-database for the backend and a disposable MariaDB/MySQL database for the
-install. It does not load legacy Laravel dependencies into the install's
-PHP 8.3 process.
-
-The test's three cases assert:
-
-- Exact native contribution acknowledgements without receipts; the
-  unchanged sender sends once; an identical direct replay is
-  `already_stored`; a changed body without `replaces: true` gets 409 at
-  `contribution.replaces`; replacement changes one stored row.
-- An old install gets 403 before contributing, then 404 before publication.
-  The real builder produces a previous-period release; the reader consumes
-  and caches it. Scoped deletion removes contributions and read markers,
-  preserves another install and published releases, and a repeated delete
-  receives zero counts with a new receipt.
-- Two suppressed responses after real committed writes leave the local
-  contribution or deletion queued. The next queue attempt recovers through
-  three identical HTTP bodies and two local attempts. Contributions use
-  only the owner's key; reads and deletes can fall back to another accepted
-  key belonging to the same install.
-
-The original payback fixture is ecommerce/europe/search/`<50`, with churn
-`0.12`, `0.08`, `null`, and revenue kept `0.6`. Its independently specified
-SHA-256 is
-`bfc9faee93d20f8e985fc84dc612e31b1ba4a7134f63946318b9cb82d9c34097`.
-Changing the first churn value to `0.14` yields
-`32090610961bed02fe222494021d0155456b02b79832ad12590e8e4c8d479c46`.
-`StandInContractTest` checks the same values, numeric/key-order
-canonicalization, and deletion acknowledgement shapes in the stand-in.
-
-The publication fixture lowers its threshold to one and uses zero noise
-to make the real builder deterministic. This verifies the wire and
-persistence contracts, not production privacy thresholds or statistical
-quality. The fixture dispatches the real router rather than a deployed
-web server or full application kernel. It runs the throttle middleware
-with a fresh in-memory cache per request, so cumulative rate limiting and
-backend MySQL concurrency require the backend's separate suites.
-
-#### Execution
-
-Run from a full Prosper202 checkout containing this fix. Install Prosper202's
-Composer dependencies from its lockfile. Backend PR #79 has no committed
-`composer.lock`; install its dependencies with a compatible Composer version
-and retain the resulting lockfile when recording a validation run. The
-install needs PHP 8.3+, PHPUnit 9, `mysqli`, `curl`, `mbstring`,
-`pdo_sqlite`, and permission to start child processes. The backend needs
-its compatible legacy PHP runtime (PHP 7.0 for PR #79) with `pdo_sqlite`.
-The backend reference for these assertions is PR #79 head
-`ba5b9d48bd28ca740470b01d166b890287898da4`; the install fix is based on
-`1.9.81` at `56b74325c69db6ecb8936184f3be4c9ea915d589`, after PR #626 merged.
-
-For an existing backend clone, a separate checkout pins that reference:
-
-```bash
-git -C ../backend-api fetch origin pull/79/head
-git -C ../backend-api worktree add --detach ../backend-api-benchmarks-regression ba5b9d48bd28ca740470b01d166b890287898da4
-export P202_BENCHMARKS_BACKEND_ROOT="$(cd ../backend-api-benchmarks-regression && pwd)"
-export P202_BENCHMARKS_BACKEND_PHP=/usr/bin/php7.0
-export P202_INSTALL_PHP=/usr/bin/php8.3
-```
-
-Install each checkout's dependencies with its corresponding PHP and compatible
-Composer version (Composer 2.2 LTS supports the backend's PHP 7.0 runtime).
-Use `--no-scripts` for the backend
-fixture: it reads `vendor/autoload.php` directly and does not need an
-application `.env`, compiled services, or a deployed database. The new
-worktree does not inherit `vendor/` from the original checkout.
-
-The database must be disposable: both sharing integration suites replace
-the benchmark tables, and the real-backend suite also replaces fixture
-users 9891 and 9892. The new suite requires `scratch` in the database name.
-For a local test server allowing root without a password, create and select
-the database as follows; substitute the credentials for your test server:
-
-```bash
-export P202_TEST_DB_HOST=127.0.0.1
-export P202_TEST_DB_PORT=3306
-export P202_TEST_DB_USER=root
-export P202_TEST_DB_PASS=''
-export P202_TEST_DB_NAME=p202_benchmarks_scratch
-mysql --host="$P202_TEST_DB_HOST" --port="$P202_TEST_DB_PORT" --user="$P202_TEST_DB_USER" --execute='CREATE DATABASE p202_benchmarks_scratch CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci'
-```
-
-Run these commands separately and require nonzero executed test counts:
-
-```bash
-"$P202_INSTALL_PHP" -d memory_limit=1G vendor/bin/phpunit --no-configuration --bootstrap vendor/autoload.php --fail-on-skipped --fail-on-empty-test-suite tests/Benchmarks/StandInContractTest.php
-"$P202_INSTALL_PHP" -d memory_limit=1G vendor/bin/phpunit --no-configuration --bootstrap vendor/autoload.php --fail-on-skipped --fail-on-empty-test-suite tests/Benchmarks/SharingIntegrationTest.php
-"$P202_INSTALL_PHP" -d memory_limit=1G vendor/bin/phpunit --no-configuration --bootstrap vendor/autoload.php --fail-on-skipped --fail-on-empty-test-suite tests/Benchmarks/RealBackendSharingIntegrationTest.php
-```
-
-The real-backend suite has three test methods and skips unless its database
-and backend environment settings are present. `--fail-on-skipped` and
-`--fail-on-empty-test-suite` make missing prerequisites or an empty test
-selection fail the invocation. Run it by its explicit filename
-without `--group integration`; that group selector would select no tests
-in this class. The existing sharing suite contains the malformed-response
-cache regressions and its other sender/deletion checks. Each real-backend
-test creates and removes its own temporary backend database and process.
+responses do not.

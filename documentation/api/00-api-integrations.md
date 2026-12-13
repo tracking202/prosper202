@@ -175,11 +175,6 @@ The pages print `?`; a number field holds `null` instead, so a client reads
 money the same way: a campaign's `payout` for a goal, a definition's
 `value.amount`, an outcome's `value`.
 
-Until this, reads asked for no role: a Campaign viewer's key listed every
-campaign with its URL and payout, read every report's money, and recorded and
-deleted conversions. `RolePermissionTest` now requires every route to ask for
-a permission, mask, or be listed with the reason it needs neither.
-
 ### Linked Records
 
 A Setup record links only to the caller's own live records, as the Setup pages

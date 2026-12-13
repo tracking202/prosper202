@@ -9,7 +9,7 @@ use Tests\TestCase;
 /**
  * The in-app documentation viewer renders what the documents it serves use.
  *
- * `202-account/docs.php` serves four documents from `documentation/` through
+ * `202-account/docs.php` serves three documents from `documentation/` through
  * `markdownToHtml()`. The renderer it had handled headings, code, links,
  * emphasis and `-` lists, so the pipe tables and numbered lists in those
  * documents reached the reader as literal `|` characters and list numbers
@@ -24,7 +24,6 @@ final class MarkdownRendererTest extends TestCase
         'documentation/tutorials-and-guides/14-advanced-attribution-engine.md',
         'documentation/tutorials-and-guides/15-advanced-attribution-troubleshooting.md',
         'documentation/api/00-api-integrations.md',
-        'documentation/features/ui-standard.md',
     ];
 
     protected function setUp(): void

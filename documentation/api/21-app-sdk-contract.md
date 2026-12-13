@@ -3,8 +3,7 @@
 What an app build and the Prosper202 server say to each other. The iOS
 helper (`sdk/ios-attribution/`) and the Android SDK
 (`sdk/android-attribution/`, [25-android-sdk.md](25-android-sdk.md)) speak
-it, and the server is the one implementation either side is tested
-against.
+it.
 
 Everything below lives under `/api/v3` on the install's own origin, except
 Apple's postbacks, which devices send to the `/.well-known/` receivers
@@ -73,9 +72,9 @@ platform-shaped:
   unix time it took effect, its span (`starts_at`, `ends_at`), and its
   definition without `value` — and `encodings`: per goal, the fine and/or
   coarse value to set when the device reaches it. Both are always JSON
-  lists, even when empty. The SDK evaluates the goals **on the device**
-  (plan §5.5): Apple's postback carries only the value, so the device is
-  the only place that can decide which one to set. The device is an
+  lists, even when empty. The SDK evaluates the goals **on the device**:
+  Apple's postback carries only the value, so the device is the only place
+  that can decide which one to set. The device is an
   `install` subject whose install time is the first launch the SDK saw and
   which has no click (SKAdNetwork never says which ad it came from), which
   is why the server refuses to encode a goal that counts from the click.
@@ -129,10 +128,9 @@ On the wire the customer is one object in the install and event bodies:
 The iOS SDK keeps the customer across launches (until `clearCustomerId()`)
 and exposes the object as `customerId?.wireObject`. No route an iOS build
 calls carries a body today — SKAN is the iOS signal, and the schema fetch
-is a `GET` that must not carry a person's id — so it rides the first iOS
-body route when one exists. The Android intake (PR 5) does not accept a
-`customer` object yet: its bodies refuse unknown fields, so the Android SDK
-(PR 7) and the intake add it together.
+is a `GET` that must not carry a person's id. Both Android intake routes
+accept the `customer` object; see
+[The signed customer id](#the-signed-customer-id).
 
 ## The Android intake
 
@@ -293,8 +291,8 @@ Both bodies may carry `customer: {"id", "type", "signature"}` — the SDKs'
 
 ## Retry semantics
 
-The public app routes share one set of answers (`Api\V3\Apps\PublicIntake`),
-and an SDK treats them the same way everywhere:
+The public app routes share one set of answers, and an SDK treats them
+the same way everywhere:
 
 | Status | Meaning | The SDK |
 | ------ | ------- | ------- |
@@ -316,19 +314,14 @@ installs the Android SDK sends with `test: true` (classified as usual, but
 trusted — and paid — only under the flag). Off by default, and off whenever
 the policy cannot be read.
 
-## Vectors
+## Reference examples
 
-`tests/fixtures/app-sdk-contract/` holds the cross-language vectors every
-implementation runs:
+The [SDK contract fixtures](../../tests/fixtures/app-sdk-contract/) provide
+inputs and expected results for checking an SDK integration:
 
-| File | What | PHP | Swift (`sdk/ios-attribution`) |
-|---|---|---|---|
-| `app-identity.json` | What each store link, App Store id and package name names, and which are refused | `tests/Apps/AppIdentityTest.php` | `ContractVectorsTests` (the `keys`: checking the document's identity) |
-| `goals/definitions.json`, `goals/evaluator.json` | The goal evaluator's specification as data; format and rules in `goals/README.md` | `tests/Goals/GoalVectorsTest.php` | `GoalVectorsTests`, whole and one event at a time from stored state |
-| `customer-id.json` | A customer id's canonical form, and `cust_sig` values computed independently of either implementation | `tests/Identity/CustomerIdVectorsTest.php` | `ContractVectorsTests` |
-| `android/install-token.json`, `android/install-requests.json`, `android/events-requests.json`, `android/responses.json`, `android/integrity.json` | The Android intake's: the token format under a test key, install bodies with each invalid one's field errors and each valid one's canonical form and fingerprint, event bodies, every answer with whether the SDK retries it, and the Play Integrity request hash and the server's verdict policy; specified in `android/README.md`, written by an implementation independent of both | `tests/Apps/Android/AndroidContractVectorsTest.php` | — |
-
-The Android SDK (`sdk/android-attribution`) runs `customer-id.json` and
-the `android/` files in its `ContractVectorsTest`. Android goals are
-evaluated on the server, so it has no evaluator to run the goal vectors
-against.
+| File | What it covers |
+| --- | --- |
+| `app-identity.json` | Accepted and rejected store links, App Store IDs, and package names |
+| `goals/definitions.json`, `goals/evaluator.json` | Goal definitions and evaluation rules; see `goals/README.md` for the format |
+| `customer-id.json` | Customer ID normalization and expected `cust_sig` values |
+| `android/install-token.json`, `android/install-requests.json`, `android/events-requests.json`, `android/responses.json`, `android/integrity.json` | Token format, request validation, response and retry behavior, and Play Integrity checks; see `android/README.md` for the format |

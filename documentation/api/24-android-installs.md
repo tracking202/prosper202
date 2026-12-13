@@ -451,7 +451,7 @@ Google's verdict (never the token).
 ## 10. Fraud limits
 
 The app token ships in the app, so anyone can post installs and events with
-it. Four limits bound what that buys (plan §7.1). Each is an Android
+it. Four limits bound what that buys. Each is an Android
 registration setting (`PUT /apps/{id}`, `p202 app update <id> --…`, or Setup ›
 Mobile Apps › Advanced), with a default a new app gets:
 

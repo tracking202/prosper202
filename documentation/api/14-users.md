@@ -39,10 +39,7 @@ Admin or Super user role; only the Super user role carries the
   the caller. A browser the user is signed in on is signed out at its next
   request, as for a user switched off.
 
-A refusal is `403` with the rule in `message`. Before these rules, an Admin
-key could grant itself Super user, mint a full-access key for user 1 and set
-user 1's password; `tests/Api/V3/UserManagementRulesInstanceTest.php` drives
-each refusal against a running instance.
+A refusal is `403` with the rule in `message`.
 
 ## Role Endpoints
 

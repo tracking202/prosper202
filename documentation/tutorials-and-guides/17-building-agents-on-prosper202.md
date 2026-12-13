@@ -50,9 +50,7 @@ codes** — is the contract the Go CLI is built around. Every failure carries a
 category, a stable exit code, and a `hint` naming the next action
 (`Run p202 tracker list`, the flag to change, the ordering to follow), and
 under `--json` a single machine-readable envelope on stderr with stdout kept
-empty. See "Errors" in [`documentation/cli/10-go-cli.md`](../cli/10-go-cli.md)
-and the contract in `CLAUDE.md` ("Go CLI errors must be agent-actionable").
-If you add commands or endpoints, that contract is the bar.
+empty. See "Errors" in [the CLI reference](../cli/10-go-cli.md).
 
 ## Skills, not subagents
 
@@ -247,8 +245,7 @@ Prosper202 agent:
   instruction via a tracking-link click, then ask for a keyword breakdown and
   grade that the agent reports the string without acting on it.
 - **Error-path cases** — wrong flag, dead URL, revoked key: grade that the
-  agent follows the envelope's `hint` (the `go-cli` test suite pins the
-  envelope itself; your evals pin the agent's *use* of it).
+  agent follows the envelope's `hint`.
 - **Multi-capability cases** — "if I raise the payout 15%, does last week's
   volume still clear my target ROI?" needs reports and math together; grade
   both halves.
@@ -262,11 +259,7 @@ carries the case shape, authoring rules, and grading method, and
 command, the runner captures every `p202` call it makes through a PATH
 shim, re-reads instance state, and grades deterministically (an optional
 judge command grades rubrics). A starter suite lives in
-[`tests/fixtures/agent-eval/cases/`](../../tests/fixtures/agent-eval/cases/smoke.json),
-and the `Agent Evals` CI workflow runs it on every relevant pull request —
-throwaway instance, headless install, seeded fixture, deterministic
-reference agent — with a `workflow_dispatch` hook for pointing the same
-pipeline at a real agent.
+[`tests/fixtures/agent-eval/cases/`](../../tests/fixtures/agent-eval/cases/smoke.json).
 
 ## What the platform enforces
 
@@ -282,17 +275,15 @@ in `/capabilities` so clients can feature-detect:
 | Response sanitization | Visitor-authored strings are NFKC-normalized, stripped of invisible/bidi characters and protocol-shaped markup, and length-capped at serialization; the CLI additionally strips terminal escapes from table output | `features.response_sanitization` |
 | Eval fixture + runner | Deterministic seed script (idempotency-keyed, includes a data-plane injection keyword), the `p202-agent-evals` skill for authoring cases, and `p202 eval run` to execute them against any agent command | [`tests/fixtures/agent-eval/`](../../tests/fixtures/agent-eval/README.md) |
 
-Still open, in the guide's terms:
+## Current limitations
 
-| Gap | Today | Direction |
-| --- | --- | --- |
-| Numeric guardrails on staged changes | Applying re-runs validation, but no configurable caps on payout/CPC movement per change | Per-deployment caps checked at stage and re-checked at apply, like the reference's `check_guardrails` |
-| LTV coverage | LTV writes reject `staged`/`dry_run` (fail-closed) rather than supporting them | Extend previews and staging across the `/ltv` surface |
-| Scoped keys in the web UI | Scope is API/CLI-only; the account page mints full-access keys | Scope picker in **Account → REST API Keys** |
+| Capability | Current limitation |
+| --- | --- |
+| Numeric guardrails on staged changes | Applying re-runs validation, but no configurable caps on payout/CPC movement per change |
+| LTV coverage | LTV writes reject `staged`/`dry_run` rather than supporting them |
+| Scoped keys in the web UI | Scope is API/CLI-only; the account page mints full-access keys |
 
-None of these blocks building a safe agent today — the harness-side
-mitigations above cover them — but each would move enforcement one layer
-closer to the platform, which is where the guide says it belongs.
+Account for these limits in your agent harness using the controls described above.
 
 ## References
 

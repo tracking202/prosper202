@@ -32,7 +32,7 @@
  * attaches the session token to every same-origin jQuery POST (template.php),
  * and jQuery runs the inline scripts of a fragment it inserts. Everything
  * runs from DOMContentLoaded, after the deferred libraries (Highcharts,
- * Tablesort, p202-ui.js) have loaded — the porting rule in ui-standard.md.
+ * Tablesort, p202-ui.js) have loaded — the porting rule in docs/engineering/ui-standard.md.
  */
 (function () {
     'use strict';

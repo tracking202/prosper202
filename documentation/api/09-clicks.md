@@ -149,13 +149,6 @@ the upgrade on, crawler, preview and ad-review clicks leave the attribution
 clicks and cost and the "Real clicks" view. Clicks recorded before it keep
 the flags they were recorded with.
 
-To recognise another agent, add its token to `ClickBotDetector::TOKENS`
-(matched anywhere in the user agent) or `PREFIXES` (matched at its start, for
-a preview fetcher that names itself first), and a real user agent carrying
-it to the `bots` list in
-`tests/fixtures/click-bot/user-agents.json`; `ClickBotDetectorTest` fails
-for a signature no agent there exercises.
-
 ## Why a click is filtered
 
 A filtered click (`click_filtered = 1`) is recorded and redirected like any

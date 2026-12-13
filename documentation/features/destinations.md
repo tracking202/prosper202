@@ -488,7 +488,7 @@ action's *Uploads* in Google Ads after the first real conversions (a
 conversion appears there a few hours after its upload).
 
 Refunds, deletions and replacements of an uploaded order go as conversion
-adjustments (see Refunds). Not yet: batching.
+adjustments (see Refunds).
 
 ## ChatGPT Ads
 

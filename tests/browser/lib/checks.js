@@ -353,7 +353,7 @@ const ACCOUNT_PAGES = [
   { name: 'API integrations', path: '/202-account/api-integrations.php', banned: ['label-primary', 'label-important', 'glyphicon'] },
   { name: 'Settings', path: '/202-account/administration.php', banned: ['label-important', 'radio-inline', 'pull-right'] },
   { name: 'Help', path: '/202-account/help.php' },
-  { name: 'Document', path: '/202-account/docs.php?doc=ui-standard' },
+  { name: 'Document', path: '/202-account/docs.php?doc=api-integrations' },
   { name: 'VIP Perks', path: '/202-account/vip-perks.php', banned: ['radio-inline'] },
   { name: 'ClickServers', path: '/202-account/clickservers.php' },
   { name: 'Safe mode', path: '/202-account/disable-safe-mode.php', banned: ['big-alert'] },

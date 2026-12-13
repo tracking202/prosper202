@@ -89,7 +89,7 @@ publish notes that do not (see "Write the release notes" below). The upgrade pag
 (`#upgrade-backup-warning`). A backup means a full `mysqldump` (or the
 host's snapshot) of the Prosper202 database, taken after the site stops
 taking traffic and before the upgrade page is opened; see
-`documentation/features/measurement-rewrite-plan.md` §7.5a.
+`docs/engineering/measurement-rewrite-plan.md` §7.5a.
 
 ## Signed releases: the 1-click upgraders install nothing else
 
@@ -479,7 +479,7 @@ docker run --rm -v "$PWD":/src:ro -v "$PWD/dist":/out ubuntu:24.04 bash -c '
 - **A branch deployment's schema is behind the code** — databases above 1.9.55
   from before the app-core reshape are reinstalled, not repaired: no release
   ever carried their intermediate schema, so the upgrade path has none to
-  convert (see `documentation/features/measurement-rewrite-plan.md`,
+  convert (see `docs/engineering/measurement-rewrite-plan.md`,
   Constraints).
 
 - **An upgrade on a large install answers 504 (or another timeout).** The page

@@ -46,9 +46,6 @@ $sections = [
 		<h1 class="p202-page-header__title">UI kit</h1>
 		<p class="p202-page-header__desc">Every component of the Prosper202 standard in every state, on the Bootstrap 5 shell. Use the account menu to switch the theme.</p>
 	</div>
-	<div class="p202-page-header__actions">
-		<a class="btn btn-secondary" href="<?php echo $base; ?>202-account/docs.php?doc=ui-standard"><i class="bi bi-book"></i> Read the standard</a>
-	</div>
 </div>
 
 <nav class="nav p202-tabs p202-tabs--compact" aria-label="Kit sections">

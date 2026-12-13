@@ -2,7 +2,7 @@
 
 A goal is a named outcome — an install, reaching level 3, the third
 purchase, $20 spent in a week — and what reaching it is worth. Goals are
-core (plan §2.2): web campaigns and both app platforms use the same ones.
+core: web campaigns and both app platforms use the same ones.
 Events are the evidence; a goal decides what they count as.
 
 All endpoints live under `/api/v3/goals` and are governed by the `goals`
@@ -38,10 +38,7 @@ campaign pays for a goal (`PUT`/`DELETE /goals/{id}/campaigns/…`) is the
 campaign's, on Setup › Campaigns, and needs Setup alone. A role without
 `access_to_campaign_data` reads the money as `null` with `"masked": true`:
 a campaign's `payout` for a goal, a definition's `value.amount`, and an
-outcome's (or a re-evaluation's) `value`. The routes asked for no role
-before, so a Campaign viewer's key could create paid goals, set payouts,
-re-evaluate past clicks (which announces new outcomes to traffic sources)
-and read every payout.
+outcome's (or a re-evaluation's) `value`.
 
 Events reach goals from pixels and postbacks (`event=`), `POST /events` and
 `p202.track()` on landing pages — see [web events](23-events.md) — and a
@@ -61,7 +58,7 @@ Every goal has one owner (`scope`, `scope_id`):
 - **`registration`** — an app's default set. Campaigns attach the ones they
   count (`PUT /goals/{id}/campaigns/{campaign_id}`); an attached goal
   evaluates that campaign's clicks from the moment it is attached. The app's
-  installs evaluate all of them once the Android intake exists (PR 5).
+  installs evaluate all of them.
 - **`account`** — goals every app of the account shares; what an
   account-wide SKAN encoding names.
 
@@ -159,16 +156,14 @@ is not a new version (`version_created: false`).
 
 ## Evaluation
 
-The rules, and the cross-language vectors that pin them, are in
-`tests/fixtures/app-sdk-contract/goals/README.md`; the server's evaluator
-and the iOS SDK (which evaluates the goals an SKAN encoding names on the
-device) are held to them; Android's goals are evaluated on the server, so
-the Android SDK reports every event and evaluates none. In
-short: events are evaluated in event-time order (`min(occurred_at,
-received_at)`, then arrival, then event id), never arrival order; each event
-under the goal version current when it was received; a window whose anchor
-the subject lacks makes the outcome *ineligible* (`no_click`, `no_install`),
-never re-based.
+The server and the iOS SDK use the same evaluation rules. The iOS SDK
+evaluates the goals an SKAN encoding names on the device; Android's goals
+are evaluated on the server, so the Android SDK reports every event and
+evaluates none. Events are evaluated in event-time order
+(`min(occurred_at, received_at)`, then arrival, then event id), never
+arrival order; each event under the goal version current when it was
+received; a window whose anchor the subject lacks makes the outcome
+*ineligible* (`no_click`, `no_install`), never re-based.
 
 On the server, a subject's events are stored once (a retried event id is a
 duplicate; the same id with different content is a `409`-class refusal; a
@@ -230,8 +225,7 @@ only its outcomes write conversions; the others count in the funnel.
   `notify_traffic_source` on queues the click's traffic-source server
   postback, with `[[p202_goal]]` and `[[p202_goal_value]]`; the source hears
   about an outcome once (a pending postback of a replaced outcome is
-  cancelled; a sent one is never repeated). Web clicks' postbacks join with
-  the web events work.
+  cancelled; a sent one is never repeated).
 
 ## Re-evaluation
 

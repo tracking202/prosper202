@@ -102,7 +102,7 @@ What it says:
 | `plan.more_days` | The split test checker's plan: about how many more days, at the last 7 days' traffic (the average since the test's first click when it has run less than a week), the test needs to confirm the difference it shows now at 80% power, as if every variant had the same visitors; `more_days_for_mde` the days to find the smallest difference worth finding (`mde`, 10% unless set) |
 | `plan.more_days_to_call` | The days until a call can be made: until the difference it rests on is confirmed at 90% power with the visitors each variant really gets at the test's weights (a variant at weight 10 waits for its own visitors, not the average's). The summary's "about N more days" is this one. None when the variants convert the same, since no wait would end |
 | `verdict` | `srm`, `winner`, `control` (the control is best), `beats_control`, `flat` (no difference worth having) or `running` (too early), with a one-sentence `summary` |
-| `verdict.held`, `verdict.held_by` | A winner, a best control or a challenger beating the control is not called until the variants have 30 conversions each between them (a variant that converts poorly or not at all holds nothing the others settle), the test has run a week (when the days are known), and it has the visitors `more_days_to_call` waits for. Until then the verdict is `running`, `held` names the call the numbers lean to, and `held_by` says what it waits for (`few_conversions`, `short_run`, `sample_size`). The results are read again on every look, and a call made on the first look that crosses the line is a call made on luck: with variants that convert the same, looked at daily, the call without the hold named a winner or a best control in about a third of tests; with the hold, under 5% in every setup measured (2, 3 and 5 variants, equal and uneven weights, 3% to 10% conversion, 30 and 90 days). `flat` (no difference worth having) is not held. A window shorter than a week (`period=today`) is always held as `short_run` |
+| `verdict.held`, `verdict.held_by` | A winner, a best control or a challenger beating the control is not called until the variants have 30 conversions each between them (a variant that converts poorly or not at all holds nothing the others settle), the test has run a week (when the days are known), and it has the visitors `more_days_to_call` waits for. Until then the verdict is `running`, `held` names the call the numbers lean to, and `held_by` says what it waits for (`few_conversions`, `short_run`, `sample_size`). Stopping at the first favorable result increases the risk of calling a false winner. `flat` (no difference worth having) is not held. A window shorter than a week (`period=today`) is always held as `short_run` |
 
 `confidence` (95 unless set), `mde` and `control` (a variant's name, or a
 destination's id; the first variant listed unless set) change what is
@@ -121,10 +121,9 @@ at all: the verdict is `running` (or `srm`) with a sentence that says only
 that it is too early, and Setup › Landing Pages shows a dash in those
 columns. From the floor on, the rounded figures appear.
 
-The numbers are the same, to 1e-9, as the split test checker's
-(`tests/Stats/SplitTestAnalysisParityTest.php` runs both), and so is the call
-before it is held. What the app adds (`more_visitors_to_call`,
-`more_days_to_call`, the hold) is its own.
+The app adds estimates of the visitors and days needed before a call
+(`more_visitors_to_call`, `more_days_to_call`) and holds the verdict until
+its stopping requirements are met.
 
 ## Planning a test
 
@@ -174,8 +173,7 @@ plan from figures it sends (`GET /reports/test-plan`).
 Stopping early, on the first day a version looks ahead, gives false winners:
 run it the weeks it says. A Maxx experiment shifts its traffic toward the
 version that is winning, so its plan, which assumes the split stays as it is,
-is a guide. The numbers are the same, to 1e-9, as the test duration
-planner's (`tests/Stats/TestSizingParityTest.php` runs both).
+is a guide.
 
 ## Which price wins
 
@@ -242,9 +240,6 @@ From there the rates show to 4 places, chances and shares to 2, revenue per
 visitor and expected loss to 2 significant figures, prices and what a
 refund gave back to the cent, and the traffic still needed and the money a
 month are left out.
-
-The numbers are the same, to 1e-9, as the price test checker's
-(`tests/Stats/PriceTestAnalysisParityTest.php` runs both).
 
 ## What it does not do
 

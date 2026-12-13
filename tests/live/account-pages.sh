@@ -114,7 +114,7 @@ printf '    owner=%s prefs=%s\n' "$OWNER" "$ORIG_PREFS"
 say "every Account page renders on the v2 shell, with no PHP noise"
 for page in 202-account/ 202-account/account.php 202-account/user-management.php \
             202-account/api-integrations.php 202-account/administration.php 202-account/help.php \
-            "202-account/docs.php?doc=ui-standard" 202-account/vip-perks.php 202-account/clickservers.php \
+            "202-account/docs.php?doc=api-integrations" 202-account/vip-perks.php 202-account/clickservers.php \
             202-account/disable-safe-mode.php 202-account/api-key-required.php 202-account/app-key-required.php \
             202-account/auto-upgrade.php 202-account/auto-upgrade-premium.php; do
   f="$OUT/render-$(echo "$page" | tr '/?=' '___').html"
