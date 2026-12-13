@@ -1614,8 +1614,9 @@ the skill's text signed with a key this release trusts; Prosper202 installs it
 only when the signature, the format, a version newer than the one served and
 the Prosper202 version it needs all pass, and checks it again each time it is
 served. A skill whose update fails is served as shipped. The hourly cron asks
-my.tracking202.com once a day. While a release trusts no key, nothing is
-fetched or used.
+my.tracking202.com once a day. While the server cannot check an update
+(`ready` false: no sodium extension, or no key the release trusts), nothing
+is fetched or used.
 
 - `GET /reports/skills/updates`: each skill's `mode`, `shipped_version`,
   `served_version`, `source`, and `not_used` or `last_problem` when an update

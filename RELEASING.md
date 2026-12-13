@@ -179,10 +179,10 @@ there is none newer). `Prosper202\Skills\SkillUpdate` checks the envelope:
   served, so a key retired in a later release stops an update already stored.
   A skill whose update fails is served as shipped.
 
-`SkillUpdate::TRUSTED_KEYS` is empty until the owner decides who holds the
-signing key: with no key, nothing is fetched or used, and the skills are
-served as shipped. The skill key is not the release key, so a leak of one
-does not sign the other.
+`SkillUpdate::TRUSTED_KEYS` holds the public half of `skill-2027a`, made as
+below; the owner keeps the secret half offline. With no key that decodes,
+nothing is fetched or used, and the skills are served as shipped. The skill
+key is not the release key, so a leak of one does not sign the other.
 
 Creating the key, once, on a trusted machine (the secret key never goes into
 a repository, an issue or a chat):

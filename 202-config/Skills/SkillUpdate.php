@@ -16,15 +16,17 @@ namespace Prosper202\Skills;
  * "notes"}. An update is used only when every check passes; otherwise the
  * skill as shipped is served and the reason is kept.
  *
- * TRUSTED_KEYS is empty until the owner creates the signing key
- * (RELEASING.md, "Signed skill updates"): with no key, nothing is
- * fetched and nothing is accepted.
+ * TRUSTED_KEYS holds the public half of the skill signing key; the
+ * secret half is kept offline (RELEASING.md, "Signed skill updates").
+ * With no key that decodes, nothing is fetched and nothing is accepted.
  */
 final class SkillUpdate
 {
     public const string FORMAT = 'p202-skill-update/1';
-    /** key_id => base64 Ed25519 public key. Empty until the signing key exists. */
-    public const array TRUSTED_KEYS = [];
+    /** key_id => base64 Ed25519 public key. */
+    public const array TRUSTED_KEYS = [
+        'skill-2027a' => 'EgQpFRpb9unQAhT+VtdpI/jQbVsAyh0ZOOwcee/y0C0=',
+    ];
     public const int MAX_ENVELOPE_BYTES = 262_144;
 
     /** @param array<string, string> $keys key_id => base64 public key; TRUSTED_KEYS in production */

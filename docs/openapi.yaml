@@ -9257,8 +9257,9 @@ paths:
         version shipped, the version served and why a stored update is not
         used. An update is a skill text signed by a key this release trusts;
         it is checked again each time it is served, and a skill whose update
-        fails is served as shipped. While this release trusts no key
-        (`ready` false) nothing is fetched or used.
+        fails is served as shipped. While the server cannot check an update
+        (`ready` false: no sodium extension, or no key the release trusts)
+        nothing is fetched or used.
       operationId: reportSkillUpdates
       responses:
         "200":

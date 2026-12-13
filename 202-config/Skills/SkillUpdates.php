@@ -107,7 +107,7 @@ final class SkillUpdates
     /**
      * Fetch and verify an update of each skill in auto mode ($only: one
      * skill, whatever its last check; $due: only skills not checked for
-     * CHECK_EVERY). Nothing is fetched while no signing key is trusted.
+     * CHECK_EVERY). Nothing is fetched while the verifier is not ready.
      *
      * @return list<array{skill: string, result: string, version?: string, problem?: string}>
      */

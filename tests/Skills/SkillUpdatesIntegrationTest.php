@@ -19,8 +19,8 @@ use Prosper202\Skills\SkillUpdateStore;
  * Skill updates end to end on a real server, the update service answered by
  * a stand-in: the check stores only a verified newer update, the skills are
  * served with it, a stored update is verified again where it is used, and
- * the modes (auto, pinned, off) do what they say. The release's own key
- * ring is empty, so nothing is fetched with it.
+ * the modes (auto, pinned, off) do what they say. With the release's own
+ * key ring, an update signed by any other key is refused.
  *
  * Skips unless a scratch database is configured (P202_TEST_DB_HOST,
  * P202_TEST_DB_PORT, P202_TEST_DB_USER, P202_TEST_DB_PASS, P202_TEST_DB_NAME);
@@ -78,9 +78,9 @@ final class SkillUpdatesIntegrationTest extends TestCase
         $this->public = base64_encode(sodium_crypto_sign_publickey($pair));
     }
 
-    public function testWithTheReleasesKeyRingNothingIsFetched(): void
+    public function testWithNoKeyNothingIsFetched(): void
     {
-        $updates = new SkillUpdates($this->store(), SkillBundle::load(), new SkillUpdate(), '1.9.81', $this->hop());
+        $updates = new SkillUpdates($this->store(), SkillBundle::load(), new SkillUpdate([]), '1.9.81', $this->hop());
         self::assertSame([], $updates->check(1_000_000));
         self::assertSame([], $this->asked);
         $status = $updates->status();
@@ -88,6 +88,21 @@ final class SkillUpdatesIntegrationTest extends TestCase
         self::assertSame('chatgpt-ads', $status['skills'][0]['skill']);
         self::assertSame('bundled', $status['skills'][0]['source']);
         self::assertCount(1, $status['skills'], 'only the skills that carry a version take updates');
+    }
+
+    public function testWithTheReleasesKeyRingAnUpdateSignedByAnotherKeyIsRefused(): void
+    {
+        $envelope = SkillUpdateTest::envelope(SkillUpdateTest::payload(), $this->secret, 'skill-2027a');
+        $this->answer['body'] = json_encode(['data' => ['envelope' => $envelope]], JSON_THROW_ON_ERROR);
+        $updates = new SkillUpdates($this->store(), SkillBundle::load(), new SkillUpdate(), '1.9.81', $this->hop());
+        self::assertTrue($updates->status()['ready']);
+
+        $results = $updates->check(1_000_000);
+        self::assertCount(1, $this->asked);
+        self::assertSame('refused', $results[0]['result']);
+        self::assertStringContainsString('does not verify', $results[0]['problem']);
+        self::assertSame('bundled', $updates->bundle()->summary('chatgpt-ads')['source']);
+        self::assertNull($updates->status()['skills'][0]['stored_version']);
     }
 
     public function testACheckStoresAVerifiedNewerUpdateAndTheSkillsServeIt(): void

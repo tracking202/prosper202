@@ -25,13 +25,32 @@ final class SkillUpdateTest extends TestCase
         $this->public = base64_encode(sodium_crypto_sign_publickey($pair));
     }
 
-    public function testTheReleaseTrustsNoKeyUntilTheOwnerMakesOne(): void
+    public function testTheReleaseTrustsTheSkillSigningKeyAndNoOther(): void
     {
-        self::assertSame([], SkillUpdate::TRUSTED_KEYS);
+        self::assertSame(['skill-2027a'], array_keys(SkillUpdate::TRUSTED_KEYS));
+        $key = base64_decode(SkillUpdate::TRUSTED_KEYS['skill-2027a'], true);
+        self::assertIsString($key);
+        self::assertSame(SODIUM_CRYPTO_SIGN_PUBLICKEYBYTES, strlen($key));
+
         $verifier = new SkillUpdate();
-        self::assertStringContainsString('no key', (string) $verifier->notReady());
-        $answer = $verifier->verify(self::envelope(self::payload(), $this->secret), 'chatgpt-ads', SkillBundle::load(), '1.9.81');
-        self::assertFalse($answer['ok']);
+        self::assertNull($verifier->notReady());
+        $bundle = SkillBundle::load();
+        $underItsId = $verifier->verify(self::envelope(self::payload(), $this->secret, 'skill-2027a'), 'chatgpt-ads', $bundle, '1.9.81');
+        self::assertFalse($underItsId['ok']);
+        self::assertStringContainsString('does not verify', $underItsId['problem']);
+        $underAnotherId = $verifier->verify(self::envelope(self::payload(), $this->secret), 'chatgpt-ads', $bundle, '1.9.81');
+        self::assertFalse($underAnotherId['ok']);
+        self::assertStringContainsString('does not trust', $underAnotherId['problem']);
+    }
+
+    public function testWithNoKeyNothingIsAccepted(): void
+    {
+        foreach ([[], ['k-test' => 'not base64'], ['k-test' => base64_encode('short')]] as $keys) {
+            $verifier = new SkillUpdate($keys);
+            self::assertStringContainsString('no key', (string) $verifier->notReady());
+            $answer = $verifier->verify(self::envelope(self::payload(), $this->secret), 'chatgpt-ads', SkillBundle::load(), '1.9.81');
+            self::assertFalse($answer['ok']);
+        }
     }
 
     public function testASignedNewerUpdateIsAccepted(): void

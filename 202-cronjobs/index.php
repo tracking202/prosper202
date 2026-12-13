@@ -334,8 +334,8 @@ function RunHourlyCronJob()
         RefreshExchangeRates();
 
         // Signed updates of the media buyer skills that take them, each
-        // checked once a day; nothing is fetched while this release trusts
-        // no signing key. After the hour is recorded: an outbound fetch.
+        // checked once a day; nothing is fetched while updates cannot be
+        // verified here. After the hour is recorded: an outbound fetch.
         CheckSkillUpdates();
 
         // The learning jobs, after the hour is recorded and last: each holds
