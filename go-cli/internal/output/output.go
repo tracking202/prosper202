@@ -281,16 +281,19 @@ func idOf(obj map[string]interface{}) string {
 	// aff_network_id; accounts carry ppc_network_id; snapshots and exports
 	// carry model_id; subscriptions carry customer_id; webhook deliveries
 	// carry webhook_id, and customer_id precedes company_id because an LTV
-	// customer row carries the company it belongs to. user_id is last
-	// because it is a foreign key on almost every row.
+	// customer row carries the company it belongs to. A goal outcome carries
+	// goal_id, and SKAN encodings, app notifications, conversions and app
+	// report groups carry it as a reference, so goal_id sits after every key
+	// those rows own and outcome_id ahead of it. user_id is last because it
+	// is a foreign key on almost every row.
 	// TestRenderQuietPrefersTheRowsOwnPrimaryKeyOverUserId pins one row per
 	// shape, including the nullable-foreign-key case.
-	for _, k := range []string{"id", "conv_id", "click_id", "tracker_id", "text_ad_id",
+	for _, k := range []string{"id", "conv_id", "outcome_id", "click_id", "tracker_id", "text_ad_id",
 		"landing_page_id", "aff_campaign_id", "ppc_account_id", "aff_network_id",
 		"ppc_network_id", "rule_id", "rotator_id", "event_id", "encoding_id",
 		"postback_id", "registration_id", "snapshot_id", "export_id", "model_id", "delivery_id",
 		"webhook_id", "integration_id", "field_id", "alias_id", "subscription_id",
-		"customer_id", "company_id", "product_id", "user_id"} {
+		"customer_id", "company_id", "product_id", "goal_id", "user_id"} {
 		// Presence is not enough: a nullable foreign key (a customer with no
 		// company) is present with a nil value, and returning its empty
 		// string here both shadows the row's real key and makes renderQuiet
