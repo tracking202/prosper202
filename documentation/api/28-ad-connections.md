@@ -179,13 +179,16 @@ pause and activate buttons behind a confirm.
 | Method | Path | |
 | ------ | ---- | - |
 | `GET` | `/ad-connections/{id}/campaigns` | A page: `status`, `serving_issues`, `budget` (micros), `query_string_template`, `conversion_event_setting_ids`; `limit` (1-500), `after` (the answer's `meta.after`) |
-| `GET` | `/ad-connections/{id}/ad-groups` | The same for ad groups; `campaign_id` narrows |
+| `GET` | `/ad-connections/{id}/ad-groups` | The same for ad groups, with `context_hints` and `bidding_config`; `campaign_id` narrows |
 | `GET` | `/ad-connections/{id}/ads` | The same for ads, with `review_status` and `review_reason`; `ad_group_id` narrows |
 | `GET` | `/ad-connections/{id}/{campaigns,ad-groups,ads}/{objectId}` | One, by OpenAI's id (`cmpn_…`, `adgrp_…`, `ad_…`) |
 | `POST` | `/ad-connections/{id}/{campaigns,ad-groups,ads}/{objectId}/pause` | Pause it at OpenAI |
 | `POST` | `/ad-connections/{id}/{campaigns,ad-groups,ads}/{objectId}/activate` | Activate it |
 | `POST` | `/ad-connections/{id}/{campaigns,ad-groups,ads}/{objectId}/template` | Set `landing_page_configuration.query_string_template`: `template`, or without it the generic ChatGPT Ads template (not a tracker's own: Get Links adds a landing-page tracker's `t202id`, the source's own placeholders and the link's other variables). A `template` that sets `oppref` is a 422 naming `template`, with nothing sent: OpenAI adds its click id to the URL itself and refuses a template that sets it |
 | `POST` | `/ad-connections/{id}/campaigns/{objectId}/event-settings` | Add `event_setting_ids` (or the ones setup made) to the campaign's own |
+| `POST` | `/ad-connections/{id}/ad-groups/{objectId}/hints` | Replace the ad group's `context_hints` with `hints` (1 to 2,000, each 1 to 500 characters, no duplicates). A write needs `expected`, the list the change was made against (a dry run answers it); a list that changed at OpenAI since is a `409` with `details.reason` `stale` and nothing is sent. `change.context_hints` gives `added`, `removed` and `kept`; `previous` the list replaced |
+| `POST` | `/ad-connections/{id}/ad-groups/{objectId}/target` | Set Target CPA: `target` (an amount such as `"42.50"`, converted to micros exactly), keeping the billing event and `custom_audience_bid_multipliers`. An ad group on another strategy is a `422` naming `switch_strategy` unless `switch_strategy` is true |
+| `POST` | `/ad-connections/{id}/campaigns/{objectId}/ad-groups` | Create an ad group: `name`, `hints`, `theme` (1 to 40 of a-z, 0-9, `-`, `_`), `like_ad_group` (an ad group of this campaign whose bidding, multipliers and template are copied; `422` naming it otherwise); optional `target`, `template`, `status` (`paused` by default). `p202_theme=<theme>` is set in the template. Sent with an idempotency key, and confirmed from OpenAI's answer |
 | `GET` | `/ad-connections/{id}/spend` | Spend, impressions and clicks by campaign: `since`, `until` (whole days in the ad account's time zone, at most 365); yesterday there without them |
 
 Every write reads the object first, can be proposed with `?staged=1` (a
@@ -226,7 +229,9 @@ click figure that is not a number (OpenAI's `null` means it has none yet,
 not zero) refuses the whole answer (`502`), as does a next page whose cursor
 does not move on; no total is made from what could not be read.
 
-The same from the command line: `p202 ad-campaign list|get|pause|activate|set-template|attach-events|spend`,
+The same from the command line: `p202 ad-campaign list|get|pause|activate|set-template|attach-events|spend|set-hints|set-target|create-ad-group`
+(the hint, target and ad group tools `ad_campaign_set_hints`, `ad_campaign_set_target` and
+`ad_campaign_create_ad_group` load on request too),
 and, for an AI assistant on this computer (`p202 mcp`), the tools
 `ad_campaign_list`, `ad_campaign_pause`, `ad_campaign_activate` and
 `ad_campaign_spend`, with `ad_connection_list`, `ad_connection_check` and

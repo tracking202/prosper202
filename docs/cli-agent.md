@@ -1061,6 +1061,10 @@ p202 ad-campaign pause|activate <conn> <id> [--level …] [--dry-run]
 p202 ad-campaign set-template <conn> <id> [--level …] [--template QS] [--dry-run]   # default: the generic ChatGPT Ads template, not the tracker's; a --template setting oppref is refused (OpenAI adds it itself)
 p202 ad-campaign attach-events <conn> <cmpn_…> [--event-setting-id ces_…]... [--dry-run]   # default: the ones setup made
 p202 ad-campaign spend <conn> [--since YYYY-MM-DD --until YYYY-MM-DD]   # by campaign; default yesterday in the ad account's zone
+p202 ad-campaign set-hints <conn> <adgrp_…> (--hint H ... | --hints-file F | --add H ... --remove H ...) [--dry-run]   # sent with the list read just before: 409 reason stale if it changed at OpenAI; previous kept
+p202 ad-campaign set-target <conn> <adgrp_…> --target 42.50 [--switch-strategy] [--dry-run]   # Target CPA; billing event and multipliers kept
+p202 ad-campaign create-ad-group <conn> <cmpn_…> --name N --theme KEY --like <adgrp_…> (--hint H ... | --hints-file F) [--target N] [--template QS] [--status paused|active] [--dry-run]
+                       # bidding copied from --like (same campaign); p202_theme=KEY added to the template; starts paused
 ```
 
 Every write changes the campaign at OpenAI at once: run it with `--dry-run` first, which answers `change` (from, to)

@@ -173,6 +173,20 @@ var mcpDeferredToolSpecs = []mcpToolSpec{
 		Args: []mcpArg{idArg("connection_id", "Ad connection id.", true)},
 		// Live per-campaign figures; "what did ChatGPT Ads cost" is ad_spend, the ledger reports cost from.
 		Words: []string{"chatgpt ads spend by campaign", "campaign spend at openai", "live campaign spend", "chatgpt ads"}},
+	// Ad group writes: each is previewed with dry_run and, on a proposal-only connection, proposed for the user to apply.
+	{Name: "ad_campaign_set_hints", Command: []string{"ad-campaign", "set-hints"}, Title: "Change an ad group's context hints", Kind: mcpUpdate, OpenWorld: true,
+		Args: []mcpArg{idArg("connection_id", "Ad connection id.", true), adGroupArg()}, Omit: []string{"hints-file"},
+		Note:  "hint is the whole new list; or add and remove change the current one. Refused if the hints changed at OpenAI since. " + adWriteNote,
+		Words: []string{"context hints", "change chatgpt ads keywords", "add context hints", "remove context hints", "ad group hints", "chatgpt ads"}},
+	{Name: "ad_campaign_set_target", Command: []string{"ad-campaign", "set-target"}, Title: "Set an ad group's target cost", Kind: mcpUpdate, OpenWorld: true,
+		Args: []mcpArg{idArg("connection_id", "Ad connection id.", true), adGroupArg()}, Required: []string{"target"},
+		Note:  "destination_strategy's target part suggests one, with how sure it is. " + adWriteNote,
+		Words: []string{"target cpa", "target cost per conversion", "set chatgpt ads bid", "chatgpt ads"}},
+	{Name: "ad_campaign_create_ad_group", Command: []string{"ad-campaign", "create-ad-group"}, Title: "Create an ad group for one theme", Kind: mcpCreate, OpenWorld: true,
+		Args: []mcpArg{idArg("connection_id", "Ad connection id.", true), adObjectArg()}, Omit: []string{"hints-file"},
+		Required: []string{"name", "theme", "like", "hint"},
+		Note:     "Bidding copied from like; p202_theme added to its template; starts paused. " + adWriteNote,
+		Words:    []string{"new ad group", "split context hints by theme", "one theme per ad group", "chatgpt ads"}},
 
 	// The spend ledger: what ad platforms billed (ChatGPT Ads' hourly pull).
 	{Name: "ad_spend", Command: []string{"spend", "list"}, Title: "What ad platforms billed, per ad", Kind: mcpRead, NotHosted: true, Keep: []string{"interval"},

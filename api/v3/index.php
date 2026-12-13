@@ -1259,6 +1259,9 @@ try {
             $r->post('/{id}/campaigns/{objectId}/template', fn($ctx) => $crud($cls)->setTemplate(PathId::of($ctx), 'campaigns', (string) $ctx['objectId'], $payload, writeDryRunRequested($queryParams)));
             $r->post('/{id}/ad-groups/{objectId}/template', fn($ctx) => $crud($cls)->setTemplate(PathId::of($ctx), 'ad-groups', (string) $ctx['objectId'], $payload, writeDryRunRequested($queryParams)));
             $r->post('/{id}/ads/{objectId}/template', fn($ctx) => $crud($cls)->setTemplate(PathId::of($ctx), 'ads', (string) $ctx['objectId'], $payload, writeDryRunRequested($queryParams)));
+            $r->post('/{id}/ad-groups/{objectId}/hints', fn($ctx) => $crud($cls)->setHints(PathId::of($ctx), (string) $ctx['objectId'], $payload, writeDryRunRequested($queryParams)));
+            $r->post('/{id}/ad-groups/{objectId}/target', fn($ctx) => $crud($cls)->setTarget(PathId::of($ctx), (string) $ctx['objectId'], $payload, writeDryRunRequested($queryParams)));
+            $r->post('/{id}/campaigns/{objectId}/ad-groups', fn($ctx) => $crud($cls)->createAdGroup(PathId::of($ctx), (string) $ctx['objectId'], $payload, writeDryRunRequested($queryParams)));
             $r->post('/{id}/campaigns/{objectId}/event-settings', fn($ctx) => $crud($cls)->attachEventSettings(PathId::of($ctx), (string) $ctx['objectId'], $payload, writeDryRunRequested($queryParams)));
         }, [$setupSection]);
 
@@ -2023,7 +2026,7 @@ try {
                 'apps'          => '/apps/{id|skan-encodings|postbacks|report|notifications|verify|schema|installs}[/installs|/install-token|/store-link|/integrity|/integrity-credential]',
                 'goals'         => '/goals/{id|validate|evaluate}',
                 'destinations'  => '/destinations[/payload-check|/hash-match|/{id}][/test|/deliveries[/resend]|/backfill|/strategy|/oauth/start|/google-ads/accounts|/google-ads/conversion-actions|/google-ads/pick]',
-                'ad_connections' => '/ad-connections[/{id}][/check|/setup|/spend|/campaigns|/ad-groups|/ads[/{id}[/pause|/activate|/template|/event-settings]]]',
+                'ad_connections' => '/ad-connections[/{id}][/check|/setup|/spend|/campaigns|/ad-groups|/ads[/{id}[/pause|/activate|/template|/event-settings|/hints|/target|/ad-groups]]]',
                 'maxx'          => '/maxx/{sites[/{siteKey}/seen|/rotate-ingest|/revoke|/connect]|experiments[/{key}[/sections|/goal|/publish|/pause|/archive|/changes|/stats|/sources|/test-plan|/insights|/live|/edit-link]]}',
                 'events'        => '/events',
                 'users'         => '/users',
@@ -2192,6 +2195,9 @@ try {
         $r->post('/ads/{objectId}/activate', $writePreview);
         $r->post('/ads/{objectId}/template', $writePreview);
         $r->post('/campaigns/{objectId}/event-settings', $writePreview);
+        $r->post('/ad-groups/{objectId}/hints', $writePreview);
+        $r->post('/ad-groups/{objectId}/target', $writePreview);
+        $r->post('/campaigns/{objectId}/ad-groups', $writePreview);
     });
     // Maxx: every write previews (MaxxController), sending Maxx reads only.
     $writePreviewRouter->group('/maxx', function (Router $r) use ($writePreview) {
@@ -2299,6 +2305,9 @@ try {
         $r->post('/ads/{objectId}/activate', $stageable);
         $r->post('/ads/{objectId}/template', $stageable);
         $r->post('/campaigns/{objectId}/event-settings', $stageable);
+        $r->post('/ad-groups/{objectId}/hints', $stageable);
+        $r->post('/ad-groups/{objectId}/target', $stageable);
+        $r->post('/campaigns/{objectId}/ad-groups', $stageable);
     });
     // Maxx's writes: a propose-only key (an AI connection's) proposes a
     // publish or a new test and a person applies it through the same route,
@@ -2598,7 +2607,7 @@ try {
                 }
             }
         }
-        if ($method === 'POST' && preg_match('#^/ad-connections/([1-9][0-9]*)/(campaigns|ad-groups|ads)/([^/]+)/(pause|activate|template|event-settings)$#', $path, $m) === 1) {
+        if ($method === 'POST' && preg_match('#^/ad-connections/([1-9][0-9]*)/(campaigns|ad-groups|ads)/([^/]+)/(pause|activate|template|event-settings|hints|target|ad-groups)$#', $path, $m) === 1) {
             // A ChatGPT Ads proposal carries what the person approving it needs: the object as OpenAI has it now
             // and what would change, read as the dry run reads it. The preview is a read of the area; without
             // it, or when OpenAI cannot be asked, the proposal is recorded without one.
@@ -2608,6 +2617,9 @@ try {
                 $previewed = match ($m[4]) {
                     'pause', 'activate' => $campaigns->setStatus((int) $m[1], $m[2], $m[3], $m[4], $payload, true),
                     'template' => $campaigns->setTemplate((int) $m[1], $m[2], $m[3], $payload, true),
+                    'hints' => $campaigns->setHints((int) $m[1], $m[3], $payload, true),
+                    'target' => $campaigns->setTarget((int) $m[1], $m[3], $payload, true),
+                    'ad-groups' => $campaigns->createAdGroup((int) $m[1], $m[3], $payload, true),
                     default => $campaigns->attachEventSettings((int) $m[1], $m[3], $payload, true),
                 };
                 $stagePreview = $previewed['data'] ?? null;
