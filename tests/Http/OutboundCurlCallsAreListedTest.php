@@ -123,6 +123,12 @@ final class OutboundCurlCallsAreListedTest extends TestCase
             . ' loopback only',
             self::FIXED_ROUTE,
         ],
+        '202-config/Click/AssistantRangeRefresh.php' => [
+            1,
+            'fixed hosts, AssistantSources::SOURCES, https, each redirect held to the operator\'s domain by hand; the'
+            . ' override (P202_ASSISTANT_RANGES_ORIGIN) is loopback only',
+            self::FIXED_ROUTE,
+        ],
         '202-config/License/ClickServerKeyValidator.php' => [1, self::FIXED . ', each redirect held to that host', self::FIXED_ROUTE],
         '202-config/functions-tracking202.php' => [21, self::FIXED, self::FIXED_ROUTE],
         '202-config/Http/VendorFetch.php' => [
