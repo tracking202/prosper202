@@ -87,6 +87,9 @@ func offerPoolRun(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		var apiErr *api.APIError
 		if errors.As(err, &apiErr) && apiErr.Status == 409 {
+			if compare {
+				return withHint(err, "Restart the comparison without --after or --revision. Discard results from earlier pages.")
+			}
 			return withHint(err, "Read p202 ltv offer-pools show again, merge your edits and preview before applying.")
 		}
 		return err

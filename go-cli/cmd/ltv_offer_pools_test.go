@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"strings"
 	"testing"
 )
 
@@ -37,6 +38,29 @@ func TestOfferPoolWorkflow(t *testing.T) {
 		srv := newLtvServer(t, nil)
 		if _, _, err := executeCommand(append([]string{"ltv", "offer-pools", "apply"}, args...)...); err == nil || len(srv.seen()) != 0 {
 			t.Fatal(args)
+		}
+	}
+}
+
+func TestOfferComparisonRestartsAfterRevisionConflict(t *testing.T) {
+	cases := [][]string{
+		{"ltv", "offer-pools", "compare", "--after", "42", "--revision", "3"},
+		{"mcp", "call", "offer_pools_compare", "--read-only", "--input", `{"after":42,"revision":3}`},
+	}
+	for _, args := range cases {
+		srv := newLtvServer(t, func(ltvRequest) (int, string) {
+			return 409, `{"message":"The saved offer policy changed. Restart the comparison."}`
+		})
+		_, _, err := executeCommand(args...)
+		if err == nil {
+			t.Fatalf("%v: expected a revision conflict", args)
+		}
+		hint := hintFor(err)
+		if !strings.Contains(hint, "Restart") || !strings.Contains(hint, "--after") || strings.Contains(hint, "applying") {
+			t.Errorf("%v: unexpected hint %q", args, hint)
+		}
+		if request := srv.only(t); request.Path != "/ltv/offer-pools/compare" || request.Method != "POST" {
+			t.Errorf("%v: unexpected request %+v", args, request)
 		}
 	}
 }
