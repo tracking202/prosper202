@@ -5,6 +5,7 @@ package cmd
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -603,5 +604,69 @@ func TestMCPInstallUsesTheFilesystemParentAfterASymlink(t *testing.T) {
 	raw, err := os.ReadFile(wrong)
 	if err != nil || string(raw) != string(original) {
 		t.Fatalf("the unrelated config changed: %v", err)
+	}
+}
+
+func TestMCPGeneratedCodexUndoStaysInItsOriginalHome(t *testing.T) {
+	f := newMCPInstallFixture(t)
+	mcpCodexReadUser = mcpReadCodexUser
+	original := filepath.Join(f.home, "codex-original")
+	other := filepath.Join(f.home, "codex-other")
+	for _, home := range []string{original, other} {
+		if err := os.Mkdir(home, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	alias := filepath.Join(f.home, "codex-alias")
+	if err := os.Symlink(original, alias); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CODEX_HOME", alias)
+	run := mcpInstallRun
+	var removes []string
+	mcpInstallRun = func(program, directory, home string, args ...string) ([]byte, []byte, error) {
+		if home != original && home != other {
+			return nil, nil, errors.New("fake received an unresolved home")
+		}
+		if args[1] == "remove" {
+			removes = append(removes, home)
+			if home != original {
+				return nil, nil, errors.New("fake refused an unexpected home")
+			}
+			if err := os.Remove(filepath.Join(home, "config.toml")); err != nil {
+				return nil, nil, err
+			}
+		}
+		return run(program, directory, home, args...)
+	}
+	installed, err := f.install(t, "--client", "codex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	undo := emittedMCPUndo(t, installed)
+	args, err := json.Marshal(mcpServerArgs("main", "staged"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	config := []byte(fmt.Sprintf("[mcp_servers.prosper202]\ncommand = %q\nargs = %s\n", f.command, args))
+	for _, home := range []string{original, other} {
+		if err := os.WriteFile(filepath.Join(home, "config.toml"), config, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	t.Setenv("CODEX_HOME", other)
+	if _, _, err := executeCommand(undo...); err == nil || !strings.Contains(err.Error(), "Undo no longer matches") || len(removes) != 0 {
+		t.Fatalf("Undo for a different home returned %v and reached these removals: %v", err, removes)
+	}
+	t.Setenv("CODEX_HOME", original)
+	if _, _, err := executeCommand(undo...); err != nil || len(removes) != 1 || removes[0] != original {
+		t.Fatalf("Undo for the original home returned %v with removals %v", err, removes)
+	}
+	if _, err := os.Stat(filepath.Join(original, "config.toml")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("original fake registration still exists: %v", err)
+	}
+	if after, err := os.ReadFile(filepath.Join(other, "config.toml")); err != nil || !bytes.Equal(after, config) {
+		t.Fatalf("other fake registration changed: %v", err)
 	}
 }

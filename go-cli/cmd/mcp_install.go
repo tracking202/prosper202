@@ -49,6 +49,10 @@ type mcpClient struct {
 	// Install preserves those registrations and asks for a different name.
 	addRefuses bool
 	next       string
+	codexHome  string
+	codexFile  string
+	// A first install may create Codex's default home when it does not exist.
+	newCodexHome bool
 }
 
 var mcpClients = []mcpClient{
@@ -113,10 +117,13 @@ const mcpFirstAsk = "Which of my campaigns made or lost money last week?"
 var (
 	// mcpInstallRun answers the program's output and its warnings apart: an
 	// app's JSON answer is read from the first alone.
-	mcpInstallRun = func(program, directory string, args ...string) (stdout, stderr []byte, err error) {
+	mcpInstallRun = func(program, directory, codexHome string, args ...string) (stdout, stderr []byte, err error) {
 		var out, warn bytes.Buffer
 		c := osexec.Command(program, args...)
 		c.Dir = directory
+		if codexHome != "" {
+			c.Env = append(c.Environ(), "CODEX_HOME="+codexHome)
+		}
 		c.Stdout, c.Stderr = &out, &warn
 		err = c.Run()
 		return out.Bytes(), warn.Bytes(), err
@@ -134,7 +141,19 @@ var mcpUndoFingerprintPattern = regexp.MustCompile(`^[a-f0-9]{64}$`)
 
 func (client mcpClient) run(program string, args ...string) ([]byte, []byte, error) {
 	if client.id != "codex" {
-		return mcpInstallRun(program, "", args...)
+		return mcpInstallRun(program, "", "", args...)
+	}
+	if path, err := client.currentCodexFile(); err != nil || path != client.codexFile {
+		return nil, nil, validationError("Codex's global user config target could not be verified").
+			WithHint("Check CODEX_HOME and its config.toml and try again.")
+	}
+	home := client.codexHome
+	if client.newCodexHome {
+		if _, err := os.Stat(home); errors.Is(err, fs.ErrNotExist) {
+			// Codex creates its default directory, but requires an explicit
+			// CODEX_HOME override to exist already.
+			home = ""
+		}
 	}
 	// Codex reads project servers from its working directory, but add and
 	// remove change global servers. Inspect and edit outside the project.
@@ -149,7 +168,7 @@ func (client mcpClient) run(program string, args ...string) ([]byte, []byte, err
 			fmt.Fprintf(os.Stderr, "warning: could not remove %s: %v\n", directory, rmErr)
 		}
 	}()
-	return mcpInstallRun(program, directory, args...)
+	return mcpInstallRun(program, directory, home, args...)
 }
 
 var mcpInstallCmd = &cobra.Command{
@@ -246,6 +265,9 @@ func runMCPInstall(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 	args := mcpServerArgs(profile, access)
+	if err := client.resolveCodex(); err != nil {
+		return err
+	}
 
 	result := map[string]interface{}{
 		"client":  client.id,
@@ -283,6 +305,12 @@ func mcpInstallUndo(client mcpClient, server, command string, args []string, res
 	if result["replaced"] != true {
 		if mcpMatchesLocalInstall(command, args) {
 			file, _ := result["file"].(string)
+			if client.id == "codex" {
+				if path, err := client.currentCodexFile(); err != nil || path != client.codexFile || path == "" {
+					return
+				}
+				file = client.codexUndoTarget()
+			}
 			result["undo"] = mcpUndoLine(client, server, file, command, args)
 		}
 		return
@@ -423,7 +451,7 @@ func mcpUninstallArgs(client mcpClient, server, file string) []string {
 	if server != "prosper202" {
 		args = append(args, "--name", server)
 	}
-	if file != "" {
+	if file != "" && client.program == "" {
 		args = append(args, "--config", file)
 	}
 	return args
@@ -562,7 +590,7 @@ func mcpLookup(client mcpClient, program, server string) (mcpFound, error) {
 	}
 	// Codex's effective output also includes project and profile settings.
 	// Native add/remove edit the base user file. Inspect that exact entry.
-	global, err := mcpCodexReadUser(server)
+	global, err := mcpCodexReadUser(client.codexFile, server)
 	if err != nil {
 		return mcpFound{}, err
 	}
@@ -593,35 +621,70 @@ func mcpSameServer(found mcpFound, command string, args []string) bool {
 	return found.known && found.command == command && equalStrings(found.args, args)
 }
 
-// mcpReadCodexUser reads the base user config that Codex's native add and
-// remove commands edit. Only the selected server is used for verification.
-func mcpReadCodexUser(server string) (mcpFound, error) {
-	home := mcpInstallGetenv("CODEX_HOME")
-	if home == "" {
+// resolveCodex pins the native commands and the TOML inspection to one
+// global user config for the duration of this invocation.
+func (client *mcpClient) resolveCodex() error {
+	if client.id != "codex" {
+		return nil
+	}
+	given := mcpInstallGetenv("CODEX_HOME")
+	if given == "" {
 		userHome, err := os.UserHomeDir()
 		if err != nil || !filepath.IsAbs(userHome) {
-			return mcpFound{}, validationError("could not locate Codex's global user config").
+			return validationError("could not locate Codex's global user config").
 				WithHint("Set CODEX_HOME to the absolute path of your Codex configuration directory.")
 		}
-		home = filepath.Join(userHome, ".codex")
-	} else {
-		resolved, err := filepath.EvalSymlinks(home)
+		userHome, err = filepath.EvalSymlinks(userHome)
 		if err != nil {
-			return mcpFound{}, validationError("could not resolve the CODEX_HOME directory").
-				WithHint("Set CODEX_HOME to an existing Codex configuration directory.")
+			return validationError("could not resolve the home folder for Codex's global user config").
+				WithHint("Set CODEX_HOME to the absolute path of your Codex configuration directory.")
 		}
-		home, err = filepath.Abs(resolved)
-		if err != nil {
-			return mcpFound{}, validationError("could not verify the CODEX_HOME path").
-				WithHint("Set CODEX_HOME to the resolved absolute path of your Codex configuration directory.")
-		}
-		info, err := os.Stat(home)
-		if err != nil || !info.IsDir() {
-			return mcpFound{}, validationError("CODEX_HOME does not point to a directory").
-				WithHint("Set CODEX_HOME to an existing Codex configuration directory.")
-		}
+		given = filepath.Join(userHome, ".codex")
+		client.newCodexHome = true
 	}
-	path := filepath.Join(home, "config.toml")
+	home, err := filepath.EvalSymlinks(given)
+	if client.newCodexHome && errors.Is(err, fs.ErrNotExist) {
+		home, err = mcpResolveConfigPath(given)
+	} else {
+		client.newCodexHome = false
+	}
+	if err != nil {
+		return validationError("could not resolve the CODEX_HOME directory").
+			WithHint("Set CODEX_HOME to an existing Codex configuration directory.")
+	}
+	home, err = filepath.Abs(home)
+	if err != nil {
+		return validationError("could not verify the CODEX_HOME path").
+			WithHint("Set CODEX_HOME to the resolved absolute path of your Codex configuration directory.")
+	}
+	client.codexHome = home
+	client.codexFile, err = client.currentCodexFile()
+	return err
+}
+
+func (client mcpClient) currentCodexFile() (string, error) {
+	info, err := os.Stat(client.codexHome)
+	path := filepath.Join(client.codexHome, "config.toml")
+	if client.newCodexHome && errors.Is(err, fs.ErrNotExist) {
+		return path, nil
+	}
+	if err != nil || !info.IsDir() {
+		return "", validationError("CODEX_HOME does not point to a directory").
+			WithHint("Set CODEX_HOME to an existing Codex configuration directory.")
+	}
+	return mcpResolveConfigPath(path)
+}
+
+func (client mcpClient) codexUndoTarget() string {
+	if client.id != "codex" || client.codexFile == "" {
+		return ""
+	}
+	return client.codexHome + "\x00" + client.codexFile
+}
+
+// mcpReadCodexUser reads the resolved base user config that Codex's native
+// add and remove commands edit. Only the selected server is used.
+func mcpReadCodexUser(path, server string) (mcpFound, error) {
 	unreadable := func() (mcpFound, error) {
 		// TOML decoder diagnostics can include private config values.
 		return mcpFound{}, validationError("could not inspect Codex's global user config at %s", path).
@@ -1131,6 +1194,9 @@ func runMCPUninstall(cmd *cobra.Command, _ []string) error {
 		return validationError("the generated Undo needs its original --expected-install value and cannot use --force").
 			WithHint("Use the original Undo command, or preview removal with `%s`.", preview)
 	}
+	if err := client.resolveCodex(); err != nil {
+		return err
+	}
 	result := map[string]interface{}{"client": client.id, "name": server, "dry_run": dryRun}
 	if client.id == "codex" {
 		result["scope"] = "global"
@@ -1163,7 +1229,7 @@ func runMCPUninstall(cmd *cobra.Command, _ []string) error {
 			return validationError("%s's server %q is not in its user scope, where install adds it and uninstall removes it; nothing was changed", client.name, server).
 				WithHint("`%s` shows where it is; manage it in %s.", shellLine(client.program, client.get(server)), client.name)
 		}
-		if err := mcpCheckUndo(expected, client, server, "", found); err != nil {
+		if err := mcpCheckUndo(expected, client, server, client.codexUndoTarget(), found); err != nil {
 			return err
 		}
 		if !force && (!found.known || !mcpMatchesLocalInstall(found.command, found.args)) {

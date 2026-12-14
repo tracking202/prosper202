@@ -57,6 +57,7 @@ func newMCPInstallFixture(t *testing.T) *mcpInstallFixture {
 	}
 	f := &mcpInstallFixture{home: home, servers: map[string]map[string][]string{"claude": {}, "codex": {}}, fail: map[string]bool{}, got: map[string][]byte{}, url: srv.URL}
 	setTestHome(t, f.home)
+	t.Setenv("CODEX_HOME", "")
 	writeTestConfigWithProfiles(t, f.home, "main", map[string]map[string]interface{}{
 		"main":     {"url": srv.URL, "api_key": "key-main-0001"},
 		"client-b": {"url": srv.URL, "api_key": "key-b-0000001"},
@@ -82,7 +83,7 @@ func newMCPInstallFixture(t *testing.T) *mcpInstallFixture {
 		mcpUninstallExecutable = oldExecutable
 		mcpCodexReadUser = oldCodexRead
 	})
-	mcpCodexReadUser = func(server string) (mcpFound, error) {
+	mcpCodexReadUser = func(_, server string) (mcpFound, error) {
 		args, present := f.servers["codex"][server]
 		if !present {
 			return mcpFound{}, nil
@@ -109,7 +110,7 @@ func newMCPInstallFixture(t *testing.T) *mcpInstallFixture {
 	// replaces a name it has and its remove answers success either way. Both
 	// get commands exit 1 for a missing name, claude saying so on stdout in
 	// text and codex on stderr; codex answers a found one in JSON.
-	mcpInstallRun = func(program, directory string, args ...string) ([]byte, []byte, error) {
+	mcpInstallRun = func(program, directory, _ string, args ...string) ([]byte, []byte, error) {
 		prog := filepath.Base(program)
 		f.calls = append(f.calls, append([]string{prog}, args...))
 		f.directories = append(f.directories, directory)
@@ -222,6 +223,9 @@ func TestMCPInstallWritesCursorStagedByDefaultAndKeepsTheRestOfTheFile(t *testin
 	path := filepath.Join(f.home, ".cursor", "mcp.json")
 	before := `{"mcpServers":{"other":{"command":"/usr/bin/other","args":["x"],"env":{"K":"<v>&"}}},"theme":"dark"}`
 	if err := os.WriteFile(path, []byte(before), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, 0o640); err != nil {
 		t.Fatal(err)
 	}
 	got, err := f.install(t, "--client", "cursor")
@@ -923,7 +927,7 @@ func TestMCPInstallAndUninstallKeepPreviousArgumentsPrivate(t *testing.T) {
 func TestMCPNativeFailuresKeepClientDiagnosticsPrivate(t *testing.T) {
 	f := newMCPInstallFixture(t)
 	const privateValue = "fixture-private-diagnostic"
-	mcpInstallRun = func(string, string, ...string) ([]byte, []byte, error) {
+	mcpInstallRun = func(string, string, string, ...string) ([]byte, []byte, error) {
 		return []byte(privateValue), []byte(privateValue), errors.New(privateValue)
 	}
 	_, err := f.install(t, "--client", "codex")
