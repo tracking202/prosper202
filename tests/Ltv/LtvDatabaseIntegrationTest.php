@@ -2602,6 +2602,39 @@ CHILD;
         self::assertNull($api->customerNextOffer($cid)['data']);
     }
 
+    public function testOfferPoolNetsOnlyLinkedReversalsFromTheConversionWriter(): void
+    {
+        [$api, $cid, $policy] = $this->offerPoolFixture();
+        $policy['pools'][0]['mode'] = 'automatic';
+        $api->saveOfferPools(['revision' => 0, 'policy' => $policy]);
+        $writer = new \Prosper202\Conversion\MysqlConversionRepository(self::$conn);
+        $method = \Prosper202\Conversion\Ledger\MatchMethod::CLICK_ID;
+        $this->insertClick(3210, 0, 0, 8);
+        $base = ['click_id' => 3210, 'customer_ref' => 'pool-buyer', 'transaction_id' => 'order'];
+        $sale = $writer->record(1, $base + ['payout' => '50.00'], $method);
+        self::assertTrue($sale['clickFound']);
+        self::assertSame(50.0, $api->customerNextOffer($cid)['data']['why']['estimated_profit']);
+        $this->insertClick(3211, 0, 0, 8);
+        $other = $writer->record(1, ['click_id' => 3211, 'transaction_id' => 'other', 'payout' => '-50'] + $base, $method);
+        self::assertNull($other['reversesConvId']);
+        self::assertSame(50.0, $api->customerNextOffer($cid)['data']['why']['estimated_profit']);
+
+        $partial = $writer->record(1, $base + ['reversal' => true, 'reversal_ref' => 'one', 'payout' => '-10'], $method);
+        self::assertSame($sale['convId'], $partial['reversesConvId']);
+        $offer = $api->customerNextOffer($cid)['data'];
+        self::assertSame(1, $offer['why']['buyers']);
+        self::assertSame(40.0, $offer['why']['estimated_profit']);
+
+        $writer->softDelete((int) $partial['convId'], 1);
+        self::assertSame(50.0, $api->customerNextOffer($cid)['data']['why']['estimated_profit']);
+        $full = $writer->record(1, $base + ['reversal' => true, 'reversal_ref' => 'two', 'payout' => '-50'], $method);
+        self::assertSame($sale['convId'], $full['reversesConvId']);
+        self::assertNull($api->customerNextOffer($cid)['data']);
+        $buyer = $api->previewOfferPools(['customer_id' => $sale['customerId'], 'pool' => 'studio']);
+        $excluded = array_column($buyer['data']['decisions'][0]['excluded'], 'reason', 'campaign_id');
+        self::assertSame('Suppressed after refund', $excluded[8]);
+    }
+
     public function testOfferPoolComparesValueOnlyAcrossCommonCurrencies(): void
     {
         [$api, $cid, $policy] = $this->offerPoolFixture();
@@ -2638,6 +2671,13 @@ CHILD;
         $sale(8, -50, 'USD');
         $sale(8, -1, 'JPY');
         self::assertSame(10, $api->customerNextOffer($cid)['data']['campaign_id']);
+        // Two unstamped rows do not establish a common unit for a sale and a refund.
+        $sale(8, 10, '');
+        $sale(8, -10, '');
+        $offer = $api->customerNextOffer($cid)['data'];
+        self::assertSame(8, $offer['campaign_id']);
+        self::assertSame(1, $offer['why']['buyers']);
+        self::assertNull($offer['why']['estimated_profit']);
     }
 
     public function testOfferPoolLearnsFromUnattributedItemsWithoutDoubleCounting(): void

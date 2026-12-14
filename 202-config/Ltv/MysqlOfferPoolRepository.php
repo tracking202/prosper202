@@ -6,6 +6,7 @@ namespace Prosper202\Ltv;
 
 use InvalidArgumentException;
 use Prosper202\Click\LatestVisit;
+use Prosper202\Conversion\Ledger\LedgerReportSql;
 use Prosper202\Database\Connection;
 use RuntimeException;
 use Throwable;
@@ -13,6 +14,12 @@ use Throwable;
 /** Account-owned configuration and inputs for a single, read-only recommendation pass. */
 final class MysqlOfferPoolRepository
 {
+    // The conversion writer records reversals as adjustments. A negative adjustment
+    // without a linked sale in this account must never cancel a different purchase.
+    private const LINKED_REVERSAL = "(re.event_type = 'adjustment' AND re.amount < 0 AND cl.reverses_conv_id IS NOT NULL
+        AND EXISTS (SELECT 1 FROM 202_conversion_logs sale
+                    WHERE sale.user_id = cl.user_id AND sale.conv_id = cl.reverses_conv_id))";
+
     public function __construct(private readonly Connection $conn)
     {
     }
@@ -193,9 +200,11 @@ final class MysqlOfferPoolRepository
     private function history(int $userId, int $customerId, int $first, int $now): array
     {
         $facts = ['owned' => [], 'blocked' => [], 'paid' => [], 'interest' => [], 'shown' => []];
+        $counted = LedgerReportSql::countedPredicate('cl');
         $orders = $this->rows(
             "SELECT DISTINCT cl.campaign_id, li.product_id, BINARY li.sku AS sku, BINARY p.sku AS catalog_sku,
-                    BINARY s.plan_name AS plan_name, re.event_type
+                    BINARY s.plan_name AS plan_name,
+                    IF(re.event_type = 'adjustment', 'refund', re.event_type) AS event_type
              FROM 202_revenue_events re
              LEFT JOIN 202_conversion_logs cl ON cl.user_id = re.user_id AND cl.conv_id = re.conv_id
              LEFT JOIN 202_revenue_line_items li ON li.user_id = re.user_id AND li.event_id = re.event_id
@@ -203,9 +212,10 @@ final class MysqlOfferPoolRepository
              LEFT JOIN 202_subscriptions s ON s.user_id = re.user_id AND s.customer_id = re.customer_id
                 AND s.subscription_id = re.subscription_id
              WHERE re.user_id = ? AND re.customer_id = ? AND re.occurred_at <= ?
-               AND (re.conv_id IS NULL OR (cl.deleted = 0 AND cl.payable = 1 AND cl.superseded_by IS NULL))
+               AND (re.conv_id IS NULL OR (cl.superseded_by IS NULL AND {$counted}))
                AND ((re.event_type IN ('purchase','one_time','renewal') AND re.amount > 0)
-                    OR re.event_type IN ('refund','chargeback'))",
+                    OR re.event_type IN ('refund','chargeback')
+                    OR " . self::LINKED_REVERSAL . ")",
             $userId,
             $customerId,
             $now
@@ -228,6 +238,11 @@ final class MysqlOfferPoolRepository
                         $facts['owned'][$key] = 'purchased';
                     }
                 }
+            }
+        }
+        foreach (array_keys($facts['paid']) as $campaign) {
+            if (isset($facts['blocked']["campaign:$campaign"])) {
+                unset($facts['paid'][$campaign]);
             }
         }
         $inactive = [];
@@ -290,6 +305,10 @@ final class MysqlOfferPoolRepository
     {
         // Settle refunds per buyer and currency first. A customer who paid in two
         // currencies counts once. No monetary total leaves SQL for a mixed item.
+        $counted = LedgerReportSql::countedPredicate('cl');
+        // Missing stamps cannot justify netting two transactions. Keep each event
+        // separate for buyer evidence and leave amounts out of ranking.
+        $unit = "re.currency, IF(re.currency REGEXP '^[A-Z]{3}$', 0, re.event_id)";
         $aggregate = "SELECT item, COUNT(DISTINCT IF(net > 0, customer_id, NULL)) AS buyers,
                      SUM(orders) AS orders,
                      IF(MIN(currency) = MAX(currency), MIN(currency), NULL) AS currency,
@@ -301,9 +320,10 @@ final class MysqlOfferPoolRepository
              FROM 202_revenue_events re
              JOIN 202_conversion_logs cl ON cl.user_id = re.user_id AND cl.conv_id = re.conv_id
              WHERE re.user_id = ? AND re.occurred_at BETWEEN ? AND ?
-               AND cl.payable = 1 AND cl.deleted = 0 AND cl.superseded_by IS NULL
-               AND re.event_type IN ('purchase','one_time','refund','chargeback')
-             GROUP BY cl.campaign_id, re.customer_id, re.currency) AS paid GROUP BY item",
+               AND cl.superseded_by IS NULL AND {$counted}
+               AND (re.event_type IN ('purchase','one_time','refund','chargeback')
+                    OR " . self::LINKED_REVERSAL . ")
+             GROUP BY cl.campaign_id, re.customer_id, {$unit}) AS paid GROUP BY item",
             $userId,
             $now - 180 * 86400,
             $now
@@ -335,7 +355,7 @@ final class MysqlOfferPoolRepository
                     AND re.event_type IN ('purchase','one_time','refund','chargeback')
                     AND (re.amount > 0 OR re.event_type IN ('refund','chargeback'))
                     AND {$column} IN ($placeholders)
-                 GROUP BY {$column}, re.customer_id, re.currency) AS paid GROUP BY item"
+                 GROUP BY {$column}, re.customer_id, {$unit}) AS paid GROUP BY item"
             );
             $this->conn->bind($stmt, 'iii' . str_repeat($field === 'sku' ? 's' : 'i', count($ids)), [
                 $userId, $now - 180 * 86400, $now, ...$ids,

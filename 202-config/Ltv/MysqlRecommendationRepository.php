@@ -740,7 +740,7 @@ final class MysqlRecommendationRepository
         // dominated, which is worse than admitting there is no signal.
         // Negative payouts are corrections/reversals (ingest ledgers them as
         // adjustments, not orders) — they must neither rank nor qualify a
-        // campaign here; zero-payout conversions (leads) still count.
+        // campaign here. Zero-payout goals are not paid purchases either.
         $stmt = $this->conn->prepareRead(
             "SELECT cl.campaign_id, ac.aff_campaign_name AS name, ac.aff_campaign_url AS url
              FROM 202_conversion_logs cl
