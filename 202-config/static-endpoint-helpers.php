@@ -450,9 +450,10 @@ if (!function_exists('p202ExtractItems')) {
 if (!function_exists('p202MintPersonalizationCookieJs')) {
     /**
      * LTV landing-page personalization: mint a token for a visitor who
-     * resolves to a known customer through an EXPLICIT signal (cust/c-param
-     * alias from the beacon params, or a prior click already stamped with a
-     * customer — never IP guessing) and return the JS statement that stores
+     * resolves to a known customer through an EXPLICIT signal (a cust/c-param
+     * alias from the beacon params that carries a valid cust_sig, or a prior
+     * click already stamped with a customer — never IP guessing; see
+     * resolveVisitorCustomer()) and return the JS statement that stores
      * it as a FIRST-PARTY cookie on the landing page's own domain (the same
      * createCookie() delivery record_simple/record_adv already use for the
      * subid — the tracker and the LP are usually different domains, so a
@@ -686,6 +687,9 @@ if (!function_exists('p202RecordConversion')) {
         }
         if (isset($log['reversal_ref']) && (string) $log['reversal_ref'] !== '') {
             $data['reversal_ref'] = (string) $log['reversal_ref'];
+        }
+        if (!empty($log['reversal']) && isset($log['reversal_replacement_fingerprint'])) {
+            $data['reversal_replacement_fingerprint'] = (string) $log['reversal_replacement_fingerprint'];
         }
         if (!empty($log['reversal']) && !empty($log['reverses_carried_value'])) {
             // With no sale under its id, the reversal nets against the value
@@ -1426,7 +1430,7 @@ if (!function_exists('p202RecordLegacyConversion')) {
      *     user_id?: int, campaign_id?: int, transaction_id?: string,
      *     use_pixel_payout?: bool, payout?: string, ip?: string, user_agent?: string,
      *     source?: string, reversal?: bool, reversal_ref?: string, reverses_carried_value?: bool, cap_at_sale?: bool,
-     *     reverses_partially?: bool,
+     *     reverses_partially?: bool, reversal_replacement_fingerprint?: string|null,
      *     event_name?: string|null,
      *     conv_time?: int,
      *     notify_traffic_source?: bool,
@@ -1536,6 +1540,7 @@ if (!function_exists('p202RecordLegacyConversion')) {
                 'source'          => (string) ($opts['source'] ?? \Prosper202\Conversion\Ledger\ConversionSource::LEGACY_PIXEL->value),
                 'reversal'        => !empty($opts['reversal']),
                 'reversal_ref'    => (string) ($opts['reversal_ref'] ?? ''),
+                'reversal_replacement_fingerprint' => $opts['reversal_replacement_fingerprint'] ?? null,
                 'reverses_carried_value' => !empty($opts['reverses_carried_value']),
                 'cap_at_sale'     => !empty($opts['cap_at_sale']),
                 'reverses_partially' => !empty($opts['reverses_partially']),
