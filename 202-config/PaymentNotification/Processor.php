@@ -246,8 +246,12 @@ final class Processor
             // This is the verified sale path, after amount and reversal checks.
             // A prior generic postback did not itself prove payment.
             if ($provider->source()->isPaymentProvider() && $this->verifiedBy === 1) {
+                // A signature that covers payment fields only cannot attest
+                // the provider time for deriving an unstated currency.
+                $providerTime = $provider instanceof SignsThePaymentNotTheClick ? time() : $time;
                 \Prosper202\Bridge\PaidConfirmation::enqueue(
-                    new Connection($this->db), $owner, $clickId, $result['conv_id'], $transactionId, $amount, $n->currency
+                    new Connection($this->db), $owner, $clickId, $result['conv_id'],
+                    $transactionId, $amount, $n->currency, $providerTime
                 );
             }
 

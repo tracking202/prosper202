@@ -340,7 +340,7 @@ final class WebhookDispatcher
                         }
 
                         if ($delivery['event_name'] === PaidConfirmation::EVENT
-                            && !PaidConfirmation::canSend($this->conn, $delivery, $convId, $clickId)) {
+                            && !PaidConfirmation::canSend($this->conn, $delivery, $convId, $clickId, ($this->clock)())) {
                             return null;
                         }
 

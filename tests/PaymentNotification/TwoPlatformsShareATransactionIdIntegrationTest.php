@@ -355,6 +355,33 @@ final class TwoPlatformsShareATransactionIdIntegrationTest extends TestCase
         self::assertSame(['conversion.recorded'], $this->dispatch());
     }
 
+    public function testHistoricalProviderUnitAfterAccountCurrencyChanges(): void
+    {
+        $this->pair();
+        $eventTime = time() - 300;
+        self::assertTrue(self::postback('47.00', $eventTime)['recorded']);
+        self::assertSame(['conversion.recorded', 'conversion.recorded'], $this->dispatch());
+
+        require_once __DIR__ . '/../../202-config/functions-account-ui.php';
+        \p202_account_save_currency(new Connection(self::requireScratch()), self::ACCOUNT, 'EUR', 'USD',
+            static fn (string $currency, string $payout): array => ['exchange_payout' => (float) $payout * .9]);
+        self::assertOutcome(OutcomeKind::DUPLICATE, $this->jvzoo('SALE', '47.00', $eventTime));
+        self::assertCount(1, self::rows());
+        self::assertSame(['conversion.paid_confirmed'], $this->dispatch());
+    }
+
+    public function testLegacyProviderCreditCannotOutliveBanditSharedMarkers(): void
+    {
+        $this->pair();
+        $eventTime = time() - 31 * 86400;
+        self::q('UPDATE 202_clicks SET click_time=' . ($eventTime - 60) . ' WHERE user_id=' . self::ACCOUNT . ' AND click_id=' . self::CLICK);
+        self::assertTrue(self::postback('47.00', $eventTime)['recorded']);
+        self::assertSame(['conversion.recorded', 'conversion.recorded'], $this->dispatch());
+        self::assertOutcome(OutcomeKind::DUPLICATE, $this->zaxaa('SALE', '47.00'));
+        self::assertCount(1, self::rows());
+        self::assertSame([], $this->dispatch());
+    }
+
     private function zaxaa(string $type, string $amount): Outcome
     {
         $fields = ZaxaaAdapterTest::sale([
@@ -369,11 +396,11 @@ final class TwoPlatformsShareATransactionIdIntegrationTest extends TestCase
         return (new Receiver(new ZaxaaAdapter(), self::requireScratch()))->receive($request);
     }
 
-    private function jvzoo(string $type, string $amount): Outcome
+    private function jvzoo(string $type, string $amount, ?int $time = null): Outcome
     {
         $fields = JVZooAdapterTest::sale([
             'ctransaction' => $type, 'caffitid' => (string) self::CLICK, 'ctransreceipt' => self::RECEIPT,
-            'ctransamount' => $amount, 'ctranstime' => (string) time(),
+            'ctransamount' => $amount, 'ctranstime' => (string) ($time ?? time()),
         ]);
         $body = JVZooAdapterTest::signed($fields, self::JVZOO_KEY);
         $request = new InboundRequest('POST', 'application/x-www-form-urlencoded', $body, '203.0.113.9', '203.0.113.9', 'JVZoo IPN');
@@ -386,12 +413,12 @@ final class TwoPlatformsShareATransactionIdIntegrationTest extends TestCase
      *
      * @return array<string, mixed>
      */
-    private static function postback(string $amount): array
+    private static function postback(string $amount, ?int $time = null): array
     {
         return p202RecordLegacyConversion(self::requireScratch(), self::CLICK, 2, MatchMethod::CLICK_ID, [
             'user_id' => self::ACCOUNT, 'source' => 'postback', 'transaction_id' => self::RECEIPT,
             'use_pixel_payout' => true, 'payout' => $amount,
-        ]);
+        ] + ($time === null ? [] : ['conv_time' => $time]));
     }
 
     /** @return list<array<string, string|null>> */
@@ -423,7 +450,8 @@ final class TwoPlatformsShareATransactionIdIntegrationTest extends TestCase
         self::q("DELETE FROM 202_attribution_pending WHERE conv_id IN (SELECT conv_id FROM 202_conversion_logs WHERE click_id = $click)");
         self::q('DELETE FROM 202_ltv_webhook_deliveries WHERE user_id=' . self::ACCOUNT);
         self::q('DELETE FROM 202_ltv_webhooks WHERE user_id=' . self::ACCOUNT);
-        self::q("UPDATE 202_users_pref SET lpo_status='inactive',lpo_bridge_config=NULL WHERE user_id=" . self::ACCOUNT);
+        self::q('DELETE FROM 202_currency_changes WHERE user_id=' . self::ACCOUNT);
+        self::q("UPDATE 202_users_pref SET lpo_status='inactive', lpo_bridge_config=NULL, user_account_currency='USD' WHERE user_id=" . self::ACCOUNT);
         self::q("DELETE FROM 202_conversion_logs WHERE click_id = $click");
         foreach (self::CLICK_TABLES as $table) {
             self::q("DELETE FROM $table WHERE click_id = $click");

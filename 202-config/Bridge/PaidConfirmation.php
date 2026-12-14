@@ -22,6 +22,11 @@ final class PaidConfirmation
     public const AWAITING_PROVIDER = 2;
     private const QUEUED = 1;
 
+    // Bound both queueing and retries by the sale's age. Bandit retains its
+    // shared order credit markers for 30 days and attributes purchases for
+    // at most seven days.
+    private const MAX_CONFIRMATION_AGE_SECONDS = 7 * 86400;
+
     public static function acceptsNewSale(Connection $conn, int $user): bool
     {
         try {
@@ -65,19 +70,20 @@ final class PaidConfirmation
     }
 
     /** Called under the click lock. A refund, deletion or lost consent cancels a waiting confirmation. */
-    private static function sale(Connection $conn, int $user, int $click, int $id): ?array
+    private static function sale(Connection $conn, int $user, int $click, int $id, int $now): ?array
     {
         $stmt = $conn->prepareWrite("SELECT c.transaction_id, c.campaign_id, c.click_payout, c.currency,
                 c.conv_time, c.click_time, c.maxx_paid_confirmed, c.currency_basis, c.stated_amount, c.stated_currency
             FROM 202_conversion_logs c WHERE c.user_id = ? AND c.click_id = ? AND c.conv_id = ?
               AND c.source IN ('postback','pixel','universal_pixel','api','subid_upload','revenue_upload','legacy_pixel')
+              AND c.conv_time BETWEEN ? AND ?
               AND c.campaign_id > 0 AND c.click_payout > 0 AND c.deleted = 0 AND c.payable = 1
               AND c.consent_withheld = 0 AND c.reverses_conv_id IS NULL AND c.superseded_by IS NULL
               AND COALESCE(c.superseded_reason, '') = ''
               AND NOT EXISTS (SELECT 1 FROM 202_conversion_logs r WHERE r.user_id = c.user_id
                   AND r.click_id = c.click_id AND r.reverses_conv_id = c.conv_id AND r.deleted = 0
                   AND r.superseded_by IS NULL AND COALESCE(r.superseded_reason, '') = '') FOR UPDATE");
-        $conn->bind($stmt, 'iii', [$user, $click, $id]);
+        $conn->bind($stmt, 'iiiii', [$user, $click, $id, $now - self::MAX_CONFIRMATION_AGE_SECONDS, $now]);
 
         $sale = $conn->fetchOne($stmt);
         if (!$sale || (int) $sale['currency_basis'] !== RowCurrency::BASIS_WRITTEN) {
@@ -96,7 +102,7 @@ final class PaidConfirmation
         return $sale;
     }
 
-    public static function canSend(Connection $conn, array $delivery, int $id, int $click): bool
+    public static function canSend(Connection $conn, array $delivery, int $id, int $click, ?int $now = null): bool
     {
         $user = (int) $delivery['user_id'];
         $hook = self::destination($conn, $user);
@@ -104,7 +110,7 @@ final class PaidConfirmation
             || $hook['webhook_url'] !== $delivery['webhook_url']) {
             return false;
         }
-        $row = self::sale($conn, $user, $click, $id);
+        $row = self::sale($conn, $user, $click, $id, $now ?? time());
         $payload = json_decode($delivery['payload'], true, 512, JSON_THROW_ON_ERROR)['data']['payload'];
 
         return $row && (int) $row['maxx_paid_confirmed'] === self::QUEUED && $row['transaction_id'] === $payload['transaction_id']
@@ -120,27 +126,37 @@ final class PaidConfirmation
         int $id,
         string $tx,
         string $amount,
-        ?string $currency
+        ?string $currency,
+        int $providerTime
     ): void {
         try {
-            $hook = self::destination($conn, $user);
-            if (!$hook || $tx === '' || Amount::toUnits($amount) <= 0) {
+            if ($tx === '' || Amount::toUnits($amount) <= 0) {
                 return;
             }
-            $unit = $currency === null ? RowCurrency::ofAccount($conn, $user) : strtoupper($currency);
             (new MysqlConversionLedger($conn))->clickTransaction($click, $user, static function (?array $visit) use (
-                $conn, $user, $click, $id, $tx, $amount, $unit, $hook
+                $conn, $user, $click, $id, $tx, $amount, $currency, $providerTime
             ): void {
                 if (!$visit || ConsentRefusal::hasRefusalForDispatch($conn, $click)) {
                     return;
                 }
-                $row = self::sale($conn, $user, $click, $id);
-                if (!$row || (int) $row['maxx_paid_confirmed'] !== self::AWAITING_PROVIDER || $row['transaction_id'] !== $tx
-                    || $unit === '' || $row['currency'] !== $unit
-                    || Amount::toUnits($row['click_payout']) !== Amount::toUnits($amount)) {
+                $hook = self::destination($conn, $user);
+                if (!$hook) {
                     return;
                 }
                 $now = time();
+                $unit = RowCurrency::read($currency);
+                if ($currency === null) {
+                    [$unit, $basis] = RowCurrency::inForceAt($conn, $user, $providerTime, false);
+                    if ($basis !== RowCurrency::BASIS_WRITTEN) {
+                        return;
+                    }
+                }
+                $row = self::sale($conn, $user, $click, $id, $now);
+                if (!$row || (int) $row['maxx_paid_confirmed'] !== self::AWAITING_PROVIDER || $row['transaction_id'] !== $tx
+                    || $unit === RowCurrency::UNKNOWN || $row['currency'] !== $unit
+                    || Amount::toUnits($row['click_payout']) !== Amount::toUnits($amount)) {
+                    return;
+                }
                 $data = [
                     'bridge_version' => EventBridge::BRIDGE_VERSION,
                     'install' => EventBridge::installContext($conn, $user),
