@@ -5913,6 +5913,8 @@ class UPGRADE
                 // (Prosper202\Ltv\Payback\Learning\PaybackLearningStore).
                 \Prosper202\Database\Tables\LtvTables::paybackLearning(),
                 \Prosper202\Database\Tables\LtvTables::offerPools(),
+                \Prosper202\Database\Tables\LtvTables::offerTests(),
+                \Prosper202\Database\Tables\LtvTables::offerDecisions(),
                 \Prosper202\Database\Tables\LtvTables::offerExposures(),
                 \Prosper202\Database\Tables\ClickTables::reClickBackfill(),
                 // The egress proxy set on Account › Settings (Prosper202\Http\EgressProxyStore).
@@ -5992,15 +5994,6 @@ class UPGRADE
                     . ' Pixel type seeded, the Shopify webhook secret moved into the secrets store, or the publishers'
                     . ' each account could credit not granted; leaving version at 1.9.80 so the next run retries.');
             }
-        }
-
-        if ($prosper202_version === '1.9.81' && version_compare(PROSPER202::php_version(), '1.9.82', '>=')
-            && !_upgrade_measurement_tables([
-                \Prosper202\Database\Tables\LtvTables::offerTests(),
-                \Prosper202\Database\Tables\LtvTables::offerDecisions(),
-            ])) {
-            _upgrade_note('Offer measurement tables are unavailable. Retry the upgrade.');
-            return false;
         }
 
         //This will enable p202 to downgrade to this version if installed over a newer version

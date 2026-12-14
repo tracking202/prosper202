@@ -231,17 +231,17 @@ final class OfferTestsController
         return $signals + ['decision' => $decision];
     }
 
-    public function preview(array $body): array
+    public function preview(array $payload): array
     {
-        PayloadKeys::refuseUnknown($body, ['plan', 'customer_id'], 'an offer test preview');
-        $plan = $body['plan'] ?? null;
+        PayloadKeys::refuseUnknown($payload, ['plan', 'customer_id'], 'an offer test preview');
+        $plan = $payload['plan'] ?? null;
         self::check(is_array($plan), 'Supply a plan.');
         $local = $this->validateLocal($plan, false);
         $review = $this->review($plan, $local, $this->page($plan, $local['url']));
-        if (array_key_exists('customer_id', $body)) {
-            self::check(is_int($body['customer_id']) && $body['customer_id'] > 0, 'Supply a customer ID.');
+        if (array_key_exists('customer_id', $payload)) {
+            self::check(is_int($payload['customer_id']) && $payload['customer_id'] > 0, 'Supply a customer ID.');
             try {
-                $review['example'] = $this->eligibility($plan, $local['policy'], $body['customer_id']);
+                $review['example'] = $this->eligibility($plan, $local['policy'], $payload['customer_id']);
             } catch (RecordNotFoundException $e) {
                 throw new NotFoundException($e->getMessage());
             }
@@ -249,11 +249,11 @@ final class OfferTestsController
         return ['data' => $review];
     }
 
-    public function publish(array $body): array
+    public function publish(array $payload): array
     {
-        PayloadKeys::refuseUnknown($body, ['plan', 'approval'], 'an offer test publication');
-        $plan = $body['plan'] ?? null;
-        $approval = $body['approval'] ?? null;
+        PayloadKeys::refuseUnknown($payload, ['plan', 'approval'], 'an offer test publication');
+        $plan = $payload['plan'] ?? null;
+        $approval = $payload['approval'] ?? null;
         self::check(is_array($plan) && is_string($approval) && preg_match('/^[a-f0-9]{64}$/D', $approval) === 1, 'Approve a preview first.');
         $current = $this->validateLocal($plan, false);
         $page = $this->page($plan, $current['url']);
@@ -289,10 +289,10 @@ final class OfferTestsController
         }
     }
 
-    public function pause(array $body): array
+    public function pause(array $payload): array
     {
-        PayloadKeys::refuseUnknown($body, ['approval'], 'a pause');
-        $row = $this->test($body['approval'] ?? null);
+        PayloadKeys::refuseUnknown($payload, ['approval'], 'a pause');
+        $row = $this->test($payload['approval'] ?? null);
         $stmt = $this->conn->prepareWrite('UPDATE 202_offer_tests SET active = NULL, paused_at = ?
             WHERE user_id = ? AND approval = ? AND active = 1');
         $this->conn->bind($stmt, 'iis', [time(), $this->userId, $row['approval']]);
@@ -340,19 +340,19 @@ final class OfferTestsController
             'variant' => $a['variants'][$i], 'click' => (int) $a['click'], 'at' => $a['at']];
     }
 
-    public function shown(array $body): array
+    public function shown(array $payload): array
     {
-        PayloadKeys::refuseUnknown($body, ['approval', 'customer_id', 'consent', 'receipt', 'rendered'], 'a shown offer');
-        if (($body['consent'] ?? false) !== true || empty($body['receipt'])) {
+        PayloadKeys::refuseUnknown($payload, ['approval', 'customer_id', 'consent', 'receipt', 'rendered'], 'a shown offer');
+        if (($payload['consent'] ?? false) !== true || empty($payload['receipt'])) {
             return ['data' => ['attributed' => false, 'reason' => 'No consent or no verified Maxx assignment.']];
         }
-        $id = $body['customer_id'] ?? null;
-        self::check(is_int($id) && $id > 0 && is_bool($body['rendered'] ?? null), 'Provide the customer ID and page render result.');
-        $test = $this->test($body['approval'] ?? null);
+        $id = $payload['customer_id'] ?? null;
+        self::check(is_int($id) && $id > 0 && is_bool($payload['rendered'] ?? null), 'Provide the customer ID and page render result.');
+        $test = $this->test($payload['approval'] ?? null);
         $plan = $test['snapshot'];
-        $a = $this->receipt($body['receipt'], $plan);
+        $a = $this->receipt($payload['receipt'], $plan);
         $rec = new MysqlRecommendationRepository($this->conn);
-        $send = function () use ($test, $rec, $plan, $a, $id, $body): array {
+        $send = function () use ($test, $rec, $plan, $a, $id, $payload): array {
             $approval = $test['approval'];
             $click = $a['click'];
             $campaign = $plan['campaign'];
@@ -396,7 +396,7 @@ final class OfferTestsController
                 (user_id, decision, approval, assignment, customer_id, click_id, campaign_id, variant, rendered, shown_at)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
             $this->conn->bind($stmt, 'isssiiisii', [$this->userId, $decision, $approval, $a['assignment'], $id, $click,
-                $campaign, $a['variant'], (int) $body['rendered'], $shownAt]);
+                $campaign, $a['variant'], (int) $payload['rendered'], $shownAt]);
             $this->conn->executeUpdate($stmt);
             $rec->recordImpression($this->userId, $id, $campaign, 'api', 'maxx', $shownAt, $plan['pool']);
             return ['data' => ['decision' => $decision, 'variant' => $a['variant'], 'recorded' => true]];
