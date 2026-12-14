@@ -387,6 +387,9 @@ func HintFor(err error) string {
 	}
 	var reqErr *RequestError
 	if errors.As(err, &reqErr) {
+		if strings.HasPrefix(reqErr.Op, "task_target_") {
+			return reqErr.Err.Error()
+		}
 		if reqErr.Op == OpDownloadTooLarge {
 			return "Nothing was written. Create a smaller export (a shorter --time-from/--time-to range, or a coarser --group-by such as campaign) and download that one."
 		}
@@ -898,6 +901,22 @@ func (c *Client) doWith(httpClient *http.Client, method, path string, params map
 		req.Header.Set(name, value)
 	}
 
+	if changes && targetRequired {
+		if appRoute {
+			return nil, targetError("task_target_unavailable", "public app tokens cannot verify the selected account. Use the authenticated API for agent writes")
+		}
+		// A redirect could take the body to a second installation.
+		bounded := *httpClient
+		bounded.CheckRedirect = func(*http.Request, []*http.Request) error {
+			return errors.New("a task-bound request cannot follow redirects. Check the configured installation URL")
+		}
+		httpClient = &bounded
+		id, verifyErr := c.verifyTarget(httpClient)
+		if verifyErr != nil {
+			return nil, verifyErr
+		}
+		req.Header.Set("X-P202-Task-Target", id)
+	}
 	if changes {
 		// Before it goes: once sent, it may land whatever comes back.
 		noteChangeSent()

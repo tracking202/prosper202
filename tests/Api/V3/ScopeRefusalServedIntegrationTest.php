@@ -145,11 +145,18 @@ final class ScopeRefusalServedIntegrationTest extends TestCase
     }
 
     /** @return array{0: int, 1: array<string, mixed>, 2: string} status, decoded body, raw body */
-    private static function request(string $method, string $path, string $key, ?array $body = null): array
+    private static function request(
+        string $method,
+        string $path,
+        string $key,
+        ?array $body = null,
+        ?string $target = null
+    ): array
     {
         $ch = curl_init(self::$base . '/api/v3' . $path);
         curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 20, CURLOPT_CUSTOMREQUEST => $method,
-            CURLOPT_HTTPHEADER => ['Content-Type: application/json', 'Authorization: Bearer ' . $key]]);
+            CURLOPT_HTTPHEADER => ['Content-Type: application/json', 'Authorization: Bearer ' . $key,
+                ...($target === null ? [] : ['X-P202-Task-Target: ' . $target])]]);
         if ($body !== null) {
             curl_setopt($ch, CURLOPT_POSTFIELDS, (string) json_encode($body));
         }
@@ -190,6 +197,42 @@ final class ScopeRefusalServedIntegrationTest extends TestCase
             $context
         );
         self::assertStringEndsWith(' ' . $body['remedy'], (string) $body['message'], $context);
+    }
+
+    public function testTaskTargetIsAnAccountPreconditionAndNeverGrantsAccess(): void
+    {
+        self::requireScratch();
+        $targets = [];
+        foreach (['plain', 'connection', 'viewer'] as $name) {
+            [$status, $body, $raw] = self::request('GET', '/capabilities', self::$keys[$name]);
+            self::assertSame(200, $status, $raw . $this->serverLog());
+            $id = $body['data']['principal']['target_id'] ?? '';
+            self::assertMatchesRegularExpression('/^[a-f0-9]{64}$/D', $id);
+            self::assertNotSame(\Prosper202\Database\InstallId::of(self::$db), $id);
+            $targets[$name] = $id;
+        }
+        self::assertSame($targets['plain'], $targets['connection']);
+        self::assertNotSame($targets['viewer'], $targets['connection']);
+        $path = '/ppc-networks/' . self::SOURCE;
+        $key = self::$keys['connection'];
+        [, $before] = self::request('GET', $path, $key);
+        self::assertArrayHasKey('ppc_network_name', $before['data']);
+        $change = ['ppc_network_name' => 'bound update'];
+        foreach ([$targets['viewer'], str_repeat('a', 64), 'malformed'] as $wrong) {
+            foreach (['', '?staged=1'] as $suffix) {
+                [$status, , $raw] = self::request('PUT', $path . $suffix, $key, $change, $wrong);
+                self::assertSame(409, $status, $raw . $this->serverLog());
+            }
+        }
+        [, $after] = self::request('GET', $path, $key);
+        self::assertSame($before['data'], $after['data']);
+        [$status, $body] = self::request('PUT', $path, self::$keys['plain'], $change, $targets['plain']);
+        self::assertSame(403, $status);
+        self::assertSame('insufficient_scope', $body['code']);
+        [$status] = self::request('PUT', $path, $key, $change, $targets['connection']);
+        self::assertSame(200, $status);
+        [, $after] = self::request('GET', $path, $key);
+        self::assertSame('bound update', $after['data']['ppc_network_name']);
     }
 
     public function testAPlainKeyIsToldToMakeAKeyWithTheScope(): void

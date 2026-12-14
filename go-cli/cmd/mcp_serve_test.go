@@ -37,6 +37,7 @@ func TestMCPServerOverStdio(t *testing.T) {
 	srv := fake.server(t)
 	tmp := t.TempDir()
 	setTestHome(t, tmp)
+	pinFixture(t, srv.URL)
 	writeTestConfig(t, tmp, srv.URL, "test-key-123456")
 	ctx := context.Background()
 
@@ -102,6 +103,7 @@ func TestMCPServerReadOnlyAndStagedReachEveryCall(t *testing.T) {
 	srv := fake.server(t)
 	tmp := t.TempDir()
 	setTestHome(t, tmp)
+	pinFixture(t, srv.URL)
 	writeTestConfig(t, tmp, srv.URL, "test-key-123456")
 	ctx := context.Background()
 
@@ -295,6 +297,7 @@ func TestMCPRenamedToolAnswersItsOlderName(t *testing.T) {
 	srv := fake.server(t)
 	tmp := t.TempDir()
 	setTestHome(t, tmp)
+	pinFixture(t, srv.URL)
 	writeTestConfig(t, tmp, srv.URL, "test-key-123456")
 	ctx := context.Background()
 

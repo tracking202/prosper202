@@ -42,7 +42,7 @@ func (f *valuesInstall) server(t *testing.T) *httptest.Server {
 				_, _ = w.Write(f.capabilities)
 				return
 			}
-			_, _ = w.Write([]byte(`{"data":{"features":{"staged_writes":true,"delete_dry_run":true},"cli":true,"principal":{"user_id":1,"roles":["Super user"],"scopes":["*"]}}}`))
+			_, _ = w.Write([]byte(`{"data":{"features":{"staged_writes":true,"delete_dry_run":true},"cli":true,"principal":{"target_id":"` + fixtureTargetID + `","user_id":1,"roles":["Super user"],"scopes":["*"]}}}`))
 			return
 		}
 		f.mu.Lock()
@@ -56,6 +56,7 @@ func (f *valuesInstall) server(t *testing.T) *httptest.Server {
 	t.Cleanup(func() { resetAllFlags(rootCmd) })
 	tmp := t.TempDir()
 	setTestHome(t, tmp)
+	pinFixture(t, srv.URL)
 	writeTestConfig(t, tmp, srv.URL, "test-key-123456")
 	return srv
 }

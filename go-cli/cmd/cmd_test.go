@@ -499,6 +499,7 @@ func resetCommandState() {
 	tableOutput = false
 	compactJSON, outputImplicit, outputSource = false, false, sourceDefault
 	mcpToolRun = false
+	api.SetTaskTarget("", false)
 	profileName = ""
 	groupName = ""
 	_ = rootCmd.PersistentFlags().Set("json", "false")

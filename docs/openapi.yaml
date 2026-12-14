@@ -17253,8 +17253,15 @@ paths:
                     properties:
                       principal:
                         type: object
-                        description: The calling key's own facts.
+                        description: >-
+                          The calling key's own facts. Keep target_id with the approved plan.
+                          Supply it as X-P202-Task-Target on every authenticated write.
+                          A different installation or account returns HTTP 409 before dispatch.
+                          This optional precondition grants no permissions.
                         properties:
+                          target_id:
+                            type: string
+                            pattern: '^[a-f0-9]{64}$'
                           user_id:
                             type: integer
                           roles:

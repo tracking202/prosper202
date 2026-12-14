@@ -85,7 +85,7 @@ func runMCPCall(cmd *cobra.Command, args []string) error {
 	spec, ok := findMCPSpec(args[0])
 	if !ok {
 		return validationError("there is no MCP tool %q", args[0]).
-			WithHint("`p202 mcp tools` lists the tools.")
+			WithHint("Check get_more_tools and `p202 mcp tools --deferred`. If absent, use a listed command on the authorized CLI profile with the same task target.")
 	}
 	if mcpReadOnly && !spec.readOnly() {
 		return validationError("%s changes data, and this server is read-only", spec.Name).

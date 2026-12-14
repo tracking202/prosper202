@@ -1,0 +1,138 @@
+package cmd
+
+import (
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+)
+
+const fixtureTargetID = "1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef"
+
+func pinFixture(t *testing.T, url string) {
+	t.Helper()
+	t.Setenv("P202_TASK_TARGET", fmt.Sprintf("v1.1.%x", sha256.Sum256([]byte(url+"\x00"+fixtureTargetID))))
+}
+
+func TestTaskTargetAcrossProfilesAndReconnects(t *testing.T) {
+	tmp := t.TempDir()
+	setTestHome(t, tmp)
+	t.Setenv("AI_AGENT", "1")
+	t.Cleanup(resetCommandState)
+	var counts [2]atomic.Int32
+	var account atomic.Int32
+	account.Store(1)
+	var legacy atomic.Bool
+	var redirect atomic.Bool
+	servers := [2]*httptest.Server{}
+	profiles := map[string]map[string]interface{}{}
+	for i, profile := range []string{"one", "two"} {
+		// Simulate even a cloned installation id behind another address.
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/api/versions":
+				fmt.Fprint(w, `{"data":{"preferred":"v3","supported":["v3"]}}`)
+			case "/api/v3/capabilities":
+				if legacy.Load() {
+					fmt.Fprint(w, `{"data":{"principal":{"user_id":1}}}`)
+					return
+				}
+				fmt.Fprintf(w, `{"data":{"principal":{"user_id":%d,"target_id":"%s"},"features":{"staged_writes":true}}}`, account.Load(), fixtureTargetID)
+			default:
+				if r.Method != "GET" {
+					if r.Header.Get("X-P202-Task-Target") != fixtureTargetID {
+						t.Error("missing server precondition")
+					}
+					if redirect.Load() && i == 0 {
+						http.Redirect(w, r, servers[1].URL+r.URL.Path, http.StatusTemporaryRedirect)
+						return
+					}
+					counts[i].Add(1)
+				}
+				fmt.Fprint(w, `{"data":{"user_name":"owner","aff_campaign_id":1,"aff_campaign_name":"Same"}}`)
+			}
+		}))
+		t.Cleanup(srv.Close)
+		servers[i] = srv
+		profiles[profile] = map[string]interface{}{"url": srv.URL, "api_key": "test-key-123456"}
+	}
+	writeTestConfigWithProfiles(t, tmp, "one", profiles)
+	cli := []string{"campaign", "delete", "1", "--force"}
+	call := func(profile, target string) []string {
+		input := map[string]string{"id": "1"}
+		if target != "" {
+			input["task_target"] = target
+		}
+		b, _ := json.Marshal(input)
+		return []string{"--profile", profile, "mcp", "call", "campaign_delete", "--input", string(b)}
+	}
+	refuse := func(op string, args ...string) {
+		t.Helper()
+		_, _, err := executeCommand(args...)
+		if err == nil || !strings.Contains(err.Error(), op) {
+			t.Fatalf("%v got %v, want %s", args, err, op)
+		}
+	}
+	refuse("task_target_required", cli...)
+	refuse("task_target_required", call("two", "")...)
+	read := func(args ...string) string {
+		t.Helper()
+		out, _, err := executeCommand(args...)
+		var r struct {
+			Data struct {
+				Target string `json:"task_target"`
+			} `json:"data"`
+		}
+		if err != nil || json.Unmarshal([]byte(out), &r) != nil || r.Data.Target == "" {
+			t.Fatalf("%v: %s %v", args, out, err)
+		}
+		return r.Data.Target
+	}
+	target := read("whoami")
+	if target != read("mcp", "call", "whoami", "--input", "{}") {
+		t.Fatal("the same installation should match")
+	}
+	other := read("--profile", "two", "whoami")
+	if other == target {
+		t.Fatal("two addresses matched")
+	}
+	refuse("task_target_mismatch", call("two", target)...)
+	refuse("task_target_mismatch", append([]string{"--task-target", other}, cli...)...)
+	if counts[0].Load()+counts[1].Load() != 0 {
+		t.Fatal("a write landed before target selection")
+	}
+	for _, args := range [][]string{append([]string{"--task-target", target}, cli...), call("one", target)} {
+		if _, _, err := executeCommand(args...); err != nil {
+			t.Fatalf("verified call: %v", err)
+		}
+	}
+	resetCommandState()
+	taskTarget = target
+	if _, err := executeShellCommand("campaign delete 1 --force --profile two --task-target " + other); err == nil || !strings.Contains(err.Error(), "differs") {
+		t.Fatalf("task pin was overridden by a shell command: %v", err)
+	}
+	if _, err := executeShellCommand("campaign delete 1 --force"); err != nil {
+		t.Fatalf("session lost its approved target: %v", err)
+	}
+	account.Store(2)
+	if _, err := executeShellCommand("campaign delete 1 --force"); err == nil || !strings.Contains(err.Error(), "task_target_mismatch") {
+		t.Fatalf("shell reused a stale principal: %v", err)
+	}
+	refuse("task_target_mismatch", call("one", target)...)
+	account.Store(1)
+	legacy.Store(true)
+	refuse("task_target_unsupported", call("one", target)...)
+	legacy.Store(false)
+	redirect.Store(true)
+	refuse("redirect", call("one", target)...)
+	t.Setenv("P202_TASK_TARGET", target)
+	refuse("differs", call("two", other)...)
+	refuse("task_target_mismatch", call("two", "")...)
+	if counts[0].Load() != 3 || counts[1].Load() != 0 {
+		t.Fatalf("writes = %d, %d", counts[0].Load(), counts[1].Load())
+	}
+}

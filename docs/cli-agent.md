@@ -138,6 +138,40 @@ or unreachable, exit 2 (`auth`) that the instance refused the key. Check
 says which user the key acts as and its scopes — read it before acting, so a
 narrowed key's 403 is expected rather than a surprise.
 
+## Bind an agent task before writing
+
+Run `p202 whoami --profile shop --json` and the connector's `whoami`.
+Match the intended installation URL and `user_id`. If they differ or the
+request leaves the destination unclear, stop before creating anything.
+Record the URL, user ID and `data.task_target` from the approved connection
+in the task. Resolve the site, business and campaign separately within that
+account. A matching campaign name or number alone cannot identify the account.
+
+Use the same saved value on every write, including retries, proposals and
+approvals. Set `P202_TASK_TARGET` for one task, pass `--task-target` on
+the command, or supply `task_target` as a string in the MCP arguments.
+An argument cannot override a pinned server or environment value.
+
+```sh
+# TASK_TARGET comes from the approved plan. Never refresh it during apply.
+p202 --profile shop --task-target "$TASK_TARGET" --staged category create --aff-network-name "Spring"
+```
+
+The CLI requires this check for detected agents and all MCP calls that
+change data. Automation without an agent marker should set the variable
+explicitly. Ordinary interactive commands and existing API clients can opt in.
+Before each write the client reads the principal again, checks the configured
+address and account, and sends the server's `target_id` as `X-P202-Task-Target`.
+The server checks it before dispatch. No API key or deployment secret belongs
+in a plan. A target never grants permission.
+
+| If the call stops | How to proceed |
+|---|---|
+| No tool listed | Try `get_more_tools` or `p202 mcp tools --deferred`. Use an available command on the approved CLI profile if authorized. |
+| Missing scope | Read the named scope and remedy. Reconnect with the required grant or ask for a scoped key. Recheck the original target. |
+| Missing target support | Check the URL and upgrade the installation. Keep older installations read-only for agents. |
+| Changed target | Restore the approved address and account. Compare `whoami` with the stored plan before retrying. |
+
 ## JSON output structure
 
 Every response follows one of these shapes:

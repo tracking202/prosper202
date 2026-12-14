@@ -26,6 +26,8 @@ var fieldsFlag string
 var profileName string
 var groupName string
 var stagedWrites bool
+var taskTarget string
+var sessionTarget string
 
 // rootLong is the root help text; Execute appends the alias list. The
 // last lines tell an agent how to find a command without walking --help.
@@ -49,6 +51,9 @@ var rootCmd = &cobra.Command{
 		if cmd == mcpCmd || cmd.Parent() == mcpCmd {
 			mcpToolRun = true
 		}
+		if err := configureTaskTarget(); err != nil {
+			return err
+		}
 		if err := resolveOutputMode(parsedOutputFlags()); err != nil {
 			return err
 		}
@@ -59,6 +64,21 @@ var rootCmd = &cobra.Command{
 		}
 		return refuseInvalidEnumFlags(cmd)
 	},
+}
+
+func configureTaskTarget() error {
+	chosen := taskTarget
+	for _, pin := range []string{sessionTarget, os.Getenv("P202_TASK_TARGET")} {
+		if pin != "" {
+			if chosen != "" && chosen != pin {
+				return validationError("task_target differs from the installation and account pinned for this session").WithHint("Use whoami to check the intended connection. Restore the original plan.")
+			}
+			chosen = pin
+		}
+	}
+	_, agent := detectAgent()
+	api.SetTaskTarget(chosen, agent || mcpToolRun)
+	return nil
 }
 
 func buildAliasHelp() string {
@@ -230,6 +250,7 @@ func init() {
 	rootCmd.PersistentFlags().BoolVar(&wideOutput, "wide", false, "Show all columns at full width (no truncation)")
 	rootCmd.PersistentFlags().BoolVar(&rawHeaders, "raw-headers", false, "Use raw API field names as table headers")
 	rootCmd.PersistentFlags().StringVar(&fieldsFlag, "fields", "", "Comma-separated columns to show, in order")
+	rootCmd.PersistentFlags().StringVar(&taskTarget, "task-target", "", "Bind writes to the approved whoami task_target (or P202_TASK_TARGET)")
 	rootCmd.PersistentFlags().StringVar(&profileName, "profile", "", "Use a named configuration profile")
 	rootCmd.PersistentFlags().StringVar(&groupName, "group", "", "Use a tag group of profiles for multi-profile commands")
 	rootCmd.PersistentFlags().BoolVar(&stagedWrites, "staged", false, "Stage writes for approval instead of executing them (server records a change id; see `p202 change`)")

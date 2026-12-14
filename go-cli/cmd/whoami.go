@@ -19,10 +19,11 @@ var errNoPrincipal = errors.New("no principal in the capabilities response")
 // GET /capabilities (the key's user, roles and scopes, and which parts of
 // Customer LTV its scope and role let it use; nil from a server before it).
 type principal struct {
-	UserID int             `json:"user_id"`
-	Roles  []string        `json:"roles"`
-	Scopes []string        `json:"scopes"`
-	LTV    map[string]bool `json:"ltv"`
+	TargetID string          `json:"target_id"`
+	UserID   int             `json:"user_id"`
+	Roles    []string        `json:"roles"`
+	Scopes   []string        `json:"scopes"`
+	LTV      map[string]bool `json:"ltv"`
 }
 
 // fetchPrincipal reads the principal through the ordinary request path, so a
@@ -77,6 +78,11 @@ var whoamiCmd = &cobra.Command{
 			"user_id": p.UserID,
 			"roles":   p.Roles,
 			"scopes":  p.Scopes,
+		}
+		if target := c.TaskTarget(p.TargetID, p.UserID); target != "" {
+			out["task_target"] = target
+		} else {
+			out["task_target_unavailable"] = "Upgrade this installation before using agent writes."
 		}
 		if p.LTV != nil {
 			out["ltv"] = p.LTV

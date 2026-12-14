@@ -500,6 +500,10 @@ func executeShellCommandWith(line string, forceJSON bool) ([]byte, error) {
 	// it would only propose. PersistentPreRunE reads this variable on every
 	// Execute(), so it has to be restored like the others.
 	savedStaged := stagedWrites
+	savedTarget, outer := taskTarget, sessionTarget
+	if savedTarget != "" {
+		sessionTarget = savedTarget
+	}
 	// The command path the top-level error envelope and its hint name.
 	// PersistentPreRunE re-stamps this for every inner command, so without
 	// restoring it a failing `p202 shell` reports the LAST command the batch
@@ -553,6 +557,8 @@ func executeShellCommandWith(line string, forceJSON bool) ([]byte, error) {
 	groupName = savedGroup
 	stagedWrites = savedStaged
 	api.SetStagedMode(savedStaged)
+	taskTarget, sessionTarget = savedTarget, outer
+	_ = configureTaskTarget()
 	configpkg.SetActiveOverride(sessionOverride)
 
 	if cmdErr != nil {

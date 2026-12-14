@@ -242,6 +242,7 @@ func TestHostedEngineBoundsWhatACallDecodes(t *testing.T) {
 // to approve the connection again, whatever the install says of the key
 // (an install older than 1.9.79 says nothing); never one that makes a key.
 func TestHostedScopeRefusalSaysConnectAgain(t *testing.T) {
+	pinFixture(t, "https://install.example")
 	t.Setenv("P202_HOSTED_URL", "https://install.example")
 	t.Setenv("P202_HOSTED_API_KEY", "probe-key-0123456789abcdef")
 	t.Cleanup(resetHostedOutput)
@@ -259,7 +260,7 @@ func TestHostedScopeRefusalSaysConnectAgain(t *testing.T) {
 			case r.URL.Path == "/api/versions":
 				body = `{"data":{"preferred":"v3","supported":["v3"]}}`
 			case r.URL.Path == "/api/v3/capabilities":
-				body = `{"data":{"features":{}}}`
+				body = `{"data":{"features":{},"principal":{"target_id":"` + fixtureTargetID + `","user_id":1}}}`
 			case r.Method != http.MethodGet:
 				status, body = 403, tc.refusal
 			}
@@ -284,5 +285,59 @@ func TestHostedScopeRefusalSaysConnectAgain(t *testing.T) {
 			t.Fatalf("envelope %+v", e.Error)
 		}
 		resetHostedOutput()
+	}
+}
+
+// The relay instantiates the engine anew on reconnect. Carry only the
+// original plan's argument across that boundary.
+func TestHostedTaskTargetAfterReconnect(t *testing.T) {
+	saved := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = saved; resetHostedOutput(); resetAllFlags(rootCmd) })
+	t.Setenv("P202_HOSTED_API_KEY", "probe-key-0123456789abcdef")
+	writes := 0
+	http.DefaultTransport = fetchFunc(func(r *http.Request) (*http.Response, error) {
+		body := `{"data":{"ppc_network_id":1,"ppc_network_name":"Main"}}`
+		switch r.URL.Path {
+		case "/api/versions":
+			body = `{"data":{"preferred":"v3","supported":["v3"]}}`
+		case "/api/v3/capabilities":
+			body = `{"data":{"principal":{"user_id":1,"target_id":"` + fixtureTargetID + `"}}}`
+		default:
+			if r.Method != "GET" {
+				if r.Header.Get("X-P202-Task-Target") != fixtureTargetID || r.URL.Host != "selected.example" {
+					t.Error("unexpected write destination")
+				}
+				writes++
+			}
+		}
+		return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
+	})
+	t.Setenv("P202_HOSTED_URL", "https://selected.example")
+	client, err := api.NewFromConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := client.TaskTarget(fixtureTargetID, 1)
+	for _, tc := range []struct{ host, target, want string }{
+		{"selected", "", "task_target_required"},
+		{"selected", target, ""},
+		{"elsewhere", target, "task_target_mismatch"},
+	} {
+		resetHostedOutput()
+		resetAllFlags(rootCmd)
+		t.Setenv("P202_HOSTED_URL", "https://"+tc.host+".example")
+		input := map[string]string{"id": "1", "ppc_network_name": "Main"}
+		if tc.target != "" {
+			input["task_target"] = tc.target
+		}
+		b, _ := json.Marshal(input)
+		var stderr bytes.Buffer
+		code := run([]string{"mcp", "call", "ppc_network_update", "--input", string(b)}, &stderr)
+		if (code == 0) != (tc.want == "") || !strings.Contains(stderr.String(), tc.want) {
+			t.Fatalf("host %s unexpected result %d %s", tc.host, code, stderr.String())
+		}
+	}
+	if writes != 1 {
+		t.Fatalf("writes = %d", writes)
 	}
 }
