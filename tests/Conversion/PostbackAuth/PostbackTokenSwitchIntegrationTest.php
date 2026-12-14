@@ -291,6 +291,106 @@ final class PostbackTokenSwitchIntegrationTest extends TestCase
         self::assertSame(PostbackAuthMode::TOKEN, $switched->mode);
     }
 
+    public static function retentionBuckets(): iterable
+    {
+        yield 'backed' => [true, InboundLog::KEEP_PER_ACCOUNT];
+        yield 'unbacked' => [false, InboundLog::KEEP_REFUSED];
+    }
+
+    /** @dataProvider retentionBuckets */
+    public function testFullBucketAtTheInclusiveCutoffKeepsTheAccountOff(bool $backed, int $limit): void
+    {
+        self::leftOff(self::A);
+        self::assertTrue(self::rung(self::NOW));
+        $from = self::NOW + PostbackAuthStore::SWITCH_DAYS * 86400;
+        $cutoff = $from - PostbackAuthStore::HOLD_WINDOW_DAYS * 86400;
+        // Model a retained bucket whose oldest surviving second is the first
+        // second of the window. Space rows out to isolate retention from the minute cap.
+        self::retained('token', $cutoff, $limit, $backed, 61);
+        $held = self::store()->requirement(self::A, $from);
+        self::assertSame(PostbackAuthMode::OFF, $held->mode);
+        self::assertTrue($held->switchHeld($from));
+        self::assertSame('off', self::storedMode());
+        self::assertSame([$from, null], self::schedule(self::A));
+
+        $later = $from + PostbackAuthStore::RECHECK_SECONDS;
+        $switched = self::store()->requirement(self::A, $later);
+        self::assertSame(PostbackAuthMode::TOKEN, $switched->mode);
+        self::assertSame($later, $switched->switchedAt());
+        self::assertSame('token', self::storedMode());
+    }
+
+    public function testMinuteCoverageIncludesRetainedRowsBeforeTheWindow(): void
+    {
+        self::leftOff(self::A);
+        self::assertTrue(self::rung(self::NOW));
+        $from = self::NOW + PostbackAuthStore::SWITCH_DAYS * 86400;
+        $cutoff = $from - PostbackAuthStore::HOLD_WINDOW_DAYS * 86400;
+        // The retained prefix of the first minute reached the log's limit.
+        self::retained('token', $cutoff - 30, InboundLog::UNBACKED_PER_MINUTE, false);
+        $held = self::store()->requirement(self::A, $from);
+        self::assertSame(PostbackAuthMode::OFF, $held->mode);
+        self::assertTrue($held->switchHeld($from));
+        self::assertSame('off', self::storedMode());
+        self::assertSame([$from, null], self::schedule(self::A));
+
+        $later = $from + PostbackAuthStore::RECHECK_SECONDS;
+        $switched = self::store()->requirement(self::A, $later);
+        self::assertSame(PostbackAuthMode::TOKEN, $switched->mode);
+        self::assertSame($later, $switched->switchedAt());
+        self::assertSame('token', self::storedMode());
+    }
+
+    public function testASaturatedMinuteThatEndedBeforeTheWindowDoesNotHoldTheSwitch(): void
+    {
+        self::leftOff(self::A);
+        self::assertTrue(self::rung(self::NOW));
+        $from = self::NOW + PostbackAuthStore::SWITCH_DAYS * 86400;
+        $cutoff = $from - PostbackAuthStore::HOLD_WINDOW_DAYS * 86400;
+        self::retained('token', $cutoff - 60, InboundLog::UNBACKED_PER_MINUTE, false);
+
+        $switched = self::store()->requirement(self::A, $from);
+        self::assertSame(PostbackAuthMode::TOKEN, $switched->mode);
+        self::assertSame($from, $switched->switchedAt());
+        self::assertSame('token', self::storedMode());
+    }
+
+    public function testDueSwitchReadsNewEvidenceOutsideTheCallersSnapshot(): void
+    {
+        self::leftOff(self::A);
+        self::assertTrue(self::rung(self::NOW));
+        $now = self::NOW + PostbackAuthStore::SWITCH_DAYS * 86400;
+        $user = self::A;
+        $received = $now - 120;
+        $other = new \mysqli(
+            (string) getenv('P202_TEST_DB_HOST'),
+            (string) (getenv('P202_TEST_DB_USER') ?: 'root'),
+            (string) (getenv('P202_TEST_DB_PASS') ?: ''),
+            (string) (getenv('P202_TEST_DB_NAME') ?: 'prosper202'),
+            (int) (getenv('P202_TEST_DB_PORT') ?: 3306)
+        );
+        try {
+            self::q('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+            $conn = new Connection(self::$db);
+            $conn->transaction(static function () use ($conn, $other, $user, $now, $received): void {
+                $sql = "SELECT COUNT(*) FROM 202_inbound_log WHERE user_id = $user";
+                self::assertSame(0, (int) self::$db->query($sql)->fetch_row()[0]);
+                self::assertTrue($other->query('INSERT INTO 202_inbound_log'
+                    . ' (user_id, received_at, endpoint, method, http_status, outcome, accepted, fields, auth)'
+                    . " VALUES ($user, $received, 'gpb', 'GET', 200, 'duplicate', 0, '[]', '')"));
+                self::assertSame(0, (int) self::$db->query($sql)->fetch_row()[0], 'the caller still has its original snapshot');
+
+                $held = (new PostbackAuthStore($conn))->requirement($user, $now);
+                self::assertTrue($held->switchHeld($now));
+                self::assertSame(PostbackAuthMode::OFF, $held->mode);
+            });
+            self::assertSame('off', self::storedMode());
+            self::assertSame([$now, null], self::schedule(self::A));
+        } finally {
+            $other->close();
+        }
+    }
+
     public function testRequestsRefusedAfterTheSwitchDoNotUndoIt(): void
     {
         self::leftOff(self::A);
@@ -397,11 +497,21 @@ final class PostbackTokenSwitchIntegrationTest extends TestCase
     /** $count recorded (backed) postbacks of account A at $at, presenting $auth. */
     private static function recorded(string $auth, int $at, int $count): void
     {
+        self::retained($auth, $at, $count, true);
+    }
+
+    private static function retained(string $auth, int $at, int $count, bool $backed, int $spacing = 0): void
+    {
         $auth = self::$db->real_escape_string($auth);
-        $row = '(' . self::A . ", $at, 'gpb', 'GET', 200, 'recorded', 1, '[]', '$auth')";
+        $accepted = $backed ? 1 : 0;
+        $outcome = $backed ? 'recorded' : 'duplicate';
+        $rows = [];
+        for ($i = 0; $i < $count; $i++) {
+            $time = $at + $i * $spacing;
+            $rows[] = '(' . self::A . ", $time, 'gpb', 'GET', 200, '$outcome', $accepted, '[]', '$auth')";
+        }
         self::q('INSERT INTO 202_inbound_log (user_id, received_at, endpoint, method,'
-            . ' http_status, outcome, accepted, fields, auth) VALUES '
-            . implode(', ', array_fill(0, $count, $row)));
+            . ' http_status, outcome, accepted, fields, auth) VALUES ' . implode(', ', $rows));
     }
 
     /** The 1.9.81 rung's step, on the scratch database (_upgrade_query() reads the global $db). */

@@ -32,6 +32,8 @@ final class InboundLog
     public const KEEP_UNATTRIBUTED = 1000;
     /** Unattributed or refused requests logged per account a minute; the rest are not logged. */
     public const UNBACKED_PER_MINUTE = 60;
+    private const RETENTION_BUCKETS = 'SELECT accepted, COUNT(*) AS kept, MIN(received_at) AS oldest FROM '
+        . TableRegistry::INBOUND_LOG . ' WHERE user_id = ? GROUP BY accepted';
     /** How long one prune may run before it leaves the rest to the next hour. */
     public const PRUNE_SECONDS = 30.0;
     public const DEFAULT_LIMIT = 50;
@@ -155,6 +157,58 @@ final class InboundLog
         return ['conversions' => (int) $row['n'], 'complete' => $this->keptEveryUnbacked($conn, $userId, $from, $to)];
     }
 
+    /** The first second in the window that retention can still cover. */
+    public static function retainedSince(Connection $conn, int $userId, int $from): int
+    {
+        return self::retentionStart(self::retentionBuckets($conn, $userId), $from);
+    }
+
+    /**
+     * Whether retention and the cap allow this inclusive window to support an
+     * authentication mode change. Called on the primary inside the switch
+     * transaction so an existing transaction snapshot cannot hide newer rows.
+     */
+    public static function completeForAuthSwitch(Connection $conn, int $userId, int $from, int $to): bool
+    {
+        $buckets = self::retentionBuckets($conn, $userId, current: true);
+        if (self::retentionStart($buckets, $from) > $from) {
+            return false;
+        }
+        foreach ($buckets as $bucket) {
+            if ((int) $bucket['accepted'] === 0 && (int) $bucket['kept'] >= self::UNBACKED_PER_MINUTE) {
+                return !self::capMayHaveDroppedRows($conn, $userId, $from, $to, current: true);
+            }
+        }
+
+        return true;
+    }
+
+    /** @return list<array<string, mixed>> */
+    private static function retentionBuckets(Connection $conn, int $userId, bool $current = false): array
+    {
+        $stmt = $current
+            ? $conn->prepareWrite(self::RETENTION_BUCKETS . ' LOCK IN SHARE MODE')
+            : $conn->prepareRead(self::RETENTION_BUCKETS);
+        $conn->bind($stmt, 'i', [$userId]);
+
+        return $conn->fetchAll($stmt);
+    }
+
+    /** @param list<array<string, mixed>> $buckets */
+    private static function retentionStart(array $buckets, int $from): int
+    {
+        foreach ($buckets as $bucket) {
+            $cap = (int) $bucket['accepted'] === 1 ? self::KEEP_PER_ACCOUNT : self::KEEP_REFUSED;
+            if ((int) $bucket['kept'] >= $cap) {
+                // Pruning is by inbound_id. A removed row can share the
+                // oldest survivor's second, so coverage starts after it.
+                $from = max($from, (int) $bucket['oldest'] + 1);
+            }
+        }
+
+        return $from;
+    }
+
     /** Whether neither the prune nor the per-minute cap can have dropped an unbacked row from $from to $to. */
     private function keptEveryUnbacked(Connection $conn, int $userId, ?int $from, ?int $to): bool
     {
@@ -173,26 +227,31 @@ final class InboundLog
             return false;
         }
 
-        // The cap refused a row whenever the UNBACKED_PER_MINUTE before it
-        // arrived within 60 seconds: look for such a run among the rows that
-        // could have refused one in the window.
-        $times = $conn->prepareRead(
-            'SELECT received_at FROM ' . TableRegistry::INBOUND_LOG
-            . ' WHERE user_id = ? AND accepted = 0 AND received_at >= ? AND received_at <= ? ORDER BY inbound_id'
-        );
-        $conn->bind($times, 'iii', [$userId, $from === null ? 0 : max(0, $from - 60), $to ?? PHP_INT_MAX]);
+        return (int) $kept['n'] < self::UNBACKED_PER_MINUTE || !self::capMayHaveDroppedRows($conn, $userId, $from, $to);
+    }
+
+    /**
+     * A saturated minute can extend into the window. The writer counts only
+     * a row strictly newer than 60 seconds ago, so use the previous 59 seconds.
+     */
+    private static function capMayHaveDroppedRows(Connection $conn, int $userId, ?int $from, ?int $to, bool $current = false): bool
+    {
+        $sql = 'SELECT received_at FROM ' . TableRegistry::INBOUND_LOG
+            . ' WHERE user_id = ? AND accepted = 0 AND received_at >= ? AND received_at <= ? ORDER BY inbound_id';
+        $times = $current ? $conn->prepareWrite($sql . ' LOCK IN SHARE MODE') : $conn->prepareRead($sql);
+        $conn->bind($times, 'iii', [$userId, $from === null ? 0 : max(0, $from - 59), $to ?? PHP_INT_MAX]);
         $run = [];
         foreach ($conn->fetchAll($times) as $r) {
             $run[] = (int) $r['received_at'];
             if (count($run) > self::UNBACKED_PER_MINUTE) {
                 array_shift($run);
             }
-            if (count($run) === self::UNBACKED_PER_MINUTE && $run[count($run) - 1] - $run[0] <= 60) {
-                return false;
+            if (count($run) === self::UNBACKED_PER_MINUTE && $run[count($run) - 1] - $run[0] < 60) {
+                return true;
             }
         }
 
-        return true;
+        return false;
     }
 
     /** UNBACKED_PER_MINUTE of the account's unbacked rows (accepted = 0) arrived in the last minute. */

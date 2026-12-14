@@ -6,6 +6,7 @@ namespace Prosper202\Conversion\PostbackAuth;
 
 use Prosper202\Database\Connection;
 use Prosper202\Database\Schema\TableRegistry;
+use Prosper202\InboundLog\InboundLog;
 use Prosper202\OfflineConversion\StoredRow;
 
 /**
@@ -407,7 +408,7 @@ final class PostbackAuthStore
             return $row;
         }
 
-        if ($this->shouldHoldSwitch($userId, $now - self::HOLD_WINDOW_DAYS * 86400)) {
+        if ($this->shouldHoldSwitch($userId, $now - self::HOLD_WINDOW_DAYS * 86400, $now)) {
             $stmt = $this->conn->prepareWrite('UPDATE `' . TableRegistry::POSTBACK_AUTH . '` SET switch_checked_at = ? WHERE user_id = ?');
             $this->conn->bind($stmt, 'ii', [$now, $userId]);
         } else {
@@ -431,20 +432,19 @@ final class PostbackAuthStore
      * The log stores an empty classification when verification could not be
      * completed. Like missing rows, that cannot show the sender is ready.
      */
-    private function shouldHoldSwitch(int $userId, int $since): bool
+    private function shouldHoldSwitch(int $userId, int $since, int $now): bool
     {
         $stmt = $this->conn->prepareWrite(
-            'SELECT 1 FROM `' . TableRegistry::INBOUND_LOG . "` WHERE user_id = ? AND received_at >= ? AND auth NOT IN ('token', 'signed')"
-            . " AND endpoint IN ('" . implode("', '", \Prosper202\InboundLog\InboundLog::POSTBACK_ENDPOINTS) . "') LIMIT 1"
+            'SELECT 1 FROM `' . TableRegistry::INBOUND_LOG . "` WHERE user_id = ? AND received_at >= ? AND received_at <= ?"
+            . " AND auth NOT IN ('token', 'signed')"
+            . " AND endpoint IN ('" . implode("', '", InboundLog::POSTBACK_ENDPOINTS) . "') LIMIT 1 LOCK IN SHARE MODE"
         );
-        $this->conn->bind($stmt, 'ii', [$userId, $since]);
+        $this->conn->bind($stmt, 'iii', [$userId, $since, $now]);
         if ($this->conn->fetchOne($stmt) !== null) {
             return true;
         }
-        $buckets = $this->conn->prepareWrite(PostbackAuthReadiness::COVERAGE_SQL);
-        $this->conn->bind($buckets, 'i', [$userId]);
 
-        return PostbackAuthReadiness::coverageOf($this->conn->fetchAll($buckets), $since) > $since;
+        return !InboundLog::completeForAuthSwitch($this->conn, $userId, $since, $now);
     }
 
     /** @param array<string, mixed> $row */

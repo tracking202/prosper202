@@ -376,8 +376,8 @@ On that date the switch takes effect if the Inbound Log covers the last 7
 days and every postback and pixel in that window had a verified token or
 signature. A missing, invalid or unread credential keeps the account at
 `off`. Home shows the hold, and the next check is at least an hour later.
-An account so busy that its Inbound Log holds less than 7 days also stays
-on hold. You can require the token yourself once your senders carry it. Once
+The switch also waits if retention or the Inbound Log's per-minute limit
+may have left gaps in that week. You can require the token yourself once your senders carry it. Once
 it takes effect the account is in `token` mode for good (requests refused
 afterwards do not undo it), `token_required_from` becomes the moment it did,
 a request with neither the token nor a signature is refused, and its Inbound
