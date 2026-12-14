@@ -753,7 +753,17 @@ func TestMCPInstallAndUninstallAnswerLikeAnyCommand(t *testing.T) {
 
 func TestMCPInstallAcceptsAServerThatPredatesThePrincipal(t *testing.T) {
 	f := newMCPInstallFixture(t)
-	old := httptest.NewServer(withCapabilities(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(404) }))
+	old := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/versions":
+			fmt.Fprint(w, `{"data":{"current":"v3","supported":["v3"]}}`)
+		case "/api/v3/capabilities":
+			fmt.Fprint(w, `{"data":{"features":{"staged_writes":true}}}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
 	defer old.Close()
 	writeTestConfigWithProfiles(t, f.home, "main", map[string]map[string]interface{}{
 		"main": {"url": old.URL, "api_key": "key-main-0001"},
