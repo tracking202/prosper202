@@ -411,6 +411,53 @@ func prepareBoundSync(entity string, sources, targets []map[string]interface{}, 
 	return index, nil
 }
 
+// Records and foreign keys are matched by name, and a name two rows share
+// resolves to whichever comes first, so a bound sync refuses such a name in a
+// selected entity or any parent it references before anything is written.
+func refuseAmbiguousBoundKeys(entities []string, sourceData, targetData map[string][]map[string]interface{}, src, dst entityLookups) error {
+	checked := map[string]bool{}
+	pending := append([]string(nil), entities...)
+	for len(pending) > 0 {
+		entity := pending[0]
+		pending = pending[1:]
+		if checked[entity] {
+			continue
+		}
+		checked[entity] = true
+		for _, parent := range syncFKDependencies[entity] {
+			pending = append(pending, parent)
+		}
+		count := func(rows []map[string]interface{}, lookups entityLookups) map[string]int {
+			seen := map[string]int{}
+			for _, row := range rows {
+				if key := naturalKeyForEntity(entity, row, lookups); key != "" {
+					seen[key]++
+				}
+			}
+			return seen
+		}
+		sourceKeys, targetKeys := count(sourceData[entity], src), count(targetData[entity], dst)
+		keys := make([]string, 0, len(sourceKeys))
+		for key := range sourceKeys {
+			keys = append(keys, key)
+		}
+		sort.Strings(keys)
+		for _, key := range keys {
+			side := ""
+			if sourceKeys[key] > 1 {
+				side = "source"
+			} else if targetKeys[key] > 1 {
+				side = "destination"
+			}
+			if side != "" {
+				return validationError("task-bound sync cannot match %s[%s]: %d records on the %s share that name", entity, key, max(sourceKeys[key], targetKeys[key]), side).
+					WithHint("Rename all but one of them so each name is unique on both installs, then run the sync again; nothing was written.")
+			}
+		}
+	}
+	return nil
+}
+
 // otherBoundOwner names a source other than sourceID that targetID is, or is
 // now being, mapped to, or "" when targetID is free for sourceID.
 func otherBoundOwner(entity, sourceID, targetID string, manifest *syncstate.Manifest, idMap *syncdata.IDMapping) string {
@@ -482,6 +529,11 @@ func runSyncProfiles(entities []string, sourceClient, targetClient *api.Client, 
 
 	sourceLookups := buildEntityLookups(sourceData)
 	targetLookups := buildEntityLookups(targetData)
+	if bound {
+		if err := refuseAmbiguousBoundKeys(entities, sourceData, targetData, sourceLookups, targetLookups); err != nil {
+			return nil, err
+		}
+	}
 
 	idMap := syncdata.NewIDMapping()
 	sourceNames := map[string]map[string]string{}

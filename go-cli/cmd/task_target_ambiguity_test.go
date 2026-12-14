@@ -1,0 +1,88 @@
+package cmd
+
+import (
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+func ambiguityFixture(t *testing.T, campaigns, pages string) *httptest.Server {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			t.Errorf("unexpected write %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		switch r.URL.Path {
+		case "/api/versions":
+			fmt.Fprint(w, `{"data":{"preferred":"v3","supported":["v3"]}}`)
+		case "/api/v3/capabilities":
+			fmt.Fprintf(w, `{"data":{"principal":{"user_id":1,"target_id":"%s"}}}`, fixtureTargetID)
+		case "/api/v3/campaigns":
+			fmt.Fprintf(w, `{"data":%s}`, campaigns)
+		case "/api/v3/landing-pages":
+			fmt.Fprintf(w, `{"data":%s}`, pages)
+		default:
+			fmt.Fprint(w, `{"data":[]}`)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+// Names are not unique, so a bound sync refuses a name two rows share in the
+// selected entity or a parent it references, on either side, before writing.
+func TestTaskTargetSyncRefusesAmbiguousNames(t *testing.T) {
+	two := `[{"aff_campaign_id":%d,"aff_campaign_name":"Spring"},{"aff_campaign_id":%d,"aff_campaign_name":"Spring"}]`
+	one := `[{"aff_campaign_id":11,"aff_campaign_name":"Spring"}]`
+	twoPages := `[{"landing_page_id":1,"aff_campaign_id":11,"landing_page_url":"https://a.example.com/"},{"landing_page_id":2,"aff_campaign_id":12,"landing_page_url":"https://b.example.com/"}]`
+	onePage := `[{"landing_page_id":1,"aff_campaign_id":11,"landing_page_url":"https://a.example.com/"}]`
+	cases := []struct {
+		name, entity, side                      string
+		sourceCampaigns, targetCampaigns, pages string
+		args                                    []string
+	}{
+		{"source parents in id order", "landing-pages", "source", fmt.Sprintf(two, 11, 12), fmt.Sprintf(two, 51, 52), twoPages, nil},
+		{"source parents in reverse order", "landing-pages", "source", fmt.Sprintf(two, 12, 11), fmt.Sprintf(two, 52, 51), twoPages, nil},
+		{"destination parents only", "landing-pages", "destination", one, fmt.Sprintf(two, 51, 52), onePage, nil},
+		{"destination parents in reverse order", "landing-pages", "destination", one, fmt.Sprintf(two, 52, 51), onePage, nil},
+		{"preview", "landing-pages", "destination", one, fmt.Sprintf(two, 51, 52), onePage, []string{"--dry-run"}},
+		{"re-sync", "", "destination", one, fmt.Sprintf(two, 51, 52), onePage, nil},
+		{"forced update of the parent", "campaigns", "destination", one, fmt.Sprintf(two, 51, 52), `[]`, []string{"--force-update"}},
+		{"skip-errors over all", "all", "source", fmt.Sprintf(two, 11, 12), one, twoPages, []string{"--skip-errors"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Cleanup(resetCommandState)
+			src := ambiguityFixture(t, tc.sourceCampaigns, tc.pages)
+			dst := ambiguityFixture(t, tc.targetCampaigns, `[]`)
+			syncProfiles(t, src.URL, dst.URL)
+			pinFixture(t, dst.URL)
+			args := []string{"re-sync", "--from", "source", "--to", "target"}
+			if tc.entity != "" {
+				args = append([]string{"sync", tc.entity}, args[1:]...)
+			}
+			args = append(args, tc.args...)
+			_, _, err := executeCommand(args...)
+			want := "campaigns[Spring]: 2 records on the " + tc.side
+			if err == nil || !strings.Contains(err.Error(), want) {
+				t.Fatalf("want a refusal containing %q, got %v", want, err)
+			}
+		})
+	}
+}
+
+// A name shared only by destination rows the source does not name is a match
+// nobody makes, so it does not stop a bound sync.
+func TestTaskTargetSyncIgnoresDuplicatesTheSourceDoesNotName(t *testing.T) {
+	t.Cleanup(resetCommandState)
+	src := ambiguityFixture(t, `[{"aff_campaign_id":11,"aff_campaign_name":"Summer"}]`, `[]`)
+	dst := ambiguityFixture(t, `[{"aff_campaign_id":51,"aff_campaign_name":"Spring"},{"aff_campaign_id":52,"aff_campaign_name":"Spring"},{"aff_campaign_id":53,"aff_campaign_name":"Summer"}]`, `[]`)
+	syncProfiles(t, src.URL, dst.URL)
+	pinFixture(t, dst.URL)
+	if _, _, err := executeCommand("sync", "campaigns", "--from", "source", "--to", "target", "--dry-run"); err != nil {
+		t.Fatalf("want the preview to run, got %v", err)
+	}
+}
