@@ -9,6 +9,7 @@ use Prosper202\Conversion\Ledger\MysqlConversionLedger;
 use Prosper202\Conversion\MysqlConversionRepository;
 use Prosper202\Database\Connection;
 use Prosper202\Goals\GoalSubject;
+use Prosper202\Notifications\NotificationOutbox;
 
 /**
  * Delete clicks the account names, such as its own test clicks, together
@@ -176,6 +177,7 @@ final class ClickDeletion
     private function previewCounts(int $userId, array $ids): array
     {
         $clicks = [];
+        $leadIds = [];
         $totals = array_fill_keys([
             'clicks', 'visits', 'conversions', 'revenue_events_voided', 'goal_outcomes', 'goal_outcomes_live',
             'goal_events', 'goal_progress', 'goal_subjects', 'purlink_goal_subjects',
@@ -197,6 +199,9 @@ final class ClickDeletion
         $this->conn->bind($stmt, 'i' . $idTypes, [$userId, ...$ids]);
         foreach ($this->conn->fetchAll($stmt) as $row) {
             $clickId = (int) $row['click_id'];
+            if ((int) $row['click_lead'] === 1) {
+                $leadIds[$clickId] = $clickId;
+            }
             $visits = ($clicks[$clickId]['visits'] ?? 0) + 1;
             $clicks[$clickId] = [
                 'click_id' => $clickId,
@@ -229,24 +234,12 @@ final class ClickDeletion
             }
         }
 
-        // A postback not yet tried is cancelled; one that may have reached
-        // its destination gets a retraction there (NotificationOutbox::onReplaced()).
-        foreach (array_chunk($convIds, 500) as $chunk) {
-            $stmt = $this->conn->prepareWrite(
-                "SELECT status, attempts FROM 202_notification_pending
-                 WHERE user_id = ? AND kind = 'reached' AND conv_id " . self::in($chunk)
-            );
-            $this->conn->bind($stmt, 'i' . str_repeat('i', count($chunk)), [$userId, ...$chunk]);
-            foreach ($this->conn->fetchAll($stmt) as $row) {
-                $status = (string) $row['status'];
-                $attempts = (int) $row['attempts'];
-                if ($status === 'pending' && $attempts === 0) {
-                    $totals['postbacks_unsent_cancelled']++;
-                } elseif ($status !== 'cancelled' && !($status === 'withheld' && $attempts === 0)) {
-                    $totals['postbacks_may_have_been_sent']++;
-                }
-            }
+        // Clearing an unmanaged lead records and deletes its carried value in a baseline row.
+        foreach ((new MysqlConversionLedger($this->conn))->leadsMissingLegacyBaseline(array_values($leadIds)) as $clickId) {
+            $clicks[$clickId]['conversions']++;
+            $totals['conversions']++;
         }
+        $totals = array_replace($totals, (new NotificationOutbox($this->conn))->previewRetirements($userId, $convIds));
 
         foreach ($this->subjectsOf($userId, $ids, false) as [$type, $subjectId, $clickId]) {
             if ($type === GoalSubject::PURLINK) {

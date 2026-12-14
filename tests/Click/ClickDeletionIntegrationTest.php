@@ -268,6 +268,41 @@ final class ClickDeletionIntegrationTest extends TestCase
         self::assertSame(['clicks_deleted' => 0, 'already_gone' => 1], array_intersect_key($again, ['clicks_deleted' => 1, 'already_gone' => 1]));
     }
 
+    public function testPreviewCountsTheCarriedLeadAndNotificationsThatDeletionWouldChange(): void
+    {
+        self::click(100, 7);
+        self::click(101, 7);
+        self::fixture('UPDATE 202_clicks SET click_lead = 1 WHERE click_id = 101');
+        $convId = (int) self::record(100, 'corrected-order')['convId'];
+        foreach ([
+            [120, 'reached', 'cancelled', 0, 0],
+            [120, 'correction', 'sent', 1, 0],
+            [120, 'correction', 'sent', 1, 1],
+            [121, 'reached', 'sent', 1, 0],
+            [121, 'retraction', 'sent', 1, 0],
+            [122, 'reached', 'pending', 0, 0],
+        ] as [$pixel, $kind, $status, $attempts, $generation]) {
+            self::fixture("INSERT INTO 202_notification_pending SET user_id = 1, conv_id = $convId, pixel_id = $pixel,
+                kind = '$kind', status = '$status', attempts = $attempts, generation = $generation,
+                url = 'https://example.test/postback', next_attempt_at = 1, created_at = 1");
+        }
+
+        $preview = self::deletion()->preview(1, [100, 101]);
+        self::assertSame([1, 1], array_column($preview['clicks'], 'conversions'));
+        self::assertSame(2, $preview['totals']['conversions']);
+        self::assertSame(1, $preview['totals']['postbacks_may_have_been_sent']);
+        self::assertSame(1, $preview['totals']['postbacks_unsent_cancelled']);
+        self::assertSame(0, self::n('SELECT COUNT(*) FROM 202_conversion_logs WHERE click_id = 101'));
+        self::assertSame(6, self::n('SELECT COUNT(*) FROM 202_notification_pending'));
+
+        $done = self::deletion()->delete(1, [100, 101]);
+        self::assertSame(2, $done['conversions']);
+        self::assertSame(1, self::n("SELECT COUNT(*) FROM 202_conversion_logs WHERE click_id = 101 AND source = 'legacy_baseline' AND deleted = 1"));
+        self::assertSame(1, self::n("SELECT COUNT(*) FROM 202_notification_pending WHERE pixel_id = 120 AND kind = 'retraction'"));
+        self::assertSame(1, self::n("SELECT COUNT(*) FROM 202_notification_pending WHERE pixel_id = 121 AND kind = 'retraction'"));
+        self::assertSame(1, self::n("SELECT COUNT(*) FROM 202_notification_pending WHERE pixel_id = 122 AND kind = 'reached' AND status = 'cancelled'"));
+    }
+
     public function testAnotherAccountsClickIsNeverDeletedAndAClickWithAnInstallIsRefusedWhole(): void
     {
         self::click(200, 9, 2);

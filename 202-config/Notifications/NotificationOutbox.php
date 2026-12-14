@@ -200,27 +200,13 @@ final class NotificationOutbox implements OutcomeNotificationSink
             return;
         }
         $now = $this->now();
-        /** @var array<string, array{0: int, 1: int}> $announced (pixel, destination) pairs that heard the outcome */
-        $announced = [];
-        foreach ($old as $row) {
-            $at = [(int) $row['pixel_id'], (int) $row['destination']];
-            $status = (string) $row['status'];
-            if ((string) $row['kind'] === self::KIND_CORRECTION) {
-                $announced[$at[0] . ':' . $at[1]] = $at;
-                continue;
-            }
-            if ($status === 'pending' && (int) $row['attempts'] === 0) {
-                $this->setStatus((int) $row['notification_id'], 'cancelled',
-                    $newConvId !== null ? 'the outcome was replaced by conversion ' . $newConvId . ' before this was sent' : 'the outcome was retired before this was sent');
-                continue;
-            }
-            // Sent, failed, or pending after an attempt: each may have
-            // reached the network. A cancelled reached is announced only if
-            // a correction says so (above); a withheld one never went out
-            // unless an attempt before the refusal did.
-            if ($status !== 'cancelled' && !($status === 'withheld' && (int) $row['attempts'] === 0)) {
-                $announced[$at[0] . ':' . $at[1]] = $at;
-            }
+        [$unsent, $announced] = self::retirementReachedState($old);
+        foreach ($unsent as $notificationId) {
+            $this->setStatus(
+                $notificationId,
+                'cancelled',
+                $newConvId !== null ? 'the outcome was replaced by conversion ' . $newConvId . ' before this was sent' : 'the outcome was retired before this was sent'
+            );
         }
 
         // A row retired twice with nothing in its place — an operator's
@@ -266,6 +252,66 @@ final class NotificationOutbox implements OutcomeNotificationSink
     }
 
     /**
+     * Count pending cancellations and new retractions without writing to the outbox.
+     *
+     * @param list<int> $convIds
+     * @return array{postbacks_unsent_cancelled: int, postbacks_may_have_been_sent: int}
+     */
+    public function previewRetirements(int $userId, array $convIds): array
+    {
+        $counts = ['postbacks_unsent_cancelled' => 0, 'postbacks_may_have_been_sent' => 0];
+        foreach (array_chunk($convIds, 500) as $ids) {
+            $placeholders = implode(',', array_fill(0, count($ids), '?'));
+            $stmt = $this->conn->prepareWrite(
+                "SELECT notification_id, conv_id, pixel_id, destination, kind, status, attempts
+                 FROM 202_notification_pending
+                 WHERE user_id = ? AND conv_id IN ($placeholders) AND kind IN ('reached', 'correction', 'retraction')
+                 ORDER BY conv_id, notification_id"
+            );
+            $this->conn->bind($stmt, 'i' . str_repeat('i', count($ids)), [$userId, ...$ids]);
+            $byConversion = [];
+            foreach ($this->conn->fetchAll($stmt) as $row) {
+                $byConversion[(int) $row['conv_id']][] = $row;
+            }
+            foreach ($byConversion as $rows) {
+                [$unsent, $announced] = self::retirementReachedState($rows);
+                $counts['postbacks_unsent_cancelled'] += count($unsent);
+                $counts['postbacks_may_have_been_sent'] += count(array_diff_key($announced, self::standingRetractions($rows)));
+            }
+        }
+
+        return $counts;
+    }
+
+    /**
+     * Divide reached rows into unsent notifications and destinations that may have heard the outcome.
+     * A correction also proves the destination heard an earlier version.
+     *
+     * @param list<array<string, mixed>> $rows
+     * @return array{list<int>, array<string, array{int, int}>}
+     */
+    private static function retirementReachedState(array $rows): array
+    {
+        $unsent = [];
+        $announced = [];
+        foreach ($rows as $row) {
+            $kind = (string) $row['kind'];
+            $status = (string) $row['status'];
+            $attempts = (int) $row['attempts'];
+            $at = [(int) $row['pixel_id'], (int) $row['destination']];
+            if ($kind === self::KIND_CORRECTION) {
+                $announced[$at[0] . ':' . $at[1]] = $at;
+            } elseif ($kind === self::KIND_REACHED && $status === 'pending' && $attempts === 0) {
+                $unsent[] = (int) $row['notification_id'];
+            } elseif ($kind === self::KIND_REACHED && $status !== 'cancelled' && !($status === 'withheld' && $attempts === 0)) {
+                $announced[$at[0] . ':' . $at[1]] = $at;
+            }
+        }
+
+        return [$unsent, $announced];
+    }
+
+    /**
      * The destinations ('pixel:destination') where a retraction of $convId
      * stands: the latest retraction there is not cancelled and no
      * correction was recorded after it. Read under the caller's lock.
@@ -279,10 +325,24 @@ final class NotificationOutbox implements OutcomeNotificationSink
              WHERE conv_id = ? AND kind IN ('retraction', 'correction') ORDER BY notification_id FOR UPDATE"
         );
         $this->conn->bind($stmt, 'i', [$convId]);
+
+        return self::standingRetractions($this->conn->fetchAll($stmt));
+    }
+
+    /**
+     * @param list<array<string, mixed>> $rows Rows in notification ID order for one conversion.
+     * @return array<string, true>
+     */
+    private static function standingRetractions(array $rows): array
+    {
         $open = [];
-        foreach ($this->conn->fetchAll($stmt) as $row) {
+        foreach ($rows as $row) {
+            $kind = (string) $row['kind'];
+            if ($kind === self::KIND_REACHED) {
+                continue;
+            }
             $key = (int) $row['pixel_id'] . ':' . (int) $row['destination'];
-            if ((string) $row['kind'] === self::KIND_RETRACTION && (string) $row['status'] !== 'cancelled') {
+            if ($kind === self::KIND_RETRACTION && (string) $row['status'] !== 'cancelled') {
                 $open[$key] = true;
             } else {
                 unset($open[$key]);
