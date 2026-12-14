@@ -1538,6 +1538,8 @@ final class ClickDeletionIntegrationTest extends TestCase
         yield 'rejected after deletion cancels the claim' => [true, null, false, 'original'];
         yield 'first lookup failed before deletion and the retry was never attempted' => [false, 'lookup', false, 'original', false];
         yield 'rejected after an earlier lookup failure' => [false, 'lookup', false, 'original'];
+        yield 'curl setup failed before deletion and the retry was never attempted' => [false, 'setup', false, 'original', false];
+        yield 'rejected after an earlier curl setup failure' => [false, 'setup', false, 'original'];
         yield 'rejected after an earlier uncertain send' => [false, 'timeout', false, 'replacement'];
         yield 'rejected after a retraction drained at lease expiry' => [true, null, true, 'original'];
     }
@@ -1573,15 +1575,24 @@ final class ClickDeletionIntegrationTest extends TestCase
                 new WebhookGuard(static fn (string $host): array => [], ''),
                 static fn (array $options): array => throw new \LogicException('A failed lookup must stop before transport'),
             );
+            $setupFailure = new PostbackSender(
+                new WebhookGuard(static fn (string $host): array => ['93.184.216.34'], ''),
+                static fn (array $options): array => PostbackSender::curlTransport([CURLOPT_CONNECTTIMEOUT => -1]),
+            );
             $worker = new NotificationOutbox($conn, $now, static function (string $url) use (
-                &$calls, &$clock, &$correctionAttempts, $conn, $deletion, $deleteDuringSend, $firstFailure, $lookupFailure,
+                &$calls, &$clock, &$correctionAttempts, $conn, $deletion, $deleteDuringSend, $firstFailure,
+                $lookupFailure, $setupFailure,
                 $expireBeforeRejection, $replacement, $retractor
             ): bool|PostbackResult {
                 self::assertFalse($conn->inTransaction());
                 $calls[] = $url;
                 if ($url === 'https://network.test/update?kind=correction&tx=replacement') {
                     if (++$correctionAttempts === 1 && $firstFailure !== null) {
-                        return $firstFailure === 'lookup' ? $lookupFailure->send($url) : false;
+                        return match ($firstFailure) {
+                            'lookup' => $lookupFailure->send($url),
+                            'setup' => $setupFailure->send($url),
+                            default => false,
+                        };
                     }
                     if ($deleteDuringSend) {
                         self::assertSame(1, $deletion->delete(1, [100])['clicks_deleted']);

@@ -174,6 +174,27 @@ PHP;
         self::assertCount(1, $calls);
     }
 
+    public function testACurlSetupFailureNeverDispatches(): void
+    {
+        $answer = PostbackSender::curlTransport([CURLOPT_CONNECTTIMEOUT => -1]);
+        self::assertSame(0, $answer['status']);
+        self::assertTrue($answer['not_dispatched']);
+        self::assertStringContainsString('CURLOPT_CONNECTTIMEOUT', $answer['error'] ?? '');
+    }
+
+    public function testACurlSetupFailureAfterARedirectLeavesDeliveryUncertain(): void
+    {
+        $calls = [];
+        $result = self::sender(self::guard(['pb.network.example' => [self::PUBLIC]]), [
+            ['status' => 303, 'redirect_url' => 'https://pb.network.example/result'],
+            PostbackSender::curlTransport([CURLOPT_CONNECTTIMEOUT => -1]),
+        ], $calls)->send('https://pb.network.example/pb');
+
+        self::assertSame(PostbackResult::FAILED, $result->outcome);
+        self::assertFalse($result->definitiveNonDelivery);
+        self::assertCount(2, $calls);
+    }
+
     public function testEachAnswerIsReadAsBefore(): void
     {
         $guard = self::guard(['pb.network.example' => [self::PUBLIC]]);
