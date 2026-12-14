@@ -138,6 +138,16 @@ final class PostbackTokenSwitchIntegrationTest extends TestCase
         self::assertSame(PostbackAuthMode::OFF, self::store()->mode(self::A, self::NOW + 400 * 86400));
     }
 
+    public function testASeedWithIssuedCredentialsIsLeftOffWhenThePriorChoiceIsUnknown(): void
+    {
+        self::leftOff(self::A);
+        $issued = self::store()->ensureCredentials(self::A, self::NOW);
+        self::assertNotNull($issued->token);
+        self::assertTrue(self::rung(self::NOW + 60));
+        self::assertSame([null, null], self::schedule(self::A));
+        self::assertSame(PostbackAuthMode::OFF, self::store()->mode(self::A, self::NOW + 400 * 86400));
+    }
+
     // ── the switch ───────────────────────────────────────────────────────
 
     public function testOffUntilTheDateAndTheTokenRequiredFromIt(): void
@@ -161,10 +171,38 @@ final class PostbackTokenSwitchIntegrationTest extends TestCase
         self::assertSame('token_required_since_switch', $refusal->reason);
         self::assertStringContainsString(gmdate('M j, Y', $from), $refusal->message);
 
-        $settings = self::store()->ensureCredentials(self::A, $from + 1);
+        $settings = self::store()->settings(self::A, now: $from + 1);
         self::assertSame(PostbackAuthMode::TOKEN, $settings->mode, 'every reader sees the switch');
+        self::assertNotNull($settings->token, 'the switch provisions a token for a seed that never had one');
+        self::assertNotNull($settings->secret, 'the switch provisions the signing secret too');
         self::assertNull($gate->check(self::A, 'gpb', 'subid=1&p202_token=' . $settings->token, $from + 1),
             'the token is accepted after the switch');
+    }
+
+    public function testRollingBackTheCallersTransactionLeavesTheSwitchAndCredentialsUnchanged(): void
+    {
+        self::leftOff(self::A);
+        self::assertTrue(self::rung(self::NOW));
+        $from = self::NOW + PostbackAuthStore::SWITCH_DAYS * 86400;
+        $conn = new Connection(self::$db);
+        $store = new PostbackAuthStore($conn);
+        try {
+            $conn->transaction(static function () use ($store, $from): void {
+                $switched = $store->settings(self::A, now: $from);
+                self::assertSame(PostbackAuthMode::TOKEN, $switched->mode);
+                self::assertNotNull($switched->token);
+                throw new \RuntimeException("roll back the caller's transaction");
+            });
+            self::fail('the transaction was expected to roll back');
+        } catch (\RuntimeException $error) {
+            self::assertSame("roll back the caller's transaction", $error->getMessage());
+        }
+
+        $stored = $store->settings(self::A, now: $from - 1);
+        self::assertSame(PostbackAuthMode::OFF, $stored->mode);
+        self::assertSame($from, $stored->switchAhead());
+        self::assertNull($stored->token);
+        self::assertNull($stored->secret);
     }
 
     public function testTheSwitchIsHeldWhileSendersPostWithoutTheTokenAndTakesEffectOnceTheyStop(): void

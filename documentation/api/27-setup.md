@@ -364,11 +364,14 @@ again from Setup (they now carry the token), give them to your networks,
 then choose `token`. An account made after 1.9.80 starts at `token`. Choose
 `signed` only once every sender signs and no pixel is in use.
 
-**From 1.9.81, an account left at `off` is due to require the token 30 days
-after the upgrade.** The 1.9.81 upgrade sets the date for every account it
-finds at `off`; it is `token_required_from` in the answers below. Until then,
-Home and Account › API Integrations say the date and how many of the last 7
-days' postbacks and pixels came without the token, and list who sent them.
+**From 1.9.81, an account still on the original `off` setting from the
+1.9.80 upgrade is due to require the token in 30 days.** The upgrade dates
+only accounts with no credential history. Accounts at `off` with issued
+credentials stay there because 1.9.80 did not track whether their owners
+chose that mode. The date is `token_required_from` in the answers below.
+Until then, Home and Account › API Integrations show the date, how many
+postbacks and pixels came without the token in the last 7 days, and who
+sent them.
 On that date the switch takes effect if the Inbound Log covers the last 7
 days and every postback and pixel in that window had a verified token or
 signature. A missing, invalid or unread credential keeps the account at

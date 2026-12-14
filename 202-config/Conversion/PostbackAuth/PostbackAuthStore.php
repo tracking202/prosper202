@@ -358,48 +358,71 @@ final class PostbackAuthStore
 
     /**
      * $row after the switch was looked at, when it is due and has not been
-     * looked at in RECHECK_SECONDS: `token` stored when the Inbound Log holds
-     * the whole of the last HOLD_WINDOW_DAYS and all postbacks and pixels
-     * in it had verified credentials. A hold only updates switch_checked_at.
-     * A write that finds the row changed (an
-     * owner choosing meanwhile) changes nothing. A failed look leaves the
-     * account at off, as stored, and is logged: refusing every postback over
-     * a log that could not be read would lose them, and off is what it had.
+     * looked at in RECHECK_SECONDS. The row is read again under its lock
+     * so the owner can still choose a mode before the switch runs.
      *
      * @param array<string, mixed>|null $row
      * @return array<string, mixed>|null
      */
     private function switched(int $userId, ?array $row, int $now): ?array
     {
-        if ($row === null || StoredRow::text($row, 'auth_mode') !== PostbackAuthMode::OFF->value) {
-            return $row;
-        }
-        $from = self::switchOf($row);
-        $checked = self::checkedOf($row);
-        if ($from === null || $now < $from || ($checked !== null && $now - $checked < self::RECHECK_SECONDS && $checked >= $from)) {
+        if ($row === null || !self::switchIsDue($row, $now)) {
             return $row;
         }
         try {
-            $held = $this->shouldHoldSwitch($userId, $now - self::HOLD_WINDOW_DAYS * 86400);
-            $stmt = $this->conn->prepareWrite($held
-                ? 'UPDATE `' . TableRegistry::POSTBACK_AUTH . '` SET switch_checked_at = ?'
-                    . " WHERE user_id = ? AND auth_mode = 'off' AND token_required_from = ?"
-                : 'UPDATE `' . TableRegistry::POSTBACK_AUTH . "` SET auth_mode = 'token', token_required_from = ?,"
-                    . " switch_checked_at = ?, updated_at = ? WHERE user_id = ? AND auth_mode = 'off' AND token_required_from = ?");
-            if ($held) {
-                $this->conn->bind($stmt, 'iii', [$now, $userId, $from]);
-            } else {
-                $this->conn->bind($stmt, 'iiiii', [$now, $now, $now, $userId, $from]);
-            }
-            $this->conn->executeUpdate($stmt);
+            $check = fn (): ?array => $this->checkDueSwitch($userId, $now);
+
+            return $this->conn->inTransaction() ? $this->conn->withSavepoint($check) : $this->conn->transaction($check);
         } catch (\Throwable $error) {
+            if ($this->conn->rollbackFailed()
+                || ($this->conn->inTransaction() && ($this->conn->isRollbackOnly() || Connection::isRetryableLockError($error)))) {
+                throw $error;
+            }
             error_log('Postback authentication: the switch to the token for account ' . $userId
                 . ' could not be checked; it stays at off for now: ' . $error->getMessage());
 
             return $row;
         }
+    }
 
-        return $this->row($userId, false);
+    /** @param array<string, mixed> $row */
+    private static function switchIsDue(array $row, int $now): bool
+    {
+        if (StoredRow::text($row, 'auth_mode') !== PostbackAuthMode::OFF->value) {
+            return false;
+        }
+
+        $from = self::switchOf($row);
+        $checked = self::checkedOf($row);
+
+        return $from !== null && $now >= $from
+            && ($checked === null || $checked < $from || $now - $checked >= self::RECHECK_SECONDS);
+    }
+
+    /** @return array<string, mixed>|null */
+    private function checkDueSwitch(int $userId, int $now): ?array
+    {
+        $row = $this->row($userId, true);
+        if ($row === null || !self::switchIsDue($row, $now)) {
+            return $row;
+        }
+
+        if ($this->shouldHoldSwitch($userId, $now - self::HOLD_WINDOW_DAYS * 86400)) {
+            $stmt = $this->conn->prepareWrite('UPDATE `' . TableRegistry::POSTBACK_AUTH . '` SET switch_checked_at = ? WHERE user_id = ?');
+            $this->conn->bind($stmt, 'ii', [$now, $userId]);
+        } else {
+            // The upgrade seed has no credentials. Make them available in
+            // the same transaction that starts requiring them.
+            if ($row['token_sealed'] === null || $row['secret_sealed'] === null) {
+                $this->ensureLocked($userId, $now, $row);
+            }
+            $stmt = $this->conn->prepareWrite('UPDATE `' . TableRegistry::POSTBACK_AUTH . "` SET auth_mode = 'token',"
+                . ' token_required_from = ?, switch_checked_at = ?, updated_at = ? WHERE user_id = ?');
+            $this->conn->bind($stmt, 'iiii', [$now, $now, $now, $userId]);
+        }
+        $this->conn->executeUpdate($stmt);
+
+        return $this->row($userId, true);
     }
 
     /**

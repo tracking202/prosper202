@@ -1301,8 +1301,8 @@ if (!function_exists('_upgrade_postback_auth_table')) {
 if (!function_exists('_upgrade_schedule_postback_token')) {
     /**
      * For the 1.9.81 rung: 202_postback_auth given token_required_from,
-     * mode_chosen_at and switch_checked_at, then each account still at `off`
-     * that has not chosen it is due to require the token
+     * mode_chosen_at and switch_checked_at, then each account still holding
+     * its untouched `off` seed is due to require the token
      * PostbackAuthStore::SWITCH_DAYS from now (held while its postbacks still
      * come without it). Home and Account › API integrations announce the date, and
      * choosing Not required before or after it keeps the account at off. A
@@ -1328,8 +1328,16 @@ if (!function_exists('_upgrade_schedule_postback_token')) {
             }
         }
         $from = ($now ?? time()) + \Prosper202\Conversion\PostbackAuth\PostbackAuthStore::SWITCH_DAYS * 86400;
+        // The 1.9.80 upgrade only seeded the mode and timestamp. Its setter
+        // stored both credentials in the same transaction as a mode choice.
+        // A row with any credential history may represent an explicit off,
+        // even if the owner only opened a page that issues postback URLs.
         if (_upgrade_query('UPDATE `202_postback_auth` SET token_required_from = ' . (int) $from
-            . " WHERE auth_mode = 'off' AND token_required_from IS NULL AND mode_chosen_at IS NULL") === false) {
+            . " WHERE auth_mode = 'off' AND token_required_from IS NULL AND mode_chosen_at IS NULL"
+            . ' AND token_sealed IS NULL AND token_created_at IS NULL'
+            . ' AND previous_token_sealed IS NULL AND previous_token_expires_at IS NULL'
+            . ' AND secret_sealed IS NULL AND secret_created_at IS NULL'
+            . ' AND previous_secret_sealed IS NULL AND previous_secret_expires_at IS NULL') === false) {
             _upgrade_note('could not set the date accounts left with postback authentication off start requiring'
                 . ' the token; the 1.9.81 upgrade will retry.');
             return false;

@@ -12,7 +12,7 @@ use PHPUnit\Framework\TestCase;
  * every account already there with mode off, so the postbacks its networks
  * call keep converting. An account made after the upgrade has no row, which
  * reads as mode token. A second run changes no one's choice. The 1.9.81
- * rung dates the switch to the token for the accounts it finds at off.
+ * rung dates the switch for accounts still holding the untouched off seed.
  * It runs as the upgrade page runs it (UPGRADE::upgrade_databases(),
  * fixtures/ladder-runner.php).
  *
@@ -194,7 +194,15 @@ final class PostbackAuthUpgradeIntegrationTest extends TestCase
     {
         self::q(\Prosper202\Database\Tables\ConversionTables::postbackAuth()->createStatement);
         self::q('ALTER TABLE 202_postback_auth DROP COLUMN token_required_from, DROP COLUMN mode_chosen_at, DROP COLUMN switch_checked_at');
-        self::q("INSERT INTO 202_postback_auth (user_id, auth_mode, updated_at) VALUES (5911, 'off', 0), (5912, 'token', 0)");
+        $seededAt = time();
+        self::q("INSERT INTO 202_postback_auth (user_id, auth_mode, updated_at) VALUES (5911, 'off', $seededAt), (5912, 'token', 0)");
+        self::user(self::LATER);
+        $store = new \Prosper202\Conversion\PostbackAuth\PostbackAuthStore(new \Prosper202\Database\Connection(self::$db));
+        self::assertSame(\Prosper202\Conversion\PostbackAuth\PostbackAuthMode::TOKEN, $store->mode(self::LATER));
+        // The old setter records both credentials. The same timestamp as the seed proves nothing.
+        $choice = $store->setMode(self::LATER, \Prosper202\Conversion\PostbackAuth\PostbackAuthMode::OFF, $seededAt);
+        self::assertNotNull($choice->token);
+        self::assertNotNull($choice->secret);
         self::stored('1.9.80');
         $before = time();
         [$out, $err] = self::upgrade();
@@ -202,6 +210,13 @@ final class PostbackAuthUpgradeIntegrationTest extends TestCase
         $switches = self::switches();
         self::assertDatedAhead($switches[5911], $before, time());
         self::assertNull($switches[5912], 'an account already requiring the token is not dated');
+        self::assertNull($switches[self::LATER], 'the upgrade leaves an explicit 1.9.80 choice at off');
+
+        $after = new \Prosper202\Conversion\PostbackAuth\PostbackAuthStore(new \Prosper202\Database\Connection(self::$db));
+        $later = $after->settings(self::LATER, now: $switches[5911] + 3600);
+        self::assertSame(\Prosper202\Conversion\PostbackAuth\PostbackAuthMode::OFF, $later->mode);
+        self::assertTrue(is_string($later->token) && hash_equals($choice->token, $later->token));
+        self::assertTrue(is_string($later->secret) && hash_equals($choice->secret, $later->secret));
     }
 
     /** An install older than 1.9.76 meets the table first in the 1.9.75 step, which reconciles every conversion table. */
