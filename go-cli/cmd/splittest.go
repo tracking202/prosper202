@@ -47,6 +47,23 @@ func addSplitTestFlags(cmd *cobra.Command) {
 // adds them to the report parameters.
 func splitTestParams(cmd *cobra.Command) (map[string]string, error) {
 	params := collectReportParams(cmd)
+	if err := splitTestSettings(cmd, params); err != nil {
+		return nil, err
+	}
+	if v, _ := cmd.Flags().GetString("control"); v != "" {
+		params["control"] = v
+	}
+	if cmd.Flags().Lookup("metric") != nil {
+		if v, _ := cmd.Flags().GetString("metric"); v != "" {
+			params["metric"] = v
+		}
+	}
+	return params, nil
+}
+
+// splitTestSettings validates --confidence and --mde before any request, as
+// the server reads them, and adds the ones given to params.
+func splitTestSettings(cmd *cobra.Command, params map[string]string) error {
 	for _, f := range []struct {
 		name     string
 		low, top float64
@@ -67,20 +84,12 @@ func splitTestParams(cmd *cobra.Command) (map[string]string, error) {
 			if f.closed {
 				bound = "up to"
 			}
-			return nil, validationError("--%s %q is not a percent above %g and %s %g", f.name, v, f.low, bound, f.top).
+			return validationError("--%s %q is not a percent above %g and %s %g", f.name, v, f.low, bound, f.top).
 				WithHint("Pass a plain percent with at most two decimals, e.g. %s.", f.example)
 		}
 		params[f.name] = v
 	}
-	if v, _ := cmd.Flags().GetString("control"); v != "" {
-		params["control"] = v
-	}
-	if cmd.Flags().Lookup("metric") != nil {
-		if v, _ := cmd.Flags().GetString("metric"); v != "" {
-			params["metric"] = v
-		}
-	}
-	return params, nil
+	return nil
 }
 
 func newLandingPageSplitTestCmd(entity crudEntity) *cobra.Command {
