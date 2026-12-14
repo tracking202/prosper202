@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Upgrade;
 
 use PHPUnit\Framework\TestCase;
+use Prosper202\Notifications\NotificationSchema;
 
 /** @group integration */
 final class NotificationAcknowledgementUpgradeIntegrationTest extends TestCase
@@ -55,6 +56,32 @@ final class NotificationAcknowledgementUpgradeIntegrationTest extends TestCase
                 ->fetch_row()[0]);
             self::assertSame(7, (int) $db->query('SELECT last_sequence FROM 202_notification_ack_counters WHERE user_id=' . self::USER)
                 ->fetch_row()[0]);
+        } finally {
+            self::q('DELETE FROM 202_version');
+            foreach ($versions as $row) {
+                self::row('202_version', $row);
+            }
+        }
+    }
+
+    public function testTheCurrentVersionCanRepairAnIncompleteNotificationSchema(): void
+    {
+        $db = self::requireScratch();
+        $versions = $db->query('SELECT version FROM 202_version')->fetch_all(MYSQLI_ASSOC);
+        try {
+            self::q('DELETE FROM 202_version');
+            self::row('202_version', ['version' => '1.9.81']);
+            self::assertFalse(NotificationSchema::needsRepair($db));
+
+            self::q('ALTER TABLE 202_notification_pending DROP COLUMN acknowledgement_sequence');
+            self::assertTrue(NotificationSchema::needsRepair($db));
+            self::upgrade();
+            self::assertFalse(NotificationSchema::needsRepair($db));
+
+            self::q('DROP TABLE 202_notification_ack_counters');
+            self::assertTrue(NotificationSchema::needsRepair($db));
+            self::upgrade();
+            self::assertFalse(NotificationSchema::needsRepair($db));
         } finally {
             self::q('DELETE FROM 202_version');
             foreach ($versions as $row) {
