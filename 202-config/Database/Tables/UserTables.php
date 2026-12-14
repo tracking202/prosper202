@@ -111,6 +111,11 @@ final class UserTables
      * _upgrade_consent_banner()), whether the script reads the page's own
      * consent tool (IAB TCF, Google Consent Mode), and the banner's wording,
      * '' for the default wording.
+     *
+     * user_request_headers_days (1.9.81) is read on user 1's row only: how
+     * many days 202_click_request_flags keeps a click's request headers
+     * (Prosper202\Click\RequestFlagsRetention). The upgrade gives a row
+     * already there the DEFAULT, as a new install has it.
      */
     public static function usersPref(): SchemaDefinition
     {
@@ -205,6 +210,7 @@ final class UserTables
                 `consent_version` bigint unsigned NOT NULL DEFAULT '0',
                 `consent_acked_version` bigint unsigned NOT NULL DEFAULT '0',
                 `analytics_revoked_version` bigint unsigned NOT NULL DEFAULT '0',
+                `user_request_headers_days` smallint(5) unsigned NOT NULL DEFAULT '60',
                 PRIMARY KEY (`user_id`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
         );

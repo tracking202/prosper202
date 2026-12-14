@@ -66,7 +66,9 @@ func TestMCPCatalogStaysInBudget(t *testing.T) {
 	// it at 105,151.
 	// The breakdown's goal funnel (goals) about 160 (180 here), which met it
 	// at 105,331.
-	const budget = 105350
+	// The instructions' line on which questions these tools answer, and which
+	// tool answers each (mcpJobs), about 470, which met it at 105,805.
+	const budget = 105850
 	if len(body) > budget {
 		t.Fatalf("the tool list is %d characters, over its %d budget; trim notes or omit flags", len(body), budget)
 	}
