@@ -415,11 +415,11 @@ final class LtvTables
             TableRegistry::REVENUE_RECEIPTS,
             "CREATE TABLE IF NOT EXISTS `202_revenue_receipts` (
                 `user_id` mediumint(8) unsigned NOT NULL,
-                `batch_id` char(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                `batch_hash` char(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
                 `export_hash` char(64) NOT NULL,
                 `receipt` mediumtext NOT NULL,
                 `updated_at` int(10) unsigned NOT NULL,
-                PRIMARY KEY (`user_id`,`batch_id`),
+                PRIMARY KEY (`user_id`,`batch_hash`),
                 KEY `expires` (`updated_at`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
         );

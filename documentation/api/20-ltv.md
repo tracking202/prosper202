@@ -1019,6 +1019,8 @@ Save this example as `billing.json` after replacing the references with your own
 
 `purchase`, `one_time` and `renewal` are historical payments. They never open or
 change a subscription. A refund reduces realized revenue once. For subsequent
-deliveries through `/ltv/revenue`, send the same transaction ID as the
-idempotency key and the same payment facts. A different provider identifier
-cannot identify a retry reliably. Reconciliation sends no outbound events.
+deliveries through `/ltv/revenue`, keep the original transaction ID and
+payment facts. For a reconciled import, a changed or missing delivery key still
+returns the existing event. A conflicting amount, owner or refund reference
+is refused. A changed transaction ID cannot identify a retry reliably.
+Reconciliation sends no outbound events.

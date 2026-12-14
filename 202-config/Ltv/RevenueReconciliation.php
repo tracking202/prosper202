@@ -304,7 +304,7 @@ final class RevenueReconciliation
     private function journal(mixed $batch, bool $lock): ?array
     {
         self::check(is_string($batch) && preg_match('/^[a-f0-9]{64}$/D', $batch) === 1, 'Use the batch ID from preview.');
-        return $this->rows('SELECT export_hash, receipt FROM 202_revenue_receipts WHERE user_id = ? AND batch_id = ?'
+        return $this->rows('SELECT export_hash, receipt FROM 202_revenue_receipts WHERE user_id = ? AND batch_hash = ?'
             . ($lock ? ' FOR UPDATE' : ''), 's', [$batch])[0] ?? null;
     }
 
@@ -347,7 +347,7 @@ final class RevenueReconciliation
                 }
                 unset($profile);
                 $stmt = $this->conn->prepareWrite(
-                    'INSERT INTO 202_revenue_receipts (user_id, batch_id, export_hash, receipt, updated_at) VALUES (?, ?, ?, ?, ?)'
+                    'INSERT INTO 202_revenue_receipts (user_id, batch_hash, export_hash, receipt, updated_at) VALUES (?, ?, ?, ?, ?)'
                 );
                 $this->conn->bind($stmt, 'isssi', [$this->user, $batch, self::digest($export), '{}', time()]);
                 $this->conn->executeUpdate($stmt);
@@ -376,7 +376,7 @@ final class RevenueReconciliation
                     if (str_starts_with($result['status'], 'missing_')) {
                         $now = time();
                         $record = $this->customers->insertRevenueEvent($this->user, $customer, $event + [
-                            'source' => 'api', 'idempotency_key' => $event['transaction_id'], 'external_ref' => $event['refund_of'],
+                            'source' => 'import', 'idempotency_key' => $event['transaction_id'], 'external_ref' => $event['refund_of'],
                         ], $now);
                         if (!$record['inserted']) {
                             throw new LtvConflictException('A delivery arrived during reconciliation. Retry this batch.');
@@ -397,7 +397,7 @@ final class RevenueReconciliation
                 $receipt = self::present($receipt);
             }
             $stmt = $this->conn->prepareWrite(
-                'UPDATE 202_revenue_receipts SET receipt = ?, updated_at = ? WHERE user_id = ? AND batch_id = ?'
+                'UPDATE 202_revenue_receipts SET receipt = ?, updated_at = ? WHERE user_id = ? AND batch_hash = ?'
             );
             $this->conn->bind($stmt, 'siis', [json_encode($receipt, JSON_THROW_ON_ERROR), time(), $this->user, $batch]);
             $this->conn->executeUpdate($stmt);

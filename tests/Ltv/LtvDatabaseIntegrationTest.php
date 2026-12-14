@@ -2544,7 +2544,26 @@ CHILD;
         self::assertTrue($receipt['complete']);
         self::assertSame(156, array_count_values(array_column($receipt['rows'], 'status'))['recorded']);
         self::assertEquals($receipt, $other->applyReconciliation($batch + $body)['data']);
-        $other->recordRevenue($payment(4));
+        $event = $other->recordRevenue($payment(4))['data'];
+        $delivery = ['idempotency_key' => 'provider-delivery-99'] + $payment(4);
+        self::assertSame($event, $other->recordRevenue($delivery)['data']);
+        unset($delivery['idempotency_key']);
+        self::assertSame($event, $other->recordRevenue($delivery)['data']);
+        $lateRefund = ['customer_id' => $first, 'transaction_id' => 'refund-0', 'external_ref' => 'sale-0-0',
+            'event_type' => 'refund', 'amount' => 3.25, 'currency' => 'USD', 'occurred_at' => 1700010000];
+        self::assertTrue($other->recordRevenue(['idempotency_key' => 'return-delivery'] + $lateRefund)['data']['duplicate']);
+        foreach ([['amount' => '20'], ['customer_ref' => 'never-create'], ['currency' => 'CAD']] as $diff) {
+            $changed = $diff + $delivery;
+            if (isset($diff['customer_ref'])) {
+                unset($changed['customer_id']);
+            }
+            try {
+                $other->recordRevenue(['idempotency_key' => 'provider-retry'] + $changed);
+                self::fail('A new delivery ID cannot overwrite or duplicate a reconciled payment');
+            } catch (\Api\V3\Exception\ValidationException $error) {
+                self::assertStringContainsString(isset($diff['currency']) ? 'currency CAD' : 'imported event', $error->getMessage());
+            }
+        }
         self::assertSame(0, $other->previewReconciliation($body)['data']['outstanding']);
         $ids = [];
         $cursor = 0;

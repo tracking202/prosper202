@@ -569,10 +569,10 @@ class LtvController
         return $this->wrap(fn() => ['data' => $this->reconciliation()->ledger($id, $after, $limit, $params['transaction_id'] ?? null)]);
     }
 
-    public function previewReconciliation(array $body): array
+    public function previewReconciliation(array $payload): array
     {
-        PayloadKeys::refuseUnknown($body, ['export'], 'a reconciliation preview');
-        return $this->wrap(fn() => ['data' => $this->reconciliation()->preview($body['export'] ?? null)]);
+        PayloadKeys::refuseUnknown($payload, ['export'], 'a reconciliation preview');
+        return $this->wrap(fn() => ['data' => $this->reconciliation()->preview($payload['export'] ?? null)]);
     }
 
     public function reconciliationReceipt(string $batch): array
@@ -580,15 +580,17 @@ class LtvController
         return $this->wrap(fn() => ['data' => $this->reconciliation()->receipt($batch)]);
     }
 
-    public function applyReconciliation(array $body): array
+    public function applyReconciliation(array $payload): array
     {
-        PayloadKeys::refuseUnknown($body, ['batch_id', 'export', 'limit'], 'an approved reconciliation');
-        if (in_array(null, $body, true) || (array_key_exists('limit', $body) && !is_int($body['limit']))) {
-            throw new ValidationException('Omit missing fields and use an integer limit.');
+        PayloadKeys::refuseUnknown($payload, ['batch_id', 'export', 'limit'], 'an approved reconciliation');
+        if (in_array(null, $payload, true) || (array_key_exists('limit', $payload) && !is_int($payload['limit']))) {
+            throw new ValidationException('Omit missing fields and use an integer limit.', [
+                'limit' => 'Use a whole number of rows and omit unset fields.',
+            ]);
         }
-        $limit = QueryInt::param($body, 'limit', 50, 1, 100, 'rows per commit');
+        $limit = QueryInt::param($payload, 'limit', 50, 1, 100, 'rows per commit');
         return $this->wrap(fn() => ['data' => $this->reconciliation()->apply(
-            $body['batch_id'] ?? null, $body['export'] ?? null, $limit
+            $payload['batch_id'] ?? null, $payload['export'] ?? null, $limit
         )]);
     }
 
@@ -721,6 +723,25 @@ class LtvController
                         if ($existing !== null) {
                             $this->refuseADifferentRequest($idempotencyKey, $existing, $stated);
                             return ['eventId' => $existing['event_id'], 'inserted' => false, 'customerId' => $existing['customer_id']];
+                        }
+                    }
+
+                    // A provider's delivery ID can differ from the stable payment ID.
+                    // Check the import's reserved transaction key on the primary under
+                    // lock before resolving an alias or incrementing any rollups.
+                    $tx = $stated['transaction_id'];
+                    if ($tx !== null && $tx !== '' && $tx !== $idempotencyKey) {
+                        $import = $this->customers->findEventByIdempotencyKey($this->userId, $tx, true);
+                        if ($import !== null && $import['transaction_id'] === $tx) {
+                            $differences = (new RevenueReplay($this->customers))->differences($this->userId, $import, $stated);
+                            if ($differences !== []) {
+                                throw new ValidationException(
+                                    'This transaction differs from the imported event. Review the original payment in the ledger.',
+                                    ['transaction_id' => 'Conflicting fields: ' . implode(', ', array_keys($differences))]
+                                );
+                            }
+
+                            return ['eventId' => $import['event_id'], 'inserted' => false, 'customerId' => $import['customer_id']];
                         }
                     }
 

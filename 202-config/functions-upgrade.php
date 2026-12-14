@@ -5900,6 +5900,8 @@ class UPGRADE
                 \Prosper202\Database\Tables\ConversionTables::shopifyPendingRefunds(),
                 \Prosper202\Database\Tables\ConversionTables::shopifyRefundTransactions(),
                 \Prosper202\Database\Tables\ConversionTables::conversionUploads(),
+                \Prosper202\Database\Tables\LtvTables::revenueEvents(),
+                \Prosper202\Database\Tables\LtvTables::revenueReceipts(),
                 \Prosper202\Database\Tables\UserTables::publisherGrants(),
                 // 202_ppc_network_variables.ppc_network_id unsigned, as wide
                 // as the source id it names (_upgrade_ppc_variable_network_width()).
@@ -5990,17 +5992,6 @@ class UPGRADE
                     . ' Pixel type seeded, the Shopify webhook secret moved into the secrets store, or the publishers'
                     . ' each account could credit not granted; leaving version at 1.9.80 so the next run retries.');
             }
-        }
-
-        // Reconcile the ledger before the 1.9.82 version stamp. Never advance
-        // an installation on which the resumable journal is not ready.
-        if ($prosper202_version === '1.9.81' && version_compare(PROSPER202::php_version(), '1.9.82', '>=')
-            && !_upgrade_measurement_tables([
-                \Prosper202\Database\Tables\LtvTables::revenueEvents(),
-                \Prosper202\Database\Tables\LtvTables::revenueReceipts(),
-            ])) {
-            _upgrade_note('Unable to install the revenue reconciliation journal. Retry the upgrade.');
-            return false;
         }
 
         //This will enable p202 to downgrade to this version if installed over a newer version
