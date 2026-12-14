@@ -36,12 +36,12 @@ final class OfferExperimentIntegrationTest extends TestCase
             'attribution_window_hours' => 168];
     }
 
-    public static function signed(int $click, string $assignment, string $variant = 'sharing'): string
+    public static function signed(int $click, string $assignment, string $variant = 'sharing', ?int $at = null): string
     {
         $encode = static fn(string $bytes) => rtrim(strtr(base64_encode($bytes), '+/', '-_'), '=');
         $data = $encode(json_encode(['site' => self::SITE, 'experiment' => self::EXP, 'version' => 4,
             'campaign' => 8, 'aid' => $assignment, 'click' => (string) $click,
-            'sections' => ['hero'], 'variants' => [$variant], 'at' => time()], JSON_THROW_ON_ERROR));
+            'sections' => ['hero'], 'variants' => [$variant], 'at' => $at ?? time()], JSON_THROW_ON_ERROR));
         return $data . '.' . $encode(hash_hmac('sha256', 'offer-assignment-v1.' . $data, self::KEY, true));
     }
 
@@ -171,6 +171,36 @@ final class OfferExperimentIntegrationTest extends TestCase
         self::assertSame([], $report()['traces'][0]['unattributed']);
         self::fixture('UPDATE 202_offer_decisions SET shown_at=shown_at-90*86400');
         self::assertSame([], $report()['traces'][0]['outcomes']);
+    }
+
+    public function testDelayedReceiptKeepsOutcomesAfterTheSignedAssignment(): void
+    {
+        [$tests, $id, $plan] = $this->setupOffer();
+        $prior = $this->goal(8, ['name' => 'Trial viewed', 'trigger' => ['event' => 'trial-viewed']]);
+        $progress = $this->goal(8, ['name' => 'Trial started', 'trigger' => ['event' => 'trial-started']]);
+        $plan['goals'][] = ['id' => $prior, 'version' => 1, 'role' => 'progress'];
+        $plan['goals'][] = ['id' => $progress, 'version' => 1, 'role' => 'progress'];
+        $key = ['approval' => $tests->preview(['plan' => $plan])['data']['approval']];
+        $tests->publish($key + ['plan' => $plan]);
+        // Set the publication fixture in the past so both events can be
+        // delivered before the receipt without depending on a real wait.
+        self::fixture('UPDATE 202_offer_tests SET published_at=published_at-50');
+        $at = time() - 20;
+        $events = new EventsController(self::$db, 1);
+        $events->create(['click_id' => 101, 'events' => [
+            ['event_id' => 'before-assignment', 'name' => 'trial-viewed', 'occurred_at' => $at - 1],
+            ['event_id' => 'before-collection', 'name' => 'trial-started', 'occurred_at' => $at + 1],
+        ]]);
+
+        $shown = $tests->shown($key + ['customer_id' => $id, 'consent' => true, 'rendered' => true,
+            'receipt' => self::signed(101, 'delivery-late', 'sharing', $at),
+        ])['data'];
+        self::assertTrue($shown['recorded']);
+        $trace = $tests->report($key + ['decision' => $shown['decision']])['data']['traces'][0];
+        self::assertCount(1, $trace['outcomes']);
+        self::assertSame($progress . '/1', $trace['outcomes'][0]['goal']);
+        self::assertSame($at, $trace['shown_at']);
+        self::assertSame($at, (int) self::$db->query('SELECT shown_at FROM 202_offer_exposures')->fetch_row()[0]);
     }
 
     public function testOfferExperimentQualificationExclusionAndLateReturns(): void

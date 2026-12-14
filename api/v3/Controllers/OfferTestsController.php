@@ -386,13 +386,14 @@ final class OfferTestsController
                 return ['data' => ['attributed' => false, 'reason' => $eligibility['reason']]];
             }
             $decision = bin2hex(random_bytes(16));
+            $shownAt = min($a['at'], $now);
             $stmt = $this->conn->prepareWrite('INSERT INTO 202_offer_decisions
                 (user_id, decision, approval, assignment, customer_id, click_id, campaign_id, variant, rendered, shown_at)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
             $this->conn->bind($stmt, 'isssiiisii', [$this->userId, $decision, $approval, $a['assignment'], $id, $click,
-                $campaign, $a['variant'], (int) $body['rendered'], $now]);
+                $campaign, $a['variant'], (int) $body['rendered'], $shownAt]);
             $this->conn->executeUpdate($stmt);
-            $rec->recordImpression($this->userId, $id, $campaign, 'api', 'maxx', $now, $plan['pool']);
+            $rec->recordImpression($this->userId, $id, $campaign, 'api', 'maxx', $shownAt, $plan['pool']);
             return ['data' => ['decision' => $decision, 'variant' => $a['variant'], 'recorded' => true]];
         };
         try {
