@@ -31,6 +31,13 @@ cookie, as the privacy setting already did. Having said nothing is not a
 refusal: the click is not held back for good, and a yes later on the same
 page links it.
 
+The tracking cookie stays unset after a yes too. When the visitor follows a
+link from a simple landing page to the offer, the tracker finds their click
+by the landing-page id the script adds to the link, so the offer is handed
+the click id (`[[subid]]`). It does so only when the link carries the yes,
+never under Global Privacy Control, and never for a click the visitor
+refused.
+
 Global Privacy Control (`Sec-GPC: 1` on a request, `navigator.globalPrivacyControl`
 on the page) is a refusal for every visitor under every setting. A yes, from
 any source, does not override it.
