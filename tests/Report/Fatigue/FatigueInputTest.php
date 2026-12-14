@@ -75,6 +75,7 @@ final class FatigueInputTest extends TestCase
                         true,
                         true,
                         0.01,
+                        0.02,
                         30.0,
                         'sales',
                         $settled === null ? null : $settled - $back,

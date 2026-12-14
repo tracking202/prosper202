@@ -17,7 +17,7 @@ final class LateSalesMaskTest extends TestCase
 {
     /** Numbers that are not counts or money. */
     private const array KEPT = [
-        'cpa_seen', 'cpa_expected', 'roi_seen', 'roi_expected', 'share', 'share_arrived',
+        'cpa_seen', 'cpa_expected', 'roi_seen', 'roi_expected', 'share', 'share_arrived', 'curve_share_arrived',
         'median_days', 'days_to_80', 'days_to_90', 'history_sales_per_click', 'days', 'ppc_network_id',
     ];
 

@@ -7,6 +7,7 @@ namespace Tests\Report;
 use Api\V3\Controllers\PriceTestsController;
 use Api\V3\Exception\NotFoundException;
 use Api\V3\Exception\ValidationException;
+use Api\V3\Support\SplitTestVersions;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -80,7 +81,7 @@ final class PriceTestResultsIntegrationTest extends TestCase
             . ' landing_page_time = ' . time());
         self::row('202_landing_page_split_tests', [
             'landing_page_id' => $id, 'user_id' => $user, 'split_status' => 1, 'split_overwrite_c4' => 0,
-            'split_variants' => $variants, 'split_updated_at' => time(),
+            'split_variants' => $variants, 'split_updated_at' => time() - 86400 * 500,
         ]);
 
         return $id;
@@ -242,9 +243,34 @@ final class PriceTestResultsIntegrationTest extends TestCase
         self::assertSame(['ptCheap', 'ptDear'], array_column($a['prices'], 'name'), 'only tested versions are compared');
         self::assertSame([1, 1], array_column($a['prices'], 'refunds'));
         self::assertSame([29.0, 10.0], array_column($a['prices'], 'refund_each'), 'a refund costs what it gave back');
-        self::assertContains($a['verdict']['kind'], ['clear', 'safe', 'open']);
+        self::assertSame('open', $a['verdict']['kind'], 'a test that has run under a week makes no call');
+        if ($a['verdict']['held'] !== null) {
+            self::assertSame(['short_run', 'few_buyers'], $a['verdict']['held_by']);
+        }
         self::assertNull($a['settings']['visitors_per_day'], 'under a week of clicks gives no daily traffic');
+        // Every sale was 29 or 49 before refunds: the other account's ledger
+        // rows on ptDear's click and its deleted refund add nothing back, or
+        // the spread they made would blur the averages together.
+        self::assertTrue($data['prices_differ']);
         self::assertArrayNotHasKey('segments', $data);
+    }
+
+    public function testEachSaleIsSquaredAtWhatItWasBeforeItsRefunds(): void
+    {
+        $c = $this->controller();
+        $t = (new SplitTestVersions(self::$db, self::USER))->landingPage(self::$ids['lp']);
+        $scope = (new \ReflectionMethod($c, 'scope'))->invoke($c, $t, self::window());
+        $currency = (new \Api\V3\Controllers\ReportsController(self::$db, self::USER))->accountCurrency();
+        $figures = (new \ReflectionMethod($c, 'figures'))->invoke($c, $t, $scope[4], null, $currency);
+        $squares = [];
+        foreach ($t['versions'] as $v) {
+            $squares[$v['name']] = $figures[$v['key']]['gross_squares'] ?? null;
+        }
+        // ptCheap: 8 sales of 29, one refunded in full. ptDear: 5 of 49, one
+        // refunded 10, one whose refund was deleted, and the other account's
+        // ledger rows on that click, which count for nothing.
+        self::assertEqualsWithDelta(8 * 29.0 ** 2, $squares['ptCheap'], 1e-6);
+        self::assertEqualsWithDelta(5 * 49.0 ** 2, $squares['ptDear'], 1e-6);
     }
 
     public function testRevenueInAnotherCurrencyIsSaid(): void
@@ -323,6 +349,30 @@ final class PriceTestResultsIntegrationTest extends TestCase
         self::assertNull($isle['verdict']);
         self::assertSame([$report['money_note']], $isle['problems']);
         self::assertNull($unsafeRefund['segments']['rows'][0]['verdict']);
+    }
+
+    public function testVersionsAtOnePriceAreSaidNotToDiffer(): void
+    {
+        $data = $this->controller()->landingPage(self::$ids['lp'], self::window(['prices' => '29,29.004']))['data'];
+        self::assertFalse($data['prices_differ'], 'prices equal to the cent');
+        $data = $this->controller()->landingPage(self::$ids['lp'], self::window(['prices' => '29,29.01']))['data'];
+        self::assertTrue($data['prices_differ']);
+    }
+
+    public function testTheDifferenceWorthFindingIsReadAsAPercent(): void
+    {
+        $data = $this->controller()->landingPage(self::$ids['lp'], self::window(['prices' => '29,49', 'mde' => '5']))['data'];
+        self::assertSame(0.05, $data['analysis']['settings']['mde']);
+        self::assertSame(0.05, $data['analysis']['plan']['mde']);
+        self::assertSame(0.1, $this->controller()->landingPage(self::$ids['lp'], self::window(['prices' => '29,49']))['data']['analysis']['plan']['mde']);
+        foreach (['0', '-1', '1000.01', 'abc', '5%'] as $bad) {
+            try {
+                $this->controller()->landingPage(self::$ids['lp'], self::window(['mde' => $bad]));
+                self::fail("took mde $bad");
+            } catch (ValidationException $e) {
+                self::assertArrayHasKey('mde', $e->getFieldErrors(), $bad);
+            }
+        }
     }
 
     public function testStatedPricesAndACostAreUsed(): void
@@ -462,6 +512,22 @@ final class PriceTestResultsIntegrationTest extends TestCase
             self::assertSame(self::$now - 86400 * 20, $data['first_click_at'], $what);
             self::assertEqualsWithDelta($recent / 7, $data['analysis']['settings']['visitors_per_day'], 1e-9, $what);
         }
+    }
+
+    public function testClicksBeforeTheWeightsWereLastSetAreNotCounted(): void
+    {
+        $lp = self::$ids['lp'];
+        self::assertNull($this->controller()->landingPage($lp, self::window())['data']['counted_from']);
+
+        self::q('UPDATE 202_landing_page_split_tests SET split_updated_at = ' . (self::$now + 1) . " WHERE landing_page_id = $lp");
+        try {
+            $data = $this->controller()->landingPage($lp, self::window())['data'];
+        } finally {
+            self::q('UPDATE 202_landing_page_split_tests SET split_updated_at = ' . (time() - 86400 * 500) . " WHERE landing_page_id = $lp");
+        }
+        self::assertSame(self::$now + 1, $data['counted_from']);
+        self::assertSame([0], array_values(array_unique(array_column($data['versions'], 'visitors'))));
+        self::assertNull($data['first_click_at']);
     }
 
     public function testATestWithNoSaleAsksForItsPrices(): void

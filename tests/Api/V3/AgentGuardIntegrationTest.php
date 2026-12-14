@@ -11,6 +11,7 @@ use Api\V3\Exception\NotFoundException;
 use Api\V3\Exception\ValidationException;
 use Api\V3\Exception\WriteCommittedException;
 use Api\V3\HttpException;
+use Api\V3\Support\AgentGuardBudgets;
 use Api\V3\Support\AgentGuardGate;
 use PHPUnit\Framework\TestCase;
 use Prosper202\AgentGuard\GuardState;
@@ -370,16 +371,66 @@ final class AgentGuardIntegrationTest extends TestCase
         self::assertIsInt(self::gate(self::AI_KEY)->check(self::USER, 'POST', '/ad-connections/4/campaigns/cmp_1/pause', 'ad-connections', AgentGuardGate::DIRECT, true));
     }
 
+    /** The hour under way at NOW_MS. */
+    private static function hourNow(): int
+    {
+        $now = intdiv(self::NOW_MS, 1000);
+
+        return $now - $now % 3600;
+    }
+
+    /** $perHour of spend in each of the twelve hours before the one under way, and in that one. */
+    private static function spendHours(float $perHour): void
+    {
+        $hour = self::hourNow();
+        for ($i = 0; $i <= 12; $i++) {
+            self::q('INSERT INTO 202_spend_ledger (user_id, platform, account_ref, campaign_ref, ad_ref, hour_start, spend, currency, created_at, updated_at)'
+                . ' VALUES (' . self::USER . ", 'chatgpt_ads', 'acct', 'cmp', 'ad$i', " . ($hour - $i * 3600) . ", $perHour, 'USD', $hour, $hour)");
+        }
+    }
+
+    /** A counted sale on click 619100 + $n, of a click made $clickAgo seconds before NOW_MS, $lag seconds before the sale. */
+    private static function sale(int $n, int $clickAgo, int $lag, string $currency = 'USD', float $payout = 0.0): void
+    {
+        $click = intdiv(self::NOW_MS, 1000) - $clickAgo;
+        self::q('INSERT INTO 202_conversion_logs SET click_id = ' . (619100 + $n) . ', user_id = ' . self::USER . ', campaign_id = 0, click_payout = ' . $payout . ','
+            . ' click_time = ' . $click . ', conv_time = ' . ($click + $lag) . ", time_difference = '', ip = '', pixel_type = 0, user_agent = '',"
+            . " deleted = 0, source = 'pixel', payable = 1, dedupe_key = 'guard-$n', currency = " . self::str($currency));
+    }
+
+    /**
+     * Forty sales worth 30 on clicks 31 to 92 days old, each 10 minutes to
+     * 3 hours 10 minutes after its click: the delay the kill switch reads
+     * (half of a sale's chance is in two hours after the click), and the
+     * value a sale brings.
+     */
+    private static function salesHistory(): void
+    {
+        for ($i = 0; $i < 40; $i++) {
+            self::sale(500 + $i, 31 * 86400 + $i * 37 * 3600, 600 + ($i % 4) * 3600, 'USD', 30.0);
+        }
+    }
+
+    /** Removes the sales on the kill switch's hours, and keeps the history. */
+    private static function deleteRecentSales(): void
+    {
+        self::q('DELETE FROM 202_conversion_logs WHERE user_id = ' . self::USER . ' AND click_id < 619600');
+    }
+
     public function testTheFiguresTripTheKillSwitchInEnforceModeOnly(): void
     {
-        $hour = intdiv(self::NOW_MS, 1000) - intdiv(self::NOW_MS, 1000) % 3600;
-        for ($i = 0; $i < 6; $i++) {
-            self::q('INSERT INTO 202_spend_ledger (user_id, platform, account_ref, campaign_ref, ad_ref, hour_start, spend, currency, created_at, updated_at)'
-                . ' VALUES (' . self::USER . ", 'chatgpt_ads', 'acct', 'cmp', 'ad$i', " . ($hour - $i * 3600) . ", 20, 'USD', $hour, $hour)");
-        }
+        self::spendHours(100);
+        // Six hours of 100 at a cost per sale of 40 would bring about 15 sales; none came.
         $kill = ['target_cpa' => 20, 'cpa_multiple' => 2, 'hours' => 6, 'min_spend' => 0, 'roas_floor' => 0];
         self::api()->put(self::settings(['kill_switch' => $kill]));
-        self::assertSame('kill_cpa', self::api()->get()['data']['status']['kill_switch']['code']);
+        $status = self::api()->get()['data']['status'];
+        self::assertFalse($status['kill_switch']['tripped'], 'without a measured delay from click to sale, missing sales may still be coming');
+        self::assertStringContainsString('0 of the 20 sales it needs', ((array) $status['unknown'])['sales_delay'] ?? '');
+
+        self::salesHistory();
+        $status = self::api()->get()['data']['status'];
+        self::assertSame('kill_cpa', $status['kill_switch']['code']);
+        self::assertStringContainsString('at that cost per sale so few comes by chance less than once in 2,400 checks', $status['kill_switch']['text']);
         self::guardRefusal(fn () => self::gate(self::AI_KEY)->check(self::USER, 'POST', '/ppc-networks', 'ppc-networks', AgentGuardGate::DIRECT, true));
         self::assertFalse(self::api()->get()['data']['killed'], 'a dry run turns nothing on');
 
@@ -389,7 +440,27 @@ final class AgentGuardIntegrationTest extends TestCase
         $data = self::api()->get()['data'];
         self::assertTrue($data['killed'], 'enforced, the switch stays on until a person resets it');
         self::assertSame('guard: kill_cpa', $data['killed_by']);
-        self::assertEqualsWithDelta(120.0, $data['status']['spend_month'], 1e-9);
+        self::assertEqualsWithDelta(1300.0, $data['status']['spend_month'], 1e-9);
+    }
+
+    public function testTheKillSwitchJudgesSalesByTheHourOfTheirClickAndLeavesOutHoursTooYoung(): void
+    {
+        self::salesHistory();
+        self::spendHours(100);
+        self::api()->put(self::settings(['kill_switch' => ['target_cpa' => 40, 'cpa_multiple' => 1, 'hours' => 6, 'min_spend' => 0, 'roas_floor' => 0]]));
+        // About 15 sales expected at 40 each; 10 within chance of that, 2 not.
+        // Eight of them came four hours after the click, after the hours judged end: they are those hours' sales still.
+        for ($i = 0; $i < 10; $i++) {
+            self::sale($i, 5 * 3600, $i < 8 ? 4 * 3600 : 1800);
+        }
+        self::assertFalse(self::api()->get()['data']['status']['kill_switch']['tripped'], 'ten sales where about fifteen were expected is chance');
+        self::q('UPDATE 202_conversion_logs SET click_time = click_time - 86400 WHERE user_id = ' . self::USER . ' AND click_id >= 619102 AND click_id < 619110');
+        self::assertSame('kill_cpa', self::api()->get()['data']['status']['kill_switch']['code'] ?? null, 'a sale of a click made before the hours watched is not theirs');
+        self::q('UPDATE 202_conversion_logs SET click_time = ' . (self::hourNow() - 1800) . ', conv_time = ' . (self::hourNow() - 1200) . ' WHERE user_id = ' . self::USER . ' AND click_id >= 619102 AND click_id < 619110');
+        self::assertSame('kill_cpa', self::api()->get()['data']['status']['kill_switch']['code'] ?? null, 'nor of a click too young to judge');
+        $text = self::api()->get()['data']['status']['kill_switch']['text'];
+        self::assertStringContainsString('2 sales where', $text);
+        self::assertStringContainsString('on 600 of spend over 6 hours of clicks old enough to judge', $text, 'the hours too young are left out, spend and all');
     }
 
     public function testACheckDecidesOnTheAmountsGivenAndLogsARunOnlyWhenAllowed(): void
@@ -475,9 +546,11 @@ final class AgentGuardIntegrationTest extends TestCase
             $api = new AgentGuardController(self::$db, self::USER, self::gate('', true, null, 0), 'signed in as user ' . self::USER, static fn (): int => self::NOW_MS);
             $busyCheck = $this->expectHttp(fn () => $api->check(['tool' => 'ad_campaign_pause', 'args' => ['object_id' => 'cmp_1'], 'will_run' => true]));
             self::assertSame(409, $busyCheck->getHttpStatus(), 'a check that reserves a change waits its turn too');
+            $quietCheck = $this->expectHttp(fn () => $api->check(['tool' => 'ad_campaign_pause', 'args' => ['object_id' => 'cmp_1']]));
+            self::assertSame(409, $quietCheck->getHttpStatus(), 'so does one that reserves nothing: its answer reads the same counts');
             self::assertSame($logged, count(self::log()));
-            self::assertSame('pause', $api->check(['tool' => 'ad_campaign_pause', 'args' => ['object_id' => 'cmp_1']])['data']['kind'], 'a check that reserves nothing does not');
             $other->query('DO RELEASE_ALL_LOCKS()');
+            self::assertSame('pause', $api->check(['tool' => 'ad_campaign_pause', 'args' => ['object_id' => 'cmp_1']])['data']['kind'], 'and is answered once the account is free');
 
             // A write the limits refuse lets the account go at once.
             self::guardRefusal(fn () => self::gate(self::AI_KEY)->check(self::USER, 'DELETE', '/ppc-networks/5', 'ppc-networks', AgentGuardGate::DIRECT, true));
@@ -582,33 +655,28 @@ final class AgentGuardIntegrationTest extends TestCase
     public function testConversionsInAnotherCurrencyLeaveTheKillSwitchUnknownNotTripped(): void
     {
         self::syncSpend();
-        $hour = intdiv(self::NOW_MS, 1000) - intdiv(self::NOW_MS, 1000) % 3600;
-        for ($i = 0; $i < 6; $i++) {
-            self::q('INSERT INTO 202_spend_ledger (user_id, platform, account_ref, campaign_ref, ad_ref, hour_start, spend, currency, created_at, updated_at)'
-                . ' VALUES (' . self::USER . ", 'chatgpt_ads', 'acct', 'cmp', 'ad$i', " . ($hour - $i * 3600) . ", 20, 'USD', $hour, $hour)");
-        }
-        $sale = static function (int $n, string $currency, float $payout = 0.0) use ($hour): void {
-            self::q('INSERT INTO 202_conversion_logs SET click_id = ' . (619100 + $n) . ', user_id = ' . self::USER . ', campaign_id = 0, click_payout = ' . $payout . ','
-                . ' click_time = ' . ($hour - 7200) . ', conv_time = ' . ($hour - 1800) . ", time_difference = '', ip = '', pixel_type = 0, user_agent = '',"
-                . " deleted = 0, source = 'pixel', payable = 1, dedupe_key = 'guard-$n', currency = " . self::str($currency));
-        };
+        self::salesHistory();
+        self::spendHours(200);
+        $sale = static fn (int $n, string $currency, float $payout = 0.0) => self::sale($n, 5 * 3600, 1800, $currency, $payout);
         $budgetTool = ['kind' => 'budget', 'action' => 'check', 'campaign_arg' => 'campaign_id', 'value_arg' => 'amount'];
         $setBudget = ['tool' => 'meta.set_budget', 'args' => ['campaign_id' => '1', 'amount' => 100], 'budgets' => ['1' => 100]];
         $write = fn () => self::gate(self::AI_KEY)->check(self::USER, 'POST', '/ppc-networks', 'ppc-networks', AgentGuardGate::DIRECT, true);
         $base = ['mode' => 'enforce', 'anomaly' => ['spend_multiple' => 0, 'baseline_hours' => 24], 'tools' => Policy::starting('USD')['tools'] + ['meta.set_budget' => $budgetTool]];
 
-        // 120 of spend over six hours against a limit of 80 per conversion.
+        // 1200 of spend over the six hours judged, at a line of 80 per sale: about 15 sales.
         self::api()->put(self::settings($base + ['kill_switch' => ['target_cpa' => 40, 'cpa_multiple' => 2, 'hours' => 6, 'min_spend' => 0, 'roas_floor' => 0]]));
-        $sale(1, 'USD');
-        $sale(2, 'USD');
+        for ($n = 10; $n < 16; $n++) {
+            $sale($n, 'USD');
+        }
         $status = self::api()->get()['data']['status'];
-        self::assertSame([false, false], [$status['kill_switch']['tripped'], isset(((array) $status['unknown'])['conv_currency'])], 'two sales: 60 each');
+        self::assertSame([false, false], [$status['kill_switch']['tripped'], isset(((array) $status['unknown'])['conv_currency'])], 'six sales where 15 were expected comes by chance 1% of the time');
         self::assertSame('allow', self::api()->check($setBudget)['data']['decision']);
 
         foreach (['EUR' => 'Some conversions are in EUR', '' => 'Some conversions are in no recorded currency'] as $currency => $said) {
-            self::q('DELETE FROM 202_conversion_logs WHERE user_id = ' . self::USER);
-            $sale(3, $currency);
-            $sale(4, $currency);
+            self::deleteRecentSales();
+            for ($n = 10; $n < 16; $n++) {
+                $sale($n, $currency);
+            }
             $status = self::api()->get()['data']['status'];
             self::assertFalse($status['kill_switch']['tripped'], "sales in '$currency' answer spend in that currency: the cost per conversion is not known, not over");
             self::assertStringContainsString($said, ((array) $status['unknown'])['conv_currency'] ?? '');
@@ -619,8 +687,8 @@ final class AgentGuardIntegrationTest extends TestCase
             self::assertStringContainsString($said, $asked['reasons'][0]['text']);
         }
 
-        self::q('DELETE FROM 202_conversion_logs WHERE user_id = ' . self::USER);
-        self::assertSame('kill_cpa', self::api()->get()['data']['status']['kill_switch']['code'] ?? null, 'no sales at all on 120 of spend');
+        self::deleteRecentSales();
+        self::assertSame('kill_cpa', self::api()->get()['data']['status']['kill_switch']['code'] ?? null, 'no sales at all where 15 were expected');
         $e = self::guardRefusal($write);
         self::assertSame('kill_cpa', $e->getDetails()['reasons'][0]['code']);
         self::assertTrue(self::api()->get()['data']['killed']);
@@ -635,15 +703,183 @@ final class AgentGuardIntegrationTest extends TestCase
         self::assertIsInt($write());
         self::assertFalse(self::api()->get()['data']['killed']);
         self::assertSame('ask', self::api()->check($setBudget)['data']['decision']);
-        self::q('UPDATE 202_conversion_logs SET conv_time = ' . ($hour - 10 * 3600) . ' WHERE user_id = ' . self::USER);
-        self::assertSame('kill_roas', self::api()->get()['data']['status']['kill_switch']['code'] ?? null, 'a sale before the six hours watched is not in them');
-        self::q('DELETE FROM 202_conversion_logs WHERE user_id = ' . self::USER);
-        self::assertSame('kill_roas', self::api()->get()['data']['status']['kill_switch']['code'] ?? null, 'no return at all on 120 of spend');
+        self::q('UPDATE 202_conversion_logs SET click_time = click_time - 86400, conv_time = conv_time - 86400 WHERE user_id = ' . self::USER . ' AND click_id = 619105');
+        self::assertSame('kill_roas', self::api()->get()['data']['status']['kill_switch']['code'] ?? null, 'a sale of a click before the hours watched is not theirs');
+        self::deleteRecentSales();
+        $roas = self::api()->get()['data']['status']['kill_switch'];
+        self::assertSame('kill_roas', $roas['code'] ?? null, 'no return at all where about 2400 was expected (98% of those hours\' sales are in by now)');
+        self::assertStringContainsString('Sales worth 0 where 2350 were expected at the 2x return floor', $roas['text']);
+
+        // Too few sales in dollars to know how much one's value varies: the floor is not judged.
+        self::q("UPDATE 202_conversion_logs SET currency = 'EUR' WHERE user_id = " . self::USER . ' AND click_id >= 619610');
+        $status = self::api()->get()['data']['status'];
+        self::assertFalse($status['kill_switch']['tripped']);
+        self::assertStringContainsString('fewer than the 20 with a value', ((array) $status['unknown'])['sale_value'] ?? '');
 
         $policy = self::api()->get()['data']['policy'];
         self::assertArrayHasKey('value_currency', GuardState::relevantUnknowns($policy, 'budget', ['value_currency' => 'x']));
+        self::assertArrayHasKey('sale_value', GuardState::relevantUnknowns($policy, 'budget', ['sale_value' => 'x']));
         $policy['kill_switch']['roas_floor'] = 0;
-        self::assertSame([], GuardState::relevantUnknowns($policy, 'budget', ['value_currency' => 'x']), 'without a return floor nothing rests on it');
+        self::assertSame([], GuardState::relevantUnknowns($policy, 'budget', ['value_currency' => 'x', 'sale_value' => 'x']), 'without a return floor nothing rests on them');
+    }
+
+    /**
+     * Two checks of budget raises sent at once, each with the budgets as
+     * they were before either ran: together they would take a 500 cap to
+     * 540. They are checked one after the other, and the second counts the
+     * first's raise.
+     */
+    public function testTwoChecksAtOnceOnTheSameBudgetsCannotBothPassTheCap(): void
+    {
+        $budgetTool = ['kind' => 'budget', 'action' => 'check', 'campaign_arg' => 'campaign_id', 'value_arg' => 'amount'];
+        self::api()->put(self::settings(['mode' => 'enforce', 'caps' => ['daily_spend' => 500, 'monthly_spend' => 0, 'campaign_daily_budget' => 0],
+            'steps' => ['max_budget_change_pct' => 50, 'max_bid_change_pct' => 50, 'max_changes_per_24h' => 0, 'cooldown_hours' => 0],
+            'approval' => ['budget_increase_over' => 0, 'new_spend' => false], 'anomaly' => ['spend_multiple' => 0, 'baseline_hours' => 24],
+            'tools' => Policy::starting('USD')['tools'] + ['meta.set_budget' => $budgetTool]]));
+        self::syncSpend();
+        $budgets = ['1' => 200, '2' => 250];
+        $barrier = 'p202_guard_test_barrier_' . getmypid();
+        self::assertSame('1', (string) self::$db->query("SELECT GET_LOCK('$barrier', 0)")->fetch_row()[0]);
+        $children = [];
+        foreach (['1' => 245, '2' => 295] as $campaign => $to) {
+            $payload = json_encode(['tool' => 'meta.set_budget', 'args' => ['campaign_id' => (string) $campaign, 'amount' => $to], 'budgets' => $budgets, 'will_run' => true]);
+            $proc = proc_open(
+                [PHP_BINARY, '-d', 'display_errors=stderr', __DIR__ . '/fixtures/agent-guard-check-runner.php', (string) self::USER, (string) self::NOW_MS, $barrier, (string) $payload],
+                [1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
+                $pipes
+            );
+            self::assertIsResource($proc);
+            $children[] = [$proc, $pipes];
+        }
+        // Both children wait on the barrier, then on the account's lock.
+        $deadline = microtime(true) + 15;
+        do {
+            usleep(100000);
+            $waiting = (int) self::$db->query("SELECT COUNT(*) FROM information_schema.PROCESSLIST WHERE INFO LIKE 'SELECT GET_LOCK(''$barrier''%'")->fetch_row()[0];
+        } while ($waiting < 2 && microtime(true) < $deadline);
+        self::assertSame(2, $waiting, 'both checks are waiting to start');
+        self::$db->query("DO RELEASE_LOCK('$barrier')");
+        $answers = [];
+        foreach ($children as [$proc, $pipes]) {
+            $out = trim((string) stream_get_contents($pipes[1]));
+            $err = (string) stream_get_contents($pipes[2]);
+            proc_close($proc);
+            $answer = json_decode($out, true);
+            self::assertIsArray($answer, $out . $err);
+            $answers[] = [$answer['decision'], $answer['logged_as_run'], array_column($answer['reasons'], 'code')];
+        }
+        sort($answers);
+        self::assertSame([['allow', true, []], ['deny', false, ['daily_cap']]], $answers, 'one raise runs; the other is counted on top of it: 540, over the cap');
+        $ran = array_values(array_filter(self::log(), static fn (array $e): bool => $e['executed'] === true));
+        self::assertCount(1, $ran);
+        self::assertSame(495.0, 450.0 + (float) $ran[0]['to'] - (float) $ran[0]['from'], 'what ran keeps the budgets within the cap');
+    }
+
+    public function testTheCapsCountAChangeThatRanOnBudgetsReadBeforeIt(): void
+    {
+        self::assertSame(['1' => 245.0, '2' => 250.0], GuardState::countedBudgets(['1' => 200.0, '2' => 250.0], [], [['kind' => 'budget', 'campaign' => '1', 'to' => 245.0, 'log_id' => 1]]));
+        self::assertSame(['1' => 260.0], GuardState::countedBudgets(['1' => 260.0], [], [['kind' => 'budget', 'campaign' => '1', 'to' => 245.0, 'log_id' => 1]]), 'a budget read higher than the change stays');
+        self::assertSame(['1' => 200.0, '9' => 50.0], GuardState::countedBudgets(['1' => 200.0], ['9' => 50.0], [['kind' => 'enable', 'campaign' => '9', 'to' => null, 'log_id' => 2]]), 'a campaign turned on counts its paused budget');
+        self::assertSame(['1' => 200.0], GuardState::countedBudgets(['1' => 200.0], ['9' => 50.0], [['kind' => 'budget', 'campaign' => '9', 'to' => 80.0, 'log_id' => 3]]), 'a raise of a campaign still paused adds nothing running');
+        self::assertSame(['1' => 200.0, 'made by logged change 4' => 70.0, '7' => 30.0], GuardState::countedBudgets(['1' => 200.0], [], [
+            ['kind' => 'create', 'campaign' => null, 'to' => 70.0, 'log_id' => 4],
+            ['kind' => 'create', 'campaign' => '7', 'to' => 30.0, 'log_id' => 5],
+        ]), 'a campaign made counts its budget, whether or not the call lists it yet');
+        self::assertSame(['1' => 200.0, '3' => 90.0], GuardState::countedBudgets(['1' => 200.0], [], [['kind' => 'budget', 'campaign' => '3', 'to' => 90.0, 'log_id' => 6]]), 'a running campaign the call did not list counts at its logged budget');
+
+        // Through the check: a raise logged as run, then a check given the budgets from before it.
+        $budgetTool = ['kind' => 'budget', 'action' => 'check', 'campaign_arg' => 'campaign_id', 'value_arg' => 'amount'];
+        self::api()->put(self::settings(['mode' => 'enforce', 'caps' => ['daily_spend' => 500, 'monthly_spend' => 0, 'campaign_daily_budget' => 0],
+            'steps' => ['max_budget_change_pct' => 50, 'max_bid_change_pct' => 50, 'max_changes_per_24h' => 0, 'cooldown_hours' => 0],
+            'approval' => ['budget_increase_over' => 0, 'new_spend' => false], 'anomaly' => ['spend_multiple' => 0, 'baseline_hours' => 24],
+            'tools' => Policy::starting('USD')['tools'] + ['meta.set_budget' => $budgetTool]]));
+        self::syncSpend();
+        $stale = ['1' => 200, '2' => 250];
+        $first = self::api()->check(['tool' => 'meta.set_budget', 'args' => ['campaign_id' => '1', 'amount' => 245], 'budgets' => $stale, 'will_run' => true])['data'];
+        self::assertSame(['allow', true], [$first['decision'], $first['logged_as_run']]);
+        $second = self::api()->check(['tool' => 'meta.set_budget', 'args' => ['campaign_id' => '2', 'amount' => 295], 'budgets' => $stale, 'will_run' => true])['data'];
+        self::assertSame('daily_cap', $second['reasons'][0]['code'] ?? null);
+        self::assertStringContainsString('would add up to 540', $second['reasons'][0]['text']);
+        self::assertSame('allow', self::api()->check(['tool' => 'meta.set_budget', 'args' => ['campaign_id' => '2', 'amount' => 255], 'budgets' => $stale])['data']['decision'], '500 exactly is within the cap');
+        $notRun = self::api()->check(['tool' => 'meta.set_budget', 'args' => ['campaign_id' => '2', 'amount' => 255], 'budgets' => $stale])['data'];
+        self::assertSame('allow', $notRun['decision'], 'a check that does not run reserves nothing');
+    }
+
+    private static function spendAt(int $hourStart, float $spend, string $platform = 'openai_ads'): void
+    {
+        self::q('INSERT INTO 202_spend_ledger (user_id, platform, account_ref, campaign_ref, ad_ref, hour_start, spend, currency, created_at, updated_at)'
+            . ' VALUES (' . self::USER . ', ' . self::str($platform) . ", 'acct', 'cmp', 'ad$hourStart', $hourStart, $spend, 'USD', $hourStart, $hourStart)");
+    }
+
+    public function testTheCapsCountTheAccountsOwnDayAndMonth(): void
+    {
+        $budgetTool = ['kind' => 'budget', 'action' => 'check', 'campaign_arg' => 'campaign_id', 'value_arg' => 'amount'];
+        $hour = self::hourNow();
+        // NOW_MS is 12:00 UTC on 31 December: 01:00 on 1 January in Auckland (UTC+13).
+        self::spendAt($hour - 2 * 3600, 7);  // 23:00 on 31 December there
+        self::spendAt($hour - 3600, 3);      // 00:00 on 1 January there
+        self::spendAt($hour, 5);
+        self::syncSpend();
+        self::api()->put(self::settings(['mode' => 'enforce', 'caps' => ['daily_spend' => 0, 'monthly_spend' => 3000, 'campaign_daily_budget' => 0],
+            'approval' => ['budget_increase_over' => 0, 'new_spend' => false], 'anomaly' => ['spend_multiple' => 0, 'baseline_hours' => 24],
+            'tools' => Policy::starting('USD')['tools'] + ['meta.set_budget' => $budgetTool]]));
+        $call = ['tool' => 'meta.set_budget', 'args' => ['campaign_id' => '1', 'amount' => 101], 'budgets' => ['1' => 100]];
+
+        $utc = self::api()->get()['data']['status'];
+        self::assertSame([15.0, 15.0], [$utc['spend_today'], $utc['spend_month']]);
+        self::assertSame('allow', self::api()->check($call)['data']['decision'], 'in UTC the month ends today: 15 + 86');
+
+        self::q("UPDATE 202_users SET user_timezone = 'Pacific/Auckland' WHERE user_id = " . self::USER);
+        try {
+            $local = self::api()->get()['data']['status'];
+            self::assertSame([8.0, 8.0], [$local['spend_today'], $local['spend_month']], 'the account\'s day and month began at its own midnight');
+            $refused = self::api()->check($call)['data'];
+            self::assertSame('monthly_cap', $refused['reasons'][0]['code'] ?? null);
+            self::assertStringContainsString('near 3131', $refused['reasons'][0]['text'], '8 + 93 today, and 101 on each of the 30 days left in its January');
+        } finally {
+            self::q("UPDATE 202_users SET user_timezone = 'UTC' WHERE user_id = " . self::USER);
+        }
+        self::assertSame([1767178800, 1767178800, 30], GuardState::accountCalendar('Pacific/Auckland', intdiv(self::NOW_MS, 1000)), 'Auckland: 11:00 UTC on 31 December, the 30 days after 1 January');
+        [$day, $month, $left] = GuardState::accountCalendar('America/New_York', intdiv(self::NOW_MS, 1000));
+        self::assertSame([1767157200, 1764565200, 0], [$day, $month, $left], 'New York: 05:00 UTC on 31 December and on 1 December, none left');
+    }
+
+    public function testTheSpikeCheckComparesFullHoursAndNotTheHourUnderWay(): void
+    {
+        $budgetTool = ['kind' => 'budget', 'action' => 'check', 'campaign_arg' => 'campaign_id', 'value_arg' => 'amount'];
+        $hour = self::hourNow();
+        for ($i = 1; $i <= 25; $i++) {
+            self::spendAt($hour - $i * 3600, 10);
+        }
+        self::syncSpend();
+        self::api()->put(self::settings(['mode' => 'enforce', 'approval' => ['budget_increase_over' => 0, 'new_spend' => false],
+            'anomaly' => ['spend_multiple' => 3, 'baseline_hours' => 24], 'tools' => Policy::starting('USD')['tools'] + ['meta.set_budget' => $budgetTool]]));
+        $call = ['tool' => 'meta.set_budget', 'args' => ['campaign_id' => '1', 'amount' => 110], 'budgets' => ['1' => 100]];
+        self::assertSame('allow', self::api()->check($call)['data']['decision']);
+
+        self::spendAt($hour, 2);
+        self::assertSame('allow', self::api()->check($call)['data']['decision'], 'a few minutes into an hour is not a quiet hour');
+        self::q('UPDATE 202_spend_ledger SET spend = 50 WHERE user_id = ' . self::USER . " AND hour_start = $hour");
+        self::assertSame('allow', self::api()->check($call)['data']['decision'], 'nor is the hour under way compared with full ones');
+
+        self::q('UPDATE 202_spend_ledger SET spend = 40 WHERE user_id = ' . self::USER . ' AND hour_start = ' . ($hour - 3600));
+        $asked = self::api()->check($call)['data'];
+        self::assertSame(['ask', 'anomaly'], [$asked['decision'], $asked['reasons'][0]['code'] ?? null]);
+        self::assertStringContainsString('last full hour', $asked['reasons'][0]['text']);
+    }
+
+    public function testBudgetsOnAPlatformProsper202CannotReadAreNotAddedUpAsNone(): void
+    {
+        $now = intdiv(self::NOW_MS, 1000);
+        $read = static fn (): array => (new AgentGuardBudgets(self::$db, self::USER, $now))->read('USD', []);
+        self::spendAt(self::hourNow() - 8 * 86400, 30, 'google_ads');
+        self::spendAt(self::hourNow() - 3600, 30, 'openai_ads');
+        self::assertStringNotContainsString('google_ads', (string) $read()[1], 'spend more than a week old is not a running campaign');
+
+        self::spendAt(self::hourNow() - 6 * 86400, 30, 'google_ads');
+        [$budgets, $why] = $read();
+        self::assertNull($budgets);
+        self::assertStringContainsString('The spend ledger shows spend on google_ads in the last 7 days', (string) $why);
     }
 
     public function testACheckLogsTheToolsArgumentsWithoutTheirSecrets(): void
@@ -657,14 +893,15 @@ final class AgentGuardIntegrationTest extends TestCase
     public function testRefundDoesNotPersistARoasTripUntilThereIsSpend(): void
     {
         self::syncSpend();
+        self::salesHistory();
         $policy = [
             'mode' => 'enforce',
-            'kill_switch' => ['target_cpa' => 0, 'cpa_multiple' => 2, 'hours' => 6, 'min_spend' => 0, 'roas_floor' => 2],
+            'kill_switch' => ['target_cpa' => 0, 'cpa_multiple' => 1, 'hours' => 6, 'min_spend' => 0, 'roas_floor' => 2],
         ];
         self::api()->put(self::settings($policy));
-        $hour = intdiv(self::NOW_MS, 3600000) * 3600;
-        $saleAt = $hour - 10 * 3600;
-        $refundAt = $hour - 1800;
+        // A sale and its refund on a click in the hours judged: no return, and no spend yet.
+        $saleAt = intdiv(self::NOW_MS, 1000) - 5 * 3600;
+        $refundAt = intdiv(self::NOW_MS, 1000) - 1800;
         $user = self::USER;
         self::q("INSERT INTO 202_conversion_logs SET click_id = 619150, user_id = $user, campaign_id = 0, click_payout = 12,"
             . " click_time = $saleAt, conv_time = $saleAt, time_difference = '', ip = '', pixel_type = 0, user_agent = '',"
@@ -679,9 +916,7 @@ final class AgentGuardIntegrationTest extends TestCase
         self::assertIsInt($write());
         self::assertFalse(self::api()->get()['data']['killed']);
 
-        $spend = 'INSERT INTO 202_spend_ledger (user_id, platform, account_ref, campaign_ref, ad_ref, hour_start, spend, currency, created_at, updated_at)'
-            . " VALUES ($user, 'chatgpt_ads', 'acct', 'cmp', 'refund-ad', $hour, 6, 'USD', $hour, $hour)";
-        self::q($spend);
+        self::spendHours(100);
         self::api()->put(self::settings($policy, enabled: false));
         $advice = self::api()->check(['tool' => 'ppc-networks'])['data'];
         self::assertSame([false, true, false], [$advice['enabled'], $advice['may_run'], $advice['logged_as_run']]);
@@ -696,7 +931,7 @@ final class AgentGuardIntegrationTest extends TestCase
         self::assertFalse($on['killed']);
         self::assertIsInt($write());
 
-        self::q($spend);
+        self::spendHours(100);
         self::assertSame('kill_roas', self::api()->get()['data']['status']['kill_switch']['code']);
         self::assertSame('kill_roas', self::guardRefusal($write)->getDetails()['reasons'][0]['code']);
         self::assertTrue(self::api()->get()['data']['killed']);

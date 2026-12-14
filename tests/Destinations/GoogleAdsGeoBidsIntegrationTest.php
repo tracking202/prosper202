@@ -76,7 +76,7 @@ final class GoogleAdsGeoBidsIntegrationTest extends TestCase
 
     /**
      * Three US states, judged at the region level two months on: California
-     * sells far better than the account, Illinois about as well, Texas
+     * sells far better than break-even, Illinois about at it, Texas
      * spends for two sales.
      */
     private function seedGeo(): void
@@ -92,7 +92,7 @@ final class GoogleAdsGeoBidsIntegrationTest extends TestCase
         }
         $at = time() - 60 * 86400;
         $click = 700000;
-        foreach ([['California', 600.0, 40, 2000.0], ['Texas', 1000.0, 2, 100.0], ['Illinois', 1000.0, 30, 1500.0]] as [$region, $cost, $leads, $income]) {
+        foreach ([['California', 600.0, 40, 2000.0], ['Texas', 1000.0, 2, 100.0], ['Illinois', 1000.0, 30, 300.0]] as [$region, $cost, $leads, $income]) {
             foreach ([1, 2] as $user) {
                 $click++;
                 // The other account's rows are where user 1's are: never in user 1's answer.

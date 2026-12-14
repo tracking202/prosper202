@@ -15,7 +15,16 @@ use Prosper202\Stats\PriceTestAnalysis;
  * (CLAUDE.md #24), so this runs the calculator's engine under node on the same
  * numbers and requires the same answer: the seeded Monte Carlo draw for
  * draw, so every chance, loss and interval to the last bit the two
- * runtimes' maths libraries allow, and the search for more traffic too.
+ * runtimes' maths libraries allow.
+ *
+ * Where the app departs from the calculator on purpose it is held to the
+ * calculator only up to that departure: a held call is compared by the
+ * call it holds (`held`); a price with counted refunds starts from every
+ * price's refund share rather than Beta(1, 1), which changes the draws, so
+ * those cases compare what is read straight from the counts and not what is
+ * drawn; a clear call also needs the sequential test (`sequential_p`), so a
+ * calculator's clear call it does not back is safe or open here; and the traffic still needed is sized on `mde`, which the
+ * calculator does not have (PriceTestAnalysisTest holds the plan).
  */
 final class PriceTestAnalysisParityTest extends TestCase
 {
@@ -30,7 +39,7 @@ final class PriceTestAnalysisParityTest extends TestCase
         $row = static fn (float $price, int $n, int $c, ?array $refund = null): array => ['price' => $price, 'n' => $n, 'c' => $c, 'refund' => $refund];
 
         return [
-            // Open, with counted refunds and a cost: the search for more traffic runs.
+            // Open, with counted refunds and a cost.
             ['rows' => [$row(29, 4100, 164, ['count' => 8]), $row(39, 4000, 130, ['count' => 5]), $row(49, 4050, 101, ['count' => 4])],
                 'options' => ['cost' => 5, 'monthly' => 30000, 'daily' => 1000]],
             // A clear winner at the higher price.
@@ -43,8 +52,10 @@ final class PriceTestAnalysisParityTest extends TestCase
             ['rows' => [$row(99, 900, 6, ['count' => 1]), $row(79, 2000, 9), $row(129.99, 1000, 3)], 'options' => ['cost' => 20, 'daily' => 150]],
             // Large counts: the beta draws take the normal approximation.
             ['rows' => [$row(5, 400000, 24000), $row(6, 400000, 21000)], 'options' => ['draws' => 3000, 'conf' => 0.9]],
-            // Open with no traffic figure: the more search names a factor and no days.
+            // Open with no traffic figure.
             ['rows' => [$row(25, 500, 20), $row(30, 500, 18), $row(35, 500, 15)], 'options' => []],
+            // The calculator calls this clear on its chance alone; the sequential test does not back it.
+            ['rows' => [$row(29, 3000, 150), $row(29.5, 3000, 190)], 'options' => []],
             // One price: the calculator refuses it.
             ['rows' => [$row(25, 500, 20)], 'options' => []],
         ];
@@ -70,6 +81,7 @@ final class PriceTestAnalysisParityTest extends TestCase
         self::assertIsArray($engine);
         self::assertCount(count($cases), $engine);
 
+        $unbacked = 0;
         foreach ($cases as $i => $case) {
             $o = $case['options'];
             $prices = array_map(static fn (array $r): array => [
@@ -92,23 +104,28 @@ final class PriceTestAnalysisParityTest extends TestCase
                 continue;
             }
             self::assertArrayNotHasKey('problems', $result, "case $i");
-            self::assertSame($engine[$i]['verdict']['kind'], $result['verdict']['kind'], "case $i: the verdict");
-            self::assertSame($prices[$engine[$i]['verdict']['pick']]['name'], $result['verdict']['pick'], "case $i: the pick");
+            $refundsCounted = array_filter(array_column($prices, 'refunds'), static fn (?int $r): bool => $r !== null) !== [];
+            $drawn = ['buyer_rate_low', 'buyer_rate_high', 'revenue_per_visitor', 'revenue_per_visitor_low',
+                'revenue_per_visitor_high', 'chance_best', 'expected_loss', 'loss_per_month'];
+            if (!$refundsCounted) {
+                $kind = $result['verdict']['held'] ?? $result['verdict']['kind'];
+                if ($engine[$i]['verdict']['kind'] === 'clear' && $result['verdict']['sequential_p'] > 1 - ($case['options']['conf'] ?? 0.95)) {
+                    // The calculator's clear call that the sequential test does not back.
+                    self::assertContains($kind, ['safe', 'open'], "case $i: the verdict");
+                    $unbacked++;
+                } else {
+                    self::assertSame($engine[$i]['verdict']['kind'], $kind, "case $i: the verdict");
+                }
+                self::assertSame($prices[$engine[$i]['verdict']['pick']]['name'], $result['verdict']['pick'], "case $i: the pick");
+            }
             $few = array_map(static fn (mixed $p): string => (string) $p, $engine[$i]['few_sales']);
             self::assertSame($few, $result['few_sales'], "case $i: few sales");
             self::assertSame($engine[$i]['uneven'], in_array('uneven_traffic', $result['warnings'], true), "case $i: uneven traffic");
-            $engineMore = $engine[$i]['more'];
-            if ($engineMore === null || $engineMore['factor'] === null) {
-                self::assertSame($engineMore, $result['more'], "case $i: more traffic");
-            } else {
-                self::assertNotNull($result['more'], "case $i: more traffic");
-                foreach (['factor', 'more_visitors', 'more_visitors_per_price', 'more_days'] as $key) {
-                    self::assertNear($engineMore[$key], $result['more'][$key], "case $i: more $key");
-                }
-                self::assertSame($prices[$engineMore['pick']]['name'], $result['more']['pick'], "case $i: more pick");
-            }
             foreach ($engine[$i]['prices'] as $j => $price) {
                 foreach ($price as $key => $value) {
+                    if ($refundsCounted && in_array($key, $drawn, true)) {
+                        continue;
+                    }
                     if ($key === 'vs_previous' && is_array($value)) {
                         foreach ($value as $vk => $vv) {
                             self::assertNear($vv, $result['prices'][$j]['vs_previous'][$vk], "case $i, price $j: vs_previous $vk");
@@ -119,6 +136,7 @@ final class PriceTestAnalysisParityTest extends TestCase
                 }
             }
         }
+        self::assertGreaterThan(0, $unbacked, 'a case holds the calculator\'s clear call that the sequential test does not back');
     }
 
     private static function assertNear(mixed $engine, mixed $ours, string $what): void

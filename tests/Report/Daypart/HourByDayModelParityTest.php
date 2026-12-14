@@ -22,7 +22,7 @@ use Prosper202\Report\Daypart\HourByDaySchedule;
 final class HourByDayModelParityTest extends TestCase
 {
     /** @return list<list<array{x: float, c: float, v: float}>> */
-    private static function grid(int $seed, int $rows, float $scale, bool $values = true): array
+    private static function grid(int $seed, int $rows, float $scale, bool $values = true, bool $late = false): array
     {
         mt_srand($seed);
         $out = [];
@@ -44,6 +44,10 @@ final class HourByDayModelParityTest extends TestCase
                 }
                 $value = $values ? round($sales * mt_rand(40, 160), 2) : 0.0;
                 $out[$d][$h] = ['x' => (float) $spend, 'c' => (float) $sales, 'v' => (float) $value];
+                if ($late) {
+                    // the last two days' sales still coming in
+                    $out[$d][$h]['arrived'] = $d === 6 ? 0.4 + $h / 60 : ($d === 5 ? 0.85 : 1.0);
+                }
             }
         }
 
@@ -64,6 +68,8 @@ final class HourByDayModelParityTest extends TestCase
             ['week, conv_rate', self::grid(8, 7, 200, false), HourByDayMetric::ConvRate, null, 0.5],
             ['week, conv_rate against a target', self::grid(9, 7, 200, false), HourByDayMetric::ConvRate, 2.5, 0.5],
             ['week, epc', self::grid(10, 7, 200), HourByDayMetric::Epc, 0.9, 0.5],
+            ['week with late sales, cpa', self::grid(11, 7, 150, true, true), HourByDayMetric::Cpa, null, 0.5],
+            ['week with late sales, roas', self::grid(12, 7, 150, true, true), HourByDayMetric::Roas, null, 0.5],
         ];
     }
 
@@ -84,7 +90,9 @@ final class HourByDayModelParityTest extends TestCase
         $input = [];
         foreach ($cases as [, $rows, $metric, $target, $cap]) {
             $cells = array_map(static fn (array $row): array => array_map(
-                static fn (array $c): array => ['S' => $c['x'], 'C' => $c['c'], 'V' => $c['v'], 'K' => 0],
+                static fn (array $c): array => [
+                    'S' => $c['x'], 'C' => $c['c'], 'V' => $c['v'], 'K' => 0, 'A' => $c['arrived'] ?? 1.0,
+                ],
                 $row
             ), $rows);
             // conv_rate is the engine's cpa on clicks, its target the
@@ -119,15 +127,21 @@ final class HourByDayModelParityTest extends TestCase
             self::assertTrue($fit['fitted'], $name);
             self::assertSame(0, $fit['hours_not_judged'], "$name: every hour has exposure, as the engine's cells do");
 
-            self::close($want['aC'], $fit['prior_strength']['cells'], "$name: cell prior");
-            self::close($want['aH'], $fit['prior_strength']['hours'], "$name: hour prior");
-            self::close($want['aD'], $fit['prior_strength']['days'], "$name: day prior");
+            foreach (['aC' => 'cells', 'aH' => 'hours', 'aD' => 'days'] as $key => $layer) {
+                if ($want[$key] === null) {
+                    self::assertNull($fit['prior_strength'][$layer], "$name: no $layer layer");
+                } else {
+                    self::close($want[$key], $fit['prior_strength'][$layer], "$name: $layer prior");
+                }
+            }
             foreach ($want['grid'] as $d => $row) {
                 foreach ($row as $h => $w) {
                     $g = $fit['grid'][$d][$h];
                     $at = "$name, day $d hour $h";
                     self::close($w['pLose'], $g['p_lose'], "$at: chance worse");
                     self::close($w['pWin'], $g['p_win'], "$at: chance better");
+                    self::close($w['pDown'], $g['p_down'], "$at: chance 10% worse");
+                    self::close($w['pUp'], $g['p_up'], "$at: chance 10% better");
                     self::close($w['rel'], $g['rel'], "$at: against the average");
                     if ($metric === HourByDayMetric::ConvRate) {
                         // the engine's estimate is clicks per conversion

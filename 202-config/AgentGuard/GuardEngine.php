@@ -14,7 +14,8 @@ namespace Prosper202\AgentGuard;
  *
  * A decision is allow, ask (a person says yes first) or deny. Deny wins,
  * then ask. Pausing stays allowed while the kill switch is on, and the kill
- * switch trips on results only once the window's spend reaches min_spend.
+ * switch trips on results only when they are too poor to be chance
+ * (killStatus()) and the window's spend reaches min_spend.
  */
 final class GuardEngine
 {
@@ -22,12 +23,39 @@ final class GuardEngine
     public const ACTIONS = ['allow', 'check', 'ask', 'deny'];
     public const AUDIT_FIELDS = ['ts', 'agent', 'tool', 'kind', 'campaign', 'from', 'to', 'change_pct', 'decision', 'executed', 'mode', 'reasons', 'args', 'policy_version'];
     public const POLICY_GROUPS = ['caps', 'steps', 'approval', 'kill_switch', 'anomaly'];
+    /**
+     * The kill switch trips on sales fewer than chance gives this often at
+     * the policy's line. A trip stays until a person resets it, and the
+     * window is checked again every hour, so the 1% is spread over a day's
+     * 24 windows: an on-target campaign trips on fewer than 1% of days
+     * (KillSwitchCalibrationTest).
+     */
+    public const KILL_ALPHA = 0.01 / 24;
+    /** The sales the window must be expected to bring at the line before the switch may judge it. */
+    public const KILL_MIN_EXPECTED = 5.0;
 
     private function __construct()
     {
     }
 
     /**
+     * The kill switch's figures: the switch trips on them only when the
+     * window's sales are too few to be chance at the policy's line.
+     *
+     * `kill_hours` are the hours of clicks old enough to judge (GuardState
+     * leaves out the hours too young for half their sales to be in), each
+     * with its spend, the sales and sales value its clicks have brought so
+     * far, and `arrived`, the share of their sales the measured delay says
+     * is in by now. At a cost per sale of target_cpa × cpa_multiple the
+     * window would bring spend × arrived / (target × multiple) sales; the
+     * switch trips when fewer came than a Poisson count at that mean gives
+     * by chance less than KILL_ALPHA of the time (once in 2,400), and only
+     * once that mean is KILL_MIN_EXPECTED or more (and min_spend is spent;
+     * at this KILL_ALPHA no sales at all trip it below a mean of 7.8). The return
+     * floor is the same test on the sales value, a compound Poisson scaled
+     * by `sale_value_dispersion` (a sale's mean squared value over its mean
+     * value): with every sale worth the same it is the count test.
+     *
      * @param array<string, mixed> $policy
      * @param array<string, mixed> $state
      * @return array{tripped: bool, code?: string, text?: string}
@@ -35,39 +63,130 @@ final class GuardEngine
     public static function killStatus(array $policy, array $state): array
     {
         $k = self::group($policy, 'kill_switch');
-        $hours = self::lastN(self::list($state['hours'] ?? null), self::orDefault($k['hours'] ?? null, 6.0));
+        if (self::truthy($state['killed'] ?? null)) {
+            return ['tripped' => true, 'code' => 'kill_manual', 'text' => 'The kill switch is on.'];
+        }
+        $hours = self::lastN(self::list($state['kill_hours'] ?? null), self::orDefault($k['hours'] ?? null, 6.0));
         $spend = 0.0;
-        $conv = 0.0;
+        $arrived = 0.0;
+        $sales = 0.0;
         $value = 0.0;
         foreach ($hours as $h) {
             $h = is_array($h) ? $h : [];
-            $spend += self::numOr0($h['spend'] ?? null);
-            $conv += self::numOr0($h['conv'] ?? null);
+            $s = self::numOr0($h['spend'] ?? null);
+            $spend += $s;
+            $arrived += $s * min(1.0, max(0.0, self::numOr0($h['arrived'] ?? null)));
+            $sales += self::numOr0($h['sales'] ?? null);
             $value += self::numOr0($h['value'] ?? null);
-        }
-        if (self::truthy($state['killed'] ?? null)) {
-            return ['tripped' => true, 'code' => 'kill_manual', 'text' => 'The kill switch is on.'];
         }
         if ($hours === [] || $spend < self::orDefault($k['min_spend'] ?? null, 0.0)) {
             return ['tripped' => false];
         }
         $n = count($hours);
+        $over = ' over ' . $n . ' hours of clicks old enough to judge';
         if (self::gt0($k['target_cpa'] ?? null) && self::gt0($k['cpa_multiple'] ?? null)) {
-            $lim = self::num($k['target_cpa']) * self::num($k['cpa_multiple']);
-            if ($conv == 0 ? $spend >= $lim : $spend / $conv > $lim) {
-                return ['tripped' => true, 'code' => 'kill_cpa', 'text' => ($conv != 0
-                    ? 'Cost per conversion over the last ' . $n . ' hours is ' . self::js(self::r1($spend / $conv))
-                    : 'No conversions in the last ' . $n . ' hours on ' . self::js(self::r1($spend)) . ' of spend')
-                    . ', over ' . self::js($k['cpa_multiple']) . 'x the ' . self::js($k['target_cpa']) . ' target.'];
+            $line = self::num($k['target_cpa']) * self::num($k['cpa_multiple']);
+            $expected = $arrived / $line;
+            $seen = floor(max(0.0, $sales));
+            if ($expected >= self::KILL_MIN_EXPECTED && self::poissonCdf($seen, $expected) < self::KILL_ALPHA) {
+                $at = self::num($k['cpa_multiple']) == 1.0 ? 'the ' . self::js($k['target_cpa']) . ' target'
+                    : self::js($k['cpa_multiple']) . 'x the ' . self::js($k['target_cpa']) . ' target';
+
+                return ['tripped' => true, 'code' => 'kill_cpa', 'text' => self::js($seen) . ($seen == 1.0 ? ' sale where ' : ' sales where ') . self::js(self::r1($expected))
+                    . ' were expected at a cost per sale of ' . $at . ', on ' . self::js(self::r1($spend)) . ' of spend' . $over
+                    . ': at that cost per sale so few comes by chance less than once in 2,400 checks.'];
             }
         }
-        $roas = $spend > 0.0 ? $value / $spend : null;
-        if ($roas !== null && self::gt0($k['roas_floor'] ?? null) && $roas < self::num($k['roas_floor'])) {
-            return ['tripped' => true, 'code' => 'kill_roas', 'text' => 'Return on spend over the last ' . $n . ' hours is '
-                . self::js(self::r1($roas)) . 'x, under the ' . self::js($k['roas_floor']) . 'x floor.'];
+        $dispersion = self::num($state['sale_value_dispersion'] ?? null);
+        if (self::gt0($k['roas_floor'] ?? null) && $dispersion > 0 && is_finite($dispersion)) {
+            $expectedValue = self::num($k['roas_floor']) * $arrived;
+            if ($expectedValue / $dispersion >= self::KILL_MIN_EXPECTED
+                && self::poissonCdf(max(0.0, $value) / $dispersion, $expectedValue / $dispersion) < self::KILL_ALPHA) {
+                return ['tripped' => true, 'code' => 'kill_roas', 'text' => 'Sales worth ' . self::js(self::r1($value)) . ' where '
+                    . self::js(self::r1($expectedValue)) . ' were expected at the ' . self::js($k['roas_floor']) . 'x return floor, on '
+                    . self::js(self::r1($spend)) . ' of spend' . $over . ': at that return so little comes by chance less than once in 2,400 checks.'];
+            }
         }
 
         return ['tripped' => false];
+    }
+
+    /**
+     * P(X <= x) for X Poisson with mean $mean, for x read continuously
+     * (the regularized upper incomplete gamma Q(x + 1, mean)), as the
+     * scaled count of the return test needs.
+     */
+    public static function poissonCdf(float $x, float $mean): float
+    {
+        if ($mean <= 0) {
+            return 1.0;
+        }
+
+        return self::gammaQ($x + 1.0, $mean);
+    }
+
+    /** The regularized upper incomplete gamma function Q(a, x), a > 0. */
+    private static function gammaQ(float $a, float $x): float
+    {
+        if ($x <= 0) {
+            return 1.0;
+        }
+        $front = exp(-$x + $a * log($x) - self::lnGamma($a));
+        if ($x < $a + 1) {
+            $ap = $a;
+            $del = 1.0 / $a;
+            $sum = $del;
+            for ($i = 0; $i < 1000; $i++) {
+                $ap += 1.0;
+                $del *= $x / $ap;
+                $sum += $del;
+                if (abs($del) < abs($sum) * 1e-15) {
+                    break;
+                }
+            }
+
+            return max(0.0, 1.0 - $sum * $front);
+        }
+        $tiny = 1e-300;
+        $b = $x + 1.0 - $a;
+        $c = 1.0 / $tiny;
+        $d = 1.0 / $b;
+        $h = $d;
+        for ($i = 1; $i < 1000; $i++) {
+            $an = -$i * ($i - $a);
+            $b += 2.0;
+            $d = $an * $d + $b;
+            if (abs($d) < $tiny) {
+                $d = $tiny;
+            }
+            $c = $b + $an / $c;
+            if (abs($c) < $tiny) {
+                $c = $tiny;
+            }
+            $d = 1.0 / $d;
+            $del = $d * $c;
+            $h *= $del;
+            if (abs($del - 1.0) < 1e-15) {
+                break;
+            }
+        }
+
+        return $front * $h;
+    }
+
+    /** ln Γ(x) for x >= 0.5, Lanczos (g = 7, n = 9). */
+    private static function lnGamma(float $x): float
+    {
+        $p = [0.99999999999980993, 676.5203681218851, -1259.1392167224028, 771.32342877765313, -176.61502916214059,
+            12.507343278686905, -0.13857109526572012, 9.9843695780195716e-6, 1.5056327351493116e-7];
+        $x -= 1.0;
+        $sum = $p[0];
+        for ($i = 1; $i < 9; $i++) {
+            $sum += $p[$i] / ($x + $i);
+        }
+        $t = $x + 7.5;
+
+        return 0.5 * log(2 * M_PI) + ($x + 0.5) * log($t) - $t + log($sum);
     }
 
     /**
@@ -90,7 +209,7 @@ final class GuardEngine
         $multiple = self::num($a['spend_multiple']);
 
         return $med > 0 && $last > $multiple * $med
-            ? ['code' => 'anomaly', 'text' => 'Spend in the last hour (' . self::js(self::r1($last)) . ') is over ' . self::js($a['spend_multiple'])
+            ? ['code' => 'anomaly', 'text' => 'Spend in the last full hour (' . self::js(self::r1($last)) . ') is over ' . self::js($a['spend_multiple'])
                 . 'x the usual hour (' . self::js(self::r1($med)) . ').']
             : null;
     }
@@ -209,20 +328,23 @@ final class GuardEngine
             }
         }
         if ($up) {
-            $budgets = is_array($state['budgets'] ?? null) ? $state['budgets'] : [];
+            // counted_budgets: the running budgets with the changes logged
+            // as run in the last 24 hours laid over them (GuardState), what
+            // the caps add up; budgets are what the call read, for the step.
+            $counted = is_array($state['counted_budgets'] ?? null) ? $state['counted_budgets'] : (is_array($state['budgets'] ?? null) ? $state['budgets'] : []);
             // Normalize each amount before addition. Rounding only the
             // final sum lets binary errors accumulate across campaigns.
             $micros = static fn (float $value): float => round($value * 1_000_000);
             $total = 0.0;
-            foreach ($budgets as $b) {
+            foreach ($counted as $b) {
                 $total += $micros(self::numOr0($b));
             }
             $paused = is_array($state['paused_budgets'] ?? null) ? $state['paused_budgets'] : [];
             if ($kind === 'budget' && $from >= 0) {
-                $total += $micros($to) - $micros($from);
+                $total += max(0.0, $micros($to) - $micros(array_key_exists($key, $counted) ? self::numOr0($counted[$key]) : $from));
             } elseif ($kind === 'create' && $okTo && $to > 0) {
                 $total += $micros($to);
-            } elseif ($kind === 'enable' && array_key_exists($key, $paused)) {
+            } elseif ($kind === 'enable' && array_key_exists($key, $paused) && !array_key_exists($key, $counted)) {
                 $total += $micros(self::numOr0($paused[$key]));
             }
             $today = self::numOr0($state['spend_today'] ?? null);
@@ -235,8 +357,9 @@ final class GuardEngine
             }
             $monthly = $C['monthly_spend'] ?? null;
             if (self::gt0($monthly)) {
+                // The days after today in the account's month (GuardState); UTC's when not given.
                 $sec = (int) floor($now / 1000);
-                $left = (int) gmdate('t', $sec) - (int) gmdate('j', $sec);
+                $left = is_int($state['month_days_left'] ?? null) ? $state['month_days_left'] : (int) gmdate('t', $sec) - (int) gmdate('j', $sec);
                 $proj = $micros($month) + max(0.0, $total - $micros($today)) + $total * $left;
                 if ($kind !== 'bid' && $proj > $micros(self::num($monthly))) {
                     $deny[] = ['code' => 'monthly_cap', 'text' => 'At these budgets the month would end near ' . self::js(self::r1($proj / 1_000_000)) . ', over the ' . self::js($monthly) . ' monthly cap.'];
