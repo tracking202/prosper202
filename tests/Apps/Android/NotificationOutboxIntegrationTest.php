@@ -6,8 +6,12 @@ namespace Tests\Apps\Android;
 
 use PHPUnit\Framework\TestCase;
 use Prosper202\Attribution\WebhookGuard;
+use Prosper202\Click\ClickDeletion;
+use Prosper202\Click\ClickRetention;
 use Prosper202\Conversion\AdPlatformConsent;
+use Prosper202\Conversion\MysqlConversionRepository;
 use Prosper202\Database\Connection;
+use Prosper202\Notifications\CorrectionUrls;
 use Prosper202\Notifications\NotificationOutbox;
 use Prosper202\Notifications\PostbackResult;
 use Prosper202\Notifications\PostbackSender;
@@ -587,6 +591,23 @@ final class NotificationOutboxIntegrationTest extends TestCase
             'https://ts.example/fix?v=6.00&was=0.00&k=correction',
         ], array_column(self::$db->query("SELECT url FROM 202_notification_pending WHERE conv_id = " . self::NEW . " AND kind = 'correction' ORDER BY pixel_id")->fetch_all(MYSQLI_ASSOC), 'url'),
             '131 still holds 4.00 (its retraction never went out); 133 was told 0');
+
+        // The next two deliveries are NEW's own reached to 132 and its
+        // correction to 131. Its correction to 133 still has no attempts.
+        self::assertSame(2, $withUrl->sendDue(2, [self::NEW])['sent']);
+        $conn = new Connection(self::$db);
+        (new CorrectionUrls($conn))->saveForAccount(1, 70, [131 => self::FIX, 132 => self::FIX, 133 => self::FIX], $this->clock);
+        $deletion = new ClickDeletion($conn, new MysqlConversionRepository($conn), new ClickRetention($conn));
+        $preview = $deletion->preview(1, [100]);
+        self::assertSame(1, $preview['totals']['postbacks_unsent_cancelled']);
+        self::assertSame(2, $preview['totals']['postbacks_may_have_been_sent']);
+        self::assertSame(1, $deletion->delete(1, [100])['clicks_deleted']);
+        self::assertSame([
+            131 => ['reached:cancelled', 'correction:sent', 'retraction:pending'],
+            132 => ['reached:sent', 'retraction:pending'],
+            133 => ['reached:cancelled', 'correction:cancelled'],
+        ], self::byPixel(self::NEW));
+        self::assertSame(['reached:sent', 'retraction:sent'], self::byPixel(self::OLD)[133]);
     }
 
     /** @return array<int, list<string>> "kind:status" of one conversion's rows, by pixel, in id order */

@@ -5,6 +5,10 @@ declare(strict_types=1);
 namespace Tests\Goals;
 
 use PHPUnit\Framework\TestCase;
+use Prosper202\Click\ClickDeletion;
+use Prosper202\Click\ClickRetention;
+use Prosper202\Click\LandingPageVisitorClick;
+use Prosper202\Conversion\MysqlConversionRepository;
 use Prosper202\Goals\GoalDefinition;
 use Prosper202\Goals\GoalEngine;
 use Prosper202\Goals\GoalEngineException;
@@ -12,12 +16,12 @@ use Prosper202\Goals\GoalEvent;
 use Prosper202\Goals\GoalSubject;
 use Prosper202\Goals\OutcomeNotifier;
 use Prosper202\Goals\TrafficSourceNotifier;
-use Prosper202\Click\LandingPageVisitorClick;
 use Prosper202\Goals\WebEvents;
 use Prosper202\Identity\IdentityGraph;
 use Prosper202\Identity\IdentityKeys;
 use Prosper202\Identity\IdentitySignal;
 use Prosper202\Identity\SignalType;
+use Prosper202\Notifications\CorrectionUrls;
 use Prosper202\Notifications\NotificationOutbox;
 
 /**
@@ -48,7 +52,10 @@ final class WebEventsIntegrationTest extends TestCase
     protected function setUp(): void
     {
         $this->goalSetUp();
-        foreach (['202_ppc_account_pixels', '202_landing_pages', '202_identity_observations', '202_identity_signals', '202_identity_keys', '202_goals', '202_notification_pending'] as $t) {
+        foreach ([
+            '202_ppc_account_pixels', '202_landing_pages', '202_identity_observations', '202_identity_signals',
+            '202_identity_keys', '202_goals', '202_notification_pending', '202_notification_correction_urls',
+        ] as $t) {
             self::$db->query('TRUNCATE TABLE ' . $t);
         }
         // The traffic source account the clicks name, the account's own: one
@@ -374,6 +381,9 @@ final class WebEventsIntegrationTest extends TestCase
         $this->send($engine, 100, [$this->event('b', 'buy', self::T + 20, [], 10, true)]);
         $this->deliver();
         self::assertCount(2, $this->fetched);
+        $announced = array_column(self::$db->query(
+            "SELECT conv_id FROM 202_notification_pending WHERE kind='reached' AND status='sent' ORDER BY conv_id"
+        )->fetch_all(MYSQLI_ASSOC), 'conv_id');
         $replay = $this->send($engine, 100, [$this->event('c', 'buy', self::T, [], 1, true)]);
 
         self::assertSame([1, 2, 3], array_column($replay['outcomes'], 'n'));
@@ -381,6 +391,26 @@ final class WebEventsIntegrationTest extends TestCase
         $this->deliver();
         self::assertCount(2, $this->fetched, 'the $10 event, now the third purchase, is not announced again');
         self::assertSame(['lead' => 1, 'payout' => '16.00000'], $this->clickState(100));
+
+        // Corrections were suppressed during replay. A URL added later can
+        // retract only the two transactions the original reached rows announced.
+        $pixel = (int) self::$db->query('SELECT pixel_id FROM 202_ppc_account_pixels WHERE pixel_type_id=4')
+            ->fetch_assoc()['pixel_id'];
+        (new CorrectionUrls($this->conn))->saveForAccount(1, self::PPC, [
+            $pixel => 'https://s2s.test/fix?kind=[[p202_notification]]&tx=[[transactionid]]',
+        ], $this->clock);
+        $deletion = new ClickDeletion($this->conn, new MysqlConversionRepository($this->conn), new ClickRetention($this->conn));
+        $preview = $deletion->preview(1, [100]);
+        self::assertSame(0, $preview['totals']['postbacks_unsent_cancelled']);
+        self::assertSame(2, $preview['totals']['postbacks_may_have_been_sent']);
+        self::assertSame(1, $deletion->delete(1, [100])['clicks_deleted']);
+        $retractions = self::$db->query(
+            "SELECT conv_id, status, next_attempt_at FROM 202_notification_pending WHERE kind='retraction' ORDER BY conv_id"
+        )->fetch_all(MYSQLI_ASSOC);
+        self::assertSame($announced, array_column($retractions, 'conv_id'));
+        self::assertSame(['pending', 'pending'], array_column($retractions, 'status'));
+        $this->clock = max($this->clock, ...array_map('intval', array_column($retractions, 'next_attempt_at')));
+        self::assertSame(2, $this->deliver()['sent']);
     }
 
     /**

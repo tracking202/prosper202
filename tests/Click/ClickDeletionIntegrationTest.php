@@ -349,7 +349,7 @@ final class ClickDeletionIntegrationTest extends TestCase
         self::assertSame(1, $worker->sendDue(10)['retrying']);
         self::assertSame(1, self::n("SELECT attempts FROM 202_notification_pending WHERE conv_id = $convId"));
         self::fixture("INSERT INTO 202_notification_pending SET user_id = 1, conv_id = $retiredId, pixel_id = 88110,
-            kind = 'correction', status = 'pending', url = 'https://network.test/correction', next_attempt_at = 1, created_at = 1");
+            kind = 'correction', status = 'pending', attempts = 1, url = 'https://network.test/correction', next_attempt_at = 1, created_at = 1");
         ConsentRefusal::record($conn, 100, $clock);
         self::assertTrue(ConsentRefusal::hasRefusalForDispatch($conn, 100));
 
@@ -413,7 +413,9 @@ final class ClickDeletionIntegrationTest extends TestCase
                 next_attempt_at = 1, created_at = 1");
         }
         $sent = [];
-        $outbox = new NotificationOutbox($conn, static fn (): int => $clock, static function (string $url) use (&$sent): bool {
+        $outbox = new NotificationOutbox($conn, static function () use (&$clock): int {
+            return $clock;
+        }, static function (string $url) use (&$sent): bool {
             $sent[] = $url;
 
             return true;
@@ -439,6 +441,8 @@ final class ClickDeletionIntegrationTest extends TestCase
         $retracted = $correctionSent ? $replacement : $original;
         self::assertSame(1, self::n("SELECT COUNT(*) FROM 202_notification_pending WHERE conv_id = $retracted AND kind = 'retraction'"));
         self::assertSame(1, self::n("SELECT COUNT(*) FROM 202_notification_pending WHERE conv_id = $independent AND kind = 'retraction'"));
+        // Deletion timestamps its new outbox rows using wall time.
+        $clock = max($clock, self::n("SELECT MAX(next_attempt_at) FROM 202_notification_pending WHERE kind = 'retraction'"));
         self::assertSame($withCorrectionUrl ? 2 : 0, $outbox->sendDue(10)['sent']);
         self::assertSame($withCorrectionUrl ? [
             'https://network.test/update?kind=retraction&tx=' . ($correctionSent ? 'replacement' : 'original'),

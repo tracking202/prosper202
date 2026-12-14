@@ -339,10 +339,11 @@ final class NotificationOutbox implements OutcomeNotificationSink
                 if ($status === 'pending') {
                     $pending[] = (int) $row['notification_id'];
                 }
+                // A correction with no attempt refers to earlier history, possibly
+                // under another ordinal with no replacement link. Its own transaction
+                // was never sent, so the earlier delivery or retraction stands.
                 $attempted = (int) $row['attempts'] > 0 || in_array($status, ['sent', 'failed'], true);
-                if ($attempted || ($kind === self::KIND_CORRECTION && !array_key_exists($key, $last))) {
-                    // An unsent correction proves prior history only if there is no
-                    // better evidence. Cancelling it does not undo a standing retraction.
+                if ($attempted) {
                     $last[$key] = [(int) $row['conv_id'], $pixel, $destination];
                 }
             }
