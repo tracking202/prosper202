@@ -332,3 +332,22 @@ func TestMCPRenamedToolAnswersItsOlderName(t *testing.T) {
 		t.Fatal("the read-only server's delete reached the install")
 	}
 }
+
+func TestMCPServerPolicyKeepsResolvedOuterTaskTarget(t *testing.T) {
+	savedSession := sessionTarget
+	t.Cleanup(func() { sessionTarget = savedSession; resetCommandState() })
+	syncProfiles(t, "https://source.example", "https://target.example")
+	t.Setenv("P202_TASK_TARGET", "")
+	taskTarget = ""
+	sessionTarget = "v1.1.approved-shell-target"
+	if err := configureTaskTarget(); err != nil {
+		t.Fatal(err)
+	}
+	policy, err := newMCPServerPolicy(false, false, "target")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !containsArg(policy.childArgs("whoami"), "--task-target="+sessionTarget) {
+		t.Fatalf("child policy lost the outer task target: %+v", policy)
+	}
+}

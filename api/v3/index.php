@@ -347,7 +347,11 @@ try {
     // Enforce the precondition on the authenticated request itself, before
     // proposals, idempotent replays, batch dispatch or an immediate write.
     if (!\Api\V3\Support\TaskTarget::accepts($db, $userId, RequestContext::headers())) {
-        Bootstrap::errorResponse('Task target changed. Restore the intended installation and account, then verify with whoami.', 409);
+        Bootstrap::errorResponse(
+            'Task target changed. Restore the intended installation and account, then verify with whoami.',
+            409,
+            ['code' => \Api\V3\ErrorCode::TASK_TARGET_MISMATCH]
+        );
         exit;
     }
 

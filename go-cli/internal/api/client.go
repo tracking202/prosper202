@@ -267,6 +267,13 @@ func HintFor(err error) string {
 	if err == nil {
 		return ""
 	}
+	if IsTargetRefusal(err) {
+		var reqErr *RequestError
+		if errors.As(err, &reqErr) {
+			return reqErr.Err.Error()
+		}
+		return "Restore the approved profile or reconnect to the original installation and account. Check whoami before retrying."
+	}
 	var hinted Hinted
 	if errors.As(err, &hinted) {
 		if h := strings.TrimSpace(hinted.HintText()); h != "" {
@@ -341,8 +348,6 @@ func HintFor(err error) string {
 			return "Nothing was deleted. Point each text ad named above at another advanced page (`p202 text-ad update <id> --landing-page-id <page_id>`) " +
 				"or make it a campaign's (`--text-ad-type 0 --aff-campaign-id <id>`), and move each tracker named above (`p202 tracker update <id> --landing-page-id <page_id>`) " +
 				"or delete it (`p202 tracker delete <id>`, which stops its link); then delete the page again. `p202 tracker list --landing-page-id <id>` lists the page's trackers."
-		case IsTargetRefusal(err):
-			return "Restore the approved profile or reconnect to the original installation and account. Check whoami before retrying."
 		case apiErr.Status == 409:
 			return "A matching record already exists. Run the matching `... list` to find it, then `... update` it instead of creating."
 		case (apiErr.Status == 400 || apiErr.Status == 422) && strings.Contains(strings.ToLower(apiErr.Message), "staged is not supported"):
@@ -391,9 +396,6 @@ func HintFor(err error) string {
 	}
 	var reqErr *RequestError
 	if errors.As(err, &reqErr) {
-		if strings.HasPrefix(reqErr.Op, "task_target_") {
-			return reqErr.Err.Error()
-		}
 		if reqErr.Op == OpDownloadTooLarge {
 			return "Nothing was written. Create a smaller export (a shorter --time-from/--time-to range, or a coarser --group-by such as campaign) and download that one."
 		}

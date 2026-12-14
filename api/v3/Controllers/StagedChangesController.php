@@ -534,9 +534,9 @@ final class StagedChangesController
         // The request's target was checked against the authenticated account.
         // The proposal's owner is the account that apply or discard changes.
         if (RequestContext::header('x-p202-task-target') !== null && $ownerId !== $this->auth->userId()) {
-            throw new ConflictException(
+            throw (new ConflictException(
                 'Task target changed. Use the approved account that owns this proposal, then verify with whoami.'
-            );
+            ))->coded(\Api\V3\ErrorCode::TASK_TARGET_MISMATCH);
         }
     }
 

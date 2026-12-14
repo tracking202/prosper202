@@ -23,7 +23,8 @@ func IsTargetRefusal(err error) bool {
 	var req *RequestError
 	var server *APIError
 	return (errors.As(err, &req) && strings.HasPrefix(req.Op, "task_target_")) ||
-		(errors.As(err, &server) && server.Status == http.StatusConflict && strings.Contains(server.Message, "Task target changed"))
+		(errors.As(err, &server) && server.Status == http.StatusConflict &&
+			(server.Code == "task_target_mismatch" || strings.Contains(server.Message, "Task target changed")))
 }
 
 func SetTaskTarget(target string, required bool) {

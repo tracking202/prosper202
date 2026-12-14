@@ -189,11 +189,15 @@ func enrichRotatorsWithRules(c *api.Client, rows []map[string]interface{}) ([]ma
 		return rows, nil
 	}
 
+	_, bound := api.TaskBinding()
 	enriched := make([]map[string]interface{}, 0, len(rows))
 	for _, row := range rows {
 		copyRow := cloneMap(row)
 		rotatorID := firstStringFromRow(row, "id")
 		if rotatorID == "" {
+			if bound {
+				return nil, fmt.Errorf("rotator list returned a row without an id")
+			}
 			copyRow["rules"] = []interface{}{}
 			enriched = append(enriched, copyRow)
 			continue
@@ -201,7 +205,7 @@ func enrichRotatorsWithRules(c *api.Client, rows []map[string]interface{}) ([]ma
 
 		raw, err := c.Get("rotators/"+rotatorID, nil)
 		if err != nil {
-			if api.IsTargetRefusal(err) {
+			if bound || api.IsTargetRefusal(err) {
 				return nil, fmt.Errorf("reading rotator %s: %w", rotatorID, err)
 			}
 			copyRow["rules"] = []interface{}{}
@@ -211,11 +215,19 @@ func enrichRotatorsWithRules(c *api.Client, rows []map[string]interface{}) ([]ma
 
 		detail, err := parseDataObject(raw)
 		if err != nil {
+			if bound {
+				return nil, fmt.Errorf("reading rotator %s: %w", rotatorID, err)
+			}
 			copyRow["rules"] = []interface{}{}
 			enriched = append(enriched, copyRow)
 			continue
 		}
 
+		if bound {
+			if _, ok := detail["rules"].([]interface{}); !ok {
+				return nil, fmt.Errorf("rotator %s returned no readable rules", rotatorID)
+			}
+		}
 		if rules, ok := detail["rules"]; ok {
 			copyRow["rules"] = rules
 		} else {

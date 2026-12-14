@@ -88,7 +88,8 @@ func newMCPServerPolicy(readOnly, staged bool, profile string) (mcpServerPolicy,
 		return mcpServerPolicy{}, validationError("the MCP server needs a named profile, and none is active").
 			WithHint("`p202 config list-profiles` lists them; pass --profile <name>.")
 	}
-	return mcpServerPolicy{readOnly: readOnly, staged: staged, profile: name, target: taskTarget}, nil
+	target, _ := api.TaskBinding()
+	return mcpServerPolicy{readOnly: readOnly, staged: staged, profile: name, target: target}, nil
 }
 
 func (p mcpServerPolicy) childArgs(tool string) []string {

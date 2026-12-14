@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"p202/internal/api"
 )
 
 const fixtureTargetID = "1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef"
@@ -342,5 +344,74 @@ func TestTaskTargetMCPInShellRestoresHumanMode(t *testing.T) {
 	}
 	if _, err := executeShellCommand("category create --aff-network-name Again"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestBoundDirectSyncStopsBeforeAnIncompleteTransfer(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		entity     string
+		detailCode int
+		detail     string
+		want       string
+	}{
+		{"rotator copy", "rotators", http.StatusOK, `{"data":{"rules":[{"id":1}]}}`, "cannot copy rotators completely"},
+		{"tracker copy", "trackers", http.StatusOK, `{"data":{"rules":[]}}`, "cannot copy trackers completely"},
+		{"refused details", "aff-networks", http.StatusForbidden, `{"message":"fixture cannot read rotator"}`, "fixture cannot read rotator"},
+		{"missing details", "aff-networks", http.StatusOK, `{"data":{}}`, "no readable rules"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Cleanup(resetCommandState)
+			var writes atomic.Int32
+			fixture := func(source bool) *httptest.Server {
+				return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if r.Method != http.MethodGet {
+						writes.Add(1)
+						http.Error(w, "unexpected fixture write", http.StatusBadRequest)
+						return
+					}
+					switch {
+					case r.URL.Path == "/api/versions":
+						fmt.Fprint(w, `{"data":{"preferred":"v3","supported":["v3"]}}`)
+					case r.URL.Path == "/api/v3/capabilities":
+						fmt.Fprintf(w, `{"data":{"principal":{"user_id":1,"target_id":"%s"}}}`, fixtureTargetID)
+					case source && r.URL.Path == "/api/v3/rotators":
+						fmt.Fprint(w, `{"data":[{"id":1,"name":"Fixture"}],"pagination":{"total":1,"limit":50,"offset":0}}`)
+					case source && r.URL.Path == "/api/v3/rotators/1":
+						w.WriteHeader(tc.detailCode)
+						fmt.Fprint(w, tc.detail)
+					case source && r.URL.Path == "/api/v3/trackers":
+						fmt.Fprint(w, `{"data":[{"tracker_id":1,"tracker_id_public":"fixture"}],"pagination":{"total":1,"limit":50,"offset":0}}`)
+					default:
+						fmt.Fprint(w, `{"data":[],"pagination":{"total":0,"limit":50,"offset":0}}`)
+					}
+				}))
+			}
+			source, target := fixture(true), fixture(false)
+			t.Cleanup(source.Close)
+			t.Cleanup(target.Close)
+			syncProfiles(t, source.URL, target.URL)
+			pinFixture(t, target.URL)
+			for _, flags := range [][]string{nil, {"--skip-errors"}} {
+				args := append([]string{"sync", tc.entity, "--from", "source", "--to", "target"}, flags...)
+				if _, _, err := executeCommand(args...); err == nil || !strings.Contains(err.Error(), tc.want) {
+					t.Fatalf("wanted %q before transfer: %v", tc.want, err)
+				}
+			}
+			if writes.Load() != 0 {
+				t.Fatalf("incomplete discovery sent %d writes", writes.Load())
+			}
+		})
+	}
+}
+
+func TestTaskTargetMismatchHintWinsOverCommandRetryHint(t *testing.T) {
+	err := withHint(&api.APIError{Status: http.StatusConflict, Code: "task_target_mismatch"}, "Retry the advertiser update.")
+	err = syncWriteFailure(err, "campaigns", "fixture", 2)
+	if !strings.Contains(err.Error(), "campaigns[fixture] after 2 confirmed writes") {
+		t.Fatalf("expected the stopped record and confirmed progress, got %v", err)
+	}
+	if hint := api.HintFor(err); !strings.Contains(hint, "Restore the approved profile") {
+		t.Fatalf("expected the target recovery hint, got %q", hint)
 	}
 }

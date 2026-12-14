@@ -365,6 +365,15 @@ func runSyncProfiles(entities []string, sourceClient, targetClient *api.Client, 
 	if err != nil {
 		return nil, fmt.Errorf("fetch source profile data: %w", err)
 	}
+	if _, bound := api.TaskBinding(); bound && !opts.DryRun {
+		for _, entity := range entities {
+			if (entity == "rotators" || entity == "trackers") && len(sourceData[entity]) > 0 {
+				return nil, validationError("task-bound sync cannot copy %s completely", entity).
+					WithHint("Select a supported entity. Direct sync cannot preserve all redirector rules or public tracker identifiers.")
+			}
+		}
+	}
+
 	targetData, err := fetchPortableEntityData(targetClient)
 	if err != nil {
 		return nil, fmt.Errorf("fetch target profile data: %w", err)
@@ -377,6 +386,7 @@ func runSyncProfiles(entities []string, sourceClient, targetClient *api.Client, 
 	sourceNames := map[string]map[string]string{}
 	sourceHashes := map[string]map[string]string{}
 	results := map[string]syncdata.EntityResult{}
+	completed := 0
 
 	for _, currentEntity := range entities {
 		result := syncdata.EntityResult{}
@@ -435,7 +445,7 @@ func runSyncProfiles(entities []string, sourceClient, targetClient *api.Client, 
 					if !opts.DryRun {
 						if _, err := targetClient.Put(portableEntities[currentEntity]+"/"+entry.TargetID, payload); err != nil {
 							if !handleSyncRecordError(currentEntity, key, err, opts.SkipErrors, &result) {
-								return nil, err
+								return nil, syncWriteFailure(err, currentEntity, key, completed+result.Synced)
 							}
 							continue
 						}
@@ -484,7 +494,7 @@ func runSyncProfiles(entities []string, sourceClient, targetClient *api.Client, 
 				if !opts.DryRun {
 					if _, err := targetClient.Put(portableEntities[currentEntity]+"/"+targetID, payload); err != nil {
 						if !handleSyncRecordError(currentEntity, key, err, opts.SkipErrors, &result) {
-							return nil, err
+							return nil, syncWriteFailure(err, currentEntity, key, completed+result.Synced)
 						}
 						continue
 					}
@@ -508,7 +518,7 @@ func runSyncProfiles(entities []string, sourceClient, targetClient *api.Client, 
 			resp, err := targetClient.Post(portableEntities[currentEntity], payload)
 			if err != nil {
 				if !handleSyncRecordError(currentEntity, key, err, opts.SkipErrors, &result) {
-					return nil, err
+					return nil, syncWriteFailure(err, currentEntity, key, completed+result.Synced)
 				}
 				continue
 			}
@@ -527,6 +537,7 @@ func runSyncProfiles(entities []string, sourceClient, targetClient *api.Client, 
 		}
 
 		results[currentEntity] = result
+		completed += result.Synced
 	}
 
 	return &syncRunOutput{
@@ -688,6 +699,13 @@ func replaceEntityRecord(targetData map[string][]map[string]interface{}, entity,
 		}
 	}
 	targetData[entity] = append(targetData[entity], updated)
+}
+
+func syncWriteFailure(err error, entity, key string, completed int) error {
+	if !api.IsTargetRefusal(err) {
+		return err
+	}
+	return fmt.Errorf("sync stopped at %s[%s] after %d confirmed writes; no new manifest was saved: %w", entity, key, completed, err)
 }
 
 // handleSyncRecordError records a record's failure and says whether to go on.
