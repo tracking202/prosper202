@@ -124,9 +124,11 @@ id. It waits while the sale waits to go, and is cancelled when the sale was
 never sent there (nothing to correct). Google Ads takes an adjustment 24
 hours after the conversion's upload and up to 54 days after the conversion,
 so a newer one waits, and an older one fails with that reason. Each Google
-Ads restatement carries the order's value at the moment it goes, so of
-several refunds waiting together only the latest is sent, and one is
-cancelled once a later send to Google Ads has carried the order's value. Deleting a
+Ads restatement uses the originally uploaded order ID and updates only that
+purchase, even if another payment provider used the same receipt on the
+click. The restatement carries the order's value at the moment it goes, so
+of several refunds waiting together only the latest is sent. A waiting
+refund is cancelled once a later send has carried the order's value. Deleting a
 conversion or a refund of an order Google Ads holds, or a conversion
 counting again, also restates the order (its correction row is under the
 conversion whose change it carries). Google's answers: `CONVERSION_NOT_FOUND`
@@ -141,6 +143,8 @@ without that recorded evidence require reconciliation. Refunds already sent
 or awaiting confirmation still count against the original purchase even if
 their ledger entries were deleted. A new refund is held if it would take
 the total above the purchase amount or the currently recorded refunds.
+When a backfill includes an older purchase, its existing refunds are queued
+before the purchase is sent.
 
 If GA4 may have received a refund but its delivery cannot be confirmed, the
 log marks that refund failed with an unconfirmed-delivery reason. Prosper202

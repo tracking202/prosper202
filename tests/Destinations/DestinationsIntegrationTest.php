@@ -1604,6 +1604,37 @@ final class DestinationsIntegrationTest extends TestCase
         self::assertSame(1, $this->worker()->sendDue(10, 5, time() + 3)['sent']);
     }
 
+    public function testGa4BackfillCommitsExistingCorrectionsBeforeThePurchaseHandoff(): void
+    {
+        $this->click(100);
+        $sale = $this->record(100, 'BACKFILL-PURCHASE');
+        $refund = (int) (new MysqlConversionRepository(new Connection(self::$db)))->record(1, [
+            'click_id' => 100, 'source' => 'api', 'transaction_id' => 'BACKFILL-PURCHASE', 'payout' => '-4.90', 'reversal' => true,
+        ], MatchMethod::CLICK_ID)['convId'];
+        $id = $this->destination();
+        self::assertSame(1, $this->worker()->backfill(1, $id, 1, time())['queued']);
+        self::assertSame([(string) $sale], array_column(self::deliveries($id), 'conv_id'));
+        $separate = self::openTestConnection();
+        try {
+            $guard = new WebhookGuard(static fn (string $host): array => ['203.0.113.10'], '203.0.113.0/24');
+            $transport = static function (array $options) use ($separate, $id, $refund): array {
+                $body = json_decode((string) $options[CURLOPT_POSTFIELDS], true);
+                self::assertSame('purchase', $body['events'][0]['name']);
+                $rows = $separate->query("SELECT status FROM 202_destination_deliveries WHERE destination_id=$id AND conv_id=$refund AND kind='correction'");
+                self::assertSame(['pending'], $rows->fetch_row(), 'correction is durable before the purchase leaves');
+                return ['status' => 204, 'error' => null, 'primary_ip' => '203.0.113.10', 'location' => null, 'body' => ''];
+            };
+            $conn = new Connection(self::$db);
+            $store = new DestinationStore($conn, [Ga4Destination::TYPE => new Ga4Destination(new WebhookSender($guard, $transport))]);
+            $worker = new DestinationQueue($conn, $store, static fn (string $ip): bool => false);
+            self::assertSame(1, $worker->sendDue(1, 10, time() + 2)['sent']);
+        } finally {
+            $separate->close();
+        }
+        self::assertSame(1, $this->worker()->sendDue(1, 10, time() + 2)['sent']);
+        self::assertSame('refund', $this->bodies[0]['events'][0]['name']);
+    }
+
     public function testEarlierConversionsAreQueuedOnceForADestinationMadeAfterThem(): void
     {
         $this->click(100, campaign: 31);
