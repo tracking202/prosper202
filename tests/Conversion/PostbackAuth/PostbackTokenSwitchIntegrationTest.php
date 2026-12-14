@@ -187,17 +187,19 @@ final class PostbackTokenSwitchIntegrationTest extends TestCase
         $from = self::NOW + PostbackAuthStore::SWITCH_DAYS * 86400;
         $conn = new Connection(self::$db);
         $store = new PostbackAuthStore($conn);
+        $rollback = new \RuntimeException("roll back the caller's transaction");
+        $caught = null;
         try {
-            $conn->transaction(static function () use ($store, $from): void {
+            $conn->transaction(static function () use ($store, $from, $rollback): void {
                 $switched = $store->settings(self::A, now: $from);
                 self::assertSame(PostbackAuthMode::TOKEN, $switched->mode);
                 self::assertNotNull($switched->token);
-                throw new \RuntimeException("roll back the caller's transaction");
+                throw $rollback;
             });
-            self::fail('the transaction was expected to roll back');
         } catch (\RuntimeException $error) {
-            self::assertSame("roll back the caller's transaction", $error->getMessage());
+            $caught = $error;
         }
+        self::assertSame($rollback, $caught, 'the caller’s transaction must roll back');
 
         $stored = $store->settings(self::A, now: $from - 1);
         self::assertSame(PostbackAuthMode::OFF, $stored->mode);
