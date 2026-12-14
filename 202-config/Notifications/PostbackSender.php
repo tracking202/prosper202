@@ -81,7 +81,7 @@ final class PostbackSender
         } catch (\UnexpectedValueException $e) {
             // The operator's setting: nothing is sent until it is fixed, and
             // the postback is kept to retry.
-            return PostbackResult::failed('not sent: ' . $e->getMessage());
+            return PostbackResult::failed('not sent: ' . $e->getMessage(), definitiveNonDelivery: true);
         }
 
         $deadline = microtime(true) + self::TIMEOUT;
@@ -91,15 +91,18 @@ final class PostbackSender
             try {
                 $target = $this->guard->checkPostback($hop, $deadline);
             } catch (WebhookUnresolved $e) {
-                return PostbackResult::failed($via . $e->getMessage());
+                return PostbackResult::failed($via . $e->getMessage(), definitiveNonDelivery: $redirects === 0);
             } catch (WebhookRefused $e) {
-                return PostbackResult::refused(($redirects === 0 ? 'not sent: ' : $via) . $e->getMessage());
+                return PostbackResult::refused(
+                    ($redirects === 0 ? 'not sent: ' : $via) . $e->getMessage(),
+                    definitiveNonDelivery: $redirects === 0,
+                );
             }
 
             $remaining = $deadline - microtime(true);
             if ($remaining < 0.001) {
                 return PostbackResult::failed('not delivered: the postback took more than '
-                    . self::TIMEOUT . ' seconds over ' . $redirects . ' redirects');
+                    . self::TIMEOUT . ' seconds over ' . $redirects . ' redirects', definitiveNonDelivery: $redirects === 0);
             }
             $left = (int) ceil($remaining);
             $options = self::curlOptions($target, $left, $proxy);

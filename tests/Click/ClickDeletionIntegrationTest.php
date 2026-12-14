@@ -9,6 +9,7 @@ use Api\V3\Exception\ConflictException;
 use Api\V3\Exception\ValidationException;
 use Api\V3\Exception\WriteCommittedException;
 use PHPUnit\Framework\TestCase;
+use Prosper202\Attribution\WebhookGuard;
 use Prosper202\Click\ClickDeletion;
 use Prosper202\Click\ClickDeletionConflict;
 use Prosper202\Click\ClickDeletionRefused;
@@ -29,6 +30,7 @@ use Prosper202\Identity\ConsentRefusal;
 use Prosper202\Notifications\CorrectionUrls;
 use Prosper202\Notifications\NotificationOutbox;
 use Prosper202\Notifications\PostbackResult;
+use Prosper202\Notifications\PostbackSender;
 
 /**
  * Deleting clicks with what they produced (POST /clicks/delete), on a real
@@ -1532,18 +1534,21 @@ final class ClickDeletionIntegrationTest extends TestCase
 
     public static function rejectedCorrectionTimings(): iterable
     {
-        yield 'rejected before deletion' => [false, false, false, 'original'];
-        yield 'rejected after deletion cancels the claim' => [true, false, false, 'original'];
-        yield 'rejected after an earlier uncertain send' => [false, true, false, 'replacement'];
-        yield 'rejected after a retraction drained at lease expiry' => [true, false, true, 'original'];
+        yield 'rejected before deletion' => [false, null, false, 'original'];
+        yield 'rejected after deletion cancels the claim' => [true, null, false, 'original'];
+        yield 'first lookup failed before deletion and the retry was never attempted' => [false, 'lookup', false, 'original', false];
+        yield 'rejected after an earlier lookup failure' => [false, 'lookup', false, 'original'];
+        yield 'rejected after an earlier uncertain send' => [false, 'timeout', false, 'replacement'];
+        yield 'rejected after a retraction drained at lease expiry' => [true, null, true, 'original'];
     }
 
     /** @dataProvider rejectedCorrectionTimings */
     public function testARejectedCorrectionPreservesEarlierDeliveryEvidence(
         bool $deleteDuringSend,
-        bool $earlierUncertain,
+        ?string $firstFailure,
         bool $expireBeforeRejection,
-        string $target
+        string $target,
+        bool $retryCorrection = true
     ): void {
         $conn = new Connection(self::$db);
         $clock = time() + 300;
@@ -1564,15 +1569,19 @@ final class ClickDeletionIntegrationTest extends TestCase
                 return true;
             });
             $correctionAttempts = 0;
+            $lookupFailure = new PostbackSender(
+                new WebhookGuard(static fn (string $host): array => [], ''),
+                static fn (array $options): array => throw new \LogicException('A failed lookup must stop before transport'),
+            );
             $worker = new NotificationOutbox($conn, $now, static function (string $url) use (
-                &$calls, &$clock, &$correctionAttempts, $conn, $deletion, $deleteDuringSend, $earlierUncertain,
+                &$calls, &$clock, &$correctionAttempts, $conn, $deletion, $deleteDuringSend, $firstFailure, $lookupFailure,
                 $expireBeforeRejection, $replacement, $retractor
             ): bool|PostbackResult {
                 self::assertFalse($conn->inTransaction());
                 $calls[] = $url;
                 if ($url === 'https://network.test/update?kind=correction&tx=replacement') {
-                    if (++$correctionAttempts === 1 && $earlierUncertain) {
-                        return false;
+                    if (++$correctionAttempts === 1 && $firstFailure !== null) {
+                        return $firstFailure === 'lookup' ? $lookupFailure->send($url) : false;
                     }
                     if ($deleteDuringSend) {
                         self::assertSame(1, $deletion->delete(1, [100])['clicks_deleted']);
@@ -1596,17 +1605,21 @@ final class ClickDeletionIntegrationTest extends TestCase
                 $worker->onReplaced(1, $original, $replacement);
                 $ledger->supersedeGoalRow($original, $replacement, SupersededReason::REPLAY);
             });
-            if ($earlierUncertain) {
+            if ($firstFailure !== null) {
                 self::assertSame(1, $worker->sendDue(1, [$replacement])['retrying']);
-                $clock += NotificationOutbox::backoff(1);
+                if ($retryCorrection) {
+                    $clock += NotificationOutbox::backoff(1);
+                }
             }
-            $worker->sendDue(1, [$replacement]);
+            if ($retryCorrection) {
+                $worker->sendDue(1, [$replacement]);
+            }
             $expected = [
                 'https://network.test/reached?tx=original',
                 'https://network.test/reached?tx=independent',
                 'https://network.test/update?kind=correction&tx=replacement',
             ];
-            if ($earlierUncertain) {
+            if ($firstFailure !== null && $retryCorrection) {
                 $expected[] = 'https://network.test/update?kind=correction&tx=replacement';
             }
             if ($expireBeforeRejection) {

@@ -886,7 +886,7 @@ final class NotificationOutbox implements OutcomeNotificationSink
                 }
                 $status = $result->isRefused() || $attempts >= self::MAX_ATTEMPTS ? 'failed' : 'pending';
                 $release = $tracksTransport ? ', transport_lease_until = NULL' : '';
-                $outcome = $result->definitiveRejection ? NotificationAttemptEvidence::REJECTED : NotificationAttemptEvidence::UNCERTAIN;
+                $outcome = $result->definitiveNonDelivery ? NotificationAttemptEvidence::REJECTED : NotificationAttemptEvidence::UNCERTAIN;
                 $finishedAt = $recordsAttempt ? $this->now() : null;
                 $evidenceSet = $recordsAttempt ? self::ATTEMPT_RESULT_SQL : '';
                 $mark = $this->conn->prepareWrite(

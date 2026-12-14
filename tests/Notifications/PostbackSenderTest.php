@@ -158,7 +158,20 @@ PHP;
         $result = self::sender(self::guard(), [], $calls)->send('http://pb.network.example/pb');
         self::assertSame(PostbackResult::FAILED, $result->outcome);
         self::assertStringContainsString('does not resolve', $result->reason);
+        self::assertTrue($result->definitiveNonDelivery);
         self::assertSame([], $calls);
+    }
+
+    public function testALookupFailureAfterARedirectLeavesDeliveryUncertain(): void
+    {
+        $calls = [];
+        $result = self::sender(self::guard(['pb.network.example' => [self::PUBLIC]]), [
+            ['status' => 303, 'redirect_url' => 'https://missing.network.example/result'],
+        ], $calls)->send('https://pb.network.example/pb');
+
+        self::assertSame(PostbackResult::FAILED, $result->outcome);
+        self::assertFalse($result->definitiveNonDelivery);
+        self::assertCount(1, $calls);
     }
 
     public function testEachAnswerIsReadAsBefore(): void
@@ -177,7 +190,7 @@ PHP;
             $calls = [];
             $result = self::sender($guard, [$answer], $calls)->send('http://pb.network.example/pb');
             self::assertSame($outcome, $result->outcome, $name . ': ' . $result->reason);
-            self::assertSame($answer['status'] === 422, $result->definitiveRejection, $name);
+            self::assertSame($answer['status'] === 422, $result->definitiveNonDelivery, $name);
             self::assertCount(1, $calls, $name);
         }
     }
@@ -192,7 +205,7 @@ PHP;
         ], $calls)->send('https://pb.network.example/pb');
 
         self::assertSame(PostbackResult::FAILED, $result->outcome);
-        self::assertFalse($result->definitiveRejection);
+        self::assertFalse($result->definitiveNonDelivery);
         self::assertCount(2, $calls);
     }
 
