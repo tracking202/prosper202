@@ -46,7 +46,7 @@ final class RolePermissionTest extends TestCase
         'GET /conversions/{id}' => '$recordMoney',
         'GET /conversions/match-methods' => '$matchFigures',
         'GET /reports/summary' => '$summaryFigures',
-        'GET /reports/breakdown' => '$reportFigures',
+        'GET /reports/breakdown' => '$breakdownFigures',
         'GET /reports/timeseries' => '$reportFigures',
         'GET /reports/daypart' => '$reportFigures',
         'GET /reports/weekpart' => '$reportFigures',
@@ -67,7 +67,9 @@ final class RolePermissionTest extends TestCase
      * without access_to_campaign_data may not see: the goals, which are
      * Setup's (Setup › Campaigns and Setup › Mobile Apps edit them) and carry
      * payouts and outcome values. They answered every role, unmasked, and
-     * let a Campaign viewer create paid goals and re-evaluate them.
+     * let a Campaign viewer create paid goals and re-evaluate them. And a
+     * Maxx experiment's split test results, Setup's like the rest of Maxx,
+     * masked as the landing pages' split tests are.
      */
     private const GATED_AND_MASKED = [
         'GET /goals' => '$goalFigures',
@@ -81,6 +83,7 @@ final class RolePermissionTest extends TestCase
         'GET /goals/{id}/outcomes' => '$outcomeFigures',
         'GET /goals/{id}/reevaluation' => '$outcomeFigures',
         'POST /goals/{id}/reevaluation' => '$outcomeFigures',
+        'GET /maxx/experiments/{key}/results' => '$splitTestFigures',
     ];
 
     /** [path pattern, why no role permission] for the rest. */
@@ -251,15 +254,17 @@ final class RolePermissionTest extends TestCase
      * (an app's, the account's) asks for manage_attribution_models first,
      * as Setup › Mobile Apps' writes do. What a campaign pays for a goal is
      * set on the campaign's page, so attaching and detaching ask for Setup
-     * alone. The two computations write nothing and echo their own input,
+     * alone. Counting an account goal on every campaign is a write to the
+     * account's goal. The two computations write nothing and echo their own input,
      * so they are gated but not masked.
      */
     public function testGoalsAreSetupsAndAppGoalWritesAskForTheModelsPermission(): void
     {
         $routes = $this->mainRoutes();
         $goals = array_values(array_filter($routes, static fn (array $r): bool => preg_match('#^/goals(/|$)#', $r['path']) === 1));
-        self::assertCount(15, $goals, 'the goal routes were read');
-        $byOwner = ['POST /goals', 'PUT /goals/{id}', 'DELETE /goals/{id}', 'POST /goals/{id}/reevaluation'];
+        self::assertCount(17, $goals, 'the goal routes were read');
+        $byOwner = ['POST /goals', 'PUT /goals/{id}', 'DELETE /goals/{id}', 'POST /goals/{id}/reevaluation',
+            'PUT /goals/{id}/every-campaign', 'DELETE /goals/{id}/every-campaign'];
         foreach ($goals as $route) {
             $key = $route['method'] . ' ' . $route['path'];
             self::assertSame(['$setupSection'], $route['middleware'], "$key (line {$route['line']}) runs Setup's permission, and only it, as middleware");

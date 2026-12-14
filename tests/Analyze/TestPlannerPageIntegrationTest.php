@@ -7,6 +7,7 @@ namespace Tests\Analyze;
 use Api\V3\Support\TestPlanParams;
 use PHPUnit\Framework\TestCase;
 use Prosper202\DataEngine\ClickRollupSql;
+use Tests\Support\ScratchDir;
 
 /**
  * Analyze › Test Planner, run as the signed-in account against the scratch
@@ -74,10 +75,7 @@ final class TestPlannerPageIntegrationTest extends TestCase
             self::$db->close();
             self::$db = null;
         }
-        if (self::$sessions !== '' && is_dir(self::$sessions)) {
-            array_map('unlink', glob(self::$sessions . '/sess_*') ?: []);
-            rmdir(self::$sessions);
-        }
+        ScratchDir::remove(self::$sessions);
     }
 
     protected function setUp(): void

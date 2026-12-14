@@ -7,6 +7,7 @@ namespace Tests\Setup;
 use Api\V3\Controllers\PpcAccountsController;
 use PHPUnit\Framework\TestCase;
 use Prosper202\Database\Connection;
+use Tests\Support\ScratchDir;
 
 /**
  * A traffic source repair and a write to the accounts naming the source are
@@ -93,10 +94,7 @@ final class TrafficSourceAccountWritesIntegrationTest extends TestCase
                 }
             }
         }
-        if (self::$sessions !== '' && is_dir(self::$sessions)) {
-            array_map('unlink', glob(self::$sessions . '/sess_*') ?: []);
-            rmdir(self::$sessions);
-        }
+        ScratchDir::remove(self::$sessions);
     }
 
     protected function setUp(): void

@@ -149,6 +149,7 @@ final class TableRegistry
     public const string GEOIP_REFRESH = '202_geoip_refresh';
     public const string LICENCE_ANSWERS = '202_licence_answers';
     public const string EGRESS_PROXY = '202_egress_proxy';
+    public const string SIGN_IN_PAGE = '202_sign_in_page';
     // Each account's integration secrets, sealed (Prosper202\Security\IntegrationSecretStore), and their changes
     public const string INTEGRATION_SECRETS = '202_integration_secrets';
     public const string INTEGRATION_SECRET_EVENTS = '202_integration_secret_events';
@@ -277,6 +278,9 @@ final class TableRegistry
 
     // DNI tables
     public const string DNI_NETWORKS = '202_dni_networks';
+
+    // The address lists AI assistants' operators publish (Prosper202\Click\AssistantRangeStore)
+    public const string ASSISTANT_RANGES = '202_assistant_ranges';
 
     // Bot202 Facebook Pixel tables
     public const string BOT202_FACEBOOK_PIXEL_ASSISTANT = '202_bot202_facebook_pixel_assistant';

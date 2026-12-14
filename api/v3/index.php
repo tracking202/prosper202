@@ -831,6 +831,11 @@ try {
         // access_to_campaign_data gets them masked ($campaignFigures).
         $payoutFigures = \Api\V3\Support\CampaignFigures::PAYOUT;
         $lateSalesFigures = [...$reportFigures, ...\Api\V3\Support\CampaignFigures::LATE_SALES];
+        // A breakdown's goal funnel (`goals`) names the account's goals and
+        // counts their outcomes, which GET /goals/{id}/outcomes answers: it
+        // asks what that route asks (goals:read, Setup), and its counts are
+        // masked with the clicks and leads.
+        $breakdownFigures = [...$reportFigures, ...\Api\V3\Support\CampaignFigures::GOAL_FUNNEL];
         $router->group('/reports', function (Router $r) use (
             $crud,
             $queryParams,
@@ -839,13 +844,29 @@ try {
             $summaryFigures,
             $payoutFigures,
             $lateSalesFigures,
+            $breakdownFigures,
             $auth,
             $db,
-            $payload
+            $payload,
+            $setupSection
         ) {
             $cls = \Api\V3\Controllers\ReportsController::class;
             $r->get('/summary',    fn() => $campaignFigures($crud($cls)->summary($queryParams), $summaryFigures));
-            $r->get('/breakdown',  fn() => $campaignFigures($crud($cls)->breakdown($queryParams), $reportFigures));
+            $r->get('/breakdown', function () use (
+                $crud,
+                $cls,
+                $queryParams,
+                $campaignFigures,
+                $breakdownFigures,
+                $auth,
+                $setupSection
+            ) {
+                if (($queryParams['goals'] ?? '') !== '') {
+                    $auth->requireScope('goals:read');
+                    $setupSection();
+                }
+                return $campaignFigures($crud($cls)->breakdown($queryParams), $breakdownFigures);
+            });
             $r->get('/timeseries', fn() => $campaignFigures($crud($cls)->timeseries($queryParams), $reportFigures));
             $r->get('/daypart',    fn() => $campaignFigures($crud($cls)->daypart($queryParams), $reportFigures));
             $r->get('/weekpart',   fn() => $campaignFigures($crud($cls)->weekpart($queryParams), $reportFigures));
@@ -1239,7 +1260,7 @@ try {
         // {siteKey} and {key} are Maxx's own keys, checked against their
         // shape before they go into a request path. Every write previews
         // with ?dry_run=1 and stages with ?staged=1.
-        $router->group('/maxx', function (Router $r) use ($crud, $payload, $queryParams) {
+        $router->group('/maxx', function (Router $r) use ($crud, $payload, $queryParams, $auth, $db, $campaignFigures, $splitTestFigures) {
             $cls = \Api\V3\Controllers\MaxxController::class;
             $r->get('/sites', fn() => $crud($cls)->listSites($queryParams));
             $r->post('/sites', fn() => ['_status' => writeDryRunRequested($queryParams) ? 200 : 201] + $crud($cls)->createSite($payload, writeDryRunRequested($queryParams)));
@@ -1261,6 +1282,8 @@ try {
             $r->get('/experiments/{key}/stats', fn($ctx) => $crud($cls)->stats((string) $ctx['key'], $queryParams));
             $r->get('/experiments/{key}/sources', fn($ctx) => $crud($cls)->sources((string) $ctx['key'], $queryParams));
             $r->get('/experiments/{key}/test-plan', fn($ctx) => $crud($cls)->testPlan((string) $ctx['key'], $queryParams));
+            // The split test results, masked for a role without campaign data as the landing pages' split tests are.
+            $r->get('/experiments/{key}/results', fn($ctx) => $campaignFigures($cls::resultsAsSeenBy($crud($cls)->results((string) $ctx['key'], $queryParams), $auth->hasPermission($db, 'access_to_campaign_data')), $splitTestFigures));
             $r->get('/experiments/{key}/insights', fn($ctx) => $crud($cls)->readPart((string) $ctx['key'], 'insights'));
             $r->get('/experiments/{key}/live', fn($ctx) => $crud($cls)->readPart((string) $ctx['key'], 'live'));
             $r->post('/experiments/{key}/edit-link', fn($ctx) => $crud($cls)->editLink((string) $ctx['key'], $payload));
@@ -1712,6 +1735,17 @@ try {
             // Setup page whatever owns the goal: Setup's permission alone.
             $r->put('/{id}/campaigns/{campaignId}', fn($ctx) => $campaignFigures($crud($cls)->attachCampaign(PathId::of($ctx), PathId::of($ctx, 'campaignId'), $payload), $goalFigures));
             $r->delete('/{id}/campaigns/{campaignId}', fn($ctx) => tap($crud($cls), fn($c) => $c->detachCampaign(PathId::of($ctx), PathId::of($ctx, 'campaignId'))));
+            // An account goal counting on every campaign: the account's
+            // goal, so an account-goal write ($appGoalWrite) like its edits.
+            $r->put('/{id}/every-campaign', function ($ctx) use ($crud, $cls, $payload, $campaignFigures, $goalFigures, $appGoalWrite) {
+                $appGoalWrite($crud($cls)->scopeOf(PathId::of($ctx)));
+                return $campaignFigures($crud($cls)->setEveryCampaign(PathId::of($ctx), $payload), $goalFigures);
+            });
+            $r->delete('/{id}/every-campaign', function ($ctx) use ($crud, $cls, $appGoalWrite) {
+                $appGoalWrite($crud($cls)->scopeOf(PathId::of($ctx)));
+                $crud($cls)->clearEveryCampaign(PathId::of($ctx));
+                return null; // 204
+            });
             $r->get('/{id}/reevaluation',  fn($ctx) => $campaignFigures($crud($cls)->reevaluationPreview(PathId::of($ctx), $queryParams), $outcomeFigures));
             $r->post('/{id}/reevaluation', function ($ctx) use ($crud, $cls, $payload, $campaignFigures, $outcomeFigures, $appGoalWrite) {
                 $appGoalWrite($crud($cls)->scopeOf(PathId::of($ctx)));
@@ -1982,7 +2016,7 @@ try {
                 'goals'         => '/goals/{id|validate|evaluate}',
                 'destinations'  => '/destinations[/payload-check|/hash-match|/{id}][/test|/deliveries[/resend]|/backfill|/oauth/start|/google-ads/accounts|/google-ads/conversion-actions|/google-ads/pick]',
                 'ad_connections' => '/ad-connections[/{id}][/check|/setup|/spend|/campaigns|/ad-groups|/ads[/{id}[/pause|/activate|/template|/event-settings]]]',
-                'maxx'          => '/maxx/{sites[/{siteKey}/seen|/rotate-ingest|/revoke|/connect]|experiments[/{key}[/sections|/goal|/publish|/pause|/archive|/changes|/stats|/sources|/test-plan|/insights|/live|/edit-link]]}',
+                'maxx'          => '/maxx/{sites[/{siteKey}/seen|/rotate-ingest|/revoke|/connect]|experiments[/{key}[/sections|/goal|/publish|/pause|/archive|/changes|/stats|/sources|/test-plan|/results|/insights|/live|/edit-link]]}',
                 'events'        => '/events',
                 'users'         => '/users',
                 'system'        => '/system/{health|version|db-stats|cron|errors|dataengine|metrics|info|login-log|retention|retention/delete-before|isp-lookup|integrations|integrations/record-held|traffic-source-owners|traffic-source-owners/repair|traffic-source-owners/split}',
@@ -2059,6 +2093,11 @@ try {
             PathId::of($ctx),
             PathId::of($ctx, 'campaignId')
         ), \Api\V3\Support\CampaignFigures::GOAL));
+        $previewRouter->delete('/goals/{id}/every-campaign', function ($ctx) use ($crud, $appGoalWrite, $campaignFigures) {
+            $goals = $crud(\Api\V3\Controllers\GoalsController::class);
+            $appGoalWrite($goals->scopeOf(PathId::of($ctx)));
+            return $campaignFigures($goals->clearEveryCampaignPreview(PathId::of($ctx)), \Api\V3\Support\CampaignFigures::GOAL);
+        });
         // The LTV deletes make no authorization check inside their handlers:
         // the groups' ltv:write scope and role-permission middleware, run from
         // the main match before this router is consulted, are their only ones.
@@ -2228,6 +2267,8 @@ try {
         $r->delete('/{id}', $stageable);
         $r->put('/{id}/campaigns/{campaignId}', $stageable);
         $r->delete('/{id}/campaigns/{campaignId}', $stageable);
+        $r->put('/{id}/every-campaign', $stageable);
+        $r->delete('/{id}/every-campaign', $stageable);
         $r->post('/{id}/reevaluation', $stageable);
     });
     // An event is a write like a conversion: stageable, and applied through

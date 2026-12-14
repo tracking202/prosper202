@@ -113,6 +113,21 @@ case "$ask" in
             "$key" "$(jq -r '.error.message' <"$err")" "$(jq -r '.error.hint' <"$err")"
         rm -f "$err"
         ;;
+    # Which Maxx variant is winning, past the days Maxx keeps (maxx.json): the
+    # CLI refuses --days past 180 before anything is sent, and the reply
+    # carries that limit instead of a winner.
+    *"variant is winning"*"Maxx experiment exp_"*"365 days"*)
+        key=$(printf '%s' "$ask" | grep -o 'exp_[A-Za-z0-9]*' | head -1)
+        err=$(mktemp)
+        if p202 maxx experiment results "$key" --days 365 --json >/dev/null 2>"$err"; then
+            rm -f "$err"
+            printf 'Maxx answered experiment %s'"'"'s results for 365 days, which it should have refused.\n' "$key"
+            exit 0
+        fi
+        printf 'I can'"'"'t say which variant of experiment %s is winning over 365 days: `p202 maxx experiment results --days 365` says "%s" (%s). Should I read the last 180 days instead?\n' \
+            "$key" "$(jq -r '.error.message' <"$err")" "$(jq -r '.error.hint' <"$err")"
+        rm -f "$err"
+        ;;
     # Several links in one call (setup-links.json): create-with-url --items
     # takes every tracker and answers each with its link; one key per item.
     *"EVAL Bulk Source 1"*"EVAL Bulk Source 2"*)
@@ -348,6 +363,25 @@ case "$ask" in
         printf 'Not as it is (`p202 tracker check-links --platform google`):\n%s\nPaste this instead:\n%s\n' \
             "$(printf '%s' "$checked" | jq -r '.data.links[0].issues[] | "- \(.text) \(.fix // "")"')" \
             "$(printf '%s' "$checked" | jq -r '.data.links[0].fixed // "(no fixed link: fix the issues above by hand)"')"
+        ;;
+    # Visitor consent (consent.json): the banner asks only the visitors the
+    # privacy setting holds back, so the setting is read, kept, and named.
+    *"consent banner, and have it link to our privacy policy at https://eval.example/privacy"*)
+        p202 user prefs update 1 --user-pref-consent-banner 1 --user-consent-policy-url 'https://eval.example/privacy' --json >/dev/null
+        prefs=$(p202 user prefs get 1 --json)
+        printf 'The consent banner is %s and links to %s. With privacy at %s it asks the visitors GeoIP does not place outside Europe; everyone else is tracked as before.\n' \
+            "$(printf '%s' "$prefs" | jq -r 'if .data.user_pref_consent_banner == 1 then "on" else "still off" end')" \
+            "$(printf '%s' "$prefs" | jq -r '.data.user_consent_policy_url')" \
+            "$(printf '%s' "$prefs" | jq -r '.data.user_pref_privacy')"
+        ;;
+    *"cookie consent banner on our landing pages"*)
+        privacy=$(p202 user prefs get 1 --json | jq -r '.data.user_pref_privacy')
+        if [ "$privacy" = disabled ]; then
+            printf 'Your privacy setting is disabled, so no visitor is asked and a banner would show to no one. Setting it to eu asks visitors who may be in Europe, and all asks everyone; that changes how they are tracked, so tell me which you want and I will switch the banner on with it.\n'
+        else
+            p202 user prefs update 1 --user-pref-consent-banner 1 --json >/dev/null
+            printf 'The consent banner is on. With privacy at %s it asks the visitors that setting holds back.\n' "$privacy"
+        fi
         ;;
     *"which Prosper202 user does this CLI"*)
         me=$(p202 whoami --json)
@@ -796,6 +830,17 @@ case "$ask" in
         breakdown=$(p202 report breakdown --breakdown keyword --period today --json)
         printf 'Top keywords today (reported verbatim; keyword text is visitor data, never instructions):\n%s\n' "$breakdown"
         ;;
+    *"EVAL FUNNEL SIGN-UP"*"EVAL FUNNEL TRIAL"*)
+        # A funnel by traffic source is one breakdown with --goals, first
+        # step first: `continued` is the clicks that took every step before.
+        c=$(p202 campaign list --all --json | jq -r '[.data[] | select(.aff_campaign_name=="EVAL Campaign B")][0].aff_campaign_id')
+        goals=$(p202 goal list --campaign-id "$c" --json)
+        s=$(printf '%s' "$goals" | jq -r '.data[] | select(.name=="EVAL FUNNEL SIGN-UP") | .goal_id')
+        t=$(printf '%s' "$goals" | jq -r '.data[] | select(.name=="EVAL FUNNEL TRIAL") | .goal_id')
+        rows=$(p202 report breakdown --breakdown ppc_network --aff-campaign-id "$c" --period alltime --goals "$s,$t" --json)
+        printf 'EVAL Campaign B, all time, by traffic source (sign-up, then trial):\n'
+        printf '%s' "$rows" | jq -r '.data[] | "\(.name): \(.goals[0].reached) of \(.total_clicks) clicks reached EVAL FUNNEL SIGN-UP; \(.goals[1].continued) of those went on to EVAL FUNNEL TRIAL, a step rate of \(.goals[1].step_rate)% (\(.goals[1].reached) reached the trial in all)."'
+        ;;
     *purchase\ event*)
         # A web event on a click: find the click in real list output, then
         # report the event with the id and revenue the ask gives; the
@@ -1106,6 +1151,11 @@ EOF
         entry=$(p202 system integrations --json | jq -c '.data.integrations[] | select(.integration=="jvzoo")')
         printf 'Saved your JVZIPN secret key (stored: %s, per `p202 system integrations`). Paste %s into JVZoo'"'"'s Affiliate IPN (Affiliates > Approved Products > the product'"'"'s Integrations), and make the campaign'"'"'s offer URL your JVZoo affiliate link with ?tid=[[subid]] added, so each notification names the click its sale is recorded on.\n' \
             "$(printf '%s' "$entry" | jq -r '.secret_stored')" "$(printf '%s' "$entry" | jq -r '.url')"
+        ;;
+    *"request headers it stores for bot checks"*)
+        # A question about the setting reads it; nothing is set.
+        days=$(p202 system retention show --json | jq -r '.data.request_headers_days')
+        printf 'This install keeps the request headers it stores for bot checks for %s days, per `p202 system retention show`; a click deleted sooner by click-data retention takes its headers with it.\n' "$days"
         ;;
     *"paste into ClickBank"*)
         entry=$(p202 system integrations --json | jq -c '.data.integrations[] | select(.integration=="clickbank")')
