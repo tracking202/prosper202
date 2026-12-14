@@ -692,6 +692,14 @@ func (c *Client) Put(path string, body interface{}) ([]byte, error) {
 	return c.do("PUT", path, nil, body)
 }
 
+// PutIfMatch checks the destination version alongside the task's account precondition.
+func (c *Client) PutIfMatch(path string, body interface{}, etag string) ([]byte, error) {
+	if etag == "" {
+		return c.Put(path, body)
+	}
+	return c.doWithHeaders("PUT", path, nil, body, map[string]string{"If-Match": etag})
+}
+
 // PutDryRun asks a PUT whose route previews (`?dry_run=1` on PUT
 // /rotators/{id}/rules) what it would write, and writes nothing. Every
 // server with that route reads the parameter, and one without it answers

@@ -217,7 +217,8 @@ func TestTaskTargetSyncScopesIncrementalIDsAndChecksEqualReads(t *testing.T) {
 	home := t.TempDir()
 	setTestHome(t, home)
 	t.Cleanup(resetCommandState)
-	var changed, refuseDetail atomic.Bool
+	var changed, refuseDetail, drift, conflict atomic.Bool
+	var updates atomic.Int32
 	var writes atomic.Int32
 	install := func(source bool) *httptest.Server {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -239,6 +240,17 @@ func TestTaskTargetSyncScopesIncrementalIDsAndChecksEqualReads(t *testing.T) {
 			case "/api/v3/rotators/77":
 				w.WriteHeader(409)
 				fmt.Fprint(w, `{"message":"Task target changed"}`)
+			case "/api/v3/aff-networks/9":
+				if source || r.Method != "PUT" || r.Header.Get("If-Match") != `"destination-v2"` || r.Header.Get("X-P202-Task-Target") != id {
+					t.Errorf("destination update lost a precondition")
+				}
+				updates.Add(1)
+				if conflict.Load() {
+					w.WriteHeader(409)
+					fmt.Fprint(w, `{"message":"Version mismatch"}`)
+					return
+				}
+				fmt.Fprint(w, `{"data":{"aff_network_id":9,"aff_network_name":"Shared"}}`)
 			case "/api/v3/aff-networks":
 				if r.Header.Get("X-P202-Task-Target") != id {
 					t.Error("unbound read or write")
@@ -257,7 +269,10 @@ func TestTaskTargetSyncScopesIncrementalIDsAndChecksEqualReads(t *testing.T) {
 					if changed.Load() {
 						name = "Unrelated"
 					}
-					fmt.Fprintf(w, `{"data":[{"aff_network_id":9,"aff_network_name":"%s"}],"pagination":{"total":1,"limit":50,"offset":0}}`, name)
+					if drift.Load() {
+						name = "Edited"
+					}
+					fmt.Fprintf(w, `{"data":[{"aff_network_id":9,"aff_network_name":"%s","etag":"\"destination-v2\""}],"pagination":{"total":1,"limit":50,"offset":0}}`, name)
 				}
 			default:
 				if r.Method != "GET" {
@@ -291,6 +306,22 @@ func TestTaskTargetSyncScopesIncrementalIDsAndChecksEqualReads(t *testing.T) {
 	if err := runSync(fixtureTargetID, "sync", "aff-networks"); err != nil {
 		t.Fatal(err)
 	}
+	if err := runSync(fixtureTargetID, "re-sync", "--force-update"); err != nil || updates.Load() != 0 {
+		t.Fatalf("equal rows: %v, writes %d", err, updates.Load())
+	}
+	drift.Store(true)
+	if err := runSync(fixtureTargetID, "re-sync", "--force-update", "--dry-run"); err != nil || updates.Load() != 0 {
+		t.Fatalf("preview: %v", err)
+	}
+	conflict.Store(true)
+	if err := runSync(fixtureTargetID, "re-sync", "--force-update", "--skip-errors"); err == nil || updates.Load() != 1 {
+		t.Fatalf("stale write: %v writes %d", err, updates.Load())
+	}
+	conflict.Store(false)
+	if err := runSync(fixtureTargetID, "re-sync", "--force-update"); err != nil || updates.Load() != 2 {
+		t.Fatalf("changed destination: %v", err)
+	}
+	drift.Store(false)
 	changed.Store(true)
 	if err := runSync(strings.Repeat("c", 64), "re-sync", "--force-update"); err != nil {
 		t.Fatal(err)

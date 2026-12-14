@@ -1468,7 +1468,8 @@ Notes for agents:
 - `sync` and `re-sync` store state in `~/.p202/sync/<source>-<target>.json`.
 - `exec` returns non-zero if any profile execution fails.
 - `exec --concurrency` controls fan-out parallelism (default `5`, minimum `1`).
-- If the API reports `sync_plan` and `async_jobs` capabilities, CLI auto-routes to server-side `/sync/*` endpoints.
+- With a task target, both profiles are verified before direct sync. Forced updates compare the current destination even if the source is unchanged and require its ETag. Preview again on a version conflict.
+- Without a task target, the CLI routes to server-side `/sync/*` endpoints when the API reports `sync_plan` and `async_jobs` capabilities.
 - If server capabilities are unavailable, CLI falls back to local diff/sync behavior.
 - When async jobs are enabled server-side, ensure the sync worker is running (`POST /sync/worker/run` or cron script `202-cronjobs/sync-worker.php`).
 - A server-side sync or diff calls both profiles' URLs from the `--from` profile's install, at public `https://` addresses only. A refused profile URL exits 1 with a hint naming the profile to repoint (`p202 --profile <name> config set-url https://…`) and `P202_WEBHOOK_ALLOW_NETWORKS`, the setting that admits an install on that server's own machine or network; it is not run from this machine instead. A job stopped by a refusal or by a cap carries `error_code` (`sync_url_refused`, `sync_url_unresolved`, `sync_limit`, `sync_key_unreadable`, `sync_record_unusable`, `sync_worker_lost`, `sync_internal`) and exits 5 with that reason's next step.

@@ -365,7 +365,8 @@ func runSyncProfiles(entities []string, sourceClient, targetClient *api.Client, 
 	if err != nil {
 		return nil, fmt.Errorf("fetch source profile data: %w", err)
 	}
-	if _, bound := api.TaskBinding(); bound && !opts.DryRun {
+	_, bound := api.TaskBinding()
+	if bound && !opts.DryRun {
 		for _, entity := range entities {
 			if (entity == "rotators" || entity == "trackers") && len(sourceData[entity]) > 0 {
 				return nil, validationError("task-bound sync cannot copy %s completely", entity).
@@ -391,6 +392,14 @@ func runSyncProfiles(entities []string, sourceClient, targetClient *api.Client, 
 	for _, currentEntity := range entities {
 		result := syncdata.EntityResult{}
 		targetIndex := buildEntityIndex(currentEntity, targetData[currentEntity], targetLookups)
+		targetByID := make(map[string]map[string]interface{})
+		if opts.Incremental && opts.ForceUpdate {
+			for _, row := range targetData[currentEntity] {
+				if id := firstStringFromRow(row, syncEntityIDFields[currentEntity]...); id != "" {
+					targetByID[id] = row
+				}
+			}
+		}
 		sourceRows := append([]map[string]interface{}(nil), sourceData[currentEntity]...)
 		sort.SliceStable(sourceRows, func(i, j int) bool {
 			return naturalKeyForEntity(currentEntity, sourceRows[i], sourceLookups) < naturalKeyForEntity(currentEntity, sourceRows[j], sourceLookups)
@@ -419,49 +428,25 @@ func runSyncProfiles(entities []string, sourceClient, targetClient *api.Client, 
 				sourceHashes[currentEntity][sourceID] = sourceHash
 			}
 
+			targetRow, exists := targetIndex[key]
 			if opts.Incremental && manifest != nil && sourceID != "" {
-				if entry, exists := manifest.GetMapping(currentEntity, sourceID); exists {
-					// "" means no fingerprint (see comparableHash); it must never
-					// satisfy the unchanged-skip, else unencodable rows are
-					// silently dropped from every incremental sync.
-					if entry.SourceHash != "" && entry.SourceHash == sourceHash {
-						result.Skipped++
-						idMap.Set(currentEntity, sourceID, entry.TargetID)
-						continue
-					}
+				if entry, mapped := manifest.GetMapping(currentEntity, sourceID); mapped {
 					if !opts.ForceUpdate {
 						result.Skipped++
-						continue
-					}
-
-					payload, payloadErr := buildSyncPayload(currentEntity, sourceRow, sourceLookups, targetLookups)
-					if payloadErr != nil {
-						if !handleSyncRecordError(currentEntity, key, payloadErr, opts.SkipErrors, &result) {
-							return nil, payloadErr
+						if entry.SourceHash != "" && entry.SourceHash == sourceHash {
+							idMap.Set(currentEntity, sourceID, entry.TargetID)
 						}
 						continue
 					}
-
-					if !opts.DryRun {
-						if _, err := targetClient.Put(portableEntities[currentEntity]+"/"+entry.TargetID, payload); err != nil {
-							if !handleSyncRecordError(currentEntity, key, err, opts.SkipErrors, &result) {
-								return nil, syncWriteFailure(err, currentEntity, key, completed+result.Synced)
-							}
-							continue
-						}
-						updated := cloneMap(payload)
-						updated[syncEntityIDFields[currentEntity][0]] = parseNumericOrString(entry.TargetID)
-						targetData[currentEntity] = append(targetData[currentEntity], updated)
-						targetLookups = buildEntityLookups(targetData)
+					// A source hash says nothing about a concurrent destination edit.
+					// Use the current mapped row, even when its natural key changed.
+					targetRow, exists = targetByID[entry.TargetID]
+					if !exists {
+						return nil, validationError("mapped destination %s[%s] is missing", currentEntity, entry.TargetID).
+							WithHint("Compare the two profiles and run sync again to rebuild the mapping.")
 					}
-
-					idMap.Set(currentEntity, sourceID, entry.TargetID)
-					result.Synced++
-					continue
 				}
 			}
-
-			targetRow, exists := targetIndex[key]
 			payload, payloadErr := buildSyncPayload(currentEntity, sourceRow, sourceLookups, targetLookups)
 			if payloadErr != nil {
 				if !handleSyncRecordError(currentEntity, key, payloadErr, opts.SkipErrors, &result) {
@@ -491,8 +476,17 @@ func runSyncProfiles(entities []string, sourceClient, targetClient *api.Client, 
 					continue
 				}
 
+				etag, _ := targetRow["etag"].(string)
+				if bound && (etag == "" || etag == "*" || strings.ContainsAny(etag, "\r\n,")) {
+					return nil, validationError("destination %s[%s] did not supply a usable version", currentEntity, targetID).
+						WithHint("Refresh the destination and check its API version before forcing a write.")
+				}
 				if !opts.DryRun {
-					if _, err := targetClient.Put(portableEntities[currentEntity]+"/"+targetID, payload); err != nil {
+					if _, err := targetClient.PutIfMatch(portableEntities[currentEntity]+"/"+targetID, payload, etag); err != nil {
+						var remote *api.APIError
+						if bound && errors.As(err, &remote) && (remote.Status == 409 || remote.Status == 412) {
+							return nil, fmt.Errorf("destination changed at %s[%s] after %d confirmed writes, no new manifest saved: %w", currentEntity, key, completed+result.Synced, err)
+						}
 						if !handleSyncRecordError(currentEntity, key, err, opts.SkipErrors, &result) {
 							return nil, syncWriteFailure(err, currentEntity, key, completed+result.Synced)
 						}
