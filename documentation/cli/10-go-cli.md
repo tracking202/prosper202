@@ -847,6 +847,40 @@ stdin/stdout. The app starts it and calls its tools; each tool is one CLI
 command, with an input schema made from the command's flags and a read-only or
 destructive hint, so the app runs reads and asks before writes.
 
+`p202 mcp install` writes that setup into the app for you:
+
+```bash
+p202 mcp install --client claude-desktop                  # reads only (the default)
+p202 mcp install --client claude-code --access staged     # writes become proposals
+p202 mcp install --client cursor --access full            # reads and writes
+p202 mcp uninstall --client claude-desktop                # takes it out again
+```
+
+- `--client` is `claude-desktop`, `claude-code`, `cursor` or `codex`.
+  Claude Code and Codex are set up through their own `claude mcp add` and
+  `codex mcp add`, which must be on PATH. Claude Desktop and Cursor keep their
+  servers in a JSON file (`claude_desktop_config.json` in the app's settings
+  folder, `~/.cursor/mcp.json`; `--config` names another): the file is copied
+  beside itself (`.before-p202-<time>`) before it changes, and only the
+  named server's entry changes. A file that is not a JSON object is left as
+  it is and refused.
+- The server is pinned to the profile in use by name (`--profile=<name>` is
+  its first argument), so switching profiles later does not move the app to
+  another install; `--name` sets the server's name, for a second install
+  beside the first. The profile is checked first: the install has to answer
+  and accept the key (`--skip-check` writes the setup anyway). The API key is
+  not written into the app's settings; the server reads it from the profile.
+- A server of the same name is left alone unless `--force`; the same setup
+  run again changes nothing. `--dry-run` says what would change.
+- The app starts the `p202` it is given, so the setup names an absolute path:
+  the `p202` on PATH when it is this one, otherwise this program's own path
+  (`--command` names another). A build `go run` made is refused, since it is
+  gone once it exits.
+- Restart Claude Desktop or Cursor afterwards; Claude Code and Codex pick it
+  up in a new session.
+
+By hand:
+
 ```bash
 claude mcp add prosper202 -- p202 mcp --read-only    # reads only (start here)
 claude mcp add prosper202 -- p202 --staged mcp       # writes become proposals
