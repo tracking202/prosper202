@@ -41,6 +41,8 @@ final class OpenAiAdsDestination implements DestinationType
     public const MAX_AHEAD_SECONDS = 600;
     public const INTEGRATION_SOURCE = 'prosper202';
     public const SCOPES = ['oppref', 'source', 'all'];
+    public const SOURCE_SCOPE_REFUSAL = 'withheld: the click is not from the traffic source account this destination sends (scope source)';
+    public const OPPREF_SCOPE_REFUSAL = 'withheld: the click carries no ChatGPT Ads click id (oppref), and this destination sends only those (scope oppref; scope all sends every conversion)';
     /** OpenAI's standard event types, each with the `data.type` it carries. */
     public const EVENT_TYPES = [
         'order_created' => 'contents',
@@ -363,10 +365,10 @@ final class OpenAiAdsDestination implements DestinationType
             'all' => null,
             'source' => is_int($settings['ppc_account_id'] ?? null) && $ppcAccountId === $settings['ppc_account_id']
                 ? null
-                : 'withheld: the click is not from the traffic source account this destination sends (scope source)',
+                : self::SOURCE_SCOPE_REFUSAL,
             'oppref' => $oppref !== ''
                 ? null
-                : 'withheld: the click carries no ChatGPT Ads click id (oppref), and this destination sends only those (scope oppref; scope all sends every conversion)',
+                : self::OPPREF_SCOPE_REFUSAL,
             default => 'not sent: this destination\'s scope cannot be read; save it again',
         };
     }
