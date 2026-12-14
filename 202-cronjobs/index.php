@@ -16,6 +16,16 @@ try {
     require_once __DIR__ . '/../202-config/connect.php';
     require_once __DIR__ . '/../202-config/class-dataengine.php';
 
+    // Before the install has made its tables there is nothing to run: a
+    // scheduler that starts with the server (the Docker stack's cron
+    // service) logged a missing-table error for every job, every minute.
+    // A run that cannot start says so in its status (CronEntryPointsFailLoudlyTest).
+    if (!is_installed()) {
+        p202_cli_fail('Prosper202 is not installed yet: no cron job was run. Finish the install first.');
+        http_response_code(503);
+        exit("Prosper202 is not installed yet: no cron job was run.\n");
+    }
+
     // One run at a time, for as long as it runs (Prosper202\Cron\CronLock):
     // every way in (a page's ping, a scheduler, AutoCron) comes through here.
     // A run that finds it held does nothing and records nothing.
@@ -256,6 +266,9 @@ function RunHourlyCronJob()
         // so without this nothing aged out Android install rows at all.
         PruneAppRetention();
         PrunePurLinkExitOrder();
+
+        // Clicks' request headers past user 1's user_request_headers_days.
+        PruneRequestFlags();
 
         // The inbound log keeps each account's newest requests (InboundLog::KEEP_PER_ACCOUNT).
         PruneInboundLog();
@@ -761,6 +774,29 @@ function PrunePurLinkExitOrder(): void
         error_log('PurLink exit retention: backlog remains; the next hourly run continues');
     } catch (\Throwable $error) {
         error_log('PurLink exit retention failed: ' . $error->getMessage());
+    }
+}
+
+/**
+ * Delete the request headers bot checks read (202_click_request_flags) once
+ * older than user 1's user_request_headers_days, ahead of their clicks
+ * (Prosper202\Click\RequestFlagsRetention). A backlog drains over the
+ * following hours; a failure is logged and the tier goes on.
+ */
+function PruneRequestFlags(): void
+{
+    try {
+        $conn = new \Prosper202\Database\Connection(getDatabaseConnection());
+        $retention = new \Prosper202\Click\RequestFlagsRetention($conn);
+        $report = $retention->run(time() + \Prosper202\Click\RequestFlagsRetention::RUN_SECONDS);
+        if ($report['rows'] > 0) {
+            echo ' Request headers: ' . (int) $report['rows'] . ' click(s)\' headers older than '
+                . date('Y-m-d', (int) $report['cutoff']) . ' deleted'
+                . ($report['complete'] ? '' : ', more next run') . '<br>';
+            flushOutput();
+        }
+    } catch (\Throwable $error) {
+        error_log('Request header retention failed: ' . $error->getMessage());
     }
 }
 
