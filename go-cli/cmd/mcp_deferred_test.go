@@ -113,9 +113,15 @@ func TestMCPDeferredToolsStayInBudget(t *testing.T) {
 	// With report_geo's notes merged on top it measured 107,405.
 	// Raised to 118,000 when 1.9.80's goal tools, api_key_create and
 	// identity_key_get merged, bringing it to 117,936.
-	// The merged catalogue with maxx_experiment_results uses 119,158.
-	// Allow four local ledger tools in the deferred list.
-	const budget = 122300
+	// Raised to 107,750 for the price-test tools' mde parameter, which met
+	// it at 107,735.
+	// Raised to 109,200 for the accuracy fixes' notes on late sales, default
+	// windows and ranges across the report tools, which met it at 109,164.
+	// Raised to 119,800 when 1.9.81 merged into the accuracy fixes, bringing
+	// it to 119,723.
+	// The merged catalogue with maxx_experiment_results uses 120,914.
+	// With the ledger and reconciliation tools the catalogue measures 124,015.
+	const budget = 124050
 	if len(body) > budget {
 		t.Fatalf("the deferred tools are %d characters, over their %d budget", len(body), budget)
 	}

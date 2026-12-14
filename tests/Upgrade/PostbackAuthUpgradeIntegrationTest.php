@@ -11,7 +11,8 @@ use PHPUnit\Framework\TestCase;
  * (202_postback_auth): the table as the installer makes it, and a row for
  * every account already there with mode off, so the postbacks its networks
  * call keep converting. An account made after the upgrade has no row, which
- * reads as mode token. A second run changes no one's choice.
+ * reads as mode token. A second run changes no one's choice. The 1.9.81
+ * rung dates the switch for accounts still holding the untouched off seed.
  * It runs as the upgrade page runs it (UPGRADE::upgrade_databases(),
  * fixtures/ladder-runner.php).
  *
@@ -126,10 +127,34 @@ final class PostbackAuthUpgradeIntegrationTest extends TestCase
         self::assertStringNotContainsString('Prosper202 upgrade', $err, 'a rung that converged logs nothing');
     }
 
+    /** @return array<int, int|null> account => token_required_from */
+    private static function switches(): array
+    {
+        $ids = implode(',', [...self::USERS, self::LATER]);
+        $rows = self::$db->query("SELECT user_id, token_required_from FROM 202_postback_auth WHERE user_id IN ($ids) ORDER BY user_id")
+            ->fetch_all(MYSQLI_ASSOC);
+
+        return array_combine(array_map('intval', array_column($rows, 'user_id')),
+            array_map(static fn ($v): ?int => $v === null ? null : (int) $v, array_column($rows, 'token_required_from')));
+    }
+
+    private static function assertDatedAhead(?int $from, int $before, int $after): void
+    {
+        $days = \Prosper202\Conversion\PostbackAuth\PostbackAuthStore::SWITCH_DAYS * 86400;
+        self::assertNotNull($from, 'dated');
+        self::assertGreaterThanOrEqual($before + $days, $from);
+        self::assertLessThanOrEqual($after + $days, $from);
+    }
+
     public function testTheAccountsAlreadyThereKeepTakingPostbacksWithoutAToken(): void
     {
+        $before = time();
         [$out, $err] = self::upgrade();
         $this->assertUpgradedTo180($out, $err);
+        $switches = self::switches();
+        foreach (self::USERS as $user) {
+            self::assertDatedAhead($switches[$user], $before, time());
+        }
         self::assertSame([5911 => 'off', 5912 => 'off'], self::requirements(), 'every account already there: not required');
 
         self::user(self::LATER);
@@ -144,14 +169,59 @@ final class PostbackAuthUpgradeIntegrationTest extends TestCase
     {
         [$out, $err] = self::upgrade();
         $this->assertUpgradedTo180($out, $err);
-        self::q("UPDATE 202_postback_auth SET auth_mode = 'signed' WHERE user_id = 5912");
+        $first = self::switches()[5911];
+        $store = new \Prosper202\Conversion\PostbackAuth\PostbackAuthStore(new \Prosper202\Database\Connection(self::$db));
+        $store->setMode(5912, \Prosper202\Conversion\PostbackAuth\PostbackAuthMode::OFF, time());
         self::user(self::LATER);
 
+        self::stored('1.9.80');
+        [$out, $err] = self::upgrade();
+        $this->assertUpgradedTo180($out, $err);
+        self::assertSame([5911 => 'off', 5912 => 'off'], self::requirements());
+        self::assertSame([5911 => $first, 5912 => null], self::switches(),
+            'a re-run moves no date, and dates no account whose owner chose Not required');
+
+        self::q("UPDATE 202_postback_auth SET auth_mode = 'signed' WHERE user_id = 5912");
         self::stored('1.9.79');
         [$out, $err] = self::upgrade();
         $this->assertUpgradedTo180($out, $err);
         self::assertSame([5911 => 'off', 5912 => 'signed'], self::requirements(),
             'a re-run keeps a choice made, and an account made after the table is left to require it');
+    }
+
+    /** A database at 1.9.80: the table without the switch's columns, which the 1.9.81 rung adds and fills. */
+    public function testA1980DatabaseGetsTheColumnsWhereTheInstallerPutsThemAndTheDate(): void
+    {
+        self::q(\Prosper202\Database\Tables\ConversionTables::postbackAuth()->createStatement);
+        self::q('ALTER TABLE 202_postback_auth DROP COLUMN token_required_from, DROP COLUMN mode_chosen_at,'
+            . ' DROP COLUMN switch_checked_at, DROP COLUMN switch_evidence_from');
+        self::q('DROP TABLE IF EXISTS 202_inbound_log_prune');
+        $seededAt = time();
+        self::q("INSERT INTO 202_postback_auth (user_id, auth_mode, updated_at) VALUES (5911, 'off', $seededAt), (5912, 'token', 0)");
+        self::user(self::LATER);
+        $store = new \Prosper202\Conversion\PostbackAuth\PostbackAuthStore(new \Prosper202\Database\Connection(self::$db));
+        self::assertSame(\Prosper202\Conversion\PostbackAuth\PostbackAuthMode::TOKEN, $store->mode(self::LATER));
+        // The old setter records both credentials. The same timestamp as the seed proves nothing.
+        $choice = $store->setMode(self::LATER, \Prosper202\Conversion\PostbackAuth\PostbackAuthMode::OFF, $seededAt);
+        self::assertNotNull($choice->token);
+        self::assertNotNull($choice->secret);
+        self::stored('1.9.80');
+        $before = time();
+        [$out, $err] = self::upgrade();
+        $this->assertUpgradedTo180($out, $err);
+        $switches = self::switches();
+        self::assertDatedAhead($switches[5911], $before, time());
+        self::assertSame('0', (string) self::$db->query('SELECT COUNT(*) FROM 202_inbound_log_prune')->fetch_row()[0]);
+        $evidenceFrom = (int) self::$db->query('SELECT switch_evidence_from FROM 202_postback_auth WHERE user_id = 5911')->fetch_row()[0];
+        self::assertSame($switches[5911] - \Prosper202\Conversion\PostbackAuth\PostbackAuthStore::SWITCH_DAYS * 86400, $evidenceFrom);
+        self::assertNull($switches[5912], 'an account already requiring the token is not dated');
+        self::assertNull($switches[self::LATER], 'the upgrade leaves an explicit 1.9.80 choice at off');
+
+        $after = new \Prosper202\Conversion\PostbackAuth\PostbackAuthStore(new \Prosper202\Database\Connection(self::$db));
+        $later = $after->settings(self::LATER, now: $switches[5911] + 3600);
+        self::assertSame(\Prosper202\Conversion\PostbackAuth\PostbackAuthMode::OFF, $later->mode);
+        self::assertTrue(is_string($later->token) && hash_equals($choice->token, $later->token));
+        self::assertTrue(is_string($later->secret) && hash_equals($choice->secret, $later->secret));
     }
 
     /** An install older than 1.9.76 meets the table first in the 1.9.75 step, which reconciles every conversion table. */
@@ -161,6 +231,56 @@ final class PostbackAuthUpgradeIntegrationTest extends TestCase
         [$out, $err] = self::upgrade();
         $this->assertUpgradedTo180($out, $err);
         self::assertSame([5911 => 'off', 5912 => 'off'], self::requirements());
+    }
+
+    public function testAnEarlier1981BuildRestartsCoverageWithoutMovingTheDueDate(): void
+    {
+        self::q(\Prosper202\Database\Tables\ConversionTables::postbackAuth()->createStatement);
+        $old = time() - 8 * 86400;
+        $due = $old + 86400;
+        self::q("INSERT INTO 202_postback_auth (user_id, auth_mode, updated_at, token_required_from, switch_evidence_from)"
+            . " VALUES (5911, 'off', $old, $due, $old)");
+        self::q('ALTER TABLE 202_inbound_log_prune DROP COLUMN capped_through');
+        self::stored('1.9.81');
+
+        $before = time();
+        try {
+            [$out, $err] = self::upgrade();
+            $this->assertUpgradedTo180($out, $err);
+            self::assertSame($due, self::switches()[5911]);
+            $row = self::$db->query('SELECT switch_evidence_from FROM 202_postback_auth WHERE user_id = 5911')->fetch_row();
+            self::assertGreaterThanOrEqual($before, (int) $row[0]);
+            self::assertLessThanOrEqual(time(), (int) $row[0]);
+            self::assertSame(1, self::$db->query("SHOW COLUMNS FROM 202_inbound_log_prune LIKE 'capped_through'")->num_rows);
+            self::assertSame([5911 => 'off'], self::requirements());
+        } finally {
+            self::q('DROP TABLE IF EXISTS 202_inbound_log_prune');
+            self::q(\Prosper202\Database\Tables\ConversionTables::inboundLogPrune()->createStatement);
+        }
+    }
+
+    public function testAnInterrupted1981RepairStillSchedulesTheUntouchedSeed(): void
+    {
+        self::user(self::LATER);
+        self::q(\Prosper202\Database\Tables\ConversionTables::postbackAuth()->createStatement);
+        $old = time() - 86400;
+        $due = $old + 30 * 86400;
+        $dated = self::LATER;
+        self::q('INSERT INTO 202_postback_auth'
+            . ' (user_id, auth_mode, updated_at, mode_chosen_at, token_required_from, switch_evidence_from) VALUES'
+            . " (5911, 'off', $old, NULL, NULL, NULL), (5912, 'off', $old, $old, NULL, NULL),"
+            . " ($dated, 'off', $old, NULL, $due, $old)");
+        self::stored('1.9.81');
+
+        $before = time();
+        [$out, $err] = self::upgrade();
+        $this->assertUpgradedTo180($out, $err);
+        $switches = self::switches();
+        self::assertDatedAhead($switches[5911], $before, time());
+        self::assertNull($switches[5912]);
+        self::assertSame($due, $switches[$dated]);
+        $row = self::$db->query("SELECT switch_evidence_from FROM 202_postback_auth WHERE user_id = $dated")->fetch_row();
+        self::assertSame($old, (int) $row[0]);
     }
 
     /** A run that stopped half way left its building table, and no table: the next run builds it again. */

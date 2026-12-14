@@ -25,6 +25,10 @@ final class AccountExport
     public bool $termStats = false;
     /** @var list<string> the currency codes named by monetary headers or rows */
     public array $currencies = [];
+    /** @var list<string> the account names an Account column gave */
+    public array $accounts = [];
+    /** @var list<string> the ids a Customer ID column gave, as written ("123-456-7890") */
+    public array $customerIds = [];
 
     /**
      * @param array<string, int> $read rows sorted into each kind

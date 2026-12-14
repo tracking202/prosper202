@@ -29,8 +29,8 @@ final class LateSalesEstimateTest extends TestCase
             'id' => $id,
             'name' => $id === null ? null : "Source $id",
             'days' => [
-                self::YESTERDAY => ['clicks' => 1000, 'cost' => 100.0, 'income' => 400.0, 'sales' => $yesterdaySales],
-                self::TODAY => ['clicks' => 600, 'cost' => 60.0, 'income' => 40.0, 'sales' => $todaySales],
+                self::YESTERDAY => ['clicks' => 1000, 'cost' => 100.0, 'income' => 40.0 * $yesterdaySales, 'sales' => $yesterdaySales],
+                self::TODAY => ['clicks' => 600, 'cost' => 60.0, 'income' => 40.0 * $todaySales, 'sales' => $todaySales],
             ],
             'hours' => [
                 self::YESTERDAY => [[$todayStart - 86400, 500], [$todayStart - 3600, 500]],
@@ -370,6 +370,20 @@ final class LateSalesEstimateTest extends TestCase
         self::assertLessThan(2.0, $answer['sources'][0]['totals']['sales_to_come']);
     }
 
+    public function testASaleStillToComeIsWorthTheIncomePerSaleOfEverySaleMeasured(): void
+    {
+        // One recent sale at $500 against 200 earlier sales at $50: the
+        // sales still to come are priced at all 201, about $52.24 each, not
+        // at the one sale's $500.
+        $source = self::today([[3600, 1000]], 1, 20000, 200);
+        $source['days'][self::TODAY]['income'] = 500.0;
+        $row = LateSalesEstimate::build([self::TODAY], ['1' => $source], self::NOW, 30, 'days')['sources'][0];
+
+        self::assertGreaterThan(1.0, $row['totals']['sales_to_come']);
+        $perSale = ($row['totals']['income_expected'] - $row['totals']['total_income']) / $row['totals']['sales_to_come'];
+        self::assertEqualsWithDelta(10500 / 201, $perSale, 0.05);
+    }
+
     public function testAHistoryRateLeansOnTheAccountsByFewSales(): void
     {
         // No clicks of its own in the window: the account's rate.
@@ -413,6 +427,68 @@ final class LateSalesEstimateTest extends TestCase
         $expected = (100 * $curve->at(10.5 / 24) + 300 * $curve->at(600 / 86400)) / 400;
         self::assertEqualsWithDelta($expected, $arrived, 1e-12);
         self::assertSame(1.0, LateSalesEstimate::arrived($curve, [], $now));
+    }
+
+    /**
+     * curveFor() answers a source's curve as build() leans it: on nothing
+     * measured the preset, on a few of its own sales a blend with every
+     * source's, on many its own; and Account Health's share of a window's
+     * sales in counts the clicks before the recent hours as complete.
+     */
+    public function testCurveForLeansAsBuildDoesAndAWindowCountsItsOlderClicksAsIn(): void
+    {
+        [, $basis] = LateSalesEstimate::curveFor([], [], 30, 'days');
+        self::assertSame('preset', $basis);
+        [, $basis] = LateSalesEstimate::curveFor([], [0 => 40, 24 => 40], 30, 'days');
+        self::assertSame('account', $basis);
+        [, $basis] = LateSalesEstimate::curveFor([0 => 2, 24 => 1], [0 => 40, 24 => 40], 30, 'days');
+        self::assertSame('blended', $basis);
+        [, $basis] = LateSalesEstimate::curveFor([0 => 400, 24 => 400], [0 => 400, 24 => 400], 30, 'days');
+        self::assertSame('measured', $basis);
+
+        $curve = LagCurve::measured([0 => 1, 24 => 1], 5);
+        self::assertNotNull($curve);
+        $now = 100 * 3600;
+        $hours = [[$now - 11 * 3600, 100], [$now - 1200, 300]];
+        $recent = LateSalesEstimate::arrived($curve, $hours, $now);
+        self::assertEqualsWithDelta((600 + 400 * $recent) / 1000, LateSalesEstimate::windowArrived($curve, 600, $hours, $now), 1e-12);
+        self::assertSame(1.0, LateSalesEstimate::windowArrived($curve, 0, [], $now));
+        self::assertSame(1.0, LateSalesEstimate::windowArrived($curve, 50, [], $now));
+    }
+
+    /**
+     * The curve's share of a day's eventual sales already in, weighted by
+     * spend: what a reader that judges a window on sales seen so far
+     * divides by. It is served even where the sales still to come are not.
+     */
+    public function testTheCurvesShareArrivedIsWeightedBySpend(): void
+    {
+        $slow = self::source(1, [24 => 30, 60 => 30]);
+        $fast = self::source(2, [0 => 60]);
+        $fast['days'][self::YESTERDAY]['cost'] = 300.0;
+        $answer = LateSalesEstimate::build([self::YESTERDAY, self::TODAY], ['1' => $slow, '2' => $fast], self::NOW, 30, 'days');
+
+        foreach ([0, 1] as $i) {
+            $a = $answer['sources'][0]['days'][$i];
+            $b = $answer['sources'][1]['days'][$i];
+            $day = $answer['days'][$i];
+            self::assertGreaterThan(0.0, $a['curve_share_arrived']);
+            self::assertLessThanOrEqual(1.0, $b['curve_share_arrived']);
+            $weighted = ($a['curve_share_arrived'] * $a['total_cost'] + $b['curve_share_arrived'] * $b['total_cost'])
+                / ($a['total_cost'] + $b['total_cost']);
+            self::assertEqualsWithDelta($weighted, $day['curve_share_arrived'], 1e-4);
+        }
+        self::assertLessThan($answer['days'][0]['curve_share_arrived'], $answer['days'][1]['curve_share_arrived'], 'today has less in than yesterday');
+
+        $unknown = LateSalesEstimate::build([self::TODAY], ['1' => self::today([[3600, 500], [600, 500]], 0)], self::NOW, 30, 'days');
+        self::assertFalse($unknown['totals']['estimate_known']);
+        self::assertNotNull($unknown['totals']['curve_share_arrived']);
+        self::assertLessThan(1.0, $unknown['totals']['curve_share_arrived']);
+
+        $free = self::source(1, [0 => 60]);
+        $free['days'][self::TODAY]['cost'] = 0.0;
+        $noCost = LateSalesEstimate::build([self::TODAY], ['1' => $free], self::NOW, 30, 'days');
+        self::assertNull($noCost['days'][0]['curve_share_arrived'], 'no spend to weigh');
     }
 
     public function testRangesComeFromTheSummedMoments(): void
