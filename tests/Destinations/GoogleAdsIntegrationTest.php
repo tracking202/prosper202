@@ -475,7 +475,7 @@ final class GoogleAdsIntegrationTest extends TestCase
         $this->store()->authorise(1, $id, self::REFRESH, $now);
         $this->adsClick($click, $now - 7 * 3600);
         $this->record($click, $tx, 'shopify');
-        self::assertSame(1, $this->worker()->sendDue(10, 15, $now)['sent']);
+        self::assertSame(1, $this->worker()->sendDue(10, 15, max($now, time()))['sent']);
         self::assertCount(1, $this->uploads());
         $this->requests = [];
 
@@ -506,6 +506,29 @@ final class GoogleAdsIntegrationTest extends TestCase
         $sent = $this->adjustments();
         self::assertSame(['RETRACTION', 'ORD-150'], [$sent[0]['adjustmentType'], $sent[0]['orderId']]);
         self::assertArrayNotHasKey('restatementValue', $sent[0]);
+    }
+
+    /** @dataProvider correctionPrivacyChanges */
+    public function testRestatementsRespectCurrentClickAndAccountPrivacy(bool $accountPrivacy): void
+    {
+        $now = time();
+        $id = $this->sentSale(160, 'ORD-160', $now);
+        $this->refund(160, 'ORD-160', '-4.90');
+        if ($accountPrivacy) {
+            self::fixture("UPDATE 202_users_pref SET user_pref_privacy='all' WHERE user_id=1");
+        } else {
+            \Prosper202\Identity\ConsentRefusal::record(new Connection(self::$db), 160, $now);
+        }
+        $run = $this->worker()->sendDue(10, 15, $now + GoogleAdsDestination::ADJUSTMENT_HOLD + 60);
+        self::assertSame(0, $run['sent']);
+        self::assertSame('withheld', self::corrections($id)[0]['status']);
+        self::assertSame([], $this->adjustments());
+    }
+
+    public static function correctionPrivacyChanges(): iterable
+    {
+        yield 'click consent withdrawn' => [false];
+        yield 'account privacy changed' => [true];
     }
 
     public function testOnlyTheLatestOfTwoWaitingRestatementsIsSent(): void

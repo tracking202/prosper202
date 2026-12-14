@@ -2346,6 +2346,25 @@ final class DestinationsIntegrationTest extends TestCase
         self::assertSame(['value', 'hash'], $refusedBy(fn () => $api->hashMatch(['value' => str_repeat('a', 321), 'hash' => str_repeat('a', 201)])));
     }
 
+    public function testGa4RechecksTheSaleBeforeHandingOffThePurchase(): void
+    {
+        $id = $this->destination();
+        $this->fbClick(131);
+        $sale = $this->sale(131, 'GA4-CHANGED-BEFORE-HANDOFF', '19.90');
+        $changed = false;
+        $queue = $this->worker(resolver: static function (string $host) use ($sale, &$changed): array {
+            self::fixture("UPDATE 202_conversion_logs SET deleted=1 WHERE conv_id=$sale");
+            $changed = true;
+            return ['203.0.113.10'];
+        });
+        $run = $queue->sendDue(20, 5, time() + 1);
+
+        self::assertTrue($changed);
+        self::assertSame(0, $run['sent']);
+        self::assertSame([], $this->bodies);
+        self::assertSame('pending', self::deliveries($id)[0]['status']);
+    }
+
     public function testWithdrawalDuringPreparationWithholdsDispatch(): void
     {
         $store = $this->capiStore();

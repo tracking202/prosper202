@@ -82,6 +82,7 @@ final class DestinationQueue
     public const NO_CURRENCY = 'withheld: nothing recorded which currency this conversion\'s amount is in';
     /** What a conversion of a visitor who refused consent says, on every try, a send again included. */
     public const REFUSED = \Prosper202\Conversion\AdPlatformConsent::REFUSED;
+    private const PRIVACY_ALL = 'withheld: your privacy setting holds back every visitor';
     /** How long a correction waits for its sale to go before it looks again. */
     public const CORRECTION_WAIT = 3600;
     /** The minutely cron's budget. */
@@ -772,8 +773,9 @@ final class DestinationQueue
     {
         try {
             $result = $destination['adapter']->sendCorrection($destination['settings'], $destination['credentials'], $correction, $now);
-        } catch (DestinationConsentWithdrawn) {
-            return ['withheld', new SendResult(false, false, null, self::REFUSED . ' on a visit or event of its click')];
+        } catch (DestinationConsentWithdrawn $withdrawn) {
+            $reason = $withdrawn->getMessage() ?: self::REFUSED . ' on a visit or event of its click';
+            return ['withheld', new SendResult(false, false, null, $reason)];
         } catch (DestinationSaleChanged) {
             return ['pending', new SendResult(false, false, null, 'waiting to rebuild the correction because the sale changed before it was sent', waitUntil: $now + 1)];
         }
@@ -838,6 +840,9 @@ final class DestinationQueue
         if ($click === null) {
             return ['failed', new SendResult(false, false, null, 'not sent: the conversion\'s click ' . $clickId . ' is not found')];
         }
+        if (PrivacySetting::forAccount($this->conn, $userId) === 'all') {
+            return ['withheld', new SendResult(false, false, null, self::PRIVACY_ALL)];
+        }
         if ($style === CorrectingDestination::RESTATE) {
             return $this->correction($destination, $refundConvId, $sent, $clickId, $eventId, $click['tokens'], (int) $refund['conv_time'], null);
         }
@@ -845,10 +850,6 @@ final class DestinationQueue
         if ($currency === RowCurrency::UNKNOWN) {
             return ['withheld', new SendResult(false, false, null, self::NO_CURRENCY)];
         }
-        if (PrivacySetting::forAccount($this->conn, $userId) === 'all') {
-            return ['withheld', new SendResult(false, false, null, 'withheld: your privacy setting holds back every visitor')];
-        }
-
         return $this->correction($destination, $refundConvId, $sent, $clickId, $eventId, $click['tokens'], (int) $refund['conv_time'], Amount::fromUnits($refundUnits), $currency);
     }
 
@@ -955,12 +956,15 @@ final class DestinationQueue
                 $stmt = $this->conn->prepareWrite('SELECT 1 AS counts FROM 202_conversion_logs WHERE conv_id = ? AND user_id = ? AND deleted = 0 AND payable = 1');
                 $this->conn->bind($stmt, 'ii', [$convId, $userId]);
                 $current = $click !== null && $this->conn->fetchOne($stmt) !== null;
-                ConsentRefusal::whileLocked($this->conn, $clickId, function () use ($clickId): void {
-                    if (ConsentRefusal::hasRefusalForDispatch($this->conn, $clickId)) {
-                        throw new DestinationConsentWithdrawn();
-                    }
-                });
             }
+            ConsentRefusal::whileLocked($this->conn, $clickId, function () use ($clickId, $userId): void {
+                if (PrivacySetting::forAccount($this->conn, $userId) === 'all') {
+                    throw new DestinationConsentWithdrawn(self::PRIVACY_ALL);
+                }
+                if (ConsentRefusal::hasRefusalForDispatch($this->conn, $clickId)) {
+                    throw new DestinationConsentWithdrawn();
+                }
+            });
             if (!$current) {
                 throw new DestinationSaleChanged();
             }
@@ -1120,7 +1124,7 @@ final class DestinationQueue
         }
         $setting = PrivacySetting::forAccount($this->conn, $userId);
         if ($setting === 'all') {
-            return ['withheld', new SendResult(false, false, null, 'withheld: your privacy setting holds back every visitor')];
+            return ['withheld', new SendResult(false, false, null, self::PRIVACY_ALL)];
         }
         if (($this->mayBeEuropean)($ip)) {
             if ($setting !== 'disabled') {
@@ -1233,7 +1237,7 @@ final class DestinationQueue
                 $userId,
                 $clickId,
                 $convId,
-                $style === CorrectingDestination::REFUND ? null : $checked,
+                $checked,
                 $currency,
             ),
         );
@@ -1247,13 +1251,12 @@ final class DestinationQueue
         int $userId,
         int $clickId,
         int $convId,
-        ?string $saleValue,
+        string $saleValue,
         string $currency,
     ): void {
         $ledger = new MysqlConversionLedger($this->conn);
         $ledger->clickTransaction($clickId, $userId, function (?array $click) use ($userId, $clickId, $convId, $saleValue, $currency): void {
-            $current = $click !== null
-                && ($saleValue === null || $this->saleMatches($userId, $clickId, $convId, $saleValue, $currency));
+            $current = $click !== null && $this->saleMatches($userId, $clickId, $convId, $saleValue, $currency);
             ConsentRefusal::whileLocked($this->conn, $clickId, function () use ($clickId): void {
                 if (ConsentRefusal::hasRefusalForDispatch($this->conn, $clickId)) {
                     throw new DestinationConsentWithdrawn();
