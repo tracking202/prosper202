@@ -32,6 +32,9 @@ final class InboundLog
     public const KEEP_UNATTRIBUTED = 1000;
     /** Unattributed or refused requests logged per account a minute; the rest are not logged. */
     public const UNBACKED_PER_MINUTE = 60;
+    private const UNBACKED_WINDOW_SECONDS = 60;
+    private const RETENTION_BUCKETS = 'SELECT accepted, COUNT(*) AS kept, MIN(received_at) AS oldest FROM '
+        . TableRegistry::INBOUND_LOG . ' WHERE user_id = ? GROUP BY accepted';
     /** How long one prune may run before it leaves the rest to the next hour. */
     public const PRUNE_SECONDS = 30.0;
     public const DEFAULT_LIMIT = 50;
@@ -87,7 +90,9 @@ final class InboundLog
             $conn = new Connection($this->db);
             $accepted = $userId > 0 && in_array($entry->outcome, self::BACKED_OUTCOMES, true);
             if (!$accepted && $this->unbackedCapReached($conn, $userId, $now)) {
-                return false;
+                if ($userId === 0 || $this->canOmitCappedReceipt($conn, $userId, $now)) {
+                    return false;
+                }
             }
             $stmt = $conn->prepareWrite(
                 'INSERT INTO ' . TableRegistry::INBOUND_LOG
@@ -124,11 +129,9 @@ final class InboundLog
      * The account's conversions refused for naming no click
      * (UNMATCHED_OUTCOMES) received from $from to $to, both included (null:
      * unbounded), and whether that count is every one of them. The log keeps
-     * KEEP_REFUSED unbacked rows and writes at most UNBACKED_PER_MINUTE a
-     * minute, and neither leaves a trace of what it did not keep, so
-     * `complete` is false wherever either could have dropped one in the
-     * window: the bucket has been pruned to a row inside it, or 60 unbacked
-     * rows fell within one minute of it. The count is then a floor.
+     * KEEP_REFUSED unbacked rows and caps the rate at UNBACKED_PER_MINUTE.
+     * `complete` is false when recorded omissions or the retained rows
+     * show that the window may be incomplete. The count is then a floor.
      *
      * @return array{conversions: int, complete: bool}
      */
@@ -155,9 +158,160 @@ final class InboundLog
         return ['conversions' => (int) $row['n'], 'complete' => $this->keptEveryUnbacked($conn, $userId, $from, $to)];
     }
 
+    /** The first second in the window that retention can still cover. */
+    public static function retainedSince(Connection $conn, int $userId, int $from): int
+    {
+        return self::retentionStart(self::retentionBuckets($conn, $userId), $from);
+    }
+
+    /**
+     * Whether retention and the cap allow this inclusive window to support an
+     * authentication mode change. Called on the primary inside the switch
+     * transaction so an existing transaction snapshot cannot hide newer rows.
+     */
+    public static function completeForAuthSwitch(
+        Connection $conn,
+        int $userId,
+        int $from,
+        int $to,
+        ?int $evidenceFrom
+    ): bool {
+        // Prunes in the second provenance was enabled may have used the old writer.
+        if ($evidenceFrom === null || $evidenceFrom >= self::unbackedLookbackStart($from)) {
+            return false;
+        }
+
+        return self::hasAuthenticationLogCoverage($conn, $userId, $from, $to, current: true);
+    }
+
+    /** Check the same evidence for an advisory without locking rows used by writers. */
+    public static function completeForAuthReadiness(Connection $conn, int $userId, int $from, int $to): bool
+    {
+        try {
+            $stmt = $conn->prepareWrite('SELECT switch_evidence_from FROM ' . TableRegistry::POSTBACK_AUTH
+                . " WHERE user_id = ? AND auth_mode = 'off' AND token_required_from IS NOT NULL");
+        } catch (\Throwable $e) {
+            if (self::coverageSchemaUnavailable($e)) {
+                return false;
+            }
+            throw $e;
+        }
+        $conn->bind($stmt, 'i', [$userId]);
+        $schedule = $conn->fetchOne($stmt);
+        if ($schedule !== null
+            && ($schedule['switch_evidence_from'] === null || (int) $schedule['switch_evidence_from'] >= self::unbackedLookbackStart($from))) {
+            return false;
+        }
+
+        return self::hasAuthenticationLogCoverage($conn, $userId, $from, $to, current: false);
+    }
+
+    private static function hasAuthenticationLogCoverage(Connection $conn, int $userId, int $from, int $to, bool $current): bool
+    {
+        $lookbackStart = self::unbackedLookbackStart($from);
+        $checkCap = false;
+        foreach (self::retentionBuckets($conn, $userId, $current) as $bucket) {
+            $backed = (int) $bucket['accepted'] === 1;
+            // The unbacked bucket must also retain rows needed to decide
+            // whether the cap could have hidden evidence at the start.
+            $fromForBucket = $backed ? $from : $lookbackStart;
+            if (self::bucketCoverageStart($bucket) > $fromForBucket) {
+                return false;
+            }
+            if (!$backed && (int) $bucket['kept'] >= self::UNBACKED_PER_MINUTE) {
+                $checkCap = true;
+            }
+        }
+
+        if ($checkCap && self::hasUnbackedBurst(
+            $conn,
+            $userId,
+            $lookbackStart,
+            $to,
+            self::UNBACKED_WINDOW_SECONDS - 1,
+            $current
+        )) {
+            return false;
+        }
+
+        // Match the pruner's lock order: inbound rows, then removal evidence.
+        $evidence = self::coverageWatermarks($conn, $userId, $current);
+        if ($evidence === null) {
+            return false;
+        }
+        foreach ($evidence as $bucket) {
+            $fromForBucket = (int) $bucket['accepted'] === 1 ? $from : $lookbackStart;
+            if ((int) $bucket['removed_through'] >= $fromForBucket) {
+                return false;
+            }
+            if ($bucket['capped_through'] !== null && (int) $bucket['capped_through'] >= $from) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /** @return list<array<string, mixed>>|null Null while the installation has no coverage schema. */
+    private static function coverageWatermarks(Connection $conn, int $userId, bool $current = false): ?array
+    {
+        try {
+            $stmt = $conn->prepareWrite('SELECT accepted, removed_through, capped_through FROM ' . TableRegistry::INBOUND_LOG_PRUNE
+                . ' WHERE user_id = ?' . ($current ? ' LOCK IN SHARE MODE' : ''));
+        } catch (\Throwable $e) {
+            if (self::coverageSchemaUnavailable($e)) {
+                return null;
+            }
+            throw $e;
+        }
+        $conn->bind($stmt, 'i', [$userId]);
+
+        return $conn->fetchAll($stmt);
+    }
+
+    /** @return list<array<string, mixed>> */
+    private static function retentionBuckets(Connection $conn, int $userId, bool $current = false): array
+    {
+        $stmt = $current
+            ? $conn->prepareWrite(self::RETENTION_BUCKETS . ' LOCK IN SHARE MODE')
+            : $conn->prepareRead(self::RETENTION_BUCKETS);
+        $conn->bind($stmt, 'i', [$userId]);
+
+        return $conn->fetchAll($stmt);
+    }
+
+    /** @param list<array<string, mixed>> $buckets */
+    private static function retentionStart(array $buckets, int $from): int
+    {
+        foreach ($buckets as $bucket) {
+            $from = max($from, self::bucketCoverageStart($bucket));
+        }
+
+        return $from;
+    }
+
+    /** @param array<string, mixed> $bucket */
+    private static function bucketCoverageStart(array $bucket): int
+    {
+        $cap = (int) $bucket['accepted'] === 1 ? self::KEEP_PER_ACCOUNT : self::KEEP_REFUSED;
+
+        // A removed row can share the oldest survivor's second.
+        return (int) $bucket['kept'] >= $cap ? (int) $bucket['oldest'] + 1 : 0;
+    }
+
     /** Whether neither the prune nor the per-minute cap can have dropped an unbacked row from $from to $to. */
     private function keptEveryUnbacked(Connection $conn, int $userId, ?int $from, ?int $to): bool
     {
+        foreach (self::coverageWatermarks($conn, $userId) ?? [] as $evidence) {
+            // An omission can precede the latest recorded one, even when
+            // the latest lies beyond this report's end.
+            $removed = (int) $evidence['removed_through'];
+            if ((int) $evidence['accepted'] === 0
+                && (($removed > 0 && $removed >= ($from ?? 0))
+                    || ($evidence['capped_through'] !== null && (int) $evidence['capped_through'] >= ($from ?? 0)))) {
+                return false;
+            }
+        }
         $bucket = $conn->prepareRead(
             'SELECT COUNT(*) AS n, MIN(received_at) AS oldest FROM ' . TableRegistry::INBOUND_LOG
             . ' WHERE user_id = ? AND accepted = 0'
@@ -173,26 +327,45 @@ final class InboundLog
             return false;
         }
 
-        // The cap refused a row whenever the UNBACKED_PER_MINUTE before it
-        // arrived within 60 seconds: look for such a run among the rows that
-        // could have refused one in the window.
-        $times = $conn->prepareRead(
-            'SELECT received_at FROM ' . TableRegistry::INBOUND_LOG
-            . ' WHERE user_id = ? AND accepted = 0 AND received_at >= ? AND received_at <= ? ORDER BY inbound_id'
-        );
-        $conn->bind($times, 'iii', [$userId, $from === null ? 0 : max(0, $from - 60), $to ?? PHP_INT_MAX]);
+        // Include the full minute before the report starts. Its earliest
+        // second can be needed to recognize a burst inserted out of order.
+        $lookbackStart = max(0, ($from ?? 0) - self::UNBACKED_WINDOW_SECONDS);
+
+        return (int) $kept['n'] < self::UNBACKED_PER_MINUTE
+            || !self::hasUnbackedBurst($conn, $userId, $lookbackStart, $to, self::UNBACKED_WINDOW_SECONDS);
+    }
+
+    /** The writer counts only rows strictly newer than one minute ago. */
+    private static function unbackedLookbackStart(int $from): int
+    {
+        return max(0, $from - self::UNBACKED_WINDOW_SECONDS + 1);
+    }
+
+    /** Whether an insertion-order run of unbacked receipts reached the cap within the given span. */
+    private static function hasUnbackedBurst(
+        Connection $conn,
+        int $userId,
+        int $from,
+        ?int $to,
+        int $maxSpanSeconds,
+        bool $current = false
+    ): bool {
+        $sql = 'SELECT received_at FROM ' . TableRegistry::INBOUND_LOG
+            . ' WHERE user_id = ? AND accepted = 0 AND received_at >= ? AND received_at <= ? ORDER BY inbound_id';
+        $times = $current ? $conn->prepareWrite($sql . ' LOCK IN SHARE MODE') : $conn->prepareRead($sql);
+        $conn->bind($times, 'iii', [$userId, $from, $to ?? PHP_INT_MAX]);
         $run = [];
         foreach ($conn->fetchAll($times) as $r) {
             $run[] = (int) $r['received_at'];
             if (count($run) > self::UNBACKED_PER_MINUTE) {
                 array_shift($run);
             }
-            if (count($run) === self::UNBACKED_PER_MINUTE && $run[count($run) - 1] - $run[0] <= 60) {
-                return false;
+            if (count($run) === self::UNBACKED_PER_MINUTE && $run[count($run) - 1] - $run[0] <= $maxSpanSeconds) {
+                return true;
             }
         }
 
-        return true;
+        return false;
     }
 
     /** UNBACKED_PER_MINUTE of the account's unbacked rows (accepted = 0) arrived in the last minute. */
@@ -205,7 +378,38 @@ final class InboundLog
         $conn->bind($stmt, 'i', [$userId]);
         $row = $conn->fetchOne($stmt);
 
-        return $row !== null && (int) $row['received_at'] > $now - 60;
+        return $row !== null && (int) $row['received_at'] > $now - self::UNBACKED_WINDOW_SECONDS;
+    }
+
+    /** An attributed omission needs a durable receipt time once coverage is available. */
+    private function canOmitCappedReceipt(Connection $conn, int $userId, int $now): bool
+    {
+        $stmt = null;
+        try {
+            $stmt = $conn->prepareWrite('INSERT INTO ' . TableRegistry::INBOUND_LOG_PRUNE
+                . ' (user_id, accepted, removed_through, capped_through) VALUES (?, 0, 0, ?)'
+                . ' ON DUPLICATE KEY UPDATE capped_through = GREATEST(COALESCE(capped_through, 0), ?)');
+            $conn->bind($stmt, 'iii', [$userId, $now, $now]);
+            $conn->executeUpdate($stmt);
+
+            return true;
+        } catch (\Throwable $e) {
+            // An older schema still caps receipts. The upgrade starts a new
+            // coverage window before its history can authorize a switch.
+            if ($stmt === null && self::coverageSchemaUnavailable($e)) {
+                return true;
+            }
+            // Keep the receipt when the omission could not be made durable.
+            error_log('Inbound log: could not record a capped receipt: ' . $e->getMessage());
+
+            return false;
+        }
+    }
+
+    /** MySQL reports these when the coverage table or a column has not been installed. */
+    private static function coverageSchemaUnavailable(\Throwable $e): bool
+    {
+        return Connection::isMysqlError($e, 1146, '') || Connection::isMysqlError($e, 1054, '');
     }
 
     /**
@@ -441,13 +645,49 @@ final class InboundLog
         if ($oldestKept === null) {
             return 0;
         }
+        $cutoff = (int) $oldestKept['inbound_id'];
+        if ($userId !== 0) {
+            return $conn->transaction(fn (): int => $this->pruneTrackedBatch($conn, $userId, $accepted, $cutoff));
+        }
+
         $delete = $conn->prepareWrite(
             'DELETE FROM ' . TableRegistry::INBOUND_LOG
             . ' WHERE user_id = ? AND accepted = ? AND inbound_id < ? LIMIT ' . self::PRUNE_BATCH
         );
-        $conn->bind($delete, 'iii', [$userId, $accepted, (int) $oldestKept['inbound_id']]);
+        $conn->bind($delete, 'iii', [$userId, $accepted, $cutoff]);
 
         return $conn->executeUpdate($delete);
+    }
+
+    /** Delete and record exactly the same rows, even if insertion and receive times differ. */
+    private function pruneTrackedBatch(Connection $conn, int $userId, int $accepted, int $cutoff): int
+    {
+        $stmt = $conn->prepareWrite('SELECT inbound_id, received_at FROM ' . TableRegistry::INBOUND_LOG
+            . ' WHERE user_id = ? AND accepted = ? AND inbound_id < ? ORDER BY inbound_id'
+            . ' LIMIT ' . self::PRUNE_BATCH . ' FOR UPDATE');
+        $conn->bind($stmt, 'iii', [$userId, $accepted, $cutoff]);
+        $rows = $conn->fetchAll($stmt);
+        if ($rows === []) {
+            return 0;
+        }
+
+        $ids = array_map('intval', array_column($rows, 'inbound_id'));
+        $count = count($ids);
+        $delete = $conn->prepareWrite('DELETE FROM ' . TableRegistry::INBOUND_LOG
+            . ' WHERE user_id = ? AND accepted = ? AND inbound_id IN (' . implode(',', array_fill(0, $count, '?')) . ')');
+        $conn->bind($delete, str_repeat('i', $count + 2), [$userId, $accepted, ...$ids]);
+        if ($conn->executeUpdate($delete) !== $count) {
+            throw new \RuntimeException('Inbound log prune did not delete the selected rows');
+        }
+
+        $removedThrough = (int) max(array_column($rows, 'received_at'));
+        $evidence = $conn->prepareWrite('INSERT INTO ' . TableRegistry::INBOUND_LOG_PRUNE
+            . ' (user_id, accepted, removed_through) VALUES (?, ?, ?)'
+            . ' ON DUPLICATE KEY UPDATE removed_through = GREATEST(removed_through, ?)');
+        $conn->bind($evidence, 'iiii', [$userId, $accepted, $removedThrough, $removedThrough]);
+        $conn->executeUpdate($evidence);
+
+        return $count;
     }
 
     /**

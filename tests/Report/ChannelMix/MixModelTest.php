@@ -62,6 +62,38 @@ final class MixModelTest extends TestCase
         }
     }
 
+    /**
+     * The 80% ranges hold the true return in about 8 of 10 data sets whose
+     * weekly noise runs on (AR(1), 0.6, as sales that miss one week tend to
+     * miss the next), and an average return's range sits wholly above the
+     * truth, which is what reads a break-even source as paying back, in at
+     * most about 1 in 10. Before the block length, the shape's degrees of
+     * freedom and the per-week signs, 19 of 120 sat above it.
+     */
+    public function testTheRangesHoldTheTrueReturnsAtTheirStatedRate(): void
+    {
+        $runs = 60;
+        $miss = ['roi' => [0, 0], 'mroi' => [0, 0]];
+        for ($k = 0; $k < $runs; $k++) {
+            $sim = MixSimulation::returns(500 + $k, 104, 0.6, 0.06);
+            $m = MixModel::analyse($sim['rows'], 2, 100);
+            self::assertNotNull($m);
+            foreach ($m['channels'] as $j => $c) {
+                foreach (['roi', 'mroi'] as $key) {
+                    $range = $c[$key . '_range'];
+                    $miss[$key][0] += $range['lo'] > $sim[$key][$j] ? 1 : 0;
+                    $miss[$key][1] += $range['hi'] < $sim[$key][$j] ? 1 : 0;
+                }
+            }
+        }
+        $ranges = 2 * $runs;
+        foreach ($miss as $key => [$above, $below]) {
+            self::assertLessThanOrEqual((int) round(0.25 * $ranges), $above + $below, "$key ranges hold the truth in"
+                . ' at least 75% of data sets: ' . json_encode($miss));
+            self::assertLessThanOrEqual(14, $above, "$key ranges above the truth: " . json_encode($miss));
+        }
+    }
+
     public function testTheSameWeeksGetTheSameAnswer(): void
     {
         $rows = self::rows(SyntheticWeeks::make(SyntheticWeeks::threeSources(), 60, 11));

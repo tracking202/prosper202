@@ -72,6 +72,10 @@ final class ExportReader
         'is' => ['search impr share', 'search impression share', 'search imp share', 'impr share', 'impression share'],
         'lostb' => ['search lost is budget', 'search lost impr share budget', 'lost is budget', 'search budget lost is', 'search budget lost impression share', 'search lost impression share budget'],
         'lostr' => ['search lost is rank', 'search lost impr share rank', 'lost is rank', 'search rank lost is', 'search rank lost impression share', 'search lost impression share rank'],
+        // Which Google Ads account the rows are in (a manager account's
+        // reports carry it), so tracked sales are read for that account.
+        'account' => ['account', 'account name', 'customer name'],
+        'customerid' => ['customer id', 'account id'],
     ];
 
     /** The campaign settings a later row may fill in when an earlier one left them blank. */
@@ -140,6 +144,8 @@ final class ExportReader
         $skipped = [];
         $range = null;
         $currencies = [];
+        $accounts = [];
+        $customerIds = [];
         $blocks = 0;
         $rowCount = 0;
         // One block at a time, and each block's rows one at a time: the
@@ -287,6 +293,12 @@ final class ExportReader
                     }
                 }
                 $o['neg'] = $neg || preg_match('/negative/i', $o['match'] ?? '') === 1;
+                if (($o['account'] ?? '') !== '') {
+                    $accounts[$o['account']] = true;
+                }
+                if (($o['customerid'] ?? '') !== '') {
+                    $customerIds[$o['customerid']] = true;
+                }
                 $b->add($blocks, $o);
             }
             if ($ambiguousRows !== []) {
@@ -335,7 +347,9 @@ final class ExportReader
         }
 
         $export = $b->finish($blocks, $skipped, $range);
-        $export->currencies = array_keys($currencies);
+        $export->currencies = array_map('strval', array_keys($currencies));
+        $export->accounts = array_map('strval', array_keys($accounts));
+        $export->customerIds = array_map('strval', array_keys($customerIds));
 
         return $export;
     }
