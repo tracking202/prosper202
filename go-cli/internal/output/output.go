@@ -15,14 +15,15 @@ import (
 // Opts controls how a response is rendered. The zero value renders a human
 // table to stdout; flags select JSON/CSV/quiet/ndjson and column shaping.
 type Opts struct {
-	JSON       bool
-	CSV        bool
-	Quiet      bool     // id-only: one id per line, no header (for scripting)
-	NDJSON     bool     // newline-delimited JSON, one row per line
-	Wide       bool     // show all columns (no width cap)
-	RawHeaders bool     // keep raw API keys as headers instead of friendly names
-	Fields     []string // explicit column selection (in order)
-	Compact    bool     // JSON on one line, HTML characters unescaped (for agents)
+	JSON         bool
+	CSV          bool
+	Quiet        bool     // id-only: one id per line, no header (for scripting)
+	NDJSON       bool     // newline-delimited JSON, one row per line
+	Wide         bool     // show all columns (no width cap)
+	RawHeaders   bool     // keep raw API keys as headers instead of friendly names
+	Fields       []string // explicit column selection (in order)
+	Compact      bool     // JSON on one line, HTML characters unescaped (for agents)
+	ExactNumbers bool     // preserve the digits of JSON integers such as click IDs
 }
 
 // friendlyHeaders maps raw API field names to human-readable column headers.
@@ -77,15 +78,15 @@ func RenderCSV(data []byte) {
 // RenderWith renders data according to opts.
 func RenderWith(data []byte, opts Opts) {
 	if opts.Quiet {
-		renderQuiet(data)
+		renderQuiet(data, opts.ExactNumbers)
 		return
 	}
 	if opts.NDJSON {
-		renderNDJSON(data)
+		renderNDJSON(data, opts.ExactNumbers)
 		return
 	}
 	if opts.JSON {
-		renderJSON(data, opts.Compact)
+		renderJSON(data, opts.Compact, opts.ExactNumbers)
 		return
 	}
 	if opts.CSV {
@@ -96,7 +97,7 @@ func RenderWith(data []byte, opts Opts) {
 	}
 
 	var parsed interface{}
-	if err := json.Unmarshal(data, &parsed); err != nil {
+	if err := decodeOutput(data, &parsed, opts.ExactNumbers); err != nil {
 		_, _ = os.Stdout.Write(data)
 		fmt.Println()
 		return
@@ -162,8 +163,17 @@ func noteSpendLedger(data []byte) {
 	fmt.Fprintln(os.Stderr, line)
 }
 
-func renderJSON(data []byte, compact bool) {
-	if compact {
+func decodeOutput(data []byte, dst *interface{}, exactNumbers bool) error {
+	if !exactNumbers || !json.Valid(data) {
+		return json.Unmarshal(data, dst)
+	}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	return decoder.Decode(dst)
+}
+
+func renderJSON(data []byte, compact, exactNumbers bool) {
+	if compact && !exactNumbers {
 		if out, ok := canonicalCompact(data); ok {
 			// A closed stdout (piping to `head`) is not actionable here.
 			_, _ = os.Stdout.Write(out)
@@ -171,7 +181,7 @@ func renderJSON(data []byte, compact bool) {
 		}
 	}
 	var parsed interface{}
-	if json.Unmarshal(data, &parsed) == nil {
+	if decodeOutput(data, &parsed, exactNumbers) == nil {
 		if compact {
 			renderCompactJSON(data, parsed)
 			return
@@ -207,8 +217,8 @@ func renderCompactJSON(data []byte, parsed interface{}) {
 }
 
 // renderQuiet prints one id per row (no header) for scripting pipelines.
-func renderQuiet(data []byte) {
-	for _, obj := range rowsOf(data) {
+func renderQuiet(data []byte, exactNumbers bool) {
+	for _, obj := range rowsOf(data, exactNumbers) {
 		if id := idOf(obj); id != "" {
 			fmt.Println(id)
 		}
@@ -216,7 +226,7 @@ func renderQuiet(data []byte) {
 }
 
 // renderNDJSON prints one compact JSON object per row.
-func renderNDJSON(data []byte) {
+func renderNDJSON(data []byte, exactNumbers bool) {
 	// A masked answer's flag sits beside its rows; each line carries it, so
 	// a reader of one line knows its blanks are hidden, not zero. So does a
 	// truncated one's: a reader summing the lines knows rows remain.
@@ -228,7 +238,7 @@ func renderNDJSON(data []byte) {
 	parsed := json.Unmarshal(data, &top) == nil
 	masked := parsed && top.Masked
 	truncated := parsed && string(top.Truncated) == "true"
-	for _, obj := range rowsOf(data) {
+	for _, obj := range rowsOf(data, exactNumbers) {
 		if masked {
 			obj["masked"] = true
 		}
@@ -242,9 +252,9 @@ func renderNDJSON(data []byte) {
 }
 
 // rowsOf extracts the list of row objects from any of the response shapes.
-func rowsOf(data []byte) []map[string]interface{} {
+func rowsOf(data []byte, exactNumbers bool) []map[string]interface{} {
 	var parsed interface{}
-	if json.Unmarshal(data, &parsed) != nil {
+	if decodeOutput(data, &parsed, exactNumbers) != nil {
 		return nil
 	}
 	var items []interface{}
@@ -623,7 +633,7 @@ func numericValue(raw interface{}) (float64, bool) {
 
 func renderCSVData(data []byte, opts Opts) {
 	var parsed interface{}
-	if err := json.Unmarshal(data, &parsed); err != nil {
+	if err := decodeOutput(data, &parsed, opts.ExactNumbers); err != nil {
 		_, _ = os.Stdout.Write(data)
 		if len(data) == 0 || data[len(data)-1] != '\n' {
 			fmt.Println()

@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"p202/internal/api"
+	"p202/internal/config"
 )
 
 const clickDeleteSelectionHash = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
@@ -115,6 +116,28 @@ func TestClickDeleteDryRunSendsOnlyTheCheckAndSaysWhatWouldGo(t *testing.T) {
 	}
 }
 
+func TestClickDeletePreviewDisplaysExactIDs(t *testing.T) {
+	const wideID = "9007199254740993"
+	for _, mode := range []string{"", "--json", "--quiet", "--csv", "--ndjson"} {
+		t.Run(mode, func(t *testing.T) {
+			seen := updateServer(t, func(r updateRequest) (int, string) {
+				return 200, strings.ReplaceAll(clickDeleteCheck, "940007", wideID)
+			})
+			args := append(append([]string{}, clickDeleteFilterArgs...), "--dry-run")
+			if mode != "" {
+				args = append(args, mode)
+			}
+			stdout, _, err := executeCommand(args...)
+			if err != nil || !strings.Contains(stdout, wideID) || strings.Contains(stdout, "9007199254740992") {
+				t.Fatalf("preview = %q, error = %v, want exact ID %s", stdout, err, wideID)
+			}
+			if len(*seen) != 1 || !(*seen)[0].dryRun() {
+				t.Fatalf("requests = %+v, want only the check", *seen)
+			}
+		})
+	}
+}
+
 func TestClickDeleteAsksBeforeDeleting(t *testing.T) {
 	t.Run("an unanswerable question fails and deletes nothing", func(t *testing.T) {
 		seen := updateServer(t, clickDeleteResponder(func() (int, string) { return 200, clickDeleteDoneAnswer }))
@@ -189,7 +212,7 @@ func TestClickDeleteThatStoppedPartWaySaysWhatToDoNext(t *testing.T) {
 	if err == nil {
 		t.Fatal("a failed delete was reported as done")
 	}
-	if hint := hintFor(err); !strings.Contains(hint, "which original IDs still exist") || !strings.Contains(hint, "--ids ... --dry-run") {
+	if hint := hintFor(err); !strings.Contains(hint, "which original IDs still exist (940003,940007)") || !strings.Contains(hint, "--ids ... --dry-run") {
 		t.Errorf("hint = %q", hint)
 	}
 }
@@ -212,8 +235,18 @@ func TestClickDeleteByFilterRecoveryUsesTheExactRemainingIDs(t *testing.T) {
 	seen := updateServer(t, clickDeleteResponder(func() (int, string) {
 		return 500, `{"error":true,"status":500,"code":"write_committed","message":"Deleting stopped after one click.","details":{"clicks_deleted":1,"remaining_click_ids":["` + wideID + `"]}}`
 	}))
-	_, _, err := executeCommand(append(clickDeleteFilterArgs, "--force")...)
-	if err == nil || !strings.Contains(hintFor(err), "--ids "+wideID+" --dry-run") {
+	profile, err := config.LoadProfile()
+	if err != nil {
+		t.Fatal(err)
+	}
+	home := t.TempDir()
+	setTestHome(t, home)
+	writeTestConfigWithProfiles(t, home, "default", map[string]map[string]interface{}{
+		"default": {"url": profile.URL, "api_key": profile.APIKey},
+		"review":  {"url": profile.URL, "api_key": profile.APIKey},
+	})
+	_, _, err = executeCommand(append(append([]string{"--profile", "review"}, clickDeleteFilterArgs...), "--force")...)
+	if err == nil || !strings.Contains(hintFor(err), `On profile "review"`) || !strings.Contains(hintFor(err), "--ids "+wideID+" --dry-run") {
 		t.Fatalf("error = %v, want the precise remaining ID in the preview guidance", err)
 	}
 	if len(*seen) != 2 {
@@ -250,6 +283,7 @@ func TestClickDeleteRefusesBadSelectionsBeforeAnyRequest(t *testing.T) {
 		{"only an upper bound", []string{"--ip", "203.0.113.9", "--time-to", "2026-12-01"}, "needs a window"},
 		{"all time", []string{"--ip", "203.0.113.9", "--period", "alltime"}, "needs a window"},
 		{"only a window", []string{"--period", "today"}, "a filter besides the window"},
+		{"invalid text", []string{"--period", "today", "--keyword", "\xff"}, "must be valid UTF-8"},
 		{"ids and filters", []string{"--ids", "1,2", "--period", "today", "--ip", "1.2.3.4"}, "not both"},
 		{"an id and --ids", []string{"5", "--ids", "6"}, "not both"},
 		{"two positional ids", []string{"5", "6"}, "takes one click id"},

@@ -288,12 +288,17 @@ curl -X POST "$P202/api/v3/clicks/delete?dry_run=1" -H "Authorization: Bearer $K
 `selection_hash`. The server checks the exact click IDs up to that bound
 against the preview. A different set returns `409` with `expect_clicks`,
 `matching`, and `through_click_id` in `details`. Nothing is deleted, even
-when the count stays the same. By IDs omit all three preview fields. The answer has
+when the count stays the same. By IDs omit all three preview fields. A whole
+click deletion can include activity added to that ID after the preview.
+The answer has
 `deleted`: `clicks_deleted`, `already_gone` (a click deleted since the check,
 or by an earlier request), `conversions`, the goal counts and `rows`.
 
 Each click is deleted in its own transaction, in ID order. If one fails
-after others were deleted, those stay deleted. The `500` reports
+after others were deleted, those stay deleted. A filter is checked again
+before each click is deleted. If it no longer matches, the batch stops.
+Mixed-account click IDs are refused because deletion includes every visit.
+After a partial write, the `500` reports
 `details.clicks_deleted` and the unprocessed original IDs as decimal strings
 in `details.remaining_click_ids`. Use `click_ids` to preview those IDs before
 confirming a retry. If any were removed concurrently, check which of those

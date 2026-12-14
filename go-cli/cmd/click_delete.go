@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"p202/internal/api"
 	"p202/internal/output"
@@ -51,14 +52,14 @@ type clickDeleteDone struct {
 // count the command acts on that is missing is a malformed answer, never 0.
 type clickDeleteAnswer struct {
 	Data struct {
-		DryRun         bool                     `json:"dry_run"`
-		Mode           string                   `json:"mode"`
-		Matching       *int64                   `json:"matching"`
-		ThroughClickID *int64                   `json:"through_click_id"`
-		SelectionHash  string                   `json:"selection_hash"`
-		Clicks         []map[string]interface{} `json:"clicks"`
-		WouldDelete    *clickDeleteTotals       `json:"would_delete"`
-		Deleted        *clickDeleteDone         `json:"deleted"`
+		DryRun         bool                         `json:"dry_run"`
+		Mode           string                       `json:"mode"`
+		Matching       *int64                       `json:"matching"`
+		ThroughClickID *int64                       `json:"through_click_id"`
+		SelectionHash  string                       `json:"selection_hash"`
+		Clicks         []map[string]json.RawMessage `json:"clicks"`
+		WouldDelete    *clickDeleteTotals           `json:"would_delete"`
+		Deleted        *clickDeleteDone             `json:"deleted"`
 	} `json:"data"`
 }
 
@@ -91,6 +92,10 @@ func clickDeleteBody(cmd *cobra.Command, args []string) (map[string]interface{},
 	filter := map[string]interface{}{}
 	for _, f := range append(append([]string{}, reportWindowFlags...), clickDeleteFilterFlags...) {
 		if v, _ := cmd.Flags().GetString(f); v != "" {
+			if !utf8.ValidString(v) {
+				return nil, false, validationError("--%s must be valid UTF-8", kebab(f)).
+					WithHint("Enter the filter as valid text before previewing the selection.")
+			}
 			filterFlags = append(filterFlags, f)
 			filter[f] = v
 		}
@@ -162,8 +167,11 @@ func kebab(flag string) string { return strings.ReplaceAll(flag, "_", "-") }
 // renderClickDelete prints an answer: as the API sent it under --json,
 // otherwise the clicks a check lists, or what a delete removed.
 func renderClickDelete(data []byte, a clickDeleteAnswer) error {
+	opts := renderOpts()
+	opts.ExactNumbers = true
 	if jsonOutput {
-		return render(data)
+		output.RenderWith(data, opts)
+		return nil
 	}
 	var payload interface{}
 	if a.Data.DryRun {
@@ -181,7 +189,24 @@ func renderClickDelete(data []byte, a clickDeleteAnswer) error {
 	if err != nil {
 		return fmt.Errorf("encoding the click deletion: %w", err)
 	}
-	return render(encoded)
+	output.RenderWith(encoded, opts)
+	return nil
+}
+
+func clickDeletePreviewIDs(check clickDeleteAnswer) ([]string, error) {
+	if int64(len(check.Data.Clicks)) != *check.Data.Matching || int64(len(check.Data.Clicks)) != *check.Data.WouldDelete.Clicks {
+		return nil, updateMalformed("checking the clicks", errors.New("the listed click IDs do not match the preview counts"))
+	}
+
+	ids := make([]string, 0, len(check.Data.Clicks))
+	for _, row := range check.Data.Clicks {
+		var id int64
+		if err := json.Unmarshal(row["click_id"], &id); err != nil || id <= 0 {
+			return nil, updateMalformed("checking the clicks", errors.New("a listed click ID is missing or invalid"))
+		}
+		ids = append(ids, strconv.FormatInt(id, 10))
+	}
+	return ids, nil
 }
 
 // clickDeleteWhat says what a check counted, in words.
@@ -210,7 +235,7 @@ func runClickDelete(cmd *cobra.Command, args []string) error {
 	}
 	dryRun, _ := cmd.Flags().GetBool("dry-run")
 	force, _ := cmd.Flags().GetBool("force")
-	c, err := api.NewFromConfig()
+	c, profile, err := api.NewFromConfigWithProfileName()
 	if err != nil {
 		return err
 	}
@@ -218,7 +243,7 @@ func runClickDelete(cmd *cobra.Command, args []string) error {
 	// The check: which clicks, and what goes with them.
 	data, err := c.PostUpdate("clicks/delete", map[string]string{"dry_run": "1"}, body)
 	if err != nil {
-		return clickDeleteRequestError(err, false, byFilter)
+		return updateRequestError(err, "")
 	}
 	check, err := readClickDeleteAnswer(data, "checking the clicks", byFilter)
 	if err != nil {
@@ -227,12 +252,16 @@ func runClickDelete(cmd *cobra.Command, args []string) error {
 	if !check.Data.DryRun {
 		return updateMalformed("checking the clicks", errors.New("the response is not a dry run"))
 	}
+	originalIDs, err := clickDeletePreviewIDs(check)
+	if err != nil {
+		return err
+	}
 	totals := check.Data.WouldDelete
 	if dryRun {
 		if err := renderClickDelete(data, check); err != nil {
 			return err
 		}
-		output.Success("Dry run: deleting would remove %s. Nothing was deleted; drop --dry-run to delete them (it asks first).", clickDeleteWhat(totals))
+		output.Success("Dry run: deleting would remove %s. Nothing was deleted. To act on this list later, preview the displayed IDs with --ids on profile %q.", clickDeleteWhat(totals), profile)
 		return nil
 	}
 	if *check.Data.Matching == 0 {
@@ -247,6 +276,7 @@ func runClickDelete(cmd *cobra.Command, args []string) error {
 			return err
 		}
 		fmt.Fprintf(os.Stderr, "Deleting removes %s. Reports stop counting them. This cannot be undone.\n", clickDeleteWhat(totals))
+		fmt.Fprintln(os.Stderr, "Any activity added to these clicks before deletion can also be removed.")
 		if byFilter {
 			fmt.Fprintln(os.Stderr, "Clicks recorded after this check are left alone.")
 		}
@@ -268,7 +298,7 @@ func runClickDelete(cmd *cobra.Command, args []string) error {
 	}
 	data, err = c.PostUpdate("clicks/delete", nil, body)
 	if err != nil {
-		return clickDeleteRequestError(err, true, byFilter)
+		return clickDeleteRequestError(err, byFilter, profile, originalIDs)
 	}
 	done, err := readClickDeleteAnswer(data, "deleting the clicks", false)
 	if err != nil {
@@ -287,22 +317,19 @@ func runClickDelete(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-// clickDeleteRequestError attaches the next step to a failed check or delete.
-func clickDeleteRequestError(err error, deleting, byFilter bool) error {
+// clickDeleteRequestError attaches the next step to a failed delete without rerunning a filter.
+func clickDeleteRequestError(err error, byFilter bool, profile string, originalIDs []string) error {
 	var apiErr *api.APIError
-	if deleting && errors.As(err, &apiErr) && apiErr.Status == 409 {
+	if errors.As(err, &apiErr) && apiErr.Status == 409 {
 		if byFilter {
-			return withHint(err, "The clicks these filters select changed, so nothing was deleted. Run the preview again with --dry-run before confirming the new selection.")
+			return withHint(err, "The server says nothing was deleted. Review its reason and run the preview again with --dry-run on profile %q before confirming.", profile)
 		}
-		return withHint(err, "Nothing was deleted. Leave out the clicks the message names: a click with an app install is not deleted here.")
-	}
-	if !deleting {
-		return updateRequestError(err, "")
+		return withHint(err, "Nothing was deleted. Review the clicks named by the server before previewing the update again on profile %q.", profile)
 	}
 	if remaining := clickDeleteRemainingIDs(apiErr); len(remaining) > 0 {
-		return withHint(err, "On the same profile, preview only the remaining original clicks with `--ids %s --dry-run`. If one was removed concurrently, check which of these IDs still exist before retrying.", strings.Join(remaining, ","))
+		return withHint(err, "On profile %q, preview only the remaining original clicks with `--ids %s --dry-run`. If one was removed concurrently, check which of these IDs still exist before retrying.", profile, strings.Join(remaining, ","))
 	}
-	return updateRequestError(err, "Some clicks may already have been deleted. On the same profile, check which original IDs still exist, then preview only those IDs with `--ids ... --dry-run`.")
+	return updateRequestError(err, fmt.Sprintf("Some clicks may already have been deleted. On profile %q, check which original IDs still exist (%s), then preview only those IDs with `--ids ... --dry-run`.", profile, strings.Join(originalIDs, ",")))
 }
 
 // The server reports IDs as strings to preserve integer precision. A malformed
@@ -341,8 +368,9 @@ func newClickDeleteCmd() *cobra.Command {
 			"a click when any of its visits matches, and the whole click goes. At most 500 clicks a run.\n\n" +
 			"It lists the clicks first (POST /clicks/delete?dry_run=1) with what goes with them,\n" +
 			"then asks (--force skips the question; --dry-run stops after the list). By filter, the\n" +
-			"server deletes only the click IDs shown in that preview. A changed selection stops the\n" +
-			"delete (exit 1; run the command again to preview the current selection).\n\n" +
+			"server deletes only the click IDs shown in that preview. To act on a list you\n" +
+			"approved earlier, use --ids and the profile you used for the preview. A filter\n" +
+			"invocation makes a fresh selection.\n\n" +
 			"Conversion rows stay, marked deleted, as `conversion delete-subids` leaves them; a\n" +
 			"customer's revenue from them is voided and postbacks they sent are retracted. A click\n" +
 			"an app install is attributed to is refused. It cannot be undone.\n\n" +

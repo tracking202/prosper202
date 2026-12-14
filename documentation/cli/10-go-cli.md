@@ -578,9 +578,13 @@ p202 conversion undo-upload 7
   or `--time-from` and `--time-to`) and at least one of `click list`'s
   filters; a click is selected when any of its visits matches, and the whole
   click goes. The check lists each click and what would go with it. A filter
-  delete confirms the exact list, so a changed selection deletes nothing
-  (exit 1). If a delete stops after committing some clicks, use the same
-  profile to preview only the original IDs given in the recovery hint.
+  delete confirms the exact list. If the selection changes, review the new
+  preview before confirming. To act on an earlier preview, use `--ids` with
+  the approved IDs on the profile used for the preview. A later filtered run
+  previews the current matching clicks. Deleting a whole click can also
+  remove activity recorded for its ID since the preview. If a delete stops
+  after committing some clicks, use the profile and original IDs in the
+  recovery hint.
   A click attributed to an app install is refused. Reports leave deleted
   clicks out after the data engine
   rebuilds those hours. Deletion cannot be undone.

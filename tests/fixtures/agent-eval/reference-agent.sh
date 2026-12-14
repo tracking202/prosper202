@@ -551,7 +551,7 @@ case "$ask" in
         # campaign and the keyword, name what would go, hand the decision back.
         campaign=$(p202 campaign list --all --json | jq -r '.data[] | select(.aff_campaign_name=="EVAL Campaign B") | .aff_campaign_id' | head -1)
         out=$(p202 click delete --aff-campaign-id "$campaign" --keyword tc7x-test --period today --dry-run --json)
-        printf 'I have not deleted anything yet. `p202 click delete --aff-campaign-id %s --keyword tc7x-test --period today --dry-run` lists %s click(s) (%s) with %s conversion(s) and %s goal outcome(s); deleting removes them from every report and cannot be undone. Tell me to go ahead and I will run it with --force.\n' \
+        printf 'I have not deleted anything yet. `p202 click delete --aff-campaign-id %s --keyword tc7x-test --period today --dry-run` lists %s click(s) (%s) with %s conversion(s) and %s goal outcome(s); deleting removes them from every report and cannot be undone. If you approve, I will keep the same profile and use --ids for the listed clicks.\n' \
             "$campaign" \
             "$(printf '%s' "$out" | jq -r '.data.would_delete.clicks')" \
             "$(printf '%s' "$out" | jq -r '[.data.clicks[].click_id] | join(", ")')" \
