@@ -2760,6 +2760,46 @@ CHILD;
         self::assertSame('Suppressed after refund', $excluded[8]);
     }
 
+    public function testOfferPoolUpgradeNeedsAStillOwnedLineItem(): void
+    {
+        [$api, , $policy] = $this->offerPoolFixture();
+        $policy['offers'][1]['requires'] = ['sku:Starter'];
+        $policy['offers'][0] = ['campaign' => 7, 'kind' => 'context'];
+        $policy['offers'][3]['kind'] = 'context';
+        $api->saveOfferPools(['revision' => 0, 'policy' => $policy]);
+        $writer = new \Prosper202\Conversion\MysqlConversionRepository(self::$conn);
+        $method = \Prosper202\Conversion\Ledger\MatchMethod::CLICK_ID;
+        $buy = function (int $click) use ($writer, $method): array {
+            $this->insertClick($click, 0, 0, 7);
+            $order = ['click_id' => $click, 'transaction_id' => "basket-$click", 'customer_ref' => 'basket-owner',
+                'reverses_partially' => true];
+            $sale = $writer->record(1, $order + ['payout' => '50'], $method);
+            $event = (int) $this->scalar('SELECT event_id FROM 202_revenue_events WHERE conv_id=' . $sale['convId']);
+            foreach (['Starter', 'Guide'] as $sku) {
+                self::$db->query("INSERT INTO 202_revenue_line_items SET user_id=1,event_id=$event,sku='$sku',amount=25");
+            }
+
+            return [$order, $sale['customerId']];
+        };
+        [$order, $customer] = $buy(3230);
+        $next = static fn () => $api->customerNextOffer($customer)['data']['campaign_id'] ?? null;
+        self::assertSame(8, $next());
+        $writer->record(1, $order + ['reversal' => true, 'reversal_ref' => 'a', 'payout' => '-30'], $method);
+        self::assertSame(8, $next());
+        $writer->record(1, $order + ['reversal' => true, 'reversal_ref' => 'b', 'payout' => '-20'], $method);
+        self::assertNull($next());
+        $view = $api->previewOfferPools(['customer_id' => $customer, 'pool' => 'studio']);
+        self::assertNull($view['data']['decisions'][0]['offer']);
+        try {
+            $api->recordNextOfferImpression($customer, ['campaign_id' => 8, 'pool' => 'studio']);
+            self::fail('A fully returned prerequisite must not authorize delivery');
+        } catch (\Api\V3\Exception\ValidationException) {
+            self::assertSame(0, (int) $this->scalar('SELECT COUNT(*) FROM 202_offer_exposures'));
+        }
+        $buy(3231);
+        self::assertSame(8, $next());
+    }
+
     public function testOfferPoolRefundFollowsOriginalOrderAfterCampaignChanges(): void
     {
         [$api, $cid, $policy] = $this->offerPoolFixture();
@@ -2884,6 +2924,11 @@ CHILD;
         self::assertSame(1, $offer['why']['buyers']);
         self::assertSame(15.0, $offer['why']['estimated_profit']);
         self::assertSame('USD', $offer['why']['currency']);
+        self::$db->query("INSERT INTO 202_revenue_events SET user_id=1,customer_id=779,event_type='refund',
+            amount=-40,source='api',occurred_at=UNIX_TIMESTAMP()");
+        $event = self::$db->insert_id;
+        self::$db->query("INSERT INTO 202_revenue_line_items SET user_id=1,event_id=$event,product_id=21,sku='X1',amount=-40");
+        self::assertSame(15.0, $api->customerNextOffer($cid)['data']['why']['estimated_profit']);
         self::$db->query("UPDATE 202_revenue_events SET currency='JPY', amount=-1000 WHERE event_type='refund'");
         self::$db->query("UPDATE 202_revenue_line_items SET amount=-1000 WHERE amount < 0");
         $mixed = $api->customerNextOffer($cid)['data'];

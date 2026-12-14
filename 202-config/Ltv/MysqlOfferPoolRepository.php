@@ -204,6 +204,10 @@ final class MysqlOfferPoolRepository
         $facts = ['owned' => [], 'blocked' => [], 'paid' => [], 'interest' => [], 'shown' => []];
         $counted = '(' . OfferSaleSql::original() . ' OR (cl.reverses_conv_id IS NOT NULL AND cl.superseded_by IS NULL AND '
             . LedgerReportSql::countedPredicate('cl') . '))';
+        // A reversal without item detail settles the original sale as a whole.
+        // Aggregate before joining its lines so a multi-item order cannot multiply
+        // credits. An unspecified partial does not tell us which SKU was returned.
+        $live = LedgerReportSql::countedPredicate('rev');
         $orders = $this->rows(
             "SELECT DISTINCT " . self::CAMPAIGN . " AS campaign_id, li.product_id, BINARY li.sku AS sku, BINARY p.sku AS catalog_sku,
                     BINARY s.plan_name AS plan_name,
@@ -212,6 +216,16 @@ final class MysqlOfferPoolRepository
              LEFT JOIN 202_conversion_logs cl ON cl.user_id = re.user_id AND cl.conv_id = re.conv_id"
              . self::SALE_JOIN . OfferSaleSql::original('sale') . "
              LEFT JOIN 202_revenue_line_items li ON li.user_id = re.user_id AND li.event_id = re.event_id
+                AND (re.conv_id IS NULL OR re.amount <= 0 OR re.amount > COALESCE((
+                    SELECT SUM(ABS(credit.amount))
+                    FROM 202_conversion_logs rev
+                    JOIN 202_revenue_events credit ON credit.user_id = rev.user_id AND credit.conv_id = rev.conv_id
+                    WHERE rev.user_id = re.user_id AND rev.reverses_conv_id = re.conv_id
+                      AND rev.click_id = cl.click_id AND rev.superseded_by IS NULL AND {$live}
+                      AND credit.customer_id = re.customer_id AND credit.currency = re.currency
+                      AND credit.occurred_at <= ? AND (credit.event_type IN ('refund','chargeback')
+                         OR (credit.event_type = 'adjustment' AND credit.amount < 0))
+                ), 0))
              LEFT JOIN 202_products p ON p.user_id = li.user_id AND p.product_id = li.product_id
              LEFT JOIN 202_subscriptions s ON s.user_id = re.user_id AND s.customer_id = re.customer_id
                 AND s.subscription_id = re.subscription_id
@@ -225,6 +239,7 @@ final class MysqlOfferPoolRepository
                            AND original.customer_id = re.customer_id AND original.occurred_at <= ?
                            AND original.amount > 0 AND original.event_type IN ('purchase','one_time','renewal')
                     )))",
+            $now,
             $userId,
             $customerId,
             $now,
@@ -324,7 +339,7 @@ final class MysqlOfferPoolRepository
         $aggregate = "SELECT item, COUNT(DISTINCT IF(net > 0, customer_id, NULL)) AS buyers,
                      SUM(orders) AS orders,
                      IF(MIN(currency) = MAX(currency), MIN(currency), NULL) AS currency,
-                     IF(MIN(currency) = MAX(currency), SUM(net), NULL) AS net FROM (";
+                     IF(MIN(currency) = MAX(currency), SUM(GREATEST(net, 0)), NULL) AS net FROM (";
         $stats = array_column($this->rows(
             $aggregate . "SELECT " . self::CAMPAIGN . " AS item, re.customer_id, COALESCE(re.currency, '') AS currency,
                     SUM(IF(re.amount > 0 AND re.event_type IN ('purchase','one_time'), 1, 0)) AS orders,
