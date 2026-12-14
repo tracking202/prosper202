@@ -117,6 +117,16 @@ final class MysqlOfferPoolRepository
             }
         }
         $facts = $this->history($userId, $customerId, (int) $customer['first_click_id'], $now);
+        // A replay consumes no new slot. Discount exactly the sealed visit's timestamp
+        // from the rolling count, even if another impression happened in the same second.
+        $replay = $landing['replay'] ?? null;
+        if ($replay && $source === $replay['pool']) {
+            $id = $replay['campaign'];
+            $index = array_search($replay['at'], $facts['shown'][$source][$id] ?? [], true);
+            if ($index !== false) {
+                unset($facts['shown'][$source][$id][$index]);
+            }
+        }
         $sources = $engine->sources($facts, $source);
         if (!$sources) {
             return [];
@@ -278,21 +288,26 @@ final class MysqlOfferPoolRepository
     /** Paid orders and corrections only. Never count a tracked goal as a sale. */
     private function sales(int $userId, int $now, array $offers): array
     {
+        // Settle refunds per buyer and currency first. A customer who paid in two
+        // currencies counts once. No monetary total leaves SQL for a mixed item.
+        $aggregate = "SELECT item, COUNT(DISTINCT IF(net > 0, customer_id, NULL)) AS buyers,
+                     SUM(orders) AS orders,
+                     IF(MIN(currency) = MAX(currency), MIN(currency), NULL) AS currency,
+                     IF(MIN(currency) = MAX(currency), SUM(net), NULL) AS net FROM (";
         $stats = array_column($this->rows(
-            "SELECT cl.campaign_id,
-                    COUNT(DISTINCT IF(re.amount > 0, re.customer_id, NULL)) AS buyers,
-                    SUM(IF(re.amount > 0, 1, 0)) AS orders, SUM(re.amount) AS net,
-                    COUNT(DISTINCT re.currency) AS currencies
+            $aggregate . "SELECT cl.campaign_id AS item, re.customer_id, COALESCE(re.currency, '') AS currency,
+                    SUM(IF(re.amount > 0 AND re.event_type IN ('purchase','one_time'), 1, 0)) AS orders,
+                    SUM(IF(re.event_type IN ('refund','chargeback'), -ABS(re.amount), re.amount)) AS net
              FROM 202_revenue_events re
              JOIN 202_conversion_logs cl ON cl.user_id = re.user_id AND cl.conv_id = re.conv_id
              WHERE re.user_id = ? AND re.occurred_at BETWEEN ? AND ?
                AND cl.payable = 1 AND cl.deleted = 0 AND cl.superseded_by IS NULL
                AND re.event_type IN ('purchase','one_time','refund','chargeback')
-             GROUP BY cl.campaign_id",
+             GROUP BY cl.campaign_id, re.customer_id, re.currency) AS paid GROUP BY item",
             $userId,
             $now - 180 * 86400,
             $now
-        ), null, 'campaign_id');
+        ), null, 'item');
 
         // Learn from itemized API orders even without attribution. Pick one identifier per
         // offer and prefer attributed sales so an order cannot vote twice for one campaign.
@@ -309,18 +324,18 @@ final class MysqlOfferPoolRepository
             $ids = array_keys($wanted);
             $placeholders = implode(',', array_fill(0, count($ids), '?'));
             $stmt = $this->conn->prepareWrite(
-                "SELECT {$column} AS item,
-                        COUNT(DISTINCT IF(re.amount > 0 AND li.amount > 0, re.customer_id, NULL)) AS buyers,
-                        COUNT(DISTINCT IF(re.amount > 0 AND li.amount > 0, re.event_id, NULL)) AS orders,
+                $aggregate . "SELECT {$column} AS item, re.customer_id, COALESCE(re.currency, '') AS currency,
+                        COUNT(DISTINCT IF(re.event_type IN ('purchase','one_time') AND li.amount > 0,
+                            re.event_id, NULL)) AS orders,
                         SUM(CASE WHEN re.event_type IN ('refund','chargeback') THEN -ABS(li.amount)
-                                 ELSE li.amount END) AS net, COUNT(DISTINCT re.currency) AS currencies
+                                 ELSE li.amount END) AS net
                  FROM 202_revenue_events re
                  JOIN 202_revenue_line_items li ON li.event_id = re.event_id AND li.user_id = re.user_id
                  WHERE re.user_id = ? AND re.occurred_at BETWEEN ? AND ? AND re.conv_id IS NULL
                     AND re.event_type IN ('purchase','one_time','refund','chargeback')
                     AND (re.amount > 0 OR re.event_type IN ('refund','chargeback'))
                     AND {$column} IN ($placeholders)
-                 GROUP BY {$column}"
+                 GROUP BY {$column}, re.customer_id, re.currency) AS paid GROUP BY item"
             );
             $this->conn->bind($stmt, 'iii' . str_repeat($field === 'sku' ? 's' : 'i', count($ids)), [
                 $userId, $now - 180 * 86400, $now, ...$ids,

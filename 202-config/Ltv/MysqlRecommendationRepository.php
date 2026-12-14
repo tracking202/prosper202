@@ -142,6 +142,32 @@ final class MysqlRecommendationRepository
         return ['offer' => $pool === null ? $this->unconfiguredOffer($userId, $customerId, $now) : null, 'pools' => null];
     }
 
+    /**
+     * Serialize sends across LP tokens and API clients. Take both locks before any snapshot read
+     * so a waiting sender sees the previous delivery. A shared policy lock allows different
+     * customers to proceed together and prevents publishing halfway through a decision.
+     */
+    public function deliver(int $userId, int $customerId, callable $send): array
+    {
+        return $this->conn->transaction(function () use ($userId, $customerId, $send): array {
+            $customer = $this->conn->prepareWrite(
+                'SELECT customer_id FROM 202_customers
+                 WHERE user_id = ? AND customer_id = ? AND merged_into_customer_id IS NULL FOR UPDATE'
+            );
+            $this->conn->bind($customer, 'ii', [$userId, $customerId]);
+            if ($this->conn->fetchOne($customer) === null) {
+                throw new RecordNotFoundException('Customer not found');
+            }
+            $policy = $this->conn->prepareWrite(
+                'SELECT revision FROM 202_offer_pools WHERE user_id = ? LOCK IN SHARE MODE'
+            );
+            $this->conn->bind($policy, 'i', [$userId]);
+            $this->conn->fetchOne($policy);
+
+            return $send();
+        });
+    }
+
     private function unconfiguredOffer(int $userId, int $customerId, int $now): ?array
     {
         $converted = $this->convertedCampaigns($userId, $customerId);
@@ -196,7 +222,7 @@ final class MysqlRecommendationRepository
     ): void {
         $now ??= time();
         if ($pool !== null) {
-            $this->conn->transaction(function () use ($userId, $customerId, $campaignId, $surface, $basis, $now, $pool) {
+            $this->conn->joinTransaction(function () use ($userId, $customerId, $campaignId, $surface, $basis, $now, $pool) {
                 $stmt = $this->conn->prepareWrite(
                     'INSERT INTO 202_offer_exposures (user_id, customer_id, pool, campaign_id, shown_at)
                      VALUES (?, ?, ?, ?, ?)'

@@ -1152,6 +1152,13 @@ final class LtvDatabaseIntegrationTest extends TestCase
      */
     private function whileAnotherProcessHoldsAnEvent(int $winnerId, string $key, callable $loser): void
     {
+        $this->whileAnotherProcessHoldsLock("INSERT INTO 202_revenue_events
+            (user_id, customer_id, event_type, amount, currency, occurred_at, source, idempotency_key, created_at)
+            VALUES (1, $winnerId, 'purchase', 20, 'USD', 1700000000, 'api', '$key', 1700000000)", $loser);
+    }
+
+    private function whileAnotherProcessHoldsLock(string $queries, callable $loser): void
+    {
         $script = tempnam(sys_get_temp_dir(), 'p202race');
         $marker = $script . '.lock';
         $child = <<<'CHILD'
@@ -1166,14 +1173,14 @@ $db = mysqli_connect(
 );
 $db->query("SET SESSION sql_mode=''");
 $db->begin_transaction();
-$db->query("INSERT INTO 202_revenue_events
-    (user_id, customer_id, event_type, amount, currency, occurred_at, source, idempotency_key, created_at)
-    VALUES (1, WINNER_ID, 'purchase', 20, 'USD', 1700000000, 'api', 'RACE_KEY', 1700000000)");
+foreach (explode(';', QUERIES) as $sql) {
+    $db->query($sql);
+}
 touch($argv[1]); // signal the parent: the row lock is held
 usleep(1500000); // hold it long enough for the loser to block on the key
 $db->commit();
 CHILD;
-        file_put_contents($script, str_replace(['WINNER_ID', 'RACE_KEY'], [(string) $winnerId, $key], $child));
+        file_put_contents($script, str_replace('QUERIES', var_export($queries, true), $child));
 
         $proc = proc_open(PHP_BINARY . ' ' . escapeshellarg($script) . ' ' . escapeshellarg($marker), [], $pipes);
         if ($proc === false) {
@@ -2510,10 +2517,41 @@ CHILD;
         self::assertSame(2, $api->offerPools()['data']['revision']);
     }
 
+    public function testOfferPoolDeliveryWaitsForTheLastSlotInBothChannels(): void
+    {
+        [$api, $cid, $policy] = $this->offerPoolFixture();
+        $policy['pools'][1]['limit'] = 1;
+        $api->saveOfferPools(['revision' => 0, 'policy' => $policy]);
+        $lock = "SELECT customer_id FROM 202_customers WHERE user_id=1 AND customer_id=$cid FOR UPDATE;
+                 INSERT INTO 202_offer_exposures SET user_id=1,customer_id=$cid,shown_at=UNIX_TIMESTAMP(),";
+        $this->whileAnotherProcessHoldsLock($lock . "pool='studio',campaign_id=8", function () use ($api, $cid): void {
+            try {
+                $api->recordNextOfferImpression($cid, ['campaign_id' => 8, 'pool' => 'studio']);
+                self::fail('A waiting API caller reused a slot taken by another delivery');
+            } catch (\Api\V3\Exception\ValidationException) {
+                self::assertSame(10, $api->customerNextOffer($cid, ['pool' => 'studio'])['data']['campaign_id']);
+            }
+        });
+        $this->insertClick(150, 0, 0, 9);
+        self::$db->query('INSERT IGNORE INTO 202_users_pref SET user_id=1');
+        self::$db->query("UPDATE 202_users_pref SET user_ltv_personalization_fields='rec:next_offer' WHERE user_id=1");
+        try {
+            $repo = new \Prosper202\Ltv\MysqlPersonalizationRepository(self::$conn);
+            $token = $repo->mint(1, $cid, 150, time());
+            self::assertSame(9, $api->customerNextOffer($cid, ['pool' => 'shop'])['data']['campaign_id']);
+            $this->whileAnotherProcessHoldsLock($lock . "pool='shop',campaign_id=9", function () use ($repo, $token): void {
+                self::assertSame([], $repo->redeem($token, time(), 'https://shop.example'));
+            });
+            self::assertSame(2, (int) $this->scalar('SELECT COUNT(*) FROM 202_offer_exposures'));
+        } finally {
+            self::$db->query("UPDATE 202_users_pref SET user_ltv_personalization_fields='' WHERE user_id=1");
+        }
+    }
+
     public function testOfferPoolSiteScopedSealsAndAmbiguousCustomer(): void
     {
         [$api, $cid, $policy] = $this->offerPoolFixture();
-        $policy['pools'][1]['limit'] = 3;
+        $policy['pools'][1]['limit'] = 1;
         $api->saveOfferPools(['revision' => 0, 'policy' => $policy]);
         $this->insertClick(150, 0, 0, 9);
         self::$db->query('UPDATE 202_clicks SET click_time=UNIX_TIMESTAMP() WHERE click_id=150');
@@ -2528,6 +2566,9 @@ CHILD;
             $offer = $repo->redeem($token, time(), 'https://shop.example');
             self::assertSame(['next_offer_name' => 'Visit', 'next_offer_url' => 'https://shop.example/9'], $offer);
             self::assertSame($offer, $repo->redeem($token, time(), 'https://shop.example'));
+            $later = $repo->mint(1, $cid, 150, time());
+            self::assertSame([], $repo->redeem($later, time(), 'https://shop.example'));
+            self::assertNull($api->customerNextOffer($cid, ['pool' => 'shop'])['data']);
             self::assertSame([], $repo->redeem($token, time(), 'https://studio.example'));
             self::assertSame([], $repo->redeem($repo->mint(1, $cid, 150, time()), time(), 'https://studio.example'));
             self::assertSame([], $repo->redeem($repo->mint(1, $cid, 0, time()), time(), 'https://shop.example'));
@@ -2561,6 +2602,44 @@ CHILD;
         self::assertNull($api->customerNextOffer($cid)['data']);
     }
 
+    public function testOfferPoolComparesValueOnlyAcrossCommonCurrencies(): void
+    {
+        [$api, $cid, $policy] = $this->offerPoolFixture();
+        $policy['pools'][0]['mode'] = 'automatic';
+        $api->saveOfferPools(['revision' => 0, 'policy' => $policy]);
+        $sale = static function (int $campaign, int $amount, string $currency): void {
+            static $click = 0;
+            ++$click;
+            self::assertTrue(self::$db->query("INSERT INTO 202_conversion_logs SET user_id=1, campaign_id=$campaign,
+                click_id=$click, payable=1, click_payout=$amount, conv_time=UNIX_TIMESTAMP()"));
+            $conv = self::$db->insert_id;
+            $type = $amount < 0 ? 'refund' : 'purchase';
+            self::assertTrue(self::$db->query("INSERT INTO 202_revenue_events SET user_id=1, customer_id=777,
+                event_type='$type', amount=$amount, currency='$currency', source='conversion', conv_id=$conv,
+                occurred_at=UNIX_TIMESTAMP()"));
+        };
+        $sale(8, 50, 'USD');
+        $sale(10, 5000, 'JPY');
+        $decision = $api->previewOfferPools(['customer_id' => $cid])['data']['decisions'][0];
+        $offer = $decision['offer'];
+        self::assertSame(8, $offer['campaign_id']);
+        self::assertSame($offer['why']['score'], $decision['alternatives'][0]['why']['score']);
+        self::assertNull($offer['why']['estimated_profit']);
+        self::assertNull($offer['why']['currency']);
+        self::$db->query("UPDATE 202_revenue_events SET currency='USD' WHERE user_id=1");
+        $offer = $api->customerNextOffer($cid)['data'];
+        self::assertSame(10, $offer['campaign_id']);
+        self::assertSame(5000.0, $offer['why']['estimated_profit']);
+        self::assertSame('USD', $offer['why']['currency']);
+        $sale(8, -9999, 'JPY');
+        self::assertSame(8, $api->customerNextOffer($cid)['data']['campaign_id']);
+        $sale(8, 10000, 'JPY');
+        self::assertSame(1, $api->customerNextOffer($cid)['data']['why']['buyers']);
+        $sale(8, -50, 'USD');
+        $sale(8, -1, 'JPY');
+        self::assertSame(10, $api->customerNextOffer($cid)['data']['campaign_id']);
+    }
+
     public function testOfferPoolLearnsFromUnattributedItemsWithoutDoubleCounting(): void
     {
         [$api, $cid, $policy] = $this->offerPoolFixture();
@@ -2579,6 +2658,12 @@ CHILD;
         self::assertSame(10, $offer['campaign_id']);
         self::assertSame(1, $offer['why']['buyers']);
         self::assertSame(15.0, $offer['why']['estimated_profit']);
+        self::assertSame('USD', $offer['why']['currency']);
+        self::$db->query("UPDATE 202_revenue_events SET currency='JPY', amount=-1000 WHERE event_type='refund'");
+        self::$db->query("UPDATE 202_revenue_line_items SET amount=-1000 WHERE amount < 0");
+        $mixed = $api->customerNextOffer($cid)['data'];
+        self::assertSame(1, $mixed['why']['buyers']);
+        self::assertNull($mixed['why']['estimated_profit']);
         $policy['offers'][3]['product'] = 0;
         $policy['offers'][3]['sku'] = 'x1';
         $api->saveOfferPools(['revision' => 1, 'policy' => $policy]);

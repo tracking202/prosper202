@@ -246,12 +246,22 @@ final class MysqlPersonalizationRepository
             return [];
         }
 
+        return (new MysqlRecommendationRepository($this->conn))->deliver(
+            (int) $token['user_id'],
+            (int) $token['customer_id'],
+            fn (): array => $this->seal($token, $landing, $now)
+        );
+    }
+
+    /** The snapshot and its delivery commit together while the customer is locked. */
+    private function seal(array $token, array $landing, int $now): array
+    {
         $impression = null;
         $payload = $this->buildPayload((int) $token['user_id'], (int) $token['customer_id'], $landing, $now, $impression);
         $snapshot = $payload;
         if (isset($impression['pool'])) {
             // Private seal metadata never appears in a browser response.
-            $snapshot['_offer'] = [$impression['pool'], $impression['campaign_id']];
+            $snapshot['_offer'] = [$impression['pool'], $impression['campaign_id'], $now];
         }
         $encoded = json_encode($snapshot);
         if ($encoded === false) {
@@ -285,7 +295,8 @@ final class MysqlPersonalizationRepository
         // Impression bookkeeping ONLY for the request that won the seal: a
         // concurrent loser renders the same snapshot but is the same visit,
         // and counting it twice would advance fatigue/scoring stats early.
-        // Guarded: the public endpoint must never break over bookkeeping.
+        // An exposure write failure must roll back a pooled seal. The endpoint
+        // already answers an empty payload when the transaction cannot commit.
         if ($impression !== null) {
             try {
                 (new MysqlRecommendationRepository($this->conn))->recordImpression(
@@ -298,6 +309,9 @@ final class MysqlPersonalizationRepository
                     $impression['pool'] ?? null
                 );
             } catch (\Throwable $e) {
+                if (isset($impression['pool'])) {
+                    throw $e;
+                }
                 error_log('LTV recommendation impression log failed: ' . $e->getMessage());
             }
         }
@@ -379,7 +393,8 @@ final class MysqlPersonalizationRepository
             return $result;
         }
         if ($current !== null && isset($snapshot['_offer'])) {
-            [$pool, $id] = $snapshot['_offer'];
+            [$pool, $id, $shownAt] = $snapshot['_offer'];
+            $landing['replay'] = ['pool' => $pool, 'campaign' => $id, 'at' => $shownAt];
             $decisions = $repo->decisions($userId, (int) $token['customer_id'], $current['policy'], $now, null, $landing);
             if (isset($decisions[$pool])) {
                 $decision = $decisions[$pool];

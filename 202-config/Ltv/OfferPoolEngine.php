@@ -123,12 +123,13 @@ final class OfferPoolEngine
             $pool = $this->pools[$source];
             $eligible = [];
             $rejected = [];
-            $seen = [];
+            $candidates = [];
+            $units = [];
             $transitions = array_intersect_key($facts['paid'], $this->members[$source]);
             foreach ([$source, ...$pool['allow']] as $to) {
                 $target = $this->pools[$to];
                 foreach ($this->members[$to] as $id => $_) {
-                    if (isset($seen[$id])) {
+                    if (isset($candidates[$id])) {
                         continue;
                     }
                     $campaign = $this->campaigns[$id];
@@ -140,34 +141,45 @@ final class OfferPoolEngine
                         static fn ($time) => $time > $now - $pool['days'] * 86400
                     ));
                     $reason = $this->exclusion($id, $pool, $target, $rule, $owned, $blocked, $count);
-                    $why = null;
-                    if ($reason === null) {
-                        $why = $this->score(
-                            $pool,
-                            $rule,
-                            $sales[$id] ?? [],
-                            $facts['interest'][$id] ?? 0,
-                            array_intersect_key($paths[$id] ?? [], $transitions),
-                            $now
-                        );
-                        if ($why === null) {
-                            $reason = 'No recent paid orders, follow-on purchases or direct interest';
-                        }
-                    }
                     if ($reason !== null) {
                         $rejected[$id] = ['campaign_id' => $id, 'name' => $campaign['name'], 'reason' => $reason];
                         continue;
                     }
-                    $seen[$id] = true;
                     unset($rejected[$id]);
-                    $eligible[] = [
-                        'campaign_id' => $id, 'name' => $campaign['name'], 'url' => $campaign['url'],
-                        'why' => $why + [
-                            'pool' => $source, 'destination' => $to, 'destination_name' => $target['name'],
-                            'kind' => $rule['kind'], 'shown' => $count, 'days' => $pool['days'],
-                        ],
-                    ];
+                    $candidates[$id] = [$to, $rule, $count];
+                    if (($sales[$id]['buyers'] ?? 0) > 0) {
+                        $units[$sales[$id]['currency'] ?? ''] = true;
+                    }
                 }
+            }
+
+            // Apply the same scoring rule to every contender, including cross-sells.
+            $comparable = count($units) === 1 && preg_match('/^[A-Z]{3}$/D', (string) array_key_first($units));
+            foreach ($candidates as $id => [$to, $rule, $count]) {
+                $campaign = $this->campaigns[$id];
+                $why = $this->score(
+                    $pool,
+                    $rule,
+                    $sales[$id] ?? [],
+                    $facts['interest'][$id] ?? 0,
+                    array_intersect_key($paths[$id] ?? [], $transitions),
+                    $now,
+                    $comparable
+                );
+                if ($why === null) {
+                    $rejected[$id] = [
+                        'campaign_id' => $id, 'name' => $campaign['name'],
+                        'reason' => 'No recent paid orders, follow-on purchases or direct interest',
+                    ];
+                    continue;
+                }
+                $eligible[] = [
+                    'campaign_id' => $id, 'name' => $campaign['name'], 'url' => $campaign['url'],
+                    'why' => $why + [
+                        'pool' => $source, 'destination' => $to, 'destination_name' => $this->pools[$to]['name'],
+                        'kind' => $rule['kind'], 'shown' => $count, 'days' => $pool['days'],
+                    ],
+                ];
             }
             usort($eligible, static fn ($a, $b) => $b['why']['score'] <=> $a['why']['score']
                 ?: $a['campaign_id'] <=> $b['campaign_id']);
@@ -230,8 +242,15 @@ final class OfferPoolEngine
     }
 
     /** Priority is deterministic. Evidence scores are rankings, never represented as probabilities. */
-    private function score(array $pool, array $rule, array $sales, int $last, array $paths, int $now): ?array
-    {
+    private function score(
+        array $pool,
+        array $rule,
+        array $sales,
+        int $last,
+        array $paths,
+        int $now,
+        bool $comparable
+    ): ?array {
         $priority = $pool['mode'] === 'automatic' ? 0 : $rule['priority'];
         if ($pool['mode'] === 'manual') {
             return [
@@ -239,9 +258,9 @@ final class OfferPoolEngine
                 'reason' => "Manual priority $priority",
             ];
         }
-        $buyers = ($sales['net'] ?? 0) > 0 ? (int) $sales['buyers'] : 0;
-        $profit = $buyers && (int) $sales['currencies'] === 1
-            ? (float) $sales['net'] / max(1, (int) $sales['orders']) * $rule['margin'] / 100 : 0;
+        $buyers = (int) ($sales['buyers'] ?? 0);
+        $profit = $buyers && $comparable
+            ? max(0, (float) $sales['net']) / max(1, (int) $sales['orders']) * $rule['margin'] / 100 : null;
         $evidence = [];
         $strength = 0.0;
         $support = 0;
@@ -272,14 +291,15 @@ final class OfferPoolEngine
         }
         $interest = $last ? 0.5 ** (max(0, $now - $last) / (30 * 86400)) : 0;
         $weight = min(1, $strength) * 4 + $interest + min(1, log1p($buyers) / 6);
-        $score = $weight * (1 + min(1, log1p($profit) / 8)) + $priority / 25;
+        $score = $weight * (1 + min(1, log1p($profit ?? 0) / 8)) + $priority / 25;
 
         return [
             'basis' => $support ? 'transition' : ($last ? 'engagement' : ($buyers ? 'pool_sales' : 'manual')),
             'confidence' => $support >= 10 && $strength >= 0.1 ? 'high'
                 : ($support >= 3 || $last ? 'medium' : ($weight ? 'low' : 'curated')),
             'score' => round($score, 6), 'reason' => implode(' · ', $evidence),
-            'buyers' => $buyers, 'follow_on' => $support, 'estimated_profit' => round($profit, 2),
+            'buyers' => $buyers, 'follow_on' => $support, 'estimated_profit' => $profit === null ? null : round($profit, 2),
+            'currency' => $profit === null ? null : $sales['currency'],
         ];
     }
 }

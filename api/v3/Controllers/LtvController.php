@@ -459,47 +459,59 @@ class LtvController
         return $this->wrap(function () use ($customerId, $payload): array {
             $recommendations = new \Prosper202\Ltv\MysqlRecommendationRepository($this->conn);
 
-            $campaignId = QueryInt::param($payload, 'campaign_id', 0, 1, PHP_INT_MAX, 'the offer shown; leave it out to show the recommended one');
-            $pool = self::offerPool($payload);
-            $view = $recommendations->customerView($this->userId, $customerId, null, $pool);
-            $offer = $view['offer'];
-            if ($view['pools'] !== null || $pool !== null) {
-                $decision = count($view['pools'] ?? []) === 1 ? reset($view['pools']) : null;
-                $offer = $decision['offer'] ?? null;
-                if ($campaignId && $decision) {
-                    $options = array_filter([$offer, ...$decision['alternatives']]);
-                    $offer = array_column($options, null, 'campaign_id')[$campaignId] ?? null;
-                }
-                if ($offer === null) {
-                    throw new ValidationException('No eligible offer in this pool', [
-                        'pool' => 'Select a single source pool and an eligible campaign',
-                    ]);
-                }
-            } elseif ($campaignId > 0) {
-                $offer = ['campaign_id' => $campaignId];
-            }
-            if ($offer === null) {
-                throw new ValidationException(
-                    'No current recommendation to record; pass campaign_id for the offer you delivered',
-                    ['campaign_id' => 'Required when no recommendation is available']
-                );
-            }
-            $campaignId = (int) $offer['campaign_id'];
-            $recommendations->recordImpression(
+            return $recommendations->deliver(
                 $this->userId,
                 $customerId,
-                $campaignId,
-                'api',
-                $offer['why']['basis'] ?? 'api',
-                null,
-                $offer['why']['pool'] ?? null
+                fn (): array => $this->recordDelivery($recommendations, $customerId, $payload)
             );
-
-            return [
-                '_status' => 201,
-                'data' => ['customer_id' => $customerId, 'campaign_id' => $campaignId, 'surface' => 'api'],
-            ];
         });
+    }
+
+    private function recordDelivery(
+        \Prosper202\Ltv\MysqlRecommendationRepository $recommendations,
+        int $customerId,
+        array $payload
+    ): array {
+        $campaignId = QueryInt::param($payload, 'campaign_id', 0, 1, PHP_INT_MAX, 'the offer shown; leave it out to show the recommended one');
+        $pool = self::offerPool($payload);
+        $view = $recommendations->customerView($this->userId, $customerId, null, $pool);
+        $offer = $view['offer'];
+        if ($view['pools'] !== null || $pool !== null) {
+            $decision = count($view['pools'] ?? []) === 1 ? reset($view['pools']) : null;
+            $offer = $decision['offer'] ?? null;
+            if ($campaignId && $decision) {
+                $options = array_filter([$offer, ...$decision['alternatives']]);
+                $offer = array_column($options, null, 'campaign_id')[$campaignId] ?? null;
+            }
+            if ($offer === null) {
+                throw new ValidationException('No eligible offer in this pool', [
+                    'pool' => 'Select a single source pool and an eligible campaign',
+                ]);
+            }
+        } elseif ($campaignId > 0) {
+            $offer = ['campaign_id' => $campaignId];
+        }
+        if ($offer === null) {
+            throw new ValidationException(
+                'No current recommendation to record; pass campaign_id for the offer you delivered',
+                ['campaign_id' => 'Required when no recommendation is available']
+            );
+        }
+        $campaignId = (int) $offer['campaign_id'];
+        $recommendations->recordImpression(
+            $this->userId,
+            $customerId,
+            $campaignId,
+            'api',
+            $offer['why']['basis'] ?? 'api',
+            null,
+            $offer['why']['pool'] ?? null
+        );
+
+        return [
+            '_status' => 201,
+            'data' => ['customer_id' => $customerId, 'campaign_id' => $campaignId, 'surface' => 'api'],
+        ];
     }
 
     public function abm(array $params): array

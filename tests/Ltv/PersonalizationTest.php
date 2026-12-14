@@ -325,6 +325,7 @@ final class PersonalizationTest extends TestCase
         // The fake statement cannot report affected_rows (PHP 8.4 readonly
         // internals), so the atomic seal takes the concurrent-loser branch and
         // re-reads the winner's snapshot; feed it the sealed value.
+        $write->whenQueryContainsReturnRows('SELECT customer_id FROM 202_customers', [['customer_id' => 501]]);
         $write->whenQueryContainsReturnRows('SELECT snapshot FROM 202_personalization_tokens', [[
             'snapshot' => '{"first_name":"John","city":"Austin","cf_loyalty_tier":"gold"}',
         ]]);
@@ -390,6 +391,7 @@ final class PersonalizationTest extends TestCase
         ]);
         // The fake statement cannot report affected_rows, so the atomic seal
         // takes the concurrent-LOSER branch — exactly the path under test.
+        $write->whenQueryContainsReturnRows('SELECT customer_id FROM 202_customers', [['customer_id' => 501]]);
         $write->whenQueryContainsReturnRows('SELECT snapshot FROM 202_personalization_tokens', [[
             'snapshot' => '{"next_offer_name":"Top Seller"}',
         ]]);
