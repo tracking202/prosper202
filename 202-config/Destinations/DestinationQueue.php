@@ -376,8 +376,9 @@ final class DestinationQueue
                 $destinations[$key] ??= $this->destination((int) $row['user_id'], (int) $row['destination_id']);
                 $destination = $destinations[$key];
                 if ($destination === null) {
-                    $this->finish($after, 'cancelled', null, 'the destination was deleted before this was sent', null, $now);
-                    $out['cancelled']++;
+                    if ($this->finish($after, 'cancelled', null, 'the destination was deleted before this was sent', null, $now, (int) $row['attempts'])) {
+                        $out['cancelled']++;
+                    }
                     continue;
                 }
                 if (is_array($destination) && (!$destination['enabled'] || isset($unanswered[$destination['host']]) || isset($waiting[$key]))) {
@@ -393,11 +394,14 @@ final class DestinationQueue
                 }
                 $tried++;
                 $threw = is_string($destination);
+                $ga4Refund = $row['kind'] === self::KIND_CORRECTION && is_array($destination)
+                    && $destination['adapter'] instanceof Ga4Destination;
                 try {
                     // A destination that cannot be read says why on each of its rows, which end failed after their tries.
                     [$status, $result] = match (true) {
                         is_string($destination) => ['pending', new SendResult(false, true, null, 'not sent: ' . $destination)],
-                        $row['kind'] === self::KIND_CORRECTION => $this->deliverCorrection($destination, $after, (int) $row['conv_id'], $now),
+                        $row['kind'] === self::KIND_CORRECTION => $this->deliverCorrection($destination, $after, (int) $row['conv_id'], $now,
+                            $ga4Refund ? fn () => $this->reserveGa4Refund($after, $attempts) : null),
                         default => $this->deliver($destination, (int) $row['conv_id'], $now),
                     };
                 } catch (\JsonException | DestinationInputException $e) {
@@ -416,7 +420,9 @@ final class DestinationQueue
                     $unanswered[$destination['host']] = true;
                 }
                 if (!$threw && $status === 'pending' && $result->waitUntil !== null) {
-                    $this->wait($after, $attempts - 1, $result, $result->waitUntil);
+                    if (!$this->wait($after, $attempts - 1, $result, $result->waitUntil)) {
+                        continue;
+                    }
                     if ($result->destinationWaits) {
                         $waiting[$key] = true;
                         $this->waitDestination((int) $row['user_id'], (int) $row['destination_id'], $result->waitUntil);
@@ -427,7 +433,11 @@ final class DestinationQueue
                 if ($status === 'pending' && $attempts >= NotificationOutbox::MAX_ATTEMPTS) {
                     $status = 'failed';
                 }
-                $this->finish($after, $status, $result?->status, $result?->reason ?? '', $result?->summary, $now);
+                $finished = $this->finish($after, $status, $result?->status, $result?->reason ?? '', $result?->summary, $now,
+                    $ga4Refund ? $attempts : null, $result?->handedOff ?? false);
+                if ($ga4Refund && !$finished) {
+                    continue;
+                }
                 $out[$status === 'pending' ? 'retrying' : $status]++;
                 if (
                     $status === 'sent' && $row['kind'] === self::KIND_CONVERSION && !$threw
@@ -591,8 +601,9 @@ final class DestinationQueue
         $set = "` SET status = 'pending', attempts = 0, next_attempt_at = ?, last_status_code = NULL, last_error = NULL, sent_at = NULL
              WHERE user_id = ? AND destination_id = ?";
         if ($deliveryId !== null) {
-            $stmt = $this->conn->prepareWrite('UPDATE `' . TableRegistry::DESTINATION_DELIVERIES . $set . " AND kind IN ('conversion', 'correction') AND status IN ('failed', 'withheld') AND delivery_id = ?");
-            $this->conn->bind($stmt, 'iiii', [$now, $userId, $destinationId, $deliveryId]);
+            $stmt = $this->conn->prepareWrite('UPDATE `' . TableRegistry::DESTINATION_DELIVERIES . $set . " AND kind IN ('conversion', 'correction') AND status IN ('failed', 'withheld') AND delivery_id = ?
+                AND (kind <> 'correction' OR last_error IS NULL OR last_error NOT LIKE ?)");
+            $this->conn->bind($stmt, 'iiiis', [$now, $userId, $destinationId, $deliveryId, Ga4Destination::REFUND_UNCONFIRMED . '%']);
 
             return ['queued' => $this->conn->executeUpdate($stmt), 'more' => false];
         }
@@ -756,9 +767,9 @@ final class DestinationQueue
      * @param array<string, mixed> $destination
      * @return array{0: string, 1: SendResult}
      */
-    private function deliverCorrection(array $destination, int $deliveryId, int $refundConvId, int $now): array
+    private function deliverCorrection(array $destination, int $deliveryId, int $refundConvId, int $now, ?\Closure $reserveHandoff): array
     {
-        $correction = $this->prepareCorrection($destination, $deliveryId, $refundConvId, $now);
+        $correction = $this->prepareCorrection($destination, $deliveryId, $refundConvId, $now, $reserveHandoff);
         if (!$correction instanceof Correction) {
             return $correction;
         }
@@ -778,7 +789,7 @@ final class DestinationQueue
             $reason = $withdrawn->getMessage() ?: self::REFUSED . ' on a visit or event of its click';
             return ['withheld', new SendResult(false, false, null, $reason)];
         } catch (DestinationSaleChanged) {
-            return ['pending', new SendResult(false, false, null, 'waiting to rebuild the correction because the sale changed before it was sent', waitUntil: $now + 1)];
+            return ['pending', new SendResult(false, false, null, 'waiting to rebuild the correction because the conversion or destination settings changed before it was sent', waitUntil: $now + 1)];
         }
 
         return [match (true) {
@@ -797,7 +808,7 @@ final class DestinationQueue
      * @param array<string, mixed> $destination
      * @return Correction|array{0: string, 1: SendResult}
      */
-    private function prepareCorrection(array $destination, int $deliveryId, int $refundConvId, int $now): Correction|array
+    private function prepareCorrection(array $destination, int $deliveryId, int $refundConvId, int $now, ?\Closure $reserveHandoff): Correction|array
     {
         $adapter = $destination['adapter'];
         if (!$adapter instanceof CorrectingDestination) {
@@ -851,7 +862,7 @@ final class DestinationQueue
         if ($currency === RowCurrency::UNKNOWN) {
             return ['withheld', new SendResult(false, false, null, self::NO_CURRENCY)];
         }
-        return $this->correction($destination, $refundConvId, $sent, $clickId, $eventId, $click['tokens'], (int) $refund['conv_time'], Amount::fromUnits($refundUnits), $currency);
+        return $this->correction($destination, $refundConvId, $sent, $clickId, $eventId, $click['tokens'], (int) $refund['conv_time'], Amount::fromUnits($refundUnits), $currency, $reserveHandoff);
     }
 
     /**
@@ -873,6 +884,7 @@ final class DestinationQueue
         int $time,
         ?string $refund,
         ?string $refundCurrency = null,
+        ?\Closure $reserveHandoff = null,
     ): Correction|array {
         $userId = (int) $destination['user_id'];
         // GA4's refund payload can carry consent. The Google adjustment
@@ -898,7 +910,8 @@ final class DestinationQueue
             [$units, $value, $currency] = [null, null, (string) $refundCurrency];
         }
         $customerId = null;
-        if ($refund !== null && self::sendsUserData($destination['settings'])) {
+        $sendCustomerId = $takesConsent && self::sendsGa4CustomerId($settings);
+        if ($sendCustomerId) {
             $stmt = $this->conn->prepareWrite('SELECT customer_id FROM 202_conversion_logs WHERE conv_id = ? AND user_id = ?');
             $this->conn->bind($stmt, 'ii', [$sent['conv_id'], $userId]);
             $customerId = (int) ($this->conn->fetchOne($stmt)['customer_id'] ?? 0) ?: null;
@@ -926,6 +939,8 @@ final class DestinationQueue
                 target: $target,
                 takesConsent: $takesConsent,
                 consent: $settings['consent'] ?? [],
+                sendsCustomerId: $sendCustomerId,
+                reserveHandoff: $reserveHandoff,
             ),
         );
     }
@@ -980,10 +995,12 @@ final class DestinationQueue
         string $target,
         bool $takesConsent,
         array $consent,
+        bool $sendsCustomerId,
+        ?\Closure $reserveHandoff,
     ): void {
         $ledger = new MysqlConversionLedger($this->conn);
         $ledger->clickTransaction($clickId, $userId, function (?array $click) use (
-            $userId, $clickId, $eventId, $convId, $restate, $units, $destinationId, $campaignId, $target, $takesConsent, $consent,
+            $userId, $clickId, $eventId, $convId, $restate, $units, $destinationId, $campaignId, $target, $takesConsent, $consent, $sendsCustomerId, $reserveHandoff,
         ): void {
             if ($restate) {
                 $current = $click !== null && $this->orderValue($userId, $clickId, $eventId)[0] === $units;
@@ -992,7 +1009,7 @@ final class DestinationQueue
                 $this->conn->bind($stmt, 'ii', [$convId, $userId]);
                 $current = $click !== null && $this->conn->fetchOne($stmt) !== null;
             }
-            ConsentRefusal::whileLocked($this->conn, $clickId, function () use ($clickId, $userId, $destinationId, $campaignId, $target, $takesConsent, $consent): void {
+            ConsentRefusal::whileLocked($this->conn, $clickId, function () use ($clickId, $userId, $destinationId, $campaignId, $target, $takesConsent, $consent, $sendsCustomerId, $current, $reserveHandoff): void {
                 if (ConsentRefusal::hasRefusalForDispatch($this->conn, $clickId)) {
                     throw new DestinationConsentWithdrawn();
                 }
@@ -1008,14 +1025,23 @@ final class DestinationQueue
                 if ($privacy !== null) {
                     throw new DestinationConsentWithdrawn($privacy);
                 }
-                if (($settings['consent'] ?? []) !== $consent) {
+                if (!$current || ($settings['consent'] ?? []) !== $consent || ($takesConsent && self::sendsGa4CustomerId($settings) !== $sendsCustomerId)) {
                     throw new DestinationSaleChanged();
                 }
+                $reserveHandoff?->__invoke();
             });
-            if (!$current) {
-                throw new DestinationSaleChanged();
-            }
         });
+    }
+
+    /** Put a potentially sent refund out of circulation before transport starts. */
+    private function reserveGa4Refund(int $deliveryId, int $attempts): void
+    {
+        $stmt = $this->conn->prepareWrite('UPDATE `' . TableRegistry::DESTINATION_DELIVERIES
+            . "` SET status = 'failed', last_status_code = NULL, last_error = ? WHERE delivery_id = ? AND attempts = ? AND status = 'pending'");
+        $this->conn->bind($stmt, 'sii', [Ga4Destination::REFUND_HANDOFF, $deliveryId, $attempts]);
+        if ($this->conn->executeUpdate($stmt) !== 1) {
+            throw new DestinationSaleChanged();
+        }
     }
 
     private function clickAddress(int $userId, int $clickId): string
@@ -1462,6 +1488,12 @@ final class DestinationQueue
         return ($settings['send_user_data'] ?? false) === true && in_array($settings['consent']['ad_user_data'] ?? null, [null, 'granted'], true);
     }
 
+    /** @param array<string, mixed> $settings */
+    private static function sendsGa4CustomerId(array $settings): bool
+    {
+        return ($settings['user_id_source'] ?? 'none') === 'customer' && self::sendsUserData($settings);
+    }
+
     /**
      * Whether the click's visitor may be identified to a platform, as a Meta
      * Purchase pixel asks it (FacebookPixelAssistantScript::mayTrack()): the
@@ -1626,13 +1658,14 @@ final class DestinationQueue
     }
 
     /** A row that waits: pending, its claim undone, due again at $until. */
-    private function wait(int $deliveryId, int $attempts, SendResult $result, int $until): void
+    private function wait(int $deliveryId, int $attempts, SendResult $result, int $until): bool
     {
         $stmt = $this->conn->prepareWrite('UPDATE `' . TableRegistry::DESTINATION_DELIVERIES
-            . "` SET attempts = ?, next_attempt_at = ?, last_status_code = ?, last_error = ?, summary = COALESCE(?, summary) WHERE delivery_id = ? AND status = 'pending'");
-        $this->conn->bind($stmt, 'iiissi', [$attempts, $until, $result->status, $result->reason === '' ? null : self::clip($result->reason, 255),
-            $result->summary === [] ? null : self::summaryJson($result->summary), $deliveryId]);
-        $this->conn->executeUpdate($stmt);
+            . "` SET attempts = ?, next_attempt_at = ?, last_status_code = ?, last_error = ?, summary = COALESCE(?, summary) WHERE delivery_id = ? AND status = 'pending' AND attempts = ?");
+        $this->conn->bind($stmt, 'iiissii', [$attempts, $until, $result->status, $result->reason === '' ? null : self::clip($result->reason, 255),
+            $result->summary === [] ? null : self::summaryJson($result->summary), $deliveryId, $attempts + 1]);
+
+        return $this->conn->executeUpdate($stmt) === 1;
     }
 
     /** Every pending conversion and correction of a destination that needs its operator waits until $until, so no run reads them before. */
@@ -1717,13 +1750,25 @@ final class DestinationQueue
     }
 
     /** @param array<string, mixed>|null $summary */
-    private function finish(int $deliveryId, string $status, ?int $code, string $reason, ?array $summary, int $now): void
+    private function finish(int $deliveryId, string $status, ?int $code, string $reason, ?array $summary, int $now, ?int $claimedAttempts = null, bool $handedOff = false): bool
     {
-        $stmt = $this->conn->prepareWrite('UPDATE `' . TableRegistry::DESTINATION_DELIVERIES
-            . '` SET status = ?, last_status_code = ?, last_error = ?, summary = COALESCE(?, summary), sent_at = ? WHERE delivery_id = ?');
-        $this->conn->bind($stmt, 'sissii', [$status, $code, $reason === '' ? null : self::clip($reason, 255),
-            $summary === null || $summary === [] ? null : self::summaryJson($summary), $status === 'sent' ? $now : null, $deliveryId]);
-        $this->conn->executeUpdate($stmt);
+        $sql = 'UPDATE `' . TableRegistry::DESTINATION_DELIVERIES
+            . '` SET status = ?, last_status_code = ?, last_error = ?, summary = COALESCE(?, summary), sent_at = ? WHERE delivery_id = ?';
+        $types = 'sissii';
+        $values = [$status, $code, $reason === '' ? null : self::clip($reason, 255),
+            $summary === null || $summary === [] ? null : self::summaryJson($summary), $status === 'sent' ? $now : null, $deliveryId];
+        if ($claimedAttempts !== null) {
+            $sql .= $handedOff ? " AND attempts = ? AND status = 'failed' AND last_error = ?" : " AND attempts = ? AND status = 'pending'";
+            $types .= $handedOff ? 'is' : 'i';
+            $values[] = $claimedAttempts;
+            if ($handedOff) {
+                $values[] = Ga4Destination::REFUND_HANDOFF;
+            }
+        }
+        $stmt = $this->conn->prepareWrite($sql);
+        $this->conn->bind($stmt, $types, $values);
+
+        return $this->conn->executeUpdate($stmt) === 1;
     }
 
     /** @param array<string, mixed> $summary */

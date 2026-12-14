@@ -21,6 +21,8 @@ final class Ga4Destination implements CorrectingDestination
 {
     public const TYPE = 'ga4';
     public const HOST = 'www.google-analytics.com';
+    public const REFUND_UNCONFIRMED = 'GA4 refund delivery is unconfirmed.';
+    public const REFUND_HANDOFF = self::REFUND_UNCONFIRMED . ' Check the original GA4 stream before making any manual correction.';
     /** GA4 takes events up to 72 hours old. */
     public const MAX_AGE_SECONDS = 72 * 3600;
     public const CLIENT_ID_SOURCES = ['click', 'c1', 'c2', 'c3', 'c4'];
@@ -188,7 +190,7 @@ final class Ga4Destination implements CorrectingDestination
             return new SendResult(false, false, null, $e->getMessage());
         }
 
-        return $this->post($settings, (string) ($credentials['api_secret'] ?? ''), $body, false, $correction->beforeTransport, self::summary($body));
+        return $this->post($settings, (string) ($credentials['api_secret'] ?? ''), $body, false, $correction->beforeTransport, self::summary($body), refund: true);
     }
 
     /**
@@ -228,23 +230,40 @@ final class Ga4Destination implements CorrectingDestination
      * @param array<string, mixed> $body
      * @param array<string, mixed> $summary
      */
-    private function post(array $settings, string $secret, array $body, bool $test, ?\Closure $beforeTransport, array $summary): SendResult
+    private function post(array $settings, string $secret, array $body, bool $test, ?\Closure $beforeTransport, array $summary, bool $refund = false): SendResult
     {
         $json = json_encode($body, JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR);
         $url = 'https://' . self::HOST . ($test ? '/debug/mp/collect' : '/mp/collect')
             . '?measurement_id=' . rawurlencode((string) $settings['measurement_id']) . '&api_secret=' . rawurlencode($secret);
         $this->sender ??= new WebhookSender();
-        $sent = $this->sender->post($url, $json, ['Content-Type: application/json', 'User-Agent: Prosper202-Destinations/1'], [443], beforeTransport: $beforeTransport);
+        $handedOff = false;
+        $beforeRefundTransport = static function () use ($beforeTransport, &$handedOff): void {
+            $beforeTransport?->__invoke();
+            $handedOff = true;
+        };
+        try {
+            $sent = $this->sender->post($url, $json, ['Content-Type: application/json', 'User-Agent: Prosper202-Destinations/1'], [443], beforeTransport: $refund ? $beforeRefundTransport : $beforeTransport);
+        } catch (\Throwable $e) {
+            if ($handedOff) {
+                return self::unconfirmedRefund(null, $summary);
+            }
+            throw $e;
+        }
         $redact = static fn (string $text): string => $secret === '' ? $text : str_replace([$secret, rawurlencode($secret)], '…', $text);
 
         if ($sent['refused'] !== null) {
             // A name that does not resolve now, or an allowlist the operator will fix, is tried again.
             return new SendResult(false, $sent['retryable'], null, $redact('not sent: ' . $sent['refused']), $summary);
         }
+        // A standard GA4 refund has no per-refund idempotency key. The
+        // purchase's transaction ID is also used by legitimate partial refunds.
+        $status = $sent['status'];
+        if ($refund && ($sent['strayed'] !== null || $status === 0 || $status === 408 || $status >= 500)) {
+            return self::unconfirmedRefund($status === 0 ? null : $status, $summary);
+        }
         if ($sent['strayed'] !== null) {
             return new SendResult(false, false, null, 'not sent: the connection went to ' . $sent['strayed'] . ' instead of the checked address ' . $sent['pinned'], $summary);
         }
-        $status = $sent['status'];
         if ($status === 0) {
             return new SendResult(false, true, null, $redact('no answer: ' . ($sent['error'] ?? 'the request failed')), $summary);
         }
@@ -253,14 +272,15 @@ final class Ga4Destination implements CorrectingDestination
 
             return new SendResult(
                 false,
-                $status >= 500 || $status === 408 || $status === 429,
+                !$refund && ($status >= 500 || $status === 408 || $status === 429),
                 $status,
                 $redact('GA4 answered ' . $status . ($snippet !== '' ? ': ' . $snippet : '')),
-                $summary
+                $summary,
+                handedOff: $handedOff,
             );
         }
         if (!$test) {
-            return new SendResult(true, false, $status, '', $summary);
+            return new SendResult(true, false, $status, '', $summary, handedOff: $handedOff);
         }
         $messages = self::validationMessages($sent['body']);
         if ($messages === null) {
@@ -268,6 +288,12 @@ final class Ga4Destination implements CorrectingDestination
         }
 
         return new SendResult($messages === [], false, $status, $messages === [] ? '' : implode(' ', $messages), $summary, $messages);
+    }
+
+    /** @param array<string, mixed> $summary */
+    private static function unconfirmedRefund(?int $status, array $summary): SendResult
+    {
+        return new SendResult(false, false, $status, self::REFUND_HANDOFF, $summary, handedOff: true);
     }
 
     /**

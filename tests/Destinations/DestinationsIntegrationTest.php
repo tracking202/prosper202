@@ -2427,6 +2427,130 @@ final class DestinationsIntegrationTest extends TestCase
         self::assertSame('refund', $this->bodies[0]['events'][0]['name']);
     }
 
+    /** @dataProvider ga4RefundFailures */
+    public function testGa4RefundDistinguishesAnUnconfirmedDeliveryFromARejection(int $status, bool $unconfirmed): void
+    {
+        $id = $this->destination();
+        $this->click(100);
+        $this->record(100, 'GA4-REFUND-OUTCOME');
+        $now = time() + 2;
+        $queue = $this->worker();
+        self::assertSame(1, $queue->sendDue(10, 5, $now)['sent']);
+        (new MysqlConversionRepository(new Connection(self::$db)))->record(1, [
+            'click_id' => 100, 'transaction_id' => 'GA4-REFUND-OUTCOME', 'reversal' => true, 'payout' => '-4.90', 'source' => 'api',
+        ], MatchMethod::CLICK_ID);
+        $this->answers[] = ['status' => $status, 'error' => $status === 0 ? 'timed out' : null];
+
+        self::assertSame(1, $queue->sendDue(10, 5, $now)['failed']);
+        $correction = self::deliveries($id)[1];
+        self::assertSame($unconfirmed, str_starts_with($correction['last_error'], Ga4Destination::REFUND_UNCONFIRMED));
+        self::assertSame($status === 0 ? null : $status, $correction['last_status_code'] === null ? null : (int) $correction['last_status_code']);
+        self::assertSame(0, $queue->sendDue(10, 5, $now + 86400)['sent']);
+        self::assertSame(['purchase', 'refund'], array_map(static fn (array $body): string => $body['events'][0]['name'], $this->bodies));
+
+        $deliveryId = (int) self::$db->query("SELECT delivery_id FROM 202_destination_deliveries WHERE destination_id = $id AND kind = 'correction'")->fetch_row()[0];
+        self::assertSame($unconfirmed ? 0 : 1, $queue->resend(1, $id, $deliveryId, 'failed', $now + 86400)['queued']);
+        self::assertSame($unconfirmed ? 0 : 1, $queue->sendDue(10, 5, $now + 86400)['sent']);
+    }
+
+    public static function ga4RefundFailures(): iterable
+    {
+        yield 'lost response' => [0, true];
+        yield 'upstream error' => [502, true];
+        yield 'explicit rate limit' => [429, false];
+    }
+
+    public function testGa4RetriesARefundThatFailedBeforeTransport(): void
+    {
+        $id = $this->destination();
+        $this->click(100);
+        $this->record(100, 'GA4-REFUND-BEFORE-HANDOFF');
+        $now = time() + 2;
+        self::assertSame(1, $this->worker()->sendDue(10, 5, $now)['sent']);
+        (new MysqlConversionRepository(new Connection(self::$db)))->record(1, [
+            'click_id' => 100, 'transaction_id' => 'GA4-REFUND-BEFORE-HANDOFF', 'reversal' => true, 'payout' => '-4.90', 'source' => 'api',
+        ], MatchMethod::CLICK_ID);
+
+        self::assertSame(1, $this->worker(resolver: static fn (string $host): array => [])->sendDue(10, 5, $now)['retrying']);
+        self::assertCount(1, $this->bodies);
+        self::assertSame(1, $this->worker()->sendDue(10, 5, (int) self::deliveries($id)[1]['next_attempt_at'])['sent']);
+        self::assertSame('refund', $this->bodies[1]['events'][0]['name']);
+    }
+
+    public function testGa4RefundCanSurviveLosingItsWorkerBeforeTheResultIsStored(): void
+    {
+        $id = $this->destination();
+        $this->click(100);
+        $this->record(100, 'GA4-REFUND-INTERRUPTED');
+        $now = time() + 2;
+        self::assertSame(1, $this->worker()->sendDue(10, 5, $now)['sent']);
+        (new MysqlConversionRepository(new Connection(self::$db)))->record(1, [
+            'click_id' => 100, 'transaction_id' => 'GA4-REFUND-INTERRUPTED', 'reversal' => true, 'payout' => '-4.90', 'source' => 'api',
+        ], MatchMethod::CLICK_ID);
+
+        $workerDb = self::openTestConnection();
+        $transportStarted = false;
+        try {
+            $guard = new WebhookGuard(static fn (string $host): array => ['203.0.113.10'], '203.0.113.0/24');
+            $transport = static function (array $options) use ($workerDb, $id, &$transportStarted): array {
+                $body = json_decode((string) $options[CURLOPT_POSTFIELDS], true);
+                self::assertSame('refund', $body['events'][0]['name']);
+                self::assertSame(Ga4Destination::REFUND_HANDOFF, self::deliveries($id)[1]['last_error'], 'the reservation is visible to another connection');
+                $transportStarted = true;
+                $workerDb->close();
+
+                return ['status' => 204, 'error' => null, 'primary_ip' => '203.0.113.10', 'location' => null, 'body' => ''];
+            };
+            $conn = new Connection($workerDb);
+            $store = new DestinationStore($conn, [Ga4Destination::TYPE => new Ga4Destination(new WebhookSender($guard, $transport))]);
+            $queue = new DestinationQueue($conn, $store, static fn (string $ip): bool => false);
+            try {
+                $queue->sendDue(10, 5, $now);
+                self::fail('the worker cannot record a result after losing its database connection');
+            } catch (\Error $e) {
+                self::assertStringContainsString('already closed', $e->getMessage());
+            }
+        } finally {
+            if (!$transportStarted) {
+                $workerDb->close();
+            }
+        }
+        self::assertTrue($transportStarted);
+        self::assertSame('failed', self::deliveries($id)[1]['status']);
+        self::assertSame(0, $this->worker()->sendDue(10, 5, $now + 86400)['sent']);
+        self::assertCount(1, $this->bodies, 'the recovered worker sent no additional event');
+    }
+
+    public function testGa4RebuildsTheRefundWhenOptionalCustomerIdIsTurnedOffBeforeHandoff(): void
+    {
+        $id = $this->destination(['send_user_data' => true, 'user_id_source' => 'customer']);
+        $this->click(100);
+        $sale = $this->record(100, 'GA4-REFUND-USER-ID');
+        self::fixture("INSERT INTO 202_customers SET customer_id=9, user_id=1, primary_ref='customer-9', first_seen_time=1,
+            last_activity_time=1, created_at=1, updated_at=1");
+        self::fixture("UPDATE 202_conversion_logs SET customer_id=9 WHERE conv_id=$sale");
+        $now = time() + 2;
+        self::assertSame(1, $this->worker()->sendDue(10, 5, $now)['sent']);
+        self::assertSame('p202c.9', $this->bodies[0]['user_id']);
+        (new MysqlConversionRepository(new Connection(self::$db)))->record(1, [
+            'click_id' => 100, 'transaction_id' => 'GA4-REFUND-USER-ID', 'reversal' => true, 'payout' => '-4.90', 'source' => 'api',
+        ], MatchMethod::CLICK_ID);
+        $queue = $this->worker(resolver: function (string $host) use ($id): array {
+            $this->store()->update(1, $id, ['settings' => [
+                'measurement_id' => 'G-ABC123', 'user_id_source' => 'customer', 'send_user_data' => false,
+            ]], time());
+
+            return ['203.0.113.10'];
+        });
+
+        self::assertSame(1, $queue->sendDue(10, 5, $now)['retrying']);
+        self::assertCount(1, $this->bodies, 'only the purchase was handed off');
+        self::assertSame(0, (int) self::deliveries($id)[1]['attempts']);
+        self::assertSame(1, $this->worker()->sendDue(10, 5, $now + 2)['sent']);
+        self::assertSame('refund', $this->bodies[1]['events'][0]['name']);
+        self::assertArrayNotHasKey('user_id', $this->bodies[1]);
+    }
+
     public function testFinalPrivacyReadSeesAnUpdateAfterTheTransactionSnapshot(): void
     {
         self::fixture('SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ');

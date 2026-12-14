@@ -135,6 +135,14 @@ retracted counts as done for a retraction and fails a restatement (Google
 restates no retracted order), a newer restatement already there counts as
 done, and `CONVERSION_EXPIRED` fails.
 
+If GA4 may have received a refund but its delivery cannot be confirmed, the
+log marks that refund failed with an unconfirmed-delivery reason. Prosper202
+will not resend it, including when the worker stops after recording the
+handoff and before recording a response. A delivery blocked before this
+handoff can still retry. Check the original GA4 stream before making a
+manual correction. GA4 can count multiple refunds with the same transaction ID.
+[Google Analytics refund deduplication](https://support.google.com/analytics/answer/16391665)
+
 Not corrected: GA4 has no way to take back a purchase, so a sale deleted or
 replaced after it went, or a refund deleted after it went, stays as GA4
 counted it; and a conversion that replaces a sale already sent to GA4,
