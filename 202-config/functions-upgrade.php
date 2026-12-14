@@ -5994,6 +5994,15 @@ class UPGRADE
             }
         }
 
+        if ($prosper202_version === '1.9.81' && version_compare(PROSPER202::php_version(), '1.9.82', '>=')
+            && !_upgrade_measurement_tables([
+                \Prosper202\Database\Tables\LtvTables::offerTests(),
+                \Prosper202\Database\Tables\LtvTables::offerDecisions(),
+            ])) {
+            _upgrade_note('Offer measurement tables are unavailable. Retry the upgrade.');
+            return false;
+        }
+
         //This will enable p202 to downgrade to this version if installed over a newer version
         if (version_compare((string) $prosper202_version, '1.9.81', '>')) {
 

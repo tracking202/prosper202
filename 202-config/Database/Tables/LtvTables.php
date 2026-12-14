@@ -40,6 +40,8 @@ final class LtvTables
             self::personalizationTokens(),
             self::offerPools(),
             self::offerExposures(),
+            self::offerTests(),
+            self::offerDecisions(),
             self::offerTransitions(),
             self::offerRecommendations(),
             self::engagementEvents(),
@@ -59,6 +61,56 @@ final class LtvTables
                 `policy` mediumtext NOT NULL,
                 `updated_at` int(10) unsigned NOT NULL,
                 PRIMARY KEY (`user_id`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
+        );
+    }
+
+    /** The approval pins all goal and offer versions. Pausing retains the original snapshot. */
+    public static function offerTests(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::OFFER_TESTS,
+            "CREATE TABLE IF NOT EXISTS `202_offer_tests` (
+                `user_id` mediumint(8) unsigned NOT NULL,
+                `approval` char(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                `pool` varchar(40) NOT NULL,
+                `campaign_id` mediumint(8) unsigned NOT NULL,
+                `experiment` varchar(72) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                `revision` int unsigned NOT NULL,
+                `active` tinyint unsigned DEFAULT NULL,
+                `snapshot` mediumtext NOT NULL,
+                `published_at` int unsigned NOT NULL,
+                `paused_at` int unsigned DEFAULT NULL,
+                PRIMARY KEY (`user_id`,`approval`),
+                UNIQUE KEY `versioned` (`user_id`,`pool`,`campaign_id`,`revision`),
+                UNIQUE KEY `live_offer` (`user_id`,`pool`,`campaign_id`,`active`),
+                UNIQUE KEY `live_experiment` (`user_id`,`experiment`,`active`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"
+        );
+    }
+
+    public static function offerDecisions(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::OFFER_DECISIONS,
+            "CREATE TABLE IF NOT EXISTS `202_offer_decisions` (
+                `id` bigint unsigned NOT NULL AUTO_INCREMENT,
+                `decision` char(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                `user_id` mediumint(8) unsigned NOT NULL,
+                `approval` char(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                `assignment` char(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                `customer_id` bigint unsigned NOT NULL,
+                `click_id` bigint unsigned NOT NULL,
+                `campaign_id` mediumint(8) unsigned NOT NULL,
+                `variant` varchar(191) COLLATE utf8mb4_bin NOT NULL,
+                `rendered` tinyint unsigned NOT NULL,
+                `shown_at` int unsigned NOT NULL,
+                PRIMARY KEY (`id`),
+                UNIQUE KEY `account_decision` (`user_id`,`decision`),
+                UNIQUE KEY `one_assignment` (`user_id`,`assignment`),
+                UNIQUE KEY `one_visit` (`user_id`,`click_id`,`campaign_id`),
+                KEY `report` (`user_id`,`approval`,`id`),
+                KEY `enrolled` (`user_id`,`customer_id`,`approval`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
         );
     }

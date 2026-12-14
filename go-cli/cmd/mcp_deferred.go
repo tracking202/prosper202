@@ -488,6 +488,22 @@ var mcpDeferredToolSpecs = []mcpToolSpec{
 		Args: []mcpArg{idArg("customer_id", "Customer id.", true)}, Note: "Only after actual delivery. Counts toward the frequency limit.",
 		Words: []string{"log next offer impression", "record delivered offer"}},
 
+	{Name: "offer_test_discover", Command: []string{"ltv", "offer-tests", "discover"}, Title: "Discover offer tests and campaign goals", Kind: mcpRead, NotHosted: true,
+		Words: []string{"offer experiments", "offer tests", "map goals", "upgrade tests"}},
+	{Name: "offer_test_preview", Command: []string{"ltv", "offer-tests", "preview"}, Title: "Preview a Maxx offer test", Kind: mcpRead, NotHosted: true,
+		Omit: []string{"file"}, JSON: offerTestSchema(), Required: []string{"plan"}, Note: "Read offer_test_discover first. Returns an approval digest, never an impression.",
+		Words: []string{"preview offer test", "review variants", "simulate upgrade"}},
+	{Name: "offer_test_publish", Command: []string{"ltv", "offer-tests", "publish"}, Title: "Activate approved offer measurement", Kind: mcpUpdate, NotHosted: true, NotStaged: true,
+		Omit: []string{"file"}, JSON: offerTestSchema(), Required: []string{"plan", "approval"}, Note: "Publish the reviewed Maxx version separately. Use the unchanged plan and approval from preview.",
+		Words: []string{"publish offer test", "activate upgrade test"}},
+	{Name: "offer_test_shown", Command: []string{"ltv", "offer-tests", "shown"}, Title: "Record a delivered offer test", Kind: mcpCreate, NotHosted: true, NotStaged: true,
+		Required: []string{"customer_id", "approval", "receipt", "consent", "rendered"}, Note: "Only after actual delivery. Forward the signed receipt and real consent and render result.",
+		Words: []string{"record offer shown", "offer decision", "page receipt"}},
+	{Name: "offer_test_report", Command: []string{"ltv", "offer-tests", "report"}, Title: "Trace an offer test and paid outcomes", Kind: mcpRead, NotHosted: true,
+		Required: []string{"approval"}, Words: []string{"view offer test", "trace upgrade", "trace variant refunds", "monitor offer"}},
+	{Name: "offer_test_pause", Command: []string{"ltv", "offer-tests", "pause"}, Title: "Pause offer measurement", Kind: mcpUpdate, NotHosted: true, NotStaged: true,
+		Required: []string{"approval"}, Note: "Stops new decisions here. Also use maxx_experiment_pause to stop serving variants.", Words: []string{"pause offer test", "stop upgrade test"}},
+
 	// Keys a site's own server holds. Local only: AiConnect keeps an AI connection's key out of users,
 	// so a hosted model never mints a credential or reads a signing secret.
 	{Name: "api_key_create", Command: []string{"user", "apikey", "create"}, Title: "Create an API key", Kind: mcpCreate, NotHosted: true, NotStaged: true,
@@ -513,6 +529,18 @@ func skillWords(words ...string) []string {
 
 func pixelAccountArg() mcpArg {
 	return idArg("ppc_account_id", "Traffic source account id (from ppc_account_list).", true)
+}
+
+func offerTestSchema() map[string]mcpProperty {
+	fields := map[string]mcpProperty{}
+	for _, key := range []string{"account", "pool", "site", "experiment", "section", "primary"} {
+		fields[key] = mcpProperty{Type: "string"}
+	}
+	for _, key := range []string{"pool_revision", "campaign", "version", "attribution_hours", "observation_days"} {
+		fields[key] = mcpProperty{Type: "integer"}
+	}
+	fields["goals"] = mcpProperty{Type: "array", Items: &mcpProperty{Type: "object", Required: []string{"id", "version", "role"}, Properties: map[string]mcpProperty{"id": {Type: "integer"}, "version": {Type: "integer"}, "role": {Type: "string"}}}}
+	return map[string]mcpProperty{"plan": {Type: "object", Description: "Use discover for account, goal roles and primary metric. Pin a Maxx experiment version and section. Include a conversion goal.", Properties: fields, Required: []string{"account", "pool", "site", "experiment", "section", "primary", "pool_revision", "campaign", "version", "attribution_hours", "observation_days", "goals"}}}
 }
 
 func offerPoolSchema() map[string]mcpProperty {

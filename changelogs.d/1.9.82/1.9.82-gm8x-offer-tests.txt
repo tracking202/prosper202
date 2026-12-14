@@ -1,0 +1,2 @@
+-- New: Link an offer to versioned goals and a Maxx page experiment. Review eligibility, trace paid orders and refunds by variant and pause from the API, CLI or local MCP.
+app: New: Trace offer tests from page assignment to payment and refund.

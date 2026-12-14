@@ -1,0 +1,273 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Prosper202\Ltv;
+
+use Prosper202\Conversion\Ledger\Amount;
+use Prosper202\Conversion\Ledger\ConversionSource;
+use Prosper202\Database\Connection;
+use Prosper202\Goals\GoalEvent;
+use Prosper202\Identity\ConsentRefusal;
+
+/** Recompute from authoritative outcomes and money. Re-evaluation and refunds never emit a second delivery. */
+final class OfferExperimentReport
+{
+    public function __construct(private Connection $conn, private int $user)
+    {
+    }
+
+    private function rows(string $sql, string $types, array $args): array
+    {
+        $stmt = $this->conn->prepareWrite($sql);
+        $this->conn->bind($stmt, 'i' . $types, [$this->user, ...$args]);
+        return $this->conn->fetchAll($stmt);
+    }
+
+    private static function roles(array $plan): array
+    {
+        $roles = [];
+        foreach ($plan['goals'] as $mapping) {
+            $roles[$mapping['id'] . '/' . $mapping['version']][] = $mapping['role'];
+        }
+        return $roles;
+    }
+
+    private function outcomes(int $customer, int $campaign, int $start, int $end, ?int $click): array
+    {
+        $byVisit = $click === null ? '' : ' AND o.subject_id = ?';
+        $consent = ConsentRefusal::standsSql('o.subject_id');
+        return $this->rows("SELECT o.outcome_id, o.goal_id, o.goal_version, o.reached_at, o.conversion_id,
+                    e.transaction_id, e.name, e.properties, e.revenue, e.revenue_trusted
+                FROM 202_goal_outcomes o
+                JOIN 202_goal_events e ON e.user_id = o.user_id AND e.subject_type = o.subject_type
+                    AND e.subject_id = o.subject_id AND e.event_id = o.event_id
+                JOIN 202_clicks_tracking ct ON ct.click_id = o.subject_id
+                WHERE o.user_id = ? AND ct.customer_id = ? AND o.campaign_id = ? AND o.subject_type = 'click'
+                    AND o.superseded_at IS NULL AND o.superseded_by IS NULL AND o.superseded_reason IS NULL
+                    AND o.ineligible_reason IS NULL AND e.consent_withheld = 0 AND NOT {$consent}
+                    AND o.reached_at BETWEEN ? AND ? {$byVisit} ORDER BY o.outcome_id",
+            $click === null ? 'iiii' : 'iiiii',
+            [$customer, $campaign, $start, $end, ...($click === null ? [] : [$click])]
+        );
+    }
+
+    /** Exclusions win. Every mapped prerequisite must hold before assignment. */
+    public function signals(array $plan, int $customer): array
+    {
+        $roles = self::roles($plan);
+        $needed = array_filter($roles, static fn ($list) => in_array('qualification', $list, true));
+        $hits = [];
+        $now = time();
+        foreach ($this->outcomes($customer, $plan['campaign'], $now - $plan['observation_days'] * 86400, $now, null) as $row) {
+            $key = $row['goal_id'] . '/' . $row['goal_version'];
+            foreach ($roles[$key] ?? [] as $role) {
+                if (in_array($role, ['qualification', 'interest', 'exclusion'], true)) {
+                    $hits[$role][$key] = (int) $row['outcome_id'];
+                    unset($needed[$key]);
+                }
+            }
+        }
+        $reason = isset($hits['exclusion']) ? 'Exclusion goal reached.' : ($needed ? 'Qualification incomplete.' : null);
+        return ['eligible' => $reason === null, 'reason' => $reason, 'signals' => $hits];
+    }
+
+    /** Several payable goals may represent one order. Require a matching product campaign,
+     * customer, click, payment time and currency. A reused reference is not a tie-breaker. */
+    private function order(array $plan, array $d, string $tx, array $evidence, int $deadline): ?array
+    {
+        $sales = $this->rows("SELECT r.customer_id, r.amount, r.occurred_at, r.currency, r.conv_id,
+                cl.click_id, cl.campaign_id, cl.source, cl.deleted, cl.payable, cl.consent_withheld,
+                cl.superseded_by, cl.superseded_reason, cl.reverses_conv_id
+            FROM 202_revenue_events r LEFT JOIN 202_conversion_logs cl ON cl.user_id = r.user_id AND cl.conv_id = r.conv_id
+            WHERE r.user_id = ? AND r.transaction_id = BINARY ? AND r.amount > 0
+                AND r.event_type IN ('purchase','one_time','renewal')", 's', [$tx]);
+        $gross = $currency = null;
+        $ids = [];
+        $providers = [];
+        foreach ($sales as $sale) {
+            if ((int) $sale['customer_id'] !== (int) $d['customer_id']) {
+                return null;
+            }
+            if ($sale['conv_id'] === null) {
+                continue; // A second channel cannot establish campaign attribution.
+            }
+            if ($sale['deleted'] || $sale['superseded_by'] || $sale['superseded_reason'] || !$sale['payable']) {
+                continue;
+            }
+            if ((int) $sale['click_id'] !== (int) $d['click_id'] || (int) $sale['campaign_id'] !== $plan['campaign']
+                || $sale['consent_withheld'] || $sale['reverses_conv_id'] || $sale['occurred_at'] < $d['shown_at']
+                || $sale['occurred_at'] > $deadline || ($currency !== null && $currency !== $sale['currency'])) {
+                return null;
+            }
+            $id = (int) $sale['conv_id'];
+            $source = ConversionSource::tryFrom((string) $sale['source']);
+            if ($source?->isPaymentProvider()) {
+                $providers[$sale['source']] = true;
+                $units = Amount::toUnits($sale['amount']);
+            } elseif ($source === ConversionSource::GOAL && isset($evidence[$id])) {
+                $units = $evidence[$id];
+            } else {
+                continue;
+            }
+            if (count($providers) > 1 || ($gross !== null && $gross !== $units)) {
+                return null;
+            }
+            $gross = $units;
+            $currency = $sale['currency'];
+            $ids[] = $id;
+        }
+        if (!$ids || !$gross || !$currency) {
+            return null;
+        }
+        $adjustments = $this->rows("SELECT r.event_id, r.transaction_id, r.amount, r.occurred_at, r.currency,
+                cl.reverses_conv_id, r.external_ref, cl.deleted, cl.superseded_by, cl.superseded_reason,
+                cl.click_id, cl.consent_withheld
+            FROM 202_revenue_events r LEFT JOIN 202_conversion_logs cl ON cl.user_id = r.user_id AND cl.conv_id = r.conv_id
+            WHERE r.user_id = ? AND r.customer_id = ? AND r.amount < 0 AND r.occurred_at <= ?
+              AND ((r.event_type IN ('refund','chargeback') AND r.external_ref = BINARY ?)
+                OR (r.event_type = 'adjustment' AND cl.reverses_conv_id IN (" . implode(',', $ids) . ')))
+            ORDER BY r.event_id', 'iis', [$d['customer_id'], time(), $tx]);
+        $net = $observed = $gross;
+        $refunds = [];
+        foreach ($adjustments as $row) {
+            if ($row['deleted'] || $row['superseded_by'] || $row['superseded_reason'] || $row['consent_withheld']) {
+                continue;
+            }
+            if ($row['currency'] !== $currency || $row['occurred_at'] < $d['shown_at']
+                || ($row['click_id'] && (int) $row['click_id'] !== (int) $d['click_id'])) {
+                return null;
+            }
+            $identity = $row['transaction_id'] ?: $tx;
+            $key = $identity === $tx ? 'event:' . $row['event_id'] : 'refund:' . $identity;
+            $units = Amount::toUnits($row['amount']);
+            if (isset($refunds[$key])) {
+                if ($refunds[$key]['amount'] !== Amount::fromUnits($units)) {
+                    return null;
+                }
+                continue;
+            }
+            $late = $row['occurred_at'] > $d['shown_at'] + $plan['observation_days'] * 86400;
+            $refunds[$key] = ['event_id' => (int) $row['event_id'], 'amount' => Amount::fromUnits($units), 'late' => $late];
+            $net += $units;
+            $observed += $late ? 0 : $units;
+            if ($net < 0) {
+                return null;
+            }
+        }
+        return ['transaction_id' => $tx, 'conversion_ids' => $ids, 'currency' => $currency,
+            'gross' => Amount::fromUnits($gross), 'net' => Amount::fromUnits($net),
+            'observation_net' => Amount::fromUnits($observed), 'refunds' => array_values($refunds)];
+    }
+
+    private function trace(array $plan, array $d): array
+    {
+        $roles = self::roles($plan);
+        $shown = (int) $d['shown_at'];
+        $until = $shown + $plan['observation_days'] * 86400;
+        $deadline = min(time(), $shown + $plan['attribution_hours'] * 3600);
+        $outcomes = $transactions = $orders = $unmatched = [];
+        $events = $this->outcomes((int) $d['customer_id'], $plan['campaign'], $shown, min($until, time()), (int) $d['click_id']);
+        foreach ($events as $e) {
+            $key = $e['goal_id'] . '/' . $e['goal_version'];
+            if (!isset($roles[$key])) {
+                continue;
+            }
+            $outcomes[] = ['id' => (int) $e['outcome_id'], 'goal' => $key, 'roles' => $roles[$key]];
+            if (!in_array('conversion', $roles[$key], true) || $e['reached_at'] > $deadline) {
+                continue;
+            }
+            $tx = $e['transaction_id'] ?? '';
+            if ($tx === '') {
+                $unmatched[] = ['outcome' => (int) $e['outcome_id'], 'reason' => 'No transaction reference'];
+                continue;
+            }
+            $transactions[$tx] ??= [];
+            $props = json_decode($e['properties'], true);
+            if (($props[GoalEvent::API_MARKER] ?? false) === true && $e['revenue_trusted']
+                && in_array(strtolower($e['name']), ['purchase', 'order_paid'], true)
+                && $e['revenue'] !== null && Amount::toUnits($e['revenue']) > 0 && $e['conversion_id']) {
+                $transactions[$tx][(int) $e['conversion_id']] = Amount::toUnits($e['revenue']);
+            }
+        }
+        foreach ($transactions as $tx => $evidence) {
+            $order = $this->order($plan, $d, (string) $tx, $evidence, $deadline);
+            if ($order === null) {
+                $unmatched[] = ['transaction_id' => (string) $tx, 'reason' => 'No unique confirmed payment for this exposure'];
+                continue;
+            }
+            $orders[] = $order;
+        }
+        return ['decision' => $d['decision'], 'variant' => $d['variant'], 'rendered' => (bool) $d['rendered'],
+            'shown_at' => $shown, 'mature' => $until <= time(), 'outcomes' => $outcomes,
+            'orders' => $orders, 'unattributed' => $unmatched];
+    }
+
+    /** Totals are additive by page. Never rank a partial, mixed-currency or immature cohort. */
+    public function page(array $test, ?string $decision, int $after, int $limit): array
+    {
+        $plan = $test['snapshot'];
+        $filter = $decision !== null ? ' AND d.decision = ?' : '';
+        $consent = ConsentRefusal::standsSql('d.click_id');
+        $rows = $this->rows("SELECT d.* FROM 202_offer_decisions d WHERE d.user_id = ? AND d.approval = ?
+            AND d.id > ? AND NOT {$consent} {$filter} ORDER BY d.id LIMIT ?", $decision !== null ? 'sisi' : 'sii',
+            [$test['approval'], $after, ...($decision !== null ? [$decision] : []), $limit + 1]);
+        $next = null;
+        if (count($rows) > $limit) {
+            array_pop($rows);
+            $next = (int) $rows[$limit - 1]['id'];
+        }
+        $traces = $groups = $currencies = [];
+        $preliminary = $next !== null || $after !== 0 || $decision !== null;
+        foreach ($plan['page']['variants'] as $variant) {
+            $groups[$variant] = ['variant' => $variant, 'control' => $variant === $plan['page']['control'],
+                'assigned' => 0, 'failed_render' => 0, 'mature' => 0, 'paid_orders' => 0, 'buyers' => 0,
+                'unattributed' => 0, 'net_revenue' => [], 'observed_net_revenue' => [], 'role_visitors' => []];
+        }
+        foreach ($rows as $row) {
+            $trace = $this->trace($plan, $row);
+            $traces[] = $trace;
+            $group = &$groups[$row['variant']];
+            ++$group['assigned'];
+            $group['failed_render'] += (int) !$trace['rendered'];
+            $group['mature'] += (int) $trace['mature'];
+            $group['paid_orders'] += count($trace['orders']);
+            $group['buyers'] += (int) (bool) $trace['orders'];
+            $group['unattributed'] += count($trace['unattributed']);
+            $signals = [];
+            foreach ($trace['outcomes'] as $outcome) {
+                foreach ($outcome['roles'] as $role) {
+                    $signals[$role] = true;
+                }
+            }
+            foreach ($signals as $role => $_) {
+                $group['role_visitors'][$role] = ($group['role_visitors'][$role] ?? 0) + 1;
+            }
+            foreach ($trace['orders'] as $order) {
+                $currency = $order['currency'];
+                $currencies[$currency] = true;
+                foreach (['net' => 'net_revenue', 'observation_net' => 'observed_net_revenue'] as $field => $target) {
+                    $group[$target][$currency] = Amount::fromUnits(Amount::toUnits($group[$target][$currency] ?? 0)
+                        + Amount::toUnits($order[$field]));
+                }
+            }
+            unset($group);
+        }
+        $values = [];
+        foreach ($groups as $variant => &$group) {
+            $n = $group['assigned'];
+            $preliminary = $preliminary || !$n || $group['mature'] < $n || $group['unattributed'] > 0;
+            $value = $plan['primary'] === 'paid_orders' ? $group['paid_orders']
+                : (count($currencies) > 1 ? null : (float) ($group['observed_net_revenue'][array_key_first($currencies)] ?? 0));
+            $group['primary_per_assigned'] = $n && $value !== null ? $value / $n : null;
+            if ($group['primary_per_assigned'] !== null) {
+                $values[$variant] = $group['primary_per_assigned'];
+            }
+        }
+        unset($group);
+        $top = !$preliminary && $values ? array_keys($values, max($values), true) : [];
+        return ['groups' => array_values($groups), 'traces' => $traces, 'next_after' => $next,
+            'preliminary' => $preliminary, 'descriptive_leader' => count($top) === 1 ? (string) $top[0] : null,
+            'totals' => 'This page only. No automatic promotion.'];
+    }
+}
