@@ -292,6 +292,8 @@ final class StagedChangesControllerTest extends TestCase
         try {
             $ctl->apply($id, $dispatch);
             self::fail('the first attempt should have failed');
+        } catch (\PHPUnit\Framework\AssertionFailedError $f) {
+            throw $f;
         } catch (\RuntimeException $e) {
             self::assertSame('test transport failed on the first attempt', $e->getMessage());
         }
