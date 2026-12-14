@@ -27354,7 +27354,7 @@ components:
         superseded_reason:
           type: string
           nullable: true
-          enum: [replace, batch, pre_ledger, replay, reevaluation, null]
+          enum: [replace, batch, pre_ledger, legacy_non_lead, replay, reevaluation, null]
         goal_id:
           type: integer
           nullable: true
@@ -27645,7 +27645,7 @@ components:
         superseded_reason:
           type: string
           nullable: true
-          enum: [replace, batch, pre_ledger, replay, reevaluation, null]
+          enum: [replace, batch, pre_ledger, legacy_non_lead, replay, reevaluation, null]
         superseded_by:
           type: integer
           nullable: true

@@ -166,8 +166,8 @@ final class AccountScopedJoinTest extends TestCase
     private const OFFER_SALE_RUNTIME = 'the conversion joins its revenue event by account and conversion ID. '
         . 'OfferSaleSql only narrows the joined sale, with its subqueries tied to that sale\'s account and click. '
         . 'testOfferSaleRuntimeQueriesAreTied() checks the complete statements';
-    private const OFFER_SALE_ALIAS = 'the outer alias is limited to cl and sale. All three reads match its '
-        . 'account and click, checked for both aliases by testOfferSaleRuntimeQueriesAreTied()';
+    private const OFFER_SALE_ALIAS = 'the outer alias is limited to cl and sale. Each read matches its '
+        . 'account and either click or conversion ID, checked for both aliases by testOfferSaleRuntimeQueriesAreTied()';
 
     /**
      * Category (b): reads that join an account-owned table without tying
@@ -357,6 +357,11 @@ final class AccountScopedJoinTest extends TestCase
                 => self::OFFER_SALE_RUNTIME,
         ],
         '202-config/Ltv/OfferSaleSql.php' => [
+            'no user_id tie | 202_clicks | any_visit.user_id = {$alias}.user_id AND any_visit.click_id = {$alias}.click_id'
+                => self::OFFER_SALE_ALIAS,
+            'no user_id tie | 202_revenue_events | retained_purchase.user_id = {$alias}.user_id AND retained_purchase.conv_id = {$alias}.conv_id'
+                . ' AND retained_purchase.amount > 0 AND retained_purchase.event_type IN ( \'purchase\' , \'one_time\' , \'renewal…'
+                => self::OFFER_SALE_ALIAS,
             'no user_id tie | 202_clicks | old_visit.user_id = {$alias}.user_id AND old_visit.click_id = {$alias}.click_id AND old_visit.click_lead = 1'
                 => self::OFFER_SALE_ALIAS,
             'no user_id tie | 202_conversion_logs | managed.user_id = {$alias}.user_id AND managed.click_id = {$alias}.click_id AND COALESCE ( managed.superseded_reason , \'\' ) <> \'pre_ledger\''
@@ -760,7 +765,7 @@ final class AccountScopedJoinTest extends TestCase
     {
         foreach (['cl', 'sale'] as $alias) {
             $sql = "SELECT 1 FROM 202_conversion_logs $alias WHERE " . OfferSaleSql::original($alias);
-            self::assertSame(3, $this->assertTied($sql, "OfferSaleSql::original('$alias')"));
+            self::assertSame(5, $this->assertTied($sql, "OfferSaleSql::original('$alias')"));
         }
 
         $db = new FakeMysqliConnection();
