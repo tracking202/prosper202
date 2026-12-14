@@ -1,7 +1,11 @@
 /* The hour-by-day model in JavaScript, kept as the reference that
    HourByDayModelParityTest compares the PHP port with. Its export parser
    is left out, because Prosper202 reads the cells from its own clicks. Do
-   not edit to make a test pass: a difference is a question for the port. */
+   not edit to make a test pass: a difference is a question for the port.
+   The priors' strengths are weighed over a grid rather than plugged in, and
+   a bid moves only on a sure 10% difference, as HourByDayCalibrationTest
+   measures; the original engine's plug-in strengths left thin hours' ranges
+   too narrow and moved bids on chance. */
 'use strict';
 const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 
@@ -23,59 +27,114 @@ function gammaQ(p, a, b) {
   for (let i = 0; i < 80; i++) { const mid = (lo + hi) / 2; if (gammaP(a, mid * b) < p) lo = mid; else hi = mid; }
   return (lo + hi) / 2;
 }
-function ebStrength(items, lo, hi) {
-  let num = 0, den = 0, v = 0;
-  for (const it of items) if (it.E > 0) { num += it.E * it.E; den += (it.C - it.E) * (it.C - it.E) - it.E; v += 2 * it.E * it.E + it.E; }
-  if (!(num > 0)) return hi;
-  den -= Math.sqrt(v);
-  if (den <= 0) return hi;
-  return Math.min(hi, Math.max(lo, num / den));
+function digamma(x) { let r = 0; while (x < 6) { r -= 1 / x; x += 1; } const f = 1 / (x * x); return r + Math.log(x) - 0.5 / x - f * (1 / 12 - f * (1 / 120 - f * (1 / 252 - f * (1 / 240 - f / 132)))); }
+function trigamma(x) { let r = 0; while (x < 6) { r += 1 / (x * x); x += 1; } const f = 1 / (x * x); return r + 1 / x + f / 2 + (f / x) * (1 / 6 - f * (1 / 30 - f * (1 / 42 - f / 30))); }
+function lnNegBin(c, mean, w) { return lnGamma(c + w) - lnGamma(w) + w * Math.log(w / (w + mean)) + (c > 0 ? c * Math.log(mean / (w + mean)) : 0); }
+// The strengths a (spread 1/a) a pattern is weighed over, and a log-logistic
+// prior on the spread with median SPREAD.
+const SPREAD = 0.25;
+const STRENGTHS = Array.from({ length: 31 }, (_, j) => 0.25 * 10 ** (j * 0.2));
+function strengthWeights(items) {
+  const log = STRENGTHS.map(a => {
+    const v = 1 / a; let ll = Math.log(v) - 2 * Math.log(1 + v / SPREAD);
+    for (const it of items) if (it.E > 0) ll += lnNegBin(it.C, it.E, 1 / ((1 + (it.S || 0)) * v + (it.V || 0)));
+    return ll;
+  });
+  const top = Math.max(...log), w = log.map(l => Math.exp(l - top)), sum = w.reduce((s, x) => s + x, 0);
+  return w.map(x => x / sum);
 }
+function logEffect(C, E, weights) {
+  E = Math.max(0, E); C = Math.max(0, C);
+  const means = []; let mean = 0, v = 0;
+  STRENGTHS.forEach((a, j) => { if (weights[j] < 1e-9) return; means[j] = digamma(C + a) - Math.log(E + a); mean += weights[j] * means[j]; v += weights[j] * trigamma(C + a); });
+  means.forEach((m, j) => { if (m !== undefined) v += weights[j] * (m - mean) ** 2; });
+  return [mean, v];
+}
+const typical = w => 1 / STRENGTHS.reduce((s, a, j) => s + w[j] / a, 0);
 
 function model(P, opt) {
   opt = opt || {};
   const metric = opt.metric === 'roas' && P.hasValue ? 'roas' : 'cpa';
-  const rows = P.cells.length, R = P.C / P.S, AOV = P.C > 0 ? P.V / P.C : 0;
+  const rows = P.cells.length;
+  // E: exposure times the share of its sales already in (A, 1 if left out)
+  for (const row of P.cells) for (const c of row) c.E = c.S * (c.A == null ? 1 : c.A);
+  const SE = P.cells.flat().reduce((s, c) => s + c.E, 0);
   if (!(P.C > 0)) return { error: 'There are no conversions in this export, so every hour looks the same. Pick a longer date range.' };
-  const accCpa = P.S / P.C, accRoas = P.V / P.S;
+  const AOV = P.V / P.C;
+  // U: what the model counts, sales or revenue in units of the order value
+  // times its dispersion (mean square over squared mean), which vary about
+  // as a Poisson count does
+  let spread = 0;
+  for (const row of P.cells) for (const c of row) spread += (c.V - c.C * AOV) ** 2;
+  const unit = metric === 'roas' ? AOV * (1 + spread / P.C / (AOV * AOV)) : 1;
+  for (const row of P.cells) for (const c of row) c.U = metric === 'roas' ? c.V / unit : c.C;
+  const R = (metric === 'roas' ? P.V / unit : P.C) / SE;
+  const accCpa = SE / P.C, accRoas = P.V / SE;
   let target = Number(opt.target), targetSet = isFinite(target) && target > 0;
   if (!targetSet) target = metric === 'cpa' ? accCpa : accRoas;
-  const hourT = Array.from({ length: 24 }, (_, h) => { let S = 0, C = 0; for (let d = 0; d < rows; d++) { S += P.cells[d][h].S; C += P.cells[d][h].C; } return { S, C, E: S * R }; });
-  const dayT = Array.from({ length: rows }, (_, d) => { let S = 0, C = 0; for (let h = 0; h < 24; h++) { S += P.cells[d][h].S; C += P.cells[d][h].C; } return { S, C, E: S * R }; });
-  const aH = ebStrength(hourT, 2, 200), aD = rows > 1 ? ebStrength(dayT, 2, 200) : 200;
-  const hEff = hourT.map(x => (x.C + aH) / (x.E + aH)), dEff = rows > 1 ? dayT.map(x => (x.C + aD) / (x.E + aD)) : [1];
-  let m = []; let expo = 0;
-  for (let d = 0; d < rows; d++) { m[d] = []; for (let h = 0; h < 24; h++) { m[d][h] = R * hEff[h] * dEff[d]; expo += P.cells[d][h].S * m[d][h]; } }
-  const k = expo > 0 ? P.C / expo : 1; for (let d = 0; d < rows; d++) for (let h = 0; h < 24; h++) m[d][h] *= k;
-  const items = []; for (let d = 0; d < rows; d++) for (let h = 0; h < 24; h++) items.push({ C: P.cells[d][h].C, E: P.cells[d][h].S * m[d][h] });
-  const aC = ebStrength(items, 2, 200);
-  const n0 = 5;
+  const H = new Array(24).fill(1), D = new Array(rows).fill(1);
+  const hC = [], hE = [], dC = [], dE = [];
+  let hW = null, dW = null;
+  for (let pass = 0; pass < 3; pass++) {
+    for (let h = 0; h < 24; h++) { hC[h] = 0; hE[h] = 0; for (let d = 0; d < rows; d++) { hC[h] += P.cells[d][h].U; hE[h] += P.cells[d][h].E * R * D[d]; } }
+    hW = strengthWeights(hC.map((C, h) => ({ C, E: hE[h] })));
+    for (let h = 0; h < 24; h++) { const [m, v] = logEffect(hC[h], hE[h], hW); H[h] = Math.exp(m + v / 2); }
+    if (rows > 1) {
+      for (let d = 0; d < rows; d++) { dC[d] = 0; dE[d] = 0; for (let h = 0; h < 24; h++) { dC[d] += P.cells[d][h].U; dE[d] += P.cells[d][h].E * R * H[h]; } }
+      dW = strengthWeights(dC.map((C, d) => ({ C, E: dE[d] })));
+      for (let d = 0; d < rows; d++) { const [m, v] = logEffect(dC[d], dE[d], dW); D[d] = Math.exp(m + v / 2); }
+    }
+  }
+  const m = [], V = []; let expo = 0;
+  for (let d = 0; d < rows; d++) {
+    m[d] = []; V[d] = [];
+    for (let h = 0; h < 24; h++) {
+      const c = P.cells[d][h], e = c.E * R;
+      const [mh, vh] = logEffect(hC[h] - c.U, hE[h] - e * D[d], hW);
+      const [md, vd] = rows > 1 ? logEffect(dC[d] - c.U, dE[d] - e * H[h], dW) : [0, 0];
+      m[d][h] = R * Math.exp(mh + md + (vh + vd) / 2); V[d][h] = vh + vd; expo += c.E * m[d][h];
+    }
+  }
+  const k = expo > 0 ? R * SE / expo : 1;
+  const hSq = new Array(24).fill(0), hSum = new Array(24).fill(0), dSq = new Array(rows).fill(0), dSum = new Array(rows).fill(0);
+  for (let d = 0; d < rows; d++) for (let h = 0; h < 24; h++) { m[d][h] *= k; const e = P.cells[d][h].E * m[d][h]; hSq[h] += e * e; hSum[h] += e; dSq[d] += e * e; dSum[d] += e; }
+  const share = [], items = [];
+  for (let d = 0; d < rows; d++) {
+    share[d] = [];
+    for (let h = 0; h < 24; h++) {
+      const e = P.cells[d][h].E * m[d][h];
+      share[d][h] = rows > 1 ? (hSq[h] - e * e) / Math.max(1e-12, (hSum[h] - e) ** 2) + (dSq[d] - e * e) / Math.max(1e-12, (dSum[d] - e) ** 2) : 0;
+      items.push({ C: P.cells[d][h].U, E: e, V: V[d][h], S: share[d][h] });
+    }
+  }
+  const cW = rows > 1 ? strengthWeights(items) : null;
+  const MARGIN = 0.1, SURE = 0.9;
   const cap = opt.cap != null ? opt.cap : 0.5;
   const grid = [];
   for (let d = 0; d < rows; d++) {
     grid[d] = [];
     for (let h = 0; h < 24; h++) {
       const c = P.cells[d][h], prior = m[d][h];
-      const w0 = 1 / (1 / aC + 1 / (hourT[h].C + aH) + (rows > 1 ? 1 / (dayT[d].C + aD) : 0));
-      const a = c.C + w0, b = c.S + w0 / prior;
-      const rate = a / b, aov = metric === 'roas' ? (c.V + n0 * AOV) / (c.C + n0) : AOV;
-      const lo = gammaQ(0.1, a, b), hi = gammaQ(0.9, a, b);
-      let pLose, est, estLo, estHi, raw, rel;
-      if (metric === 'cpa') { pLose = gammaP(a, b / target); est = 1 / rate; estLo = 1 / hi; estHi = 1 / lo; raw = c.C > 0 ? c.S / c.C : null; rel = rate / R; }
-      else { pLose = aov > 0 ? gammaP(a, b * target / aov) : 1; est = rate * aov; estLo = lo * aov; estHi = hi * aov; raw = c.S > 0 ? c.V / c.S : null; rel = (rate * aov) / (R * AOV); }
-      const lost = metric === 'cpa' ? c.S - c.S * rate * target : c.S - c.S * rate * aov / target;
-      const pWin = metric === 'cpa' ? 1 - gammaP(a, b * R) : aov > 0 ? 1 - gammaP(a, b * R * AOV / aov) : 0;
-      grid[d][h] = { d, h, pWin, S: c.S, C: c.C, V: c.V, K: c.K, any: !!c.any, rate, est, estLo, estHi, raw, rel, pLose, lost, prior: metric === 'cpa' ? 1 / prior : prior * aov };
+      let inv = V[d][h]; if (cW) STRENGTHS.forEach((s, j) => { inv += cW[j] * (1 + share[d][h]) / s; });
+      const w0 = 1 / Math.max(1e-9, inv);
+      const a = c.U + w0, b = c.E + w0 / prior;
+      const rate = a / b, lo = gammaQ(0.1, a, b), hi = gammaQ(0.9, a, b);
+      const pWin = 1 - gammaP(a, b * R), pDown = gammaP(a, b * R * (1 - MARGIN)), pUp = 1 - gammaP(a, b * R * (1 + MARGIN)), rel = rate / R;
+      let pLose, est, estLo, estHi, raw, lost;
+      if (metric === 'cpa') { pLose = gammaP(a, b / target); est = 1 / rate; estLo = 1 / hi; estHi = 1 / lo; raw = c.C > 0 ? c.S / c.C : null; lost = c.S - c.S * rate * target; }
+      else { pLose = gammaP(a, b * target / unit); est = rate * unit; estLo = lo * unit; estHi = hi * unit; raw = c.S > 0 ? c.V / c.S : null; lost = c.S - c.S * est / target; }
+      grid[d][h] = { d, h, pWin, pDown, pUp, S: c.S, C: c.C, V: c.V, K: c.K, any: !!c.any, rate, est, estLo, estHi, raw, rel, pLose, lost, prior: metric === 'cpa' ? 1 / prior : prior * unit };
     }
   }
   const round5 = x => Math.round(x * 20) / 20;
   const capStep = Math.floor(cap * 20) / 20;
   for (const row of grid) for (const c of row) {
     let adj = round5(Math.max(-0.9, Math.min(capStep, c.rel - 1)));
-    if (Math.abs(adj) < 0.1) adj = 0;
-    if (adj > 0 && c.pWin < 0.8) adj = 0;
+    // a bid moves only where the hour is 9 in 10 likely to be 10% or more
+    // off the average in that direction
+    if (Math.abs(adj) < 0.1 || (adj < 0 && c.pDown < SURE) || (adj > 0 && c.pUp < SURE)) adj = 0;
     const deep = metric === 'cpa' ? c.est >= 2 * target : c.est <= target / 2;
-    c.off = c.pLose >= 0.9 && deep;
+    c.off = c.pLose >= SURE && deep;
     c.adj = c.off ? null : adj;
   }
   const sched = grid.map(row => blocks(row, 6));
@@ -87,7 +146,7 @@ function model(P, opt) {
   const thin = flat.filter(c => c.C < 3).length;
   const offH = sched.reduce((s, b) => s + b.filter(x => x.off).reduce((t, x) => t + x.to - x.from, 0), 0);
   const offSpend = flat.filter(c => c.off).reduce((s, c) => s + c.S, 0);
-  return { metric, target, targetSet, accCpa, accRoas, R, AOV, rows, grid, sched, losers, loseSpend, loseLost, winners, thin, cells: flat.length, aC, aH, aD, spend, offH, offSpend, cap, hEff, dEff };
+  return { metric, target, targetSet, accCpa, accRoas, R, AOV, rows, grid, sched, losers, loseSpend, loseLost, winners, thin, cells: flat.length, aC: cW ? typical(cW) : null, aH: typical(hW), aD: rows > 1 ? typical(dW) : null, spend, offH, offSpend, cap, H, D };
 }
 
 function blocks(row, max) {
@@ -143,4 +202,4 @@ function onHours(M) {
   return L.join('\n');
 }
 
-module.exports = { DAYS, model, blocks, googleText, microsoftText, onHours, clock, pct, gammaP, gammaQ, ebStrength, lnGamma };
+module.exports = { DAYS, model, blocks, googleText, microsoftText, onHours, clock, pct, gammaP, gammaQ, strengthWeights, logEffect, lnGamma };

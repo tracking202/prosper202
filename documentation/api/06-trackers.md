@@ -186,15 +186,26 @@ What it checks, by `code`:
   shortener), `space`, `chars`, `amp` (an empty `&&` or a stray `&`),
   `htmlamp` (`&amp;` copied from a page's code), `secondq` (a second `?`),
   `hashfirst` (parameters after `#`), `inner` (a link inside a parameter,
-  unencoded), `noval`, `pct`, `plus`, `dup`, `dupsame`, `long`, `bare`,
-  `notlink`, `encoding`, `toolong`, and `more` (the issues past the first 20, counted).
+  unencoded), `noval`, `pct`, `plus`, `dup` (a name sent more than once
+  with different values: PHP, which Prosper202 runs on, keeps the last),
+  `dupsame`, `bracket` (a name Prosper202 reads, such as `c1`, a `utm_` name
+  or a click id, sent with brackets as in `c1[]=`: PHP reads it as a list, so
+  the click records none of it; a page's own list such as `filter[]=` is left
+  alone), `long`, `bare`, `notlink`, `encoding`, `toolong`, and `more` (the
+  issues past the first 20, counted).
 - **Macros and click ids**: `clickid` (a click id fixed to one value),
   `macroforeign` (another platform's macro), `macrocase`, `macrounknown`,
   `lpurl` (a tracking template without the platform's landing page macro).
 - **Analytics**: `utmcase` (`UTM_Source` is not read), `valcase`, `split`
   (one utm value spelled two ways across the links), `channel` and
   `unassigned` (utm values Google Analytics files in another channel, or in
-  none), `nosource`, `nomedium`, `nocampaign`, `noutm`.
+  none), `nosource`, `nomedium`, `nocampaign`, `noutm`. On a Google Ads
+  link (or one carrying `gclid`), `nosource` and `channel` are warnings, not
+  breaks: with auto-tagging on, Google Analytics takes a linked account's
+  clicks' source and medium from the gclid. On a Microsoft Ads link (or one
+  carrying `msclkid`), `nosource` is a warning: its auto-tagging of UTM tags
+  adds a missing `utm_source`. Both are account settings the check cannot
+  see, so the text says what happens with each.
 - **Against your trackers**: `notrackerid` (a link to the redirect with no
   `t202id`), `trackerid` (not a whole number), `trackercase` (`T202ID`),
   `notracker` (none of your trackers), `trackercampaign` (its campaign is
