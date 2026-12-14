@@ -225,10 +225,39 @@ final class GoogleAdsGeoBidsTest extends TestCase
 
     public function testOmittedAndEmptyResultsBothDescribeAValidEmptySearch(): void
     {
-        foreach (['{}', '{"fieldMask":"campaignCriterion.resourceName"}', '{"results":[]}'] as $body) {
+        foreach (['{}', '{"fieldMask":"campaignCriterion.resourceName"}', '{"results":[]}', '{"results":[],"nextPageToken":""}'] as $body) {
             $this->g->criteriaBody = $body;
             $plan = $this->plan('region', [self::row('Texas, US', 'Texas', 'US', 'exclude', -0.9)]);
             $this->assertSame(['exclude'], array_column($plan['changes'], 'action'), $body);
+        }
+        $this->assertSame([], $this->g->mutates);
+    }
+
+    public function testNonStringPaginationTokensMakeCriteriaUnreadable(): void
+    {
+        foreach (['null', 'false', '12', '[]', '{}'] as $token) {
+            $this->g->criteriaBody = '{"results":[],"nextPageToken":' . $token . '}';
+            try {
+                $this->plan('region', [self::row('Texas, US', 'Texas', 'US', 'exclude', -0.9)]);
+                $this->fail('planned on criteria with invalid pagination metadata: ' . $token);
+            } catch (AdPlatformUnavailable $e) {
+                $this->assertSame(AdPlatformUnavailable::UNREADABLE, $e->reason);
+                $this->assertStringContainsString('pagination token', $e->getMessage());
+            }
+        }
+        $this->assertSame([], $this->g->mutates);
+    }
+
+    public function testNonemptyStringPaginationTokenMeansCriteriaAreIncomplete(): void
+    {
+        foreach (['"next-page"', '"0"'] as $token) {
+            $this->g->criteriaBody = '{"results":[],"nextPageToken":' . $token . '}';
+            try {
+                $this->plan('region', [self::row('Texas, US', 'Texas', 'US', 'exclude', -0.9)]);
+                $this->fail('planned on partial criteria with next page: ' . $token);
+            } catch (DestinationInputException $e) {
+                $this->assertStringContainsString('more locations', $e->getMessage());
+            }
         }
         $this->assertSame([], $this->g->mutates);
     }

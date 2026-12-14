@@ -333,7 +333,7 @@ final class GoogleAdsGeoBidsIntegrationTest extends TestCase
         }
         $before = $this->google->mutates;
 
-        foreach (['[]', '{"results":null}', '{"results":{}}', '{"results":[[]]}'] as $unreadable) {
+        foreach (['[]', '{"results":null}', '{"results":{}}', '{"results":[[]]}', '{"results":[],"nextPageToken":false}'] as $unreadable) {
             $this->google->criteriaBody = $unreadable;
             try {
                 $this->api()->googleAdsGeoBids($id, $apply, false);

@@ -101,9 +101,12 @@ final class GoogleAdsApi
             }
             $rows[] = self::associative($row);
         }
-        $next = $json->nextPageToken ?? null;
+        $next = property_exists($json, 'nextPageToken') ? $json->nextPageToken : '';
+        if (!is_string($next)) {
+            return ['rows' => [], 'more' => false, 'error' => 'Google Ads answered a search with an invalid pagination token.', 'status' => $answer['status']];
+        }
 
-        return ['rows' => $rows, 'more' => is_string($next) && $next !== '', 'error' => null, 'status' => $answer['status']];
+        return ['rows' => $rows, 'more' => $next !== '', 'error' => null, 'status' => $answer['status']];
     }
 
     /**
