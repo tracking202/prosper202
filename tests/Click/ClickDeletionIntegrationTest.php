@@ -725,7 +725,14 @@ final class ClickDeletionIntegrationTest extends TestCase
         }
     }
 
-    public function testLateLiveAnnouncementRetractionUsesItsOriginalTransaction(): void
+    public static function lateLiveAnnouncementRetries(): iterable
+    {
+        yield 'newer retry was acknowledged' => [false];
+        yield 'newer retry was rejected and the late receipt was retracted' => [true];
+    }
+
+    /** @dataProvider lateLiveAnnouncementRetries */
+    public function testLateLiveAnnouncementRetractionUsesItsOriginalTransaction(bool $retryRejected): void
     {
         self::click(100, 7);
         $original = (int) self::record(100, 'original')['convId'];
@@ -754,14 +761,16 @@ final class ClickDeletionIntegrationTest extends TestCase
         $originalUrl = 'https://network.test/reached?tx=original';
         try {
             $otherConn = new Connection($otherDb);
-            $other = new NotificationOutbox($otherConn, $now, static function (string $url) use (&$deliveries, $otherConn): bool {
+            $other = new NotificationOutbox($otherConn, $now, static function (string $url) use (
+                &$deliveries, $otherConn, $retryRejected, $originalUrl
+            ): bool|PostbackResult {
                 self::assertFalse($otherConn->inTransaction());
                 $deliveries[] = $url;
 
-                return true;
+                return $retryRejected && $url === $originalUrl ? PostbackResult::failed('the retry payload was rejected', 422) : true;
             });
             $first = new NotificationOutbox($conn, $now, static function (string $url) use (
-                $conn, $otherConn, $other, $originalUrl, $original, $replacement, $independent, &$clock, &$deliveries
+                $conn, $otherConn, $other, $originalUrl, $original, $replacement, $independent, $retryRejected, &$clock, &$deliveries
             ): bool {
                 self::assertFalse($conn->inTransaction());
                 self::assertSame($originalUrl, $url);
@@ -769,7 +778,7 @@ final class ClickDeletionIntegrationTest extends TestCase
                     WHERE conv_id=$original AND kind='reached'");
                 self::assertGreaterThan($clock, $retryAt);
                 $clock = $retryAt;
-                self::assertSame(1, $other->sendDue(1, [$original])['sent']);
+                self::assertSame(1, $other->sendDue(1, [$original])[$retryRejected ? 'retrying' : 'sent']);
 
                 $ledger = new MysqlConversionLedger($otherConn);
                 $ledger->clickTransaction(100, 1, static function () use ($ledger, $other, $original, $replacement): void {
@@ -794,18 +803,27 @@ final class ClickDeletionIntegrationTest extends TestCase
                 'https://network.test/reached?tx=independent',
                 $originalUrl,
             ], $deliveries);
+            $retryState = $retryRejected ? 'pending' : 'sent';
             self::assertSame(1, self::n("SELECT COUNT(*) FROM 202_notification_pending
-                WHERE conv_id=$original AND kind='reached' AND status='sent' AND attempts=2"));
+                WHERE conv_id=$original AND kind='reached' AND status='$retryState' AND attempts=2 AND sent_at IS NOT NULL"));
+            if ($retryRejected) {
+                // A confirmed zero in the same clock second follows the actual
+                // late receipt, even though the newer attempt's status is pending.
+                (new MysqlConversionRepository($otherConn))->softDelete($original, 1);
+                self::assertSame(1, $other->sendDue(1, [$original])['sent']);
+                self::assertSame('https://network.test/update?kind=retraction&tx=original', end($deliveries));
+            }
 
             $preview = self::deletion()->preview(1, [100]);
-            self::assertSame(2, $preview['totals']['postbacks_may_have_been_sent']);
+            $expected = ['https://network.test/update?kind=retraction&tx=independent'];
+            if (!$retryRejected) {
+                array_unshift($expected, 'https://network.test/update?kind=retraction&tx=original');
+            }
+            self::assertSame(count($expected), $preview['totals']['postbacks_may_have_been_sent']);
             self::assertSame(1, self::deletion()->delete(1, [100])['clicks_deleted']);
             $deliveries = [];
-            self::assertSame(2, $other->sendDue(10)['sent']);
-            self::assertEqualsCanonicalizing([
-                'https://network.test/update?kind=retraction&tx=original',
-                'https://network.test/update?kind=retraction&tx=independent',
-            ], $deliveries);
+            self::assertSame(count($expected), $other->sendDue(10)['sent']);
+            self::assertEqualsCanonicalizing($expected, $deliveries);
         } finally {
             $otherDb->close();
         }
@@ -1514,13 +1532,19 @@ final class ClickDeletionIntegrationTest extends TestCase
 
     public static function rejectedCorrectionTimings(): iterable
     {
-        yield 'rejected before deletion' => [false];
-        yield 'rejected after deletion cancels the claim' => [true];
+        yield 'rejected before deletion' => [false, false, false, 'original'];
+        yield 'rejected after deletion cancels the claim' => [true, false, false, 'original'];
+        yield 'rejected after an earlier uncertain send' => [false, true, false, 'replacement'];
+        yield 'rejected after a retraction drained at lease expiry' => [true, false, true, 'original'];
     }
 
     /** @dataProvider rejectedCorrectionTimings */
-    public function testARejectedCorrectionLeavesTheAcceptedOriginalAsTheRetractionTarget(bool $deleteDuringSend): void
-    {
+    public function testARejectedCorrectionPreservesEarlierDeliveryEvidence(
+        bool $deleteDuringSend,
+        bool $earlierUncertain,
+        bool $expireBeforeRejection,
+        string $target
+    ): void {
         $conn = new Connection(self::$db);
         $clock = time() + 300;
         [$original, $independent, $replacement] = self::seedClickRetractionTransactions($conn, $clock, true);
@@ -1530,14 +1554,33 @@ final class ClickDeletionIntegrationTest extends TestCase
             $otherConn = new Connection($otherDb);
             $deletion = new ClickDeletion($otherConn, new MysqlConversionRepository($otherConn), new ClickRetention($otherConn));
             $calls = [];
-            $worker = new NotificationOutbox($conn, static function () use (&$clock): int {
+            $now = static function () use (&$clock): int {
                 return $clock;
-            }, static function (string $url) use (&$calls, $conn, $deletion, $deleteDuringSend): bool|PostbackResult {
+            };
+            $retractor = new NotificationOutbox($otherConn, $now, static function (string $url) use (&$calls, $otherConn): bool {
+                self::assertFalse($otherConn->inTransaction());
+                $calls[] = $url;
+
+                return true;
+            });
+            $correctionAttempts = 0;
+            $worker = new NotificationOutbox($conn, $now, static function (string $url) use (
+                &$calls, &$clock, &$correctionAttempts, $conn, $deletion, $deleteDuringSend, $earlierUncertain,
+                $expireBeforeRejection, $replacement, $retractor
+            ): bool|PostbackResult {
                 self::assertFalse($conn->inTransaction());
                 $calls[] = $url;
                 if ($url === 'https://network.test/update?kind=correction&tx=replacement') {
+                    if (++$correctionAttempts === 1 && $earlierUncertain) {
+                        return false;
+                    }
                     if ($deleteDuringSend) {
                         self::assertSame(1, $deletion->delete(1, [100])['clicks_deleted']);
+                    }
+                    if ($expireBeforeRejection) {
+                        $clock = self::n("SELECT transport_lease_until FROM 202_notification_pending
+                            WHERE conv_id=$replacement AND kind='correction'");
+                        self::assertSame(1, $retractor->sendDue(1, [$replacement])['sent']);
                     }
 
                     return PostbackResult::failed('the fixture rejected the correction', 422);
@@ -1553,12 +1596,23 @@ final class ClickDeletionIntegrationTest extends TestCase
                 $worker->onReplaced(1, $original, $replacement);
                 $ledger->supersedeGoalRow($original, $replacement, SupersededReason::REPLAY);
             });
+            if ($earlierUncertain) {
+                self::assertSame(1, $worker->sendDue(1, [$replacement])['retrying']);
+                $clock += NotificationOutbox::backoff(1);
+            }
             $worker->sendDue(1, [$replacement]);
-            self::assertSame([
+            $expected = [
                 'https://network.test/reached?tx=original',
                 'https://network.test/reached?tx=independent',
                 'https://network.test/update?kind=correction&tx=replacement',
-            ], $calls);
+            ];
+            if ($earlierUncertain) {
+                $expected[] = 'https://network.test/update?kind=correction&tx=replacement';
+            }
+            if ($expireBeforeRejection) {
+                $expected[] = 'https://network.test/update?kind=retraction&tx=replacement';
+            }
+            self::assertSame($expected, $calls);
             if (!$deleteDuringSend) {
                 self::assertSame(1, $deletion->delete(1, [100])['clicks_deleted']);
             }
@@ -1567,7 +1621,7 @@ final class ClickDeletionIntegrationTest extends TestCase
             $calls = [];
             $worker->sendDue(10);
             self::assertEqualsCanonicalizing([
-                'https://network.test/update?kind=retraction&tx=original',
+                'https://network.test/update?kind=retraction&tx=' . $target,
                 'https://network.test/update?kind=retraction&tx=independent',
             ], $calls);
             $clock += NotificationOutbox::backoff(2) + 1;
