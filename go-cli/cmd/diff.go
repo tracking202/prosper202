@@ -174,16 +174,19 @@ func fetchPortableEntityData(c *api.Client) (map[string][]map[string]interface{}
 			return nil, fmt.Errorf("%s: %w", entity, err)
 		}
 		if entity == "rotators" {
-			rows = enrichRotatorsWithRules(c, rows)
+			rows, err = enrichRotatorsWithRules(c, rows)
+			if err != nil {
+				return nil, fmt.Errorf("%s: %w", entity, err)
+			}
 		}
 		out[entity] = rows
 	}
 	return out, nil
 }
 
-func enrichRotatorsWithRules(c *api.Client, rows []map[string]interface{}) []map[string]interface{} {
+func enrichRotatorsWithRules(c *api.Client, rows []map[string]interface{}) ([]map[string]interface{}, error) {
 	if len(rows) == 0 {
-		return rows
+		return rows, nil
 	}
 
 	enriched := make([]map[string]interface{}, 0, len(rows))
@@ -198,6 +201,9 @@ func enrichRotatorsWithRules(c *api.Client, rows []map[string]interface{}) []map
 
 		raw, err := c.Get("rotators/"+rotatorID, nil)
 		if err != nil {
+			if api.IsTargetRefusal(err) {
+				return nil, fmt.Errorf("reading rotator %s: %w", rotatorID, err)
+			}
 			copyRow["rules"] = []interface{}{}
 			enriched = append(enriched, copyRow)
 			continue
@@ -217,7 +223,7 @@ func enrichRotatorsWithRules(c *api.Client, rows []map[string]interface{}) []map
 		}
 		enriched = append(enriched, copyRow)
 	}
-	return enriched
+	return enriched, nil
 }
 
 func sortedPortableEntities() []string {

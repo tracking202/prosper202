@@ -252,6 +252,14 @@ var rotatorTestCmd = &cobra.Command{
 	},
 }
 
+func refuseTaskBoundTrackingProbe(cmd *cobra.Command) error {
+	if _, bound := api.TaskBinding(); bound {
+		return validationError("%s records traffic through an endpoint that cannot verify the approved task target", cmd.CommandPath()).
+			WithHint("Use tracker get or conversion postback-url to inspect the setup without recording traffic.")
+	}
+	return nil
+}
+
 var trackerTestCmd = &cobra.Command{
 	Use:   "test <tracker_id>",
 	Short: "Resolve a tracking link's live destination (follows the redirect)",
@@ -259,6 +267,9 @@ var trackerTestCmd = &cobra.Command{
 		"reporting the HTTP status and final destination. Flags a blank/dropped link.",
 	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
+		if err := refuseTaskBoundTrackingProbe(cmd); err != nil {
+			return err
+		}
 		c, err := api.NewFromConfig()
 		if err != nil {
 			return err
@@ -567,6 +578,9 @@ var trackerCheckCmd = &cobra.Command{
 	Long:  "Exits non-zero if any checked tracker resolves to a blank Location or a non-3xx status.",
 	Args:  cobra.MaximumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
+		if err := refuseTaskBoundTrackingProbe(cmd); err != nil {
+			return err
+		}
 		c, err := api.NewFromConfig()
 		if err != nil {
 			return err

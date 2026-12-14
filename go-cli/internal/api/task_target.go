@@ -75,7 +75,7 @@ func (c *Client) endpoint(h *http.Client, destination bool) (string, string, err
 	}
 	b, err := c.doWith(h, http.MethodGet, "capabilities", nil, nil, map[string]string{"Cache-Control": "no-cache"}, maxResponseSize, true)
 	var apiErr *APIError
-	if err != nil && !(errors.As(err, &apiErr) && apiErr.Status == http.StatusNotFound) {
+	if err != nil && (!errors.As(err, &apiErr) || apiErr.Status != http.StatusNotFound) {
 		return "", "", err
 	}
 	var r struct {

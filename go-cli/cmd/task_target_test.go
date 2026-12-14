@@ -215,7 +215,7 @@ func TestTaskTargetSyncScopesIncrementalIDsAndChecksEqualReads(t *testing.T) {
 	home := t.TempDir()
 	setTestHome(t, home)
 	t.Cleanup(resetCommandState)
-	var changed atomic.Bool
+	var changed, refuseDetail atomic.Bool
 	var writes atomic.Int32
 	install := func(source bool) *httptest.Server {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -228,6 +228,15 @@ func TestTaskTargetSyncScopesIncrementalIDsAndChecksEqualReads(t *testing.T) {
 				fmt.Fprint(w, `{"data":{"preferred":"v3","supported":["v3"]}}`)
 			case "/api/v3/capabilities":
 				fmt.Fprintf(w, `{"data":{"principal":{"user_id":1,"target_id":"%s"}}}`, id)
+			case "/api/v3/rotators":
+				if refuseDetail.Load() {
+					fmt.Fprint(w, `{"data":[{"id":77,"name":"Test"}],"pagination":{"total":1,"limit":50,"offset":0}}`)
+				} else {
+					fmt.Fprint(w, `{"data":[]}`)
+				}
+			case "/api/v3/rotators/77":
+				w.WriteHeader(409)
+				fmt.Fprint(w, `{"message":"Task target changed"}`)
 			case "/api/v3/aff-networks":
 				if r.Header.Get("X-P202-Task-Target") != id {
 					t.Error("unbound read or write")
@@ -272,6 +281,11 @@ func TestTaskTargetSyncScopesIncrementalIDsAndChecksEqualReads(t *testing.T) {
 	if err := runSync(strings.Repeat("c", 64), "sync", "aff-networks"); err == nil {
 		t.Fatal("approved wrong equal destination")
 	}
+	refuseDetail.Store(true)
+	if err := runSync(fixtureTargetID, "sync", "rotators", "--skip-errors"); err == nil || !strings.Contains(err.Error(), "Task target changed") {
+		t.Fatalf("rotator refusal swallowed: %v", err)
+	}
+	refuseDetail.Store(false)
 	if err := runSync(fixtureTargetID, "sync", "aff-networks"); err != nil {
 		t.Fatal(err)
 	}
@@ -281,6 +295,31 @@ func TestTaskTargetSyncScopesIncrementalIDsAndChecksEqualReads(t *testing.T) {
 	}
 	if writes.Load() != 1 {
 		t.Fatalf("writes %d", writes.Load())
+	}
+}
+
+func TestTaskTargetNeverRecordsUnboundTrackerActivity(t *testing.T) {
+	home := t.TempDir()
+	setTestHome(t, home)
+	t.Cleanup(resetCommandState)
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/versions" {
+			fmt.Fprint(w, `{"data":{"preferred":"v3","supported":["v3"]}}`)
+			return
+		}
+		calls.Add(1)
+	}))
+	defer srv.Close()
+	writeTestConfigWithProfiles(t, home, "one", map[string]map[string]interface{}{"one": {"url": srv.URL, "api_key": "sample-key-123456"}})
+	pinFixture(t, srv.URL)
+	for _, args := range [][]string{{"conversion", "simulate", "--tracker", "1"}, {"tracker", "test", "1"}, {"tracker", "check"}, {"tracker", "check", "1"}} {
+		if _, _, err := executeCommand(args...); err == nil || !strings.Contains(err.Error(), "cannot verify the approved task target") {
+			t.Errorf("%v: %v", args, err)
+		}
+	}
+	if calls.Load() != 0 {
+		t.Fatal("made live request")
 	}
 }
 
