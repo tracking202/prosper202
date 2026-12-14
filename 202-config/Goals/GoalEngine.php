@@ -1508,7 +1508,8 @@ final class GoalEngine
             'source_ref' => \Prosper202\Conversion\Ledger\SourceRef::goal($o->goalId, $o->version),
             'event_name' => $event?->name,
             // A fixed campaign payout can be positive even on a free order.
-            'goal_paid_revenue' => $event?->revenueTrusted === true && ($event->revenue ?? 0) > 0,
+            'goal_paid_revenue' => $event?->revenueTrusted === true
+                && $event->revenue !== null && Amount::toUnits($event->revenue) > 0,
             'payable' => $payable,
             'payout' => Amount::fromUnits($payable ? (int) $amountUnits : ($amountUnits ?? 0)),
             'payout_defaulted' => $v['source'] === 'campaign_default',

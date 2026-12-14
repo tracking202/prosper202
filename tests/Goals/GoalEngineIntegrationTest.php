@@ -377,7 +377,8 @@ final class GoalEngineIntegrationTest extends TestCase
         $hooks = new \Prosper202\Ltv\MysqlWebhookRepository($this->conn);
         $id = $hooks->create(1, 'https://8.8.8.8/v1/test', ['*'])['webhookId'];
         try {
-            foreach ([[0, true], [null, true], [-10, true], [12, false], [12, true]] as $i => [$amount, $trusted]) {
+            $cases = [[0, true], [null, true], [-10, true], [12, false], [12, true], [0.000001, true], [0.00001, true]];
+            foreach ($cases as $i => [$amount, $trusted]) {
                 $this->click(100 + $i, 7);
                 $event = $this->event('payment-' . $i, 'purchase', self::T + 1, [], $amount, $trusted, 'order-' . $i);
                 $this->ingest(100 + $i, [$event]);
@@ -393,6 +394,7 @@ final class GoalEngineIntegrationTest extends TestCase
             }
             self::assertSame([
                 'order-0' => false, 'order-1' => false, 'order-2' => false, 'order-3' => false, 'order-4' => true,
+                'order-5' => false, 'order-6' => true,
             ], $orders);
         } finally {
             $hooks->delete(1, $id);
