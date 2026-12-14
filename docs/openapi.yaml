@@ -14028,6 +14028,8 @@ paths:
         changes made (or could not be read back): they may have been, so
         preview again before applying. Role permissions
         `access_to_setup_section` and `access_to_campaign_data`.
+        API keys covered by AI agent limits can preview. A person applies
+        the changes from Geo Confidence.
       operationId: applyDestinationGoogleAdsGeoBids
       parameters:
         - {name: id, in: path, required: true, schema: {type: integer}}

@@ -792,6 +792,8 @@ and `POST /destinations/{id}/google-ads/geo-bids` previews (`?dry_run=1`)
 and applies; in the CLI, `p202 destination campaigns <id>` and
 `p202 destination geo-bids <id> --campaign <ID> --dry-run`, then the same
 with `--plan`.
+API keys covered by AI agent limits can preview these changes. A person
+applies them from Geo Confidence.
 
 - **What is written.** A location judged `scale` or `pull` gets its
   `bid_adjustment` as the campaign's location bid adjustment; one judged

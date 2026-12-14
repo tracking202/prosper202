@@ -164,10 +164,15 @@ final class GoogleAdsGeoBidsTest extends TestCase
     public function testABidInsideAnExcludedLocationIsLeftAlone(): void
     {
         $this->g->criteria['21176'] = ['id' => '2', 'negative' => true, 'modifier' => null];
-        $plan = $this->plan('city', [self::row('Austin, Texas, US', 'Austin', 'US', 'scale', 0.25, 'Texas')]);
-        $this->assertSame(['Austin, Texas, US' => 'excluded'], self::why($plan));
-        $this->assertStringContainsString('inside Texas,United States, which the campaign excludes', $plan['left_alone'][0]['reason']);
-        $this->assertSame([], $plan['operations']);
+        foreach ([false, true] as $hasNewCriterion) {
+            if ($hasNewCriterion) {
+                $this->g->criteria['1026339'] = ['id' => '3', 'negative' => false, 'modifier' => 1.0];
+            }
+            $plan = $this->plan('city', [self::row('Austin, Texas, US', 'Austin', 'US', 'scale', 0.25, 'Texas')]);
+            $this->assertSame(['Austin, Texas, US' => 'excluded'], self::why($plan));
+            $this->assertStringContainsString('inside Texas,United States, which the campaign excludes', $plan['left_alone'][0]['reason']);
+            $this->assertSame([], $plan['operations']);
+        }
     }
 
     public function testABidStrategyGoogleDidNotNameTakesOnlyExclusions(): void

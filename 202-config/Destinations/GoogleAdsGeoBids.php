@@ -208,6 +208,11 @@ final class GoogleAdsGeoBids
                 $alone('excluded', 'The campaign excludes it, so it has no bid to change.');
                 continue;
             }
+            $excludedBy = array_values(array_filter($targets['negative'], static fn (array $t): bool => self::within($t['place'], $place)));
+            if ($excludedBy !== []) {
+                $alone('excluded', 'It lies inside ' . $excludedBy[0]['place']['canonical'] . ', which the campaign excludes, so it has no bid to change.');
+                continue;
+            }
             if ($own !== null) {
                 $now = $own['modifier'];
                 if ($now !== null && abs($now - $modifier) < 0.005) {
@@ -218,11 +223,6 @@ final class GoogleAdsGeoBids
                 $changes[] = ['location' => $row['location'], 'class' => $row['class'], 'action' => 'set_bid', 'google_location' => $google,
                     'from' => $now === null ? null : round($now - 1.0, 4), 'to' => round($modifier - 1.0, 4), 'via' => null];
                 $operations[] = ['update' => ['resourceName' => $own['resource'], 'bidModifier' => $modifier], 'updateMask' => 'bidModifier'];
-                continue;
-            }
-            $excludedBy = array_values(array_filter($targets['negative'], static fn (array $t): bool => self::within($t['place'], $place)));
-            if ($excludedBy !== []) {
-                $alone('excluded', 'It lies inside ' . $excludedBy[0]['place']['canonical'] . ', which the campaign excludes, so it has no bid to change.');
                 continue;
             }
             $container = self::container($targets['positive'], $place);

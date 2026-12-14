@@ -208,6 +208,13 @@ final class AgentGuardGate
         $policy = $guard['policy'];
         $nowMs = ($this->clock)();
         $res = $this->decide($accountId, $guard, $call, $nowMs);
+        if ($call['tool'] === RouteTool::GOOGLE_ADS_GEO_BIDS && $res['decision'] !== 'deny') {
+            // The generic route check sees no recomputed location changes, and
+            // this route cannot stage the batch for approval.
+            $res['decision'] = 'ask';
+            $res['reasons'] = [['code' => 'geo_bids_require_approval',
+                'text' => 'A person must apply the Google Ads location changes from the Geo Confidence report.']];
+        }
         $store = new GuardStore(new Connection($this->db));
         $agent = $this->caller()['label'];
         $enforce = $res['mode'] === 'enforce';

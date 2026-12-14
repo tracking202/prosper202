@@ -7,10 +7,15 @@ namespace Tests\Destinations;
 use Api\V3\Controllers\DestinationsController;
 use Api\V3\Controllers\ReportsController;
 use Api\V3\Exception\ConflictException;
+use Api\V3\Exception\GuardRefusedException;
 use Api\V3\Exception\NotFoundException;
 use Api\V3\Exception\ValidationException;
+use Api\V3\Support\AgentGuardGate;
 use Api\V3\Support\ReportFilter;
 use PHPUnit\Framework\TestCase;
+use Prosper202\AgentGuard\GuardStore;
+use Prosper202\AgentGuard\Policy;
+use Prosper202\AgentGuard\RouteTool;
 use Prosper202\Database\Connection;
 use Prosper202\Destinations\DestinationStore;
 use Prosper202\Destinations\GoogleAdsDestination;
@@ -178,6 +183,42 @@ final class GoogleAdsGeoBidsIntegrationTest extends TestCase
         $after = $this->api()->googleAdsGeoBids($id, ['campaign_id' => FakeGoogleAds::CAMPAIGN, 'report' => $this->report(), 'plan' => $preview['plan']], true)['data'];
         self::assertSame([], $after['changes']);
         self::assertFalse($after['plan_matches']);
+    }
+
+    public function testCoveredKeysNeedAPersonEvenWithAnAllowRuleAndMatchingPreview(): void
+    {
+        $this->google->criteria['21137'] = ['id' => '2', 'negative' => false, 'modifier' => 1.0];
+        $id = $this->destination();
+        $path = '/destinations/' . $id . '/google-ads/geo-bids';
+        $request = ['campaign_id' => FakeGoogleAds::CAMPAIGN, 'report' => $this->report()];
+        $policy = Policy::starting('USD');
+        $policy['mode'] = 'enforce';
+        $policy['tools'][RouteTool::GOOGLE_ADS_GEO_BIDS] = ['kind' => 'other', 'action' => 'allow'];
+        (new GuardStore(new Connection(self::$db)))->save(1, true, 'api_keys', $policy, 'test owner', time());
+
+        $preview = $this->api()->googleAdsGeoBids($id, $request, true)['data'];
+        $byLocation = array_column($preview['changes'], null, 'location');
+        self::assertGreaterThan(1, count($byLocation));
+        self::assertGreaterThan(0.15, $byLocation['California, United States']['to']);
+        $request['plan'] = $preview['plan'];
+        self::assertSame([], $this->google->writes());
+
+        $guarded = AgentGuardGate::forRequest(self::$db, 'test-fixture-key', 1, false);
+        try {
+            $guarded->check(1, 'POST', $path, 'destinations', AgentGuardGate::DIRECT, false, $request);
+            self::fail('a covered key was allowed to apply location bids');
+        } catch (GuardRefusedException $e) {
+            self::assertSame('ask', $e->getDetails()['decision']);
+            self::assertSame(RouteTool::GOOGLE_ADS_GEO_BIDS, $e->getDetails()['tool']);
+            self::assertSame('geo_bids_require_approval', $e->getDetails()['reasons'][0]['code']);
+        }
+        self::assertSame([], $this->google->writes());
+
+        $person = AgentGuardGate::forRequest(self::$db, '', 1, true);
+        self::assertNull($person->check(1, 'POST', $path, 'destinations', AgentGuardGate::DIRECT, false, $request));
+        $applied = $this->api()->googleAdsGeoBids($id, $request, false)['data'];
+        self::assertSame($preview['changes'], $applied['applied']);
+        self::assertCount(1, $this->google->writes());
     }
 
     public function testNoSourceAndConflictingTrafficSourceFiltersAreRefused(): void
