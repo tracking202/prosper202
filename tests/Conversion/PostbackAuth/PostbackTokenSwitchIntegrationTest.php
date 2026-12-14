@@ -319,6 +319,9 @@ final class PostbackTokenSwitchIntegrationTest extends TestCase
         // A subsequent prune of an older timestamp cannot move the watermark back.
         self::retained('token', $from, 1, $backed);
         self::assertSame(1, $log->prune());
+        if (!$backed) {
+            self::assertSame(['conversions' => 0, 'complete' => false], $log->unmatched(self::A, $firstRequired, $firstRequired + 1));
+        }
 
         $held = self::store()->requirement(self::A, $from);
         self::assertSame(PostbackAuthMode::OFF, $held->mode);
@@ -510,18 +513,25 @@ final class PostbackTokenSwitchIntegrationTest extends TestCase
         $entry = new \Prosper202\InboundLog\Entry('gpb', 'GET', 200, 'duplicate', '', self::A, null, null, null, [], '');
         self::assertFalse($log->append($entry, $cutoff));
         self::assertFalse($log->append($entry, $cutoff - 2));
+        self::recorded('signed', $due - 120, 1);
 
         $held = self::store()->requirement(self::A, $due);
         self::assertSame(PostbackAuthMode::OFF, $held->mode);
         self::assertTrue($held->switchHeld($due));
         self::assertSame('off', self::storedMode());
         self::assertSame([$due, null], self::schedule(self::A));
+        $readiness = new PostbackAuthReadiness(new Connection(self::$db));
+        $report = $readiness->forAccount(self::A, $due);
+        self::assertSame(1, $report['signed']);
+        self::assertNull($report['safe_to_require_token']);
+        self::assertNull($report['safe_to_require_signature']);
 
         $later = $due + PostbackAuthStore::RECHECK_SECONDS;
         $switched = self::store()->requirement(self::A, $later);
         self::assertSame(PostbackAuthMode::TOKEN, $switched->mode);
         self::assertSame($later, $switched->switchedAt());
         self::assertSame('token', self::storedMode());
+        self::assertTrue($readiness->forAccount(self::A, $later)['safe_to_require_token']);
     }
 
     public function testDueSwitchReadsNewEvidenceOutsideTheCallersSnapshot(): void

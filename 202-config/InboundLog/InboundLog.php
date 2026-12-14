@@ -129,11 +129,9 @@ final class InboundLog
      * The account's conversions refused for naming no click
      * (UNMATCHED_OUTCOMES) received from $from to $to, both included (null:
      * unbounded), and whether that count is every one of them. The log keeps
-     * KEEP_REFUSED unbacked rows and writes at most UNBACKED_PER_MINUTE a
-     * minute, and neither leaves a trace of what it did not keep, so
-     * `complete` is false wherever either could have dropped one in the
-     * window: the bucket has been pruned to a row inside it, or 60 unbacked
-     * rows fell within one minute of it. The count is then a floor.
+     * KEEP_REFUSED unbacked rows and caps the rate at UNBACKED_PER_MINUTE.
+     * `complete` is false when recorded omissions or the retained rows
+     * show that the window may be incomplete. The count is then a floor.
      *
      * @return array{conversions: int, complete: bool}
      */
@@ -178,13 +176,41 @@ final class InboundLog
         int $to,
         ?int $evidenceFrom
     ): bool {
-        $lookbackStart = self::unbackedLookbackStart($from);
         // Prunes in the second provenance was enabled may have used the old writer.
-        if ($evidenceFrom === null || $evidenceFrom >= $lookbackStart) {
+        if ($evidenceFrom === null || $evidenceFrom >= self::unbackedLookbackStart($from)) {
             return false;
         }
+
+        return self::hasAuthenticationLogCoverage($conn, $userId, $from, $to, current: true);
+    }
+
+    /** Check the same evidence for an advisory without locking rows used by writers. */
+    public static function completeForAuthReadiness(Connection $conn, int $userId, int $from, int $to): bool
+    {
+        try {
+            $stmt = $conn->prepareWrite('SELECT switch_evidence_from FROM ' . TableRegistry::POSTBACK_AUTH
+                . " WHERE user_id = ? AND auth_mode = 'off' AND token_required_from IS NOT NULL");
+        } catch (\Throwable $e) {
+            if (self::coverageSchemaUnavailable($e)) {
+                return false;
+            }
+            throw $e;
+        }
+        $conn->bind($stmt, 'i', [$userId]);
+        $schedule = $conn->fetchOne($stmt);
+        if ($schedule !== null
+            && ($schedule['switch_evidence_from'] === null || (int) $schedule['switch_evidence_from'] >= self::unbackedLookbackStart($from))) {
+            return false;
+        }
+
+        return self::hasAuthenticationLogCoverage($conn, $userId, $from, $to, current: false);
+    }
+
+    private static function hasAuthenticationLogCoverage(Connection $conn, int $userId, int $from, int $to, bool $current): bool
+    {
+        $lookbackStart = self::unbackedLookbackStart($from);
         $checkCap = false;
-        foreach (self::retentionBuckets($conn, $userId, current: true) as $bucket) {
+        foreach (self::retentionBuckets($conn, $userId, $current) as $bucket) {
             $backed = (int) $bucket['accepted'] === 1;
             // The unbacked bucket must also retain rows needed to decide
             // whether the cap could have hidden evidence at the start.
@@ -203,23 +229,17 @@ final class InboundLog
             $lookbackStart,
             $to,
             self::UNBACKED_WINDOW_SECONDS - 1,
-            current: true
+            $current
         )) {
             return false;
         }
 
         // Match the pruner's lock order: inbound rows, then removal evidence.
-        try {
-            $stmt = $conn->prepareWrite('SELECT accepted, removed_through, capped_through FROM ' . TableRegistry::INBOUND_LOG_PRUNE
-                . ' WHERE user_id = ? LOCK IN SHARE MODE');
-        } catch (\Throwable $e) {
-            if (self::coverageSchemaUnavailable($e)) {
-                return false;
-            }
-            throw $e;
+        $evidence = self::coverageWatermarks($conn, $userId, $current);
+        if ($evidence === null) {
+            return false;
         }
-        $conn->bind($stmt, 'i', [$userId]);
-        foreach ($conn->fetchAll($stmt) as $bucket) {
+        foreach ($evidence as $bucket) {
             $fromForBucket = (int) $bucket['accepted'] === 1 ? $from : $lookbackStart;
             if ((int) $bucket['removed_through'] >= $fromForBucket) {
                 return false;
@@ -230,6 +250,23 @@ final class InboundLog
         }
 
         return true;
+    }
+
+    /** @return list<array<string, mixed>>|null Null while the installation has no coverage schema. */
+    private static function coverageWatermarks(Connection $conn, int $userId, bool $current = false): ?array
+    {
+        try {
+            $stmt = $conn->prepareWrite('SELECT accepted, removed_through, capped_through FROM ' . TableRegistry::INBOUND_LOG_PRUNE
+                . ' WHERE user_id = ?' . ($current ? ' LOCK IN SHARE MODE' : ''));
+        } catch (\Throwable $e) {
+            if (self::coverageSchemaUnavailable($e)) {
+                return null;
+            }
+            throw $e;
+        }
+        $conn->bind($stmt, 'i', [$userId]);
+
+        return $conn->fetchAll($stmt);
     }
 
     /** @return list<array<string, mixed>> */
@@ -265,6 +302,16 @@ final class InboundLog
     /** Whether neither the prune nor the per-minute cap can have dropped an unbacked row from $from to $to. */
     private function keptEveryUnbacked(Connection $conn, int $userId, ?int $from, ?int $to): bool
     {
+        foreach (self::coverageWatermarks($conn, $userId) ?? [] as $evidence) {
+            // An omission can precede the latest recorded one, even when
+            // the latest lies beyond this report's end.
+            $removed = (int) $evidence['removed_through'];
+            if ((int) $evidence['accepted'] === 0
+                && (($removed > 0 && $removed >= ($from ?? 0))
+                    || ($evidence['capped_through'] !== null && (int) $evidence['capped_through'] >= ($from ?? 0)))) {
+                return false;
+            }
+        }
         $bucket = $conn->prepareRead(
             'SELECT COUNT(*) AS n, MIN(received_at) AS oldest FROM ' . TableRegistry::INBOUND_LOG
             . ' WHERE user_id = ? AND accepted = 0'

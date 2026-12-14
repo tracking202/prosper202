@@ -132,8 +132,8 @@ final class PostbackAuthReadiness
 
         $total = array_sum($counts);
         $without = $counts['none'] + $counts['invalid'];
-        // Nothing seen, or something seen whose credentials were not read: not known, so not "safe".
-        $known = $total > 0 && $counts[''] === 0;
+        $known = $total > 0 && $counts[''] === 0 && $without === 0
+            && InboundLog::completeForAuthReadiness($this->conn, $userId, $since, $now);
 
         return [
             'window_days' => self::WINDOW_DAYS,

@@ -101,7 +101,7 @@ function p202_postback_auth_switched_notice(int $switchedAt, int $refused, int $
  * $switchAt is when the token is due, if a date is set; $held says the date
  * has passed and the switch waits for senders to carry the token.
  *
- * @param array{requests: int, unread: int, without_credentials: int, since: int, covers_since: int}|null $ready
+ * @param array{requests: int, unread: int, without_credentials: int, since: int, covers_since: int, safe_to_require_token: bool|null}|null $ready
  */
 function p202_postback_auth_off_notice(PostbackAuthMode $mode, ?array $ready, string $base, ?int $switchAt = null, bool $held = false): string
 {
@@ -135,6 +135,9 @@ function p202_postback_auth_off_notice(PostbackAuthMode $mode, ?array $ready, st
             $count = 'None that arrived ' . $window . ' is known to have come without it, but for '
                 . number_format($ready['unread']) . ' of ' . number_format($requests)
                 . ' what they carried was not read.';
+        } elseif ($ready['safe_to_require_token'] !== true) {
+            $state = 'unknown';
+            $count = 'The Inbound Log cannot confirm what every sender carried in the last ' . $days . ' days.';
         } else {
             $state = 'yes';
             $count = ($requests === 1 ? 'The one that arrived ' : 'All ' . number_format($requests) . ' that arrived ')

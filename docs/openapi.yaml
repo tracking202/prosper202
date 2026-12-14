@@ -22062,9 +22062,10 @@ paths:
         that does not verify (`without_credentials`), the token alone
         (`token_only`) or a signature (`signed`). Ask it before PUT
         /conversions/postback-auth with `token` or `signed`:
-        `safe_to_require_token` is true only when every request seen carried
-        the token or a signature, false when one did not, and null when none
-        arrived or what one carried was not read (`unread`). `senders` lists
+        `safe_to_require_token` is true only when coverage is complete and every
+        request carried the token or a signature. It is false when a recorded
+        request did not, and null when coverage is incomplete, none arrived, or
+        what one carried was not read (`unread`). `senders` lists
         the ones a stricter mode would refuse, by endpoint and campaign, most
         requests first: the campaign a request recorded on, or for one that
         recorded nothing the campaign its URL names (`acip`) or its click's;

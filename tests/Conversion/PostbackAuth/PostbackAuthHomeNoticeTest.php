@@ -23,11 +23,12 @@ final class PostbackAuthHomeNoticeTest extends TestCase
         require_once dirname(__DIR__, 3) . '/202-config/functions-postback-auth-ui.php';
     }
 
-    /** @return array{requests: int, unread: int, without_credentials: int, since: int, covers_since: int} */
-    private static function ready(int $requests, int $without, int $unread = 0, ?int $coversSince = null): array
+    /** @return array{requests: int, unread: int, without_credentials: int, since: int, covers_since: int, safe_to_require_token: bool|null} */
+    private static function ready(int $requests, int $without, int $unread = 0, ?int $coversSince = null, bool $complete = true): array
     {
         return ['requests' => $requests, 'unread' => $unread, 'without_credentials' => $without,
-            'since' => self::SINCE, 'covers_since' => $coversSince ?? self::SINCE];
+            'since' => self::SINCE, 'covers_since' => $coversSince ?? self::SINCE,
+            'safe_to_require_token' => $without > 0 ? false : ($complete && $unread === 0 && $requests > 0 ? true : null)];
     }
 
     public function testAStricterModeShowsNothingWhateverArrived(): void
@@ -75,6 +76,7 @@ final class PostbackAuthHomeNoticeTest extends TestCase
         $cases = [
             'nothing arrived' => [self::ready(0, 0), 'No postback or pixel has arrived in the last 7 days'],
             'some unread' => [self::ready(9, 0, 2), 'for 2 of 9 what they carried was not read'],
+            'known incomplete coverage' => [self::ready(9, 0, complete: false), 'cannot confirm what every sender carried'],
             'readiness unreadable' => [null, 'could not be counted just now'],
         ];
         foreach ($cases as $case => [$ready, $says]) {
@@ -166,7 +168,7 @@ final class PostbackAuthHomeNoticeTest extends TestCase
     }
 
     /**
-     * @param array{requests: int, unread: int, without_credentials: int, since: int, covers_since: int}|null $ready
+     * @param array{requests: int, unread: int, without_credentials: int, since: int, covers_since: int, safe_to_require_token: bool|null}|null $ready
      * @return array{state: string, text: string, href: string, link: string}
      */
     private function notice(?array $ready, ?int $switchAt = null): array

@@ -1094,11 +1094,13 @@ template_top('API Integrations');
 							<p class="text-danger">This could not be checked just now, so it is not known who a stricter setting would refuse. Reload the page before changing the setting.</p>
 						<?php } elseif ($pbReady['requests'] === 0) { ?>
 							<p class="text-secondary" data-postback-ready="unknown">No postback or pixel has arrived in that time, so there is nothing to judge a stricter setting by.</p>
-						<?php } elseif ($pbWithout === 0 && $pbReady['unread'] === 0) { ?>
+						<?php } elseif ($pbReady['safe_to_require_token'] === true) { ?>
 							<p data-postback-ready="yes"><span class="p202-pill p202-pill--good">Safe to require the token</span>
 								All <?php echo $e(number_format($pbReady['requests'])); ?> carried your token or a signature.</p>
-						<?php } elseif ($pbWithout === 0) { ?>
+						<?php } elseif ($pbWithout === 0 && $pbReady['unread'] > 0) { ?>
 							<p class="text-secondary" data-postback-ready="unknown">None is known to have come without your token, and for <?php echo $e(number_format($pbReady['unread'])); ?> of <?php echo $e(number_format($pbReady['requests'])); ?> what they carried was not read. Look again once newer ones have arrived.</p>
+						<?php } elseif ($pbWithout === 0) { ?>
+							<p class="text-secondary" data-postback-ready="unknown">The Inbound Log cannot confirm what every sender carried during this period.</p>
 						<?php } else { ?>
 							<p data-postback-ready="no"><span class="p202-pill p202-pill--warn"><?php echo $pbOff ? 'Not yet safe to require the token' : 'Being refused'; ?></span>
 								<?php echo $e(number_format($pbWithout)); ?> of <?php echo $e(number_format($pbReady['requests'])); ?> came without your token or a signature that verifies.
