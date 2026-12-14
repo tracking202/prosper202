@@ -15,6 +15,7 @@
 
 declare(strict_types=1);
 
+use Api\V3\Controllers\ReportsController;
 use Api\V3\Exception\HttpException;
 use Api\V3\Exception\ValidationException;
 use Api\V3\Support\BidReport;
@@ -75,6 +76,7 @@ try {
 
 $campaignError = '';
 $campaignId = null;
+$campaignPicked = null;
 if (isset($_GET['aff_campaign_id']) && $_GET['aff_campaign_id'] !== '') {
     $campaignId = PostedId::read($_GET['aff_campaign_id']);
     if ($campaignId === null || !isset($campaigns[$campaignId])) {
@@ -83,6 +85,24 @@ if (isset($_GET['aff_campaign_id']) && $_GET['aff_campaign_id'] !== '') {
     }
 } elseif (count($campaigns) === 1) {
     $campaignId = (int) array_key_first($campaigns);
+} elseif ($campaigns !== [] && $_SERVER['REQUEST_METHOD'] !== 'POST') {
+    // None picked: the campaign that spent the most in the range (or, with
+    // no cost recorded, had the most clicks), so the page opens on an answer.
+    try {
+        $topReports = new ReportsController($db, $accountId);
+        $topWindow = ['time_from' => (string) (int) $time['from'], 'time_to' => (string) (int) $time['to'],
+            'breakdown' => 'campaign', 'sort_dir' => 'DESC', 'limit' => '1'];
+        foreach (['total_cost', 'total_clicks'] as $topSort) {
+            $top = $topReports->breakdown($topWindow + ['sort' => $topSort])['data'][0] ?? null;
+            if ($top !== null && (float) $top[$topSort] > 0 && isset($campaigns[(int) $top['id']])) {
+                $campaignId = (int) $top['id'];
+                $campaignPicked = $topSort;
+                break;
+            }
+        }
+    } catch (\Throwable $failure) {
+        error_log('Analyze target bids: the top campaign could not be read: ' . $failure->getMessage());
+    }
 }
 
 $query = static function (array $extra = []) use ($window, &$campaignId): string {
@@ -229,7 +249,10 @@ $labels = [
     'model' => ['Revenue model', 'Orders: a sale, with repeat orders. Subscription: a monthly price, with churn.'],
     'order_value' => ['Order value', 'What a sale brings in, or a subscription\'s monthly price.'],
     'gross_margin_pct' => ['Gross margin %', 'What is left of a sale after the cost of goods.'],
-    'conv_rate_pct' => ['Conversion rate %', 'Clicks that become a lead or a sale.'],
+    'conv_rate_pct' => [
+        'Conversion rate %',
+        'Clicks that become a lead or a sale. Measured, it is taken low while few sales stand behind it.',
+    ],
     'keep_profit_pct' => [
         'Profit to keep %', 'The share of a customer\'s profit not spent on ads. The most to bid keeps none.',
     ],
@@ -237,14 +260,17 @@ $labels = [
     'repeat_orders_per_year' => ['Repeat orders a year', 'Orders a customer places after the first, each year.'],
     'horizon_months' => ['Months to count', 'How far ahead a customer\'s revenue counts, 1 to 60.'],
     'payment_fees_pct' => ['Payment fees %', 'The processor\'s cut of each sale.'],
-    'refund_rate_pct' => ['Refund rate %', 'Share of first-sale value refunded.'],
+    'refund_rate_pct' => [
+        'Refund rate %', 'Share of first-sale value refunded. A refunded customer buys nothing after.',
+    ],
     'fixed_cost_per_customer' => [
         'Cost per customer', 'What each new customer costs besides the ads: onboarding, a sample, a call.',
     ],
     'close_rate_pct' => ['Close rate %', 'Leads that become customers. 100 when a lead is the sale.'],
     'platforms' => [
         'Ad platforms',
-        'One per line: name, CTR %, and relative conversion % (100 is the same). Put names with commas in double quotes. Use [] for no platforms or leave blank for defaults.',
+        'One per line: name, your CTR % there, and relative conversion % (100 is the same).'
+            . ' Put names with commas in double quotes. None are assumed: leave blank or use [] for none.',
     ],
 ];
 $common = ['model', 'order_value', 'gross_margin_pct', 'conv_rate_pct', 'keep_profit_pct'];
@@ -288,14 +314,9 @@ $field = static function (string $name) use ($labels, $form, $formErrors, $inUse
         }
         $control .= '</select>';
     } elseif ($name === 'platforms') {
-        $shown = ($report['platforms_source'] ?? '') === 'default'
-            ? implode("\n", array_map(
-                static fn (array $p): string => $p['name'] . ', ' . $p['ctr_pct'] . ', ' . $p['converts_pct'],
-                BidReport::DEFAULT_PLATFORMS
-            ))
-            : '';
+        // The format, not figures: a CTR here is yours to measure.
         $control = '<textarea class="form-control' . $invalid . '" id="' . $id . '" name="platforms" rows="5"'
-            . ($shown !== '' ? ' placeholder="' . $e($shown) . '"' : '') . '>' . $e($value) . '</textarea>';
+            . ' placeholder="name, CTR %, converts %">' . $e($value) . '</textarea>';
     } else {
         $control = '<input type="text" inputmode="decimal" class="form-control' . $invalid . '" id="' . $id . '"'
             . ' name="' . $e($name) . '" value="' . $e($value) . '"'
@@ -312,6 +333,7 @@ $verdicts = [
     'above_target' => ['p202-pill--warn', 'Above target, under the most'],
     'over_max' => ['p202-pill--bad', 'Over the most to bid'],
     'no_leads' => ['', 'No leads yet'],
+    'too_few_sales' => ['', 'Too few sales to judge'],
     'no_cost' => ['', 'No cost recorded'],
 ];
 $pill = static function (string $verdict) use ($verdicts, $e): string {
@@ -384,8 +406,12 @@ template_top('Target Bids');
         'name' => 'aff_campaign_id', 'label' => 'Campaign', 'type' => 'select', 'any' => 'Pick a campaign',
         'options' => $campaigns, 'value' => $campaignId === null ? '' : (string) $campaignId, 'error' => $campaignError,
     ]],
-    'note' => 'Conversion rate, order value and refunds are measured over this range;'
-        . ' repeat orders and churn over all of the campaign\'s customers.'
+    'note' => ($campaignPicked !== null
+            ? 'Showing the campaign with the most ' . ($campaignPicked === 'total_cost' ? 'spend' : 'clicks')
+                . ' in this range; pick another above. '
+            : '')
+        . 'Conversion rate, order value and refunds are measured over this range;'
+        . ' repeat orders over all of the campaign\'s customers, churn over its last 90 days.'
         . ' The range is shared with your other reports.',
 ]); ?>
 
@@ -466,6 +492,11 @@ template_top('Target Bids');
                 <span class="p202-panel__sub">the click-through rate turns a cost per click
                     into a cost per 1,000 views</span>
             </div>
+            <?php if ($report['platforms'] === []) { ?>
+                <div class="p202-panel__body"><p class="mb-0">No ad platforms given. Add each one's
+                    click-through rate under Advanced, Ad platforms, below, to see the most to pay per
+                    1,000 views there.</p></div>
+            <?php } else { ?>
             <div class="p202-table-wrap">
                 <table class="table table-hover p202-table" id="bids-platforms">
                     <thead><tr><th>Platform</th><th class="num">CTR</th><th class="num">Converts</th>
@@ -484,18 +515,20 @@ template_top('Target Bids');
                     </tbody>
                 </table>
             </div>
+            <?php } ?>
         </div>
 
         <?php if ($report['traffic_sources'] !== []) { ?>
             <div class="p202-panel mb-4">
                 <div class="p202-panel__head"><h3 class="p202-panel__title">By traffic source</h3>
-                    <span class="p202-panel__sub">each source's own conversion rate,
-                        priced at this customer's value</span>
+                    <span class="p202-panel__sub">each source's conversion rate, weighed with the
+                        campaign's and taken low while few sales stand behind it; judged from 10 sales</span>
                 </div>
                 <div class="p202-table-wrap">
                     <table class="table table-hover p202-table" id="bids-sources">
                         <thead><tr><th>Traffic source</th><th class="num">Clicks</th><th class="num">Leads</th>
-                            <th class="num">Conv. rate</th><th class="num">CPC now</th><th class="num">Target CPC</th>
+                            <th class="num">Conv. rate</th><th class="num">Rate used</th><th class="num">CPC now</th>
+                            <th class="num">Target CPC</th>
                             <th class="num">Most CPC</th><th>Where it stands</th></tr></thead>
                         <tbody>
                         <?php foreach ($report['traffic_sources'] as $s) { ?>
@@ -503,6 +536,7 @@ template_top('Target Bids');
                                 <td class="num"><?php echo number_format($s['clicks']); ?></td>
                                 <td class="num"><?php echo number_format($s['leads']); ?></td>
                                 <td class="num"><?php echo $e($pct($s['conv_rate_pct'])); ?></td>
+                                <td class="num"><?php echo $e($pct($s['conv_rate_used_pct'])); ?></td>
                                 <td class="num"><?php echo $e($money($s['avg_cpc'])); ?></td>
                                 <td class="num"><?php echo $e($money($s['target_cpc'])); ?></td>
                                 <td class="num"><?php echo $e($money($s['max_cpc'])); ?></td>

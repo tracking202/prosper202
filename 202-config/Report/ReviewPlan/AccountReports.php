@@ -33,4 +33,10 @@ final class AccountReports implements ReportReader
     {
         return $this->reports->summary($params);
     }
+
+    #[\Override]
+    public function lateSales(array $params): array
+    {
+        return $this->reports->lateSales($params);
+    }
 }

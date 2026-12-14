@@ -166,14 +166,18 @@ subscription's prior billing status until its effective time. If an older
 cancellation lacks that status, the report returns `422` while it is pending.
 
 - **Cost per paying customer** (`cac`): the source's `total_cost` in the
-  window, as `GET /reports/breakdown` states it, over the new customers first
-  seen in the window whose first click (at its latest visit) came through
-  that source and who have paid: revenue a refund has not taken back, or an
+  window, as `GET /reports/breakdown` states it, over the new customers
+  acquired in the window whose first click (at its latest visit) came through
+  that source and who have paid. A customer is acquired when that click was
+  made, the time its spend is counted at, or when first seen if that came
+  first or there is no click. Paid means revenue a refund has not taken back, or an
   active or past-due subscription that bills. Sign-ups who never pay are left
   out (`new_identified` counts everyone identified); customers still on a
   trial are counted apart (`new_on_trial`) and widen the low end of the
   range, since some will pay. The window is `period` (default `last90`) or
-  `time_from`/`time_to`, never both (`422`).
+  `time_from`/`time_to`, never both (`422`). Analyze › Payback opens on the
+  reports' shared range, or on the last 90 days when that range is shorter
+  than 28 days and was not picked on the page, and says so.
 - **Revenue per account** (`measured.arpa`): billing subscriptions' MRR in the
   account's currency over the paying customers today. Customers who have
   stayed for years have already expanded, and the model grows a new
@@ -220,7 +224,12 @@ cancellation lacks that status, the report returns `422` while it is pending.
   or `account` with none of its own).
 - **Likely ranges** (80%): `cac_low`/`cac_high`, `payback_low`/`payback_high`
   and `ltv_cac_low`/`ltv_cac_high` come from how many customers the cost is
-  over and how many cancellations the churn rests on, the two combined.
+  over and the churn's counts, the two combined. Churn's range is the 10th to
+  90th percentile of Gamma(`churn_events`, `churn_exposure`): the
+  cancellations and billing months it rests on, half a cancellation added,
+  and for a source at most 60 months of the rest of the account's, so a
+  source never counts its own history twice. A row with `low` confidence is
+  marked on Analyze › Payback.
   `confidence` is `high` when the high end is at most 1.6 times the low,
   `medium` to 3 times, `low` beyond.
 - **Verdict**: `scale` (LTV:CAC at least 3 even at the low end, paid back
@@ -236,7 +245,8 @@ cancellation lacks that status, the report returns `422` while it is pending.
   `saved`); with none saved it is a `422` naming the field.
 - `other_spend` (spend no click carries: salaries, tools) moves the account's
   `blended` figure; `horizon_months` (12–240, default 60) is how far ahead
-  lifetime value counts gross profit. Each is a plain decimal: `80`,
+  lifetime value counts gross profit. That profit is not discounted to today
+  (`settings.ltv_basis` is `undiscounted`). Each is a plain decimal: `80`,
   `12000.5`; `80%`, `1e3` and `-5` are `422`s naming the field.
 
 Each row also answers `payback_months` (`null` when it does not pay back in
@@ -436,19 +446,62 @@ tool `ltv_cohort_curves` is offered by the hosted connector too.
   past due, the end of the paid period for one that was canceled or paused.
   A yearly subscriber is active through the year paid for. Trials do not
   count. A merged customer is read through the one it was merged into.
+- **Customers refunded in full** (refunds and chargebacks equal to every
+  payment, in each currency they paid in) are left out of the cohorts and
+  of revenue, and counted in `total.refunded_customers`: a sale taken back
+  whole was not a customer staying.
+- **Maturing months.** A customer without a subscription who pays every
+  three months looks gone in the two months after each payment. Counting
+  those months as churn would cut recent cohorts short and make newer
+  cohorts look worse than older ones. So the report reads how far apart
+  customers' payments fall and counts active customers only through
+  `window.settled_through`, `window.maturing_months` months before the last
+  complete month: the fewest months that leave at most about 5% of active
+  customer-months uncounted. Revenue is still read to the last complete
+  month. With monthly payers or subscribers it is 0.
 - **The curve** is a shifted-beta-geometric fit over every cohort (each
   customer has a monthly chance of leaving; the chances vary across
   customers), extended to 36 months. Each cohort's own curve is pulled
   toward the account's, so a cohort with a month or two of history leans on
-  the others. A range, `low` to `high`, is the 10th to 90th percentile of
-  draws from the fit's own uncertainty, so a young account gets a wide one;
-  the draws are seeded, so the same data gives the same answer.
-- **Lifetime value** is months active times revenue per active
-  customer-month over the last 12 complete months, times `gross_margin_pct`
-  (100 when left out, so it is revenue), discounted by
-  `discount_rate_pct` a year (0–50, default 0). Revenue is the account
-  currency's events, refunds and chargebacks subtracting; events in another
-  currency are counted in `other_currency_events`, not added.
+  the others. Its band, `low` to `high` in `total.curve`, is the 10th to
+  90th percentile of refits on cohorts drawn again: it allows for which
+  cohorts there happened to be, not for the curve's shape being wrong.
+- **Lifetime value** is what each cohort was paid in each month of its age
+  (revenue is known in full once a month is over), a younger cohort's months
+  still to come carried forward by how revenue grew, month of age by month
+  of age, in the cohorts that have reached them; past the oldest cohort it
+  follows a decay fitted to revenue per starting customer. It is discounted
+  by `discount_rate_pct` a year (0–50, default 0). Without
+  `gross_margin_pct` no margin is assumed and the value is revenue, not
+  profit (`settings.value_basis` is `revenue`); with it, the value is gross
+  profit (`gross_profit`). Revenue is the account currency's events, refunds
+  and chargebacks subtracting; events in another currency are counted in
+  `other_currency_events`, not added. `revenue_first_month` and
+  `revenue_per_active_month` are given to read; the value is not worked out
+  from them.
+- **Months active** are read the same way from the customers counted
+  active, through `total.months_active_settled_through`: since each cohort's
+  last counted month is carried into every month after it, they stop where
+  at most about 1% of active customer-months can be missed, earlier than
+  retention's 5%.
+- **The ranges** (`low` to `high` on months active and lifetime value) are
+  meant to hold the true value 9 times in 10 (`total.range_level`). They
+  come from 200 seeded redraws of each cohort's customers, each carried
+  forward again, so the same data gives the same answer, and where months
+  are past the oldest cohort they also take in a decay that stops
+  flattening. Simulated with two years of cohorts in three kinds of
+  account, the value was within 2% of the truth on average and the range
+  held it 89 to 97% of the time at 12, 24 and 36 months. The figure this
+  replaced (months active times one revenue rate) read up to 12.5% high at
+  36 months, and its range held the truth as rarely as 0 times in 100.
+- **What they do not allow for.** The value assumes newer cohorts go on as
+  older ones did at the same age. Where a third of the customers joined
+  leaving faster, it read 3% high at 12 months and 11% high at 36, and the
+  range missed: a change for newer customers (a price, an offer, a source)
+  shows in the newer cohorts' rows and in `trend` before it shows here.
+  Months active read short while an account is young and its customers go
+  months between payments (10% short at 12 months with eight months of
+  cohorts), and with fewer months the range is wide.
 - **A deleted conversion** was never a payment: its sale and the entry that
   took it back are both left out, so it neither makes a customer nor moves
   a month's revenue. A sale a revival posted again counts from the revival.
@@ -464,9 +517,10 @@ tool `ltv_cohort_curves` is offered by the hosted connector too.
 A value off its list or range, or a number written any other way (`80abc`,
 `1e2`, `80%`), is a `422` naming the parameter; nothing is read.
 
-A cohort row carries `customers`, `months_observed`, `active` and
-`retention` per month since the first payment (month 0 first), `revenue`
-per month, `revenue_per_customer`, `few_customers`, `projected_retention`
+A cohort row carries `customers`, `months_observed`, `months_maturing`
+(the last of those months not counted yet), `active` and `retention` per
+month since the first payment through `settled_through` (month 0 first),
+`revenue` per month, `revenue_per_customer`, `few_customers`, `projected_retention`
 (months 1, 3, 6, 12, 24 and 36), `months_active` and `ltv` (each `{months,
 expected, low, high}` for 12, 24 and 36 months; `ltv` is `null` with no
 revenue to price a month by). A cohort of fewer than 30 customers
@@ -475,25 +529,35 @@ projections `null`: what it did is shown, and a curve fitted to a handful
 of customers would say more about the handful than about the cohort. A
 source row carries `customers`, `cohorts`, `few_customers` (`true` under 30
 customers: its own curve is mostly the account's), its
-`revenue_per_active_month` and the same three projections.
+`revenue_first_month` and `revenue_per_active_month` and the same three
+projections.
 
 `total` is the whole account whatever `by` is: `customers`, `cohorts`,
-`revenue_per_active_month`, `other_currency_events`, `curve` (per month:
+`maturing_months`, `settled_through`, `refunded_customers`,
+`revenue_first_month`, `revenue_per_active_month`, `other_currency_events`, `curve` (per month:
 `observed` retention across the cohorts that reached it, how many did,
 `fitted`, `low`, `high`), `months_active`, `ltv`, `spread` (the lowest and
 highest cohort among those with three or more months and 30 or more
 customers, when at least three have), `recent` (the three newest of those),
 and `trend`: whether newer
 cohorts keep customers better, worse or the same (`direction` `better`,
-`worse` or `flat`), compared at `month`: month 3 when five or more cohorts
-reached it, else month 1, or a month up to 6 where the change is clear. It
-is `flat` unless the change across cohorts is at least twice its standard
-error. Only cohorts of 30 or more customers are compared, and `trend` is
+`worse` or `flat`), compared at one `month` chosen before the result is
+seen: month 3 when five or more cohorts reached it, else month 1. No other
+month is tried after a `flat` answer, since trying several and keeping the
+clearest finds a change between identical cohorts far more often. The test
+is a random-effects regression of that month's retention on cohort month
+(each cohort weighted by its binomial variance plus the spread between
+cohorts), on Student's t with cohorts less 2 `degrees_of_freedom`; it is
+`better` or `worse` when the two-sided `p_value` is below 0.05. In seeded
+simulations of identical cohorts, with and without seasonal swings, it
+said `better` or `worse` in at most 5% of runs; the price is that a small
+real change over few cohorts often reads `flat`. Only cohorts of 30 or more
+customers are compared, and `trend` is
 `null` until four of them reach month 1; when more cohorts than that have
 reached it but too few have 30 customers, `problems` says so. `older_cohorts` and
 `newer_cohorts` list the cohorts of the oldest and newest third it compares,
 and `older_retention` and `newer_retention` are theirs. `problems` says why a part is missing: no first payment in
-the window, every cohort only in its first month, no revenue in the
+the window, every cohort only in its first month or still maturing, no revenue in the
 account's currency (months active come without a lifetime value), or too
 few customers to compare newer cohorts with older ones. The
 answer also echoes `by`, `currency`, `window` (the first and last cohort and
@@ -501,7 +565,7 @@ the unix range read) and `settings`.
 
 ```bash
 p202 ltv curves                                   # by cohort, 24 months
-p202 ltv curves --gross-margin-pct 80 --months 36
+p202 ltv curves --gross-margin-pct 80 --months 36   # gross profit, not revenue
 p202 ltv curves --by campaign --limit 20
 ```
 
@@ -843,13 +907,18 @@ hours), `clicks_since_last_conversion`, `usual_clicks_per_converting_hour`,
 `refused_last_hour`, `usual_refused_per_hour`, `baseline_hours`,
 `top_refusals` (a JSON object of the hour's most frequent refusal outcomes
 and their counts) and `inbound_log_kept_per_account`.
-`click_ids_missing` is about the account too, and adds `recent_hours`,
-`baseline_hours` and `sources`: a JSON list with one object per traffic
+`click_ids_missing` is about the account too, and adds `recent_hours` (6,
+the most recent hours tested), `baseline_days` (7, the days before compared
+at the same hours) and `sources`: a JSON list with one object per traffic
 source and ad platform whose click IDs stopped, carrying `ppc_network_id`,
 `traffic_source`, `platform`, `click_ids` (the parameters that platform
-adds), `clicks`, `clicks_with_id`, `share_with_id` and
-`usual_share_with_id` (shares from 0 to 1). See [Money-loss
-alerts](../features/money-loss-alerts.md).
+adds), `hours` (the last hours the drop was found in), `clicks` and
+`clicks_with_id` (in those hours), `share_with_id` and `usual_share_with_id`
+(shares from 0 to 1; the usual one is the median of the days before at the
+same hours), `p_value` (the exact binomial chance of so few clicks with the
+ID at half the usual share) and `since` (the Unix time of the hour the
+incident opened). It is sent once per incident, not once a day. See
+[Money-loss alerts](../features/money-loss-alerts.md).
 
 `subscription.changed` carries `{subscription_id, customer_id, action}`:
 `upsert`, `renewal`, `cancel` or `refund` for a write through the API, and

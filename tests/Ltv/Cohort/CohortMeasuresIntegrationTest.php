@@ -411,9 +411,14 @@ final class CohortMeasuresIntegrationTest extends TestCase
         $answer = $controller->curves(['months' => '6'], $now);
 
         self::assertSame('USD', $answer['currency']);
+        // Customer 1 paid in three months running and nobody else paid twice
+        // without a subscription: every month is settled.
         self::assertSame(['months' => 6, 'first_cohort' => '2026-06', 'last_cohort' => '2026-11',
-            'observed_through' => '2026-11', 'time_from' => self::local('2026-06-01'),
-            'time_to' => self::local('2026-12-01') - 1], $answer['window']);
+            'observed_through' => '2026-11', 'settled_through' => '2026-11', 'maturing_months' => 0,
+            'time_from' => self::local('2026-06-01'), 'time_to' => self::local('2026-12-01') - 1], $answer['window']);
+        self::assertNull($answer['settings']['gross_margin_pct']);
+        self::assertSame('revenue', $answer['settings']['value_basis']);
+        self::assertSame(0, $answer['total']['refunded_customers']);
         self::assertSame(['2026-07', '2026-08'], array_column($answer['data'], 'cohort'));
         $july = $answer['data'][0];
         self::assertSame([3, 3, 3, 2, 1], $july['active']);
@@ -422,9 +427,17 @@ final class CohortMeasuresIntegrationTest extends TestCase
         self::assertSame([1, 0, 0, 0], $answer['data'][1]['active']);
         self::assertSame(4, $answer['total']['customers']);
         self::assertSame(1, $answer['total']['other_currency_events']);
-        // Revenue per active customer-month over the last 12 complete months:
-        // 435 over 3 + 3 + 3 + 2 + 1 + 1 = 13 customer-months.
-        self::assertSame(round(435 / 13, 2), $answer['total']['revenue_per_active_month']);
+        // Over the last 12 complete months: first months 190 + 25 over the
+        // 3 + 1 customers who started; later months 70 + 90 + 30 + 30 over
+        // 3 + 3 + 2 + 1 customer-months.
+        self::assertSame(round(215 / 4, 2), $answer['total']['revenue_first_month']);
+        self::assertSame(round(220 / 9, 2), $answer['total']['revenue_per_active_month']);
+        $withMargin = $controller->curves(['months' => '6', 'gross_margin_pct' => '80'], $now);
+        self::assertSame('gross_profit', $withMargin['settings']['value_basis']);
+        self::assertSame(80.0, $withMargin['settings']['gross_margin_pct']);
+        foreach ($withMargin['total']['ltv'] as $i => $ltv) {
+            self::assertEqualsWithDelta($answer['total']['ltv'][$i]['expected'] * 0.8, $ltv['expected'], 0.02);
+        }
         self::assertNotEmpty($answer['total']['curve']);
         self::assertSame(1.0, $answer['total']['curve'][0]['fitted']);
         self::assertSame([12, 24, 36], array_column($answer['total']['ltv'], 'months'));
@@ -583,5 +596,125 @@ final class CohortMeasuresIntegrationTest extends TestCase
         $past = $controller->curves(['months' => '6', 'by' => 'ppc_network', 'offset' => '2'], $now);
         self::assertSame([], $past['data']);
         self::assertSame($whole['total'], $past['total']);
+    }
+
+    public function testACustomerRefundedInFullIsLeftOutAndCounted(): void
+    {
+        // 40: paid 50 and was refunded 50: left out.
+        // 41: paid 50 twice, 50 refunded: kept, active through the second.
+        // 42: paid 50 USD (refunded) and 30 EUR (kept): kept.
+        // 43: paid 50 and a chargeback took back 50.00001: left out.
+        $this->exec("INSERT INTO 202_customers (customer_id, user_id, primary_ref, first_seen_time,
+                last_activity_time, created_at, updated_at) VALUES
+            (40, 1, 'c40', 0, 0, 0, 0), (41, 1, 'c41', 0, 0, 0, 0), (42, 1, 'c42', 0, 0, 0, 0),
+            (43, 1, 'c43', 0, 0, 0, 0)");
+        $events = [
+            [50, 40, 'purchase', '50', 'USD', '2026-09-10 12:00'],
+            [51, 40, 'refund', '-50', 'USD', '2026-09-20 12:00'],
+            [52, 41, 'purchase', '50', 'USD', '2026-09-10 12:00'],
+            [53, 41, 'renewal', '50', 'USD', '2026-10-10 12:00'],
+            [54, 41, 'refund', '-50', 'USD', '2026-10-12 12:00'],
+            [55, 42, 'purchase', '50', 'USD', '2026-09-10 12:00'],
+            [56, 42, 'refund', '-50', 'USD', '2026-09-11 12:00'],
+            [57, 42, 'one_time', '30', 'EUR', '2026-09-12 12:00'],
+            [58, 43, 'purchase', '50', 'USD', '2026-09-10 12:00'],
+            [59, 43, 'chargeback', '-50.00001', 'USD', '2026-11-10 12:00'],
+        ];
+        $rows = [];
+        foreach ($events as [$id, $customer, $type, $amount, $currency, $when]) {
+            $at = self::utc($when);
+            $rows[] = sprintf("(%d, 1, %d, '%s', %s, '%s', %d, 'api', %d)", $id, $customer, $type, $amount, $currency, $at, $at);
+        }
+        $this->exec('INSERT INTO 202_revenue_events (event_id, user_id, customer_id, event_type, amount, currency,
+                occurred_at, source, created_at) VALUES ' . implode(', ', $rows));
+
+        $measures = new CohortMeasures(new Connection(self::$db));
+        $now = self::utc('2026-12-15 12:00');
+        [$from, $to] = [self::local('2026-06-01'), self::local('2026-12-01')];
+        $september = array_values(array_filter(
+            $measures->customers(1, null, self::ZONE, $from, $to, $now),
+            static fn (array $r): bool => $r['cohort'] === self::key('2026-09')
+        ));
+        $row = static fn (string $last): array => ['id' => null, 'name' => null, 'cohort' => self::key('2026-09'),
+            'last' => self::key($last), 'customers' => 1];
+        self::assertSame(self::sorted([$row('2026-09'), $row('2026-10')]), self::sorted($september));
+        self::assertSame(['refunded' => 2, 'customers' => 6, 'without_subscription' => 4], $measures->makeup(1, $from, $to, $now));
+        self::assertSame(0, $measures->makeup(1, self::local('2026-10-01'), $to, $now)['refunded']);
+
+        // Their refunds are not in the revenue either; 41's is.
+        $revenue = array_values(array_filter(
+            $measures->revenue(1, null, 'USD', self::ZONE, $from, $to, $now),
+            static fn (array $r): bool => $r['cohort'] === self::key('2026-09')
+        ));
+        $byMonth = array_column($revenue, 'revenue', 'month');
+        self::assertSame(50.0, $byMonth[self::key('2026-09')]);
+        self::assertSame(0.0, $byMonth[self::key('2026-10')]);
+        self::assertArrayNotHasKey(self::key('2026-11'), $byMonth, '43\'s chargeback is not counted');
+
+        $answer = (new CohortCurvesController(self::$db, 1))->curves(['months' => '6'], $now);
+        self::assertSame(2, $answer['total']['refunded_customers']);
+        self::assertSame(6, $answer['total']['customers']);
+    }
+
+    public function testMonthsWhereCustomersMayStillPayAgainAreMaturing(): void
+    {
+        // 60 and 61 pay every three months with no subscription; 62 pays
+        // every four months under a subscription, which says nothing about
+        // when it leaves; 63 is merged into 60; 64's second payment was taken
+        // back by a deleted conversion.
+        $this->exec("INSERT INTO 202_customers (customer_id, user_id, merged_into_customer_id, primary_ref,
+                first_seen_time, last_activity_time, created_at, updated_at) VALUES
+            (60, 1, NULL, 'c60', 0, 0, 0, 0), (61, 1, NULL, 'c61', 0, 0, 0, 0), (62, 1, NULL, 'c62', 0, 0, 0, 0),
+            (63, 1, 60, 'c63', 0, 0, 0, 0), (64, 1, NULL, 'c64', 0, 0, 0, 0)");
+        $t = self::utc('2026-01-01 12:00');
+        $this->exec("INSERT INTO 202_subscriptions (subscription_id, user_id, customer_id, external_sub_id, currency,
+                billing_interval, billing_interval_count, status, mrr, started_at, current_period_start,
+                current_period_end, canceled_at, created_at, updated_at) VALUES
+            (9, 1, 62, 's9', 'USD', 'month', 4, 'active', 10, $t, $t, $t, NULL, $t, $t)");
+        $events = [];
+        $id = 70;
+        foreach ([60 => ['2026-01', '2026-04', '2026-07', '2026-10'], 61 => ['2026-02', '2026-05', '2026-08'],
+            62 => ['2026-01', '2026-05', '2026-09'], 63 => ['2026-01', '2026-12'], 64 => ['2026-03', '2026-04']]
+            as $customer => $months) {
+            foreach ($months as $i => $month) {
+                $at = self::utc($month . '-15 12:00');
+                $conv = $customer === 64 && $i === 1 ? '777' : 'NULL';
+                $events[] = sprintf("(%d, 1, %d, 'purchase', 20, 'USD', %d, 'api', %s, %d)", $id++, $customer, $at, $conv, $at);
+            }
+        }
+        $events[] = sprintf("(%d, 1, 64, 'adjustment', -20, 'USD', %d, 'api', NULL, %d)", $id, self::utc('2026-05-01'),
+            self::utc('2026-05-01'));
+        $this->exec('INSERT INTO 202_revenue_events (event_id, user_id, customer_id, event_type, amount, currency,
+                occurred_at, source, conv_id, created_at) VALUES ' . implode(', ', $events));
+        $this->exec("UPDATE 202_revenue_events SET idempotency_key = 'void:conv:777' WHERE event_id = $id");
+
+        $measures = new CohortMeasures(new Connection(self::$db));
+        $now = self::utc('2026-12-15 12:00');
+        // Seeded customer 1 paid in three months running (two gaps of 1);
+        // 60 and 61 five gaps of 3; 62, 63 and 64 none.
+        self::assertSame([1 => 2, 3 => 5], self::ksorted($measures->paymentGaps(1, self::ZONE, self::local('2026-12-01'), $now)));
+        // A customer who paid in July and pays again in October reads as gone
+        // in August unless October is in: two months held back. With one,
+        // 5 of the 17 customer-months the gaps cover would read as churn.
+        $answer = (new CohortCurvesController(self::$db, 1))->curves(['months' => '6'], $now);
+        self::assertSame(2, $answer['window']['maturing_months']);
+        self::assertSame('2026-09', $answer['window']['settled_through']);
+        self::assertSame('2026-09', $answer['total']['settled_through']);
+        $july = $answer['data'][array_search('2026-07', array_column($answer['data'], 'cohort'), true)];
+        self::assertSame(4, $july['months_observed']);
+        self::assertSame(2, $july['months_maturing']);
+        self::assertCount(3, $july['active'], 'retention runs through September; October and November are maturing');
+        self::assertCount(5, $july['revenue'], 'revenue runs through November');
+    }
+
+    /**
+     * @param array<int, int> $a
+     * @return array<int, int>
+     */
+    private static function ksorted(array $a): array
+    {
+        ksort($a);
+
+        return $a;
     }
 }

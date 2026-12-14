@@ -169,7 +169,7 @@ final class WasteMemoryBoundIntegrationTest extends TestCase
         $c1 = self::wasteInAChild('c1');
         self::assertTrue($c1['truncated']);
         $exclusions = array_column($c1['fixes']['google']['lists'], 'text', 'title')['Placement exclusion list'] ?? '';
-        self::assertSame(implode("\n", self::LOSERS), $exclusions, 'no fallback: the losers are cut');
+        self::assertSame(self::lines(implode("\n", self::LOSERS)), self::lines($exclusions), 'no fallback: the losers are cut');
         self::assertNull($c1['fixes']['google']['note']);
 
         foreach (['keyword', 'utm_term'] as $breakdown) {
@@ -177,8 +177,8 @@ final class WasteMemoryBoundIntegrationTest extends TestCase
             self::assertTrue($cut['truncated'], $breakdown);
             self::assertSame([], $cut['word_drains'], $breakdown);
             self::assertSame(
-                self::EXACT,
-                self::exactList($cut),
+                self::lines(self::EXACT),
+                self::lines(self::exactList($cut)),
                 "$breakdown: the twin past the cut spares the first loser, and only it"
             );
         }
@@ -196,8 +196,8 @@ final class WasteMemoryBoundIntegrationTest extends TestCase
                     "$breakdown: the twin's words are no phrase negative, and the rest of the losers' are"
                 );
                 self::assertSame(
-                    self::EXACT,
-                    self::exactList($whole),
+                    self::lines(self::EXACT),
+                    self::lines(self::exactList($whole)),
                     $breakdown
                 );
             }
@@ -207,6 +207,23 @@ final class WasteMemoryBoundIntegrationTest extends TestCase
     }
 
     /** @param array<string, mixed> $answer */
+    /**
+     * A list's lines in sorted order: rows of like figures are judged by
+     * different folds' priors, so the order they are listed in is not asked.
+     *
+     * @return ?list<string>
+     */
+    private static function lines(?string $text): ?array
+    {
+        if ($text === null) {
+            return null;
+        }
+        $lines = explode("\n", $text);
+        sort($lines);
+
+        return $lines;
+    }
+
     private static function exactList(array $answer): ?string
     {
         $lists = array_column($answer['fixes']['google']['lists'], 'text', 'title');
