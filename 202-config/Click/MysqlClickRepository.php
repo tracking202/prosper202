@@ -1207,7 +1207,8 @@ final class MysqlClickRepository implements ClickRepositoryInterface
             return;
         }
         try {
-            $this->write(
+            $this->recordIfClickExists(
+                $click,
                 'INSERT INTO 202_clicks_filter_reason (click_id, filter_reason, entry_id) VALUES (?, ?, ?)',
                 'isi',
                 [$click->clickId, $click->clickFilterReason, $click->clickFilterEntryId]
@@ -1272,7 +1273,8 @@ final class MysqlClickRepository implements ClickRepositoryInterface
             return;
         }
         try {
-            $this->write(
+            $this->recordIfClickExists(
+                $click,
                 'INSERT INTO 202_clicks_publisher (click_id, publisher_user_id, tracker_id_public) VALUES (?, ?, ?)',
                 'iii',
                 [$click->clickId, $click->publisherUserId, $click->publisherTrackerPublicId]
@@ -1281,6 +1283,19 @@ final class MysqlClickRepository implements ClickRepositoryInterface
             error_log('Prosper202 publisher credit: click ' . $click->clickId . '\'s publisher (user '
                 . $click->publisherUserId . ') was not recorded: ' . $e->getMessage());
         }
+    }
+
+    /** @param list<mixed> $values */
+    private function recordIfClickExists(ClickRecord $click, string $sql, string $types, array $values): void
+    {
+        // Serialize late side rows with deletion, even at READ COMMITTED
+        // when a missing credit or reason does not take a gap lock.
+        $ledger = new MysqlConversionLedger($this->conn);
+        $ledger->clickTransaction($click->clickId, $click->userId, function (?array $locked) use ($sql, $types, $values): void {
+            if ($locked !== null) {
+                $this->write($sql, $types, $values);
+            }
+        });
     }
 
     /**

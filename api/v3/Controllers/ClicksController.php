@@ -231,14 +231,14 @@ class ClicksController
      * The account's clicks the Visitors page's filters select: the WHERE
      * GET /clicks counts and lists by, and the joins its count needs. POST
      * /clicks/delete selects by the same rule, so what it deletes is what
-     * the list shows for the same filters. With $countWindow, `window`
+     * the list shows for the same filters. With $forDeletion, `window`
      * counts the conditions the window added and `narrowing` those the
      * other filters added (a filter of 0 adds none); without, both are 0.
      *
      * @param array<string, mixed> $params
      * @return array{where: list<string>, binds: list<mixed>, types: string, joins: string, window: int, narrowing: int}
      */
-    private function selection(array $params, bool $countWindow = false): array
+    private function selection(array $params, bool $forDeletion = false): array
     {
         $where = ['c.user_id = ?'];
         $binds = [$this->userId];
@@ -248,10 +248,21 @@ class ClicksController
         $windowWhere = [];
         $windowBinds = [];
         $windowTypes = '';
-        if ($countWindow) {
+        if ($forDeletion) {
             ReportFilter::apply(array_intersect_key($params, array_flip(ReportFilter::WINDOW)), $timezone, $windowWhere, $windowBinds, $windowTypes, self::FILTER_COLUMNS);
         }
-        ReportFilter::apply($params, $timezone, $where, $binds, $types, self::FILTER_COLUMNS);
+        // A deletion rechecks the joined credit with the outer locking read.
+        // A nested membership query could still read the ledger's earlier snapshot.
+        $joinPublisher = $forDeletion && ($params['publisher_id'] ?? '') !== '';
+        ReportFilter::apply(
+            $params,
+            $timezone,
+            $where,
+            $binds,
+            $types,
+            self::FILTER_COLUMNS,
+            $joinPublisher ? 'credit.publisher_user_id' : null
+        );
 
         foreach (['click_lead', 'click_bot'] as $flag) {
             if (array_key_exists($flag, $params)) {
@@ -288,9 +299,11 @@ class ClicksController
             'where' => $where,
             'binds' => $binds,
             'types' => $types,
-            'joins' => self::FILTER_JOINS . (array_key_exists('filter_reason', $params) ? self::REASON_JOIN : ''),
+            'joins' => self::FILTER_JOINS
+                . (array_key_exists('filter_reason', $params) ? self::REASON_JOIN : '')
+                . ($joinPublisher ? ' LEFT JOIN 202_clicks_publisher credit ON credit.click_id = c.click_id' : ''),
             'window' => count($windowWhere),
-            'narrowing' => $countWindow ? count($where) - 1 - count($windowWhere) : 0,
+            'narrowing' => $forDeletion ? count($where) - 1 - count($windowWhere) : 0,
         ];
     }
 

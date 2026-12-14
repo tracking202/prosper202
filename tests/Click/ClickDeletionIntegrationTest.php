@@ -13,7 +13,9 @@ use Prosper202\Click\ClickDeletion;
 use Prosper202\Click\ClickDeletionConflict;
 use Prosper202\Click\ClickDeletionRefused;
 use Prosper202\Click\ClickRetention;
+use Prosper202\Click\ClickRecord;
 use Prosper202\Click\LatestVisit;
+use Prosper202\Click\MysqlClickRepository;
 use Prosper202\Conversion\Ledger\MatchMethod;
 use Prosper202\Conversion\MysqlConversionRepository;
 use Prosper202\Database\Connection;
@@ -384,13 +386,7 @@ final class ClickDeletionIntegrationTest extends TestCase
                 return parent::prepare($query);
             }
         };
-        $requestDb->real_connect(
-            (string) getenv('P202_TEST_DB_HOST'),
-            (string) (getenv('P202_TEST_DB_USER') ?: 'root'),
-            (string) (getenv('P202_TEST_DB_PASS') ?: ''),
-            (string) (getenv('P202_TEST_DB_NAME') ?: 'prosper202'),
-            (int) (getenv('P202_TEST_DB_PORT') ?: 3306)
-        );
+        $this->connectRequestDb($requestDb);
         $requestDb->beforeLockedPreview = static fn () => self::fixture('DELETE FROM 202_clicks WHERE click_id = 100 AND user_id = 1');
         try {
             (new ClicksController($requestDb, 1))->delete(['click_ids' => [100]], true);
@@ -489,6 +485,121 @@ final class ClickDeletionIntegrationTest extends TestCase
         self::assertSame([], self::rowsOf(100));
         self::assertNotSame([], self::rowsOf(102));
         self::assertNotSame([], self::rowsOf(103));
+    }
+
+    /** @return iterable<string, array{int, int}> */
+    public static function publisherDriftPositions(): iterable
+    {
+        yield 'before any commit' => [1, 100];
+        yield 'after a committed prefix' => [2, 102];
+    }
+
+    /** @dataProvider publisherDriftPositions */
+    public function testPublisherFilterUsesCurrentCreditForMixedSelection(int $at, int $driftId): void
+    {
+        foreach ([100, 102, 103] as $id) {
+            self::click($id, 7);
+        }
+        $credited = $at === 1 ? 102 : 100;
+        self::fixture("INSERT INTO 202_clicks_publisher (click_id, publisher_user_id) VALUES ($credited, 7)");
+        $requestDb = new class extends \mysqli {
+            public ?\Closure $lateCredit = null;
+            public int $rechecksBeforeCredit = 0;
+
+            public function prepare(string $query): \mysqli_stmt|false
+            {
+                if ($this->lateCredit !== null && str_starts_with($query, 'SELECT 1 FROM 202_clicks c ')
+                    && str_ends_with($query, 'LIMIT 1 LOCK IN SHARE MODE') && --$this->rechecksBeforeCredit === 0
+                ) {
+                    ($this->lateCredit)();
+                    $this->lateCredit = null;
+                }
+
+                return parent::prepare($query);
+            }
+        };
+        $this->connectRequestDb($requestDb);
+        $requestDb->query('SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+        $requestDb->rechecksBeforeCredit = $at;
+        // A second scratch connection delivers a late legacy credit after
+        // the deletion transaction's first snapshot read. New writers take
+        // the click lock, so this fixture exercises compatibility with a
+        // writer that started under the previous code during an upgrade.
+        $requestDb->lateCredit = static fn () => self::fixture(
+            "INSERT INTO 202_clicks_publisher (click_id, publisher_user_id) VALUES ($driftId, 8)"
+        );
+        $api = new ClicksController($requestDb, 1);
+        $filter = ['time_from' => self::T - 10, 'time_to' => self::T + 10, 'publisher_id' => 'none,7'];
+        try {
+            $preview = $api->delete(['filter' => $filter], true)['data'];
+            self::assertSame([100, 102, 103], array_column($preview['clicks'], 'click_id'));
+            $api->delete(['filter' => $filter, 'expect_clicks' => $preview['matching'],
+                'through_click_id' => $preview['through_click_id'], 'selection_hash' => $preview['selection_hash']], false);
+            self::fail('a click with changed publisher credit was deleted');
+        } catch (ConflictException $e) {
+            self::assertSame(1, $at);
+            self::assertSame(['click_ids' => [$driftId]], $e->getDetails());
+        } catch (WriteCommittedException $e) {
+            self::assertSame(2, $at);
+            self::assertInstanceOf(ClickDeletionConflict::class, $e->getPrevious()?->getPrevious());
+            self::assertSame(['clicks_deleted' => 1, 'remaining_click_ids' => ['102', '103']], $e->getDetails());
+        } finally {
+            $requestDb->close();
+        }
+        self::assertSame(1, self::n("SELECT COUNT(*) FROM 202_clicks_publisher WHERE click_id = $driftId AND publisher_user_id = 8"));
+        self::assertSame($at === 1 ? 3 : 2, self::n('SELECT COUNT(*) FROM 202_clicks WHERE user_id = 1'));
+        self::assertSame(1, self::n('SELECT COUNT(*) FROM 202_clicks WHERE click_id = 103'));
+    }
+
+    public function testCommittedClickMetadataDoesNotRecreateRowsAfterDeletion(): void
+    {
+        $requestDb = new class extends \mysqli {
+            public ?\Closure $afterClickCommit = null;
+
+            public function commit(int $flags = 0, ?string $name = null): bool
+            {
+                $committed = parent::commit($flags, $name);
+                if ($committed && $this->afterClickCommit !== null) {
+                    $after = $this->afterClickCommit;
+                    $this->afterClickCommit = null;
+                    $after();
+                }
+
+                return $committed;
+            }
+        };
+        $this->connectRequestDb($requestDb);
+        $requestDb->query('SET SESSION TRANSACTION ISOLATION LEVEL READ COMMITTED');
+        $requestDb->afterClickCommit = static function (): void {
+            $result = self::deletion()->delete(1, [100]);
+            self::assertSame(1, $result['clicks_deleted']);
+        };
+        try {
+            (new MysqlClickRepository(new Connection($requestDb)))->recordClick(new ClickRecord(
+                clickId: 100,
+                userId: 1,
+                clickTime: self::T,
+                affCampaignId: 7,
+                clickFiltered: 1,
+                clickFilterReason: 'repeat_visit',
+                publisherUserId: 7
+            ));
+        } finally {
+            $requestDb->close();
+        }
+        self::assertSame(0, self::n('SELECT COUNT(*) FROM 202_clicks_publisher WHERE click_id = 100'));
+        self::assertSame(0, self::n('SELECT COUNT(*) FROM 202_clicks_filter_reason WHERE click_id = 100'));
+    }
+
+    private function connectRequestDb(\mysqli $db): void
+    {
+        $db->real_connect(
+            (string) getenv('P202_TEST_DB_HOST'),
+            (string) (getenv('P202_TEST_DB_USER') ?: 'root'),
+            (string) (getenv('P202_TEST_DB_PASS') ?: ''),
+            (string) (getenv('P202_TEST_DB_NAME') ?: 'prosper202'),
+            (int) (getenv('P202_TEST_DB_PORT') ?: 3306)
+        );
     }
 
     /** @return iterable<string, array{bool}> */
