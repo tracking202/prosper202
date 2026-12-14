@@ -89,6 +89,9 @@ final class MatchMethodUpgradeIntegrationTest extends TestCase
         if (in_array('reversal_cap', array_column(self::columns('202_conversion_logs'), 'COLUMN_NAME'), true)) {
             self::q('ALTER TABLE 202_conversion_logs DROP COLUMN reversal_cap');
         }
+        if (in_array('reversal_requested', array_column(self::columns('202_conversion_logs'), 'COLUMN_NAME'), true)) {
+            self::q('ALTER TABLE 202_conversion_logs DROP COLUMN reversal_requested');
+        }
         self::q('DELETE FROM 202_version');
         self::row('202_version', ['version' => '1.9.78']);
     }
@@ -138,6 +141,7 @@ final class MatchMethodUpgradeIntegrationTest extends TestCase
         self::assertSame('unknown', (string) self::$db->query('SELECT match_method FROM 202_goal_events')->fetch_row()[0]);
         self::assertSame('0', (string) self::$db->query('SELECT explicit_zero_payout FROM 202_conversion_logs')->fetch_row()[0]);
         self::assertNull(self::$db->query('SELECT reversal_cap FROM 202_conversion_logs')->fetch_row()[0]);
+        self::assertNull(self::$db->query('SELECT reversal_requested FROM 202_conversion_logs')->fetch_row()[0]);
         self::assertStringNotContainsString('Prosper202 upgrade', $err, 'a rung that converged logs nothing');
 
         // A second run finds nothing to do.

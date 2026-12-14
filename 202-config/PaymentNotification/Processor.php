@@ -372,7 +372,7 @@ final class Processor
         // one keyed only by its body cannot be told from that body rendered
         // again, so it stays the sale's one reversal (T4PZ).
         $partial = $provider->source() === ConversionSource::SHOPIFY
-            || (($ownId || $exact) && ReversalCap::columnPresent(new Connection($this->db)));
+            || (($ownId || $exact) && ReversalCap::columnsPresent(new Connection($this->db)));
         $bodyKey = $request->heldKeys['body'] ?? self::bodyFingerprint($request->fields);
         $body = $exact ? ($request->heldKeys['notification'] ?? $provider->fingerprint($request)) : $bodyKey;
         $reference = $ownId ? (string) $n->transactionId : 'body:' . $body;
@@ -940,15 +940,16 @@ final class Processor
      * How much a reversal on file took back and how much the sale it
      * reverses holds, both as positive units, and whether it was deleted.
      *
-     * @return array{deleted: bool, reversed: int, sale: int, cap: int|null}
+     * @return array{deleted: bool, reversed: int, sale: int, cap: int|null, requested: int|null}
      */
     private function storedReversal(int $conversionId, int $owner): array
     {
         $conn = new Connection($this->db);
         // The duplicate was found on the primary, so read the same database.
-        $cap = ReversalCap::columnPresent($conn) ? 'r.reversal_cap' : 'NULL';
+        $refundAmounts = ReversalCap::columnsPresent($conn) ? 'r.reversal_cap, r.reversal_requested'
+            : 'NULL AS reversal_cap, NULL AS reversal_requested';
         $stmt = $conn->prepareWrite(
-            'SELECT r.click_payout AS reversed, r.deleted, s.click_payout AS sale, ' . $cap . ' AS reversal_cap'
+            'SELECT r.click_payout AS reversed, r.deleted, s.click_payout AS sale, ' . $refundAmounts
             . ' FROM 202_conversion_logs r'
             . ' JOIN 202_conversion_logs s ON s.conv_id = r.reverses_conv_id AND s.user_id = r.user_id'
             . ' WHERE r.conv_id = ? AND r.user_id = ? LIMIT 1'
@@ -968,6 +969,7 @@ final class Processor
             'reversed' => abs(Amount::toUnits((string) $row['reversed'])),
             'sale' => $sale,
             'cap' => $row['reversal_cap'] === null ? null : Amount::toUnits((string) $row['reversal_cap']),
+            'requested' => $row['reversal_requested'] === null ? null : Amount::toUnits((string) $row['reversal_requested']),
         ];
     }
 
@@ -980,10 +982,10 @@ final class Processor
     ): ?string {
         $stored = $this->storedReversal($reversalId, $owner);
         $stated = $n->amount === null ? $stored['sale'] : min(abs(Amount::toUnits($n->amount)), $stored['sale']);
-        // Before partial PayKickstart refunds, the full sale was the cap.
-        $cap = $stored['cap'] ?? $stored['sale'];
+        // Older PayKickstart refunds used the whole sale as their cap.
+        $original = $stored['requested'] ?? $stored['reversed'];
 
-        return $stored['deleted'] && min($stated, $cap) !== $stored['reversed']
+        return $stored['deleted'] && $stated !== $original
             ? 'replacement:' . $fingerprint . ':' . $stated
             : null;
     }
@@ -992,7 +994,7 @@ final class Processor
      * What a recorded reversal took back, as its answer says it: the amount
      * stated, or the cap the writer applied naming both.
      *
-     * @param array{deleted: bool, reversed: int, sale: int, cap: int|null} $stored
+     * @param array{deleted: bool, reversed: int, sale: int, cap: int|null, requested: int|null} $stored
      */
     private function reversedBy(Notification $n, array $stored): string
     {

@@ -127,6 +127,7 @@ final class ConversionTables
                 `consent_withheld` tinyint(1) unsigned NOT NULL DEFAULT '0',
                 `explicit_zero_payout` tinyint(1) unsigned NOT NULL DEFAULT '0',
                 `reversal_cap` decimal(11,5) DEFAULT NULL,
+                `reversal_requested` decimal(11,5) DEFAULT NULL,
                 PRIMARY KEY (`conv_id`),
                 UNIQUE KEY `uniq_click_dedupe` (`click_id`,`dedupe_key`),
                 KEY `click_transaction` (`click_id`,`transaction_id`),

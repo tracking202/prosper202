@@ -399,6 +399,16 @@ final class PayKickstartIpnIntegrationTest extends TestCase
             [['47.00000', '0'], ['-20.00000', '1'], ['-27.00000', '1']],
             array_map(static fn (array $r): array => [$r['click_payout'], $r['deleted']], self::conversions())
         );
+
+        $replacement = ['amount' => '35'] + $later;
+        self::assertOutcome(OutcomeKind::REVERSED, 200, $this->post($replacement, self::KEY_1));
+        $rerendered = ['amount' => '35.00', 'buyer_email' => 'changed@example.com'] + $replacement;
+        self::assertOutcome(OutcomeKind::DUPLICATE, 200, $this->post($rerendered, self::KEY_2));
+        self::assertOutcome(OutcomeKind::DUPLICATE, 200, $this->post($later, self::KEY_1));
+        self::assertSame(
+            [['47.00000', '0'], ['-20.00000', '1'], ['-27.00000', '1'], ['-35.00000', '0']],
+            array_map(static fn (array $r): array => [$r['click_payout'], $r['deleted']], self::conversions())
+        );
     }
 
     public function testAFullRefundAfterAPartialOneTakesBackWhatIsStillCredited(): void

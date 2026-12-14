@@ -522,7 +522,7 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
         $shopifyPartial = $reverses !== null && !$reversesCarried
             && $source === ConversionSource::SHOPIFY && ($reverses['source'] ?? null) === ConversionSource::SHOPIFY->value;
         $partial = $reverses !== null && !$reversesCarried && !$shopifyPartial
-            && !empty($data['reverses_partially']) && ReversalCap::columnPresent($this->conn);
+            && !empty($data['reverses_partially']) && ReversalCap::columnsPresent($this->conn);
         if ($reverses !== null && !$shopifyPartial && !$partial) {
             // The carried value stands for every sale before the ledger: each
             // transaction id is taken back from it once.
@@ -572,6 +572,7 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
 
         $money = [];
         $reversalCap = null;
+        $reversalRequested = null;
         if ($reverses !== null && $reversesCarried) {
             // Capped under the lock, so concurrent refunds cannot take back more than is left.
             $left = $this->carriedLeft($reverses, $userId);
@@ -592,7 +593,7 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
                 throw new ReversalException('Nothing remains of this sale to refund.', ReversalException::CONFLICT);
             }
             $amountUnits = -min(abs($explicitPayout ?? $left), $left);
-            if (ReversalCap::columnPresent($this->conn)) {
+            if (ReversalCap::columnsPresent($this->conn)) {
                 $reversalCap = $left;
             }
             // A refund is in its sale's currency, as every reversal is.
@@ -605,6 +606,7 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
                 $explicitPayout = $saleUnits;
             }
             if ($partial) {
+                $reversalRequested = min(abs($explicitPayout ?? $saleUnits), $saleUnits);
                 // Read under the click's lock, so two refunds of one sale cannot both take its last credit.
                 $left = $this->creditedOf($reverses, $userId);
                 if ($left <= 0) {
@@ -736,9 +738,13 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
             array_push($values, $rowCurrency, $statedUnits !== null ? Amount::fromUnits($statedUnits) : null, $statedCurrency, $rowBasis);
         }
         if ($reversalCap !== null) {
-            $columns[] = 'reversal_cap';
-            $types .= 's';
-            $values[] = Amount::fromUnits($reversalCap);
+            array_push($columns, 'reversal_cap', 'reversal_requested');
+            $types .= 'ss';
+            array_push(
+                $values,
+                Amount::fromUnits($reversalCap),
+                $reversalRequested === null ? null : Amount::fromUnits($reversalRequested)
+            );
         }
         // A refusal is written by the row's own INSERT, so it cannot be lost
         // between the request and the send. Without the column (the 1.9.80
