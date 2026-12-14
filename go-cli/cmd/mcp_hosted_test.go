@@ -192,7 +192,7 @@ func TestHostedMCPToolsStayInsideTheAIKeyAreas(t *testing.T) {
 				if method == "GET" || mcpReadToolPosts[hit] == s.Name {
 					usedRead[area] = true
 					optInTool := s.Name == "offer_pools_compare" || s.Name == "offer_pools_get"
-					if !readAreas[area] && !(optInTool && area == "ltv" && optional[area]) {
+					if !readAreas[area] && (!optInTool || area != "ltv" || !optional[area]) {
 						t.Errorf("%s (staged %v) reads %s, outside AiConnect::READ_AREAS: %s", s.Name, staged, area, hit)
 					}
 				} else {
