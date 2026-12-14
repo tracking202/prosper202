@@ -4240,11 +4240,12 @@ paths:
         they produced, named by `click_ids` or selected by `filter`. Each
         click goes in its own transaction, under the lock conversions and
         goal events take: every visit of it (every click table's rows), its
-        live conversions (deleted as Delete Subids deletes one: the revenue
-        event voided, a postback not yet tried cancelled, one that may have
-        gone out retracted), its goal outcomes, progress, events and goal
-        subjects, and its PurLink goal subjects. Reports leave them out once
-        the data engine has rebuilt the hours they were in (its cron job).
+        live conversions, its goal outcomes, progress, events and goal subjects,
+        and its PurLink goal subjects. Deletion voids conversion revenue and
+        stops pending postback deliveries, and records any necessary
+        retractions. Delivery of a retraction requires a configured
+        correction URL. Reports leave deleted results
+        out after the data engine rebuilds the affected hours.
         What stays is answered as `kept`: the conversion rows, marked
         deleted; the voiding revenue events; a customer whose first click it
         was; attribution journeys and credits, which the reports read through
@@ -27187,8 +27188,13 @@ components:
                 `revenue_events_voided`, `goal_outcomes` (`goal_outcomes_live`
                 of them live), `goal_events`, `goal_progress`,
                 `goal_subjects`, `purlink_goal_subjects`,
-                `postbacks_unsent_cancelled`, `postbacks_may_have_been_sent`,
-                and `rows` per click table.
+                and `rows` per click table. `postbacks_unsent_cancelled` counts
+                pending deliveries that would stop, including retries.
+                `postbacks_may_have_been_sent` counts destinations that would
+                get a retraction record because a postback may have gone out.
+                The counts can overlap when an earlier attempt might have
+                reached the destination. Retraction delivery requires a
+                configured correction URL.
               additionalProperties: true
             deleted:
               type: object
