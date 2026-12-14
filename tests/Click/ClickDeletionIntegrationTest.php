@@ -28,6 +28,7 @@ use Prosper202\Identity\ClickIdentity;
 use Prosper202\Identity\ConsentRefusal;
 use Prosper202\Notifications\CorrectionUrls;
 use Prosper202\Notifications\NotificationOutbox;
+use Prosper202\Notifications\PostbackResult;
 
 /**
  * Deleting clicks with what they produced (POST /clicks/delete), on a real
@@ -549,6 +550,7 @@ final class ClickDeletionIntegrationTest extends TestCase
         yield 'same-second retry then correction' => ['tied retry first', 'sent', 'replacement'];
         yield 'retry after retraction' => ['before', 'sent', 'original'];
         yield 'retraction after retry' => ['after', 'sent', null];
+        yield 'exhausted retraction follows an acknowledged retry' => ['failed after', 'sent', 'original'];
         yield 'retry shares the retraction second' => ['same second', 'sent', 'original'];
         yield 'same-second retry then retraction' => ['same second after', 'sent', null];
         yield 'prior retraction with missing chronology' => ['legacy', 'sent', 'original'];
@@ -570,10 +572,15 @@ final class ClickDeletionIntegrationTest extends TestCase
         $clock = time() + 300;
         $calls = [];
         $originalAttempts = 0;
+        $retractionSucceeds = true;
         $worker = new NotificationOutbox($conn, static function () use (&$clock): int {
             return $clock;
-        }, static function (string $url) use (&$calls, &$originalAttempts, $retryStatus): bool {
+        }, static function (string $url) use (&$calls, &$originalAttempts, &$retractionSucceeds, $retryStatus): bool|PostbackResult {
             $calls[] = $url;
+
+            if ($url === 'https://network.test/update?kind=retraction&tx=replacement') {
+                return $retractionSucceeds ? true : PostbackResult::failed('the fixture rejected the retraction', 422);
+            }
 
             return $url !== 'https://network.test/reached?tx=original'
                 || (++$originalAttempts > 1 && $retryStatus === 'sent');
@@ -604,9 +611,22 @@ final class ClickDeletionIntegrationTest extends TestCase
             $sendCorrection();
         }
 
-        $retractReplacement = static function () use ($conn, $worker, $replacement, &$calls): void {
+        $retractReplacement = static function (bool $succeeds = true) use (
+            $conn,
+            $worker,
+            $replacement,
+            &$calls,
+            &$retractionSucceeds
+        ): void {
             (new MysqlConversionRepository($conn))->softDelete($replacement, 1);
-            self::assertSame(1, $worker->sendDue(10, [$replacement])['sent']);
+            if (!$succeeds) {
+                $lastRetry = NotificationOutbox::MAX_ATTEMPTS - 1;
+                self::fixture("UPDATE 202_notification_pending SET attempts=$lastRetry
+                    WHERE conv_id=$replacement AND kind='retraction'");
+            }
+            $retractionSucceeds = $succeeds;
+            self::assertSame(1, $worker->sendDue(10, [$replacement])[$succeeds ? 'sent' : 'failed']);
+            $retractionSucceeds = true;
             self::assertSame('https://network.test/update?kind=retraction&tx=replacement', end($calls));
         };
         if ($whenRetracted === 'before' || $whenRetracted === 'same second') {
@@ -623,9 +643,9 @@ final class ClickDeletionIntegrationTest extends TestCase
         if ($whenRetracted === 'tied retry first') {
             $sendCorrection();
         }
-        if (in_array($whenRetracted, ['after', 'legacy', 'legacy retry', 'same second after'], true)) {
+        if (in_array($whenRetracted, ['after', 'failed after', 'legacy', 'legacy retry', 'same second after'], true)) {
             $clock += $whenRetracted === 'same second after' ? 0 : 1;
-            $retractReplacement();
+            $retractReplacement($whenRetracted !== 'failed after');
         }
         if ($whenRetracted === 'legacy') {
             self::fixture("UPDATE 202_notification_pending SET sent_at=NULL,next_attempt_at=created_at,acknowledgement_sequence=NULL

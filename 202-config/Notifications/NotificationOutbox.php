@@ -360,7 +360,7 @@ final class NotificationOutbox implements OutcomeNotificationSink
                         $liveIds[] = $id;
                         $first = $liveRetractions[$key][$convId] ?? $id;
                         $liveRetractions[$key][$convId] = min($id, $first);
-                    } elseif ($status !== 'cancelled') {
+                    } elseif ($status === 'sent' || $status === 'suppressed') {
                         $standing[$key][] = $row;
                     }
                     continue;
