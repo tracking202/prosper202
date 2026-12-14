@@ -36,10 +36,10 @@ use Prosper202\OfflineConversion\StoredRow;
  *
  * The switch (6MNT): the 1.9.81 rung dates token_required_from SWITCH_DAYS
  * ahead for an account it finds at `off`. Once the date has come, a read
- * checks at most once per RECHECK_SECONDS (switch_checked_at) whether any
- * postback or pixel of the last HOLD_WINDOW_DAYS came without the token. If
- * one did, or the Inbound Log's prune has dropped part of that window, the
- * switch is held and the account stays at `off`; if none did,
+ * checks at most once per RECHECK_SECONDS (switch_checked_at) whether the
+ * Inbound Log covers the last HOLD_WINDOW_DAYS and every kept postback or
+ * pixel in that window had a verified token or signature. If the log cannot
+ * confirm that, the switch is held and the account stays at `off`; otherwise,
  * `token` is stored, with token_required_from now the moment it became
  * required, and later refusals cannot undo it. Choosing a mode (setMode())
  * clears the date, so an owner who chooses Not required keeps it. Before the
@@ -52,7 +52,7 @@ final class PostbackAuthStore
     public const DEFAULT_GRACE_SECONDS = 7 * 86400;
     /** How far ahead of the 1.9.81 upgrade an account left at `off` starts requiring the token. */
     public const SWITCH_DAYS = 30;
-    /** A switch is held while a postback or pixel of this many days came without the token (Home's count). */
+    /** The window of inbound requests whose authentication must be known before the automatic switch. */
     public const HOLD_WINDOW_DAYS = PostbackAuthReadiness::WINDOW_DAYS;
     /** How often a held switch is looked at again: one read of the Inbound Log per account per hour at most. */
     public const RECHECK_SECONDS = 3600;
@@ -359,9 +359,9 @@ final class PostbackAuthStore
     /**
      * $row after the switch was looked at, when it is due and has not been
      * looked at in RECHECK_SECONDS: `token` stored when the Inbound Log holds
-     * the whole of the last HOLD_WINDOW_DAYS and no postback or pixel of it
-     * came without the token, else held (only
-     * switch_checked_at written). A write that finds the row changed (an
+     * the whole of the last HOLD_WINDOW_DAYS and all postbacks and pixels
+     * in it had verified credentials. A hold only updates switch_checked_at.
+     * A write that finds the row changed (an
      * owner choosing meanwhile) changes nothing. A failed look leaves the
      * account at off, as stored, and is logged: refusing every postback over
      * a log that could not be read would lose them, and off is what it had.
@@ -380,7 +380,7 @@ final class PostbackAuthStore
             return $row;
         }
         try {
-            $held = $this->tokenlessSince($userId, $now - self::HOLD_WINDOW_DAYS * 86400);
+            $held = $this->shouldHoldSwitch($userId, $now - self::HOLD_WINDOW_DAYS * 86400);
             $stmt = $this->conn->prepareWrite($held
                 ? 'UPDATE `' . TableRegistry::POSTBACK_AUTH . '` SET switch_checked_at = ?'
                     . " WHERE user_id = ? AND auth_mode = 'off' AND token_required_from = ?"
@@ -403,17 +403,15 @@ final class PostbackAuthStore
     }
 
     /**
-     * Whether a postback or pixel of the account since $since may have come
-     * without the token (or with a wrong one): one the Inbound Log kept did,
-     * or the log's prune has dropped requests of that window, any of which
-     * could have been one. A busy account whose log is shorter than the
-     * window stays held: refusing a sender nobody can show has stopped loses
-     * its conversions, and off is what the account had.
+     * Hold when the account's Inbound Log lacks full coverage since $since
+     * or a postback or pixel in that window lacked verified credentials.
+     * The log stores an empty classification when verification could not be
+     * completed. Like missing rows, that cannot show the sender is ready.
      */
-    private function tokenlessSince(int $userId, int $since): bool
+    private function shouldHoldSwitch(int $userId, int $since): bool
     {
         $stmt = $this->conn->prepareWrite(
-            'SELECT 1 FROM `' . TableRegistry::INBOUND_LOG . "` WHERE user_id = ? AND received_at >= ? AND auth IN ('none', 'invalid')"
+            'SELECT 1 FROM `' . TableRegistry::INBOUND_LOG . "` WHERE user_id = ? AND received_at >= ? AND auth NOT IN ('token', 'signed')"
             . " AND endpoint IN ('" . implode("', '", \Prosper202\InboundLog\InboundLog::POSTBACK_ENDPOINTS) . "') LIMIT 1"
         );
         $this->conn->bind($stmt, 'ii', [$userId, $since]);

@@ -369,14 +369,12 @@ after the upgrade.** The 1.9.81 upgrade sets the date for every account it
 finds at `off`; it is `token_required_from` in the answers below. Until then,
 Home and Account › API Integrations say the date and how many of the last 7
 days' postbacks and pixels came without the token, and list who sent them.
-On that date the switch takes effect only if none of the last 7 days'
-postbacks and pixels came without the token (or with a wrong one). If some
-did, it is **held**: the account stays at `off`, Home says the switch is on
-hold because senders still post without the token, with the count, and it is
-looked at again every hour; it takes effect once 7 days pass with none. An
-account so busy that its Inbound Log (the newest 5,000 requests) holds less
-than 7 days stays held, since the log cannot show that no sender still posts
-without the token; require the token yourself once its senders carry it. Once
+On that date the switch takes effect if the Inbound Log covers the last 7
+days and every postback and pixel in that window had a verified token or
+signature. A missing, invalid or unread credential keeps the account at
+`off`. Home shows the hold, and the next check is at least an hour later.
+An account so busy that its Inbound Log holds less than 7 days also stays
+on hold. You can require the token yourself once your senders carry it. Once
 it takes effect the account is in `token` mode for good (requests refused
 afterwards do not undo it), `token_required_from` becomes the moment it did,
 a request with neither the token nor a signature is refused, and its Inbound

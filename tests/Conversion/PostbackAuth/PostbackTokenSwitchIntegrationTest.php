@@ -8,6 +8,7 @@ use PHPUnit\Framework\TestCase;
 use Prosper202\Click\LatestVisit;
 use Prosper202\Conversion\PostbackAuth\PostbackAuthGate;
 use Prosper202\Conversion\PostbackAuth\PostbackAuthMode;
+use Prosper202\Conversion\PostbackAuth\PostbackAuthReadiness;
 use Prosper202\Conversion\PostbackAuth\PostbackAuthStore;
 use Prosper202\Database\Connection;
 use Prosper202\InboundLog\InboundLog;
@@ -195,6 +196,32 @@ final class PostbackTokenSwitchIntegrationTest extends TestCase
         self::assertSame(PostbackAuthMode::TOKEN, $switched->mode);
         self::assertSame($later, $switched->switchedAt(), 'required since it took effect');
         self::assertSame('token_required_since_switch', $gate->check(self::A, 'gpb', 'subid=1', $later + 1)?->reason);
+    }
+
+    public function testTheSwitchWaitsUntilUnreadCredentialsLeaveTheWindow(): void
+    {
+        self::leftOff(self::A);
+        self::assertTrue(self::rung(self::NOW));
+        $from = self::NOW + PostbackAuthStore::SWITCH_DAYS * 86400;
+        $unreadAt = $from - 86400;
+        $afterWindow = $unreadAt + PostbackAuthStore::HOLD_WINDOW_DAYS * 86400 + 1;
+        self::recorded('', $unreadAt, 1);
+        self::arrived('token', $from - 120);
+        self::arrived('signed', $from - 60);
+
+        $readiness = new PostbackAuthReadiness(new Connection(self::$db));
+        $before = $readiness->forAccount(self::A, $from);
+        self::assertSame(1, $before['unread']);
+        self::assertNull($before['safe_to_require_token']);
+        self::assertTrue(self::store()->requirement(self::A, $from)->switchHeld($from));
+        self::assertSame('off', self::storedMode());
+
+        $after = $readiness->forAccount(self::A, $afterWindow);
+        self::assertSame(0, $after['unread']);
+        self::assertTrue($after['safe_to_require_token']);
+        $switched = self::store()->requirement(self::A, $afterWindow);
+        self::assertSame(PostbackAuthMode::TOKEN, $switched->mode);
+        self::assertSame($afterWindow, $switched->switchedAt());
     }
 
     public function testTheSwitchStaysHeldWhileThePrunedLogCannotVouchForTheWindow(): void

@@ -149,9 +149,9 @@ function p202_postback_auth_off_notice(PostbackAuthMode $mode, ?array $ready, st
     if ($held && $switchAt !== null) {
         $switch = ' Requiring it was due on ' . date('M j, Y', $switchAt) . ' and is on hold, because some of your'
             . ' senders may still post without it: requiring it now could refuse their conversions. It will be required'
-            . ' once the Inbound Log holds ' . PostbackAuthStore::HOLD_WINDOW_DAYS . ' full days with none arriving'
-            . ' without it. To keep'
-            . ' accepting them without it, choose Not required in Account › API integrations.';
+            . ' once the Inbound Log covers ' . PostbackAuthStore::HOLD_WINDOW_DAYS . ' full days and confirms every'
+            . ' postback and pixel carried a valid token or signature. To keep accepting them without the token,'
+            . ' choose Not required in Account › API integrations.';
         if ($ready !== null && $ready['without_credentials'] === 0 && $ready['covers_since'] > $ready['since']) {
             $switch = ' Requiring it was due on ' . date('M j, Y', $switchAt) . ' and is on hold, because your'
                 . ' Inbound Log keeps only your newest requests, which reach back to ' . date('M j', $ready['covers_since'])

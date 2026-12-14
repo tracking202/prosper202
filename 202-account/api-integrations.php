@@ -1062,18 +1062,19 @@ template_top('API Integrations');
 					<?php if ($pbAuth->switchHeld($pbNow)) { ?>
 						<div class="alert alert-warning" role="status" id="postback-auth-switch" data-postback-switch="<?php echo (int) $pbAuth->switchAhead(); ?>" data-postback-switch-held="1">
 							<strong><?php echo $e('Requiring the token was due on ' . date('M j, Y', (int) $pbAuth->switchAhead()) . ' and is on hold.'); ?></strong>
-							Some of your senders may still post without it (any that did are listed below), or the Inbound Log is
-							too short to show that none does, and requiring it now could refuse their conversions. Give each its URL from Setup › Postback / Pixel; the token will be required once the Inbound
-							Log holds <?php echo (int) \Prosper202\Conversion\PostbackAuth\PostbackAuthStore::HOLD_WINDOW_DAYS; ?> full days
-							with none arriving without it. To require it now, or to keep accepting them without it (<strong>Not required</strong>),
+							Some senders may still post without it. The Inbound Log may also have incomplete coverage or unread credentials.
+							Give senders their URLs from Setup › Postback / Pixel. The token will be required once the Inbound Log covers
+							<?php echo (int) \Prosper202\Conversion\PostbackAuth\PostbackAuthStore::HOLD_WINDOW_DAYS; ?> full days
+							and confirms every postback and pixel carried a valid token or signature. To require it now, or to keep accepting them without it (<strong>Not required</strong>),
 							choose below and save.</div>
 					<?php } elseif ($pbAuth->switchAhead() !== null) { ?>
 						<div class="alert alert-warning" role="status" id="postback-auth-switch" data-postback-switch="<?php echo (int) $pbAuth->switchAhead(); ?>">
 							<strong><?php echo $e('From ' . date('M j, Y g:i a', $pbAuth->switchAhead()) . ', this account will require the token.'); ?></strong>
 							The 1.9.81 upgrade set this date for accounts it found accepting postbacks and pixels without it. From then,
 							one that carries neither the token nor a signature is refused, nothing is recorded for it, and the Inbound
-							Log says why. If some of your senders still post without it on that date, the switch waits until
-							<?php echo (int) \Prosper202\Conversion\PostbackAuth\PostbackAuthStore::HOLD_WINDOW_DAYS; ?> days pass with none. Give each sender listed below its URL from Setup › Postback / Pixel before then. To keep
+							Log says why. The switch waits until the Inbound Log covers
+							<?php echo (int) \Prosper202\Conversion\PostbackAuth\PostbackAuthStore::HOLD_WINDOW_DAYS; ?> full days
+							and confirms every postback and pixel carried a valid token or signature. Give each sender listed below its URL from Setup › Postback / Pixel before then. To keep
 							accepting them without the token, choose <strong>Not required</strong> below and save; you can change it
 							again at any time.</div>
 					<?php } elseif ($pbAuth->switchedAt() !== null) { ?>

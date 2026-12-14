@@ -137,7 +137,7 @@ final class PostbackAuthHomeNoticeTest extends TestCase
         self::assertStringContainsString('Requiring it was due on ' . date('M j, Y', $at) . ' and is on hold, because some of your senders may still post without it', $text);
         self::assertStringContainsString('37 of the 1,250 that arrived in the last 7 days came without it', $text);
         self::assertStringContainsString('give each sender its URL from Setup › Postback / Pixel.', $text);
-        self::assertStringContainsString('once the Inbound Log holds 7 full days with none arriving without it', $text);
+        self::assertStringContainsString('once the Inbound Log covers 7 full days and confirms every postback and pixel carried a valid token or signature', $text);
         self::assertStringNotContainsString('they will need it', $text, 'no date ahead is promised');
     }
 
