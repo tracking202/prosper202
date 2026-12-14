@@ -170,6 +170,13 @@ final class MysqlRecommendationRepository
 
     private function unconfiguredOffer(int $userId, int $customerId, int $now): ?array
     {
+        $retired = $this->conn->prepareWrite(
+            'SELECT 1 FROM 202_customers WHERE user_id = ? AND customer_id = ? AND merged_into_customer_id IS NOT NULL'
+        );
+        $this->conn->bind($retired, 'ii', [$userId, $customerId]);
+        if ($this->conn->fetchOne($retired) !== null) {
+            return null;
+        }
         $converted = $this->convertedCampaigns($userId, $customerId);
 
         // Fatigue: campaigns this customer has been shown repeatedly (per the

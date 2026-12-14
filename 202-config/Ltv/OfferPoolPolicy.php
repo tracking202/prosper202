@@ -126,6 +126,9 @@ final class OfferPoolPolicy
 
     private static function keys(mixed $row, array $keys): void
     {
+        if (is_array($row) && in_array(null, $row, true)) {
+            throw new InvalidArgumentException('A pool setting cannot be null. Omit optional fields to use the defaults.');
+        }
         if (!is_array($row) || array_diff(array_keys($row), $keys)) {
             throw new InvalidArgumentException('Unrecognized offer pool setting.');
         }

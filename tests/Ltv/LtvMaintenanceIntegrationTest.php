@@ -506,6 +506,11 @@ final class LtvMaintenanceIntegrationTest extends TestCase
         self::assertSame([LtvMaintenance::TRANSITIONS], $interrupted['more']);
         self::assertSame(10001, (int) self::row("SELECT COUNT(*) AS n FROM 202_offer_exposures WHERE shown_at <= $expired")['n']);
 
+        self::q($insert . "($other, $otherCustomer, 'shop', 2, $expired)");
+        for ($run = 0; $run < 3; $run++) {
+            self::maintain([LtvMaintenance::TRANSITIONS], clock: static fn (): int => time() + 120);
+        }
+        self::assertSame(0, (int) self::row("SELECT COUNT(*) AS n FROM 202_offer_exposures WHERE shown_at <= $expired")['n']);
         $report = self::maintain([LtvMaintenance::TRANSITIONS]);
 
         self::assertSame([], $report['failed']);
