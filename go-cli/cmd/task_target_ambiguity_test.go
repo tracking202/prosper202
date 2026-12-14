@@ -1,11 +1,17 @@
 package cmd
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+
+	"p202/internal/syncstate"
 )
 
 func ambiguityFixture(t *testing.T, campaigns, pages string) *httptest.Server {
@@ -82,7 +88,113 @@ func TestTaskTargetSyncIgnoresDuplicatesTheSourceDoesNotName(t *testing.T) {
 	dst := ambiguityFixture(t, `[{"aff_campaign_id":51,"aff_campaign_name":"Spring"},{"aff_campaign_id":52,"aff_campaign_name":"Spring"},{"aff_campaign_id":53,"aff_campaign_name":"Summer"}]`, `[]`)
 	syncProfiles(t, src.URL, dst.URL)
 	pinFixture(t, dst.URL)
-	if _, _, err := executeCommand("sync", "campaigns", "--from", "source", "--to", "target", "--dry-run"); err != nil {
-		t.Fatalf("want the preview to run, got %v", err)
+	for _, args := range [][]string{{"sync", "campaigns", "--dry-run"}, {"re-sync"}, {"re-sync", "--force-update"}} {
+		if _, _, err := executeCommand(append(args, "--from", "source", "--to", "target")...); err != nil {
+			t.Fatalf("unrelated duplicates stopped %v: %v", args, err)
+		}
+	}
+}
+
+func TestTaskTargetSyncRefusesLocalDNIAndKeepsDestinationLink(t *testing.T) {
+	t.Cleanup(resetCommandState)
+	var linkedSource, renamed, destinationExists atomic.Bool
+	var creates, updates atomic.Int32
+	linkedSource.Store(true)
+	fixture := func(source bool) *httptest.Server {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch {
+			case r.URL.Path == "/api/versions":
+				fmt.Fprint(w, `{"data":{"preferred":"v3","supported":["v3"]}}`)
+			case r.URL.Path == "/api/v3/capabilities":
+				fmt.Fprintf(w, `{"data":{"principal":{"user_id":1,"target_id":"%s"}}}`, fixtureTargetID)
+			case r.URL.Path == "/api/v3/aff-networks" && r.Method == http.MethodPost:
+				creates.Add(1)
+				t.Errorf("unexpected category create")
+				w.WriteHeader(http.StatusConflict)
+			case r.URL.Path == "/api/v3/aff-networks/9" && r.Method == http.MethodPut:
+				updates.Add(1)
+				var payload map[string]any
+				if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+					t.Error(err)
+				}
+				if _, present := payload["dni_network_id"]; present || payload["aff_network_name"] != "Renamed" ||
+					r.Header.Get("If-Match") != `"v2"` || r.Header.Get("X-P202-Task-Target") != fixtureTargetID {
+					t.Errorf("unexpected category update: %v (version %q)", payload, r.Header.Get("If-Match"))
+				}
+				fmt.Fprint(w, `{"data":{"aff_network_id":9,"aff_network_name":"Renamed","dni_network_id":2}}`)
+			case r.URL.Path == "/api/v3/aff-networks":
+				if source {
+					name := "Shared"
+					if renamed.Load() {
+						name = "Renamed"
+					}
+					dni := "null"
+					if linkedSource.Load() {
+						dni = "7"
+					}
+					fmt.Fprintf(w, `{"data":[{"aff_network_id":1,"aff_network_name":%q,"dni_network_id":%s}]}`, name, dni)
+				} else if destinationExists.Load() {
+					fmt.Fprint(w, `{"data":[{"aff_network_id":9,"aff_network_name":"Shared","dni_network_id":2,"etag":"\"v2\""}]}`)
+				} else {
+					fmt.Fprint(w, `{"data":[]}`)
+				}
+			default:
+				if r.Method != http.MethodGet {
+					t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+				}
+				fmt.Fprint(w, `{"data":[]}`)
+			}
+		}))
+		t.Cleanup(srv.Close)
+		return srv
+	}
+	src, dst := fixture(true), fixture(false)
+	syncProfiles(t, src.URL, dst.URL)
+	pinFixture(t, dst.URL)
+	run := func(args ...string) error {
+		_, _, err := executeCommand(append(args, "--from", "source", "--to", "target")...)
+		return err
+	}
+	requireDNIRefusal := func(args ...string) {
+		t.Helper()
+		if err := run(args...); err == nil || !strings.Contains(err.Error(), "dni_network_id") {
+			t.Fatalf("%v: wanted DNI refusal, got %v", args, err)
+		}
+		if creates.Load() != 0 || updates.Load() != 0 {
+			t.Fatal("DNI refusal wrote to destination")
+		}
+	}
+
+	requireDNIRefusal("sync", "aff-networks")
+	requireDNIRefusal("sync", "aff-networks", "--dry-run")
+	pattern := filepath.Join(syncstate.Dir(), "*.json")
+	if files, err := filepath.Glob(pattern); err != nil || len(files) != 0 {
+		t.Fatalf("DNI refusal recorded a manifest: %v, %v", files, err)
+	}
+
+	linkedSource.Store(false)
+	destinationExists.Store(true)
+	if err := run("sync", "aff-networks", "--force-update"); err != nil || updates.Load() != 0 {
+		t.Fatalf("destination-only DNI should stay without an update: %v", err)
+	}
+	files, err := filepath.Glob(pattern)
+	if err != nil || len(files) != 1 {
+		t.Fatalf("mapped category manifest: %v, %v", files, err)
+	}
+	before, err := os.ReadFile(files[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	renamed.Store(true)
+	linkedSource.Store(true)
+	requireDNIRefusal("re-sync", "--force-update")
+	after, err := os.ReadFile(files[0])
+	if err != nil || string(after) != string(before) {
+		t.Fatalf("DNI refusal changed the mapped category manifest: %v", err)
+	}
+
+	linkedSource.Store(false)
+	if err := run("re-sync", "--force-update"); err != nil || updates.Load() != 1 || creates.Load() != 0 {
+		t.Fatalf("portable rename should update once while retaining DNI: err %v, updates %d, creates %d", err, updates.Load(), creates.Load())
 	}
 }

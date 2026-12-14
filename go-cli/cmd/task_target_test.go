@@ -357,7 +357,7 @@ func TestTaskTargetForceSyncUsesDiscoveredDestinationVersion(t *testing.T) {
 		{name: "natural key without task target", etag: `"listed"`, unbound: true},
 		{name: "manifest id without task target or discovery row", incremental: true, missingRow: true, unbound: true},
 		{name: "manifest id without task target and unchanged source", incremental: true, unbound: true, unchangedSource: true},
-		{name: "manifest id missing from discovery", incremental: true, missingRow: true, wantError: "mapped destination aff-networks[9] is missing"},
+		{name: "manifest id missing from discovery", incremental: true, missingRow: true, wantError: "mapped destination ppc-networks[9] is missing"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Cleanup(resetCommandState)
@@ -370,18 +370,18 @@ func TestTaskTargetForceSyncUsesDiscoveredDestinationVersion(t *testing.T) {
 						fmt.Fprint(w, `{"data":{"preferred":"v3","supported":["v3"]}}`)
 					case r.URL.Path == "/api/v3/capabilities":
 						fmt.Fprintf(w, `{"data":{"principal":{"user_id":1,"target_id":"%s"}}}`, fixtureTargetID)
-					case r.URL.Path == "/api/v3/aff-networks" && r.Method == http.MethodGet:
+					case r.URL.Path == "/api/v3/ppc-networks" && r.Method == http.MethodGet:
 						switch {
 						case source && tc.incremental && !tc.unchangedSource && started.Load():
-							fmt.Fprint(w, `{"data":[{"aff_network_id":1,"aff_network_name":"Renamed","dni_network_id":8,"etag":"\"source\""}]}`)
+							fmt.Fprint(w, `{"data":[{"ppc_network_id":1,"ppc_network_name":"Renamed","ppc_network_platform":"chatgpt_ads","etag":"\"source\""}]}`)
 						case source:
-							fmt.Fprint(w, `{"data":[{"aff_network_id":1,"aff_network_name":"Shared","dni_network_id":7,"etag":"\"source\""}]}`)
+							fmt.Fprint(w, `{"data":[{"ppc_network_id":1,"ppc_network_name":"Shared","ppc_network_platform":"chatgpt_ads","etag":"\"source\""}]}`)
 						case tc.incremental && !started.Load():
-							fmt.Fprint(w, `{"data":[{"aff_network_id":9,"aff_network_name":"Shared","dni_network_id":7}]}`)
+							fmt.Fprint(w, `{"data":[{"ppc_network_id":9,"ppc_network_name":"Shared","ppc_network_platform":"chatgpt_ads"}]}`)
 						case tc.missingRow:
-							fmt.Fprint(w, `{"data":[{"aff_network_id":10,"aff_network_name":"Renamed","dni_network_id":7,"etag":"\"other\""}]}`)
+							fmt.Fprint(w, `{"data":[{"ppc_network_id":10,"ppc_network_name":"Renamed","ppc_network_platform":"chatgpt_ads","etag":"\"other\""}]}`)
 						default:
-							row := map[string]interface{}{"aff_network_id": 9, "aff_network_name": "Shared", "dni_network_id": 2}
+							row := map[string]interface{}{"ppc_network_id": 9, "ppc_network_name": "Shared", "ppc_network_platform": ""}
 							if tc.etag != "" {
 								row["etag"] = tc.etag
 							}
@@ -389,8 +389,16 @@ func TestTaskTargetForceSyncUsesDiscoveredDestinationVersion(t *testing.T) {
 								t.Error(err)
 							}
 						}
-					case !source && r.URL.Path == "/api/v3/aff-networks/9" && r.Method == http.MethodPut:
+					case !source && r.URL.Path == "/api/v3/ppc-networks/9" && r.Method == http.MethodPut:
 						puts.Add(1)
+						wantName := "Shared"
+						if tc.incremental {
+							wantName = "Renamed"
+						}
+						var payload map[string]any
+						if err := json.NewDecoder(r.Body).Decode(&payload); err != nil || payload["ppc_network_name"] != wantName || payload["ppc_network_platform"] != "chatgpt_ads" {
+							t.Errorf("nonportable or unexpected update payload %v: %v", payload, err)
+						}
 						tag := r.Header.Get("If-Match")
 						wantTag, wantTarget := tc.etag, fixtureTargetID
 						if tc.unbound {
@@ -407,7 +415,7 @@ func TestTaskTargetForceSyncUsesDiscoveredDestinationVersion(t *testing.T) {
 							return
 						}
 						updates.Add(1)
-						fmt.Fprint(w, `{"data":{"aff_network_id":9}}`)
+						fmt.Fprint(w, `{"data":{"ppc_network_id":9}}`)
 					default:
 						if r.Method != http.MethodGet {
 							t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
@@ -426,7 +434,7 @@ func TestTaskTargetForceSyncUsesDiscoveredDestinationVersion(t *testing.T) {
 			run := func(command string, flags ...string) error {
 				args := []string{command}
 				if command == "sync" {
-					args = append(args, "aff-networks")
+					args = append(args, "ppc-networks")
 				}
 				args = append(args, "--from", "source", "--to", "target")
 				_, _, err := executeCommand(append(args, flags...)...)
@@ -451,7 +459,7 @@ func TestTaskTargetForceSyncUsesDiscoveredDestinationVersion(t *testing.T) {
 				if err := json.Unmarshal(raw, &manifest); err != nil {
 					t.Fatal(err)
 				}
-				return manifest.GetMapping("aff-networks", "1")
+				return manifest.GetMapping("ppc-networks", "1")
 			}
 			command := "sync"
 			if tc.incremental {
@@ -729,7 +737,7 @@ func TestTaskTargetPlainResyncDoesNotCaptureARenamedMapping(t *testing.T) {
 	for _, original := range []string{"Alpha", "Zulu"} {
 		t.Run(original, func(t *testing.T) {
 			t.Cleanup(resetCommandState)
-			var drift, fixed, created, assigned atomic.Bool
+			var drift, fixed, created, assigned, early, earlierEntity, missingVersion atomic.Bool
 			fixture := func(source bool) *httptest.Server {
 				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					var payload map[string]any
@@ -746,6 +754,20 @@ func TestTaskTargetPlainResyncDoesNotCaptureARenamedMapping(t *testing.T) {
 						fmt.Fprint(w, `{"data":{"preferred":"v3","supported":["v3"]}}`)
 					case "/api/v3/capabilities":
 						fmt.Fprintf(w, `{"data":{"principal":{"user_id":1,"target_id":"%s"}}}`, fixtureTargetID)
+					case "/api/v3/aff-networks":
+						switch {
+						case r.Method == "POST":
+							if earlierEntity.Swap(true) || payload["aff_network_name"] != "Earlier category" {
+								t.Errorf("unexpected earlier category %v", payload)
+							}
+							fmt.Fprint(w, `{"data":{"aff_network_id":401}}`)
+						case source && drift.Load():
+							fmt.Fprint(w, `{"data":[{"aff_network_id":400,"aff_network_name":"Earlier category"}]}`)
+						case !source && earlierEntity.Load():
+							fmt.Fprint(w, `{"data":[{"aff_network_id":401,"aff_network_name":"Earlier category"}]}`)
+						default:
+							fmt.Fprint(w, `{"data":[]}`)
+						}
 					case "/api/v3/ppc-networks/9":
 						if r.Method != "PUT" || r.Header.Get("If-Match") != `"v2"` || payload["ppc_network_name"] != original || fixed.Swap(true) {
 							t.Errorf("unexpected repair %v", payload)
@@ -753,21 +775,36 @@ func TestTaskTargetPlainResyncDoesNotCaptureARenamedMapping(t *testing.T) {
 						fmt.Fprint(w, `{"data":{"ppc_network_id":9}}`)
 					case "/api/v3/ppc-networks":
 						if r.Method == "POST" {
+							if payload["ppc_network_name"] == "Aardvark" {
+								if !fixed.Load() || early.Swap(true) {
+									t.Errorf("unexpected early create %v", payload)
+								}
+								fmt.Fprint(w, `{"data":{"ppc_network_id":11}}`)
+								return
+							}
 							if !fixed.Load() || created.Swap(true) || payload["ppc_network_name"] != "Beta" {
 								t.Errorf("unexpected create %v", payload)
 							}
 							fmt.Fprint(w, `{"data":{"ppc_network_id":10}}`)
 							return
 						}
-						id, name, second := 9, original, 10
+						id, name, second, etag := 9, original, 10, `"v2"`
 						if source {
 							id, second = 1, 2
 						} else if drift.Load() && !fixed.Load() {
 							name = "Beta"
+							if missingVersion.Load() {
+								etag = ""
+							}
 						}
-						fmt.Fprintf(w, `{"data":[{"ppc_network_id":%d,"ppc_network_name":"%s","ppc_network_platform":"","etag":"\"v2\""}`, id, name)
+						fmt.Fprintf(w, `{"data":[{"ppc_network_id":%d,"ppc_network_name":"%s","ppc_network_platform":"","etag":%q}`, id, name, etag)
 						if (source && drift.Load()) || (!source && created.Load()) {
 							fmt.Fprintf(w, `,{"ppc_network_id":%d,"ppc_network_name":"Beta","ppc_network_platform":"","etag":"\"v1\""}`, second)
+						}
+						if source && drift.Load() {
+							fmt.Fprint(w, `,{"ppc_network_id":4,"ppc_network_name":"Aardvark","ppc_network_platform":""}`)
+						} else if !source && early.Load() {
+							fmt.Fprint(w, `,{"ppc_network_id":11,"ppc_network_name":"Aardvark","ppc_network_platform":""}`)
 						}
 						fmt.Fprint(w, `]}`)
 					case "/api/v3/ppc-accounts":
@@ -804,40 +841,58 @@ func TestTaskTargetPlainResyncDoesNotCaptureARenamedMapping(t *testing.T) {
 			if err := run("sync", "all"); err != nil {
 				t.Fatal(err)
 			}
+			files, err := filepath.Glob(filepath.Join(syncstate.Dir(), "*.json"))
+			if err != nil || len(files) != 1 {
+				t.Fatalf("manifest %v: %v", files, err)
+			}
+			before, err := os.ReadFile(files[0])
+			if err != nil {
+				t.Fatal(err)
+			}
+			assertUntouched := func() {
+				t.Helper()
+				if fixed.Load() || created.Load() || assigned.Load() || early.Load() || earlierEntity.Load() {
+					t.Fatal("refusal or preview wrote to the destination")
+				}
+				after, err := os.ReadFile(files[0])
+				if err != nil || string(after) != string(before) {
+					t.Fatalf("refusal or preview changed the manifest: %v", err)
+				}
+			}
 			drift.Store(true)
 			if err := run("sync", "all"); err == nil || !strings.Contains(err.Error(), "which now has another name") && !strings.Contains(err.Error(), "is mapped to source 1, not 2") {
 				t.Fatalf("plain sync all: %v", err)
 			}
-			if fixed.Load() || created.Load() || assigned.Load() {
-				t.Fatal("plain sync all wrote")
+			assertUntouched()
+			if err := run("sync", "all", "--force-update"); err == nil {
+				t.Fatal("plain forced sync missed occupied mapping")
 			}
+			assertUntouched()
 			if err := run("sync", "ppc-accounts"); err == nil || !strings.Contains(err.Error(), "which is mapped to source 1") {
 				t.Fatalf("dependent-only sync: %v", err)
 			}
-			err := run("re-sync")
+			err = run("re-sync")
 			if err == nil || !strings.Contains(err.Error(), `named "Beta" is mapped to source 1, not 2`) {
 				t.Fatalf("plain re-sync: %v", err)
 			}
-			if fixed.Load() || created.Load() || assigned.Load() {
-				t.Fatal("plain re-sync wrote")
+			assertUntouched()
+			missingVersion.Store(true)
+			if err := run("re-sync", "--force-update"); err == nil || !strings.Contains(err.Error(), "did not supply a usable version") {
+				t.Fatalf("force without a verified version: %v", err)
 			}
+			assertUntouched()
+			missingVersion.Store(false)
 			if err := run("re-sync", "--force-update", "--dry-run"); err != nil {
 				t.Fatalf("forced preview: %v", err)
 			}
-			if fixed.Load() || created.Load() || assigned.Load() {
-				t.Fatal("preview wrote")
-			}
+			assertUntouched()
 			for _, args := range [][]string{{"re-sync", "--force-update"}, {"re-sync", "--force-update"}, {"re-sync"}} {
 				if err := run(args...); err != nil {
 					t.Fatalf("%v: %v", args, err)
 				}
 			}
-			if !fixed.Load() || !created.Load() || !assigned.Load() {
+			if !fixed.Load() || !created.Load() || !assigned.Load() || !early.Load() || !earlierEntity.Load() {
 				t.Fatal("missing repair, new network or dependent account")
-			}
-			files, err := filepath.Glob(filepath.Join(syncstate.Dir(), "*.json"))
-			if err != nil || len(files) != 1 {
-				t.Fatalf("manifest %v: %v", files, err)
 			}
 			raw, err := os.ReadFile(files[0])
 			if err != nil {
@@ -847,7 +902,7 @@ func TestTaskTargetPlainResyncDoesNotCaptureARenamedMapping(t *testing.T) {
 			if err := json.Unmarshal(raw, &manifest); err != nil {
 				t.Fatal(err)
 			}
-			for src, want := range map[string]string{"1": "9", "2": "10"} {
+			for src, want := range map[string]string{"1": "9", "2": "10", "4": "11"} {
 				if entry, ok := manifest.GetMapping("ppc-networks", src); !ok || entry.TargetID != want {
 					t.Errorf("mapping %s: %+v", src, entry)
 				}
