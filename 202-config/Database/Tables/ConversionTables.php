@@ -539,6 +539,7 @@ final class ConversionTables
                 `summary` varchar(1000) DEFAULT NULL,
                 `created_at` int(10) unsigned NOT NULL,
                 `sent_at` int(10) unsigned DEFAULT NULL,
+                `openai_strategy_receipts` mediumtext NULL,
                 PRIMARY KEY (`delivery_id`),
                 UNIQUE KEY `destination_conv_kind` (`destination_id`,`conv_id`,`kind`),
                 KEY `status_next` (`status`,`next_attempt_at`),

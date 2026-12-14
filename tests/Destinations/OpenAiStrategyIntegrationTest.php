@@ -507,6 +507,102 @@ final class OpenAiStrategyIntegrationTest extends TestCase
             array_map(static fn (array $body): string => $body['events'][0]['type'], $this->bodies));
     }
 
+    public function testAnEarlierReceiptOnAnotherPixelDoesNotTakeOverItsPendingDelivery(): void
+    {
+        $store = $this->store();
+        $first = $this->destination($store, ['enabled' => true, 'hold_days' => 0]);
+        $second = $this->destination($store, ['enabled' => true, 'hold_days' => 0],
+            ['pixel_id' => 'px_other', 'event_type' => 'lead_created']);
+        $this->sale(100, 'TWO-PIXELS', '40.00', null);
+        $queue = $this->queue($store);
+        $now = time() + 60;
+        self::assertSame(1, $queue->sendDue(1, 5, $now)['sent']);
+
+        $settings = $store->get(1, $first)['settings'];
+        $store->update(1, $first, ['settings' => ['pixel_id' => 'px_other'] + $settings], $now);
+        self::assertSame(1, $queue->sendDue(20, 5, $now + 1)['sent']);
+        self::assertSame('sent', self::deliveries($second)[0]['status']);
+        self::assertSame(['order_created', 'lead_created'],
+            array_map(static fn (array $body): string => $body['events'][0]['type'], $this->bodies));
+    }
+
+    public static function siblingResendOrders(): array
+    {
+        return ['resend first' => [false], 'original sibling first' => [true]];
+    }
+
+    /** @dataProvider siblingResendOrders */
+    public function testResendToAnotherPixelKeepsTheOldStrategyDecision(bool $plainFirst): void
+    {
+        $store = $this->store();
+        $settings = ['enabled' => true, 'hold_days' => 0, 'min_value' => '50.00', 'others' => 'withhold'];
+        if ($plainFirst) {
+            $plain = $this->destination($store, null);
+            $managed = $this->destination($store, $settings);
+        } else {
+            $managed = $this->destination($store, $settings);
+            $plain = $this->destination($store, null);
+        }
+        $this->sale(100, 'RESEND-ANOTHER-PIXEL', '40.00', null);
+        $queue = $this->queue($store);
+        $now = time() + 60;
+        if ($plainFirst) {
+            self::assertSame(1, $queue->sendDue(1, 5, $now)['retrying']);
+        }
+        self::assertSame(1, $queue->sendDue(1, 5, $now)['withheld']);
+        // Model a receipt saved before the private history field existed.
+        self::fixture("UPDATE 202_destination_deliveries SET openai_strategy_receipts = NULL WHERE destination_id = $managed");
+        $config = $store->get(1, $managed)['settings'];
+        $after = $now + 120;
+        $store->update(1, $managed, ['settings' => ['pixel_id' => 'px_other'] + $config], $after);
+        $delivery = (int) self::$db->query("SELECT delivery_id FROM 202_destination_deliveries WHERE destination_id=$managed")->fetch_row()[0];
+        self::assertSame(1, $queue->resend(1, $managed, $delivery, 'withheld', $after)['queued']);
+
+        $first = self::deliveries($plainFirst ? $plain : $managed)[0];
+        self::assertSame('pending', $first['status']);
+        $out = $queue->sendDue(1, 5, $after);
+        self::assertSame(1, $out[$plainFirst ? 'cancelled' : 'withheld']);
+        $out = $queue->sendDue(20, 5, $after + 1);
+        self::assertSame(1, $out[$plainFirst ? 'withheld' : 'cancelled']);
+        self::assertSame('cancelled', self::deliveries($plain)[0]['status']);
+        self::assertSame([], $this->bodies);
+    }
+
+    public static function outgoingScopeCases(): array
+    {
+        return ['campaign leaves scope' => [false], 'click source leaves scope' => [true]];
+    }
+
+    /** @dataProvider outgoingScopeCases */
+    public function testTheLastQueuedDeliveryHandsOffWhenItsScopeChanges(bool $changeSource): void
+    {
+        $this->campaign(32, null);
+        self::fixture('DELETE FROM 202_ppc_accounts WHERE ppc_account_id=71');
+        self::fixture("INSERT INTO 202_ppc_accounts SET ppc_account_id=71,user_id=1,ppc_network_id=1,
+            ppc_account_name='Search',ppc_account_deleted=0");
+        $store = $this->store();
+        $first = $this->destination($store, ['enabled' => true, 'hold_days' => 3], ['campaign_ids' => [31]]);
+        $second = $this->destination($store, ['enabled' => true, 'hold_days' => 3],
+            ['campaign_ids' => [32], 'event_type' => 'lead_created']);
+        $this->sale(100, 'LAST-PENDING', '40.00', null);
+        $queue = $this->queue($store);
+        $now = time() + 60;
+        self::assertSame(0, $queue->sendDue(20, 5, $now)['sent']);
+        self::assertSame([], self::deliveries($second));
+
+        $firstSettings = $store->get(1, $first)['settings'];
+        $outside = $changeSource ? ['scope' => 'source', 'ppc_account_id' => 71] : ['campaign_ids' => [32]];
+        $store->update(1, $first, ['settings' => $outside + $firstSettings], $now + 1);
+        $secondSettings = $store->get(1, $second)['settings'];
+        $store->update(1, $second, ['settings' => ['campaign_ids' => [31]] + $secondSettings], $now + 2);
+
+        self::assertSame(0, $queue->sendDue(20, 5, $now + 3)['sent']);
+        self::assertSame($changeSource ? 'withheld' : 'cancelled', self::deliveries($first)[0]['status']);
+        self::assertSame('pending', self::deliveries($second)[0]['status']);
+        self::assertSame(1, $queue->sendDue(20, 5, $now + 3 * 86400)['sent']);
+        self::assertSame(['lead_created'], array_map(static fn (array $body): string => $body['events'][0]['type'], $this->bodies));
+    }
+
     public function testWorkerLeavesADifferentSourceOnTheSharedPixelOutsideTheStrategy(): void
     {
         self::fixture('DELETE FROM 202_ppc_accounts WHERE ppc_account_id = 71');

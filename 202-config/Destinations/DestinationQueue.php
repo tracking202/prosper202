@@ -89,6 +89,7 @@ final class DestinationQueue
     private const OPENAI_SETTINGS_CHANGED = 'waiting to rebuild the event because the ChatGPT Ads delivery rules changed';
 
     private readonly DestinationStore $store;
+    private ?bool $canRecordOpenAiReceipts = null;
     /** @var \Closure(string): bool */
     private \Closure $mayBeEuropean;
     /** @var array<int, string> */
@@ -263,7 +264,20 @@ final class DestinationQueue
                         }
                     }
                 }
-                $this->finish($after, $status, $result?->status, $result?->reason ?? '', $summary, $now);
+                if (is_array($destination) && $destination['adapter'] instanceof OpenAiAdsDestination
+                    && $summary !== null && $summary !== [] && $this->openAiReceiptsAvailable()) {
+                    $record = function () use ($after, $status, $result, $summary, $now, $destination): void {
+                        $this->retainOpenAiReceipts($after, (int) $destination['user_id'], $status, $summary);
+                        $this->finish($after, $status, $result?->status, $result?->reason ?? '', $summary, $now);
+                    };
+                    if ($this->conn->inTransaction()) {
+                        $this->conn->joinTransaction($record);
+                    } else {
+                        $this->conn->transaction($record);
+                    }
+                } else {
+                    $this->finish($after, $status, $result?->status, $result?->reason ?? '', $summary, $now);
+                }
                 $out[$status === 'pending' ? 'retrying' : $status]++;
             }
         }
@@ -706,7 +720,9 @@ final class DestinationQueue
             // A filter that is not a list is not read as "every campaign".
             return ['failed', new SendResult(false, false, null, 'not sent: destination ' . (int) $destination['destination_id'] . '\'s campaign filter cannot be read; save its campaigns again')];
         }
-        if ($campaigns !== [] && !in_array((int) $conv['campaign_id'], $campaigns, true)) {
+        $outsideCampaign = $campaigns !== [] && !in_array((int) $conv['campaign_id'], $campaigns, true);
+        $openAiSend = $now !== null && $destination['adapter'] instanceof OpenAiAdsDestination;
+        if ($outsideCampaign && !$openAiSend) {
             return ['cancelled', new SendResult(false, false, null, 'the conversion\'s campaign is not one this destination sends')];
         }
         // A visitor who refused consent is sent nothing: not the event, not
@@ -752,15 +768,16 @@ final class DestinationQueue
             if ($now === null) {
                 $strategy ??= StrategySettings::inForce($destination['settings'], (int) $conv['conv_time']);
             } else {
+                if (!$this->openAiReceiptsAvailable()) {
+                    return ['pending', new SendResult(false, false, null,
+                        'waiting for the database upgrade that keeps ChatGPT Ads pixel decisions', waitUntil: $now + 60)];
+                }
                 $click = TrafficSourcePixels::clickTokens($this->conn, $userId, $clickId, true);
                 if ($click === null) {
                     return ['failed', new SendResult(false, false, null, 'not sent: the conversion\'s click ' . $clickId . ' is not found')];
                 }
                 $oppref = trim((string) ($click['tokens']['oppref'] ?? ''));
                 $refusal = OpenAiAdsDestination::scopeRefusal($destination['settings'], $click['ppc_account_id'], $oppref);
-                if ($refusal !== null) {
-                    return ['withheld', new SendResult(false, false, null, $refusal)];
-                }
                 $select = fn (): array => $this->openAiDeliverySelection(
                     $destination, $convId, (int) $conv['campaign_id'], (int) $conv['conv_time'], $click['ppc_account_id'], $oppref
                 );
@@ -780,11 +797,18 @@ final class DestinationQueue
                     } elseif ($owner['resume_reason'] !== null) {
                         $this->resumeOpenAiDelivery($userId, $owner['id'], $convId, (string) $owner['status'], $owner['resume_reason'], $now);
                     }
-                    // Keep a runnable row if the governing strategy changes.
-                    // Recheck periodically even if its current wait is long.
-                    $recheckAt = max($now + 60, min($now + 3600, $owner['due']));
-                    return ['pending', new SendResult(false, false, null,
-                        'waiting for ' . $ownerLabel . ' to decide this sale for the shared pixel', waitUntil: $recheckAt)];
+                    if (!$outsideCampaign && $refusal === null) {
+                        // Keep a runnable row if the governing strategy changes.
+                        $recheckAt = max($now + 60, min($now + 3600, $owner['due']));
+                        return ['pending', new SendResult(false, false, null,
+                            'waiting for ' . $ownerLabel . ' to decide this sale for the shared pixel', waitUntil: $recheckAt)];
+                    }
+                }
+                if ($outsideCampaign) {
+                    return ['cancelled', new SendResult(false, false, null, 'the conversion\'s campaign is not one this destination sends')];
+                }
+                if ($refusal !== null) {
+                    return ['withheld', new SendResult(false, false, null, $refusal)];
                 }
                 $strategy = $owner['strategy'] ?? null;
                 $recheckOpenAi = static function () use ($select, $selection): void {
@@ -926,12 +950,12 @@ final class DestinationQueue
     ): ?array {
         $stmt = $this->conn->prepareWrite(
             "SELECT d.destination_id, d.settings, d.enabled, d.deleted_at,
-                    q.status, q.summary, q.next_attempt_at, q.last_error
+                    q.status, q.summary, q.next_attempt_at, q.last_error, q.openai_strategy_receipts
              FROM 202_destinations d
              LEFT JOIN 202_destination_deliveries q ON q.destination_id = d.destination_id AND q.user_id = d.user_id
                 AND q.conv_id = ? AND q.kind = 'conversion'
              WHERE d.user_id = ? AND d.type = ?
-               AND ((d.enabled = 1 AND d.deleted_at IS NULL) OR q.status IN ('sent', 'failed', 'withheld'))
+               AND ((d.enabled = 1 AND d.deleted_at IS NULL) OR q.delivery_id IS NOT NULL)
              ORDER BY d.destination_id"
         );
         $this->conn->bind($stmt, 'iis', [$convId, (int) $destination['user_id'], OpenAiAdsDestination::TYPE]);
@@ -945,14 +969,13 @@ final class DestinationQueue
             $id = (int) $row['destination_id'];
             $status = $row['status'];
             $summary = json_decode((string) $row['summary'], true);
-            if (($summary['pixel_id'] ?? $settings['pixel_id'] ?? null) === $pixelId) {
-                if ($status === 'sent') {
-                    $sent ??= $id;
-                }
-                if ((in_array($status, ['sent', 'failed', 'withheld'], true) && ($summary['strategy_decided'] ?? false) === true)
-                    || ($status === 'sent' && is_array($summary) && array_key_exists('goal', $summary))) {
-                    $priorDecision ??= $id;
-                }
+            $receiptPixel = $summary['pixel_id'] ?? null;
+            $receipts = self::openAiReceipts($row['openai_strategy_receipts']);
+            if (($receipts[$pixelId] ?? false) || ($status === 'sent' && ($receiptPixel ?? $settings['pixel_id'] ?? null) === $pixelId)) {
+                $sent ??= $id;
+            }
+            if (isset($receipts[$pixelId]) || ($receiptPixel === $pixelId && self::isOpenAiStrategyReceipt($summary, $status))) {
+                $priorDecision ??= $id;
             }
             if ((int) $row['enabled'] !== 1 || $row['deleted_at'] !== null) {
                 continue;
@@ -964,7 +987,9 @@ final class DestinationQueue
             if ($id === (int) $destination['destination_id']) {
                 $current = $settings === $destination['settings'];
             }
-            if ($settings['pixel_id'] !== $pixelId) {
+            if ($settings['pixel_id'] !== $pixelId
+                || ($receiptPixel !== null && $receiptPixel !== $pixelId && in_array($status, ['sent', 'withheld', 'failed'], true))) {
+                // A terminal delivery for another pixel cannot own a new send.
                 continue;
             }
             $optimize = $settings['optimize'] ?? null;
@@ -1029,6 +1054,82 @@ final class DestinationQueue
         }
 
         return ['current' => $current, 'owner' => $owner];
+    }
+
+    private function openAiReceiptsAvailable(): bool
+    {
+        if ($this->canRecordOpenAiReceipts !== null) {
+            return $this->canRecordOpenAiReceipts;
+        }
+        try {
+            $probe = $this->conn->prepareWrite('SELECT openai_strategy_receipts FROM 202_destination_deliveries LIMIT 0');
+            $probe->close();
+        } catch (\Throwable $error) {
+            if (!Connection::isMysqlError($error, 1054, 'Unknown column')) {
+                throw $error;
+            }
+            return $this->canRecordOpenAiReceipts = false;
+        }
+
+        return $this->canRecordOpenAiReceipts = true;
+    }
+
+    /** @return array<string, bool> Whether a terminal decision was sent, by original pixel. */
+    private static function openAiReceipts(?string $json): array
+    {
+        if ($json === null) {
+            return [];
+        }
+
+        $receipts = json_decode($json, true, 32, JSON_THROW_ON_ERROR);
+        if (!is_array($receipts) || array_filter($receipts, 'is_bool') !== $receipts) {
+            throw new \UnexpectedValueException('The stored ChatGPT Ads pixel decisions cannot be read.');
+        }
+
+        return $receipts;
+    }
+
+    /** @param array<string, mixed>|null $summary */
+    private static function isOpenAiStrategyReceipt(?array $summary, ?string $status): bool
+    {
+        return ($summary['strategy_decided'] ?? false) === true
+            || ($status === 'sent' && $summary !== null && array_key_exists('goal', $summary));
+    }
+
+    /**
+     * Keep history with the same row lock as its new display summary.
+     *
+     * @param array<string, mixed> $summary
+     */
+    private function retainOpenAiReceipts(int $deliveryId, int $userId, string $status, array $summary): void
+    {
+        $read = $this->conn->prepareWrite(
+            'SELECT status, summary, openai_strategy_receipts FROM 202_destination_deliveries
+             WHERE delivery_id = ? AND user_id = ? FOR UPDATE'
+        );
+        $this->conn->bind($read, 'ii', [$deliveryId, $userId]);
+        $row = $this->conn->fetchOne($read);
+        if ($row === null) {
+            return;
+        }
+        $receipts = self::openAiReceipts($row['openai_strategy_receipts']);
+        $previous = $receipts;
+        foreach ([[json_decode((string) $row['summary'], true), $row['status']], [$summary, $status]] as [$receipt, $receiptStatus]) {
+            $pixel = $receipt['pixel_id'] ?? null;
+            if (is_string($pixel) && self::isOpenAiStrategyReceipt($receipt, $receiptStatus)) {
+                $receipts[$pixel] = ($receipts[$pixel] ?? false) || $receiptStatus === 'sent';
+            }
+        }
+        if ($receipts === $previous) {
+            return;
+        }
+
+        $write = $this->conn->prepareWrite(
+            'UPDATE 202_destination_deliveries SET openai_strategy_receipts = ?
+             WHERE delivery_id = ? AND user_id = ?'
+        );
+        $this->conn->bind($write, 'sii', [json_encode((object) $receipts, JSON_THROW_ON_ERROR), $deliveryId, $userId]);
+        $this->conn->executeUpdate($write);
     }
 
     private function resumeOpenAiDelivery(int $userId, int $destinationId, int $convId, string $status, string $reason, int $now): void
