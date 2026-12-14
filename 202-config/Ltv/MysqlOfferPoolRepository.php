@@ -228,15 +228,15 @@ final class MysqlOfferPoolRepository
                     BINARY s.plan_name AS plan_name,
                     IF(re.event_type = 'adjustment', 'refund', re.event_type) AS event_type
              FROM (
-                 SELECT event_id FROM 202_revenue_events
+                 SELECT user_id, event_id FROM 202_revenue_events
                  WHERE user_id = ? AND customer_id = ? AND occurred_at <= ?
                  UNION ALL
-                 SELECT refund.event_id FROM 202_revenue_events purchase
+                 SELECT refund.user_id, refund.event_id FROM 202_revenue_events purchase
                  JOIN 202_conversion_logs rev ON rev.user_id = purchase.user_id AND rev.reverses_conv_id = purchase.conv_id
                  JOIN 202_revenue_events refund ON refund.user_id = rev.user_id AND refund.conv_id = rev.conv_id
                  WHERE purchase.user_id = ? AND purchase.customer_id = ?
                    AND refund.customer_id <> purchase.customer_id AND refund.occurred_at <= ?
-             ) candidates JOIN 202_revenue_events re ON re.event_id = candidates.event_id
+             ) candidates JOIN 202_revenue_events re ON re.user_id = candidates.user_id AND re.event_id = candidates.event_id
              LEFT JOIN 202_conversion_logs cl ON cl.user_id = re.user_id AND cl.conv_id = re.conv_id"
              . self::SALE_JOIN . OfferSaleSql::original('sale') . self::ORIGINAL_EVENT_JOIN . "
                 AND original.occurred_at <= ? AND original.event_type IN ('purchase','one_time','renewal')
