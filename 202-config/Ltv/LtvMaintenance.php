@@ -110,6 +110,9 @@ final class LtvMaintenance
     /** Expired personalization tokens deleted per statement. */
     public const PURGE_BATCH = 5000;
 
+    /** Expired offer exposures removed per statement and tenant. */
+    private const EXPOSURE_PURGE_BATCH = 10000;
+
     /** @var callable(): int */
     private $clock;
 
@@ -551,22 +554,44 @@ final class LtvMaintenance
              UNION SELECT user_id FROM 202_offer_pools ORDER BY user_id"
         ));
         $recommendations = new MysqlRecommendationRepository($this->conn);
+        $exposureCutoff = time() - 365 * 86400;
+        $pendingPrunes = [];
         foreach ($users as $row) {
             if ($this->outOfTime()) {
                 return false;
             }
             $this->batches++;
             $userId = (int) $row['user_id'];
-            $prune = $this->conn->prepareWrite(
-                'DELETE FROM 202_offer_exposures WHERE user_id = ? AND shown_at <= ? LIMIT 10000'
-            );
-            $this->conn->bind($prune, 'ii', [$userId, time() - 365 * 86400]);
-            $this->conn->executeUpdate($prune);
+            if ($this->pruneOfferExposures($userId, $exposureCutoff) === self::EXPOSURE_PURGE_BATCH) {
+                $pendingPrunes[] = $userId;
+            }
             $report['transitions'] += $recommendations->rebuildTransitions($userId, time());
             $report['recommendation_conversions'] += $recommendations->stampRecommendationConversions($userId);
         }
+        // Rebuild transitions once per account before draining further retention batches.
+        while ($pendingPrunes !== []) {
+            $remaining = [];
+            foreach ($pendingPrunes as $userId) {
+                if ($this->outOfTime()) {
+                    return false;
+                }
+                $this->batches++;
+                if ($this->pruneOfferExposures($userId, $exposureCutoff) === self::EXPOSURE_PURGE_BATCH) {
+                    $remaining[] = $userId;
+                }
+            }
+            $pendingPrunes = $remaining;
+        }
 
         return true;
+    }
+
+    private function pruneOfferExposures(int $userId, int $cutoff): int
+    {
+        $prune = $this->conn->prepareWrite('DELETE FROM 202_offer_exposures WHERE user_id = ? AND shown_at <= ? LIMIT ?');
+        $this->conn->bind($prune, 'iii', [$userId, $cutoff, self::EXPOSURE_PURGE_BATCH]);
+
+        return $this->conn->executeUpdate($prune);
     }
 
     /**

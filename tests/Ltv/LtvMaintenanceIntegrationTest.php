@@ -30,7 +30,8 @@ final class LtvMaintenanceIntegrationTest extends TestCase
 
     private const TABLES = [
         '202_customers', '202_subscriptions', '202_revenue_events', '202_personalization_tokens',
-        '202_offer_transitions', '202_offer_recommendations', '202_companies', '202_conversion_logs',
+        '202_offer_transitions', '202_offer_recommendations', '202_offer_pools', '202_offer_exposures',
+        '202_companies', '202_conversion_logs',
         '202_ltv_webhooks', '202_ltv_webhook_deliveries',
     ];
 
@@ -482,6 +483,35 @@ final class LtvMaintenanceIntegrationTest extends TestCase
         self::assertSame(1, $report['tokens_purged']);
         self::assertSame('1', self::row('SELECT COUNT(*) AS n FROM 202_personalization_tokens')['n']);
         self::assertSame(LtvMaintenance::DAILY_JOBS, $report['jobs']);
+    }
+
+    public function testDailyMaintenancePrunesMoreThanOneBatchOfExpiredOfferExposures(): void
+    {
+        $user = self::USER;
+        $other = self::OTHER;
+        $customer = self::customer();
+        $otherCustomer = self::customer($other);
+        $now = time();
+        $expired = $now - 366 * self::DAY;
+        self::q("INSERT INTO 202_offer_pools (user_id, revision, policy, updated_at) VALUES ($user, 1, '{}', $now)");
+        $insert = 'INSERT INTO 202_offer_exposures (user_id, customer_id, pool, campaign_id, shown_at) VALUES ';
+        $row = "($user, $customer, 'studio', 1, $expired)";
+        for ($batch = 0; $batch < 20; $batch++) {
+            self::q($insert . implode(', ', array_fill(0, 1000, $row)));
+        }
+        self::q($insert . "$row, ($user, $customer, 'studio', 1, $now), ($other, $otherCustomer, 'shop', 2, $now)");
+
+        $interrupted = self::maintain([LtvMaintenance::TRANSITIONS], clock: static fn (): int => time() + 120);
+        self::assertSame([], $interrupted['failed']);
+        self::assertSame([LtvMaintenance::TRANSITIONS], $interrupted['more']);
+        self::assertSame(10001, (int) self::row("SELECT COUNT(*) AS n FROM 202_offer_exposures WHERE shown_at <= $expired")['n']);
+
+        $report = self::maintain([LtvMaintenance::TRANSITIONS]);
+
+        self::assertSame([], $report['failed']);
+        self::assertSame([], $report['more']);
+        self::assertSame(0, (int) self::row("SELECT COUNT(*) AS n FROM 202_offer_exposures WHERE shown_at <= $expired")['n']);
+        self::assertSame(2, (int) self::row('SELECT COUNT(*) AS n FROM 202_offer_exposures')['n']);
     }
 
     public function testAJobNotOnTheListIsRefusedBeforeAnythingRuns(): void

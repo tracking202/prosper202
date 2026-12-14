@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Prosper202\Ltv;
 
-use InvalidArgumentException;
 use Prosper202\Click\LatestVisit;
 use Prosper202\Conversion\Ledger\LedgerReportSql;
 use Prosper202\Database\Connection;
@@ -113,7 +112,7 @@ final class MysqlOfferPoolRepository
             $customerId
         )[0] ?? null;
         if ($customer === null) {
-            throw new InvalidArgumentException('Choose an existing customer in this account.');
+            throw new RecordNotFoundException('Choose an existing customer in this account.');
         }
         $campaigns = $this->campaigns($userId);
         $engine = new OfferPoolEngine($policy, $campaigns);
