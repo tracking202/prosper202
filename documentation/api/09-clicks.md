@@ -127,6 +127,55 @@ record real clicks with them. That holds even where ua-parser calls the
 library `Spider`, as it does `Python-urllib` and `Java`; the list is
 `ClickBotDetector::LIBRARY_PREFIXES`.
 
+### Assistants fetching a page for a person
+
+ChatGPT-User, Claude-User and Perplexity-User fetch a page because a person
+asked their assistant to, so a click from one of them is that person's visit
+and is not a bot, even where ua-parser calls the agent `Spider`. Anyone can
+send those names, so the name counts only when the click comes from an
+address the assistant's operator publishes for it:
+
+| Agent | Operator's list |
+| ----- | --------------- |
+| `ChatGPT-User` | `https://openai.com/chatgpt-user.json` ([OpenAI's crawler page](https://developers.openai.com/api/docs/bots)) |
+| `Claude-User` | `https://claude.com/crawling/bots.json` ([Anthropic's crawler page](https://support.claude.com/en/articles/8896518-does-anthropic-crawl-data-from-the-web-and-how-can-site-owners-block-the-crawler)) |
+| `Perplexity-User` | `https://www.perplexity.ai/perplexity-user.json` ([Perplexity's crawler page](https://docs.perplexity.ai/docs/resources/perplexity-crawlers.md)) |
+
+None of these pages gives a reverse-DNS check for these agents, so the
+address lists are what is checked. The cron job's hourly run fetches each
+list once a day (an hour after a failed fetch), over https only, following a
+redirect only within the operator's domain and through the egress proxy when
+one is set, and keeps it in `202_assistant_ranges`. A click is judged from
+that stored copy, so recording a click never waits on the network. The
+address compared is the visitor's own, read the way the rest of the click
+path reads it, before any masking the account's privacy settings apply.
+
+A click naming one of these agents is then judged one of three ways:
+
+- **from a published address**: not a bot, as above;
+- **from an address the list does not hold**, or
+- **unknown**: the list has not been fetched yet, could not be read, or was
+  last fetched more than seven days ago.
+
+In the last two cases the name earns nothing: the click is judged as if the
+user agent did not carry it, by the signatures and ua-parser's `Spider`
+family like any other click. So a crawler that adds an assistant's name to
+its own (`Mozilla/5.0 (compatible; ExampleBot/2.1; Claude-User/1.0)`, which
+ua-parser calls `Spider`) is a bot unless it comes from the assistant's
+published addresses. The assistants' own user agents are not `Spider` to
+ua-parser 3.10, so their clicks count as visits whichever way they are
+judged. A click is not made a bot only for naming an assistant: none of the
+operators says its list is complete, or how soon a new address reaches it,
+so an address missing from a list proves no more than a browser's name does.
+
+On a new install or right after the upgrade, every such click is unknown
+until the cron job has run once. A list that cannot be fetched or parsed is
+logged with its operator and URL, and the copy fetched before is kept. To
+recognise another assistant, add its token to `ClickBotDetector::AGENTS`,
+its operator's list to `Prosper202\Click\AssistantSources::SOURCES`, and a
+real user agent carrying it to the `agents` list in
+`tests/fixtures/click-bot/user-agents.json`.
+
 A bot is redirected exactly like a visitor, so link previews and ad review
 keep working; only what is recorded differs. The click is stored with
 `click_bot = 1` **and** `click_filtered = 1` without running the click
