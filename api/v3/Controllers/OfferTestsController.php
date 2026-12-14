@@ -343,7 +343,7 @@ final class OfferTestsController
     public function shown(array $payload): array
     {
         PayloadKeys::refuseUnknown($payload, ['approval', 'customer_id', 'consent', 'receipt', 'rendered'], 'a shown offer');
-        if (($payload['consent'] ?? false) !== true || empty($payload['receipt'])) {
+        if (($payload['consent'] ?? false) !== true || !isset($payload['receipt']) || $payload['receipt'] === '') {
             return ['data' => ['attributed' => false, 'reason' => 'No consent or no verified Maxx assignment.']];
         }
         $id = $payload['customer_id'] ?? null;
@@ -358,10 +358,10 @@ final class OfferTestsController
             $campaign = $plan['campaign'];
             $now = time();
             $active = $this->test($approval, true)['active'];
-            $owner = $this->rows('SELECT DISTINCT ct.customer_id FROM 202_clicks c
+            $owner = $this->rows('SELECT DISTINCT ct.customer_id FROM ' . \Prosper202\Click\LatestVisit::of((string) $click) . ' c
                 JOIN 202_clicks_tracking ct ON ct.click_id = c.click_id
-                WHERE c.user_id = ? AND c.click_id = ? AND c.aff_campaign_id = ?
-                  AND c.click_filtered = 0 AND c.click_time <= ?', 'iii', [$click, $campaign, $a['at'] + 60]);
+                WHERE c.user_id = ? AND c.aff_campaign_id = ?
+                  AND c.click_filtered = 0 AND c.click_time <= ?', 'ii', [$campaign, $a['at'] + 60]);
             if (count($owner) !== 1 || (int) $owner[0]['customer_id'] !== $id
                 || ConsentRefusal::hasRefusalForDispatch($this->conn, $click)) {
                 return ['data' => ['attributed' => false, 'reason' => 'No unique permitted visit for this customer.']];

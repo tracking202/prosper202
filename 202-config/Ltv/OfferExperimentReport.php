@@ -8,6 +8,7 @@ use Prosper202\Conversion\Ledger\Amount;
 use Prosper202\Conversion\Ledger\ConversionSource;
 use Prosper202\Database\Connection;
 use Prosper202\Goals\GoalEvent;
+use Prosper202\Goals\MysqlGoalRepository;
 use Prosper202\Identity\ConsentRefusal;
 
 /** Recompute from authoritative outcomes and money. Re-evaluation and refunds never emit a second delivery. */
@@ -35,21 +36,14 @@ final class OfferExperimentReport
 
     private function outcomes(int $customer, int $campaign, int $start, int $end, ?int $click): array
     {
-        $byVisit = $click === null ? '' : ' AND o.subject_id = ?';
-        $consent = ConsentRefusal::standsSql('o.subject_id');
-        return $this->rows("SELECT o.outcome_id, o.goal_id, o.goal_version, o.reached_at, o.conversion_id,
-                    e.transaction_id, e.name, e.properties, e.revenue, e.revenue_trusted
-                FROM 202_goal_outcomes o
-                JOIN 202_goal_events e ON e.user_id = o.user_id AND e.subject_type = o.subject_type
-                    AND e.subject_id = o.subject_id AND e.event_id = o.event_id
-                JOIN 202_clicks_tracking ct ON ct.click_id = o.subject_id
-                WHERE o.user_id = ? AND ct.customer_id = ? AND o.campaign_id = ? AND o.subject_type = 'click'
-                    AND o.superseded_at IS NULL AND o.superseded_by IS NULL AND o.superseded_reason IS NULL
-                    AND o.ineligible_reason IS NULL AND e.consent_withheld = 0 AND NOT {$consent}
-                    AND o.reached_at BETWEEN ? AND ? {$byVisit} ORDER BY o.outcome_id",
-            $click === null ? 'iiii' : 'iiiii',
-            [$customer, $campaign, $start, $end, ...($click === null ? [] : [$click])]
-        );
+        $filters = ['subject_type' => 'click', 'offer_window' => [
+            'customer' => $customer, 'campaign' => $campaign, 'start' => $start, 'end' => $end,
+        ]];
+        if ($click !== null) {
+            $filters['subject_id'] = $click;
+        }
+
+        return (new MysqlGoalRepository($this->conn))->liveOutcomes($this->user, $filters, PHP_INT_MAX);
     }
 
     /** Exclusions win. Every mapped prerequisite must hold before assignment. */
