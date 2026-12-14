@@ -16,7 +16,7 @@ final class NotificationSchema
     {
         $conn = new Connection($db);
         foreach ([
-            'SELECT acknowledgement_sequence, transport_lease_until FROM 202_notification_pending LIMIT 0',
+            'SELECT acknowledgement_sequence, transport_lease_until, attempt_evidence FROM 202_notification_pending LIMIT 0',
             'SELECT user_id, last_sequence FROM 202_notification_ack_counters LIMIT 0',
         ] as $probe) {
             try {

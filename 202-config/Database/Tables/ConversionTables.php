@@ -263,6 +263,8 @@ final class ConversionTables
      * - url is resolved when the row is queued, with the tokens of the row
      *   it announces, so what is sent is what was decided in the
      *   transaction.
+     * - attempt_evidence distinguishes confirmed rejection from delivery that may
+     *   have occurred. Older rows may lack this history.
      */
     public static function notificationPending(): SchemaDefinition
     {
@@ -285,6 +287,7 @@ final class ConversionTables
                 `sent_at` int(10) unsigned DEFAULT NULL,
                 `acknowledgement_sequence` bigint(20) unsigned DEFAULT NULL,
                 `transport_lease_until` int(10) unsigned DEFAULT NULL,
+                `attempt_evidence` text DEFAULT NULL,
                 PRIMARY KEY (`notification_id`),
                 UNIQUE KEY `conv_destination_kind` (`conv_id`,`pixel_id`,`destination`,`kind`,`generation`),
                 KEY `status_next` (`status`,`next_attempt_at`),
