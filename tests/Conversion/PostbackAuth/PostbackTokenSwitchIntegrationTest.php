@@ -320,6 +320,46 @@ final class PostbackTokenSwitchIntegrationTest extends TestCase
         self::assertSame('token', self::storedMode());
     }
 
+    /** @return iterable<string, array{bool, int, bool}> */
+    public static function retentionLookbackBoundaries(): iterable
+    {
+        yield 'unbacked at first lookback second' => [false, 59, true];
+        yield 'unbacked before the lookback' => [false, 60, false];
+        yield 'backed just before the week' => [true, 1, false];
+    }
+
+    /** @dataProvider retentionLookbackBoundaries */
+    public function testFullBucketsCoverTheirOwnInclusiveCutoffs(bool $backed, int $offset, bool $hold): void
+    {
+        self::leftOff(self::A);
+        self::assertTrue(self::rung(self::NOW));
+        $from = self::NOW + PostbackAuthStore::SWITCH_DAYS * 86400;
+        $cutoff = $from - PostbackAuthStore::HOLD_WINDOW_DAYS * 86400;
+        $oldest = $cutoff - $offset;
+        if ($backed) {
+            self::retained('token', $oldest, InboundLog::KEEP_PER_ACCOUNT, true, 61);
+        } else {
+            // The surviving first minute contains fewer rows than the cap.
+            // The rest of the full bucket is spaced apart.
+            $prefix = InboundLog::UNBACKED_PER_MINUTE - 1;
+            self::retained('token', $oldest, $prefix, false);
+            self::retained('token', $oldest + 61, InboundLog::KEEP_REFUSED - $prefix, false, 61);
+        }
+
+        $when = $from;
+        $settings = self::store()->requirement(self::A, $when);
+        if ($hold) {
+            self::assertTrue($settings->switchHeld($from));
+            self::assertSame('off', self::storedMode());
+            self::assertSame([$from, null], self::schedule(self::A));
+            $when += PostbackAuthStore::RECHECK_SECONDS;
+            $settings = self::store()->requirement(self::A, $when);
+        }
+        self::assertSame(PostbackAuthMode::TOKEN, $settings->mode);
+        self::assertSame($when, $settings->switchedAt());
+        self::assertSame('token', self::storedMode());
+    }
+
     public function testMinuteCoverageIncludesRetainedRowsBeforeTheWindow(): void
     {
         self::leftOff(self::A);
