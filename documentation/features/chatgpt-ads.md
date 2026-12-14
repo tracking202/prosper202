@@ -288,7 +288,8 @@ ChatGPT Ads destination that sends only the sales you would pay to get again:
 A sale that does not count goes as the custom event `p202_sale` (OpenAI can
 report it but does not bid on it), or is not sent at all if you pick
 *withhold*. The strategy needs a standard event type as the goal, since OpenAI
-cannot bid on a custom event.
+cannot bid on a custom event. The destination sends these sales after the
+wait. The browser conversion pixel does not also send them.
 
 Turn it on under **Setup › Destinations › ChatGPT Ads**, or:
 
