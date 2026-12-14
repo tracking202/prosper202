@@ -393,7 +393,7 @@ final class DestinationQueue
                     [$status, $result] = match (true) {
                         is_string($destination) => ['pending', new SendResult(false, true, null, 'not sent: ' . $destination)],
                         $row['kind'] === self::KIND_CORRECTION => $this->deliverCorrection($destination, $after, (int) $row['conv_id'], $now,
-                            $ga4Refund ? fn (int $units, string $currency) => $this->reserveGa4Refund($after, $attempts, $units, $currency) : null),
+                            $ga4Refund ? fn (int $units, string $currency) => $this->reserveGa4Refund((int) $row['user_id'], $after, $attempts, $units, $currency) : null),
                         default => $this->deliver($destination, (int) $row['conv_id'], $now),
                     };
                 } catch (\JsonException | DestinationInputException $e) {
@@ -412,7 +412,7 @@ final class DestinationQueue
                     $unanswered[$destination['host']] = true;
                 }
                 if (!$threw && $status === 'pending' && $result->waitUntil !== null) {
-                    if (!$this->wait($after, $attempts - 1, $result, $result->waitUntil)) {
+                    if (!$this->wait((int) $row['user_id'], $after, $attempts - 1, $result, $result->waitUntil)) {
                         continue;
                     }
                     if ($result->destinationWaits) {
@@ -1144,12 +1144,12 @@ final class DestinationQueue
     }
 
     /** Put a potentially sent refund out of circulation before transport starts. */
-    private function reserveGa4Refund(int $deliveryId, int $attempts, int $units, string $currency): void
+    private function reserveGa4Refund(int $userId, int $deliveryId, int $attempts, int $units, string $currency): void
     {
         $stmt = $this->conn->prepareWrite('UPDATE `' . TableRegistry::DESTINATION_DELIVERIES
-            . "` SET status = 'failed', last_status_code = NULL, last_error = ?, summary = ? WHERE delivery_id = ? AND attempts = ? AND status = 'pending'");
+            . "` SET status = 'failed', last_status_code = NULL, last_error = ?, summary = ? WHERE delivery_id = ? AND user_id = ? AND attempts = ? AND status = 'pending'");
         $receipt = json_encode(['ga4_refund' => ['units' => $units, 'currency' => $currency]], JSON_THROW_ON_ERROR);
-        $this->conn->bind($stmt, 'ssii', [Ga4Destination::REFUND_HANDOFF, $receipt, $deliveryId, $attempts]);
+        $this->conn->bind($stmt, 'ssiii', [Ga4Destination::REFUND_HANDOFF, $receipt, $deliveryId, $userId, $attempts]);
         if ($this->conn->executeUpdate($stmt) !== 1) {
             throw new DestinationSaleChanged();
         }
@@ -1918,12 +1918,12 @@ final class DestinationQueue
     }
 
     /** A row that waits: pending, its claim undone, due again at $until. */
-    private function wait(int $deliveryId, int $attempts, SendResult $result, int $until): bool
+    private function wait(int $userId, int $deliveryId, int $attempts, SendResult $result, int $until): bool
     {
         $stmt = $this->conn->prepareWrite('UPDATE `' . TableRegistry::DESTINATION_DELIVERIES
-            . "` SET attempts = ?, next_attempt_at = ?, last_status_code = ?, last_error = ?, summary = COALESCE(?, summary) WHERE delivery_id = ? AND status = 'pending' AND attempts = ?");
-        $this->conn->bind($stmt, 'iiissii', [$attempts, $until, $result->status, $result->reason === '' ? null : self::clip($result->reason, 255),
-            $result->summary === [] ? null : self::summaryJson($result->summary), $deliveryId, $attempts + 1]);
+            . "` SET attempts = ?, next_attempt_at = ?, last_status_code = ?, last_error = ?, summary = COALESCE(?, summary) WHERE delivery_id = ? AND user_id = ? AND status = 'pending' AND attempts = ?");
+        $this->conn->bind($stmt, 'iiissiii', [$attempts, $until, $result->status, $result->reason === '' ? null : self::clip($result->reason, 255),
+            $result->summary === [] ? null : self::summaryJson($result->summary), $deliveryId, $userId, $attempts + 1]);
 
         return $this->conn->executeUpdate($stmt) === 1;
     }
