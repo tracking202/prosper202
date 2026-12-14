@@ -362,7 +362,7 @@ final class DestinationsController
      *
      * The report must name a traffic source (ppc_account_id or
      * ppc_network_id), so only the clicks Google sent decide Google's bids;
-     * all_traffic_sources: true judges on every source's clicks instead.
+     * all_traffic_sources: true requires neither filter to select a source.
      *
      * @param array<string, mixed> $payload
      */
@@ -399,9 +399,17 @@ final class DestinationsController
             return $out;
         }) + $errors);
         $report = array_map('strval', (array) ($payload['report'] ?? []));
-        if ($allSources !== true && trim($report['ppc_account_id'] ?? '') === '' && trim($report['ppc_network_id'] ?? '') === '') {
-            throw new ValidationException('Invalid report', ['report' => 'Name the traffic source whose clicks Google sent (ppc_account_id or ppc_network_id),'
-                . ' so only those clicks decide this campaign\'s bids. To judge on every source\'s clicks, send all_traffic_sources: true.']);
+        $sources = ReportFilter::trafficSourceSelection($report);
+        if ($allSources && ($sources['named'] || $sources['includes_no_source'])) {
+            throw new ValidationException('Invalid report', [
+                'all_traffic_sources' => 'Remove the ppc_account_id and ppc_network_id filters to judge every traffic source, or omit all_traffic_sources to use a named source.',
+            ]);
+        }
+        if (!$allSources && (!$sources['named'] || $sources['includes_no_source'])) {
+            throw new ValidationException('Invalid report', [
+                'report' => 'Name the traffic source whose clicks Google sent (ppc_account_id or ppc_network_id), without selecting clicks with no source.'
+                    . ' To judge on every source\'s clicks, remove those filters and send all_traffic_sources: true.',
+            ]);
         }
         $campaignId = trim((string) $campaignId);
 

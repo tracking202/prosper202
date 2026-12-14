@@ -9,6 +9,7 @@ use Api\V3\Controllers\ReportsController;
 use Api\V3\Exception\ConflictException;
 use Api\V3\Exception\NotFoundException;
 use Api\V3\Exception\ValidationException;
+use Api\V3\Support\ReportFilter;
 use PHPUnit\Framework\TestCase;
 use Prosper202\Database\Connection;
 use Prosper202\Destinations\DestinationStore;
@@ -177,6 +178,68 @@ final class GoogleAdsGeoBidsIntegrationTest extends TestCase
         $after = $this->api()->googleAdsGeoBids($id, ['campaign_id' => FakeGoogleAds::CAMPAIGN, 'report' => $this->report(), 'plan' => $preview['plan']], true)['data'];
         self::assertSame([], $after['changes']);
         self::assertFalse($after['plan_matches']);
+    }
+
+    public function testNoSourceAndConflictingTrafficSourceFiltersAreRefused(): void
+    {
+        $id = $this->destination();
+        $body = ['campaign_id' => FakeGoogleAds::CAMPAIGN];
+        $report = $this->report();
+        unset($report['ppc_account_id']);
+
+        foreach ([['ppc_account_id' => '0'], ['ppc_network_id' => 0], ['ppc_network_id' => 'none'],
+            ['ppc_network_id' => ReportFilter::NO_TRAFFIC_SOURCE], ['ppc_network_id' => 'none,3']] as $filter) {
+            $scoped = $body + ['report' => $filter + $report];
+            self::assertArrayHasKey('report', self::refused(fn () => $this->api()->googleAdsGeoBids($id, $scoped, true)));
+            self::assertArrayHasKey('report', self::refused(
+                fn () => $this->api()->googleAdsGeoBids($id, $scoped + ['plan' => str_repeat('0', 16)], false)
+            ));
+        }
+
+        $scoped = $body + ['report' => $this->report(), 'all_traffic_sources' => true];
+        self::assertArrayHasKey('all_traffic_sources', self::refused(fn () => $this->api()->googleAdsGeoBids($id, $scoped, true)));
+        self::assertArrayHasKey('all_traffic_sources', self::refused(
+            fn () => $this->api()->googleAdsGeoBids($id, $scoped + ['plan' => str_repeat('0', 16)], false)
+        ));
+        self::assertSame([], $this->google->queries);
+        self::assertSame([], $this->google->mutates);
+
+        $all = $this->api()->googleAdsGeoBids($id, $body + [
+            'report' => ['ppc_account_id' => '0'] + $report,
+            'all_traffic_sources' => true,
+        ], true)['data'];
+        self::assertTrue($all['report']['all_traffic_sources']);
+        self::assertContains('California, United States', array_column($all['changes'], 'location'));
+        self::assertSame([], $this->google->writes());
+    }
+
+    public function testAnInterveningBidChangeInvalidatesTheOldPreview(): void
+    {
+        $this->google->criteria['21137'] = ['id' => '2', 'negative' => false, 'modifier' => 1.0];
+        $id = $this->destination();
+        $body = ['campaign_id' => FakeGoogleAds::CAMPAIGN, 'report' => $this->report()];
+        $preview = $this->api()->googleAdsGeoBids($id, $body, true)['data'];
+        $before = array_column($preview['changes'], null, 'location')['California, United States'];
+        self::assertGreaterThan($before['from'], $before['to']);
+
+        $this->google->criteria['21137']['modifier'] = 1.0 + $before['to'] + 0.2;
+        $again = $this->api()->googleAdsGeoBids($id, $body + ['plan' => $preview['plan']], true)['data'];
+        $current = array_column($again['changes'], null, 'location')['California, United States'];
+        self::assertSame($before['to'], $current['to']);
+        self::assertLessThan($current['from'], $current['to']);
+        self::assertFalse($again['plan_matches']);
+
+        try {
+            $this->api()->googleAdsGeoBids($id, $body + ['plan' => $preview['plan']], false);
+            self::fail('the old preview was applied after the existing bid changed');
+        } catch (ConflictException $e) {
+            self::assertSame(['plan' => $again['plan'], 'previewed' => $preview['plan']], $e->getDetails());
+        }
+        self::assertSame([], $this->google->writes());
+
+        $applied = $this->api()->googleAdsGeoBids($id, $body + ['plan' => $again['plan']], false)['data'];
+        self::assertSame($again['changes'], $applied['applied']);
+        self::assertCount(1, $this->google->writes());
     }
 
     public function testTheBodyIsReadStrictlyAndTheTrafficSourceIsNamed(): void

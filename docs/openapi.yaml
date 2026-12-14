@@ -13856,13 +13856,13 @@ paths:
 
         `report` must name the traffic source whose clicks Google sent
         (`ppc_account_id` or `ppc_network_id`), so only those clicks decide
-        the campaign's bids; `all_traffic_sources: true` judges on every
-        source's clicks instead.
+        the campaign's bids. To use all sources, omit both source filters
+        and set `all_traffic_sources: true`.
 
         `?dry_run=1` writes nothing: it answers the changes, Google's own
         check of them (`google_check`) and `plan`. Applying takes that plan
-        back; when the campaign or the report no longer gives the same
-        changes the answer is 409 and nothing is written. The changes are
+        back; if a starting bid or a proposed change differs from the
+        preview, the answer is 409 and nothing is written. The changes are
         sent as one request that Google applies whole or not at all, and
         `applied` is what the campaign shows afterwards. 502 with
         `details.reason` `unconfirmed` when the campaign does not show the
@@ -13932,7 +13932,7 @@ paths:
                             why: {type: string, enum: [smart_bidding, not_found, ambiguous, duplicate, out_of_range, excluded, unchanged, targeted, outside, other_targeting]}
                             reason: {type: string}
                       warnings: {type: array, items: {type: string}}
-                      plan: {type: string, description: "The changes' fingerprint: send it back to apply them"}
+                      plan: {type: string, description: "The previewed before-and-after changes' fingerprint: send it back to apply them"}
                       plan_matches: {type: boolean, nullable: true, description: "Dry run only: whether the plan sent is this one (null when none was sent)"}
                       google_check:
                         type: object

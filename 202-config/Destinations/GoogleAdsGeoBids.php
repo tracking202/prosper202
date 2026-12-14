@@ -35,9 +35,8 @@ use Prosper202\AdPlatforms\AdPlatformUnavailable;
  *
  * A location whose Google location cannot be named with certainty (no
  * match, or several) is left alone with the reason. The plan carries a
- * fingerprint of its operations: apply() is handed the plan as previewed,
- * and the caller compares the fingerprint first, so what is written is what
- * was shown.
+ * fingerprint of its operations and before-and-after changes. The caller
+ * compares that fingerprint before applying the preview.
  *
  * apply() sends every operation as one atomic mutate (all or none), then
  * reads the campaign back: what is reported done is what Google shows.
@@ -109,7 +108,7 @@ final class GoogleAdsGeoBids
 
     /**
      * What applying the judged locations to the campaign would change.
-     * `operations` are the mutate's; `plan` is their fingerprint.
+     * `operations` go to Google. `plan` fingerprints them and the changes shown.
      *
      * @param array<string, mixed> $credentials
      * @param list<Judged> $rows the judged, placed locations of one level
@@ -255,7 +254,7 @@ final class GoogleAdsGeoBids
             'left_alone' => $leftAlone,
             'warnings' => $warnings,
             'operations' => $operations,
-            'plan' => self::fingerprint($customerId, $campaignId, $operations),
+            'plan' => self::fingerprint($customerId, $campaignId, $operations, $changes),
         ];
     }
 
@@ -350,14 +349,17 @@ final class GoogleAdsGeoBids
     }
 
     /**
-     * The fingerprint of a plan's writes: what apply() compares with the
-     * one previewed.
+     * Fingerprint the writes along with the starting values the preview
+     * showed. The same target value can mean a different change later.
      *
      * @param list<array<string, mixed>> $operations
+     * @param list<Change> $changes
      */
-    public static function fingerprint(string $customerId, string $campaignId, array $operations): string
+    private static function fingerprint(string $customerId, string $campaignId, array $operations, array $changes): string
     {
-        return substr(hash('sha256', json_encode([$customerId, $campaignId, $operations], JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION)), 0, 16);
+        $preview = json_encode([$customerId, $campaignId, $operations, $changes], JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION);
+
+        return substr(hash('sha256', $preview), 0, 16);
     }
 
     /** +25%, -30%. */

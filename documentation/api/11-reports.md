@@ -763,8 +763,9 @@ with `--plan`.
   lists `changes` (each with the bid before and after), `left_alone` with
   the reasons, `warnings`, Google's own check of the changes (`google_check`:
   `accepted` true, false with Google's message, or null when Google could
-  not be asked), and a `plan`. Applying sends the plan back; if the campaign
-  or the report moved since, the answer is a `409` and nothing is written.
+  not be asked), and a `plan`. Applying sends the plan back. If a starting
+  bid or a proposed change differs from the preview, the answer is a `409`
+  and nothing is written.
   A fixed `time_from` and `time_to` keep the report from moving.
 - **One change, read back.** The changes are sent to Google as one change,
   which Google makes whole or not at all, and the campaign is read back. The
@@ -773,10 +774,9 @@ with `--plan`.
   When the answer is unclear, it is a `502` with `details.reason`
   `unconfirmed`: the change may have been made, so preview again, which
   leaves out what is already done, before applying again.
-- **Which clicks.** The report must name the traffic source whose clicks
-  Google sent (`ppc_account_id` or `ppc_network_id`), or say
-  `all_traffic_sources: true`, so that another source's sales do not move
-  Google's bids.
+- **Which clicks.** Name the traffic source whose clicks Google sent with
+  `ppc_account_id` or `ppc_network_id`. To use every traffic source, omit
+  both source filters and set `all_traffic_sources: true`.
 
 It needs both `access_to_setup_section` and `access_to_campaign_data`.
 Servers that serve it list `features.google_ads_geo_bids` in
