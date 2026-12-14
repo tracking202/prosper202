@@ -176,7 +176,7 @@ func TestClickDeleteWhoseSelectionMovedSaysToRunItAgain(t *testing.T) {
 	if code := exitCodeForError(err); code != ExitValidation {
 		t.Errorf("exit code = %d, want %d", code, ExitValidation)
 	}
-	if hint := hintFor(err); !strings.Contains(hint, "nothing was deleted") || !strings.Contains(hint, "Run the same command again") {
+	if hint := hintFor(err); !strings.Contains(hint, "nothing was deleted") || !strings.Contains(hint, "preview again with --dry-run") {
 		t.Errorf("hint = %q", hint)
 	}
 }
@@ -189,21 +189,35 @@ func TestClickDeleteThatStoppedPartWaySaysWhatToDoNext(t *testing.T) {
 	if err == nil {
 		t.Fatal("a failed delete was reported as done")
 	}
-	if hint := hintFor(err); !strings.Contains(hint, "stay deleted") || !strings.Contains(hint, "lists what is left") {
+	if hint := hintFor(err); !strings.Contains(hint, "which original IDs still exist") || !strings.Contains(hint, "--ids ... --dry-run") {
 		t.Errorf("hint = %q", hint)
 	}
 }
 
 func TestClickDeleteByIdsPartialFailureAvoidsResendingTheWholeBatch(t *testing.T) {
 	seen := updateServer(t, clickDeleteResponder(func() (int, string) {
-		return 500, `{"error":true,"status":500,"code":"write_committed","message":"Deleting stopped at click 940007; one click was deleted.","details":{"clicks_deleted":1,"remaining_click_ids":[940007]}}`
+		return 500, `{"error":true,"status":500,"code":"write_committed","message":"Deleting stopped at click 940007; one click was deleted.","details":{"clicks_deleted":1,"remaining_click_ids":["940007"]}}`
 	}))
 	_, _, err := executeCommand("click", "delete", "--ids", "940003,940007", "--force")
-	if err == nil || !strings.Contains(hintFor(err), "Preview only the click where the server stopped") {
+	if err == nil || !strings.Contains(hintFor(err), "--ids 940007 --dry-run") {
 		t.Fatalf("error = %v, want a failure with guidance to preview the remainder", err)
 	}
 	if len(*seen) != 2 {
 		t.Fatalf("requests = %+v, want a preview and a single attempt", *seen)
+	}
+}
+
+func TestClickDeleteByFilterRecoveryUsesTheExactRemainingIDs(t *testing.T) {
+	const wideID = "9007199254740993"
+	seen := updateServer(t, clickDeleteResponder(func() (int, string) {
+		return 500, `{"error":true,"status":500,"code":"write_committed","message":"Deleting stopped after one click.","details":{"clicks_deleted":1,"remaining_click_ids":["` + wideID + `"]}}`
+	}))
+	_, _, err := executeCommand(append(clickDeleteFilterArgs, "--force")...)
+	if err == nil || !strings.Contains(hintFor(err), "--ids "+wideID+" --dry-run") {
+		t.Fatalf("error = %v, want the precise remaining ID in the preview guidance", err)
+	}
+	if len(*seen) != 2 {
+		t.Fatalf("requests = %+v, want no automatic reattempt", *seen)
 	}
 }
 
@@ -232,6 +246,9 @@ func TestClickDeleteRefusesBadSelectionsBeforeAnyRequest(t *testing.T) {
 	}{
 		{"nothing named", []string{}, "name the clicks to delete"},
 		{"no window", []string{"--ip", "203.0.113.9"}, "needs a window"},
+		{"only a lower bound", []string{"--ip", "203.0.113.9", "--time-from", "2026-12-01"}, "needs a window"},
+		{"only an upper bound", []string{"--ip", "203.0.113.9", "--time-to", "2026-12-01"}, "needs a window"},
+		{"all time", []string{"--ip", "203.0.113.9", "--period", "alltime"}, "needs a window"},
 		{"only a window", []string{"--period", "today"}, "a filter besides the window"},
 		{"ids and filters", []string{"--ids", "1,2", "--period", "today", "--ip", "1.2.3.4"}, "not both"},
 		{"an id and --ids", []string{"5", "--ids", "6"}, "not both"},

@@ -137,11 +137,11 @@ func clickDeleteBody(cmd *cobra.Command, args []string) (map[string]interface{},
 		return nil, false, validationError("name the clicks to delete: click ids, or a window and a filter").
 			WithHint("E.g. `p202 click delete --ids 940001,940002`, or `p202 click delete --period today --ip 203.0.113.9 --dry-run`.")
 	}
-	window, narrowing := false, false
+	period, _ := cmd.Flags().GetString("period")
+	window := (period != "" && period != "alltime") || (filter["time_from"] != nil && filter["time_to"] != nil)
+	narrowing := false
 	for _, f := range filterFlags {
-		if f == "period" || f == "time_from" || f == "time_to" {
-			window = true
-		} else {
+		if f != "period" && f != "time_from" && f != "time_to" {
 			narrowing = true
 		}
 	}
@@ -292,17 +292,42 @@ func clickDeleteRequestError(err error, deleting, byFilter bool) error {
 	var apiErr *api.APIError
 	if deleting && errors.As(err, &apiErr) && apiErr.Status == 409 {
 		if byFilter {
-			return withHint(err, "The clicks these filters select changed between the check and the delete, so nothing was deleted. Run the same command again: it lists them again and asks again.")
+			return withHint(err, "The clicks these filters select changed, so nothing was deleted. Run the preview again with --dry-run before confirming the new selection.")
 		}
 		return withHint(err, "Nothing was deleted. Leave out the clicks the message names: a click with an app install is not deleted here.")
 	}
 	if !deleting {
 		return updateRequestError(err, "")
 	}
-	if byFilter {
-		return updateRequestError(err, "Each click is deleted on its own, so some may have been deleted and stay deleted. Run the same command again: it lists what is left and asks again.")
+	if remaining := clickDeleteRemainingIDs(apiErr); len(remaining) > 0 {
+		return withHint(err, "On the same profile, preview only the remaining original clicks with `--ids %s --dry-run`. If one was removed concurrently, check which of these IDs still exist before retrying.", strings.Join(remaining, ","))
 	}
-	return updateRequestError(err, "Some clicks may have been deleted and stay deleted. Preview only the click where the server stopped and any higher IDs from the original request. If the server did not report where it stopped, check which original IDs still exist before retrying.")
+	return updateRequestError(err, "Some clicks may already have been deleted. On the same profile, check which original IDs still exist, then preview only those IDs with `--ids ... --dry-run`.")
+}
+
+// The server reports IDs as strings to preserve integer precision. A malformed
+// or missing remainder falls back to checking the original IDs manually.
+func clickDeleteRemainingIDs(err *api.APIError) []string {
+	if err == nil || err.Status != 500 || err.Code != "write_committed" {
+		return nil
+	}
+	details, _ := err.Raw["details"].(map[string]interface{})
+	remaining, _ := details["remaining_click_ids"].([]interface{})
+	if len(remaining) == 0 || len(remaining) > clickDeleteMax {
+		return nil
+	}
+	ids := make([]string, 0, len(remaining))
+	var last int64
+	for _, raw := range remaining {
+		text, _ := raw.(string)
+		id, err := strconv.ParseInt(text, 10, 64)
+		if err != nil || id <= last || strconv.FormatInt(id, 10) != text {
+			return nil
+		}
+		last = id
+		ids = append(ids, text)
+	}
+	return ids
 }
 
 func newClickDeleteCmd() *cobra.Command {

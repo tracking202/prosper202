@@ -316,12 +316,27 @@ final class ClickDeletionIntegrationTest extends TestCase
         }
     }
 
-    public function testPartialDeletionReturnsTheIDsThatCanBeRetried(): void
+    /** @return iterable<string, array{bool}> */
+    public static function deletionModes(): iterable
+    {
+        yield 'explicit ids' => [false];
+        yield 'previewed filter' => [true];
+    }
+
+    /** @dataProvider deletionModes */
+    public function testPartialDeletionReturnsOnlyTheRemainingOriginalIDs(bool $byFilter): void
     {
         self::click(100, 7);
         self::click(102, 7);
         $api = new ClicksController(self::$db, 1);
         $payload = ['click_ids' => [100, 102]];
+        if ($byFilter) {
+            $filter = ['time_from' => self::T - 10, 'time_to' => self::T + 10, 'aff_campaign_id' => 7];
+            $preview = $api->delete(['filter' => $filter], true)['data'];
+            $payload = ['filter' => $filter, 'expect_clicks' => $preview['matching'],
+                'through_click_id' => $preview['through_click_id'], 'selection_hash' => $preview['selection_hash']];
+        }
+        self::click(104, 7);
         $remaining = [];
 
         self::fixture("CREATE TRIGGER scratch_test_stop_second_click BEFORE DELETE ON 202_clicks FOR EACH ROW
@@ -331,7 +346,7 @@ final class ClickDeletionIntegrationTest extends TestCase
             self::fail('the second fixture click should stop this batch');
         } catch (WriteCommittedException $e) {
             self::assertStringContainsString('Preview again using only the remaining click IDs', $e->getMessage());
-            self::assertSame(['clicks_deleted' => 1, 'remaining_click_ids' => [102]], $e->getDetails());
+            self::assertSame(['clicks_deleted' => 1, 'remaining_click_ids' => ['102']], $e->getDetails());
             $remaining = $e->getDetails()['remaining_click_ids'];
         } finally {
             self::fixture('DROP TRIGGER scratch_test_stop_second_click');
@@ -340,7 +355,7 @@ final class ClickDeletionIntegrationTest extends TestCase
         self::assertNotSame([], self::rowsOf(102));
 
         try {
-            $api->delete($payload, false);
+            $api->delete(['click_ids' => [100, 102]], false);
             self::fail('the controller rejects retries that include the already-deleted click');
         } catch (ValidationException $e) {
             self::assertStringContainsString('100', $e->getFieldErrors()['click_ids']);
@@ -351,6 +366,7 @@ final class ClickDeletionIntegrationTest extends TestCase
         $done = $api->delete(['click_ids' => $remaining], false)['data'];
         self::assertSame(1, $done['deleted']['clicks_deleted']);
         self::assertSame([], self::rowsOf(102));
+        self::assertNotSame([], self::rowsOf(104), 'the later matching click was never confirmed');
     }
 
     public function testTheEndpointPreviewsThenDeletesAFilterOnlyWhileItStillSelectsTheSameClicks(): void
@@ -365,6 +381,9 @@ final class ClickDeletionIntegrationTest extends TestCase
 
         foreach ([
             'no window' => [['aff_campaign_id' => 7], 'needs a window'],
+            'only a lower bound' => [['aff_campaign_id' => 7, 'time_from' => $window['time_from']], 'with both bounds'],
+            'only an upper bound' => [['aff_campaign_id' => 7, 'time_to' => $window['time_to']], 'with both bounds'],
+            'all time' => [['aff_campaign_id' => 7, 'period' => 'alltime'], 'with both bounds'],
             'only a window' => [$window, 'at least one filter besides the window'],
             'paging' => [$window + ['aff_campaign_id' => 7, 'limit' => 5], 'filter.limit'],
         ] as $case => [$filter, $said]) {

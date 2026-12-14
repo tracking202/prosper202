@@ -657,16 +657,13 @@ class ClicksController
             if (!$e->wroteSomething()) {
                 throw new DatabaseException('Click deletion stopped at ' . $e->at . ' before any click was deleted', $e);
             }
-            $retry = $hasIds
-                ? 'Preview again using only the remaining click IDs in details.remaining_click_ids.'
-                : 'Run the check (?dry_run=1) again and confirm what it lists to delete the rest.';
-            $details = ['clicks_deleted' => $e->committed];
-            if ($hasIds) {
-                $details['remaining_click_ids'] = $e->remainingIds;
-            }
+            // Both modes delete a fixed list: explicit owned IDs, or the
+            // same IDs that matched the confirmed preview. Keep their full
+            // precision in JSON so clients can use them for an exact retry.
+            $details = ['clicks_deleted' => $e->committed, 'remaining_click_ids' => array_map('strval', $e->remainingIds)];
             throw new WriteCommittedException('clicks', $e, 'Deleting stopped at ' . $e->at . ': ' . $e->committed . ' '
                 . ($e->committed === 1 ? 'click was' : 'clicks were') . ' deleted before it, with their conversions and goal outcomes,'
-                . ' and stay deleted. ' . $retry, $details);
+                . ' and stay deleted. Preview again using only the remaining click IDs in details.remaining_click_ids.', $details);
         } catch (\Api\V3\HttpException $e) {
             throw $e;
         } catch (\Throwable $e) {
@@ -774,9 +771,9 @@ class ClicksController
             }
             throw new ValidationException('Invalid filter', $named !== [] ? $named : ['filter' => $e->getMessage()], $e);
         }
-        if ($selection['window'] === 0) {
+        if ($selection['window'] < 2) {
             throw new ValidationException('Invalid filter', [
-                'filter' => 'needs a window: time_from and time_to, or period (such as "today"), so a delete never selects every click',
+                'filter' => 'needs a window with both bounds: time_from and time_to, or period (such as "today"), so a delete never selects every click',
             ]);
         }
         if ($selection['narrowing'] === 0) {

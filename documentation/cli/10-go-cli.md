@@ -579,9 +579,10 @@ p202 conversion undo-upload 7
   filters; a click is selected when any of its visits matches, and the whole
   click goes. The check lists each click and what would go with it. A filter
   delete confirms the exact list, so a changed selection deletes nothing
-  (exit 1). If a delete by ID stops after committing some clicks, preview
-  again from the click where it stopped onward. A click attributed to an app
-  install is refused. Reports leave deleted clicks out after the data engine
+  (exit 1). If a delete stops after committing some clicks, use the same
+  profile to preview only the original IDs given in the recovery hint.
+  A click attributed to an app install is refused. Reports leave deleted
+  clicks out after the data engine
   rebuilds those hours. Deletion cannot be undone.
 - **`conversion mark-subids`** records each subid's click as converted at its
   campaign's payout (source `subid_upload`), once per click.

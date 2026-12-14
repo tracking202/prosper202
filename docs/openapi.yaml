@@ -4271,8 +4271,8 @@ paths:
         when the install arrived after the check): the install's own goal
         outcomes would go on counting what its conversions paid. If the
         delete stops part-way, the clicks before the failure stay deleted.
-        For a delete by ID, preview and retry only `details.remaining_click_ids`.
-        For a filter, run the preview again.
+        Preview only the original IDs in `details.remaining_click_ids` with
+        `click_ids` before retrying.
 
         Needs the role permissions `access_to_update_section` and
         `delete_individual_subids` (as Delete Subids does), and the key
@@ -4310,9 +4310,9 @@ paths:
         "500":
           description: >-
             If the delete stopped part-way, `details.clicks_deleted` gives
-            the number already deleted. For a delete by ID, preview and retry
-            only `details.remaining_click_ids`. For a filter, run the preview
-            again.
+            the number already deleted. `details.remaining_click_ids`
+            contains the unprocessed original IDs as decimal strings.
+            Preview those IDs with `click_ids` before retrying.
 
   /spend-ledger:
     get:

@@ -294,8 +294,10 @@ or by an earlier request), `conversions`, the goal counts and `rows`.
 
 Each click is deleted in its own transaction, in ID order. If one fails
 after others were deleted, those stay deleted. The `500` reports
-`details.clicks_deleted`; for a delete by ID, preview and retry only the
-`details.remaining_click_ids`. For a filter, run the preview again.
+`details.clicks_deleted` and the unprocessed original IDs as decimal strings
+in `details.remaining_click_ids`. Use `click_ids` to preview those IDs before
+confirming a retry. If any were removed concurrently, check which of those
+IDs are still present.
 
 A click an app install is attributed to is refused (`422` at the check, `409`
 if one arrived since), and nothing is deleted: the install's own goal
