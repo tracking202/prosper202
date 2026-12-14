@@ -411,10 +411,21 @@ final class PayKickstartIpnIntegrationTest extends TestCase
         $rerendered = ['amount' => '35.00', 'buyer_email' => 'changed@example.com'] + $replacement;
         self::assertOutcome(OutcomeKind::DUPLICATE, 200, $this->post($rerendered, self::KEY_2));
         self::assertOutcome(OutcomeKind::DUPLICATE, 200, $this->post($later, self::KEY_1));
+        $replacementId = (int) self::conversionIds()[3];
+        foreach (['27', ''] as $changed) {
+            $conflict = $this->post(['amount' => $changed] + $later, self::KEY_1);
+            self::assertOutcome(OutcomeKind::CONFLICT, 409, $conflict);
+            self::assertSame($replacementId, $conflict->conversionId);
+            self::assertStringContainsString('12 of its 47 is still credited', $conflict->message);
+        }
         self::assertSame(
             [['47.00000', '0'], ['-20.00000', '1'], ['-27.00000', '1'], ['-35.00000', '0']],
             array_map(static fn (array $r): array => [$r['click_payout'], $r['deleted']], self::conversions())
         );
+        $atAnotherTime = ['amount' => '', 'transaction_time' => (string) (self::$now + 3)] + $later;
+        self::assertOutcome(OutcomeKind::REVERSED, 200, $this->post($atAnotherTime, self::KEY_1));
+        self::assertSame(['47.00000', '-20.00000', '-27.00000', '-35.00000', '-12.00000'],
+            array_column(self::conversions(), 'click_payout'));
     }
 
     public function testOlderCappedRefundStillDeduplicatesWithALivePredecessor(): void
@@ -976,6 +987,15 @@ final class PayKickstartIpnIntegrationTest extends TestCase
         );
         self::assertOutcome(OutcomeKind::DUPLICATE, 200, $this->post($later, self::KEY_1));
         self::assertCount(3, self::conversions());
+
+        $previousReplacement = (int) self::conversionIds()[2];
+        $this->conversionRepository()->softDelete($previousReplacement, self::ACCOUNT);
+        $replacement = ['amount' => '25.00'] + $later;
+        self::assertOutcome(OutcomeKind::REVERSED, 200, $this->post($replacement, self::KEY_1));
+        $retry = $this->post($later, self::KEY_1);
+        self::assertOutcome(OutcomeKind::DUPLICATE, 200, $retry);
+        self::assertSame($previousReplacement, $retry->conversionId);
+        self::assertCount(4, self::conversions());
     }
 
     public function testRerenderedSameTimeRefundReplacesOnlyOnce(): void

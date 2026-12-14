@@ -158,7 +158,9 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
      *        reversal (true = this reverses the earlier row carrying the same
      *        transaction_id; a negative explicit payout with a transaction id
      *        on file is a reversal too), reversal_ref (the network's reversal
-     *        id, default "1"), reverses_carried_value (true = with no row
+     *        id, default "1"), reversal_replacement_fingerprint (PayKickstart:
+     *        the provider's fingerprint shared by replacements at that time),
+     *        reverses_carried_value (true = with no row
      *        under the transaction_id, the reversal nets against the click's
      *        legacy baseline, the value it carried from before the ledger;
      *        each transaction_id is taken back from it once),
@@ -496,6 +498,28 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
         );
         $this->conn->bind($dupStmt, 'is', [$clickId, $dedupeKey]);
         $dup = $this->conn->fetchOne($dupStmt);
+        if (
+            $dup === null && $source === ConversionSource::PAYKICKSTART && $reverses !== null && !$reversesCarried
+            && isset($data['reversal_replacement_fingerprint'])
+        ) {
+            // The exact alias above keeps tombstone retries idempotent. Only
+            // one replacement can stand at the provider's time, regardless of
+            // the amount. Check under the click lock before writing either one.
+            $prefix = DedupeKey::reversal(
+                (int) $reverses['conv_id'],
+                DedupeKey::refundReplacement($data['reversal_replacement_fingerprint'])
+            );
+            $existing = $this->conn->prepareWrite(
+                'SELECT conv_id, customer_id, deleted, dedupe_key FROM 202_conversion_logs'
+                . ' WHERE click_id = ? AND dedupe_key LIKE ? AND user_id = ? AND source = ? AND deleted = 0'
+                . ' ORDER BY dedupe_key LIMIT 1'
+            );
+            $this->conn->bind($existing, 'isis', [$clickId, $prefix . '%', $userId, $source->value]);
+            $dup = $this->conn->fetchOne($existing);
+            if ($dup !== null) {
+                $dedupeKey = (string) $dup['dedupe_key'];
+            }
+        }
         if ($dup !== null) {
             // A repeat that refuses tightens the row it repeats, under the
             // click's lock; nothing loosens it (ConsentWithheld). A delivery
@@ -595,6 +619,8 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
             $amountUnits = -min(abs($explicitPayout ?? $left), $left);
             if (ReversalCap::columnsPresent($this->conn)) {
                 $reversalCap = $left;
+                $saleUnits = Amount::toUnits((string) $reverses['click_payout']);
+                $reversalRequested = min(abs($explicitPayout ?? $saleUnits), $saleUnits);
             }
             // A refund is in its sale's currency, as every reversal is.
             $money = ['currency' => $stamped ? $this->rowMoney((int) $reverses['conv_id'])['currency'] : RowCurrency::UNKNOWN];

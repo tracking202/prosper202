@@ -725,9 +725,15 @@ final class ShopifyWebhookIntegrationTest extends TestCase
             . ' AND click_id = ' . self::CLICK . ' AND user_id = ' . self::ACCOUNT);
         self::assertInstanceOf(\mysqli_result::class, $refunds);
         (new MysqlConversionRepository(new Connection($db)))->softDelete((int) $refunds->fetch_row()[0], self::ACCOUNT);
-        self::assertOutcome(OutcomeKind::DUPLICATE, 200, $this->deliver('refunds/create',
-            ShopifyAdapterTest::refund(['id' => 9100003, 'refund_line_items' => []])));
-        self::assertCount(4, self::conversions());
+        $lastRefund = ShopifyAdapterTest::refund(['id' => 9100003, 'refund_line_items' => []]);
+        $lastRefund['transactions'][0]['amount'] = '25';
+        $changed = $this->deliver('refunds/create', $lastRefund);
+        self::assertOutcome(OutcomeKind::CONFLICT, 409, $changed);
+        self::assertSame(200, (new ShopifyAdapter())->deliveryStatus($changed->kind));
+        $lastRefund['transactions'][0]['amount'] = '20.00';
+        self::assertOutcome(OutcomeKind::DUPLICATE, 200, $this->deliver('refunds/create', $lastRefund));
+        self::assertSame(['59.00000', '-20.00000', '-20.00000', '-19.00000'],
+            array_column(self::conversions(), 'click_payout'));
     }
 
     public function testTheSaleIsBridgedAndItsPartialRefundIsNot(): void

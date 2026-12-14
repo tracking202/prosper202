@@ -687,6 +687,9 @@ if (!function_exists('p202RecordConversion')) {
         if (isset($log['reversal_ref']) && (string) $log['reversal_ref'] !== '') {
             $data['reversal_ref'] = (string) $log['reversal_ref'];
         }
+        if (!empty($log['reversal']) && isset($log['reversal_replacement_fingerprint'])) {
+            $data['reversal_replacement_fingerprint'] = (string) $log['reversal_replacement_fingerprint'];
+        }
         if (!empty($log['reversal']) && !empty($log['reverses_carried_value'])) {
             // With no sale under its id, the reversal nets against the value
             // the click carried from before the ledger (its legacy baseline).
@@ -1426,7 +1429,7 @@ if (!function_exists('p202RecordLegacyConversion')) {
      *     user_id?: int, campaign_id?: int, transaction_id?: string,
      *     use_pixel_payout?: bool, payout?: string, ip?: string, user_agent?: string,
      *     source?: string, reversal?: bool, reversal_ref?: string, reverses_carried_value?: bool, cap_at_sale?: bool,
-     *     reverses_partially?: bool,
+     *     reverses_partially?: bool, reversal_replacement_fingerprint?: string|null,
      *     event_name?: string|null,
      *     conv_time?: int,
      *     notify_traffic_source?: bool,
@@ -1536,6 +1539,7 @@ if (!function_exists('p202RecordLegacyConversion')) {
                 'source'          => (string) ($opts['source'] ?? \Prosper202\Conversion\Ledger\ConversionSource::LEGACY_PIXEL->value),
                 'reversal'        => !empty($opts['reversal']),
                 'reversal_ref'    => (string) ($opts['reversal_ref'] ?? ''),
+                'reversal_replacement_fingerprint' => $opts['reversal_replacement_fingerprint'] ?? null,
                 'reverses_carried_value' => !empty($opts['reverses_carried_value']),
                 'cap_at_sale'     => !empty($opts['cap_at_sale']),
                 'reverses_partially' => !empty($opts['reverses_partially']),

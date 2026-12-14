@@ -406,17 +406,24 @@ final class Processor
         // takes its refund back from the value the click carried over, capped
         // under the click lock at what is left of it.
         $carriedPath = $sale === null && $amount !== null && $provider instanceof ReversesPreUpgradeSales;
-        $write = fn (string $ref): array => $this->record($clickId, $owner, $provider, $request, [
-            'transaction_id' => $original,
-            'reversal' => true,
-            'reversal_ref' => $ref,
-            'reverses_carried_value' => $carriedPath,
-            'cap_at_sale' => true,
-            'reverses_partially' => $canWritePartial,
-            'use_pixel_payout' => $amount !== null,
-            'payout' => $amount ?? '',
-            'conv_time' => $time,
-        ]);
+        $write = fn (string $ref, ?string $replacementFingerprint = null): array => $this->record(
+            $clickId,
+            $owner,
+            $provider,
+            $request,
+            [
+                'transaction_id' => $original,
+                'reversal' => true,
+                'reversal_ref' => $ref,
+                'reversal_replacement_fingerprint' => $replacementFingerprint,
+                'reverses_carried_value' => $carriedPath,
+                'cap_at_sale' => true,
+                'reverses_partially' => $canWritePartial,
+                'use_pixel_payout' => $amount !== null,
+                'payout' => $amount ?? '',
+                'conv_time' => $time,
+            ]
+        );
         try {
             $result = $write($reference);
             // A provider may reuse the time of a deleted refund for a refund
@@ -426,9 +433,9 @@ final class Processor
                 $result['reason'] === 'duplicate' && !$carriedPath && !$ownId
                 && $provider instanceof KeyedRefundsByBodyBefore1980
             ) {
-                $replacement = $this->replacementReference($n, $result['conv_id'], $owner, $body, $partial);
-                if ($replacement !== null) {
-                    $result = $write($replacement);
+                $replacementAmount = $this->replacementAmount($n, $result['conv_id'], $owner, $partial);
+                if ($replacementAmount !== null) {
+                    $result = $write(DedupeKey::refundReplacement($body, $replacementAmount), $body);
                 }
             }
         } catch (ReversalException $e) {
@@ -977,14 +984,13 @@ final class Processor
         ];
     }
 
-    /** Stable reference for a changed refund at a deleted refund's time. */
-    private function replacementReference(
+    /** Normalized amount for a changed refund at a deleted refund's time. */
+    private function replacementAmount(
         Notification $n,
         int $reversalId,
         int $owner,
-        string $fingerprint,
         bool $partial
-    ): ?string {
+    ): ?int {
         $stored = $this->storedReversal($reversalId, $owner);
         if (!$stored['deleted']) {
             return null;
@@ -1001,7 +1007,7 @@ final class Processor
             $matches = min($stated, $cap) === $stored['reversed'];
         }
 
-        return $matches ? null : 'replacement:' . $fingerprint . ':' . $stated;
+        return $matches ? null : $stated;
     }
 
     /** Normalize the requested refund against the sale, before applying available credit. */
