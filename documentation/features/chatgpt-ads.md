@@ -342,6 +342,9 @@ p202 ad-campaign create-ad-group 1 cmpn_101 --name "Budget trips" --theme budget
   the same campaign, it starts paused, and `p202_theme=<theme>` is added to its
   tracking template. The landing page can read `p202_theme` to match its
   headline and wording to the theme of the ad that brought the visitor.
+  A staged creation applies the settings shown in its saved preview. If
+  OpenAI creates the group but its saved settings differ from the request,
+  Prosper202 returns the group ID and the fields to inspect before activation.
 
 To theme an existing ad group, add `p202_theme=<theme>` to its template with
 `p202 ad-campaign set-template <connection> <adgrp_…> --level ad-groups`.

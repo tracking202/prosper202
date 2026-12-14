@@ -433,6 +433,10 @@ try {
         'forecast-events'   => \Api\V3\Controllers\ForecastEventsController::class,
     ];
 
+    // The account's AI agent limits check held writes, including staged
+    // applies. A signed-in person is never held.
+    $agentGuard = AgentGuardGate::forRequest($db, $signedInBySession ? '' : Auth::bearerKey($headers), $userId, $signedInBySession);
+
     // ── Route definitions ────────────────────────────────────────────
     // Routes are built as a pure function of the request context: the
     // payload, the query string, and the user the write is performed as.
@@ -445,8 +449,8 @@ try {
     // Every {id} in a path is read with PathId::of($ctx[, 'name']): digits
     // the int cast leaves unchanged, or a 404. Read as (int) $ctx['id'],
     // DELETE /campaigns/2e0 deleted campaign 2 (PathIdsAreReadStrictlyTest).
-    $buildRouters = function (array $payload, array $queryParams, int $actorUserId)
-        use ($db, $auth, $stateStore, $crudMap, $signedInBySession): array {
+    $buildRouters = function (array $payload, array $queryParams, int $actorUserId, ?array $approval = null)
+        use ($db, $auth, $stateStore, $crudMap, $signedInBySession, $agentGuard): array {
         // Controller factories — instantiated lazily by the router handlers.
         $crud = fn(string $class) => new $class($db, $actorUserId);
 
@@ -1253,7 +1257,7 @@ try {
         // and changed at OpenAI (AdCampaignsController). {objectId} is
         // OpenAI's own id, checked against its shape before it goes into a
         // request path. Every write previews with ?dry_run=1.
-        $router->group('/ad-connections', function (Router $r) use ($crud, $payload, $queryParams) {
+        $router->group('/ad-connections', function (Router $r) use ($crud, $payload, $queryParams, $approval, $agentGuard, $actorUserId) {
             $cls = \Api\V3\Controllers\AdCampaignsController::class;
             $r->get('/{id}/spend', fn($ctx) => $crud($cls)->spend(PathId::of($ctx), $queryParams));
             $r->get('/{id}/campaigns', fn($ctx) => $crud($cls)->list(PathId::of($ctx), 'campaigns', $queryParams));
@@ -1272,8 +1276,18 @@ try {
             $r->post('/{id}/ad-groups/{objectId}/template', fn($ctx) => $crud($cls)->setTemplate(PathId::of($ctx), 'ad-groups', (string) $ctx['objectId'], $payload, writeDryRunRequested($queryParams)));
             $r->post('/{id}/ads/{objectId}/template', fn($ctx) => $crud($cls)->setTemplate(PathId::of($ctx), 'ads', (string) $ctx['objectId'], $payload, writeDryRunRequested($queryParams)));
             $r->post('/{id}/ad-groups/{objectId}/hints', fn($ctx) => $crud($cls)->setHints(PathId::of($ctx), (string) $ctx['objectId'], $payload, writeDryRunRequested($queryParams)));
-            $r->post('/{id}/ad-groups/{objectId}/target', fn($ctx) => $crud($cls)->setTarget(PathId::of($ctx), (string) $ctx['objectId'], $payload, writeDryRunRequested($queryParams)));
-            $r->post('/{id}/campaigns/{objectId}/ad-groups', fn($ctx) => $crud($cls)->createAdGroup(PathId::of($ctx), (string) $ctx['objectId'], $payload, writeDryRunRequested($queryParams)));
+            $r->post('/{id}/ad-groups/{objectId}/target', function ($ctx) use ($crud, $cls, $payload, $queryParams, $agentGuard, $actorUserId) {
+                $connectionId = PathId::of($ctx);
+                $groupId = (string) $ctx['objectId'];
+
+                return $crud($cls)->setTarget(
+                    $connectionId, $groupId, $payload, writeDryRunRequested($queryParams),
+                    $agentGuard->checkedTargetBid($actorUserId, $connectionId, $groupId)
+                );
+            });
+            $r->post('/{id}/campaigns/{objectId}/ad-groups', fn($ctx) => $approval === null
+                ? $crud($cls)->createAdGroup(PathId::of($ctx), (string) $ctx['objectId'], $payload, writeDryRunRequested($queryParams))
+                : $crud($cls)->applyAdGroupPreview(PathId::of($ctx), (string) $ctx['objectId'], $approval));
             $r->post('/{id}/campaigns/{objectId}/event-settings', fn($ctx) => $crud($cls)->attachEventSettings(PathId::of($ctx), (string) $ctx['objectId'], $payload, writeDryRunRequested($queryParams)));
         }, [$setupSection]);
 
@@ -2357,10 +2371,6 @@ try {
 
     $stagedChanges = fn() => new \Api\V3\Controllers\StagedChangesController($stateStore, $auth);
 
-    // The account's AI agent limits (AgentGuardGate): every write a key it
-    // holds sends is checked below, before it runs, and so is the apply of a
-    // staged change by such a key. A signed-in person is never held.
-    $agentGuard = AgentGuardGate::forRequest($db, $signedInBySession ? '' : Auth::bearerKey($headers), $userId, $signedInBySession);
     // Changing them asks what minting the keys they hold asks (Account ›
     // API keys); reading them and asking a check need no permission.
     $router->group('/agent-guard', function (Router $r) use ($db, $auth, $userId, $agentGuard, $signedInBySession, $payload, $queryParams) {
@@ -2399,8 +2409,8 @@ try {
                 // PROPOSER's id: the write lands in the account that
                 // proposed it, while authorization (requireAdmin, scope)
                 // still runs against the applier's credentials below.
-                function (string $m, string $p, array $body, int $proposerId) use ($buildRouters, $agentGuard) {
-                    $target = $buildRouters($body, [], $proposerId)['router']->match($m, $p);
+                function (string $m, string $p, array $body, int $proposerId, array $approval) use ($buildRouters, $agentGuard) {
+                    $target = $buildRouters($body, [], $proposerId, $approval)['router']->match($m, $p);
                     if ($target === null) {
                         throw new ConflictException('The staged operation no longer matches a route on this server.');
                     }
@@ -2410,7 +2420,7 @@ try {
                     // A key the proposer's AI agent limits hold is held here
                     // too: applying is not a way round them.
                     $guardArea = scopeAreaForPath($p);
-                    $guardLog = $guardArea === null ? null : $agentGuard->check($proposerId, $m, $p, $guardArea, AgentGuardGate::APPLY, true, $body);
+                    $guardLog = $guardArea === null ? null : $agentGuard->check($proposerId, $m, $p, $guardArea, AgentGuardGate::APPLY, true, $body, $approval['preview']);
                     try {
                         return ($target['handler'])($target['pathParams']);
                     } catch (\Throwable $e) {
@@ -2637,7 +2647,10 @@ try {
                     default => $campaigns->attachEventSettings((int) $m[1], $m[3], $payload, true),
                 };
                 $stagePreview = $previewed['data'] ?? null;
-            } catch (AuthException | \Api\V3\Exception\UpstreamUnavailableException | \Api\V3\Exception\TooManyRequestsException) {
+            } catch (AuthException | \Api\V3\Exception\UpstreamUnavailableException | \Api\V3\Exception\TooManyRequestsException $e) {
+                if ($m[4] === 'ad-groups') {
+                    throw $e;
+                }
                 $stagePreview = null;
             }
         }
@@ -2654,7 +2667,7 @@ try {
         }
         if ($scopeArea !== null) {
             // A proposal the AI agent limits refuse outright is not recorded.
-            $agentGuard->check($userId, $method, $path, $scopeArea, AgentGuardGate::STAGED, true, $payload);
+            $agentGuard->check($userId, $method, $path, $scopeArea, AgentGuardGate::STAGED, true, $payload, $stagePreview);
         }
         $response = ['_status' => 202] + $stagedChanges()->stage($method, $path, $payload, $stagePreview);
     } else {

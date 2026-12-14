@@ -188,7 +188,7 @@ pause and activate buttons behind a confirm.
 | `POST` | `/ad-connections/{id}/campaigns/{objectId}/event-settings` | Add `event_setting_ids` (or the ones setup made) to the campaign's own |
 | `POST` | `/ad-connections/{id}/ad-groups/{objectId}/hints` | Replace the ad group's `context_hints` with `hints` (1 to 2,000, each 1 to 500 characters, no duplicates). A write needs `expected`, the list the change was made against (a dry run answers it); a list that changed at OpenAI since is a `409` with `details.reason` `stale` and nothing is sent. `change.context_hints` gives `added`, `removed` and `kept`; `previous` the list replaced |
 | `POST` | `/ad-connections/{id}/ad-groups/{objectId}/target` | Set Target CPA: `target` (an amount such as `"42.50"`, converted to micros exactly), keeping the billing event and `custom_audience_bid_multipliers`. An ad group on another strategy is a `422` naming `switch_strategy` unless `switch_strategy` is true |
-| `POST` | `/ad-connections/{id}/campaigns/{objectId}/ad-groups` | Create an ad group: `name`, `hints`, `theme` (1 to 40 of a-z, 0-9, `-`, `_`), `like_ad_group` (an ad group of this campaign whose bidding, multipliers and template are copied; `422` naming it otherwise); optional `target`, `template`, `status` (`paused` by default). `p202_theme=<theme>` is set in the template. Sent with an idempotency key, and confirmed from OpenAI's answer |
+| `POST` | `/ad-connections/{id}/campaigns/{objectId}/ad-groups` | Create an ad group: `name`, `hints`, `theme` (1 to 40 of a-z, 0-9, `-`, `_`), `like_ad_group` (an ad group of this campaign whose bidding, multipliers and template are copied; `422` naming it otherwise); optional `target`, `template`, `status` (`paused` by default). `p202_theme=<theme>` is set in the template. The answer includes the created `id` and whether its saved settings were verified |
 | `GET` | `/ad-connections/{id}/spend` | Spend, impressions and clicks by campaign: `since`, `until` (whole days in the ad account's time zone, at most 365); yesterday there without them |
 
 Every write reads the object first, can be proposed with `?staged=1` (a
@@ -204,8 +204,26 @@ the list back; when OpenAI's answer has no readable list nothing is sent
 (`502`), since writing only the new ids would remove the campaign's own. An
 id that is not shaped like OpenAI's is refused before it reaches a request.
 
-A write is done only when OpenAI shows it: the answer, or a read of the
-object after it, must name the object asked for with the change on it.
+An ad-group create stages only with a readable preview. Applying that
+proposal uses the saved bid, status, hints and template, even if the group
+they were copied from changes. Each attempt on the same proposal sends the
+same request and idempotency key. After an uncertain response, check the
+campaign's ad groups before another create. A direct request reuses its key
+for the same given inputs while OpenAI retains it. The direct request still
+reads the source group before it sends the body.
+
+An ad-group create with a returned ID has `created: true`. If the returned
+settings differ or are incomplete, the answer also has `verified: false`
+and `unverified_fields`. Inspect the created group before activation.
+
+For API keys held to AI agent limits, Target CPA updates use the bid
+checks against the current comparable Target CPA. A strategy switch with
+no comparable current bid calls for human approval. Creating an active ad
+group uses the checks for turning on an ad group within its parent campaign.
+Creating a paused group is a setup change. Previews remain read-only.
+
+For other writes, OpenAI's answer or a read of the object after the write
+must name the object asked for with the change on it.
 When neither does, the answer is `502` with `details.reason`
 `unconfirmed` (and the object as OpenAI shows it in `details.record` when
 it could be read): it may have been applied, so read it (`GET` the object,
