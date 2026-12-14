@@ -91,6 +91,16 @@ final class DedupeKey
         return 'rev:' . self::positive($originalConvId, 'conversion id') . ':' . self::text($reversalRef, 'reversal reference');
     }
 
+    /** A PayKickstart replacement reference, or its prefix across requested amounts. */
+    public static function refundReplacement(string $fingerprint, ?int $requestedUnits = null): string
+    {
+        if (preg_match('/\A[a-f0-9]{64}\z/', $fingerprint) !== 1) {
+            throw new InvalidArgumentException('invalid PayKickstart refund fingerprint');
+        }
+
+        return 'replacement:' . $fingerprint . ':' . ($requestedUnits ?? '');
+    }
+
     /** The value a click held before the ledger managed it. */
     public static function legacy(): string
     {
