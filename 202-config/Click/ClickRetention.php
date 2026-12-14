@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Prosper202\Click;
 
+use Prosper202\Conversion\Ledger\SupersededReason;
 use Prosper202\Database\Connection;
 use Prosper202\Report\RollupDirty;
 
@@ -357,6 +358,7 @@ final class ClickRetention
         $types = str_repeat('i', count($ids));
 
         return $this->conn->transaction(function () use ($ids, $in, $types): array {
+            $this->preserveLegacyPurchaseStanding($ids, $in, $types);
             // Read before the rows go: the hours are the rows' own.
             RollupDirty::clicksDeleted($this->conn, $ids);
             $rows = [];
@@ -368,6 +370,46 @@ final class ClickRetention
 
             return $rows;
         });
+    }
+
+    /**
+     * A linked pre-ledger purchase survives retention, but a known non-lead
+     * must still be excluded after its visits have gone.
+     *
+     * @param list<int> $ids
+     */
+    private function preserveLegacyPurchaseStanding(array $ids, string $in, string $types): void
+    {
+        // Take the same click row locks as ledger writers before changing
+        // conversion rows, so their final lead state settles first.
+        $lock = $this->conn->prepareWrite("SELECT user_id, click_id FROM 202_clicks WHERE click_id IN ($in)
+            ORDER BY click_id FOR UPDATE");
+        $this->conn->bind($lock, $types, $ids);
+        $clicksByAccount = [];
+        foreach ($this->conn->fetchAll($lock) as $visit) {
+            $clickId = (int) $visit['click_id'];
+            $clicksByAccount[(int) $visit['user_id']][$clickId] = $clickId;
+        }
+
+        foreach ($clicksByAccount as $userId => $clicks) {
+            $placeholders = implode(',', array_fill(0, count($clicks), '?'));
+            $stmt = $this->conn->prepareWrite(
+                "UPDATE 202_conversion_logs purchase
+                 JOIN 202_revenue_events revenue ON revenue.user_id = purchase.user_id
+                     AND revenue.conv_id = purchase.conv_id
+                 LEFT JOIN 202_clicks lead_visit ON lead_visit.user_id = purchase.user_id
+                     AND lead_visit.click_id = purchase.click_id AND lead_visit.click_lead = 1
+                 SET purchase.superseded_reason = ?
+                 WHERE purchase.user_id = ? AND purchase.click_id IN ($placeholders) AND lead_visit.click_id IS NULL
+                   AND purchase.superseded_reason = 'pre_ledger' AND purchase.superseded_by IS NULL
+                   AND purchase.deleted = 0 AND purchase.payable = 1 AND purchase.reverses_conv_id IS NULL
+                   AND revenue.amount > 0 AND revenue.event_type IN ('purchase','one_time','renewal')"
+            );
+            $this->conn->bind($stmt, 'si' . str_repeat('i', count($clicks)), [
+                SupersededReason::LEGACY_NON_LEAD->value, $userId, ...array_values($clicks),
+            ]);
+            $this->conn->executeUpdate($stmt);
+        }
     }
 
     /**

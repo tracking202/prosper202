@@ -13,15 +13,26 @@ final class OfferSaleSql
             throw new \InvalidArgumentException('Unknown sale alias');
         }
         // An upgraded purchase stays attached to its original conversion.
-        // Before the first managed write the lead flag is authoritative.
-        // After that write the exact baseline must itself still be live.
+        // Before the first managed write, a retained lead or a purchase
+        // whose click has expired is evidence of ownership. Retention
+        // preserves a recorded non-lead before removing its visit.
+        // After a managed write, the exact baseline must still be live.
         return "($alias.deleted = 0 AND $alias.payable = 1 AND $alias.reverses_conv_id IS NULL
             AND $alias.source <> 'legacy_baseline' AND (
                 ($alias.superseded_by IS NULL AND COALESCE($alias.superseded_reason, '') = '')
                 OR ($alias.superseded_reason = 'pre_ledger' AND (
-                    ($alias.superseded_by IS NULL AND EXISTS (
-                        SELECT 1 FROM 202_clicks old_visit WHERE old_visit.user_id = $alias.user_id
-                          AND old_visit.click_id = $alias.click_id AND old_visit.click_lead = 1
+                    ($alias.superseded_by IS NULL AND (
+                        EXISTS (
+                            SELECT 1 FROM 202_clicks old_visit WHERE old_visit.user_id = $alias.user_id
+                              AND old_visit.click_id = $alias.click_id AND old_visit.click_lead = 1
+                        ) OR (NOT EXISTS (
+                            SELECT 1 FROM 202_clicks any_visit WHERE any_visit.user_id = $alias.user_id
+                              AND any_visit.click_id = $alias.click_id
+                        ) AND EXISTS (
+                            SELECT 1 FROM 202_revenue_events retained_purchase WHERE retained_purchase.user_id = $alias.user_id
+                              AND retained_purchase.conv_id = $alias.conv_id AND retained_purchase.amount > 0
+                              AND retained_purchase.event_type IN ('purchase','one_time','renewal')
+                        ))
                     ) AND NOT EXISTS (
                         SELECT 1 FROM 202_conversion_logs managed WHERE managed.user_id = $alias.user_id
                           AND managed.click_id = $alias.click_id AND COALESCE(managed.superseded_reason, '') <> 'pre_ledger'
