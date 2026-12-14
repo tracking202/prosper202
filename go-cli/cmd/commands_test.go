@@ -158,8 +158,8 @@ func TestCommandsSubtreeAndPlainForms(t *testing.T) {
 // Raised to 38,675 for `p202 learning`'s 4 commands, bringing it to 38,578.
 // Price Tests brings it to 38,565.
 // Raised to 38,900 when both merged, bringing it to 38,819.
-// Raised to 39,100 for `p202 mcp install` and `uninstall` (193 bytes), which
-// met it at 38,832 and bring it to 39,025.
+// The combined MCP install and uninstall commands and Maxx experiment
+// results bring the brief catalog to 39,099 bytes.
 const briefCatalogBudget = 39100
 
 func TestCommandsBriefIsTheCatalogAnAgentReads(t *testing.T) {

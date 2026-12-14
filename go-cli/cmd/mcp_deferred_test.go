@@ -113,7 +113,8 @@ func TestMCPDeferredToolsStayInBudget(t *testing.T) {
 	// With report_geo's notes merged on top it measured 107,405.
 	// Raised to 118,000 when 1.9.80's goal tools, api_key_create and
 	// identity_key_get merged, bringing it to 117,936.
-	const budget = 118000
+	// The merged catalogue with maxx_experiment_results uses 119,158.
+	const budget = 119200
 	if len(body) > budget {
 		t.Fatalf("the deferred tools are %d characters, over their %d budget", len(body), budget)
 	}
@@ -539,7 +540,7 @@ func TestMCPToolsListsTheDeferredOnes(t *testing.T) {
 		"ad_campaign_list,ad_campaign_pause,ad_campaign_activate,ad_campaign_spend,ad_spend,ltv_payback,ad_spend_sync_status,ltv_cohort_curves,tracker_check_links,"+
 		"ppc_account_pixel_list,ppc_account_pixel_create,ppc_account_pixel_update,ppc_account_pixel_delete,"+
 		"report_bids,campaign_economics_get,campaign_economics_set,"+
-		"maxx_site_list,maxx_site_create,maxx_site_seen,maxx_site_rotate_ingest,maxx_site_revoke,maxx_site_connect,maxx_experiment_list,maxx_experiment_get,maxx_experiment_create,maxx_experiment_update,maxx_experiment_set_sections,maxx_experiment_set_goal,maxx_experiment_publish,maxx_experiment_pause,maxx_experiment_archive,maxx_experiment_delete,maxx_experiment_changes,maxx_experiment_stats,maxx_experiment_sources,maxx_experiment_test_plan,maxx_experiment_insights,maxx_experiment_live,maxx_experiment_edit_link,agent_guard_show,agent_guard_check,report_pacing,report_geo,report_waste,report_client,report_fatigue,report_account_health,report_late_sales,text_ad_check_copy,report_bot_clicks,report_claims,report_hour_by_day,skill_list,skill_show,"+
+		"maxx_site_list,maxx_site_create,maxx_site_seen,maxx_site_rotate_ingest,maxx_site_revoke,maxx_site_connect,maxx_experiment_list,maxx_experiment_get,maxx_experiment_create,maxx_experiment_update,maxx_experiment_set_sections,maxx_experiment_set_goal,maxx_experiment_publish,maxx_experiment_pause,maxx_experiment_archive,maxx_experiment_delete,maxx_experiment_changes,maxx_experiment_stats,maxx_experiment_results,maxx_experiment_sources,maxx_experiment_test_plan,maxx_experiment_insights,maxx_experiment_live,maxx_experiment_edit_link,agent_guard_show,agent_guard_check,report_pacing,report_geo,report_waste,report_client,report_fatigue,report_account_health,report_late_sales,text_ad_check_copy,report_bot_clicks,report_claims,report_hour_by_day,skill_list,skill_show,"+
 		"review_plan_suggest,review_plan_list,review_plan_get,review_plan_runs,review_plan_create,review_plan_update,review_plan_run,review_plan_delete,report_channel_mix,"+
 		"learning_list,learning_refresh,learning_hold,learning_release,"+
 		"goal_list,goal_get,goal_create,goal_update,goal_outcomes,api_key_create,identity_key_get" {
@@ -547,7 +548,7 @@ func TestMCPToolsListsTheDeferredOnes(t *testing.T) {
 	}
 	if got := strings.Join(names("mcp", "tools", "--deferred", "--read-only"), ","); got != "landing_page_split_test,rotator_split_test,landing_page_test_plan,rotator_test_plan,report_test_plan,landing_page_price_test,rotator_price_test,destination_list,destination_deliveries,destination_check_payload,destination_hash_match,ad_connection_list,ad_campaign_list,ad_campaign_spend,ad_spend,ltv_payback,ad_spend_sync_status,ltv_cohort_curves,tracker_check_links,ppc_account_pixel_list,"+
 		"report_bids,campaign_economics_get,"+
-		"maxx_site_list,maxx_site_seen,maxx_experiment_list,maxx_experiment_get,maxx_experiment_changes,maxx_experiment_stats,maxx_experiment_sources,maxx_experiment_test_plan,maxx_experiment_insights,maxx_experiment_live,agent_guard_show,agent_guard_check,report_pacing,report_geo,report_waste,report_client,report_fatigue,report_account_health,report_late_sales,text_ad_check_copy,report_bot_clicks,report_claims,report_hour_by_day,skill_list,skill_show,"+
+		"maxx_site_list,maxx_site_seen,maxx_experiment_list,maxx_experiment_get,maxx_experiment_changes,maxx_experiment_stats,maxx_experiment_results,maxx_experiment_sources,maxx_experiment_test_plan,maxx_experiment_insights,maxx_experiment_live,agent_guard_show,agent_guard_check,report_pacing,report_geo,report_waste,report_client,report_fatigue,report_account_health,report_late_sales,text_ad_check_copy,report_bot_clicks,report_claims,report_hour_by_day,skill_list,skill_show,"+
 		"review_plan_suggest,review_plan_list,review_plan_get,review_plan_runs,report_channel_mix,learning_list,"+
 		"goal_list,goal_get,goal_outcomes" {
 		t.Errorf("--deferred --read-only lists %s", got)
@@ -556,7 +557,7 @@ func TestMCPToolsListsTheDeferredOnes(t *testing.T) {
 		"ad_campaign_list,ad_campaign_pause,ad_campaign_activate,ad_campaign_spend,ad_spend,ltv_payback,ad_spend_sync_status,ltv_cohort_curves,tracker_check_links,"+
 		"ppc_account_pixel_list,ppc_account_pixel_create,ppc_account_pixel_update,ppc_account_pixel_delete,"+
 		"report_bids,campaign_economics_get,"+
-		"maxx_site_list,maxx_site_create,maxx_site_seen,maxx_site_rotate_ingest,maxx_site_revoke,maxx_site_connect,maxx_experiment_list,maxx_experiment_get,maxx_experiment_create,maxx_experiment_update,maxx_experiment_set_sections,maxx_experiment_set_goal,maxx_experiment_publish,maxx_experiment_pause,maxx_experiment_archive,maxx_experiment_delete,maxx_experiment_changes,maxx_experiment_stats,maxx_experiment_sources,maxx_experiment_test_plan,maxx_experiment_insights,maxx_experiment_live,agent_guard_show,agent_guard_check,report_pacing,report_geo,report_waste,report_client,report_fatigue,report_account_health,report_late_sales,text_ad_check_copy,report_bot_clicks,report_claims,report_hour_by_day,skill_list,skill_show,"+
+		"maxx_site_list,maxx_site_create,maxx_site_seen,maxx_site_rotate_ingest,maxx_site_revoke,maxx_site_connect,maxx_experiment_list,maxx_experiment_get,maxx_experiment_create,maxx_experiment_update,maxx_experiment_set_sections,maxx_experiment_set_goal,maxx_experiment_publish,maxx_experiment_pause,maxx_experiment_archive,maxx_experiment_delete,maxx_experiment_changes,maxx_experiment_stats,maxx_experiment_results,maxx_experiment_sources,maxx_experiment_test_plan,maxx_experiment_insights,maxx_experiment_live,agent_guard_show,agent_guard_check,report_pacing,report_geo,report_waste,report_client,report_fatigue,report_account_health,report_late_sales,text_ad_check_copy,report_bot_clicks,report_claims,report_hour_by_day,skill_list,skill_show,"+
 		"review_plan_suggest,review_plan_list,review_plan_get,review_plan_runs,report_channel_mix,learning_list,"+
 		"goal_list,goal_get,goal_create,goal_update,goal_outcomes" {
 		t.Errorf("--staged --deferred lists %s", got)

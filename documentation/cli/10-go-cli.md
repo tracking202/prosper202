@@ -788,6 +788,7 @@ p202 maxx experiment publish exp_abcdefgh1234 --expected-version 3
 p202 maxx experiment stats exp_abcdefgh1234 --days 14
 p202 maxx experiment sources exp_abcdefgh1234 --days 14   # by traffic source account
 p202 maxx experiment test-plan exp_abcdefgh1234 --section headline --mde 10
+p202 maxx experiment results exp_abcdefgh1234   # which variant is winning, per section
 p202 maxx experiment pause exp_abcdefgh1234
 ```
 
