@@ -662,11 +662,18 @@ final class GoogleAdsGeoBids
             if (!is_string($resource) || !is_string($geo) || preg_match('/\AgeoTargetConstants\/[1-9][0-9]{0,18}\z/D', $geo) !== 1) {
                 throw new AdPlatformUnavailable(AdPlatformUnavailable::UNREADABLE, 'Google Ads answered a campaign location without its location, which is not what its API documents.');
             }
-            $modifier = $criterion['bidModifier'] ?? null;
+            $modifier = null;
+            if (array_key_exists('bidModifier', $criterion)) {
+                $value = $criterion['bidModifier'];
+                if ((!is_int($value) && !is_float($value)) || !is_finite((float) $value)) {
+                    throw new AdPlatformUnavailable(AdPlatformUnavailable::UNREADABLE, 'Google Ads answered a campaign location with an unreadable bid modifier.');
+                }
+                $modifier = (float) $value;
+            }
             $byResource[$geo] = [
                 'resource' => $resource,
                 'negative' => ($criterion['negative'] ?? false) === true,
-                'modifier' => is_int($modifier) || is_float($modifier) ? (float) $modifier : null,
+                'modifier' => $modifier,
             ];
         }
         $described = [];

@@ -311,6 +311,45 @@ final class GoogleAdsGeoBidsIntegrationTest extends TestCase
         self::assertCount(1, $this->google->writes());
     }
 
+    public function testUnreadableLocationBidModifierCannotApplyAPreviewWithAnOmittedModifier(): void
+    {
+        $id = $this->destination();
+        $body = ['campaign_id' => FakeGoogleAds::CAMPAIGN, 'report' => $this->report()];
+        $preview = $this->api()->googleAdsGeoBids($id, $body, true)['data'];
+        $change = array_column($preview['changes'], null, 'location')['California, United States'];
+        self::assertSame('add_bid', $change['action']);
+        self::assertNull($change['from']);
+        self::assertSame('United States', $change['via']);
+        self::assertSame([], $this->google->writes());
+        $before = $this->google->mutates;
+        $apply = $body + ['plan' => $preview['plan']];
+
+        // Keep the same containing location while returning an unreadable
+        // starting bid in place of the previously omitted bidModifier.
+        foreach (['1.25', null, false] as $unreadable) {
+            $this->google->criteriaBody = json_encode(['results' => [['campaignCriterion' => [
+                'resourceName' => 'customers/' . FakeGoogleAds::CUSTOMER . '/campaignCriteria/' . FakeGoogleAds::CAMPAIGN . '~1',
+                'type' => 'LOCATION',
+                'negative' => false,
+                'location' => ['geoTargetConstant' => 'geoTargetConstants/2840'],
+                'bidModifier' => $unreadable,
+            ]]]], JSON_THROW_ON_ERROR);
+            try {
+                $this->api()->googleAdsGeoBids($id, $apply, false);
+                self::fail('applied the preview without a readable starting bid');
+            } catch (UpstreamUnavailableException $e) {
+                self::assertSame('unreadable_answer', $e->getDetails()['reason']);
+            }
+            self::assertSame($before, $this->google->mutates);
+            self::assertArrayNotHasKey('21137', $this->google->criteria);
+        }
+
+        $this->google->criteriaBody = null;
+        $applied = $this->api()->googleAdsGeoBids($id, $apply, false)['data'];
+        self::assertSame($preview['changes'], $applied['applied']);
+        self::assertCount(1, $this->google->writes());
+    }
+
     public function testUnreadableCriteriaCannotApplyAnExclusionPreviewThatPredatesANewTarget(): void
     {
         $id = $this->destination();
