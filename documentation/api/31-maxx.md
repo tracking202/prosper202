@@ -49,6 +49,7 @@ A key with no customer API key saved is a `409` with `details.reason`
 | `GET` | `/maxx/experiments/{key}/stats` | Visitors and conversions by variant: `days` (1–180, default 30) |
 | `GET` | `/maxx/experiments/{key}/sources` | Visitors, conversions and payout micros by variant for each Prosper202 traffic source account: `days` (1–180, default 30). A visit counts under the account its signed Prosper202 click names (a rotator link, or the landing page script's click for a visit straight to the page), `~none` when it came with none and `~other` past 24 accounts in a day; `skipped` lists days written under another set of sections |
 | `GET` | `/maxx/experiments/{key}/test-plan` | How big one section's test has to be, from its stats (`days`, 1–180, default 180): `section` (required when the experiment has several) and the plan's figures, as `GET /reports/test-plan` takes them. Maxx shifts traffic toward winners, so the plan, which assumes an even split, is a guide (see [Split tests › Planning a test](../features/split-tests.md#planning-a-test)) |
+| `GET` | `/maxx/experiments/{key}/results` | Which variant is winning, per section: `days` (1–180, default 180), `confidence`, `mde` ([below](#results)) |
 | `GET` | `/maxx/experiments/{key}/insights` | Segments worth splitting the test by, each with the `warm_from` to send with them |
 | `GET` | `/maxx/experiments/{key}/live` | Today's live counters, by variant |
 | `POST` | `/maxx/experiments/{key}/edit-link` | A short-lived link to the visual editor, for a person to open |
@@ -59,6 +60,47 @@ another shape is a `404` before anything is sent.
 Every route asks for the role permission `access_to_setup_section` and the
 scope area `maxx` (`maxx:read`, `maxx:write`). AI connections made before
 this release hold no `maxx` area until they are approved again.
+
+## Results
+
+`results` reads the experiment and its daily stats and answers each section
+as a split test, from that section's control (the variant marked `control`,
+else the first): the chance each variant converts best, its expected loss,
+its lift over the control with an interval, the verdict and the days left.
+The fields are the landing page split test's
+([split tests](../features/split-tests.md#reading-the-results)), the hold on
+a call included, with `settings.adaptive` true and these differences,
+because Maxx moves traffic toward the variants that are winning:
+
+- No `sample_ratio`, `expected_visitors`, `split_share`, `z`, `p_value` or
+  `p_value_holm`: an uneven split is what Maxx does, not a fault, and a
+  z-test on a split Maxx steered is not one.
+- The days left come from the slowest variant still in the running (the
+  control, and any variant with at least a 1% chance of being best or in
+  the top two), at its own visitors a day: its average over the last 7
+  whole UTC days counted, a day without its rows counting as a day without
+  visitors. A variant still short of visitors that had none in those days
+  leaves the days left null.
+- A comparison requires Maxx to confirm that the rows are final and from
+  the current setup. `days_left_out` counts days with rows only from an
+  earlier setup. Older answers use the date and version of the last
+  change when available (`counted_after`) to produce descriptive counts.
+- A section with unconfirmed measurements returns `analysis: null` and
+  `warnings` includes `comparison_unconfirmed`. When Maxx cannot name when
+  the setup changed, `warnings` also includes `edits_unknown`.
+
+When Maxx reports that older traffic can still convert under the previous
+attribution window, `warnings` includes `conversions_from_before_change`.
+Recent rows waiting for more conversions are excluded and produce
+`days_still_collecting`. A section whose variants cannot be compared (one
+variant, more than 10, one with no visitors since the change, or one with
+more conversions than visitors) answers
+`analysis: null` and says why in `problems`; rows for a variant the
+experiment no longer has are left out (`variants_not_in_config`). An
+experiment with no published sections is a `409`. A role without access to
+campaign data gets no counts, and nothing read from them until the variants
+have 30 conversions each between them, as with the landing page split test.
+Revenue per visitor and segments are not compared.
 
 ## Versions and conflicts
 

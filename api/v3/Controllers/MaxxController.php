@@ -10,11 +10,13 @@ use Api\V3\Exception\TooManyRequestsException;
 use Api\V3\Exception\UpstreamUnavailableException;
 use Api\V3\Exception\ValidationException;
 use Api\V3\Exception\WriteCommittedException;
+use Api\V3\Support\CampaignFigures;
 use Api\V3\Support\PayloadKeys;
 use Api\V3\Support\QueryInt;
 use Api\V3\Support\TestPlanParams;
 use Prosper202\Lpo\MaxxClient;
 use Prosper202\Lpo\PairingRequestException;
+use Prosper202\Stats\SplitTestAnalysis;
 
 /**
  * /maxx/sites and /maxx/experiments: Maxx (the landing page optimizer) run
@@ -39,6 +41,9 @@ use Prosper202\Lpo\PairingRequestException;
 final class MaxxController
 {
     public const UPSTREAM = 'maxx';
+
+    /** Maxx's longest attribution window, used when its prior setting is unavailable. */
+    private const MAX_RESULTS_SETTLE_HOURS = 720;
 
     /** Maxx's site keys (p202_…) and experiment keys (exp_…), as path segments. */
     public const SITE_KEY = '/^[a-z0-9]{2,8}_[A-Za-z0-9]{8,64}$/';
@@ -470,6 +475,266 @@ final class MaxxController
         self::refuseParams($params, ['days'], 'experiment results by traffic source');
 
         return ['data' => $this->read('/experiments/' . $key . '/sources', ['days' => (string) QueryInt::param($params, 'days', 30, 1, 180)])];
+    }
+
+    /**
+     * The split test results of an experiment, per section: each variant's
+     * chance of converting best, its expected loss and lift over the
+     * section's control, and the days left, read the way an adaptive test
+     * needs (SplitTestAnalysis's adaptive mode). Counts only the days Maxx
+     * recorded after its variants, goal or attribution window last changed.
+     *
+     * @param array<string, mixed> $params
+     * @return array{data: array<string, mixed>}
+     */
+    public function results(string $key, array $params): array
+    {
+        $key = self::experimentKey($key);
+        self::refuseParams($params, ['confidence', 'mde', 'days'], 'experiment results');
+        $settings = SplitTestsController::settings($params);
+        $days = QueryInt::param($params, 'days', 180, 1, 180, 'days of stats to read');
+        $experiment = $this->experiment($key);
+        $stats = $this->read('/experiments/' . $key . '/stats', ['days' => (string) $days]);
+
+        return ['data' => self::resultsOf($key, $experiment, $stats, $settings, $days, time())];
+    }
+
+    /**
+     * results() as a role reads it: without access_to_campaign_data, each
+     * section's analysis as SplitTestAnalysis::masked() leaves it and no
+     * visitors or conversions (CampaignFigures::SPLIT_TEST), as the landing
+     * pages' split tests answer.
+     *
+     * @param array{data: array<string, mixed>} $answer
+     * @return array{data: array<string, mixed>}
+     */
+    public static function resultsAsSeenBy(array $answer, bool $figures): array
+    {
+        if ($figures) {
+            return $answer;
+        }
+        foreach ($answer['data']['sections'] as &$section) {
+            if (is_array($section['analysis'])) {
+                $section['analysis'] = SplitTestAnalysis::masked($section['analysis']);
+            }
+        }
+        unset($section);
+
+        /** @var array{data: array<string, mixed>} */
+        return CampaignFigures::mask($answer, CampaignFigures::SPLIT_TEST);
+    }
+
+    /**
+     * results() from the two answers it reads, at $now.
+     *
+     * A comparison needs Maxx to confirm that its rows are final and from
+     * the current setup. Older answers can still supply descriptive counts
+     * using the last change date and version when known.
+     *
+     * @param array<string, mixed> $experiment Maxx's /config experiment
+     * @param array<string, mixed> $stats Maxx's /stats answer
+     * @param array{confidence: float, mde: float} $settings
+     * @return array<string, mixed>
+     */
+    public static function resultsOf(string $key, array $experiment, array $stats, array $settings, int $days, int $now): array
+    {
+        $bad = static fn (string $what): UpstreamUnavailableException => new UpstreamUnavailableException(
+            'Maxx answered ' . $what . '.',
+            null,
+            ['upstream' => self::UPSTREAM, 'reason' => 'bad_response']
+        );
+        $sections = $experiment['sections'] ?? null;
+        if ($sections === null || $sections === []) {
+            throw new ConflictException('Maxx experiment ' . $key . ' has no published sections yet: its results come once it runs (p202 maxx experiment publish).');
+        }
+        if (!self::isList($sections)) {
+            throw $bad('the experiment with sections it does not list');
+        }
+        $layout = [];
+        foreach ($sections as $section) {
+            $variants = is_array($section) ? ($section['variants'] ?? null) : null;
+            if (!is_array($section) || !is_string($section['key'] ?? null) || !self::isList($variants) || $variants === []
+                || isset($layout[$section['key']])) {
+                throw $bad('a section without its key or variants');
+            }
+            $keys = [];
+            $control = null;
+            foreach ($variants as $variant) {
+                if (!is_array($variant) || !is_string($variant['key'] ?? null) || in_array($variant['key'], $keys, true)) {
+                    throw $bad('a variant without its own key in section ' . $section['key']);
+                }
+                $keys[] = $variant['key'];
+                if (($variant['control'] ?? false) === true && $control === null) {
+                    $control = $variant['key'];
+                }
+            }
+            // The control first: every lift is read against it.
+            $control ??= $keys[0];
+            $layout[$section['key']] = array_values(array_unique([$control, ...$keys]));
+        }
+
+        $rows = self::listIn($stats, 'rows');
+        $known = ($stats['results_version'] ?? null) !== null;
+        $since = null;
+        if ($known) {
+            $changedAt = $stats['results_changed_at'] ?? null;
+            $at = is_string($changedAt) ? \DateTimeImmutable::createFromFormat('!Y-m-d\TH:i:s\Z', $changedAt, new \DateTimeZone('UTC')) : false;
+            if (!is_int($stats['results_version']) || $at === false || $at->format('Y-m-d\TH:i:s\Z') !== $changedAt) {
+                throw $bad('stats whose results_version or results_changed_at cannot be read');
+            }
+            $since = ['version' => $stats['results_version'], 'day' => $at->format('Y-m-d'), 'at' => $at->getTimestamp()];
+        }
+
+        $completeThrough = $stats['complete_through'] ?? null;
+        if ($completeThrough !== null && !self::resultsDay($completeThrough)) {
+            throw $bad('stats whose complete_through day cannot be read');
+        }
+        $warnings = [];
+        $counts = [];
+        $byDate = [];
+        $counted = [];
+        $leftOut = [];
+        $collecting = [];
+        $unknown = [];
+        $unconfirmed = [];
+        $hasFinality = $completeThrough !== null;
+        foreach ($rows as $row) {
+            $date = is_array($row) ? ($row['date'] ?? null) : null;
+            $current = $row['current_setup'] ?? null;
+            $readable = is_array($row)
+                && self::resultsDay($date)
+                && is_string($row['section_key'] ?? null) && is_string($row['variant_key'] ?? null)
+                && is_int($row['assignments'] ?? null) && $row['assignments'] >= 0
+                && is_int($row['conversions'] ?? null) && $row['conversions'] >= 0
+                && ($current === null || is_bool($current))
+                && (!array_key_exists('final', $row) || is_bool($row['final']))
+                && (!$known || $current !== null || is_int($row['config_version'] ?? null));
+            if (!$readable) {
+                throw $bad('a stats row whose date, variant, counts or setup and settlement fields cannot be read');
+            }
+            $hasFinality = $hasFinality || array_key_exists('final', $row);
+            $isCurrent = $current ?? ($since === null
+                || ($date > $since['day'] && (int) $row['config_version'] >= (int) $since['version']));
+            if (!$isCurrent) {
+                $leftOut[$date] = true;
+                continue;
+            }
+            if (($row['final'] ?? true) === false) {
+                $collecting[$date] = true;
+                continue;
+            }
+            [$sk, $vk] = [$row['section_key'], $row['variant_key']];
+            if (!in_array($vk, $layout[$sk] ?? [], true)) {
+                $unknown[$sk . "\n" . $vk] = true;
+                continue;
+            }
+            if ($current !== true || ($row['final'] ?? null) !== true) {
+                $unconfirmed[$sk] = true;
+            }
+            $counts[$sk][$vk]['visitors'] = ($counts[$sk][$vk]['visitors'] ?? 0) + $row['assignments'];
+            $counts[$sk][$vk]['conversions'] = ($counts[$sk][$vk]['conversions'] ?? 0) + $row['conversions'];
+            $byDate[$date][$sk][$vk] = ($byDate[$date][$sk][$vk] ?? 0) + $row['assignments'];
+            $counted[$date] = true;
+        }
+        if (!$known) {
+            $warnings[] = 'edits_unknown';
+        }
+        if ($unknown !== []) {
+            $warnings[] = 'variants_not_in_config';
+        }
+        $window = null;
+        if (array_key_exists('results_settle_hours', $stats)) {
+            // Maxx uses its maximum window when the previous setup's window was not saved.
+            $window = $stats['results_settle_hours'] ?? self::MAX_RESULTS_SETTLE_HOURS;
+            if (!is_int($window) || $window < 0 || $window > self::MAX_RESULTS_SETTLE_HOURS) {
+                throw $bad('stats whose results_settle_hours cannot be read');
+            }
+        }
+        if ($since !== null && is_int($window) && $now - $since['at'] < $window * 3600) {
+            $warnings[] = 'conversions_from_before_change';
+        }
+        if ($collecting !== []) {
+            $warnings[] = 'days_still_collecting';
+        }
+        if ($unconfirmed !== []) {
+            $warnings[] = 'comparison_unconfirmed';
+        }
+
+        // A partial or unconfirmed day contributes neither observations nor time toward a call.
+        $firstDay = $counted === [] ? null : min(array_keys($counted));
+        $ranUntil = $now;
+        if ($hasFinality && $firstDay !== null) {
+            $lastCounted = max(array_keys($counted));
+            $completeThrough ??= $lastCounted;
+            $ranUntil = min($now, strtotime(max($lastCounted, $completeThrough) . ' 00:00:00 UTC') + 86400);
+        }
+        $ran = $firstDay === null ? null : ($ranUntil - strtotime($firstDay . ' 00:00:00 UTC')) / 86400;
+        $today = gmdate('Y-m-d', $now);
+        $recent = [];
+        for ($back = 7; $back >= 1; $back--) {
+            $d = gmdate('Y-m-d', $now - $back * 86400);
+            $complete = isset($counted[$d]) || (!isset($leftOut[$d]) && !isset($collecting[$d])
+                && ($completeThrough === null || $d <= $completeThrough));
+            if ($firstDay !== null && $d >= $firstDay && $d < $today && $complete) {
+                $recent[] = $d;
+            }
+        }
+
+        $out = [];
+        foreach ($layout as $sectionKey => $variantKeys) {
+            $versions = [];
+            $rates = $recent === [] ? null : [];
+            foreach ($variantKeys as $variantKey) {
+                $cell = $counts[$sectionKey][$variantKey] ?? ['visitors' => 0, 'conversions' => 0];
+                $versions[] = ['name' => $variantKey, 'visitors' => $cell['visitors'], 'conversions' => $cell['conversions']];
+                if ($rates !== null) {
+                    $sum = 0;
+                    foreach ($recent as $d) {
+                        $sum += $byDate[$d][$sectionKey][$variantKey] ?? 0;
+                    }
+                    $rates[] = $sum / count($recent);
+                }
+            }
+            $result = isset($unconfirmed[$sectionKey])
+                ? ['problems' => ['Maxx has not confirmed which measurements are final and from the current setup.']]
+                : SplitTestAnalysis::analyze($versions, [
+                    'confidence' => $settings['confidence'],
+                    'mde' => $settings['mde'],
+                    'adaptive' => true,
+                    'days' => $ran !== null && $ran > 0 ? $ran : null,
+                    'visitors_per_day_each' => $rates,
+                ]);
+            $out[] = [
+                'section_key' => $sectionKey,
+                'versions' => array_map(static fn (array $v): array => [
+                    'variant_key' => $v['name'],
+                    'control' => $v['name'] === $variantKeys[0],
+                    'visitors' => $v['visitors'],
+                    'conversions' => $v['conversions'],
+                ], $versions),
+                'analysis' => isset($result['problems']) ? null : $result,
+                'problems' => $result['problems'] ?? [],
+            ];
+        }
+
+        return [
+            'experiment_key' => $key,
+            'name' => is_string($experiment['name'] ?? null) ? $experiment['name'] : null,
+            'status' => is_string($experiment['status'] ?? null) ? $experiment['status'] : null,
+            'window_days' => $days,
+            'counted_after' => $since === null ? null : $since['day'],
+            'results_version' => $since === null ? null : $since['version'],
+            'days_counted' => count($counted),
+            'days_left_out' => count(array_diff_key($leftOut, $counted, $collecting)),
+            'sections' => $out,
+            'warnings' => $warnings,
+        ];
+    }
+
+    private static function resultsDay(mixed $date): bool
+    {
+        return is_string($date) && preg_match('/^(\d{4})-(\d{2})-(\d{2})$/D', $date, $parts) === 1
+            && checkdate((int) $parts[2], (int) $parts[3], (int) $parts[1]);
     }
 
     /** insights (segment discovery) and live (today's edge counters). */

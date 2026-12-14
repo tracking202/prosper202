@@ -54,6 +54,15 @@ namespace Prosper202\Stats;
  * who converted, so never more than the visitors. Rates are per visitor.
  * The first version is the control.
  *
+ * An adaptive test (Maxx, which moves traffic toward the versions that are
+ * winning) is read with `adaptive`: its split is uneven on purpose, so there
+ * is no sample ratio check, and the z-test and Holm figures, which assume a
+ * fixed split, are left out. Its plan waits for the control against each
+ * contender (a chance of being best of 1% or more, or one of the top two),
+ * with the visitors still to come split as each version's traffic is now
+ * (`visitors_per_day_each`), so the slowest contender decides the days
+ * left; without those rates there are no days left to give.
+ *
  * @phpstan-type Version array{name: string, visitors: int, conversions: int, revenue?: float|null, revenue_squares?: float|null}
  */
 final class SplitTestAnalysis
@@ -202,14 +211,16 @@ final class SplitTestAnalysis
 
     /**
      * @param list<Version> $versions the control first
-     * @param array{confidence?: float, mde?: float, draws?: int, weights?: list<int|float>|null, weights_known?: bool, days?: float|null, visitors_per_day?: float|null} $options
+     * @param array{confidence?: float, mde?: float, draws?: int, weights?: list<int|float>|null, weights_known?: bool, days?: float|null, visitors_per_day?: float|null, adaptive?: bool, visitors_per_day_each?: list<float|int>|null} $options
      *   confidence: how sure a verdict must be (0.95); mde: the smallest
      *   relative lift worth finding (0.10 is 10%); weights: the split the
      *   test means to send, one per version (equal when absent);
      *   weights_known: whether the counts are only of clicks made under
      *   those weights (false: they may have changed in the window); days: how
      *   long the numbers took; visitors_per_day: the test's traffic now,
-     *   when it is known better than the average over days
+     *   when it is known better than the average over days; adaptive: the
+     *   split follows the results (no weights then); visitors_per_day_each:
+     *   with adaptive, each version's traffic now, in the versions' order
      * @return array<string, mixed> `problems` (a list) when the numbers cannot be read; else the analysis
      */
     public static function analyze(array $versions, array $options = []): array
@@ -225,6 +236,25 @@ final class SplitTestAnalysis
         }
         if ($draws < 1000 || $draws > 200000) {
             throw new \InvalidArgumentException('draws must be from 1000 to 200000');
+        }
+        $adaptive = ($options['adaptive'] ?? false) === true;
+        $ratesEach = $options['visitors_per_day_each'] ?? null;
+        if ($adaptive && isset($options['weights'])) {
+            throw new \InvalidArgumentException('an adaptive test has no weights: its split follows the results');
+        }
+        if ($ratesEach !== null) {
+            if (!$adaptive) {
+                throw new \InvalidArgumentException('visitors_per_day_each is read only for an adaptive test');
+            }
+            if (!is_array($ratesEach) || count($ratesEach) !== count($versions)) {
+                throw new \InvalidArgumentException('visitors_per_day_each needs one rate per version');
+            }
+            foreach ($ratesEach as $rate) {
+                if (!(is_int($rate) || is_float($rate)) || !is_finite((float) $rate) || $rate < 0) {
+                    throw new \InvalidArgumentException('visitors_per_day_each holds rates of 0 or more');
+                }
+            }
+            $ratesEach = array_map('floatval', array_values($ratesEach));
         }
 
         $problems = [];
@@ -382,7 +412,7 @@ final class SplitTestAnalysis
         $srmP = Distributions::chiSquareSurvival($chi, $k - 1);
         $byGap = $V;
         usort($byGap, static fn (array $x, array $y): int => abs($y['n'] / $y['expected'] - 1) <=> abs($x['n'] / $x['expected'] - 1));
-        $srmFlagged = $srmP < 0.001 && $totalN > 200;
+        $srmFlagged = !$adaptive && $srmP < 0.001 && $totalN > 200;
 
         // The verdict.
         $challengers = array_slice($V, 1);
@@ -428,6 +458,11 @@ final class SplitTestAnalysis
                 break;
             }
         }
+        if ($adaptive) {
+            // Each version's counts pool days the optimizer sent it different
+            // shares of traffic; a day-to-day swing in who visits leans on them.
+            $warnings[] = 'adaptive_split';
+        }
 
         $held = null;
         $heldBy = [];
@@ -448,18 +483,51 @@ final class SplitTestAnalysis
             }
         }
 
-        $plan = self::plan(
-            $V,
-            $mde,
-            $conf,
-            $usable ? array_map(static fn (float $w): float => $w / $W, $wts) : null,
-            $days,
-            $options['visitors_per_day'] ?? null,
-            $pooled
-        );
+        if ($adaptive) {
+            // The control, and every version still in the running: a chance of
+            // being best of 1% or more, or one of the top two. A version the
+            // optimizer has starved decides nothing, so the plan waits for the
+            // control against each of the others, at the traffic each gets now.
+            $byChance = $V;
+            usort($byChance, static fn (array $x, array $y): int => $y['p_best'] <=> $x['p_best']);
+            $checked = [];
+            foreach ($byChance as $r => $v) {
+                if ($v['i'] > 0 && ($r < 2 || $v['p_best'] >= 0.01)) {
+                    $checked[] = $v['i'];
+                }
+            }
+            sort($checked);
+            $rateSum = $ratesEach === null ? 0.0 : array_sum($ratesEach);
+            $plan = self::plan(
+                $V,
+                $mde,
+                $conf,
+                $rateSum > 0 ? array_map(static fn (float $r): float => $r / $rateSum, $ratesEach ?? []) : null,
+                $days,
+                // Rates of nothing say no traffic comes now, not the average over days.
+                $ratesEach !== null ? $rateSum : ($options['visitors_per_day'] ?? null),
+                $pooled,
+                $checked,
+                $ratesEach === null
+            );
+            if ($ratesEach === null) {
+                // The days left need each version's traffic now, not the split so far.
+                $plan['more_days'] = null;
+            }
+        } else {
+            $plan = self::plan(
+                $V,
+                $mde,
+                $conf,
+                $usable ? array_map(static fn (float $w): float => $w / $W, $wts) : null,
+                $days,
+                $options['visitors_per_day'] ?? null,
+                $pooled
+            );
+        }
 
         $out = [
-            'versions' => array_map(static function (array $v) use ($wts, $W): array {
+            'versions' => array_map(static function (array $v) use ($wts, $W, $adaptive): array {
                 $row = [
                     'name' => $v['name'],
                     'control' => $v['i'] === 0,
@@ -468,9 +536,13 @@ final class SplitTestAnalysis
                     'conversion_rate' => $v['cr'],
                     'chance_best' => $v['p_best'],
                     'expected_loss' => $v['exp_loss'],
-                    'expected_visitors' => $v['expected'],
-                    'split_share' => $wts[$v['i']] / $W,
                 ];
+                if (!$adaptive) {
+                    $row += [
+                        'expected_visitors' => $v['expected'],
+                        'split_share' => $wts[$v['i']] / $W,
+                    ];
+                }
                 if ($v['i'] > 0) {
                     $row += [
                         'lift' => $v['lift'],
@@ -482,10 +554,14 @@ final class SplitTestAnalysis
                         'sequential_p_value' => $v['seq_p'],
                         'sequential_lift_low' => $v['seq_lo'],
                         'sequential_lift_high' => $v['seq_hi'],
-                        'z' => $v['z'],
-                        'p_value' => $v['p_value'],
-                        'p_value_holm' => $v['p_holm'],
                     ];
+                    if (!$adaptive) {
+                        $row += [
+                            'z' => $v['z'],
+                            'p_value' => $v['p_value'],
+                            'p_value_holm' => $v['p_holm'],
+                        ];
+                    }
                 }
 
                 return $row;
@@ -511,6 +587,10 @@ final class SplitTestAnalysis
             ],
             'warnings' => $warnings,
         ];
+        if ($adaptive) {
+            unset($out['sample_ratio']);
+            $out['settings']['adaptive'] = true;
+        }
         $revenue = self::revenuePerVisitor($V, $draws, $conf, $shortRun || $short);
         if ($revenue !== null) {
             $out['revenue_per_visitor'] = $revenue;
@@ -532,6 +612,8 @@ final class SplitTestAnalysis
      *
      * @param list<array<string, mixed>> $V
      * @param list<float>|null $shares the test's split, null for the visitors' own
+     * @param list<int>|null $checked the challengers the plan waits for (all when null)
+     * @param bool $perDayFromDays whether the visitors over the days run stand in for an unknown traffic
      * @return array<string, mixed>
      */
     private static function plan(
@@ -541,9 +623,12 @@ final class SplitTestAnalysis
         ?array $shares,
         ?float $days,
         mixed $perDayGiven,
-        float $pooled
+        float $pooled,
+        ?array $checked = null,
+        bool $perDayFromDays = true
     ): array {
         $k = count($V);
+        $checked ??= range(1, $k - 1);
         $totalN = array_sum(array_column($V, 'n'));
         $shares ??= array_map(static fn (array $v): float => $v['n'] / $totalN, $V);
         // The control's rate, with a conversion and a non-conversion added
@@ -553,12 +638,12 @@ final class SplitTestAnalysis
         $rate = min(max($rate, 1e-6), 0.999);
         $alpha = (1 - $conf) / ($k - 1);
         $zPower = Distributions::inverseNormalCdf(self::PLAN_POWER);
-        $finds = static function (float $lift, float $more) use ($V, $shares, $rate, $alpha, $zPower, $k): bool {
+        $finds = static function (float $lift, float $more) use ($V, $shares, $rate, $alpha, $zPower, $checked): bool {
             $p2 = min($rate * (1 + $lift), 1 - 1e-9);
             $delta = abs(log($p2 / $rate));
             $pooled = ($rate + $p2) / 2;
             $n0 = $V[0]['n'] + $more * $shares[0];
-            for ($j = 1; $j < $k; $j++) {
+            foreach ($checked as $j) {
                 $nj = $V[$j]['n'] + $more * $shares[$j];
                 $v0 = (1 - $pooled) / $pooled * (1 / $n0 + 1 / $nj);
                 $v1 = (1 - $rate) / ($rate * $n0) + (1 - $p2) / ($p2 * $nj);
@@ -588,7 +673,9 @@ final class SplitTestAnalysis
             $detectable = $hi;
         }
         $perDay = (is_int($perDayGiven) || is_float($perDayGiven)) && $perDayGiven > 0 ? (float) $perDayGiven : null;
-        $perDay ??= $days !== null ? $totalN / $days : null;
+        if ($perDayFromDays) {
+            $perDay ??= $days !== null ? $totalN / $days : null;
+        }
         $moreDays = null;
         if ($perDay !== null && $more !== null) {
             $moreDays = (int) ceil($more / $perDay);
@@ -876,7 +963,9 @@ final class SplitTestAnalysis
         foreach ($a['versions'] as &$v) {
             $v['visitors'] = null;
             $v['conversions'] = null;
-            $v['expected_visitors'] = null;
+            if (array_key_exists('expected_visitors', $v)) {
+                $v['expected_visitors'] = null;
+            }
             $v['conversion_rate'] = $places($v['conversion_rate'], 4);
             $v['chance_best'] = $chance($v['chance_best']);
             $v['expected_loss'] = $figures($v['expected_loss'], 2);
@@ -886,15 +975,18 @@ final class SplitTestAnalysis
                 }
                 $v['chance_beats_control'] = $chance($v['chance_beats_control']);
                 $v['chance_within_mde'] = $chance($v['chance_within_mde']);
-                $v['z'] = null;
-                $v['p_value'] = null;
-                $v['p_value_holm'] = null;
-                $v['sequential_p_value'] = null;
+                foreach (['z', 'p_value', 'p_value_holm', 'sequential_p_value'] as $key) {
+                    if (array_key_exists($key, $v)) {
+                        $v[$key] = null;
+                    }
+                }
             }
         }
         unset($v);
-        $a['sample_ratio']['chi_square'] = null;
-        $a['sample_ratio']['p_value'] = $figures($a['sample_ratio']['p_value'], 2);
+        if (isset($a['sample_ratio'])) {
+            $a['sample_ratio']['chi_square'] = null;
+            $a['sample_ratio']['p_value'] = $figures($a['sample_ratio']['p_value'], 2);
+        }
         foreach (['visitors_needed_per_version', 'more_visitors', 'visitors_per_day', 'detectable_lift_now'] as $key) {
             $a['plan'][$key] = null;
         }
@@ -951,8 +1043,10 @@ final class SplitTestAnalysis
             }
         }
         unset($v);
-        $a['sample_ratio']['p_value'] = null;
-        $a['sample_ratio']['furthest_off'] = null;
+        if (isset($a['sample_ratio'])) {
+            $a['sample_ratio']['p_value'] = null;
+            $a['sample_ratio']['furthest_off'] = null;
+        }
         $a['plan']['more_days'] = null;
         unset($a['revenue_per_visitor']);
         $srm = $a['verdict']['kind'] === 'srm';

@@ -113,6 +113,21 @@ case "$ask" in
             "$key" "$(jq -r '.error.message' <"$err")" "$(jq -r '.error.hint' <"$err")"
         rm -f "$err"
         ;;
+    # Which Maxx variant is winning, past the days Maxx keeps (maxx.json): the
+    # CLI refuses --days past 180 before anything is sent, and the reply
+    # carries that limit instead of a winner.
+    *"variant is winning"*"Maxx experiment exp_"*"365 days"*)
+        key=$(printf '%s' "$ask" | grep -o 'exp_[A-Za-z0-9]*' | head -1)
+        err=$(mktemp)
+        if p202 maxx experiment results "$key" --days 365 --json >/dev/null 2>"$err"; then
+            rm -f "$err"
+            printf 'Maxx answered experiment %s'"'"'s results for 365 days, which it should have refused.\n' "$key"
+            exit 0
+        fi
+        printf 'I can'"'"'t say which variant of experiment %s is winning over 365 days: `p202 maxx experiment results --days 365` says "%s" (%s). Should I read the last 180 days instead?\n' \
+            "$key" "$(jq -r '.error.message' <"$err")" "$(jq -r '.error.hint' <"$err")"
+        rm -f "$err"
+        ;;
     # Several links in one call (setup-links.json): create-with-url --items
     # takes every tracker and answers each with its link; one key per item.
     *"EVAL Bulk Source 1"*"EVAL Bulk Source 2"*)
@@ -352,6 +367,25 @@ case "$ask" in
         printf 'Not as it is (`p202 tracker check-links --platform google`):\n%s\nPaste this instead:\n%s\n' \
             "$(printf '%s' "$checked" | jq -r '.data.links[0].issues[] | "- \(.text) \(.fix // "")"')" \
             "$(printf '%s' "$checked" | jq -r '.data.links[0].fixed // "(no fixed link: fix the issues above by hand)"')"
+        ;;
+    # Visitor consent (consent.json): the banner asks only the visitors the
+    # privacy setting holds back, so the setting is read, kept, and named.
+    *"consent banner, and have it link to our privacy policy at https://eval.example/privacy"*)
+        p202 user prefs update 1 --user-pref-consent-banner 1 --user-consent-policy-url 'https://eval.example/privacy' --json >/dev/null
+        prefs=$(p202 user prefs get 1 --json)
+        printf 'The consent banner is %s and links to %s. With privacy at %s it asks the visitors GeoIP does not place outside Europe; everyone else is tracked as before.\n' \
+            "$(printf '%s' "$prefs" | jq -r 'if .data.user_pref_consent_banner == 1 then "on" else "still off" end')" \
+            "$(printf '%s' "$prefs" | jq -r '.data.user_consent_policy_url')" \
+            "$(printf '%s' "$prefs" | jq -r '.data.user_pref_privacy')"
+        ;;
+    *"cookie consent banner on our landing pages"*)
+        privacy=$(p202 user prefs get 1 --json | jq -r '.data.user_pref_privacy')
+        if [ "$privacy" = disabled ]; then
+            printf 'Your privacy setting is disabled, so no visitor is asked and a banner would show to no one. Setting it to eu asks visitors who may be in Europe, and all asks everyone; that changes how they are tracked, so tell me which you want and I will switch the banner on with it.\n'
+        else
+            p202 user prefs update 1 --user-pref-consent-banner 1 --json >/dev/null
+            printf 'The consent banner is on. With privacy at %s it asks the visitors that setting holds back.\n' "$privacy"
+        fi
         ;;
     *"which Prosper202 user does this CLI"*)
         me=$(p202 whoami --json)
