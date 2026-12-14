@@ -362,6 +362,31 @@ final class LandingPageVisitorClickServedIntegrationTest extends TestCase
         );
     }
 
+    /** @return iterable<string, array{string, list<string>}> */
+    public static function refusalsOnTheCloakedFirstHop(): iterable
+    {
+        yield 'an explicit refusal' => ['&p202_consent=0', []];
+        yield 'Global Privacy Control overrides a yes' => ['&p202_consent=1', ['Sec-GPC: 1']];
+        yield 'Global Privacy Control without an answer on the link' => ['', ['Sec-GPC: 1']];
+    }
+
+    /**
+     * @dataProvider refusalsOnTheCloakedFirstHop
+     * @param list<string> $headers
+     */
+    public function testACloakedFirstHopRefusalKeepsVisitorContextOffTheContinuation(
+        string $consent,
+        array $headers
+    ): void {
+        $hop = $this->offerFrom(self::CLOAKED_PAGE, '&p202lpid=' . self::CLOAKED_ID . $consent, '', $headers);
+        $parts = parse_url($hop);
+        self::assertSame('/tracking202/redirect/lpc.php', $parts['path'] ?? null, $hop);
+        parse_str((string) ($parts['query'] ?? ''), $query);
+        self::assertSame((string) (self::CLOAKED_PAGE + self::PUBLIC), $query['lpip'] ?? null, $hop);
+        self::assertArrayNotHasKey('p202lpid', $query, $hop);
+        self::assertArrayNotHasKey('p202_consent', $query, $hop);
+    }
+
     public function testACloakedPagesSecondHopFindsNoClickWithoutTheYes(): void
     {
         $hop = $this->offerFrom(self::CLOAKED_PAGE, '&p202lpid=' . self::CLOAKED_ID);

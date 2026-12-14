@@ -154,12 +154,14 @@ if ($cloaking_on == true) {
     $cloaking_site_url .= \Prosper202\Click\PurLinkDestination::query(
         $vars[\Prosper202\Click\PurLinkDestination::PARAM] ?? null
     );
-    // And the page's visitor id, which finds the click there when no cookie does.
+    // Carry visitor context only when this request allows it. The cloaked hop
+    // also checks its own request because its privacy signal can differ.
+    $lpConsent = \Prosper202\Identity\RequestSignals::withGlobalPrivacyControl($vars, $_SERVER);
     $lpVisitorId = \Prosper202\Identity\RequestSignals::landingPageId($vars);
-    if ($lpVisitorId !== null && \Prosper202\Identity\RequestSignals::consentGiven($vars)) {
+    if ($lpVisitorId !== null && \Prosper202\Identity\RequestSignals::consentGiven($lpConsent)) {
         $cloaking_site_url .= '&p202lpid=' . $lpVisitorId;
         // A held-back visitor's id names a click there only with their yes.
-        if (\Prosper202\Identity\RequestSignals::consentSaidYes($vars)) {
+        if (\Prosper202\Identity\RequestSignals::consentSaidYes($lpConsent)) {
             $cloaking_site_url .= '&p202_consent=1';
         }
     }
