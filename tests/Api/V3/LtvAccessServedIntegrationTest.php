@@ -237,6 +237,35 @@ final class LtvAccessServedIntegrationTest extends TestCase
         [, $get] = self::call('GET', '/ltv/offer-pools', self::$keys['read']);
         self::assertSame(1, $get['data']['revision']);
         self::assertSame($result['data']['policy'], $get['data']['policy']);
+        $user = self::ALL;
+        self::q("INSERT INTO 202_aff_campaigns SET user_id=$user, aff_network_id=1, aff_campaign_payout=0, aff_campaign_foreign_payout=0, aff_campaign_time=1, aff_campaign_name='Studio test', aff_campaign_url='https://studio.example/'");
+        $campaign = (int) self::$db->insert_id;
+        try {
+            $key = self::$keys[$user];
+            $policy['pools'][0] += ['paused' => true, 'exclude' => [$campaign]];
+            $policy['offers'][] = ['campaign' => $campaign];
+            [$status, , $context] = self::call('PUT', '/ltv/offer-pools', $key, ['revision' => 1, 'policy' => $policy]);
+            self::assertSame(200, $status, $context);
+            [, $before] = self::call('GET', '/ltv/offer-pools', $key);
+            foreach ([['pools', 'paused'], ['pools', 'exclude'], ['offers', 'kind'], ['offers', 'requires']] as [$section, $field]) {
+                $bad = $policy;
+                $bad[$section][0][$field] = null;
+                foreach (['POST' => '/ltv/offer-pools/preview', 'PUT' => '/ltv/offer-pools'] as $method => $path) {
+                    $input = ['policy' => $bad] + ($method === 'PUT' ? ['revision' => 2] : []);
+                    [$status, , $context] = self::call($method, $path, $key, $input);
+                    self::assertSame(422, $status, $context);
+                }
+            }
+            [, $after] = self::call('GET', '/ltv/offer-pools', $key);
+            self::assertSame($before['data'], $after['data']);
+            self::assertSame(0, (int) self::$db->query("SELECT COUNT(*) FROM 202_offer_exposures WHERE user_id=$user")->fetch_row()[0]);
+            $policy['pools'][0]['paused'] = false;
+            $policy['pools'][0]['exclude'] = [];
+            [$status, , $context] = self::call('PUT', '/ltv/offer-pools', $key, ['revision' => 2, 'policy' => $policy]);
+            self::assertSame(200, $status, $context);
+        } finally {
+            self::q("DELETE FROM 202_aff_campaigns WHERE user_id=$user AND aff_campaign_id=$campaign");
+        }
     }
 
     public function testAnLtvSettingsChangeAsksWhatLtvSettingsAsks(): void

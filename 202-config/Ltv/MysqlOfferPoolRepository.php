@@ -15,9 +15,12 @@ final class MysqlOfferPoolRepository
 {
     // The conversion writer records reversals as adjustments. A negative adjustment
     // without a linked sale in this account must never cancel a different purchase.
-    private const LINKED_REVERSAL = "(re.event_type = 'adjustment' AND re.amount < 0 AND cl.reverses_conv_id IS NOT NULL
-        AND EXISTS (SELECT 1 FROM 202_conversion_logs sale
-                    WHERE sale.user_id = cl.user_id AND sale.conv_id = cl.reverses_conv_id))";
+    private const LINKED_REVERSAL = "(re.event_type = 'adjustment' AND re.amount < 0 AND sale.conv_id IS NOT NULL)";
+    private const SALE_JOIN = " LEFT JOIN 202_conversion_logs sale
+        ON sale.user_id = cl.user_id AND sale.click_id = cl.click_id AND sale.conv_id = cl.reverses_conv_id
+        AND sale.reverses_conv_id IS NULL AND sale.deleted = 0 AND sale.payable = 1 AND sale.superseded_by IS NULL";
+    // A re-click can move the latest visit to a different campaign.
+    private const CAMPAIGN = 'IF(cl.reverses_conv_id IS NULL, cl.campaign_id, sale.campaign_id)';
 
     public function __construct(private readonly Connection $conn)
     {
@@ -314,11 +317,12 @@ final class MysqlOfferPoolRepository
         $facts = ['owned' => [], 'blocked' => [], 'paid' => [], 'interest' => [], 'shown' => []];
         $counted = LedgerReportSql::countedPredicate('cl');
         $orders = $this->rows(
-            "SELECT DISTINCT cl.campaign_id, li.product_id, BINARY li.sku AS sku, BINARY p.sku AS catalog_sku,
+            "SELECT DISTINCT " . self::CAMPAIGN . " AS campaign_id, li.product_id, BINARY li.sku AS sku, BINARY p.sku AS catalog_sku,
                     BINARY s.plan_name AS plan_name,
                     IF(re.event_type = 'adjustment', 'refund', re.event_type) AS event_type
              FROM 202_revenue_events re
-             LEFT JOIN 202_conversion_logs cl ON cl.user_id = re.user_id AND cl.conv_id = re.conv_id
+             LEFT JOIN 202_conversion_logs cl ON cl.user_id = re.user_id AND cl.conv_id = re.conv_id"
+             . self::SALE_JOIN . "
              LEFT JOIN 202_revenue_line_items li ON li.user_id = re.user_id AND li.event_id = re.event_id
              LEFT JOIN 202_products p ON p.user_id = li.user_id AND p.product_id = li.product_id
              LEFT JOIN 202_subscriptions s ON s.user_id = re.user_id AND s.customer_id = re.customer_id
@@ -327,9 +331,15 @@ final class MysqlOfferPoolRepository
                AND (re.conv_id IS NULL OR (cl.superseded_by IS NULL AND {$counted}))
                AND ((re.event_type IN ('purchase','one_time','renewal') AND re.amount > 0)
                     OR re.event_type IN ('refund','chargeback')
-                    OR " . self::LINKED_REVERSAL . ")",
+                    OR (" . self::LINKED_REVERSAL . " AND EXISTS (
+                        SELECT 1 FROM 202_revenue_events original
+                         WHERE original.user_id = re.user_id AND original.conv_id = sale.conv_id
+                           AND original.customer_id = re.customer_id AND original.occurred_at <= ?
+                           AND original.amount > 0 AND original.event_type IN ('purchase','one_time','renewal')
+                    )))",
             $userId,
             $customerId,
+            $now,
             $now
         );
         foreach ($orders as $row) {
@@ -427,21 +437,23 @@ final class MysqlOfferPoolRepository
                      IF(MIN(currency) = MAX(currency), MIN(currency), NULL) AS currency,
                      IF(MIN(currency) = MAX(currency), SUM(net), NULL) AS net FROM (";
         $stats = array_column($this->rows(
-            $aggregate . "SELECT cl.campaign_id AS item, re.customer_id, COALESCE(re.currency, '') AS currency,
+            $aggregate . "SELECT " . self::CAMPAIGN . " AS item, re.customer_id, COALESCE(re.currency, '') AS currency,
                     SUM(IF(re.amount > 0 AND re.event_type IN ('purchase','one_time'), 1, 0)) AS orders,
                     SUM(IF(re.event_type IN ('refund','chargeback'), -ABS(re.amount), re.amount)) AS net
              FROM 202_revenue_events re
-             JOIN 202_conversion_logs cl ON cl.user_id = re.user_id AND cl.conv_id = re.conv_id
+             JOIN 202_conversion_logs cl ON cl.user_id = re.user_id AND cl.conv_id = re.conv_id"
+             . self::SALE_JOIN . "
              WHERE re.user_id = ? AND re.occurred_at BETWEEN ? AND ?
                AND cl.superseded_by IS NULL AND {$counted}
                AND (re.event_type IN ('purchase','one_time','refund','chargeback')
                     OR (" . self::LINKED_REVERSAL . " AND EXISTS (
                         SELECT 1 FROM 202_revenue_events purchase
-                        WHERE purchase.user_id = re.user_id AND purchase.conv_id = cl.reverses_conv_id
+                        WHERE purchase.user_id = re.user_id AND purchase.conv_id = sale.conv_id
+                          AND purchase.customer_id = re.customer_id
                           AND purchase.event_type IN ('purchase','one_time') AND purchase.amount > 0
                           AND purchase.occurred_at BETWEEN ? AND ?
                     )))
-             GROUP BY cl.campaign_id, re.customer_id, {$unit}) AS paid GROUP BY item",
+             GROUP BY item, re.customer_id, {$unit}) AS paid GROUP BY item",
             $userId,
             $since,
             $now,

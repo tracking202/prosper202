@@ -2771,6 +2771,35 @@ CHILD;
         self::assertSame('Suppressed after refund', $excluded[8]);
     }
 
+    public function testOfferPoolRefundFollowsOriginalOrderAfterCampaignChanges(): void
+    {
+        [$api, $cid, $policy] = $this->offerPoolFixture();
+        $policy['pools'][0]['mode'] = 'automatic';
+        $api->saveOfferPools(['revision' => 0, 'policy' => $policy]);
+        $writer = new \Prosper202\Conversion\MysqlConversionRepository(self::$conn);
+        $method = \Prosper202\Conversion\Ledger\MatchMethod::CLICK_ID;
+        $this->insertClick(3270, 0, 0, 8);
+        $this->insertClick(3271, 0, 0, 10);
+        $base = ['click_id' => 3270, 'customer_ref' => 'pool-buyer', 'transaction_id' => 'first-order', 'reverses_partially' => true];
+        $sale = $writer->record(1, $base + ['payout' => '50.00'], $method);
+        $other = $writer->record(1, ['click_id' => 3271, 'transaction_id' => 'independent', 'payout' => '12.00'] + $base, $method);
+        self::assertSame($sale['customerId'], $other['customerId']);
+        self::$db->query('INSERT INTO 202_clicks SET click_id=3270, user_id=1, aff_campaign_id=10, click_time=1700002000, click_lead=1, click_payout=50');
+        self::$db->query('REPLACE INTO 202_click_latest_visits SET click_id=3270, click_time=1700002000');
+        $first = $writer->record(1, $base + ['reversal' => true, 'reversal_ref' => 'one', 'payout' => '-10'], $method);
+        self::assertSame($sale['convId'], $first['reversesConvId']);
+        self::assertSame(10, (int) $this->scalar('SELECT campaign_id FROM 202_conversion_logs WHERE conv_id=' . $first['convId']));
+        self::assertSame(40.0, $api->customerNextOffer($cid)['data']['why']['estimated_profit']);
+        $writer->record(1, $base + ['reversal' => true, 'reversal_ref' => 'two', 'payout' => '-40'], $method);
+        $offer = $api->customerNextOffer($cid)['data'];
+        self::assertSame(10, $offer['campaign_id']);
+        self::assertSame(12.0, $offer['why']['estimated_profit']);
+        $buyer = $api->previewOfferPools(['customer_id' => $sale['customerId'], 'pool' => 'studio']);
+        $excluded = array_column($buyer['data']['decisions'][0]['excluded'], 'reason', 'campaign_id');
+        self::assertSame('Suppressed after refund', $excluded[8]);
+        self::assertNotSame('Suppressed after refund', $excluded[10] ?? null);
+    }
+
     public function testOfferPoolReversalOfOlderSalePreservesCurrentSalesEvidence(): void
     {
         [$api, $cid, $policy] = $this->offerPoolFixture();

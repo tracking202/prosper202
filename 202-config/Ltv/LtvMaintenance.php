@@ -555,32 +555,29 @@ final class LtvMaintenance
         ));
         $recommendations = new MysqlRecommendationRepository($this->conn);
         $exposureCutoff = time() - 365 * 86400;
-        $pendingPrunes = [];
+        // Start with accounts that still have expired rows. Each interrupted
+        // run removes work, even if it only gets one statement before the deadline.
+        $expired = $this->conn->prepareWrite(
+            'SELECT DISTINCT user_id FROM 202_offer_exposures WHERE shown_at <= ? ORDER BY user_id'
+        );
+        $this->conn->bind($expired, 'i', [$exposureCutoff]);
+        foreach ($this->conn->fetchAll($expired) as $row) {
+            do {
+                if ($this->outOfTime()) {
+                    return false;
+                }
+                $this->batches++;
+                $pruned = $this->pruneOfferExposures((int) $row['user_id'], $exposureCutoff);
+            } while ($pruned === self::EXPOSURE_PURGE_BATCH);
+        }
         foreach ($users as $row) {
             if ($this->outOfTime()) {
                 return false;
             }
             $this->batches++;
             $userId = (int) $row['user_id'];
-            if ($this->pruneOfferExposures($userId, $exposureCutoff) === self::EXPOSURE_PURGE_BATCH) {
-                $pendingPrunes[] = $userId;
-            }
             $report['transitions'] += $recommendations->rebuildTransitions($userId, time());
             $report['recommendation_conversions'] += $recommendations->stampRecommendationConversions($userId);
-        }
-        // Rebuild transitions once per account before draining further retention batches.
-        while ($pendingPrunes !== []) {
-            $remaining = [];
-            foreach ($pendingPrunes as $userId) {
-                if ($this->outOfTime()) {
-                    return false;
-                }
-                $this->batches++;
-                if ($this->pruneOfferExposures($userId, $exposureCutoff) === self::EXPOSURE_PURGE_BATCH) {
-                    $remaining[] = $userId;
-                }
-            }
-            $pendingPrunes = $remaining;
         }
 
         return true;
