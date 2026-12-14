@@ -22062,9 +22062,10 @@ paths:
         that does not verify (`without_credentials`), the token alone
         (`token_only`) or a signature (`signed`). Ask it before PUT
         /conversions/postback-auth with `token` or `signed`:
-        `safe_to_require_token` is true only when every request seen carried
-        the token or a signature, false when one did not, and null when none
-        arrived or what one carried was not read (`unread`). `senders` lists
+        `safe_to_require_token` is true only when coverage is complete and every
+        request carried the token or a signature. It is false when a recorded
+        request did not, and null when coverage is incomplete, none arrived, or
+        what one carried was not read (`unread`). `senders` lists
         the ones a stricter mode would refuse, by endpoint and campaign, most
         requests first: the campaign a request recorded on, or for one that
         recorded nothing the campaign its URL names (`acip`) or its click's;
@@ -24259,6 +24260,16 @@ components:
         mode:
           type: string
           enum: ["off", token, signed]
+        token_required_from:
+          type: integer
+          nullable: true
+          description: >-
+            Unix seconds. For an account still on the 1.9.80 upgrade's untouched `off`
+            setting, with no issued credentials: when the token
+            is due (mode still `off`; once passed, the switch waits for a full week of
+            log coverage with verified credentials on every postback and pixel), or when
+            the switch took effect (mode `token`). Null when there is no switch. Choosing
+            a mode clears it.
         token:
           type: string
           example: "0123456789abcdef0123456789abcdef"
