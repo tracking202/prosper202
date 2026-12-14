@@ -205,11 +205,29 @@ final class RequestFlagsRetentionIntegrationTest extends TestCase
 
     public function testTheDeleteWalksTheRecordedAtIndex(): void
     {
-        $result = self::$db->query('EXPLAIN DELETE FROM 202_click_request_flags WHERE recorded_at < '
-            . self::TWO_DAY_CUTOFF . ' ORDER BY recorded_at LIMIT ' . RequestFlagsRetention::BATCH);
-        self::assertInstanceOf(\mysqli_result::class, $result);
-        $plan = $result->fetch_assoc();
+        $first = self::FIRST_CLICK;
+        $last = $first + 8192;
+        $fresh = [];
+        for ($click = $first + 1; $click <= $last; $click++) {
+            $recordedAt = self::TWO_DAY_CUTOFF + ($click - $first) * 15;
+            $fresh[] = "($click, 1, 0, $recordedAt)";
+        }
 
-        self::assertSame('recorded_at', $plan['key'], 'plan: ' . json_encode($plan));
+        try {
+            // Expire a small tail of a populated table, where an index range matters.
+            self::flags($first, self::TWO_DAY_CUTOFF - 1);
+            self::q('INSERT INTO 202_click_request_flags (click_id, entry, flags, recorded_at) VALUES '
+                . implode(', ', $fresh));
+            self::q('ANALYZE TABLE 202_click_request_flags');
+
+            $result = self::$db->query('EXPLAIN DELETE FROM 202_click_request_flags WHERE recorded_at < '
+                . self::TWO_DAY_CUTOFF . ' ORDER BY recorded_at LIMIT ' . RequestFlagsRetention::BATCH);
+            self::assertInstanceOf(\mysqli_result::class, $result);
+            $plan = $result->fetch_assoc();
+
+            self::assertSame('recorded_at', $plan['key'], 'plan: ' . json_encode($plan));
+        } finally {
+            self::q("DELETE FROM 202_click_request_flags WHERE click_id BETWEEN $first AND $last");
+        }
     }
 }
