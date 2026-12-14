@@ -450,9 +450,10 @@ if (!function_exists('p202ExtractItems')) {
 if (!function_exists('p202MintPersonalizationCookieJs')) {
     /**
      * LTV landing-page personalization: mint a token for a visitor who
-     * resolves to a known customer through an EXPLICIT signal (cust/c-param
-     * alias from the beacon params, or a prior click already stamped with a
-     * customer — never IP guessing) and return the JS statement that stores
+     * resolves to a known customer through an EXPLICIT signal (a cust/c-param
+     * alias from the beacon params that carries a valid cust_sig, or a prior
+     * click already stamped with a customer — never IP guessing; see
+     * resolveVisitorCustomer()) and return the JS statement that stores
      * it as a FIRST-PARTY cookie on the landing page's own domain (the same
      * createCookie() delivery record_simple/record_adv already use for the
      * subid — the tracker and the LP are usually different domains, so a
