@@ -5,6 +5,7 @@ package cmd
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -410,7 +411,7 @@ func TestMCPInstallUndoNamesTheChangedConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 	quoted := "'" + strings.ReplaceAll(resolved, "'", `'\''`) + "'"
-	if got := result["undo"]; got != "p202 mcp uninstall --client cursor --name another --config "+quoted {
+	if got := result["undo"]; !strings.HasPrefix(fmt.Sprint(got), "p202 mcp uninstall --client cursor --name another --config "+quoted+" --expected-install ") {
 		t.Errorf("undo = %q, want a command targeting %s", got, quoted)
 	}
 	if _, err := os.Stat(filepath.Join(fixture.home, ".cursor", "mcp.json")); !errors.Is(err, os.ErrNotExist) {
@@ -519,7 +520,7 @@ func TestMCPInstallPinsTheProfileInUse(t *testing.T) {
 	if a := argsOf(entry); a[0] != "--profile=client-b" {
 		t.Errorf("args %q do not pin client-b", a)
 	}
-	if got["undo"] != "p202 mcp uninstall --client cursor --name prosper202-b" {
+	if !strings.HasPrefix(fmt.Sprint(got["undo"]), "p202 mcp uninstall --client cursor --name prosper202-b --config ") {
 		t.Errorf("undo %v", got["undo"])
 	}
 }
@@ -903,8 +904,8 @@ func TestMCPInstallUndoNamesTheFileAndTheServer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "p202 mcp uninstall --client cursor --name p202-b --config " + path
-	if got["undo"] != want {
+	want := "p202 mcp uninstall --client cursor --name p202-b --config " + path + " --expected-install "
+	if !strings.HasPrefix(fmt.Sprint(got["undo"]), want) {
 		t.Errorf("undo %q, want %q", got["undo"], want)
 	}
 }

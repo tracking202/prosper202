@@ -4,6 +4,7 @@ package cmd
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -128,6 +129,7 @@ var (
 )
 
 var mcpServerNamePattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+var mcpUndoFingerprintPattern = regexp.MustCompile(`^[a-f0-9]{64}$`)
 
 var mcpInstallCmd = &cobra.Command{
 	Use:   "install",
@@ -246,22 +248,22 @@ func runMCPInstall(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
-	mcpInstallUndo(client, server, configPath, result)
+	mcpInstallUndo(client, server, command, args, result)
 	return mcpInstallReport(cmd, client, result)
 }
 
 // mcpInstallUndo says how to take back what this run changed, and nothing
 // for a preview or a run that changed nothing. Uninstalling a replacement
 // would remove the server, not bring back the one it replaced.
-func mcpInstallUndo(client mcpClient, server, configPath string, result map[string]interface{}) {
+func mcpInstallUndo(client mcpClient, server, command string, args []string, result map[string]interface{}) {
 	if changed, _ := result["changed"].(bool); !changed {
 		return
 	}
 	if result["replaced"] != true {
-		if file, ok := result["file"].(string); ok && configPath != "" {
-			configPath = file
+		if mcpMatchesLocalInstall(command, args) {
+			file, _ := result["file"].(string)
+			result["undo"] = mcpUndoLine(client, server, file, command, args)
 		}
-		result["undo"] = mcpUndoLine(client, server, configPath)
 		return
 	}
 	if backup, ok := result["backup"].(string); ok {
@@ -395,20 +397,42 @@ func mcpServerArgs(profile, access string) []string {
 	return append(args, "mcp", "--read-only")
 }
 
-// mcpUndoLine is the uninstall that takes this setup out again, naming the
-// server and the file where they are not the usual ones.
-func mcpUndoLine(client mcpClient, server, configPath string) string {
+func mcpUninstallArgs(client mcpClient, server, file string) []string {
 	args := []string{"mcp", "uninstall", "--client", client.id}
 	if server != "prosper202" {
 		args = append(args, "--name", server)
 	}
-	if configPath != "" {
-		if abs, err := filepath.Abs(configPath); err == nil {
-			configPath = abs
-		}
-		args = append(args, "--config", configPath)
+	if file != "" {
+		args = append(args, "--config", file)
 	}
+	return args
+}
+
+// mcpUndoLine pins a successful install to its verified registration. Use
+// the resolved path for file-backed apps, even when the default was selected.
+func mcpUndoLine(client mcpClient, server, file, command string, installedArgs []string) string {
+	args := append(mcpUninstallArgs(client, server, file), "--expected-install",
+		mcpUndoFingerprint(client.id, server, file, command, installedArgs))
 	return shellLine("p202", args)
+}
+
+func mcpUndoFingerprint(client, server, file, command string, args []string) string {
+	// NUL cannot appear in a file path or the installed process's arguments.
+	fields := append([]string{client, server, file, command}, args...)
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(strings.Join(fields, "\x00"))))
+}
+
+func mcpCheckUndo(expected string, client mcpClient, server, file string, found mcpFound) error {
+	if expected == "" {
+		return nil
+	}
+	if !found.known || !mcpMatchesLocalInstall(found.command, found.args) ||
+		mcpUndoFingerprint(client.id, server, file, found.command, found.args) != expected {
+		preview := shellLine("p202", append(mcpUninstallArgs(client, server, file), "--dry-run"))
+		return validationError("this Undo no longer matches %s's installed server %q. Nothing was changed", client.name, server).
+			WithHint("Inspect the current registration in %s, or preview its removal with `%s`.", client.name, preview)
+	}
+	return nil
 }
 
 func mcpInstallByProgram(client mcpClient, server, command string, args []string, force, dryRun bool, result map[string]interface{}) error {
@@ -1073,6 +1097,12 @@ func runMCPUninstall(cmd *cobra.Command, _ []string) error {
 	}
 	dryRun, _ := cmd.Flags().GetBool("dry-run")
 	force, _ := cmd.Flags().GetBool("force")
+	expected, _ := cmd.Flags().GetString("expected-install")
+	if cmd.Flags().Changed("expected-install") && (force || !mcpUndoFingerprintPattern.MatchString(expected)) {
+		preview := shellLine("p202", append(mcpUninstallArgs(client, server, configPath), "--dry-run"))
+		return validationError("the generated Undo needs its original --expected-install value and cannot use --force").
+			WithHint("Use the original Undo command, or preview removal with `%s`.", preview)
+	}
 	result := map[string]interface{}{"client": client.id, "name": server, "dry_run": dryRun}
 	if client.id == "codex" {
 		result["scope"] = "global"
@@ -1104,6 +1134,9 @@ func runMCPUninstall(cmd *cobra.Command, _ []string) error {
 		if found.otherScope {
 			return validationError("%s's server %q is not in its user scope, where install adds it and uninstall removes it; nothing was changed", client.name, server).
 				WithHint("`%s` shows where it is; manage it in %s.", shellLine(client.program, client.get(server)), client.name)
+		}
+		if err := mcpCheckUndo(expected, client, server, "", found); err != nil {
+			return err
 		}
 		if !force && (!found.known || !mcpMatchesLocalInstall(found.command, found.args)) {
 			if client.id == "codex" {
@@ -1139,7 +1172,11 @@ func runMCPUninstall(cmd *cobra.Command, _ []string) error {
 		result["note"] = fmt.Sprintf("%s has no server named %q; nothing was changed", client.name, server)
 		return mcpUninstallReport(cmd, client, result)
 	}
-	if haveCommand, haveArgs, ok := mcpReadFileEntry(raw); !force && (!ok || !mcpMatchesLocalInstall(haveCommand, haveArgs)) {
+	haveCommand, haveArgs, known := mcpReadFileEntry(raw)
+	if err := mcpCheckUndo(expected, client, server, f.path, mcpFound{known: known, command: haveCommand, args: haveArgs}); err != nil {
+		return err
+	}
+	if !force && (!known || !mcpMatchesLocalInstall(haveCommand, haveArgs)) {
 		return validationError("%s's server %q in %s could not be verified as a registration of this p202 (other settings, or another command or arguments)", client.name, server, f.path).
 			WithHint("Inspect the entry before removing it with --force.")
 	}
@@ -1283,6 +1320,8 @@ func init() {
 	enumFlag(mcpInstallCmd, "access", newEnum(mcpAccessLevels))
 	mcpInstallCmd.Flags().Bool("force", false, "Replace a server of the same name for Codex or JSON configurations")
 	mcpUninstallCmd.Flags().Bool("force", false, "Remove a server of the name that install did not set up")
+	mcpUninstallCmd.Flags().String("expected-install", "", "Match the original registration from a generated Undo")
+	mcpUninstallCmd.Flags().Lookup("expected-install").Hidden = true
 	mcpInstallCmd.Flags().Bool("skip-check", false, "Write the setup without checking that the profile connects")
 	mcpInstallCmd.Flags().String("command", "", "The p202 the app starts (default: this one)")
 	mcpCmd.AddCommand(mcpInstallCmd, mcpUninstallCmd)

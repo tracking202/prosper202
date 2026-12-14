@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"p202/internal/shell"
 )
 
 func (f *mcpInstallFixture) removeCalls() int {
@@ -169,7 +171,7 @@ func TestMCPInstallOffersUndoOnlyForWhatItChanged(t *testing.T) {
 	if _, ok := got["undo"]; ok {
 		t.Errorf("a preview offers undo %v", got["undo"])
 	}
-	if got, err = f.install(t, "--client", "codex"); err != nil || got["undo"] != "p202 mcp uninstall --client codex" {
+	if got, err = f.install(t, "--client", "codex"); err != nil || !strings.HasPrefix(fmt.Sprint(got["undo"]), "p202 mcp uninstall --client codex --expected-install ") {
 		t.Fatalf("first install: %v %v", got["undo"], err)
 	}
 	if got, err = f.install(t, "--client", "codex"); err != nil || got["undo"] != nil {
@@ -350,6 +352,178 @@ func TestMCPClaudeHealthIssueDoesNotObscureOwnedRegistration(t *testing.T) {
 	}
 	if _, _, err := executeCommand("mcp", "uninstall", "--client", "claude-code"); err != nil || f.removeCalls() != 1 {
 		t.Fatalf("could not uninstall a registration with a failed health check: %v (%v)", err, f.calls)
+	}
+}
+
+func emittedMCPUndo(t *testing.T, result map[string]interface{}) []string {
+	t.Helper()
+	line, ok := result["undo"].(string)
+	if !ok {
+		t.Fatalf("no Undo returned: %v", result)
+	}
+	words, err := shell.TokenizeLine(line)
+	if err != nil || len(words) < 2 || words[0] != "p202" {
+		t.Fatalf("invalid Undo %q: %v", line, err)
+	}
+	return words[1:]
+}
+
+func TestMCPGeneratedUndoPreservesAReplacement(t *testing.T) {
+	for _, client := range []string{"codex", "cursor"} {
+		t.Run(client, func(t *testing.T) {
+			for _, change := range []struct {
+				name string
+				args []string
+			}{
+				{"profile", []string{"--profile", "client-b"}},
+				{"access", []string{"--access", "full"}},
+			} {
+				t.Run(change.name, func(t *testing.T) {
+					f := newMCPInstallFixture(t)
+					first, err := f.install(t, "--client", client)
+					if err != nil {
+						t.Fatal(err)
+					}
+					undo := emittedMCPUndo(t, first)
+					replacement, err := f.install(t, append([]string{"--client", client, "--force"}, change.args...)...)
+					if err != nil || replacement["changed"] != true || replacement["undo"] != nil {
+						t.Fatalf("replacement: %v (%v)", replacement, err)
+					}
+					_, _, err = executeCommand(undo...)
+					if err == nil || !strings.Contains(err.Error(), "Undo no longer matches") {
+						t.Fatalf("stale Undo got %v", err)
+					}
+					if f.removeCalls() != 0 {
+						t.Fatalf("stale Undo ran a native removal: %v", f.calls)
+					}
+					repeated, err := f.install(t, append([]string{"--client", client}, change.args...)...)
+					if err != nil || repeated["changed"] != false {
+						t.Fatalf("replacement did not survive Undo: %v (%v)", repeated, err)
+					}
+				})
+			}
+		})
+	}
+}
+
+func TestMCPGeneratedUndoRemovesItsUnchangedRegistration(t *testing.T) {
+	for _, client := range []string{"codex", "claude-code", "cursor", "claude-desktop"} {
+		t.Run(client, func(t *testing.T) {
+			f := newMCPInstallFixture(t)
+			first, err := f.install(t, "--client", client)
+			if err != nil {
+				t.Fatal(err)
+			}
+			undo := emittedMCPUndo(t, first)
+			if file, _ := first["file"].(string); file != "" {
+				i := indexOf(undo, "--config")
+				if i < 0 || undo[i+1] != file {
+					t.Fatalf("Undo does not pin the installed file %q: %v", file, undo)
+				}
+			}
+			out, _, err := executeCommand(append(undo, "--json")...)
+			if err != nil || !strings.Contains(out, `"changed": true`) {
+				t.Fatalf("unchanged registration: %q (%v)", out, err)
+			}
+			out, _, err = executeCommand(append(undo, "--json")...)
+			if err != nil || !strings.Contains(out, `"changed": false`) {
+				t.Fatalf("replayed Undo of absent entry: %q (%v)", out, err)
+			}
+		})
+	}
+}
+
+func TestMCPGeneratedUndoRefusesConfigThatNowPointsElsewhere(t *testing.T) {
+	f := newMCPInstallFixture(t)
+	old := filepath.Join(f.home, ".cursor", "mcp.json")
+	got, err := f.install(t, "--client", "cursor")
+	if err != nil {
+		t.Fatal(err)
+	}
+	undo := emittedMCPUndo(t, got)
+	other := filepath.Join(f.home, "another.json")
+	before, err := os.ReadFile(old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(old, other); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(other, old); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = executeCommand(undo...)
+	if err == nil || !strings.Contains(err.Error(), "Undo no longer matches") {
+		t.Fatalf("retargeted Undo got %v", err)
+	}
+	after, err := os.ReadFile(other)
+	if err != nil || !bytes.Equal(before, after) {
+		t.Fatalf("retargeted file changed: %v", err)
+	}
+}
+
+func TestMCPGeneratedUndoRefusesChangedExecutablePath(t *testing.T) {
+	f := newMCPInstallFixture(t)
+	first, err := f.install(t, "--client", "codex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	undo := emittedMCPUndo(t, first)
+	alias := filepath.Join(f.home, "other-p202-path")
+	if err := os.Symlink(f.command, alias); err != nil {
+		t.Fatal(err)
+	}
+	result, err := f.install(t, "--client", "codex", "--force", "--command", alias)
+	if err != nil || result["changed"] != true {
+		t.Fatalf("install via another path to this p202: %v (%v)", result, err)
+	}
+	_, _, err = executeCommand(undo...)
+	if err == nil || !strings.Contains(err.Error(), "Undo no longer matches") || f.removeCalls() != 0 {
+		t.Fatalf("Undo accepted a changed launcher path: %v (%v)", err, f.calls)
+	}
+}
+
+func TestMCPInstallUndoNeedsTheInstallingExecutable(t *testing.T) {
+	for _, client := range []string{"codex", "cursor"} {
+		t.Run(client, func(t *testing.T) {
+			f := newMCPInstallFixture(t)
+			other := filepath.Join(f.home, "other-p202")
+			if err := os.WriteFile(other, []byte("#!/bin/sh\n"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			result, err := f.install(t, "--client", client, "--command", other)
+			if err != nil || result["changed"] != true || result["undo"] != nil {
+				t.Fatalf("installation with a distinct executable: %v (%v)", result, err)
+			}
+		})
+	}
+}
+
+func TestMCPGeneratedUndoChecksClientNameAndForce(t *testing.T) {
+	f := newMCPInstallFixture(t)
+	first, err := f.install(t, "--client", "codex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	undo := emittedMCPUndo(t, first)
+	if _, err := f.install(t, "--client", "codex", "--name", "elsewhere"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.install(t, "--client", "claude-code"); err != nil {
+		t.Fatal(err)
+	}
+	for _, extra := range [][]string{{"--client", "claude-code"}, {"--name", "elsewhere"}} {
+		_, _, err := executeCommand(append(append([]string{}, undo...), extra...)...)
+		if err == nil || !strings.Contains(err.Error(), "Undo no longer matches") {
+			t.Fatalf("retargeted Undo %v got %v", extra, err)
+		}
+	}
+	f.calls = nil
+	if _, _, err := executeCommand(append(undo, "--force")...); err == nil || !strings.Contains(err.Error(), "cannot use --force") {
+		t.Fatalf("forced Undo got %v", err)
+	}
+	if len(f.calls) != 0 {
+		t.Fatalf("forced Undo reached the client: %v", f.calls)
 	}
 }
 
