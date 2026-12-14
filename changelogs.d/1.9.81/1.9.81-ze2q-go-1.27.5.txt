@@ -1,0 +1,1 @@
+-- Changed: Building the Go CLI from source now requires Go 1.27.5, which includes fixes for security advisories in net/http and encoding/json. The release and CI workflows use the same version.
