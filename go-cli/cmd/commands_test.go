@@ -159,10 +159,11 @@ func TestCommandsSubtreeAndPlainForms(t *testing.T) {
 // Price Tests brings it to 38,565.
 // Raised to 38,900 when both merged, bringing it to 38,819.
 // Maxx experiment results bring the merged catalog to 38,909 bytes.
-// Raised to 39,225 for the ChatGPT Ads strategy commands (2), bringing it to 39,137.
-// Raised to 39,475 for the ChatGPT Ads ad group commands (3), bringing it to 39,390.
-// Raised to 39,560 for `p202 skill updates`, bringing it to 39,475.
-const briefCatalogBudget = 39560
+// ChatGPT Ads strategy and MCP install/uninstall bring the combined brief
+// CLI catalog to 39,327 bytes.
+// Raised to 39,665 for the ChatGPT Ads ad group commands (3), bringing it to 39,580.
+// Raised to 39,750 for `p202 skill updates`, bringing it to 39,665.
+const briefCatalogBudget = 39750
 
 func TestCommandsBriefIsTheCatalogAnAgentReads(t *testing.T) {
 	setTestHome(t, t.TempDir())
