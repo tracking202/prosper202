@@ -2738,6 +2738,50 @@ CHILD;
         self::assertNull($api->customerNextOffer($cid)['data']);
     }
 
+    public function testOfferPoolUpgradedBuyerKeepsOriginalOrderAndRefunds(): void
+    {
+        [$api, $cid, $policy] = $this->offerPoolFixture();
+        $this->insertClick(3210, 50, 0, 8);
+        self::$db->query("UPDATE 202_clicks SET click_lead=1 WHERE click_id=3210");
+        self::$db->query("INSERT INTO 202_conversion_logs SET user_id=1, campaign_id=8, click_id=3210, payable=1,
+            transaction_id='OLD-1', click_payout=50, conv_time=UNIX_TIMESTAMP(), source='postback',
+            dedupe_key='tx:OLD-1', superseded_reason='pre_ledger'");
+        $conv = self::$db->insert_id;
+        self::$db->query("INSERT INTO 202_revenue_events SET user_id=1, customer_id=$cid, event_type='purchase',
+            amount=50, source='import', conv_id=$conv, transaction_id='OLD-1', click_id=3210, occurred_at=UNIX_TIMESTAMP()");
+        $draft = ['customer_id' => $cid, 'policy' => $policy, 'pool' => 'studio'];
+        $excluded = static function () use ($api, $draft): array {
+            $out = $api->previewOfferPools($draft)['data']['decisions'][0];
+            return array_column($out['excluded'], 'reason', 'campaign_id');
+        };
+        self::assertStringStartsWith('Already owned', $excluded()[8]);
+        self::assertNull($api->customerNextOffer($cid)['data']);
+        $writer = new \Prosper202\Conversion\MysqlConversionRepository(self::$conn);
+        $other = (new MysqlCustomerRepository(self::$conn))->resolveOrCreateByAlias(1, 'custom', 'other', [], null, time());
+        $auto = $policy;
+        $auto['pools'][0]['mode'] = 'automatic';
+        unset($auto['offers'][1]['requires'], $auto['offers'][1]['kind']);
+        foreach (['one' => '-10', 'two' => '-40'] as $ref => $amount) {
+            $result = $writer->record(1, ['click_id' => 3210, 'transaction_id' => 'OLD-1', 'customer_ref' => 'pool-test',
+                'reversal' => true, 'reverses_partially' => true, 'reversal_ref' => $ref, 'payout' => $amount], \Prosper202\Conversion\Ledger\MatchMethod::CLICK_ID);
+            self::assertSame($conv, $result['reversesConvId']);
+            self::assertSame('Suppressed after refund', $excluded()[8]);
+            $view = $api->previewOfferPools(['customer_id' => $other, 'policy' => $auto, 'pool' => 'studio']);
+            $offer = $view['data']['decisions'][0]['offer'];
+            self::assertSame($ref === 'one' ? 40.0 : null, $offer['why']['estimated_profit'] ?? null);
+            self::assertNull($api->customerNextOffer($cid)['data']);
+        }
+        $api->saveOfferPools(['revision' => 0, 'policy' => $policy]);
+        try {
+            $api->recordNextOfferImpression($cid, ['campaign_id' => 8, 'pool' => 'studio']);
+            self::fail('Old purchase was delivered again');
+        } catch (\Api\V3\Exception\ValidationException) {
+            self::assertSame(0, (int) $this->scalar('SELECT COUNT(*) FROM 202_offer_exposures'));
+        }
+        self::$db->query("UPDATE 202_conversion_logs SET deleted=1 WHERE source='legacy_baseline'");
+        self::assertSame(8, $api->customerNextOffer($cid)['data']['campaign_id']);
+    }
+
     public function testOfferPoolNetsOnlyLinkedReversalsFromTheConversionWriter(): void
     {
         [$api, $cid, $policy] = $this->offerPoolFixture();
@@ -2841,6 +2885,8 @@ CHILD;
                 occurred_at=UNIX_TIMESTAMP()"));
         };
         $sale(8, 50, 'USD');
+        $sale(8, 0, 'JPY');
+        self::assertSame(50.0, $api->customerNextOffer($cid)['data']['why']['estimated_profit']);
         $sale(10, 5000, 'JPY');
         $decision = $api->previewOfferPools(['customer_id' => $cid])['data']['decisions'][0];
         $offer = $decision['offer'];
@@ -2876,6 +2922,11 @@ CHILD;
         $policy['offers'][3]['margin'] = 50;
         $policy['offers'][3]['sku'] = 'X1';
         $api->saveOfferPools(['revision' => 0, 'policy' => $policy]);
+        self::$db->query("INSERT INTO 202_conversion_logs SET user_id=1, campaign_id=10, click_id=222,
+            payable=1, click_payout=0, conv_time=UNIX_TIMESTAMP()");
+        $conv = self::$db->insert_id;
+        self::$db->query("INSERT INTO 202_revenue_events SET user_id=1, customer_id=778, event_type='purchase',
+            amount=0, currency='JPY', source='conversion', conv_id=$conv, occurred_at=UNIX_TIMESTAMP()");
         foreach (['purchase' => 40, 'refund' => -10] as $type => $amount) {
             self::$db->query("INSERT INTO 202_revenue_events SET user_id=1, customer_id=777, event_type='$type',
                 amount=$amount, source='api', occurred_at=UNIX_TIMESTAMP()");
