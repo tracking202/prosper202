@@ -347,6 +347,8 @@ var searchTasks = []searchTask{
 		Phrases: []string{"target bid", "target cpc", "target cpa", "target cpm", "target roas", "how much can i bid",
 			"what can i pay per click", "max cpc from lifetime value", "bid from customer lifetime value", "payback period",
 			"bid calculator", "what moves the target bid"}},
+	{Run: "p202 report breakeven",
+		Phrases: []string{"break even cpc", "break even cost per click", "highest profitable cost per click"}},
 	{Run: "p202 campaign economics set",
 		Phrases: []string{"unit economics", "set gross margin", "set churn rate", "set order value", "set close rate",
 			"subscription churn and price", "repeat purchase rate", "profit to keep per customer",
