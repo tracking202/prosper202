@@ -1,0 +1,1 @@
+-- Changed: The remember-me cookie is read only in the shape the sign-in writes it (a numeric user id, a 48-character key and a hex signature); any other cookie is refused before the database is asked anything.
