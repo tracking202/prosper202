@@ -255,6 +255,45 @@ final class OpenAiStrategyIntegrationTest extends TestCase
         self::assertNull((new StrategyRead(new Connection(self::$db), $store, $this->queue($store)))->read(2, $dest, ['preview'], null, null, 30, time()), 'another account\'s destination reads as none');
     }
 
+    public function testCampaignGoalCountsDoNotReportADestinationDeliveryDeficit(): void
+    {
+        $store = $this->store();
+        $destination = $this->destination($store, null);
+        $now = time();
+        $hour = intdiv($now - 2 * 86400, 3600) * 3600;
+        $day = gmdate('Y-m-d', $hour);
+        foreach (['a' => 1, 'b' => 9] as $campaign => $conversions) {
+            self::fixture("INSERT INTO 202_spend_ledger SET user_id=1, platform='openai_ads', account_ref='acct_1',
+                campaign_ref='cmpn_$campaign', ad_group_ref='adgrp_$campaign', ad_ref='ad_$campaign', hour_start=$hour,
+                spend=120, impressions=900, platform_clicks=30, currency='USD', created_at=1, updated_at=1");
+            self::fixture("INSERT INTO 202_ad_platform_conversions SET user_id=1, platform='openai_ads', account_ref='acct_1',
+                ad_ref='ad_$campaign', day='$day', timezone='UTC', conversions=$conversions, updated_at=$now");
+        }
+        for ($convId = 1000; $convId < 1010; $convId++) {
+            self::fixture("INSERT INTO 202_destination_deliveries SET user_id=1, destination_id=$destination, conv_id=$convId,
+                kind='conversion', status='sent', summary='{}', next_attempt_at=$now, sent_at=$now, created_at=$now");
+        }
+
+        $strategy = new StrategyRead(new Connection(self::$db), $store, $this->queue($store));
+        $deficit = 'OpenAI reports fewer goal conversions than Prosper202 sent';
+        $all = $strategy->read(1, $destination, ['goal_counts'], null, null, 30, $now)['goal_counts'];
+        self::assertSame([10, 10], [$all['goal_sent'], $all['openai_goal_conversions']]);
+        self::assertStringNotContainsString($deficit, implode(' ', $all['notes']));
+
+        $campaign = $strategy->read(1, $destination, ['goal_counts'], null, 'cmpn_a', 30, $now)['goal_counts'];
+        self::assertSame([10, 1], [$campaign['goal_sent'], $campaign['openai_goal_conversions']]);
+        $notes = implode(' ', $campaign['notes']);
+        self::assertStringNotContainsString($deficit, $notes);
+        self::assertStringContainsString('the whole destination', $notes);
+        self::assertStringContainsString('selected campaign', $notes);
+
+        self::fixture("UPDATE 202_ad_platform_conversions SET conversions=1 WHERE user_id=1 AND platform='openai_ads' AND ad_ref='ad_b'");
+        $all = $strategy->read(1, $destination, ['goal_counts'], null, null, 30, $now)['goal_counts'];
+        self::assertSame([10, 2], [$all['goal_sent'], $all['openai_goal_conversions']]);
+        self::assertStringContainsString($deficit, implode(' ', $all['notes']));
+        self::assertSame([], $this->bodies);
+    }
+
     public function testThirtyGoalEventsMeasureATargetBelowTheirProfit(): void
     {
         $store = $this->store();
