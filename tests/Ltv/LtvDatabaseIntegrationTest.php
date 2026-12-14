@@ -1160,6 +1160,106 @@ final class LtvDatabaseIntegrationTest extends TestCase
         self::assertSame(1, $events);
     }
 
+    public function testConcurrentOrdinaryPurchasesRetryAfterCheckingForAnImportedEvent(): void
+    {
+        $customers = new MysqlCustomerRepository(self::$conn);
+        $customerIds = [
+            $customers->resolveOrCreateByAlias(1, 'custom', 'concurrent-buyer-a', [], null, 1700000000),
+            $customers->resolveOrCreateByAlias(1, 'custom', 'concurrent-buyer-b', [], null, 1700000000),
+        ];
+        $script = tempnam(sys_get_temp_dir(), 'p202-revenue-retry');
+        self::assertNotFalse($script);
+        $child = <<<'CHILD'
+<?php
+require $argv[1];
+mysqli_report(MYSQLI_REPORT_STRICT);
+$db = new class extends mysqli {
+    public string $marker;
+    public string $peerMarker;
+    private bool $atInsert = false;
+
+    public function prepare(string $query): mysqli_stmt|false
+    {
+        if (!$this->atInsert && str_starts_with($query, 'INSERT INTO 202_revenue_events')) {
+            $this->atInsert = true;
+            // Both ordinary purchases have passed the lookup. Synchronize
+            // before either INSERT so a retry does not require flaky timing.
+            touch($this->marker);
+            $deadline = microtime(true) + 5;
+            while (!is_file($this->peerMarker)) {
+                if (microtime(true) >= $deadline) {
+                    throw new RuntimeException('The other purchase did not reach its ledger insert.');
+                }
+                usleep(10000);
+            }
+        }
+        return parent::prepare($query);
+    }
+};
+$db->marker = $argv[0] . '.' . $argv[2];
+$db->peerMarker = $argv[0] . '.' . $argv[3];
+$db->real_connect(
+    (string) getenv('P202_TEST_DB_HOST'),
+    (string) (getenv('P202_TEST_DB_USER') ?: 'root'),
+    (string) (getenv('P202_TEST_DB_PASS') ?: ''),
+    (string) (getenv('P202_TEST_DB_NAME') ?: 'prosper202'),
+    (int) (getenv('P202_TEST_DB_PORT') ?: 3306)
+);
+$db->query('SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+$db->query('SET SESSION innodb_lock_wait_timeout=5');
+$id = (int) $argv[2];
+$result = (new \Api\V3\Controllers\LtvController($db, 1))->recordRevenue([
+    'customer_id' => $id,
+    'transaction_id' => 'order-' . $id,
+    'idempotency_key' => 'delivery-' . $id,
+    'event_type' => 'purchase',
+    'amount' => 12,
+    'currency' => 'USD',
+    'occurred_at' => 1700000000,
+]);
+echo json_encode($result, JSON_THROW_ON_ERROR);
+CHILD;
+        file_put_contents($script, $child);
+        $workers = [];
+        try {
+            foreach ($customerIds as $index => $customerId) {
+                $process = proc_open(
+                    [PHP_BINARY, $script, dirname(__DIR__, 2) . '/vendor/autoload.php',
+                        (string) $customerId, (string) $customerIds[1 - $index]],
+                    [1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
+                    $pipes
+                );
+                self::assertIsResource($process);
+                $workers[] = [$process, $pipes];
+            }
+            foreach ($workers as $index => [$process, $pipes]) {
+                $body = stream_get_contents($pipes[1]);
+                $diagnostic = stream_get_contents($pipes[2]);
+                fclose($pipes[1]);
+                fclose($pipes[2]);
+                $status = proc_close($process);
+                unset($workers[$index]);
+                self::assertSame(0, $status, $diagnostic);
+                $purchase = json_decode($body, true, 8, JSON_THROW_ON_ERROR);
+                self::assertSame(201, $purchase['_status']);
+                self::assertSame($customerIds[$index], $purchase['data']['customer_id']);
+            }
+            self::assertSame(2, (int) $this->scalar("SELECT COUNT(*) FROM 202_revenue_events WHERE user_id = 1 AND source = 'api'"));
+            self::assertSame(24.0, (float) $this->scalar('SELECT SUM(total_revenue) FROM 202_customers WHERE user_id = 1'));
+        } finally {
+            foreach ($workers as [$process, $pipes]) {
+                proc_terminate($process);
+                fclose($pipes[1]);
+                fclose($pipes[2]);
+                proc_close($process);
+            }
+            foreach ($customerIds as $customerId) {
+                @unlink($script . '.' . $customerId);
+            }
+            @unlink($script);
+        }
+    }
+
     /**
      * Run $loser while a second PROCESS plays the concurrent winner: it
      * inserts a 20.00 purchase under $key for $winnerId and holds its

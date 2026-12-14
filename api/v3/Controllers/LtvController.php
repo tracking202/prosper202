@@ -704,7 +704,7 @@ class LtvController
             }
 
             try {
-                $result = $this->conn->transaction(function () use (
+                $write = function () use (
                     $eventType,
                     $amount,
                     $currency,
@@ -778,7 +778,19 @@ class LtvController
                     }
 
                     return $event + ['customerId' => $customerId];
-                });
+                };
+
+                // The import lookup can lock a gap and conflict with another
+                // delivery's insert. Retry the whole transaction so both
+                // idempotency checks run again before writing.
+                try {
+                    $result = $this->conn->transaction($write);
+                } catch (\Throwable $e) {
+                    if (!Connection::isRetryableLockError($e)) {
+                        throw $e;
+                    }
+                    $result = $this->conn->transaction($write);
+                }
             } catch (LostIdempotencyRaceException) {
                 // The rolled-back transaction's snapshot may predate the
                 // winner's commit; this fresh autocommit read sees it.
