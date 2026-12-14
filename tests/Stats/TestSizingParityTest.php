@@ -55,7 +55,15 @@ final class TestSizingParityTest extends TestCase
             }
         }
 
-        return TestSizing::plan($in);
+        $plan = TestSizing::plan($in);
+        if (isset($plan['settings'])) {
+            // The published engine has one rule, the fixed-sample one; the
+            // app names which rule a plan used, a key the engine lacks.
+            self::assertSame('fixed', $plan['settings']['rule']);
+            unset($plan['settings']['rule']);
+        }
+
+        return $plan;
     }
 
     public function testTheAppPlansWhatThePublishedPlannerPlans(): void

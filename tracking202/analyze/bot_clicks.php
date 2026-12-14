@@ -239,7 +239,7 @@ template_top('Bot Clicks');
         <div class="p202-tile is-good">
             <div class="p202-tile__label">Already filtered</div>
             <div class="p202-tile__value"><?php echo number_format((int) $s['likely_already_filtered']); ?></div>
-            <div class="p202-tile__sub">of the likely bots, kept out of your reports already</div>
+            <div class="p202-tile__sub">of the likely bots, already filtered: reports leave them out when Show is set to real clicks</div>
         </div>
     </div>
 

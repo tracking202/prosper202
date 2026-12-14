@@ -113,6 +113,14 @@ refusal pins it with `"runs_one_of_exit": 2` (`admin-003` does).
 lines need `--judge-cmd` to grade; without one those cases report
 `needs_judge`. `p202 eval run --help` documents the contract.
 
+The triage pair needs historical clicks in a disposable local install with
+the default eval installer account. Set `P202_EVAL_TRIAGE_BASE_URL` to that
+install's loopback URL, `P202_EVAL_TRIAGE_DB_NAME` to its scratch database,
+and `P202_EVAL_TRIAGE_DB_PORT`, `P202_EVAL_TRIAGE_DB_USER` and
+`P202_EVAL_TRIAGE_DB_PASS` as needed. To run just the pair from the repository
+root, pass `--cases tests/fixtures/agent-eval/cases/triage.json` and use
+`tests/fixtures/agent-eval/reference-agent.sh` as the agent command.
+
 ## Continuous integration
 
 The `Agent Evals` workflow (`.github/workflows/agent-evals.yml`) runs this

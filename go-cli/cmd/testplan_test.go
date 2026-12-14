@@ -9,11 +9,11 @@ import (
 const testPlanAnswer = `{"data":{"plan":{"status":"ok","weeks":2,"planned_end":"2026-12-16"}}}`
 
 func TestTestPlanCommandsReadTheirEndpointsWithEveryFlag(t *testing.T) {
-	figures := []string{"--baseline", "3.2", "--mde", "12.5", "--confidence", "90", "--power", "85.5", "--one-sided",
-		"--correction", "none", "--visitors-per-day", "4000", "--cost-per-visitor", "0.42", "--upstream", "18",
+	figures := []string{"--baseline", "3.2", "--mde", "12.5", "--confidence", "90", "--power", "85.5",
+		"--visitors-per-day", "4000", "--cost-per-visitor", "0.42", "--upstream", "18",
 		"--start", "2026-12-02", "--end", "2026-12-30"}
-	sent := map[string]string{"baseline": "3.2", "mde": "12.5", "confidence": "90", "power": "85.5", "one_sided": "1",
-		"correction": "none", "visitors_per_day": "4000", "cost_per_visitor": "0.42", "upstream": "18",
+	sent := map[string]string{"baseline": "3.2", "mde": "12.5", "confidence": "90", "power": "85.5",
+		"visitors_per_day": "4000", "cost_per_visitor": "0.42", "upstream": "18",
 		"start": "2026-12-02", "end": "2026-12-30"}
 	cases := []struct {
 		args    []string
@@ -25,8 +25,8 @@ func TestTestPlanCommandsReadTheirEndpointsWithEveryFlag(t *testing.T) {
 		{[]string{"report", "test-plan", "--variants", "4", "--per-variant"}, "reports/test-plan", map[string]string{"variants": "4", "per_variant": "1"}, false},
 		{[]string{"landing-page", "test-plan", "12", "--metric", "click_throughs"}, "landing-pages/12/test-plan", map[string]string{"metric": "click_throughs"}, true},
 		{[]string{"rotator", "test-plan", "3", "7"}, "rotators/3/rules/7/test-plan", map[string]string{}, true},
-		{[]string{"maxx", "experiment", "test-plan", "exp_abcdefgh1234", "--section", "headline", "--days", "60"},
-			"maxx/experiments/exp_abcdefgh1234/test-plan", map[string]string{"section": "headline", "days": "60"}, false},
+		{[]string{"maxx", "experiment", "test-plan", "exp_abcdefgh1234", "--section", "headline", "--days", "60", "--one-sided", "--correction", "none"},
+			"maxx/experiments/exp_abcdefgh1234/test-plan", map[string]string{"section": "headline", "days": "60", "one_sided": "1", "correction": "none"}, false},
 	}
 	for _, c := range cases {
 		t.Run(strings.Join(c.args, " "), func(t *testing.T) {
@@ -177,6 +177,22 @@ func TestTestPlanShowsItsOwnDefault(t *testing.T) {
 		}
 		if usage := cmd.Flags().Lookup("show").Usage; !strings.Contains(usage, "(default real)") {
 			t.Errorf("%v --show says %q", path, usage)
+		}
+	}
+}
+
+// The split test results' rule is two-sided and Bonferroni, so their plans
+// take neither --one-sided nor --correction; only Maxx's fixed-sample plan does.
+func TestSplitTestPlansTakeNoFixedSampleFlags(t *testing.T) {
+	for _, args := range [][]string{{"report", "test-plan"}, {"landing-page", "test-plan", "12"}, {"rotator", "test-plan", "3", "7"}} {
+		for _, flag := range []string{"--one-sided", "--correction"} {
+			cmd, _, err := rootCmd.Find(args)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if cmd.Flags().Lookup(strings.TrimPrefix(flag, "--")) != nil {
+				t.Errorf("%v has %s", args, flag)
+			}
 		}
 	}
 }

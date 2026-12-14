@@ -20,6 +20,13 @@ use Prosper202\AccountHealth\Numbers;
  * list. The reference checker is not in this repository. Two fixture
  * overrides cover incomplete totals that the reference silently summed.
  * The original answers are retained beside those corrections.
+ *
+ * The reference flags spend with no conversions at a fixed multiple of the
+ * average cost per conversion, which chance alone crosses on a fifth of
+ * keywords that sell alike; the port judges those three checks
+ * (AccountAudit::ZERO_SALES) by ZeroSales instead. The parity is held with
+ * the reference's rules asked for, and every other check is held to the
+ * reference with the port's own (testOnlyTheZeroSalesChecksLeaveTheReference).
  */
 final class AccountAuditParityTest extends TestCase
 {
@@ -83,7 +90,7 @@ final class AccountAuditParityTest extends TestCase
         }
         self::assertArrayNotHasKey('error', $expected, 'the reference refused this export');
 
-        $audit = new AccountAudit();
+        $audit = new AccountAudit('$', referenceRules: true);
         $a = $audit->audit($d);
         $n = static fn (float $x): ?float => is_finite($x) ? $x : null;
         $got = [
@@ -105,18 +112,7 @@ final class AccountAuditParityTest extends TestCase
             'skip' => $a['skip'],
             'issues' => array_column($a['issues'], 'id'),
             'biggest' => $a['biggest']['id'] ?? null,
-            'results' => array_map(static fn (array $r): array => [
-                'id' => $r['id'],
-                's' => $r['s'],
-                'ev' => $r['ev'] ?? null,
-                'items' => $r['items'] ?? null,
-                'money' => isset($r['money']) ? Numbers::round($r['money'] * 100) / 100 : null,
-                'kind' => $r['kind'] ?? null,
-                'copy' => $r['copy'] ?? null,
-                'need' => $r['need'] ?? null,
-                'why' => $r['why'] ?? null,
-                'fix' => $r['fix'] ?? null,
-            ], $a['results']),
+            'results' => self::results($a['results']),
             'fixList' => $audit->fixList($a),
         ];
         // Through JSON, as the reference was written: 105.0 and 105 are one number there.
@@ -128,5 +124,58 @@ final class AccountAuditParityTest extends TestCase
         }
         unset($expected['results'], $got['results']);
         self::assertSame($expected, $got);
+    }
+
+    /**
+     * With the port's own rules every check but the three ZeroSales judges
+     * answers as the reference does.
+     *
+     * @dataProvider cases
+     * @param array<string, mixed> $expected
+     */
+    public function testOnlyTheZeroSalesChecksLeaveTheReference(string $export, array $expected): void
+    {
+        try {
+            $d = ExportReader::read($export);
+        } catch (\InvalidArgumentException) {
+            self::assertArrayHasKey('error', $expected);
+
+            return;
+        }
+        $got = json_decode(json_encode(self::results((new AccountAudit())->audit($d)['results']), JSON_THROW_ON_ERROR), true, 512, JSON_THROW_ON_ERROR);
+        $expected = json_decode(strtr(json_encode($expected, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE), self::PORT_WORDING), true, 512, JSON_THROW_ON_ERROR);
+        $compared = 0;
+        foreach ($expected['results'] as $i => $r) {
+            if (in_array($r['id'], AccountAudit::ZERO_SALES, true)) {
+                self::assertSame($r['id'], $got[$i]['id']);
+                if (in_array($r['s'], ['na', 'skip'], true)) {
+                    self::assertSame($r, $got[$i], "check {$r['id']}: what it needs or why it does not apply is the reference's");
+                }
+                continue;
+            }
+            self::assertSame($r, $got[$i] ?? null, "check {$r['id']}");
+            $compared++;
+        }
+        self::assertSame(count(AccountAudit::CHECKS) - count(AccountAudit::ZERO_SALES), $compared);
+    }
+
+    /**
+     * @param list<array<string, mixed>> $results
+     * @return list<array<string, mixed>>
+     */
+    private static function results(array $results): array
+    {
+        return array_map(static fn (array $r): array => [
+            'id' => $r['id'],
+            's' => $r['s'],
+            'ev' => $r['ev'] ?? null,
+            'items' => $r['items'] ?? null,
+            'money' => isset($r['money']) ? Numbers::round($r['money'] * 100) / 100 : null,
+            'kind' => $r['kind'] ?? null,
+            'copy' => $r['copy'] ?? null,
+            'need' => $r['need'] ?? null,
+            'why' => $r['why'] ?? null,
+            'fix' => $r['fix'] ?? null,
+        ], $results);
     }
 }

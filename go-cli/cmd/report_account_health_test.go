@@ -60,8 +60,11 @@ const healthExport = "Campaign report\nCampaign,Cost,Conversions\nBrand,10.00,1\
 
 const healthAnswer = `{"data":{"score":72,"raw_score":72,"grade":"Needs work","min_checks":8,"checked":12,"total":55,"pass":7,"review":3,"fix":2,"not_checked":43,"not_applicable":0,
  "currency":"USD","totals":{"cost":140,"conversions":4,"cost_per_conversion":35,"from":"keywords"},"skipped":[{"what":"rows with no campaign","count":2}],
- "tracked":{"traffic_source":{"id":3,"name":"Google Ads"},"keywords":{"matched":2,"in_several_places":2,"too_few_clicks":1,"not_found":1,"truncated":false},
-  "campaigns":{"matched_by_utm_campaign":0,"matched_by_keywords":1,"not_matched":1},"conversions":{"google":10,"used":4},"window":{"sales_may_still_arrive":true}},
+ "tracked":{"traffic_source":{"id":3,"name":"Google Ads"},"ppc_account":{"id":9,"name":"Acme","from":"export"},"export_accounts":["Acme"],
+  "keywords":{"matched":2,"in_several_places":2,"too_few_clicks":1,"too_many_clicks":1,"not_found":1,"truncated":false},
+  "campaigns":{"matched_by_utm_campaign":0,"matched_by_keywords":1,"not_matched":1},"clicks":{"google":40,"prosper202":36},
+  "conversions":{"google":10,"used":4,"revenue_currency":"EUR","revenue_currency_matches":false},
+  "window":{"time_zone":"America/New_York","time_zone_from":"prosper202","sales_arrived_share":0.82,"delay_basis":"preset","sales_may_still_arrive":true}},
  "checks":[],"fix_list":"Fix first\n1. Pause the keywords spending with no sales\n"}}`
 
 func writeHealthExport(t *testing.T, content string) string {
@@ -98,6 +101,19 @@ func TestReportAccountHealthSendsTheExportAndPassesTheAnswerOn(t *testing.T) {
 	}
 }
 
+// --export-time-zone goes in the body as export_time_zone, beside the source.
+func TestReportAccountHealthSendsTheExportsTimeZone(t *testing.T) {
+	requests := healthServer(t, true, 200, healthAnswer)
+	if _, stderr, err := executeCommand("report", "account-health", "--export", healthExport, "--ppc-network-id", "3",
+		"--export-time-zone", "Pacific/Kiritimati", "--json"); err != nil {
+		t.Fatalf("%v (stderr %q)", err, stderr)
+	}
+	reqs := requests()
+	if len(reqs) != 1 || reqs[0].body["export_time_zone"] != "Pacific/Kiritimati" || len(reqs[0].body) != 3 {
+		t.Fatalf("want export, ppc_network_id and export_time_zone, got %v", reqs)
+	}
+}
+
 // With no source the body is the export alone, and --export carries the text itself.
 func TestReportAccountHealthExportFlagCarriesTheText(t *testing.T) {
 	requests := healthServer(t, true, 200, healthAnswer)
@@ -121,8 +137,10 @@ func TestReportAccountHealthTextSaysTheScoreAndTheFixes(t *testing.T) {
 		"Score 72/100: Needs work\n",
 		"12 of 55 checks ran: 7 pass, 3 to review, 2 to fix; 43 need data the export does not hold",
 		"Spend 140 USD, 4 conversions, 35 each (from the keywords)",
-		"Waste checks judged on Google Ads's tracked sales: 4 conversions in place of Google's 10; keywords 2 matched, 2 in several places, 1 with under half of Google's clicks, 1 not found",
-		"The dates end within the last week, so sales from those days may still arrive\n",
+		"Waste checks judged on the tracked sales of Google Ads > Acme (the account the export names): 4 conversions in place of Google's 10; keywords 2 matched, 2 in several places, 1 with under half of Google's clicks, 1 with over one and a half times them, 1 not found",
+		"Clicks over the dates (America/New_York, Prosper202's zone; pass --export-time-zone if the Google Ads account's differs): Prosper202 36, Google 40\n",
+		"Prosper202's revenue is in EUR, not USD: conversion value is Google's throughout\n",
+		"About 82% of the dates' sales are expected in by now, by an assumed click-to-sale delay (too few sales measured); the rest may still arrive\n",
 		"Skipped: rows with no campaign (2)",
 		"Fix first\n1. Pause the keywords spending with no sales\n",
 	} {
@@ -157,6 +175,9 @@ func TestReportAccountHealthRefusesBadInputBeforeAnyRequest(t *testing.T) {
 		{[]string{"--file", good, "--time-from", "2026-11-01"}, "--time-from applies with --ppc-network-id only"},
 		{[]string{"--file", good, "--period", "last30"}, "--period applies with --ppc-network-id only"},
 		{[]string{"--file", good, "--ppc-network-id", "3", "--time-to", " "}, "--time-to was given an empty value"},
+		{[]string{"--file", good, "--export-time-zone", "America/New_York"}, "--export-time-zone applies with --ppc-network-id only"},
+		{[]string{"--file", good, "--ppc-network-id", "3", "--export-time-zone", " "}, "--export-time-zone was given an empty value"},
+		{[]string{"--file", good, "--ppc-network-id", "3", "--period", "last30", "--export-time-zone", "UTC"}, "--export-time-zone applies to dates, not to --period"},
 	}
 	for _, c := range cases {
 		requests := healthServer(t, true, 200, healthAnswer)
