@@ -2780,7 +2780,7 @@ CHILD;
         [$api, , $policy] = $this->offerPoolFixture();
         $policy['offers'][1]['requires'] = ['sku:Starter'];
         $policy['offers'][0] = ['campaign' => 7, 'kind' => 'context'];
-        $policy['offers'][3]['kind'] = 'context';
+        $policy['offers'][3] = ['campaign' => 10, 'priority' => 20, 'sku' => 'Starter'];
         $api->saveOfferPools(['revision' => 0, 'policy' => $policy]);
         $writer = new \Prosper202\Conversion\MysqlConversionRepository(self::$conn);
         $method = \Prosper202\Conversion\Ledger\MatchMethod::CLICK_ID;
@@ -2805,6 +2805,14 @@ CHILD;
         self::assertNull($next());
         $view = $api->previewOfferPools(['customer_id' => $customer, 'pool' => 'studio']);
         self::assertNull($view['data']['decisions'][0]['offer']);
+        $excluded = array_column($view['data']['decisions'][0]['excluded'], 'reason', 'campaign_id');
+        self::assertSame('Suppressed after refund', $excluded[10]);
+        try {
+            $api->recordNextOfferImpression($customer, ['campaign_id' => 10, 'pool' => 'studio']);
+            self::fail('A fully returned item must not be pitched again');
+        } catch (\Api\V3\Exception\ValidationException) {
+            self::assertSame(0, (int) $this->scalar('SELECT COUNT(*) FROM 202_offer_exposures'));
+        }
         try {
             $api->recordNextOfferImpression($customer, ['campaign_id' => 8, 'pool' => 'studio']);
             self::fail('A fully returned prerequisite must not authorize delivery');
@@ -2813,6 +2821,23 @@ CHILD;
         }
         $buy(3231);
         self::assertSame(8, $next());
+    }
+
+    public function testOfferPoolUsesTheSkuSoldBeforeACatalogRename(): void
+    {
+        [$api, $cid, $policy] = $this->offerPoolFixture();
+        $policy['offers'][1]['requires'] = ['sku:Next'];
+        $policy['offers'][3]['kind'] = 'context';
+        self::$db->query("INSERT INTO 202_revenue_events SET user_id=1,customer_id=$cid,event_type='purchase',
+            amount=40,source='api',occurred_at=UNIX_TIMESTAMP()");
+        $event = self::$db->insert_id;
+        self::$db->query("INSERT INTO 202_revenue_line_items SET user_id=1,event_id=$event,product_id=21,sku='X1',amount=40");
+        self::$db->query("UPDATE 202_products SET sku='Next' WHERE user_id=1 AND product_id=21");
+        $offer = static fn($rules) => $api->previewOfferPools(['customer_id' => $cid, 'policy' => $rules,
+            'pool' => 'studio'])['data']['decisions'][0]['offer'];
+        self::assertNull($offer($policy));
+        $policy['offers'][1]['requires'] = ['sku:X1', 'product:21'];
+        self::assertSame(8, $offer($policy)['campaign_id']);
     }
 
     public function testOfferPoolRefundFollowsOriginalOrderAfterCampaignChanges(): void

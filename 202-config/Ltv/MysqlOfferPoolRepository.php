@@ -214,7 +214,17 @@ final class MysqlOfferPoolRepository
         // Start both branches from one customer's indexed events. The second
         // finds credits whose own customer reference differs from the sale's.
         $orders = $this->rows(
-            "SELECT DISTINCT " . self::CAMPAIGN . " AS campaign_id, li.product_id, BINARY li.sku AS sku, BINARY p.sku AS catalog_sku,
+            "SELECT DISTINCT " . self::CAMPAIGN . " AS campaign_id, li.product_id, BINARY COALESCE(NULLIF(li.sku, ''), p.sku) AS sku,
+                    (re.conv_id IS NOT NULL AND re.amount > 0 AND re.amount <= COALESCE((
+                    SELECT SUM(ABS(credit.amount))
+                    FROM 202_conversion_logs rev
+                    JOIN 202_revenue_events credit ON credit.user_id = rev.user_id AND credit.conv_id = rev.conv_id
+                    WHERE rev.user_id = re.user_id AND rev.reverses_conv_id = re.conv_id
+                      AND rev.click_id = cl.click_id AND rev.superseded_by IS NULL AND {$live}
+                      AND credit.currency = re.currency
+                      AND credit.occurred_at <= ? AND (credit.event_type IN ('refund','chargeback')
+                         OR (credit.event_type = 'adjustment' AND credit.amount < 0))
+                ), 0)) AS fully_returned,
                     BINARY s.plan_name AS plan_name,
                     IF(re.event_type = 'adjustment', 'refund', re.event_type) AS event_type
              FROM (
@@ -231,16 +241,6 @@ final class MysqlOfferPoolRepository
              . self::SALE_JOIN . OfferSaleSql::original('sale') . self::ORIGINAL_EVENT_JOIN . "
                 AND original.occurred_at <= ? AND original.event_type IN ('purchase','one_time','renewal')
              LEFT JOIN 202_revenue_line_items li ON li.user_id = re.user_id AND li.event_id = re.event_id
-                AND (re.conv_id IS NULL OR re.amount <= 0 OR re.amount > COALESCE((
-                    SELECT SUM(ABS(credit.amount))
-                    FROM 202_conversion_logs rev
-                    JOIN 202_revenue_events credit ON credit.user_id = rev.user_id AND credit.conv_id = rev.conv_id
-                    WHERE rev.user_id = re.user_id AND rev.reverses_conv_id = re.conv_id
-                      AND rev.click_id = cl.click_id AND rev.superseded_by IS NULL AND {$live}
-                      AND credit.currency = re.currency
-                      AND credit.occurred_at <= ? AND (credit.event_type IN ('refund','chargeback')
-                         OR (credit.event_type = 'adjustment' AND credit.amount < 0))
-                ), 0))
              LEFT JOIN 202_products p ON p.user_id = li.user_id AND p.product_id = li.product_id
              LEFT JOIN 202_subscriptions s ON s.user_id = re.user_id AND s.customer_id = {$buyer}
                 AND s.subscription_id = re.subscription_id
@@ -249,17 +249,18 @@ final class MysqlOfferPoolRepository
                AND ((re.event_type IN ('purchase','one_time','renewal') AND re.amount > 0)
                     OR re.event_type IN ('refund','chargeback')
                     OR (re.event_type = 'adjustment' AND re.amount < 0 AND original.event_id IS NOT NULL))",
-            $userId,
-            $customerId,
             $now,
             $userId,
             $customerId,
             $now,
+            $userId,
+            $customerId,
             $now,
             $now,
             $userId,
             $customerId
         );
+        $returned = [];
         foreach ($orders as $row) {
             $adverse = in_array($row['event_type'], ['refund', 'chargeback'], true);
             $campaign = (int) $row['campaign_id'];
@@ -268,11 +269,13 @@ final class MysqlOfferPoolRepository
             }
             foreach (
                 ['campaign_id' => 'campaign', 'product_id' => 'product', 'sku' => 'sku',
-                'catalog_sku' => 'sku', 'plan_name' => 'plan'] as $column => $kind
+                'plan_name' => 'plan'] as $column => $kind
             ) {
                 if ($row[$column] !== null && $row[$column] !== '') {
                     $key = $kind . ':' . $row[$column];
-                    if ($adverse) {
+                    if ($row['fully_returned'] && ($kind === 'product' || $kind === 'sku')) {
+                        $returned[$key] = 'refund';
+                    } elseif ($adverse) {
                         $facts['blocked'][$key] = $row['event_type'];
                     } else {
                         $facts['owned'][$key] = 'purchased';
@@ -280,6 +283,8 @@ final class MysqlOfferPoolRepository
                 }
             }
         }
+        // Suppress a returned item as a new pitch, but respect another live purchase.
+        $facts['blocked'] += array_diff_key($returned, $facts['owned']);
         foreach (array_keys($facts['paid']) as $campaign) {
             if (isset($facts['blocked']["campaign:$campaign"])) {
                 unset($facts['paid'][$campaign]);
