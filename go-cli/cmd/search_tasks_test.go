@@ -412,3 +412,20 @@ func TestCommandsJSONListsTasks(t *testing.T) {
 		t.Errorf("--ndjson: last line %q (%v)", lines[len(lines)-1], err)
 	}
 }
+
+// Each app's phrase suggests the install for that app, not another's.
+func TestSearchConnectsTheAppNamed(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	tree := buildCommandTree(rootCmd)
+	for q, want := range map[string]string{
+		"connect claude":      "p202 mcp install --client claude-desktop",
+		"connect claude code": "p202 mcp install --client claude-code",
+		"connect cursor":      "p202 mcp install --client cursor",
+		"connect codex":       "p202 mcp install --client codex",
+	} {
+		r, a, ok := topResult(tree, q)
+		if !ok || r.commandLine() != want {
+			t.Errorf("%q: want %q first, got %q (results %+v)", q, want, r.commandLine(), a.Results)
+		}
+	}
+}
