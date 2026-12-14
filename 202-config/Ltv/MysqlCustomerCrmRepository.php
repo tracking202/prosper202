@@ -304,6 +304,7 @@ final class MysqlCustomerCrmRepository
                 ['202_conversion_logs', 'customer_id', true],
                 ['202_subscriptions', 'customer_id', true],
                 ['202_engagement_events', 'customer_id', true],
+                ['202_offer_exposures', 'customer_id', true],
                 ['202_personalization_tokens', 'customer_id', true],
                 ['202_clicks_tracking', 'customer_id', false],
             ] as [$table, $column, $hasUserId]) {

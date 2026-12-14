@@ -94,6 +94,7 @@ final class LtvDatabaseIntegrationTest extends TestCase
             '202_revenue_events', '202_revenue_line_items', '202_products', '202_subscriptions',
             '202_companies', '202_personalization_tokens', '202_engagement_events',
             '202_offer_transitions', '202_offer_recommendations', '202_aff_campaigns',
+            '202_offer_pools', '202_offer_exposures',
         ] as $table) {
             self::$db->query('TRUNCATE TABLE ' . $table);
         }
@@ -1938,6 +1939,7 @@ CHILD;
     {
         ['ltv' => $ltv, 'customer' => $id, 'product' => $product, 'company' => $company, 'webhook' => $webhook] = $seed;
         $reads = [
+            'GET /ltv/offer-pools' => [fn () => $ltv->offerPools(), 'LtvOfferPools', 'object'],
             'GET /ltv/summary' => [fn () => $ltv->summary([]), 'LtvSummary', 'object'],
             'GET /ltv/customers' => [fn () => $ltv->customers([]), 'LtvCustomer', 'list'],
             'GET /ltv/customers/{id}' => [fn () => $ltv->customerDetail($id), 'LtvCustomerDetail', 'object'],
@@ -2277,7 +2279,7 @@ CHILD;
         // Campaign 9 has MORE recent conversion rows, but they are negative-
         // payout corrections — they must neither rank nor qualify it.
         $blank = $crm->upsert(1, ['customer_ref' => 'cold-blank']);
-        self::$db->query('INSERT INTO 202_conversion_logs SET click_id=9101, user_id=1, campaign_id=7, conv_time=1700000000, deleted=0');
+        self::$db->query('INSERT INTO 202_conversion_logs SET click_id=9101, user_id=1, click_payout=10, campaign_id=7, conv_time=1700000000, deleted=0');
         self::$db->query("INSERT INTO 202_aff_campaigns SET aff_campaign_id=9, user_id=1,
             aff_campaign_name='Refund Trap', aff_campaign_url='https://example.com/9'");
         self::$db->query('INSERT INTO 202_conversion_logs SET click_id=9102, user_id=1, campaign_id=9, conv_time=1700000050, deleted=0, click_payout=-10');
@@ -2302,7 +2304,7 @@ CHILD;
         $now = time();
         self::$db->query("INSERT INTO 202_aff_campaigns SET aff_campaign_id=7, user_id=1,
             aff_campaign_name='Offer A', aff_campaign_url='https://example.com/a'");
-        self::$db->query('INSERT INTO 202_conversion_logs SET click_id=9300, user_id=1, campaign_id=7, conv_time=' . ($now - 86400) . ', deleted=0');
+        self::$db->query('INSERT INTO 202_conversion_logs SET click_id=9300, user_id=1, click_payout=10, campaign_id=7, conv_time=' . ($now - 86400) . ', deleted=0');
         self::$db->query('INSERT IGNORE INTO 202_users_pref SET user_id=1');
         self::$db->query("UPDATE 202_users_pref SET user_ltv_personalization_fields='rec:next_offer' WHERE user_id=1");
 
@@ -2356,7 +2358,7 @@ CHILD;
         $this->insertClick(9200, 0.0);
         self::$db->query("INSERT INTO 202_clicks_tracking SET click_id=9200, c1_id=0, c2_id=0, c3_id=0, c4_id=0, customer_id=$cid");
         // Campaign 8 converts recently, so the account fallback has a target.
-        self::$db->query('INSERT INTO 202_conversion_logs SET click_id=9209, user_id=1, campaign_id=8, conv_time=' . ($now - 10 * 86400) . ', deleted=0');
+        self::$db->query('INSERT INTO 202_conversion_logs SET click_id=9209, user_id=1, click_payout=10, campaign_id=8, conv_time=' . ($now - 10 * 86400) . ', deleted=0');
 
         $offer = $recs->nextOffer(1, $cid, $now);
         self::assertSame(7, $offer['campaign_id'] ?? null, 'browsing interest picks campaign 7');
@@ -2431,5 +2433,186 @@ CHILD;
 
         $mrr = (new \Prosper202\Ltv\MysqlLtvRepository(self::$conn))->mrr(1);
         self::assertSame(1, (int) $mrr['churn_inputs']['canceled_in_window']);
+    }
+
+    /** A paid account with no campaign attribution and a second, unrelated business. */
+    private function offerPoolFixture(): array
+    {
+        $cid = (new MysqlCustomerRepository(self::$conn))->resolveOrCreateByAlias(1, 'custom', 'pool-test', [], null, time());
+        foreach ([7 => 'Starter', 8 => 'Team', 9 => 'Visit', 10 => 'Addon', 11 => 'Extra'] as $id => $name) {
+            $domain = $id === 9 ? 'shop' : 'studio';
+            self::$db->query("INSERT INTO 202_aff_campaigns SET aff_campaign_id=$id, user_id=1,
+                aff_campaign_name='$name', aff_campaign_url='https://$domain.example/$id'");
+        }
+        self::$db->query("INSERT INTO 202_subscriptions SET customer_id=$cid, user_id=1,
+            external_sub_id='sub-test', plan_name='Unlimited', status='active', mrr=0");
+        self::$db->query("INSERT INTO 202_products SET product_id=21, user_id=1, external_product_id='addon', sku='X1'");
+        $policy = [
+            'pools' => [
+                ['id' => 'studio', 'name' => 'Studio', 'domains' => ['studio.example'], 'limit' => 1, 'days' => 7],
+                ['id' => 'shop', 'name' => 'Shop', 'campaigns' => [9], 'mode' => 'manual'],
+            ],
+            'offers' => [
+                ['campaign' => 7, 'priority' => 100, 'plan' => 'Unlimited'],
+                ['campaign' => 8, 'priority' => 50, 'kind' => 'upgrade', 'requires' => ['plan:Unlimited']],
+                ['campaign' => 9, 'priority' => 99],
+                ['campaign' => 10, 'priority' => 10, 'product' => 21],
+                ['campaign' => 11, 'kind' => 'context'],
+            ],
+        ];
+
+        return [new \Api\V3\Controllers\LtvController(self::$db, 1), $cid, $policy];
+    }
+
+    public function testOfferPoolDraftPublishImpressionAndExpiry(): void
+    {
+        [$api, $cid, $policy] = $this->offerPoolFixture();
+        $get = $api->offerPools()['data'];
+        self::assertSame(0, $get['revision']);
+        self::assertSame(['Unlimited'], $get['catalog']['plans']);
+        self::assertSame(21, $get['catalog']['products'][0]['id']);
+        $draft = $api->previewOfferPools(['customer_id' => $cid, 'policy' => $policy])['data'];
+        self::assertSame(['studio'], array_column($draft['decisions'], 'pool'));
+        $decision = $draft['decisions'][0];
+        self::assertSame(8, $decision['offer']['campaign_id']);
+        self::assertSame([10], array_column($decision['alternatives'], 'campaign_id'));
+        self::assertEqualsCanonicalizing([7, 11], array_column($decision['excluded'], 'campaign_id'));
+        self::assertSame(0, $api->offerPools()['data']['revision']);
+        self::assertSame(0, (int) $this->scalar('SELECT COUNT(*) FROM 202_offer_recommendations'));
+        $published = $api->saveOfferPools(['revision' => 0, 'policy' => $draft['policy']])['data'];
+        self::assertSame(1, $published['revision']);
+        self::assertSame($draft['policy'], $published['policy']);
+        foreach ([0, 5] as $revision) {
+            try {
+                $api->saveOfferPools(['revision' => $revision, 'policy' => ['pools' => [], 'offers' => []]]);
+                self::fail('A stale save replaced the policy');
+            } catch (\Api\V3\Exception\ConflictException) {
+                self::assertSame(1, $api->offerPools()['data']['revision']);
+            }
+        }
+        self::assertSame(8, $api->customerNextOffer($cid)['data']['campaign_id']);
+        self::assertNull($api->customerNextOffer($cid, ['pool' => 'missing'])['data']);
+        self::assertSame(9, $api->customerNextOffer($cid, ['pool' => 'shop'])['data']['campaign_id']);
+        foreach ([['campaign_id' => 9], ['campaign_id' => 7], ['pool' => 'missing'], ['pool' => []]] as $invalid) {
+            try {
+                $api->recordNextOfferImpression($cid, $invalid);
+                self::fail('An ineligible impression was recorded');
+            } catch (\Api\V3\Exception\ValidationException) {
+                self::assertSame(0, (int) $this->scalar('SELECT COUNT(*) FROM 202_offer_exposures'));
+            }
+        }
+        self::assertSame(8, $api->recordNextOfferImpression($cid, ['pool' => 'studio'])['data']['campaign_id']);
+        self::assertSame(10, $api->customerNextOffer($cid)['data']['campaign_id']);
+        self::$db->query('UPDATE 202_offer_exposures SET shown_at=shown_at-7*86400');
+        self::assertSame(8, $api->customerNextOffer($cid)['data']['campaign_id']);
+        $api->saveOfferPools(['revision' => 1, 'policy' => ['pools' => [], 'offers' => []]]);
+        self::assertNull($api->customerNextOffer($cid)['data']);
+        self::assertSame(2, $api->offerPools()['data']['revision']);
+    }
+
+    public function testOfferPoolSiteScopedSealsAndAmbiguousCustomer(): void
+    {
+        [$api, $cid, $policy] = $this->offerPoolFixture();
+        $policy['pools'][1]['limit'] = 3;
+        $api->saveOfferPools(['revision' => 0, 'policy' => $policy]);
+        $this->insertClick(150, 0, 0, 9);
+        self::$db->query('UPDATE 202_clicks SET click_time=UNIX_TIMESTAMP() WHERE click_id=150');
+        self::$db->query("INSERT INTO 202_clicks_tracking SET click_id=150, customer_id=$cid");
+        self::assertNull($api->customerNextOffer($cid)['data']);
+        self::assertCount(2, $api->previewOfferPools(['customer_id' => $cid])['data']['decisions']);
+        self::$db->query('INSERT IGNORE INTO 202_users_pref SET user_id=1');
+        self::$db->query("UPDATE 202_users_pref SET user_ltv_personalization_fields='rec:next_offer' WHERE user_id=1");
+        try {
+            $repo = new \Prosper202\Ltv\MysqlPersonalizationRepository(self::$conn);
+            $token = $repo->mint(1, $cid, 150, time());
+            $offer = $repo->redeem($token, time(), 'https://shop.example');
+            self::assertSame(['next_offer_name' => 'Visit', 'next_offer_url' => 'https://shop.example/9'], $offer);
+            self::assertSame($offer, $repo->redeem($token, time(), 'https://shop.example'));
+            self::assertSame([], $repo->redeem($token, time(), 'https://studio.example'));
+            self::assertSame([], $repo->redeem($repo->mint(1, $cid, 150, time()), time(), 'https://studio.example'));
+            self::assertSame([], $repo->redeem($repo->mint(1, $cid, 0, time()), time(), 'https://shop.example'));
+            $policy['pools'][1]['paused'] = true;
+            $api->saveOfferPools(['revision' => 1, 'policy' => $policy]);
+            self::assertSame([], $repo->redeem($token, time(), 'https://shop.example'));
+            self::assertSame(1, (int) $this->scalar('SELECT COUNT(*) FROM 202_offer_exposures'));
+        } finally {
+            self::$db->query("UPDATE 202_users_pref SET user_ltv_personalization_fields='' WHERE user_id=1");
+        }
+    }
+
+    public function testOfferPoolLedgerOwnershipAndSubscriptionChanges(): void
+    {
+        [$api, $cid, $policy] = $this->offerPoolFixture();
+        $api->saveOfferPools(['revision' => 0, 'policy' => $policy]);
+        foreach (['canceled', 'paused', 'trialing', 'past_due'] as $status) {
+            self::$db->query("UPDATE 202_subscriptions SET status='$status' WHERE user_id=1");
+            self::assertSame(10, $api->customerNextOffer($cid)['data']['campaign_id'], $status);
+        }
+        self::$db->query("INSERT INTO 202_revenue_events SET user_id=1, customer_id=$cid,
+            event_type='one_time', amount=15, source='api', occurred_at=UNIX_TIMESTAMP()");
+        $event = self::$db->insert_id;
+        self::$db->query("INSERT INTO 202_revenue_line_items SET user_id=1, event_id=$event, product_id=21, amount=15");
+        self::assertNull($api->customerNextOffer($cid)['data']);
+        self::$db->query("UPDATE 202_revenue_events SET event_type='chargeback', amount=-15");
+        self::assertNull($api->customerNextOffer($cid)['data']);
+        self::$db->query("UPDATE 202_subscriptions SET status='active' WHERE user_id=1");
+        self::assertSame(8, $api->customerNextOffer($cid)['data']['campaign_id']);
+        self::$db->query('UPDATE 202_aff_campaigns SET aff_campaign_deleted=1 WHERE aff_campaign_id=8');
+        self::assertNull($api->customerNextOffer($cid)['data']);
+    }
+
+    public function testOfferPoolLearnsFromUnattributedItemsWithoutDoubleCounting(): void
+    {
+        [$api, $cid, $policy] = $this->offerPoolFixture();
+        $policy['pools'][0]['mode'] = 'automatic';
+        $policy['offers'][3]['margin'] = 50;
+        $policy['offers'][3]['sku'] = 'X1';
+        $api->saveOfferPools(['revision' => 0, 'policy' => $policy]);
+        foreach (['purchase' => 40, 'refund' => -10] as $type => $amount) {
+            self::$db->query("INSERT INTO 202_revenue_events SET user_id=1, customer_id=777, event_type='$type',
+                amount=$amount, source='api', occurred_at=UNIX_TIMESTAMP()");
+            $event = self::$db->insert_id;
+            self::$db->query("INSERT INTO 202_revenue_line_items SET user_id=1, event_id=$event,
+                product_id=21, sku='X1', amount=$amount");
+        }
+        $offer = $api->customerNextOffer($cid)['data'];
+        self::assertSame(10, $offer['campaign_id']);
+        self::assertSame(1, $offer['why']['buyers']);
+        self::assertSame(15.0, $offer['why']['estimated_profit']);
+        $policy['offers'][3]['product'] = 0;
+        $policy['offers'][3]['sku'] = 'x1';
+        $api->saveOfferPools(['revision' => 1, 'policy' => $policy]);
+        self::assertNull($api->customerNextOffer($cid)['data']);
+        $policy['offers'][3]['sku'] = 'X1';
+        $api->saveOfferPools(['revision' => 2, 'policy' => $policy]);
+        self::assertSame(10, $api->customerNextOffer($cid)['data']['campaign_id']);
+    }
+
+    public function testOfferPoolRejectsForeignReferencesAndNoncommercialGoals(): void
+    {
+        [$api, $cid, $policy] = $this->offerPoolFixture();
+        self::$db->query("INSERT INTO 202_aff_campaigns SET aff_campaign_id=99, user_id=2, aff_campaign_name='Other'");
+        self::$db->query("INSERT INTO 202_products SET user_id=2, product_id=98, external_product_id='foreign'");
+        foreach ([['campaign' => 99], ['campaign' => 8, 'product' => 98], ['campaign' => 7, 'requires' => ['product:98']]] as $bad) {
+            try {
+                $api->saveOfferPools(['revision' => 0, 'policy' => ['pools' => [], 'offers' => [$bad]]]);
+                self::fail('Saved a foreign reference');
+            } catch (\Api\V3\Exception\ValidationException) {
+                self::assertSame(0, $api->offerPools()['data']['revision']);
+            }
+        }
+        self::$db->query("INSERT INTO 202_conversion_logs SET user_id=1, campaign_id=8, click_id=1, payable=0,
+            click_payout=50, conv_time=UNIX_TIMESTAMP()");
+        $conv = self::$db->insert_id;
+        self::$db->query("INSERT INTO 202_revenue_events SET user_id=1, customer_id=777, event_type='purchase',
+            amount=50, source='conversion', conv_id=$conv, occurred_at=UNIX_TIMESTAMP()");
+        self::assertNull($api->customerNextOffer($cid)['data']);
+        $policy['pools'][0]['mode'] = 'automatic';
+        $api->saveOfferPools(['revision' => 0, 'policy' => $policy]);
+        self::assertNull($api->customerNextOffer($cid)['data']);
+        self::$db->query("UPDATE 202_conversion_logs SET payable=1 WHERE conv_id=$conv");
+        $offer = $api->customerNextOffer($cid)['data'];
+        self::assertSame(8, $offer['campaign_id']);
+        self::assertSame('pool_sales', $offer['why']['basis']);
     }
 }

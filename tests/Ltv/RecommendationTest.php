@@ -217,7 +217,8 @@ final class RecommendationTest extends TestCase
         self::assertCount(1, $queries);
         self::assertStringContainsString('aff_campaign_deleted = 0', $queries[0]->sql);
         self::assertStringContainsString('cl.conv_time >= ?', $queries[0]->sql);
-        self::assertStringContainsString('cl.click_payout >= 0', $queries[0]->sql);
+        self::assertStringContainsString('cl.payable = 1', $queries[0]->sql);
+        self::assertStringContainsString('cl.click_payout > 0', $queries[0]->sql);
         self::assertContains(1700000000 - 15552000, $queries[0]->boundValues, 'window start = now - 180 days');
     }
 

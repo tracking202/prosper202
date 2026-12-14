@@ -1,0 +1,285 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Prosper202\Ltv;
+
+/** Resolve membership first. Ranking can never bring a candidate into scope. */
+final class OfferPoolEngine
+{
+    private array $pools;
+    private array $offers;
+    private array $members = [];
+    private array $aliases = [];
+    private array $signals = [];
+
+    public function __construct(array $policy, private readonly array $campaigns)
+    {
+        $this->pools = array_column($policy['pools'], null, 'id');
+        $this->offers = array_column($policy['offers'], null, 'campaign');
+        foreach ($campaigns as $id => $campaign) {
+            $this->aliases[$id] = ["campaign:$id"];
+            foreach (['product', 'plan', 'sku'] as $field) {
+                $value = $this->offers[$id][$field] ?? '';
+                if ($value !== '' && $value !== 0) {
+                    $this->aliases[$id][] = "$field:$value";
+                }
+            }
+        }
+        foreach ($this->pools as $key => $pool) {
+            $signals = [];
+            foreach (['products' => 'product', 'plans' => 'plan', 'skus' => 'sku'] as $field => $type) {
+                foreach ($pool[$field] as $value) {
+                    $signals["$type:$value"] = true;
+                }
+            }
+            $this->members[$key] = [];
+            $this->signals[$key] = $signals;
+            foreach ($campaigns as $id => $row) {
+                if (
+                    in_array($id, $pool['campaigns'], true)
+                    || in_array((int) $row['category'], $pool['categories'], true)
+                    || in_array(OfferPoolPolicy::host($row['url']), $pool['domains'], true)
+                    || array_intersect_key($signals, array_flip($this->aliases[$id]))
+                ) {
+                    $this->members[$key][$id] = true;
+                    $this->signals[$key] += array_fill_keys($this->aliases[$id], true);
+                }
+            }
+        }
+    }
+
+    /** A shared campaign needs an exact site match that resolves to just one source. */
+    public function landingPool(int $campaign, string $landingHost, string $origin): ?string
+    {
+        if ($campaign <= 0 && $landingHost === '') {
+            return null;
+        }
+        $matches = [];
+        foreach ($this->pools as $id => $pool) {
+            $domain = in_array($origin, $pool['domains'], true);
+            $member = isset($this->members[$id][$campaign]);
+            if ($campaign > 0 && !$member) {
+                continue;
+            }
+            if ($landingHost !== '' && $origin !== $landingHost) {
+                continue;
+            }
+            if (
+                $domain || ($member && !$pool['domains'] && ($landingHost === $origin
+                || OfferPoolPolicy::host($this->campaigns[$campaign]['url']) === $origin))
+            ) {
+                $matches[] = $id;
+            }
+        }
+
+        return count($matches) === 1 ? $matches[0] : null;
+    }
+
+    /** An explicit source comes from Setup, an authenticated caller or a verified landing site. */
+    public function sources(array $facts, ?string $source): array
+    {
+        if ($source !== null) {
+            return isset($this->pools[$source]) ? [$source] : [];
+        }
+        $sources = [];
+        foreach ($this->pools as $key => $pool) {
+            if (
+                array_intersect_key($this->signals[$key], $facts['owned'] + $facts['blocked'])
+                || array_intersect_key($this->members[$key], $facts['interest'])
+            ) {
+                $sources[] = $key;
+            }
+        }
+
+        return $sources;
+    }
+
+    /** Return independent decisions for the CRM. A sender must select exactly one context. */
+    public function rank(array $sources, array $facts, array $sales, array $paths, int $now): array
+    {
+        $decisions = [];
+        // A campaign order and its linked plan/product are alternative ways of proving ownership.
+        // Expand only one hop so shared products cannot imply ownership of unrelated bundles.
+        $owned = $facts['owned'];
+        $blocked = $facts['blocked'];
+        foreach ($this->aliases as $campaign => $keys) {
+            foreach ($keys as $alias) {
+                if (isset($facts['owned'][$alias])) {
+                    $owned["campaign:$campaign"] = $facts['owned'][$alias];
+                }
+                if (isset($facts['blocked'][$alias])) {
+                    $blocked["campaign:$campaign"] = $facts['blocked'][$alias];
+                }
+                if (isset($facts['owned']["campaign:$campaign"])) {
+                    $owned[$alias] ??= 'purchased';
+                }
+                if (isset($facts['blocked']["campaign:$campaign"])) {
+                    $blocked[$alias] ??= $facts['blocked']["campaign:$campaign"];
+                }
+            }
+        }
+        foreach ($sources as $source) {
+            $pool = $this->pools[$source];
+            $eligible = [];
+            $rejected = [];
+            $seen = [];
+            $transitions = array_intersect_key($facts['paid'], $this->members[$source]);
+            foreach ([$source, ...$pool['allow']] as $to) {
+                $target = $this->pools[$to];
+                foreach ($this->members[$to] as $id => $_) {
+                    if (isset($seen[$id])) {
+                        continue;
+                    }
+                    $campaign = $this->campaigns[$id];
+                    $rule = $this->offers[$id] ?? [
+                        'kind' => 'standard', 'requires' => [], 'excludes' => [], 'priority' => 0, 'margin' => 100,
+                    ];
+                    $count = count(array_filter(
+                        $facts['shown'][$source][$id] ?? [],
+                        static fn ($time) => $time > $now - $pool['days'] * 86400
+                    ));
+                    $reason = $this->exclusion($id, $pool, $target, $rule, $owned, $blocked, $count);
+                    $why = null;
+                    if ($reason === null) {
+                        $why = $this->score(
+                            $pool,
+                            $rule,
+                            $sales[$id] ?? [],
+                            $facts['interest'][$id] ?? 0,
+                            array_intersect_key($paths[$id] ?? [], $transitions),
+                            $now
+                        );
+                        if ($why === null) {
+                            $reason = 'No recent paid orders, follow-on purchases or direct interest';
+                        }
+                    }
+                    if ($reason !== null) {
+                        $rejected[$id] = ['campaign_id' => $id, 'name' => $campaign['name'], 'reason' => $reason];
+                        continue;
+                    }
+                    $seen[$id] = true;
+                    unset($rejected[$id]);
+                    $eligible[] = [
+                        'campaign_id' => $id, 'name' => $campaign['name'], 'url' => $campaign['url'],
+                        'why' => $why + [
+                            'pool' => $source, 'destination' => $to, 'destination_name' => $target['name'],
+                            'kind' => $rule['kind'], 'shown' => $count, 'days' => $pool['days'],
+                        ],
+                    ];
+                }
+            }
+            usort($eligible, static fn ($a, $b) => $b['why']['score'] <=> $a['why']['score']
+                ?: $a['campaign_id'] <=> $b['campaign_id']);
+            $decisions[$source] = [
+                'pool' => $source, 'name' => $pool['name'], 'mode' => $pool['mode'], 'paused' => $pool['paused'],
+                'offer' => array_shift($eligible), 'alternatives' => $eligible, 'excluded' => array_values($rejected),
+            ];
+        }
+
+        return $decisions;
+    }
+
+    private function exclusion(
+        int $id,
+        array $pool,
+        array $target,
+        array $rule,
+        array $owned,
+        array $blocked,
+        int $count
+    ): ?string {
+        if ($pool['paused'] || $target['paused']) {
+            return 'Pool paused';
+        }
+        if (in_array($id, $pool['exclude'], true) || in_array($id, $target['exclude'], true)) {
+            return 'Excluded by pool';
+        }
+        if ($rule['kind'] === 'context') {
+            return 'Context only';
+        }
+        if (OfferPoolPolicy::host($this->campaigns[$id]['url']) === '' || trim($this->campaigns[$id]['name']) === '') {
+            return 'Missing name or valid destination';
+        }
+        foreach ($this->aliases[$id] as $alias) {
+            if (isset($blocked[$alias])) {
+                return 'Suppressed after ' . str_replace('_', ' ', $blocked[$alias]);
+            }
+            if (isset($owned[$alias])) {
+                return 'Already owned or subscribed (' . $owned[$alias] . ')';
+            }
+        }
+        foreach ($rule['requires'] as $key) {
+            if (!isset($owned[$key]) || isset($blocked[$key]) || $owned[$key] === 'trialing') {
+                return 'Missing active prerequisite ' . $key;
+            }
+        }
+        foreach ($rule['excludes'] as $key) {
+            if (isset($owned[$key]) || isset($blocked[$key])) {
+                return 'Excluded by ' . $key;
+            }
+        }
+        if ($pool['limit'] && $count >= $pool['limit']) {
+            return "Frequency limit reached ($count deliveries)";
+        }
+        if ($pool['mode'] === 'manual' && !$rule['priority']) {
+            return 'No manual priority';
+        }
+
+        return null;
+    }
+
+    /** Priority is deterministic. Evidence scores are rankings, never represented as probabilities. */
+    private function score(array $pool, array $rule, array $sales, int $last, array $paths, int $now): ?array
+    {
+        $priority = $pool['mode'] === 'automatic' ? 0 : $rule['priority'];
+        if ($pool['mode'] === 'manual') {
+            return [
+                'basis' => 'manual', 'score' => $priority, 'confidence' => 'curated',
+                'reason' => "Manual priority $priority",
+            ];
+        }
+        $buyers = ($sales['net'] ?? 0) > 0 ? (int) $sales['buyers'] : 0;
+        $profit = $buyers && (int) $sales['currencies'] === 1
+            ? (float) $sales['net'] / max(1, (int) $sales['orders']) * $rule['margin'] / 100 : 0;
+        $evidence = [];
+        $strength = 0.0;
+        $support = 0;
+        foreach ($paths as $row) {
+            $age = max(0, $now - (int) $row['last_seen_at']);
+            if ($age > 365 * 86400) {
+                continue;
+            }
+            $n = (int) $row['from_customers'];
+            $k = (int) $row['transition_count'];
+            $strength += MysqlRecommendationRepository::wilsonLowerBound($k, $n) * (0.5 ** ($age / 15552000));
+            $support += $k;
+        }
+        if (!$buyers && !$strength && !$last && !$priority) {
+            return null;
+        }
+        if ($support) {
+            $evidence[] = "$support follow-on purchases";
+        }
+        if ($last) {
+            $evidence[] = 'Recent customer visit';
+        }
+        if ($buyers) {
+            $evidence[] = "$buyers paying customers in 180 days";
+        }
+        if ($priority) {
+            $evidence[] = "Priority $priority";
+        }
+        $interest = $last ? 0.5 ** (max(0, $now - $last) / (30 * 86400)) : 0;
+        $weight = min(1, $strength) * 4 + $interest + min(1, log1p($buyers) / 6);
+        $score = $weight * (1 + min(1, log1p($profit) / 8)) + $priority / 25;
+
+        return [
+            'basis' => $support ? 'transition' : ($last ? 'engagement' : ($buyers ? 'pool_sales' : 'manual')),
+            'confidence' => $support >= 10 && $strength >= 0.1 ? 'high'
+                : ($support >= 3 || $last ? 'medium' : ($weight ? 'low' : 'curated')),
+            'score' => round($score, 6), 'reason' => implode(' · ', $evidence),
+            'buyers' => $buyers, 'follow_on' => $support, 'estimated_profit' => round($profit, 2),
+        ];
+    }
+}

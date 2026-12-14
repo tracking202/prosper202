@@ -1,0 +1,347 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Prosper202\Ltv;
+
+use InvalidArgumentException;
+use Prosper202\Click\LatestVisit;
+use Prosper202\Database\Connection;
+use RuntimeException;
+use Throwable;
+
+/** Account-owned configuration and inputs for a single, read-only recommendation pass. */
+final class MysqlOfferPoolRepository
+{
+    public function __construct(private readonly Connection $conn)
+    {
+    }
+
+    /** Only a genuinely unconfigured account can use the legacy recommender. */
+    public function current(int $userId): ?array
+    {
+        $row = $this->rows('SELECT revision, policy FROM 202_offer_pools WHERE user_id = ?', $userId)[0] ?? null;
+        if ($row === null) {
+            return null;
+        }
+        $policy = json_decode($row['policy'], true, 16, JSON_THROW_ON_ERROR);
+        if (!is_array($policy['pools'] ?? null) || !is_array($policy['offers'] ?? null)) {
+            throw new RuntimeException('Invalid stored offer pool settings.');
+        }
+
+        return ['revision' => (int) $row['revision'], 'policy' => $policy];
+    }
+
+    /** Publish a validated graph, preventing lost updates including two concurrent first saves. */
+    public function save(int $userId, int $revision, array $draft): array
+    {
+        $policy = OfferPoolPolicy::validate($draft, $this->catalog($userId));
+        $encoded = json_encode($policy, JSON_THROW_ON_ERROR);
+        $conflict = 'Offer pools changed in another session. Reload before saving.';
+        if ($revision === 0) {
+            $stmt = $this->conn->prepareWrite(
+                'INSERT INTO 202_offer_pools (user_id, revision, policy, updated_at) VALUES (?, 1, ?, ?)'
+            );
+            $this->conn->bind($stmt, 'isi', [$userId, $encoded, time()]);
+        } else {
+            $stmt = $this->conn->prepareWrite(
+                'UPDATE 202_offer_pools SET policy = ?, updated_at = ?, revision = revision + 1
+                 WHERE user_id = ? AND revision = ?'
+            );
+            $this->conn->bind($stmt, 'siii', [$encoded, time(), $userId, $revision]);
+        }
+        try {
+            if ($this->conn->executeUpdate($stmt) !== 1) {
+                throw new LtvConflictException($conflict);
+            }
+        } catch (Throwable $e) {
+            if (Connection::isMysqlError($e, 1062, 'Duplicate entry')) {
+                throw new LtvConflictException($conflict);
+            }
+            throw $e;
+        }
+
+        return ['revision' => $revision + 1, 'policy' => $policy];
+    }
+
+    /** Choices for Setup. Only live campaigns and this account's catalog can be assigned. */
+    public function catalog(int $userId): array
+    {
+        return [
+            'campaigns' => $this->campaigns($userId),
+            'categories' => array_column($this->rows(
+                'SELECT aff_network_id AS id, aff_network_name AS name FROM 202_aff_networks
+                 WHERE user_id = ? AND aff_network_deleted = 0 ORDER BY aff_network_name',
+                $userId
+            ), null, 'id'),
+            'products' => array_column($this->rows(
+                'SELECT product_id AS id, COALESCE(NULLIF(name, ""), external_product_id) AS name, sku
+                 FROM 202_products WHERE user_id = ? ORDER BY name',
+                $userId
+            ), null, 'id'),
+            'plans' => array_column($this->rows(
+                "SELECT DISTINCT BINARY plan_name AS name FROM 202_subscriptions
+                 WHERE user_id = ? AND plan_name IS NOT NULL AND plan_name <> '' ORDER BY name",
+                $userId
+            ), 'name'),
+        ];
+    }
+
+    /** Run all relevant pools in one pass, or one requested source. No impressions or writes. */
+    public function decisions(
+        int $userId,
+        int $customerId,
+        array $policy,
+        int $now,
+        ?string $source = null,
+        ?array $landing = null
+    ): array {
+        if (!$policy['pools']) {
+            return [];
+        }
+        $customer = $this->rows(
+            'SELECT first_click_id FROM 202_customers
+             WHERE user_id = ? AND customer_id = ? AND merged_into_customer_id IS NULL',
+            $userId,
+            $customerId
+        )[0] ?? null;
+        if ($customer === null) {
+            throw new InvalidArgumentException('Choose an existing customer in this account.');
+        }
+        $campaigns = $this->campaigns($userId);
+        $engine = new OfferPoolEngine($policy, $campaigns);
+        if ($landing !== null) {
+            $source = $this->landingPool($engine, $userId, $landing);
+            if ($source === null) {
+                return [];
+            }
+        }
+        $facts = $this->history($userId, $customerId, (int) $customer['first_click_id'], $now);
+        $sources = $engine->sources($facts, $source);
+        if (!$sources) {
+            return [];
+        }
+        $pools = array_column($policy['pools'], null, 'id');
+        $automatic = array_filter($sources, static fn ($key) => $pools[$key]['mode'] !== 'manual');
+        if (!$automatic) {
+            return $engine->rank($sources, $facts, [], [], $now);
+        }
+        $stats = $this->sales($userId, $now, $policy['offers']);
+        $paths = [];
+        $owned = array_keys($facts['paid']);
+        if ($owned) {
+            $placeholders = implode(',', array_fill(0, count($owned), '?'));
+            foreach (
+                $this->rows(
+                    "SELECT from_campaign_id, to_campaign_id, transition_count, from_customers, last_seen_at
+                 FROM 202_offer_transitions WHERE user_id = ? AND from_campaign_id IN ($placeholders)",
+                    $userId,
+                    ...$owned
+                ) as $row
+            ) {
+                $paths[$row['to_campaign_id']][$row['from_campaign_id']] = $row;
+            }
+        }
+
+        return $engine->rank($sources, $facts, $stats, $paths, $now);
+    }
+
+    private function campaigns(int $userId): array
+    {
+        return array_column($this->rows(
+            'SELECT aff_campaign_id AS id, aff_network_id AS category, aff_campaign_name AS name,
+                    aff_campaign_url AS url
+             FROM 202_aff_campaigns WHERE user_id = ? AND aff_campaign_deleted = 0 ORDER BY aff_campaign_name',
+            $userId
+        ), null, 'id');
+    }
+
+    /** The browser origin must agree with a site attached to the server-minted click. */
+    private function landingPool(OfferPoolEngine $engine, int $userId, array $landing): ?string
+    {
+        $host = OfferPoolPolicy::host($landing['origin']);
+        if ($host === '' || !$landing['click']) {
+            return null;
+        }
+        $row = $this->rows(
+            'SELECT c.aff_campaign_id, l.landing_page_url FROM 202_clicks c
+             LEFT JOIN 202_landing_pages l ON l.landing_page_id = c.landing_page_id AND l.user_id = c.user_id
+                AND l.landing_page_deleted = 0
+             WHERE c.user_id = ? AND c.click_id = ? AND c.click_filtered = 0
+             ORDER BY c.click_time DESC LIMIT 1',
+            $userId,
+            $landing['click']
+        )[0] ?? null;
+
+        return $row === null ? null : $engine->landingPool(
+            (int) $row['aff_campaign_id'],
+            OfferPoolPolicy::host((string) $row['landing_page_url']),
+            $host
+        );
+    }
+
+    /** Signals are keyed by their namespace. Repeated charges never vote more than once for ownership. */
+    private function history(int $userId, int $customerId, int $first, int $now): array
+    {
+        $facts = ['owned' => [], 'blocked' => [], 'paid' => [], 'interest' => [], 'shown' => []];
+        $orders = $this->rows(
+            "SELECT DISTINCT cl.campaign_id, li.product_id, BINARY li.sku AS sku, BINARY p.sku AS catalog_sku,
+                    BINARY s.plan_name AS plan_name, re.event_type
+             FROM 202_revenue_events re
+             LEFT JOIN 202_conversion_logs cl ON cl.user_id = re.user_id AND cl.conv_id = re.conv_id
+             LEFT JOIN 202_revenue_line_items li ON li.user_id = re.user_id AND li.event_id = re.event_id
+             LEFT JOIN 202_products p ON p.user_id = li.user_id AND p.product_id = li.product_id
+             LEFT JOIN 202_subscriptions s ON s.user_id = re.user_id AND s.customer_id = re.customer_id
+                AND s.subscription_id = re.subscription_id
+             WHERE re.user_id = ? AND re.customer_id = ? AND re.occurred_at <= ?
+               AND (re.conv_id IS NULL OR (cl.deleted = 0 AND cl.payable = 1 AND cl.superseded_by IS NULL))
+               AND ((re.event_type IN ('purchase','one_time','renewal') AND re.amount > 0)
+                    OR re.event_type IN ('refund','chargeback'))",
+            $userId,
+            $customerId,
+            $now
+        );
+        foreach ($orders as $row) {
+            $adverse = in_array($row['event_type'], ['refund', 'chargeback'], true);
+            $campaign = (int) $row['campaign_id'];
+            if ($campaign && !$adverse) {
+                $facts['paid'][$campaign] = true;
+            }
+            foreach (
+                ['campaign_id' => 'campaign', 'product_id' => 'product', 'sku' => 'sku',
+                'catalog_sku' => 'sku', 'plan_name' => 'plan'] as $column => $kind
+            ) {
+                if ($row[$column] !== null && $row[$column] !== '') {
+                    $key = $kind . ':' . $row[$column];
+                    if ($adverse) {
+                        $facts['blocked'][$key] = $row['event_type'];
+                    } else {
+                        $facts['owned'][$key] = 'purchased';
+                    }
+                }
+            }
+        }
+        $inactive = [];
+        $active = [];
+        foreach (
+            $this->rows(
+                "SELECT plan_name, status FROM 202_subscriptions
+             WHERE user_id = ? AND customer_id = ? AND plan_name IS NOT NULL AND plan_name <> ''
+             ORDER BY updated_at ASC, subscription_id ASC",
+                $userId,
+                $customerId
+            ) as $sub
+        ) {
+            $key = 'plan:' . $sub['plan_name'];
+            if ($sub['status'] === 'active' || $sub['status'] === 'trialing') {
+                if (($active[$key] ?? '') !== 'active') {
+                    $active[$key] = $sub['status'];
+                }
+            } else {
+                $inactive[$key] = $sub['status'];
+            }
+        }
+        // Customers can start a new subscription after cancelling an earlier one.
+        $facts['owned'] = $active + $facts['owned'];
+        $facts['blocked'] += array_diff_key($inactive, $active);
+        $latest = LatestVisit::isLatest('ck');
+        foreach (
+            $this->rows(
+                "SELECT ck.aff_campaign_id AS id, MAX(ck.click_time) AS last_at
+             FROM (SELECT click_id FROM 202_clicks_tracking WHERE customer_id = ? UNION SELECT ?) visits
+             JOIN 202_clicks ck ON ck.click_id = visits.click_id AND ck.user_id = ?
+             WHERE ck.click_time BETWEEN ? AND ? AND ck.click_filtered = 0 AND {$latest}
+             GROUP BY ck.aff_campaign_id",
+                $customerId,
+                $first,
+                $userId,
+                $now - 90 * 86400,
+                $now
+            ) as $row
+        ) {
+            $facts['interest'][(int) $row['id']] = (int) $row['last_at'];
+        }
+        foreach (
+            $this->rows(
+                'SELECT pool, campaign_id, shown_at FROM 202_offer_exposures
+             WHERE user_id = ? AND customer_id = ? AND shown_at > ?',
+                $userId,
+                $customerId,
+                $now - 365 * 86400
+            ) as $row
+        ) {
+            $facts['shown'][$row['pool']][$row['campaign_id']][] = (int) $row['shown_at'];
+        }
+
+        return $facts;
+    }
+
+    /** Paid orders and corrections only. Never count a tracked goal as a sale. */
+    private function sales(int $userId, int $now, array $offers): array
+    {
+        $stats = array_column($this->rows(
+            "SELECT cl.campaign_id,
+                    COUNT(DISTINCT IF(re.amount > 0, re.customer_id, NULL)) AS buyers,
+                    SUM(IF(re.amount > 0, 1, 0)) AS orders, SUM(re.amount) AS net,
+                    COUNT(DISTINCT re.currency) AS currencies
+             FROM 202_revenue_events re
+             JOIN 202_conversion_logs cl ON cl.user_id = re.user_id AND cl.conv_id = re.conv_id
+             WHERE re.user_id = ? AND re.occurred_at BETWEEN ? AND ?
+               AND cl.payable = 1 AND cl.deleted = 0 AND cl.superseded_by IS NULL
+               AND re.event_type IN ('purchase','one_time','refund','chargeback')
+             GROUP BY cl.campaign_id",
+            $userId,
+            $now - 180 * 86400,
+            $now
+        ), null, 'campaign_id');
+
+        // Learn from itemized API orders even without attribution. Pick one identifier per
+        // offer and prefer attributed sales so an order cannot vote twice for one campaign.
+        foreach (['product' => 'li.product_id', 'sku' => 'BINARY li.sku'] as $field => $column) {
+            $wanted = [];
+            foreach ($offers as $offer) {
+                if (!isset($stats[$offer['campaign']]) && $offer[$field] !== 0 && $offer[$field] !== '') {
+                    $wanted[$offer[$field]][] = $offer['campaign'];
+                }
+            }
+            if (!$wanted) {
+                continue;
+            }
+            $ids = array_keys($wanted);
+            $placeholders = implode(',', array_fill(0, count($ids), '?'));
+            $stmt = $this->conn->prepareWrite(
+                "SELECT {$column} AS item,
+                        COUNT(DISTINCT IF(re.amount > 0 AND li.amount > 0, re.customer_id, NULL)) AS buyers,
+                        COUNT(DISTINCT IF(re.amount > 0 AND li.amount > 0, re.event_id, NULL)) AS orders,
+                        SUM(CASE WHEN re.event_type IN ('refund','chargeback') THEN -ABS(li.amount)
+                                 ELSE li.amount END) AS net, COUNT(DISTINCT re.currency) AS currencies
+                 FROM 202_revenue_events re
+                 JOIN 202_revenue_line_items li ON li.event_id = re.event_id AND li.user_id = re.user_id
+                 WHERE re.user_id = ? AND re.occurred_at BETWEEN ? AND ? AND re.conv_id IS NULL
+                    AND re.event_type IN ('purchase','one_time','refund','chargeback')
+                    AND (re.amount > 0 OR re.event_type IN ('refund','chargeback'))
+                    AND {$column} IN ($placeholders)
+                 GROUP BY {$column}"
+            );
+            $this->conn->bind($stmt, 'iii' . str_repeat($field === 'sku' ? 's' : 'i', count($ids)), [
+                $userId, $now - 180 * 86400, $now, ...$ids,
+            ]);
+            foreach ($this->conn->fetchAll($stmt) as $row) {
+                foreach ($wanted[$row['item']] as $id) {
+                    $stats[$id] = $row;
+                }
+            }
+        }
+
+        return $stats;
+    }
+
+    /** Read from the writer so a recently paused pool or newly owned product takes effect immediately. */
+    private function rows(string $sql, int ...$ids): array
+    {
+        $stmt = $this->conn->prepareWrite($sql);
+        $this->conn->bind($stmt, str_repeat('i', count($ids)), $ids);
+
+        return $this->conn->fetchAll($stmt);
+    }
+}

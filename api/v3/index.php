@@ -1013,6 +1013,21 @@ try {
             $r->get('/{id}', fn($ctx) => $crud($cls)->show((string) $ctx['id'], $queryParams));
         });
 
+        // Preview accepts a draft in the body but never records an impression.
+        $router->group('/ltv', function (Router $r) use ($crud, $queryParams, $payload) {
+            $cls = \Api\V3\Controllers\LtvController::class;
+            $r->get('/offer-pools', fn() => $crud($cls)->offerPools($queryParams));
+            $r->post('/offer-pools/preview', fn() => $crud($cls)->previewOfferPools($payload));
+        }, [
+            static fn () => \Api\V3\Support\LtvAccess::require($auth, $db, 'offer_pools_read'),
+        ]);
+        $router->group('/ltv', function (Router $r) use ($crud, $payload) {
+            $cls = \Api\V3\Controllers\LtvController::class;
+            $r->put('/offer-pools', fn() => $crud($cls)->saveOfferPools($payload));
+        }, [
+            static fn () => \Api\V3\Support\LtvAccess::require($auth, $db, 'offer_pools_write'),
+        ]);
+
         // ── LTV: reads (ltv:read) ───────────────────────────────────────
         $router->group('/ltv', function (Router $r) use ($crud, $queryParams) {
             $cls = \Api\V3\Controllers\LtvController::class;
@@ -2005,7 +2020,7 @@ try {
                     . 'review-plans[/suggest|/{id}[/run|/runs]]}',
                 'spend_ledger'  => '/spend-ledger[/conversions|/sync[/{id}[/run]]]',
                 'learning'      => '/learning[/refresh|/hold|/release]',
-                'ltv'           => '/ltv/{summary|customers|companies|breakdown|mrr|predict|products|fields|revenue|subscriptions|webhooks|integrations}[/{id}][/deliveries|/rotate-secret]',
+                'ltv'           => '/ltv/{summary|customers|companies|breakdown|mrr|predict|products|offer-pools|fields|revenue|subscriptions|webhooks|integrations}[/{id}][/deliveries|/rotate-secret]',
                 'rotators'      => '/rotators[/{id}/rules|/{id}/stats]',
                 'split_tests'   => '/landing-pages/{id}/{split-test|test-plan}, /rotators/{id}/rules/{ruleId}/{split-test|test-plan}',
                 'price_tests'   => '/landing-pages/{id}/price-test, /rotators/{id}/rules/{ruleId}/price-test',
@@ -2459,6 +2474,10 @@ try {
             // (`stage`) key suffices; the write scope is required of the
             // applier instead.
             $scopeAction = 'stage';
+        }
+        if ($method === 'POST' && $path === '/ltv/offer-pools/preview') {
+            // A policy draft is too large for a query string. The preview writes nothing.
+            $scopeAction = 'read';
         }
         if ($method === 'POST' && $path === '/apps/verify') {
             // Signature verification computes over the submitted payload and

@@ -1292,6 +1292,9 @@ var ltvNextOfferImpressionCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
+		for key, value := range offerPoolParams(cmd) {
+			body[key] = value
+		}
 		data, err := c.Post("ltv/customers/"+id+"/next-offer/impression", body)
 		if err != nil {
 			var apiErr *api.APIError

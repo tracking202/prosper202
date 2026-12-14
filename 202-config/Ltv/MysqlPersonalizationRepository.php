@@ -200,7 +200,7 @@ final class MysqlPersonalizationRepository
      *
      * @return array<string, string>
      */
-    public function redeem(string $rawToken, int $now): array
+    public function redeem(string $rawToken, int $now, string $origin = ''): array
     {
         $rawToken = trim($rawToken);
         // 32 random bytes base64url-encode to 43 chars; reject anything else
@@ -211,7 +211,7 @@ final class MysqlPersonalizationRepository
         $tokenHash = hash('sha256', $rawToken, true);
 
         $stmt = $this->conn->prepareWrite(
-            'SELECT p13n_id, user_id, customer_id, first_use_deadline, replay_until, redeemed_at, snapshot
+            'SELECT p13n_id, user_id, customer_id, first_use_deadline, replay_until, redeemed_at, snapshot, click_id
              FROM 202_personalization_tokens WHERE token_hash = ? LIMIT 1'
         );
         $this->conn->bind($stmt, 's', [$tokenHash]);
@@ -219,6 +219,8 @@ final class MysqlPersonalizationRepository
         if ($token === null || $now > (int) $token['replay_until']) {
             return [];
         }
+
+        $landing = ['click' => (int) ($token['click_id'] ?? 0), 'origin' => $origin];
 
         // Sealed: replay the snapshot. This is the UX guarantee — reloads
         // and repeat pageviews keep personalizing — and the privacy
@@ -237,7 +239,7 @@ final class MysqlPersonalizationRepository
                 return [];
             }
 
-            return array_intersect_key($snapshot, self::allowedPayloadKeys($fields));
+            return $this->replay($snapshot, $token, $fields, $landing, $now);
         }
 
         if ($now > (int) $token['first_use_deadline']) {
@@ -245,8 +247,13 @@ final class MysqlPersonalizationRepository
         }
 
         $impression = null;
-        $payload = $this->buildPayload((int) $token['user_id'], (int) $token['customer_id'], $impression);
-        $encoded = json_encode($payload);
+        $payload = $this->buildPayload((int) $token['user_id'], (int) $token['customer_id'], $landing, $now, $impression);
+        $snapshot = $payload;
+        if (isset($impression['pool'])) {
+            // Private seal metadata never appears in a browser response.
+            $snapshot['_offer'] = [$impression['pool'], $impression['campaign_id']];
+        }
+        $encoded = json_encode($snapshot);
         if ($encoded === false) {
             error_log('p13n: failed to encode personalization payload for token ' . (int) $token['p13n_id']);
             return [];
@@ -270,7 +277,9 @@ final class MysqlPersonalizationRepository
             $this->conn->bind($again, 'i', [(int) $token['p13n_id']]);
             $row = $this->conn->fetchOne($again);
             $snapshot = json_decode((string) ($row['snapshot'] ?? ''), true);
-            return is_array($snapshot) ? $snapshot : [];
+            return is_array($snapshot)
+                ? $this->replay($snapshot, $token, $this->allowedFields((int) $token['user_id']), $landing, $now)
+                : [];
         }
 
         // Impression bookkeeping ONLY for the request that won the seal: a
@@ -284,7 +293,9 @@ final class MysqlPersonalizationRepository
                     (int) $token['customer_id'],
                     (int) $impression['campaign_id'],
                     'lp',
-                    (string) $impression['basis']
+                    (string) $impression['basis'],
+                    $now,
+                    $impression['pool'] ?? null
                 );
             } catch (\Throwable $e) {
                 error_log('LTV recommendation impression log failed: ' . $e->getMessage());
@@ -354,14 +365,50 @@ final class MysqlPersonalizationRepository
         $this->conn->executeUpdate($stmt);
     }
 
+    /** Revoke stale or wrong-site offers without ever replacing the sealed data. */
+    private function replay(array $snapshot, array $token, array $fields, array $landing, int $now): array
+    {
+        $result = array_intersect_key($snapshot, self::allowedPayloadKeys($fields));
+        if (!isset($result['next_offer_name']) && !isset($result['next_offer_url'])) {
+            return $result;
+        }
+        $repo = new MysqlOfferPoolRepository($this->conn);
+        $userId = (int) $token['user_id'];
+        $current = $repo->current($userId);
+        if ($current === null && !isset($snapshot['_offer'])) {
+            return $result;
+        }
+        if ($current !== null && isset($snapshot['_offer'])) {
+            [$pool, $id] = $snapshot['_offer'];
+            $decisions = $repo->decisions($userId, (int) $token['customer_id'], $current['policy'], $now, null, $landing);
+            if (isset($decisions[$pool])) {
+                $decision = $decisions[$pool];
+                foreach ([$decision['offer'], ...$decision['alternatives']] as $offer) {
+                    if ($offer && $offer['campaign_id'] === $id && $offer['name'] === $result['next_offer_name']
+                        && $offer['url'] === ($result['next_offer_url'] ?? '')) {
+                        return $result;
+                    }
+                }
+            }
+        }
+        unset($result['next_offer_name'], $result['next_offer_url']);
+
+        return $result;
+    }
+
     /**
      * Build the payload strictly from the account allowlist. Unknown or
      * disallowed entries contribute nothing; an empty allowlist yields [].
      *
      * @return array<string, string>
      */
-    private function buildPayload(int $userId, int $customerId, ?array &$impression = null): array
-    {
+    private function buildPayload(
+        int $userId,
+        int $customerId,
+        array $landing,
+        int $now,
+        ?array &$impression = null
+    ): array {
         $fields = $this->allowedFields($userId);
         if ($fields === []) {
             return [];
@@ -393,7 +440,7 @@ final class MysqlPersonalizationRepository
         // suggestion is computed at seal time and frozen into the snapshot
         // like every other field — replays keep showing the same offer.
         if (in_array('rec:next_offer', $fields, true)) {
-            $recommendation = (new MysqlRecommendationRepository($this->conn))->nextOffer($userId, $customerId);
+            $recommendation = (new MysqlRecommendationRepository($this->conn))->nextOffer($userId, $customerId, $now, null, $landing);
             if ($recommendation !== null && $recommendation['name'] !== '') {
                 $payload['next_offer_name'] = $recommendation['name'];
                 if ($recommendation['url'] !== '') {
@@ -406,6 +453,7 @@ final class MysqlPersonalizationRepository
                 $impression = [
                     'campaign_id' => (int) $recommendation['campaign_id'],
                     'basis' => (string) ($recommendation['why']['basis'] ?? ''),
+                    'pool' => $recommendation['why']['pool'] ?? null,
                 ];
             }
         }
