@@ -111,6 +111,8 @@ final class SingleClickReadsNameTheirVisitTest extends TestCase
         '202-cronjobs/index.php::ClearOldClicks' => [1, 'The day the Slack message names for a finished deletion'
             . ' scheduled by click id, from the marker\'s own click, which that deletion keeps.'],
         // Every visit's row.
+        '202-config/Click/ClickRetention.php::preserveLegacyPurchaseStanding' => [1, 'Locks every visit before'
+            . ' deletion. A pre-ledger purchase stays eligible if any visit of its account was a lead.'],
         '202-config/Click/MysqlClickRepository.php::accountsClickTimes' => [1, 'Reads every visit\'s row'
             . ' (fetchAll): each must be the account\'s; the earliest time is the click\'s first, and'
             . ' filterAsFraud() updates the span of them all.'],
@@ -141,7 +143,7 @@ final class SingleClickReadsNameTheirVisitTest extends TestCase
     ];
 
     /** How many reads ANY_VISIT holds. Lower it when one goes. */
-    private const CEILING = 15;
+    private const CEILING = 16;
 
     /**
      * A table reference: after FROM, a JOIN or a comma; its name, and its
