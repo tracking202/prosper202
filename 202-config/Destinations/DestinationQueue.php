@@ -246,7 +246,13 @@ final class DestinationQueue
                 if ($status === 'pending' && $attempts >= NotificationOutbox::MAX_ATTEMPTS) {
                     $status = 'failed';
                 }
-                $this->finish($after, $status, $result?->status, $result?->reason ?? '', $result?->summary, $now);
+                $summary = $result?->summary;
+                if ($status === 'sent' && is_array($destination) && $destination['adapter'] instanceof OpenAiAdsDestination) {
+                    // Keep the pixel that actually received the event, even
+                    // if the destination is edited before another row runs.
+                    $summary = ($summary ?? []) + ['pixel_id' => $destination['settings']['pixel_id']];
+                }
+                $this->finish($after, $status, $result?->status, $result?->reason ?? '', $summary, $now);
                 $out[$status === 'pending' ? 'retrying' : $status]++;
             }
         }
