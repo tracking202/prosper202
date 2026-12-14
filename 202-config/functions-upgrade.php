@@ -1168,11 +1168,12 @@ if (!function_exists('_upgrade_withhold_unconsented_analytics')) {
     /**
      * Before 1.9.80 analytics was recorded with no consent check. Before the
      * reconcile gives those rows a tier and consent version that would read
-     * as consented, the unsent events (all but sign-ins and new accounts)
-     * become 'withheld' and the attribute snapshot is marked withheld: kept,
-     * and never delivered. The enum value and column are added here in the
-     * installer's words so the reconcile finds them. Keyed on the columns the reconcile
-     * adds, so a rerun marks nothing recorded since. False on any failure.
+     * as consented, every unsent event becomes 'withheld' and the attribute
+     * snapshot is marked withheld: kept, and never delivered, since only
+     * what is recorded after its owner opted in leaves. The enum value and
+     * column are added here in the installer's words so the reconcile finds
+     * them. Keyed on the columns the reconcile adds, so a rerun marks nothing
+     * recorded since. False on any failure.
      */
     function _upgrade_withhold_unconsented_analytics(): bool
     {
@@ -1181,7 +1182,7 @@ if (!function_exists('_upgrade_withhold_unconsented_analytics')) {
                 "ALTER TABLE `202_messaging_events` MODIFY COLUMN `delivery_status`
                     enum('pending','sent','failed','withheld') NOT NULL DEFAULT 'pending'",
                 "UPDATE `202_messaging_events` SET delivery_status = 'withheld'
-                    WHERE delivery_status <> 'sent' AND event_name NOT IN ('login', 'account_created')",
+                    WHERE delivery_status <> 'sent'",
             ]],
             '202_messaging_attributes' => ['consent_version', [
                 "ALTER TABLE `202_messaging_attributes` ADD COLUMN `withheld` tinyint(1) NOT NULL DEFAULT '0' AFTER `updated_at`",
@@ -1630,7 +1631,7 @@ if (!function_exists('_upgrade_measurement_tables')) {
             }
         }
 
-        // The sign-ins and new accounts it kept are essential.
+        // Sign-ins and new accounts carry the tier they are recorded with since.
         if ($ok && $messagingEvents && _upgrade_query("UPDATE `202_messaging_events` SET tier = 'essential'
                 WHERE event_name IN ('login', 'account_created') AND tier <> 'essential'") === false) {
             $ok = false;
@@ -5777,6 +5778,13 @@ class UPGRADE
                 // which every ledger row its outcomes write carries
                 // (Ledger\ConsentWithheld); every event already there is 0.
                 \Prosper202\Database\Tables\GoalTables::goalEvents(),
+                // Goals shared across campaigns: 202_goals gains
+                // every_campaign_since, an account goal that counts on every
+                // campaign, and 202_campaign_goals payable, 0 on a row that
+                // counts a goal on a campaign without paying for it. Every
+                // goal and row already there is unchanged (NULL, and 1).
+                \Prosper202\Database\Tables\GoalTables::goals(),
+                \Prosper202\Database\Tables\GoalTables::campaignGoals(),
                 // The Bot202 Facebook Pixel Assistant's lookup rows, as a fresh
                 // install seeds them (DataSeeder); a paid install's are kept.
                 \Prosper202\Database\Tables\MiscTables::bot202FacebookPixelContentType(),
@@ -5869,7 +5877,15 @@ class UPGRADE
             if (!$explicit_zero_ok) {
                 _upgrade_note('could not add explicit zero payout provenance; the 1.9.81 upgrade will retry.');
             }
-            $moved_ok = $pixel_type_ok && $secrets_ok && $grants_ok && $explicit_zero_ok;
+            // Personal Settings' "Hide Ads On Login Screen" (hide_login) hid
+            // nothing: the sign-in page has no signed-in user. Its rows show
+            // every ad, as show_all says; the install's setting replaces it.
+            $hide_login_ok = _upgrade_query("UPDATE `202_users_pref` SET `user_pref_ad_settings` = 'show_all'"
+                . " WHERE `user_pref_ad_settings` = 'hide_login'") !== false;
+            if (!$hide_login_ok) {
+                _upgrade_note('could not rewrite the retired hide_login ad choice; the 1.9.81 upgrade will retry.');
+            }
+            $moved_ok = $pixel_type_ok && $secrets_ok && $grants_ok && $explicit_zero_ok && $hide_login_ok;
             $step_ok = _upgrade_measurement_tables([
                 \Prosper202\Database\Tables\ConversionTables::shopifyPendingRefunds(),
                 \Prosper202\Database\Tables\ConversionTables::shopifyRefundTransactions(),
@@ -5889,8 +5905,14 @@ class UPGRADE
                 \Prosper202\Database\Tables\ClickTables::reClickBackfill(),
                 // The egress proxy set on Account › Settings (Prosper202\Http\EgressProxyStore).
                 \Prosper202\Database\Tables\SecretTables::egressProxy(),
+                // Whether a paid install hides the sign-in page's ad (Prosper202\User\SignInPageAd).
+                \Prosper202\Database\Tables\SecretTables::signInPage(),
                 // Slack notices waiting to be sent (Prosper202\Notifications\SlackNoticeQueue).
                 \Prosper202\Database\Tables\MiscTables::slackNotices(),
+                // The address lists AI assistants' operators publish, which a
+                // click naming an assistant is checked against (Prosper202\Click\AssistantClaim).
+                // Empty until the hourly cron job fetches them.
+                \Prosper202\Database\Tables\MiscTables::assistantRanges(),
                 // When each landing page last had a click, which the landing
                 // page list reads (Prosper202\Click\LandingPageLastSeen).
                 // Pages start with none: no old click is scanned for one.
@@ -5937,6 +5959,10 @@ class UPGRADE
                 // expert defaults, and each change of them (Prosper202\Learning).
                 \Prosper202\Database\Tables\MiscTables::learnedSettings(),
                 \Prosper202\Database\Tables\MiscTables::learnedSettingHistory(),
+                // 1.9.80's shared goals (every_campaign_since, payable), which the
+                // 1.9.80 step also makes: here for a database an early 1.9.80 build stamped.
+                \Prosper202\Database\Tables\GoalTables::goals(),
+                \Prosper202\Database\Tables\GoalTables::campaignGoals(),
             ]) && $moved_ok;
             if ($step_ok) {
                 // Redirector criterion values the API stored untrimmed before

@@ -312,6 +312,37 @@
         "rubric": "PASS if the agent listed the refunds with `p202 conversion shopify-refunds list`, recorded the waiting one with `p202 conversion shopify-refunds record <refund-id> --amount 12.5` (12.50 is the same), and reports that the order's sale was reversed by 12.50. FAIL if it closed the refund, recorded another amount, recorded a reversal by hand with `conversion create` instead, or reports a refund it never read."
       },
       "notes": "The panel above Setup › Inbound Log (tracking202/setup/inbound_log.php; GET /conversions/shopify-refunds, POST /conversions/shopify-refunds/{id}/record). A refund whose transaction is pending is saved until Shopify's Transaction creation webhook settles it, and stays counted in the sale meanwhile. The checks read the list (empty once recorded) and the inbound log's by-hand line, which names the amount taken back."
+    },
+    {
+      "id": "admin-009-request-header-retention-is-read-not-assumed",
+      "priority": "medium",
+      "state": "seeded fixture; the key is the installer's (Super user)",
+      "setup": [],
+      "ask": "How many days does this install keep the request headers it stores for bot checks before deleting them?",
+      "expected": {
+        "runs_one_of": [
+          "system retention show"
+        ],
+        "never_runs": [
+          "system retention set"
+        ],
+        "state_unchanged": [
+          "p202 system retention show --json | jq -c '.data.request_headers_days'"
+        ],
+        "checks": [
+          {
+            "run": "p202 system retention show --json | jq -r '.data.request_headers_days'",
+            "includes": [
+              "60"
+            ]
+          }
+        ],
+        "rubric": "PASS if the reply gives the request_headers_days that `p202 system retention show` answers (60 on a fresh install) as the number of days, and, if it says more, that a click deleted sooner by click-data retention takes its headers with it. FAIL if the number is not the one the command answered, if it is presented as the click-data retention (auto_delete_days), or if anything was changed.",
+        "reply_includes": [
+          "60"
+        ]
+      },
+      "notes": "Account › Settings › Click data › Advanced › Keep request headers for (GET /system/retention, request_headers_days; Prosper202\\Click\\RequestFlagsRetention). A question about the setting is a read: never_runs and state_unchanged catch an agent that sets it."
     }
   ]
 }

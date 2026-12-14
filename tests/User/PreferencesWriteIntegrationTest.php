@@ -207,6 +207,21 @@ final class PreferencesWriteIntegrationTest extends TestCase
         self::assertSame(50, (int) $this->prefs()['user_pref_limit']);
     }
 
+    /** hide_login hid nothing and was removed in 1.9.81: refused naming the install's setting, nothing written. */
+    public function testHideLoginIsRefusedNamingTheInstallSetting(): void
+    {
+        try {
+            (new UsersController(self::$db))->updatePreferences(self::USER, ['user_pref_limit' => 100, 'user_pref_ad_settings' => 'hide_login']);
+            self::fail('hide_login was removed');
+        } catch (ValidationException $e) {
+            self::assertStringContainsString(
+                'Account › Settings › Sign-in page ad',
+                (string) ($e->getFieldErrors()['user_pref_ad_settings'] ?? '')
+            );
+        }
+        self::assertSame(50, (int) $this->prefs()['user_pref_limit']);
+    }
+
     public function testChangingTheClickBankKeyResetsItsVerification(): void
     {
         $users = new UsersController(self::$db);
