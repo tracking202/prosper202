@@ -356,6 +356,11 @@ clicks_per_day` ranks by the per-day rate). The window defaults to `--days 90` (
 refused: it starts at the account's midnight, which the CLI cannot see); `meta.before` and
 `meta.after` give each side's exact `time_from`/`time_to` (inclusive unix seconds) and `days`. The two
 sides usually differ in length, so judge movement by the `_per_day` columns, not the totals.
+A sale is counted on its click's day, so a side that ends in the last 30 days may still be collecting
+sales (`meta.before.sales_still_coming`, `meta.after.sales_still_coming`; `meta.note` when the after
+side is one): its conversions and revenue read low until they arrive. Do not report a fall in recent
+conversions or revenue from this command alone; compare clicks, or use `p202 report late-sales` for
+each day's expected final count.
 
 ### Create a user with a known password
 
@@ -1082,7 +1087,9 @@ p202 report bids      --aff-campaign-id ID [-p period] [--order-value N] [--mode
                        [--gross-margin-pct N] [--monthly-churn-pct N] [--keep-profit-pct N] ...
                        [--current-cpc N] [filters...] [--json]
                        # target and most CPC/CPA/CPM from lifetime value; inputs.*.source says
-                       # override, saved, measured, payout or default
+                       # override, saved, measured, payout or default. Measured rates are cautious:
+                       # conv rate at its 20th percentile, churn at its 80th; verdict too_few_sales
+                       # under 10 sales; platforms only as saved (none assumed)
 p202 campaign economics get|set <campaign_id> [figure flags] [--platform name,ctr[,converts]] [--clear figures]
 p202 report breakeven  --aff-campaign-id ID [-b dimension] [--max-cpc N]
                        [-l limit] [-o offset] [-p period] [filters...] [--json]
@@ -1241,7 +1248,7 @@ p202 ltv breakdown     [-b campaign|ppc_account|landing_page|product] [--cf F]..
 p202 ltv predict       [-b dimension] [--cf F]... [--json]
 p202 ltv cohorts       [--months 1-24] [--json]
 p202 ltv curves        [-b cohort|ppc_network|ppc_account|campaign] [--months 2-60] [--gross-margin-pct N]
-                       [--discount-rate-pct N] [-l N] [-o N] [--json]   # retention and LTV with ranges; reports:read
+                       [--discount-rate-pct N] [-l N] [-o N] [--json]   # retention and LTV with ranges (revenue unless a margin is given); reports:read
 p202 ltv products      [-l 1-500] [-o N] [--json]
 p202 ltv mrr | subscriptions [--status S] | companies | abm [--company NAME] [--json]
 p202 ltv engagement    <customer-id> [--days N] [--json]

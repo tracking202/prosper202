@@ -51,7 +51,7 @@ var reviewPlanCmd = &cobra.Command{
 	Short:   "Review plans: scheduled report checks with action points",
 	Long: "A review plan names the checks to run (wasted spend, pacing, hours of the day …), how often,\n" +
 		"and the target a row is judged against. Due checks run every hour; each run is kept with the\n" +
-		"rows it flagged to cut or scale.\n\n" +
+		"rows it flagged to cut or scale and those to watch: past a point, but not yet past chance.\n\n" +
 		"  p202 review-plan suggest --target 40 --from-data            # a plan from your last 30 days\n" +
 		"  p202 review-plan suggest --target 40 --from-data --save --name \"Monday review\"\n" +
 		"  p202 review-plan create --name \"Weekly\" --target-mode cpa --target 40 --check wasted_spend:weekly\n" +
@@ -553,7 +553,8 @@ var reviewPlanRunCmd = &cobra.Command{
 	Short: "Run a plan now",
 	Long: "Runs the checks on the account's own data now, records each run beside the scheduled ones\n" +
 		"and answers them: the window read, the status (flagged, clear, failed or due) and the rows\n" +
-		"flagged to cut or scale. The schedule is left as it was.",
+		"to cut or scale, each with how often a row on target would look as far off, and the rows to\n" +
+		"watch. The schedule is left as it was.",
 	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		id, err := reviewPlanID(args[0])

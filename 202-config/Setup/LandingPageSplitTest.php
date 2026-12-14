@@ -172,6 +172,31 @@ final class LandingPageSplitTest
     }
 
     /**
+     * When the page's variants or their weights were last set (a Unix
+     * time), the user's page only; null when it has no test.
+     */
+    public function variantsSetAt(int $userId, int $landingPageId): ?int
+    {
+        $stmt = $this->conn->prepareRead(
+            'SELECT st.split_updated_at
+               FROM ' . TableRegistry::LANDING_PAGE_SPLIT_TESTS . ' AS st
+               JOIN 202_landing_pages AS lp ON lp.landing_page_id = st.landing_page_id AND lp.user_id = st.user_id
+              WHERE st.landing_page_id = ? AND st.user_id = ?
+              LIMIT 1'
+        );
+        $this->conn->bind($stmt, 'ii', [$landingPageId, $userId]);
+        $row = $this->conn->fetchOne($stmt);
+        if ($row === null) {
+            return null;
+        }
+        if (!is_numeric($row['split_updated_at'])) {
+            throw new UnexpectedValueException('The split test\'s change time is not a number');
+        }
+
+        return (int) $row['split_updated_at'];
+    }
+
+    /**
      * What the landing page script runs for a page by its public id (lpip):
      * the variants a visitor can be shown, with their weights, and whether
      * the variant replaces a C4 the visit has. Null when the page has no test
@@ -281,7 +306,11 @@ final class LandingPageSplitTest
      * Store the page's test, for a page of the user's only: the row is
      * selected from 202_landing_pages under the user's id, so another
      * account's page id writes nothing. No test (the defaults) creates no
-     * row, and turns off a row that is there.
+     * row, and turns off a row that is there. split_updated_at is when the
+     * variants or their weights last changed (variantsSetAt()): a save
+     * that leaves them as they were (turning the test off or on, C4
+     * replacement) keeps it, and each assignment reads the stored variants
+     * before the statement replaces them, so it comes first.
      *
      * @param Test $test
      */
@@ -297,10 +326,11 @@ final class LandingPageSplitTest
         if ($test === self::defaults()) {
             $stmt = $this->conn->prepareWrite(
                 'UPDATE ' . TableRegistry::LANDING_PAGE_SPLIT_TESTS . '
-                    SET split_status = 0, split_overwrite_c4 = 0, split_variants = ?, split_updated_at = ?
+                    SET split_updated_at = IF(split_variants <=> ?, split_updated_at, ?),
+                        split_status = 0, split_overwrite_c4 = 0, split_variants = ?
                   WHERE landing_page_id = ? AND user_id = ?'
             );
-            $this->conn->bind($stmt, 'siii', [$variants, time(), $landingPageId, $userId]);
+            $this->conn->bind($stmt, 'sisii', [$variants, time(), $variants, $landingPageId, $userId]);
             $this->conn->executeUpdate($stmt);
 
             return;
@@ -312,11 +342,12 @@ final class LandingPageSplitTest
                FROM 202_landing_pages AS lp
               WHERE lp.landing_page_id = ? AND lp.user_id = ?
              ON DUPLICATE KEY UPDATE
+                    split_updated_at = IF(split_variants <=> VALUES(split_variants),
+                        split_updated_at, VALUES(split_updated_at)),
                     user_id = VALUES(user_id),
                     split_status = VALUES(split_status),
                     split_overwrite_c4 = VALUES(split_overwrite_c4),
-                    split_variants = VALUES(split_variants),
-                    split_updated_at = VALUES(split_updated_at)'
+                    split_variants = VALUES(split_variants)'
         );
         $this->conn->bind($stmt, 'iisiii', [$status, $overwrite, $variants, time(), $landingPageId, $userId]);
         $this->conn->executeUpdate($stmt);

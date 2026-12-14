@@ -137,6 +137,16 @@ final class LateSalesIntegrationTest extends TestCase
     private static function seed(): void
     {
         self::$now = time();
+        // Today's clicks are an hour old and yesterday's run 100 seconds from
+        // this time a day earlier, so near the account's midnight either set
+        // lands on the wrong day: read at the last noon instead.
+        $local = (new \DateTimeImmutable('@' . self::$now))->setTimezone(new \DateTimeZone(self::ZONE));
+        $sinceMidnight = self::$now - $local->setTime(0, 0)->getTimestamp();
+        if ($sinceMidnight < 2 * 3600) {
+            self::$now -= $sinceMidnight + 12 * 3600;
+        } elseif ($sinceMidnight > 22 * 3600) {
+            self::$now -= $sinceMidnight - 12 * 3600;
+        }
         $day = 86400;
         foreach ([self::USER => self::ZONE, self::OTHER => 'UTC'] as $u => $zone) {
             self::q("INSERT INTO 202_users SET user_id = $u, user_name = 'ls$u', user_pass = '', user_email = 'ls$u@example.com',"

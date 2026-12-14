@@ -364,6 +364,31 @@ again from Setup (they now carry the token), give them to your networks,
 then choose `token`. An account made after 1.9.80 starts at `token`. Choose
 `signed` only once every sender signs and no pixel is in use.
 
+**From 1.9.81, an account still on the original `off` setting from the
+1.9.80 upgrade is due to require the token in 30 days.** The upgrade dates
+only accounts with no credential history. Accounts at `off` with issued
+credentials stay there because 1.9.80 did not track whether their owners
+chose that mode. The date is `token_required_from` in the answers below.
+Until then, Home and Account › API Integrations show the date, how many
+postbacks and pixels came without the token in the last 7 days, and who
+sent them.
+On that date the switch takes effect if the Inbound Log covers the last 7
+days and every postback and pixel in that window had a verified token or
+signature. A missing, invalid or unread credential keeps the account at
+`off`. Home shows the hold, and the next check is at least an hour later.
+The switch also waits if retention or the Inbound Log's per-minute limit
+may have left gaps in that week. If a switch was already scheduled when
+retention tracking became available, it waits until that tracking covers the
+full window. You can require the token yourself once your senders carry it. Once
+it takes effect the account is in `token` mode for good (requests refused
+afterwards do not undo it), `token_required_from` becomes the moment it did,
+a request with neither the token nor a signature is refused, and its Inbound
+Log entry says the token has been required since then. A refused request is kept in the Inbound Log
+and can still be recorded from there once you have checked it. Choosing a mode
+yourself, before or after the date, ends the switch: choose `off` (Not
+required) to keep accepting postbacks and pixels without the token, and the
+upgrade never sets a date for it again.
+
 Both credentials are stored encrypted (AES-256-GCM, under a key kept in the
 database's deployment secrets). The token is shown on Setup › Postback /
 Pixel; both are shown on Account › API Integrations › Postback
@@ -398,6 +423,10 @@ still decided by the mode, and `off` accepts both. Opening Account › API
 Integrations, Setup › Postback / Pixel, `GET` or `PUT`
 `/conversions/postback-auth`, or a rotation replaces it with a new one, and the answer says so (`recovered`):
 the old ones stopped working, so copy your URLs again.
+
+`token_required_from` (Unix seconds, or null) is that switch: while `mode`
+is still `off`, when it is due (held if it has passed); under `token`, when it
+took effect; null once a mode has been chosen.
 
 A rotation makes a new token or signing secret; the old one keeps working
 for `grace_hours` (`previous_token_valid_until`,
