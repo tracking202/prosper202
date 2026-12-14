@@ -48,13 +48,35 @@ func targetError(op, message string) error {
 // verifyTarget reads the principal afresh even within one batch. Return
 // the server's own fingerprint for a second comparison at write time.
 func (c *Client) verifyTarget(h *http.Client) (string, error) {
+	_, id, err := c.endpoint(h, true)
+	return id, err
+}
+
+func (c *Client) ProfileAddress() (string, string) { return c.profileName, c.rootURL }
+
+// BindSyncEndpoint runs once on each new client, before list reads or
+// manifest lookup. Both ends must support account identity. Only the
+// destination is approved for writes, and each write still checks afresh.
+func (c *Client) BindSyncEndpoint(destination bool) (string, error) {
+	c.http.CheckRedirect = func(*http.Request, []*http.Request) error {
+		return errors.New("task-bound sync cannot follow redirects")
+	}
+	pin, id, err := c.endpoint(c.http, destination)
+	if err != nil {
+		return "", err
+	}
+	c.syncIdentity = id
+	return pin, nil
+}
+
+func (c *Client) endpoint(h *http.Client, destination bool) (string, string, error) {
 	if taskTarget == "" {
-		return "", targetError("task_target_required", "no approved installation and account. Compare whoami across connections, choose the intended URL and user_id and keep that task_target for every write (--task-target or MCP task_target). Resolve the site separately")
+		return "", "", targetError("task_target_required", "no approved installation and account. Compare whoami across connections, choose the intended URL and user_id and keep that task_target for every write (--task-target or MCP task_target). Resolve the site separately")
 	}
 	b, err := c.doWith(h, http.MethodGet, "capabilities", nil, nil, map[string]string{"Cache-Control": "no-cache"}, maxResponseSize, true)
 	var apiErr *APIError
 	if err != nil && !(errors.As(err, &apiErr) && apiErr.Status == http.StatusNotFound) {
-		return "", err
+		return "", "", err
 	}
 	var r struct {
 		Data struct {
@@ -65,10 +87,10 @@ func (c *Client) verifyTarget(h *http.Client) (string, error) {
 		} `json:"data"`
 	}
 	if err != nil || json.Unmarshal(b, &r) != nil || c.TaskTarget(r.Data.Principal.ID, r.Data.Principal.User) == "" {
-		return "", targetError("task_target_unsupported", "this installation does not report a valid task target. Check the installation URL and upgrade Prosper202 before using agent writes")
+		return "", "", targetError("task_target_unsupported", "this installation does not report a valid task target. Check the installation URL and upgrade Prosper202 before using agent writes")
 	}
-	if c.TaskTarget(r.Data.Principal.ID, r.Data.Principal.User) != taskTarget {
-		return "", targetError("task_target_mismatch", "the installation or account differs from the approved plan. Restore its profile or reconnect to its URL and account, then compare whoami. Do not replace the plan's task_target")
+	if destination && c.TaskTarget(r.Data.Principal.ID, r.Data.Principal.User) != taskTarget {
+		return "", "", targetError("task_target_mismatch", "the installation or account differs from the approved plan. Restore its profile or reconnect to its URL and account, then compare whoami. Do not replace the plan's task_target")
 	}
-	return r.Data.Principal.ID, nil
+	return c.TaskTarget(r.Data.Principal.ID, r.Data.Principal.User), r.Data.Principal.ID, nil
 }

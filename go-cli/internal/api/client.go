@@ -63,9 +63,11 @@ func StagedMode() bool {
 }
 
 type Client struct {
-	rootURL string
-	apiKey  string
-	http    *http.Client
+	rootURL      string
+	profileName  string
+	syncIdentity string
+	apiKey       string
+	http         *http.Client
 
 	// mu guards every field below it. A Client is shared across goroutines
 	// (cmd/crud.go fans bulk tracker-URL fetches over a worker pool with one
@@ -339,6 +341,8 @@ func HintFor(err error) string {
 			return "Nothing was deleted. Point each text ad named above at another advanced page (`p202 text-ad update <id> --landing-page-id <page_id>`) " +
 				"or make it a campaign's (`--text-ad-type 0 --aff-campaign-id <id>`), and move each tracker named above (`p202 tracker update <id> --landing-page-id <page_id>`) " +
 				"or delete it (`p202 tracker delete <id>`, which stops its link); then delete the page again. `p202 tracker list --landing-page-id <id>` lists the page's trackers."
+		case IsTargetRefusal(err):
+			return "Restore the approved profile or reconnect to the original installation and account. Check whoami before retrying."
 		case apiErr.Status == 409:
 			return "A matching record already exists. Run the matching `... list` to find it, then `... update` it instead of creating."
 		case (apiErr.Status == 400 || apiErr.Status == 422) && strings.Contains(strings.ToLower(apiErr.Message), "staged is not supported"):
@@ -404,14 +408,16 @@ func HintFor(err error) string {
 }
 
 func NewFromConfig() (*Client, error) {
-	profile, _, err := config.LoadProfileWithName("")
+	profile, name, err := config.LoadProfileWithName("")
 	if err != nil {
 		return nil, err
 	}
 	if err := profile.Validate(); err != nil {
 		return nil, err
 	}
-	return newClient(profile.URL, profile.APIKey), nil
+	c := newClient(profile.URL, profile.APIKey)
+	c.profileName = name
+	return c, nil
 }
 
 func NewFromProfile(name string) (*Client, error) {
@@ -901,6 +907,9 @@ func (c *Client) doWith(httpClient *http.Client, method, path string, params map
 		req.Header.Set(name, value)
 	}
 
+	if !changes && c.syncIdentity != "" {
+		req.Header.Set("X-P202-Task-Target", c.syncIdentity)
+	}
 	if changes && targetRequired {
 		if appRoute {
 			return nil, targetError("task_target_unavailable", "public app tokens cannot verify the selected account. Use the authenticated API for agent writes")

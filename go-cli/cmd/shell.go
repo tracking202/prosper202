@@ -500,7 +500,7 @@ func executeShellCommandWith(line string, forceJSON bool) ([]byte, error) {
 	// it would only propose. PersistentPreRunE reads this variable on every
 	// Execute(), so it has to be restored like the others.
 	savedStaged := stagedWrites
-	savedTarget, outer := taskTarget, sessionTarget
+	savedTarget, outer, savedMCP := taskTarget, sessionTarget, mcpToolRun
 	if savedTarget != "" {
 		sessionTarget = savedTarget
 	}
@@ -557,7 +557,7 @@ func executeShellCommandWith(line string, forceJSON bool) ([]byte, error) {
 	groupName = savedGroup
 	stagedWrites = savedStaged
 	api.SetStagedMode(savedStaged)
-	taskTarget, sessionTarget = savedTarget, outer
+	taskTarget, sessionTarget, mcpToolRun = savedTarget, outer, savedMCP
 	_ = configureTaskTarget()
 	configpkg.SetActiveOverride(sessionOverride)
 

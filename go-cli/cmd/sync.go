@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"crypto/sha1"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -110,16 +111,11 @@ var syncStatusCmd = &cobra.Command{
 			return nil
 		}
 
-		manifest, err := syncstate.LoadManifest(fromProfile, toProfile)
+		sourceClient, targetClient, fromKey, toKey, err := syncEndpoints(fromProfile, toProfile)
 		if err != nil {
 			return err
 		}
-
-		sourceClient, err := api.NewFromProfile(fromProfile)
-		if err != nil {
-			return err
-		}
-		targetClient, err := api.NewFromProfile(toProfile)
+		manifest, err := syncstate.LoadManifest(fromKey, toKey)
 		if err != nil {
 			return err
 		}
@@ -194,7 +190,15 @@ var syncHistoryCmd = &cobra.Command{
 			return nil
 		}
 
-		manifest, err := syncstate.LoadManifest(fromProfile, toProfile)
+		fromKey, toKey := fromProfile, toProfile
+		if _, bound := api.TaskBinding(); bound {
+			_, _, a, b, err := syncEndpoints(fromProfile, toProfile)
+			if err != nil {
+				return err
+			}
+			fromKey, toKey = a, b
+		}
+		manifest, err := syncstate.LoadManifest(fromKey, toKey)
 		if err != nil {
 			return err
 		}
@@ -254,6 +258,10 @@ func executeSync(entityArg, fromProfile, toProfile string, opts syncOptions) err
 		return err
 	}
 
+	sourceClient, targetClient, fromKey, toKey, err := syncEndpoints(fromProfile, toProfile)
+	if err != nil {
+		return err
+	}
 	var releaseLock func()
 	if !opts.DryRun {
 		releaseLock, err = syncstate.AcquireLock(fromProfile, toProfile)
@@ -266,14 +274,14 @@ func executeSync(entityArg, fromProfile, toProfile string, opts syncOptions) err
 
 	var manifest *syncstate.Manifest
 	if opts.Incremental || !opts.DryRun {
-		manifest, err = syncstate.LoadManifest(fromProfile, toProfile)
+		manifest, err = syncstate.LoadManifest(fromKey, toKey)
 		if err != nil {
 			done(false, err.Error())
 			return err
 		}
 	}
 
-	runOutput, err := runSyncProfiles(entities, fromProfile, toProfile, opts, manifest)
+	runOutput, err := runSyncProfiles(entities, sourceClient, targetClient, opts, manifest)
 	if err != nil {
 		done(false, err.Error())
 		return err
@@ -324,16 +332,35 @@ func executeSync(entityArg, fromProfile, toProfile string, opts syncOptions) err
 	return nil
 }
 
-func runSyncProfiles(entities []string, fromProfile, toProfile string, opts syncOptions, manifest *syncstate.Manifest) (*syncRunOutput, error) {
-	sourceClient, err := api.NewFromProfile(fromProfile)
+// A profile name is mutable. Use one client snapshot for discovery and
+// transfer, and isolate incremental IDs from legacy or repointed profiles.
+func syncEndpoints(from, to string) (*api.Client, *api.Client, string, string, error) {
+	src, err := api.NewFromProfile(from)
 	if err != nil {
-		return nil, err
+		return nil, nil, "", "", err
 	}
-	targetClient, err := api.NewFromProfile(toProfile)
+	dst, err := api.NewFromProfile(to)
 	if err != nil {
-		return nil, err
+		return nil, nil, "", "", err
 	}
+	if _, bound := api.TaskBinding(); !bound {
+		return src, dst, from, to, nil
+	}
+	target, err := dst.BindSyncEndpoint(true)
+	if err != nil {
+		return nil, nil, "", "", err
+	}
+	source, err := src.BindSyncEndpoint(false)
+	if err != nil {
+		return nil, nil, "", "", err
+	}
+	key := func(profile, id string) string {
+		return fmt.Sprintf("pinned_%x", sha256.Sum256([]byte(profile+"\x00"+id)))
+	}
+	return src, dst, key(from, source), key(to, target), nil
+}
 
+func runSyncProfiles(entities []string, sourceClient, targetClient *api.Client, opts syncOptions, manifest *syncstate.Manifest) (*syncRunOutput, error) {
 	sourceData, err := fetchPortableEntityData(sourceClient)
 	if err != nil {
 		return nil, fmt.Errorf("fetch source profile data: %w", err)

@@ -210,3 +210,98 @@ func TestTaskTargetDirectSyncAndExecChildren(t *testing.T) {
 		t.Fatalf("jobs %d, writes %d", jobs.Load(), writes.Load())
 	}
 }
+
+func TestTaskTargetSyncScopesIncrementalIDsAndChecksEqualReads(t *testing.T) {
+	home := t.TempDir()
+	setTestHome(t, home)
+	t.Cleanup(resetCommandState)
+	var changed atomic.Bool
+	var writes atomic.Int32
+	install := func(source bool) *httptest.Server {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			id := fixtureTargetID
+			if !source && changed.Load() {
+				id = strings.Repeat("c", 64)
+			}
+			switch r.URL.Path {
+			case "/api/versions":
+				fmt.Fprint(w, `{"data":{"preferred":"v3","supported":["v3"]}}`)
+			case "/api/v3/capabilities":
+				fmt.Fprintf(w, `{"data":{"principal":{"user_id":1,"target_id":"%s"}}}`, id)
+			case "/api/v3/aff-networks":
+				if r.Header.Get("X-P202-Task-Target") != id {
+					t.Error("unbound read or write")
+				}
+				if r.Method == "POST" {
+					writes.Add(1)
+					fmt.Fprint(w, `{"data":{"aff_network_id":7,"aff_network_name":"Fresh"}}`)
+				} else if source {
+					name := "Shared"
+					if changed.Load() {
+						name = "Fresh"
+					}
+					fmt.Fprintf(w, `{"data":[{"aff_network_id":1,"aff_network_name":"%s"}],"pagination":{"total":1,"limit":50,"offset":0}}`, name)
+				} else {
+					name := "Shared"
+					if changed.Load() {
+						name = "Unrelated"
+					}
+					fmt.Fprintf(w, `{"data":[{"aff_network_id":9,"aff_network_name":"%s"}],"pagination":{"total":1,"limit":50,"offset":0}}`, name)
+				}
+			default:
+				if r.Method != "GET" {
+					t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
+				}
+				fmt.Fprint(w, `{"data":[],"pagination":{"total":0,"limit":50,"offset":0}}`)
+			}
+		}))
+		t.Cleanup(srv.Close)
+		return srv
+	}
+	src, dst := install(true), install(false)
+	writeTestConfigWithProfiles(t, home, "source", map[string]map[string]interface{}{
+		"source": {"url": src.URL, "api_key": "source-key-123456"},
+		"target": {"url": dst.URL, "api_key": "target-key-123456"},
+	})
+	runSync := func(pin string, args ...string) error {
+		target := fmt.Sprintf("v1.1.%x", sha256.Sum256([]byte(dst.URL+"\x00"+pin)))
+		args = append(args, "--from", "source", "--to", "target", "--task-target", target)
+		_, _, err := executeCommand(args...)
+		return err
+	}
+	if err := runSync(strings.Repeat("c", 64), "sync", "aff-networks"); err == nil {
+		t.Fatal("approved wrong equal destination")
+	}
+	if err := runSync(fixtureTargetID, "sync", "aff-networks"); err != nil {
+		t.Fatal(err)
+	}
+	changed.Store(true)
+	if err := runSync(strings.Repeat("c", 64), "re-sync", "--force-update"); err != nil {
+		t.Fatal(err)
+	}
+	if writes.Load() != 1 {
+		t.Fatalf("writes %d", writes.Load())
+	}
+}
+
+func TestTaskTargetMCPInShellRestoresHumanMode(t *testing.T) {
+	home := t.TempDir()
+	setTestHome(t, home)
+	resetCommandState()
+	t.Cleanup(resetCommandState)
+	fake := &mcpFakeInstall{}
+	srv := fake.server(t)
+	writeTestConfig(t, home, srv.URL, "key-123456789")
+	if _, err := executeShellCommand("mcp tools"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := executeShellCommand("category create --aff-network-name Ordinary"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := executeShellCommand(`mcp call category_create --input '{"aff_network_name":"Bound"}'`); err == nil {
+		t.Fatal("MCP request succeeded without a target")
+	}
+	if _, err := executeShellCommand("category create --aff-network-name Again"); err != nil {
+		t.Fatal(err)
+	}
+}

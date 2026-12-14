@@ -1750,3 +1750,5 @@ goal outcomes, and `p202 goal reevaluate ID --subject-type purlink --json`
 to preview them. Add `--apply` to apply and pass each `next_after` as
 `--after` until it is null. Ordinary click and PurLink subjects are separate
 streams; re-evaluate each type independently when both need updating.
+
+Bound sync checks both profiles before comparing records. It keeps incremental IDs and history separate for each source and destination installation and account. If either profile moves, review a fresh dry run. The first bound sync will match records by name even when an older unbound manifest exists.
