@@ -48,7 +48,8 @@ var rootCmd = &cobra.Command{
 		activeCommandPath = cmd.CommandPath()
 		configpkg.SetActiveOverride(profileName)
 		api.SetStagedMode(stagedWrites)
-		if cmd == mcpCmd || cmd.Parent() == mcpCmd {
+		// install and uninstall are run by a person, and answer like any command.
+		if cmd == mcpCmd || (cmd.Parent() == mcpCmd && cmd.Name() != "install" && cmd.Name() != "uninstall") {
 			mcpToolRun = true
 		}
 		if err := configureTaskTarget(); err != nil {
