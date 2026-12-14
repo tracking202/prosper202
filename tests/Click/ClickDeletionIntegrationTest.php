@@ -19,6 +19,8 @@ use Prosper202\Click\MysqlClickRepository;
 use Prosper202\Click\RequestHeaderFlags;
 use Prosper202\Click\RotatorRoute;
 use Prosper202\Conversion\Ledger\MatchMethod;
+use Prosper202\Conversion\Ledger\MysqlConversionLedger;
+use Prosper202\Conversion\Ledger\SupersededReason;
 use Prosper202\Conversion\MysqlConversionRepository;
 use Prosper202\Database\Connection;
 use Prosper202\Database\SchemaInstaller;
@@ -370,6 +372,78 @@ final class ClickDeletionIntegrationTest extends TestCase
             'https://network.test/update?kind=retraction&value=0.00',
             'https://network.test/update?kind=retraction&value=0.00',
         ] : ['https://network.test/reached'], $calls);
+    }
+
+    public static function replacementDeliveryCases(): iterable
+    {
+        yield 'no correction URL' => [false, false, false];
+        yield 'correction waiting to send' => [true, false, false];
+        yield 'correction sent' => [true, true, false];
+        yield 'earlier retraction already stands' => [true, false, true];
+    }
+
+    /** @dataProvider replacementDeliveryCases */
+    public function testDeletionRetractsEachDistinctOutcomeAtTheSameDestination(
+        bool $withCorrectionUrl,
+        bool $correctionSent,
+        bool $alreadyRetracted
+    ): void {
+        self::click(100, 7);
+        $original = (int) self::record(100, 'original')['convId'];
+        $replacement = (int) self::record(100, 'replacement')['convId'];
+        $independent = (int) self::record(100, 'independent')['convId'];
+        self::fixture("UPDATE 202_conversion_logs SET source = 'goal' WHERE conv_id IN ($original, $replacement)");
+        self::fixture("INSERT IGNORE INTO 202_ppc_accounts SET ppc_account_id = 88110, user_id = 1");
+        self::fixture("INSERT IGNORE INTO 202_ppc_account_pixels SET pixel_id = 88110, ppc_account_id = 88110,
+            pixel_type_id = 4, pixel_code = 'https://network.test/reached'");
+        $conn = new Connection(self::$db);
+        $clock = time();
+        $url = 'https://network.test/update?kind=[[p202_notification]]&tx=[[transactionid]]';
+        if ($withCorrectionUrl) {
+            (new CorrectionUrls($conn))->saveForAccount(1, 88110, [88110 => $url], $clock);
+        }
+        foreach ([[$original, 'sent', 1], [$replacement, 'pending', 0], [$independent, 'sent', 1]] as [$convId, $status, $attempts]) {
+            self::fixture("INSERT INTO 202_notification_pending SET user_id = 1, conv_id = $convId, pixel_id = 88110,
+                kind = 'reached', status = '$status', attempts = $attempts, url = 'https://network.test/reached',
+                next_attempt_at = 1, created_at = 1");
+        }
+        if ($alreadyRetracted) {
+            self::fixture("INSERT INTO 202_notification_pending SET user_id = 1, conv_id = $original, pixel_id = 88110,
+                kind = 'retraction', status = 'pending', url = 'https://network.test/update?kind=retraction&tx=original',
+                next_attempt_at = 1, created_at = 1");
+        }
+        $sent = [];
+        $outbox = new NotificationOutbox($conn, static fn (): int => $clock, static function (string $url) use (&$sent): bool {
+            $sent[] = $url;
+
+            return true;
+        });
+        $ledger = new MysqlConversionLedger($conn);
+        // The same two writes and order that GoalEngine uses for a replacement.
+        $ledger->clickTransaction(100, 1, function () use ($ledger, $outbox, $original, $replacement): void {
+            $outbox->onReplaced(1, $original, $replacement);
+            $ledger->supersedeGoalRow($original, $replacement, SupersededReason::REEVALUATION);
+        });
+        if ($correctionSent) {
+            self::assertSame(1, $outbox->sendDue(10)['sent']);
+            self::assertSame(['https://network.test/update?kind=correction&tx=replacement'], $sent);
+            $sent = [];
+        }
+
+        $preview = self::deletion()->preview(1, [100]);
+        self::assertSame($withCorrectionUrl && !$correctionSent ? 1 : 0, $preview['totals']['postbacks_unsent_cancelled']);
+        self::assertSame($alreadyRetracted ? 1 : 2, $preview['totals']['postbacks_may_have_been_sent']);
+        self::assertSame(1, self::deletion()->delete(1, [100])['clicks_deleted']);
+        self::assertSame(2, self::n("SELECT COUNT(*) FROM 202_notification_pending WHERE kind = 'retraction'"));
+        self::assertSame(0, self::n("SELECT COUNT(*) FROM 202_notification_pending WHERE kind <> 'retraction' AND status = 'pending'"));
+        $retracted = $correctionSent ? $replacement : $original;
+        self::assertSame(1, self::n("SELECT COUNT(*) FROM 202_notification_pending WHERE conv_id = $retracted AND kind = 'retraction'"));
+        self::assertSame(1, self::n("SELECT COUNT(*) FROM 202_notification_pending WHERE conv_id = $independent AND kind = 'retraction'"));
+        self::assertSame($withCorrectionUrl ? 2 : 0, $outbox->sendDue(10)['sent']);
+        self::assertSame($withCorrectionUrl ? [
+            'https://network.test/update?kind=retraction&tx=' . ($correctionSent ? 'replacement' : 'original'),
+            'https://network.test/update?kind=retraction&tx=independent',
+        ] : [], $sent);
     }
 
     public function testAnAttemptFinishingAfterDeletionCannotRestoreItsRetry(): void

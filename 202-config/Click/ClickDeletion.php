@@ -219,16 +219,20 @@ final class ClickDeletion
         // All conversions can have queued deliveries. Only live conversions
         // contribute to the deletion count. Voiding revenue also requires a customer and an event.
         $stmt = $this->conn->prepareWrite(
-            'SELECT cl.conv_id, cl.click_id, cl.deleted,
+            "SELECT cl.conv_id, cl.click_id, cl.deleted,
+                    CASE WHEN cl.source = 'goal' AND cl.superseded_reason IN ('replay', 'reevaluation') THEN cl.superseded_by ELSE NULL END AS replacement,
                     (cl.customer_id IS NOT NULL AND cl.customer_id > 0
                      AND EXISTS (SELECT 1 FROM 202_revenue_events re WHERE re.conv_id = cl.conv_id AND re.user_id = cl.user_id)) AS voids
              FROM 202_conversion_logs cl
-             WHERE cl.user_id = ? AND cl.click_id ' . $in
+             WHERE cl.user_id = ? AND cl.click_id " . $in
         );
         $this->conn->bind($stmt, 'i' . $idTypes, [$userId, ...$ids]);
-        $convIds = [];
+        $replacements = [];
+        $conversionClicks = [];
         foreach ($this->conn->fetchAll($stmt) as $row) {
-            $convIds[] = (int) $row['conv_id'];
+            $convId = (int) $row['conv_id'];
+            $conversionClicks[$convId] = (int) $row['click_id'];
+            $replacements[$convId] = $row['replacement'] !== null ? (int) $row['replacement'] : null;
             if ((int) $row['deleted'] !== 0) {
                 continue;
             }
@@ -244,7 +248,12 @@ final class ClickDeletion
             $clicks[$clickId]['conversions']++;
             $totals['conversions']++;
         }
-        $totals = array_replace($totals, (new NotificationOutbox($this->conn))->previewRetirements($userId, $convIds));
+        foreach ($replacements as $convId => $replacement) {
+            if ($replacement !== null && ($conversionClicks[$replacement] ?? null) !== $conversionClicks[$convId]) {
+                $replacements[$convId] = null;
+            }
+        }
+        $totals = array_replace($totals, (new NotificationOutbox($this->conn))->previewRetirements($userId, $replacements));
 
         foreach ($this->subjectsOf($userId, $ids, false) as [$type, $subjectId, $clickId]) {
             if ($type === GoalSubject::PURLINK) {

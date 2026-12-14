@@ -183,7 +183,7 @@ final class NotificationOutbox implements OutcomeNotificationSink
      * re-evaluation moved the outcome), or retired with no replacement
      * ($newConvId null). In the caller's transaction.
      */
-    public function onReplaced(int $userId, int $oldConvId, ?int $newConvId, bool $cancelPending = false): void
+    public function onReplaced(int $userId, int $oldConvId, ?int $newConvId): void
     {
         // The replaced row's reached rows and its corrections. A correction
         // on this row means its own reached was cancelled because a
@@ -200,13 +200,10 @@ final class NotificationOutbox implements OutcomeNotificationSink
             return;
         }
         $now = $this->now();
-        [$pending, $announced] = self::retirementReachedState($old, $cancelPending);
+        [$pending, $announced] = self::retirementReachedState($old);
         $cancelReason = $newConvId !== null
             ? 'the outcome was replaced by conversion ' . $newConvId . ' before this was sent'
             : 'the outcome was retired before this was sent';
-        if ($cancelPending) {
-            $cancelReason = 'the click was deleted before another delivery could be sent';
-        }
         foreach ($pending as $notificationId) {
             $this->setStatus($notificationId, 'cancelled', $cancelReason);
         }
@@ -257,55 +254,127 @@ final class NotificationOutbox implements OutcomeNotificationSink
     public function retireClick(int $userId, int $clickId): void
     {
         $stmt = $this->conn->prepareWrite(
-            'SELECT conv_id FROM 202_conversion_logs WHERE user_id = ? AND click_id = ? ORDER BY conv_id FOR UPDATE'
+            "SELECT conv_id, CASE WHEN source = 'goal' AND superseded_reason IN ('replay', 'reevaluation')
+                    THEN superseded_by ELSE NULL END AS replacement
+             FROM 202_conversion_logs WHERE user_id = ? AND click_id = ? ORDER BY conv_id FOR UPDATE"
         );
         $this->conn->bind($stmt, 'ii', [$userId, $clickId]);
+        $replacements = [];
         foreach ($this->conn->fetchAll($stmt) as $row) {
-            $this->onReplaced($userId, (int) $row['conv_id'], null, cancelPending: true);
+            $replacements[(int) $row['conv_id']] = $row['replacement'] !== null ? (int) $row['replacement'] : null;
+        }
+        [$pending, $retractions] = $this->planClickRetirement($userId, $replacements, true);
+        foreach ($pending as $notificationId) {
+            $this->setStatus($notificationId, 'cancelled', 'the click was deleted before another delivery could be sent');
+        }
+        $now = $this->now();
+        foreach ($retractions as [$convId, $pixelId, $destination]) {
+            $this->amend($userId, $convId, $pixelId, $destination, self::KIND_RETRACTION,
+                $convId, null, 'announced by conversion ' . $convId, $now);
         }
     }
 
     /**
      * Count pending cancellations and new retractions without writing to the outbox.
      *
-     * @param list<int> $convIds
+     * @param array<int, int|null> $replacements conversion IDs and their goal replacements
      * @return array{postbacks_unsent_cancelled: int, postbacks_may_have_been_sent: int}
      */
-    public function previewRetirements(int $userId, array $convIds): array
+    public function previewRetirements(int $userId, array $replacements): array
     {
-        $counts = ['postbacks_unsent_cancelled' => 0, 'postbacks_may_have_been_sent' => 0];
-        foreach (array_chunk($convIds, 500) as $ids) {
-            $placeholders = implode(',', array_fill(0, count($ids), '?'));
+        [$pending, $retractions] = $this->planClickRetirement($userId, $replacements, false);
+
+        return ['postbacks_unsent_cancelled' => count($pending), 'postbacks_may_have_been_sent' => count($retractions)];
+    }
+
+    /**
+     * An explicit goal replacement is still one outcome at each destination.
+     * Different outcomes on the same click can each have been sent there.
+     *
+     * @param array<int, int|null> $replacements
+     * @return array{list<int>, list<array{int, int, int}>}
+     */
+    private function planClickRetirement(int $userId, array $replacements, bool $lock): array
+    {
+        $ids = array_keys($replacements);
+        $parents = array_combine($ids, $ids);
+        foreach ($replacements as $convId => $replacement) {
+            if ($replacement !== null && isset($parents[$replacement])) {
+                $from = self::replacementRoot($parents, $convId);
+                $parents[$from] = self::replacementRoot($parents, $replacement);
+            }
+        }
+        $byOutcome = [];
+        foreach (array_chunk($ids, 500) as $chunk) {
+            $placeholders = implode(',', array_fill(0, count($chunk), '?'));
             $stmt = $this->conn->prepareWrite(
                 "SELECT notification_id, conv_id, pixel_id, destination, kind, status, attempts
                  FROM 202_notification_pending
                  WHERE user_id = ? AND conv_id IN ($placeholders) AND kind IN ('reached', 'correction', 'retraction')
-                 ORDER BY conv_id, notification_id"
+                 ORDER BY conv_id, notification_id" . ($lock ? ' FOR UPDATE' : '')
             );
-            $this->conn->bind($stmt, 'i' . str_repeat('i', count($ids)), [$userId, ...$ids]);
-            $byConversion = [];
+            $this->conn->bind($stmt, 'i' . str_repeat('i', count($chunk)), [$userId, ...$chunk]);
             foreach ($this->conn->fetchAll($stmt) as $row) {
-                $byConversion[(int) $row['conv_id']][] = $row;
-            }
-            foreach ($byConversion as $rows) {
-                [$pending, $announced] = self::retirementReachedState($rows, true);
-                $counts['postbacks_unsent_cancelled'] += count($pending);
-                $counts['postbacks_may_have_been_sent'] += count(array_diff_key($announced, self::standingRetractions($rows)));
+                $byOutcome[self::replacementRoot($parents, (int) $row['conv_id'])][] = $row;
             }
         }
 
-        return $counts;
+        $pending = [];
+        $retractions = [];
+        foreach ($byOutcome as $rows) {
+            usort($rows, static fn (array $a, array $b): int => (int) $a['notification_id'] <=> (int) $b['notification_id']);
+            $last = [];
+            foreach ($rows as $row) {
+                $kind = (string) $row['kind'];
+                $status = (string) $row['status'];
+                $pixel = (int) $row['pixel_id'];
+                $destination = (int) $row['destination'];
+                $key = $pixel . ':' . $destination;
+                if ($kind === self::KIND_RETRACTION) {
+                    if ($status !== 'cancelled') {
+                        $last[$key] = null; // A retraction already stands here.
+                    }
+                    continue;
+                }
+                if ($status === 'pending') {
+                    $pending[] = (int) $row['notification_id'];
+                }
+                $attempted = (int) $row['attempts'] > 0 || in_array($status, ['sent', 'failed'], true);
+                if ($attempted || ($kind === self::KIND_CORRECTION && !array_key_exists($key, $last))) {
+                    // An unsent correction proves prior history only if there is no
+                    // better evidence. Cancelling it does not undo a standing retraction.
+                    $last[$key] = [(int) $row['conv_id'], $pixel, $destination];
+                }
+            }
+            foreach ($last as $destination) {
+                if ($destination !== null) {
+                    $retractions[] = $destination;
+                }
+            }
+        }
+
+        return [$pending, $retractions];
+    }
+
+    /** @param array<int, int> $parents */
+    private static function replacementRoot(array &$parents, int $convId): int
+    {
+        while ($parents[$convId] !== $convId) {
+            $parents[$convId] = $parents[$parents[$convId]];
+            $convId = $parents[$convId];
+        }
+
+        return $convId;
     }
 
     /**
      * Divide reached rows into unsent notifications and destinations that may have heard the outcome.
      * A correction also proves the destination heard an earlier version.
-     * Click deletion stops retries and corrections but counts their prior attempts as evidence.
      *
      * @param list<array<string, mixed>> $rows
      * @return array{list<int>, array<string, array{int, int}>}
      */
-    private static function retirementReachedState(array $rows, bool $cancelPending): array
+    private static function retirementReachedState(array $rows): array
     {
         $pending = [];
         $announced = [];
@@ -318,11 +387,11 @@ final class NotificationOutbox implements OutcomeNotificationSink
                 continue;
             }
             $reached = $kind === self::KIND_REACHED;
-            if ($status === 'pending' && ($cancelPending || ($reached && $attempts === 0))) {
+            if ($reached && $status === 'pending' && $attempts === 0) {
                 $pending[] = (int) $row['notification_id'];
             }
             $neverAttempted = $attempts === 0 && in_array($status, ['pending', 'withheld'], true);
-            if (!$reached || (!$neverAttempted && ($status !== 'cancelled' || ($cancelPending && $attempts > 0)))) {
+            if (!$reached || (!$neverAttempted && $status !== 'cancelled')) {
                 $announced[$at[0] . ':' . $at[1]] = $at;
             }
         }
@@ -652,7 +721,18 @@ final class NotificationOutbox implements OutcomeNotificationSink
                      WHERE notification_id = ? AND user_id = ? AND status = 'pending' AND attempts = ?"
                 );
                 $this->conn->bind($mark, 'ssiii', [$status, $error, $id, $userId, $attempts]);
-                $out[$status === 'failed' ? 'failed' : 'retrying'] += $this->conn->executeUpdate($mark);
+                $changed = $this->conn->executeUpdate($mark);
+                if ($changed === 0 && $status === 'pending') {
+                    // Repeating the same error can leave the row unchanged.
+                    // Count the retry only while its claim still stands.
+                    $current = $this->conn->prepareWrite(
+                        "SELECT notification_id FROM 202_notification_pending
+                         WHERE notification_id = ? AND user_id = ? AND status = 'pending' AND attempts = ?"
+                    );
+                    $this->conn->bind($current, 'iii', [$id, $userId, $attempts]);
+                    $changed = $this->conn->fetchOne($current) !== null ? 1 : 0;
+                }
+                $out[$status === 'failed' ? 'failed' : 'retrying'] += $changed;
             }
         }
 
