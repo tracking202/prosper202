@@ -1021,9 +1021,9 @@ final class DestinationQueue
     private function clickAddress(int $userId, int $clickId): string
     {
         $stmt = $this->conn->prepareWrite('SELECT ' . IpAddressSql::address('ip', 'ip6') . ' AS ip_address
-            FROM 202_clicks c LEFT JOIN 202_clicks_advance ca ON ca.click_id = c.click_id
+            FROM ' . LatestVisit::of('?') . ' c LEFT JOIN 202_clicks_advance ca ON ca.click_id = c.click_id
             LEFT JOIN 202_ips ip ON ip.ip_id = ca.ip_id' . IpAddressSql::join('ip', 'ip6')
-            . ' WHERE c.click_id = ? AND c.user_id = ? LIMIT 1');
+            . ' WHERE c.user_id = ?');
         $this->conn->bind($stmt, 'ii', [$clickId, $userId]);
 
         return (string) ($this->conn->fetchOne($stmt)['ip_address'] ?? '');
