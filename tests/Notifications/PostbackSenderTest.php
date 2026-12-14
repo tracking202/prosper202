@@ -169,6 +169,7 @@ PHP;
             'a 3xx with nowhere to go is delivered, as before' => [['status' => 304], PostbackResult::DELIVERED],
             'a 500 is tried again' => [['status' => 500], PostbackResult::FAILED],
             'a 404 is tried again' => [['status' => 404], PostbackResult::FAILED],
+            'a 422 is tried again' => [['status' => 422], PostbackResult::FAILED],
             'no answer is tried again' => [['status' => 0, 'error' => 'Connection timed out'], PostbackResult::FAILED],
             'a connection off the pin' => [['status' => 200, 'primary_ip' => '10.9.9.9'], PostbackResult::REFUSED],
         ];
@@ -176,8 +177,23 @@ PHP;
             $calls = [];
             $result = self::sender($guard, [$answer], $calls)->send('http://pb.network.example/pb');
             self::assertSame($outcome, $result->outcome, $name . ': ' . $result->reason);
+            self::assertSame($answer['status'] === 422, $result->definitiveRejection, $name);
             self::assertCount(1, $calls, $name);
         }
+    }
+
+    public function testARejectionAfterARedirectStillLeavesDeliveryUncertain(): void
+    {
+        $guard = self::guard(['pb.network.example' => [self::PUBLIC]]);
+        $calls = [];
+        $result = self::sender($guard, [
+            ['status' => 303, 'redirect_url' => 'https://pb.network.example/result'],
+            ['status' => 422],
+        ], $calls)->send('https://pb.network.example/pb');
+
+        self::assertSame(PostbackResult::FAILED, $result->outcome);
+        self::assertFalse($result->definitiveRejection);
+        self::assertCount(2, $calls);
     }
 
     public function testEveryRedirectIsCheckedAndPinnedAsTheFirstUrlWas(): void

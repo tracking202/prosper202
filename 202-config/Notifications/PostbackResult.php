@@ -22,6 +22,7 @@ final class PostbackResult
         public readonly string $outcome,
         public readonly string $reason,
         public readonly ?int $status,
+        public readonly bool $definitiveRejection = false,
     ) {
     }
 
@@ -30,9 +31,10 @@ final class PostbackResult
         return new self(self::DELIVERED, '', $status);
     }
 
-    public static function failed(string $reason, ?int $status = null): self
+    /** A direct payload rejection remains retryable but cannot imply a recorded announcement. */
+    public static function failed(string $reason, ?int $status = null, ?bool $definitiveRejection = null): self
     {
-        return new self(self::FAILED, $reason, $status);
+        return new self(self::FAILED, $reason, $status, $definitiveRejection ?? ($status === 422));
     }
 
     public static function refused(string $reason): self

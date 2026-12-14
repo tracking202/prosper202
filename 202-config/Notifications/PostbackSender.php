@@ -134,7 +134,9 @@ final class PostbackSender
                 return PostbackResult::delivered($status);
             }
 
-            return PostbackResult::failed(self::origin($hop) . ' answered ' . $status, $status);
+            // A direct 422 explicitly rejects the submitted payload. An earlier
+            // hop may already have acted, regardless of the final response.
+            return PostbackResult::failed(self::origin($hop) . ' answered ' . $status, $status, $redirects === 0 && $status === 422);
         }
     }
 
