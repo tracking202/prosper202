@@ -307,13 +307,20 @@ final class NotificationOutbox implements OutcomeNotificationSink
         $byOutcome = [];
         foreach (array_chunk($ids, 500) as $chunk) {
             $placeholders = implode(',', array_fill(0, count($chunk), '?'));
-            $stmt = $this->conn->prepareWrite(
+            $select = static fn (string $sequence): string =>
                 "SELECT notification_id, conv_id, pixel_id, destination, kind, status, attempts,
-                         created_at, next_attempt_at, sent_at
+                         created_at, next_attempt_at, sent_at, $sequence AS acknowledgement_sequence
                  FROM 202_notification_pending
                  WHERE user_id = ? AND conv_id IN ($placeholders) AND kind IN ('reached', 'correction', 'retraction')
-                 ORDER BY conv_id, notification_id" . ($lock ? ' FOR UPDATE' : '')
-            );
+                 ORDER BY conv_id, notification_id" . ($lock ? ' FOR UPDATE' : '');
+            try {
+                $stmt = $this->conn->prepareWrite($select('acknowledgement_sequence'));
+            } catch (\Throwable $error) {
+                if (!Connection::isMysqlError($error, 1054, 'Unknown column')) {
+                    throw $error;
+                }
+                $stmt = $this->conn->prepareWrite($select('NULL'));
+            }
             $this->conn->bind($stmt, 'i' . str_repeat('i', count($chunk)), [$userId, ...$chunk]);
             foreach ($this->conn->fetchAll($stmt) as $row) {
                 $row['delivery_at'] = self::deliveryTime($row);
@@ -326,8 +333,11 @@ final class NotificationOutbox implements OutcomeNotificationSink
         foreach ($byOutcome as $rows) {
             usort(
                 $rows,
-                static fn (array $a, array $b): int => [$b['delivery_at'] ?? (int) $b['created_at'], (int) $b['notification_id']]
-                    <=> [$a['delivery_at'] ?? (int) $a['created_at'], (int) $a['notification_id']]
+                static fn (array $a, array $b): int => [
+                    $b['delivery_at'] ?? (int) $b['created_at'], (int) $b['acknowledgement_sequence'], (int) $b['notification_id'],
+                ] <=> [
+                    $a['delivery_at'] ?? (int) $a['created_at'], (int) $a['acknowledgement_sequence'], (int) $a['notification_id'],
+                ]
             );
             $announcements = [];
             $standing = [];
@@ -431,8 +441,11 @@ final class NotificationOutbox implements OutcomeNotificationSink
         $retractedAt = $retraction['delivery_at'];
         if ($retractedAt !== null) {
             // A pending or failed claim has no confirmed delivery time.
-            return $announcedAt !== null && $retractedAt > $announcedAt
-                && !in_array($announcement['status'], ['pending', 'failed'], true);
+            $bothSequenced = $retraction['acknowledgement_sequence'] !== null && $announcement['acknowledgement_sequence'] !== null;
+            $later = $announcedAt !== null && ($retractedAt > $announcedAt || ($retractedAt === $announcedAt
+                && $bothSequenced && (int) $retraction['acknowledgement_sequence'] > (int) $announcement['acknowledgement_sequence']));
+
+            return $later && !in_array($announcement['status'], ['pending', 'failed'], true);
         }
         if ($retraction['status'] !== 'suppressed'
             || (int) $retraction['conv_id'] !== (int) $announcement['conv_id']) {
@@ -784,12 +797,7 @@ final class NotificationOutbox implements OutcomeNotificationSink
                 $url = (string) $row['url'];
                 $result = PostbackResult::of(($this->fetch)($url));
                 if ($result->isDelivered()) {
-                    $done = $this->conn->prepareWrite(
-                        "UPDATE 202_notification_pending SET status = 'sent', sent_at = ?, last_error = NULL
-                         WHERE notification_id = ? AND user_id = ? AND status = 'pending' AND attempts = ?"
-                    );
-                    $this->conn->bind($done, 'iiii', [$this->now(), $id, $userId, $attempts]);
-                    $out['sent'] += $this->conn->executeUpdate($done);
+                    $out['sent'] += $this->recordAcknowledgement($id, $userId, $attempts);
                     continue;
                 }
                 // Only a host that gave no answer (a timeout, no connection) waits
@@ -825,6 +833,56 @@ final class NotificationOutbox implements OutcomeNotificationSink
         }
 
         return $out;
+    }
+
+    /**
+     * Persist the receipt and its account-local order together. Take the
+     * notification row first, as account purge does, so an already-cancelled
+     * claim neither becomes sent nor advances the counter.
+     */
+    private function recordAcknowledgement(int $id, int $userId, int $attempts): int
+    {
+        $sentAt = $this->now();
+        $record = function () use ($id, $userId, $attempts, $sentAt): int {
+            $done = $this->conn->prepareWrite(
+                "UPDATE 202_notification_pending SET status = 'sent', sent_at = ?, last_error = NULL
+                 WHERE notification_id = ? AND user_id = ? AND status = 'pending' AND attempts = ?"
+            );
+            $this->conn->bind($done, 'iiii', [$sentAt, $id, $userId, $attempts]);
+            if ($this->conn->executeUpdate($done) !== 1) {
+                return 0;
+            }
+            try {
+                $advance = $this->conn->prepareWrite(
+                    'INSERT INTO 202_notification_ack_counters (user_id, last_sequence) VALUES (?, 1)
+                     ON DUPLICATE KEY UPDATE last_sequence = last_sequence + 1'
+                );
+                $stamp = $this->conn->prepareWrite(
+                    'UPDATE 202_notification_pending SET acknowledgement_sequence = ? WHERE notification_id = ? AND user_id = ?'
+                );
+            } catch (\Throwable $error) {
+                if (!Connection::isMysqlError($error, 1146, "doesn't exist")
+                    && !Connection::isMysqlError($error, 1054, 'Unknown column')) {
+                    throw $error;
+                }
+                // Code first in a rolling upgrade: preserve the receipt.
+                return 1;
+            }
+            $this->conn->bind($advance, 'i', [$userId]);
+            $this->conn->executeUpdate($advance);
+            $read = $this->conn->prepareWrite('SELECT last_sequence FROM 202_notification_ack_counters WHERE user_id = ?');
+            $this->conn->bind($read, 'i', [$userId]);
+            $sequence = $this->conn->fetchOne($read)['last_sequence'] ?? null;
+            if ($sequence === null) {
+                throw new \RuntimeException('The notification acknowledgement sequence could not be read');
+            }
+            $this->conn->bind($stamp, 'sii', [(string) $sequence, $id, $userId]);
+            $this->conn->executeUpdate($stamp);
+
+            return 1;
+        };
+
+        return $this->conn->inTransaction() ? $this->conn->joinTransaction($record) : $this->conn->transaction($record);
     }
 
     /** Seconds to wait after attempt $n fails: 1 min doubling, at most 6 h. */

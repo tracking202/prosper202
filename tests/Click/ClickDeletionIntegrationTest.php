@@ -545,9 +545,12 @@ final class ClickDeletionIntegrationTest extends TestCase
     public static function overtakingRetryCases(): iterable
     {
         yield 'retry after correction' => ['none', 'sent', 'original'];
+        yield 'same-second correction then retry' => ['tied correction first', 'sent', 'original'];
+        yield 'same-second retry then correction' => ['tied retry first', 'sent', 'replacement'];
         yield 'retry after retraction' => ['before', 'sent', 'original'];
         yield 'retraction after retry' => ['after', 'sent', null];
         yield 'retry shares the retraction second' => ['same second', 'sent', 'original'];
+        yield 'same-second retry then retraction' => ['same second after', 'sent', null];
         yield 'prior retraction with missing chronology' => ['legacy', 'sent', 'original'];
         yield 'legacy retry without recorded chronology' => ['legacy retry', 'sent', 'original'];
         yield 'retry fails again after retraction' => ['before', 'pending', 'original'];
@@ -592,9 +595,14 @@ final class ClickDeletionIntegrationTest extends TestCase
             $worker->onReplaced(1, $original, $replacement);
             $ledger->supersedeGoalRow($original, $replacement, SupersededReason::REPLAY);
         });
-        $clock++;
-        self::assertSame(1, $worker->sendDue(10, [$replacement])['sent']);
-        self::assertSame('https://network.test/update?kind=correction&tx=replacement', end($calls));
+        $sendCorrection = static function () use ($worker, $replacement, &$calls): void {
+            self::assertSame(1, $worker->sendDue(10, [$replacement])['sent']);
+            self::assertSame('https://network.test/update?kind=correction&tx=replacement', end($calls));
+        };
+        $clock = $whenRetracted === 'tied correction first' ? $retryAt : $clock + 1;
+        if ($whenRetracted !== 'tied retry first') {
+            $sendCorrection();
+        }
 
         $retractReplacement = static function () use ($conn, $worker, $replacement, &$calls): void {
             (new MysqlConversionRepository($conn))->softDelete($replacement, 1);
@@ -612,17 +620,20 @@ final class ClickDeletionIntegrationTest extends TestCase
         }
         self::assertSame(1, $worker->sendDue(10, [$original])[$retryStatus === 'pending' ? 'retrying' : $retryStatus]);
         self::assertSame('https://network.test/reached?tx=original', end($calls));
-        if (in_array($whenRetracted, ['after', 'legacy', 'legacy retry'], true)) {
-            $clock++;
+        if ($whenRetracted === 'tied retry first') {
+            $sendCorrection();
+        }
+        if (in_array($whenRetracted, ['after', 'legacy', 'legacy retry', 'same second after'], true)) {
+            $clock += $whenRetracted === 'same second after' ? 0 : 1;
             $retractReplacement();
         }
         if ($whenRetracted === 'legacy') {
-            self::fixture("UPDATE 202_notification_pending SET sent_at=NULL,next_attempt_at=created_at
+            self::fixture("UPDATE 202_notification_pending SET sent_at=NULL,next_attempt_at=created_at,acknowledgement_sequence=NULL
                 WHERE conv_id=$replacement AND kind='retraction'");
         }
 
         if ($whenRetracted === 'legacy retry') {
-            self::fixture("UPDATE 202_notification_pending SET sent_at=NULL,next_attempt_at=created_at
+            self::fixture("UPDATE 202_notification_pending SET sent_at=NULL,next_attempt_at=created_at,acknowledgement_sequence=NULL
                 WHERE conv_id=$original AND kind='reached'");
         }
 
@@ -659,6 +670,25 @@ final class ClickDeletionIntegrationTest extends TestCase
         self::assertSame($startedAt + 3, self::n("SELECT sent_at FROM 202_notification_pending WHERE conv_id=$conv"));
         self::assertSame($startedAt + NotificationOutbox::backoff(1),
             self::n("SELECT next_attempt_at FROM 202_notification_pending WHERE conv_id=$conv"));
+    }
+
+    public function testOldNotificationSchemaCanStillRecordAcknowledgementsAndPreview(): void
+    {
+        self::click(100, 7);
+        $conv = (int) self::record(100, 'order')['convId'];
+        self::fixture("INSERT INTO 202_notification_pending SET user_id=1,conv_id=$conv,pixel_id=88110,
+            kind='reached',status='pending',url='https://network.test/reached',next_attempt_at=1,created_at=1");
+        self::fixture('ALTER TABLE 202_notification_pending DROP COLUMN acknowledgement_sequence');
+        self::fixture('DROP TABLE 202_notification_ack_counters');
+        try {
+            $worker = new NotificationOutbox(new Connection(self::$db), static fn (): int => self::T, static fn (string $url): bool => true);
+            self::assertSame(1, $worker->sendDue(10)['sent']);
+            self::assertSame(self::T, self::n("SELECT sent_at FROM 202_notification_pending WHERE conv_id=$conv"));
+            self::assertSame(1, self::deletion()->preview(1, [100])['totals']['postbacks_may_have_been_sent']);
+        } finally {
+            self::fixture('ALTER TABLE 202_notification_pending ADD acknowledgement_sequence bigint(20) unsigned DEFAULT NULL AFTER sent_at');
+            self::fixture(\Prosper202\Database\Tables\ConversionTables::notificationAckCounters()->createStatement);
+        }
     }
 
     public function testAnAttemptFinishingAfterDeletionCannotRestoreItsRetry(): void
