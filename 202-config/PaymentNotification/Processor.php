@@ -371,8 +371,9 @@ final class Processor
         // the sale still credits, so a sale takes several partial refunds;
         // one keyed only by its body cannot be told from that body rendered
         // again, so it stays the sale's one reversal (T4PZ).
-        $partial = $provider->source() === ConversionSource::SHOPIFY
-            || (($ownId || $exact) && ReversalCap::columnsPresent(new Connection($this->db)));
+        $shopify = $provider->source() === ConversionSource::SHOPIFY;
+        $partial = $ownId || $exact || $shopify;
+        $canWritePartial = $shopify || ($partial && ReversalCap::columnsPresent(new Connection($this->db)));
         $bodyKey = $request->heldKeys['body'] ?? self::bodyFingerprint($request->fields);
         $body = $exact ? ($request->heldKeys['notification'] ?? $provider->fingerprint($request)) : $bodyKey;
         $reference = $ownId ? (string) $n->transactionId : 'body:' . $body;
@@ -411,7 +412,7 @@ final class Processor
             'reversal_ref' => $ref,
             'reverses_carried_value' => $carriedPath,
             'cap_at_sale' => true,
-            'reverses_partially' => $partial,
+            'reverses_partially' => $canWritePartial,
             'use_pixel_payout' => $amount !== null,
             'payout' => $amount ?? '',
             'conv_time' => $time,
@@ -425,14 +426,14 @@ final class Processor
                 $result['reason'] === 'duplicate' && !$carriedPath && !$ownId
                 && $provider instanceof KeyedRefundsByBodyBefore1980
             ) {
-                $replacement = $this->replacementReference($n, $result['conv_id'], $owner, $body);
+                $replacement = $this->replacementReference($n, $result['conv_id'], $owner, $body, $partial);
                 if ($replacement !== null) {
                     $result = $write($replacement);
                 }
             }
         } catch (ReversalException $e) {
             // Partial refunds conflict only when nothing of the sale is left.
-            $standing = !$partial && $e->kind === ReversalException::CONFLICT
+            $standing = !$canWritePartial && $e->kind === ReversalException::CONFLICT
                 ? $this->liveReversalOfTransaction($clickId, $original, $owner, $provider->source())
                 : null;
             if ($standing !== null) {
@@ -978,16 +979,26 @@ final class Processor
         Notification $n,
         int $reversalId,
         int $owner,
-        string $fingerprint
+        string $fingerprint,
+        bool $partial
     ): ?string {
         $stored = $this->storedReversal($reversalId, $owner);
-        $stated = $n->amount === null ? $stored['sale'] : min(abs(Amount::toUnits($n->amount)), $stored['sale']);
-        // Older PayKickstart refunds used the whole sale as their cap.
-        $original = $stored['requested'] ?? $stored['reversed'];
+        if (!$stored['deleted']) {
+            return null;
+        }
 
-        return $stored['deleted'] && $stated !== $original
-            ? 'replacement:' . $fingerprint . ':' . $stated
-            : null;
+        $stated = $n->amount === null ? $stored['sale'] : min(abs(Amount::toUnits($n->amount)), $stored['sale']);
+        if ($stored['requested'] !== null) {
+            $matches = $stated === $stored['requested'];
+        } else {
+            // Preserve the historical replay comparison for rows without a saved request.
+            $cap = $stored['cap'] ?? ($partial
+                ? $this->remainingCredit($reversalId, $owner, $stored['sale'], true)
+                : $stored['sale']);
+            $matches = min($stated, $cap) === $stored['reversed'];
+        }
+
+        return $matches ? null : 'replacement:' . $fingerprint . ':' . $stated;
     }
 
     /**

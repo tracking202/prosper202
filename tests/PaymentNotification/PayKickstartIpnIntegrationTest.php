@@ -411,6 +411,25 @@ final class PayKickstartIpnIntegrationTest extends TestCase
         );
     }
 
+    public function testOlderCappedRefundStillDeduplicatesWithALivePredecessor(): void
+    {
+        $this->post(self::fields(), self::KEY_1);
+        $first = self::fields(['event' => 'refund', 'amount' => '20', 'transaction_time' => (string) (self::$now + 1)]);
+        $later = self::fields(['event' => 'refund', 'amount' => '30', 'transaction_time' => (string) (self::$now + 2)]);
+        self::assertOutcome(OutcomeKind::REVERSED, 200, $this->post($first, self::KEY_1));
+        self::assertOutcome(OutcomeKind::REVERSED, 200, $this->post($later, self::KEY_1));
+        $reversal = (int) self::conversionIds()[2];
+        // A refund recorded before this upgrade has neither amount snapshot.
+        self::q('UPDATE 202_conversion_logs SET reversal_cap = NULL, reversal_requested = NULL WHERE conv_id = ' . $reversal);
+        self::conversionRepository()->softDelete($reversal, self::ACCOUNT);
+
+        self::assertOutcome(OutcomeKind::DUPLICATE, 200, $this->post($later, self::KEY_1));
+        self::assertSame(
+            [['47.00000', '0'], ['-20.00000', '0'], ['-27.00000', '1']],
+            array_map(static fn (array $r): array => [$r['click_payout'], $r['deleted']], self::conversions())
+        );
+    }
+
     public function testAFullRefundAfterAPartialOneTakesBackWhatIsStillCredited(): void
     {
         $this->post(self::fields(), self::KEY_1);
