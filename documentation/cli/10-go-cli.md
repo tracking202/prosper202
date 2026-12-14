@@ -850,8 +850,8 @@ destructive hint, so the app runs reads and asks before writes.
 `p202 mcp install` writes that setup into the app for you:
 
 ```bash
-p202 mcp install --client claude-desktop                  # reads only (the default)
-p202 mcp install --client claude-code --access staged     # writes become proposals
+p202 mcp install --client claude-desktop                  # writes become proposals (the default)
+p202 mcp install --client claude-code --access read-only  # reads only
 p202 mcp install --client cursor --access full            # reads and writes
 p202 mcp uninstall --client claude-desktop                # takes it out again
 ```
@@ -870,8 +870,22 @@ p202 mcp uninstall --client claude-desktop                # takes it out again
   beside the first. The profile is checked first: the install has to answer
   and accept the key (`--skip-check` writes the setup anyway). The API key is
   not written into the app's settings; the server reads it from the profile.
+- With the default `--access staged`, every write the app makes is recorded
+  as a proposal and changes nothing until you run `p202 change apply`; the
+  app cannot apply its own proposals. `--access read-only` offers only the
+  reading tools, and `--access full` runs writes once the app's own approval
+  prompt is answered.
 - A server of the same name is left alone unless `--force`; the same setup
-  run again changes nothing. `--dry-run` says what would change.
+  run again changes nothing. Before an add, each app is asked what it has
+  under the name (`claude mcp get`, `codex mcp get --json`), and a failure
+  to answer stops the command rather than reading as "nothing there".
+  `--force` on Claude Code removes the old server before adding the new one,
+  since its add refuses a name it has; if the add then fails, the error says
+  the command that puts the old one back. `--dry-run` says what would change.
+- `p202 mcp uninstall` removes only a server whose arguments are the ones
+  install writes (`--profile=<name>` first, and `mcp`); a server of the same
+  name set up another way is left alone unless `--force`. The undo line
+  install prints names `--name` and `--config` where they were given.
 - The app starts the `p202` it is given, so the setup names an absolute path:
   the `p202` on PATH when it is this one, otherwise this program's own path
   (`--command` names another). A build `go run` made is refused, since it is

@@ -23,6 +23,10 @@ type mcpInstallFixture struct {
 	calls   [][]string
 	// servers is what the fake programs hold, by program and name.
 	servers map[string]map[string][]string
+	// fail makes one fake call fail as a broken setup would: "codex get",
+	// "claude remove", "claude add".
+	fail map[string]bool
+	xdg  string
 }
 
 func newMCPInstallFixture(t *testing.T) *mcpInstallFixture {
@@ -41,7 +45,7 @@ func newMCPInstallFixture(t *testing.T) *mcpInstallFixture {
 		}
 	}))
 	t.Cleanup(srv.Close)
-	f := &mcpInstallFixture{home: t.TempDir(), servers: map[string]map[string][]string{"claude": {}, "codex": {}}}
+	f := &mcpInstallFixture{home: t.TempDir(), servers: map[string]map[string][]string{"claude": {}, "codex": {}}, fail: map[string]bool{}}
 	setTestHome(t, f.home)
 	writeTestConfigWithProfiles(t, f.home, "main", map[string]map[string]interface{}{
 		"main":     {"url": srv.URL, "api_key": "key-main-0001"},
@@ -60,10 +64,16 @@ func newMCPInstallFixture(t *testing.T) *mcpInstallFixture {
 		t.Fatal(err)
 	}
 
-	oldRun, oldLook, oldGOOS, oldNow := mcpInstallRun, mcpInstallLookPath, mcpInstallGOOS, mcpInstallNow
+	oldRun, oldLook, oldGOOS, oldNow, oldEnv := mcpInstallRun, mcpInstallLookPath, mcpInstallGOOS, mcpInstallNow, mcpInstallGetenv
 	t.Cleanup(func() {
-		mcpInstallRun, mcpInstallLookPath, mcpInstallGOOS, mcpInstallNow = oldRun, oldLook, oldGOOS, oldNow
+		mcpInstallRun, mcpInstallLookPath, mcpInstallGOOS, mcpInstallNow, mcpInstallGetenv = oldRun, oldLook, oldGOOS, oldNow, oldEnv
 	})
+	mcpInstallGetenv = func(key string) string {
+		if key == "XDG_CONFIG_HOME" {
+			return f.xdg
+		}
+		return os.Getenv(key)
+	}
 	mcpInstallGOOS = "linux"
 	mcpInstallNow = func() time.Time { return time.Date(2026, 12, 14, 8, 0, 0, 0, time.UTC) }
 	mcpInstallLookPath = func(name string) (string, error) {
@@ -74,12 +84,17 @@ func newMCPInstallFixture(t *testing.T) *mcpInstallFixture {
 	}
 	// The fakes behave as the real programs were measured to: claude's add
 	// refuses a name it has and its remove refuses one it lacks; codex's add
-	// replaces a name it has and its remove answers success either way.
+	// replaces a name it has and its remove answers success either way. Both
+	// get commands exit 1 for a missing name, claude saying so on stdout in
+	// text and codex on stderr; codex answers a found one in JSON.
 	mcpInstallRun = func(program string, args ...string) ([]byte, []byte, error) {
 		prog := filepath.Base(program)
 		f.calls = append(f.calls, append([]string{prog}, args...))
 		held := f.servers[prog]
 		fail := errors.New("exit status 1")
+		if len(args) > 1 && f.fail[prog+" "+args[1]] {
+			return nil, []byte("Error: failed to load configuration: line 1: key with no value"), fail
+		}
 		switch {
 		case len(args) > 2 && args[1] == "add":
 			i := indexOf(args, "--")
@@ -93,6 +108,13 @@ func newMCPInstallFixture(t *testing.T) *mcpInstallFixture {
 				return nil, []byte(`No MCP server named "` + args[2] + `" in user scope`), fail
 			}
 			delete(held, args[2])
+		case len(args) > 2 && args[1] == "get" && prog == "claude":
+			cmdline, ok := held[args[2]]
+			if !ok {
+				return []byte(`No MCP server named "` + args[2] + "\". Run `claude mcp add` to add one.\n"), nil, fail
+			}
+			return []byte(args[2] + ":\n  Scope: User config (available in all your projects)\n  Status: ✓ Connected\n  Type: stdio\n" +
+				"  Command: " + cmdline[0] + "\n  Args: " + strings.Join(cmdline[1:], " ") + "\n\nTo remove this server, run: claude mcp remove " + args[2] + " -s user\n"), nil, nil
 		case len(args) > 2 && args[1] == "get":
 			cmdline, ok := held[args[2]]
 			if !ok {
@@ -167,7 +189,7 @@ func TestMCPInstallAccessDecidesTheServerArgs(t *testing.T) {
 	}
 }
 
-func TestMCPInstallWritesCursorReadOnlyAndKeepsTheRestOfTheFile(t *testing.T) {
+func TestMCPInstallWritesCursorStagedByDefaultAndKeepsTheRestOfTheFile(t *testing.T) {
 	f := newMCPInstallFixture(t)
 	path := filepath.Join(f.home, ".cursor", "mcp.json")
 	before := `{"mcpServers":{"other":{"command":"/usr/bin/other","args":["x"],"env":{"K":"<v>&"}}},"theme":"dark"}`
@@ -178,7 +200,7 @@ func TestMCPInstallWritesCursorReadOnlyAndKeepsTheRestOfTheFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got["changed"] != true || got["access"] != "read-only" || got["profile"] != "main" {
+	if got["changed"] != true || got["access"] != "staged" || got["profile"] != "main" {
 		t.Fatalf("result %v", got)
 	}
 	if !strings.Contains(got["connection"].(string), "user 7") {
@@ -189,8 +211,8 @@ func TestMCPInstallWritesCursorReadOnlyAndKeepsTheRestOfTheFile(t *testing.T) {
 	if entry["type"] != "stdio" || entry["command"] != f.command {
 		t.Errorf("entry %v", entry)
 	}
-	if a := argsOf(entry); !equalStrings(a, []string{"--profile=main", "mcp", "--read-only"}) {
-		t.Errorf("args %q", a)
+	if a := argsOf(entry); !equalStrings(a, []string{"--profile=main", "--staged", "mcp"}) {
+		t.Errorf("args %q, want the staged default", a)
 	}
 	data, _ := os.ReadFile(path)
 	if !strings.Contains(string(data), `"theme": "dark"`) || !strings.Contains(string(data), `"<v>&"`) {
@@ -211,7 +233,7 @@ func TestMCPInstallWritesCursorReadOnlyAndKeepsTheRestOfTheFile(t *testing.T) {
 
 func TestMCPInstallClaudeDesktopHasNoTypeAndANewFileIsPrivate(t *testing.T) {
 	f := newMCPInstallFixture(t)
-	got, err := f.install(t, "--client", "claude-desktop", "--access", "staged")
+	got, err := f.install(t, "--client", "claude-desktop", "--access", "read-only")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -223,7 +245,7 @@ func TestMCPInstallClaudeDesktopHasNoTypeAndANewFileIsPrivate(t *testing.T) {
 	if _, ok := entry["type"]; ok {
 		t.Errorf("Claude Desktop entry carries a type: %v", entry)
 	}
-	if a := argsOf(entry); !equalStrings(a, []string{"--profile=main", "--staged", "mcp"}) {
+	if a := argsOf(entry); !equalStrings(a, []string{"--profile=main", "mcp", "--read-only"}) {
 		t.Errorf("args %q", a)
 	}
 	if _, ok := got["backup"]; ok {
@@ -249,7 +271,7 @@ func TestMCPInstallLeavesADifferentServerAloneWithoutForce(t *testing.T) {
 	if err == nil || exitCodeForError(err) != ExitValidation || !strings.Contains(hintFor(err), "--force") {
 		t.Fatalf("a different server of the same name: %v (hint %q)", err, hintFor(err))
 	}
-	if a := argsOf(readMCPServers(t, path)["prosper202"]); a[len(a)-1] != "--read-only" {
+	if a := argsOf(readMCPServers(t, path)["prosper202"]); !equalStrings(a, []string{"--profile=main", "--staged", "mcp"}) {
 		t.Errorf("a refused install changed the file: %q", a)
 	}
 	got, err := f.install(t, "--client", "cursor", "--access", "full", "--force")
@@ -429,15 +451,19 @@ func TestMCPInstallClaudeCodeGoesThroughItsOwnCommand(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"claude", "mcp", "add", "--scope", "user", "prosper202", "--", f.command, "--profile=main", "mcp", "--read-only"}
-	if len(f.calls) != 1 || !equalStrings(f.calls[0], want) {
-		t.Fatalf("calls %q, want %q", f.calls, want)
+	want := []string{"claude", "mcp", "add", "--scope", "user", "prosper202", "--", f.command, "--profile=main", "--staged", "mcp"}
+	if len(f.calls) != 2 || f.calls[0][2] != "get" || !equalStrings(f.calls[1], want) {
+		t.Fatalf("calls %q, want a get and then %q", f.calls, want)
 	}
 	if got["runs"] != strings.Join(want, " ") {
 		t.Errorf("runs %v", got["runs"])
 	}
+	again, err := f.install(t, "--client", "claude-code")
+	if err != nil || again["changed"] != false {
+		t.Fatalf("the same setup again: %v, %v; want no change", again, err)
+	}
 	_, err = f.install(t, "--client", "claude-code", "--access", "full")
-	if err == nil || !strings.Contains(err.Error(), "already exists") || !strings.Contains(hintFor(err), "--force") {
+	if err == nil || !strings.Contains(err.Error(), "different server") || !strings.Contains(hintFor(err), "--force") {
 		t.Fatalf("existing name: %v (hint %q)", err, hintFor(err))
 	}
 	if _, err := f.install(t, "--client", "claude-code", "--access", "full", "--force"); err != nil {
@@ -463,23 +489,23 @@ func TestMCPInstallCodexIsNotOverwrittenWithoutForce(t *testing.T) {
 	if err != nil || again["changed"] != false {
 		t.Fatalf("the same setup again: %v, %v; want no change", again, err)
 	}
-	if _, err := f.install(t, "--client", "codex", "--access", "staged"); err == nil || !strings.Contains(hintFor(err), "--force") {
+	if _, err := f.install(t, "--client", "codex", "--access", "read-only"); err == nil || !strings.Contains(hintFor(err), "--force") {
 		t.Fatalf("a different server of the same name: %v", err)
 	}
-	if a := f.servers["codex"]["prosper202"]; a[len(a)-1] != "--read-only" {
+	if a := f.servers["codex"]["prosper202"]; !equalStrings(a, []string{f.command, "--profile=main", "--staged", "mcp"}) {
 		t.Errorf("Codex's server was replaced without --force: %q", a)
 	}
-	if _, err := f.install(t, "--client", "codex", "--access", "staged", "--force"); err != nil {
+	if _, err := f.install(t, "--client", "codex", "--access", "read-only", "--force"); err != nil {
 		t.Fatal(err)
 	}
-	if a := f.servers["codex"]["prosper202"]; !equalStrings(a, []string{f.command, "--profile=main", "--staged", "mcp"}) {
+	if a := f.servers["codex"]["prosper202"]; !equalStrings(a, []string{f.command, "--profile=main", "mcp", "--read-only"}) {
 		t.Errorf("after --force %q", a)
 	}
 }
 
 func TestMCPUninstallSaysWhenThereIsNothingToRemove(t *testing.T) {
 	f := newMCPInstallFixture(t)
-	for _, client := range []string{"codex", "cursor"} {
+	for _, client := range []string{"codex", "claude-code", "cursor"} {
 		stdout, _, err := executeCommand("mcp", "uninstall", "--client", client, "--json")
 		if err != nil {
 			t.Fatalf("%s: %v", client, err)
@@ -490,7 +516,7 @@ func TestMCPUninstallSaysWhenThereIsNothingToRemove(t *testing.T) {
 	}
 	for _, call := range f.calls {
 		if call[2] == "remove" {
-			t.Errorf("ran %q for a server Codex does not have", call)
+			t.Errorf("ran %q for a server the app does not have", call)
 		}
 	}
 	if _, err := os.Stat(filepath.Join(f.home, ".cursor", "mcp.json")); !errors.Is(err, os.ErrNotExist) {
@@ -528,7 +554,7 @@ func TestMCPInstallAndUninstallAnswerLikeAnyCommand(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"Cursor is set up to use Prosper202 with read-only access.", "Undo: p202 mcp uninstall --client cursor", "Then ask it:"} {
+	for _, want := range []string{"Cursor is set up to use Prosper202 with staged access.", "Undo: p202 mcp uninstall --client cursor", "Then ask it:"} {
 		if !strings.Contains(stdout, want) {
 			t.Errorf("output lacks %q:\n%s", want, stdout)
 		}
@@ -555,5 +581,118 @@ func TestMCPInstallAcceptsAServerThatPredatesThePrincipal(t *testing.T) {
 	}
 	if c, _ := got["connection"].(string); !strings.HasSuffix(c, "answers and accepts the key") {
 		t.Errorf("connection %q", c)
+	}
+}
+
+func TestMCPUninstallLeavesAServerInstallDidNotSetUp(t *testing.T) {
+	f := newMCPInstallFixture(t)
+	path := filepath.Join(f.home, ".cursor", "mcp.json")
+	if err := os.WriteFile(path, []byte(`{"mcpServers":{"prosper202":{"url":"https://example.test/mcp"}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err := executeCommand("mcp", "uninstall", "--client", "cursor", "--json")
+	if err == nil || exitCodeForError(err) != ExitValidation || !strings.Contains(hintFor(err), "--force") {
+		t.Fatalf("a hand-made server: %v (hint %q)", err, hintFor(err))
+	}
+	if _, ok := readMCPServers(t, path)["prosper202"]; !ok {
+		t.Fatal("a refused uninstall removed the server")
+	}
+	if _, _, err := executeCommand("mcp", "uninstall", "--client", "cursor", "--force", "--json"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := readMCPServers(t, path)["prosper202"]; ok {
+		t.Error("--force left the server")
+	}
+
+	for _, prog := range []string{"claude", "codex"} {
+		f.servers[prog]["prosper202"] = []string{"/usr/bin/someone-else", "serve"}
+		client := map[string]string{"claude": "claude-code", "codex": "codex"}[prog]
+		_, _, err := executeCommand("mcp", "uninstall", "--client", client, "--json")
+		if err == nil || !strings.Contains(hintFor(err), "--force") {
+			t.Errorf("%s: another server: %v", prog, err)
+		}
+		if _, ok := f.servers[prog]["prosper202"]; !ok {
+			t.Errorf("%s: a refused uninstall removed the server", prog)
+		}
+		if _, _, err := executeCommand("mcp", "uninstall", "--client", client, "--force", "--json"); err != nil {
+			t.Errorf("%s: --force: %v", prog, err)
+		}
+		if _, ok := f.servers[prog]["prosper202"]; ok {
+			t.Errorf("%s: --force left the server", prog)
+		}
+	}
+}
+
+func TestMCPLookupThatFailsIsNotNoServer(t *testing.T) {
+	f := newMCPInstallFixture(t)
+	f.servers["codex"]["prosper202"] = []string{"/usr/bin/someone-else", "serve"}
+	f.fail["codex get"] = true
+	_, err := f.install(t, "--client", "codex")
+	if err == nil || !strings.Contains(err.Error(), "could not read") {
+		t.Fatalf("install over a lookup that failed: %v", err)
+	}
+	if _, _, err := executeCommand("mcp", "uninstall", "--client", "codex", "--json"); err == nil || !strings.Contains(err.Error(), "could not read") {
+		t.Fatalf("uninstall over a lookup that failed: %v", err)
+	}
+	for _, call := range f.calls {
+		if call[2] == "add" || call[2] == "remove" {
+			t.Errorf("ran %q after a lookup that failed", call)
+		}
+	}
+	if a := f.servers["codex"]["prosper202"]; !equalStrings(a, []string{"/usr/bin/someone-else", "serve"}) {
+		t.Errorf("the server changed: %q", a)
+	}
+}
+
+func TestMCPInstallClaudeCodeForceKeepsWhatItCannotReplace(t *testing.T) {
+	f := newMCPInstallFixture(t)
+	old := []string{"/usr/bin/someone-else", "serve"}
+	f.servers["claude"]["prosper202"] = old
+	f.fail["claude remove"] = true
+	if _, err := f.install(t, "--client", "claude-code", "--force"); err == nil || !strings.Contains(err.Error(), "left as it was") {
+		t.Fatalf("a remove that failed: %v", err)
+	}
+	for _, call := range f.calls {
+		if call[2] == "add" {
+			t.Errorf("ran %q after the remove failed", call)
+		}
+	}
+	f.fail["claude remove"] = false
+	f.fail["claude add"] = true
+	_, err := f.install(t, "--client", "claude-code", "--force")
+	if err == nil || !strings.Contains(err.Error(), "has been removed") {
+		t.Fatalf("an add that failed after the remove: %v", err)
+	}
+	put := "claude mcp add --scope user prosper202 -- /usr/bin/someone-else serve"
+	if !strings.Contains(hintFor(err), put) {
+		t.Errorf("hint %q does not say how to put the server back (%s)", hintFor(err), put)
+	}
+}
+
+func TestMCPInstallUndoNamesTheFileAndTheServer(t *testing.T) {
+	f := newMCPInstallFixture(t)
+	path := filepath.Join(f.home, "elsewhere.json")
+	got, err := f.install(t, "--client", "cursor", "--config", path, "--name", "p202-b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "p202 mcp uninstall --client cursor --name p202-b --config " + path
+	if got["undo"] != want {
+		t.Errorf("undo %q, want %q", got["undo"], want)
+	}
+}
+
+func TestMCPInstallClaudeDesktopFollowsXDGConfigHome(t *testing.T) {
+	f := newMCPInstallFixture(t)
+	f.xdg = filepath.Join(f.home, "xdg")
+	if err := os.MkdirAll(filepath.Join(f.xdg, "Claude"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	got, err := f.install(t, "--client", "claude-desktop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := filepath.Join(f.xdg, "Claude", "claude_desktop_config.json"); got["file"] != want {
+		t.Errorf("file %v, want %s", got["file"], want)
 	}
 }

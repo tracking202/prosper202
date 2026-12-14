@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -37,11 +38,15 @@ type mcpClient struct {
 	// typed apps want "type": "stdio" beside the command.
 	typed bool
 	add   func(server, command string, args []string) []string
-	// remove takes a server out; present is how the app shows one, or nil
-	// where its add refuses a name it already has.
-	remove  func(server string) []string
-	present func(server string) []string
-	next    string
+	// remove takes a server out; get shows one, and read reads what get
+	// printed: the command and its arguments, or ok false.
+	remove func(server string) []string
+	get    func(server string) []string
+	read   func(out []byte) (command string, args []string, ok bool)
+	// addRefuses is true of an app whose add refuses a name it already has,
+	// so replacing a server there takes a remove first.
+	addRefuses bool
+	next       string
 }
 
 var mcpClients = []mcpClient{
@@ -56,6 +61,9 @@ var mcpClients = []mcpClient{
 				dir = filepath.Join(appData, "Claude")
 			default:
 				dir = filepath.Join(home, ".config", "Claude")
+				if x := mcpInstallGetenv("XDG_CONFIG_HOME"); filepath.IsAbs(x) {
+					dir = filepath.Join(x, "Claude")
+				}
 			}
 			return filepath.Join(dir, "claude_desktop_config.json"), dir
 		},
@@ -74,24 +82,28 @@ var mcpClients = []mcpClient{
 		add: func(server, command string, args []string) []string {
 			return append([]string{"mcp", "add", "--scope", "user", server, "--", command}, args...)
 		},
-		remove: func(server string) []string { return []string{"mcp", "remove", server, "--scope", "user"} },
-		next:   "Start a new Claude Code session; `/mcp` lists Prosper202.",
+		remove:     func(server string) []string { return []string{"mcp", "remove", server, "--scope", "user"} },
+		get:        func(server string) []string { return []string{"mcp", "get", server} },
+		read:       mcpReadClaudeGet,
+		addRefuses: true,
+		next:       "Start a new Claude Code session; `/mcp` lists Prosper202.",
 	},
 	{
 		id: "codex", name: "Codex", program: "codex",
 		add: func(server, command string, args []string) []string {
 			return append([]string{"mcp", "add", server, "--", command}, args...)
 		},
-		remove:  func(server string) []string { return []string{"mcp", "remove", server} },
-		present: func(server string) []string { return []string{"mcp", "get", server, "--json"} },
-		next:    "Start a new Codex session; `/mcp` lists Prosper202.",
+		remove: func(server string) []string { return []string{"mcp", "remove", server} },
+		get:    func(server string) []string { return []string{"mcp", "get", server, "--json"} },
+		read:   mcpReadCodexGet,
+		next:   "Start a new Codex session; `/mcp` lists Prosper202.",
 	},
 }
 
 var mcpAccessLevels = []string{"read-only", "staged", "full"}
 
 // mcpFirstAsk is the question the output suggests asking first: one the
-// read-only tools answer from the install's own numbers.
+// reading tools answer from the install's own numbers.
 const mcpFirstAsk = "Which of my campaigns made or lost money last week?"
 
 // The seams tests replace: running another program, finding one, and where
@@ -109,26 +121,28 @@ var (
 	mcpInstallLookPath = osexec.LookPath
 	mcpInstallGOOS     = runtime.GOOS
 	mcpInstallNow      = time.Now
+	mcpInstallGetenv   = os.Getenv
 )
 
 var mcpServerNamePattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
 var mcpInstallCmd = &cobra.Command{
 	Use:   "install",
-	Short: "Connect Claude Desktop, Claude Code, Cursor or Codex to Prosper202 (read-only by default)",
+	Short: "Connect Claude Desktop, Claude Code, Cursor or Codex to Prosper202 (staged by default)",
 	Long: "Writes the setup that starts `p202 mcp` into an AI app, for the profile in use\n" +
 		"(pinned by name, so switching profiles later does not move the app to another\n" +
 		"install). It checks the profile's install answers and accepts the key first.\n\n" +
-		"  --access read-only   the app can only read (the default)\n" +
-		"  --access staged      writes become proposals you apply with `p202 change apply`\n" +
+		"  --access staged      writes become proposals you apply with `p202 change apply` (the default)\n" +
+		"  --access read-only   the app can only read\n" +
 		"  --access full        writes and deletes run once the app's approval prompt is answered\n\n" +
 		"Claude Code and Codex are set up with their own `mcp add` command, which must be\n" +
 		"on PATH. Claude Desktop and Cursor keep their servers in a JSON file: the file is\n" +
 		"copied beside itself before it changes, and only the named server's entry changes.\n" +
 		"A server of the same name is left alone unless --force.\n\n" +
-		"`p202 mcp uninstall --client <app>` takes it out again.",
+		"`p202 mcp uninstall --client <app>` takes it out again; it removes only a server\n" +
+		"this command sets up, unless --force.",
 	Example: "  p202 mcp install --client claude-desktop\n" +
-		"  p202 mcp install --client claude-code --access staged\n" +
+		"  p202 mcp install --client claude-code --access read-only\n" +
 		"  p202 mcp install --client cursor --dry-run\n" +
 		"  p202 --profile client-b mcp install --client codex --name prosper202-client-b",
 	Args: cobra.NoArgs,
@@ -188,7 +202,7 @@ func runMCPInstall(cmd *cobra.Command, _ []string) error {
 	}
 	if api.StagedMode() {
 		return validationError("--staged before `mcp install` would stage the install itself; the server's access is --access").
-			WithHint("Run `p202 mcp install --client %s --access staged`.", client.id)
+			WithHint("Run `p202 mcp install --client %s`: staged is its default access.", client.id)
 	}
 	access, _ := cmd.Flags().GetString("access")
 	force, _ := cmd.Flags().GetBool("force")
@@ -214,7 +228,7 @@ func runMCPInstall(cmd *cobra.Command, _ []string) error {
 		"command": command,
 		"args":    args,
 		"dry_run": dryRun,
-		"undo":    "p202 mcp uninstall --client " + client.id + mcpNameArg(server),
+		"undo":    mcpUndoLine(client, server, configPath),
 		"next":    client.next,
 		"ask":     mcpFirstAsk,
 	}
@@ -337,11 +351,20 @@ func mcpServerArgs(profile, access string) []string {
 	return append(args, "mcp", "--read-only")
 }
 
-func mcpNameArg(server string) string {
-	if server == "prosper202" {
-		return ""
+// mcpUndoLine is the uninstall that takes this setup out again, naming the
+// server and the file where they are not the usual ones.
+func mcpUndoLine(client mcpClient, server, configPath string) string {
+	args := []string{"mcp", "uninstall", "--client", client.id}
+	if server != "prosper202" {
+		args = append(args, "--name", server)
 	}
-	return " --name " + server
+	if configPath != "" {
+		if abs, err := filepath.Abs(configPath); err == nil {
+			configPath = abs
+		}
+		args = append(args, "--config", configPath)
+	}
+	return shellLine("p202", args)
 }
 
 func mcpInstallByProgram(client mcpClient, server, command string, args []string, force, dryRun bool, result map[string]interface{}) error {
@@ -350,32 +373,38 @@ func mcpInstallByProgram(client mcpClient, server, command string, args []string
 		return validationError("%s's command `%s` is not on PATH, and %s is set up through it", client.name, client.program, client.name).
 			WithHint("Install %s (or put `%s` on PATH) and run this again.", client.name, client.program)
 	}
-	if client.present != nil {
-		// This app's add replaces a server of the same name without a word.
-		out, _, err := mcpInstallRun(program, client.present(server)...)
-		if err == nil {
-			same, known := mcpSameServerJSON(out, command, args)
-			if same {
-				result["changed"] = false
-				result["note"] = fmt.Sprintf("%s already starts this server as %q", client.name, server)
-				return nil
+	found, err := mcpLookup(client, program, server)
+	if err != nil {
+		return err
+	}
+	if found.present {
+		if mcpSameServer(found, command, args) {
+			result["changed"] = false
+			result["note"] = fmt.Sprintf("%s already starts this server as %q", client.name, server)
+			return nil
+		}
+		if !force {
+			what := "a different server"
+			if !found.known {
+				what = "a server"
 			}
-			if !force {
-				what := "a different server"
-				if !known {
-					what = "a server"
+			return validationError("%s already has %s named %q", client.name, what, server).
+				WithHint("--force replaces it; --name <other> adds this one beside it. `%s` shows it.", shellLine(client.program, client.get(server)))
+		}
+		if found.known {
+			result["replaced"] = shellLine(found.command, found.args)
+		}
+		if client.addRefuses {
+			removeArgs := client.remove(server)
+			result["replaced_first"] = shellLine(client.program, removeArgs)
+			if !dryRun {
+				if out, warn, err := mcpInstallRun(program, removeArgs...); err != nil {
+					return &CLIError{Category: "validation", ExitCode: ExitValidation, Cause: err,
+						Message: fmt.Sprintf("`%s` failed, so the server it has is left as it was: %s", shellLine(client.program, removeArgs), mcpProgramAnswer(out, warn, err)),
+						Hint:    fmt.Sprintf("--name <other> adds this one beside it. `%s` shows the one it has.", shellLine(client.program, client.get(server)))}
 				}
-				return validationError("%s already has %s named %q", client.name, what, server).
-					WithHint("--force replaces it; --name <other> adds this one beside it. `%s mcp get %s` shows it.", client.program, server)
 			}
 		}
-	} else if force {
-		// The app refuses a name it has; whether it had one is in the add's
-		// answer below, so a remove that found nothing is not a failure.
-		if !dryRun {
-			_, _, _ = mcpInstallRun(program, client.remove(server)...)
-		}
-		result["replaced_first"] = shellLine(client.program, client.remove(server))
 	}
 	addArgs := client.add(server, command, args)
 	result["runs"] = shellLine(client.program, addArgs)
@@ -387,8 +416,16 @@ func mcpInstallByProgram(client mcpClient, server, command string, args []string
 	if err != nil {
 		e := &CLIError{Category: "validation", ExitCode: ExitValidation,
 			Message: fmt.Sprintf("`%s` failed: %s", shellLine(client.program, addArgs), mcpProgramAnswer(out, warn, err)), Cause: err}
-		if !force {
-			e.Hint = "If a server named " + server + " is already set up there, --force replaces it and --name <other> adds this one beside it."
+		if found.present && client.addRefuses {
+			// The server this was to replace was removed above.
+			e.Message += fmt.Sprintf("; the server %q it was to replace has been removed", server)
+			if found.known {
+				// Claude Code prints the arguments joined by spaces, so an
+				// argument that held a space comes back split here.
+				e.Hint = fmt.Sprintf("`%s` puts it back.", shellLine(client.program, client.add(server, found.command, found.args)))
+			} else {
+				e.Hint = fmt.Sprintf("`%s mcp list` shows what %s has now.", client.program, client.name)
+			}
 		}
 		return e
 	}
@@ -405,10 +442,44 @@ func mcpProgramAnswer(out, warn []byte, err error) string {
 	return answer
 }
 
-// mcpSameServerJSON reads `codex mcp get --json`: whether the server there
-// starts this command with these arguments, and whether its answer could be
-// read at all.
-func mcpSameServerJSON(out []byte, command string, args []string) (same, known bool) {
+// mcpFound is what an app's own command shows of a server of a name.
+type mcpFound struct {
+	present bool
+	// known is whether its command and arguments could be read.
+	known   bool
+	command string
+	args    []string
+}
+
+// mcpNotFound is how both apps say they have no server of a name. A lookup
+// that fails saying anything else is a failure, never "no server": read as
+// absent, a broken settings file would let an add replace a server unasked.
+const mcpNotFound = "No MCP server named"
+
+func mcpLookup(client mcpClient, program, server string) (mcpFound, error) {
+	getArgs := client.get(server)
+	out, warn, err := mcpInstallRun(program, getArgs...)
+	if err != nil {
+		if strings.Contains(string(out)+"\n"+string(warn), mcpNotFound) {
+			return mcpFound{}, nil
+		}
+		return mcpFound{}, &CLIError{Category: "validation", ExitCode: ExitValidation, Cause: err,
+			Message: fmt.Sprintf("could not read %s's servers: `%s` failed: %s", client.name, shellLine(client.program, getArgs), mcpProgramAnswer(out, warn, err)),
+			Hint:    fmt.Sprintf("Fix what `%s` reports and run this again; nothing was changed.", client.program)}
+	}
+	command, args, ok := client.read(out)
+	return mcpFound{present: true, known: ok, command: command, args: args}, nil
+}
+
+// mcpSameServer is whether a server found starts this command with these
+// arguments. Claude Code prints the arguments joined by spaces, so they are
+// compared joined.
+func mcpSameServer(found mcpFound, command string, args []string) bool {
+	return found.known && found.command == command && strings.Join(found.args, " ") == strings.Join(args, " ")
+}
+
+// mcpReadCodexGet reads `codex mcp get --json`.
+func mcpReadCodexGet(out []byte) (string, []string, bool) {
 	var got struct {
 		Transport struct {
 			Command string   `json:"command"`
@@ -416,9 +487,33 @@ func mcpSameServerJSON(out []byte, command string, args []string) (same, known b
 		} `json:"transport"`
 	}
 	if err := json.Unmarshal(out, &got); err != nil || got.Transport.Command == "" {
-		return false, false
+		return "", nil, false
 	}
-	return got.Transport.Command == command && equalStrings(got.Transport.Args, args), true
+	return got.Transport.Command, got.Transport.Args, true
+}
+
+// mcpReadClaudeGet reads `claude mcp get`, which has no JSON form: its
+// "Command:" and "Args:" lines.
+func mcpReadClaudeGet(out []byte) (string, []string, bool) {
+	var command string
+	var args []string
+	for _, line := range strings.Split(string(out), "\n") {
+		line = strings.TrimSpace(line)
+		if v, ok := strings.CutPrefix(line, "Command: "); ok {
+			command = strings.TrimSpace(v)
+		} else if v, ok := strings.CutPrefix(line, "Args: "); ok {
+			args = strings.Fields(v)
+		}
+	}
+	return command, args, command != ""
+}
+
+// mcpLooksInstalled is whether a server's arguments are the ones `p202 mcp
+// install` writes: p202 pinned to a profile, starting its MCP server.
+// Uninstall leaves any other server of the name alone unless --force, as
+// install does.
+func mcpLooksInstalled(args []string) bool {
+	return len(args) > 0 && strings.HasPrefix(args[0], "--profile=") && slices.Contains(args, "mcp")
 }
 
 func equalStrings(a, b []string) bool {
@@ -594,6 +689,9 @@ func mcpInstallByFile(client mcpClient, server, configPath, command string, args
 			return validationError("%s already has a different server named %q in %s", client.name, server, f.path).
 				WithHint("--force replaces it; --name <other> adds this one beside it.")
 		}
+		if json.Unmarshal(raw, &have) == nil && have.Command != "" {
+			result["replaced"] = shellLine(have.Command, have.Args)
+		}
 	}
 	encoded, err := json.Marshal(entry)
 	if err != nil {
@@ -622,6 +720,7 @@ func runMCPUninstall(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 	dryRun, _ := cmd.Flags().GetBool("dry-run")
+	force, _ := cmd.Flags().GetBool("force")
 	result := map[string]interface{}{"client": client.id, "name": server, "dry_run": dryRun}
 	if client.program != "" {
 		program, err := mcpInstallLookPath(client.program)
@@ -632,13 +731,23 @@ func runMCPUninstall(cmd *cobra.Command, _ []string) error {
 		removeArgs := client.remove(server)
 		result["runs"] = shellLine(client.program, removeArgs)
 		result["changed"] = false
-		if client.present != nil {
-			// This app's remove answers success for a name it does not have.
-			if _, _, err := mcpInstallRun(program, client.present(server)...); err != nil {
-				delete(result, "runs")
-				result["note"] = fmt.Sprintf("%s has no server named %q; nothing was changed", client.name, server)
-				return mcpUninstallReport(cmd, client, result)
-			}
+		// Codex's remove answers success for a name it does not have, and
+		// Claude Code's fails; neither says what it removed.
+		found, err := mcpLookup(client, program, server)
+		if err != nil {
+			return err
+		}
+		if !found.present {
+			delete(result, "runs")
+			result["note"] = fmt.Sprintf("%s has no server named %q; nothing was changed", client.name, server)
+			return mcpUninstallReport(cmd, client, result)
+		}
+		if !force && (!found.known || !mcpLooksInstalled(found.args)) {
+			return validationError("%s's server %q is not one `p202 mcp install` sets up, so it is left alone", client.name, server).
+				WithHint("`%s` shows it; --force removes it anyway.", shellLine(client.program, client.get(server)))
+		}
+		if found.known {
+			result["removed"] = shellLine(found.command, found.args)
 		}
 		if !dryRun {
 			out, warn, err := mcpInstallRun(program, removeArgs...)
@@ -661,9 +770,19 @@ func runMCPUninstall(cmd *cobra.Command, _ []string) error {
 	}
 	result["file"] = f.path
 	result["changed"] = false
-	if _, ok := f.servers[server]; !ok {
+	raw, ok := f.servers[server]
+	if !ok {
 		result["note"] = fmt.Sprintf("%s has no server named %q; nothing was changed", client.name, server)
 		return mcpUninstallReport(cmd, client, result)
+	}
+	var have mcpServerEntry
+	if json.Unmarshal(raw, &have) != nil || !mcpLooksInstalled(have.Args) {
+		if !force {
+			return validationError("%s's server %q in %s is not one `p202 mcp install` sets up, so it is left alone", client.name, server, f.path).
+				WithHint("--force removes it anyway.")
+		}
+	} else {
+		result["removed"] = shellLine(have.Command, have.Args)
 	}
 	if !dryRun {
 		delete(f.servers, server)
@@ -697,6 +816,9 @@ func mcpInstallReport(cmd *cobra.Command, client mcpClient, result map[string]in
 		fmt.Fprintf(w, "%v; nothing was changed.\n", result["note"])
 	default:
 		fmt.Fprintf(w, "%s is set up to use Prosper202 with %s access.\n", client.name, access)
+	}
+	if line, ok := result["replaced"].(string); ok {
+		fmt.Fprintf(w, "  Replaced a server that started: %s\n", line)
 	}
 	if line, ok := result["replaced_first"].(string); ok {
 		fmt.Fprintf(w, "  First:   %s\n", line)
@@ -744,6 +866,9 @@ func mcpUninstallReport(cmd *cobra.Command, client mcpClient, result map[string]
 		}
 		fmt.Fprintf(w, "Removed the server %q from %s. %s\n", result["name"], client.name, when)
 	}
+	if line, ok := result["removed"].(string); ok {
+		fmt.Fprintf(w, "  It started: %s\n", line)
+	}
 	if line, ok := result["runs"].(string); ok {
 		fmt.Fprintf(w, "  Command: %s\n", line)
 	}
@@ -785,9 +910,10 @@ func init() {
 		c.Flags().String("config", "", "The app's config file, where it is not in the usual place (claude-desktop, cursor)")
 		c.Flags().Bool("dry-run", false, "Say what would change, and change nothing")
 	}
-	mcpInstallCmd.Flags().String("access", "read-only", "What the app may do")
+	mcpInstallCmd.Flags().String("access", "staged", "What the app may do")
 	enumFlag(mcpInstallCmd, "access", newEnum(mcpAccessLevels))
 	mcpInstallCmd.Flags().Bool("force", false, "Replace a server of the same name")
+	mcpUninstallCmd.Flags().Bool("force", false, "Remove a server of the name that install did not set up")
 	mcpInstallCmd.Flags().Bool("skip-check", false, "Write the setup without checking that the profile connects")
 	mcpInstallCmd.Flags().String("command", "", "The p202 the app starts (default: this one)")
 	mcpCmd.AddCommand(mcpInstallCmd, mcpUninstallCmd)
