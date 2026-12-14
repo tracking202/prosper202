@@ -20,6 +20,7 @@ type prefFlag struct {
 	desc   string
 	values []string // fixed choices; nil: free text
 	clear  bool     // `--<name> ""` is sent, and clears the value
+	hint   string   // next step printed with a value not in values
 }
 
 // accountCurrencies are UsersController::SUPPORTED_CURRENCIES.
@@ -59,7 +60,8 @@ var prefFlags = []prefFlag{
 	{name: "user_pref_same_ip_fallback", desc: "When a pixel names no click: 1 credits your latest click from the visitor's IP address in the last 30 days (a guess, matched by same_ip), 0 credits none", values: binaryValues},
 	{name: "user_pref_click_id_params", desc: "Postback parameters your networks send an ad click id back in, comma-separated (aff_sub3): read when a postback's SubID is empty (\"\" for none)", clear: true},
 	{name: "user_pref_cloak_referer", desc: "What a cloaked link shows as referer: origin (this domain) or never (blank)", values: []string{"origin", "never"}},
-	{name: "user_pref_ad_settings", desc: "Where Prosper202 shows its ads", values: []string{"show_all", "hide_login", "hide_all"}},
+	{name: "user_pref_ad_settings", desc: "Whether the offers panel shows", values: []string{"show_all", "hide_all"},
+		hint: "These set the offers panel. hide_login was removed in 1.9.81: the sign-in page has no signed-in user, so it never hid that page's ad. An admin of a paid install hides it on Account › Settings › Sign-in page ad."},
 	{name: "user_account_currency", desc: "Account currency; re-prices every campaign's payout into it", values: accountCurrencies},
 	// Report defaults (the report pages' saved choices)
 	{name: "user_pref_time_predefined", desc: "Default report date range", values: []string{"today", "yesterday", "last7", "last14", "last30", "thismonth", "lastmonth", "thisyear", "lastyear", "alltime"}},
@@ -85,7 +87,11 @@ func registerPrefFlags(cmd *cobra.Command) {
 	for _, f := range prefFlags {
 		cmd.Flags().String(f.name, "", f.desc)
 		if f.values != nil {
-			enumFlag(cmd, f.name, newEnum(f.values))
+			var opts []enumOption
+			if f.hint != "" {
+				opts = append(opts, enumHint(f.hint))
+			}
+			enumFlag(cmd, f.name, newEnum(f.values, opts...))
 		}
 		if f.clear {
 			allowEmpty(cmd, f.name)

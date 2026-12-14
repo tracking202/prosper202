@@ -10,6 +10,16 @@ Each user's networks are their own: My Account › 3rd Party API Integrations li
 
 The other keys on the page (the IPQualityScore API key, the ClickBank secret key, the Zaxaa API signature, the Slack incoming webhook URL and the JVZoo JVZIPN secret key) are never shown back either: each card says **Saved, ends in** and the last four characters for one of 12 characters or more, **Saved** for a shorter one, and **Not saved** when there is none. To change one, open **Update**, paste the new value into its empty field and save; saving the field empty keeps the stored value as it is.
 
+## Landing Page Optimizer
+
+Once the Landing Page Optimizer is connected, its card no longer shows the site key on its own: it says **Saved, ends in** and the key's last four characters. Instead it gives the snippet to paste into your landing pages, ready made, with a **Copy** button:
+
+```html
+<script async src="https://…/b.js" data-site="p202_…"></script>
+```
+
+The snippet holds the site key, because the optimizer's script needs it to know which site a page belongs to, so treat it as you would the page itself. The install builds it from the pairing it made when you connected, as the optimizer's own Sites page does. If that pairing's webhook was deleted, the card says the snippet could not be built: copy it from **Sites** in the optimizer, or disconnect and connect again. `GET /users/{id}/preferences` answers only whether a site key is stored.
+
 ## IPQualityScore
 
 With an IPQualityScore (IPQS) API key saved under **Account › API

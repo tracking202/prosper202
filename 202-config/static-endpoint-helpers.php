@@ -697,6 +697,11 @@ if (!function_exists('p202RecordConversion')) {
             // capped by the writer under the click lock (R4CE).
             $data['cap_at_sale'] = true;
         }
+        if (!empty($log['reversal']) && !empty($log['reverses_partially'])) {
+            // Another partial refund of a sale, capped at what is left of it
+            // under the click lock (T4PZ).
+            $data['reverses_partially'] = true;
+        }
         if (!empty($log['notify_traffic_source'])) {
             // Queue the click's traffic-source server postbacks with the row
             // (NotificationOutbox), in its transaction; they are sent after
@@ -1421,6 +1426,7 @@ if (!function_exists('p202RecordLegacyConversion')) {
      *     user_id?: int, campaign_id?: int, transaction_id?: string,
      *     use_pixel_payout?: bool, payout?: string, ip?: string, user_agent?: string,
      *     source?: string, reversal?: bool, reversal_ref?: string, reverses_carried_value?: bool, cap_at_sale?: bool,
+     *     reverses_partially?: bool,
      *     event_name?: string|null,
      *     conv_time?: int,
      *     notify_traffic_source?: bool,
@@ -1532,6 +1538,7 @@ if (!function_exists('p202RecordLegacyConversion')) {
                 'reversal_ref'    => (string) ($opts['reversal_ref'] ?? ''),
                 'reverses_carried_value' => !empty($opts['reverses_carried_value']),
                 'cap_at_sale'     => !empty($opts['cap_at_sale']),
+                'reverses_partially' => !empty($opts['reverses_partially']),
                 'event_name'      => (string) ($opts['event_name'] ?? ''),
                 'notify_traffic_source' => !empty($opts['notify_traffic_source']),
                 'currency'        => (string) ($opts['currency'] ?? ''),
@@ -1649,7 +1656,7 @@ if (!function_exists('p202RecordWebEvent')) {
         if (!is_int($now) || $now <= 0) {
             throw new \InvalidArgumentException('p202RecordWebEvent: at must be a positive Unix time');
         }
-        if (!$events->campaignEvaluatesGoals($click['user_id'], $click['campaign_id'], $now)) {
+        if (!$events->campaignEvaluatesEvent($click['user_id'], $click['campaign_id'], $now, $get)) {
             return ['status' => 'no_goals', 'event_name' => \Prosper202\Goals\WebEvents::nameFrom($get)];
         }
         if (p202ExtractReversal($get)['reversal']) {
@@ -1689,6 +1696,9 @@ if (!function_exists('p202RecordWebEvent')) {
                 return ['status' => 'not_found', 'reason' => 'unknown_click'];
             }
             throw $e;
+        }
+        if ($events->takenEventLeftNoOutcome($click['user_id'], $click['campaign_id'], $now, $result)) {
+            return ['status' => 'no_goals', 'event_name' => \Prosper202\Goals\WebEvents::nameFrom($get)];
         }
         if ($result['accepted'] !== []) {
             p202LinkConversionIdentity($db, $clickId, $get);
@@ -1751,12 +1761,13 @@ if (!function_exists('p202RecordPurLinkWebEvent')) {
         $notifier = new \Prosper202\Goals\TrafficSourceNotifier($conn, false, null, !\Prosper202\Identity\RequestSignals::consentGiven($get));
         $engine = new \Prosper202\Goals\GoalEngine($conn, null, null, null, $notifier);
         $event = null;
+        $leftNoOutcome = false;
         try {
             $done = (new \Prosper202\Click\PurLinkExit($conn))->convert(
                 $subid,
                 $key,
-                function (int $user, int $click, int $campaign, string $payout) use ($conn, $events, $engine, $claims, $get, $now, &$event): array {
-                    if (!$events->campaignEvaluatesGoals($user, $campaign, $now)) {
+                function (int $user, int $click, int $campaign, string $payout) use ($conn, $events, $engine, $claims, $get, $now, &$event, &$leftNoOutcome): array {
+                    if (!$events->campaignEvaluatesEvent($user, $campaign, $now, $get)) {
                         throw new \Prosper202\Goals\PurLinkNoGoals();
                     }
                     if (p202ExtractReversal($get)['reversal']) {
@@ -1769,7 +1780,10 @@ if (!function_exists('p202RecordPurLinkWebEvent')) {
                     if ($subject === null) {
                         throw new \Prosper202\Goals\GoalEngineException('PurLink subject not found', \Prosper202\Goals\GoalEngineException::NOT_FOUND);
                     }
-                    return $engine->ingestPurLinkInTransaction($user, $subject, [$event], \Prosper202\Conversion\Ledger\MatchMethod::CLICK_ID);
+                    $done = $engine->ingestPurLinkInTransaction($user, $subject, [$event], \Prosper202\Conversion\Ledger\MatchMethod::CLICK_ID);
+                    $leftNoOutcome = $events->takenEventLeftNoOutcome($user, $campaign, $now, $done['result']);
+
+                    return $done;
                 }
             );
         } catch (\Prosper202\Goals\PurLinkNoGoals) {
@@ -1794,6 +1808,10 @@ if (!function_exists('p202RecordPurLinkWebEvent')) {
             return ['status' => 'not_found', 'reason' => 'unknown_click'];
         }
         $result = $engine->finishPurLinkIngest($claims['user_id'], $done);
+        if ($leftNoOutcome) {
+            // The goal event is kept (its progress counts); the plain conversion is written by the caller.
+            return ['status' => 'no_goals', 'event_name' => \Prosper202\Goals\WebEvents::nameFrom($get)];
+        }
         if ($result['accepted'] !== []) {
             p202LinkConversionIdentity($db, $claims['click_id'], $get);
         }

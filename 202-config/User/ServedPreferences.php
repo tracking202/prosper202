@@ -56,6 +56,8 @@ final class ServedPreferences
         'analytics_geo_is_eu', 'consent_version', 'consent_acked_version', 'analytics_revoked_version',
         // The gross margin Analyze › Payback saves (Prosper202\Ltv\Payback\PaybackMargin).
         'user_payback_margin_pct',
+        // How long clicks' request headers are kept, read on user 1's row (Prosper202\Click\RequestFlagsRetention).
+        'user_request_headers_days',
     ];
 
     /**

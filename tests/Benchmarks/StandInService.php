@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Tests\Benchmarks;
 
+use Tests\Support\ScratchDir;
+
 /**
  * tests/fixtures/benchmarks-service/router.php under `php -S` on a free
  * loopback port, with its own SQLite file and request log.
@@ -106,10 +108,7 @@ final class StandInService
     public function stop(): void
     {
         $this->terminate();
-        foreach (glob($this->dir . '/*') ?: [] as $file) {
-            @unlink($file);
-        }
-        @rmdir($this->dir);
+        ScratchDir::remove($this->dir);
     }
 
     /** A loopback port nothing listens on. */

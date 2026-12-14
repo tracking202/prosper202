@@ -374,7 +374,7 @@ To change **your own** password the server also needs the current one; pipe both
 printf '%s\n%s\n' "$CURRENT" "$NEW" | p202 user update <your id> --current-password --set-password --json
 ```
 
-Without `--current-password`, a piped change of your own password fails with a `422` naming `current_password` and a hint saying this. An admin resetting another user's password does not send it. Who may change whom follows Account › User management ([Users API](../documentation/api/14-users.md#who-may-act-on-whom)).
+Without `--current-password`, a piped change of your own password fails with a `422` naming `current_password` and a hint saying this. A new email of your own needs it too (`--user-email new@example.com --current-password`, the current password as the one line of stdin). An admin changing another user's password or email does not send it. Who may change whom follows Account › User management ([Users API](../documentation/api/14-users.md#who-may-act-on-whom)).
 
 ### Generate an API key
 
@@ -1456,8 +1456,8 @@ p202 system metrics    [--json]     # Admin only; sync counters, queue, alerts
 p202 system info       [--json]     # versions (database_upgrade_needed), PHP limits, memcache, clicks, DB size, cron, DataEngine, geoip_database (state current|stale|missing|unreadable, built_on, age_days), geoip_refresh (last_outcome, last_error; never the MaxMind credentials)
 p202 system login-log  [--limit 1-500] [--status passed|failed|not_completed] [--json]   # newest first: user_name, login_time, ip_address, status, login_success
                        # not_completed: the password was right but a database failure stopped the sign-in; the throttle counts failed alone
-p202 system retention show [--json]               # auto_delete_days, scheduled_deletion
-p202 system retention set --days 0-36500 [--force]                 # asks when it keeps less than now
+p202 system retention show [--json]               # auto_delete_days, request_headers_days, scheduled_deletion
+p202 system retention set [--days 0-36500] [--request-headers-days 1-36500] [--force]   # asks when it keeps less than now
 p202 system retention delete-before --date YYYY-MM-DD [--dry-run] [--force]   # irreversible; always previews
 p202 system isp-lookup show | enable | disable [--json]
 p202 system traffic-source-owners show [--json]   # sources another user's traffic source accounts name (taken by Setup's rename before 1.9.79)
@@ -1487,6 +1487,9 @@ p202 system integrations record-held <paykickstart|shopify|zaxaa> [--json]   # r
   cron job deletes every click recorded before midnight that began the day N
   days ago (server time), in batches over its next runs; the command itself
   deletes nothing, so say the deletion is set, not done.
+  `--request-headers-days` sets how long each click's request headers are
+  kept (60 unless changed; the hourly run deletes older ones) and asks the same
+  way when it is shorter than now; give it, `--days`, or both.
 - From 1.9.80 the server's cron job splits by itself, hourly, a source whose
   `auto_split` is true (every other user's account was put on it after it was
   last saved): do not repair or split one of those, it needs nothing. `show
@@ -1562,13 +1565,17 @@ claude mcp add prosper202 -- p202 mcp                # reads and writes
   `ad_connection_check`, `ad_campaign_list`, `ad_campaign_pause`,
   `ad_campaign_activate` and `ad_campaign_spend`, and `ad_spend` and
   `ad_spend_sync_status` (what ad platforms billed per ad, and each ChatGPT
-  Ads connection's hourly spend pull), and `ppc_account_pixel_list`,
+  Ads connection's hourly spend pull), `ppc_account_pixel_list`,
   `ppc_account_pixel_create`, `ppc_account_pixel_update` and
   `ppc_account_pixel_delete` (a traffic source account's conversion pixels,
-  `p202 ppc-account pixel`); `--read-only` and `--staged` leave out
-  `destination_test` and `ad_connection_check`. The destination tools, the
-  check and the two spend tools are local only: the hosted server below
-  refuses them.
+  `p202 ppc-account pixel`), the goal tools `goal_list`, `goal_get`,
+  `goal_create`, `goal_update` and `goal_outcomes`, and `api_key_create` and
+  `identity_key_get`; `--read-only` and `--staged` leave out
+  `destination_test`, `ad_connection_check`, `api_key_create` and
+  `identity_key_get` (its first read makes the key), and `--read-only` the
+  goal writes too. The destination tools, the check, the two
+  spend tools, `api_key_create` and `identity_key_get` are local only: the
+  hosted server below refuses them.
 - `p202 mcp tools` prints the tool list as JSON (`--deferred`: the tools
   `get_more_tools` loads); `p202 mcp call <tool> --input '<json>'` runs one
   tool as the app would, deferred ones included, with the server's
