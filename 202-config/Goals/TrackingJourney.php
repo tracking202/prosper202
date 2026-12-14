@@ -22,6 +22,9 @@ final class TrackingJourney
                 'version' => $goal['version'], 'effective_at' => 0, 'definition' => $def->toArray(),
             ]]);
             $sample = ['name' => $def->triggerEvent, 'properties' => $goal['sample']];
+            if ($def->serverOnly && $def->valueProp === GoalDefinition::REVENUE_PROP) {
+                $sample['revenue'] = 1;
+            }
             GoalEvent::fromArray($sample + ['event_id' => 'example', 'occurred_at' => 1, 'received_at' => 1], $name);
             $examples[$name] = $def->serverOnly
                 ? ['after_commit' => 'POST /api/v3/events', 'body' => ['click_id' => 123,

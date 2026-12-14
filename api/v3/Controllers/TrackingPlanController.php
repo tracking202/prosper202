@@ -52,6 +52,7 @@ final class TrackingPlanController
                 if ($this->conn->fetchOne($stmt) === null) {
                     throw new ValidationException('Choose a campaign in this account.');
                 }
+                $this->assertDistinctNames(array_keys($steps));
                 $current = $this->current($campaign, $steps, $lock);
                 $digest = hash('sha256', json_encode([$this->userId, self::canonical($plan), $current], JSON_THROW_ON_ERROR));
                 $draft = $this->compile($steps, $current);
@@ -108,7 +109,7 @@ final class TrackingPlanController
 
     private static function order(array $steps): array
     {
-        $pending = $ordered = $names = [];
+        $pending = $ordered = [];
         foreach ($steps as $step) {
             if (!is_array($step) || in_array(null, array_intersect_key($step, array_flip(['conversion', 'after', 'sample'])), true)
                 || !is_string($step['name'] ?? null) || !is_array($step['trigger'] ?? null)
@@ -117,11 +118,9 @@ final class TrackingPlanController
                 throw new ValidationException('Each step needs a name, an event trigger and optional named prerequisites.');
             }
             $name = $step['name'];
-            $key = mb_strtolower($name);
-            if ($name === '' || trim($name) !== $name || is_numeric($name) || isset($names[$key])) {
+            if ($name === '' || trim($name) !== $name || is_numeric($name) || isset($pending[$name])) {
                 throw new ValidationException('Use unique step names, without surrounding whitespace or numeric-only names.');
             }
-            $names[$key] = true;
             $pending[$name] = $step;
         }
         while ($pending) {
@@ -140,6 +139,19 @@ final class TrackingPlanController
             }
         }
         return $ordered;
+    }
+
+    /** Compare names with the same collation as the 202_goals live_name unique index. */
+    private function assertDistinctNames(array $names): void
+    {
+        $select = 'SELECT CONVERT(? USING utf8mb4) COLLATE utf8mb4_general_ci AS name';
+        $rows = implode(' UNION ALL ', array_fill(0, count($names), $select));
+        $stmt = $this->conn->prepareWrite("SELECT COUNT(DISTINCT name) AS names FROM ($rows) requested");
+        $this->conn->bind($stmt, str_repeat('s', count($names)), $names);
+        $count = $this->conn->fetchOne($stmt)['names'] ?? 0;
+        if ((int) $count !== count($names)) {
+            throw new ValidationException('Use unique step names. The database treats some spellings as the same name.');
+        }
     }
 
     private function current(int $campaign, array $steps, string $lock): array

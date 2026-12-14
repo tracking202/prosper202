@@ -81,6 +81,55 @@ final class TrackingPlanIntegrationTest extends TestCase
         self::assertSame(1, (int) self::$db->query('SELECT COUNT(*) FROM 202_conversion_logs WHERE payable=1')->fetch_row()[0]);
     }
 
+    public function testGeneratedServerExampleCarriesRevenueIntoThePublishedGoal(): void
+    {
+        $this->campaign(7);
+        $api = new TrackingPlanController(self::$db, 1);
+        $body = ['plan' => [
+            'version' => 1, 'campaign_id' => 7, 'steps' => [[
+                'name' => 'Paid reservation', 'conversion' => true, 'trigger' => ['event' => 'reservation_paid'],
+                'value' => ['type' => 'from_property'], 'sample' => ['form' => 'reservation'],
+            ]],
+            'journeys' => [['visit_id' => 'paid', 'expect' => 1, 'events' => [[
+                'event_id' => 'example-reservation', 'name' => 'reservation_paid', 'source' => 'server',
+                'saved' => true, 'revenue' => 25, 'properties' => ['form' => 'reservation'],
+            ]]]],
+        ]];
+        $preview = $api->run($body, false)['data'];
+        self::assertTrue($preview['passed']);
+        self::assertSame(1, $preview['integration']['Paid reservation']['body']['events'][0]['revenue']);
+        $saved = $api->run($body + ['approval' => $preview['approval']], true)['data'];
+
+        $now = time() + 10;
+        $this->click(766, 7, $now);
+        $events = new EventsController(self::$db, 1, static fn(): int => $now + 1);
+        $example = $saved['integration']['Paid reservation']['body'];
+        $example['click_id'] = 766;
+        $outcome = $events->create($example)['data']['outcomes'][0];
+        self::assertTrue($outcome['payable']);
+        self::assertSame('1.00000', $this->clickState(766)['payout']);
+    }
+
+    public function testPreviewUsesTheGoalNamesDatabaseCollation(): void
+    {
+        $this->campaign(7);
+        $api = new TrackingPlanController(self::$db, 1);
+        $plan = ['version' => 1, 'campaign_id' => 7, 'steps' => [
+            ['name' => 'Café signup', 'trigger' => ['event' => 'signup_finished']],
+            ['name' => 'Cafe survey', 'trigger' => ['event' => 'survey_completed']],
+        ]];
+        self::assertSame(2, $api->run(['plan' => $plan], false)['data']['changes']);
+
+        $plan['steps'][1]['name'] = 'Cafe signup';
+        try {
+            $api->run(['plan' => $plan], false);
+            self::fail('Preview accepted two names that cannot be published together');
+        } catch (ValidationException $e) {
+            self::assertStringContainsString('unique step names', $e->getMessage());
+        }
+        self::assertSame(0, $this->goals->list(1, [], 0, 50)['total']);
+    }
+
     public function testNameResumeVersionChangeAndStaleApproval(): void
     {
         $this->campaign(7);
