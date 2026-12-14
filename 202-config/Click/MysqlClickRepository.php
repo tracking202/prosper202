@@ -1285,7 +1285,7 @@ final class MysqlClickRepository implements ClickRepositoryInterface
         }
     }
 
-    /** @param list<mixed> $values */
+    /** @param list<int|string|null> $values */
     private function recordIfClickExists(ClickRecord $click, string $sql, string $types, array $values): void
     {
         // Serialize late side rows with deletion, even at READ COMMITTED
@@ -1312,7 +1312,8 @@ final class MysqlClickRepository implements ClickRepositoryInterface
             return;
         }
         try {
-            $this->write(
+            $this->recordIfClickExists(
+                $click,
                 'INSERT INTO 202_click_request_flags (click_id, entry, http_version, fetch_dest,'
                     . ' fetch_mode, fetch_site, ch_platform, chrome_major, flags, requested_with, recorded_at)'
                     . ' VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',

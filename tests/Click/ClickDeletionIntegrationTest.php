@@ -16,10 +16,13 @@ use Prosper202\Click\ClickRetention;
 use Prosper202\Click\ClickRecord;
 use Prosper202\Click\LatestVisit;
 use Prosper202\Click\MysqlClickRepository;
+use Prosper202\Click\RequestHeaderFlags;
+use Prosper202\Click\RotatorRoute;
 use Prosper202\Conversion\Ledger\MatchMethod;
 use Prosper202\Conversion\MysqlConversionRepository;
 use Prosper202\Database\Connection;
 use Prosper202\Database\SchemaInstaller;
+use Prosper202\Identity\ClickIdentity;
 
 /**
  * Deleting clicks with what they produced (POST /clicks/delete), on a real
@@ -563,7 +566,17 @@ final class ClickDeletionIntegrationTest extends TestCase
         self::assertSame(1, self::n('SELECT COUNT(*) FROM 202_clicks WHERE click_id = 103'));
     }
 
-    public function testCommittedClickMetadataDoesNotRecreateRowsAfterDeletion(): void
+    /** @return iterable<string, array{bool, bool}> */
+    public static function committedClickMetadataCases(): iterable
+    {
+        yield 'deleted first visit' => [false, false];
+        yield 'surviving first visit' => [false, true];
+        yield 'deleted re-click' => [true, false];
+        yield 'surviving re-click' => [true, true];
+    }
+
+    /** @dataProvider committedClickMetadataCases */
+    public function testCommittedClickMetadataFollowsTheLifetimeOfItsClick(bool $reclick, bool $survives): void
     {
         $requestDb = new class extends \mysqli {
             public ?\Closure $afterClickCommit = null;
@@ -582,25 +595,61 @@ final class ClickDeletionIntegrationTest extends TestCase
         };
         $this->connectRequestDb($requestDb);
         $requestDb->query('SET SESSION TRANSACTION ISOLATION LEVEL READ COMMITTED');
-        $requestDb->afterClickCommit = static function (): void {
-            $result = self::deletion()->delete(1, [100]);
-            self::assertSame(1, $result['clicks_deleted']);
-        };
+        $initial = new ClickRecord(
+            clickId: 100,
+            userId: 1,
+            clickTime: self::T,
+            affCampaignId: 7,
+            clickIdPublic: '100',
+            clickFiltered: 1,
+            clickFilterReason: 'repeat_visit',
+            publisherUserId: 7,
+            recordsCampaignRows: !$reclick,
+            clickOut: $reclick ? 1 : 0,
+            rotator: $reclick ? new RotatorRoute(7, 8, 9) : null,
+            identity: $reclick ? null : ClickIdentity::fromRequest([], ['p202vid' => str_repeat('a', 32)], true),
+            requestFlags: RequestHeaderFlags::fromServer([], RequestHeaderFlags::ENTRY_DIRECT_LINK, true)
+        );
+        $repo = new MysqlClickRepository(new Connection($requestDb));
         try {
-            (new MysqlClickRepository(new Connection($requestDb)))->recordClick(new ClickRecord(
-                clickId: 100,
-                userId: 1,
-                clickTime: self::T,
-                affCampaignId: 7,
-                clickFiltered: 1,
-                clickFilterReason: 'repeat_visit',
-                publisherUserId: 7
-            ));
+            if ($reclick) {
+                $repo->recordClick($initial);
+            }
+            if (!$survives) {
+                $requestDb->afterClickCommit = static function (): void {
+                    $result = self::deletion()->delete(1, [100]);
+                    self::assertSame(1, $result['clicks_deleted']);
+                };
+            }
+            if ($reclick) {
+                $repo->recordReClick(new ClickRecord(
+                    clickId: 100,
+                    userId: 1,
+                    clickTime: self::T + 10,
+                    affCampaignId: 7,
+                    clickIdPublic: '100',
+                    recordsCampaignRows: false,
+                    clickOut: 1,
+                    rotator: new RotatorRoute(7, 8, 9),
+                    identity: ClickIdentity::fromRequest([], ['p202vid' => str_repeat('a', 32)], true),
+                    requestFlags: RequestHeaderFlags::fromServer([], RequestHeaderFlags::ENTRY_REDIRECTOR, true)
+                ), static fn (): int => 0);
+            } else {
+                $repo->recordClick($initial);
+            }
         } finally {
             $requestDb->close();
         }
-        self::assertSame(0, self::n('SELECT COUNT(*) FROM 202_clicks_publisher WHERE click_id = 100'));
-        self::assertSame(0, self::n('SELECT COUNT(*) FROM 202_clicks_filter_reason WHERE click_id = 100'));
+        foreach (['202_clicks_publisher', '202_clicks_filter_reason', '202_click_request_flags',
+            '202_clicks_visitor', '202_identity_observations'] as $table) {
+            self::assertSame($survives ? 1 : 0, self::n("SELECT COUNT(*) FROM $table WHERE click_id = 100"), $table);
+        }
+        if ($survives) {
+            self::assertSame(RequestHeaderFlags::ENTRY_DIRECT_LINK,
+                self::n('SELECT entry FROM 202_click_request_flags WHERE click_id = 100'));
+            self::assertSame(self::T + ($reclick ? 10 : 0),
+                self::n('SELECT observed_at FROM 202_identity_observations WHERE click_id = 100'));
+        }
     }
 
     private function connectRequestDb(\mysqli $db): void
