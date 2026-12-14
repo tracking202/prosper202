@@ -2762,6 +2762,8 @@ CHILD;
             $this->insertClick($click, 50, 0, 8);
         }
         self::$db->query('UPDATE 202_clicks SET click_lead=1 WHERE click_id IN (3290,3291)');
+        self::$db->query('INSERT INTO 202_clicks SET user_id=1, click_id=3290, aff_campaign_id=8,
+            click_payout=50, click_lead=0, click_time=1699999999');
         $existingOrder(3290, $buyer, 40);
         $existingOrder(3291, $buyer, 60);
         $existingOrder(3292, $nonLead, 100);
@@ -2784,7 +2786,7 @@ CHILD;
         self::assertSame(8, $api->customerNextOffer($nonLead)['data']['campaign_id']);
 
         $retention = new \Prosper202\Click\ClickRetention(self::$conn);
-        self::assertSame(3, $retention->deleteClicks([3290, 3291, 3292])['202_clicks']);
+        self::assertSame(4, $retention->deleteClicks([3290, 3291, 3292])['202_clicks']);
         self::assertSame(3, (int) $this->scalar('SELECT COUNT(*) FROM 202_revenue_events'));
         $assertHistory();
         self::assertNull($api->customerNextOffer($buyer)['data']);

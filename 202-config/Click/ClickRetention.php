@@ -382,28 +382,32 @@ final class ClickRetention
     {
         // Take the same click row locks as ledger writers before changing
         // conversion rows, so their final lead state settles first.
-        $lock = $this->conn->prepareWrite("SELECT user_id, click_id FROM 202_clicks WHERE click_id IN ($in)
+        $lock = $this->conn->prepareWrite("SELECT user_id, click_id, click_lead FROM 202_clicks WHERE click_id IN ($in)
             ORDER BY click_id FOR UPDATE");
         $this->conn->bind($lock, $types, $ids);
         $clicksByAccount = [];
         foreach ($this->conn->fetchAll($lock) as $visit) {
+            $userId = (int) $visit['user_id'];
             $clickId = (int) $visit['click_id'];
-            $clicksByAccount[(int) $visit['user_id']][$clickId] = $clickId;
+            $clicksByAccount[$userId][$clickId] =
+                ($clicksByAccount[$userId][$clickId] ?? false) || (int) $visit['click_lead'] === 1;
         }
 
         foreach ($clicksByAccount as $userId => $clicks) {
-            $placeholders = implode(',', array_fill(0, count($clicks), '?'));
+            $nonLeads = array_keys(array_filter($clicks, static fn (bool $hasLead): bool => !$hasLead));
+            if ($nonLeads === []) {
+                continue;
+            }
+
+            $placeholders = implode(',', array_fill(0, count($nonLeads), '?'));
             $stmt = $this->conn->prepareWrite(
-                "UPDATE 202_conversion_logs cl
-                 LEFT JOIN 202_clicks lead_visit ON lead_visit.user_id = cl.user_id
-                     AND lead_visit.click_id = cl.click_id AND lead_visit.click_lead = 1
-                 SET cl.superseded_reason = ?
-                 WHERE cl.user_id = ? AND cl.click_id IN ($placeholders) AND lead_visit.click_id IS NULL
-                   AND cl.superseded_reason = 'pre_ledger' AND cl.superseded_by IS NULL
-                   AND cl.deleted = 0 AND cl.payable = 1 AND cl.reverses_conv_id IS NULL"
+                "UPDATE 202_conversion_logs SET superseded_reason = ?
+                 WHERE user_id = ? AND click_id IN ($placeholders)
+                   AND superseded_reason = 'pre_ledger' AND superseded_by IS NULL
+                   AND deleted = 0 AND payable = 1 AND reverses_conv_id IS NULL"
             );
-            $this->conn->bind($stmt, 'si' . str_repeat('i', count($clicks)), [
-                SupersededReason::LEGACY_NON_LEAD->value, $userId, ...array_values($clicks),
+            $this->conn->bind($stmt, 'si' . str_repeat('i', count($nonLeads)), [
+                SupersededReason::LEGACY_NON_LEAD->value, $userId, ...$nonLeads,
             ]);
             $this->conn->executeUpdate($stmt);
         }
