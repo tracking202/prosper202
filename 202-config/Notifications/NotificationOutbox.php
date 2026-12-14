@@ -257,14 +257,8 @@ final class NotificationOutbox implements OutcomeNotificationSink
     /** Stop pending deliveries for every conversion of a deleted click, in the caller's click transaction. */
     public function retireClick(int $userId, int $clickId): void
     {
-        $stmt = $this->conn->prepareWrite(
-            "SELECT conv_id, CASE WHEN source = 'goal' AND superseded_reason IN ('replay', 'reevaluation')
-                    THEN superseded_by ELSE NULL END AS replacement
-             FROM 202_conversion_logs WHERE user_id = ? AND click_id = ? ORDER BY conv_id FOR UPDATE"
-        );
-        $this->conn->bind($stmt, 'ii', [$userId, $clickId]);
         $replacements = [];
-        foreach ($this->conn->fetchAll($stmt) as $row) {
+        foreach ($this->lockClickConversions($userId, $clickId) as $row) {
             $replacements[(int) $row['conv_id']] = $row['replacement'] !== null ? (int) $row['replacement'] : null;
         }
         [$pending, $retractions] = $this->planClickRetirement($userId, $replacements, true);
@@ -301,13 +295,7 @@ final class NotificationOutbox implements OutcomeNotificationSink
     private function planClickRetirement(int $userId, array $replacements, bool $lock): array
     {
         $ids = array_keys($replacements);
-        $parents = array_combine($ids, $ids);
-        foreach ($replacements as $convId => $replacement) {
-            if ($replacement !== null && isset($parents[$replacement])) {
-                $from = self::replacementRoot($parents, $convId);
-                $parents[$from] = self::replacementRoot($parents, $replacement);
-            }
-        }
+        $parents = self::replacementParents($replacements);
         $byOutcome = [];
         foreach (array_chunk($ids, 500) as $chunk) {
             $placeholders = implode(',', array_fill(0, count($chunk), '?'));
@@ -459,6 +447,36 @@ final class NotificationOutbox implements OutcomeNotificationSink
         // unless a known retry of its announcement followed it.
         return (int) $retraction['notification_id'] > (int) $announcement['notification_id']
             && ($announcedAt === null || (int) $retraction['created_at'] >= $announcedAt);
+    }
+
+    /**
+     * @param array<int, int|null> $replacements
+     * @return array<int, int>
+     */
+    private static function replacementParents(array $replacements): array
+    {
+        $ids = array_keys($replacements);
+        $parents = array_combine($ids, $ids);
+        foreach ($replacements as $convId => $replacement) {
+            if ($replacement !== null && isset($parents[$replacement])) {
+                $from = self::replacementRoot($parents, $convId);
+                $parents[$from] = self::replacementRoot($parents, $replacement);
+            }
+        }
+        return $parents;
+    }
+
+    /** @return list<array<string, mixed>> */
+    private function lockClickConversions(int $userId, int $clickId): array
+    {
+        $stmt = $this->conn->prepareWrite(
+            "SELECT conv_id, deleted, CASE WHEN source = 'goal' AND superseded_reason IN ('replay', 'reevaluation')
+                    THEN superseded_by ELSE NULL END AS replacement
+             FROM 202_conversion_logs WHERE user_id = ? AND click_id = ? ORDER BY conv_id FOR UPDATE"
+        );
+        $this->conn->bind($stmt, 'ii', [$userId, $clickId]);
+
+        return $this->conn->fetchAll($stmt);
     }
 
     /** @param array<int, int> $parents */
@@ -718,7 +736,7 @@ final class NotificationOutbox implements OutcomeNotificationSink
         $unanswered = [];
         $now = $this->now();
         // The refusal is read beside each row; the ledger row is the account's own.
-        $select = static fn (string $parts): string => 'SELECT n.notification_id, n.user_id, n.conv_id, n.pixel_id,
+        $select = static fn (string $parts): string => 'SELECT n.notification_id, n.user_id, n.conv_id, cl.click_id, n.pixel_id,
                 n.destination, n.url, n.attempts, n.kind, ' . $parts
             . " FROM 202_notification_pending AS n
                 LEFT JOIN 202_conversion_logs AS cl ON cl.conv_id = n.conv_id AND cl.user_id = n.user_id
@@ -830,7 +848,7 @@ final class NotificationOutbox implements OutcomeNotificationSink
                 if ($result->isDelivered()) {
                     $sent = $this->recordAcknowledgement($id, $userId, $attempts, $tracksTransport);
                     if ($sent === 0 && $tracksTransport && $row['kind'] !== self::KIND_RETRACTION) {
-                        $this->recordCancelledAcknowledgement($row, $attempts);
+                        $this->recordLateAcknowledgement($row, $attempts);
                     }
                     $out['sent'] += $sent;
                     continue;
@@ -971,43 +989,35 @@ final class NotificationOutbox implements OutcomeNotificationSink
     }
 
     /**
-     * Record an acknowledged announcement whose claim was cancelled during
-     * transport. A retraction might already have started after the lease
-     * expired, so only an unclaimed queued retraction can settle this receipt.
+     * Record a successful send whose claim was cancelled or overtaken.
+     * Keep the newer attempt's status and lease. When this closes an outcome
+     * already retired, replace the older queued retraction for its destination.
      *
      * @param array<string, mixed> $row
      */
-    private function recordCancelledAcknowledgement(array $row, int $attempts): void
+    private function recordLateAcknowledgement(array $row, int $attempts): void
     {
         $id = (int) $row['notification_id'];
         $userId = (int) $row['user_id'];
         $convId = (int) $row['conv_id'];
+        $clickId = (int) ($row['click_id'] ?? 0);
         $pixel = (int) $row['pixel_id'];
         $destination = (int) $row['destination'];
         $now = $this->now();
-        $record = function () use ($id, $userId, $convId, $pixel, $destination, $attempts, $now): void {
-            // Match retirement's lock order. The conversion is retained even
-            // when its click has gone.
-            $lock = $this->conn->prepareWrite(
-                'SELECT deleted FROM 202_conversion_logs WHERE user_id = ? AND conv_id = ? FOR UPDATE'
-            );
-            $this->conn->bind($lock, 'ii', [$userId, $convId]);
-            $conversion = $this->conn->fetchOne($lock);
-            if ($conversion === null) {
+        $record = function () use ($id, $userId, $convId, $clickId, $pixel, $destination, $attempts, $now): void {
+            // Match click retirement by locking conversions before notifications.
+            // Like account purge, take the acknowledgement counter after the notifications.
+            $conversions = array_column($this->lockClickConversions($userId, $clickId), null, 'conv_id');
+            if (!isset($conversions[$convId])) {
                 return;
             }
-            $deleted = (int) $conversion['deleted'] === 1;
-            // An expired attempt can return after its successor was claimed
-            // or even acknowledged. Record the receipt without clearing a
-            // newer attempt's lease or changing the notification's status.
-            $claim = $this->conn->prepareWrite(
-                "SELECT notification_id FROM 202_notification_pending
-                 WHERE notification_id = ? AND user_id = ? AND attempts >= ? AND (status = 'cancelled' OR ? = 1) FOR UPDATE"
-            );
-            $this->conn->bind($claim, 'iiii', [$id, $userId, $attempts, $deleted ? 1 : 0]);
-            if ($this->conn->fetchOne($claim) === null) {
+            $deleted = (int) $conversions[$convId]['deleted'] === 1;
+            $chain = $deleted ? self::retiredReplacementChain($conversions, $convId) : [$convId];
+            $notifications = $this->lockOutcomeNotifications($userId, $chain, $pixel, $destination);
+            if (!isset($notifications[$id]) || (int) $notifications[$id]['attempts'] < $attempts) {
                 return;
             }
+
             $receipt = $this->conn->prepareWrite(
                 'UPDATE 202_notification_pending SET sent_at = ?,
                     transport_lease_until = IF(attempts = ?, NULL, transport_lease_until)
@@ -1020,26 +1030,20 @@ final class NotificationOutbox implements OutcomeNotificationSink
                 return;
             }
 
-            // An older claimed retraction could already have reached the
-            // destination. Stop its future retries and ensure a later one.
-            $obsolete = $this->conn->prepareWrite(
-                "UPDATE 202_notification_pending SET status = 'cancelled', last_error = ?
-                 WHERE user_id = ? AND conv_id = ? AND pixel_id = ? AND destination = ?
-                   AND kind = 'retraction' AND status = 'pending' AND transport_lease_until IS NOT NULL"
-            );
-            $this->conn->bind($obsolete, 'siiii', [
-                'another retraction is needed after the announcement reached its destination',
-                $userId, $convId, $pixel, $destination,
-            ]);
-            $this->conn->executeUpdate($obsolete);
-
-            $waiting = $this->conn->prepareWrite(
-                "SELECT notification_id FROM 202_notification_pending WHERE user_id = ? AND conv_id = ?
-                   AND pixel_id = ? AND destination = ? AND kind = 'retraction' AND status = 'pending'
-                   AND transport_lease_until IS NULL LIMIT 1 FOR UPDATE"
-            );
-            $this->conn->bind($waiting, 'iiii', [$userId, $convId, $pixel, $destination]);
-            if ($this->conn->fetchOne($waiting) === null) {
+            $waiting = false;
+            foreach ($notifications as $notificationId => $notification) {
+                if ($notification['kind'] !== self::KIND_RETRACTION || $notification['status'] !== 'pending') {
+                    continue;
+                }
+                if (!$waiting && (int) $notification['conv_id'] === $convId && $notification['transport_lease_until'] === null) {
+                    $waiting = true;
+                    continue;
+                }
+                // An older sibling targets the wrong transaction. A claimed
+                // retraction may have gone out already and must not retry.
+                $this->setStatus($notificationId, 'cancelled', 'another retraction follows the last acknowledged announcement');
+            }
+            if (!$waiting) {
                 $this->amend($userId, $convId, $pixel, $destination, self::KIND_RETRACTION,
                     $convId, null, 'the cancelled announcement reached its destination', $now);
             }
@@ -1049,6 +1053,61 @@ final class NotificationOutbox implements OutcomeNotificationSink
         } else {
             $this->conn->transaction($record);
         }
+    }
+
+    /**
+     * Lock only this replacement chain's deliveries to a single destination.
+     *
+     * @param list<int> $chain
+     * @return array<int, array<string, mixed>>
+     */
+    private function lockOutcomeNotifications(int $userId, array $chain, int $pixel, int $destination): array
+    {
+        $notifications = [];
+        foreach (array_chunk($chain, 500) as $ids) {
+            $placeholders = implode(',', array_fill(0, count($ids), '?'));
+            $stmt = $this->conn->prepareWrite(
+                "SELECT notification_id, conv_id, kind, status, attempts, transport_lease_until
+                 FROM 202_notification_pending WHERE user_id = ? AND pixel_id = ? AND destination = ?
+                   AND conv_id IN ($placeholders)
+                 ORDER BY conv_id, notification_id FOR UPDATE"
+            );
+            $this->conn->bind($stmt, 'iii' . str_repeat('i', count($ids)), [$userId, $pixel, $destination, ...$ids]);
+            foreach ($this->conn->fetchAll($stmt) as $notification) {
+                $notifications[(int) $notification['notification_id']] = $notification;
+            }
+        }
+
+        return $notifications;
+    }
+
+    /**
+     * A click deletion retires every conversion in the chain. A single
+     * conversion deletion must leave its still-live siblings alone.
+     *
+     * @param array<int, array<string, mixed>> $conversions
+     * @return list<int>
+     */
+    private static function retiredReplacementChain(array $conversions, int $convId): array
+    {
+        $replacements = [];
+        foreach ($conversions as $id => $conversion) {
+            $replacements[$id] = $conversion['replacement'] !== null ? (int) $conversion['replacement'] : null;
+        }
+        $parents = self::replacementParents($replacements);
+        $root = self::replacementRoot($parents, $convId);
+        $chain = [];
+        foreach ($conversions as $id => $conversion) {
+            if (self::replacementRoot($parents, $id) !== $root) {
+                continue;
+            }
+            if ((int) $conversion['deleted'] === 0) {
+                return [$convId];
+            }
+            $chain[] = $id;
+        }
+
+        return $chain;
     }
 
     /** Seconds to wait after attempt $n fails: 1 min doubling, at most 6 h. */

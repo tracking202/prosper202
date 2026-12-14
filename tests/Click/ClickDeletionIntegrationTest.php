@@ -712,6 +712,92 @@ final class ClickDeletionIntegrationTest extends TestCase
         }
     }
 
+    public function testLateLiveAnnouncementRetractionUsesItsOriginalTransaction(): void
+    {
+        self::click(100, 7);
+        $original = (int) self::record(100, 'original')['convId'];
+        $replacement = (int) self::record(100, 'replacement')['convId'];
+        $independent = (int) self::record(100, 'independent')['convId'];
+        self::fixture("UPDATE 202_conversion_logs SET source = 'goal' WHERE conv_id IN ($original, $replacement)");
+        self::fixture('INSERT IGNORE INTO 202_ppc_accounts SET ppc_account_id = 88110, user_id = 1');
+        self::fixture("INSERT IGNORE INTO 202_ppc_account_pixels SET pixel_id=88110,ppc_account_id=88110,
+            pixel_type_id=4,pixel_code='https://network.test/reached?tx=[[transactionid]]'");
+        $conn = new Connection(self::$db);
+        $clock = time() + 300;
+        (new CorrectionUrls($conn))->saveForAccount(1, 88110, [
+            88110 => 'https://network.test/update?kind=[[p202_notification]]&tx=[[transactionid]]',
+        ], $clock);
+        foreach (['original' => $original, 'replacement' => $replacement, 'independent' => $independent] as $tx => $id) {
+            self::fixture("INSERT INTO 202_notification_pending SET user_id=1,conv_id=$id,pixel_id=88110,
+                kind='reached',status='pending',url='https://network.test/reached?tx=$tx',next_attempt_at=$clock,created_at=$clock");
+        }
+
+        $otherDb = new \mysqli();
+        $this->connectRequestDb($otherDb);
+        $now = static function () use (&$clock): int {
+            return $clock;
+        };
+        $deliveries = [];
+        $originalUrl = 'https://network.test/reached?tx=original';
+        try {
+            $otherConn = new Connection($otherDb);
+            $other = new NotificationOutbox($otherConn, $now, static function (string $url) use (&$deliveries, $otherConn): bool {
+                self::assertFalse($otherConn->inTransaction());
+                $deliveries[] = $url;
+
+                return true;
+            });
+            $first = new NotificationOutbox($conn, $now, static function (string $url) use (
+                $conn, $otherConn, $other, $originalUrl, $original, $replacement, $independent, &$clock, &$deliveries
+            ): bool {
+                self::assertFalse($conn->inTransaction());
+                self::assertSame($originalUrl, $url);
+                $retryAt = self::n("SELECT GREATEST(transport_lease_until, next_attempt_at) FROM 202_notification_pending
+                    WHERE conv_id=$original AND kind='reached'");
+                self::assertGreaterThan($clock, $retryAt);
+                $clock = $retryAt;
+                self::assertSame(1, $other->sendDue(1, [$original])['sent']);
+
+                $ledger = new MysqlConversionLedger($otherConn);
+                $ledger->clickTransaction(100, 1, static function () use ($ledger, $other, $original, $replacement): void {
+                    $other->onReplaced(1, $original, $replacement);
+                    $ledger->supersedeGoalRow($original, $replacement, SupersededReason::REPLAY);
+                });
+                self::assertSame(1, $other->sendDue(1, [$replacement])['sent']);
+                self::assertSame(1, $other->sendDue(1, [$independent])['sent']);
+                self::assertSame(1, self::n("SELECT COUNT(*) FROM 202_conversion_logs
+                    WHERE conv_id=$original AND deleted=0 AND superseded_by=$replacement"));
+                self::assertSame(1, self::n("SELECT COUNT(*) FROM 202_clicks WHERE click_id=100 AND user_id=1"));
+
+                // The first transport reaches the destination after its retry and the correction.
+                $deliveries[] = $url;
+
+                return true;
+            });
+            $first->sendDue(1, [$original]);
+            self::assertSame([
+                $originalUrl,
+                'https://network.test/update?kind=correction&tx=replacement',
+                'https://network.test/reached?tx=independent',
+                $originalUrl,
+            ], $deliveries);
+            self::assertSame(1, self::n("SELECT COUNT(*) FROM 202_notification_pending
+                WHERE conv_id=$original AND kind='reached' AND status='sent' AND attempts=2"));
+
+            $preview = self::deletion()->preview(1, [100]);
+            self::assertSame(2, $preview['totals']['postbacks_may_have_been_sent']);
+            self::assertSame(1, self::deletion()->delete(1, [100])['clicks_deleted']);
+            $deliveries = [];
+            self::assertSame(2, $other->sendDue(10)['sent']);
+            self::assertEqualsCanonicalizing([
+                'https://network.test/update?kind=retraction&tx=original',
+                'https://network.test/update?kind=retraction&tx=independent',
+            ], $deliveries);
+        } finally {
+            $otherDb->close();
+        }
+    }
+
     public function testAnAttemptFinishingAfterDeletionCannotRestoreItsRetry(): void
     {
         self::click(100, 7);
@@ -792,6 +878,90 @@ final class ClickDeletionIntegrationTest extends TestCase
             self::assertSame($expireLease ? 2 : 1, self::n("SELECT COUNT(*) FROM 202_notification_pending
                 WHERE conv_id=$convId AND kind='retraction' AND status='sent'"));
             self::assertSame(0, $retractor->sendDue(10)['sent']);
+        } finally {
+            $other->close();
+        }
+    }
+
+    public function testLateAcknowledgementReplacesOnlyItsOwnChainsQueuedRetraction(): void
+    {
+        self::click(100, 7);
+        $original = (int) self::record(100, 'original')['convId'];
+        $replacement = (int) self::record(100, 'replacement')['convId'];
+        $independent = (int) self::record(100, 'independent')['convId'];
+        self::fixture("UPDATE 202_conversion_logs SET source='goal' WHERE conv_id IN ($original,$replacement,$independent)");
+        self::fixture('INSERT IGNORE INTO 202_ppc_accounts SET ppc_account_id=88110,user_id=1');
+        self::fixture("INSERT IGNORE INTO 202_ppc_account_pixels SET pixel_id=88110,ppc_account_id=88110,
+            pixel_type_id=4,pixel_code='https://network.test/reached?tx=[[transactionid]]'");
+        $conn = new Connection(self::$db);
+        $clock = time() + 300;
+        (new CorrectionUrls($conn))->saveForAccount(1, 88110, [
+            88110 => 'https://network.test/update?kind=[[p202_notification]]&tx=[[transactionid]]',
+        ], $clock);
+        foreach (['original' => $original, 'replacement' => $replacement, 'independent' => $independent] as $tx => $id) {
+            self::fixture("INSERT INTO 202_notification_pending SET user_id=1,conv_id=$id,pixel_id=88110,
+                kind='reached',status='pending',url='https://network.test/reached?tx=$tx',next_attempt_at=$clock,created_at=$clock");
+        }
+
+        $other = new \mysqli((string) getenv('P202_TEST_DB_HOST'), (string) (getenv('P202_TEST_DB_USER') ?: 'root'),
+            (string) getenv('P202_TEST_DB_PASS'), (string) getenv('P202_TEST_DB_NAME'), (int) (getenv('P202_TEST_DB_PORT') ?: 3306));
+        $time = static function () use (&$clock): int {
+            return $clock;
+        };
+        $calls = [];
+        try {
+            $secondConn = new Connection($other);
+            $second = new NotificationOutbox($secondConn, $time, static function (string $url) use ($secondConn, &$calls): bool {
+                self::assertFalse($secondConn->inTransaction());
+                $calls[] = $url;
+
+                return true;
+            });
+            $originalAttempts = 0;
+            $first = new NotificationOutbox($conn, $time, static function (string $url) use (
+                $conn, $second, $replacement, $independent, &$clock, &$calls, &$originalAttempts
+            ): bool {
+                self::assertFalse($conn->inTransaction());
+                self::assertSame('https://network.test/reached?tx=original', $url);
+                if (++$originalAttempts === 1) {
+                    return false;
+                }
+
+                $clock++;
+                self::assertSame(1, $second->sendDue(1, [$replacement])['sent']);
+                self::assertSame('https://network.test/update?kind=correction&tx=replacement', end($calls));
+                $clock++;
+                self::assertSame(1, self::deletion()->delete(1, [100])['clicks_deleted']);
+                self::assertSame(1, self::n("SELECT COUNT(*) FROM 202_notification_pending
+                    WHERE conv_id=$replacement AND kind='retraction' AND status='pending'"));
+                self::assertSame(1, self::n("SELECT COUNT(*) FROM 202_notification_pending
+                    WHERE conv_id=$independent AND kind='retraction' AND status='pending'"));
+                self::assertSame(0, $second->sendDue(10)['sent']);
+                $clock++;
+                $calls[] = $url;
+
+                return true;
+            });
+
+            self::assertSame(1, $first->sendDue(1, [$original])['retrying']);
+            self::assertSame(1, $second->sendDue(1, [$independent])['sent']);
+            $ledger = new MysqlConversionLedger($conn);
+            $ledger->clickTransaction(100, 1, function () use ($first, $ledger, $original, $replacement): void {
+                $first->onReplaced(1, $original, $replacement);
+                $ledger->supersedeGoalRow($original, $replacement, SupersededReason::REPLAY);
+            });
+            $clock += NotificationOutbox::backoff(1);
+            $first->sendDue(1, [$original]);
+            self::assertSame('https://network.test/reached?tx=original', end($calls));
+            self::assertSame(1, self::n("SELECT COUNT(*) FROM 202_notification_pending
+                WHERE conv_id=$replacement AND kind='retraction' AND status='cancelled'"));
+            $calls = [];
+            self::assertSame(2, $second->sendDue(10)['sent']);
+            self::assertEqualsCanonicalizing([
+                'https://network.test/update?kind=retraction&tx=original',
+                'https://network.test/update?kind=retraction&tx=independent',
+            ], $calls);
+            self::assertSame(0, $second->sendDue(10)['sent']);
         } finally {
             $other->close();
         }
