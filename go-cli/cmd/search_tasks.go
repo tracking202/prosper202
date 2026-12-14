@@ -383,6 +383,17 @@ var searchTasks = []searchTask{
 			"what the ad platform charged", "unallocated spend", "spend no click matched", "how far spend data reaches",
 			"what did chatgpt ads cost", "chatgpt ads spend per ad", "openai ads spend by day"}},
 
+	// Connecting an AI app (no page does this)
+	{Run: "p202 mcp install --client claude-desktop",
+		Phrases: []string{"connect claude", "connect claude desktop", "connect an ai app", "set up mcp",
+			"add prosper202 to claude", "use prosper202 from claude", "mcp server setup"}},
+	{Run: "p202 mcp install --client claude-code",
+		Phrases: []string{"connect claude code", "add prosper202 to claude code"}},
+	{Run: "p202 mcp install --client cursor",
+		Phrases: []string{"connect cursor", "add prosper202 to cursor", "use prosper202 from cursor"}},
+	{Run: "p202 mcp install --client codex",
+		Phrases: []string{"connect codex", "add prosper202 to codex", "use prosper202 from codex"}},
+
 	// Account menu
 	{Run: "p202 agent-guard show", Pages: []string{"AI agent limits"},
 		Phrases: []string{"ai agent limits", "agent spend cap", "spend caps for agents", "kill switch", "budget guardrails",

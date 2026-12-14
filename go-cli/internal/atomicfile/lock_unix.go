@@ -1,6 +1,6 @@
 //go:build !windows && !js && !wasip1
 
-package syncstate
+package atomicfile
 
 import (
 	"errors"
@@ -8,11 +8,11 @@ import (
 	"syscall"
 )
 
-// acquireLockFile takes an exclusive, non-blocking advisory lock on path via
+// TryLock takes an exclusive, non-blocking advisory lock on path via
 // flock(2). The lock belongs to the open file description, so the kernel
 // releases it when the process exits by any means — that is what makes a
 // leftover lock file harmless rather than a permanent block.
-func acquireLockFile(path string) (*os.File, error) {
+func TryLock(path string) (*os.File, error) {
 	file, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0600)
 	if err != nil {
 		return nil, err
@@ -27,10 +27,10 @@ func acquireLockFile(path string) (*os.File, error) {
 	return file, nil
 }
 
-// releaseLockFile drops the lock. Closing the descriptor releases the flock on
+// Unlock drops the lock. Closing the descriptor releases the flock on
 // its own; the explicit LOCK_UN keeps the intent obvious. The file itself is
-// left in place on purpose — see the AcquireLock doc comment.
-func releaseLockFile(file *os.File) {
+// left in place on purpose — unlinking it could let two processes lock different files.
+func Unlock(file *os.File) {
 	_ = syscall.Flock(int(file.Fd()), syscall.LOCK_UN)
 	_ = file.Close()
 }
