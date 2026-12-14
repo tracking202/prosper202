@@ -346,7 +346,7 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 				// The mode and its credentials are saved together or not at all.
 				$pbSaved = $pbStore->setMode($pbUser, $pbMode, time());
 				p202_account_flash('ok', match ($pbMode) {
-					\Prosper202\Conversion\PostbackAuth\PostbackAuthMode::OFF => 'Every postback and pixel for this account is accepted again, with or without credentials.',
+					\Prosper202\Conversion\PostbackAuth\PostbackAuthMode::OFF => 'Every postback and pixel for this account is accepted again, with or without credentials, until you change it.',
 					\Prosper202\Conversion\PostbackAuth\PostbackAuthMode::TOKEN => 'Postbacks and pixels without your token or a signature are now refused.',
 					\Prosper202\Conversion\PostbackAuth\PostbackAuthMode::SIGNED => 'Only signed postbacks are accepted now: the token alone is refused, and so are the pixels on your pages, which a browser cannot sign.',
 				});
@@ -1024,7 +1024,8 @@ template_top('API Integrations');
 				<?php if ($pbAuth === null) { ?>
 					<span class="p202-pill p202-pill--warn">Unreadable</span>
 				<?php } elseif ($pbAuth->mode === \Prosper202\Conversion\PostbackAuth\PostbackAuthMode::OFF) { ?>
-					<span class="p202-pill p202-pill--warn">Not required</span>
+					<span class="p202-pill p202-pill--warn"><?php echo $pbAuth->switchAhead() === null ? 'Not required'
+						: ($pbAuth->switchHeld(time()) ? 'Not required: switch on hold' : $e('Not required until ' . date('M j, Y', $pbAuth->switchAhead()))); ?></span>
 				<?php } elseif ($pbAuth->mode === \Prosper202\Conversion\PostbackAuth\PostbackAuthMode::TOKEN) { ?>
 					<span class="p202-pill p202-pill--good">Token or signature</span>
 				<?php } else { ?>
@@ -1058,6 +1059,28 @@ template_top('API Integrations');
 						pixel can read its token: for senders that can sign, signed mode is the stronger choice. A pixel
 						on a page cannot sign, so
 						<strong>Signed postbacks only</strong> refuses the pixels on your pages.</p>
+					<?php if ($pbAuth->switchHeld($pbNow)) { ?>
+						<div class="alert alert-warning" role="status" id="postback-auth-switch" data-postback-switch="<?php echo (int) $pbAuth->switchAhead(); ?>" data-postback-switch-held="1">
+							<strong><?php echo $e('Requiring the token was due on ' . date('M j, Y', (int) $pbAuth->switchAhead()) . ' and is on hold.'); ?></strong>
+							Some senders may still post without it. The Inbound Log may also have incomplete coverage or unread credentials.
+							Give senders their URLs from Setup › Postback / Pixel. The token will be required once the Inbound Log covers
+							<?php echo (int) \Prosper202\Conversion\PostbackAuth\PostbackAuthStore::HOLD_WINDOW_DAYS; ?> full days
+							and confirms every postback and pixel carried a valid token or signature. To require it now, or to keep accepting them without it (<strong>Not required</strong>),
+							choose below and save.</div>
+					<?php } elseif ($pbAuth->switchAhead() !== null) { ?>
+						<div class="alert alert-warning" role="status" id="postback-auth-switch" data-postback-switch="<?php echo (int) $pbAuth->switchAhead(); ?>">
+							<strong><?php echo $e('From ' . date('M j, Y g:i a', $pbAuth->switchAhead()) . ', this account will require the token.'); ?></strong>
+							The 1.9.81 upgrade set this date for accounts it found accepting postbacks and pixels without it. From then,
+							one that carries neither the token nor a signature is refused, nothing is recorded for it, and the Inbound
+							Log says why. The switch waits until the Inbound Log covers
+							<?php echo (int) \Prosper202\Conversion\PostbackAuth\PostbackAuthStore::HOLD_WINDOW_DAYS; ?> full days
+							and confirms every postback and pixel carried a valid token or signature. Give each sender listed below its URL from Setup › Postback / Pixel before then. To keep
+							accepting them without the token, choose <strong>Not required</strong> below and save; you can change it
+							again at any time.</div>
+					<?php } elseif ($pbAuth->switchedAt() !== null) { ?>
+						<p id="postback-auth-switched-on" data-postback-switch="<?php echo (int) $pbAuth->switchedAt(); ?>"><?php echo $e('The token has been required since ' . date('M j, Y g:i a', $pbAuth->switchedAt())
+							. ', when the switch announced after the 1.9.81 upgrade took effect. Choose Not required below to accept postbacks and pixels without it again.'); ?></p>
+					<?php } ?>
 					<?php
 					$pbOff = $pbAuth->mode === \Prosper202\Conversion\PostbackAuth\PostbackAuthMode::OFF;
 					$pbWithout = $pbReady['without_credentials'] ?? 0;
@@ -1071,11 +1094,13 @@ template_top('API Integrations');
 							<p class="text-danger">This could not be checked just now, so it is not known who a stricter setting would refuse. Reload the page before changing the setting.</p>
 						<?php } elseif ($pbReady['requests'] === 0) { ?>
 							<p class="text-secondary" data-postback-ready="unknown">No postback or pixel has arrived in that time, so there is nothing to judge a stricter setting by.</p>
-						<?php } elseif ($pbWithout === 0 && $pbReady['unread'] === 0) { ?>
+						<?php } elseif ($pbReady['safe_to_require_token'] === true) { ?>
 							<p data-postback-ready="yes"><span class="p202-pill p202-pill--good">Safe to require the token</span>
 								All <?php echo $e(number_format($pbReady['requests'])); ?> carried your token or a signature.</p>
-						<?php } elseif ($pbWithout === 0) { ?>
+						<?php } elseif ($pbWithout === 0 && $pbReady['unread'] > 0) { ?>
 							<p class="text-secondary" data-postback-ready="unknown">None is known to have come without your token, and for <?php echo $e(number_format($pbReady['unread'])); ?> of <?php echo $e(number_format($pbReady['requests'])); ?> what they carried was not read. Look again once newer ones have arrived.</p>
+						<?php } elseif ($pbWithout === 0) { ?>
+							<p class="text-secondary" data-postback-ready="unknown">The Inbound Log cannot confirm what every sender carried during this period.</p>
 						<?php } else { ?>
 							<p data-postback-ready="no"><span class="p202-pill p202-pill--warn"><?php echo $pbOff ? 'Not yet safe to require the token' : 'Being refused'; ?></span>
 								<?php echo $e(number_format($pbWithout)); ?> of <?php echo $e(number_format($pbReady['requests'])); ?> came without your token or a signature that verifies.
