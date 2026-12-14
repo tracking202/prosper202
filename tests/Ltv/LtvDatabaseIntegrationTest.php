@@ -2568,6 +2568,76 @@ CHILD;
         self::assertSame('edited0@example.org', $row['email']);
     }
 
+    public function testReconciliationDoesNotRefundConflictingPaymentAfterResume(): void
+    {
+        $repo = new MysqlCustomerRepository(self::$conn);
+        $api = new \Api\V3\Controllers\LtvController(self::$db, 1);
+        $customer = $repo->resolveOrCreateByAlias(1, 'custom', 'resume-disputed-payment', [], null, time());
+        $first = [
+            'event_type' => 'purchase', 'transaction_id' => 'independent-first-purchase',
+            'amount' => 20, 'currency' => 'USD', 'occurred_at' => 1700000000,
+        ];
+        $disputed = [
+            'transaction_id' => 'reported-second-purchase', 'amount' => 100, 'occurred_at' => 1700000001,
+        ] + $first;
+        $refund = [
+            'event_type' => 'refund', 'transaction_id' => 'reported-second-purchase-refund',
+            'refund_of' => $disputed['transaction_id'], 'amount' => 10, 'occurred_at' => 1700000002,
+        ] + $first;
+        $body = ['export' => ['version' => 1, 'profiles' => [['customer_id' => $customer,
+            'events' => [$first, $disputed, $refund],
+        ]]]];
+        $preview = $api->previewReconciliation($body)['data'];
+        self::assertSame(['missing_payment', 'missing_payment', 'missing_refund'], array_column($preview['rows'], 'status'));
+        self::assertArrayNotHasKey('approved_payment', $preview['rows'][2]);
+        $batch = ['batch_id' => $preview['batch_id']];
+        $firstReceipt = $api->applyReconciliation($batch + $body + ['limit' => 1])['data'];
+        self::assertSame(2, $firstReceipt['outstanding']);
+        $api->recordRevenue([
+            'customer_id' => $customer, 'idempotency_key' => $disputed['transaction_id'], 'amount' => 200,
+        ] + $disputed);
+        $newPreview = $api->previewReconciliation($body)['data'];
+        self::assertSame(['matched', 'conflict', 'hold'], array_column($newPreview['rows'], 'status'));
+        $paymentReceipt = $api->applyReconciliation($batch + ['limit' => 1])['data'];
+        self::assertSame(1, $paymentReceipt['outstanding']);
+        self::assertSame('conflict', $paymentReceipt['rows'][1]['status']);
+        $finalReceipt = $api->applyReconciliation($batch)['data'];
+        self::assertSame(['recorded', 'conflict', 'hold'], array_column($finalReceipt['rows'], 'status'));
+        self::assertSame([], $api->ledger($customer, ['transaction_id' => $refund['transaction_id']])['data']['events']);
+    }
+
+    public function testReconciliationKeepsRefundBoundToExistingApprovedPayment(): void
+    {
+        $repo = new MysqlCustomerRepository(self::$conn);
+        $api = new \Api\V3\Controllers\LtvController(self::$db, 1);
+        $customer = $repo->resolveOrCreateByAlias(1, 'custom', 'resume-listed-refund', [], null, time());
+        $sale = [
+            'customer_id' => $customer, 'event_type' => 'purchase', 'transaction_id' => 'existing-purchase',
+            'idempotency_key' => 'existing-purchase', 'amount' => 100, 'currency' => 'USD', 'occurred_at' => 1700000000,
+        ];
+        $api->recordRevenue($sale);
+        $previewEvents = [
+            [
+                'event_type' => 'one_time', 'transaction_id' => 'unrelated-payment',
+                'amount' => 20, 'currency' => 'USD', 'occurred_at' => 1700000001,
+            ],
+            [
+                'event_type' => 'refund', 'transaction_id' => 'existing-purchase-return', 'refund_of' => $sale['transaction_id'],
+                'amount' => 10, 'currency' => 'USD', 'occurred_at' => 1700000002,
+            ],
+        ];
+        $body = ['export' => ['version' => 1, 'profiles' => [['customer_id' => $customer, 'events' => $previewEvents]]]];
+        $preview = $api->previewReconciliation($body)['data'];
+        self::assertSame(['missing_payment', 'missing_refund'], array_column($preview['rows'], 'status'));
+        $batch = ['batch_id' => $preview['batch_id']];
+        $api->applyReconciliation($batch + $body + ['limit' => 1]);
+        // Simulate a ledger correction after approval while retaining the ordinary billing reference.
+        self::$db->query("UPDATE 202_revenue_events SET amount = 200 WHERE transaction_id = 'existing-purchase'");
+        $finalReceipt = $api->applyReconciliation($batch)['data'];
+        self::assertSame(['recorded', 'hold'], array_column($finalReceipt['rows'], 'status'));
+        self::assertSame([], $api->ledger($customer, ['transaction_id' => 'existing-purchase-return'])['data']['events']);
+    }
+
     public function testReconciliationConflictsAndRefusesChangedApprovals(): void
     {
         $repo = new MysqlCustomerRepository(self::$conn);

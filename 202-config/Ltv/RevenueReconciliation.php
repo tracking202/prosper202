@@ -240,8 +240,13 @@ final class RevenueReconciliation
                 $remaining += Amount::toUnits($prior['amount']);
             }
         }
-        return $remaining + Amount::toUnits($event['amount']) >= 0 ? ['status' => 'missing_refund']
-            : ['status' => 'hold', 'reason' => 'refund exceeds remaining payment'];
+        if ($remaining + Amount::toUnits($event['amount']) < 0) {
+            return ['status' => 'hold', 'reason' => 'refund exceeds remaining payment'];
+        }
+        return ['status' => 'missing_refund', 'approved_payment' => self::digest([
+            $sale['transaction_id'], (int) $sale['customer_id'], $sale['event_type'],
+            Amount::toUnits($sale['amount']), $sale['currency'], (int) $sale['occurred_at'],
+        ])];
     }
 
     /** 500 records keep each preview and its stored approval bounded. */
@@ -309,6 +314,10 @@ final class RevenueReconciliation
             unset($profile['alias_hash']);
         }
         unset($profile);
+        foreach ($receipt['rows'] as &$row) {
+            unset($row['approved_payment']);
+        }
+        unset($row);
         return $receipt;
     }
 
@@ -360,6 +369,10 @@ final class RevenueReconciliation
                     $result = ['status' => 'hold', 'reason' => 'customer identity changed since approval'];
                 } else {
                     $result = $this->classify($event, [], true);
+                    if ($result['status'] === 'missing_refund'
+                        && $result['approved_payment'] !== ($event['approved_payment'] ?? null)) {
+                        $result = ['status' => 'hold', 'reason' => 'original payment changed since approval'];
+                    }
                     if (str_starts_with($result['status'], 'missing_')) {
                         $now = time();
                         $record = $this->customers->insertRevenueEvent($this->user, $customer, $event + [
