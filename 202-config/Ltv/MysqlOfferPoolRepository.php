@@ -303,6 +303,7 @@ final class MysqlOfferPoolRepository
     /** Paid orders and corrections only. Never count a tracked goal as a sale. */
     private function sales(int $userId, int $now, array $offers): array
     {
+        $since = $now - 180 * 86400;
         // Settle refunds per buyer and currency first. A customer who paid in two
         // currencies counts once. No monetary total leaves SQL for a mixed item.
         $counted = LedgerReportSql::countedPredicate('cl');
@@ -322,10 +323,17 @@ final class MysqlOfferPoolRepository
              WHERE re.user_id = ? AND re.occurred_at BETWEEN ? AND ?
                AND cl.superseded_by IS NULL AND {$counted}
                AND (re.event_type IN ('purchase','one_time','refund','chargeback')
-                    OR " . self::LINKED_REVERSAL . ")
+                    OR (" . self::LINKED_REVERSAL . " AND EXISTS (
+                        SELECT 1 FROM 202_revenue_events purchase
+                        WHERE purchase.user_id = re.user_id AND purchase.conv_id = cl.reverses_conv_id
+                          AND purchase.event_type IN ('purchase','one_time') AND purchase.amount > 0
+                          AND purchase.occurred_at BETWEEN ? AND ?
+                    )))
              GROUP BY cl.campaign_id, re.customer_id, {$unit}) AS paid GROUP BY item",
             $userId,
-            $now - 180 * 86400,
+            $since,
+            $now,
+            $since,
             $now
         ), null, 'item');
 

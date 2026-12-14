@@ -2635,6 +2635,30 @@ CHILD;
         self::assertSame('Suppressed after refund', $excluded[8]);
     }
 
+    public function testOfferPoolReversalOfOlderSalePreservesCurrentSalesEvidence(): void
+    {
+        [$api, $cid, $policy] = $this->offerPoolFixture();
+        $policy['pools'][0]['mode'] = 'automatic';
+        $api->saveOfferPools(['revision' => 0, 'policy' => $policy]);
+        $writer = new \Prosper202\Conversion\MysqlConversionRepository(self::$conn);
+        $method = \Prosper202\Conversion\Ledger\MatchMethod::CLICK_ID;
+        $this->insertClick(3210, 0, 0, 8);
+        $this->insertClick(3211, 0, 0, 8);
+        $old = ['click_id' => 3210, 'customer_ref' => 'pool-buyer', 'transaction_id' => 'old-order'];
+        $current = ['click_id' => 3211, 'customer_ref' => 'pool-buyer', 'transaction_id' => 'new-order'];
+        $oldSale = $writer->record(1, $old + ['payout' => '60.00', 'conv_time' => time() - 181 * 86400], $method);
+        $currentSale = $writer->record(1, $current + ['payout' => '50.00'], $method);
+        self::assertSame($oldSale['customerId'], $currentSale['customerId']);
+        self::assertSame(50.0, $api->customerNextOffer($cid)['data']['why']['estimated_profit']);
+
+        $refund = $writer->record(1, $old + ['reversal' => true, 'reversal_ref' => 'old-refund', 'payout' => '-60'], $method);
+        self::assertSame($oldSale['convId'], $refund['reversesConvId']);
+        $offer = $api->customerNextOffer($cid)['data'];
+        self::assertSame(8, $offer['campaign_id']);
+        self::assertSame(1, $offer['why']['buyers']);
+        self::assertSame(50.0, $offer['why']['estimated_profit']);
+    }
+
     public function testOfferPoolComparesValueOnlyAcrossCommonCurrencies(): void
     {
         [$api, $cid, $policy] = $this->offerPoolFixture();
