@@ -252,9 +252,8 @@ A Maxx experiment is read the same way, one section at a time:
 `GET /maxx/experiments/{key}/results`, `p202 maxx experiment results <key>`,
 and the MCP tool `maxx_experiment_results`. Maxx moves visitors toward the
 variants that are winning, so there is no sample ratio check and no z-test,
-and the days left are the slowest contender's. When Maxx labels which
-measurements have finished collecting, the comparison uses the settled
-measurements from the current setup
+and the days left are the slowest contender's. The comparison needs Maxx
+to confirm that measurements are settled and from the current setup
 ([Maxx API](../api/31-maxx.md#results)).
 
 ## What it does not do

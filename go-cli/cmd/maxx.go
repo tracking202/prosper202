@@ -396,8 +396,8 @@ func maxxExperimentResultsCommand() *cobra.Command {
 		"the verdict in one sentence and the days left. Maxx moves traffic toward the variants that are\n" +
 		"winning, so there is no sample ratio check or z-test, and the days left come from the slowest\n" +
 		"variant still in the running at its traffic of the last 7 days. A call waits for a week, 30\n" +
-		"conversions per variant between them and the visitors to confirm it (verdict.held). When Maxx labels\n" +
-		"which measurements are settled, the comparison uses settled rows from the current setup.\n\n" +
+		"conversions per variant between them and the visitors to confirm it (verdict.held). A comparison\n" +
+		"requires Maxx to confirm that the measurements are settled and from the current setup.\n\n" +
 		"  p202 maxx experiment results exp_… --confidence 90"
 	cmd.Flags().Int("days", 180, "Days back to read (1-180)")
 	cmd.Flags().String("confidence", "", "How sure a verdict must be, as a percent below 100 (default 95; 90 and 99 are common)")

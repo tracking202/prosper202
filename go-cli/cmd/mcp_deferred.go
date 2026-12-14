@@ -296,7 +296,7 @@ var mcpDeferredToolSpecs = []mcpToolSpec{
 	{Name: "maxx_experiment_results", Command: []string{"maxx", "experiment", "results"}, Title: "Which variant of a Maxx test is winning", Kind: mcpRead, OpenWorld: true,
 		Args: []mcpArg{maxxExperimentKeyArg()},
 		Note: "Per section: each variant's chance of converting best, expected loss, lift over the control and the days left, " +
-			"counting only days since the variants, goal or attribution window last changed. The verdict's summary says what the test found in one sentence; give it as it is.",
+			"using settled rows from the current setup. Use the verdict summary if present. If analysis is null, report the section's problems.",
 		Words: maxxWords("test results", "which variant is winning", "a/b test results", "chance to beat control", "is the test done", "how long to run the test")},
 	{Name: "maxx_experiment_sources", Command: []string{"maxx", "experiment", "sources"}, Title: "A Maxx experiment's results by traffic source", Kind: mcpRead, OpenWorld: true,
 		Args:  []mcpArg{maxxExperimentKeyArg()},

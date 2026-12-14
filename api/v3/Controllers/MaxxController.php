@@ -505,10 +505,9 @@ final class MaxxController
     /**
      * results() from the two answers it reads, at $now.
      *
-     * Maxx identifies rows from the current setup and which have finished
-     * collecting sales. Older answers use the last change date and version
-     * when known, and warn when they are unknown. The traffic estimate uses
-     * the last 7 whole UTC days that can be counted.
+     * A comparison needs Maxx to confirm that its rows are final and from
+     * the current setup. Older answers can still supply descriptive counts
+     * using the last change date and version when known.
      *
      * @param array<string, mixed> $experiment Maxx's /config experiment
      * @param array<string, mixed> $stats Maxx's /stats answer
@@ -575,7 +574,7 @@ final class MaxxController
         $leftOut = [];
         $collecting = [];
         $unknown = [];
-        $unknownSetup = [];
+        $unconfirmed = [];
         $hasFinality = $completeThrough !== null;
         foreach ($rows as $row) {
             $date = is_array($row) ? ($row['date'] ?? null) : null;
@@ -607,8 +606,8 @@ final class MaxxController
                 $unknown[$sk . "\n" . $vk] = true;
                 continue;
             }
-            if (!$known && $current === null && array_key_exists('current_setup', $row)) {
-                $unknownSetup[$sk] = true;
+            if ($current !== true || ($row['final'] ?? null) !== true) {
+                $unconfirmed[$sk] = true;
             }
             $counts[$sk][$vk]['visitors'] = ($counts[$sk][$vk]['visitors'] ?? 0) + $row['assignments'];
             $counts[$sk][$vk]['conversions'] = ($counts[$sk][$vk]['conversions'] ?? 0) + $row['conversions'];
@@ -621,7 +620,7 @@ final class MaxxController
         if ($unknown !== []) {
             $warnings[] = 'variants_not_in_config';
         }
-        $window = $experiment['attribution_window_hours'] ?? null;
+        $window = null;
         if (array_key_exists('results_settle_hours', $stats)) {
             // Maxx uses its maximum window when the previous setup's window was not saved.
             $window = $stats['results_settle_hours'] ?? self::MAX_RESULTS_SETTLE_HOURS;
@@ -634,6 +633,9 @@ final class MaxxController
         }
         if ($collecting !== []) {
             $warnings[] = 'days_still_collecting';
+        }
+        if ($unconfirmed !== []) {
+            $warnings[] = 'comparison_unconfirmed';
         }
 
         // A partial or unconfirmed day contributes neither observations nor time toward a call.
@@ -671,8 +673,8 @@ final class MaxxController
                     $rates[] = $sum / count($recent);
                 }
             }
-            $result = isset($unknownSetup[$sectionKey])
-                ? ['problems' => ['Maxx did not report the start of the current setup.']]
+            $result = isset($unconfirmed[$sectionKey])
+                ? ['problems' => ['Maxx has not confirmed which measurements are final and from the current setup.']]
                 : SplitTestAnalysis::analyze($versions, [
                     'confidence' => $settings['confidence'],
                     'mde' => $settings['mde'],

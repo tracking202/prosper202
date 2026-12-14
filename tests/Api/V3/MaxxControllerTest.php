@@ -424,6 +424,22 @@ final class MaxxControllerTest extends TestCase
         ];
     }
 
+    /**
+     * @param list<array{0: string, 1: string, 2: int, 3: int, 4: int}> $rows
+     * @return array<string, mixed>
+     */
+    private static function settledStatsOf(array $rows, int $version, string $at, string $completeThrough): array
+    {
+        $stats = self::statsOf($rows, $version, $at) + ['complete_through' => $completeThrough];
+        foreach ($stats['rows'] as &$row) {
+            $row['current_setup'] = $row['config_version'] >= $version && $row['date'] > substr($at, 0, 10);
+            $row['final'] = $row['date'] <= $completeThrough;
+        }
+        unset($row);
+
+        return $stats;
+    }
+
     private const SETTINGS = ['confidence' => 0.95, 'mde' => 0.1];
 
     public function testResultsReadTheConfigAndTheStatsAndCompareFromTheControl(): void
@@ -439,7 +455,7 @@ final class MaxxControllerTest extends TestCase
             $rows[] = [$date, 'old', 400, $before ? 80 : 20, $version];
             $rows[] = [$date, 'new', 1600, $before ? 20 : 104, $version];
         }
-        $answer = $this->controller(self::ok(self::experimentConfig()), self::ok(self::statsOf($rows, 9, '2026-12-03T15:30:00Z')))
+        $answer = $this->controller(self::ok(self::experimentConfig()), self::ok(self::settledStatsOf($rows, 9, '2026-12-03T15:30:00Z', '2026-12-09')))
             ->results(self::EXP, ['confidence' => '90']);
 
         self::assertSame(['GET', MaxxClient::PATH . '/experiments/' . self::EXP . '/config'], array_slice($this->sent[0], 0, 2));
@@ -473,14 +489,14 @@ final class MaxxControllerTest extends TestCase
             $rows[] = [sprintf('2026-12-%02d', $d), 'old', $d === 10 ? 5 : 100, $d === 10 ? 0 : 5, 1];
             $rows[] = [sprintf('2026-12-%02d', $d), 'new', $d === 10 ? 5 : 300, $d === 10 ? 0 : 17, 1];
         }
-        $data = MaxxController::resultsOf(self::EXP, self::experimentConfig()['experiment'], self::statsOf($rows, 1, '2026-11-01T00:00:00Z'), self::SETTINGS, 180, $now);
+        $data = MaxxController::resultsOf(self::EXP, self::experimentConfig()['experiment'], self::settledStatsOf($rows, 1, '2026-11-01T00:00:00Z', '2026-12-09'), self::SETTINGS, 180, $now);
         $plan = $data['sections'][0]['analysis']['plan'];
         $need = $plan['visitors_needed_per_version'];
-        self::assertGreaterThan(2705, $need);
-        self::assertSame((int) max(ceil(($need - 905) / 100), ceil(($need - 2705) / 300)), $plan['more_days']);
+        self::assertGreaterThan(2700, $need);
+        self::assertSame((int) max(ceil(($need - 900) / 100), ceil(($need - 2700) / 300)), $plan['more_days']);
         self::assertSame(400.0, $plan['visitors_per_day']);
-        // From the 1st's midnight to noon on the 10th.
-        self::assertSame(9.5, $plan['days_run']);
+        // Only the nine settled days count toward the runtime.
+        self::assertSame(9.0, $plan['days_run']);
     }
 
     public function testADayWithoutRowsIsADayWithoutVisitorsAndStoppedTrafficHasNoDaysLeft(): void
@@ -492,7 +508,7 @@ final class MaxxControllerTest extends TestCase
             $rows[] = [sprintf('2026-12-%02d', $d), 'old', 140, 7, 1];
             $rows[] = [sprintf('2026-12-%02d', $d), 'new', 420, 24, 1];
         }
-        $data = MaxxController::resultsOf(self::EXP, self::experimentConfig()['experiment'], self::statsOf($rows, 1, '2026-11-01T00:00:00Z'), self::SETTINGS, 180, $now);
+        $data = MaxxController::resultsOf(self::EXP, self::experimentConfig()['experiment'], self::settledStatsOf($rows, 1, '2026-11-01T00:00:00Z', '2026-12-09'), self::SETTINGS, 180, $now);
         // The 3rd to the 9th: four days of 140 and three of none.
         self::assertSame(320.0, $data['sections'][0]['analysis']['plan']['visitors_per_day']);
 
@@ -501,13 +517,13 @@ final class MaxxControllerTest extends TestCase
             $stopped[] = [sprintf('2026-12-%02d', $d), 'old', 1400, 70, 1];
             $stopped[] = [sprintf('2026-12-%02d', $d), 'new', 4200, 240, 1];
         }
-        $plan = MaxxController::resultsOf(self::EXP, self::experimentConfig()['experiment'], self::statsOf($stopped, 1, '2026-11-01T00:00:00Z'), self::SETTINGS, 180, $now)['sections'][0]['analysis']['plan'];
+        $plan = MaxxController::resultsOf(self::EXP, self::experimentConfig()['experiment'], self::settledStatsOf($stopped, 1, '2026-11-01T00:00:00Z', '2026-12-09'), self::SETTINGS, 180, $now)['sections'][0]['analysis']['plan'];
         self::assertNull($plan['visitors_per_day']);
         self::assertNull($plan['more_days']);
         self::assertNull($plan['more_days_to_call']);
     }
 
-    public function testResultsWithoutTheChangeInMaxxsAnswerCountEveryDayAndSaySo(): void
+    public function testResultsWithoutChangeMetadataShowDescriptiveCountsAndWarn(): void
     {
         $rows = [['2026-12-01', 'old', 500, 25, 3], ['2026-12-01', 'new', 500, 30, 3], ['2026-12-01', 'gone', 50, 9, 3]];
         $stats = self::statsOf($rows, null, null);
@@ -517,15 +533,18 @@ final class MaxxControllerTest extends TestCase
         self::assertNull($data['counted_after']);
         self::assertContains('edits_unknown', $data['warnings']);
         self::assertContains('variants_not_in_config', $data['warnings']);
+        self::assertContains('comparison_unconfirmed', $data['warnings']);
+        self::assertNull($data['sections'][0]['analysis']);
         self::assertSame(500, $data['sections'][0]['versions'][1]['visitors']);
     }
 
     public function testAChangeInsideTheAttributionWindowIsWarnedOf(): void
     {
         $rows = [['2026-12-02', 'old', 500, 25, 4], ['2026-12-02', 'new', 500, 30, 4]];
-        $data = MaxxController::resultsOf(self::EXP, self::experimentConfig()['experiment'], self::statsOf($rows, 4, '2026-12-01T20:00:00Z'), self::SETTINGS, 30, gmmktime(12, 0, 0, 12, 2, 2026));
+        $stats = self::statsOf($rows, 4, '2026-12-01T20:00:00Z') + ['results_settle_hours' => 24];
+        $data = MaxxController::resultsOf(self::EXP, self::experimentConfig()['experiment'], $stats, self::SETTINGS, 30, gmmktime(12, 0, 0, 12, 2, 2026));
         self::assertContains('conversions_from_before_change', $data['warnings']);
-        $later = MaxxController::resultsOf(self::EXP, self::experimentConfig()['experiment'], self::statsOf($rows, 4, '2026-12-01T20:00:00Z'), self::SETTINGS, 30, gmmktime(12, 0, 0, 12, 4, 2026));
+        $later = MaxxController::resultsOf(self::EXP, self::experimentConfig()['experiment'], $stats, self::SETTINGS, 30, gmmktime(12, 0, 0, 12, 4, 2026));
         self::assertNotContains('conversions_from_before_change', $later['warnings']);
     }
 
@@ -566,6 +585,71 @@ final class MaxxControllerTest extends TestCase
         self::assertSame(2.0, $section['analysis']['plan']['days_run']);
         self::assertContains('conversions_from_before_change', $data['warnings']);
         self::assertContains('days_still_collecting', $data['warnings']);
+    }
+
+    public function testOlderStatsCannotCallAWinnerFromUnclassifiedMeasurements(): void
+    {
+        // A 168-hour window changed to 24 hours. All versions already match the newest config.
+        $rows = [
+            ['2026-12-04', 'old', 1000, 50, 9],
+            ['2026-12-04', 'new', 1000, 200, 9],
+            ['2026-12-05', 'old', 1000, 200, 9],
+            ['2026-12-05', 'new', 1000, 50, 9],
+            ['2026-12-06', 'old', 1000, 70, 9],
+            ['2026-12-06', 'new', 1000, 160, 9],
+        ];
+        $legacy = self::statsOf($rows, 9, '2026-12-03T20:00:00Z');
+        $classified = $legacy + ['results_settle_hours' => 168, 'complete_through' => '2026-12-05'];
+        foreach ($classified['rows'] as $i => &$row) {
+            $row['current_setup'] = $i < 2 || $i >= 4;
+            $row['final'] = $i < 4;
+        }
+        unset($row);
+
+        $experiment = self::experimentConfig()['experiment'];
+        $now = gmmktime(12, 0, 0, 12, 13, 2026);
+        $older = MaxxController::resultsOf(self::EXP, $experiment, $legacy, self::SETTINGS, 30, $now);
+        $modern = MaxxController::resultsOf(self::EXP, $experiment, $classified, self::SETTINGS, 30, $now);
+        $section = $older['sections'][0];
+        self::assertSame(3, $older['days_counted']);
+        self::assertSame([320, 410], array_column($section['versions'], 'conversions'));
+        self::assertNull($section['analysis']);
+        self::assertStringContainsString('final and from the current setup', $section['problems'][0]);
+        self::assertContains('comparison_unconfirmed', $older['warnings']);
+        self::assertSame(1, $modern['days_counted']);
+        self::assertSame([50, 200], array_column($modern['sections'][0]['versions'], 'conversions'));
+        self::assertNotNull($modern['sections'][0]['analysis']);
+        self::assertNotContains('comparison_unconfirmed', $modern['warnings']);
+
+        $masked = MaxxController::resultsAsSeenBy(['data' => $older], false);
+        self::assertTrue($masked['masked']);
+        $maskedSection = $masked['data']['sections'][0];
+        self::assertSame([null, null], array_column($maskedSection['versions'], 'conversions'));
+        self::assertSame([null, null], array_column($maskedSection['versions'], 'visitors'));
+        self::assertNull($maskedSection['analysis']);
+    }
+
+    public function testOneMissingClassificationPreventsAComparison(): void
+    {
+        $stats = self::settledStatsOf([
+            ['2026-12-04', 'old', 1000, 50, 9],
+            ['2026-12-04', 'new', 1000, 200, 9],
+        ], 9, '2026-12-03T20:00:00Z', '2026-12-04');
+        foreach (['current_setup', 'final'] as $flag) {
+            $incomplete = $stats;
+            unset($incomplete['rows'][1][$flag]);
+            $data = MaxxController::resultsOf(
+                self::EXP,
+                self::experimentConfig()['experiment'],
+                $incomplete,
+                self::SETTINGS,
+                30,
+                gmmktime(12, 0, 0, 12, 6, 2026)
+            );
+            self::assertSame([50, 200], array_column($data['sections'][0]['versions'], 'conversions'));
+            self::assertNull($data['sections'][0]['analysis'], $flag);
+            self::assertContains('comparison_unconfirmed', $data['warnings']);
+        }
     }
 
     public function testExplicitCurrentSetupAllowsFinalRowsFromTheCreationDay(): void
@@ -616,7 +700,7 @@ final class MaxxControllerTest extends TestCase
     public function testAVariantWithNoVisitorsSinceTheChangeIsAProblemNotAnAnswer(): void
     {
         $rows = [['2026-12-05', 'old', 500, 25, 4]];
-        $data = MaxxController::resultsOf(self::EXP, self::experimentConfig()['experiment'], self::statsOf($rows, 4, '2026-12-01T20:00:00Z'), self::SETTINGS, 30, gmmktime(12, 0, 0, 12, 6, 2026));
+        $data = MaxxController::resultsOf(self::EXP, self::experimentConfig()['experiment'], self::settledStatsOf($rows, 4, '2026-12-01T20:00:00Z', '2026-12-05'), self::SETTINGS, 30, gmmktime(12, 0, 0, 12, 6, 2026));
         self::assertNull($data['sections'][0]['analysis']);
         self::assertSame(['new has no visitors yet.'], $data['sections'][0]['problems']);
     }
@@ -640,7 +724,7 @@ final class MaxxControllerTest extends TestCase
             $rows[] = [sprintf('2026-12-%02d', $d), 'old', 400, 20, 1];
             $rows[] = [sprintf('2026-12-%02d', $d), 'new', 1600, 107, 1];
         }
-        $answer = ['data' => MaxxController::resultsOf(self::EXP, self::experimentConfig()['experiment'], self::statsOf($rows, 1, '2026-11-01T00:00:00Z'), self::SETTINGS, 180, gmmktime(12, 0, 0, 12, 10, 2026))];
+        $answer = ['data' => MaxxController::resultsOf(self::EXP, self::experimentConfig()['experiment'], self::settledStatsOf($rows, 1, '2026-11-01T00:00:00Z', '2026-12-09'), self::SETTINGS, 180, gmmktime(12, 0, 0, 12, 10, 2026))];
         self::assertSame($answer, MaxxController::resultsAsSeenBy($answer, true));
 
         $seen = MaxxController::resultsAsSeenBy($answer, false);

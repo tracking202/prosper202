@@ -102,6 +102,42 @@ func TestMaxxCommandsGoWhereTheySay(t *testing.T) {
 	}
 }
 
+func TestMaxxResultsKeepAnUnconfirmedComparisonNull(t *testing.T) {
+	server := httptest.NewServer(withCapabilities(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/api/v3/maxx/experiments/"+maxxTestExp+"/results" {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = io.WriteString(w, `{"data":{"warnings":["comparison_unconfirmed"],"sections":[{"section_key":"hero","analysis":null,"problems":["Maxx has not confirmed which measurements are final and from the current setup."]}]}}`)
+	}))
+	t.Cleanup(server.Close)
+	home := t.TempDir()
+	setTestHome(t, home)
+	writeTestConfig(t, home, server.URL, "test-key")
+
+	out, _, err := executeCommand("maxx", "experiment", "results", maxxTestExp, "--json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var payload struct {
+		Data struct {
+			Warnings []string `json:"warnings"`
+			Sections []struct {
+				Analysis json.RawMessage `json:"analysis"`
+				Problems []string        `json:"problems"`
+			} `json:"sections"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(out), &payload); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(payload.Data.Warnings, []string{"comparison_unconfirmed"}) ||
+		len(payload.Data.Sections) != 1 || string(payload.Data.Sections[0].Analysis) != "null" ||
+		len(payload.Data.Sections[0].Problems) != 1 {
+		t.Fatalf("CLI did not preserve the incomplete comparison: %s", out)
+	}
+}
+
 // What the API would refuse is refused here first, by flag, with nothing sent.
 func TestMaxxRefusesBadInputBeforeTheServer(t *testing.T) {
 	calls, _ := maxxServer(t)

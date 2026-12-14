@@ -81,21 +81,20 @@ because Maxx moves traffic toward the variants that are winning:
   whole UTC days counted, a day without its rows counting as a day without
   visitors. A variant still short of visitors that had none in those days
   leaves the days left null.
-- When Maxx supplies setup and finality flags, only final rows from its
-  current setup count toward the comparison. `days_left_out` counts days
-  with rows only from an earlier setup. Older answers use the date and
-  version of the last change when available (`counted_after`).
-- When the start of the current setup is unknown, `warnings` holds
-  `edits_unknown`. Explicitly unknown setup rows contribute descriptive
-  totals once final. Legacy responses without setup flags retain their
-  fallback comparison.
+- A comparison requires Maxx to confirm that the rows are final and from
+  the current setup. `days_left_out` counts days with rows only from an
+  earlier setup. Older answers use the date and version of the last
+  change when available (`counted_after`) to produce descriptive counts.
+- A section with unconfirmed measurements returns `analysis: null` and
+  `warnings` includes `comparison_unconfirmed`. When Maxx cannot name when
+  the setup changed, `warnings` also includes `edits_unknown`.
 
-When older traffic can still convert under the previous attribution window,
-`warnings` includes `conversions_from_before_change`. Recent rows waiting
-for more conversions are excluded and produce `days_still_collecting`.
-A section whose variants cannot be
-compared (one variant, more than 10, one with no visitors since the
-change, or one with more conversions than visitors) answers
+When Maxx reports that older traffic can still convert under the previous
+attribution window, `warnings` includes `conversions_from_before_change`.
+Recent rows waiting for more conversions are excluded and produce
+`days_still_collecting`. A section whose variants cannot be compared (one
+variant, more than 10, one with no visitors since the change, or one with
+more conversions than visitors) answers
 `analysis: null` and says why in `problems`; rows for a variant the
 experiment no longer has are left out (`variants_not_in_config`). An
 experiment with no published sections is a `409`. A role without access to

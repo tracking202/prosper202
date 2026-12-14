@@ -13097,12 +13097,13 @@ paths:
         test's is) and the days left, read from Maxx's daily stats. Maxx moves
         traffic toward the variants that are winning, so there is no sample
         ratio check and no z-test, and the days left come from the slowest
-        variant still in the running at its own visitors a day. Where Maxx
-        supplies setup and finality flags, final rows from the current setup
-        count toward comparisons. Explicitly unknown setup rows can appear in
-        descriptive totals once final. Older responses use the last change
-        date and version when available. A role without campaign data gets
-        the counts as null and `masked: true`.
+        variant still in the running at its own visitors a day. A comparison
+        requires Maxx to confirm final rows from the current setup. A section
+        with unconfirmed measurements has null analysis and descriptive
+        counts; the answer includes comparison_unconfirmed. Older responses
+        use the last change date and version when available to select
+        descriptive counts. A role without campaign data gets the counts
+        as null and `masked: true`.
       operationId: getMaxxExperimentResults
       parameters:
         - {name: days, in: query, required: false, schema: {type: integer, minimum: 1, maximum: 180, default: 180}, description: "Days of stats to read"}
@@ -13150,7 +13151,7 @@ paths:
                             problems: {type: array, items: {type: string}}
                       warnings:
                         type: array
-                        items: {type: string, enum: [edits_unknown, variants_not_in_config, conversions_from_before_change, days_still_collecting]}
+                        items: {type: string, enum: [edits_unknown, variants_not_in_config, conversions_from_before_change, days_still_collecting, comparison_unconfirmed]}
                   masked: {type: boolean, description: "Present and true when the role has no access to campaign data"}
         "403":
           $ref: "#/components/responses/Forbidden"
