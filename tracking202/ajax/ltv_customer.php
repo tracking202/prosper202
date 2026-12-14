@@ -203,7 +203,12 @@ try {
         $engagementRepo = new \Prosper202\Ltv\MysqlEngagementRepository($conn);
         $engagement = $engagementRepo->customerEngagement($userId, $customerId, 90);
         $engagementEvents = $engagementRepo->customerEvents($userId, $customerId, 90, 25);
-        $offerView = (new \Prosper202\Ltv\MysqlRecommendationRepository($conn))->customerView($userId, $customerId);
+        try {
+            $offerView = (new \Prosper202\Ltv\MysqlRecommendationRepository($conn))->customerView($userId, $customerId);
+        } catch (\Prosper202\Ltv\RecordNotFoundException) {
+            // A merged customer still has a profile, but cannot receive an offer.
+            $offerView = ['offer' => null, 'pools' => null];
+        }
         $nextOffer = $offerView['offer'];
         $nextOfferShown = null;
         if ($nextOffer !== null) {

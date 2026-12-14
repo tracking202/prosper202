@@ -2577,6 +2577,29 @@ CHILD;
         $api->compareOfferPools($next);
     }
 
+    public function testOfferPoolReadOnMergedCustomerHasNoOffer(): void
+    {
+        [$api, $target, $policy] = $this->offerPoolFixture();
+        $api->saveOfferPools(['revision' => 0, 'policy' => $policy]);
+        $customers = new MysqlCustomerRepository(self::$conn);
+        $source = $customers->resolveOrCreateByAlias(1, 'custom', 'merged-pool-customer', [], null, time());
+        $crm = new MysqlCustomerCrmRepository(self::$conn, $customers, new MysqlCustomerFieldRepository(self::$conn));
+        $crm->merge(1, $source, $target);
+
+        self::assertSame($target, (int) $crm->get(1, $source)['merged_into_customer_id']);
+        $reads = [fn () => $api->customerNextOffer($source), fn () => $api->previewOfferPools(['customer_id' => $source])];
+        foreach ($reads as $read) {
+            try {
+                $read();
+                self::fail('A merged customer cannot receive a recommendation');
+            } catch (\Api\V3\Exception\NotFoundException $e) {
+                self::assertSame(404, $e->getHttpStatus());
+            }
+        }
+        self::assertSame(8, $api->customerNextOffer($target)['data']['campaign_id']);
+        self::assertSame(0, (int) $this->scalar('SELECT COUNT(*) FROM 202_offer_exposures'));
+    }
+
     public function testOfferPoolDraftPublishImpressionAndExpiry(): void
     {
         [$api, $cid, $policy] = $this->offerPoolFixture();

@@ -56,7 +56,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         } else {
             throw new InvalidArgumentException('Choose Preview or Save.');
         }
-    } catch (InvalidArgumentException | \Prosper202\Ltv\LtvConflictException $e) {
+    } catch (InvalidArgumentException | \Prosper202\Ltv\LtvConflictException | \Prosper202\Ltv\RecordNotFoundException $e) {
         $error = $e->getMessage();
     } catch (JsonException) {
         $error = 'The draft could not be read. Reload Offer Pools to continue.';
