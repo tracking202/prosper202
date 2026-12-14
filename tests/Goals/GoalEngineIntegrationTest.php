@@ -369,6 +369,36 @@ final class GoalEngineIntegrationTest extends TestCase
         self::assertSame(['lead' => 1, 'payout' => '2.50000'], $this->clickState(102), 'the campaign payout is the server\'s, trusted');
     }
 
+    public function testPaidOrderRequiresTrustedOrderRevenueEvenWithAFixedCampaignCommission(): void
+    {
+        $this->campaign(7);
+        $goal = $this->goal(7, ['name' => 'Sale', 'trigger' => ['event' => 'purchase'], 'value' => ['type' => 'from_property']]);
+        $this->goals->attach(1, 7, $goal, 250000, true, $this->clock);
+        $hooks = new \Prosper202\Ltv\MysqlWebhookRepository($this->conn);
+        $id = $hooks->create(1, 'https://8.8.8.8/v1/test', ['*'])['webhookId'];
+        try {
+            foreach ([[0, true], [null, true], [-10, true], [12, false], [12, true]] as $i => [$amount, $trusted]) {
+                $this->click(100 + $i, 7);
+                $event = $this->event('payment-' . $i, 'purchase', self::T + 1, [], $amount, $trusted, 'order-' . $i);
+                $this->ingest(100 + $i, [$event]);
+                self::assertSame('2.50000', $this->clickState(100 + $i)['payout']);
+            }
+            $deliveries = self::$db->query("SELECT payload FROM 202_ltv_webhook_deliveries WHERE webhook_id = $id ORDER BY delivery_id");
+            $orders = [];
+            while ($row = $deliveries->fetch_assoc()) {
+                $payload = json_decode($row['payload'], true, 512, JSON_THROW_ON_ERROR)['data']['payload'];
+                if (array_key_exists('paid_order', $payload)) {
+                    $orders[$payload['transaction_id']] = $payload['paid_order'];
+                }
+            }
+            self::assertSame([
+                'order-0' => false, 'order-1' => false, 'order-2' => false, 'order-3' => false, 'order-4' => true,
+            ], $orders);
+        } finally {
+            $hooks->delete(1, $id);
+        }
+    }
+
     public function testAGoalRowCanBeReversedByItsTransactionIdAndDeletedLikeAnyRow(): void
     {
         $this->campaign(7);

@@ -88,7 +88,7 @@ final class ConversionBridgeIntegrationTest extends TestCase
             self::markTestSkipped('No test database configured (set P202_TEST_DB_HOST).');
         }
         foreach ([
-            '202_conversion_logs', '202_clicks', '202_clicks_spy', '202_clicks_tracking',
+            '202_aff_campaigns', '202_conversion_logs', '202_clicks', '202_clicks_spy', '202_clicks_tracking',
             '202_customers', '202_revenue_events', '202_revenue_line_items',
             '202_ltv_webhooks', '202_ltv_webhook_deliveries', '202_users',
             '202_users_pref', '202_click_consent_refusals',
@@ -196,6 +196,7 @@ final class ConversionBridgeIntegrationTest extends TestCase
             ['goal', 'purchase', 0, 'free', false, false],
             ['goal', 'purchase', 18, 'estimate', true, false],
             ['goal', 'purchase', 18, '', false, false],
+            ['goal', 'purchase', 18, 'commission', false, false],
             ['goal', 'Purchase', 18, 'paid', false, true],
             ['goal', 'order_paid', 18, 'paid-again', false, true],
             ['shopify', '', 18, 'order', false, true],
@@ -207,6 +208,7 @@ final class ConversionBridgeIntegrationTest extends TestCase
             $repo->record(1, [
                 'click_id' => $id, 'transaction_id' => $tx, 'payout' => $amount,
                 'source' => $source, 'event_name' => $event, 'payout_defaulted' => $default,
+                'goal_paid_revenue' => $source === 'goal' && $tx !== 'commission',
             ], \Prosper202\Conversion\Ledger\MatchMethod::CLICK_ID);
             $records = $this->deliveries();
             self::assertCount($i + 1, $records);

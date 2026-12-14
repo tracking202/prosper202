@@ -1117,6 +1117,7 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
                 && empty($data['payout_defaulted']) && ($prepared['explicitPayout'] ?? 0) > 0
                 && (float) ($result['payout'] ?? 0) > 0 && empty($result['unconverted'])
                 && ($source->isPaymentProvider() || ($source === ConversionSource::GOAL
+                    && ($data['goal_paid_revenue'] ?? false) === true
                     && in_array(strtolower(trim((string) ($data['event_name'] ?? ''))), ['purchase', 'order_paid'], true)));
             EventBridge::emit($this->conn, $userId, 'conversion.recorded', [
                 'paid_order'      => $paidOrder,
