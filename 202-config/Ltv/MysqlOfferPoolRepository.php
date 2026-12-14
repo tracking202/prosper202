@@ -164,13 +164,12 @@ final class MysqlOfferPoolRepository
             return null;
         }
         $row = $this->rows(
-            'SELECT c.aff_campaign_id, l.landing_page_url FROM 202_clicks c
+            'SELECT c.aff_campaign_id, l.landing_page_url FROM ' . LatestVisit::of('?') . ' c
              LEFT JOIN 202_landing_pages l ON l.landing_page_id = c.landing_page_id AND l.user_id = c.user_id
                 AND l.landing_page_deleted = 0
-             WHERE c.user_id = ? AND c.click_id = ? AND c.click_filtered = 0
-             ORDER BY c.click_time DESC LIMIT 1',
-            $userId,
-            $landing['click']
+             WHERE c.user_id = ? AND c.click_filtered = 0',
+            $landing['click'],
+            $userId
         )[0] ?? null;
 
         return $row === null ? null : $engine->landingPool(

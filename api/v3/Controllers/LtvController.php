@@ -358,7 +358,8 @@ class LtvController
     /** Validate only, or simulate a saved policy or a draft for a customer. */
     public function previewOfferPools(array $payload): array
     {
-        \Api\V3\Support\PayloadKeys::refuseUnknown($payload, ['customer_id', 'pool', 'policy'], 'a pool preview');
+        PayloadKeys::refuseUnknown($payload, ['customer_id', 'pool', 'policy'], 'a pool preview');
+        PayloadKeys::refuse(PayloadKeys::objectErrors($payload, 'policy', ['pools', 'offers'], 'offer pool policy'));
         $pool = self::offerPool($payload);
         $customerId = QueryInt::param($payload, 'customer_id', 0, 1, PHP_INT_MAX, 'a customer id');
         if ($customerId) {
@@ -386,14 +387,15 @@ class LtvController
     /** Replace the complete graph only if the caller edited the current revision. */
     public function saveOfferPools(array $payload): array
     {
-        \Api\V3\Support\PayloadKeys::refuseUnknown($payload, ['revision', 'policy'], 'offer pools');
+        PayloadKeys::refuseUnknown($payload, ['revision', 'policy'], 'offer pools');
+        PayloadKeys::refuse(PayloadKeys::objectErrors($payload, 'policy', ['pools', 'offers'], 'offer pool policy'));
         if (!is_int($payload['revision'] ?? null) || $payload['revision'] < 0) {
             throw new ValidationException('Missing or invalid revision', ['revision' => 'Read the current version first']);
         }
 
         return $this->wrap(function () use ($payload): array {
             $repo = new MysqlOfferPoolRepository($this->conn);
-            if (!is_array($payload['policy'] ?? null)) {
+            if (!isset($payload['policy'])) {
                 throw new ValidationException('Missing policy', ['policy' => 'Supply pools and offers']);
             }
             try {
@@ -408,7 +410,7 @@ class LtvController
 
     private function checkedPolicy(MysqlOfferPoolRepository $repo, array $payload): array
     {
-        if (!is_array($payload['policy'] ?? null)) {
+        if (!isset($payload['policy'])) {
             throw new ValidationException('Missing policy', ['policy' => 'Supply pools and offers']);
         }
         try {
@@ -451,7 +453,7 @@ class LtvController
      */
     public function recordNextOfferImpression(int $customerId, array $payload): array
     {
-        \Api\V3\Support\PayloadKeys::refuseUnknown($payload, ['campaign_id', 'pool'], 'a next-offer impression');
+        PayloadKeys::refuseUnknown($payload, ['campaign_id', 'pool'], 'a next-offer impression');
         $this->requireCustomer($customerId);
 
         return $this->wrap(function () use ($customerId, $payload): array {

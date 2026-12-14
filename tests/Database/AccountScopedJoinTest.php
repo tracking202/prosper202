@@ -340,13 +340,6 @@ final class AccountScopedJoinTest extends TestCase
         '202-config/Ltv/MysqlPersonalizationRepository.php' => [
             'no user_id tie | 202_customer_field_values | v.field_id = f.field_id AND v.customer_id = ?' => self::FIELD_VALUES_OF_OWN_FIELD,
         ],
-        '202-config/Ltv/MysqlRecommendationRepository.php' => [
-            'no user_id tie | 202_conversion_logs | cl.conv_id = re.conv_id AND cl.deleted = 0 AND cl.campaign_id = r.campaign_id' => self::REVENUE_CONVERSION,
-            'no user_id tie | 202_conversion_logs | cl.conv_id = re.conv_id AND cl.deleted = 0' => self::REVENUE_CONVERSION,
-            'no user_id tie | 202_conversion_logs | cl.conv_id = re.conv_id AND cl.deleted = 0 #2' => self::REVENUE_CONVERSION,
-            'no user_id tie | 202_conversion_logs | cl.conv_id = re.conv_id AND cl.deleted = 0 #3' => self::REVENUE_CONVERSION,
-            'no user_id tie | 202_conversion_logs | cl.conv_id = re.conv_id AND cl.deleted = 0 #4' => self::REVENUE_CONVERSION,
-        ],
         '202-config/Ltv/MysqlSubscriptionRepository.php' => [
             'no user_id tie | 202_subscriptions | customer_id = ?' => self::CUSTOMER_ROWS,
         ],

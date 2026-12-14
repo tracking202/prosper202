@@ -1019,13 +1019,29 @@ try {
             $r->get('/offer-pools', fn() => $crud($cls)->offerPools($queryParams));
             $r->post('/offer-pools/preview', fn() => $crud($cls)->previewOfferPools($payload));
         }, [
-            static fn () => \Api\V3\Support\LtvAccess::require($auth, $db, 'offer_pools_read'),
+            static function () use ($auth): void {
+                $auth->requireScope('ltv:read');
+            },
+            static function () use ($auth, $db): void {
+                $auth->requirePermission($db, 'access_to_campaign_data');
+            },
+            static function () use ($auth, $db): void {
+                $auth->requirePermission($db, 'access_to_setup_section');
+            },
         ]);
         $router->group('/ltv', function (Router $r) use ($crud, $payload) {
             $cls = \Api\V3\Controllers\LtvController::class;
             $r->put('/offer-pools', fn() => $crud($cls)->saveOfferPools($payload));
         }, [
-            static fn () => \Api\V3\Support\LtvAccess::require($auth, $db, 'offer_pools_write'),
+            static function () use ($auth): void {
+                $auth->requireScope('ltv:write');
+            },
+            static function () use ($auth, $db): void {
+                $auth->requirePermission($db, 'access_to_campaign_data');
+            },
+            static function () use ($auth, $db): void {
+                $auth->requirePermission($db, 'access_to_setup_section');
+            },
         ]);
 
         // ── LTV: reads (ltv:read) ───────────────────────────────────────
