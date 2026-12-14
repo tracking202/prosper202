@@ -14,7 +14,7 @@ final class NotificationAttemptEvidence
 
     public static function path(int $attempt): string
     {
-        return '$."' . $attempt . '"';
+        return sprintf('%s."%d"', '$', $attempt);
     }
 
     /** @param array<string, mixed> $row */

@@ -145,6 +145,9 @@ final class NotificationAcknowledgementUpgradeIntegrationTest extends TestCase
             self::assertSame(12, (int) $db->query(
                 "SELECT last_sequence FROM 202_notification_ack_counters WHERE user_id=$user"
             )->fetch_row()[0]);
+            self::assertSame(4, (int) $db->query(
+                'SELECT last_sequence FROM 202_notification_ack_counters WHERE user_id=' . self::USER
+            )->fetch_row()[0]);
             self::assertFalse(NotificationSchema::needsRepair($db));
         } finally {
             self::q("DELETE FROM 202_notification_pending WHERE user_id=$user OR (user_id=" . self::USER
