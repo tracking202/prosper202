@@ -121,7 +121,7 @@ final class EventBridge
      *
      * @return array{install_hash: string, p202_version: string, user_id: int}
      */
-    private static function installContext(Connection $conn, int $userId): array
+    public static function installContext(Connection $conn, int $userId): array
     {
         $installHash = '';
         foreach (array_unique([$userId, 1]) as $candidateId) {

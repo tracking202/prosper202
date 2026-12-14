@@ -5877,6 +5877,12 @@ class UPGRADE
             if (!$explicit_zero_ok) {
                 _upgrade_note('could not add explicit zero payout provenance; the 1.9.81 upgrade will retry.');
             }
+            $paid_confirmation_ok = $ledger_columns !== null && (array_key_exists('maxx_paid_confirmed', $ledger_columns)
+                || _upgrade_query("ALTER TABLE `202_conversion_logs` ADD COLUMN `maxx_paid_confirmed`"
+                    . " tinyint(1) unsigned NOT NULL DEFAULT '0'") !== false);
+            if (!$paid_confirmation_ok) {
+                _upgrade_note('could not add Maxx payment confirmation state. The 1.9.81 upgrade will retry.');
+            }
             $reversal_cap_ok = $explicit_zero_ok && (array_key_exists('reversal_cap', $ledger_columns)
                 || _upgrade_query("ALTER TABLE `202_conversion_logs` ADD COLUMN `reversal_cap`"
                     . ' decimal(11,5) DEFAULT NULL AFTER `explicit_zero_payout`') !== false);
@@ -5895,7 +5901,7 @@ class UPGRADE
                 _upgrade_note('could not rewrite the retired hide_login ad choice; the 1.9.81 upgrade will retry.');
             }
             $moved_ok = $pixel_type_ok && $secrets_ok && $grants_ok && $explicit_zero_ok
-                && $reversal_cap_ok && $reversal_requested_ok && $hide_login_ok;
+                && $reversal_cap_ok && $reversal_requested_ok && $hide_login_ok && $paid_confirmation_ok;
             $step_ok = _upgrade_measurement_tables([
                 \Prosper202\Database\Tables\ConversionTables::shopifyPendingRefunds(),
                 \Prosper202\Database\Tables\ConversionTables::shopifyRefundTransactions(),

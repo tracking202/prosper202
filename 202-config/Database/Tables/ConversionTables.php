@@ -126,6 +126,7 @@ final class ConversionTables
                 `currency_basis` tinyint(1) unsigned NOT NULL DEFAULT '0',
                 `consent_withheld` tinyint(1) unsigned NOT NULL DEFAULT '0',
                 `explicit_zero_payout` tinyint(1) unsigned NOT NULL DEFAULT '0',
+                `maxx_paid_confirmed` tinyint(1) unsigned NOT NULL DEFAULT '0',
                 `reversal_cap` decimal(11,5) DEFAULT NULL,
                 `reversal_requested` decimal(11,5) DEFAULT NULL,
                 PRIMARY KEY (`conv_id`),

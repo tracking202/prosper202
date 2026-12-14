@@ -200,6 +200,110 @@ final class TwoPlatformsShareATransactionIdIntegrationTest extends TestCase
         self::assertSame($rows[0]['conv_id'], $rows[1]['reverses']);
     }
 
+    private function pair(bool $enabled = true): int
+    {
+        $url = 'https://maxx.example.test/hooks';
+        foreach ([$url, 'https://ordinary.example.test/'] as $i => $target) {
+            self::q('INSERT INTO 202_ltv_webhooks SET user_id=' . self::ACCOUNT . ", webhook_secret='fake',
+                webhook_url='$target',created_at=1,updated_at=1");
+            if (!$i) {
+                $hook = self::requireScratch()->insert_id;
+            }
+        }
+        $config = ['hook_url' => $url, 'enabled_events' => ['*']];
+        if ($enabled) {
+            $config['paid_confirmation_v1'] = true;
+        }
+        $state = json_encode(['webhook_id' => $hook, 'config' => $config], JSON_THROW_ON_ERROR);
+        self::q("UPDATE 202_users_pref SET lpo_status='active',lpo_bridge_config=" . self::str($state)
+            . ' WHERE user_id=' . self::ACCOUNT);
+        return $hook;
+    }
+
+    private function deliveries(): array
+    {
+        return self::requireScratch()->query('SELECT webhook_id, event_name, payload FROM 202_ltv_webhook_deliveries
+            WHERE user_id=' . self::ACCOUNT . ' ORDER BY delivery_id')->fetch_all(MYSQLI_ASSOC);
+    }
+
+    private function dispatch(): array
+    {
+        $sent = [];
+        \Prosper202\Ltv\WebhookDispatcher::runExclusive(new Connection(self::requireScratch()), time() + 10,
+            static function (array $row) use (&$sent): array {
+                if ((int) $row['user_id'] === self::ACCOUNT) {
+                    $sent[] = $row['event_name'];
+                }
+                return [true, 204, ''];
+            });
+        return $sent;
+    }
+
+    public function testVerifiedProviderConfirmsAnAlreadyDeliveredGenericOrderOnlyToMaxx(): void
+    {
+        $hook = $this->pair();
+        self::assertTrue(self::postback('47.00')['recorded']);
+        self::assertSame(['conversion.recorded', 'conversion.recorded'], $this->dispatch());
+        self::assertOutcome(OutcomeKind::CONFLICT, $this->zaxaa('SALE', '48.00'));
+        self::assertCount(2, $this->deliveries());
+        self::assertOutcome(OutcomeKind::DUPLICATE, $this->zaxaa('SALE', '47.00'));
+        self::assertOutcome(OutcomeKind::DUPLICATE, $this->zaxaa('SALE', '47.00'));
+        self::assertCount(1, self::rows());
+        $queued = $this->deliveries();
+        self::assertCount(3, $queued, (string) file_get_contents($this->log));
+        self::assertSame($hook, (int) $queued[2]['webhook_id']);
+        $first = json_decode($queued[0]['payload'], true);
+        $second = json_decode($queued[2]['payload'], true);
+        self::assertNotSame($first['id'], $second['id']);
+        self::assertFalse($first['data']['payload']['paid_order']);
+        self::assertTrue($second['data']['payload']['paid_order']);
+        foreach (['idempotency_key', 'transaction_id', 'campaign_id', 'click_id', 'conv_id'] as $key) {
+            self::assertSame($first['data']['payload'][$key], $second['data']['payload'][$key]);
+        }
+        self::assertSame(['conversion.paid_confirmed'], $this->dispatch());
+        self::assertOutcome(OutcomeKind::DUPLICATE, $this->zaxaa('SALE', '47.00'));
+        self::assertCount(3, $this->deliveries());
+    }
+
+    public function testVerifiedFirstNeedsNoConfirmation(): void
+    {
+        $this->pair();
+        self::assertOutcome(OutcomeKind::RECORDED, $this->zaxaa('SALE', '47.00'));
+        self::assertSame('duplicate', self::postback('47.00')['reason']);
+        self::assertOutcome(OutcomeKind::DUPLICATE, $this->zaxaa('SALE', '47.00'));
+        self::assertCount(2, $this->deliveries());
+        self::assertTrue(json_decode($this->deliveries()[0]['payload'], true)['data']['payload']['paid_order']);
+    }
+
+    public function testWildcardAloneDoesNotEnableConfirmation(): void
+    {
+        $this->pair(false);
+        self::postback('47.00');
+        self::assertOutcome(OutcomeKind::DUPLICATE, $this->zaxaa('SALE', '47.00'));
+        self::assertCount(2, $this->deliveries());
+    }
+
+    public function testARefundCancelsPendingConfirmation(): void
+    {
+        $this->pair();
+        self::postback('47.00');
+        $this->zaxaa('SALE', '47.00');
+        self::assertCount(3, $this->deliveries());
+        self::assertOutcome(OutcomeKind::REVERSED, $this->zaxaa('REFUND', '47.00'));
+        self::assertNotContains('conversion.paid_confirmed', $this->dispatch());
+        self::assertOutcome(OutcomeKind::CONFLICT, $this->zaxaa('SALE', '47.00'));
+    }
+
+    public function testRefusalAfterEnqueueStopsBothMaxxDeliveries(): void
+    {
+        $this->pair();
+        self::postback('47.00');
+        $this->zaxaa('SALE', '47.00');
+        self::assertCount(3, $this->deliveries());
+        self::q('UPDATE 202_conversion_logs SET consent_withheld=1 WHERE click_id=' . self::CLICK);
+        self::assertSame(['conversion.recorded'], $this->dispatch());
+    }
+
     private function zaxaa(string $type, string $amount): Outcome
     {
         $fields = ZaxaaAdapterTest::sale([
@@ -266,6 +370,9 @@ final class TwoPlatformsShareATransactionIdIntegrationTest extends TestCase
     {
         $click = self::CLICK;
         self::q("DELETE FROM 202_attribution_pending WHERE conv_id IN (SELECT conv_id FROM 202_conversion_logs WHERE click_id = $click)");
+        self::q('DELETE FROM 202_ltv_webhook_deliveries WHERE user_id=' . self::ACCOUNT);
+        self::q('DELETE FROM 202_ltv_webhooks WHERE user_id=' . self::ACCOUNT);
+        self::q("UPDATE 202_users_pref SET lpo_status='inactive',lpo_bridge_config=NULL WHERE user_id=" . self::ACCOUNT);
         self::q("DELETE FROM 202_conversion_logs WHERE click_id = $click");
         foreach (self::CLICK_TABLES as $table) {
             self::q("DELETE FROM $table WHERE click_id = $click");

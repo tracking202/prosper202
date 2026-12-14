@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Prosper202\Ltv;
 
+use Prosper202\Bridge\PaidConfirmation;
 use Prosper202\Conversion\Ledger\ConsentWithheld;
 use Prosper202\Conversion\Ledger\MysqlConversionLedger;
 use Prosper202\Database\Connection;
@@ -222,7 +223,7 @@ final class WebhookDispatcher
                     $report['deferred']++;
                     continue;
                 }
-                if ($delivery['event_name'] === 'conversion.recorded') {
+                if (in_array($delivery['event_name'], ['conversion.recorded', PaidConfirmation::EVENT], true)) {
                     try {
                         $pairedWebhook = $repo->pairingWebhookOf((int) $delivery['user_id'], true);
                         if ($pairedWebhook === false) {
@@ -292,7 +293,7 @@ final class WebhookDispatcher
 
     private function sendDelivery(array $delivery): ?array
     {
-        if ($delivery['event_name'] !== 'conversion.recorded') {
+        if (!in_array($delivery['event_name'], ['conversion.recorded', PaidConfirmation::EVENT], true)) {
             return $this->transport($delivery);
         }
         $userId = (int) $delivery['user_id'];
@@ -300,7 +301,7 @@ final class WebhookDispatcher
             throw new \RuntimeException('The conversion delivery has no known Maxx pairing classification');
         }
         if (!$delivery['maxx_paired_conversion']) {
-            return $this->transport($delivery);
+            return $delivery['event_name'] === PaidConfirmation::EVENT ? null : $this->transport($delivery);
         }
         $envelope = json_decode((string) $delivery['payload'], true, 512, JSON_THROW_ON_ERROR);
         $payload = is_array($envelope) ? ($envelope['data']['payload'] ?? null) : null;
@@ -335,6 +336,11 @@ final class WebhookDispatcher
                             ConsentRefusal::hasRefusalForDispatch($this->conn, $clickId)
                             || ConsentWithheld::ofConversion($this->conn, $userId, $clickId, $convId)
                         ) {
+                            return null;
+                        }
+
+                        if ($delivery['event_name'] === PaidConfirmation::EVENT
+                            && !PaidConfirmation::canSend($this->conn, $delivery, $convId, $clickId)) {
                             return null;
                         }
 

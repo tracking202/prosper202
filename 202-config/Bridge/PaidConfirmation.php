@@ -1,0 +1,134 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Prosper202\Bridge;
+
+use Prosper202\Conversion\Ledger\Amount;
+use Prosper202\Conversion\Ledger\MysqlConversionLedger;
+use Prosper202\Conversion\Ledger\RowCurrency;
+use Prosper202\Database\Connection;
+use Prosper202\Identity\ConsentRefusal;
+use Prosper202\Ltv\MysqlWebhookRepository;
+use Prosper202\Webhooks\StandardWebhook;
+
+/** A verified provider matched a generic sale already announced to ordinary webhooks. */
+final class PaidConfirmation
+{
+    public const EVENT = 'conversion.paid_confirmed';
+
+    /** Only the paired endpoint explicitly enabled by the signed config may receive this event. */
+    private static function destination(Connection $conn, int $user): ?array
+    {
+        $stmt = $conn->prepareWrite("SELECT lpo_bridge_config FROM 202_users_pref WHERE user_id = ? AND lpo_status = 'active'");
+        $conn->bind($stmt, 'i', [$user]);
+        $state = json_decode((string) ($conn->fetchOne($stmt)['lpo_bridge_config'] ?? ''), true);
+        $config = $state['config'] ?? [];
+        $hook = $state['webhook_id'] ?? null;
+        if (($config['paid_confirmation_v1'] ?? null) !== true || !is_int($hook) || $hook <= 0
+            || !is_string($config['hook_url'] ?? null)
+            || !is_array($config['enabled_events'] ?? null)
+            || (!in_array('*', $config['enabled_events'], true) && !in_array(self::EVENT, $config['enabled_events'], true))) {
+            return null;
+        }
+        $stmt = $conn->prepareWrite("SELECT webhook_id, webhook_url FROM 202_ltv_webhooks
+            WHERE user_id = ? AND webhook_id = ? AND status = 'active' AND webhook_url = BINARY ?
+              AND (subscribed_events = '' OR FIND_IN_SET(?, subscribed_events))");
+        $conn->bind($stmt, 'iiss', [$user, $hook, $config['hook_url'], self::EVENT]);
+
+        return $conn->fetchOne($stmt);
+    }
+
+    /** Called under the click lock. A refund, deletion or lost consent cancels a waiting confirmation. */
+    private static function sale(Connection $conn, int $user, int $click, int $id): ?array
+    {
+        $stmt = $conn->prepareWrite("SELECT c.transaction_id, c.campaign_id, c.click_payout, c.currency,
+                c.conv_time, c.click_time, c.maxx_paid_confirmed
+            FROM 202_conversion_logs c WHERE c.user_id = ? AND c.click_id = ? AND c.conv_id = ?
+              AND c.source IN ('postback','pixel','universal_pixel','api','subid_upload','revenue_upload','legacy_pixel')
+              AND c.campaign_id > 0 AND c.click_payout > 0 AND c.deleted = 0 AND c.payable = 1
+              AND c.consent_withheld = 0 AND c.reverses_conv_id IS NULL AND c.superseded_by IS NULL
+              AND COALESCE(c.superseded_reason, '') = ''
+              AND NOT EXISTS (SELECT 1 FROM 202_conversion_logs r WHERE r.user_id = c.user_id
+                  AND r.click_id = c.click_id AND r.reverses_conv_id = c.conv_id AND r.deleted = 0
+                  AND r.superseded_by IS NULL AND COALESCE(r.superseded_reason, '') = '') FOR UPDATE");
+        $conn->bind($stmt, 'iii', [$user, $click, $id]);
+
+        return $conn->fetchOne($stmt);
+    }
+
+    public static function canSend(Connection $conn, array $delivery, int $id, int $click): bool
+    {
+        $user = (int) $delivery['user_id'];
+        $hook = self::destination($conn, $user);
+        if (!$hook || (int) $hook['webhook_id'] !== (int) $delivery['webhook_id']
+            || $hook['webhook_url'] !== $delivery['webhook_url']) {
+            return false;
+        }
+        $row = self::sale($conn, $user, $click, $id);
+        $payload = json_decode($delivery['payload'], true, 512, JSON_THROW_ON_ERROR)['data']['payload'];
+
+        return $row && $row['maxx_paid_confirmed'] && $row['transaction_id'] === $payload['transaction_id']
+            && (int) $row['campaign_id'] === $payload['campaign_id'] && $row['currency'] === $payload['currency']
+            && Amount::toUnits($row['click_payout']) === Amount::toUnits($payload['payout']);
+    }
+
+    /** Claim and queue together. Keeping the claim on the sale survives delivery-history pruning. */
+    public static function enqueue(
+        Connection $conn,
+        int $user,
+        int $click,
+        int $id,
+        string $tx,
+        string $amount,
+        ?string $currency
+    ): void {
+        try {
+            $hook = self::destination($conn, $user);
+            if (!$hook || $tx === '' || Amount::toUnits($amount) <= 0) {
+                return;
+            }
+            $unit = $currency === null ? RowCurrency::ofAccount($conn, $user) : strtoupper($currency);
+            (new MysqlConversionLedger($conn))->clickTransaction($click, $user, static function (?array $visit) use (
+                $conn, $user, $click, $id, $tx, $amount, $unit, $hook
+            ): void {
+                if (!$visit || ConsentRefusal::hasRefusalForDispatch($conn, $click)) {
+                    return;
+                }
+                $row = self::sale($conn, $user, $click, $id);
+                if (!$row || $row['maxx_paid_confirmed'] || $row['transaction_id'] !== $tx
+                    || $unit === '' || $row['currency'] !== $unit
+                    || Amount::toUnits($row['click_payout']) !== Amount::toUnits($amount)) {
+                    return;
+                }
+                $now = time();
+                $data = [
+                    'bridge_version' => EventBridge::BRIDGE_VERSION,
+                    'install' => EventBridge::installContext($conn, $user),
+                    'payload' => [
+                        'paid_order' => true, 'consent_withheld' => false,
+                        'click_id' => $click, 'conv_id' => $id, 'campaign_id' => (int) $row['campaign_id'],
+                        'transaction_id' => $tx, 'idempotency_key' => $click . ':' . $tx,
+                        'payout' => (float) $row['click_payout'], 'currency' => $unit,
+                        'conv_time' => (int) $row['conv_time'], 'click_time' => (int) $row['click_time'],
+                    ],
+                    'ext' => new \stdClass(),
+                ];
+                $body = json_encode(MysqlWebhookRepository::envelope(self::EVENT, $data, $now,
+                    StandardWebhook::newMessageId()), JSON_THROW_ON_ERROR);
+                $stmt = $conn->prepareWrite("INSERT INTO 202_ltv_webhook_deliveries
+                    (webhook_id, user_id, event_name, payload, status, attempts, next_attempt_at, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, 'pending', 0, ?, ?, ?)");
+                $conn->bind($stmt, 'iissiii', [(int) $hook['webhook_id'], $user, self::EVENT, $body, $now, $now, $now]);
+                $conn->executeUpdate($stmt);
+                $stmt = $conn->prepareWrite('UPDATE 202_conversion_logs SET maxx_paid_confirmed = 1
+                    WHERE user_id = ? AND click_id = ? AND conv_id = ?');
+                $conn->bind($stmt, 'iii', [$user, $click, $id]);
+                $conn->executeUpdate($stmt);
+            });
+        } catch (\Throwable $e) {
+            // A bridge failure must not change the verified payment result.
+            error_log('Maxx payment confirmation unavailable for conversion ' . $id . ': ' . $e->getMessage());
+        }
+    }
+}
