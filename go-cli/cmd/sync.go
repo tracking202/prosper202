@@ -360,6 +360,57 @@ func syncEndpoints(from, to string) (*api.Client, *api.Client, string, string, e
 	return src, dst, key(from, source), key(to, target), nil
 }
 
+// Check the complete mapping before a name match can take another row's ID.
+// Restore mapped names first so even an alphabetically earlier new name is free.
+func prepareBoundSync(entity string, sources, targets []map[string]interface{}, src, dst entityLookups, manifest *syncstate.Manifest) (map[string]int, error) {
+	index := make(map[string]int, len(targets))
+	targetNames := map[string]string{}
+	idOf := func(row map[string]interface{}) string {
+		return firstStringFromRow(row, syncEntityIDFields[entity]...)
+	}
+	for i, row := range targets {
+		id, key := idOf(row), naturalKeyForEntity(entity, row, dst)
+		if _, exists := index[id]; exists || id == "" || targetNames[key] != "" {
+			return nil, validationError("ambiguous destination %s[%s]", entity, key)
+		}
+		index[id], targetNames[key] = i, id
+	}
+	reserved, sourceNames := map[string]string{}, map[string]string{}
+	for id, entry := range manifest.Mappings[entity] {
+		if reserved[entry.TargetID] != "" || entry.TargetID == "" {
+			return nil, validationError("ambiguous mapped destination %s[%s]", entity, entry.TargetID)
+		}
+		reserved[entry.TargetID] = id
+	}
+	sourceIDs := map[string]bool{}
+	for _, row := range sources {
+		id, key := idOf(row), naturalKeyForEntity(entity, row, src)
+		if id == "" || sourceIDs[id] || sourceNames[key] != "" {
+			return nil, validationError("ambiguous source %s[%s]", entity, key)
+		}
+		sourceIDs[id], sourceNames[key] = true, id
+		if entry, mapped := manifest.GetMapping(entity, id); mapped {
+			if _, exists := index[entry.TargetID]; !exists {
+				return nil, validationError("mapped destination %s[%s] is missing", entity, entry.TargetID)
+			}
+			if other := targetNames[key]; other != "" && other != entry.TargetID {
+				return nil, validationError("another destination already uses %s[%s]", entity, key)
+			}
+		}
+	}
+	for key := range sourceNames {
+		if owner := reserved[targetNames[key]]; owner != "" && !sourceIDs[owner] {
+			return nil, validationError("destination %s[%s] belongs to an absent source", entity, key)
+		}
+	}
+	sort.SliceStable(sources, func(i, j int) bool {
+		_, left := manifest.GetMapping(entity, idOf(sources[i]))
+		_, right := manifest.GetMapping(entity, idOf(sources[j]))
+		return left && !right
+	})
+	return index, nil
+}
+
 func runSyncProfiles(entities []string, sourceClient, targetClient *api.Client, opts syncOptions, manifest *syncstate.Manifest) (*syncRunOutput, error) {
 	sourceData, err := fetchPortableEntityData(sourceClient)
 	if err != nil {
@@ -392,19 +443,18 @@ func runSyncProfiles(entities []string, sourceClient, targetClient *api.Client, 
 	for _, currentEntity := range entities {
 		result := syncdata.EntityResult{}
 		targetIndex := buildEntityIndex(currentEntity, targetData[currentEntity], targetLookups)
-		var targetByID map[string]map[string]interface{}
-		if bound && opts.Incremental && opts.ForceUpdate {
-			targetByID = make(map[string]map[string]interface{}, len(targetData[currentEntity]))
-			for _, row := range targetData[currentEntity] {
-				if id := firstStringFromRow(row, syncEntityIDFields[currentEntity]...); id != "" {
-					targetByID[id] = row
-				}
-			}
-		}
 		sourceRows := append([]map[string]interface{}(nil), sourceData[currentEntity]...)
 		sort.SliceStable(sourceRows, func(i, j int) bool {
 			return naturalKeyForEntity(currentEntity, sourceRows[i], sourceLookups) < naturalKeyForEntity(currentEntity, sourceRows[j], sourceLookups)
 		})
+
+		var targetByID map[string]int
+		if bound && opts.Incremental && opts.ForceUpdate && manifest != nil {
+			targetByID, err = prepareBoundSync(currentEntity, sourceRows, targetData[currentEntity], sourceLookups, targetLookups, manifest)
+			if err != nil {
+				return nil, err
+			}
+		}
 
 		sourceNames[currentEntity] = map[string]string{}
 		sourceHashes[currentEntity] = map[string]string{}
@@ -447,11 +497,8 @@ func runSyncProfiles(entities []string, sourceClient, targetClient *api.Client, 
 						exists, legacyMapped = true, true
 					} else {
 						// The source hash does not capture changes to the mapped destination.
-						targetRow, exists = targetByID[entry.TargetID]
-						if !exists {
-							return nil, validationError("mapped destination %s[%s] is missing", currentEntity, entry.TargetID).
-								WithHint("Compare the two profiles and run sync again to rebuild the mapping.")
-						}
+						targetRow = targetData[currentEntity][targetByID[entry.TargetID]]
+						exists = true
 					}
 				}
 			}
@@ -483,6 +530,11 @@ func runSyncProfiles(entities []string, sourceClient, targetClient *api.Client, 
 					continue
 				}
 
+				// Creates omit the default for older servers. An update must
+				// explicitly clear a platform that drifted on the destination.
+				if bound && currentEntity == "ppc-networks" && sourceRow["ppc_network_platform"] == "" && scalarString(targetRow["ppc_network_platform"]) != "" {
+					payload["ppc_network_platform"] = ""
+				}
 				var etag string
 				if bound {
 					etag, _ = targetRow["etag"].(string)
@@ -497,14 +549,23 @@ func runSyncProfiles(entities []string, sourceClient, targetClient *api.Client, 
 						if bound && errors.As(err, &remote) && (remote.Status == 409 || remote.Status == 412) {
 							return nil, fmt.Errorf("destination changed at %s[%s] after %d confirmed writes, no new manifest saved: %w", currentEntity, key, completed+result.Synced, err)
 						}
+						if targetByID != nil && naturalKeyForEntity(currentEntity, targetRow, targetLookups) != key {
+							return nil, fmt.Errorf("cannot release the old name of %s[%s]: %w", currentEntity, targetID, err)
+						}
 						if !handleSyncRecordError(currentEntity, key, err, opts.SkipErrors, &result) {
 							return nil, syncWriteFailure(err, currentEntity, key, completed+result.Synced)
 						}
 						continue
 					}
+				}
+				if !opts.DryRun || targetByID != nil {
 					updated := cloneMap(payload)
 					updated[syncEntityIDFields[currentEntity][0]] = parseNumericOrString(targetID)
-					if legacyMapped {
+					if targetByID != nil {
+						delete(targetIndex, naturalKeyForEntity(currentEntity, targetRow, targetLookups))
+						targetData[currentEntity][targetByID[targetID]] = updated
+						targetIndex[key] = updated
+					} else if legacyMapped {
 						targetData[currentEntity] = append(targetData[currentEntity], updated)
 					} else {
 						targetIndex[key] = updated

@@ -616,3 +616,109 @@ func TestTaskTargetMismatchHintWinsOverCommandRetryHint(t *testing.T) {
 		t.Fatalf("expected the target recovery hint, got %q", hint)
 	}
 }
+
+func TestTaskTargetMappedNetworkDoesNotCaptureANewAccount(t *testing.T) {
+	for _, original := range []string{"Alpha", "Zulu"} {
+		t.Run(original, func(t *testing.T) {
+			t.Cleanup(resetCommandState)
+			var drift, fixed, created, assigned atomic.Bool
+			fixture := func(source bool) *httptest.Server {
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					var payload map[string]any
+					if r.Method != http.MethodGet {
+						if source || r.Header.Get("X-P202-Task-Target") != fixtureTargetID {
+							t.Errorf("unexpected target %s", r.URL.Path)
+						}
+						if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+							t.Error(err)
+						}
+					}
+					switch r.URL.Path {
+					case "/api/versions":
+						fmt.Fprint(w, `{"data":{"preferred":"v3","supported":["v3"]}}`)
+					case "/api/v3/capabilities":
+						fmt.Fprintf(w, `{"data":{"principal":{"user_id":1,"target_id":"%s"}}}`, fixtureTargetID)
+					case "/api/v3/ppc-networks/9":
+						if r.Method != "PUT" || r.Header.Get("If-Match") != `"v2"` || payload["ppc_network_name"] != original || payload["ppc_network_platform"] != "" || fixed.Swap(true) {
+							t.Errorf("unexpected repair %v", payload)
+						}
+						fmt.Fprint(w, `{"data":{"ppc_network_id":9}}`)
+					case "/api/v3/ppc-networks":
+						if r.Method == "POST" {
+							if !fixed.Load() || created.Swap(true) || payload["ppc_network_name"] != "Beta" || payload["ppc_network_platform"] != nil {
+								t.Errorf("unexpected create %v", payload)
+							}
+							fmt.Fprint(w, `{"data":{"ppc_network_id":10}}`)
+							return
+						}
+						id, name, platform, second := 9, original, "", 10
+						if source {
+							id, second = 1, 2
+						} else if drift.Load() && !fixed.Load() {
+							name, platform = "Beta", "chatgpt_ads"
+						}
+						fmt.Fprintf(w, `{"data":[{"ppc_network_id":%d,"ppc_network_name":"%s","ppc_network_platform":"%s","etag":"\"v2\""}`, id, name, platform)
+						if (source && drift.Load()) || (!source && created.Load()) {
+							fmt.Fprintf(w, `,{"ppc_network_id":%d,"ppc_network_name":"Beta","ppc_network_platform":""}`, second)
+						}
+						fmt.Fprint(w, `]}`)
+					case "/api/v3/ppc-accounts":
+						switch {
+						case r.Method == "POST":
+							if scalarString(payload["ppc_network_id"]) != "10" || assigned.Swap(true) {
+								t.Errorf("wrong or repeated assignment %v", payload)
+							}
+							fmt.Fprint(w, `{"data":{"ppc_account_id":30}}`)
+						case source && drift.Load():
+							fmt.Fprint(w, `{"data":[{"ppc_account_id":3,"ppc_network_id":2,"ppc_account_name":"New"}]}`)
+						case !source && assigned.Load():
+							fmt.Fprint(w, `{"data":[{"ppc_account_id":30,"ppc_network_id":10,"ppc_account_name":"New"}]}`)
+						default:
+							fmt.Fprint(w, `{"data":[]}`)
+						}
+					default:
+						if r.Method != "GET" {
+							t.Errorf("unexpected write %s", r.URL.Path)
+						}
+						fmt.Fprint(w, `{"data":[]}`)
+					}
+				}))
+				t.Cleanup(srv.Close)
+				return srv
+			}
+			src, dst := fixture(true), fixture(false)
+			syncProfiles(t, src.URL, dst.URL)
+			pinFixture(t, dst.URL)
+			run := func(args ...string) {
+				_, _, err := executeCommand(append(args, "--from", "source", "--to", "target")...)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			run("sync", "all")
+			drift.Store(true)
+			run("re-sync", "--force-update")
+			run("re-sync", "--force-update")
+			if !fixed.Load() || !created.Load() || !assigned.Load() {
+				t.Fatal("missing repair, new network or dependent account")
+			}
+			files, err := filepath.Glob(filepath.Join(syncstate.Dir(), "*.json"))
+			if err != nil || len(files) != 1 {
+				t.Fatalf("manifest %v: %v", files, err)
+			}
+			raw, err := os.ReadFile(files[0])
+			if err != nil {
+				t.Fatal(err)
+			}
+			var manifest syncstate.Manifest
+			if err := json.Unmarshal(raw, &manifest); err != nil {
+				t.Fatal(err)
+			}
+			for src, want := range map[string]string{"1": "9", "2": "10"} {
+				if entry, ok := manifest.GetMapping("ppc-networks", src); !ok || entry.TargetID != want {
+					t.Errorf("mapping %s: %+v", src, entry)
+				}
+			}
+		})
+	}
+}
