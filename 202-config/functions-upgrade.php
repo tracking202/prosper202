@@ -5877,6 +5877,15 @@ class UPGRADE
             if (!$explicit_zero_ok) {
                 _upgrade_note('could not add explicit zero payout provenance; the 1.9.81 upgrade will retry.');
             }
+            $reversal_cap_ok = $explicit_zero_ok && (array_key_exists('reversal_cap', $ledger_columns)
+                || _upgrade_query("ALTER TABLE `202_conversion_logs` ADD COLUMN `reversal_cap`"
+                    . ' decimal(11,5) DEFAULT NULL AFTER `explicit_zero_payout`') !== false);
+            $reversal_requested_ok = $reversal_cap_ok && (array_key_exists('reversal_requested', $ledger_columns)
+                || _upgrade_query("ALTER TABLE `202_conversion_logs` ADD COLUMN `reversal_requested`"
+                    . ' decimal(11,5) DEFAULT NULL AFTER `reversal_cap`') !== false);
+            if (!$reversal_cap_ok || !$reversal_requested_ok) {
+                _upgrade_note('could not add partial refund amount provenance; the 1.9.81 upgrade will retry.');
+            }
             // Personal Settings' "Hide Ads On Login Screen" (hide_login) hid
             // nothing: the sign-in page has no signed-in user. Its rows show
             // every ad, as show_all says; the install's setting replaces it.
@@ -5885,7 +5894,8 @@ class UPGRADE
             if (!$hide_login_ok) {
                 _upgrade_note('could not rewrite the retired hide_login ad choice; the 1.9.81 upgrade will retry.');
             }
-            $moved_ok = $pixel_type_ok && $secrets_ok && $grants_ok && $explicit_zero_ok && $hide_login_ok;
+            $moved_ok = $pixel_type_ok && $secrets_ok && $grants_ok && $explicit_zero_ok
+                && $reversal_cap_ok && $reversal_requested_ok && $hide_login_ok;
             $step_ok = _upgrade_measurement_tables([
                 \Prosper202\Database\Tables\ConversionTables::shopifyPendingRefunds(),
                 \Prosper202\Database\Tables\ConversionTables::shopifyRefundTransactions(),

@@ -360,7 +360,9 @@ $csrfToken = (string) ($_SESSION['token'] ?? '');
                     <small class="d-block">Comma-separated. Empty = personalization off.
                     Allowed: <?php echo $esc(implode(', ', \Prosper202\Ltv\MysqlPersonalizationRepository::ALLOWED_CRM_FIELDS)); ?>,
                     <code>cf:&lt;field_key&gt;</code>, <code>rec:next_offer</code>.
-                    Email, phone and address are never eligible.</small></div>
+                    Email, phone and address are never eligible. A <code>cust</code> or c-param value on the
+                    page URL unlocks them only with <code>cust_sig</code>, signed with your identity linking key
+                    (<code>p202 user identity-key get</code>).</small></div>
                 <div class="col-sm-8 text-break"><input type="text" class="form-control form-control-sm" name="p13n_fields" maxlength="500"
                     value="<?php echo $esc($p13nValue); ?>" placeholder="e.g. first_name, rec:next_offer"></div>
             </div>

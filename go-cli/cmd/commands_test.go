@@ -158,10 +158,11 @@ func TestCommandsSubtreeAndPlainForms(t *testing.T) {
 // Raised to 38,675 for `p202 learning`'s 4 commands, bringing it to 38,578.
 // Price Tests brings it to 38,565.
 // Raised to 38,900 when both merged, bringing it to 38,819.
-// Raised to 39,150 for the ChatGPT Ads strategy commands (2), bringing it to 39,060.
-// Raised to 39,400 for the ChatGPT Ads ad group commands (3), bringing it to 39,313.
-// `p202 skill updates` brings it to 39,398.
-const briefCatalogBudget = 39400
+// Maxx experiment results bring the merged catalog to 38,909 bytes.
+// Raised to 39,225 for the ChatGPT Ads strategy commands (2), bringing it to 39,137.
+// Raised to 39,475 for the ChatGPT Ads ad group commands (3), bringing it to 39,390.
+// Raised to 39,560 for `p202 skill updates`, bringing it to 39,475.
+const briefCatalogBudget = 39560
 
 func TestCommandsBriefIsTheCatalogAnAgentReads(t *testing.T) {
 	setTestHome(t, t.TempDir())
