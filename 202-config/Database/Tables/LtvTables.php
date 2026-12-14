@@ -73,7 +73,7 @@ final class LtvTables
             "CREATE TABLE IF NOT EXISTS `202_offer_tests` (
                 `user_id` mediumint(8) unsigned NOT NULL,
                 `approval` char(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-                `pool` varchar(40) NOT NULL,
+                `pool` varchar(40) COLLATE utf8mb4_bin NOT NULL,
                 `campaign_id` mediumint(8) unsigned NOT NULL,
                 `experiment` varchar(72) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
                 `revision` int unsigned NOT NULL,
@@ -124,7 +124,7 @@ final class LtvTables
                 `exposure_id` bigint(20) unsigned NOT NULL AUTO_INCREMENT,
                 `user_id` mediumint(8) unsigned NOT NULL,
                 `customer_id` bigint(20) unsigned NOT NULL,
-                `pool` varchar(40) NOT NULL,
+                `pool` varchar(40) COLLATE utf8mb4_bin NOT NULL,
                 `campaign_id` mediumint(8) unsigned NOT NULL,
                 `shown_at` int(10) unsigned NOT NULL,
                 PRIMARY KEY (`exposure_id`),
