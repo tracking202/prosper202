@@ -2050,12 +2050,6 @@ class UPGRADE
                 $laddered = \Prosper202\PaymentNotification\Shopify\SettlementSchema::repair(
                     DB::getInstance()->getConnection()
                 );
-                if ($laddered) {
-                    $laddered = _upgrade_measurement_tables([
-                        \Prosper202\Database\Tables\ConversionTables::notificationPending(),
-                        \Prosper202\Database\Tables\ConversionTables::notificationAckCounters(),
-                    ]);
-                }
                 if ($laddered && _upgrade_postback_coverage_needs_repair()) {
                     $laddered = _upgrade_schedule_postback_token();
                 }
