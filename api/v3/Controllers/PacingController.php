@@ -9,9 +9,11 @@ use Api\V3\Exception\ValidationException;
 use Api\V3\Support\AccountTimezone;
 use Api\V3\Support\ReportFilter;
 use Api\V3\Support\StatementHelpers;
+use Prosper202\Database\Connection;
 use Prosper202\Report\LocalTime;
 use Prosper202\Report\Pacing\PaceEngine;
 use Prosper202\Report\Pacing\Pacing;
+use Prosper202\Spend\LedgerCost;
 
 /**
  * GET /reports/pacing: where this month's spend lands at today's pace, the
@@ -35,15 +37,32 @@ final class PacingController
 
     private const array OWN_PARAMS = ['budget', 'target_cpa', 'daily_budget', 'platform'];
 
+    /** A platform whose spend data is older than this many days is taken to have stopped, not to lag. */
+    public const int STALE_DAYS = 14;
+
+    /** A day counts as complete once this share of its expected sales has arrived. */
+    public const float ARRIVED = 0.95;
+
+    /** @var \Closure(int, int, string, string): array<string, float> */
+    private readonly \Closure $unallocated;
+
     /**
      * @param ?int $now the clock, for tests; time() when null
+     * @param bool $assumeBudget with no budget asked, plan against last month's spend (the page's
+     *        first look); the API never assumes one
+     * @param ?\Closure(int, int, string, string): array<string, float> $unallocated the spend no click
+     *        carries per day (LedgerCost::unallocatedByDay() on this connection by default)
      */
     public function __construct(
         private readonly \mysqli $db,
         private readonly int $userId,
         private readonly ?ReportsController $reports = null,
-        private readonly ?int $now = null
+        private readonly ?int $now = null,
+        private readonly bool $assumeBudget = false,
+        ?\Closure $unallocated = null
     ) {
+        $this->unallocated = $unallocated ?? fn (int $from, int $to, string $currency, string $timezone): array
+            => LedgerCost::unallocatedByDay(new Connection($this->db), $this->userId, $from, $to, $currency, $timezone);
     }
 
     /**
@@ -82,7 +101,8 @@ final class PacingController
 
         $now = $this->now ?? time();
         $timezone = $this->accountTimezone();
-        $today = (new \DateTimeImmutable('@' . $now))->setTimezone(new \DateTimeZone($timezone));
+        $zone = new \DateTimeZone($timezone);
+        $today = (new \DateTimeImmutable('@' . $now))->setTimezone($zone);
         $todayYmd = $today->format('Y-m-d');
         $todayDay = PaceEngine::dayOf($todayYmd);
         $fromDay = $todayDay - PaceEngine::HISTORY_DAYS;
@@ -117,7 +137,7 @@ final class PacingController
             }
             $revenueStatus = (int) ($row['revenue_status'] ?? 0);
             $unverifiedRevenue = $unverifiedRevenue || $revenueStatus === 2;
-            $days[] = [
+            $days[$date] = [
                 'date' => $date,
                 'cost' => (float) $row['total_cost'],
                 'conversions' => (float) $row['total_leads'],
@@ -127,12 +147,31 @@ final class PacingController
         }
 
         if ($unverifiedRevenue) {
-            foreach ($days as $index => $day) {
-                $days[$index]['revenue'] = 0.0;
-                $days[$index]['revenue_recorded'] = false;
+            foreach ($days as $date => $day) {
+                $days[$date]['revenue'] = 0.0;
+                $days[$date]['revenue_recorded'] = false;
             }
         }
-        $answer = Pacing::answer($days, $todayYmd, $asked);
+        $context = ['filtered' => self::filtered($filters), 'assume_budget' => $this->assumeBudget];
+        $ledger = $series['spend_ledger'] ?? null;
+        if (is_array($ledger)) {
+            $context += $this->spendThrough($ledger, $zone, $today->setTime(0, 0, 0));
+            // Spend no click carries is the account's, in no filtered view.
+            $unallocated = ($this->unallocated)($timeFrom, $timeTo, (string) $series['currency'], $timezone);
+            $context['unallocated'] = $unallocated;
+            if (!$context['filtered']) {
+                foreach ($unallocated as $date => $spend) {
+                    if ($date < $fromYmd || $date >= $todayYmd) {
+                        throw new DatabaseException('Unallocated spend answered a day outside the window');
+                    }
+                    $days[$date] ??= ['date' => $date, 'cost' => 0.0, 'conversions' => 0.0, 'revenue' => 0.0, 'revenue_recorded' => false];
+                    $days[$date]['cost'] += $spend;
+                }
+                ksort($days);
+            }
+        }
+        $context += $this->lateSales($reports, $filters, $now, $days);
+        $answer = Pacing::answer(array_values($days), $todayYmd, $asked, $context);
         if ($unverifiedRevenue) {
             $answer['notes'][] = 'Revenue and ROAS are unavailable because some revenue could not be verified in the account currency.';
         }
@@ -173,6 +212,94 @@ final class PacingController
         }
 
         return [$from, $to];
+    }
+
+    /**
+     * The last day the spend ledger holds every hour of, for each platform
+     * that wrote to it in the last STALE_DAYS days: the days after it are
+     * costed partly at click CPC (LedgerCost), so they are forecast rather
+     * than read. A platform with nothing newer is named, not waited for: it
+     * may have stopped spending.
+     *
+     * @param array<string, mixed> $ledger timeseries()'s spend_ledger
+     * @return array{spend_through: ?string, stale_platforms: array<string, string>}
+     */
+    private function spendThrough(array $ledger, \DateTimeZone $zone, \DateTimeImmutable $today): array
+    {
+        $cutoff = $today->modify('-' . self::STALE_DAYS . ' days')->getTimestamp();
+        $through = null;
+        $stale = [];
+        foreach ($ledger['reaches_by_platform'] ?? [] as $platform => $reaches) {
+            if (!is_int($reaches)) {
+                throw new DatabaseException('The spend ledger answered a reach that is not a time');
+            }
+            // A day is whole once the ledger reaches its end: the day before
+            // the one the reach falls in.
+            $day = (new \DateTimeImmutable('@' . $reaches))->setTimezone($zone)->setTime(0, 0, 0)->modify('-1 day');
+            if ($reaches < $cutoff) {
+                $stale[(string) $platform] = $day->format('Y-m-d');
+                continue;
+            }
+            $through = $through === null || $day < $through ? $day : $through;
+        }
+
+        return ['spend_through' => $through?->format('Y-m-d'), 'stale_platforms' => $stale];
+    }
+
+    /**
+     * The sales still to come on each recent day's clicks, from
+     * GET /reports/late-sales over the last RATE_DAYS days and today: what the
+     * conversion rate and the month's sales add to the sales seen. A day the
+     * late-sales estimate cannot judge is read as it stands.
+     *
+     * @param array<string, mixed> $filters
+     * @param array<string, array<string, mixed>> $days
+     * @return array{late_sales: string, to_come?: array<string, array<string, float|bool>>}
+     */
+    private function lateSales(ReportsController $reports, array $filters, int $now, array $days): array
+    {
+        if ($days === []) {
+            return ['late_sales' => 'none'];
+        }
+        try {
+            $late = $reports->lateSales($filters + ['days' => (string) (PaceEngine::RATE_DAYS + 1)], $now);
+        } catch (ValidationException) {
+            // Too many traffic sources for one read: the days stand as seen.
+            return ['late_sales' => 'too_many_sources'];
+        }
+        $toCome = [];
+        $unknown = false;
+        foreach ($late['data']['days'] as $day) {
+            $date = (string) $day['date'];
+            if (!isset($days[$date])) {
+                continue;
+            }
+            if (!$day['estimate_known']) {
+                $unknown = true;
+                continue;
+            }
+            $spread = ((float) $day['sales_high'] - (float) $day['sales_low']) / (2 * 1.2816);
+            $toCome[$date] = [
+                'to_come' => max(0.0, (float) $day['sales_to_come']),
+                'variance' => max((float) $day['sales_to_come'], $spread * $spread),
+                'income_to_come' => max(0.0, (float) $day['income_expected'] - (float) $day['total_income']),
+                'complete' => (float) $day['share_arrived'] >= self::ARRIVED,
+            ];
+        }
+
+        return ['late_sales' => $unknown ? 'partly_unknown' : 'measured', 'to_come' => $toCome];
+    }
+
+    /** Whether a report filter narrows the days to part of the account. @param array<string, mixed> $filters */
+    private static function filtered(array $filters): bool
+    {
+        foreach ($filters as $value) {
+            if ($value !== '' && $value !== null && $value !== []) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

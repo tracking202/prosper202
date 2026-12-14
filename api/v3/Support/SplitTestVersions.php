@@ -7,6 +7,7 @@ namespace Api\V3\Support;
 use Api\V3\Exception\DatabaseException;
 use Api\V3\Exception\NotFoundException;
 use Api\V3\Exception\ValidationException;
+use Prosper202\Conversion\Ledger\LedgerReportSql;
 use Prosper202\Database\Connection;
 use Prosper202\Setup\LandingPageSplitTest;
 
@@ -29,15 +30,28 @@ use Prosper202\Setup\LandingPageSplitTest;
  * narrowing to clicks that reached a version (`in`), whose figures are
  * grouped by `group`, a version's `key` bound as `key_type`. clicks() and
  * span() read the window and filters as every such answer reads them.
+ * `set_at` is when a landing page's variants or weights were last set
+ * (none for a rule, which keeps no such time): countedFrom() moves the
+ * window's start there, since clicks split another way are no sample of
+ * this split, and `weights_known` says whether that was possible.
  *
  * @phpstan-type Version array{id?: int, name: string, weight: int, key: string}
  * @phpstan-type Sql array{where: list<string>, binds: list<int|string>, types: string}
- * @phpstan-type Test array{test: array<string, mixed>, versions: list<Version>, group: string, key_type: 'i'|'s', from: string, where: list<string>, binds: list<int|string>, types: string, in: Sql}
+ * @phpstan-type Test array{test: array<string, mixed>, versions: list<Version>, group: string, key_type: 'i'|'s', from: string, where: list<string>, binds: list<int|string>, types: string, in: Sql, set_at: ?int, weights_known: bool}
  */
 final class SplitTestVersions
 {
     use StatementHelpers;
     use AccountTimezone;
+
+    /**
+     * A click that converted and kept a sale: one with a lead whose sales
+     * were not all refunded (some revenue stands, or no counted reversal
+     * names its sales). The reports' `leads` stays 1 on a click whose sale
+     * was refunded in full, which is a sale a version did not make.
+     */
+    private const KEPT_SALE = '(de.leads > 0 AND (de.income > 0 OR NOT EXISTS (SELECT 1 FROM 202_conversion_logs r'
+        . ' WHERE r.click_id = de.click_id AND r.user_id = de.user_id AND r.reverses_conv_id IS NOT NULL AND %s)))';
 
     public function __construct(
         private readonly \mysqli $db,
@@ -63,7 +77,8 @@ final class SplitTestVersions
         if (!is_array($page)) {
             throw new NotFoundException('Landing page not found');
         }
-        $test = (new LandingPageSplitTest(new Connection($this->db)))->load($this->userId, $landingPageId);
+        $store = new LandingPageSplitTest(new Connection($this->db));
+        $test = $store->load($this->userId, $landingPageId);
         if ($test === null || $test['variants'] === []) {
             throw new NotFoundException(
                 "Landing page $landingPageId has no split test. Set one up under Setup › Landing Pages (Split test)."
@@ -97,6 +112,8 @@ final class SplitTestVersions
                 'binds' => $names,
                 'types' => str_repeat('s', count($names)),
             ],
+            'set_at' => $store->variantsSetAt($this->userId, $landingPageId),
+            'weights_known' => true,
         ];
     }
 
@@ -186,7 +203,30 @@ final class SplitTestVersions
             'binds' => [$rotatorId, $ruleId],
             'types' => 'ii',
             'in' => ['where' => [], 'binds' => [], 'types' => ''],
+            'set_at' => null,
+            'weights_known' => false,
         ];
+    }
+
+    /** The SQL of a click that converted and kept a sale (KEPT_SALE), on 202_dataengine `de`. */
+    public static function keptSale(): string
+    {
+        return sprintf(self::KEPT_SALE, LedgerReportSql::countedPredicate('r'));
+    }
+
+    /**
+     * Where the test's clicks are counted from: the time its variants or
+     * weights were last set, when the window asked for starts before it
+     * (or has no start); null when the window stands as asked.
+     *
+     * @param Test $t
+     * @param array<string, mixed> $params
+     */
+    public function countedFrom(array $t, array $params): ?int
+    {
+        [$from] = ReportFilter::bounds($params, fn (): string => $this->accountTimezone());
+
+        return $t['set_at'] !== null && ($from === null || $from < $t['set_at']) ? $t['set_at'] : null;
     }
 
     /**
@@ -240,21 +280,24 @@ final class SplitTestVersions
 
     /**
      * When the clicks' first click in the window came, when the window ends
-     * (now, at the latest), and how many of them came in its last 7 days.
+     * (now, at the latest), how many of them came in its last 7 days, and
+     * when it starts ($countedFrom, else the window's; null: with the first
+     * click).
      * The clicks are testedClicks()'s, the versions under test only: a
      * click outside the test or on a version at weight 0 is no visitor the
      * test still needs.
      *
      * @param array{0: string, 1: list<string>, 2: list<int|string>, 3: string}|null $clicks none when no version is tested
      * @param array<string, mixed> $params
-     * @return array{0: ?int, 1: int, 2: int}
+     * @return array{0: ?int, 1: int, 2: int, 3: ?int}
      */
-    public function span(?array $clicks, array $params): array
+    public function span(?array $clicks, array $params, ?int $countedFrom): array
     {
-        [, $to] = ReportFilter::bounds($params, fn (): string => $this->accountTimezone());
+        [$start, $to] = ReportFilter::bounds($params, fn (): string => $this->accountTimezone());
+        $start = $countedFrom ?? $start;
         $end = min(time(), $to ?? PHP_INT_MAX);
         if ($clicks === null) {
-            return [null, $end, 0];
+            return [null, $end, 0, $start];
         }
         [$from, $where, $binds, $types] = $clicks;
         $stmt = $this->prepare(
@@ -269,7 +312,7 @@ final class SplitTestVersions
             throw new DatabaseException('Split test query failed');
         }
 
-        return [$row['first_click'] === null ? null : (int) $row['first_click'], $end, (int) $row['recent']];
+        return [$row['first_click'] === null ? null : (int) $row['first_click'], $end, (int) $row['recent'], $start];
     }
 
     /**

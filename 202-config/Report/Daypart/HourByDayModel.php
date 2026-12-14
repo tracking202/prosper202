@@ -28,12 +28,19 @@ final class HourByDayModel
 {
     public const int MAX_BLOCKS = 6;
     public const float DEFAULT_CAP = 0.5;
-    private const float AOV_WEIGHT = 5.0;
+    /** How far from the average an hour must be for its bid to move. */
+    public const float MARGIN = 0.1;
+    /** How sure the model must be before it moves a bid or turns an hour off. */
+    public const float SURE = 0.9;
 
     /**
      * @param list<list<array{x: float, c: float, v: float}>> $rows one row
      *   of 24 cells per day (Monday first), or one row for every day
-     *   together; x the exposure, c the conversions, v the revenue
+     *   together; x the exposure, c the conversions, v the revenue, and
+     *   optionally arrived, the share (0 to 1) of the cell's eventual sales
+     *   already recorded (1 when left out): a cell whose late sales are still
+     *   to come counts as that share of its exposure, so its rate is what it
+     *   will be once they arrive
      * @param ?float $target in the metric's own unit (cpa money per
      *   conversion, conv_rate percent, roas a multiple, epc money per click);
      *   null for the account's own average
@@ -56,6 +63,12 @@ final class HourByDayModel
                 throw new \InvalidArgumentException("Row $d has " . count($row) . ' cells, not 24');
             }
             foreach ($row as $h => $cell) {
+                $arrived = $cell['arrived'] ?? 1.0;
+                if (!is_finite($arrived) || $arrived < 0 || $arrived > 1) {
+                    throw new \InvalidArgumentException(
+                        "Cell (day $d, hour $h) has an arrived share of $arrived, not 0 to 1"
+                    );
+                }
                 if ($cell['x'] < 0 || $cell['c'] < 0) {
                     return self::notFitted("A cell (day $d, hour $h) has a negative "
                         . ($cell['x'] < 0 ? $metric->exposureName() : 'conversion count')
@@ -64,11 +77,12 @@ final class HourByDayModel
                 if (!($cell['x'] > 0)) {
                     // Not judged: its sales stay out of every effect.
                     $unjudgedSales += $cell['c'];
-                    $rows[$d][$h] = ['x' => 0.0, 'c' => 0.0, 'v' => 0.0, 'idle' => true];
+                    $rows[$d][$h] = ['x' => 0.0, 'c' => 0.0, 'v' => 0.0, 'e' => 0.0, 'idle' => true];
                     continue;
                 }
                 $rows[$d][$h]['idle'] = false;
-                $S += $cell['x'];
+                $rows[$d][$h]['e'] = $cell['x'] * $arrived;
+                $S += $cell['x'] * $arrived;
                 $C += $cell['c'];
                 $V += $cell['v'];
             }
@@ -98,13 +112,15 @@ final class HourByDayModel
     }
 
     /**
-     * @param list<list<array{x: float, c: float, v: float, idle: bool}>> $rows
+     * @param list<list<array{x: float, c: float, v: float, idle: bool, e: float}>> $rows
      * @return array<string, mixed>
      */
     private static function fitted(array $rows, HourByDayMetric $metric, ?float $target, float $cap, float $S, float $C, float $V): array
     {
         $n = count($rows);
-        $R = $C / $S;
+        // $S is exposure weighted by the share of its sales already in, so
+        // R and every rate below are what the hours will have once their
+        // late sales arrive.
         $AOV = $V / $C;
         $average = match ($metric) {
             HourByDayMetric::Cpa => $S / $C,
@@ -114,48 +130,117 @@ final class HourByDayModel
         $targetSet = $target !== null;
         $target ??= $average;
 
-        $hourT = [];
-        for ($h = 0; $h < 24; $h++) {
-            $hs = 0.0;
-            $hc = 0.0;
-            for ($d = 0; $d < $n; $d++) {
-                $hs += $rows[$d][$h]['x'];
-                $hc += $rows[$d][$h]['c'];
+        // What the model counts: sales, or for a revenue metric revenue in
+        // units of the account's order value times its dispersion (the
+        // ratio of a sale's mean square value to its squared mean), so the
+        // units vary about as a Poisson count would. An hour's few large
+        // orders then weigh as what they are, a little more revenue, and
+        // hours' order values are shrunk with their rates.
+        $unit = $metric->onValue() ? $AOV * (1 + self::orderValueSpread($rows, $AOV) / ($AOV * $AOV)) : 1.0;
+        foreach ($rows as $d => $row) {
+            foreach ($row as $h => $cell) {
+                $rows[$d][$h]['k'] = $metric->onValue() ? $cell['v'] / $unit : $cell['c'];
             }
-            $hourT[$h] = ['C' => $hc, 'E' => $hs * $R];
         }
-        $dayT = [];
-        for ($d = 0; $d < $n; $d++) {
-            $ds = 0.0;
-            $dc = 0.0;
-            for ($h = 0; $h < 24; $h++) {
-                $ds += $rows[$d][$h]['x'];
-                $dc += $rows[$d][$h]['c'];
-            }
-            $dayT[$d] = ['C' => $dc, 'E' => $ds * $R];
-        }
-        $aH = GammaRate::priorStrength($hourT, 2, 200);
-        $aD = $n > 1 ? GammaRate::priorStrength($dayT, 2, 200) : 200.0;
-        $hEff = array_map(static fn (array $x): float => ($x['C'] + $aH) / ($x['E'] + $aH), $hourT);
-        $dEff = $n > 1 ? array_map(static fn (array $x): float => ($x['C'] + $aD) / ($x['E'] + $aD), $dayT) : [1.0];
+        $K = $metric->onValue() ? $V / $unit : $C;
+        $R = $K / $S;
 
-        $m = [];
+        // Hour and day effects, each a mixture over how uneven the hours (or
+        // days) are, weighed by how well each spread explains the counts.
+        $H = array_fill(0, 24, 1.0);
+        $D = array_fill(0, $n, 1.0);
+        $hourC = $hourE = $dayC = $dayE = [];
+        $hourW = $dayW = [];
+        for ($pass = 0; $pass < 3; $pass++) {
+            $items = [];
+            for ($h = 0; $h < 24; $h++) {
+                $hourC[$h] = 0.0;
+                $hourE[$h] = 0.0;
+                for ($d = 0; $d < $n; $d++) {
+                    $hourC[$h] += $rows[$d][$h]['k'];
+                    $hourE[$h] += $rows[$d][$h]['e'] * $R * $D[$d];
+                }
+                $items[] = ['C' => $hourC[$h], 'E' => $hourE[$h]];
+            }
+            $hourW = GammaRate::strengthWeights($items);
+            for ($h = 0; $h < 24; $h++) {
+                [$mean, $var] = GammaRate::logEffect($hourC[$h], $hourE[$h], $hourW);
+                $H[$h] = exp($mean + $var / 2);
+            }
+            if ($n > 1) {
+                $items = [];
+                for ($d = 0; $d < $n; $d++) {
+                    $dayC[$d] = 0.0;
+                    $dayE[$d] = 0.0;
+                    for ($h = 0; $h < 24; $h++) {
+                        $dayC[$d] += $rows[$d][$h]['k'];
+                        $dayE[$d] += $rows[$d][$h]['e'] * $R * $H[$h];
+                    }
+                    $items[] = ['C' => $dayC[$d], 'E' => $dayE[$d]];
+                }
+                $dayW = GammaRate::strengthWeights($items);
+                for ($d = 0; $d < $n; $d++) {
+                    [$mean, $var] = GammaRate::logEffect($dayC[$d], $dayE[$d], $dayW);
+                    $D[$d] = exp($mean + $var / 2);
+                }
+            }
+        }
+
+        // Each cell's prior: its hour's and its day's effects without the
+        // cell's own sales (so a cell is not judged by itself twice), with
+        // the uncertainty of both carried as a log-variance.
+        $prior = [];
+        $logVar = [];
         $expo = 0.0;
         for ($d = 0; $d < $n; $d++) {
             for ($h = 0; $h < 24; $h++) {
-                $m[$d][$h] = $R * $hEff[$h] * $dEff[$d];
-                $expo += $rows[$d][$h]['x'] * $m[$d][$h];
+                $cell = $rows[$d][$h];
+                $e = $cell['e'] * $R;
+                [$mh, $vh] = GammaRate::logEffect($hourC[$h] - $cell['k'], $hourE[$h] - $e * $D[$d], $hourW);
+                [$md, $vd] = $n > 1
+                    ? GammaRate::logEffect($dayC[$d] - $cell['k'], $dayE[$d] - $e * $H[$h], $dayW)
+                    : [0.0, 0.0];
+                $prior[$d][$h] = $R * exp($mh + $md + ($vh + $vd) / 2);
+                $logVar[$d][$h] = $vh + $vd;
+                $expo += $cell['e'] * $prior[$d][$h];
             }
         }
-        $k = $expo > 0 ? $C / $expo : 1.0;
+        $k = $expo > 0 ? $K / $expo : 1.0;
+
+        // How uneven cells are beyond their hour and day, as a mixture
+        // again. A cell's own spread counts for more where it is a large
+        // part of its hour or day, as the leave-one-out effects then miss
+        // what the rest of the row cannot show.
+        $hourSq = array_fill(0, 24, 0.0);
+        $hourSum = array_fill(0, 24, 0.0);
+        $daySq = array_fill(0, $n, 0.0);
+        $daySum = array_fill(0, $n, 0.0);
+        for ($d = 0; $d < $n; $d++) {
+            for ($h = 0; $h < 24; $h++) {
+                $prior[$d][$h] *= $k;
+                $e = $rows[$d][$h]['e'] * $prior[$d][$h];
+                $hourSq[$h] += $e * $e;
+                $hourSum[$h] += $e;
+                $daySq[$d] += $e * $e;
+                $daySum[$d] += $e;
+            }
+        }
+        $share = [];
         $items = [];
         for ($d = 0; $d < $n; $d++) {
             for ($h = 0; $h < 24; $h++) {
-                $m[$d][$h] *= $k;
-                $items[] = ['C' => $rows[$d][$h]['c'], 'E' => $rows[$d][$h]['x'] * $m[$d][$h]];
+                $e = $rows[$d][$h]['e'] * $prior[$d][$h];
+                $share[$d][$h] = $n > 1
+                    ? ($hourSq[$h] - $e * $e) / max(1e-12, ($hourSum[$h] - $e) ** 2)
+                        + ($daySq[$d] - $e * $e) / max(1e-12, ($daySum[$d] - $e) ** 2)
+                    : 0.0;
+                $items[] = ['C' => $rows[$d][$h]['k'], 'E' => $e, 'V' => $logVar[$d][$h], 'S' => $share[$d][$h]];
             }
         }
-        $aC = GammaRate::priorStrength($items, 2, 200);
+        // With one row a cell is its hour: the hour mixture is its prior,
+        // and there is no layer below it.
+        $cellW = $n > 1 ? GammaRate::strengthWeights($items) : null;
+        $strengths = GammaRate::strengths();
 
         // Use the largest whole five-point step within the requested cap.
         // Weighted block averages and their rounded steps stay within it.
@@ -164,59 +249,61 @@ final class HourByDayModel
         for ($d = 0; $d < $n; $d++) {
             for ($h = 0; $h < 24; $h++) {
                 $c = $rows[$d][$h];
-                $prior = $m[$d][$h];
-                $w0 = 1 / (1 / $aC + 1 / ($hourT[$h]['C'] + $aH) + ($n > 1 ? 1 / ($dayT[$d]['C'] + $aD) : 0));
-                $a = $c['c'] + $w0;
-                $b = $c['x'] + $w0 / $prior;
+                $mu = $prior[$d][$h];
+                // One gamma with the mixture's mean precision: a single
+                // posterior, as wide as the mixture's on average.
+                $inverse = $logVar[$d][$h];
+                if ($cellW !== null) {
+                    foreach ($strengths as $j => $s) {
+                        $inverse += $cellW[$j] * (1 + $share[$d][$h]) / $s;
+                    }
+                }
+                $w0 = 1 / max(1e-9, $inverse);
+                $a = $c['k'] + $w0;
+                $b = $c['e'] + $w0 / $mu;
                 $rate = $a / $b;
-                $aov = $metric->onValue() ? ($c['v'] + self::AOV_WEIGHT * $AOV) / ($c['c'] + self::AOV_WEIGHT) : $AOV;
+                $lost = null;
                 $lo = GammaRate::quantile(0.1, $a, $b);
                 $hi = GammaRate::quantile(0.9, $a, $b);
-                $lost = null;
-                switch ($metric) {
-                    case HourByDayMetric::Cpa:
-                        $pLose = GammaRate::lowerP($a, $b / $target);
-                        [$est, $estLo, $estHi] = [1 / $rate, 1 / $hi, 1 / $lo];
-                        $raw = $c['c'] > 0 ? $c['x'] / $c['c'] : null;
-                        $rel = $rate / $R;
-                        $lost = $c['x'] - $c['x'] * $rate * $target;
-                        $pWin = 1 - GammaRate::lowerP($a, $b * $R);
-                        $deep = $est >= 2 * $target;
-                        break;
-                    case HourByDayMetric::ConvRate:
-                        $pLose = GammaRate::lowerP($a, $b * $target / 100);
-                        [$est, $estLo, $estHi] = [$rate * 100, $lo * 100, $hi * 100];
-                        $raw = $c['x'] > 0 ? $c['c'] / $c['x'] * 100 : null;
-                        $rel = $rate / $R;
-                        $pWin = 1 - GammaRate::lowerP($a, $b * $R);
-                        $deep = $est <= $target / 2;
-                        break;
-                    default:
-                        $pLose = $aov > 0 ? GammaRate::lowerP($a, $b * $target / $aov) : 1.0;
-                        [$est, $estLo, $estHi] = [$rate * $aov, $lo * $aov, $hi * $aov];
-                        $raw = $c['x'] > 0 ? $c['v'] / $c['x'] : null;
-                        $rel = ($rate * $aov) / ($R * $AOV);
-                        if ($metric->onCost()) {
-                            $lost = $c['x'] - $c['x'] * $rate * $aov / $target;
-                        }
-                        $pWin = $aov > 0 ? 1 - GammaRate::lowerP($a, $b * $R * $AOV / $aov) : 0.0;
-                        $deep = $est <= $target / 2;
+                $pWin = 1 - GammaRate::lowerP($a, $b * $R);
+                $pDown = GammaRate::lowerP($a, $b * $R * (1 - self::MARGIN));
+                $pUp = 1 - GammaRate::lowerP($a, $b * $R * (1 + self::MARGIN));
+                $rel = $rate / $R;
+                if ($metric->onValue()) {
+                    $pLose = GammaRate::lowerP($a, $b * $target / $unit);
+                    [$est, $estLo, $estHi] = [$rate * $unit, $lo * $unit, $hi * $unit];
+                    $raw = $c['x'] > 0 ? $c['v'] / $c['x'] : null;
+                    if ($metric->onCost()) {
+                        $lost = $c['x'] - $c['x'] * $est / $target;
+                    }
+                    $deep = $est <= $target / 2;
+                } elseif ($metric === HourByDayMetric::Cpa) {
+                    $pLose = GammaRate::lowerP($a, $b / $target);
+                    [$est, $estLo, $estHi] = [1 / $rate, 1 / $hi, 1 / $lo];
+                    $raw = $c['c'] > 0 ? $c['x'] / $c['c'] : null;
+                    $lost = $c['x'] - $c['x'] * $rate * $target;
+                    $deep = $est >= 2 * $target;
+                } else {
+                    $pLose = GammaRate::lowerP($a, $b * $target / 100);
+                    [$est, $estLo, $estHi] = [$rate * 100, $lo * 100, $hi * 100];
+                    $raw = $c['x'] > 0 ? $c['c'] / $c['x'] * 100 : null;
+                    $deep = $est <= $target / 2;
                 }
+                // A bid moves only where the hour is 9 in 10 likely to be at
+                // least 10% off the average in that direction; otherwise
+                // the difference may be chance and the bid stays.
                 $adj = self::round5(max(-0.9, min($capStep, $rel - 1)));
-                if (abs($adj) < 0.1) {
+                if (abs($adj) < 0.1 || ($adj < 0 && $pDown < self::SURE) || ($adj > 0 && $pUp < self::SURE)) {
                     $adj = 0.0;
                 }
-                // A bid goes up only where the hour is 8 in 10 likely to beat
-                // the average; a thin hour leaning on a good day stays at 0.
-                if ($adj > 0 && $pWin < 0.8) {
-                    $adj = 0.0;
-                }
-                $off = $pLose >= 0.9 && $deep;
+                $off = $pLose >= self::SURE && $deep;
                 $idle = $c['idle'];
                 $grid[$d][$h] = [
                     'd' => $d, 'h' => $h, 'x' => $c['x'], 'c' => $c['c'], 'v' => $c['v'],
+                    'arrived' => $c['x'] > 0 ? $c['e'] / $c['x'] : 1.0,
                     'rate' => $rate, 'est' => $est, 'est_lo' => $estLo, 'est_hi' => $estHi, 'raw' => $raw,
-                    'rel' => $rel, 'p_lose' => $pLose, 'p_win' => $pWin, 'lost' => $idle ? null : $lost,
+                    'rel' => $rel, 'p_lose' => $pLose, 'p_win' => $pWin, 'p_down' => $pDown, 'p_up' => $pUp,
+                    'lost' => $idle ? null : $lost,
                     'idle' => $idle, 'off' => !$idle && $off, 'adj' => $idle || $off ? null : $adj,
                 ];
             }
@@ -270,7 +357,11 @@ final class HourByDayModel
             'hours_off' => $offHours,
             'hours_not_judged' => $idleHours,
             'exposure_off' => array_sum(array_map(static fn (array $c): float => $c['off'] ? $c['x'] : 0.0, $flat)),
-            'prior_strength' => ['cells' => $aC, 'hours' => $aH, 'days' => $aD],
+            'prior_strength' => [
+                'cells' => $cellW === null ? null : self::typicalStrength($cellW),
+                'hours' => self::typicalStrength($hourW),
+                'days' => $n > 1 ? self::typicalStrength($dayW) : null,
+            ],
         ];
     }
 
@@ -381,6 +472,44 @@ final class HourByDayModel
             static fn (array $r): array => ['from' => $r['from'], 'to' => $r['to'], 'off' => $r['off'], 'idle' => $r['idle'], 'adj' => $r['adj'], 'x' => $r['x']],
             $runs
         );
+    }
+
+    /**
+     * How much a sale's value varies: the mean over sales of the squared
+     * gap between each cell's revenue and its sales at the account's order
+     * value. Where hours' order values differ this counts that too, which
+     * only widens the ranges.
+     *
+     * @param list<list<array{c: float, v: float}>> $rows
+     */
+    private static function orderValueSpread(array $rows, float $aov): float
+    {
+        $sum = 0.0;
+        $sales = 0.0;
+        foreach ($rows as $row) {
+            foreach ($row as $cell) {
+                $sum += ($cell['v'] - $cell['c'] * $aov) ** 2;
+                $sales += $cell['c'];
+            }
+        }
+
+        return $sales > 0 ? $sum / $sales : 0.0;
+    }
+
+    /**
+     * The strength a mixture behaves like on average, 1 / E[1/a]: how many
+     * conversions' worth of weight the pattern carries against a cell's own.
+     *
+     * @param list<float> $weights
+     */
+    private static function typicalStrength(array $weights): float
+    {
+        $inverse = 0.0;
+        foreach (GammaRate::strengths() as $j => $a) {
+            $inverse += $weights[$j] / $a;
+        }
+
+        return 1 / $inverse;
     }
 
     /** JavaScript's Math.round(): halves go up, -2.5 to -2. */

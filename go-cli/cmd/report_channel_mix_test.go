@@ -227,6 +227,30 @@ func TestChannelMixSaysWhenSalesMixCurrencies(t *testing.T) {
 	}
 }
 
+// A source whose spend follows sales, or moves with them, reads so in the table, and its warning is said.
+func TestChannelMixSaysWhenSpendFollowsSales(t *testing.T) {
+	body := strings.Replace(channelMixAnswerJSON(t), `"verdict":"pays_back"`, `"verdict":"moves_with_sales"`, 1)
+	body = strings.Replace(body, `"verdict":"below_break_even"`, `"verdict":"follows_demand"`, 1)
+	body = strings.Replace(body, `"warnings":[]`, `"warnings":[{"level":"caution","code":"tracks_sales","title":"Google Ads spend moves with sales week by week (r = 0.90)","detail":"No budget is moved to it on these figures."}]`, 1)
+	if !strings.Contains(body, "follows_demand") || !strings.Contains(body, "tracks_sales") {
+		t.Fatal("the recorded answer has no verdicts or warnings to replace")
+	}
+	fake := &channelMixFake{body: body, feature: true}
+	fake.start(t)
+	stdout, stderr, err := executeCommand("report", "channel-mix", "--margin", "50")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, stderr)
+	}
+	for _, want := range []string{"moves with sales", "follows your sales"} {
+		if !strings.Contains(stdout, want) {
+			t.Errorf("the table has no %q:\n%s", want, stdout)
+		}
+	}
+	if !strings.Contains(stderr, "Caution: Google Ads spend moves with sales week by week (r = 0.90). No budget is moved to it") {
+		t.Errorf("stderr does not give the warning:\n%s", stderr)
+	}
+}
+
 // With too few weeks the table is empty and the server's reason says why.
 func TestChannelMixNotModelledSaysWhy(t *testing.T) {
 	fake := &channelMixFake{feature: true, body: `{"data":{"state":"too_few_weeks","reason":"The model needs at least 20 weeks with clicks, and 26 or more to say much; there are 9.",` +

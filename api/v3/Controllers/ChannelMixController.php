@@ -12,6 +12,7 @@ use Api\V3\Support\ReportFilter;
 use Api\V3\Support\StatementHelpers;
 use Prosper202\Report\ChannelMix\ChannelMix;
 use Prosper202\Report\ChannelMix\MixModel;
+use Prosper202\Report\LateSales\LagCurve;
 
 /**
  * GET /reports/channel-mix: what each traffic source's spend adds to total
@@ -24,6 +25,10 @@ use Prosper202\Report\ChannelMix\MixModel;
  * under the report filters given. A week's spend is its clicks' cost by
  * traffic source, and its sales the account's total revenue or conversions
  * on that week's clicks. Nothing is read from any ad platform.
+ *
+ * Each week carries the share of its sales in by now, from the account's
+ * delay from click to sale (ReportsController::salesDelayCurve()), so the
+ * last weeks still collecting sales are left out of the fit.
  */
 final class ChannelMixController
 {
@@ -37,6 +42,10 @@ final class ChannelMixController
 
     /** Weeks one grouped read asks for; halved while a read comes back cut short. */
     private const int CHUNK_WEEKS = 26;
+
+    /** The days a click has to convert, and the days of older clicks the delay is measured on. */
+    private const int DELAY_HORIZON_DAYS = 60;
+    private const int DELAY_HISTORY_DAYS = 120;
 
     /**
      * @param ?int $now the clock, for tests; time() when null
@@ -100,9 +109,10 @@ final class ChannelMixController
             'sales' => self::measure($params),
             'margin' => self::margin($params),
         ];
+        $now = $this->now ?? time();
 
         $zone = new \DateTimeZone($this->accountTimezone());
-        $today = (new \DateTimeImmutable('@' . ($this->now ?? time())))->setTimezone($zone)->setTime(0, 0, 0);
+        $today = (new \DateTimeImmutable('@' . $now))->setTimezone($zone)->setTime(0, 0, 0);
         $thisMonday = $today->modify('-' . ((int) $today->format('N') - 1) . ' days');
         $mondays = [];
         for ($i = $weeks; $i >= 1; $i--) {
@@ -122,11 +132,13 @@ final class ChannelMixController
         if ($totals['truncated'] ?? true) {
             throw new DatabaseException('The weekly timeseries was cut short');
         }
+        $curve = $reports->salesDelayCurve($filters, $now, self::DELAY_HORIZON_DAYS, self::DELAY_HISTORY_DAYS);
         $rows = array_map(static fn (\DateTimeImmutable $d): array => [
             'week' => $d->format('o-\WW'),
             'start' => $d->format('Y-m-d'),
             'revenue' => 0.0,
             'conversions' => 0.0,
+            'arrived' => self::arrived($curve, $d, $now),
         ], $mondays);
         $seen = [];
         foreach ($totals['data'] as $row) {
@@ -218,6 +230,20 @@ final class ChannelMixController
                 yield $row;
             }
         }
+    }
+
+    /**
+     * The share of a week's sales in by $now: the delay curve at the age of
+     * each of its days, from the middle of the day, averaged.
+     */
+    private static function arrived(LagCurve $curve, \DateTimeImmutable $monday, int $now): float
+    {
+        $sum = 0.0;
+        for ($d = 0; $d < 7; $d++) {
+            $sum += $curve->at(($now - $monday->modify("+$d days")->getTimestamp()) / 86400 - 0.5);
+        }
+
+        return $sum / 7;
     }
 
     /**

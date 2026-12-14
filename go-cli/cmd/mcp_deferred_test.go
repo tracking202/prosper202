@@ -113,11 +113,18 @@ func TestMCPDeferredToolsStayInBudget(t *testing.T) {
 	// With report_geo's notes merged on top it measured 107,405.
 	// Raised to 118,000 when 1.9.80's goal tools, api_key_create and
 	// identity_key_get merged, bringing it to 117,936.
-	// The merged catalogue with maxx_experiment_results uses 119,158.
-	// Raised to 122,400 for the ChatGPT Ads strategy read and change, bringing it
-	// to 122,299. Raised to 126,800 for the three ad group writes, bringing it to 126,708.
-	// The skill tools' bundled option brings it to 126,725.
-	const budget = 126800
+	// Raised to 107,750 for the price-test tools' mde parameter, which met
+	// it at 107,735.
+	// Raised to 109,200 for the accuracy fixes' notes on late sales, default
+	// windows and ranges across the report tools, which met it at 109,164.
+	// Raised to 119,800 when 1.9.81 merged into the accuracy fixes, bringing
+	// it to 119,723.
+	// The merged catalogue with maxx_experiment_results uses 120,914.
+	// Raised to 124,200 for the ChatGPT Ads strategy read and change when
+	// 1.9.81 merged in, bringing it to 124,086.
+	// Raised to 128,600 for the three ad group writes, bringing it to 128,495.
+	// The skill tools' bundled option brings it to 128,512.
+	const budget = 128600
 	if len(body) > budget {
 		t.Fatalf("the deferred tools are %d characters, over their %d budget", len(body), budget)
 	}

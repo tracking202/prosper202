@@ -19,16 +19,21 @@ use UnexpectedValueException;
  *  - repeat orders a year: orders after each customer's first, over the
  *    years since each was first seen (at least a month each, so a customer
  *    of last week does not count as a year's buyer);
- *  - monthly churn: paid subscriptions canceled from active status in the 90 days through
- *    the observation time and on or after service started, divided by those at risk
- *    (paid and active then or canceled from that population in the window).
- *    The result is expressed as a month's share. Historical paid
- *    cancellations without a recorded prior status count once the cancellation takes effect;
+ *  - monthly churn: the cancellations of the last 90 days and the
+ *    subscriber-months at risk in them, over paid subscriptions (MRR above
+ *    0) started by the observation time. A subscription is at risk from
+ *    when it started, or the window opened, while active or past due (still
+ *    billed, so still able to cancel), and until it was canceled when it
+ *    was canceled from active status (or from no recorded status) on or
+ *    after it started; one canceled for a time still to come is active
+ *    until then. The same for the account's other campaigns, for the
+ *    estimate to lean on (Evidence);
  *  - monthly price: the average positive MRR of the active subscriptions in the
  *    account's currency.
  *
- * A figure is offered to the bids only when MIN_SAMPLE customers (or
- * subscriptions) stand behind it; below that it is reported, not used.
+ * Repeat orders are offered to the bids only when MIN_SAMPLE customers
+ * stand behind them, and churn when MIN_SAMPLE subscriptions were at risk;
+ * below that they are reported, not used.
  */
 final class MeasuredCustomers
 {
@@ -37,13 +42,24 @@ final class MeasuredCustomers
     private const int YEAR = 31557600;
     private const int CHURN_WINDOW = 90 * 86400;
 
+    /** Active at the observation time, a cancellation still to come included. */
+    private const string ACTIVE = "(s.status = 'active' OR (s.status = 'canceled' AND s.status_before_cancel = 'active'
+            AND s.canceled_at > observation.at_time))";
+
+    /** Canceled in the window, from active status (or none recorded), on or after it started. */
+    private const string CANCELED = "(s.status = 'canceled' AND (s.status_before_cancel = 'active'
+            OR s.status_before_cancel IS NULL) AND s.canceled_at >= s.started_at
+            AND s.canceled_at BETWEEN observation.since_time AND observation.at_time)";
+
     public function __construct(private readonly Connection $conn)
     {
     }
 
     /**
      * @return array{customers: int, repeat_orders_per_year: ?float, subscriptions_active: int,
-     *     subscriptions_canceled_90d: int, monthly_churn_pct: ?float, subscriptions_priced: int, monthly_price: ?float}
+     *     subscriptions_past_due: int, subscriptions_canceled_90d: int, subscriber_months_90d: float,
+     *     account_canceled_90d: int, account_subscriber_months_90d: float, subscriptions_priced: int,
+     *     monthly_price: ?float}
      */
     public function forCampaign(int $userId, int $campaignId, string $currency, int $now): array
     {
@@ -61,30 +77,37 @@ final class MeasuredCustomers
         $this->conn->bind($stmt, 'iii', [$now, $userId, $campaignId]);
         $orders = $this->conn->fetchOne($stmt);
 
-        $active = "(s.status = 'active' OR (s.status = 'canceled' AND s.status_before_cancel = 'active'
-            AND s.canceled_at > observation.at_time))";
-        $canceled = "(s.status = 'canceled' AND (s.status_before_cancel = 'active' OR s.status_before_cancel IS NULL)
-            AND s.canceled_at >= s.started_at AND s.canceled_at BETWEEN ? AND observation.at_time)";
+        $active = self::ACTIVE;
         $stmt = $this->conn->prepareRead(
             "SELECT COALESCE(SUM($active), 0) AS active,
-                    COALESCE(SUM($canceled), 0) AS canceled_90d,
+                    COALESCE(SUM(s.status = 'past_due'), 0) AS past_due,
                     COALESCE(SUM($active AND s.currency = ?), 0) AS priced,
-                    AVG(CASE WHEN $active AND s.currency = ? THEN s.mrr END) AS monthly_price
+                    AVG(CASE WHEN $active AND s.currency = ? THEN s.mrr END) AS monthly_price,
+                    " . self::riskColumns() . '
                FROM 202_subscriptions s
                INNER JOIN 202_customers c ON c.customer_id = s.customer_id AND c.user_id = s.user_id
                INNER JOIN 202_clicks ck ON ck.click_id = c.first_click_id AND ck.user_id = c.user_id
-               CROSS JOIN (SELECT ? AS at_time) observation
+               CROSS JOIN (SELECT CAST(? AS SIGNED) AS at_time, CAST(? AS SIGNED) AS since_time) observation
               WHERE s.user_id = ? AND s.mrr > 0 AND s.started_at <= observation.at_time
                 AND c.merged_into_customer_id IS NULL
-                AND ck.aff_campaign_id = ? AND " . LatestVisit::isLatest('ck')
+                AND ck.aff_campaign_id = ? AND ' . LatestVisit::isLatest('ck')
         );
-        $this->conn->bind(
-            $stmt,
-            'issiii',
-            [$now - self::CHURN_WINDOW, $currency, $currency, $now, $userId, $campaignId]
-        );
+        $since = $now - self::CHURN_WINDOW;
+        $this->conn->bind($stmt, 'ssiiii', [$currency, $currency, $now, $since, $userId, $campaignId]);
         $subs = $this->conn->fetchOne($stmt);
-        if ($orders === null || $subs === null) {
+
+        // The account's, every campaign's and none's, for the estimate's prior.
+        $stmt = $this->conn->prepareRead(
+            'SELECT ' . self::riskColumns() . '
+               FROM 202_subscriptions s
+               INNER JOIN 202_customers c ON c.customer_id = s.customer_id AND c.user_id = s.user_id
+               CROSS JOIN (SELECT CAST(? AS SIGNED) AS at_time, CAST(? AS SIGNED) AS since_time) observation
+              WHERE s.user_id = ? AND s.mrr > 0 AND s.started_at <= observation.at_time
+                AND c.merged_into_customer_id IS NULL'
+        );
+        $this->conn->bind($stmt, 'iii', [$now, $since, $userId]);
+        $account = $this->conn->fetchOne($stmt);
+        if ($orders === null || $subs === null || $account === null) {
             // An aggregate always answers one row: none is a failure, not "no customers".
             throw new UnexpectedValueException('The campaign\'s customer counts answered no row');
         }
@@ -92,24 +115,41 @@ final class MeasuredCustomers
         $customers = self::count($orders, 'customers');
         $extra = self::count($orders, 'extra_orders');
         $exposure = self::count($orders, 'exposure');
-        $active = self::count($subs, 'active');
-        $canceled = self::count($subs, 'canceled_90d');
-        $priced = self::count($subs, 'priced');
         $price = $subs['monthly_price'];
         if ($price !== null && !is_numeric($price)) {
             throw new UnexpectedValueException('The campaign\'s monthly_price is not a number');
         }
-        $atRisk = $active + $canceled;
 
         return [
             'customers' => $customers,
             'repeat_orders_per_year' => $customers > 0 && $exposure > 0 ? $extra / ($exposure / self::YEAR) : null,
-            'subscriptions_active' => $active,
-            'subscriptions_canceled_90d' => $canceled,
-            'monthly_churn_pct' => $atRisk > 0 ? ($canceled / 3) / $atRisk * 100 : null,
-            'subscriptions_priced' => $priced,
+            'subscriptions_active' => self::count($subs, 'active'),
+            'subscriptions_past_due' => self::count($subs, 'past_due'),
+            'subscriptions_canceled_90d' => self::count($subs, 'canceled_90d'),
+            'subscriber_months_90d' => self::count($subs, 'at_risk_seconds') / self::MONTH,
+            'account_canceled_90d' => self::count($account, 'canceled_90d'),
+            'account_subscriber_months_90d' => self::count($account, 'at_risk_seconds') / self::MONTH,
+            'subscriptions_priced' => self::count($subs, 'priced'),
             'monthly_price' => $price === null ? null : (float) $price,
         ];
+    }
+
+    /**
+     * The cancellations in the window and the seconds at risk in it, read
+     * against the query's `observation` (at_time, since_time).
+     */
+    private static function riskColumns(): string
+    {
+        $active = self::ACTIVE;
+        $canceled = self::CANCELED;
+
+        return "COALESCE(SUM($canceled), 0) AS canceled_90d,
+                    COALESCE(SUM(CASE
+                        WHEN $active OR s.status = 'past_due' THEN GREATEST(0, observation.at_time
+                            - GREATEST(CAST(s.started_at AS SIGNED), observation.since_time))
+                        WHEN $canceled THEN GREATEST(0, CAST(s.canceled_at AS SIGNED)
+                            - GREATEST(CAST(s.started_at AS SIGNED), observation.since_time))
+                        ELSE 0 END), 0) AS at_risk_seconds";
     }
 
     /** @param array<string, mixed> $row */
