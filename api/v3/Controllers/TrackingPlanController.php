@@ -1,0 +1,230 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Api\V3\Controllers;
+
+use Api\V3\Exception\ConflictException;
+use Api\V3\Exception\ValidationException;
+use Api\V3\Support\PayloadKeys;
+use Prosper202\Database\Connection;
+use Prosper202\Goals\GoalDefinition;
+use Prosper202\Goals\GoalEngineException;
+use Prosper202\Goals\GoalScope;
+use Prosper202\Goals\InvalidGoalDefinition;
+use Prosper202\Goals\MysqlGoalRepository;
+use Prosper202\Goals\TrackingJourney;
+
+/** A campaign's web goals, in dependency order. Preview never allocates a real ID. */
+final class TrackingPlanController
+{
+    private readonly Connection $conn;
+    private readonly MysqlGoalRepository $repo;
+
+    public function __construct(\mysqli $db, private readonly int $userId)
+    {
+        $this->conn = new Connection($db);
+        $this->repo = new MysqlGoalRepository($this->conn);
+    }
+
+    public function run(array $body, bool $apply): array
+    {
+        PayloadKeys::refuseUnknown($body, $apply ? ['plan', 'approval'] : ['plan'], 'a tracking plan request');
+        $plan = $body['plan'] ?? null;
+        if (!is_array($plan) || ($plan['version'] ?? null) !== 1 || !is_int($plan['campaign_id'] ?? null)
+            || $plan['campaign_id'] < 1 || !is_array($plan['steps'] ?? null) || !array_is_list($plan['steps'])
+            || !$plan['steps'] || count($plan['steps']) > 50) {
+            throw new ValidationException('Give version 1, a campaign_id and a list of 1 to 50 named steps.');
+        }
+        PayloadKeys::refuseUnknown($plan, ['version', 'campaign_id', 'steps', 'journeys'], 'a website plan');
+        $approval = $body['approval'] ?? null;
+        if ($apply && (!is_string($approval) || !preg_match('/^[a-f0-9]{64}$/D', $approval))) {
+            throw new ValidationException('Apply needs the approval from a preview of the same plan.');
+        }
+        try {
+            $steps = self::order($plan['steps']);
+            return ['data' => $this->conn->transaction(function () use ($plan, $steps, $approval, $apply): array {
+                $campaign = $plan['campaign_id'];
+                $lock = $apply ? ' FOR UPDATE' : '';
+                $stmt = $this->conn->prepareWrite('SELECT aff_campaign_id FROM 202_aff_campaigns
+                    WHERE user_id = ? AND aff_campaign_id = ? AND aff_campaign_deleted = 0' . $lock);
+                $this->conn->bind($stmt, 'ii', [$this->userId, $campaign]);
+                if ($this->conn->fetchOne($stmt) === null) {
+                    throw new ValidationException('Choose a campaign in this account.');
+                }
+                $current = $this->current($campaign, $steps, $lock);
+                $digest = hash('sha256', json_encode([$this->userId, self::canonical($plan), $current], JSON_THROW_ON_ERROR));
+                $draft = $this->compile($steps, $current);
+                if ($apply && $draft['changes'] && !hash_equals($digest, $approval)) {
+                    throw new ConflictException('The plan or saved goals changed. Review a fresh preview.');
+                }
+                $test = TrackingJourney::evaluate($draft['goals'], $plan['journeys'] ?? []);
+                if ($apply && !$test['passed']) {
+                    throw new ConflictException('A test journey missed its expected conversion count. Preview the trace first.');
+                }
+                if ($apply && $draft['changes']) {
+                    $this->save($campaign, $steps, $draft['goals']);
+                    $resolved = $this->compile($steps, $this->current($campaign, $steps, $lock));
+                    if ($resolved['changes']) {
+                        throw new ConflictException('Could not verify all applied goals.');
+                    }
+                    foreach ($draft['goals'] as $name => &$goal) {
+                        $goal['goal_id'] = $resolved['goals'][$name]['goal_id'];
+                    }
+                    unset($goal);
+                    $test = TrackingJourney::evaluate($resolved['goals'], $plan['journeys'] ?? []);
+                }
+                return [
+                    'version' => 1, 'campaign_id' => $campaign, 'applied' => $apply, 'changes' => $draft['changes'],
+                    'approval' => $apply ? null : $digest, 'steps' => array_values(array_map(
+                        static function (array $row): array {
+                            unset($row['definition'], $row['sample'], $row['evaluation_id']);
+                            return $row;
+                        },
+                        $draft['goals']
+                    )),
+                ] + $test;
+            })];
+        } catch (InvalidGoalDefinition $e) {
+            throw new ValidationException($e->getMessage(), $e->errors());
+        } catch (GoalEngineException $e) {
+            if ($e->reason === GoalEngineException::CONFLICT) {
+                throw new ConflictException('Goal names changed or collide. Preview again with distinct names.');
+            }
+            throw $e;
+        }
+    }
+
+    private static function canonical(mixed $value): mixed
+    {
+        if (!is_array($value)) {
+            return $value;
+        }
+        if (!array_is_list($value)) {
+            ksort($value, SORT_STRING);
+        }
+        return array_map(self::canonical(...), $value);
+    }
+
+    private static function order(array $steps): array
+    {
+        $pending = $ordered = $names = [];
+        foreach ($steps as $step) {
+            if (!is_array($step) || in_array(null, array_intersect_key($step, array_flip(['conversion', 'after', 'sample'])), true)
+                || !is_string($step['name'] ?? null) || !is_array($step['trigger'] ?? null)
+                || !isset($step['trigger']['event']) || !is_bool($step['conversion'] ?? false)
+                || !is_array($step['after'] ?? []) || !array_is_list($step['after'] ?? [])) {
+                throw new ValidationException('Each step needs a name, an event trigger and optional named prerequisites.');
+            }
+            $name = $step['name'];
+            $key = mb_strtolower($name);
+            if ($name === '' || trim($name) !== $name || is_numeric($name) || isset($names[$key])) {
+                throw new ValidationException('Use unique step names, without surrounding whitespace or numeric-only names.');
+            }
+            $names[$key] = true;
+            $pending[$name] = $step;
+        }
+        while ($pending) {
+            $count = count($pending);
+            foreach ($pending as $name => $step) {
+                foreach ($step['after'] ?? [] as $dep) {
+                    if (!is_string($dep) || !isset($ordered[$dep])) {
+                        continue 2;
+                    }
+                }
+                $ordered[$name] = $step;
+                unset($pending[$name]);
+            }
+            if (count($pending) === $count) {
+                throw new ValidationException('Missing or circular prerequisites for ' . implode(', ', array_keys($pending)));
+            }
+        }
+        return $ordered;
+    }
+
+    private function current(int $campaign, array $steps, string $lock): array
+    {
+        $rows = [];
+        foreach ($steps as $name => $_) {
+            $stmt = $this->conn->prepareWrite("SELECT g.goal_id, g.name, g.current_version, v.definition,
+                t.payable, t.payout, t.notify_traffic_source FROM 202_goals g
+                JOIN 202_goal_versions v ON v.goal_id = g.goal_id AND v.version = g.current_version
+                LEFT JOIN 202_campaign_goals t ON t.goal_id = g.goal_id AND t.user_id = g.user_id AND t.campaign_id = g.scope_id
+                WHERE g.user_id = ? AND g.scope = 'campaign' AND g.scope_id = ? AND g.live_name = ?" . $lock);
+            $this->conn->bind($stmt, 'iis', [$this->userId, $campaign, $name]);
+            $row = $this->conn->fetchOne($stmt);
+            if ($row !== null) {
+                if ($name !== $row['name']) {
+                    throw new ConflictException('Match the exact spelling of existing goal ' . $row['name']);
+                }
+                $rows[$name] = $row;
+            }
+        }
+        return $rows;
+    }
+
+    private static function definition(array $step, array $ids): GoalDefinition
+    {
+        $conversion = $step['conversion'] ?? false;
+        unset($step['conversion'], $step['sample']);
+        $step['after'] = array_map(static fn(string $name): int => $ids[$name], $step['after'] ?? []);
+        if ($conversion) {
+            $step['trigger']['server_only'] = true;
+            $step['value'] ??= ['type' => 'fixed', 'amount' => 0];
+        }
+        $def = GoalDefinition::parse($step);
+        if (strlen($def->toJson()) > GoalDefinition::MAX_JSON_BYTES || ($conversion && $def->valueType === 'none')) {
+            throw new ValidationException('Check the definition size and conversion value for ' . $def->name);
+        }
+        return $def;
+    }
+
+    private function compile(array $steps, array $current): array
+    {
+        $ids = $goals = [];
+        $changes = 0;
+        $next = max([0, ...array_map('intval', array_values(array_column($current, 'goal_id')))]);
+        foreach ($steps as $name => $step) {
+            $row = $current[$name] ?? null;
+            $id = $row === null ? null : (int) $row['goal_id'];
+            $ids[$name] = $id ?? ++$next;
+            $def = self::definition($step, $ids);
+            $conversion = $step['conversion'] ?? false;
+            $version = (int) ($row['current_version'] ?? 0);
+            $changed = $row === null || $row['definition'] !== $def->toJson();
+            $terms = $row !== null && ((bool) $row['payable'] !== $conversion
+                || ($conversion && ($row['payout'] !== null || (bool) $row['notify_traffic_source'])));
+            $action = $row === null ? 'create' : ($changed || $terms ? 'update' : 'unchanged');
+            $changes += (int) ($action !== 'unchanged');
+            $goals[$name] = [
+                'name' => $name, 'goal_id' => $id, 'action' => $action, 'version' => $version + (int) $changed,
+                'conversion' => $conversion, 'after' => $step['after'] ?? [], 'definition' => $def,
+                'sample' => $step['sample'] ?? [], 'evaluation_id' => $ids[$name],
+                'changes_terms' => $terms, 'previous' => $action === 'update' ? [
+                    'definition' => json_decode($row['definition'], true, 512, JSON_THROW_ON_ERROR),
+                    'conversion' => (bool) $row['payable'], 'payout' => $row['payout'], 'notify' => (bool) $row['notify_traffic_source'],
+                ] : null,
+            ];
+        }
+        return ['goals' => $goals, 'changes' => $changes];
+    }
+
+    private function save(int $campaign, array $steps, array $goals): void
+    {
+        $ids = [];
+        $now = time();
+        foreach ($goals as $name => $goal) {
+            $def = self::definition($steps[$name], $ids);
+            $id = $goal['goal_id'];
+            if ($id === null) {
+                $id = $this->repo->create($this->userId, GoalScope::CAMPAIGN, $campaign, $def, $now);
+            } elseif ($goal['action'] === 'update') {
+                $this->repo->addVersion($this->userId, $id, $def, $now);
+            }
+            $ids[$name] = $id;
+            if ($goal['changes_terms'] || ($goal['action'] === 'create' && $goal['conversion'])) {
+                $this->repo->attach($this->userId, $campaign, $id, null, false, $now, $goal['conversion']);
+            }
+        }
+    }
+}

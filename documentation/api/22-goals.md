@@ -291,3 +291,34 @@ p202 goal update 12 --count 2
 p202 goal reevaluate 12          # preview
 p202 goal reevaluate 12 --apply
 ```
+
+## Website tracking plans
+
+A website plan describes one campaign. Keep the JSON in version control. Use the exact names of existing goals to update them. Steps can appear in any order. Omitted goals are left alone. A renamed step creates another goal.
+
+```json
+{
+  "version": 1, "campaign_id": 7,
+  "steps": [
+    {"name":"Tour","trigger":{"event":"tour"},"sample":{"room":"hall"}},
+    {"name":"Inquiry","trigger":{"event":"saved"},"after":["Tour"],"conversion":true}
+  ],
+  "journeys": [
+    {"visit_id":"rejected","expect":0,"events":[
+      {"event_id":"a","name":"tour"},
+      {"event_id":"b","name":"saved","source":"server","saved":false}
+    ]},
+    {"visit_id":"retry","expect":1,"events":[
+      {"event_id":"a","name":"tour"},
+      {"event_id":"b","name":"saved","source":"server","saved":true},
+      {"event_id":"b","name":"saved","source":"server","saved":true}
+    ]}
+  ]
+}
+```
+
+Send `{"plan":…}` to `POST /goals/plan/preview`. Review the step actions, previous terms, test visits and integration examples. Approval covers the submitted plan and the current versions and campaign terms of its named steps. Send the same object plus `approval` to `POST /goals/plan/apply`. An interrupted apply can be repeated. A changed plan or intervening edit needs a new preview. An unmet expectation prevents application. Both operations require Setup, campaign figures and `goals:read`. Applying also needs direct `goals:write`. Up to 50 steps commit together.
+
+Use a normal goal definition with `after` expressed as names. Steps track engagement by default. A conversion requires `trigger.server_only`, which the plan sets automatically. Only the authenticated events API satisfies it. The default is a fixed zero-value lead. Use `value` to specify a different value. Applying replaces any campaign payout override and turns traffic-source notifications off for the plan's conversion goals. Check `changes_terms` before approval.
+
+Use `sample` for example event properties and `trigger.where` to test them. Each of up to 12 visits can include 100 events and 250 outcomes. The trace orders by event time, marks late arrivals and shows synthetic conversion IDs. No visits are persisted or sent. Model opt-out with `consent:false`, or set `admin:true` or `preview:true` on a visit or event. The integration must enforce those checks before either browser or server sends. On the server, post only after saving the record. Replace the example click ID with the genuine tracked ID and reuse a unique event ID on retries. Keep API keys off the page. The `source` and `saved` fields belong only to test journeys.

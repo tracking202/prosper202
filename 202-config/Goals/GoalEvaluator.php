@@ -346,7 +346,7 @@ final class GoalEvaluator
         if ($def->triggerInstall) {
             return true;
         }
-        if ($event->name !== $def->triggerEvent) {
+        if ($event->name !== $def->triggerEvent || ($def->serverOnly && !$event->viaApi)) {
             return false;
         }
         foreach ($def->where as $predicate) {

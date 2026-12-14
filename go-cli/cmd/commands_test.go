@@ -159,7 +159,8 @@ func TestCommandsSubtreeAndPlainForms(t *testing.T) {
 // Price Tests brings it to 38,565.
 // Raised to 38,900 when both merged, bringing it to 38,819.
 // Maxx experiment results bring the merged catalog to 38,909 bytes.
-const briefCatalogBudget = 38950
+// Website plan preview and apply.
+const briefCatalogBudget = 39120
 
 func TestCommandsBriefIsTheCatalogAnAgentReads(t *testing.T) {
 	setTestHome(t, t.TempDir())

@@ -1,0 +1,146 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Prosper202\Goals;
+
+/** Offline visits. Deliberately has no repository, click allocator or delivery transport. */
+final class TrackingJourney
+{
+    public static function evaluate(array $goals, mixed $journeys): array
+    {
+        if (!is_array($journeys) || !array_is_list($journeys) || count($journeys) > 12) {
+            throw new InvalidGoalDefinition(['journeys' => 'use a list of up to 12 test visits']);
+        }
+        $specs = $byId = $examples = $traces = $seen = [];
+        $passed = true;
+        foreach ($goals as $name => $goal) {
+            $id = $goal['evaluation_id'];
+            $byId[$id] = $goal;
+            $def = $goal['definition'];
+            $specs[] = new GoalSpec($id, [[
+                'version' => $goal['version'], 'effective_at' => 0, 'definition' => $def->toArray(),
+            ]]);
+            $sample = ['name' => $def->triggerEvent, 'properties' => $goal['sample']];
+            GoalEvent::fromArray($sample + ['event_id' => 'example', 'occurred_at' => 1, 'received_at' => 1], $name);
+            $examples[$name] = $def->serverOnly
+                ? ['after_commit' => 'POST /api/v3/events', 'body' => ['click_id' => 123,
+                    'events' => [['event_id' => 'saved-' . $id . '-record-42'] + $sample]]]
+                : ['browser' => 'if (consent && !admin && !preview) p202.track('
+                    . json_encode($def->triggerEvent, JSON_THROW_ON_ERROR) . ', '
+                    . json_encode((object) $goal['sample'], JSON_THROW_ON_ERROR | JSON_HEX_TAG) . ');'];
+        }
+        foreach ($journeys as $journey) {
+            if (!is_array($journey) || !is_string($journey['visit_id'] ?? null)
+                || !preg_match('/^[a-zA-Z0-9_.-]{1,64}$/D', $journey['visit_id']) || isset($seen[$journey['visit_id']])
+                || !is_array($journey['events'] ?? null) || !array_is_list($journey['events']) || count($journey['events']) > 100
+                || !is_int($journey['click_at'] ?? 1) || (isset($journey['expect']) && !is_int($journey['expect']))
+                || array_diff(array_keys($journey), ['visit_id', 'events', 'click_at', 'expect', 'consent', 'admin', 'preview'])) {
+                throw new InvalidGoalDefinition(['journeys' => 'use distinct visit_id values and up to 100 events per visit']);
+            }
+            $seen[$journey['visit_id']] = true;
+            $trace = self::trace($journey, $specs, $byId);
+            $passed = $passed && $trace['passed'];
+            $traces[] = $trace;
+        }
+        return ['passed' => $passed, 'test_visits' => $traces, 'integration' => $examples];
+    }
+
+    private static function trace(array $visit, array $specs, array $byId): array
+    {
+        $subject = new GoalSubject(GoalSubject::CLICK, 1, $visit['click_at'] ?? 1, null);
+        $events = $log = $indices = [];
+        foreach ($visit['events'] as $i => $raw) {
+            if (!is_array($raw)) {
+                throw new InvalidGoalDefinition(['events' => 'each test event must be an object']);
+            }
+            $id = $raw['event_id'] ?? null;
+            $log[$i] = ['event_id' => $id, 'event' => $raw['name'] ?? null, 'outcomes' => []];
+            $ignore = self::suppression($visit, $raw);
+            if ($ignore !== null) {
+                $log[$i] += ['status' => 'ignored', 'reason' => $ignore];
+                continue;
+            }
+            $server = ($raw['source'] ?? 'browser') === 'server';
+            $saved = $raw['saved'] ?? false;
+            if (!in_array($raw['source'] ?? 'browser', ['browser', 'server'], true)
+                || ($server && $saved !== true) || (!$server && $saved !== false)
+                || array_key_exists('revenue_trusted', $raw)) {
+                $log[$i] += ['status' => 'rejected', 'reason' => 'require a committed server record'];
+                continue;
+            }
+            unset($raw['source'], $raw['saved'], $raw['consent'], $raw['admin'], $raw['preview']);
+            $clocked = !array_key_exists('occurred_at', $raw);
+            $raw['occurred_at'] ??= ($visit['click_at'] ?? 1) + $i;
+            $raw['received_at'] ??= $raw['occurred_at'];
+            $raw['revenue_trusted'] = $server;
+            try {
+                $event = GoalEvent::fromArray($raw);
+            } catch (InvalidGoalDefinition $e) {
+                $log[$i] += ['status' => 'rejected', 'reason' => $e->getMessage()];
+                continue;
+            }
+            if ($server) {
+                $event = $event->viaEventsApi();
+            }
+            if (isset($indices[$id])) {
+                $first = $indices[$id];
+                $retry = $clocked ? $event->withOccurredAt($events[$first]->occurredAt) : $event;
+                $same = $events[$first]->fingerprint() === $retry->fingerprint();
+                $log[$i] += $same ? ['status' => 'duplicate', 'reason' => 'same event already received']
+                    : ['status' => 'rejected', 'reason' => 'event ID reused with different content'];
+                continue;
+            }
+            $indices[$id] = $i;
+            $events[$i] = $event;
+            $reason = 'no step listens to this event';
+            foreach ($byId as $candidate) {
+                $def = $candidate['definition'];
+                if ($def->triggerEvent === $event->name) {
+                    if (GoalEvaluator::triggers($def, $event)) {
+                        $reason = 'prerequisites, threshold, repeat limit or time window prevented a new outcome';
+                        break;
+                    }
+                    $reason = $def->serverOnly && !$server ? 'requires an authenticated server event' : 'event properties did not match';
+                }
+            }
+            $log[$i] += ['status' => 'ignored', 'reason' => $reason];
+            if ($event->receivedAt > $event->occurredAt) {
+                $log[$i]['delayed_seconds'] = $event->receivedAt - $event->occurredAt;
+            }
+        }
+        $paid = 0;
+        try {
+            $result = GoalEvaluator::evaluateAll($specs, $subject, array_values($events), 250);
+        } catch (EvaluationTooLarge $e) {
+            throw new InvalidGoalDefinition(['journeys' => 'reduce the visit to 250 or fewer outcomes']);
+        }
+        foreach ($result->outcomes as $outcome) {
+            $goal = $byId[$outcome->goalId];
+            $i = $indices[$outcome->eventId];
+            [$payable] = GoalEngine::payability($outcome, $goal['conversion'] ? ['payout' => null] : null, $events[$i]);
+            $log[$i]['status'] = isset($log[$i]['delayed_seconds']) ? 'delayed' : 'reached';
+            $log[$i]['reason'] = isset($log[$i]['delayed_seconds']) ? 'arrived late, evaluated in event time' : 'goal reached';
+            $log[$i]['outcomes'][] = [
+                'step' => $goal['name'], 'goal_id' => $goal['goal_id'], 'version' => $outcome->version,
+                'n' => $outcome->n, 'conversion' => $payable ? 'test-' . $visit['visit_id'] . '-' . (++$paid) : null,
+            ];
+        }
+        return [
+            'visit_id' => $visit['visit_id'], 'test_only' => true, 'events' => $log, 'conversions' => $paid,
+            'passed' => !$result->disabled && $paid === ($visit['expect'] ?? $paid), 'disabled' => $result->disabled,
+        ];
+    }
+
+    private static function suppression(array $visit, array $event): ?string
+    {
+        foreach ([$visit, $event] as $flags) {
+            foreach (['consent' => true, 'admin' => false, 'preview' => false] as $flag => $required) {
+                if (array_key_exists($flag, $flags) && $flags[$flag] !== $required) {
+                    return $flag === 'consent' ? 'opt-out' : $flag;
+                }
+            }
+        }
+        return null;
+    }
+}

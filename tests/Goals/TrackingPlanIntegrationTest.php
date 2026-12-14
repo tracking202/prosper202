@@ -1,0 +1,122 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Goals;
+
+use Api\V3\Controllers\EventsController;
+use Api\V3\Controllers\TrackingPlanController;
+use Api\V3\Exception\ConflictException;
+use Api\V3\Exception\ValidationException;
+use PHPUnit\Framework\TestCase;
+use Prosper202\Goals\GoalEngine;
+
+/** @group integration */
+final class TrackingPlanIntegrationTest extends TestCase
+{
+    use GoalDatabase;
+
+    private static function plan(): array
+    {
+        $events = [
+            ['event_id' => 'tour', 'name' => 'tour', 'occurred_at' => 10, 'received_at' => 15],
+            ['event_id' => 'save', 'name' => 'inquiry', 'source' => 'server', 'occurred_at' => 18, 'saved' => false],
+        ];
+        $rejected = $events;
+        $events[1]['saved'] = true;
+        $events[] = $events[1];
+        $steps = [
+            ['name' => 'Lead', 'after' => ['Visit'], 'conversion' => true, 'trigger' => ['event' => 'inquiry']],
+            ['name' => 'Visit', 'trigger' => ['event' => 'tour']],
+        ];
+        for ($i = 1; $i <= 28; $i++) {
+            $steps[] = ['name' => 'Photo ' . $i, 'trigger' => ['event' => 'photo' . $i], 'sample' => ['index' => $i]];
+        }
+        return ['version' => 1, 'campaign_id' => 7, 'steps' => $steps, 'journeys' => [
+            ['visit_id' => 'bad-form', 'events' => $rejected, 'expect' => 0],
+            ['visit_id' => 'good-form', 'events' => $events, 'expect' => 1],
+            ['visit_id' => 'admin', 'admin' => true, 'events' => $events, 'expect' => 0],
+            ['visit_id' => 'opt-out', 'consent' => false, 'events' => $events, 'expect' => 0],
+            ['visit_id' => 'preview', 'preview' => true, 'events' => $events, 'expect' => 0],
+        ]];
+    }
+
+    public function testThirtyGoalsTwiceWithAnIsolatedTraceAndARealSavedInquiry(): void
+    {
+        $this->campaign(7);
+        $api = new TrackingPlanController(self::$db, 1);
+        $body = ['plan' => self::plan()];
+        $preview = $api->run($body, false)['data'];
+        self::assertTrue($preview['passed'], json_encode($preview['test_visits']));
+        self::assertSame(30, $preview['changes']);
+        self::assertSame(['delayed', 'rejected'], array_column($preview['test_visits'][0]['events'], 'status'));
+        self::assertSame(['delayed', 'reached', 'duplicate'], array_column($preview['test_visits'][1]['events'], 'status'));
+        self::assertSame([0, 1, 0, 0, 0], array_column($preview['test_visits'], 'conversions'));
+        self::assertSame(0, $this->goals->list(1, [], 0, 50)['total']);
+        $approval = ['approval' => $preview['approval']];
+        $saved = $api->run($body + $approval, true)['data'];
+        self::assertSame(30, $saved['changes']);
+        $again = $api->run($body + $approval, true)['data'];
+        self::assertSame(0, $again['changes']);
+        self::assertSame(array_column($saved['steps'], 'goal_id'), array_column($again['steps'], 'goal_id'));
+        self::assertSame(30, $this->goals->list(1, [], 0, 50)['total']);
+        self::assertSame(30, (int) self::$db->query('SELECT COUNT(*) FROM 202_goal_versions')->fetch_row()[0]);
+        foreach (['202_clicks', '202_goal_events', '202_goal_outcomes', '202_conversion_logs'] as $table) {
+            self::assertSame(0, (int) self::$db->query("SELECT COUNT(*) FROM $table")->fetch_row()[0]);
+        }
+        $now = time() + 10;
+        $this->click(765, 7, $now);
+        $events = new EventsController(self::$db, 1, static fn(): int => $now + 2);
+        $events->create(['click_id' => 765, 'events' => [['event_id' => 'tour', 'name' => 'tour', 'occurred_at' => $now]]]);
+        $this->clock = $now + 1;
+        $this->ingest(765, [$this->event('pixel', 'inquiry', $now + 1, [], 50, true)]);
+        self::assertSame(0, $this->clickState(765)['lead']);
+        $inquiry = ['click_id' => 765, 'events' => [['event_id' => 'saved', 'name' => 'inquiry']]];
+        self::assertTrue($events->create($inquiry)['data']['outcomes'][0]['payable']);
+        self::assertSame(['saved'], $events->create($inquiry)['data']['duplicates']);
+        self::assertSame(1, $this->clickState(765)['lead']);
+        $row = self::$db->query("SELECT * FROM 202_goal_events WHERE event_id = 'saved'")->fetch_assoc();
+        self::assertTrue(GoalEngine::eventFromRow($row)->viaApi);
+        self::assertSame([], GoalEngine::eventFromRow($row)->properties);
+        self::assertSame(1, (int) self::$db->query('SELECT COUNT(*) FROM 202_conversion_logs WHERE payable=1')->fetch_row()[0]);
+    }
+
+    public function testNameResumeVersionChangeAndStaleApproval(): void
+    {
+        $this->campaign(7);
+        $api = new TrackingPlanController(self::$db, 1);
+        $body = ['plan' => self::plan()];
+        $draft = $api->run($body, false)['data'];
+        $visit = $this->goal(7, ['name' => 'Visit', 'trigger' => ['event' => 'different']]);
+        try {
+            $api->run($body + ['approval' => $draft['approval']], true);
+            self::fail('stale approval accepted');
+        } catch (ConflictException) {
+            self::assertSame(1, $this->goals->list(1, [], 0, 50)['total']);
+        }
+        $fresh = $api->run($body, false)['data'];
+        $saved = $api->run($body + ['approval' => $fresh['approval']], true)['data'];
+        self::assertSame($visit, $saved['steps'][0]['goal_id']);
+        self::assertSame(2, $saved['steps'][0]['version']);
+        self::assertSame(0, $api->run($body, false)['data']['changes']);
+    }
+
+    public function testNoApplyOnFailedAssertionsOrInvalidDependencies(): void
+    {
+        $this->campaign(7);
+        $api = new TrackingPlanController(self::$db, 1);
+        $body = ['plan' => self::plan()];
+        $body['plan']['journeys'][0]['expect'] = 1;
+        $preview = $api->run($body, false)['data'];
+        self::assertFalse($preview['passed']);
+        try {
+            $api->run($body + ['approval' => $preview['approval']], true);
+            self::fail('applied a failing plan');
+        } catch (ConflictException) {
+            self::assertSame(0, $this->goals->list(1, [], 0, 50)['total']);
+        }
+        $body['plan']['steps'][1]['after'] = ['Lead'];
+        $this->expectException(ValidationException::class);
+        $api->run($body, false);
+    }
+}

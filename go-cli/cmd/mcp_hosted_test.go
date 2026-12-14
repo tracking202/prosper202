@@ -62,6 +62,7 @@ var mcpWriteToolInput = map[string]map[string]interface{}{
 	"rotator_update":           {"name": "S"},
 	"click_filter_update":      {"repeat_window": "6h"},
 	"click_filter_list_add":    {"address": "203.0.113.0/24", "action": "filter"},
+	"goal_plan_apply":          {"plan": map[string]interface{}{"version": 1}, "approval": strings.Repeat("a", 64)},
 	"goal_create":              {"campaign_id": "1", "definition": map[string]interface{}{"name": "G", "trigger": map[string]interface{}{"event": "signup"}}},
 	"goal_update":              {"definition": map[string]interface{}{"name": "G", "trigger": map[string]interface{}{"event": "signup"}}},
 	"api_key_create":           {"scope": "events:write"},

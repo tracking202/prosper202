@@ -468,6 +468,13 @@ var mcpDeferredToolSpecs = []mcpToolSpec{
 		JSON:  map[string]mcpProperty{"definition": goalDefinitionSchema()},
 		Note:  "definition replaces the whole current one: read it with goal_get, change it, send all of it. The same definition again is no new version (version_created: false).",
 		Words: []string{"edit goal", "change a goal", "goal value", "goals"}},
+	{Name: "goal_plan_preview", Command: []string{"goal", "plan", "preview"}, Title: "Test website goals", Kind: mcpRead,
+		Omit: []string{"file"}, Required: []string{"plan"}, JSON: map[string]mcpProperty{"plan": trackingPlanSchema()},
+		Words: []string{"website goals", "tracking plan", "test visit", "funnel steps"}},
+	{Name: "goal_plan_apply", Command: []string{"goal", "plan", "apply"}, Title: "Apply website goals", Kind: mcpUpdate, NotStaged: true,
+		Omit: []string{"file"}, Required: []string{"plan", "approval"}, JSON: map[string]mcpProperty{"plan": trackingPlanSchema()},
+		Note:  "Use the exact plan and approval returned by preview. Requires direct write access. Review term changes first.",
+		Words: []string{"apply tracking plan", "resume website goals"}},
 	{Name: "goal_outcomes", Command: []string{"goal", "outcomes"}, Title: "A goal's outcomes", Kind: mcpRead,
 		Args:  []mcpArg{idArg("id", "Goal id (from goal_list).", true)},
 		Words: []string{"goal outcomes", "who reached a goal", "goal conversions", "goals"}},
@@ -516,9 +523,10 @@ func goalDefinitionSchema() mcpProperty {
 	return object("The goal (documentation/api/22-goals.md). Numbers are JSON numbers, ids integers.", map[string]mcpProperty{
 		"name": {Type: "string", Description: "1-100 characters, unique per owner."},
 		"trigger": object(`{"event": "<name>"} with optional where, or {"install": true}.`, map[string]mcpProperty{
-			"event":   {Type: "string"},
-			"where":   {Type: "array", Description: "Up to 20 conditions, all must hold.", Items: &predicate},
-			"install": {Type: "boolean"},
+			"event":       {Type: "string"},
+			"where":       {Type: "array", Description: "Up to 20 conditions, all must hold.", Items: &predicate},
+			"install":     {Type: "boolean"},
+			"server_only": {Type: "boolean", Description: "Campaign event from the authenticated events API only."},
 		}),
 		"threshold": object(`Default {"count": 1}: the Nth matching event, or {"sum": {"prop": "<prop>", "gte": <amount>}}.`, map[string]mcpProperty{
 			"count": {Type: "integer"},

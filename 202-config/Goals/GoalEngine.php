@@ -2147,7 +2147,7 @@ final class GoalEngine
         );
         $row = [
             $subject->type, $subject->id, $userId, $event->eventId, (string) $event->name,
-            json_encode((object) $event->properties, JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+            json_encode((object) $event->storedProperties(), JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
             $event->revenue === null ? null : json_encode($event->revenue, JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION),
             $event->revenueTrusted ? 1 : 0, $event->transactionId,
             $event->occurredAt, $event->receivedAt, $event->fingerprint(),
@@ -2282,6 +2282,8 @@ final class GoalEngine
             throw new GoalEngineException($e->getMessage(), GoalEngineException::INTEGRITY, [], $e);
         }
 
+        $api = ($props[GoalEvent::API_MARKER] ?? false) === true;
+        unset($props[GoalEvent::API_MARKER]);
         /** @var array<string, string|int|float|bool> $props */
         return new GoalEvent(
             (string) $row['event_id'],
@@ -2297,6 +2299,7 @@ final class GoalEngine
             $matchMethod,
             // A refusal stored with it; no column (before the 1.9.80 upgrade) is none.
             consentWithheld: (string) ($row['consent_withheld'] ?? '0') !== '0',
+            viaApi: $api,
         );
     }
 
