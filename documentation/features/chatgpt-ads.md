@@ -288,7 +288,8 @@ ChatGPT Ads destination that sends only the sales you would pay to get again:
 A sale that does not count goes as the custom event `p202_sale` (OpenAI can
 report it but does not bid on it), or is not sent at all if you pick
 *withhold*. The strategy needs a standard event type as the goal, since OpenAI
-cannot bid on a custom event.
+cannot bid on a custom event. The destination sends these sales after the
+wait. The browser conversion pixel does not also send them.
 
 Turn it on under **Setup › Destinations › ChatGPT Ads**, or:
 
@@ -310,9 +311,12 @@ changes nothing:
   with a verdict (making money, losing, warning, not sure yet) and the spend it
   would take to know. OpenAI does not say which context hint matched, so keep
   one theme of hints to an ad group if you want to know which theme works.
-- **goal_counts**: the goal events Prosper202 sent beside the goal conversions
-  OpenAI reported. They differ by design (OpenAI counts by the date of the ad's
-  click, in its own window); a gap of more than about a quarter is worth a look.
+- **goal_counts** shows the goal events Prosper202 sent for the destination
+  and the goal conversions OpenAI reported. OpenAI counts by the date of the
+  ad's click and uses its own attribution window. Without a campaign filter,
+  a gap of more than about a quarter is worth checking. With `--campaign-id`,
+  OpenAI's count covers that campaign, Prosper202's count still covers the
+  whole destination, and the report gives no delivery-gap warning.
 - **attribution**: last click beside a multi-touch model for each traffic source.
 
 ### Change ad groups from here

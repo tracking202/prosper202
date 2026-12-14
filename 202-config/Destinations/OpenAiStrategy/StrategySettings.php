@@ -185,14 +185,6 @@ final class StrategySettings
         return $s + self::defaults();
     }
 
-    /** Whether the strategy is on (whatever the conversion's time). */
-    public static function isOn(array $settings): bool
-    {
-        $s = $settings['optimize'] ?? null;
-
-        return is_array($s) && ($s['enabled'] ?? false) === true;
-    }
-
     private static function int(mixed $value, string $key, int $min, int $max, string $what): int
     {
         if (!is_int($value) || $value < $min || $value > $max) {

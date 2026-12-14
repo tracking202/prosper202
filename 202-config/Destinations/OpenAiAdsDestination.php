@@ -377,24 +377,16 @@ final class OpenAiAdsDestination implements DestinationType
     }
 
     /**
-     * What the ChatGPT Ads pixel's conversion image sends for a sale of
-     * $campaignId: the event type and custom name, or null for no image.
-     * With the optimization strategy on, never the goal: the server sends
-     * the goal once a sale qualifies, and OpenAI keeps the first event under
-     * an id, so a browser goal sent at the sale would bypass the rules. The
-     * image sends the custom event every sale that does not qualify goes as
-     * (counted once with the server's under the same id), or nothing when
-     * those sales are withheld.
+     * The browser event for a conversion. When the strategy applies, only the
+     * server queue can report it after checking refunds and qualification.
      *
      * @param array<string, mixed> $settings
      * @return array{type: string, custom_event_name?: string}|null
      */
-    public static function pixelEvent(array $settings, int $campaignId): ?array
+    public static function pixelEvent(array $settings, int $campaignId, ?int $convTime): ?array
     {
-        if (StrategySettings::isOn($settings)) {
-            $others = is_array($settings['optimize'] ?? null) ? ($settings['optimize']['others'] ?? 'custom') : 'custom';
-
-            return $others === 'withhold' ? null : ['type' => 'custom', 'custom_event_name' => StrategySettings::OTHER_EVENT];
+        if ($convTime !== null && StrategySettings::inForce($settings, $convTime) !== null) {
+            return null;
         }
         $type = self::eventType($settings, $campaignId);
         if (!isset(self::EVENT_TYPES[$type])) {

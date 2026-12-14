@@ -11,6 +11,7 @@ use Prosper202\Attribution\WebhookGuard;
 use Prosper202\Attribution\WebhookSender;
 use Prosper202\Conversion\Ledger\MatchMethod;
 use Prosper202\Conversion\MysqlConversionRepository;
+use Prosper202\Conversion\TrafficSourcePixels;
 use Prosper202\Database\Connection;
 use Prosper202\Destinations\DestinationForm;
 use Prosper202\Destinations\DestinationInputException;
@@ -108,6 +109,14 @@ final class OpenAiStrategyIntegrationTest extends TestCase
         return self::$db->query("SELECT conv_id, status, last_error FROM 202_destination_deliveries WHERE destination_id = $destinationId AND kind = 'conversion' ORDER BY conv_id")->fetch_all(MYSQLI_ASSOC);
     }
 
+    private function pixel(int $convId, int $click, string $tx, string $payout, string $pixelId = 'px_4821'): ?string
+    {
+        $conn = new Connection(self::$db);
+        $tokens = TrafficSourcePixels::withConversionEventId($conn, ['payout' => $payout], 1, $click, $convId, $tx);
+
+        return TrafficSourcePixels::chatGptAdsEvent($conn, 70, $pixelId, $tokens, 'USD');
+    }
+
     public function testASaleWaitsOutTheHoldThenGoesAsTheGoalOrAsTheCustomEventWhenARuleExcludesIt(): void
     {
         $store = $this->store();
@@ -116,9 +125,16 @@ final class OpenAiStrategyIntegrationTest extends TestCase
         $repeat = $this->sale(101, 'ORD-2', '40.00', 9);
         $small = $this->sale(102, 'ORD-3', '5.00', 10);
         $refunded = $this->sale(103, 'ORD-4', '40.00', null);
-        $this->click(104, 31);
-        (new MysqlConversionRepository(new Connection(self::$db)))->record(1, [
+        $fullyRefunded = $this->sale(104, 'ORD-5', '40.00', null);
+        foreach ([[$first, 100, 'ORD-1'], [$refunded, 103, 'ORD-4'], [$fullyRefunded, 104, 'ORD-5']] as [$convId, $click, $tx]) {
+            self::assertNull($this->pixel($convId, $click, $tx, '40.00'), 'strategy sales never emit a browser conversion image');
+        }
+        $repo = new MysqlConversionRepository(new Connection(self::$db));
+        $repo->record(1, [
             'click_id' => 103, 'payout' => '-30.00', 'transaction_id' => 'ORD-4', 'source' => 'api',
+        ], MatchMethod::CLICK_ID);
+        $repo->record(1, [
+            'click_id' => 104, 'payout' => '-40.00', 'transaction_id' => 'ORD-5', 'source' => 'api',
         ], MatchMethod::CLICK_ID);
         $queue = $this->queue($store);
 
@@ -142,7 +158,35 @@ final class OpenAiStrategyIntegrationTest extends TestCase
         self::assertSame(['custom', 'p202_sale', 4000], $byId['ORD-2'], 'the same customer again is not');
         self::assertSame(['custom', 'p202_sale', 500], $byId['ORD-3'], 'below the minimum');
         self::assertSame(['custom', 'p202_sale', 1000], $byId['ORD-4'], 'refunded 75% during the wait, sent at what is left');
-        self::assertCount(4, array_unique([$first, $repeat, $small, $refunded]));
+        self::assertArrayNotHasKey('ORD-5', $byId, 'a full refund never goes to ChatGPT Ads');
+        self::assertCount(5, array_unique([$first, $repeat, $small, $refunded, $fullyRefunded]));
+    }
+
+    public function testPixelsStillSendWhenNoStrategyAppliesToTheConversion(): void
+    {
+        $store = $this->store();
+        $dest = $this->destination($store, null);
+        $early = $this->sale(100, 'BEFORE', '40.00', null);
+        $before = $this->pixel($early, 100, 'BEFORE', '40.00');
+        self::assertStringContainsString('event=order_created&amp;event_id=BEFORE', (string) $before);
+        self::assertStringContainsString('data%5Bamount%5D=4000', (string) $before);
+
+        $store->setStrategy(1, $dest, ['enabled' => true, 'others' => 'withhold'], time() + 1);
+        self::assertSame($before, $this->pixel($early, 100, 'BEFORE', '40.00'), 'a conversion made before the strategy keeps its pixel');
+        $managed = $this->sale(101, 'MANAGED', '40.00', null);
+        self::fixture('UPDATE 202_conversion_logs SET conv_time = conv_time + 60 WHERE conv_id = ' . $managed);
+        self::assertNull($this->pixel($managed, 101, 'MANAGED', '40.00'));
+        self::assertStringContainsString('pid=px_other&amp;event=order_created', (string) $this->pixel($managed, 101, 'MANAGED', '40.00', 'px_other'));
+
+        $store->setStrategy(1, $dest, ['enabled' => false], time() + 120);
+        self::assertStringContainsString('event=order_created&amp;event_id=MANAGED', (string) $this->pixel($managed, 101, 'MANAGED', '40.00'));
+
+        $this->campaign(32, null);
+        $settings = $store->get(1, $dest)['settings'];
+        $settings['campaign_ids'] = [32];
+        $settings['optimize'] = ['enabled' => true];
+        $store->update(1, $dest, ['settings' => $settings], time());
+        self::assertStringContainsString('event=order_created&amp;event_id=MANAGED', (string) $this->pixel($managed, 101, 'MANAGED', '40.00'), 'the destination excludes the conversion campaign');
     }
 
     public function testASaleInAnotherCurrencyIsNotComparedWithTheMinimums(): void
@@ -209,6 +253,45 @@ final class OpenAiStrategyIntegrationTest extends TestCase
         self::assertSame([2, 2, 28, null], [$target['events'], $target['customers'], $target['needed'], $target['suggested']], 'fewer than 30 goal events: how many more, and no target: ' . json_encode($target));
 
         self::assertNull((new StrategyRead(new Connection(self::$db), $store, $this->queue($store)))->read(2, $dest, ['preview'], null, null, 30, time()), 'another account\'s destination reads as none');
+    }
+
+    public function testCampaignGoalCountsDoNotReportADestinationDeliveryDeficit(): void
+    {
+        $store = $this->store();
+        $destination = $this->destination($store, null);
+        $now = time();
+        $hour = intdiv($now - 2 * 86400, 3600) * 3600;
+        $day = gmdate('Y-m-d', $hour);
+        foreach (['a' => 1, 'b' => 9] as $campaign => $conversions) {
+            self::fixture("INSERT INTO 202_spend_ledger SET user_id=1, platform='openai_ads', account_ref='acct_1',
+                campaign_ref='cmpn_$campaign', ad_group_ref='adgrp_$campaign', ad_ref='ad_$campaign', hour_start=$hour,
+                spend=120, impressions=900, platform_clicks=30, currency='USD', created_at=1, updated_at=1");
+            self::fixture("INSERT INTO 202_ad_platform_conversions SET user_id=1, platform='openai_ads', account_ref='acct_1',
+                ad_ref='ad_$campaign', day='$day', timezone='UTC', conversions=$conversions, updated_at=$now");
+        }
+        for ($convId = 1000; $convId < 1010; $convId++) {
+            self::fixture("INSERT INTO 202_destination_deliveries SET user_id=1, destination_id=$destination, conv_id=$convId,
+                kind='conversion', status='sent', summary='{}', next_attempt_at=$now, sent_at=$now, created_at=$now");
+        }
+
+        $strategy = new StrategyRead(new Connection(self::$db), $store, $this->queue($store));
+        $deficit = 'OpenAI reports fewer goal conversions than Prosper202 sent';
+        $all = $strategy->read(1, $destination, ['goal_counts'], null, null, 30, $now)['goal_counts'];
+        self::assertSame([10, 10], [$all['goal_sent'], $all['openai_goal_conversions']]);
+        self::assertStringNotContainsString($deficit, implode(' ', $all['notes']));
+
+        $campaign = $strategy->read(1, $destination, ['goal_counts'], null, 'cmpn_a', 30, $now)['goal_counts'];
+        self::assertSame([10, 1], [$campaign['goal_sent'], $campaign['openai_goal_conversions']]);
+        $notes = implode(' ', $campaign['notes']);
+        self::assertStringNotContainsString($deficit, $notes);
+        self::assertStringContainsString('the whole destination', $notes);
+        self::assertStringContainsString('selected campaign', $notes);
+
+        self::fixture("UPDATE 202_ad_platform_conversions SET conversions=1 WHERE user_id=1 AND platform='openai_ads' AND ad_ref='ad_b'");
+        $all = $strategy->read(1, $destination, ['goal_counts'], null, null, 30, $now)['goal_counts'];
+        self::assertSame([10, 2], [$all['goal_sent'], $all['openai_goal_conversions']]);
+        self::assertStringContainsString($deficit, implode(' ', $all['notes']));
+        self::assertSame([], $this->bodies);
     }
 
     public function testThirtyGoalEventsMeasureATargetBelowTheirProfit(): void

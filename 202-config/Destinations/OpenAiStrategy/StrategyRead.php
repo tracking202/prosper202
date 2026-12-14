@@ -76,7 +76,9 @@ final class StrategyRead
             }
         }
         if (in_array('goal_counts', $parts, true)) {
-            $out['goal_counts'] = $this->goalCounts($userId, $destinationId, $from, $now, (int) $themes['totals']['goal_events']);
+            $out['goal_counts'] = $this->goalCounts(
+                $userId, $destinationId, $from, $now, (int) $themes['totals']['goal_events'], $campaignRef !== null
+            );
         }
         if (in_array('attribution', $parts, true)) {
             $out['attribution'] = (new SideBySide($this->conn))->read($userId, $from, $now);
@@ -104,14 +106,13 @@ final class StrategyRead
     }
 
     /**
-     * Goal events Prosper202 sent in the window beside the goal conversions
-     * OpenAI reported for the account's ads. They differ by design (OpenAI
-     * credits by its own attribution window and the date of the ad's click),
-     * so a large gap is the signal, not a small one.
+     * Goal events Prosper202 sent to this destination in the window beside
+     * the goal conversions OpenAI reported. A campaign filter applies only
+     * to OpenAI's count, so those two scopes cannot show a delivery gap.
      *
      * @return array<string, mixed>
      */
-    private function goalCounts(int $userId, int $destinationId, int $from, int $to, int $openAi): array
+    private function goalCounts(int $userId, int $destinationId, int $from, int $to, int $openAi, bool $campaignFiltered): array
     {
         $stmt = $this->conn->prepareRead("SELECT summary FROM 202_destination_deliveries WHERE user_id = ? AND destination_id = ? AND kind = ?"
             . " AND status = 'sent' AND sent_at >= ? AND sent_at <= ? ORDER BY delivery_id DESC LIMIT " . (self::DELIVERY_CAP + 1));
@@ -135,11 +136,15 @@ final class StrategyRead
             }
         }
         $notes = [];
-        if ($openAi > 0 || $goal > 0) {
-            $notes[] = 'OpenAI counts a conversion on the day of the ad\'s click and within its own attribution window, so its count and Prosper202\'s rarely match exactly; a gap of more than about a quarter is worth a look.';
-        }
-        if ($goal > 0 && $openAi < $goal * 0.75) {
-            $notes[] = 'OpenAI reports fewer goal conversions than Prosper202 sent. Check the destination\'s test event and that clicks carry the oppref OpenAI adds.';
+        if ($campaignFiltered) {
+            $notes[] = 'OpenAI reports goal conversions for the selected campaign. Prosper202 counts sends for the whole destination, so these counts cannot be used to check for a delivery gap.';
+        } else {
+            if ($openAi > 0 || $goal > 0) {
+                $notes[] = 'OpenAI counts a conversion on the day of the ad\'s click and within its own attribution window, so its count and Prosper202\'s rarely match exactly; a gap of more than about a quarter is worth a look.';
+            }
+            if ($goal > 0 && $openAi < $goal * 0.75) {
+                $notes[] = 'OpenAI reports fewer goal conversions than Prosper202 sent. Check the destination\'s test event and that clicks carry the oppref OpenAI adds.';
+            }
         }
         if ($capped) {
             $notes[] = 'Only the newest ' . self::DELIVERY_CAP . ' sends were read.';
