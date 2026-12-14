@@ -7,8 +7,9 @@ namespace Prosper202\Destinations\OpenAiStrategy;
 use Prosper202\Conversion\Ledger\RowCurrency;
 use Prosper202\Database\Connection;
 use Prosper202\Report\Waste\WasteModel;
+use Prosper202\Report\Waste\WasteScorer;
 use Prosper202\Spend\LedgerCost;
-use Prosper202\Statistics\GammaPoisson;
+use Prosper202\Statistics\RatePrior;
 
 /**
  * ChatGPT Ads results by ad group, for an account that keeps one theme of
@@ -21,12 +22,14 @@ use Prosper202\Statistics\GammaPoisson;
  * Each ad group's cost per goal event is shown pooled toward its campaign,
  * and the campaign's toward the account: one prior goal event at the
  * parent's cost, so an ad group with little spend reads near its campaign
- * rather than at 0 or at one lucky sale. Verdicts against breakeven rest on
- * the ad group's own figures only, as the Waste report's do (WasteModel):
- * losing at 90% sure its cost per goal event is above breakeven, making
- * money at 90% sure it is under breakeven by WasteModel::BID_MARGIN with at
- * least two goal events, and a warning once it has spent WARN_TIMES
- * breakeven with no goal event. No early winners.
+ * rather than at 0 or at one lucky sale. Verdicts against breakeven read
+ * each ad group as the Waste report reads its rows (WasteScorer): by a
+ * RatePrior fitted to the other ad groups' goal events per unit of spend,
+ * leaving out the ad group's own fold, so no ad group vouches for itself.
+ * Losing at 90% sure, at the prior's envelope, that its cost per goal event
+ * is above breakeven; making money at 90% sure it is under breakeven by
+ * WasteModel::WINNER_MARGIN with at least two goal events; a warning once
+ * it has spent WARN_TIMES breakeven with no goal event. No early winners.
  */
 final class AdGroupThemes
 {
@@ -82,9 +85,11 @@ final class AdGroupThemes
             $campaignCost[$ref] = self::pooled($c['goal'], $c['spend'], $accountCost);
         }
         $b = $breakeven === null ? null : (float) $breakeven;
+        $priors = $b !== null && $b > 0 ? self::priors($groups, $account, $b) : null;
         $rows = [];
         foreach ($groups as $g) {
-            $rows[] = $this->judged($g, $campaignCost[$g['campaign_ref']] ?? $accountCost, $b);
+            $prior = $priors === null ? null : $priors[self::fold($g)];
+            $rows[] = $this->judged($g, $campaignCost[$g['campaign_ref']] ?? $accountCost, $b, $prior);
         }
         usort($rows, static fn (array $x, array $y): int => [$y['spend'], $x['ad_group_ref']] <=> [$x['spend'], $y['ad_group_ref']]);
         $shown = array_slice($rows, 0, self::LIMIT);
@@ -225,14 +230,58 @@ final class AdGroupThemes
             return $goal > 0 ? $spend / $goal : null;
         }
 
-        return GammaPoisson::shrunkCost((float) $goal, $spend, 1.0, $parentCost);
+        if (!is_finite($spend) || $spend < 0.0 || !is_finite($parentCost) || $parentCost < 0.0) {
+            throw new \InvalidArgumentException("Spend and the parent's cost must be finite and not negative; got $spend, $parentCost");
+        }
+
+        return ($parentCost + $spend) / (1.0 + $goal);
+    }
+
+    /**
+     * How goal events per unit of spend vary across the ad groups, one fit
+     * for each fold that leaves that fold's ad groups out (WasteScorer's
+     * folds), centred as WasteModel::fallbackRate() centres the Waste
+     * report's: the account's rate with half a goal event, or breakeven's
+     * before any spend.
+     *
+     * @param array<string, array<string, mixed>> $groups
+     * @param array{spend: float, goal: int} $account
+     * @return list<RatePrior> indexed by fold
+     */
+    private static function priors(array $groups, array $account, float $breakeven): array
+    {
+        $byFold = array_fill(0, WasteScorer::FOLDS, []);
+        foreach ($groups as $g) {
+            if ($g['spend'] > 0.0) {
+                $byFold[self::fold($g)][] = [(float) $g['goal'], (float) $g['spend']];
+            }
+        }
+        $centre = $account['spend'] > 0.0 ? ($account['goal'] + 0.5) / $account['spend'] : 1.0 / $breakeven;
+        $priors = [];
+        for ($k = 0; $k < WasteScorer::FOLDS; $k++) {
+            $others = [];
+            foreach ($byFold as $j => $pairs) {
+                if ($j !== $k) {
+                    array_push($others, ...$pairs);
+                }
+            }
+            $priors[] = RatePrior::fit($others, $centre);
+        }
+
+        return $priors;
+    }
+
+    /** @param array<string, mixed> $g */
+    private static function fold(array $g): int
+    {
+        return crc32(serialize([$g['campaign_ref'], $g['ad_group_ref']])) % WasteScorer::FOLDS;
     }
 
     /**
      * @param array<string, mixed> $g
      * @return array<string, mixed>
      */
-    private function judged(array $g, ?float $parentCost, ?float $breakeven): array
+    private function judged(array $g, ?float $parentCost, ?float $breakeven, ?RatePrior $prior): array
     {
         $spend = $g['spend'];
         $goal = $g['goal'];
@@ -256,22 +305,22 @@ final class AdGroupThemes
             'sure_pct' => null,
             'spend_to_know' => null,
         ];
-        if ($breakeven === null || !($breakeven > 0)) {
+        if ($breakeven === null || !($breakeven > 0) || $prior === null) {
             return $row;
         }
-        $over = GammaPoisson::chanceCostAbove((float) $goal, $spend, $breakeven, WasteModel::PRIOR_CONVERSIONS, 0.0);
-        $under = 1.0 - GammaPoisson::chanceCostAbove((float) $goal, $spend, $breakeven / WasteModel::BID_MARGIN, WasteModel::PRIOR_CONVERSIONS, $breakeven);
+        $over = $spend > 0.0 ? $prior->overTarget((float) $goal, $spend, $breakeven)[2] : 0.0;
+        $under = $spend > 0.0 ? 1.0 - $prior->chanceRateBelow((float) $goal, $spend, WasteModel::WINNER_MARGIN / $breakeven) : 0.0;
         if ($over >= self::SURE) {
             $row['verdict'] = 'losing';
-            $row['sure_pct'] = (int) floor($over * 100);
+            $row['sure_pct'] = (int) min(99, floor($over * 100));
         } elseif ($goal >= 2 && $under >= self::SURE) {
             $row['verdict'] = 'making_money';
-            $row['sure_pct'] = (int) floor($under * 100);
+            $row['sure_pct'] = (int) min(99, floor($under * 100));
         } elseif ($goal === 0 && $spend >= self::WARN_TIMES * $breakeven) {
             $row['verdict'] = 'warning';
         } else {
             $row['verdict'] = 'not_sure_yet';
-            $row['spend_to_know'] = self::money(max(0.0, GammaPoisson::spendToBeSure((float) $goal, $breakeven, WasteModel::PRIOR_CONVERSIONS, 0.0, self::SURE) - $spend));
+            $row['spend_to_know'] = self::money(max(0.0, ceil($prior->exposureToBeSure((float) $goal, $breakeven, self::SURE) * 100.0) / 100.0 - $spend));
         }
 
         return $row;

@@ -18,6 +18,7 @@ use Prosper202\Destinations\DestinationInputException;
 use Prosper202\Destinations\DestinationQueue;
 use Prosper202\Destinations\DestinationStore;
 use Prosper202\Destinations\OpenAiAdsDestination;
+use Prosper202\Destinations\OpenAiStrategy\AdGroupThemes;
 use Prosper202\Destinations\OpenAiStrategy\StrategyRead;
 use Tests\Apps\Android\AndroidDatabase;
 
@@ -292,6 +293,66 @@ final class OpenAiStrategyIntegrationTest extends TestCase
         self::assertSame([10, 2], [$all['goal_sent'], $all['openai_goal_conversions']]);
         self::assertStringContainsString($deficit, implode(' ', $all['notes']));
         self::assertSame([], $this->bodies);
+    }
+
+    public function testAdGroupVerdictsReadEachAdGroupByThePriorOfTheOthers(): void
+    {
+        $now = time();
+        $hour = intdiv($now - 2 * 86400, 3600) * 3600;
+        $day = gmdate('Y-m-d', $hour);
+        // Twelve ad groups near breakeven, and four that stand out from them.
+        $groups = [];
+        for ($i = 0; $i < 12; $i++) {
+            $groups['typical_' . $i] = [400, 8 + $i];
+        }
+        $groups += ['loser' => [2000, 5], 'winner' => [2000, 200], 'small' => [20, 0], 'nothing_yet' => [130, 0]];
+        foreach ($groups as $name => [$spend, $goal]) {
+            self::fixture("INSERT INTO 202_spend_ledger SET user_id=1, platform='openai_ads', account_ref='acct_1',
+                campaign_ref='cmpn_1', ad_group_ref='adgrp_$name', ad_ref='ad_$name', hour_start=$hour,
+                spend=$spend, impressions=900, platform_clicks=30, currency='USD', created_at=1, updated_at=1");
+            self::fixture("INSERT INTO 202_ad_platform_conversions SET user_id=1, platform='openai_ads', account_ref='acct_1',
+                ad_ref='ad_$name', day='$day', timezone='UTC', conversions=$goal, updated_at=$now");
+        }
+
+        $read = fn (): array => self::byAdGroup((new AdGroupThemes(new Connection(self::$db)))->read(1, $now - 30 * 86400, $now, null, '40.00'));
+        $rows = $read();
+        self::assertCount(16, $rows);
+        self::assertSame(['losing', 'making_money', 'losing'], [$rows['loser']['verdict'], $rows['winner']['verdict'], $rows['nothing_yet']['verdict']], json_encode($rows));
+        foreach ($rows as $name => $row) {
+            self::assertContains($row['verdict'], ['losing', 'making_money', 'warning', 'not_sure_yet'], $name);
+            self::assertSame($row['verdict'] === 'not_sure_yet', $row['spend_to_know'] !== null, $name);
+            self::assertSame(in_array($row['verdict'], ['losing', 'making_money'], true), $row['sure_pct'] !== null, $name);
+            if ($row['sure_pct'] !== null) {
+                self::assertGreaterThanOrEqual(90, $row['sure_pct'], $name);
+                self::assertLessThanOrEqual(99, $row['sure_pct'], $name);
+            }
+        }
+        self::assertSame('not_sure_yet', $rows['small']['verdict']);
+        $toKnow = (float) $rows['small']['spend_to_know'];
+        self::assertGreaterThan(0.0, $toKnow);
+
+        // The prior that judges an ad group leaves its own figures out, so
+        // more spend with no goal event makes it losing exactly where
+        // spend_to_know said: a dollar short it has only passed three times
+        // breakeven (a warning), a dollar over it is losing.
+        foreach ([[$toKnow - 1.0, 'warning'], [$toKnow + 1.0, 'losing']] as [$more, $verdict]) {
+            self::fixture('UPDATE 202_spend_ledger SET spend=' . (20.0 + $more) . " WHERE user_id=1 AND ad_ref='ad_small'");
+            self::assertSame($verdict, $read()['small']['verdict'], "spend_to_know $toKnow, $more more");
+        }
+    }
+
+    /**
+     * @param array<string, mixed> $read
+     * @return array<string, array<string, mixed>>
+     */
+    private static function byAdGroup(array $read): array
+    {
+        $out = [];
+        foreach ($read['ad_groups'] as $row) {
+            $out[substr($row['ad_group_ref'], 6)] = $row;
+        }
+
+        return $out;
     }
 
     public function testThirtyGoalEventsMeasureATargetBelowTheirProfit(): void
