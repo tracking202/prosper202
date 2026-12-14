@@ -483,9 +483,11 @@ type (`event_types`).
 When several destinations in your account use the same pixel, an active
 optimization strategy takes over deliveries for sales in its campaign and
 click scope. If more than one strategy applies, the longest wait wins.
-Destinations with equal waits use the oldest destination's strategy. The
-delivery log shows which destination decides whether the sale goes to
-ChatGPT Ads.
+Destinations with equal waits use the oldest destination's strategy.
+While that destination is waiting, deliveries can follow a change to the
+applicable strategy. Once it decides the sale, another destination using
+the same pixel won't send it as a separate goal. The delivery log shows
+which destination made the decision.
 
 What OpenAI does not take, and what that means here:
 
