@@ -132,7 +132,7 @@ final class AdCampaignsController
      *
      * @param array<string, mixed> $payload
      */
-    public function setTarget(int $connectionId, string $adGroupId, array $payload, bool $dryRun): array
+    public function setTarget(int $connectionId, string $adGroupId, array $payload, bool $dryRun, ?int $checkedTargetMicros = null): array
     {
         PayloadKeys::refuseUnknown($payload, ['target', 'switch_strategy'], 'a target');
         $switch = $payload['switch_strategy'] ?? false;
@@ -143,7 +143,9 @@ final class AdCampaignsController
             throw new ValidationException('Validation failed', ['target' => 'Required: the target cost per conversion as text, such as "42.50".']);
         }
 
-        return ['data' => $this->answering(fn (): ?array => $this->campaigns->setTarget($this->userId, $connectionId, $adGroupId, is_string($payload['target']) ? $payload['target'] : '', $switch, $dryRun)) ?? throw self::notFound($connectionId)];
+        return ['data' => $this->answering(fn (): ?array => $this->campaigns->setTarget(
+            $this->userId, $connectionId, $adGroupId, is_string($payload['target']) ? $payload['target'] : '', $switch, $dryRun, $checkedTargetMicros
+        )) ?? throw self::notFound($connectionId)];
     }
 
     /**
@@ -181,6 +183,18 @@ final class AdCampaignsController
         ];
 
         return ['data' => $this->answering(fn (): ?array => $this->campaigns->createAdGroup($this->userId, $connectionId, $campaignId, $spec, $dryRun)) ?? throw self::notFound($connectionId)];
+    }
+
+    /** @param array{change_id: string, preview: array<string, mixed>|null} $approval */
+    public function applyAdGroupPreview(int $connectionId, string $campaignId, array $approval): array
+    {
+        return ['data' => $this->answering(fn (): ?array => $this->campaigns->applyAdGroupPreview(
+            $this->userId,
+            $connectionId,
+            $campaignId,
+            $approval['preview'],
+            $approval['change_id']
+        )) ?? throw self::notFound($connectionId)];
     }
 
     /** @param array<string, mixed> $params */

@@ -12525,12 +12525,18 @@ paths:
         `target`. Its tracking template is `template`, else the like ad
         group's, else the generic ChatGPT Ads template, with
         `p202_theme=<theme>` set so the landing page can tell the themes
-        apart. The request carries an idempotency key made from its
-        contents, so the same create sent again is not made twice while
-        OpenAI remembers it.
+        apart. A staged create requires a readable preview and applies its
+        saved settings. Reapplying that proposal uses the same body and
+        idempotency key. A direct create reuses its key for the same input
+        while OpenAI retains it. If a response is uncertain, reconcile
+        against the campaign's ad groups before another create. An answer
+        with a created ID also reports whether the returned settings could
+        be verified. `verified: false` includes `unverified_fields` and the
+        created ID to inspect.
       operationId: createAdConnectionAdGroup
       parameters:
         - {name: dry_run, in: query, required: false, schema: {type: string, enum: ["1"]}, description: "Read the object and answer what would change; nothing is sent"}
+        - {name: staged, in: query, required: false, schema: {type: string, enum: ["1"]}, description: "Save a preview and propose it for approval"}
       requestBody:
         required: true
         content:
@@ -33141,10 +33147,22 @@ components:
       properties:
         dry_run: {type: boolean}
         unchanged: {type: boolean, description: Nothing needed changing, so nothing was sent}
-        action: {type: string, enum: [pause, activate, set-template, attach-event-settings]}
+        action: {type: string, enum: [pause, activate, set-template, attach-event-settings, set-hints, set-target, create-ad-group]}
         level: {type: string, enum: [campaigns, ad-groups, ads]}
         record:
           $ref: "#/components/schemas/AdPlatformObject"
+        id: {type: string, description: OpenAI's ID for a created ad group}
+        created: {type: boolean, description: OpenAI returned an ID for the new ad group}
+        verified: {type: boolean, description: The returned settings match the create request}
+        unverified_fields:
+          type: array
+          items: {type: string}
+          description: The created ad group's settings that differed or could not be verified
+        warning: {type: string, description: What to check before activating an unverified ad group}
+        create:
+          type: object
+          additionalProperties: true
+          description: The concrete create request shown in an ad group preview
         change:
           type: object
           description: With dry_run, each field that would change, from and to

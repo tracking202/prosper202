@@ -33,6 +33,40 @@ final class RouteToolTest extends TestCase
         self::assertSame(['ad_campaign_activate', 12345678901], [$named['tool'], $named['args']['connection_id']]);
     }
 
+    public function testAnAdGroupTargetIsCheckedAsAnExactBid(): void
+    {
+        $policy = Policy::starting('USD');
+        $path = '/ad-connections/4/ad-groups/adgrp_7/target';
+        $call = RouteTool::of('POST', $path, 'ad-connections', $policy, ['target' => '42.500001']);
+        self::assertSame(Policy::AD_GROUP_TARGET_TOOL, $call['tool']);
+        self::assertSame(['connection_id' => 4, 'level' => 'ad-groups', 'object_id' => 'adgrp_7', 'target_micros' => 42500001], $call['args']);
+        self::assertSame('bid', $policy['tools'][$call['tool']]['kind']);
+
+        $unreadable = RouteTool::of('POST', $path, 'ad-connections', $policy, ['target' => 42]);
+        self::assertSame(Policy::AD_GROUP_TARGET_TOOL, $unreadable['tool']);
+        self::assertArrayNotHasKey('target_micros', $unreadable['args']);
+    }
+
+    public function testOnlyActiveAdGroupCreationRunsThroughTheActivationPolicy(): void
+    {
+        $policy = Policy::starting('USD');
+        $path = '/ad-connections/4/campaigns/cmpn_7/ad-groups';
+        foreach ([[], ['status' => 'paused']] as $body) {
+            self::assertSame(Policy::SETUP_TOOL, RouteTool::of('POST', $path, 'ad-connections', $policy, $body)['tool']);
+        }
+        $active = RouteTool::of('POST', $path, 'ad-connections', $policy, ['status' => 'active']);
+        self::assertSame('ad_group_activate', $active['tool']);
+        self::assertSame(['connection_id' => 4, 'level' => 'campaigns', 'object_id' => 'cmpn_7'], $active['args']);
+        self::assertTrue(RouteTool::isActiveAdGroupCreate($active));
+        $approved = RouteTool::of('POST', $path, 'ad-connections', $policy, ['status' => 'paused'], ['create' => ['status' => 'active']]);
+        self::assertSame($active, $approved);
+        $paused = RouteTool::of('POST', $path, 'ad-connections', $policy, ['status' => 'active'], ['create' => ['status' => 'paused']]);
+        self::assertSame(Policy::SETUP_TOOL, $paused['tool']);
+        foreach ([[['status' => 'Active'], null], [['status' => true], null], [[], ['create' => []]], [[], []]] as [$body, $preview]) {
+            self::assertSame($active, RouteTool::of('POST', $path, 'ad-connections', $policy, $body, $preview), json_encode([$body, $preview]));
+        }
+    }
+
     public function testAWriteThatRemovesIsCheckedAsADeleteHoweverItIsSent(): void
     {
         $policy = Policy::starting('USD');
