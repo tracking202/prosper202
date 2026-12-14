@@ -38,6 +38,9 @@ final class OpenAiStrategyIntegrationTest extends TestCase
 
     /** @var list<array<string, mixed>> */
     private array $bodies = [];
+    /** @var list<int> fake transport statuses for successive requests */
+    private array $responseStatuses = [];
+    private ?\Closure $duringLookup = null;
 
     protected function setUp(): void
     {
@@ -60,15 +63,24 @@ final class OpenAiStrategyIntegrationTest extends TestCase
         $this->campaign(31, null);
         self::fixture("INSERT INTO 202_site_urls SET site_url_id=11, site_domain_id=1, site_url_address='https://shop.example.com/spring'");
         $this->bodies = [];
+        $this->responseStatuses = [];
+        $this->duringLookup = null;
     }
 
     private function store(): DestinationStore
     {
-        $guard = new WebhookGuard(static fn (string $host): array => ['203.0.113.10'], '203.0.113.0/24');
+        $guard = new WebhookGuard(function (string $host): array {
+            $duringLookup = $this->duringLookup;
+            $this->duringLookup = null;
+            $duringLookup?->__invoke();
+
+            return ['203.0.113.10'];
+        }, '203.0.113.0/24');
         $transport = function (array $options): array {
             $this->bodies[] = json_decode((string) $options[CURLOPT_POSTFIELDS], true);
 
-            return ['status' => 200, 'error' => null, 'primary_ip' => '203.0.113.10', 'location' => null, 'body' => '{}'];
+            return ['status' => array_shift($this->responseStatuses) ?? 200, 'error' => null,
+                'primary_ip' => '203.0.113.10', 'location' => null, 'body' => '{}'];
         };
 
         return new DestinationStore(new Connection(self::$db), [OpenAiAdsDestination::TYPE => new OpenAiAdsDestination(new WebhookSender($guard, $transport))]);
@@ -79,10 +91,14 @@ final class OpenAiStrategyIntegrationTest extends TestCase
         return new DestinationQueue(new Connection(self::$db), $store, static fn (string $ip): bool => false);
     }
 
-    /** @param array<string, mixed> $optimize */
-    private function destination(DestinationStore $store, ?array $optimize): int
+    /**
+     * @param array<string, mixed>|null $optimize
+     * @param array<string, mixed> $settings
+     */
+    private function destination(DestinationStore $store, ?array $optimize, array $settings = []): int
     {
-        $id = (int) $store->create(1, OpenAiAdsDestination::TYPE, 'ChatGPT Ads', ['pixel_id' => 'px_4821', 'scope' => 'all', 'event_type' => 'order_created'], ['conversions_api_key' => 'oai-capi-Key_0123456789abcdef'], time())['destination_id'];
+        $settings += ['pixel_id' => 'px_4821', 'scope' => 'all', 'event_type' => 'order_created'];
+        $id = (int) $store->create(1, OpenAiAdsDestination::TYPE, 'ChatGPT Ads', $settings, ['conversions_api_key' => 'oai-capi-Key_0123456789abcdef'], time())['destination_id'];
         if ($optimize !== null) {
             $store->setStrategy(1, $id, $optimize, time() - 60);
         }
@@ -90,9 +106,9 @@ final class OpenAiStrategyIntegrationTest extends TestCase
         return $id;
     }
 
-    private function sale(int $click, string $tx, string $payout, ?int $customer): int
+    private function sale(int $click, string $tx, string $payout, ?int $customer, int $campaignId = 31): int
     {
-        $this->click($click, 31);
+        $this->click($click, $campaignId);
         self::fixture("INSERT INTO 202_clicks_site SET click_id=$click, click_landing_site_url_id=11");
         $convId = (int) (new MysqlConversionRepository(new Connection(self::$db)))->record(1, [
             'click_id' => $click, 'payout' => $payout, 'transaction_id' => $tx, 'source' => 'api',
@@ -243,11 +259,190 @@ final class OpenAiStrategyIntegrationTest extends TestCase
         self::assertNull(TrafficSourcePixels::chatGptAdsEvent($conn, 70, 'px_4821', ['oppref' => 'opp-1'] + $tokens, 'USD'));
     }
 
+    /** @dataProvider creationOrders */
+    public function testOnlyTheStrategyCanSendAnOverlappingSaleOnTheSharedPixel(bool $managedFirst): void
+    {
+        $store = $this->store();
+        $strategy = ['enabled' => true, 'hold_days' => 3];
+        if ($managedFirst) {
+            $managed = $this->destination($store, $strategy, ['campaign_ids' => [31]]);
+            $plain = $this->destination($store, null);
+        } else {
+            $plain = $this->destination($store, null);
+            $managed = $this->destination($store, $strategy, ['campaign_ids' => [31]]);
+        }
+
+        $this->campaign(32, null);
+        $this->sale(100, 'MANAGED', '40.00', null);
+        $this->sale(101, 'REFUNDED', '40.00', null);
+        $this->sale(102, 'OTHER-CAMPAIGN', '40.00', null, 32);
+        $queue = $this->queue($store);
+
+        self::assertSame(1, $queue->sendDue(20, 5, time() + 60)['sent']);
+        self::assertSame(['OTHER-CAMPAIGN'], array_map(static fn (array $body): string => $body['events'][0]['id'], $this->bodies));
+        self::assertSame(['cancelled', 'cancelled', 'sent'], array_column(self::deliveries($plain), 'status'));
+        self::assertSame(['pending', 'pending'], array_column(self::deliveries($managed), 'status'));
+
+        (new MysqlConversionRepository(new Connection(self::$db)))->record(1, [
+            'click_id' => 101, 'payout' => '-40.00', 'transaction_id' => 'REFUNDED', 'source' => 'api',
+        ], MatchMethod::CLICK_ID);
+        $after = time() + 3 * 86400 + 120;
+        self::assertSame(1, $queue->sendDue(20, 5, $after)['sent']);
+        self::assertSame(0, $queue->sendDue(20, 5, $after + 60)['sent']);
+        self::assertSame(['OTHER-CAMPAIGN', 'MANAGED'], array_map(static fn (array $body): string => $body['events'][0]['id'], $this->bodies));
+        self::assertSame('sent', self::deliveries($managed)[0]['status']);
+        self::assertSame('withheld', self::deliveries($managed)[1]['status']);
+    }
+
+    /** @return array<string, array{int, int, bool}> */
+    public static function competingStrategies(): array
+    {
+        return [
+            'longer first' => [3, 1, true],
+            'longer second' => [1, 3, false],
+            'equal holds prefer oldest' => [3, 3, true],
+        ];
+    }
+
+    /** @dataProvider competingStrategies */
+    public function testOneOfTwoOverlappingStrategiesDecidesEvenWhenItWithholds(int $firstDays, int $secondDays, bool $firstOwns): void
+    {
+        $store = $this->store();
+        $first = $this->destination($store, ['enabled' => true, 'hold_days' => $firstDays] + ($firstOwns ? [
+            'min_value' => '50.00', 'others' => 'withhold',
+        ] : []));
+        $second = $this->destination($store, ['enabled' => true, 'hold_days' => $secondDays] + (!$firstOwns ? [
+            'min_value' => '50.00', 'others' => 'withhold',
+        ] : []));
+        $winner = $firstOwns ? $first : $second;
+        $loser = $firstOwns ? $second : $first;
+        $this->sale(100, 'TWO-STRATEGIES', '40.00', null);
+        $queue = $this->queue($store);
+
+        $firstRun = $queue->sendDue(20, 5, time() + 2 * 86400);
+        self::assertSame([0, 1, 1], [$firstRun['sent'], $firstRun['retrying'], $firstRun['cancelled']]);
+        self::assertStringContainsString('destination ' . $winner, self::deliveries($loser)[0]['last_error']);
+
+        $after = time() + 3 * 86400 + 120;
+        self::assertSame(1, $queue->sendDue(20, 5, $after)['withheld']);
+        self::assertSame(['withheld', 'cancelled'], [self::deliveries($winner)[0]['status'], self::deliveries($loser)[0]['status']]);
+        self::assertSame(0, $queue->sendDue(20, 5, $after + 60)['sent']);
+        self::assertSame([], $this->bodies);
+    }
+
+    public function testAnOrdinarySiblingCannotTakeOverAfterAStrategyTransportRetry(): void
+    {
+        $store = $this->store();
+        $winner = $this->destination($store, ['enabled' => true, 'hold_days' => 0], ['event_type' => 'lead_created']);
+        $loser = $this->destination($store, null);
+        $this->sale(100, 'RETRY', '40.00', null);
+        $this->responseStatuses = [503, 200];
+        $queue = $this->queue($store);
+        $now = time() + 60;
+
+        self::assertSame(0, $queue->sendDue(20, 5, $now)['sent']);
+        self::assertSame(['pending', 'cancelled'], [self::deliveries($winner)[0]['status'], self::deliveries($loser)[0]['status']]);
+        self::assertSame(1, $queue->sendDue(20, 5, $now + 600)['sent']);
+        self::assertSame(['lead_created', 'lead_created'], array_map(static fn (array $body): string => $body['events'][0]['type'], $this->bodies));
+    }
+
+    public static function previouslySentPixelCases(): array
+    {
+        return ['same current pixel' => [false], 'old destination moved to another pixel' => [true]];
+    }
+
+    /** @dataProvider previouslySentPixelCases */
+    public function testAStrategyDoesNotSendAnExistingConversionAlreadyDeliveredToItsPixel(bool $pixelChanged): void
+    {
+        $store = $this->store();
+        $plain = $this->destination($store, null);
+        $managed = $this->destination($store, null);
+        $this->sale(100, 'ALREADY-SENT', '40.00', null);
+        $queue = $this->queue($store);
+        self::assertSame(1, $queue->sendDue(1, 5, time() + 60)['sent']);
+        self::assertSame('sent', self::deliveries($plain)[0]['status']);
+        if ($pixelChanged) {
+            $settings = $store->get(1, $plain)['settings'];
+            $settings['pixel_id'] = 'px_other';
+            $store->update(1, $plain, ['settings' => $settings], time());
+        }
+        $store->setStrategy(1, $managed, ['enabled' => true, 'hold_days' => 3], time() - 60);
+
+        self::assertSame(1, $queue->sendDue(20, 5, time() + 3 * 86400 + 120)['cancelled']);
+        self::assertStringContainsString('already sent', self::deliveries($managed)[0]['last_error']);
+        self::assertCount(1, $this->bodies);
+    }
+
+    public function testTheWorkerRechecksTheSharedPixelStrategyBeforeTheRequestLeaves(): void
+    {
+        $this->campaign(32, null);
+        $store = $this->store();
+        $plain = $this->destination($store, null);
+        $managed = $this->destination($store, ['enabled' => true, 'hold_days' => 3], ['campaign_ids' => [31]]);
+        $this->sale(100, 'CHANGING-SCOPE', '40.00', null);
+
+        // Both rows are already queued. Put the strategy outside the sale's
+        // campaign, then restore its scope while the ordinary request is being prepared.
+        $settings = $store->get(1, $managed)['settings'];
+        $store->update(1, $managed, ['settings' => ['campaign_ids' => [32]] + $settings], time());
+        $this->duringLookup = static function () use ($store, $managed, $settings): void {
+            $store->update(1, $managed, ['settings' => $settings], time());
+        };
+
+        $queue = $this->queue($store);
+        $now = time() + 60;
+        self::assertSame(0, $queue->sendDue(20, 5, $now)['sent']);
+        self::assertSame([], $this->bodies);
+        self::assertSame('pending', self::deliveries($plain)[0]['status']);
+        self::assertStringContainsString('delivery rules changed', self::deliveries($plain)[0]['last_error']);
+
+        self::assertSame(0, $queue->sendDue(20, 5, $now + 2)['sent']);
+        self::assertSame('cancelled', self::deliveries($plain)[0]['status']);
+        self::assertSame(1, $queue->sendDue(20, 5, $now + 3 * 86400 + 120)['sent']);
+        self::assertSame('sent', self::deliveries($managed)[0]['status']);
+        self::assertSame(['CHANGING-SCOPE'], array_map(static fn (array $body): string => $body['events'][0]['id'], $this->bodies));
+    }
+
+    public function testWorkerLeavesADifferentSourceOnTheSharedPixelOutsideTheStrategy(): void
+    {
+        self::fixture('DELETE FROM 202_ppc_accounts WHERE ppc_account_id = 71');
+        self::fixture("INSERT INTO 202_ppc_accounts SET ppc_account_id=71,user_id=1,ppc_network_id=1,
+            ppc_account_name='Search',ppc_account_deleted=0");
+        $store = $this->store();
+        $this->destination($store, ['enabled' => true, 'hold_days' => 3], ['scope' => 'source', 'ppc_account_id' => 70]);
+        $this->destination($store, null, ['scope' => 'source', 'ppc_account_id' => 71]);
+        $this->sale(100, 'SOURCE-MANAGED', '40.00', null);
+        $this->sale(101, 'SOURCE-PLAIN', '40.00', null);
+        self::fixture('UPDATE 202_clicks SET ppc_account_id=71 WHERE click_id=101');
+
+        self::assertSame(1, $this->queue($store)->sendDue(20, 5, time() + 60)['sent']);
+        self::assertSame(['SOURCE-PLAIN'], array_map(static fn (array $body): string => $body['events'][0]['id'], $this->bodies));
+    }
+
+    public function testARelevantUnreadableStrategyScopeCannotReleaseTheOrdinaryDestinationEarly(): void
+    {
+        $store = $this->store();
+        $plain = $this->destination($store, null);
+        $managed = $this->destination($store, ['enabled' => true, 'hold_days' => 3]);
+        $independent = $this->destination($store, null, ['pixel_id' => 'px_other']);
+        $settings = $store->get(1, $managed)['settings'];
+        $settings['scope'] = 'unknown';
+        $json = self::$db->real_escape_string(json_encode($settings, JSON_THROW_ON_ERROR));
+        self::fixture("UPDATE 202_destinations SET settings = '$json' WHERE destination_id = $managed");
+        $this->sale(100, 'UNKNOWN-SCOPE', '40.00', null);
+
+        self::assertSame(1, $this->queue($store)->sendDue(20, 5, time() + 60)['sent']);
+        self::assertSame('sent', self::deliveries($independent)[0]['status']);
+        self::assertSame('failed', self::deliveries($plain)[0]['status']);
+        self::assertStringContainsString('click scope cannot be read', self::deliveries($plain)[0]['last_error']);
+        self::assertCount(1, $this->bodies);
+    }
+
     public function testASaleInAnotherCurrencyIsNotComparedWithTheMinimums(): void
     {
         $store = $this->store();
         $dest = $this->destination($store, ['enabled' => true, 'hold_days' => 0, 'min_value' => '10.00']);
-        $plain = $this->destination($store, ['enabled' => true, 'hold_days' => 0]);
+        $plain = $this->destination($store, ['enabled' => true, 'hold_days' => 0], ['pixel_id' => 'px_other']);
         $this->sale(110, 'ORD-USD', '40.00', 21);
         $eur = $this->sale(111, 'ORD-EUR', '40.00', 22);
         self::fixture("UPDATE 202_conversion_logs SET currency='EUR' WHERE conv_id=$eur");
