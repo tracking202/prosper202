@@ -97,6 +97,8 @@ $verdicts = [
     'pays_back' => ['Pays back', ' p202-pill--good'],
     'below_break_even' => ['Below break-even', ' p202-pill--bad'],
     'near_break_even' => ['Near break-even', ' p202-pill--warn'],
+    'follows_demand' => ['Follows your sales', ' p202-pill--warn'],
+    'moves_with_sales' => ['Moves with sales', ' p202-pill--warn'],
 ];
 $saturation = ['none' => 'Not yet', 'little' => 'Little', 'some' => 'Some', 'near_top' => 'Near the top'];
 
@@ -268,7 +270,8 @@ if ($otherCurrencies !== '') { ?>
     <h2 class="h5 mt-4">What each traffic source adds</h2>
     <p class="form-text">
         <?php echo $isMoney ? 'Sales for each $1 spent' : 'What one extra conversion costs'; ?>, on average across
-        your weeks, with the range in 8 of 10 reruns of the model.
+        your weeks, with its 80% range from reruns of the model (on test weeks with a known answer, the range
+        held the true return about 8 times in 10).
         <?php if ($be !== null) { ?>
             Break-even at your <?php echo $marginPct; ?> margin is <?php echo $money($be); ?> in sales per $1.
         <?php } ?>
@@ -386,6 +389,11 @@ if ($otherCurrencies !== '') { ?>
                 <li><strong>Test <?php echo $e($channel['name']); ?> directly.</strong> The model can't tell its
                     effect apart from none. Pause it in a few regions (or all of it for two weeks) and compare
                     sales with the regions where it kept running.</li>
+            <?php } elseif (in_array($channel['verdict'], ['follows_demand', 'moves_with_sales'], true)) { ?>
+                <li><strong>Test <?php echo $e($channel['name']); ?> directly.</strong> Its spend rises and falls
+                    with your sales, so the weeks can't say how much of its return is demand that would have come
+                    anyway. Pause it in a few regions (or all of it for two weeks) and compare sales with the
+                    regions where it kept running before giving it more.</li>
             <?php }
         } ?>
         <li><strong>Check again each month.</strong> Sources change as you scale them, and a fresh fit tells you
@@ -435,8 +443,9 @@ if ($otherCurrencies !== '') { ?>
         Weekly <?php echo $salesWord; ?> = base + trend<?php echo $fit['seasonal'] ? ' + a yearly season' : ''; ?>
         + each source's spend, carried over into later weeks and levelling off as it grows, times a return that
         is never below zero. It is fitted by ridge regression, and the ranges come from
-        <?php echo $e($fit['reruns']); ?> reruns on resampled weeks. A mix model shows what moved with sales over
-        time; a holdout test, pausing a source in some places, is how you prove it caused them. At most
+        <?php echo $e($fit['reruns']); ?> reruns that keep runs of weeks that miss together. A mix model shows
+        what moved with sales over time; a holdout test, pausing a source in some places, is how you prove it
+        caused them. At most
         <?php echo $e(MixModel::MAX_CHANNELS); ?> sources are told apart.
     </p>
 <?php } ?>

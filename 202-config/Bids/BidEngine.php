@@ -12,26 +12,37 @@ namespace Prosper202\Bids;
  * click and per 1,000 views that leaves the profit the owner wants to keep.
  * Pure arithmetic on floats, no database: BidReport resolves the inputs.
  *
+ * A month's revenue is discounted to today at `discount` a year, and the
+ * repeat-order rate halves every `halfLife` months (0: it holds); both are
+ * optional and 0 when absent. A refunded customer brings nothing: no
+ * renewal and no repeat order, so the refund rate takes its share off the
+ * whole stream, not off the first sale alone.
+ *
  * Inputs (rates as fractions of 1):
  *  - model: 'subscription' or 'orders'
  *  - price: a subscription's monthly price, or an order's value
  *  - churn: monthly churn (subscription); repeat: extra orders a year (orders)
  *  - horizon: months of revenue counted (1 is the first sale only)
  *  - margin, fees, refunds: gross margin, payment fees, share of first-sale value refunded
+ *    (taken as that share of customers, each losing their whole stream)
  *  - fixed: cost of each new customer (fulfilment, onboarding, commission)
  *  - cr: click to lead or sale; close: lead to customer (1 when one step)
  *  - keep: share of a customer's profit kept rather than spent on ads
  *  - current: the cost per click paid now (0 for none)
  *  - platforms: list of {name, ctr, crMult}
+ *  - discount: a year's discount rate; halfLife: months for the repeat rate to halve (both optional)
  *
  * The month counting: the first payment lands at month 0, so revenue over
  * one month is the first payment alone, and a CPA the first sale covers pays
- * back at once. analyze() answers as the JavaScript bid calculator it was
- * ported from does, to the float (BidEngineTest holds the two to each other).
+ * back at once. With no discount, no decay and no refunds analyze() answers
+ * as the JavaScript bid calculator it was ported from does, to the float
+ * (BidEngineTest holds the two to each other); refunds differ on purpose,
+ * since the calculator let a refunded customer go on renewing.
  *
  * @phpstan-type Inputs array{model: string, price: float, churn: float, repeat: float, horizon: int,
  *     margin: float, fees: float, refunds: float, fixed: float, cr: float, close: float, keep: float,
- *     current: float, platforms: list<array{name: string, ctr: float, crMult: float}>}
+ *     current: float, platforms: list<array{name: string, ctr: float, crMult: float}>,
+ *     discount?: float, halfLife?: float}
  */
 final class BidEngine
 {
@@ -53,32 +64,45 @@ final class BidEngine
         ['k' => 'fixed', 'label' => 'Cost per customer', 'inverse' => true],
     ];
 
-    /** @param Inputs $i */
+    /**
+     * Revenue from one new customer over $months, refunds aside: the first
+     * payment at month 0, each later month's discounted to today.
+     *
+     * @param Inputs $i
+     */
     public static function revenue(array $i, int $months): float
     {
         if ($months <= 0) {
             return 0.0;
         }
+        $discount = $i['discount'] ?? 0.0;
+        $perMonth = $discount > 0 ? (1 + $discount) ** (-1 / 12) : 1.0;
         if ($i['model'] === 'subscription') {
-            $survive = 1 - $i['churn'];
+            $ratio = (1 - $i['churn']) * $perMonth;
 
-            return $i['price'] * ($survive >= 1 ? $months : (1 - $survive ** $months) / (1 - $survive));
+            return $i['price'] * ($ratio >= 1 ? $months : (1 - $ratio ** $months) / (1 - $ratio));
         }
+        $halfLife = $i['halfLife'] ?? 0.0;
+        $decay = $halfLife > 0 ? 0.5 ** (1 / $halfLife) : 1.0;
+        $ratio = $decay * $perMonth;
+        $later = max(0, $months - 1);
+        // Repeat orders at months 1 to $months - 1, each month's rate a
+        // twelfth of the year's, decayed and discounted from month 0.
+        $repeats = $ratio >= 1 ? $later : $ratio * (1 - $ratio ** $later) / (1 - $ratio);
 
-        return $i['price'] * (1 + $i['repeat'] * max(0, $months - 1) / 12);
+        return $i['price'] * (1 + $i['repeat'] * $repeats / 12);
     }
 
     /**
-     * Profit before ads from one new customer over $months: refunds come off
-     * the first sale.
+     * Profit before ads from one new customer over $months: a refunded
+     * customer's whole stream is lost (the share `refunds` of customers),
+     * and the fixed cost is paid for every customer.
      *
      * @param Inputs $i
      */
     public static function profit(array $i, int $months): float
     {
-        $lost = $i['price'] * $i['refunds'];
-
-        return (self::revenue($i, $months) - $lost) * ($i['margin'] - $i['fees']) - $i['fixed'];
+        return self::revenue($i, $months) * (1 - $i['refunds']) * ($i['margin'] - $i['fees']) - $i['fixed'];
     }
 
     /**

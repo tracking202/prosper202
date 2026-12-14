@@ -81,6 +81,7 @@ final class AccountScopedJoinTest extends TestCase
     private const VISITOR_CLICK = 'the click of the account\'s own visitor row (`cv.user_id = ?`): 202_clicks_visitor is keyed by click_id and written for the click with the click\'s owner (IdentityGraph::attachClick())';
     private const CREDIT_CONVERSION = 'the conversion a credit belongs to; the WHERE returned beside this join (creditSource(), effectiveSource()) is `cl.user_id = ?`';
     private const MODEL_OVERRIDE = 'read only for attribution_model_id, which picks a model only through `om.user_id = cl.user_id` (or `om.user_id = %d`): a campaign names only its own account\'s models (CampaignsController::attributionModelLink(), aff_campaigns.php), so another account\'s campaign selects none; kept the same in AttributionReports::creditSource(), AttributionRollup::effectiveSource() and CURRENT_OVERRIDES_SQL, which RollupMatchesFullComputationTest holds equal';
+    private const GUARD_SALES_HISTORY = 'salesHistory(): a derived table of the account\'s own conversions (`cl.user_id = ?`, the account) that is the driving row, joined to nothing; the runtime part is LedgerReportSql::countedPredicate(), whose subqueries read the same click\'s rows';
     private const ROLLUP_GUARD = 'a rollup guard subquery over the rollup\'s own tables, scoped `x.user_id = $u` (the plan\'s account); the runtime parts are integers and integer lists';
     private const RETENTION_SKIP = 'keeps a click id that has any row at or after the retention cutoff, whoever\'s row it is, on purpose: the delete that follows removes the id from every click table without a user_id (ClickRetention::deleteClicks()), so a tie here would let one account\'s expired row take another\'s recent one with it';
     private const DIRTY_MARKS = 'marks the hours a changed click or conversion sits in, for whichever account owns them: the account read is the row\'s own (its journey meta row by conv_id, the credit\'s model by model_id), and it is the one marked';
@@ -94,6 +95,10 @@ final class AccountScopedJoinTest extends TestCase
         . ' share their rows, testTheAccountTablesComeFromTheSchema() holds 202_locations_country to that),'
         . ' joined to the account\'s own clicks (filtered() begins `de.user_id = ?`); GeoConfidenceIntegrationTest'
         . ' runs it beside another account\'s sales in the same country';
+    private const WASTE_DELAY = 'wasteDelayCurve()\'s converted clicks, a derived table: its WHERE is'
+        . ' filtered()\'s, which begins `de.user_id = ?` with the account, and its conversions are joined on'
+        . ' `cl.user_id = de.user_id`; WasteExactNegativesIntegrationTest seeds another account\'s sales, on its'
+        . ' own clicks and on this account\'s click id, and measures none of them';
     private const PUBLISHER_CREDIT = 'the publisher a click was credited to, named in the click\'s own account\'s'
         . ' report: 202_clicks_publisher is written only by MysqlClickRepository (ClickRowsWrittenOnlyByTheWriterTest),'
         . ' with the user PublisherCredit::forClick() answered for the click\'s account, a Publisher of its install'
@@ -224,6 +229,10 @@ final class AccountScopedJoinTest extends TestCase
                 . 'retains user_id, and is filtered again; OverviewTablesIntegrationTest checks every Show mode, '
                 . 'reuse and cleanup',
         ],
+        '202-config/AgentGuard/GuardState.php' => [
+            'condition built at runtime | 202_conversion_logs | cl.user_id = ? AND cl.deleted = 0 AND cl.click_time >= ? AND cl.click_time < ? AND cl.reverses_conv_id IS NULL AND {LedgerReportSql::countedPredicate(\'cl\')}' => self::GUARD_SALES_HISTORY,
+            'condition built at runtime | 202_conversion_logs | cl.user_id = ? AND cl.deleted = 0 AND cl.currency = ? AND cl.click_time >= ? AND cl.conv_time <= ? AND {LedgerReportSql::countedPredicate(\'cl\')}' => self::GUARD_SALES_HISTORY,
+        ],
         '202-config/Attribution/AttributionReports.php' => [
             'no user_id tie | 202_clicks | c.click_id = cr.click_id {$joins}' => self::JOURNEY_TOUCH,
             'no user_id tie | 202_conversion_logs | cl.conv_id = cr.conv_id' => self::CREDIT_CONVERSION,
@@ -336,6 +345,7 @@ final class AccountScopedJoinTest extends TestCase
             'subquery table built at runtime | $first | ( YEAR_MONTH FROM {$first} ) AS first_month , EXTRACT ( YEAR_MONTH FROM {$last} )' => self::COHORT_MONTH,
             'subquery table built at runtime | $last | ( YEAR_MONTH FROM {$last} ) AS last_month FROM ( {$paying} ) cu WHERE cu' => self::COHORT_MONTH,
             'subquery table built at runtime | $occurred | ( YEAR_MONTH FROM {$occurred} ) AS ym , m.bucket , COALESCE (' => self::COHORT_MONTH,
+            'subquery table built at runtime | $paid | ( YEAR_MONTH FROM {$paid} ) AS ym FROM 202_revenue_events pr INNER JOIN 202_customers c' => self::COHORT_MONTH,
         ],
         '202-config/Ltv/MysqlPersonalizationRepository.php' => [
             'no user_id tie | 202_customer_field_values | v.field_id = f.field_id AND v.customer_id = ?' => self::FIELD_VALUES_OF_OWN_FIELD,
@@ -425,6 +435,8 @@ final class AccountScopedJoinTest extends TestCase
         'api/v3/Controllers/ReportsController.php' => [
             'subquery without a WHERE | 202_dataengine | 202_dataengine'
                 => 'The first-order CTE uses filtered(), which binds de.user_id before adding the report filters.',
+            'condition built at runtime | 202_conversion_logs | l.user_id = ? AND l.deleted = 0 AND {$counted}'
+                => 'Platform Claims reads the account\'s own ledger rows (l.user_id bound to the account) and joins them to the report row by click and account.',
             'condition built at runtime | 202_conversion_logs | l.click_id = ld.click_id AND l.user_id = ld.user_id AND {$counted}'
                 => 'The first-order ledger join ties both account and click before checking counted rows.',
             'condition built at runtime | 202_conversion_logs | cl.click_id = de.click_id AND cl.user_id = de.user_id AND ( cl.click_payout <> 0 {$explicitZero} ) AND {$counted}'
@@ -441,6 +453,7 @@ final class AccountScopedJoinTest extends TestCase
             'no user_id tie | 202_users | ref.user_id = cp.publisher_user_id' => self::PUBLISHER_CREDIT,
             'table built at runtime | {$lv[\'table\']} | {{$ledger?->join}} LEFT JOIN {{$lv[\'table\']}} ref'
                 . ' ON de.{{$lv[\'id\']}} = ref.{{$lv[\'id\']}} {$countryJoin}' => self::GEO_LOCATIONS,
+            'condition built at runtime | 202_dataengine | {implode(\' AND \', $where)}' => self::WASTE_DELAY,
         ],
         'tracking202/Report/ReportPrefsStore.php' => [
             'condition built at runtime | 202_dataengine | {$scope} AND `2st`.click_time >= ? '

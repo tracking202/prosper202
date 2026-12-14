@@ -187,7 +187,7 @@ template_top('Review Plans');
                                 <?php if ($run === null) {
                                     echo '<span class="p202-pill">not run yet</span>';
                                 } elseif ($run['status'] === 'flagged') {
-                                    echo '<span class="p202-pill p202-pill--warn">' . $e($run['flagged_rows']) . ' past an action point</span>';
+                                    echo '<span class="p202-pill p202-pill--warn">' . $e($run['flagged_rows']) . ' to act on</span>';
                                 } elseif ($run['status'] === 'clear') {
                                     echo '<span class="p202-pill p202-pill--good">clear</span>';
                                 } elseif ($run['status'] === 'failed') {
@@ -195,32 +195,50 @@ template_top('Review Plans');
                                 } else {
                                     echo '<span class="p202-pill">' . $e($run['status'] === 'due' ? 'due to look at' : $run['status']) . '</span>';
                                 }
+                                $watching = $run !== null && in_array($run['status'], ['flagged', 'clear'], true) ? (int) ($run['result']['watch'] ?? 0) : 0;
+                                if ($watching > 0) {
+                                    echo ' <span class="p202-pill">' . $e($watching) . ' to watch</span>';
+                                }
                                 if ($run !== null) {
                                     echo ' <span class="text-secondary small">' . $e($when($run['ran_at'])) . '</span>';
                                 } ?>
                             </td>
                             <td><?php echo $whereLink($check['where']); ?></td>
                         </tr>
-                        <?php $rows = $run !== null && $run['status'] === 'flagged' ? ($run['result']['rows'] ?? []) : [];
+                        <?php $rows = $run !== null && in_array($run['status'], ['flagged', 'clear'], true) ? ($run['result']['rows'] ?? []) : [];
+                        $arrivedShare = $run !== null ? (float) ($run['result']['share_arrived'] ?? 1.0) : 1.0;
                         if ($rows !== []) { ?>
                             <tr><td colspan="5">
                                 <table class="table table-sm mb-0">
-                                    <thead><tr><th>Action</th><th>Name</th><th class="num">Cost</th><th class="num">Conversions</th><th class="num">Income</th><th class="num"><?php echo $plan['target_mode'] === 'roas' ? 'Return' : 'Cost per sale'; ?></th></tr></thead>
+                                    <thead><tr><th>Action</th><th>Name</th><th class="num">Cost</th><th class="num">Conversions</th><th class="num">Income</th><th class="num"><?php echo $plan['target_mode'] === 'roas' ? 'Return' : 'Cost per sale'; ?></th><th class="num">Chance if on target</th></tr></thead>
                                     <tbody>
-                                    <?php foreach ($rows as $row) { ?>
+                                    <?php foreach ($rows as $row) {
+                                        $chance = $row['chance_if_on_target'] ?? null; ?>
                                         <tr>
-                                            <td><?php echo $row['action'] === 'cut' ? '<span class="p202-pill p202-pill--bad">cut</span>' : '<span class="p202-pill p202-pill--good">scale</span>'; ?></td>
+                                            <td><?php echo match ($row['action']) {
+                                                'cut' => '<span class="p202-pill p202-pill--bad">cut</span>',
+                                                'scale' => '<span class="p202-pill p202-pill--good">scale</span>',
+                                                default => '<span class="p202-pill">watch</span>',
+                                            }; ?></td>
                                             <td><?php echo $e($row['name'] ?? ('#' . ($row['id'] ?? ''))); ?></td>
                                             <td class="num"><?php echo $e($money((float) $row['cost'])); ?></td>
-                                            <td class="num"><?php echo $e($row['conversions']); ?></td>
+                                            <td class="num"><?php echo $e($row['conversions']);
+                                            if (isset($row['conversions_expected']) && $arrivedShare < 1.0) {
+                                                echo ' <span class="text-secondary small">(' . $e(number_format((float) $row['conversions_expected'], 1)) . ' once all are in)</span>';
+                                            } ?></td>
                                             <td class="num"><?php echo $e($money((float) $row['income'])); ?></td>
                                             <td class="num"><?php echo $plan['target_mode'] === 'roas'
                                                 ? ($row['roas'] === null ? '–' : $e(number_format((float) $row['roas'], 2) . 'x'))
                                                 : ($row['cpa'] === null ? 'no sales' : $e($money((float) $row['cpa']))); ?></td>
+                                            <td class="num"><?php echo $chance === null ? '–' : $e($chance < 0.001 ? 'under 0.1%' : number_format($chance * 100, 1) . '%'); ?></td>
                                         </tr>
                                     <?php } ?>
                                     </tbody>
                                 </table>
+                                <p class="text-secondary small mb-0 mt-1">Chance if on target: how often a row exactly on your target would look this far off. A row is cut or scaled only where that is rare enough that fewer than 1 call in 10 is chance; one past the cut point that is not yet is listed to watch.<?php
+                                if ($arrivedShare < 1.0) {
+                                    echo ' ' . $e(round($arrivedShare * 100)) . '% of this window\'s sales are in by now, from how late your sales usually come; the cost per sale and return count the rest.';
+                                } ?></p>
                             </td></tr>
                         <?php }
                     } ?>

@@ -80,6 +80,12 @@ final class PostbackAuthHomeNoticeIntegrationTest extends TestCase
         self::assertTrue((new InboundLog(self::$db))->append($entry, $at));
     }
 
+    private static function refused(int $at): void
+    {
+        $entry = new Entry('gpb', 'GET', 403, 'unauthenticated', 'x', self::A, null, null, null, [], 'none');
+        self::assertTrue((new InboundLog(self::$db))->append($entry, $at));
+    }
+
     private function notice(): string
     {
         return p202_postback_auth_home_notice(self::$db, self::A, true, self::BASE);
@@ -117,6 +123,40 @@ final class PostbackAuthHomeNoticeIntegrationTest extends TestCase
         $notice = p202_postback_auth_home_notice(self::$db, self::A, false, self::BASE);
         self::assertSame('', $notice, 'a role that may not change it');
         self::assertSame('', (string) file_get_contents($this->log));
+    }
+
+    /** 6MNT: the switch the 1.9.81 upgrade dated, read from the row: the date ahead, then what it refused. */
+    public function testTheSwitchIsNamedAheadAndWhatItRefusedAfter(): void
+    {
+        self::mode('off');
+        $ahead = time() + 20 * 86400;
+        self::q("UPDATE 202_postback_auth SET token_required_from = $ahead WHERE user_id = " . self::A);
+        self::arrived('none', time() - 60);
+        $html = $this->notice();
+        self::assertStringContainsString('data-postback-switch="' . $ahead . '"', $html);
+        self::assertStringContainsString('From ' . date('M j, Y', $ahead), $html);
+
+        // Due a day ago, and a sender still posts without the token: held, and Home says so and why.
+        self::q('UPDATE 202_postback_auth SET token_required_from = ' . (time() - 86400) . ' WHERE user_id = ' . self::A);
+        $held = $this->notice();
+        self::assertStringContainsString('data-postback-switch-held="1"', $held);
+        self::assertStringContainsString('is on hold, because some of your senders may still post without it', $held);
+        self::assertStringContainsString('1 of the 1 that arrived in the last 7 days came without it', $held);
+        self::assertStringContainsString('give each sender its URL from Setup › Postback / Pixel.', $held);
+
+        // Switched a day ago (as the store records it): the tokenless one accepted before it is not counted as refused.
+        $switched = time() - 86400;
+        self::q('DELETE FROM 202_inbound_log WHERE user_id = ' . self::A);
+        self::arrived('none', $switched - 3600);
+        self::q("UPDATE 202_postback_auth SET auth_mode = 'token', token_required_from = $switched WHERE user_id = " . self::A);
+        self::assertSame('', $this->notice(), 'nothing refused since the switch: nothing to say');
+
+        self::refused($switched + 60);
+        self::refused($switched + 120);
+        $html = $this->notice();
+        self::assertStringContainsString('id="postback-auth-switched"', $html);
+        self::assertStringContainsString('2 postbacks and pixels since', $html);
+        self::assertStringContainsString('were refused', $html);
     }
 
     public function testAModeThatCannotBeReadShowsNothingAndIsLogged(): void
