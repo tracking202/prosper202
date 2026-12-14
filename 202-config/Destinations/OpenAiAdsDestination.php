@@ -348,12 +348,23 @@ final class OpenAiAdsDestination implements DestinationType
      */
     public static function outOfScope(array $settings, ConversionFacts $facts): ?string
     {
+        return self::scopeRefusal($settings, $facts->ppcAccountId, self::oppref($facts));
+    }
+
+    /**
+     * outOfScope() for a click known by its traffic source account and its
+     * trimmed oppref; the browser's pixel asks it too.
+     *
+     * @param array<string, mixed> $settings
+     */
+    public static function scopeRefusal(array $settings, int $ppcAccountId, string $oppref): ?string
+    {
         return match ($settings['scope'] ?? 'oppref') {
             'all' => null,
-            'source' => is_int($settings['ppc_account_id'] ?? null) && $facts->ppcAccountId === $settings['ppc_account_id']
+            'source' => is_int($settings['ppc_account_id'] ?? null) && $ppcAccountId === $settings['ppc_account_id']
                 ? null
                 : 'withheld: the click is not from the traffic source account this destination sends (scope source)',
-            'oppref' => self::oppref($facts) !== ''
+            'oppref' => $oppref !== ''
                 ? null
                 : 'withheld: the click carries no ChatGPT Ads click id (oppref), and this destination sends only those (scope oppref; scope all sends every conversion)',
             default => 'not sent: this destination\'s scope cannot be read; save it again',
