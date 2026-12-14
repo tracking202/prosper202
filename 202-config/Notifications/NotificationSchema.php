@@ -29,7 +29,12 @@ final class NotificationSchema
             }
         }
 
-        return false;
+        $behind = $conn->prepareWrite(
+            'SELECT 1 FROM 202_notification_pending AS n
+             LEFT JOIN 202_notification_ack_counters AS c ON c.user_id = n.user_id
+             WHERE n.acknowledgement_sequence > COALESCE(c.last_sequence, 0) LIMIT 1'
+        );
+        return $conn->fetchOne($behind) !== null;
     }
 
     /** Add missing outbox metadata while the caller holds the upgrade lock. */
@@ -45,6 +50,24 @@ final class NotificationSchema
                 \_upgrade_note('Could not repair the traffic-source outbox table ' . $definition->tableName);
                 return false;
             }
+        }
+
+        // A restored or recreated counter must never reuse a persisted sequence.
+        $seeded = \_upgrade_query(
+            'INSERT INTO 202_notification_ack_counters (user_id, last_sequence)
+             SELECT observed.user_id, observed.last_sequence
+             FROM (
+                 SELECT user_id, MAX(acknowledgement_sequence) AS last_sequence
+                 FROM 202_notification_pending WHERE acknowledgement_sequence IS NOT NULL
+                 GROUP BY user_id
+             ) AS observed
+             ON DUPLICATE KEY UPDATE last_sequence = GREATEST(
+                 202_notification_ack_counters.last_sequence, observed.last_sequence
+             )'
+        );
+        if ($seeded === false) {
+            \_upgrade_note('Could not restore the traffic-source acknowledgement counters');
+            return false;
         }
 
         return !self::needsRepair($db);

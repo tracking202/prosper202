@@ -5,6 +5,9 @@ declare(strict_types=1);
 namespace Tests\Upgrade;
 
 use PHPUnit\Framework\TestCase;
+use Prosper202\Database\Connection;
+use Prosper202\Database\Tables\ConversionTables;
+use Prosper202\Notifications\NotificationOutbox;
 use Prosper202\Notifications\NotificationSchema;
 
 /** @group integration */
@@ -90,6 +93,76 @@ final class NotificationAcknowledgementUpgradeIntegrationTest extends TestCase
                 self::row('202_version', $row);
             }
         }
+    }
+
+    /** @dataProvider missingCounterPaths */
+    public function testAMissingCounterResumesAbovePersistedReceipts(bool $upgradeFirst): void
+    {
+        $db = self::requireScratch();
+        $user = self::USER + 1;
+        $conv = 99066001;
+        $otherConv = 99066002;
+        $now = 1800000000;
+        $versions = $db->query('SELECT version FROM 202_version')->fetch_all(MYSQLI_ASSOC);
+        try {
+            self::q('DELETE FROM 202_version');
+            self::row('202_version', ['version' => '1.9.81']);
+            self::q("INSERT INTO 202_notification_pending
+                SET user_id=$user,conv_id=$conv,pixel_id=10,kind='reached',status='sent',
+                    url='https://network.test/reached',attempts=1,next_attempt_at=$now,
+                    created_at=$now,sent_at=$now,acknowledgement_sequence=7");
+            self::q('DROP TABLE 202_notification_ack_counters');
+
+            if ($upgradeFirst) {
+                self::upgrade();
+                self::assertSame(7, (int) $db->query(
+                    "SELECT last_sequence FROM 202_notification_ack_counters WHERE user_id=$user"
+                )->fetch_row()[0]);
+            } else {
+                // The sender runs after CREATE TABLE, before the upgrade has seeded it.
+                self::q(ConversionTables::notificationAckCounters()->createStatement);
+                self::assertTrue(NotificationSchema::needsRepair($db));
+            }
+
+            self::q("INSERT INTO 202_notification_pending
+                SET user_id=$user,conv_id=$conv,pixel_id=10,kind='retraction',status='pending',
+                    url='https://network.test/retraction',next_attempt_at=$now,created_at=$now");
+            $worker = new NotificationOutbox(new Connection($db), static fn (): int => $now, static fn (): bool => true);
+            self::assertSame(1, $worker->sendDue(10, [$conv])['sent']);
+            $receipts = $db->query(
+                "SELECT acknowledgement_sequence FROM 202_notification_pending
+                 WHERE user_id=$user AND sent_at=$now ORDER BY notification_id"
+            )->fetch_all();
+            self::assertSame([7, 8], array_map(static fn (array $row): int => (int) $row[0], $receipts));
+
+            self::q("UPDATE 202_notification_ack_counters SET last_sequence=12 WHERE user_id=$user");
+            self::q('DELETE FROM 202_notification_ack_counters WHERE user_id=' . self::USER);
+            self::q('INSERT INTO 202_notification_pending SET user_id=' . self::USER
+                . ",conv_id=$otherConv,pixel_id=10,kind='reached',status='sent',url='https://network.test/reached',
+                    attempts=1,next_attempt_at=$now,created_at=$now,sent_at=$now,acknowledgement_sequence=4");
+            self::upgrade();
+            self::assertSame(12, (int) $db->query(
+                "SELECT last_sequence FROM 202_notification_ack_counters WHERE user_id=$user"
+            )->fetch_row()[0]);
+            self::assertFalse(NotificationSchema::needsRepair($db));
+        } finally {
+            self::q("DELETE FROM 202_notification_pending WHERE user_id=$user OR (user_id=" . self::USER
+                . " AND conv_id=$otherConv)");
+            self::q("DELETE FROM 202_notification_ack_counters WHERE user_id=$user");
+            self::q('DELETE FROM 202_version');
+            foreach ($versions as $row) {
+                self::row('202_version', $row);
+            }
+        }
+    }
+
+    /** @return array<string, array{bool}> */
+    public static function missingCounterPaths(): array
+    {
+        return [
+            'upgrade recreates and seeds the counter' => [true],
+            'sender uses a newly recreated counter before seeding' => [false],
+        ];
     }
 
     private static function shape(string $table): string

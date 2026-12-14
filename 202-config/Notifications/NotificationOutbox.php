@@ -946,6 +946,26 @@ final class NotificationOutbox implements OutcomeNotificationSink
         if ($sequence === null) {
             throw new \RuntimeException('The notification acknowledgement sequence could not be read');
         }
+        if ((string) $sequence === '1') {
+            // A worker may allocate the first value while a recreated counter
+            // table is still being seeded. The upsert holds this account's row.
+            $prior = $this->conn->prepareWrite(
+                'SELECT COALESCE(MAX(acknowledgement_sequence), 0) + 1 AS next_sequence
+                 FROM 202_notification_pending WHERE user_id = ?'
+            );
+            $this->conn->bind($prior, 'i', [$userId]);
+            $sequence = $this->conn->fetchOne($prior)['next_sequence'] ?? null;
+            if ($sequence === null) {
+                throw new \RuntimeException('The prior notification acknowledgement sequence could not be read');
+            }
+            if ((string) $sequence !== '1') {
+                $resume = $this->conn->prepareWrite(
+                    'UPDATE 202_notification_ack_counters SET last_sequence = ? WHERE user_id = ?'
+                );
+                $this->conn->bind($resume, 'si', [(string) $sequence, $userId]);
+                $this->conn->executeUpdate($resume);
+            }
+        }
         $this->conn->bind($stamp, 'sii', [(string) $sequence, $id, $userId]);
         $this->conn->executeUpdate($stamp);
     }
