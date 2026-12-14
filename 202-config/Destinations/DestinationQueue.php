@@ -83,6 +83,7 @@ final class DestinationQueue
     /** What a conversion of a visitor who refused consent says, on every try, a send again included. */
     public const REFUSED = \Prosper202\Conversion\AdPlatformConsent::REFUSED;
     private const PRIVACY_ALL = 'withheld: your privacy setting holds back every visitor';
+    private const UNVERIFIED_CORRECTION_TARGET = 'withheld: the original sale\'s destination target could not be confirmed';
     /** How long a correction waits for its sale to go before it looks again. */
     public const CORRECTION_WAIT = 3600;
     /** The minutely cron's budget. */
@@ -858,7 +859,7 @@ final class DestinationQueue
      * for a restatement, its value now; for a refund event, the refund's.
      *
      * @param array<string, mixed> $destination
-     * @param array{conv_id: int, sent_at: int, conv_time: int, campaign_id: int} $sent
+     * @param array{conv_id: int, sent_at: int, conv_time: int, campaign_id: int, correction_target: ?string} $sent
      * @param array<string, scalar> $tokens
      * @return Correction|array{0: string, 1: SendResult}
      */
@@ -874,6 +875,18 @@ final class DestinationQueue
         ?string $refundCurrency = null,
     ): Correction|array {
         $userId = (int) $destination['user_id'];
+        // GA4's refund payload can carry consent. The Google adjustment
+        // payload currently assembled here carries neither consent field.
+        $takesConsent = $destination['adapter'] instanceof Ga4Destination;
+        $settings = $destination['settings'];
+        $target = self::correctionTarget((string) $destination['type'], $settings, $sent['campaign_id']);
+        if ($target === null || $sent['correction_target'] !== $target) {
+            return ['withheld', new SendResult(false, false, null, self::UNVERIFIED_CORRECTION_TARGET)];
+        }
+        $privacy = $this->privacyRefusal($userId, $this->clickAddress($userId, $clickId), $takesConsent, $settings);
+        if ($privacy !== null) {
+            return ['withheld', new SendResult(false, false, null, $privacy)];
+        }
         if ($refund === null) {
             [$units, $currency] = $this->orderValue($userId, $clickId, $eventId);
             // A retraction names no amount, so no currency.
@@ -906,7 +919,14 @@ final class DestinationQueue
             $refund,
             $time,
             $customerId,
-            fn () => $this->assertCorrectionReady($userId, $clickId, $eventId, $convId, $refund === null, $units),
+            fn () => $this->assertCorrectionReady(
+                $userId, $clickId, $eventId, $convId, $refund === null, $units,
+                destinationId: (int) $destination['destination_id'],
+                campaignId: $sent['campaign_id'],
+                target: $target,
+                takesConsent: $takesConsent,
+                consent: $settings['consent'] ?? [],
+            ),
         );
     }
 
@@ -945,11 +965,26 @@ final class DestinationQueue
      * A correction's check under the click's lock, in the writer's order
      * (assertReadyForDispatch()): a restatement's value is still the
      * order's, a refund still counts, and the visitor has not refused.
+     *
+     * @param array<string, mixed> $consent
      */
-    private function assertCorrectionReady(int $userId, int $clickId, string $eventId, int $convId, bool $restate, ?int $units): void
-    {
+    private function assertCorrectionReady(
+        int $userId,
+        int $clickId,
+        string $eventId,
+        int $convId,
+        bool $restate,
+        ?int $units,
+        int $destinationId,
+        int $campaignId,
+        string $target,
+        bool $takesConsent,
+        array $consent,
+    ): void {
         $ledger = new MysqlConversionLedger($this->conn);
-        $ledger->clickTransaction($clickId, $userId, function (?array $click) use ($userId, $clickId, $eventId, $convId, $restate, $units): void {
+        $ledger->clickTransaction($clickId, $userId, function (?array $click) use (
+            $userId, $clickId, $eventId, $convId, $restate, $units, $destinationId, $campaignId, $target, $takesConsent, $consent,
+        ): void {
             if ($restate) {
                 $current = $click !== null && $this->orderValue($userId, $clickId, $eventId)[0] === $units;
             } else {
@@ -957,18 +992,64 @@ final class DestinationQueue
                 $this->conn->bind($stmt, 'ii', [$convId, $userId]);
                 $current = $click !== null && $this->conn->fetchOne($stmt) !== null;
             }
-            ConsentRefusal::whileLocked($this->conn, $clickId, function () use ($clickId, $userId): void {
-                if (PrivacySetting::forAccount($this->conn, $userId) === 'all') {
-                    throw new DestinationConsentWithdrawn(self::PRIVACY_ALL);
-                }
+            ConsentRefusal::whileLocked($this->conn, $clickId, function () use ($clickId, $userId, $destinationId, $campaignId, $target, $takesConsent, $consent): void {
                 if (ConsentRefusal::hasRefusalForDispatch($this->conn, $clickId)) {
                     throw new DestinationConsentWithdrawn();
+                }
+                $stmt = $this->conn->prepareWrite('SELECT type, settings FROM 202_destinations
+                    WHERE destination_id = ? AND user_id = ? AND enabled = 1 AND deleted_at IS NULL LOCK IN SHARE MODE');
+                $this->conn->bind($stmt, 'ii', [$destinationId, $userId]);
+                $destination = $this->conn->fetchOne($stmt);
+                $settings = json_decode($destination['settings'] ?? '', true);
+                if (!is_array($settings) || self::correctionTarget((string) $destination['type'], $settings, $campaignId) !== $target) {
+                    throw new DestinationConsentWithdrawn(self::UNVERIFIED_CORRECTION_TARGET);
+                }
+                $privacy = $this->privacyRefusal($userId, $this->clickAddress($userId, $clickId), $takesConsent, $settings, current: true);
+                if ($privacy !== null) {
+                    throw new DestinationConsentWithdrawn($privacy);
+                }
+                if (($settings['consent'] ?? []) !== $consent) {
+                    throw new DestinationSaleChanged();
                 }
             });
             if (!$current) {
                 throw new DestinationSaleChanged();
             }
         });
+    }
+
+    private function clickAddress(int $userId, int $clickId): string
+    {
+        $stmt = $this->conn->prepareWrite('SELECT ' . IpAddressSql::address('ip', 'ip6') . ' AS ip_address
+            FROM 202_clicks c LEFT JOIN 202_clicks_advance ca ON ca.click_id = c.click_id
+            LEFT JOIN 202_ips ip ON ip.ip_id = ca.ip_id' . IpAddressSql::join('ip', 'ip6')
+            . ' WHERE c.click_id = ? AND c.user_id = ? LIMIT 1');
+        $this->conn->bind($stmt, 'ii', [$clickId, $userId]);
+
+        return (string) ($this->conn->fetchOne($stmt)['ip_address'] ?? '');
+    }
+
+    /** @param array<string, mixed> $settings */
+    private function privacyRefusal(int $userId, string $ip, bool $takesConsent, array $settings, bool $current = false): ?string
+    {
+        $setting = PrivacySetting::forAccount($this->conn, $userId, $current);
+        if ($setting === 'all') {
+            return self::PRIVACY_ALL;
+        }
+        if (!(($this->mayBeEuropean)($ip))) {
+            return null;
+        }
+        if ($setting !== 'disabled') {
+            return 'withheld: your privacy setting holds back visitors who may be in Europe, and this click\'s address is not placed outside it';
+        }
+        if (!$takesConsent) {
+            return 'withheld: the visitor may be in the EEA or UK, and this destination\'s platform has no field that states their consent to measurement';
+        }
+        if (!self::consentGranted($settings)) {
+            return 'withheld: the visitor may be in the EEA or UK, and this destination does not state consent granted (ad_user_data and ad_personalization)';
+        }
+
+        return null;
     }
 
     /** Whether a conversion of the click waits to be sent to the destination. */
@@ -1057,6 +1138,20 @@ final class DestinationQueue
                 waitUntil: $now + 1,
             )];
         }
+        $target = self::correctionTarget((string) $destination['type'], $destination['settings'], $facts->campaignId);
+        if ($result->delivered && !$result->withheld && $target !== null) {
+            $result = new SendResult(
+                delivered: $result->delivered,
+                retry: $result->retry,
+                status: $result->status,
+                reason: $result->reason,
+                summary: ['correction_target' => $target] + $result->summary,
+                messages: $result->messages,
+                waitUntil: $result->waitUntil,
+                destinationWaits: $result->destinationWaits,
+                withheld: $result->withheld,
+            );
+        }
 
         return [match (true) {
             $result->delivered => 'sent',
@@ -1122,20 +1217,9 @@ final class DestinationQueue
         if (!$method->namesTheClick()) {
             return ['withheld', new SendResult(false, false, null, 'withheld: the click was found by ' . $method->label() . ', not named by the conversion')];
         }
-        $setting = PrivacySetting::forAccount($this->conn, $userId);
-        if ($setting === 'all') {
-            return ['withheld', new SendResult(false, false, null, self::PRIVACY_ALL)];
-        }
-        if (($this->mayBeEuropean)($ip)) {
-            if ($setting !== 'disabled') {
-                return ['withheld', new SendResult(false, false, null, 'withheld: your privacy setting holds back visitors who may be in Europe, and this click\'s address is not placed outside it')];
-            }
-            if (!$destination['adapter']->takesConsent()) {
-                return ['withheld', new SendResult(false, false, null, 'withheld: the visitor may be in the EEA or UK, and this destination\'s platform has no field that states their consent to measurement')];
-            }
-            if (!self::consentGranted($destination['settings'])) {
-                return ['withheld', new SendResult(false, false, null, 'withheld: the visitor may be in the EEA or UK, and this destination does not state consent granted (ad_user_data and ad_personalization)')];
-            }
+        $privacy = $this->privacyRefusal($userId, $ip, $destination['adapter']->takesConsent(), $destination['settings']);
+        if ($privacy !== null) {
+            return ['withheld', new SendResult(false, false, null, $privacy)];
         }
         // The platform is told the currency the row recorded, never the
         // account's now; an amount whose currency nothing recorded is not sent.
@@ -1289,11 +1373,11 @@ final class DestinationQueue
      * again writes a new conversion with its event's transaction id, which
      * can be the id a sale already went under. The first sent, with when.
      *
-     * @return array{conv_id: int, sent_at: int, conv_time: int, campaign_id: int}|null
+     * @return array{conv_id: int, sent_at: int, conv_time: int, campaign_id: int, correction_target: ?string}|null
      */
     private function sentUnderEventId(int $destinationId, int $userId, int $clickId, int $convId, string $eventId): ?array
     {
-        $stmt = $this->conn->prepareWrite("SELECT cl.conv_id, cl.transaction_id, cl.conv_time, cl.campaign_id, q.sent_at FROM 202_conversion_logs cl
+        $stmt = $this->conn->prepareWrite("SELECT cl.conv_id, cl.transaction_id, cl.conv_time, cl.campaign_id, q.sent_at, q.summary FROM 202_conversion_logs cl
             JOIN 202_destination_deliveries q ON q.conv_id = cl.conv_id AND q.user_id = cl.user_id
                 AND q.destination_id = ? AND q.kind = 'conversion' AND q.status = 'sent'
             WHERE cl.click_id = ? AND cl.user_id = ? AND cl.conv_id <> ?
@@ -1302,7 +1386,15 @@ final class DestinationQueue
         foreach ($this->conn->fetchAll($stmt) as $row) {
             $id = (int) $row['conv_id'];
             if (DestinationEventId::of($this->conn, $userId, $clickId, $id, isset($row['transaction_id']) ? (string) $row['transaction_id'] : null) === $eventId) {
-                return ['conv_id' => $id, 'sent_at' => (int) $row['sent_at'], 'conv_time' => (int) $row['conv_time'], 'campaign_id' => (int) $row['campaign_id']];
+                $summary = json_decode((string) $row['summary'], true);
+                $target = is_array($summary) ? ($summary['correction_target'] ?? null) : null;
+                return [
+                    'conv_id' => $id,
+                    'sent_at' => (int) $row['sent_at'],
+                    'conv_time' => (int) $row['conv_time'],
+                    'campaign_id' => (int) $row['campaign_id'],
+                    'correction_target' => is_string($target) ? $target : null,
+                ];
             }
         }
 
@@ -1486,6 +1578,19 @@ final class DestinationQueue
     private static function consentGranted(array $settings): bool
     {
         return ($settings['consent']['ad_user_data'] ?? null) === 'granted' && ($settings['consent']['ad_personalization'] ?? null) === 'granted';
+    }
+
+    /** @param array<string, mixed> $settings */
+    private static function correctionTarget(string $type, array $settings, int $campaignId): ?string
+    {
+        if ($type === GoogleAdsDestination::TYPE && !empty($settings['customer_id'])) {
+            return hash('sha256', $type . "\0" . $settings['customer_id'] . "\0" . GoogleAdsDestination::actionResource($settings, $campaignId));
+        }
+        if ($type === Ga4Destination::TYPE && !empty($settings['measurement_id'])) {
+            return hash('sha256', $type . "\0" . $settings['measurement_id']);
+        }
+
+        return null;
     }
 
     /**

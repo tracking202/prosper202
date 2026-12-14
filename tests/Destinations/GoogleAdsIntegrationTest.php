@@ -76,9 +76,9 @@ final class GoogleAdsIntegrationTest extends TestCase
         return new DestinationStore(new Connection(self::$db), [GoogleAdsDestination::TYPE => new GoogleAdsDestination(new WebhookSender($guard, $transport))]);
     }
 
-    private function worker(): DestinationQueue
+    private function worker(bool $mayBeEuropean = false): DestinationQueue
     {
-        return new DestinationQueue(new Connection(self::$db), $this->store(), static fn (string $ip): bool => false);
+        return new DestinationQueue(new Connection(self::$db), $this->store(), static fn (string $ip): bool => $mayBeEuropean);
     }
 
     /** @param array<string, mixed> $settings */
@@ -529,6 +529,34 @@ final class GoogleAdsIntegrationTest extends TestCase
     {
         yield 'click consent withdrawn' => [false];
         yield 'account privacy changed' => [true];
+    }
+
+    public function testRestatementWithoutConsentFieldsIsWithheldForAPossiblyEuropeanVisitor(): void
+    {
+        $now = time();
+        $id = $this->sentSale(160, 'ORD-160', $now);
+        $this->refund(160, 'ORD-160', '-4.90');
+
+        $run = $this->worker(mayBeEuropean: true)->sendDue(10, 15, $now + GoogleAdsDestination::ADJUSTMENT_HOLD + 60);
+        self::assertSame(0, $run['sent']);
+        self::assertSame('withheld', self::corrections($id)[0]['status']);
+        self::assertSame([], $this->adjustments());
+    }
+
+    public function testAnAdjustmentIsWithheldAfterTheGoogleConversionActionChanges(): void
+    {
+        $now = time();
+        $id = $this->sentSale(160, 'ORD-160', $now);
+        $this->refund(160, 'ORD-160', '-4.90');
+        $settings = (array) $this->store()->get(1, $id)['settings'];
+        $settings['conversion_action'] = '7890123';
+        $this->store()->update(1, $id, ['settings' => $settings], $now + 1);
+
+        $run = $this->worker()->sendDue(10, 15, $now + GoogleAdsDestination::ADJUSTMENT_HOLD + 60);
+        self::assertSame(0, $run['sent']);
+        self::assertSame('withheld', self::corrections($id)[0]['status']);
+        self::assertStringContainsString('original sale', (string) self::corrections($id)[0]['last_error']);
+        self::assertSame([], $this->adjustments());
     }
 
     public function testOnlyTheLatestOfTwoWaitingRestatementsIsSent(): void

@@ -2346,6 +2346,81 @@ final class DestinationsIntegrationTest extends TestCase
         self::assertSame(['value', 'hash'], $refusedBy(fn () => $api->hashMatch(['value' => str_repeat('a', 321), 'hash' => str_repeat('a', 201)])));
     }
 
+    /** @dataProvider correctionConsentSettings */
+    public function testAGa4RefundForAPossiblyEuropeanVisitorRequiresConsent(bool $granted): void
+    {
+        $consent = $granted ? ['ad_user_data' => 'granted', 'ad_personalization' => 'granted'] : [];
+        $id = $this->destination(['consent' => $consent]);
+        $this->click(100);
+        $this->record(100, 'GA4-REFUND-CONSENT');
+        self::assertSame(1, $this->worker()->sendDue(10, 5, time() + 2)['sent']);
+        $this->bodies = [];
+        (new MysqlConversionRepository(new Connection(self::$db)))->record(1, [
+            'click_id' => 100, 'transaction_id' => 'GA4-REFUND-CONSENT', 'reversal' => true, 'payout' => '-4.90', 'source' => 'api',
+        ], MatchMethod::CLICK_ID);
+
+        $run = $this->worker(mayBeEuropean: true)->sendDue(10, 5, time() + 2);
+        self::assertSame($granted ? 1 : 0, $run['sent']);
+        self::assertSame($granted ? 'sent' : 'withheld', self::deliveries($id)[1]['status']);
+        if ($granted) {
+            self::assertSame('refund', $this->bodies[0]['events'][0]['name']);
+            self::assertSame(['ad_user_data' => 'GRANTED', 'ad_personalization' => 'GRANTED'], $this->bodies[0]['consent']);
+        } else {
+            self::assertSame([], $this->bodies);
+        }
+    }
+
+    public static function correctionConsentSettings(): iterable
+    {
+        yield 'both consent signals granted' => [true];
+        yield 'neither consent signal granted' => [false];
+    }
+
+    /** @dataProvider ga4TargetChanges */
+    public function testAGa4RefundFollowsItsOriginalStreamAcrossCredentialChanges(bool $newStream): void
+    {
+        $id = $this->destination();
+        $this->click(100);
+        $this->record(100, 'GA4-REFUND-TARGET');
+        self::assertSame(1, $this->worker()->sendDue(10, 5, time() + 2)['sent']);
+        $this->bodies = [];
+        (new MysqlConversionRepository(new Connection(self::$db)))->record(1, [
+            'click_id' => 100, 'transaction_id' => 'GA4-REFUND-TARGET', 'reversal' => true, 'payout' => '-4.90', 'source' => 'api',
+        ], MatchMethod::CLICK_ID);
+        $this->store()->update(1, $id, [
+            'settings' => ['measurement_id' => $newStream ? 'G-XYZ456' : 'G-ABC123'],
+            'credentials' => ['api_secret' => 'different-test-secret'],
+        ], time());
+
+        $run = $this->worker()->sendDue(10, 5, time() + 2);
+        self::assertSame($newStream ? 0 : 1, $run['sent']);
+        self::assertSame($newStream ? 'withheld' : 'sent', self::deliveries($id)[1]['status']);
+        self::assertCount($newStream ? 0 : 1, $this->bodies);
+    }
+
+    public static function ga4TargetChanges(): iterable
+    {
+        yield 'changed stream' => [true];
+        yield 'same stream and rotated credential' => [false];
+    }
+
+    public function testFinalPrivacyReadSeesAnUpdateAfterTheTransactionSnapshot(): void
+    {
+        self::fixture('SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+        $conn = new Connection(self::$db);
+        $other = self::openTestConnection();
+        try {
+            $conn->transaction(static function () use ($conn, $other): void {
+                self::assertSame('disabled', \Prosper202\Http\PrivacySetting::forAccount($conn, 2));
+                self::assertTrue($other->query("UPDATE 202_users_pref SET user_pref_privacy='all' WHERE user_id=1"));
+                self::assertSame('disabled', \Prosper202\Http\PrivacySetting::forAccount($conn, 2));
+                self::assertSame('all', \Prosper202\Http\PrivacySetting::forAccount($conn, 2, current: true));
+            });
+        } finally {
+            $other->close();
+        }
+    }
+
     public function testGa4RechecksTheSaleBeforeHandingOffThePurchase(): void
     {
         $id = $this->destination();

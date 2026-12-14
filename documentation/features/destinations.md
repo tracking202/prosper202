@@ -167,6 +167,13 @@ ChatGPT Ads, Meta, TikTok or LinkedIn is withheld rather than sent twice.
   (the default for new accounts) sends only visitors placed outside Europe
   and the EU. The strictest of the install's and the account's setting
   applies.
+- Refunds and adjustments follow the current regional and consent rules and
+  are sent only when the original sale's destination target can be verified.
+  Rotating credentials for the same target preserves corrections. Changing the
+  Google account or action, or changing the GA4 stream, holds corrections for
+  sales sent to the old target. A Google Ads adjustment does not include the
+  destination's consent signals, so adjustments for visitors who may be in
+  Europe are withheld.
 - **Hashed email and phone are off by default.** With *send hashed email
   and phone* on, the conversion's LTV customer email is trimmed and
   lower-cased (for gmail.com, dots and a `+tag` are dropped, as Google
