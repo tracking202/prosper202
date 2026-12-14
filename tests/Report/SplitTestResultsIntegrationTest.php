@@ -9,6 +9,8 @@ use Api\V3\Exception\NotFoundException;
 use Api\V3\Exception\ValidationException;
 use PHPUnit\Framework\TestCase;
 use Prosper202\DataEngine\ClickRollupSql;
+use Prosper202\Database\Connection;
+use Prosper202\Setup\LandingPageSplitTest;
 
 /**
  * GET /landing-pages/{id}/split-test and /rotators/{id}/rules/{ruleId}/split-test
@@ -16,7 +18,9 @@ use Prosper202\DataEngine\ClickRollupSql;
  * C4 (202_clicks_tracking, compared case-folded), a redirector destination
  * the click's 202_clicks_rotator.rule_redirect_id. The clicks are rolled up
  * into 202_dataengine by the real rollup, with another account's clicks on
- * the same page, rotator and C4 names beside them.
+ * the same page, rotator and C4 names beside them. A landing page's test
+ * counts from when its variants were last set; a conversion is a click
+ * that kept a sale.
  *
  * @group integration
  */
@@ -31,6 +35,9 @@ final class SplitTestResultsIntegrationTest extends TestCase
     private static array $ids = [];
 
     private static int $now = 0;
+
+    /** When the landing page's variants were set: 30 days back. */
+    private static int $setAt = 0;
 
     public static function setUpBeforeClass(): void
     {
@@ -99,10 +106,11 @@ final class SplitTestResultsIntegrationTest extends TestCase
         $i['lp'] = self::page(self::USER, 'sti page');
         $i['lpNoTest'] = self::page(self::USER, 'sti page no test');
         $i['lpOther'] = self::page(self::OTHER, 'sti other page');
+        self::$setAt = time() - 86400 * 30;
         self::row('202_landing_page_split_tests', [
             'landing_page_id' => $i['lp'], 'user_id' => self::USER, 'split_status' => 1, 'split_overwrite_c4' => 0,
             'split_variants' => '[{"name":"stiShort","weight":50},{"name":"stiLong","weight":50},{"name":"stiOld","weight":0}]',
-            'split_updated_at' => time(),
+            'split_updated_at' => self::$setAt,
         ]);
         self::row('202_landing_page_split_tests', [
             'landing_page_id' => $i['lpOther'], 'user_id' => self::OTHER, 'split_status' => 1, 'split_overwrite_c4' => 0,
@@ -141,7 +149,7 @@ final class SplitTestResultsIntegrationTest extends TestCase
 
         self::$now = time() - 600;
         $n = 0;
-        $click = static function (array $c, ?int $c4, ?array $rotator, int $out = 0) use (&$n): void {
+        $click = static function (array $c, ?int $c4, ?array $rotator, int $out = 0) use (&$n): int {
             $n++;
             $id = 572100 + $n;
             self::row('202_clicks', $c + [
@@ -166,6 +174,8 @@ final class SplitTestResultsIntegrationTest extends TestCase
             if ($rotator !== null) {
                 self::row('202_clicks_rotator', ['click_id' => $id] + $rotator);
             }
+
+            return $id;
         };
         $lp = ['landing_page_id' => $i['lp']];
         $lead = static fn (float $payout): array => ['click_lead' => 1, 'click_payout' => $payout];
@@ -213,7 +223,35 @@ final class SplitTestResultsIntegrationTest extends TestCase
         $click($r + $daysAgo(25), null, $through($i['dC']));
         $click($r + $daysAgo(25), null, $through($i['dD']));
 
+        // Ten days back, stiLong: a sale refunded in full (its click keeps
+        // the lead at no payout, and the ledger holds the sale and its
+        // counted reversal), and a lead at no payout that nothing reversed.
+        // Only the second is a conversion.
+        $refunded = $click($lp + $daysAgo(10) + $lead(0), $i['c4long'], null);
+        $tenDaysAgo = self::$now - 86400 * 10;
+        $sale = self::insert(
+            'INSERT INTO 202_conversion_logs SET ' . self::conversionLog($refunded, 9.0, $tenDaysAgo, 'sale')
+        );
+        self::q('INSERT INTO 202_conversion_logs SET ' . self::conversionLog($refunded, -9.0, $tenDaysAgo, 'refund')
+            . ", reverses_conv_id = $sale");
+        $click($lp + $daysAgo(10) + $lead(0), $i['c4long'], null);
+        // Forty days back, before the variants were set: a stiShort sale the
+        // test does not count.
+        $click($lp + $daysAgo(40) + $lead(10), $i['c4short'], null);
+
         self::q(ClickRollupSql::insertSelect('202_dataengine', '2c.user_id IN (' . self::USER . ', ' . self::OTHER . ')'));
+    }
+
+    private static function conversionLog(
+        int $clickId,
+        float $payout,
+        int $time,
+        string $key,
+        string $currency = 'USD'
+    ): string {
+        return "click_id = $clickId, campaign_id = 0, click_payout = $payout, user_id = " . self::USER
+            . ", click_time = $time, conv_time = $time, time_difference = '', pixel_type = 0, user_agent = '',"
+            . ' dedupe_key = ' . self::str($key) . ', currency = ' . self::str($currency);
     }
 
     /** @return array<string, string> */
@@ -360,6 +398,94 @@ final class SplitTestResultsIntegrationTest extends TestCase
             $plan = $data['analysis']['plan'];
             self::assertEqualsWithDelta(20.0, $plan['days_run'], 0.1, $what);
             self::assertEqualsWithDelta($recent / 7, $plan['visitors_per_day'], 1e-9, $what);
+        }
+    }
+
+    /**
+     * Over the month: the refunded-in-full sale is a visitor and not a
+     * conversion, the lead at no payout is both, and the stiShort sale from
+     * before the variants were set is neither, with counted_from saying so.
+     */
+    public function testAConversionIsAClickThatKeptASale(): void
+    {
+        $month = ['time_from' => (string) (self::$now - 86400 * 30), 'time_to' => (string) (self::$now + 3600)];
+        $data = $this->controller()->landingPage(self::$ids['lp'], $month)['data'];
+        self::assertSame([
+            'stiShort' => [true, 5, 2, 20.0],
+            'stiLong' => [true, 5, 2, 5.0],
+            'stiOld' => [false, 2, 0, 0.0],
+        ], self::versions($data));
+        self::assertSame(self::$setAt, $data['counted_from']);
+        self::assertSame('USD', $data['currency']);
+    }
+
+    public function testALandingPageTestCountsFromWhenItsVariantsWereSet(): void
+    {
+        $lp = self::$ids['lp'];
+        $since = static fn (int $days): array => [
+            'time_from' => (string) (self::$now - 86400 * $days), 'time_to' => (string) (self::$now + 3600),
+        ];
+        $wide = $this->controller()->landingPage($lp, $since(60))['data'];
+        self::assertSame(self::$setAt, $wide['counted_from']);
+        $visitors = static fn (array $data): array => array_slice(array_column($data['versions'], 'visitors'), 0, 2);
+        self::assertSame([5, 5], $visitors($wide), 'the click from 40 days back is not counted');
+        self::assertSame(self::$now - 86400 * 20, $wide['first_click_at']);
+
+        $allTime = $this->controller()->landingPage($lp, [])['data'];
+        self::assertSame(self::$setAt, $allTime['counted_from']);
+        self::assertSame([5, 5], $visitors($allTime));
+
+        $recent = $this->controller()->landingPage($lp, $since(15))['data'];
+        self::assertNull($recent['counted_from'], 'a window that starts after the variants were set is read as asked');
+        self::assertSame([4, 5], $visitors($recent));
+
+        $rotator = $this->controller()->rotatorRule(self::$ids['rot'], self::$ids['rule'], [])['data'];
+        self::assertNull($rotator['counted_from']);
+    }
+
+    /** Turning a test off and on keeps when its variants were set; changing a weight moves it. */
+    public function testSavingTheSameVariantsKeepsWhenTheyWereSet(): void
+    {
+        $store = new LandingPageSplitTest(new Connection(self::$db));
+        $page = self::$ids['lpNoTest'];
+        $test = ['status' => 1, 'overwrite_c4' => 0, 'variants' => [
+            ['name' => 'a', 'weight' => 50], ['name' => 'b', 'weight' => 50],
+        ]];
+        try {
+            $store->save(self::USER, $page, $test);
+            self::q("UPDATE 202_landing_page_split_tests SET split_updated_at = 1000 WHERE landing_page_id = $page");
+            $store->save(self::USER, $page, ['status' => 0] + $test);
+            $store->save(self::USER, $page, ['overwrite_c4' => 1] + $test);
+            self::assertSame(1000, $store->variantsSetAt(self::USER, $page));
+            self::assertNull($store->variantsSetAt(self::OTHER, $page));
+
+            $before = time();
+            $store->save(self::USER, $page, ['variants' => [
+                ['name' => 'a', 'weight' => 60], ['name' => 'b', 'weight' => 40],
+            ]] + $test);
+            self::assertGreaterThanOrEqual($before, $store->variantsSetAt(self::USER, $page));
+        } finally {
+            self::q("DELETE FROM 202_landing_page_split_tests WHERE landing_page_id = $page");
+        }
+    }
+
+    /** A tested click with a sale in another currency withholds the revenue, and revenue per visitor is not compared. */
+    public function testRevenueInAnotherCurrencyIsNotCompared(): void
+    {
+        $month = ['time_from' => (string) (self::$now - 86400 * 30), 'time_to' => (string) (self::$now + 3600)];
+        $before = $this->controller()->landingPage(self::$ids['lp'], $month)['data'];
+        self::assertArrayHasKey('revenue_per_visitor', $before['analysis']);
+        $at = self::$now - 86400 * 5;
+        $id = self::insert(
+            'INSERT INTO 202_conversion_logs SET ' . self::conversionLog(572101, 30.0, $at, 'eur', 'EUR')
+        );
+        try {
+            $data = $this->controller()->landingPage(self::$ids['lp'], $month)['data'];
+            self::assertNull($data['currency']);
+            self::assertStringContainsString('a single recorded currency', $data['revenue_note']);
+            self::assertArrayNotHasKey('revenue_per_visitor', $data['analysis']);
+        } finally {
+            self::q("DELETE FROM 202_conversion_logs WHERE conv_id = $id");
         }
     }
 

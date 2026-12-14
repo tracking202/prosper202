@@ -109,12 +109,7 @@ final class DestinationsPageIntegrationTest extends TestCase
             proc_close(self::$openAi);
             self::$openAi = null;
         }
-        if (self::$openAiTls !== '') {
-            foreach (['cert.pem', 'key.pem'] as $file) {
-                @unlink(self::$openAiTls . '/' . $file);
-            }
-            @rmdir(self::$openAiTls);
-        }
+        ScratchDir::remove(self::$openAiTls);
         putenv(AdvertiserApi::ENV_ENDPOINT);
         putenv(AdvertiserApi::ENV_CA_FILE);
         if (self::$db !== null) {

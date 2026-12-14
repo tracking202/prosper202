@@ -12,12 +12,25 @@ namespace Prosper202\Ltv\Cohort;
  *
  * A cohort is observed through the last complete month: the month in
  * progress would read as churn for every customer who has not paid in it yet.
- * Lifetime value is months active times the revenue per active customer-month
- * over the last ARPA_MONTHS complete months (all revenue in the account's
- * currency, refunds subtracted, over the customers active in those months),
- * times the gross margin when one is given, discounted at the yearly rate.
- * Figures are rounded for reading: fractions to 4 places, months and money
- * to 2.
+ * The same holds for the months before it wherever customers buy every few
+ * months rather than on a subscription: a customer who last paid three months
+ * ago and pays every four has not left, and counting them as gone made every
+ * recent month read as churn (months active about a third short, newer
+ * cohorts "worse" than identical older ones). Those trailing months are
+ * maturing (maturingMonths(), from how far apart customers' payments fall):
+ * retention is counted, fitted and compared only through the last settled
+ * month, and the months after it are shown as maturing, not as churn.
+ *
+ * Months active and lifetime value come from CohortValue: what each cohort
+ * was paid month by month of its age (all revenue in the account's currency,
+ * refunds subtracted), its months still to come carried forward by the
+ * cohorts that have reached them, discounted at the yearly rate, with a range
+ * meant to hold the true value 9 times in 10. It is revenue unless a gross
+ * margin is given, and then gross profit: a margin nobody gave is never
+ * assumed. The first month's revenue per customer and the revenue per active
+ * month after it (arpa()) are given beside it, to read; the value is no
+ * longer worked out from them. Figures are rounded for reading: fractions to
+ * 4 places, months and money to 2.
  *
  * One bar, MIN_CUSTOMERS, says when customers are too few to read much into.
  * A cohort that started with fewer is marked and given no projection of its
@@ -38,8 +51,115 @@ final class CohortReport
     /** Below this a source's curve is marked as resting on few customers. */
     public const int MIN_SOURCE_CUSTOMERS = self::MIN_CUSTOMERS;
 
+    /** The most customers a cohort counts for in the recent cohorts' average. */
+    private const int RECENT_WEIGHT_CAP = 400;
+
     /** Months whose fitted retention each row states. */
     public const array MILESTONES = [1, 3, 6, 12, 24, 36];
+
+    /**
+     * The share of active customer-months a settled month may still miss:
+     * maturingMonths() holds back months until customers whose next payment
+     * has not come yet are at most this share of the customers counted at
+     * the last settled month (fewer at each month before it). Chosen by
+     * simulating repeat buyers (CohortReportMaturingTest): 2% held back so
+     * many months that the curve was extended further and read high, 10%
+     * left recent months short again; 5% came closest.
+     */
+    public const float MATURING_MISS = 0.05;
+
+    /**
+     * MATURING_MISS for months active (CohortValue), which carries each
+     * cohort's last settled month forward to every month after it, so what
+     * that month misses is missed again in each: at 5% months active read 2
+     * to 4% short in simulation, at 1% within about 1% for an account with
+     * two years of cohorts (CohortValueTest).
+     */
+    public const float ACTIVE_MATURING_MISS = 0.01;
+
+    /**
+     * Months held back as maturing: the fewest trailing months L such that,
+     * at the month L before the last complete one, the customers still
+     * between two payments whose next payment comes after the last complete
+     * month are at most MATURING_MISS of the customer-months counted.
+     *
+     * $gaps counts consecutive payments of the same customer by how many
+     * calendar months apart they fell (CohortMeasures::paymentGaps()). A gap
+     * of d months covers d customer-months, and d - 1 - L of them lie more
+     * than L months before the payment that ends it, so those would read as
+     * churn at lag L; weighing gaps by their length is what a month in the
+     * middle of one sees (a long gap covers more months than a short one).
+     * No repeat payments (subscriptions, or customers who buy once) is 0.
+     *
+     * Only customers without a subscription can be missed this way, so what
+     * they would miss is weighed by $share, the part of the cohorts' customers
+     * they are: a few repeat buyers among many subscribers do not hold back
+     * the subscribers' months. (Their share of customers, not of
+     * customer-months; subscribers mostly stay longer, so this holds back as
+     * many months as needed or more.)
+     *
+     * $miss is the share a settled month may miss: MATURING_MISS for
+     * retention, ACTIVE_MATURING_MISS for months active.
+     *
+     * @param array<int, int> $gaps months apart => how many times
+     * @param float $share customers without a subscription over all customers, 0 to 1
+     */
+    public static function maturingMonths(array $gaps, float $share = 1.0, float $miss = self::MATURING_MISS): int
+    {
+        if (!($share >= 0.0 && $share <= 1.0)) {
+            throw new \InvalidArgumentException('A share of customers is from 0 to 1');
+        }
+        if (!($miss > 0.0 && $miss < 1.0)) {
+            throw new \InvalidArgumentException('A settled month misses a share of customer-months above 0 and below 1');
+        }
+        $covered = 0;
+        $longest = 0;
+        foreach ($gaps as $d => $n) {
+            if ($d < 0 || $n < 0) {
+                throw new \InvalidArgumentException('A payment gap is a count of months apart');
+            }
+            $covered += $d * $n;
+            if ($n > 0) {
+                $longest = max($longest, $d);
+            }
+        }
+        if ($covered === 0) {
+            return 0;
+        }
+        for ($lag = 0; $lag < $longest; $lag++) {
+            $missed = 0;
+            foreach ($gaps as $d => $n) {
+                $missed += max(0, $d - 1 - $lag) * $n;
+            }
+            if ($missed * $share <= $miss * $covered) {
+                return $lag;
+            }
+        }
+
+        return max(0, $longest - 1);
+    }
+
+    /**
+     * The cohorts with their counts cut at the last settled month, $lastKey
+     * minus $maturing: month 0 always stands (every customer paid in it).
+     * Revenue is not cut: it is money that came in.
+     *
+     * @param list<array{key: int, counts: list<int>, revenue: list<float>}> $cohorts
+     * @return list<array{key: int, counts: list<int>, revenue: list<float>}>
+     */
+    public static function settled(array $cohorts, int $lastKey, int $maturing): array
+    {
+        if ($maturing < 0) {
+            throw new \InvalidArgumentException('Maturing months cannot be negative');
+        }
+        $edge = $lastKey - $maturing;
+
+        return array_map(static function (array $c) use ($edge): array {
+            $c['counts'] = array_slice($c['counts'], 0, max(1, $edge - $c['key'] + 1));
+
+            return $c;
+        }, $cohorts);
+    }
 
     /**
      * Cohorts for one set of rows (all of them, or one source's), each with
@@ -114,76 +234,126 @@ final class CohortReport
     }
 
     /**
-     * Revenue per active customer-month over the last ARPA_MONTHS complete
-     * months; null with no active customer-month or no revenue in them.
+     * What a customer pays in the ARPA_MONTHS months up to and including
+     * $lastKey, given beside the lifetime value to read: `first`, revenue
+     * per customer in the month of their first payment, and `later`, revenue
+     * per active customer-month after it.
+     * Null with no customer-month or no revenue in them. Read on settled()
+     * cohorts with the last settled month, so a customer between payments is
+     * not missing from the months their revenue is divided by.
+     *
+     * The first month is apart because it is not like the others: every
+     * customer pays in it, and one who buys once pays only in it. One rate
+     * for every month read a young account's many first payments as what
+     * every later month brings, and its lifetime value was a third too high.
      *
      * @param list<array{key: int, counts: list<int>, revenue: list<float>}> $cohorts
+     * @return ?array{first: float, later: float}
      */
-    public static function arpa(array $cohorts, int $lastKey): ?float
+    public static function arpa(array $cohorts, int $lastKey): ?array
     {
-        $revenue = 0.0;
-        $months = 0;
+        $revenue = [0.0, 0.0];
+        $months = [0, 0];
         foreach ($cohorts as $c) {
             foreach ($c['counts'] as $k => $count) {
-                if ($c['key'] + $k > $lastKey - self::ARPA_MONTHS) {
-                    $months += $count;
-                    $revenue += $c['revenue'][$k];
+                $month = $c['key'] + $k;
+                if ($month > $lastKey - self::ARPA_MONTHS && $month <= $lastKey) {
+                    $months[$k === 0 ? 0 : 1] += $count;
+                    $revenue[$k === 0 ? 0 : 1] += $c['revenue'][$k];
                 }
             }
         }
+        if ($months[0] + $months[1] === 0 || $revenue[0] + $revenue[1] <= 0) {
+            return null;
+        }
 
-        return $months > 0 && $revenue > 0 ? $revenue / $months : null;
+        // With no customer counted in a part of the window there is nothing
+        // to divide its revenue by; a later month nobody stayed for adds 0.
+        return [
+            'first' => $months[0] > 0 ? $revenue[0] / $months[0] : 0.0,
+            'later' => $months[1] > 0 ? $revenue[1] / $months[1] : 0.0,
+        ];
     }
 
     /**
      * The account's answer: every cohort's row and the all-cohort summary.
+     * $cohorts run to $lastKey, the last complete month; retention is read
+     * through the last settled month, $maturing months before it.
+     *
+     * Months active and lifetime value come from CohortValue, months active
+     * read through $activeMaturing months before $lastKey (null: $maturing).
      *
      * @param list<array{key: int, counts: list<int>, revenue: list<float>}> $cohorts
-     * @param array{gross_margin: float, discount_rate: float} $settings
+     * @param array{gross_margin: ?float, discount_rate: float} $settings gross_margin null: revenue
      * @return array{rows: list<array<string, mixed>>, total: array<string, mixed>}
      */
-    public static function account(array $cohorts, int $lastKey, int $otherCurrency, array $settings): array
-    {
-        $arpa = self::arpa($cohorts, $lastKey);
-        $value = self::valuer($arpa, $settings['gross_margin']);
+    public static function account(
+        array $cohorts,
+        int $lastKey,
+        int $otherCurrency,
+        array $settings,
+        int $maturing = 0,
+        ?int $activeMaturing = null
+    ): array {
+        $activeMaturing ??= $maturing;
+        if ($activeMaturing < 0) {
+            throw new \InvalidArgumentException('Maturing months cannot be negative');
+        }
+        $settled = self::settled($cohorts, $lastKey, $maturing);
+        $edge = $lastKey - $maturing;
+        $arpa = self::arpa($settled, $edge);
         $fit = $cohorts === [] ? null : CohortCurves::analyse(
-            array_map(static fn (array $c): array => ['key' => $c['key'], 'counts' => $c['counts']], $cohorts),
+            array_map(static fn (array $c): array => ['key' => $c['key'], 'counts' => $c['counts']], $settled),
             $settings['discount_rate'],
             true,
             self::MIN_CUSTOMERS
         );
         $customers = array_sum(array_map(static fn (array $c): int => $c['counts'][0], $cohorts));
+        $value = $fit === null ? null : CohortValue::estimate($cohorts, $lastKey - $activeMaturing, $settings['discount_rate']);
+        $money = self::paid($cohorts) ? ($settings['gross_margin'] ?? 1.0) : null;
 
         $rows = [];
-        foreach ($cohorts as $i => $c) {
+        foreach ($settled as $i => $c) {
             $n = $c['counts'][0];
             $few = $n < self::MIN_CUSTOMERS;
             $own = $few ? null : ($fit['cohorts'][$i] ?? null);
+            $worth = $own === null ? null : ($value['cohorts'][$i] ?? null);
+            $observed = count($cohorts[$i]['counts']) - 1;
             $rows[] = [
                 'cohort' => self::label($c['key']),
                 'customers' => $n,
-                'months_observed' => count($c['counts']) - 1,
+                'months_observed' => $observed,
+                'months_maturing' => $observed - (count($c['counts']) - 1),
                 'active' => $c['counts'],
                 'retention' => array_map(static fn (int $v): float => round($v / $n, 4), $c['counts']),
                 'revenue' => array_map(static fn (float $v): float => round($v, 2), $c['revenue']),
                 'revenue_per_customer' => round(array_sum($c['revenue']) / $n, 2),
                 'few_customers' => $few,
                 'projected_retention' => $own === null ? null : self::milestones($own['fit']),
-                'months_active' => $own === null ? null : self::ranges($own['months'], null),
-                'ltv' => $own === null || $value === null ? null : self::ranges($own['months'], $value),
+                'months_active' => $worth === null || $worth['months'] === null ? null : self::ranges($worth['months'], 1.0),
+                'ltv' => $worth === null || $money === null ? null : self::ranges($worth['revenue'], $money),
             ];
         }
 
         $total = [
             'customers' => $customers,
             'cohorts' => count($cohorts),
-            'revenue_per_active_month' => $arpa === null ? null : round($arpa, 2),
+            'maturing_months' => $maturing,
+            'settled_through' => self::label($edge),
+            'revenue_first_month' => $arpa === null ? null : round($arpa['first'], 2),
+            'revenue_per_active_month' => $arpa === null ? null : round($arpa['later'], 2),
             'other_currency_events' => $otherCurrency,
+            'range_level' => CohortValue::LEVEL,
+            'months_active_settled_through' => self::label($lastKey - $activeMaturing),
         ];
         if ($fit === null) {
             $total['problems'] = [$cohorts === []
                 ? 'No customer made a first payment in these months.'
-                : 'Every cohort has only its first month, so there is no retention to measure yet.'];
+                : ($maturing > 0 && self::reachedMonthOne($cohorts) > 0
+                    ? 'Every cohort is still maturing: customers here can go ' . ($maturing + 1)
+                        . ' months between payments, so retention can be counted only once a cohort is '
+                        . ($maturing + 1) . ' or more complete months old.'
+                    : 'Every cohort has only its first month, so there is no retention to measure yet.')];
 
             return ['rows' => $rows, 'total' => $total + [
                 'curve' => [], 'months_active' => null, 'ltv' => null, 'trend' => null, 'spread' => null,
@@ -191,15 +361,20 @@ final class CohortReport
             ]];
         }
         $problems = [];
-        if ($arpa === null) {
-            $problems[] = 'No revenue in the account\'s currency in the last ' . self::ARPA_MONTHS
-                . ' complete months, so months active are given without a lifetime value.';
+        if ($money === null) {
+            $problems[] = 'No revenue in the account\'s currency from these cohorts, so months active are given'
+                . ' without a lifetime value.';
+        }
+        if ($value['months'] === null) {
+            $problems[] = 'Customers here can go ' . ($activeMaturing + 1) . ' months between payments, so months'
+                . ' active are counted only once a cohort is ' . ($activeMaturing + 1) . ' or more complete months'
+                . ' old, and no cohort is yet.';
         }
 
         $curve = [];
         foreach ($fit['curve'] as $point) {
             $t = $point['t'];
-            $reached = array_values(array_filter($cohorts, static fn (array $c): bool => count($c['counts']) > $t));
+            $reached = array_values(array_filter($settled, static fn (array $c): bool => count($c['counts']) > $t));
             $start = array_sum(array_map(static fn (array $c): int => $c['counts'][0], $reached));
             $still = array_sum(array_map(static fn (array $c): int => $c['counts'][$t], $reached));
             $curve[] = [
@@ -212,10 +387,10 @@ final class CohortReport
             ];
         }
         $total['curve'] = $curve;
-        $total['months_active'] = self::ranges($fit['blend'], null);
-        $total['ltv'] = $value === null ? null : self::ranges($fit['blend'], $value);
-        $total['trend'] = self::trend($fit['verdict'], $fit['trend'], $cohorts);
-        if ($total['trend'] === null && self::reachedMonthOne($cohorts) >= CohortCurves::TREND_MIN_COHORTS) {
+        $total['months_active'] = $value['months'] === null ? null : self::ranges($value['months'], 1.0);
+        $total['ltv'] = $money === null ? null : self::ranges($value['revenue'], $money);
+        $total['trend'] = self::trend($fit['verdict'], $fit['trend'], $settled);
+        if ($total['trend'] === null && self::reachedMonthOne($settled) >= CohortCurves::TREND_MIN_COHORTS) {
             $problems[] = 'Too few customers to compare newer cohorts with older ones: a comparison needs '
                 . self::MIN_CUSTOMERS . ' or more customers in each of at least ' . CohortCurves::TREND_MIN_COHORTS
                 . ' cohorts.';
@@ -223,34 +398,59 @@ final class CohortReport
         if ($problems !== []) {
             $total['problems'] = $problems;
         }
+        $seasoned = [];
+        foreach ($settled as $i => $c) {
+            if ($c['counts'][0] >= self::MIN_CUSTOMERS && count($c['counts']) - 1 >= CohortCurves::SEASONED_MONTHS) {
+                $seasoned[] = $i;
+            }
+        }
+        $mid = static fn (int $i, string $what, int $h): ?float => $value['cohorts'][$i][$what][$h]['mid'] ?? null;
         $total['spread'] = null;
-        if (!in_array(null, $fit['spread'], true) && $fit['spread'] !== []) {
+        if (count($seasoned) >= 3) {
             $total['spread'] = [];
-            foreach (CohortCurves::HORIZONS as $i => $h) {
-                $lo = $fit['spread'][$i]['lo'];
-                $hi = $fit['spread'][$i]['hi'];
+            foreach (CohortCurves::HORIZONS as $h => $months) {
+                $active = array_map(static fn (int $i): ?float => $mid($i, 'months', $h), $seasoned);
+                $paid = array_map(static fn (int $i): ?float => $mid($i, 'revenue', $h), $seasoned);
                 $total['spread'][] = [
-                    'months' => $h,
-                    'months_active_lowest' => round($lo, 2),
-                    'months_active_highest' => round($hi, 2),
-                    'ltv_lowest' => $value === null ? null : round($value($lo), 2),
-                    'ltv_highest' => $value === null ? null : round($value($hi), 2),
+                    'months' => $months,
+                    'months_active_lowest' => in_array(null, $active, true) ? null : round(min($active), 2),
+                    'months_active_highest' => in_array(null, $active, true) ? null : round(max($active), 2),
+                    'ltv_lowest' => $money === null ? null : round(min($paid) * $money, 2),
+                    'ltv_highest' => $money === null ? null : round(max($paid) * $money, 2),
                 ];
             }
         }
         $total['recent'] = null;
-        if ($fit['recent'] !== null) {
-            $recent = [];
-            foreach (CohortCurves::HORIZONS as $i => $h) {
-                $recent[] = [
-                    'months' => $h,
-                    'months_active' => round($fit['recent'][$i], 2),
-                    'ltv' => $value === null ? null : round($value($fit['recent'][$i]), 2),
+        $recent = array_slice($seasoned, -3);
+        if ($recent !== []) {
+            $values = [];
+            foreach (CohortCurves::HORIZONS as $h => $months) {
+                $weighed = static function (string $what) use ($recent, $settled, $mid, $h): ?float {
+                    $num = 0.0;
+                    $den = 0.0;
+                    foreach ($recent as $i) {
+                        $v = $mid($i, $what, $h);
+                        if ($v === null) {
+                            return null;
+                        }
+                        $wt = min(self::RECENT_WEIGHT_CAP, $settled[$i]['counts'][0]);
+                        $num += $v * $wt;
+                        $den += $wt;
+                    }
+
+                    return $num / $den;
+                };
+                $active = $weighed('months');
+                $paid = $weighed('revenue');
+                $values[] = [
+                    'months' => $months,
+                    'months_active' => $active === null ? null : round($active, 2),
+                    'ltv' => $money === null || $paid === null ? null : round($paid * $money, 2),
                 ];
             }
             $total['recent'] = [
-                'cohorts' => array_map(self::label(...), $fit['recentKeys']),
-                'values' => $recent,
+                'cohorts' => array_map(static fn (int $i): string => self::label($settled[$i]['key']), $recent),
+                'values' => $values,
             ];
         }
 
@@ -262,23 +462,37 @@ final class CohortReport
      * milestones, months active and lifetime value with ranges.
      *
      * @param list<array{key: int, counts: list<int>, revenue: list<float>}> $cohorts
-     * @param array{gross_margin: float, discount_rate: float} $settings
+     * @param array{gross_margin: ?float, discount_rate: float} $settings
      * @return array<string, mixed>
      */
-    public static function source(?int $id, ?string $name, array $cohorts, int $lastKey, array $settings): array
-    {
+    public static function source(
+        ?int $id,
+        ?string $name,
+        array $cohorts,
+        int $lastKey,
+        array $settings,
+        int $maturing = 0,
+        ?int $activeMaturing = null
+    ): array {
+        $activeMaturing ??= $maturing;
+        if ($activeMaturing < 0) {
+            throw new \InvalidArgumentException('Maturing months cannot be negative');
+        }
         $customers = array_sum(array_map(static fn (array $c): int => $c['counts'][0], $cohorts));
-        $arpa = self::arpa($cohorts, $lastKey);
-        $value = self::valuer($arpa, $settings['gross_margin']);
+        $settled = self::settled($cohorts, $lastKey, $maturing);
+        $arpa = self::arpa($settled, $lastKey - $maturing);
         $fit = CohortCurves::analyse(
-            array_map(static fn (array $c): array => ['key' => $c['key'], 'counts' => $c['counts']], $cohorts),
+            array_map(static fn (array $c): array => ['key' => $c['key'], 'counts' => $c['counts']], $settled),
             $settings['discount_rate'],
             false
         );
         $retention = null;
+        $value = null;
         if ($fit !== null) {
             $retention = self::milestones(array_map(static fn (array $p): float => $p['s'], $fit['curve']));
+            $value = CohortValue::estimate($cohorts, $lastKey - $activeMaturing, $settings['discount_rate']);
         }
+        $money = self::paid($cohorts) ? ($settings['gross_margin'] ?? 1.0) : null;
 
         return [
             'id' => $id,
@@ -286,10 +500,11 @@ final class CohortReport
             'customers' => $customers,
             'cohorts' => count($cohorts),
             'few_customers' => $customers < self::MIN_SOURCE_CUSTOMERS,
-            'revenue_per_active_month' => $arpa === null ? null : round($arpa, 2),
+            'revenue_first_month' => $arpa === null ? null : round($arpa['first'], 2),
+            'revenue_per_active_month' => $arpa === null ? null : round($arpa['later'], 2),
             'projected_retention' => $retention,
-            'months_active' => $fit === null ? null : self::ranges($fit['blend'], null),
-            'ltv' => $fit === null || $value === null ? null : self::ranges($fit['blend'], $value),
+            'months_active' => $value === null || $value['months'] === null ? null : self::ranges($value['months'], 1.0),
+            'ltv' => $value === null || $money === null ? null : self::ranges($value['revenue'], $money),
         ];
     }
 
@@ -309,10 +524,20 @@ final class CohortReport
         return sprintf('%04d-%02d', intdiv($key, 12), $key % 12 + 1);
     }
 
-    /** @return ?callable(float): float months active to money */
-    private static function valuer(?float $arpa, float $margin): ?callable
+    /**
+     * Whether the cohorts were paid anything in the account's currency, net
+     * of refunds: with nothing there is no lifetime value to give.
+     *
+     * @param list<array{key: int, counts: list<int>, revenue: list<float>}> $cohorts
+     */
+    private static function paid(array $cohorts): bool
     {
-        return $arpa === null ? null : static fn (float $months): float => $months * $arpa * $margin;
+        $sum = 0.0;
+        foreach ($cohorts as $c) {
+            $sum += array_sum($c['revenue']);
+        }
+
+        return $sum > 0;
     }
 
     /**
@@ -328,24 +553,22 @@ final class CohortReport
     }
 
     /**
-     * @param list<array{h: int, mid: float, lo: ?float, hi: ?float}> $values months active per horizon
-     * @param ?callable(float): float $value months to money, or null for months
-     * @return list<array{months: int, expected: float, low: ?float, high: ?float}>
+     * @param list<array{h: int, mid: float, lo: float, hi: float}> $values per starting customer per horizon
+     * @param float $times 1.0, or the gross margin for money
+     * @return list<array{months: int, expected: float, low: float, high: float}>
      */
-    private static function ranges(array $values, ?callable $value): array
+    private static function ranges(array $values, float $times): array
     {
-        $shown = static fn (?float $v): ?float => $v === null ? null : round($value === null ? $v : $value($v), 2);
-
         return array_map(static fn (array $m): array => [
             'months' => $m['h'],
-            'expected' => $shown($m['mid']),
-            'low' => $shown($m['lo']),
-            'high' => $shown($m['hi']),
+            'expected' => round($m['mid'] * $times, 2),
+            'low' => round($m['lo'] * $times, 2),
+            'high' => round($m['hi'] * $times, 2),
         ], $values);
     }
 
     /**
-     * @param ?array{k: int, n: int, t: float, dir: string} $verdict
+     * @param ?array{k: int, n: int, t: float, p: float, dir: string} $verdict
      * @param list<array<string, mixed>> $trend
      * @param list<array{key: int, counts: list<int>, revenue: list<float>}> $cohorts
      * @return ?array<string, mixed>
@@ -370,6 +593,8 @@ final class CohortReport
                 'newer_retention' => round($t['newAvg'], 4),
                 'change_per_month' => round($t['slope'], 4),
                 't_stat' => round($t['t'], 2),
+                'degrees_of_freedom' => $t['df'],
+                'p_value' => round($t['p'], 4),
             ];
         }
 

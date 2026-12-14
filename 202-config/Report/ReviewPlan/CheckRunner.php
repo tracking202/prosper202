@@ -12,6 +12,9 @@ namespace Prosper202\Report\ReviewPlan;
  * Reports read only real clicks (`show=real`: Prosper202's filters keep
  * bot and duplicate clicks out) and conversions as the reports count them
  * when the check runs, so sales that arrived late for earlier days are in.
+ * Sales still to come for the window's recent days are allowed for with the
+ * account's delay curve (GET /reports/late-sales), so a window ending
+ * yesterday is not judged as if its last days were complete.
  */
 final class CheckRunner
 {
@@ -27,6 +30,10 @@ final class CheckRunner
     private const MAX_PAGES = 5;
     /** Flagged rows kept on a run. */
     public const KEEP_FLAGGED = 100;
+    /** Days a click has to convert to count as final (the late-sales report's default). */
+    private const HORIZON_DAYS = 30;
+    /** The most recent days the late-sales report reads. */
+    private const LATE_SALES_DAYS = 60;
 
     public function __construct(
         private readonly ReportReader $reports,
@@ -116,32 +123,70 @@ final class CheckRunner
             }
         }
 
-        $flagged = [];
-        $cut = 0;
-        $scale = 0;
+        $arrived = $this->arrivedShare($from, $to, $now, $zone);
+        $values = [];
+        $sales = 0;
+        $income = 0.0;
         foreach ($rows as $row) {
             $read++;
-            $cost = self::float($row, 'total_cost');
-            $conversions = self::int($row, 'total_leads');
-            $income = self::float($row, 'total_income');
-            $action = $points->judge($cost, $conversions, $income);
-            if ($action === null || ($action === 'scale' && !$kind['scale']) || ($action === 'cut' && !$kind['cut'])) {
+            $values[] = [self::float($row, 'total_cost'), self::int($row, 'total_leads'), self::float($row, 'total_income')];
+            $sales += $values[count($values) - 1][1];
+            $income += $values[count($values) - 1][2];
+        }
+        // A return is read as a count of the check's average order.
+        $orderValue = $sales > 0 && $income > 0 ? $income / $sales : null;
+
+        $judged = 0;
+        $assessed = [];
+        $p = ['cut' => [], 'scale' => []];
+        foreach ($values as $i => [$cost, $conversions, $rowIncome]) {
+            $a = $points->assess($cost, $conversions, $rowIncome, $arrived, $orderValue);
+            $assessed[$i] = $a;
+            if (!$a['judged']) {
                 continue;
             }
-            $action === 'cut' ? $cut++ : $scale++;
-            if (count($flagged) < self::KEEP_FLAGGED) {
-                $flagged[] = [
-                    'id' => $row['id'] ?? null,
-                    'name' => $row['name'] ?? null,
-                    'action' => $action,
-                    'cost' => round($cost, 2),
-                    'conversions' => $conversions,
-                    'income' => round($income, 2),
-                    'cpa' => $conversions > 0 ? round($cost / $conversions, 2) : null,
-                    'roas' => $cost > 0 ? round($income / $cost, 4) : null,
-                ];
+            $judged++;
+            $c = $a['candidate'];
+            if ($c === null || !$kind[$c]) {
+                continue;
+            }
+            // A row that cannot be tested is never a call, only one to watch.
+            $p[$c][$i] = $a['p'] ?? 2.0;
+        }
+        $calls = [];
+        foreach (['cut', 'scale'] as $c) {
+            foreach (Evidence::discoveries($p[$c], $judged, ActionPoints::ALPHA) as $i => $called) {
+                if ($called) {
+                    $calls[$i] = $c;
+                } elseif ($c === 'cut') {
+                    $calls[$i] = 'watch';
+                }
             }
         }
+        $count = ['cut' => 0, 'scale' => 0, 'watch' => 0];
+        $listed = [];
+        foreach ($calls as $i => $action) {
+            $count[$action]++;
+            [$cost, $conversions, $rowIncome] = $values[$i];
+            $a = $assessed[$i];
+            $listed[] = [
+                'id' => $rows[$i]['id'] ?? null,
+                'name' => $rows[$i]['name'] ?? null,
+                'action' => $action,
+                'cost' => round($cost, 2),
+                'conversions' => $conversions,
+                'conversions_expected' => round($a['conversions_expected'], 2),
+                'income' => round($rowIncome, 2),
+                'cpa' => $conversions > 0 ? round($cost / $a['conversions_expected'], 2) : null,
+                'roas' => $cost > 0 ? round($rowIncome / $arrived / $cost, 4) : null,
+                'chance_if_on_target' => $a['p'] === null ? null : round($a['p'], 4),
+            ];
+        }
+        // Calls before rows to watch, each by cost: the money first.
+        usort($listed, static fn (array $x, array $y): int => [$x['action'] === 'watch', -$x['cost']] <=> [$y['action'] === 'watch', -$y['cost']]);
+        $flagged = array_slice($listed, 0, self::KEEP_FLAGGED);
+        $cut = $count['cut'];
+        $scale = $count['scale'];
 
         return self::answer($cut + $scale > 0 ? self::STATUS_FLAGGED : self::STATUS_CLEAR, $cut + $scale, self::dayStart($from, $zone), self::dayEnd($to, $zone), [
             'title' => $kind['title'],
@@ -157,9 +202,13 @@ final class CheckRunner
                 'min_conversions' => $points->minConversions,
             ],
             'rows_read' => $read,
+            'rows_judged' => $judged,
             'complete' => $complete,
             'cut' => $cut,
             'scale' => $scale,
+            'watch' => $count['watch'],
+            'share_arrived' => round($arrived, 4),
+            'false_call_rate' => ActionPoints::ALPHA,
             'rows' => $flagged,
             'rows_kept' => count($flagged),
         ] + $where);
@@ -211,6 +260,67 @@ final class CheckRunner
             'direction' => !$flag ? null : ($offPct > 0 ? 'over' : 'under'),
             'daily_budget_to_land' => $left > 0 ? round(max(0.0, $budget - $cost) / $left, 2) : null,
         ] + $where);
+    }
+
+    /**
+     * The share of the window's eventual conversions in by now: each recent
+     * day's cost weighted by the share of its sales the account's delay
+     * curve says have arrived (late-sales' curve_share_arrived), days older
+     * than the horizon counted whole. 1 for a window past the horizon.
+     */
+    private function arrivedShare(string $from, string $to, int $now, \DateTimeZone $zone): float
+    {
+        $today = (new \DateTimeImmutable('@' . $now))->setTimezone($zone)->format('Y-m-d');
+        $age = static fn (string $day): int => (int) (new \DateTimeImmutable($day))->diff(new \DateTimeImmutable($today))->format('%r%a');
+        if ($age($to) > self::HORIZON_DAYS) {
+            return 1.0;
+        }
+        $days = min(self::LATE_SALES_DAYS, $age($from) + 1);
+        $late = $this->reports->lateSales(['days' => $days]);
+        $list = $late['data']['days'] ?? null;
+        if (!is_array($list) || !array_is_list($list)) {
+            throw new \UnexpectedValueException('The late-sales report answered no days.');
+        }
+        $cost = 0.0;
+        $arrivedCost = 0.0;
+        $first = null;
+        foreach ($list as $day) {
+            $date = $day['date'] ?? null;
+            if (!is_string($date)) {
+                throw new \UnexpectedValueException('A late-sales day has no date.');
+            }
+            $first ??= $date;
+            if ($date < $from || $date > $to) {
+                continue;
+            }
+            $dayCost = self::float($day, 'total_cost');
+            if ($dayCost <= 0) {
+                continue;
+            }
+            $share = $day['curve_share_arrived'] ?? null;
+            if (!is_int($share) && !is_float($share)) {
+                throw new \UnexpectedValueException('A late-sales day with spend has no curve_share_arrived.');
+            }
+            $cost += $dayCost;
+            $arrivedCost += $dayCost * min(1.0, max(0.0, (float) $share));
+        }
+        if ($first !== null && $from < $first) {
+            // Older than the late-sales days, so older than the horizon: complete.
+            $older = $this->reports->summary(['time_from' => $from, 'time_to' => (new \DateTimeImmutable($first))->modify('-1 day')->format('Y-m-d')]);
+            $totals = $older['data'] ?? null;
+            if (!is_array($totals)) {
+                throw new \UnexpectedValueException('The summary answered no totals.');
+            }
+            $olderCost = self::float($totals, 'total_cost');
+            $cost += $olderCost;
+            $arrivedCost += $olderCost;
+        }
+        if (!($cost > 0)) {
+            return 1.0;
+        }
+
+        // A curve that has nothing in yet would make every count infinite.
+        return max(0.05, min(1.0, $arrivedCost / $cost));
     }
 
     /**
