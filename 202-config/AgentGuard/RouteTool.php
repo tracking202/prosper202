@@ -16,6 +16,9 @@ final class RouteTool
 {
     /** This batch has no approval flow for a covered key. */
     public const GOOGLE_ADS_GEO_BIDS = 'google_ads_geo_bids';
+    /** Why a covered key's apply waits for a person: the route cannot stage it for approval. */
+    public const GOOGLE_ADS_GEO_BIDS_REASON = ['code' => 'geo_bids_require_approval',
+        'text' => 'A person must apply the Google Ads location changes from the Geo Confidence report.'];
     private const GOOGLE_ADS_GEO_BIDS_ROUTE = '#^/destinations/[^/]+/google-ads/geo-bids$#D';
     private const AD_OBJECT = '#^/ad-connections/([1-9][0-9]*)/(campaigns|ad-groups|ads)/([^/]+)/(pause|activate|template|event-settings)$#D';
     /**

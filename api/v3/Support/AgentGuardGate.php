@@ -212,8 +212,7 @@ final class AgentGuardGate
             // The generic route check sees no recomputed location changes, and
             // this route cannot stage the batch for approval.
             $res['decision'] = 'ask';
-            $res['reasons'] = [['code' => 'geo_bids_require_approval',
-                'text' => 'A person must apply the Google Ads location changes from the Geo Confidence report.']];
+            $res['reasons'] = [RouteTool::GOOGLE_ADS_GEO_BIDS_REASON];
         }
         $store = new GuardStore(new Connection($this->db));
         $agent = $this->caller()['label'];
