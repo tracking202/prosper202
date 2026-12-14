@@ -2300,6 +2300,13 @@ CHILD;
         self::assertSame(7, $offer['campaign_id']);
         self::assertSame('engagement', $offer['why']['basis'] ?? null, 'their own browsing beats the account average');
 
+        $subscriptions = new \Prosper202\Ltv\MysqlSubscriptionRepository(self::$conn, $customers);
+        $subscriptions->upsert(1, ['external_sub_id' => 'active-browser', 'amount' => 10.0,
+            'status' => 'active', 'customer_id' => $browser, 'started_at' => 1699990000]);
+        $offer = $recs->nextOffer(1, $browser, 1700000100);
+        self::assertSame(7, $offer['campaign_id'] ?? null);
+        self::assertSame('engagement', $offer['why']['basis'] ?? null);
+
         // No signal at all -> the account's top campaign of the RECENT window.
         // Campaign 9 has MORE recent conversion rows, but they are negative-
         // payout corrections — they must neither rank nor qualify it.

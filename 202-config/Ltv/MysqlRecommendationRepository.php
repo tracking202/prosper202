@@ -181,12 +181,6 @@ final class MysqlRecommendationRepository
 
     private function unconfiguredOffer(int $userId, int $customerId, int $now): ?array
     {
-        // There is no reliable mapping from a subscription to a campaign
-        // until the account configures its pools. Never guess from account
-        // popularity for a subscriber without purchase or click provenance.
-        if ($this->unmappedSubscriber($userId, $customerId)) {
-            return null;
-        }
         $converted = $this->convertedCampaigns($userId, $customerId);
 
         // Fatigue: campaigns this customer has been shown repeatedly (per the
@@ -211,7 +205,11 @@ final class MysqlRecommendationRepository
         // 3. Fallback: the account's top RECENTLY-converting live campaign
         //    the customer hasn't bought yet; null when the account has no
         //    recent signal at all (the UI says so instead of guessing).
-        $candidate = $candidate ?? $this->topAccountCampaign($userId, $exclude, $now);
+        // A subscriber's own clicks and transitions still count. An
+        // account-wide bestseller alone cannot establish product fit.
+        if ($candidate === null && !$this->unmappedSubscriber($userId, $customerId)) {
+            $candidate = $this->topAccountCampaign($userId, $exclude, $now);
+        }
 
         if ($candidate !== null && $suppressed !== []) {
             // Explainability: the pick skipped these fatigued campaigns.
