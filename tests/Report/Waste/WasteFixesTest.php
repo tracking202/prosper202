@@ -38,16 +38,16 @@ final class WasteFixesTest extends TestCase
      */
     public function testARowThatConvertedIsOnNoListThatStopsItsTraffic(): void
     {
-        $scorer = new WasteScorer(WasteModel::settle(50.0, null, null, 10000.0, 200.0, 0.0));
         $row = static fn (string $name, float $cost, float $leads, float $elsewhere = 0.0): array => [
             'id' => crc32($name), 'name' => $name, 'total_clicks' => 10, 'total_cost' => $cost,
             'total_leads' => $leads, 'total_income' => 0.0, 'converted_elsewhere' => $elsewhere,
         ];
-        $scored = $scorer->score([
+        $rows = [
             $row('junk', 1000.0, 0.0),
             $row('sold at a loss', 1000.0, 1.0),
             $row('sold unjudged', 1000.0, 0.0, 1.0),
-        ]);
+        ];
+        $scored = WasteScorer::fitted(WasteModel::settle(50.0, null, null, 10000.0, 200.0, 0.0), $rows)->score($rows);
         foreach ($scored as $r) {
             self::assertSame('waste', $r['verdict'], $r['name']);
         }
@@ -306,7 +306,7 @@ final class WasteFixesTest extends TestCase
         $rows = array_values(array_filter(self::scored(), static fn (array $r): bool => $r['verdict'] !== 'waste'));
         $fixes = WasteFixes::forPlatforms('c1', $rows, []);
         self::assertSame([], $fixes['google']['lists']);
-        self::assertSame('Nothing here is 90% sure to be wasting money yet.', $fixes['google']['note']);
+        self::assertSame('Nothing here is sure enough yet to be called wasting money.', $fixes['google']['note']);
     }
 
     public function testWasteWithNoNameToPasteSaysSo(): void

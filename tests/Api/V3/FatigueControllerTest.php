@@ -75,7 +75,7 @@ final class FatigueControllerTest extends TestCase
 
     public function testTheAnswerCarriesOnlyWhatJsonCan(): void
     {
-        $crossings = ['finite' => 0, 'beyond' => 0];
+        $crossings = ['finite' => 0, 'beyond' => 0, 'surely' => 0, 'maybe' => 0];
         foreach (FatigueCases::all() as $i => $case) {
             $model = FatigueModel::analyze($case['data'], $case['options']);
             $ids = array_fill_keys(array_column($case['data']['ads'], 'name'), 7);
@@ -101,6 +101,13 @@ final class FatigueControllerTest extends TestCase
                     self::assertSame($ad['crossIn'], $row['crosses_target']['in_days']);
                     self::assertSame(gmdate('Y-m-d', $ad['crossDate'] * 86400), $row['crosses_target']['date']);
                 }
+                if ($ad['crossIn'] === 0) {
+                    // Past the target now: "Already" only when even its last week's best would cost more.
+                    self::assertSame((bool) $ad['overSure'], $row['crosses_target']['surely'], "case $i");
+                    $crossings[$ad['overSure'] ? 'surely' : 'maybe']++;
+                } else {
+                    self::assertNull($row['crosses_target']['surely'], "case $i");
+                }
                 if (!$case['data']['has_conv']) {
                     self::assertNull($row['sales']);
                 }
@@ -111,5 +118,7 @@ final class FatigueControllerTest extends TestCase
         // Both kinds of crossing are presented, so neither is checked only by its absence.
         self::assertGreaterThan(0, $crossings['finite']);
         self::assertGreaterThan(0, $crossings['beyond']);
+        self::assertGreaterThan(0, $crossings['surely']);
+        self::assertGreaterThan(0, $crossings['maybe']);
     }
 }

@@ -11,21 +11,29 @@ namespace Prosper202\Stats;
  * can stop, what it can catch if it stops sooner, and whether a test already
  * running has the power to answer.
  *
- * The method is the published test duration planner's
- * (tests/Stats/test-duration-engine.js), ported step for step so the same
- * numbers give the same plan in the browser and in the app
- * (TestSizingParityTest runs both): a two-proportion z-test, pooled under
- * the null and unpooled under the alternative (Fleiss, no continuity
- * correction), Bonferroni across the challengers' comparisons with the
- * control. What the app adds is outside the planner's plan(): uneven weights
- * (the slowest version sets the pace), dates, a power check at a chosen end
- * date, a running test's progress, and a refusal of a plan longer than
- * MAX_WEEKS.
+ * Two decision rules can be planned for (`rule`):
  *
- * The split test results' "visitors needed" (SplitTestAnalysis) sizes a test from the lift it
- * already shows with an unpooled formula; this sizes one before it starts,
- * from the smallest lift worth finding. The two answer different questions and
- * differ by a few percent on the same numbers.
+ *  - `sequential`, the app's default: the rule the split test results call
+ *    with (SplitTestAnalysis): a mixture sequential test on the log of the
+ *    rates' ratio, read as often as anyone likes, two-sided, Bonferroni over
+ *    the challengers, and no call before a week and 30 conversions a
+ *    version. A plan's visitors are the fewest at which a test read once
+ *    there calls the lift with the power asked (SplitTestAnalysis::
+ *    visitorsPerVersion(), which TestSizingTest holds this to); read every
+ *    day before, it can only call sooner.
+ *  - `fixed`: the published test duration planner's method
+ *    (tests/Stats/test-duration-engine.js), ported step for step so the same
+ *    numbers give the same plan in the browser and in the app
+ *    (TestSizingParityTest runs both): a two-proportion z-test read once at
+ *    the end, pooled under the null and unpooled under the alternative
+ *    (Fleiss, no continuity correction), Bonferroni across the challengers'
+ *    comparisons with the control, one- or two-sided. A test read before its
+ *    end under this rule calls wrongly far more often than it says.
+ *
+ * What the app adds to either is outside the planner's plan(): uneven
+ * weights (the slowest version sets the pace), dates, a power check at a
+ * chosen end date, a running test's progress, and a refusal of a plan
+ * longer than MAX_WEEKS.
  */
 final class TestSizing
 {
@@ -42,19 +50,27 @@ final class TestSizing
     public const TOO_LONG = 'At this traffic the test needs more than 10 years to finish.'
         . ' Look for a larger lift, or send it more visitors a day.';
 
+    public const RULES = ['sequential', 'fixed'];
+
+    /** The most visitors a version a sequential plan searches to: past it, INF. */
+    private const MAX_COUNT = 1e12;
+
     /**
-     * @param array{k?: int, alpha?: float, power?: float, sides?: int, correction?: string} $o
-     * @return array{k: int, m: int, alpha: float, alphaEach: float, sides: int, power: float, zA: float, zB: float}
+     * @param array{k?: int, alpha?: float, power?: float, sides?: int, correction?: string, rule?: string} $o
+     * @return array{k: int, m: int, alpha: float, alphaEach: float, sides: int, power: float, zA: float, zB: float, sequential: bool}
      */
     private static function z(array $o): array
     {
         $k = max(2, (int) round($o['k'] ?? 2));
-        $m = ($o['correction'] ?? 'bonferroni') === 'none' ? 1 : $k - 1;
+        $sequential = ($o['rule'] ?? 'fixed') === 'sequential';
+        // The sequential rule is the analysis's: two-sided, Bonferroni.
+        $m = !$sequential && ($o['correction'] ?? 'bonferroni') === 'none' ? 1 : $k - 1;
         $alpha = min(0.5, max(1e-6, ($o['alpha'] ?? 0.0) > 0 ? (float) $o['alpha'] : 0.05));
-        $sides = ($o['sides'] ?? 2) === 1 ? 1 : 2;
+        $sides = !$sequential && ($o['sides'] ?? 2) === 1 ? 1 : 2;
         $power = min(0.999, max(0.5, ($o['power'] ?? 0.0) > 0 ? (float) $o['power'] : 0.8));
 
         return [
+            'sequential' => $sequential,
             'k' => $k, 'm' => $m, 'alpha' => $alpha, 'alphaEach' => $alpha / $m, 'sides' => $sides, 'power' => $power,
             'zA' => Distributions::inverseNormalCdf(1 - $alpha / $m / $sides),
             'zB' => Distributions::inverseNormalCdf($power),
@@ -73,6 +89,9 @@ final class TestSizing
         $p2 = $p1 * (1 + $rel);
         if (!($p1 > 0 && $p1 < 1) || !($p2 > 0 && $p2 < 1) || $rel == 0) {
             return INF;
+        }
+        if ($z['sequential']) {
+            return self::sequentialVisitors($p1, $p2, $z);
         }
         $pb = ($p1 + $p2) / 2;
         $n = (($z['zA'] * sqrt(2 * $pb * (1 - $pb)) + $z['zB'] * sqrt($p1 * (1 - $p1) + $p2 * (1 - $p2))) ** 2)
@@ -93,6 +112,14 @@ final class TestSizing
         if (!($p2 > 0 && $p2 < 1) || !($n > 0)) {
             return 0.0;
         }
+        if ($z['sequential']) {
+            if ($n * $p1 < SplitTestAnalysis::MIN_CONVERSIONS) {
+                return 0.0;
+            }
+            [$gap, $sdAlt] = self::sequentialGap($p1, $p2, $n, $z);
+
+            return Distributions::normalCdf($gap / $sdAlt);
+        }
         $pb = ($p1 + $p2) / 2;
 
         return Distributions::normalCdf(
@@ -112,17 +139,90 @@ final class TestSizing
             return null;
         }
         $hiMax = (1 / $p1 - 1) * 0.999;
-        if (self::perVariant($p1, $hiMax, $o) > $n) {
+        $z = self::z($o);
+        $short = $z['sequential']
+            ? static fn (float $rel): bool => !self::sequentialFinds($p1, $p1 * (1 + $rel), $n, $z)
+            : static fn (float $rel): bool => self::perVariant($p1, $rel, $o) > $n;
+        if ($short($hiMax)) {
             return null;
         }
         $lo = 1e-5;
         $hi = $hiMax;
         for ($i = 0; $i < 70; $i++) {
             $mid = ($lo + $hi) / 2;
-            if (self::perVariant($p1, $mid, $o) > $n) {
+            if ($short($mid)) {
                 $lo = $mid;
             } else {
                 $hi = $mid;
+            }
+        }
+
+        return $hi;
+    }
+
+    /**
+     * How far past the sequential test's boundary the log ratio's expected
+     * estimate is with $n visitors a version, and the estimate's spread under
+     * the alternative: the test calls with the chance Phi(gap / sd).
+     *
+     * @param array{alphaEach: float} $z
+     * @return array{0: float, 1: float}
+     */
+    private static function sequentialGap(float $p1, float $p2, float $n, array $z): array
+    {
+        $pooled = ($p1 + $p2) / 2;
+        $v0 = 2 * (1 - $pooled) / ($pooled * $n);
+        $v1 = (1 - $p1) / ($p1 * $n) + (1 - $p2) / ($p2 * $n);
+
+        return [abs(log($p2 / $p1)) - self::boundaryAt($p1, $p2, $n, $z) * sqrt($v0), sqrt($v1)];
+    }
+
+    /** @param array{alphaEach: float} $z */
+    private static function boundaryAt(float $p1, float $p2, float $n, array $z): float
+    {
+        $pooled = ($p1 + $p2) / 2;
+
+        return SplitTestAnalysis::boundaryZ(2 * (1 - $pooled) / ($pooled * $n), $z['alphaEach']);
+    }
+
+    /**
+     * Whether $n visitors a version are enough for the sequential test, read
+     * once there, to call $p2 against $p1 with the power asked, and for the
+     * conversions a call waits for.
+     *
+     * @param array{alphaEach: float, zB: float} $z
+     */
+    private static function sequentialFinds(float $p1, float $p2, float $n, array $z): bool
+    {
+        if (!($p2 > 0 && $p2 < 1) || $n * $p1 < SplitTestAnalysis::MIN_CONVERSIONS) {
+            return false;
+        }
+        [$gap, $sdAlt] = self::sequentialGap($p1, $p2, $n, $z);
+
+        return $gap >= $z['zB'] * $sdAlt;
+    }
+
+    /**
+     * The fewest visitors a version for sequentialFinds(); INF past MAX_COUNT.
+     *
+     * @param array{alphaEach: float, zB: float} $z
+     */
+    private static function sequentialVisitors(float $p1, float $p2, array $z): float
+    {
+        $hi = 2.0;
+        while (!self::sequentialFinds($p1, $p2, $hi, $z)) {
+            $hi *= 2;
+            if ($hi > self::MAX_COUNT) {
+                return INF;
+            }
+        }
+        $lo = $hi / 2;
+        while ($hi - $lo > 1) {
+            $mid = floor(($lo + $hi) / 2);
+            if (self::sequentialFinds($p1, $p2, $mid, $z)) {
+                $hi = $mid;
+            } else {
+                $lo = $mid;
             }
         }
 
@@ -145,7 +245,7 @@ final class TestSizing
      *
      * @param array{
      *     base?: mixed, mde?: mixed, daily?: mixed, variants?: mixed, per_variant?: bool,
-     *     alpha?: float, power?: float, sides?: int, correction?: string, cost?: mixed, upstream?: mixed,
+     *     alpha?: float, power?: float, sides?: int, correction?: string, rule?: string, cost?: mixed, upstream?: mixed,
      *     weights?: list<float|int>, start?: string, end?: string, today?: string, visitors_so_far?: list<int>
      * } $in
      * @return array<string, mixed> a plan, or ['problems' => list<string>]
@@ -169,6 +269,14 @@ final class TestSizing
         }
         if (!($k >= 2 && $k <= 10)) {
             $problems[] = 'Use between 2 and 10 variants, counting the control.';
+        }
+        $rule = $in['rule'] ?? 'fixed';
+        if (!in_array($rule, self::RULES, true)) {
+            $problems[] = 'Plan for the sequential rule or the fixed one.';
+        } elseif ($rule === 'sequential' && ($in['sides'] ?? 2) === 1) {
+            $problems[] = 'The split test results test both directions, so a plan for them is two-sided.';
+        } elseif ($rule === 'sequential' && ($in['correction'] ?? 'bonferroni') === 'none') {
+            $problems[] = 'The split test results split the confidence over the challengers, so a plan for them does too.';
         }
         if ($problems === [] && $base * (1 + $mde) >= 1) {
             $problems[] = sprintf(
@@ -219,6 +327,7 @@ final class TestSizing
             'power' => (float) ($in['power'] ?? 0.8),
             'sides' => ($in['sides'] ?? 2) === 1 ? 1 : 2,
             'correction' => ($in['correction'] ?? 'bonferroni') === 'none' ? 'none' : 'bonferroni',
+            'rule' => $rule,
         ];
         $z = self::z($o);
         if (($in['per_variant'] ?? false) === true) {
@@ -258,7 +367,7 @@ final class TestSizing
         if ($up > $base && $up < 1 && $up * (1 + $mde) < 1) {
             $faster['upstream'] = ['rate' => $up] + self::option(self::perVariant($up, $mde, $o), $perDay);
         }
-        $looser = $o['sides'] === 2 ? ['sides' => 1] : ($o['alpha'] < 0.1 ? ['alpha' => 0.1] : null);
+        $looser = $o['sides'] === 2 && !$z['sequential'] ? ['sides' => 1] : ($o['alpha'] < 0.1 ? ['alpha' => 0.1] : null);
         if ($looser !== null) {
             $faster['looser'] = self::option(self::perVariant($base, $mde, array_merge($o, $looser)), $perDay)
                 + ['one_sided' => isset($looser['sides'])];
@@ -289,13 +398,15 @@ final class TestSizing
             'curve' => $curve,
             'faster' => $faster,
             'settings' => [
+                'rule' => $rule,
                 'alpha' => $z['alpha'],
                 'alpha_each' => $z['alphaEach'],
                 'comparisons' => $z['m'],
                 'sides' => $z['sides'],
                 'power' => $z['power'],
                 'correction' => $o['correction'],
-                'z_alpha' => $z['zA'],
+                // Sequential: the |z| a call needs at the planned visitors.
+                'z_alpha' => $z['sequential'] ? self::boundaryAt($base, $base * (1 + $mde), $n, $z) : $z['zA'],
                 'z_beta' => $z['zB'],
             ],
         ];
@@ -305,7 +416,8 @@ final class TestSizing
         }
         if (isset($dates['end'], $dates['start'])) {
             $runDays = (int) $dates['start']->diff($dates['end'])->days;
-            $power = self::powerAt($base, $mde, $perDay * $runDays, $o);
+            // The results make no call before a week.
+            $power = $z['sequential'] && $runDays < SplitTestAnalysis::MIN_DAYS ? 0.0 : self::powerAt($base, $mde, $perDay * $runDays, $o);
             $plan['power_check'] = [
                 'end' => $dates['end']->format('Y-m-d'),
                 'days' => $runDays,

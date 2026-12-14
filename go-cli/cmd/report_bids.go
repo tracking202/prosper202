@@ -34,7 +34,7 @@ var economicsHelp = map[string]string{
 	"horizon_months":          "Months of a customer's revenue to count (1 to 60)",
 	"gross_margin_pct":        "% of revenue left after the cost of goods or service (100 when there is none)",
 	"payment_fees_pct":        "% of revenue paid in card or payment fees",
-	"refund_rate_pct":         "% of sales value refunded",
+	"refund_rate_pct":         "% of sales value refunded (a refunded customer buys nothing after)",
 	"fixed_cost_per_customer": "One-off cost of each new customer: onboarding, a free gift, a sales call",
 	"conv_rate_pct":           "% of clicks that become a lead or sale",
 	"close_rate_pct":          "% of those leads that become paying customers (100 when the conversion is the sale)",
@@ -193,14 +193,22 @@ var reportBidsCmd = &cobra.Command{
 		"Margin, payment fees, refunds, a fixed cost per customer and the close rate come off it, and the target keeps\n" +
 		"--keep-profit-pct of each customer's profit; max_cpc keeps none.\n\n" +
 		"Each input comes from the first of: a flag here, the campaign's saved economics (`p202 campaign economics`),\n" +
-		"the campaign's own figures (conversion rate, income per lead and the share of it refunded in the window, the\n" +
-		"refunds taken off once; repeat orders and churn from all its customers once 20 are tracked), its payout for the\n" +
-		"order value, and a default. inputs says which, and assumptions names each default that stands in for\n" +
-		"something only you know. A figure's flag holds for this report only; `campaign economics set` saves it.\n\n" +
+		"the campaign's own figures, its payout for the order value, and a default. inputs says which, and assumptions\n" +
+		"names each default that stands in for something only you know. A figure's flag holds for this report only;\n" +
+		"`campaign economics set` saves it.\n\n" +
+		"The measured figures: the conversion rate is the window's leads per click, weighed with the account's other\n" +
+		"campaigns and taken at its 20th percentile, so a few lucky sales do not raise the bid; the order value is the\n" +
+		"first sale per lead (a subscription's price, or its average payment), with the share of income refunded as\n" +
+		"the refund rate (taken off once); repeat orders come from all the campaign's customers once 20 are tracked;\n" +
+		"churn is an exposure hazard over the last 90 days (past-due subscriptions still at risk) taken at its 80th\n" +
+		"percentile, so none lost yet is not 0%. Revenue after the first sale is discounted at 10% a year, the\n" +
+		"repeat-order rate halves every 12 months, and a refunded customer buys nothing after.\n\n" +
 		"current compares the campaign's own average CPC (or --current-cpc) with the target; traffic_sources does the\n" +
-		"same for each traffic source at its own conversion rate; drivers ranks the inputs by how far a 20% change moves\n" +
-		"the target. Requires --aff-campaign-id (the INTERNAL id from `campaign list`) and a role that sees the\n" +
-		"campaign's figures.",
+		"same for each traffic source at its own conversion rate, weighed with the campaign's; a verdict of\n" +
+		"too_few_sales means fewer than 10 sales stand behind the rate. platforms lists a target CPM for each ad\n" +
+		"platform saved with its CTR (`campaign economics set --platform`); none are assumed. drivers ranks the inputs\n" +
+		"by how far a 20% change moves the target. Requires --aff-campaign-id (the INTERNAL id from `campaign list`)\n" +
+		"and a role that sees the campaign's figures.",
 	PreRunE: requireBidsProfile,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		campaignID, _ := cmd.Flags().GetString("aff_campaign_id")
@@ -300,7 +308,7 @@ func newCampaignEconomicsCmd() *cobra.Command {
 			"as the flags spell them, or all), so `report bids` measures them again or uses its default.\n" +
 			"--platform replaces the ad platforms the target CPM is worked out for, one flag each: \"name,ctr_pct\" or\n" +
 			"\"name,ctr_pct,converts_pct\" (converts_pct is how well the platform's clicks convert against the campaign's\n" +
-			"average, 100 the same). --clear platforms goes back to the default platforms.",
+			"average, 100 the same). --clear platforms forgets them: no platform's CTR is assumed.",
 		Args:    cobra.ExactArgs(1),
 		PreRunE: requireBidsProfile,
 		RunE: func(cmd *cobra.Command, args []string) error {

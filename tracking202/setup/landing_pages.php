@@ -495,8 +495,9 @@ if ($editing && !$posted && isset($splitLoaded) && $splitLoaded !== null && $spl
 	}
 }
 // The same test read as a price test (GET /landing-pages/{id}/price-test),
-// shown once every variant has sold and the variants sell at different
-// prices: what each one's buyers paid, net of refunds, per visitor.
+// shown once every variant has sold and the variants sell at prices further
+// apart than their average sales vary by (prices_differ): what each one's
+// buyers paid, net of refunds, per visitor.
 $priceResults = null;
 $priceResultsError = false;
 if ($splitResults !== null) {
@@ -505,13 +506,7 @@ if ($splitResults !== null) {
 			(new \Api\V3\Controllers\PriceTestsController($db, (int) $_SESSION['user_id']))->landingPage((int) ($row['landing_page_id'] ?? 0), []),
 			$splitFigures
 		)['data'];
-		$pricesSeen = [];
-		foreach ($priceAnswer['versions'] as $priceVersion) {
-			if ($priceVersion['tested'] && $priceVersion['price'] !== null) {
-				$pricesSeen[number_format((float) $priceVersion['price'], 2, '.', '')] = true;
-			}
-		}
-		if ($priceAnswer['money_note'] !== null || count($pricesSeen) > 1) {
+		if ($priceAnswer['money_note'] !== null || $priceAnswer['prices_differ'] === true) {
 			$priceResults = $priceAnswer;
 		}
 	} catch (\Throwable $priceResultsFailure) {
@@ -520,6 +515,9 @@ if ($splitResults !== null) {
 		$priceResultsError = true;
 	}
 }
+// No chance shows while the call is held: the summary gives none either.
+$splitVerdict = $splitResultsError ? null : ($splitResults['analysis']['verdict'] ?? null);
+$splitHeld = ($splitVerdict['held'] ?? null) !== null;
 $fbpaOptions = static function (array $lookup): array {
 	$options = [];
 	foreach ($lookup as $id => [, $description]) {
@@ -701,7 +699,10 @@ if ($error) {
 						</div>
 					</details>
 
-					<details class="p202-disclosure mb-3"<?php echo $splitForm['status'] === 1 || isset($error['split_status']) || isset($error['split_overwrite_c4']) || isset($error['split_variants']) || isset($error['split_load']) ? ' open' : ''; ?>>
+					<?php if ($splitVerdict !== null) { ?>
+						<p class="mb-2"><strong>Split test:</strong> <?php echo p202_setup_e($splitVerdict['summary']); ?> <a href="#split-results">See the variants</a></p>
+					<?php } ?>
+					<details class="p202-disclosure mb-3"<?php echo $splitForm['status'] === 1 || ($splitResults['analysis'] ?? null) !== null || isset($error['split_status']) || isset($error['split_overwrite_c4']) || isset($error['split_variants']) || isset($error['split_load']) ? ' open' : ''; ?>>
 						<summary>Split test <span class="p202-disclosure__hint">a variant per visitor, reported as C4</span></summary>
 						<div class="p202-disclosure__body">
 							<div class="form-text mb-2">Shows each visitor one variant, picked by weight and kept for their next visits, and records it as the click's C4, so any report grouped by C4 compares the variants. Your page reads it as <code>window.t202Variant</code>, as <code>&lt;html data-p202-variant&gt;</code>, or in an element with <code>t202attribute="t202Variant"</code>.</div>
@@ -751,14 +752,14 @@ if ($error) {
 													<td class="num"><?php echo $splitCount($splitVersion['visitors']); ?></td>
 													<td class="num"><?php echo $splitCount($splitVersion['conversions']); ?></td>
 													<td class="num"><?php echo $splitPct(\Api\V3\Controllers\SplitTestsController::shownRate($splitVersion, $splitRow), 2); ?></td>
-													<td class="num"><?php echo ($splitRow['chance_best'] ?? null) !== null && $splitRow['chance_best'] > 0.999 ? '&gt;99.9%' : $splitPct($splitRow['chance_best'] ?? null); ?></td>
-													<td class="num"><?php echo $splitPct($splitRow['expected_loss'] ?? null, 3); ?></td>
+													<td class="num"><?php echo $splitHeld ? '–' : (($splitRow['chance_best'] ?? null) !== null && $splitRow['chance_best'] > 0.999 ? '&gt;99.9%' : $splitPct($splitRow['chance_best'] ?? null)); ?></td>
+													<td class="num"><?php echo $splitHeld ? '–' : $splitPct($splitRow['expected_loss'] ?? null, 3); ?></td>
 												</tr>
 											<?php } ?>
 										</tbody>
 									</table>
 								</div>
-								<div class="form-text">From this page's real clicks, all time<?php echo $splitResults['first_click_at'] !== null ? ' (since ' . p202_setup_e(date('M j, Y', $splitResults['first_click_at'])) . ')' : ''; ?>. Conversions are clicks that converted. Expected loss is the conversion rate you would give up, on average, by keeping a variant that is not the best, as a share of the control's rate (of all variants' rate while the control has no conversions). A variant with weight 0 is listed but not compared.<?php echo !$splitFigures && $splitAnalysis !== null && ($splitAnalysis['versions'][0]['chance_best'] ?? null) === null ? ' Rates and chances show here once the test has the results to call it.' : ''; ?></div>
+								<div class="form-text">From this page's real clicks<?php echo $splitResults['counted_from'] !== null ? ' since its variants or weights were last set, ' . p202_setup_e(date('M j, Y', $splitResults['counted_from'])) : ', all time'; ?><?php echo $splitResults['first_click_at'] !== null ? ' (first click ' . p202_setup_e(date('M j, Y', $splitResults['first_click_at'])) . ')' : ''; ?>. Conversions are clicks that converted and kept a sale: a sale refunded in full does not count.<?php echo $splitHeld ? ' Chances show once the test has run a week and has the conversions to call it.' : ''; ?> Expected loss is the conversion rate you would give up, on average, by keeping a variant that is not the best, as a share of the control's rate (of all variants' rate while the control has no conversions). A variant with weight 0 is listed but not compared.<?php echo !$splitFigures && $splitAnalysis !== null && ($splitAnalysis['versions'][0]['chance_best'] ?? null) === null ? ' Rates and chances show here once the test has the results to call it.' : ''; ?></div>
 							<?php } ?>
 							<?php if ($priceResultsError) { ?>
 								<p class="form-text mt-3 mb-0">This test's prices could not be compared just now.</p>
@@ -777,6 +778,8 @@ if ($error) {
 							    <p class="form-text">To compare fixed prices, use <code>p202 landing-page price-test <?php echo (int) $row['landing_page_id']; ?> --prices</code>.</p>
 							<?php } elseif ($priceResults !== null) {
 								$priceAnalysis = $priceResults['analysis'];
+								// No chance shows while the call is held: the summary gives none either.
+								$priceHeld = ($priceAnalysis['verdict']['held'] ?? null) !== null;
 								$priceMoney = static fn (int|float|null $x): string => $x === null ? '–' : p202_setup_e(dollar_format((float) $x, $priceResults['currency'], $x > 0 && $x < 0.01));
 							?>
 								<h3 class="h6 mt-4 mb-2" id="price-results">Which price wins</h3>
@@ -792,17 +795,20 @@ if ($error) {
 													<td class="num"><?php echo $splitCount($priceRow['buyers']); ?></td>
 													<?php if ($priceResults['refunds_tracked']) { ?><td class="num"><?php echo $splitCount($priceRow['refunds']); ?></td><?php } ?>
 													<td class="num"><?php echo $priceMoney($priceRow['revenue_per_visitor']); ?></td>
-													<td class="num"><?php echo $priceRow['chance_best'] !== null && $priceRow['chance_best'] > 0.999 ? '&gt;99.9%' : $splitPct($priceRow['chance_best']); ?></td>
+													<td class="num"><?php echo $priceHeld ? '–' : ($priceRow['chance_best'] !== null && $priceRow['chance_best'] > 0.999 ? '&gt;99.9%' : $splitPct($priceRow['chance_best'])); ?></td>
 													<td class="num"><?php echo $priceMoney($priceRow['expected_loss']); ?></td>
 												</tr>
 											<?php } ?>
 										</tbody>
 									</table>
 								</div>
+								<?php if ($priceAnalysis['few_sales'] !== []) { ?>
+									<p class="form-text mb-1">Under <?php echo (int) \Prosper202\Stats\PriceTestAnalysis::FEW_SALES; ?> buyers so far: <?php echo p202_setup_e(implode(', ', $priceAnalysis['few_sales'])); ?>. A price with few buyers can read very differently after its next few sales.</p>
+								<?php } ?>
 								<?php if ($splitFigures && $priceResults['other_currencies'] !== []) { ?>
 									<p class="form-text mb-1"><?php echo p202_setup_e(\Prosper202\Conversion\Ledger\RevenueCurrencies::sentence(array_map(static fn (array $o): array => ['amount' => (string) $o['amount']] + $o, $priceResults['other_currencies']), $priceResults['currency'])); ?></p>
 								<?php } ?>
-								<div class="form-text">A variant's price is what its buyers paid on average. Per visitor is what a visitor is worth at that price once refunds come off. Expected loss is what you would give up per visitor, on average, by keeping a price that is not the best. To state the prices, take off a cost per sale or judge it by country, use <code>p202 landing-page price-test</code>.<?php echo !$splitFigures && $priceAnalysis['verdict']['pick'] === null ? ' What each price earns per visitor shows here once the test has the buyers to call it.' : ''; ?></div>
+								<div class="form-text">A variant's price is what its buyers paid on average. Per visitor is what a visitor is worth at that price once refunds come off. Expected loss is what you would give up per visitor, on average, by keeping a price that is not the best.<?php echo $priceHeld ? ' Chances show once the test has run a week and its prices have ' . (int) \Prosper202\Stats\SplitTestAnalysis::MIN_CONVERSIONS . ' buyers each between them.' : ''; ?> To state the prices, take off a cost per sale or judge it by country, use <code>p202 landing-page price-test</code>.<?php echo !$splitFigures && $priceAnalysis['verdict']['pick'] === null ? ' What each price earns per visitor shows here once the test has the buyers to call it.' : ''; ?></div>
 							<?php } ?>
 						</div>
 					</details>

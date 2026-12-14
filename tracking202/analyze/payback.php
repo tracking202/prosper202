@@ -6,7 +6,10 @@
  * each with its likely range and a verdict, as GET /reports/payback and
  * `p202 ltv payback` answer it (PaybackController).
  *
- * The window is the reports' shared range. The gross margin is the one
+ * The window is the reports' shared range, or the last 90 days while that
+ * is shorter than four weeks and was not picked here (paybackWindow()):
+ * a day's spend over a day's customers is no cost per customer. Lifetime
+ * value is undiscounted, and said so. The gross margin is the one
  * figure Prosper202 cannot find: it is asked for once, with typical margins
  * to pick from, and saved for the account (PaybackMargin), so the API and
  * the CLI use it too. A margin typed under Advanced is for that view only
@@ -96,7 +99,9 @@ if ($input->speaks && $errors === []) {
     $errors = $store->save($userId, [], $input->window);
 }
 
-$time = grab_timeframe();
+$shared = grab_timeframe();
+$sharedRange = AnalyzeReportController::windowOf($shared);
+$time = AnalyzeReportController::paybackWindow($shared, $input->window !== null, date_default_timezone_get(), time());
 $window = AnalyzeReportController::windowOf($time);
 $rangeSpec = ['range' => $window['range'], 'from' => $window['from'], 'to' => $window['to']];
 if (isset($errors['range'])) {
@@ -306,8 +311,15 @@ template_top('Payback');
             'hint' => 'The lifetime value a customer has to return over its cost, for the most it can cost.'],
     ],
     'advanced_hint' => 'another margin, other spend, months to count, cost targets',
-    'note' => 'Spend and new paying customers are counted over this range; what a customer pays, refunds, cancels'
-        . ' and upgrades is measured on your subscribers as they stand. The range is shared with your other reports.',
+    'note' => ($time['widened']
+        ? 'Your reports\' range (' . ($sharedRange['range'] === 'custom'
+            ? $sharedRange['from'] . ' to ' . $sharedRange['to'] : $sharedRange['range'])
+            . ') is too short to judge payback on, so this shows the last '
+            . AnalyzeReportController::PAYBACK_DEFAULT_DAYS . ' days; pick a range above to use another. '
+        : '')
+        . 'Spend and the new paying customers it brought are counted over this range, each customer by when the'
+        . ' click they came through was made; what a customer pays, refunds, cancels and upgrades is measured on'
+        . ' your subscribers as they stand. The range is shared with your other reports.',
 ]); ?>
 
 <?php if (!$hasMargin && $failure === '') { ?>
@@ -366,7 +378,8 @@ template_top('Payback');
                 'LTV:CAC',
                 $ratio($view['ltv_cac']),
                 'likely ' . $between($view['ltv_cac_low'], $view['ltv_cac_high'], $ratio, 'any')
-                    . ', lifetime value ' . $money($total['ltv']),
+                    . ', lifetime value ' . $money($total['ltv']) . ' over ' . (int) $answer['settings']['horizon_months']
+                    . ' months, undiscounted',
                 $view['ltv_cac_mark']
             );
             echo $tile(
@@ -478,6 +491,8 @@ template_top('Payback');
                         $youngLabel = $row['learning']['young']['label'] ?? null;
                         $youngNote = is_string($youngLabel) && !str_contains((string) $row['verdict_reason'], $youngLabel)
                             ? '<div class="form-text">' . $e($youngLabel) . '</div>' : '';
+                        $thin = $judgedRow && $row['confidence'] === 'low'
+                            ? '<div class="form-text">Little to go on: read the range, not the middle</div>' : '';
                         $trial = (int) $row['new_on_trial'] > 0
                             ? '<div class="form-text">+' . number_format((int) $row['new_on_trial']) . ' on trial</div>'
                             : '';
@@ -485,7 +500,7 @@ template_top('Payback');
                         <tr><td><?php echo $e($row['name'] ?? '#' . $row['id']) . $basisNote; ?></td>
                             <td><?php echo $verdictPill($row['verdict'], $row['verdict_reason']); ?>
                                 <div class="form-text"><?php echo $e($row['verdict_reason']); ?></div>
-                                <?php echo $youngNote; ?></td>
+                                <?php echo $thin . $youngNote; ?></td>
                             <td class="num"><?php echo $e($money($row['spend'])); ?></td>
                             <td class="num"><?php echo number_format((int) $row['new_customers']) . $trial; ?></td>
                             <td class="num"><?php echo $e($judgedRow ? $money($row['cac']) : '–'); ?></td>
@@ -625,7 +640,8 @@ template_top('Payback');
         . ' months each subscription was billing in them, so a cancelled trial is not a lost customer; refunds,'
         . ' revenue churn and expansion are read over the last ' . PaybackMeasures::REVENUE_MONTHS
         . ' complete months, in ' . $currency . ', and a renewal paid a month late is not lost revenue. A customer'
-        . ' counts once they have paid. Likely ranges are 80%'
+        . ' counts once they have paid. Lifetime value sums gross profit as it comes, not discounted to today.'
+        . ' Likely ranges are 80%'
         . ' ranges from how many cancellations and new paying customers each figure rests on.';
     if (in_array($learning['status'], ['fitted', 'stale'], true)) {
         $methodLine = 'Each source\'s figures are forecasts from the model fitted on all your customers: how long'

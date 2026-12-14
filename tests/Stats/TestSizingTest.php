@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Stats;
 
 use PHPUnit\Framework\TestCase;
+use Prosper202\Stats\SplitTestAnalysis;
 use Prosper202\Stats\TestSizing;
 
 /**
@@ -180,5 +181,72 @@ final class TestSizingTest extends TestCase
             'an end with no start' => [['end' => '2026-12-30'], 'A power check at an end date needs the date the test starts.'],
             'an end before the start' => [['start' => '2026-12-30', 'end' => '2026-12-30'], 'The end date must come after the start date.'],
         ];
+    }
+
+    /**
+     * The sequential rule sizes a test for the split test results' own call:
+     * the visitors a version needs are the ones SplitTestAnalysis says it
+     * needs, at every rate, lift and count of versions.
+     */
+    public function testTheSequentialRuleNeedsWhatTheSplitTestResultsNeed(): void
+    {
+        $compared = 0;
+        foreach ([0.005, 0.01, 0.032, 0.1, 0.4] as $base) {
+            foreach ([-0.2, 0.05, 0.1, 0.3, 1.0] as $mde) {
+                foreach ([2, 3, 5] as $k) {
+                    $ours = TestSizing::perVariant($base, $mde, ['k' => $k, 'rule' => 'sequential']);
+                    self::assertSame($ours, TestSizing::perVariant($base, $mde, ['k' => $k, 'rule' => 'sequential', 'sides' => 1, 'correction' => 'none']), 'the rule is two-sided and corrected whatever else is asked');
+                    $theirs = (float) SplitTestAnalysis::visitorsPerVersion($base, $mde, $k, 0.95, 0.8);
+                    $floor = SplitTestAnalysis::MIN_CONVERSIONS / $base;
+                    self::assertGreaterThanOrEqual(max($theirs, ceil($floor - 1e-9)), $ours, "$base $mde $k: at least what the analysis needs");
+                    if ($theirs >= $floor) {
+                        self::assertSame($theirs, $ours, "$base $mde $k");
+                        $compared++;
+                    }
+                }
+            }
+        }
+        self::assertGreaterThanOrEqual(60, $compared);
+    }
+
+    public function testTheSequentialRuleWaitsForThirtyConversionsAVersion(): void
+    {
+        $n = TestSizing::perVariant(0.01, 3.0, ['rule' => 'sequential']);
+        self::assertSame(3000.0, $n, 'no call before 30 conversions a version');
+        self::assertLessThan(3000.0, (float) SplitTestAnalysis::visitorsPerVersion(0.01, 3.0));
+    }
+
+    /**
+     * @param array<string, mixed> $in
+     * @dataProvider notTheSplitTestRule
+     */
+    public function testTheSequentialRuleRefusesWhatTheSplitTestResultsDoNotDo(array $in, string $problem): void
+    {
+        $plan = TestSizing::plan(['rule' => 'sequential'] + $in + self::TEXTBOOK);
+        self::assertSame([$problem], $plan['problems'] ?? null);
+        $fixed = TestSizing::plan(['rule' => 'fixed'] + $in + self::TEXTBOOK);
+        self::assertArrayNotHasKey('problems', $fixed, 'the fixed-sample rule takes it');
+    }
+
+    /** @return array<string, array{array<string, mixed>, string}> */
+    public static function notTheSplitTestRule(): array
+    {
+        return [
+            'one-sided' => [['sides' => 1], 'The split test results test both directions, so a plan for them is two-sided.'],
+            'uncorrected' => [['variants' => 3, 'correction' => 'none'], 'The split test results split the confidence over the challengers, so a plan for them does too.'],
+        ];
+    }
+
+    public function testAPlanNamesItsRule(): void
+    {
+        self::assertSame('fixed', TestSizing::plan(self::TEXTBOOK)['settings']['rule']);
+        $plan = TestSizing::plan(['rule' => 'sequential'] + self::TEXTBOOK);
+        self::assertSame('sequential', $plan['settings']['rule']);
+        self::assertSame(
+            ['visitors_needed_per_variant' => (int) SplitTestAnalysis::visitorsPerVersion(0.1, 0.2)],
+            array_intersect_key($plan, ['visitors_needed_per_variant' => 1])
+        );
+        self::assertFalse($plan['faster']['looser']['one_sided'], 'looser is a lower confidence, never one-sided');
+        self::assertArrayHasKey('problems', TestSizing::plan(['rule' => 'bayesian'] + self::TEXTBOOK));
     }
 }

@@ -114,8 +114,9 @@ func newTrackerCheckLinksCmd() *cobra.Command {
 			"Google Ads, Microsoft Ads, Meta, TikTok or LinkedIn will be handed it: invisible characters\n" +
 			"from copying, a second ?, parameters after #, an unencoded link inside a parameter, a click id\n" +
 			"fixed to one value (gclid=Cj0... pasted from one click), another platform's macros, utm\n" +
-			"parameters in the wrong case or missing, utm values Google Analytics files in the wrong\n" +
-			"channel or spells two ways across the links. A link that carries t202id is held to your\n" +
+			"parameters in the wrong case or missing, a name sent with brackets ([]=, a list to PHP),\n" +
+			"utm values Google Analytics files in the wrong channel or spells two ways across the links.\n" +
+			"A link that carries t202id is held to your\n" +
 			"trackers: whether it names one, whether its campaign is live, whether it carries the\n" +
 			"variables its traffic source passes, and t202kw.\n\n" +
 			"Each link is ok, warn or break, with each issue and the link with every fix made, when that\n" +
