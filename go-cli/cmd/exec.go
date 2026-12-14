@@ -224,7 +224,13 @@ func defaultExecProfileRunner(call execCall) execResult {
 	}
 
 	command := osexec.Command(executable, execChildArgs(call)...)
-	if extra := execChildEnv(call); len(extra) > 0 {
+	extra := execChildEnv(call)
+	// A persistent flag on the child could be overridden in the inner
+	// command. Pin through the environment, just as for an approved batch.
+	if target, _ := api.TaskBinding(); target != "" {
+		extra = append(extra, "P202_TASK_TARGET="+target)
+	}
+	if len(extra) > 0 {
 		command.Env = append(os.Environ(), extra...)
 	}
 	// Capture stdout and stderr into distinct buffers so per-profile JSON on

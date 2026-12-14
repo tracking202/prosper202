@@ -672,7 +672,7 @@ func handleSyncRecordError(entity, key string, err error, skipErrors bool, resul
 	msg := fmt.Sprintf("%s[%s]: %v", entity, key, err)
 	result.Errors = append(result.Errors, msg)
 	cat := api.ErrorCategory(err)
-	return skipErrors && cat != "auth" && cat != "rate_limited"
+	return skipErrors && !api.IsTargetRefusal(err) && cat != "auth" && cat != "rate_limited"
 }
 
 // comparableHash fingerprints a record for incremental-sync change detection.
@@ -726,6 +726,11 @@ func firstFlag(cmd *cobra.Command, names ...string) string {
 var syncPollInterval = 250 * time.Millisecond
 
 func tryServerSideSync(entityArg, fromProfile, toProfile string, opts syncOptions) (bool, error) {
+	// A queue submission authenticates to the source. Only direct sync
+	// can recheck the destination on every write, including on re-sync.
+	if _, bound := api.TaskBinding(); bound {
+		return false, nil
+	}
 	orchestrator, err := api.NewFromProfile(fromProfile)
 	if err != nil {
 
@@ -916,6 +921,9 @@ func syncJobErrorHint(code string) string {
 }
 
 func tryServerSyncRead(path, fromProfile, toProfile string) (bool, error) {
+	if _, bound := api.TaskBinding(); bound {
+		return false, nil // task-bound sync keeps its history and status locally
+	}
 	orchestrator, err := api.NewFromProfile(fromProfile)
 	if err != nil {
 

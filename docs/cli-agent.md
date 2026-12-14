@@ -157,6 +157,11 @@ An argument cannot override a pinned server or environment value.
 p202 --profile shop --task-target "$TASK_TARGET" --staged category create --aff-network-name "Spring"
 ```
 
+With `sync` or `re-sync`, approve the destination. Task-bound sync writes
+directly to that destination and keeps its manifest locally. A task target
+refusal stops even `--skip-errors`. Children of `exec` inherit the approved
+target. Use a separate task for another destination.
+
 The CLI requires this check for detected agents and all MCP calls that
 change data. Automation without an agent marker should set the variable
 explicitly. Ordinary interactive commands and existing API clients can opt in.

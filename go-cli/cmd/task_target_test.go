@@ -136,3 +136,77 @@ func TestTaskTargetAcrossProfilesAndReconnects(t *testing.T) {
 		t.Fatalf("writes = %d, %d", counts[0].Load(), counts[1].Load())
 	}
 }
+
+func TestTaskTargetDirectSyncAndExecChildren(t *testing.T) {
+	tmp := t.TempDir()
+	setTestHome(t, tmp)
+	t.Cleanup(resetCommandState)
+	var jobs, writes atomic.Int32
+	install := func(isSource bool) *httptest.Server {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch {
+			case r.URL.Path == "/api/versions":
+				fmt.Fprint(w, `{"data":{"preferred":"v3","supported":["v3"]}}`)
+			case r.URL.Path == "/api/v3/capabilities":
+				fmt.Fprintf(w, `{"data":{"principal":{"user_id":1,"target_id":"%s"},"sync_features":{"async_jobs":true}}}`, fixtureTargetID)
+			case r.Method != "GET":
+				if isSource || strings.Contains(r.URL.Path, "/sync/") {
+					jobs.Add(1)
+				} else {
+					writes.Add(1)
+				}
+				if r.Header.Get("X-P202-Task-Target") != fixtureTargetID {
+					t.Error("write not bound")
+				}
+				fmt.Fprint(w, `{"data":{"aff_network_id":88,"aff_network_name":"Net A"}}`)
+			case isSource && r.URL.Path == "/api/v3/aff-networks":
+				fmt.Fprint(w, `{"data":[{"aff_network_id":1,"aff_network_name":"Net A"}],"pagination":{"total":1,"limit":50,"offset":0}}`)
+			default:
+				fmt.Fprint(w, `{"data":[],"pagination":{"total":0,"limit":50,"offset":0}}`)
+			}
+		}))
+		t.Cleanup(srv.Close)
+		return srv
+	}
+	source, target := install(true), install(false)
+	writeTestConfigWithProfiles(t, tmp, "source", map[string]map[string]interface{}{
+		"source": {"url": source.URL, "api_key": "source-key-123456"},
+		"target": {"url": target.URL, "api_key": "target-key-123456"},
+	})
+	pin := func(server *httptest.Server) string {
+		return fmt.Sprintf("v1.1.%x", sha256.Sum256([]byte(server.URL+"\x00"+fixtureTargetID)))
+	}
+	syncArgs := []string{"sync", "aff-networks", "--from", "source", "--to", "target", "--skip-errors"}
+	if _, _, err := executeCommand(append([]string{"--task-target", pin(source)}, syncArgs...)...); err == nil || !strings.Contains(err.Error(), "task_target_mismatch") {
+		t.Fatalf("source approval must not authorize a destination: %v", err)
+	}
+	if jobs.Load() != 0 || writes.Load() != 0 {
+		t.Fatal("a server job or direct write escaped")
+	}
+	if _, _, err := executeCommand(append([]string{"--task-target", pin(target)}, syncArgs...)...); err != nil {
+		t.Fatal(err)
+	}
+	if jobs.Load() != 0 || writes.Load() != 1 {
+		t.Fatalf("jobs %d, writes %d", jobs.Load(), writes.Load())
+	}
+	t.Setenv(mcpTestChildEnv, "1")
+	for _, tc := range []struct {
+		profile  string
+		override bool
+		wantErr  bool
+	}{
+		{"source", false, true}, {"source", true, true}, {"target", false, false},
+	} {
+		args := []string{"--task-target", pin(target), "exec", "--profiles", tc.profile, "--", "category", "create", "--aff-network-name", "Net A"}
+		if tc.override {
+			args = append(args, "--task-target", pin(source))
+		}
+		out, _, err := executeCommand(args...)
+		if (err != nil) != tc.wantErr {
+			t.Fatalf("exec %+v: %s %v", tc, out, err)
+		}
+	}
+	if jobs.Load() != 0 || writes.Load() != 2 {
+		t.Fatalf("jobs %d, writes %d", jobs.Load(), writes.Load())
+	}
+}

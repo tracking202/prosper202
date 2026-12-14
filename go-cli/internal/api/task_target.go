@@ -7,12 +7,24 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"strings"
 )
 
 // A task travels between profiles and MCP calls. Never infer its intended
 // destination from whichever connection happened to be active on this call.
 var taskTarget string
 var targetRequired bool
+
+// TaskBinding carries an outer task into commands which start a new
+// process or would delegate writes to a second installation.
+func TaskBinding() (string, bool) { return taskTarget, targetRequired }
+
+func IsTargetRefusal(err error) bool {
+	var req *RequestError
+	var server *APIError
+	return (errors.As(err, &req) && strings.HasPrefix(req.Op, "task_target_")) ||
+		(errors.As(err, &server) && server.Status == http.StatusConflict && strings.Contains(server.Message, "Task target changed"))
+}
 
 func SetTaskTarget(target string, required bool) {
 	taskTarget, targetRequired = target, required || target != ""
