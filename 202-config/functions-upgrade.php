@@ -1309,6 +1309,15 @@ if (!function_exists('_upgrade_postback_coverage_has_cap_column')) {
         return isset($columns['capped_through']);
     }
 
+    /** The 1.9.80 seed has neither a schedule nor any credential history. */
+    function _upgrade_postback_undated_seed_condition(): string
+    {
+        return 'token_required_from IS NULL AND token_sealed IS NULL AND token_created_at IS NULL'
+            . ' AND previous_token_sealed IS NULL AND previous_token_expires_at IS NULL'
+            . ' AND secret_sealed IS NULL AND secret_created_at IS NULL'
+            . ' AND previous_secret_sealed IS NULL AND previous_secret_expires_at IS NULL';
+    }
+
     /** Detect an older 1.9.81 schema or an interrupted coverage repair. */
     function _upgrade_postback_coverage_needs_repair(): bool
     {
@@ -1316,7 +1325,8 @@ if (!function_exists('_upgrade_postback_coverage_has_cap_column')) {
             return true;
         }
         $result = _upgrade_query("SELECT 1 FROM `202_postback_auth` WHERE auth_mode = 'off' AND mode_chosen_at IS NULL"
-            . ' AND token_required_from IS NOT NULL AND switch_evidence_from IS NULL LIMIT 1');
+            . ' AND ((token_required_from IS NOT NULL AND switch_evidence_from IS NULL)'
+            . ' OR (' . _upgrade_postback_undated_seed_condition() . ')) LIMIT 1');
         if (!$result instanceof \mysqli_result) {
             return true;
         }
@@ -1389,11 +1399,8 @@ if (!function_exists('_upgrade_schedule_postback_token')) {
         // even if the owner only opened a page that issues postback URLs.
         if (_upgrade_query('UPDATE `202_postback_auth` SET token_required_from = ' . (int) $from
             . ', switch_evidence_from = ' . $evidenceFrom
-            . " WHERE auth_mode = 'off' AND token_required_from IS NULL AND mode_chosen_at IS NULL"
-            . ' AND token_sealed IS NULL AND token_created_at IS NULL'
-            . ' AND previous_token_sealed IS NULL AND previous_token_expires_at IS NULL'
-            . ' AND secret_sealed IS NULL AND secret_created_at IS NULL'
-            . ' AND previous_secret_sealed IS NULL AND previous_secret_expires_at IS NULL') === false) {
+            . " WHERE auth_mode = 'off' AND mode_chosen_at IS NULL AND "
+            . _upgrade_postback_undated_seed_condition()) === false) {
             _upgrade_note('could not set the date accounts left with postback authentication off start requiring'
                 . ' the token; the 1.9.81 upgrade will retry.');
             return false;

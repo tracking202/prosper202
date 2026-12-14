@@ -259,6 +259,30 @@ final class PostbackAuthUpgradeIntegrationTest extends TestCase
         }
     }
 
+    public function testAnInterrupted1981RepairStillSchedulesTheUntouchedSeed(): void
+    {
+        self::user(self::LATER);
+        self::q(\Prosper202\Database\Tables\ConversionTables::postbackAuth()->createStatement);
+        $old = time() - 86400;
+        $due = $old + 30 * 86400;
+        $dated = self::LATER;
+        self::q('INSERT INTO 202_postback_auth'
+            . ' (user_id, auth_mode, updated_at, mode_chosen_at, token_required_from, switch_evidence_from) VALUES'
+            . " (5911, 'off', $old, NULL, NULL, NULL), (5912, 'off', $old, $old, NULL, NULL),"
+            . " ($dated, 'off', $old, NULL, $due, $old)");
+        self::stored('1.9.81');
+
+        $before = time();
+        [$out, $err] = self::upgrade();
+        $this->assertUpgradedTo180($out, $err);
+        $switches = self::switches();
+        self::assertDatedAhead($switches[5911], $before, time());
+        self::assertNull($switches[5912]);
+        self::assertSame($due, $switches[$dated]);
+        $row = self::$db->query("SELECT switch_evidence_from FROM 202_postback_auth WHERE user_id = $dated")->fetch_row();
+        self::assertSame($old, (int) $row[0]);
+    }
+
     /** A run that stopped half way left its building table, and no table: the next run builds it again. */
     public function testARunThatStoppedHalfWayIsStartedAgain(): void
     {

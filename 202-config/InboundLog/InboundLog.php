@@ -90,7 +90,7 @@ final class InboundLog
             $conn = new Connection($this->db);
             $accepted = $userId > 0 && in_array($entry->outcome, self::BACKED_OUTCOMES, true);
             if (!$accepted && $this->unbackedCapReached($conn, $userId, $now)) {
-                if ($userId === 0 || $this->recordCappedReceipt($conn, $userId, $now)) {
+                if ($userId === 0 || $this->canOmitCappedReceipt($conn, $userId, $now)) {
                     return false;
                 }
             }
@@ -202,8 +202,15 @@ final class InboundLog
         }
 
         // Match the pruner's lock order: inbound rows, then removal evidence.
-        $stmt = $conn->prepareWrite('SELECT accepted, removed_through, capped_through FROM ' . TableRegistry::INBOUND_LOG_PRUNE
-            . ' WHERE user_id = ? LOCK IN SHARE MODE');
+        try {
+            $stmt = $conn->prepareWrite('SELECT accepted, removed_through, capped_through FROM ' . TableRegistry::INBOUND_LOG_PRUNE
+                . ' WHERE user_id = ? LOCK IN SHARE MODE');
+        } catch (\Throwable $e) {
+            if (self::coverageSchemaUnavailable($e)) {
+                return false;
+            }
+            throw $e;
+        }
         $conn->bind($stmt, 'i', [$userId]);
         foreach ($conn->fetchAll($stmt) as $bucket) {
             $fromForBucket = (int) $bucket['accepted'] === 1 ? $from : $lookbackStart;
@@ -309,9 +316,10 @@ final class InboundLog
         return $row !== null && (int) $row['received_at'] > $now - self::UNBACKED_WINDOW_SECONDS;
     }
 
-    /** Record an attributed omission before dropping the row, even when receipt times and IDs disagree. */
-    private function recordCappedReceipt(Connection $conn, int $userId, int $now): bool
+    /** An attributed omission needs a durable receipt time once coverage is available. */
+    private function canOmitCappedReceipt(Connection $conn, int $userId, int $now): bool
     {
+        $stmt = null;
         try {
             $stmt = $conn->prepareWrite('INSERT INTO ' . TableRegistry::INBOUND_LOG_PRUNE
                 . ' (user_id, accepted, removed_through, capped_through) VALUES (?, 0, 0, ?)'
@@ -321,11 +329,22 @@ final class InboundLog
 
             return true;
         } catch (\Throwable $e) {
+            // An older schema still caps receipts. The upgrade starts a new
+            // coverage window before its history can authorize a switch.
+            if ($stmt === null && self::coverageSchemaUnavailable($e)) {
+                return true;
+            }
             // Keep the receipt when the omission could not be made durable.
             error_log('Inbound log: could not record a capped receipt: ' . $e->getMessage());
 
             return false;
         }
+    }
+
+    /** MySQL reports these when the coverage table or a column has not been installed. */
+    private static function coverageSchemaUnavailable(\Throwable $e): bool
+    {
+        return Connection::isMysqlError($e, 1146, '') || Connection::isMysqlError($e, 1054, '');
     }
 
     /**

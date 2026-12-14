@@ -352,6 +352,52 @@ final class PostbackTokenSwitchIntegrationTest extends TestCase
         self::assertSame($later, $switched->switchedAt());
     }
 
+    /** @return iterable<string, array{string}> */
+    public static function schemasWithoutCapCoverage(): iterable
+    {
+        yield 'tracking table absent' => ['DROP TABLE 202_inbound_log_prune'];
+        yield 'cap column absent' => ['ALTER TABLE 202_inbound_log_prune DROP COLUMN capped_through'];
+    }
+
+    /** @dataProvider schemasWithoutCapCoverage */
+    public function testTheCapStaysInForceUntilCoverageIsInstalled(string $removeCoverage): void
+    {
+        self::leftOff(self::A);
+        $user = self::A;
+        $due = self::NOW;
+        $old = $due - 9 * 86400;
+        $receiptAt = $due - 8 * 86400;
+        self::q("UPDATE 202_postback_auth SET token_required_from = $due, switch_evidence_from = $old WHERE user_id = $user");
+        self::retained('token', $receiptAt, InboundLog::UNBACKED_PER_MINUTE, false);
+
+        self::q($removeCoverage);
+        try {
+            $log = new InboundLog(self::$db);
+            $entry = new \Prosper202\InboundLog\Entry('gpb', 'GET', 200, 'duplicate', '', $user, null, null, null, [], '');
+            self::assertFalse($log->append($entry, $receiptAt + 1));
+            self::assertFalse($log->append($entry, $receiptAt + 2));
+            $row = self::$db->query("SELECT COUNT(*) FROM 202_inbound_log WHERE user_id = $user")->fetch_row();
+            self::assertSame(InboundLog::UNBACKED_PER_MINUTE, (int) $row[0]);
+            $held = self::store()->requirement($user, $due);
+            self::assertSame(PostbackAuthMode::OFF, $held->mode);
+            self::assertTrue($held->switchHeld($due));
+
+            $repaired = $due + 60;
+            self::assertTrue(self::rung($repaired));
+            $lastIncomplete = $repaired + PostbackAuthStore::HOLD_WINDOW_DAYS * 86400 + 59;
+            self::assertSame(PostbackAuthMode::OFF, self::store()->requirement($user, $lastIncomplete)->mode);
+            self::assertSame([$due, null], self::schedule($user));
+
+            $later = $lastIncomplete + PostbackAuthStore::RECHECK_SECONDS;
+            $switched = self::store()->requirement($user, $later);
+            self::assertSame(PostbackAuthMode::TOKEN, $switched->mode);
+            self::assertSame($later, $switched->switchedAt());
+        } finally {
+            self::q('DROP TABLE IF EXISTS 202_inbound_log_prune');
+            self::q(\Prosper202\Database\Tables\ConversionTables::inboundLogPrune()->createStatement);
+        }
+    }
+
     /** @dataProvider retentionBuckets */
     public function testFullBucketAtTheInclusiveCutoffKeepsTheAccountOff(bool $backed, int $limit): void
     {
