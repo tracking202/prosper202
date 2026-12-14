@@ -29,16 +29,19 @@ final class PaidConfirmation
 
     public static function acceptsNewSale(Connection $conn, int $user): bool
     {
+        if (!self::destination($conn, $user)) {
+            return false;
+        }
         try {
-            if (!self::destination($conn, $user)) {
-                return false;
-            }
             // A rolling upgrade may still be running the previous ledger schema.
             $conn->prepareWrite('SELECT maxx_paid_confirmed FROM 202_conversion_logs LIMIT 0')->close();
 
             return true;
         } catch (\Throwable $error) {
-            error_log('Maxx confirmation capability unavailable: ' . $error->getMessage());
+            if (!Connection::isMysqlError($error, 1054, '')
+                || !str_contains($error->getMessage(), 'maxx_paid_confirmed')) {
+                throw $error;
+            }
 
             return false;
         }

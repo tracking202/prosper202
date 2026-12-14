@@ -6,6 +6,7 @@ namespace Tests\Bridge;
 
 use PHPUnit\Framework\TestCase;
 use Prosper202\Bridge\EventBridge;
+use Prosper202\Bridge\PaidConfirmation;
 use Prosper202\Database\Connection;
 use Prosper202\Ltv\MysqlEngagementRepository;
 use Tests\Support\FakeMysqliConnection;
@@ -17,6 +18,50 @@ use Tests\Support\FakeMysqliConnection;
  */
 final class EventBridgeTest extends TestCase
 {
+    /** @dataProvider paidConfirmationProbeErrors */
+    public function testPaidConfirmationOnlyToleratesAnEarlierSchema(int $errno, string $message, bool $retry): void
+    {
+        $fixture = new FakeMysqliConnection();
+        $db = new class ($fixture, $errno, $message) extends \mysqli {
+            public function __construct(private FakeMysqliConnection $fixture, private int $errnoToThrow, private string $errorToThrow)
+            {
+            }
+
+            public function prepare(string $query): \mysqli_stmt|false
+            {
+                if (str_contains($query, 'SELECT maxx_paid_confirmed')) {
+                    throw new \mysqli_sql_exception($this->errorToThrow, $this->errnoToThrow);
+                }
+
+                return $this->fixture->prepare($query);
+            }
+        };
+        $fixture->whenQueryContainsReturnRows('SELECT lpo_bridge_config', [
+            ['lpo_bridge_config' => json_encode(['webhook_id' => 7, 'config' => [
+                'hook_url' => 'https://maxx.example.test/hooks',
+                'enabled_events' => [PaidConfirmation::EVENT],
+                'paid_confirmation_v1' => true,
+            ]], JSON_THROW_ON_ERROR)],
+        ]);
+        $fixture->whenQueryContainsReturnRows('SELECT webhook_id, webhook_url', [
+            ['webhook_id' => 7, 'webhook_url' => 'https://maxx.example.test/hooks'],
+        ]);
+
+        if ($retry) {
+            $this->expectException(\mysqli_sql_exception::class);
+            $this->expectExceptionCode($errno);
+        }
+        self::assertFalse(PaidConfirmation::acceptsNewSale(new Connection($db), 9));
+    }
+
+    /** @return iterable<string, array{int, string, bool}> */
+    public static function paidConfirmationProbeErrors(): iterable
+    {
+        yield 'deadlock' => [1213, 'fixture deadlock message', true];
+        yield 'lock timeout' => [1205, 'fixture timeout message', true];
+        yield 'missing ledger column' => [1054, "Unknown column 'maxx_paid_confirmed' in field list", false];
+    }
+
     public function testEmitWrapsPayloadInVersionedEnvelope(): void
     {
         $write = new FakeMysqliConnection();
