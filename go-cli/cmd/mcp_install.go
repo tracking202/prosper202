@@ -517,7 +517,8 @@ func mcpReadCodexGet(out []byte) mcpFound {
 		return mcpFound{}
 	}
 	for k, v := range top {
-		if k != "name" && k != "transport" && !(k == "enabled" && string(bytes.TrimSpace(v)) == "true") && !mcpEmptyJSON(v) {
+		enabled := k == "enabled" && string(bytes.TrimSpace(v)) == "true"
+		if k != "name" && k != "transport" && !enabled && !mcpEmptyJSON(v) {
 			return mcpFound{}
 		}
 	}
