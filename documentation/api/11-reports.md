@@ -919,7 +919,12 @@ applies them from Geo Confidence.
   leaves out what is already done, before applying again.
 - **Which clicks.** Name the traffic source whose clicks Google sent with
   `ppc_account_id` or `ppc_network_id`. To use every traffic source, omit
-  both source filters and set `all_traffic_sources: true`.
+  both source filters and set `all_traffic_sources: true`. A source that
+  covers more than one traffic source account's cost is refused with a
+  `422` on `report`, as the report withholds its own lists then
+  (`exports_withheld_because`); with `all_traffic_sources` the pooled
+  figures are written and `warnings` says so. A city the report marks
+  `ambiguous` is left alone.
 
 It needs both `access_to_setup_section` and `access_to_campaign_data`.
 Servers that serve it list `features.google_ads_geo_bids` in

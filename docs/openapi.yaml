@@ -14500,7 +14500,12 @@ paths:
         `report` must name the traffic source whose clicks Google sent
         (`ppc_account_id` or `ppc_network_id`), so only those clicks decide
         the campaign's bids. To use all sources, omit both source filters
-        and set `all_traffic_sources: true`.
+        and set `all_traffic_sources: true`. When the named source covers
+        more than one traffic source account's cost, the report's own lists
+        are withheld (`exports_withheld_because`) and so is this: 422 on
+        `report`. With `all_traffic_sources` such figures are written and
+        `warnings` says they are pooled. A city the report marks
+        `ambiguous` is left alone.
 
         `?dry_run=1` writes nothing: it answers the changes, Google's own
         check of them (`google_check`) and `plan`. Applying takes that plan

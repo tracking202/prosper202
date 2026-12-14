@@ -41,7 +41,7 @@ use Prosper202\AdPlatforms\AdPlatformUnavailable;
  * apply() sends every operation as one atomic mutate (all or none), then
  * reads the campaign back: what is reported done is what Google shows.
  *
- * @phpstan-type Judged array{location: string, name: string, country_code: ?string, region_name: ?string, class: string, bid_adjustment: float}
+ * @phpstan-type Judged array{location: string, name: string, country_code: ?string, region_name: ?string, class: string, bid_adjustment: float, ambiguous?: bool}
  * @phpstan-type Place array{resource: string, id: string, name: string, canonical: string, country_code: string}
  * @phpstan-type Found array{resource: string, id: string, name: string, canonical: string, country_code: string, type: string}
  * @phpstan-type Change array{location: string, class: string, action: string, google_location: array{id: string, name: string}, from: ?float, to: ?float, via: ?string}
@@ -153,6 +153,10 @@ final class GoogleAdsGeoBids
                 $alone('smart_bidding', self::strategyKnown($campaign['bidding_strategy_type'])
                     ? 'The campaign is bid by ' . self::words($campaign['bidding_strategy_type']) . ', which sets its own bid in each location and does not use location bid adjustments.'
                     : 'Google Ads did not say how the campaign is bid, so no location bid adjustment is written to it.');
+                continue;
+            }
+            if (($row['ambiguous'] ?? false) === true) {
+                $alone('ambiguous', 'Its clicks name a city with no region in a country that has regions, so they may be from several places of that name.');
                 continue;
             }
             $place = $places[$i];

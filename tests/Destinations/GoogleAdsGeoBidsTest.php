@@ -52,6 +52,18 @@ final class GoogleAdsGeoBidsTest extends TestCase
         return array_column($plan['left_alone'], 'why', 'location');
     }
 
+    public function testALocationTheReportCannotPlaceAsOneIsLeftAlone(): void
+    {
+        $plan = $this->plan('region', [
+            ['ambiguous' => true] + self::row('California, US', 'California', 'US', 'scale', 0.25),
+            ['ambiguous' => false] + self::row('Texas, US', 'Texas', 'US', 'pull', -0.3),
+        ]);
+
+        $this->assertSame(['California, US' => 'ambiguous'], self::why($plan));
+        $this->assertSame(['Texas, US'], array_column($plan['changes'], 'location'));
+        $this->assertCount(1, $plan['operations']);
+    }
+
     public function testABidIsSetInsideATargetedCountryAndChangedWhereTheCampaignAlreadyHasOne(): void
     {
         $this->g->criteria['21176'] = ['id' => '7', 'negative' => false, 'modifier' => 1.1];

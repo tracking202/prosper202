@@ -424,6 +424,12 @@ final class DestinationsController
                 throw new ValidationException('Not judged', ['report' => 'The locations were not judged, so there is nothing to write: '
                     . (is_string($geo['not_judged_because'] ?? null) ? $geo['not_judged_because'] : 'see GET /reports/geo')]);
             }
+            // The report's own lists are withheld when its figures pool several traffic source accounts' cost.
+            $pooled = is_string($geo['exports_withheld_because'] ?? null) ? $geo['exports_withheld_because'] : null;
+            if ($pooled !== null && !$allSources) {
+                throw new ValidationException('Pooled figures', ['report' => $pooled
+                    . ' Name one traffic source account (ppc_account_id), or remove the source filters and send all_traffic_sources: true to judge on every source\'s clicks.']);
+            }
             $rows = [];
             foreach ($geo['data'] as $row) {
                 $rows[] = [
@@ -433,6 +439,7 @@ final class DestinationsController
                     'region_name' => is_string($row['region_name']) ? $row['region_name'] : null,
                     'class' => (string) $row['class'],
                     'bid_adjustment' => (float) $row['bid_adjustment'],
+                    'ambiguous' => ($row['ambiguous'] ?? false) === true,
                 ];
             }
             $bids = $this->geoBids();
@@ -450,7 +457,8 @@ final class DestinationsController
                 ],
                 'changes' => $planned['changes'],
                 'left_alone' => $planned['left_alone'],
-                'warnings' => $planned['warnings'],
+                'warnings' => $pooled === null ? $planned['warnings']
+                    : [...$planned['warnings'], 'These figures pool every traffic source account\'s cost, so other sources\' results move this campaign\'s bids.'],
                 'plan' => $planned['plan'],
             ];
             if ($dryRun) {

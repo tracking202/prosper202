@@ -254,6 +254,33 @@ final class GoogleAdsGeoBidsIntegrationTest extends TestCase
         self::assertSame([], $this->google->writes());
     }
 
+    public function testFiguresPoolingSeveralTrafficSourceAccountsAreWrittenOnlyWhenEverySourceWasChosen(): void
+    {
+        $id = $this->destination();
+        self::fixture("REPLACE INTO 202_ppc_accounts SET ppc_account_id=71, user_id=1, ppc_network_id=1, ppc_account_name='second', ppc_account_time=1");
+        try {
+            self::fixture('INSERT INTO 202_dataengine SET user_id = 1, click_id = 709001, click_time = ' . (time() - 60 * 86400) . ', ppc_account_id = 71, keyword_id = 0, clicks = 10,'
+                . ' country_id = ' . $this->countries['US'] . ', region_id = ' . $this->regions['Texas'] . ', city_id = 0,'
+                . ' landing_page_id = 0, ip_id = 0, click_referer_site_url_id = 0, device_id = 0, c1_id = 0, utm_source_id = 0, rotator_id = 0, rule_id = 0,'
+                . ' click_out = 1, leads = 0, click_lead = 0, click_filtered = 0, click_bot = 0, payout = 0, income = 0, cost = 50');
+            $report = $this->report();
+            unset($report['ppc_account_id']);
+            $body = ['campaign_id' => FakeGoogleAds::CAMPAIGN, 'report' => ['ppc_account_id' => self::SOURCE . ',71'] + $report];
+            $errors = self::refused(fn () => $this->api()->googleAdsGeoBids($id, $body, true));
+            self::assertStringContainsString('pool the cost of 2 traffic source accounts', $errors['report'] ?? '');
+            self::assertSame([], $this->google->writes());
+
+            // Account 70 alone is not pooled; every source, chosen on purpose, is written with a warning.
+            $one = $this->api()->googleAdsGeoBids($id, ['campaign_id' => FakeGoogleAds::CAMPAIGN, 'report' => $this->report()], true)['data'];
+            self::assertSame([], array_values(array_filter($one['warnings'], static fn (string $w): bool => str_contains($w, 'pool'))));
+            $all = $this->api()->googleAdsGeoBids($id, ['campaign_id' => FakeGoogleAds::CAMPAIGN, 'report' => $report, 'all_traffic_sources' => true], true)['data'];
+            self::assertCount(1, array_filter($all['warnings'], static fn (string $w): bool => str_contains($w, 'pool every traffic source account')));
+            self::assertSame([], $this->google->writes());
+        } finally {
+            self::$db->query('DELETE FROM 202_ppc_accounts WHERE ppc_account_id = 71');
+        }
+    }
+
     public function testAnInterveningBidChangeInvalidatesTheOldPreview(): void
     {
         $this->google->criteria['21137'] = ['id' => '2', 'negative' => false, 'modifier' => 1.0];
