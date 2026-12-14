@@ -2404,6 +2404,29 @@ final class DestinationsIntegrationTest extends TestCase
         yield 'same stream and rotated credential' => [false];
     }
 
+    public function testAGa4RefundIsSentWhenTheSaleSummaryWasTooLongToKeep(): void
+    {
+        $params = [];
+        foreach (range(1, 20) as $i) {
+            $params[str_pad('p' . $i, 40, 'x')] = 'click_id';
+        }
+        $id = $this->destination(['params' => $params]);
+        $this->click(100);
+        $this->record(100, 'GA4-LONG-SUMMARY');
+        self::assertSame(1, $this->worker()->sendDue(10, 5, time() + 2)['sent']);
+        $kept = json_decode((string) self::$db->query("SELECT summary FROM 202_destination_deliveries WHERE destination_id = $id")->fetch_row()[0], true);
+        self::assertIsArray($kept);
+        self::assertSame(['correction_target'], array_keys($kept));
+        $this->bodies = [];
+        (new MysqlConversionRepository(new Connection(self::$db)))->record(1, [
+            'click_id' => 100, 'transaction_id' => 'GA4-LONG-SUMMARY', 'reversal' => true, 'payout' => '-4.90', 'source' => 'api',
+        ], MatchMethod::CLICK_ID);
+
+        self::assertSame(1, $this->worker()->sendDue(10, 5, time() + 2)['sent']);
+        self::assertSame('sent', self::deliveries($id)[1]['status']);
+        self::assertSame('refund', $this->bodies[0]['events'][0]['name']);
+    }
+
     public function testFinalPrivacyReadSeesAnUpdateAfterTheTransactionSnapshot(): void
     {
         self::fixture('SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ');

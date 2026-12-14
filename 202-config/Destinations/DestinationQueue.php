@@ -1734,8 +1734,16 @@ final class DestinationQueue
         }
         $json = json_encode($summary, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR);
 
-        // A summary too long for its column is dropped whole, never cut into invalid JSON.
-        return strlen($json) <= 1000 ? $json : null;
+        if (strlen($json) <= 1000) {
+            return $json;
+        }
+
+        // A summary too long for its column is dropped whole, never cut into
+        // invalid JSON; the correction target stays, or the sale's
+        // corrections could never be confirmed.
+        return isset($summary['correction_target']) && is_string($summary['correction_target'])
+            ? json_encode(['correction_target' => $summary['correction_target']], JSON_THROW_ON_ERROR)
+            : null;
     }
 
     private static function clip(string $text, int $chars): string
