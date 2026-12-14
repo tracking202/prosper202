@@ -27,6 +27,9 @@ type mcpInstallFixture struct {
 	// "claude remove", "claude add".
 	fail map[string]bool
 	xdg  string
+	// got replaces what a fake get prints, by "program name".
+	got map[string][]byte
+	url string
 }
 
 func newMCPInstallFixture(t *testing.T) *mcpInstallFixture {
@@ -49,7 +52,7 @@ func newMCPInstallFixture(t *testing.T) *mcpInstallFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := &mcpInstallFixture{home: home, servers: map[string]map[string][]string{"claude": {}, "codex": {}}, fail: map[string]bool{}}
+	f := &mcpInstallFixture{home: home, servers: map[string]map[string][]string{"claude": {}, "codex": {}}, fail: map[string]bool{}, got: map[string][]byte{}, url: srv.URL}
 	setTestHome(t, f.home)
 	writeTestConfigWithProfiles(t, f.home, "main", map[string]map[string]interface{}{
 		"main":     {"url": srv.URL, "api_key": "key-main-0001"},
@@ -115,6 +118,8 @@ func newMCPInstallFixture(t *testing.T) *mcpInstallFixture {
 				return nil, []byte(`No MCP server named "` + args[2] + `" in user scope`), fail
 			}
 			delete(held, args[2])
+		case len(args) > 2 && args[1] == "get" && f.got[prog+" "+args[2]] != nil:
+			return f.got[prog+" "+args[2]], nil, nil
 		case len(args) > 2 && args[1] == "get" && prog == "claude":
 			cmdline, ok := held[args[2]]
 			if !ok {

@@ -886,13 +886,21 @@ p202 mcp uninstall --client claude-desktop                # takes it out again
   `--dry-run` says what would change. Reports and errors
   keep prior server arguments and native client diagnostics private.
 - `p202 mcp uninstall` verifies that the registration points to the running
-  `p202` executable and uses one of the argument lists written by install.
-  Inspect the registration before using `--force` to remove a server that
-  points to another executable, including one selected with `--command`.
-  The undo line includes `--name` and `--config` where they were given.
+  `p202` executable, uses one of the argument lists written by install, and
+  holds no settings install does not write (an environment, a working
+  folder, headers). Inspect the registration before using `--force` to remove
+  any other. A Claude Code registration outside its user scope is never
+  removed, `--force` or not: manage it in Claude Code. `--staged` is refused;
+  `--dry-run` previews.
+- The undo line is shown only after a change, and includes `--name` and
+  `--config` where they were given. After a replacement there is no undo
+  line: the restore line names the copy of the file to put back, or says no
+  copy of the app's own registration was kept.
+- The profile check names the install by its scheme, host and path only;
+  a user name, password, query or fragment in the saved address is not shown.
 - The app starts the `p202` it is given, so the setup names an absolute path:
   the `p202` on PATH when it is this one, otherwise this program's own path
-  (`--command` names another). A build `go run` made is refused, since it is
+  (`--command` names another, which must be an executable file). A build `go run` made is refused, since it is
   gone once it exits.
 - Restart Claude Desktop or Cursor afterwards; Claude Code and Codex pick it
   up in a new session.

@@ -1,0 +1,214 @@
+//go:build !js
+
+package cmd
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func (f *mcpInstallFixture) removeCalls() int {
+	n := 0
+	for _, call := range f.calls {
+		if len(call) > 2 && call[2] == "remove" {
+			n++
+		}
+	}
+	return n
+}
+
+// An entry with the install's command and arguments plus settings of its
+// own is not the install's: neither uninstall nor a plain install touches it.
+func TestMCPUninstallKeepsAFileEntryWithItsOwnSettings(t *testing.T) {
+	f := newMCPInstallFixture(t)
+	path := filepath.Join(f.home, ".cursor", "mcp.json")
+	if _, err := f.install(t, "--client", "cursor"); err != nil {
+		t.Fatal(err)
+	}
+	servers := readMCPServers(t, path)
+	entry := servers["prosper202"]
+	entry["env"] = map[string]string{"P202_NOTE": "kept"}
+	data, _ := json.Marshal(map[string]interface{}{"mcpServers": servers})
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := executeCommand("mcp", "uninstall", "--client", "cursor", "--json"); err == nil || !strings.Contains(err.Error(), "could not be verified") {
+		t.Fatalf("uninstall of a customized entry: %v", err)
+	}
+	if _, err := f.install(t, "--client", "cursor"); err == nil || !strings.Contains(err.Error(), "already has a different server") {
+		t.Fatalf("install over a customized entry: %v", err)
+	}
+	if now, _ := os.ReadFile(path); !bytes.Equal(now, data) {
+		t.Errorf("the file changed:\n%s", now)
+	}
+}
+
+func TestMCPUninstallKeepsANativeEntryWithItsOwnSettings(t *testing.T) {
+	f := newMCPInstallFixture(t)
+	if _, err := f.install(t, "--client", "codex"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.install(t, "--client", "claude-code"); err != nil {
+		t.Fatal(err)
+	}
+	cmdline := f.servers["codex"]["prosper202"]
+	f.got["codex prosper202"], _ = json.Marshal(map[string]interface{}{"name": "prosper202", "enabled": true, "transport": map[string]interface{}{
+		"type": "stdio", "command": cmdline[0], "args": cmdline[1:], "env": map[string]string{"P202_NOTE": "kept"}, "cwd": nil}})
+	f.got["claude prosper202"] = []byte("prosper202:\n  Scope: User config (available in all your projects)\n  Status: ✓ Connected\n  Type: stdio\n" +
+		"  Command: " + cmdline[0] + "\n  Args: " + strings.Join(cmdline[1:], " ") + "\n  Environment:\n    P202_NOTE=kept\n")
+	for _, client := range []string{"codex", "claude-code"} {
+		if _, _, err := executeCommand("mcp", "uninstall", "--client", client, "--json"); err == nil || !strings.Contains(err.Error(), "could not be verified") {
+			t.Errorf("%s: uninstall of a customized entry: %v", client, err)
+		}
+	}
+	if n := f.removeCalls(); n != 0 {
+		t.Errorf("ran %d removes: %q", n, f.calls)
+	}
+}
+
+// Claude Code shows one registration by name; uninstall removes from user
+// scope. A shown entry in another scope is never answered with a user-scope
+// remove, --force or not.
+func TestMCPUninstallLeavesAnotherClaudeScopeEvenForced(t *testing.T) {
+	f := newMCPInstallFixture(t)
+	if _, err := f.install(t, "--client", "claude-code"); err != nil {
+		t.Fatal(err)
+	}
+	cmdline := f.servers["claude"]["prosper202"]
+	f.got["claude prosper202"] = []byte("prosper202:\n  Scope: Project config (shared via .mcp.json)\n  Status: ✓ Connected\n  Type: stdio\n" +
+		"  Command: " + cmdline[0] + "\n  Args: " + strings.Join(cmdline[1:], " ") + "\n")
+	for _, force := range []bool{false, true} {
+		args := []string{"mcp", "uninstall", "--client", "claude-code", "--json"}
+		if force {
+			args = append(args, "--force")
+		}
+		if _, _, err := executeCommand(args...); err == nil || !strings.Contains(err.Error(), "not in its user scope") {
+			t.Errorf("force=%v: %v", force, err)
+		}
+	}
+	if n := f.removeCalls(); n != 0 {
+		t.Errorf("ran %d removes: %q", n, f.calls)
+	}
+}
+
+func TestMCPInstallDoesNotShowTheAddressCredentials(t *testing.T) {
+	f := newMCPInstallFixture(t)
+	withSecrets := strings.Replace(f.url, "http://", "http://p202user:url-secret-1@", 1)
+	writeTestConfigWithProfiles(t, f.home, "main", map[string]map[string]interface{}{
+		"main": {"url": withSecrets, "api_key": "key-main-0001"},
+	})
+	host := strings.TrimPrefix(f.url, "http://")
+	for _, args := range [][]string{
+		{"mcp", "install", "--client", "cursor", "--command", f.command, "--dry-run", "--json"},
+		{"mcp", "install", "--client", "cursor", "--command", f.command, "--dry-run"},
+	} {
+		stdout, stderr, err := executeCommand(args...)
+		if err != nil {
+			t.Fatalf("%q: %v", args, err)
+		}
+		if strings.Contains(stdout+stderr, "url-secret") || strings.Contains(stdout+stderr, "p202user") {
+			t.Errorf("%q shows the address's credentials:\n%s", args, stdout)
+		}
+		if !strings.Contains(stdout, host) {
+			t.Errorf("%q does not name the install %s:\n%s", args, host, stdout)
+		}
+	}
+}
+
+func TestMCPShownAddressDropsWhatAURLCarriesSecretly(t *testing.T) {
+	for in, want := range map[string]string{
+		"https://u:p@track.example.com/p202/?token=t#f": "https://track.example.com/p202",
+		"https://track.example.com/":                    "https://track.example.com",
+		"not a url":                                     "the install",
+	} {
+		if got := mcpShownAddress(in); got != want {
+			t.Errorf("mcpShownAddress(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestMCPUninstallRefusesStaged(t *testing.T) {
+	f := newMCPInstallFixture(t)
+	path := filepath.Join(f.home, ".cursor", "mcp.json")
+	if _, err := f.install(t, "--client", "cursor"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.install(t, "--client", "codex"); err != nil {
+		t.Fatal(err)
+	}
+	before, _ := os.ReadFile(path)
+	for _, client := range []string{"cursor", "codex"} {
+		_, _, err := executeCommand("--staged", "mcp", "uninstall", "--client", client, "--json")
+		if err == nil || !strings.Contains(err.Error(), "--staged cannot stage") || !strings.Contains(hintFor(err), "--dry-run") {
+			t.Errorf("%s: %v (hint %q)", client, err, hintFor(err))
+		}
+	}
+	if after, _ := os.ReadFile(path); !bytes.Equal(before, after) {
+		t.Error("a staged uninstall changed the file")
+	}
+	if n := f.removeCalls(); n != 0 {
+		t.Errorf("a staged uninstall ran %d removes", n)
+	}
+}
+
+// Undo is offered only for a change it takes back: not for a preview or a
+// no-op, and a replacement is restored rather than uninstalled.
+func TestMCPInstallOffersUndoOnlyForWhatItChanged(t *testing.T) {
+	f := newMCPInstallFixture(t)
+	got, err := f.install(t, "--client", "codex", "--dry-run")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := got["undo"]; ok {
+		t.Errorf("a preview offers undo %v", got["undo"])
+	}
+	if got, err = f.install(t, "--client", "codex"); err != nil || got["undo"] != "p202 mcp uninstall --client codex" {
+		t.Fatalf("first install: %v %v", got["undo"], err)
+	}
+	if got, err = f.install(t, "--client", "codex"); err != nil || got["undo"] != nil {
+		t.Errorf("no-op: undo %v, err %v", got["undo"], err)
+	}
+	got, err = f.install(t, "--client", "codex", "--access", "full", "--dry-run", "--force")
+	if err != nil || got["undo"] != nil || got["restore"] != nil {
+		t.Errorf("replacement preview: undo %v restore %v err %v", got["undo"], got["restore"], err)
+	}
+	got, err = f.install(t, "--client", "codex", "--access", "full", "--force")
+	if err != nil || got["undo"] != nil || !strings.Contains(got["restore"].(string), "no copy") {
+		t.Errorf("native replacement: undo %v restore %v err %v", got["undo"], got["restore"], err)
+	}
+
+	if _, err := f.install(t, "--client", "cursor"); err != nil {
+		t.Fatal(err)
+	}
+	got, err = f.install(t, "--client", "cursor", "--access", "full", "--force")
+	if err != nil || got["undo"] != nil {
+		t.Fatalf("file replacement: undo %v err %v", got["undo"], err)
+	}
+	backup, _ := got["backup"].(string)
+	if restore, _ := got["restore"].(string); backup == "" || !strings.Contains(restore, backup) {
+		t.Errorf("restore %q does not name the copy %q", restore, backup)
+	}
+	stdout, _, err := executeCommand("mcp", "install", "--client", "cursor", "--name", "another", "--command", f.command, "--dry-run")
+	if err != nil || strings.Contains(stdout, "Undo:") || !strings.Contains(stdout, "Dry run:") {
+		t.Errorf("text preview offers undo (%v):\n%s", err, stdout)
+	}
+}
+
+func TestMCPInstallRefusesACommandThatCannotRun(t *testing.T) {
+	f := newMCPInstallFixture(t)
+	plain := filepath.Join(f.home, "bin", "p202-copy")
+	if err := os.WriteFile(plain, []byte("#!/bin/sh\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err := executeCommand("mcp", "install", "--client", "cursor", "--command", plain, "--json")
+	if err == nil || !strings.Contains(err.Error(), "not executable") || hintFor(err) == "" {
+		t.Fatalf("got %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(f.home, ".cursor", "mcp.json")); err == nil {
+		t.Error("the file was written")
+	}
+}

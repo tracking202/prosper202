@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/url"
 	"os"
 	osexec "os/exec"
 	"path/filepath"
@@ -38,10 +39,10 @@ type mcpClient struct {
 	typed bool
 	add   func(server, command string, args []string) []string
 	// remove takes a server out; get shows one, and read reads what get
-	// printed: the command and its arguments, or ok false.
+	// printed of a server that is there.
 	remove func(server string) []string
 	get    func(server string) []string
-	read   func(out []byte) (command string, args []string, ok bool)
+	read   func(out []byte) mcpFound
 	// addRefuses is true of an app whose add refuses an existing name.
 	// Install preserves those registrations and asks for a different name.
 	addRefuses bool
@@ -229,7 +230,6 @@ func runMCPInstall(cmd *cobra.Command, _ []string) error {
 		"command": command,
 		"args":    args,
 		"dry_run": dryRun,
-		"undo":    mcpUndoLine(client, server, configPath),
 		"next":    client.next,
 		"ask":     mcpFirstAsk,
 	}
@@ -244,7 +244,29 @@ func runMCPInstall(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
+	mcpInstallUndo(client, server, configPath, result)
 	return mcpInstallReport(cmd, client, result)
+}
+
+// mcpInstallUndo says how to take back what this run changed, and nothing
+// for a preview or a run that changed nothing. Uninstalling a replacement
+// would remove the server, not bring back the one it replaced.
+func mcpInstallUndo(client mcpClient, server, configPath string, result map[string]interface{}) {
+	if changed, _ := result["changed"].(bool); !changed {
+		return
+	}
+	if result["replaced"] != true {
+		if file, ok := result["file"].(string); ok && configPath != "" {
+			configPath = file
+		}
+		result["undo"] = mcpUndoLine(client, server, configPath)
+		return
+	}
+	if backup, ok := result["backup"].(string); ok {
+		result["restore"] = fmt.Sprintf("copy %s back over %s to bring back the server it replaced", backup, result["file"])
+		return
+	}
+	result["restore"] = fmt.Sprintf("the server %s had as %q was replaced and no copy of it was kept; set it up again in %s", client.name, server, client.name)
 }
 
 // mcpInstallProfile resolves the profile the server will be pinned to and,
@@ -278,12 +300,23 @@ func mcpInstallProfile(skipCheck bool) (string, string, error) {
 	who, err := fetchPrincipal(c)
 	switch {
 	case err == nil:
-		return name, fmt.Sprintf("%s answers; the key acts as user %d", strings.TrimRight(p.URL, "/"), who.UserID), nil
+		return name, fmt.Sprintf("%s answers; the key acts as user %d", mcpShownAddress(p.URL), who.UserID), nil
 	case errors.Is(err, errNoPrincipal):
-		return name, strings.TrimRight(p.URL, "/") + " answers and accepts the key", nil
+		return name, mcpShownAddress(p.URL) + " answers and accepts the key", nil
 	}
 	return "", "", withHint(fmt.Errorf("profile %q does not connect, so the app could not use it: %w", name, err),
 		"Fix the connection first (`p202 config test`), or pass --skip-check to write the setup anyway.")
+}
+
+// mcpShownAddress is the install's address without what a URL can carry
+// secretly (user info, a query, a fragment).
+func mcpShownAddress(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return "the install"
+	}
+	shown := url.URL{Scheme: u.Scheme, Host: u.Host, Path: u.Path}
+	return strings.TrimRight(shown.String(), "/")
 }
 
 // mcpInstallCommandPath is the p202 the app will start. The one on PATH is
@@ -296,8 +329,12 @@ func mcpInstallCommandPath(given string) (string, error) {
 				WithHint("Pass the full path, e.g. --command \"$(command -v p202)\".")
 		}
 		info, err := os.Stat(given)
-		if err != nil || info.IsDir() {
+		if err != nil || !info.Mode().IsRegular() {
 			return "", validationError("--command %q is not a file", given)
+		}
+		if mcpInstallGOOS != "windows" && info.Mode().Perm()&0o111 == 0 {
+			return "", validationError("--command %q is not executable, so the app could not start it", given).
+				WithHint("Pass the path of an installed p202 (`command -v p202`), or make this one executable with `chmod +x`.")
 		}
 		return given, nil
 	}
@@ -426,10 +463,13 @@ func mcpProgramStatus(err error) string {
 // mcpFound is what an app's own command shows of a server of a name.
 type mcpFound struct {
 	present bool
-	// known is whether its command and arguments could be read.
+	// known is whether its command and arguments could be read and the entry
+	// holds nothing else install would not write (environment, cwd, headers).
 	known   bool
 	command string
 	args    []string
+	// otherScope is a registration outside the scope add and remove address.
+	otherScope bool
 }
 
 // mcpMissingServer recognizes a native client's explicit absence for the
@@ -454,8 +494,9 @@ func mcpLookup(client mcpClient, program, server string) (mcpFound, error) {
 			Message: fmt.Sprintf("could not read %s's servers: `%s` failed%s", client.name, shellLine(client.program, getArgs), mcpProgramStatus(err)),
 			Hint:    fmt.Sprintf("Fix what `%s` reports and run this again; nothing was changed.", client.program)}
 	}
-	command, args, ok := client.read(out)
-	return mcpFound{present: true, known: ok, command: command, args: args}, nil
+	found := client.read(out)
+	found.present = true
+	return found, nil
 }
 
 // mcpSameServer checks the command and the ordered arguments as reported.
@@ -464,37 +505,84 @@ func mcpSameServer(found mcpFound, command string, args []string) bool {
 }
 
 // mcpReadCodexGet reads `codex mcp get --json`.
-func mcpReadCodexGet(out []byte) (string, []string, bool) {
-	var got struct {
-		Transport struct {
-			Type    string   `json:"type"`
-			Command string   `json:"command"`
-			Args    []string `json:"args"`
-		} `json:"transport"`
+// A key other than the ones install writes must be empty for the entry to
+// count as install's own.
+func mcpReadCodexGet(out []byte) mcpFound {
+	var top map[string]json.RawMessage
+	if json.Unmarshal(out, &top) != nil {
+		return mcpFound{}
 	}
-	if err := json.Unmarshal(out, &got); err != nil || got.Transport.Type != "stdio" || got.Transport.Command == "" {
-		return "", nil, false
+	var transport map[string]json.RawMessage
+	if json.Unmarshal(top["transport"], &transport) != nil {
+		return mcpFound{}
 	}
-	return got.Transport.Command, got.Transport.Args, true
+	for k, v := range top {
+		if k != "name" && k != "transport" && !(k == "enabled" && string(bytes.TrimSpace(v)) == "true") && !mcpEmptyJSON(v) {
+			return mcpFound{}
+		}
+	}
+	var typ, command string
+	var args []string
+	for k, v := range transport {
+		var err error
+		switch k {
+		case "type":
+			err = json.Unmarshal(v, &typ)
+		case "command":
+			err = json.Unmarshal(v, &command)
+		case "args":
+			err = json.Unmarshal(v, &args)
+		default:
+			if !mcpEmptyJSON(v) {
+				return mcpFound{}
+			}
+		}
+		if err != nil {
+			return mcpFound{}
+		}
+	}
+	if typ != "stdio" || command == "" {
+		return mcpFound{}
+	}
+	return mcpFound{known: true, command: command, args: args}
+}
+
+func mcpEmptyJSON(v json.RawMessage) bool {
+	switch string(bytes.TrimSpace(v)) {
+	case "null", "{}", "[]", `""`:
+		return true
+	}
+	return false
 }
 
 // mcpReadClaudeGet reads `claude mcp get`, which has no JSON form: its
 // "Command:" and "Args:" lines.
-func mcpReadClaudeGet(out []byte) (string, []string, bool) {
+// Any line besides the server's name, the removal hint and the fields install
+// writes (an environment, headers) makes the entry unknown.
+func mcpReadClaudeGet(out []byte) mcpFound {
 	var command string
 	var args []string
-	var userScope, stdio bool
-	for _, line := range strings.Split(string(out), "\n") {
+	var scoped, userScope, stdio, extra bool
+	lines := strings.Split(string(out), "\n")
+	for i, line := range lines {
 		line = strings.TrimSpace(line)
-		if v, ok := strings.CutPrefix(line, "Command: "); ok {
-			command = strings.TrimSpace(v)
-		} else if v, ok := strings.CutPrefix(line, "Args: "); ok {
-			args = strings.Fields(v)
+		switch {
+		case line == "" || (i == 0 && strings.HasSuffix(line, ":")) || strings.HasPrefix(line, "To remove this server, run: "):
+		case strings.HasPrefix(line, "Command: "):
+			command = strings.TrimSpace(strings.TrimPrefix(line, "Command: "))
+		case strings.HasPrefix(line, "Args: "):
+			args = strings.Fields(strings.TrimPrefix(line, "Args: "))
+		case strings.HasPrefix(line, "Scope: "):
+			scoped = true
+			userScope = strings.HasPrefix(line, "Scope: User config")
+		case strings.HasPrefix(line, "Type: "):
+			stdio = line == "Type: stdio"
+		case strings.HasPrefix(line, "Status: "):
+		default:
+			extra = true
 		}
-		userScope = userScope || strings.HasPrefix(line, "Scope: User config")
-		stdio = stdio || line == "Type: stdio"
 	}
-	return command, args, command != "" && userScope && stdio
+	return mcpFound{known: command != "" && userScope && stdio && !extra, command: command, args: args, otherScope: !scoped || !userScope}
 }
 
 // mcpMatchesLocalInstall checks the running p202's identity and an exact
@@ -532,6 +620,34 @@ func equalStrings(a, b []string) bool {
 		}
 	}
 	return true
+}
+
+// mcpReadFileEntry reads a server in an app's JSON file as install writes
+// it: a command, its arguments, and a type that is absent or "stdio" (the
+// apps' default). Any other key (env, cwd, url) makes ok false.
+func mcpReadFileEntry(raw json.RawMessage) (command string, args []string, ok bool) {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(raw, &fields) != nil || fields == nil {
+		return "", nil, false
+	}
+	var typ string
+	for k, v := range fields {
+		var err error
+		switch k {
+		case "type":
+			err = json.Unmarshal(v, &typ)
+		case "command":
+			err = json.Unmarshal(v, &command)
+		case "args":
+			err = json.Unmarshal(v, &args)
+		default:
+			return "", nil, false
+		}
+		if err != nil {
+			return "", nil, false
+		}
+	}
+	return command, args, command != "" && (typ == "" || typ == "stdio")
 }
 
 // mcpServerEntry is one server in an app's JSON file.
@@ -741,16 +857,12 @@ func mcpInstallByFile(client mcpClient, server, configPath, command string, args
 		return err
 	}
 	result["file"] = f.path
-	if configPath != "" {
-		result["undo"] = mcpUndoLine(client, server, f.path)
-	}
 	entry := mcpServerEntry{Command: command, Args: args}
 	if client.typed {
 		entry.Type = "stdio"
 	}
 	if raw, ok := f.servers[server]; ok {
-		var have mcpServerEntry
-		if json.Unmarshal(raw, &have) == nil && have.Command == command && equalStrings(have.Args, args) {
+		if haveCommand, haveArgs, ok := mcpReadFileEntry(raw); ok && haveCommand == command && equalStrings(haveArgs, args) {
 			result["changed"] = false
 			result["note"] = fmt.Sprintf("%s already starts this server as %q", client.name, server)
 			return nil
@@ -787,6 +899,10 @@ func runMCPUninstall(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
+	if api.StagedMode() {
+		return validationError("--staged cannot stage `mcp uninstall`: it changes the app's settings, not the install").
+			WithHint("Run `p202 mcp uninstall --client %s --dry-run` to see what it would remove.", client.id)
+	}
 	dryRun, _ := cmd.Flags().GetBool("dry-run")
 	force, _ := cmd.Flags().GetBool("force")
 	result := map[string]interface{}{"client": client.id, "name": server, "dry_run": dryRun}
@@ -809,6 +925,10 @@ func runMCPUninstall(cmd *cobra.Command, _ []string) error {
 			delete(result, "runs")
 			result["note"] = fmt.Sprintf("%s has no server named %q; nothing was changed", client.name, server)
 			return mcpUninstallReport(cmd, client, result)
+		}
+		if found.otherScope {
+			return validationError("%s's server %q is not in its user scope, where install adds it and uninstall removes it; nothing was changed", client.name, server).
+				WithHint("`%s` shows where it is; manage it in %s.", shellLine(client.program, client.get(server)), client.name)
 		}
 		if !force && (!found.known || !mcpMatchesLocalInstall(found.command, found.args)) {
 			return validationError("%s's server %q could not be verified as a registration of this p202", client.name, server).
@@ -840,9 +960,8 @@ func runMCPUninstall(cmd *cobra.Command, _ []string) error {
 		result["note"] = fmt.Sprintf("%s has no server named %q; nothing was changed", client.name, server)
 		return mcpUninstallReport(cmd, client, result)
 	}
-	var have mcpServerEntry
-	if !force && (json.Unmarshal(raw, &have) != nil || (have.Type != "" && have.Type != "stdio") || !mcpMatchesLocalInstall(have.Command, have.Args)) {
-		return validationError("%s's server %q in %s could not be verified as a registration of this p202", client.name, server, f.path).
+	if haveCommand, haveArgs, ok := mcpReadFileEntry(raw); !force && (!ok || !mcpMatchesLocalInstall(haveCommand, haveArgs)) {
+		return validationError("%s's server %q in %s could not be verified as a registration of this p202 (other settings, or another command or arguments)", client.name, server, f.path).
 			WithHint("Inspect the entry before removing it with --force.")
 	}
 	if !dryRun {
@@ -905,7 +1024,12 @@ func mcpInstallReport(cmd *cobra.Command, client mcpClient, result map[string]in
 		fmt.Fprintf(w, "Next: %s\n", client.next)
 		fmt.Fprintf(w, "Then ask it: %q\n", mcpFirstAsk)
 	}
-	fmt.Fprintf(w, "Undo: %s\n", result["undo"])
+	if undo, ok := result["undo"].(string); ok {
+		fmt.Fprintf(w, "Undo: %s\n", undo)
+	}
+	if restore, ok := result["restore"].(string); ok {
+		fmt.Fprintf(w, "Restore: %s\n", restore)
+	}
 	return nil
 }
 
