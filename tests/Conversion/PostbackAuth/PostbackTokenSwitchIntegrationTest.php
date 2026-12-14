@@ -70,6 +70,7 @@ final class PostbackTokenSwitchIntegrationTest extends TestCase
         $users = self::A . ',' . self::B;
         self::q("DELETE FROM 202_postback_auth WHERE user_id IN ($users)");
         self::q("DELETE FROM 202_inbound_log WHERE user_id IN ($users)");
+        self::q("DELETE FROM 202_inbound_log_prune WHERE user_id IN ($users)");
         self::q('DELETE FROM 202_attribution_pending WHERE conv_id IN (SELECT conv_id FROM 202_conversion_logs WHERE click_id = '
             . self::CLICK . ')');
         self::q('DELETE FROM 202_conversion_logs WHERE click_id = ' . self::CLICK);
@@ -86,7 +87,7 @@ final class PostbackTokenSwitchIntegrationTest extends TestCase
             self::$db->query("DELETE FROM $table WHERE click_id = $click");
         }
         $users = self::A . ',' . self::B;
-        foreach (['202_aff_campaigns', '202_postback_auth', '202_revenue_events', '202_dirty_hours', '202_inbound_log'] as $table) {
+        foreach (['202_aff_campaigns', '202_postback_auth', '202_revenue_events', '202_dirty_hours', '202_inbound_log', '202_inbound_log_prune'] as $table) {
             self::$db->query("DELETE FROM $table WHERE user_id IN ($users)");
         }
     }
@@ -282,11 +283,15 @@ final class PostbackTokenSwitchIntegrationTest extends TestCase
         self::assertTrue($held->switchHeld($from));
         self::assertSame('off', self::storedMode());
 
-        // Kept requests reaching back the whole window, none tokenless: required.
+        // A survivor reaching back further cannot cover the missing postback.
         $before = $from - PostbackAuthStore::HOLD_WINDOW_DAYS * 86400 - 1;
         self::q("UPDATE 202_inbound_log SET received_at = $before"
             . " WHERE user_id = $user ORDER BY inbound_id LIMIT 1");
         $later = $from + PostbackAuthStore::RECHECK_SECONDS;
+        self::assertSame(PostbackAuthMode::OFF, self::store()->requirement($user, $later)->mode);
+
+        // Once the missing postback is outside the window, enable the token.
+        $later += (PostbackAuthStore::HOLD_WINDOW_DAYS - 2) * 86400;
         $switched = self::store()->requirement($user, $later);
         self::assertSame(PostbackAuthMode::TOKEN, $switched->mode);
     }
@@ -295,6 +300,56 @@ final class PostbackTokenSwitchIntegrationTest extends TestCase
     {
         yield 'backed' => [true, InboundLog::KEEP_PER_ACCOUNT];
         yield 'unbacked' => [false, InboundLog::KEEP_REFUSED];
+    }
+
+    /** @dataProvider retentionBuckets */
+    public function testPrunedRowsCanBeNewerThanTheOldestSurvivor(bool $backed, int $limit): void
+    {
+        self::leftOff(self::A);
+        self::assertTrue(self::rung(self::NOW));
+        $from = self::NOW + PostbackAuthStore::SWITCH_DAYS * 86400;
+        $cutoff = $from - PostbackAuthStore::HOLD_WINDOW_DAYS * 86400;
+        $firstRequired = $backed ? $cutoff : $cutoff - 59;
+        // Lower IDs do not guarantee older received_at values.
+        self::retained('none', $firstRequired, 1, $backed);
+        self::retained('token', $firstRequired - 1, 2, $backed);
+        self::retained('token', $cutoff + 61, $limit - 2, $backed, 61);
+        $log = new InboundLog(self::$db);
+        self::assertSame(1, $log->prune());
+        // A subsequent prune of an older timestamp cannot move the watermark back.
+        self::retained('token', $from, 1, $backed);
+        self::assertSame(1, $log->prune());
+
+        $held = self::store()->requirement(self::A, $from);
+        self::assertSame(PostbackAuthMode::OFF, $held->mode);
+        self::assertTrue($held->switchHeld($from));
+        self::assertSame('off', self::storedMode());
+        self::assertSame([$from, null], self::schedule(self::A));
+
+        $later = $from + PostbackAuthStore::RECHECK_SECONDS;
+        $switched = self::store()->requirement(self::A, $later);
+        self::assertSame(PostbackAuthMode::TOKEN, $switched->mode);
+        self::assertSame($later, $switched->switchedAt());
+    }
+
+    public function testAnAlreadyScheduledSwitchNeedsAWeekOfTrackedRetention(): void
+    {
+        self::leftOff(self::A);
+        $from = self::NOW;
+        $user = self::A;
+        self::q("UPDATE 202_postback_auth SET token_required_from = $from WHERE user_id = $user");
+        self::assertSame(PostbackAuthMode::OFF, self::store()->requirement($user, $from)->mode);
+
+        self::assertTrue(self::rung($from));
+        $lastIncomplete = $from + PostbackAuthStore::HOLD_WINDOW_DAYS * 86400 + 59;
+        self::assertTrue(self::rung($lastIncomplete), 'a repeated upgrade preserves the start of coverage');
+        self::assertSame(PostbackAuthMode::OFF, self::store()->requirement($user, $lastIncomplete)->mode);
+        self::assertSame([$from, null], self::schedule($user));
+
+        $later = $lastIncomplete + PostbackAuthStore::RECHECK_SECONDS;
+        $switched = self::store()->requirement($user, $later);
+        self::assertSame(PostbackAuthMode::TOKEN, $switched->mode);
+        self::assertSame($later, $switched->switchedAt());
     }
 
     /** @dataProvider retentionBuckets */
@@ -463,7 +518,7 @@ final class PostbackTokenSwitchIntegrationTest extends TestCase
     {
         // Dated so the switch has come by the time the endpoint runs (it reads the clock).
         self::leftOff(self::A);
-        self::q('UPDATE 202_postback_auth SET token_required_from = ' . (time() - 3600) . ' WHERE user_id = ' . self::A);
+        self::assertTrue(self::rung(time() - PostbackAuthStore::SWITCH_DAYS * 86400 - 3600));
         $token = (string) self::store()->ensureCredentials(self::A, time())->token;
         self::assertSame('token', self::storedMode(), 'nothing came without the token: the first read switched it');
         $switchedAt = (int) self::$db->query('SELECT token_required_from FROM 202_postback_auth WHERE user_id = ' . self::A)->fetch_row()[0];
@@ -500,7 +555,8 @@ final class PostbackTokenSwitchIntegrationTest extends TestCase
     public function testWithoutThe1981ColumnsTheAccountReadsAsStoredWithNoSwitch(): void
     {
         self::leftOff(self::A);
-        self::q('ALTER TABLE 202_postback_auth DROP COLUMN token_required_from, DROP COLUMN mode_chosen_at, DROP COLUMN switch_checked_at');
+        self::q('ALTER TABLE 202_postback_auth DROP COLUMN token_required_from, DROP COLUMN mode_chosen_at,'
+            . ' DROP COLUMN switch_checked_at, DROP COLUMN switch_evidence_from');
         try {
             // A fresh store whose first read is inside setMode()'s transaction, as the page and the API run it.
             self::assertSame(PostbackAuthMode::OFF, self::store()->setMode(self::A, PostbackAuthMode::OFF, self::NOW)->mode);

@@ -434,6 +434,13 @@ final class PostbackAuthStore
      */
     private function shouldHoldSwitch(int $userId, int $since, int $now): bool
     {
+        $start = $this->conn->prepareWrite('SELECT switch_evidence_from FROM `' . TableRegistry::POSTBACK_AUTH
+            . '` WHERE user_id = ? LOCK IN SHARE MODE');
+        $this->conn->bind($start, 'i', [$userId]);
+        $evidenceFrom = StoredRow::nullableInt($this->conn->fetchOne($start) ?? [], 'switch_evidence_from');
+        if ($evidenceFrom === null) {
+            return true;
+        }
         $stmt = $this->conn->prepareWrite(
             'SELECT 1 FROM `' . TableRegistry::INBOUND_LOG . "` WHERE user_id = ? AND received_at >= ? AND received_at <= ?"
             . " AND auth NOT IN ('token', 'signed')"
@@ -444,7 +451,7 @@ final class PostbackAuthStore
             return true;
         }
 
-        return !InboundLog::completeForAuthSwitch($this->conn, $userId, $since, $now);
+        return !InboundLog::completeForAuthSwitch($this->conn, $userId, $since, $now, $evidenceFrom);
     }
 
     /** @param array<string, mixed> $row */

@@ -169,14 +169,24 @@ final class InboundLog
      * authentication mode change. Called on the primary inside the switch
      * transaction so an existing transaction snapshot cannot hide newer rows.
      */
-    public static function completeForAuthSwitch(Connection $conn, int $userId, int $from, int $to): bool
-    {
+    public static function completeForAuthSwitch(
+        Connection $conn,
+        int $userId,
+        int $from,
+        int $to,
+        ?int $evidenceFrom
+    ): bool {
+        $lookbackStart = self::unbackedLookbackStart($from);
+        // Prunes in the second provenance was enabled may have used the old writer.
+        if ($evidenceFrom === null || $evidenceFrom >= $lookbackStart) {
+            return false;
+        }
         $checkCap = false;
         foreach (self::retentionBuckets($conn, $userId, current: true) as $bucket) {
             $backed = (int) $bucket['accepted'] === 1;
             // The unbacked bucket must also retain rows needed to decide
             // whether the cap could have hidden evidence at the start.
-            $fromForBucket = $backed ? $from : self::unbackedLookbackStart($from);
+            $fromForBucket = $backed ? $from : $lookbackStart;
             if (self::bucketCoverageStart($bucket) > $fromForBucket) {
                 return false;
             }
@@ -185,7 +195,22 @@ final class InboundLog
             }
         }
 
-        return !$checkCap || !self::capMayHaveDroppedRows($conn, $userId, $from, $to, current: true);
+        if ($checkCap && self::capMayHaveDroppedRows($conn, $userId, $from, $to, current: true)) {
+            return false;
+        }
+
+        // Match the pruner's lock order: inbound rows, then removal evidence.
+        $stmt = $conn->prepareWrite('SELECT accepted, removed_through FROM ' . TableRegistry::INBOUND_LOG_PRUNE
+            . ' WHERE user_id = ? LOCK IN SHARE MODE');
+        $conn->bind($stmt, 'i', [$userId]);
+        foreach ($conn->fetchAll($stmt) as $bucket) {
+            $fromForBucket = (int) $bucket['accepted'] === 1 ? $from : $lookbackStart;
+            if ((int) $bucket['removed_through'] >= $fromForBucket) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /** @return list<array<string, mixed>> */
@@ -512,13 +537,49 @@ final class InboundLog
         if ($oldestKept === null) {
             return 0;
         }
+        $cutoff = (int) $oldestKept['inbound_id'];
+        if ($userId !== 0) {
+            return $conn->transaction(fn (): int => $this->pruneTrackedBatch($conn, $userId, $accepted, $cutoff));
+        }
+
         $delete = $conn->prepareWrite(
             'DELETE FROM ' . TableRegistry::INBOUND_LOG
             . ' WHERE user_id = ? AND accepted = ? AND inbound_id < ? LIMIT ' . self::PRUNE_BATCH
         );
-        $conn->bind($delete, 'iii', [$userId, $accepted, (int) $oldestKept['inbound_id']]);
+        $conn->bind($delete, 'iii', [$userId, $accepted, $cutoff]);
 
         return $conn->executeUpdate($delete);
+    }
+
+    /** Delete and record exactly the same rows, even if insertion and receive times differ. */
+    private function pruneTrackedBatch(Connection $conn, int $userId, int $accepted, int $cutoff): int
+    {
+        $stmt = $conn->prepareWrite('SELECT inbound_id, received_at FROM ' . TableRegistry::INBOUND_LOG
+            . ' WHERE user_id = ? AND accepted = ? AND inbound_id < ? ORDER BY inbound_id'
+            . ' LIMIT ' . self::PRUNE_BATCH . ' FOR UPDATE');
+        $conn->bind($stmt, 'iii', [$userId, $accepted, $cutoff]);
+        $rows = $conn->fetchAll($stmt);
+        if ($rows === []) {
+            return 0;
+        }
+
+        $ids = array_map('intval', array_column($rows, 'inbound_id'));
+        $count = count($ids);
+        $delete = $conn->prepareWrite('DELETE FROM ' . TableRegistry::INBOUND_LOG
+            . ' WHERE user_id = ? AND accepted = ? AND inbound_id IN (' . implode(',', array_fill(0, $count, '?')) . ')');
+        $conn->bind($delete, str_repeat('i', $count + 2), [$userId, $accepted, ...$ids]);
+        if ($conn->executeUpdate($delete) !== $count) {
+            throw new \RuntimeException('Inbound log prune did not delete the selected rows');
+        }
+
+        $removedThrough = (int) max(array_column($rows, 'received_at'));
+        $evidence = $conn->prepareWrite('INSERT INTO ' . TableRegistry::INBOUND_LOG_PRUNE
+            . ' (user_id, accepted, removed_through) VALUES (?, ?, ?)'
+            . ' ON DUPLICATE KEY UPDATE removed_through = GREATEST(removed_through, ?)');
+        $conn->bind($evidence, 'iiii', [$userId, $accepted, $removedThrough, $removedThrough]);
+        $conn->executeUpdate($evidence);
+
+        return $count;
     }
 
     /**

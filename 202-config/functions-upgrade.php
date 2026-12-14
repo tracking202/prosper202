@@ -1321,18 +1321,34 @@ if (!function_exists('_upgrade_schedule_postback_token')) {
             'token_required_from' => '`token_required_from` int(10) unsigned DEFAULT NULL AFTER `auth_mode`',
             'mode_chosen_at' => '`mode_chosen_at` int(10) unsigned DEFAULT NULL AFTER `token_required_from`',
             'switch_checked_at' => '`switch_checked_at` int(10) unsigned DEFAULT NULL AFTER `mode_chosen_at`',
+            'switch_evidence_from' => '`switch_evidence_from` int(10) unsigned DEFAULT NULL AFTER `switch_checked_at`',
         ] as $column => $sql) {
             if (!array_key_exists($column, $columns) && _upgrade_query('ALTER TABLE `202_postback_auth` ADD COLUMN ' . $sql) === false) {
                 _upgrade_note('could not add 202_postback_auth.' . $column . '; the 1.9.81 upgrade will retry.');
                 return false;
             }
         }
-        $from = ($now ?? time()) + \Prosper202\Conversion\PostbackAuth\PostbackAuthStore::SWITCH_DAYS * 86400;
+        $pruneTable = \Prosper202\Database\Tables\ConversionTables::inboundLogPrune();
+        if (_upgrade_query($pruneTable->createStatement) === false) {
+            _upgrade_note('could not create the inbound log prune coverage table; the 1.9.81 upgrade will retry.');
+            return false;
+        }
+        $evidenceFrom = $now ?? time();
+        // A previously scheduled switch needs a full window of tracked retention.
+        // Preserve its date and any coverage recorded by an earlier run.
+        if (_upgrade_query('UPDATE `202_postback_auth` SET switch_evidence_from = ' . $evidenceFrom
+            . " WHERE auth_mode = 'off' AND mode_chosen_at IS NULL AND token_required_from IS NOT NULL"
+            . ' AND switch_evidence_from IS NULL') === false) {
+            _upgrade_note('could not date inbound log prune coverage; the 1.9.81 upgrade will retry.');
+            return false;
+        }
+        $from = $evidenceFrom + \Prosper202\Conversion\PostbackAuth\PostbackAuthStore::SWITCH_DAYS * 86400;
         // The 1.9.80 upgrade only seeded the mode and timestamp. Its setter
         // stored both credentials in the same transaction as a mode choice.
         // A row with any credential history may represent an explicit off,
         // even if the owner only opened a page that issues postback URLs.
         if (_upgrade_query('UPDATE `202_postback_auth` SET token_required_from = ' . (int) $from
+            . ', switch_evidence_from = ' . $evidenceFrom
             . " WHERE auth_mode = 'off' AND token_required_from IS NULL AND mode_chosen_at IS NULL"
             . ' AND token_sealed IS NULL AND token_created_at IS NULL'
             . ' AND previous_token_sealed IS NULL AND previous_token_expires_at IS NULL'
