@@ -17,10 +17,35 @@ final class PaidConfirmation
 {
     public const EVENT = 'conversion.paid_confirmed';
 
+    // Existing rows and installations without a capable receiver default to 0.
+    // Only a new sale recorded under the shared order protocol may be confirmed.
+    public const AWAITING_PROVIDER = 2;
+    private const QUEUED = 1;
+
+    public static function acceptsNewSale(Connection $conn, int $user): bool
+    {
+        try {
+            if (!self::destination($conn, $user)) {
+                return false;
+            }
+            // A rolling upgrade may still be running the previous ledger schema.
+            $conn->prepareWrite('SELECT maxx_paid_confirmed FROM 202_conversion_logs LIMIT 0')->close();
+
+            return true;
+        } catch (\Throwable $error) {
+            error_log('Maxx confirmation capability unavailable: ' . $error->getMessage());
+
+            return false;
+        }
+    }
+
     /** Only the paired endpoint explicitly enabled by the signed config may receive this event. */
     private static function destination(Connection $conn, int $user): ?array
     {
-        $stmt = $conn->prepareWrite("SELECT lpo_bridge_config FROM 202_users_pref WHERE user_id = ? AND lpo_status = 'active'");
+        // A visit read can predate a disconnect. Use current reads for both
+        // records and hold them through dispatch inside the click transaction.
+        $stmt = $conn->prepareWrite("SELECT lpo_bridge_config FROM 202_users_pref
+            WHERE user_id = ? AND lpo_status = 'active' LOCK IN SHARE MODE");
         $conn->bind($stmt, 'i', [$user]);
         $state = json_decode((string) ($conn->fetchOne($stmt)['lpo_bridge_config'] ?? ''), true);
         $config = $state['config'] ?? [];
@@ -33,7 +58,7 @@ final class PaidConfirmation
         }
         $stmt = $conn->prepareWrite("SELECT webhook_id, webhook_url FROM 202_ltv_webhooks
             WHERE user_id = ? AND webhook_id = ? AND status = 'active' AND webhook_url = BINARY ?
-              AND (subscribed_events = '' OR FIND_IN_SET(?, subscribed_events))");
+              AND (subscribed_events = '' OR FIND_IN_SET(?, subscribed_events)) LOCK IN SHARE MODE");
         $conn->bind($stmt, 'iiss', [$user, $hook, $config['hook_url'], self::EVENT]);
 
         return $conn->fetchOne($stmt);
@@ -82,7 +107,7 @@ final class PaidConfirmation
         $row = self::sale($conn, $user, $click, $id);
         $payload = json_decode($delivery['payload'], true, 512, JSON_THROW_ON_ERROR)['data']['payload'];
 
-        return $row && $row['maxx_paid_confirmed'] && $row['transaction_id'] === $payload['transaction_id']
+        return $row && (int) $row['maxx_paid_confirmed'] === self::QUEUED && $row['transaction_id'] === $payload['transaction_id']
             && (int) $row['campaign_id'] === $payload['campaign_id'] && $row['currency'] === $payload['currency']
             && Amount::toUnits($row['click_payout']) === Amount::toUnits($payload['payout']);
     }
@@ -110,7 +135,7 @@ final class PaidConfirmation
                     return;
                 }
                 $row = self::sale($conn, $user, $click, $id);
-                if (!$row || $row['maxx_paid_confirmed'] || $row['transaction_id'] !== $tx
+                if (!$row || (int) $row['maxx_paid_confirmed'] !== self::AWAITING_PROVIDER || $row['transaction_id'] !== $tx
                     || $unit === '' || $row['currency'] !== $unit
                     || Amount::toUnits($row['click_payout']) !== Amount::toUnits($amount)) {
                     return;

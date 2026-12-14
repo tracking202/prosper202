@@ -265,6 +265,57 @@ final class TwoPlatformsShareATransactionIdIntegrationTest extends TestCase
         self::assertCount(3, $this->deliveries());
     }
 
+    public function testEnablingConfirmationCannotRecreditAnEarlierSale(): void
+    {
+        $hook = $this->pair(false);
+        self::assertTrue(self::postback('47.00')['recorded']);
+        self::assertCount(2, $this->dispatch());
+        $state = json_encode(['webhook_id' => $hook, 'config' => [
+            'hook_url' => 'https://maxx.example.test/hooks', 'enabled_events' => ['*'], 'paid_confirmation_v1' => true,
+        ]], JSON_THROW_ON_ERROR);
+        self::q('UPDATE 202_users_pref SET lpo_bridge_config=' . self::str($state) . ' WHERE user_id=' . self::ACCOUNT);
+        self::assertOutcome(OutcomeKind::DUPLICATE, $this->zaxaa('SALE', '47.00'));
+        self::assertSame([], $this->dispatch());
+        self::assertCount(1, self::rows());
+    }
+
+    public function testDisconnectAfterVisitReadStopsConfirmation(): void
+    {
+        $other = new \mysqli(
+            (string) getenv('P202_TEST_DB_HOST'),
+            (string) (getenv('P202_TEST_DB_USER') ?: 'root'),
+            (string) (getenv('P202_TEST_DB_PASS') ?: ''),
+            (string) getenv('P202_TEST_DB_NAME'),
+            (int) (getenv('P202_TEST_DB_PORT') ?: 3306)
+        );
+        try {
+            $hook = $this->pair();
+            self::assertTrue(self::postback('47.00')['recorded']);
+            self::assertCount(2, $this->dispatch());
+            self::assertOutcome(OutcomeKind::DUPLICATE, $this->zaxaa('SALE', '47.00'));
+            $delivery = $this->deliveries()[2] + ['user_id' => self::ACCOUNT, 'webhook_url' => 'https://maxx.example.test/hooks'];
+            $id = (int) self::rows()[0]['conv_id'];
+            foreach (['pairing', 'hook'] as $withdraw) {
+                $conn = new Connection(self::requireScratch());
+                (new \Prosper202\Conversion\Ledger\MysqlConversionLedger($conn))->clickTransaction(
+                    self::CLICK, self::ACCOUNT,
+                    static function (?array $visit) use ($conn, $other, $withdraw, $delivery, $hook, $id): void {
+                        self::assertNotNull($visit);
+                        $other->query($withdraw === 'pairing'
+                            ? "UPDATE 202_users_pref SET lpo_status='inactive' WHERE user_id=" . self::ACCOUNT
+                            : "UPDATE 202_ltv_webhooks SET subscribed_events='conversion.recorded' WHERE webhook_id=$hook");
+                        self::assertSame(1, $other->affected_rows);
+                        self::assertFalse(\Prosper202\Bridge\PaidConfirmation::canSend($conn, $delivery, $id, self::CLICK));
+                    }
+                );
+                self::q("UPDATE 202_users_pref SET lpo_status='active' WHERE user_id=" . self::ACCOUNT);
+            }
+            self::assertSame([], $this->dispatch());
+        } finally {
+            $other->close();
+        }
+    }
+
     public function testVerifiedFirstNeedsNoConfirmation(): void
     {
         $this->pair();

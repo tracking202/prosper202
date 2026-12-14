@@ -789,6 +789,14 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
             $types .= 'i';
             $values[] = 1;
         }
+        if ($transactionId !== null && $payable && $amountUnits > 0 && $reverses === null
+            && !$consentWithheld && empty($data['skip_bridge']) && !$source->isPaymentProvider()
+            && $source !== ConversionSource::GOAL
+            && \Prosper202\Bridge\PaidConfirmation::acceptsNewSale($this->conn, $userId)) {
+            $columns[] = 'maxx_paid_confirmed';
+            $types .= 'i';
+            $values[] = \Prosper202\Bridge\PaidConfirmation::AWAITING_PROVIDER;
+        }
         // Last: prepareInsert() drops it while the 1.9.79 upgrade has not added it.
         $columns[] = 'match_method';
         $types .= 's';

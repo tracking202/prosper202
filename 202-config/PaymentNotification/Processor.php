@@ -195,8 +195,9 @@ final class Processor
             'payout' => $amount,
             'conv_time' => $time,
         ];
-        if ($n->currency !== null && $this->otherCurrency($n, $owner) !== null) {
-            // Kept as stated (currency() let it through): the row says which currency that is.
+        if ($n->currency !== null) {
+            // Keep the provider's unit even when it matches today's preference.
+            // The ledger compares with the account at the time of this sale.
             $what['currency'] = strtoupper($n->currency);
         }
         if ($purLinkKey !== null) {

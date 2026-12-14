@@ -462,6 +462,37 @@ final class ClickBankInsIntegrationTest extends TestCase
      * ClickBank's amounts are USD. An account that counts in another currency
      * records them as stated, as 1.9.56 did, and the answer says so.
      */
+    public function testProviderCurrencySurvivesAChangeBetweenSaleAndReceipt(): void
+    {
+        $user = self::FIRST;
+        $time = time();
+        self::q("INSERT INTO 202_ltv_webhooks SET user_id=$user, webhook_secret='fake',
+            webhook_url='https://maxx.example.test/hooks', created_at=1, updated_at=1");
+        $hook = self::requireScratch()->insert_id;
+        try {
+            self::q("INSERT INTO 202_currency_changes SET user_id=$user, changed_at=" . ($time - 240)
+                . ", from_currency='EUR', to_currency='USD', kind='change'");
+            foreach (['EARLYUSD' => $time - 360, 'LATEUSD' => $time - 60] as $receipt => $at) {
+                self::assertOutcome(OutcomeKind::RECORDED, 200, $this->post([
+                    'receipt' => $receipt, 'transactionTime' => self::stated($at),
+                ], self::FIRST_KEY));
+            }
+            $events = self::requireScratch()->query("SELECT payload FROM 202_ltv_webhook_deliveries
+                WHERE webhook_id=$hook ORDER BY delivery_id")->fetch_all(MYSQLI_ASSOC);
+            self::assertCount(2, $events);
+            foreach ($events as $i => $event) {
+                $sale = json_decode($event['payload'], true, 512, JSON_THROW_ON_ERROR)['data']['payload'];
+                self::assertSame('USD', $sale['currency']);
+                self::assertSame(37.62, $sale['payout']);
+                self::assertSame($i === 1, $sale['paid_order']);
+            }
+        } finally {
+            self::q("DELETE FROM 202_currency_changes WHERE user_id=$user AND changed_at=" . ($time - 240));
+            self::q("DELETE FROM 202_ltv_webhook_deliveries WHERE webhook_id=$hook");
+            self::q("DELETE FROM 202_ltv_webhooks WHERE webhook_id=$hook");
+        }
+    }
+
     public function testAnUnconvertedUsdSaleCannotRewardAEuroExperimentInEitherOrder(): void
     {
         $user = self::EUROS;
