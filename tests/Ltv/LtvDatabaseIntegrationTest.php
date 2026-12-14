@@ -2727,7 +2727,15 @@ CHILD;
         self::assertSame(8, $api->customerNextOffer($cid)['data']['campaign_id']);
     }
 
-    public function testOfferPoolNetsOnlyLinkedReversalsFromTheConversionWriter(): void
+    /** @return iterable<string, array{array<string, string>}> */
+    public static function linkedRefundCustomers(): iterable
+    {
+        yield 'original buyer' => [[]];
+        yield 'different refund customer' => [['customer_ref' => 'refund-processor-customer']];
+    }
+
+    /** @dataProvider linkedRefundCustomers */
+    public function testOfferPoolNetsOnlyLinkedReversalsFromTheConversionWriter(array $refundCustomer): void
     {
         [$api, $cid, $policy] = $this->offerPoolFixture();
         $policy['pools'][0]['mode'] = 'automatic';
@@ -2744,23 +2752,30 @@ CHILD;
         self::assertNull($other['reversesConvId']);
         self::assertSame(50.0, $api->customerNextOffer($cid)['data']['why']['estimated_profit']);
 
-        $partial = $writer->record(1, $base + ['reversal' => true, 'reversal_ref' => 'one', 'payout' => '-10'], $method);
+        $partial = $writer->record(1, $refundCustomer + $base + ['reversal' => true, 'reversal_ref' => 'one', 'payout' => '-10'], $method);
         self::assertSame($sale['convId'], $partial['reversesConvId']);
+        self::assertSame($refundCustomer === [], $sale['customerId'] === $partial['customerId']);
         $offer = $api->customerNextOffer($cid)['data'];
         self::assertSame(1, $offer['why']['buyers']);
         self::assertSame(40.0, $offer['why']['estimated_profit']);
 
         $writer->softDelete((int) $partial['convId'], 1);
         self::assertSame(50.0, $api->customerNextOffer($cid)['data']['why']['estimated_profit']);
-        $full = $writer->record(1, $base + ['reversal' => true, 'reversal_ref' => 'two', 'payout' => '-50'], $method);
+        $full = $writer->record(1, $refundCustomer + $base + ['reversal' => true, 'reversal_ref' => 'two', 'payout' => '-50'], $method);
         self::assertSame($sale['convId'], $full['reversesConvId']);
         self::assertNull($api->customerNextOffer($cid)['data']);
         $buyer = $api->previewOfferPools(['customer_id' => $sale['customerId'], 'pool' => 'studio']);
         $excluded = array_column($buyer['data']['decisions'][0]['excluded'], 'reason', 'campaign_id');
         self::assertSame('Suppressed after refund', $excluded[8]);
+        if ($refundCustomer !== []) {
+            $recipient = $api->previewOfferPools(['customer_id' => $full['customerId'], 'pool' => 'studio']);
+            $excluded = array_column($recipient['data']['decisions'][0]['excluded'], 'reason', 'campaign_id');
+            self::assertNotSame('Suppressed after refund', $excluded[8] ?? null);
+        }
     }
 
-    public function testOfferPoolUpgradeNeedsAStillOwnedLineItem(): void
+    /** @dataProvider linkedRefundCustomers */
+    public function testOfferPoolUpgradeNeedsAStillOwnedLineItem(array $refundCustomer): void
     {
         [$api, , $policy] = $this->offerPoolFixture();
         $policy['offers'][1]['requires'] = ['sku:Starter'];
@@ -2784,9 +2799,9 @@ CHILD;
         [$order, $customer] = $buy(3230);
         $next = static fn () => $api->customerNextOffer($customer)['data']['campaign_id'] ?? null;
         self::assertSame(8, $next());
-        $writer->record(1, $order + ['reversal' => true, 'reversal_ref' => 'a', 'payout' => '-30'], $method);
+        $writer->record(1, $refundCustomer + $order + ['reversal' => true, 'reversal_ref' => 'a', 'payout' => '-30'], $method);
         self::assertSame(8, $next());
-        $writer->record(1, $order + ['reversal' => true, 'reversal_ref' => 'b', 'payout' => '-20'], $method);
+        $writer->record(1, $refundCustomer + $order + ['reversal' => true, 'reversal_ref' => 'b', 'payout' => '-20'], $method);
         self::assertNull($next());
         $view = $api->previewOfferPools(['customer_id' => $customer, 'pool' => 'studio']);
         self::assertNull($view['data']['decisions'][0]['offer']);
