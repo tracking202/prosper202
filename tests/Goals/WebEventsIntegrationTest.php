@@ -371,26 +371,27 @@ final class WebEventsIntegrationTest extends TestCase
         // $5 and $10 are announced; a late $1 that happened first makes them
         // $1, $5, $10. Every one of those is either a replacement or the $10
         // event the network has already heard about.
+        $clickId = 851660;
         $this->campaign(7, 'accumulate');
-        $this->click(100, 7);
+        $this->click($clickId, 7);
         $this->pixels();
         $this->goal(7, ['name' => 'Buy', 'trigger' => ['event' => 'buy'], 'repeat' => ['mode' => 'each'], 'value' => ['type' => 'from_property']]);
         $engine = $this->engineWith($this->notifier());
 
-        $this->send($engine, 100, [$this->event('a', 'buy', self::T + 10, [], 5, true)]);
-        $this->send($engine, 100, [$this->event('b', 'buy', self::T + 20, [], 10, true)]);
+        $this->send($engine, $clickId, [$this->event('a', 'buy', self::T + 10, [], 5, true)]);
+        $this->send($engine, $clickId, [$this->event('b', 'buy', self::T + 20, [], 10, true)]);
         $this->deliver();
         self::assertCount(2, $this->fetched);
         $announced = array_column(self::$db->query(
             "SELECT conv_id FROM 202_notification_pending WHERE kind='reached' AND status='sent' ORDER BY conv_id"
         )->fetch_all(MYSQLI_ASSOC), 'conv_id');
-        $replay = $this->send($engine, 100, [$this->event('c', 'buy', self::T, [], 1, true)]);
+        $replay = $this->send($engine, $clickId, [$this->event('c', 'buy', self::T, [], 1, true)]);
 
         self::assertSame([1, 2, 3], array_column($replay['outcomes'], 'n'));
         self::assertSame(['suppressed', 'suppressed', 'suppressed'], array_column($replay['outcomes'], 'kind'));
         $this->deliver();
         self::assertCount(2, $this->fetched, 'the $10 event, now the third purchase, is not announced again');
-        self::assertSame(['lead' => 1, 'payout' => '16.00000'], $this->clickState(100));
+        self::assertSame(['lead' => 1, 'payout' => '16.00000'], $this->clickState($clickId));
 
         // Corrections were suppressed during replay. A URL added later can
         // retract only the two transactions the original reached rows announced.
@@ -400,10 +401,10 @@ final class WebEventsIntegrationTest extends TestCase
             $pixel => 'https://s2s.test/fix?kind=[[p202_notification]]&tx=[[transactionid]]',
         ], $this->clock);
         $deletion = new ClickDeletion($this->conn, new MysqlConversionRepository($this->conn), new ClickRetention($this->conn));
-        $preview = $deletion->preview(1, [100]);
+        $preview = $deletion->preview(1, [$clickId]);
         self::assertSame(0, $preview['totals']['postbacks_unsent_cancelled']);
         self::assertSame(2, $preview['totals']['postbacks_may_have_been_sent']);
-        self::assertSame(1, $deletion->delete(1, [100])['clicks_deleted']);
+        self::assertSame(1, $deletion->delete(1, [$clickId])['clicks_deleted']);
         $retractions = self::$db->query(
             "SELECT conv_id, status, next_attempt_at FROM 202_notification_pending WHERE kind='retraction' ORDER BY conv_id"
         )->fetch_all(MYSQLI_ASSOC);

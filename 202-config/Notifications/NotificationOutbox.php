@@ -308,13 +308,15 @@ final class NotificationOutbox implements OutcomeNotificationSink
         foreach (array_chunk($ids, 500) as $chunk) {
             $placeholders = implode(',', array_fill(0, count($chunk), '?'));
             $stmt = $this->conn->prepareWrite(
-                "SELECT notification_id, conv_id, pixel_id, destination, kind, status, attempts
+                "SELECT notification_id, conv_id, pixel_id, destination, kind, status, attempts,
+                         created_at, next_attempt_at, sent_at
                  FROM 202_notification_pending
                  WHERE user_id = ? AND conv_id IN ($placeholders) AND kind IN ('reached', 'correction', 'retraction')
                  ORDER BY conv_id, notification_id" . ($lock ? ' FOR UPDATE' : '')
             );
             $this->conn->bind($stmt, 'i' . str_repeat('i', count($chunk)), [$userId, ...$chunk]);
             foreach ($this->conn->fetchAll($stmt) as $row) {
+                $row['delivery_at'] = self::deliveryTime($row);
                 $byOutcome[self::replacementRoot($parents, (int) $row['conv_id'])][] = $row;
             }
         }
@@ -322,8 +324,13 @@ final class NotificationOutbox implements OutcomeNotificationSink
         $pending = [];
         $retractions = [];
         foreach ($byOutcome as $rows) {
-            usort($rows, static fn (array $a, array $b): int => (int) $a['notification_id'] <=> (int) $b['notification_id']);
-            $last = [];
+            usort(
+                $rows,
+                static fn (array $a, array $b): int => [$b['delivery_at'] ?? (int) $b['created_at'], (int) $b['notification_id']]
+                    <=> [$a['delivery_at'] ?? (int) $a['created_at'], (int) $a['notification_id']]
+            );
+            $announcements = [];
+            $standing = [];
             foreach ($rows as $row) {
                 $kind = (string) $row['kind'];
                 $status = (string) $row['status'];
@@ -332,7 +339,7 @@ final class NotificationOutbox implements OutcomeNotificationSink
                 $key = $pixel . ':' . $destination;
                 if ($kind === self::KIND_RETRACTION) {
                     if ($status !== 'cancelled') {
-                        $last[$key] = null; // A retraction already stands here.
+                        $standing[$key][] = $row;
                     }
                     continue;
                 }
@@ -344,17 +351,77 @@ final class NotificationOutbox implements OutcomeNotificationSink
                 // was never sent, so the earlier delivery or retraction stands.
                 $attempted = (int) $row['attempts'] > 0 || in_array($status, ['sent', 'failed'], true);
                 if ($attempted) {
-                    $last[$key] = [(int) $row['conv_id'], $pixel, $destination];
+                    $announcements[$key][] = $row;
                 }
             }
-            foreach ($last as $destination) {
-                if ($destination !== null) {
-                    $retractions[] = $destination;
+            foreach ($announcements as $key => $atDestination) {
+                // Keep one retraction for this outcome and destination. A
+                // later retry may have reopened it, even on an older row.
+                foreach ($atDestination as $announcement) {
+                    foreach ($standing[$key] ?? [] as $retraction) {
+                        if (self::coversAnnouncement($retraction, $announcement)) {
+                            continue 2;
+                        }
+                    }
+                    $retractions[] = [
+                        (int) $announcement['conv_id'], (int) $announcement['pixel_id'], (int) $announcement['destination'],
+                    ];
+                    break;
                 }
             }
         }
 
         return [$pending, $retractions];
+    }
+
+    /**
+     * The worker persists the success time and, on every claim, the attempt
+     * time plus that attempt's backoff. Older rows may lack either.
+     *
+     * @param array<string, mixed> $row
+     */
+    private static function deliveryTime(array $row): ?int
+    {
+        $sentAt = (int) $row['sent_at'];
+        if ($sentAt > 0) {
+            return $sentAt;
+        }
+        $attempts = (int) $row['attempts'];
+        if ($attempts === 0) {
+            return null;
+        }
+        $claimedAt = (int) $row['next_attempt_at'] - self::backoff($attempts);
+
+        return $claimedAt > 0 && $claimedAt >= (int) $row['created_at'] ? $claimedAt : null;
+    }
+
+    /**
+     * An ID orders enqueues, so it cannot prove a retraction followed an
+     * attempt in the same second or one missing reliable timestamps.
+     *
+     * @param array<string, mixed> $retraction
+     * @param array<string, mixed> $announcement
+     */
+    private static function coversAnnouncement(array $retraction, array $announcement): bool
+    {
+        $announcedAt = $announcement['delivery_at'];
+        $retractedAt = $retraction['delivery_at'];
+        if ($retractedAt !== null) {
+            // A pending or failed claim has no confirmed delivery time.
+            return $announcedAt !== null && $retractedAt > $announcedAt
+                && !in_array($announcement['status'], ['pending', 'failed'], true);
+        }
+        if ((int) $retraction['attempts'] > 0 || !in_array($retraction['status'], ['pending', 'suppressed'], true)) {
+            return false;
+        }
+        // A queued or suppressed retraction is an existing decision. For the
+        // same transaction it can still stand unless a known retry followed it.
+        $recordedAt = (int) $retraction['created_at'];
+
+        return ($announcedAt !== null && $recordedAt > $announcedAt)
+            || ((int) $retraction['conv_id'] === (int) $announcement['conv_id']
+                && (int) $retraction['notification_id'] > (int) $announcement['notification_id']
+                && ($announcedAt === null || $recordedAt >= $announcedAt));
     }
 
     /** @param array<int, int> $parents */
@@ -686,7 +753,7 @@ final class NotificationOutbox implements OutcomeNotificationSink
                              AND cl.user_id = n.user_id AND cl.deleted = 0
                        ))"
                 );
-                $this->conn->bind($claim, 'iiiii', [$attempts, $now + self::backoff($attempts), $id, $userId, $attempts - 1]);
+                $this->conn->bind($claim, 'iiiii', [$attempts, $this->now() + self::backoff($attempts), $id, $userId, $attempts - 1]);
                 if ($this->conn->executeUpdate($claim) !== 1) {
                     continue;
                 }
@@ -701,7 +768,7 @@ final class NotificationOutbox implements OutcomeNotificationSink
                         "UPDATE 202_notification_pending SET status = 'sent', sent_at = ?, last_error = NULL
                          WHERE notification_id = ? AND user_id = ? AND status = 'pending' AND attempts = ?"
                     );
-                    $this->conn->bind($done, 'iiii', [$now, $id, $userId, $attempts]);
+                    $this->conn->bind($done, 'iiii', [$this->now(), $id, $userId, $attempts]);
                     $out['sent'] += $this->conn->executeUpdate($done);
                     continue;
                 }

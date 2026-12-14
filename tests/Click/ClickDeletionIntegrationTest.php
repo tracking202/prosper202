@@ -292,8 +292,9 @@ final class ClickDeletionIntegrationTest extends TestCase
             [121, 'retraction', 'sent', 1, 0],
             [122, 'reached', 'pending', 0, 0],
         ] as [$pixel, $kind, $status, $attempts, $generation]) {
+            $sentAt = $status === 'sent' ? ($kind === 'retraction' ? 2 : 1) : 'NULL';
             self::fixture("INSERT INTO 202_notification_pending SET user_id = 1, conv_id = $convId, pixel_id = $pixel,
-                kind = '$kind', status = '$status', attempts = $attempts, generation = $generation,
+                kind = '$kind', status = '$status', attempts = $attempts, generation = $generation, sent_at = $sentAt,
                 url = 'https://example.test/postback', next_attempt_at = 1, created_at = 1");
         }
 
@@ -448,6 +449,125 @@ final class ClickDeletionIntegrationTest extends TestCase
             'https://network.test/update?kind=retraction&tx=' . ($correctionSent ? 'replacement' : 'original'),
             'https://network.test/update?kind=retraction&tx=independent',
         ] : [], $sent);
+    }
+
+    public static function overtakingRetryCases(): iterable
+    {
+        yield 'retry after correction' => ['none', 'sent', 'original'];
+        yield 'retry after retraction' => ['before', 'sent', 'original'];
+        yield 'retraction after retry' => ['after', 'sent', null];
+        yield 'retry shares the retraction second' => ['same second', 'sent', 'original'];
+        yield 'prior retraction with missing chronology' => ['legacy', 'sent', 'original'];
+        yield 'legacy retry without recorded chronology' => ['legacy retry', 'sent', 'original'];
+        yield 'retry fails again after retraction' => ['before', 'pending', 'original'];
+        yield 'retry exhausts attempts after retraction' => ['before', 'failed', 'original'];
+    }
+
+    /** @dataProvider overtakingRetryCases */
+    public function testClickRetractionFollowsDeliveryChronology(string $whenRetracted, string $retryStatus, ?string $target): void
+    {
+        self::click(100, 7);
+        $original = (int) self::record(100, 'original')['convId'];
+        $replacement = (int) self::record(100, 'replacement')['convId'];
+        $independent = (int) self::record(100, 'independent')['convId'];
+        self::fixture("UPDATE 202_conversion_logs SET source = 'goal' WHERE conv_id IN ($original, $replacement)");
+        self::fixture('INSERT IGNORE INTO 202_ppc_accounts SET ppc_account_id = 88110, user_id = 1');
+        $conn = new Connection(self::$db);
+        $clock = time() + 300;
+        $calls = [];
+        $originalAttempts = 0;
+        $worker = new NotificationOutbox($conn, static function () use (&$clock): int {
+            return $clock;
+        }, static function (string $url) use (&$calls, &$originalAttempts, $retryStatus): bool {
+            $calls[] = $url;
+
+            return $url !== 'https://network.test/reached?tx=original'
+                || (++$originalAttempts > 1 && $retryStatus === 'sent');
+        });
+        self::fixture("INSERT IGNORE INTO 202_ppc_account_pixels SET pixel_id=88110,ppc_account_id=88110,
+            pixel_type_id=4,pixel_code='https://network.test/reached?tx=[[transactionid]]'");
+        (new CorrectionUrls($conn))->saveForAccount(1, 88110, [
+            88110 => 'https://network.test/update?kind=[[p202_notification]]&tx=[[transactionid]]',
+        ], $clock);
+        foreach (['original' => $original, 'replacement' => $replacement, 'independent' => $independent] as $tx => $id) {
+            self::fixture("INSERT INTO 202_notification_pending SET user_id=1,conv_id=$id,pixel_id=88110,
+                kind='reached',status='pending',url='https://network.test/reached?tx=$tx',next_attempt_at=$clock,created_at=$clock");
+        }
+        self::assertSame(1, $worker->sendDue(10, [$original])['retrying']);
+        $retryAt = $clock + NotificationOutbox::backoff(1);
+        self::assertSame(1, $worker->sendDue(10, [$independent])['sent']);
+        $ledger = new MysqlConversionLedger($conn);
+        $ledger->clickTransaction(100, 1, function () use ($ledger, $worker, $original, $replacement): void {
+            $worker->onReplaced(1, $original, $replacement);
+            $ledger->supersedeGoalRow($original, $replacement, SupersededReason::REPLAY);
+        });
+        $clock++;
+        self::assertSame(1, $worker->sendDue(10, [$replacement])['sent']);
+        self::assertSame('https://network.test/update?kind=correction&tx=replacement', end($calls));
+
+        $retractReplacement = static function () use ($conn, $worker, $replacement, &$calls): void {
+            (new MysqlConversionRepository($conn))->softDelete($replacement, 1);
+            self::assertSame(1, $worker->sendDue(10, [$replacement])['sent']);
+            self::assertSame('https://network.test/update?kind=retraction&tx=replacement', end($calls));
+        };
+        if ($whenRetracted === 'before' || $whenRetracted === 'same second') {
+            $clock = $whenRetracted === 'before' ? $retryAt - 1 : $retryAt;
+            $retractReplacement();
+        }
+        $clock = $retryAt;
+        if ($retryStatus === 'failed') {
+            $tries = NotificationOutbox::MAX_ATTEMPTS - 1;
+            self::fixture("UPDATE 202_notification_pending SET attempts=$tries WHERE conv_id=$original AND kind='reached'");
+        }
+        self::assertSame(1, $worker->sendDue(10, [$original])[$retryStatus === 'pending' ? 'retrying' : $retryStatus]);
+        self::assertSame('https://network.test/reached?tx=original', end($calls));
+        if (in_array($whenRetracted, ['after', 'legacy', 'legacy retry'], true)) {
+            $clock++;
+            $retractReplacement();
+        }
+        if ($whenRetracted === 'legacy') {
+            self::fixture("UPDATE 202_notification_pending SET sent_at=NULL,next_attempt_at=created_at
+                WHERE conv_id=$replacement AND kind='retraction'");
+        }
+
+        if ($whenRetracted === 'legacy retry') {
+            self::fixture("UPDATE 202_notification_pending SET sent_at=NULL,next_attempt_at=created_at
+                WHERE conv_id=$original AND kind='reached'");
+        }
+
+        $expected = ['https://network.test/update?kind=retraction&tx=independent'];
+        if ($target !== null) {
+            array_unshift($expected, 'https://network.test/update?kind=retraction&tx=' . $target);
+        }
+        $calls = [];
+        $preview = self::deletion()->preview(1, [100]);
+        self::assertSame(count($expected), $preview['totals']['postbacks_may_have_been_sent']);
+        self::assertSame($retryStatus === 'pending' ? 1 : 0, $preview['totals']['postbacks_unsent_cancelled']);
+        self::assertSame(1, self::deletion()->delete(1, [100])['clicks_deleted']);
+        self::assertSame(count($expected), $worker->sendDue(10)['sent']);
+        self::assertSame($expected, $calls);
+    }
+
+    public function testNotificationSuccessIsDatedWhenItsTransportReturns(): void
+    {
+        self::click(100, 7);
+        $conv = (int) self::record(100, 'order')['convId'];
+        $clock = self::T;
+        $startedAt = $clock;
+        self::fixture("INSERT INTO 202_notification_pending SET user_id=1,conv_id=$conv,pixel_id=88110,
+            kind='reached',status='pending',url='https://network.test/reached',next_attempt_at=$clock,created_at=$clock");
+        $worker = new NotificationOutbox(new Connection(self::$db), static function () use (&$clock): int {
+            return $clock;
+        }, static function () use (&$clock): bool {
+            $clock += 3;
+
+            return true;
+        });
+
+        self::assertSame(1, $worker->sendDue(10)['sent']);
+        self::assertSame($startedAt + 3, self::n("SELECT sent_at FROM 202_notification_pending WHERE conv_id=$conv"));
+        self::assertSame($startedAt + NotificationOutbox::backoff(1),
+            self::n("SELECT next_attempt_at FROM 202_notification_pending WHERE conv_id=$conv"));
     }
 
     public function testAnAttemptFinishingAfterDeletionCannotRestoreItsRetry(): void

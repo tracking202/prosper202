@@ -569,11 +569,13 @@ final class NotificationOutboxIntegrationTest extends TestCase
         $this->queue(self::OLD);
         // 131 heard OLD, 132 never did (cancelled unsent), 133 heard OLD and
         // then its delivered retraction.
-        self::$db->query("UPDATE 202_notification_pending SET status = 'sent', attempts = 1 WHERE conv_id = " . self::OLD . ' AND pixel_id IN (131, 133)');
+        self::$db->query("UPDATE 202_notification_pending SET status = 'sent', attempts = 1, sent_at = created_at WHERE conv_id = " . self::OLD . ' AND pixel_id IN (131, 133)');
         self::$db->query("UPDATE 202_notification_pending SET status = 'cancelled' WHERE conv_id = " . self::OLD . ' AND pixel_id = 132');
         $withUrl = $this->outboxWith(static fn (string $u): bool => true, self::FIX);
         $withUrl->onReplaced(1, self::OLD, null);
-        self::$db->query("UPDATE 202_notification_pending SET status = 'sent', attempts = 1 WHERE kind = 'retraction' AND pixel_id = 133");
+        $this->clock++;
+        self::$db->query("UPDATE 202_notification_pending SET status = 'sent', attempts = 1, sent_at = $this->clock
+            WHERE kind = 'retraction' AND pixel_id = 133");
         self::$db->query("UPDATE 202_notification_pending SET status = 'suppressed', url = '' WHERE kind = 'retraction' AND pixel_id = 131");
 
         $this->queue(self::NEW);
