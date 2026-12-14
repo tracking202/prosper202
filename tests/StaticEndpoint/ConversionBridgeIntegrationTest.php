@@ -177,12 +177,43 @@ final class ConversionBridgeIntegrationTest extends TestCase
         self::assertSame('TX-1', $payload['transaction_id']);
         self::assertSame((int) $result['conv_id'], $payload['conv_id']);
         self::assertSame(7, $payload['campaign_id']);
+        self::assertFalse($payload['paid_order']);
         self::assertSame(10.0, (float) $payload['payout']);
         self::assertSame(1700000100, $payload['conv_time']);
         self::assertSame(1700000000, $payload['click_time']);
         self::assertSame(3, $payload['pixel_type']);
         self::assertSame('203.0.113.9', $payload['ip']);
         self::assertFalse($payload['consent_withheld']);
+    }
+
+    public function testPurchaseSignalRequiresAnExplicitPaidOrder(): void
+    {
+        $this->subscribeWildcard();
+        $repo = new \Prosper202\Conversion\MysqlConversionRepository(self::$conn);
+        $cases = [
+            ['goal', 'lead', 20, 'lead', false, false],
+            ['goal', 'add_to_cart', 10, 'cart', false, false],
+            ['goal', 'purchase', 0, 'free', false, false],
+            ['goal', 'purchase', 18, 'estimate', true, false],
+            ['goal', 'purchase', 18, '', false, false],
+            ['goal', 'Purchase', 18, 'paid', false, true],
+            ['goal', 'order_paid', 18, 'paid-again', false, true],
+            ['shopify', '', 18, 'order', false, true],
+            ['api', 'purchase', 18, 'manual', false, false],
+        ];
+        foreach ($cases as $i => [$source, $event, $amount, $tx, $default, $expected]) {
+            $id = 9700 + $i;
+            $this->insertClick($id);
+            $repo->record(1, [
+                'click_id' => $id, 'transaction_id' => $tx, 'payout' => $amount,
+                'source' => $source, 'event_name' => $event, 'payout_defaulted' => $default,
+            ], \Prosper202\Conversion\Ledger\MatchMethod::CLICK_ID);
+            $records = $this->deliveries();
+            self::assertCount($i + 1, $records);
+            $payload = json_decode($records[$i]['payload'], true, 512, JSON_THROW_ON_ERROR)['data']['payload'];
+            self::assertSame($expected, $payload['paid_order'], $source . '/' . $event . '/' . $tx);
+            self::assertSame(7, $payload['campaign_id']);
+        }
     }
 
     private function pairWebhook(int $webhookId): void

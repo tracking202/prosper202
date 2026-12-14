@@ -131,3 +131,16 @@ neither previewed nor staged.
 | `503`, `details.upstream` `maxx` | Maxx could not be reached, or is down for maintenance: nothing was done; retry after `Retry-After` |
 | `500`, code `write_committed` | A write was sent but its answer was lost or unusable (a timeout, a 5xx), so it may have been made: look it up before sending it again. A staged change that ends this way is closed as interrupted, not put back |
 | `502`, `details.upstream` `maxx` | A read got an answer that cannot be used |
+
+### Count paid orders for one campaign
+
+Choose a campaign in the connected installation and confirm that the signed bridge reports paid orders. In Maxx, set the goal to **Prosper202 conversion** and enter the campaign ID in **Paid orders only**. In the CLI, use the version read from the experiment.
+
+```sh
+p202 maxx experiment set-goal "$EXPERIMENT" --expected-version "$VERSION" \
+  --goal '{"type":"p202_conversion","params":{"purchase_campaign_id":7},"reward":"fixed"}'
+```
+
+Pass that goal object to `maxx_experiment_set_goal` over MCP, then read the saved goal back before publishing. Confirm that the campaign filter survived. Older Maxx services may omit it. Keep the experiment paused until both the filter and the signed bridge are available.
+
+The signed `conversion.recorded` payload carries `paid_order`. A qualifying order requires a payable provider sale or a goal reached by `purchase` or `order_paid`, a transaction ID and an explicit positive amount. A campaign default, an amount without a required exchange rate, a lead, a cart or a refund cannot qualify. Emit the purchase event only after the server confirms payment. A pixel alone cannot verify the order. General conversion experiments omit the campaign filter and retain their existing behavior.

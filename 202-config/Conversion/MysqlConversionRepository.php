@@ -1108,7 +1108,18 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
                 error_log('p202 conversion bridge: consent could not be confirmed for conversion '
                     . (int) $result['convId'] . ': ' . $e->getMessage());
             }
+            // A positive commission alone can be a lead or a cart. Only a
+            // provider sale or an explicitly named purchase with an order
+            // reference and a real amount qualifies for a purchase experiment.
+            /** @var ConversionSource $source */
+            $source = $prepared['source'];
+            $paidOrder = $prepared['payable'] && $transactionId !== null
+                && empty($data['payout_defaulted']) && ($prepared['explicitPayout'] ?? 0) > 0
+                && (float) ($result['payout'] ?? 0) > 0 && empty($result['unconverted'])
+                && ($source->isPaymentProvider() || ($source === ConversionSource::GOAL
+                    && in_array(strtolower(trim((string) ($data['event_name'] ?? ''))), ['purchase', 'order_paid'], true)));
             EventBridge::emit($this->conn, $userId, 'conversion.recorded', [
+                'paid_order'      => $paidOrder,
                 'idempotency_key' => $clickId . ':' . ($transactionId !== null
                     ? $transactionId
                     // blank txids are stored as distinct rows: key by
