@@ -462,6 +462,46 @@ final class ClickBankInsIntegrationTest extends TestCase
      * ClickBank's amounts are USD. An account that counts in another currency
      * records them as stated, as 1.9.56 did, and the answer says so.
      */
+    public function testAnUnconvertedUsdSaleCannotRewardAEuroExperimentInEitherOrder(): void
+    {
+        $user = self::EUROS;
+        $url = 'https://maxx.example.test/hooks';
+        self::q("INSERT INTO 202_ltv_webhooks SET user_id=$user, webhook_secret='fake',
+            webhook_url='$url',created_at=1,updated_at=1");
+        $webhook = self::requireScratch()->insert_id;
+        $state = json_encode(['webhook_id' => $webhook, 'config' => [
+            'paid_confirmation_v1' => true, 'hook_url' => $url, 'enabled_events' => ['*'],
+        ]], JSON_THROW_ON_ERROR);
+        try {
+            self::q("UPDATE 202_users_pref SET lpo_status='active', lpo_bridge_config=" . self::str($state)
+                . " WHERE user_id=$user");
+            foreach (['GENFIRST', 'PROFIRST'] as $receipt) {
+                $postback = static fn () => p202RecordLegacyConversion(self::requireScratch(), self::EUROS_CLICK, 2,
+                    MatchMethod::CLICK_ID, ['user_id' => $user, 'source' => 'postback', 'transaction_id' => $receipt,
+                        'use_pixel_payout' => true, 'payout' => '37.62']);
+                if ($receipt === 'GENFIRST') {
+                    self::assertTrue($postback()['recorded']);
+                }
+                $provider = $this->post(['receipt' => $receipt, 'trackingCodes' => [(string) self::EUROS_CLICK]], self::EUROS_KEY);
+                self::assertOutcome($receipt === 'GENFIRST' ? OutcomeKind::DUPLICATE : OutcomeKind::RECORDED, 200, $provider);
+                self::assertSame('duplicate', $postback()['reason']);
+            }
+            self::assertCount(2, self::conversions());
+            $events = self::requireScratch()->query("SELECT event_name, payload FROM 202_ltv_webhook_deliveries
+                WHERE webhook_id=$webhook")->fetch_all(MYSQLI_ASSOC);
+            self::assertSame(['conversion.recorded', 'conversion.recorded'], array_column($events, 'event_name'));
+            foreach ($events as $event) {
+                $sale = json_decode($event['payload'], true, 512, JSON_THROW_ON_ERROR)['data']['payload'];
+                self::assertSame('USD', $sale['currency']);
+                self::assertFalse($sale['paid_order']);
+            }
+        } finally {
+            self::q("DELETE FROM 202_ltv_webhook_deliveries WHERE webhook_id=$webhook");
+            self::q("DELETE FROM 202_ltv_webhooks WHERE webhook_id=$webhook");
+            self::q("UPDATE 202_users_pref SET lpo_status=DEFAULT, lpo_bridge_config=DEFAULT WHERE user_id=$user");
+        }
+    }
+
     public function testAnAccountThatCountsInAnotherCurrencyRecordsTheUsdAmountAndIsToldSo(): void
     {
         $outcome = $this->post(['trackingCodes' => [(string) self::EUROS_CLICK]], self::EUROS_KEY);

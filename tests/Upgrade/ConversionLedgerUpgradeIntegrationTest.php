@@ -276,6 +276,8 @@ final class ConversionLedgerUpgradeIntegrationTest extends TestCase
                     . ' AFTER `explicit_zero_payout`',
                 'ALTER TABLE `202_conversion_logs` ADD COLUMN `reversal_requested` decimal(11,5) DEFAULT NULL'
                     . ' AFTER `reversal_cap`',
+                "ALTER TABLE `202_conversion_logs` ADD COLUMN `maxx_paid_confirmed` tinyint(1) unsigned NOT NULL DEFAULT '0'"
+                    . ' AFTER `reversal_requested`',
                 'ALTER TABLE `202_conversion_logs` ADD KEY `user_conv_time` (`user_id`,`conv_time`)',
                 'ALTER TABLE `202_conversion_logs` ADD KEY `user_currency_click_time` (`user_id`,`currency`,`click_time`)',
                 'ALTER TABLE `202_conversion_logs` ADD KEY `superseded_by` (`superseded_by`)',

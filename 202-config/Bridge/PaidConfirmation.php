@@ -43,7 +43,7 @@ final class PaidConfirmation
     private static function sale(Connection $conn, int $user, int $click, int $id): ?array
     {
         $stmt = $conn->prepareWrite("SELECT c.transaction_id, c.campaign_id, c.click_payout, c.currency,
-                c.conv_time, c.click_time, c.maxx_paid_confirmed
+                c.conv_time, c.click_time, c.maxx_paid_confirmed, c.currency_basis, c.stated_amount, c.stated_currency
             FROM 202_conversion_logs c WHERE c.user_id = ? AND c.click_id = ? AND c.conv_id = ?
               AND c.source IN ('postback','pixel','universal_pixel','api','subid_upload','revenue_upload','legacy_pixel')
               AND c.campaign_id > 0 AND c.click_payout > 0 AND c.deleted = 0 AND c.payable = 1
@@ -54,7 +54,21 @@ final class PaidConfirmation
                   AND r.superseded_by IS NULL AND COALESCE(r.superseded_reason, '') = '') FOR UPDATE");
         $conn->bind($stmt, 'iii', [$user, $click, $id]);
 
-        return $conn->fetchOne($stmt);
+        $sale = $conn->fetchOne($stmt);
+        if (!$sale || (int) $sale['currency_basis'] !== RowCurrency::BASIS_WRITTEN) {
+            return null;
+        }
+        // A matching nominal value in another currency is not a converted payment.
+        // Re-read history at the sale time both when queueing and when dispatching.
+        [$accountUnit, $basis] = RowCurrency::inForceAt($conn, $user, (int) $sale['conv_time'], false);
+        if ($accountUnit === RowCurrency::UNKNOWN || $basis !== RowCurrency::BASIS_WRITTEN
+            || $sale['currency'] !== $accountUnit
+            || ($sale['stated_amount'] !== null && (RowCurrency::read($sale['stated_currency']) === RowCurrency::UNKNOWN
+                || Amount::toUnits($sale['stated_amount']) <= 0))) {
+            return null;
+        }
+
+        return $sale;
     }
 
     public static function canSend(Connection $conn, array $delivery, int $id, int $click): bool
