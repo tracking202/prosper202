@@ -260,6 +260,11 @@ jobs:
         env:
           AGENT_CMD: ${{ github.event.inputs.agent_cmd }}
           JUDGE_CMD: ${{ github.event.inputs.judge_cmd }}
+          # Triage's synthetic clicks need historical report timestamps.
+          P202_EVAL_TRIAGE_BASE_URL: http://127.0.0.1:8000
+          P202_EVAL_TRIAGE_DB_NAME: prosper202
+          P202_EVAL_TRIAGE_DB_USER: root
+          P202_EVAL_TRIAGE_DB_PASS: root
         run: |
           set -o pipefail
           if [ -z "$AGENT_CMD" ]; then
