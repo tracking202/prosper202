@@ -138,7 +138,13 @@ func (client mcpClient) run(program string, args ...string) ([]byte, []byte, err
 	if err != nil {
 		return nil, nil, fmt.Errorf("create a working directory for global Codex configuration: %w", err)
 	}
-	defer os.RemoveAll(directory)
+	defer func() {
+		// The app's settings may already have changed, so a leftover empty
+		// folder is reported, not answered as the command's failure.
+		if rmErr := os.RemoveAll(directory); rmErr != nil {
+			fmt.Fprintf(os.Stderr, "warning: could not remove %s: %v\n", directory, rmErr)
+		}
+	}()
 	return mcpInstallRun(program, directory, args...)
 }
 
