@@ -7,6 +7,8 @@ namespace Tests\Click;
 use Prosper202\Repository\LookupRepositoryFactory;
 use mysqli;
 use PHPUnit\Framework\TestCase;
+use Prosper202\Click\AssistantClaim;
+use Prosper202\Click\AssistantRangeList;
 use Prosper202\Click\ClickBotDetector;
 use Prosper202\Repository\DeviceType;
 use Prosper202\Repository\InMemory\InMemoryDeviceRepository;
@@ -31,6 +33,8 @@ final class DeviceInfoAddressVerdictTest extends TestCase
         . '(KHTML, like Gecko) Chrome/129.0.0.0 Safari/537.36';
     private const LISTED = '17.1.2.3';   // 17.0.0.0/8, a botCheck() range
     private const HUMAN = '203.0.113.7'; // in no range
+    private const ASSISTANT = 'Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko); compatible; ChatGPT-User/1.0;'
+        . ' +https://openai.com/bot';
 
     private static InMemoryDeviceRepository $devices;
     private static mysqli $db;
@@ -141,6 +145,104 @@ final class DeviceInfoAddressVerdictTest extends TestCase
 
         $GLOBALS['ip_address'] = self::HUMAN;
         self::assertSame('1', (string) \PLATFORMS::get_device_info(self::db(), new \DeviceDetect(), self::CHROME)['type']);
+    }
+
+    /**
+     * Whether an assistant's name is proven is the request's address's
+     * verdict too: judged on every click, and kept out of the entry cached
+     * for the agent, so one verified click never vouches for the next.
+     */
+    public function testAnAssistantClaimIsJudgedPerRequestAndNeverCached(): void
+    {
+        self::assistantListHolds('192.0.2.10/32');
+
+        $verified = self::assistantClick('192.0.2.10');
+        self::assertSame(AssistantClaim::VERIFIED, $verified['assistant']);
+        self::assertFalse(ClickBotDetector::isBot(self::ASSISTANT, $verified));
+
+        $refuted = self::assistantClick('203.0.113.7');
+        self::assertSame(AssistantClaim::REFUTED, $refuted['assistant'], 'the first click\'s verdict was reused');
+
+        $key = md5('user-agent-typed' . self::ASSISTANT . LookupRepositoryFactory::cacheNamespace());
+        self::assertIsArray($GLOBALS['cacheStore'][$key] ?? null);
+        self::assertArrayNotHasKey('assistant', $GLOBALS['cacheStore'][$key]);
+        $again = self::assistantClick('192.0.2.10');
+        self::assertSame(AssistantClaim::VERIFIED, $again['assistant'], 'on a cache hit too');
+    }
+
+    /**
+     * The address checked is the one the request came from, not the global
+     * the privacy setting masks: a masked 192.0.2.0 is not the published
+     * 192.0.2.10.
+     */
+    public function testTheAddressCheckedIsTheRequestsUnmasked(): void
+    {
+        self::assistantListHolds('192.0.2.10/32');
+        $masked = new \stdClass();
+        $masked->address = '192.0.2.0';
+        $GLOBALS['ip_address'] = $masked;
+        $_SERVER['REMOTE_ADDR'] = '192.0.2.10';
+
+        $info = \PLATFORMS::get_device_info(self::db(), new \DeviceDetect(), self::ASSISTANT);
+
+        self::assertSame(AssistantClaim::VERIFIED, $info['assistant']);
+    }
+
+    public function testAClickNamingNoAssistantReadsNoListAndCarriesNoVerdict(): void
+    {
+        AssistantClaim::readWith(static function (string $operator): never {
+            throw new \LogicException('a list was read for an agent that names no assistant');
+        });
+        $_SERVER['REMOTE_ADDR'] = self::HUMAN;
+
+        self::assertArrayNotHasKey('assistant', self::click(self::HUMAN));
+    }
+
+    /** With no list to read (an upgrade not yet run), the name is not trusted. */
+    public function testWhenTheListCannotBeReadTheClaimIsUnknown(): void
+    {
+        $_SERVER['REMOTE_ADDR'] = '192.0.2.10';
+        $GLOBALS['ip_address'] = '192.0.2.10';
+        $log = (string) tempnam(sys_get_temp_dir(), 'p202-assistant');
+        ini_set('error_log', $log);
+
+        // The stand-in handle is not connected, so the store's read fails.
+        $info = \PLATFORMS::get_device_info(self::db(), new \DeviceDetect(), self::ASSISTANT);
+
+        self::assertSame(AssistantClaim::UNKNOWN, $info['assistant']);
+        self::assertStringContainsString('openai could not be read', (string) file_get_contents($log));
+        @unlink($log);
+    }
+
+    /** With no connection there is no list to read: unknown, and no TypeError on the click path. */
+    public function testWithNoConnectionTheClaimIsUnknown(): void
+    {
+        self::assistantListHolds('192.0.2.10/32');
+        $_SERVER['REMOTE_ADDR'] = '192.0.2.10';
+        $GLOBALS['ip_address'] = '192.0.2.10';
+
+        $info = \PLATFORMS::applyAddressVerdict(null, ['type' => '1', 'ua_device_family' => 'Spider'], self::ASSISTANT);
+
+        self::assertSame(AssistantClaim::UNKNOWN, $info['assistant']);
+    }
+
+    private static function assistantListHolds(string $prefix): void
+    {
+        AssistantClaim::readWith(static fn (string $operator): ?array => $operator !== 'openai' ? null : [
+            'list' => AssistantRangeList::parse('{"prefixes":[{"ipv4Prefix":"' . $prefix . '"}]}'),
+            'fetched_at' => time() - 60,
+            'attempted_at' => time() - 60,
+            'failure' => null,
+        ]);
+    }
+
+    /** @return array<string, mixed> */
+    private static function assistantClick(string $address): array
+    {
+        $_SERVER['REMOTE_ADDR'] = $address;
+        $GLOBALS['ip_address'] = $address;
+
+        return \PLATFORMS::get_device_info(self::db(), new \DeviceDetect(), self::ASSISTANT);
     }
 
     /** @return array<string, mixed> */
