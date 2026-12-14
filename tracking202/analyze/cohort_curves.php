@@ -181,8 +181,8 @@ template_top('Cohort curves');
     <div class="p202-page-header__text">
         <h1 class="p202-page-header__title">Cohort curves</h1>
         <p class="p202-page-header__desc">How long customers stay, grouped by the month they first paid: the share
-            still active month by month, the curve fitted to it out to 36 months, and what a new customer is worth
-            over one, two and three years.</p>
+            still active month by month, the curve fitted to it out to 36 months, and the revenue a new customer
+            brings over one, two and three years (gross profit, once you give your margin).</p>
     </div>
 </div>
 
@@ -195,15 +195,17 @@ template_top('Cohort curves');
             'value' => $given['by'] === '' ? 'cohort' : $given['by'], 'error' => $errorOf('by')],
         ['name' => 'months', 'label' => 'Cohorts', 'type' => 'select', 'any' => null, 'options' => $monthChoices,
             'value' => $monthsShown, 'error' => $errorOf('months')],
-        ['name' => 'gross_margin_pct', 'label' => 'Gross margin %', 'type' => 'text', 'placeholder' => '100',
-            'value' => $given['gross_margin_pct'], 'error' => $errorOf('gross_margin_pct')],
+        ['name' => 'gross_margin_pct', 'label' => 'Gross margin %', 'type' => 'text', 'placeholder' => 'not set',
+            'value' => $given['gross_margin_pct'], 'error' => $errorOf('gross_margin_pct'),
+            'hint' => 'Your margin, above 0 and up to 100. Left empty, values are revenue, not profit.'],
         ['name' => 'discount_rate_pct', 'label' => 'Yearly discount rate %', 'type' => 'text', 'advanced' => true,
             'placeholder' => '0', 'value' => $given['discount_rate_pct'], 'error' => $errorOf('discount_rate_pct'),
             'hint' => 'Counts revenue further out for less, 0 to 50.'],
     ],
     'advanced_hint' => 'discount rate',
     'note' => 'A customer is active until their last payment or the end of what their subscription covers. The month'
-        . ' in progress is left out. Without a gross margin, lifetime value is revenue.',
+        . ' in progress is left out, and so are customers refunded in full. Without a gross margin, values are'
+        . ' revenue per customer, not profit.',
 ]); ?>
 
 <?php if (isset($fieldErrors['offset']) && is_string($fieldErrors['offset'])) { ?>
@@ -230,6 +232,9 @@ template_top('Cohort curves');
     <?php } else {
         $ltv36 = $at($total['ltv'], 36);
         $ltv12 = $at($total['ltv'], 12);
+        $isProfit = ($answer['settings']['value_basis'] ?? 'revenue') === 'gross_profit';
+        $valueName = $isProfit ? 'Gross profit per customer' : 'Revenue per customer';
+        $maturing = (int) $window['maturing_months'];
         $active36 = $at($total['months_active'], 36);
         $trend = $total['trend'];
         ?>
@@ -243,8 +248,8 @@ template_top('Cohort curves');
             $fitted12 = $total['curve'][12]['fitted'] ?? null;
             echo $tile('Still active at 12 months', $pct($fitted12), 'fitted across all cohorts');
             if ($ltv12 !== null && $ltv36 !== null) {
-                echo $tile('Lifetime value, 1 year', $money($ltv12['expected']), 'likely ' . $rangeOf($ltv12, $money));
-                echo $tile('Lifetime value, 3 years', $money($ltv36['expected']), 'likely ' . $rangeOf($ltv36, $money));
+                echo $tile($valueName . ', 1 year', $money($ltv12['expected']), 'likely ' . $rangeOf($ltv12, $money));
+                echo $tile($valueName . ', 3 years', $money($ltv36['expected']), 'likely ' . $rangeOf($ltv36, $money));
             } elseif ($active36 !== null) {
                 echo $tile('Months active, 3 years', $monthsOf($active36['expected']), 'likely '
                     . $rangeOf($active36, $monthsOf));
@@ -254,7 +259,8 @@ template_top('Cohort curves');
                     'worse' => ['Newer cohorts leave sooner', 'is-bad'], 'flat' => ['No clear change', '']];
                 [$trendValue, $trendTone] = $trendWords[$trend['direction']] ?? ['–', ''];
                 echo $tile('Newer against older', $trendValue, 'at month ' . $trend['month'] . ': '
-                    . $pct($trend['older_retention']) . ' then ' . $pct($trend['newer_retention']), $trendTone);
+                    . $pct($trend['older_retention']) . ' then ' . $pct($trend['newer_retention'])
+                    . ' (p ' . number_format((float) $trend['p_value'], 2) . ')', $trendTone);
             }
             ?>
         </div>
@@ -263,8 +269,9 @@ template_top('Cohort curves');
             <div class="p202-panel mb-4">
                 <div class="p202-panel__head">
                     <h3 class="p202-panel__title">Still active by month since first payment</h3>
-                    <span class="p202-panel__sub">line: fitted across all cohorts; band: likely range; dots: what the
-                        cohorts that reached the month showed</span>
+                    <span class="p202-panel__sub"><?php echo $e('line: fitted across all cohorts; band: likely range;'
+                        . ' dots: what the cohorts that reached the month showed'
+                        . ($maturing > 0 ? ', counted through ' . $window['settled_through'] : '')); ?></span>
                 </div>
                 <?php echo $chart($total['curve']); ?>
             </div>
@@ -276,8 +283,13 @@ template_top('Cohort curves');
                 <span class="p202-panel__sub"><?php echo $e($sourceRows
                     ? 'the source of each customer\'s first click; fewer than ' . CohortReport::MIN_SOURCE_CUSTOMERS
                         . ' customers is too few to read much into'
-                    : 'observed through ' . $window['observed_through'] . '; a cohort of fewer than '
-                        . CohortReport::MIN_CUSTOMERS . ' customers is shown as it happened, not projected'); ?></span>
+                    : ($maturing > 0
+                        ? 'active counted through ' . $window['settled_through'] . ': customers here can go '
+                            . ($maturing + 1) . ' months between payments, so the last ' . $maturing
+                            . ' may still bring some; '
+                        : 'observed through ' . $window['observed_through'] . '; ')
+                        . 'a cohort of fewer than ' . CohortReport::MIN_CUSTOMERS
+                        . ' customers is shown as it happened, not projected'); ?></span>
             </div>
             <?php if ($answer['data'] === []) { ?>
                 <?php echo $empty('Nothing to show', 'No customers first paid in these months.'); ?>
@@ -287,10 +299,11 @@ template_top('Cohort curves');
                         <thead><tr>
                             <th><?php echo $sourceRows ? 'Source' : 'Cohort'; ?></th>
                             <th class="num">Customers</th>
-                            <th class="num"><?php echo $sourceRows ? 'Cohorts' : 'Still active now'; ?></th>
+                            <th class="num"><?php echo $sourceRows ? 'Cohorts'
+                                : ($maturing > 0 ? 'Still active, last month counted' : 'Still active now'); ?></th>
                             <th class="num">At 12 months</th>
-                            <th class="num">Lifetime value, 1 year</th>
-                            <th class="num">Lifetime value, 3 years</th>
+                            <th class="num"><?php echo $e($valueName); ?>, 1 year</th>
+                            <th class="num"><?php echo $e($valueName); ?>, 3 years</th>
                         </tr></thead>
                         <tbody>
                         <?php foreach ($answer['data'] as $row) {
@@ -309,7 +322,8 @@ template_top('Cohort curves');
                                 $first = $e($row['cohort']) . ($row['few_customers']
                                     ? ' <span class="p202-pill p202-pill--warn">Few customers</span>' : '');
                                 $last = $row['retention'] === [] ? null : $row['retention'][count($row['retention']) - 1];
-                                $third = $e($pct($last));
+                                $third = count($row['retention']) <= 1 && $row['months_maturing'] > 0
+                                    ? 'maturing' : $e($pct($last));
                             }
                             ?>
                             <tr><td><?php echo $first; ?></td>
@@ -347,13 +361,35 @@ template_top('Cohort curves');
             <?php } ?>
         </div>
         <?php
-        $methodLine = 'Lifetime value is months active times revenue per active customer a month ('
-            . $money($total['revenue_per_active_month']) . ' over the last ' . CohortReport::ARPA_MONTHS
-            . ' complete months, in ' . $currency . ')'
-            . ($answer['settings']['gross_margin_pct'] < 100
-                ? ' times your ' . rtrim(rtrim(number_format($answer['settings']['gross_margin_pct'], 2), '0'), '.')
-                    . '% gross margin' : '')
-            . '. The ranges are where the true value likely lies given how many customers each cohort has.';
+        $level = (int) round(100 * (float) ($total['range_level'] ?? 0.9));
+        $methodLine = $valueName . ' is what each cohort was paid in each month since its customers\' first'
+            . ' payment, in ' . $currency . ', a newer cohort\'s months still to come taken from how revenue grew'
+            . ' in the cohorts that have reached them'
+            . ($isProfit
+                ? ', times your ' . rtrim(rtrim(number_format((float) $answer['settings']['gross_margin_pct'], 2), '0'), '.')
+                    . '% gross margin'
+                : '; it is revenue, not profit: give a gross margin to see profit')
+            . '. Each "likely" range is meant to hold the true value ' . ($level === 90 ? '9 times in 10' : $level . '% of the time')
+            . ', and allows for a curve that stops flattening past the oldest cohort; in simulations it did 89 to 97%'
+            . ' of the time. It assumes newer cohorts go on as older ones did at the same age: if something changed'
+            . ' for newer customers (a price, an offer, a source), the value and its range lag behind the change.'
+            . ' For reading: first-month revenue ' . $money($total['revenue_first_month']) . ' and revenue per active'
+            . ' customer in a later month ' . $money($total['revenue_per_active_month']) . ', over the last '
+            . CohortReport::ARPA_MONTHS . ' complete months.';
+        if ($maturing > 0) {
+            $methodLine .= ' Customers here can go ' . ($maturing + 1) . ' months between payments, so retention is'
+                . ' counted through ' . $window['settled_through'] . ': a customer who has not paid in the last '
+                . $maturing . ' months may still be active.';
+        }
+        if (($total['months_active_settled_through'] ?? $window['settled_through']) !== $window['settled_through']) {
+            $methodLine .= ' Months active are counted through ' . $total['months_active_settled_through']
+                . ', earlier still, since each month counted short would be carried into every month after it;'
+                . ' while cohorts are young they can still read short.';
+        }
+        if ((int) ($total['refunded_customers'] ?? 0) > 0) {
+            $methodLine .= ' ' . number_format((int) $total['refunded_customers']) . ' customers refunded in full'
+                . ' are left out.';
+        }
         if ($total['other_currency_events'] > 0) {
             $methodLine .= ' ' . number_format((int) $total['other_currency_events']) . ' payments in another'
                 . ' currency are not added.';

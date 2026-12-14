@@ -15,9 +15,9 @@ use Prosper202\Report\Pacing\PaceEngine;
  * the 2,000 simulated months included, to the last bit the two runtimes'
  * arithmetic allows.
  *
- * The reference reads the month off its last row; PaceEngine off today. The
- * cases end yesterday on a day that is not the month's last, where the two
- * name the same month (PacingTest covers the 1st).
+ * Both are handed today. The cases cover spend data that stops before
+ * yesterday, sales still to come on recent clicks, lone odd days and the 1st
+ * of a month.
  */
 final class PaceEngineParityTest extends TestCase
 {
@@ -32,7 +32,7 @@ final class PaceEngineParityTest extends TestCase
             $year = 2025 + $n % 3;
             $month = 1 + $n % 12;
             $dim = (int) gmdate('t', gmmktime(0, 0, 0, $month, 1, $year));
-            $yesterday = PaceEngine::dayOf(sprintf('%04d-%02d-%02d', $year, $month, mt_rand(1, $dim - 1)));
+            $yesterday = PaceEngine::dayOf(sprintf('%04d-%02d-%02d', $year, $month, mt_rand(1, $dim)));
             $history = [1, 3, 5, 9, 20, 40, 63, 70][$n % 8];
             $base = [3.0, 80.0, 450.0, 2600.0][$n % 4];
             $cpa = [12.0, 45.0, 140.0][$n % 3];
@@ -53,18 +53,34 @@ final class PaceEngineParityTest extends TestCase
                             * (0.75 + mt_rand(0, 50) / 100),
                         2
                     );
+                if ($n % 5 === 3 && $d === $yesterday - 9) {
+                    $spend = round($spend * ($n % 2 === 0 ? 6 : 0.1), 2);
+                }
                 $conv = $n % 11 === 6 ? 0 : (int) round($spend / $cpa * (0.5 + mt_rand(0, 100) / 100));
-                $rows[] = [
+                $row = [
                     'date' => $d,
                     'spend' => $spend,
                     'conv' => $conv,
                     'rev' => $hasRev ? round($conv * (60 + mt_rand(0, 80)), 2) : null,
                 ];
+                if ($n % 3 === 2 && $yesterday - $d < 12 && $conv > 0) {
+                    $toCome = $conv * 0.4 * exp(-($yesterday - $d) / 4);
+                    $row += [
+                        'toCome' => $toCome,
+                        'toComeVar' => $toCome * (1 + $n % 4 / 2),
+                        'revToCome' => $hasRev ? $toCome * 90 : 0.0,
+                        'complete' => $toCome < 0.05 * ($conv + $toCome),
+                    ];
+                }
+                $rows[] = $row;
             }
             if ($rows === []) {
                 $rows[] = ['date' => $yesterday, 'spend' => 1.5, 'conv' => 0, 'rev' => $hasRev ? 0.0 : null];
             }
-            $opts = ['platform' => $platforms[$n % 4]];
+            $opts = ['platform' => $platforms[$n % 4], 'today' => $yesterday + 1];
+            if ($n % 4 === 1) {
+                $opts['spendThrough'] = $yesterday - 1 - $n % 3;
+            }
             if ($n % 6 !== 5) {
                 $opts['budget'] = round($base * $dim * [0.6, 0.95, 1.0, 1.2, 2.5][$n % 5], 2);
             }
@@ -137,7 +153,7 @@ final class PaceEngineParityTest extends TestCase
                 'spend' => (float) $r['spend'],
                 'conv' => (float) $r['conv'],
                 'rev' => $r['rev'] === null ? null : (float) $r['rev'],
-            ], $case['rows']);
+            ] + $r, $case['rows']);
             $ours = PaceEngine::forecast($rows, $case['hasRev'], $case['today'], $case['opts']);
             foreach ($reference[$i] as $key => $theirs) {
                 self::assertArrayHasKey($key, $ours, "case $i: $key");

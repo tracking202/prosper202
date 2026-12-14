@@ -221,6 +221,18 @@ $chatGptLinks = static function (array $tracker, string $kind) use ($linkBase, $
     );
 };
 
+// Every link the list gives, newest first, for Check Links in one press:
+// it is posted there as if pasted, at most as many as one check takes.
+$checkableLinks = [];
+foreach ($trackers as $tracker) {
+    $link = $trackerLink($tracker)[2];
+    if ($link !== '') {
+        $checkableLinks[] = $link;
+    }
+}
+$uncheckedLinks = max(0, count($checkableLinks) - \Prosper202\Links\TrackingLinkLint::MAX_LINKS);
+$checkableLinks = array_slice($checkableLinks, 0, \Prosper202\Links\TrackingLinkLint::MAX_LINKS);
+
 // Which scheme those links use, and why, under the list.
 $schemeNote = p202_setup_link_scheme_note(
     $linkBase,
@@ -495,6 +507,14 @@ $nothingToLink = $campaignOptions === [] && $advancedPageOptions === [] && $rota
 					</ul>
 					<?php if ($anyOnLinkBase) { ?>
 						<div class="mt-3"><?php echo $schemeNote; ?></div>
+					<?php } ?>
+					<?php if ($checkableLinks !== []) { ?>
+						<form class="mt-3" method="post" action="<?php echo p202_setup_e($base . 'tracking202/setup/check_links.php'); ?>">
+							<?php echo p202_setup_token_field($token); ?>
+							<textarea name="links" hidden><?php echo p202_setup_e(implode("\n", $checkableLinks)); ?></textarea>
+							<button type="submit" class="btn btn-outline-secondary btn-sm"><i class="bi bi-check2-square"></i> Check <?php echo count($checkableLinks) === 1 ? 'this link' : 'these ' . count($checkableLinks) . ' links'; ?></button>
+							<span class="form-text ms-2">In Setup › Check Links, against your trackers.<?php echo $uncheckedLinks > 0 ? ' The newest ' . count($checkableLinks) . '; paste the other ' . $uncheckedLinks . ' there.' : ''; ?></span>
+						</form>
 					<?php } ?>
 				<?php } ?>
 			</div>

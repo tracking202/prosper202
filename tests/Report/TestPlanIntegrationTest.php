@@ -33,12 +33,16 @@ final class TestPlanIntegrationTest extends TestCase
 
     private static int $first = 0;
 
+    /** When the fixture's weights were saved: before every click. */
+    private static int $setAt = 0;
+
     public static function setUpBeforeClass(): void
     {
         if (!self::connectScratch()) {
             return;
         }
         self::cleanUp();
+        self::$setAt = time() - 86400 * 500;
         self::seed();
     }
 
@@ -86,7 +90,7 @@ final class TestPlanIntegrationTest extends TestCase
     {
         self::row('202_landing_page_split_tests', [
             'landing_page_id' => $page, 'user_id' => $user, 'split_status' => 1, 'split_overwrite_c4' => 0,
-            'split_variants' => $variants, 'split_updated_at' => time(),
+            'split_variants' => $variants, 'split_updated_at' => self::$setAt,
         ]);
     }
 
@@ -199,10 +203,11 @@ final class TestPlanIntegrationTest extends TestCase
     public function testThePlannerListsTheAccountsTestsOnly(): void
     {
         $i = self::$ids;
+        $setAt = self::$setAt;
         self::assertSame([
-            ['kind' => 'landing_page', 'id' => $i['lpQuiet'], 'name' => 'tp a quiet page'],
-            ['kind' => 'landing_page', 'id' => $i['lp'], 'name' => 'tp b page'],
-            ['kind' => 'landing_page', 'id' => $i['lpAll'], 'name' => 'tp c every click converts'],
+            ['kind' => 'landing_page', 'id' => $i['lpQuiet'], 'name' => 'tp a quiet page', 'weights_set_at' => $setAt],
+            ['kind' => 'landing_page', 'id' => $i['lp'], 'name' => 'tp b page', 'weights_set_at' => $setAt],
+            ['kind' => 'landing_page', 'id' => $i['lpAll'], 'name' => 'tp c every click converts', 'weights_set_at' => $setAt],
             ['kind' => 'rotator_rule', 'id' => $i['rot'], 'rule_id' => $i['ruleUnnamed'], 'name' => 'tp rotator › rule ' . $i['ruleUnnamed']],
             ['kind' => 'rotator_rule', 'id' => $i['rot'], 'rule_id' => $i['rule'], 'name' => 'tp rotator › tp split'],
         ], $this->controller()->tests(), 'a deleted page, a page with no test and a rule with one destination are left out');
@@ -240,6 +245,25 @@ final class TestPlanIntegrationTest extends TestCase
         self::assertSame('2026-01-05', $given['plan']['start']);
     }
 
+    public function testClicksBeforeTheWeightsWereLastSetAreNotPlannedFrom(): void
+    {
+        $lp = self::$ids['lp'];
+        self::assertNull($this->controller()->landingPage($lp, self::window())['data']['measured']['counted_from']);
+
+        // Set between tpShort's first click and the rest: that click is no sample of these weights.
+        $setAt = self::$first + 60;
+        self::q('UPDATE 202_landing_page_split_tests SET split_updated_at = ' . $setAt . " WHERE landing_page_id = $lp");
+        try {
+            $data = $this->controller()->landingPage($lp, self::window())['data'];
+        } finally {
+            self::q('UPDATE 202_landing_page_split_tests SET split_updated_at = ' . self::$setAt . " WHERE landing_page_id = $lp");
+        }
+        self::assertSame($setAt, $data['measured']['counted_from']);
+        self::assertSame([3, 3], array_column($data['versions'], 'visitors'));
+        self::assertEqualsWithDelta(2 / 6, $data['plan']['baseline_rate'], 1e-12, 'the first click and its lead are not counted');
+        self::assertGreaterThan($setAt, $data['measured']['first_click_at']);
+    }
+
     public function testARotatorRulesPlanTakesItsWeights(): void
     {
         $i = self::$ids;
@@ -257,15 +281,15 @@ final class TestPlanIntegrationTest extends TestCase
         self::assertSame([true, true, false], array_column($data['versions'], 'tested'));
     }
 
-    public function testOnlyTheUnfinishedDestinationDeterminesRemainingDays(): void
+    public function testEachDestinationsRemainingDaysComeFromItsOwnVisitorsAndWeight(): void
     {
         $i = self::$ids;
         self::q("UPDATE 202_rotator_rules_redirects SET weight = '10' WHERE id = {$i['dA']}");
         self::q("UPDATE 202_rotator_rules_redirects SET weight = '90' WHERE id = {$i['dB']}");
         try {
             $data = $this->controller()->rotatorRule($i['rot'], $i['rule'], self::window([
-                'baseline' => '40', 'mde' => '40', 'confidence' => '55', 'power' => '60', 'one_sided' => '1',
-                'visitors_per_day' => '3',
+                'baseline' => '40', 'mde' => '50', 'confidence' => '55', 'power' => '60',
+                'visitors_per_day' => '10',
             ]))['data'];
         } finally {
             self::q("UPDATE 202_rotator_rules_redirects SET weight = '70' WHERE id = {$i['dA']}");
@@ -273,9 +297,12 @@ final class TestPlanIntegrationTest extends TestCase
         }
 
         self::assertSame([10, 90], array_column(array_filter($data['versions'], fn (array $v): bool => $v['tested']), 'weight'));
-        self::assertSame(3, $data['plan']['visitors_needed_per_variant']);
-        self::assertSame(2, $data['plan']['progress']['more_visitors_per_variant']);
-        self::assertSame(1, $data['plan']['progress']['more_days']);
+        self::assertSame(91, $data['plan']['visitors_needed_per_variant']);
+        // B has 1 visitor and A 3: the least is B's.
+        self::assertSame(90, $data['plan']['progress']['more_visitors_per_variant']);
+        // A, at 1 a day, needs 88 more; B's 90 at 9 a day take 10. Pairing
+        // B's count with A's share would say 90.
+        self::assertSame(88, $data['plan']['progress']['more_days']);
     }
 
     public function testWholeDayAtAnUnevenScheduledRateDoesNotNeedAnExtraDay(): void
@@ -283,7 +310,7 @@ final class TestPlanIntegrationTest extends TestCase
         $i = self::$ids;
         self::q("UPDATE 202_rotator_rules_redirects SET weight = '47' WHERE id = {$i['dA']}");
         self::q("UPDATE 202_rotator_rules_redirects SET weight = '2' WHERE id = {$i['dB']}");
-        $options = ['baseline' => '40', 'mde' => '40', 'confidence' => '55', 'power' => '60', 'one_sided' => '1'];
+        $options = ['baseline' => '40', 'mde' => '50', 'confidence' => '55', 'power' => '60'];
         try {
             $exact = $this->controller()->rotatorRule(
                 $i['rot'],
@@ -300,10 +327,11 @@ final class TestPlanIntegrationTest extends TestCase
             self::q("UPDATE 202_rotator_rules_redirects SET weight = '30' WHERE id = {$i['dB']}");
         }
 
-        self::assertSame(3, $exact['visitors_needed_per_variant']);
-        self::assertSame(2, $exact['progress']['more_visitors_per_variant']);
-        self::assertSame(1, $exact['progress']['more_days']);
-        self::assertSame(2, $short['progress']['more_days']);
+        // B's 90 more at 2 of every 49 visitors a day: 45 whole days.
+        self::assertSame(91, $exact['visitors_needed_per_variant']);
+        self::assertSame(90, $exact['progress']['more_visitors_per_variant']);
+        self::assertSame(45, $exact['progress']['more_days']);
+        self::assertSame(46, $short['progress']['more_days']);
     }
 
     public function testATestThatCannotBePlannedSaysWhy(): void

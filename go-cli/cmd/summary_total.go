@@ -47,6 +47,7 @@ var summaryRatios = []summaryRatio{
 // the TOTAL names them rather than calling them a newer server's.
 var summaryNotTotalled = map[string]string{
 	"unique_visitors":     "one person can be a visitor in more than one profile, so the profiles' visitor counts do not add up to the people across them; each profile's row has it",
+	"identified_visitors": "one person can be a visitor in more than one profile, so the profiles' visitor counts do not add up to the people across them; each profile's row has it",
 	"unidentified_clicks": summaryPeopleRefundsReason,
 	"total_conversions":   summaryPeopleRefundsReason,
 	"total_refunds":       summaryPeopleRefundsReason,

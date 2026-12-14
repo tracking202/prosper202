@@ -118,6 +118,31 @@ final class PostbackAuthDecisionTest extends TestCase
             'an account with no row (made from 1.9.80 on) needs the token or a signature');
     }
 
+    /** 6MNT: the switch dated by the 1.9.81 rung, ahead (still off) and passed (token, its refusal saying since when). */
+    public function testTheSwitchToTheTokenRefusesNothingBeforeAndSaysSinceWhenAfter(): void
+    {
+        $nothing = PresentedCredentials::fromQueryString('subid=12');
+        $ahead = PostbackAuthSettings::modeOnly(PostbackAuthMode::OFF, self::NOW + 86400);
+        self::assertSame(self::NOW + 86400, $ahead->switchAhead());
+        self::assertNull($ahead->switchedAt());
+        self::assertNull($this->decide($ahead, $nothing));
+
+        self::assertFalse($ahead->switchHeld(self::NOW));
+        $held = PostbackAuthSettings::modeOnly(PostbackAuthMode::OFF, self::NOW - 86400);
+        self::assertTrue($held->switchHeld(self::NOW), 'due and still off: held');
+        self::assertNull($this->decide($held, $nothing), 'a held switch refuses nothing');
+
+        $passed = PostbackAuthSettings::modeOnly(PostbackAuthMode::TOKEN, self::NOW - 86400);
+        self::assertNull($passed->switchAhead());
+        self::assertSame(self::NOW - 86400, $passed->switchedAt());
+        $refusal = $this->decide($passed, $nothing);
+        self::assertSame('token_required_since_switch', $refusal?->reason);
+        self::assertStringContainsString('since ' . gmdate('M j, Y H:i', self::NOW - 86400) . ' UTC', (string) $refusal?->message);
+        $withToken = new PostbackAuthSettings(PostbackAuthMode::TOKEN, self::TOKEN, self::NOW - 10, null, null,
+            tokenRequiredFrom: self::NOW - 86400);
+        self::assertNull($this->decide($withToken, $this->query('p202_token=' . self::TOKEN)), 'the token passes after the switch');
+    }
+
     public function testModeOffAcceptsAnyCredentialItIsSent(): void
     {
         $off = self::mode(PostbackAuthMode::OFF);

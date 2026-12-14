@@ -1,5 +1,6 @@
 // Runs the reference hour-by-day model on cells read from stdin as JSON
-// ({cells: [[{S, C, V}x24] x rows], opt}) and prints what
+// ({cells: [[{S, C, V, A}x24] x rows], opt}; A the share of a cell's
+// sales already in) and prints what
 // HourByDayModelParityTest compares.
 'use strict';
 const E = require('./hour-by-day-engine.js');
@@ -14,7 +15,7 @@ process.stdin.on('end', () => {
     if (M.error) return { error: M.error };
     return {
       metric: M.metric, target: M.target, aC: M.aC, aH: M.aH, aD: M.aD,
-      grid: M.grid.map(row => row.map(c => ({ est: c.est, estLo: c.estLo, estHi: c.estHi, pLose: c.pLose, pWin: c.pWin, lost: c.lost, rel: c.rel, off: c.off, adj: c.adj }))),
+      grid: M.grid.map(row => row.map(c => ({ est: c.est, estLo: c.estLo, estHi: c.estHi, pLose: c.pLose, pWin: c.pWin, pDown: c.pDown, pUp: c.pUp, lost: c.lost, rel: c.rel, off: c.off, adj: c.adj }))),
       sched: M.sched.map(b => b.map(x => ({ from: x.from, to: x.to, off: x.off, adj: x.adj }))),
       losers: M.losers.length, winners: M.winners.length, thin: M.thin, offH: M.offH,
       google: E.googleText(M), microsoft: E.microsoftText(M), onHours: E.onHours(M),

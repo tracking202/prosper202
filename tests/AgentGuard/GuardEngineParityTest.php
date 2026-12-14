@@ -21,13 +21,14 @@ final class GuardEngineParityTest extends TestCase
     public function testRefundOnlyRevenueRequiresPositiveSpendToTripTheRoasFloor(): void
     {
         $policy = self::policy(['kill_switch' => ['target_cpa' => 0, 'min_spend' => 0, 'roas_floor' => 2]]);
-        $refundOnly = ['hours' => self::hours(1, 0, 0, -12)];
+        $refundOnly = ['kill_hours' => self::killHours(1, 0, 0, -12), 'sale_value_dispersion' => 25];
         self::assertSame(['tripped' => false], GuardEngine::killStatus($policy, $refundOnly));
-        $withSpend = ['hours' => self::hours(1, 6, 0, -12)];
+        $withSpend = ['kill_hours' => self::killHours(6, 100, 0, -2), 'sale_value_dispersion' => 25];
         self::assertSame([
             'tripped' => true,
             'code' => 'kill_roas',
-            'text' => 'Return on spend over the last 1 hours is -2x, under the 2x floor.',
+            'text' => 'Sales worth -12 where 1200 were expected at the 2x return floor, on 600 of spend over 6 hours of clicks old enough to judge:'
+                . ' at that return so little comes by chance less than once in 2,400 checks.',
         ], GuardEngine::killStatus($policy, $withSpend));
     }
 
@@ -78,6 +79,12 @@ final class GuardEngineParityTest extends TestCase
         return $out;
     }
 
+    /** @return list<array{spend: float, sales: float, value: float, arrived: float}> */
+    private static function killHours(int $n, float $spend, float $sales, float $value = 0.0, float $arrived = 1.0): array
+    {
+        return array_fill(0, $n, ['spend' => $spend, 'sales' => $sales, 'value' => $value, 'arrived' => $arrived]);
+    }
+
     /** @return list<array<string, mixed>> */
     private static function written(): array
     {
@@ -126,14 +133,33 @@ final class GuardEngineParityTest extends TestCase
             $c(self::policy(['default_action' => 'allow']), 'not_listed', []),
             $c(self::policy(['default_action' => 'check']), 'not_listed', []),
             $c(self::policy(['mode' => 'shadow']), 'set_bid', ['campaign_id' => 'c1', 'bid' => 2.1]),
-            // the kill switch: no sales on enough spend, sales too dear, sales under the return floor
-            $c(self::policy(['kill_switch' => ['target_cpa' => 0, 'min_spend' => 0, 'roas_floor' => 2]]), 'set_bid', ['campaign_id' => 'c1', 'bid' => 2.1], ['hours' => self::hours(1, 0, 0, -12)]),
-            $c(self::policy(['kill_switch' => ['target_cpa' => 0, 'min_spend' => 0, 'roas_floor' => 2]]), 'set_bid', ['campaign_id' => 'c1', 'bid' => 2.1], ['hours' => self::hours(1, 6, 0, -12)]),
-            $c($p, 'set_bid', ['campaign_id' => 'c1', 'bid' => 2.1], ['hours' => self::hours(6, 15, 0)]),
-            $c($p, 'set_bid', ['campaign_id' => 'c1', 'bid' => 2.1], ['hours' => self::hours(6, 20, 1)]),
-            $c($p, 'set_bid', ['campaign_id' => 'c1', 'bid' => 2.1], ['hours' => self::hours(6, 8, 0)]),
-            $c(self::policy(['kill_switch' => ['target_cpa' => 0, 'roas_floor' => 1.5]]), 'set_bid', ['campaign_id' => 'c1', 'bid' => 2.1], ['hours' => self::hours(9, 20, 1, 25)]),
-            $c($p, 'pause', ['campaign_id' => 'c1'], ['hours' => self::hours(6, 20, 0)]),
+            // the kill switch: too few sales to be chance, none where 7.5 were expected (chance once in 1,800),
+            // a shortfall chance explains, too little spend to judge,
+            // half the sales still to come, sales value under the return floor, and pausing while it trips
+            $c($p, 'set_bid', ['campaign_id' => 'c1', 'bid' => 2.1], ['kill_hours' => self::killHours(6, 150, 0)]),
+            $c($p, 'set_bid', ['campaign_id' => 'c1', 'bid' => 2.1], ['kill_hours' => self::killHours(6, 100, 0)]),
+            $c($p, 'set_bid', ['campaign_id' => 'c1', 'bid' => 2.1], ['kill_hours' => self::killHours(6, 100, 1)]),
+            $c($p, 'set_bid', ['campaign_id' => 'c1', 'bid' => 2.1], ['kill_hours' => self::killHours(6, 8, 0)]),
+            $c($p, 'set_bid', ['campaign_id' => 'c1', 'bid' => 2.1], ['kill_hours' => self::killHours(6, 100, 0, 0, 0.5)]),
+            $c(self::policy(['kill_switch' => ['cpa_multiple' => 1]]), 'set_bid', ['campaign_id' => 'c1', 'bid' => 2.1], ['kill_hours' => self::killHours(6, 100, 1)]),
+            $c(self::policy(['kill_switch' => ['cpa_multiple' => 1]]), 'set_bid', ['campaign_id' => 'c1', 'bid' => 2.1], ['kill_hours' => self::killHours(6, 100, 0.5)]),
+            $c(self::policy(['kill_switch' => ['target_cpa' => 0, 'roas_floor' => 1.5]]), 'set_bid', ['campaign_id' => 'c1', 'bid' => 2.1],
+                ['kill_hours' => self::killHours(9, 20, 1, 0), 'sale_value_dispersion' => 25]),
+            $c(self::policy(['kill_switch' => ['target_cpa' => 0, 'roas_floor' => 1.5]]), 'set_bid', ['campaign_id' => 'c1', 'bid' => 2.1],
+                ['kill_hours' => self::killHours(9, 20, 1, 0)]),
+            $c(self::policy(['kill_switch' => ['target_cpa' => 0, 'roas_floor' => 1.5]]), 'set_bid', ['campaign_id' => 'c1', 'bid' => 2.1],
+                ['kill_hours' => self::killHours(6, 0.5, 0, 0), 'sale_value_dispersion' => 25]),
+            // a refund with no spend cannot trip the return floor; with spend it is judged
+            $c(self::policy(['kill_switch' => ['target_cpa' => 0, 'min_spend' => 0, 'roas_floor' => 2]]), 'set_bid', ['campaign_id' => 'c1', 'bid' => 2.1],
+                ['kill_hours' => self::killHours(1, 0, 0, -12), 'sale_value_dispersion' => 25]),
+            $c(self::policy(['kill_switch' => ['target_cpa' => 0, 'min_spend' => 0, 'roas_floor' => 2]]), 'set_bid', ['campaign_id' => 'c1', 'bid' => 2.1],
+                ['kill_hours' => self::killHours(6, 100, 0, -12), 'sale_value_dispersion' => 25]),
+            $c($p, 'pause', ['campaign_id' => 'c1'], ['kill_hours' => self::killHours(6, 100, 0)]),
+            // the caps add up the budgets with the changes logged as run laid over them, in the account's month
+            $c($p, 'set_budget', ['campaign_id' => 'c1', 'amount_micros' => 55000000], ['counted_budgets' => ['c1' => 60, 'c2' => 448]]),
+            $c($p, 'set_budget', ['campaign_id' => 'c1', 'amount_micros' => 55000000], ['counted_budgets' => ['c1' => 50, 'c2' => 100, 'c4' => 340]]),
+            $c($p, 'enable', ['campaign_id' => 'c3'], ['paused_budgets' => ['c3' => 40], 'counted_budgets' => ['c1' => 50, 'c2' => 100, 'c3' => 40]]),
+            $c($p, 'set_budget', ['campaign_id' => 'c1', 'amount_micros' => 55000000], ['month_days_left' => 0]),
             // the spend spike, and a window too short to judge
             $c($p, 'set_budget', ['campaign_id' => 'c1', 'amount_micros' => 55000000], ['hours' => self::hours(4, 10, 1, 0, 31)]),
             $c($p, 'set_budget', ['campaign_id' => 'c1', 'amount_micros' => 55000000], ['hours' => self::hours(3, 10, 1, 0, 31)]),
@@ -168,7 +194,7 @@ final class GuardEngineParityTest extends TestCase
                 'caps' => ['daily_spend' => $pick([0, 300, 500]), 'monthly_spend' => $pick([0, 9000, 15000]), 'campaign_daily_budget' => $pick([0, 80, 150])],
                 'steps' => ['max_budget_change_pct' => $pick([0, 10, 20]), 'max_bid_change_pct' => $pick([0, 15]), 'max_changes_per_24h' => $pick([0, 3]), 'cooldown_hours' => $pick([0, 6, 24])],
                 'approval' => ['budget_increase_over' => $pick([0, 10]), 'new_spend' => $pick([true, false])],
-                'kill_switch' => ['target_cpa' => $pick([0, 20, 40]), 'cpa_multiple' => $pick([0, 1.5, 2]), 'hours' => $pick([3, 6]), 'min_spend' => $pick([0, 30]), 'roas_floor' => $pick([0, 1.2])],
+                'kill_switch' => ['target_cpa' => $pick([0, 20, 40]), 'cpa_multiple' => $pick([0, 1, 1.5, 2]), 'hours' => $pick([3, 6]), 'min_spend' => $pick([0, 30]), 'roas_floor' => $pick([0, 1.2, 3])],
                 'anomaly' => ['spend_multiple' => $pick([0, 2, 3]), 'baseline_hours' => $pick([3, 4])],
             ]);
             $ids = ['c1', 'c2', 'c3'];
@@ -176,6 +202,10 @@ final class GuardEngineParityTest extends TestCase
             $hours = [];
             for ($h = 0, $len = mt_rand(0, 8); $h < $len; $h++) {
                 $hours[] = ['spend' => $amount(40), 'conv' => mt_rand(0, 2), 'value' => $amount(120)];
+            }
+            $killHours = [];
+            for ($h = 0, $len = mt_rand(0, 8); $h < $len; $h++) {
+                $killHours[] = ['spend' => $amount(400), 'sales' => mt_rand(0, 6), 'value' => $amount(600), 'arrived' => mt_rand(30, 100) / 100];
             }
             $changes = [];
             for ($k = 0, $len = mt_rand(0, 4); $k < $len; $k++) {
@@ -198,9 +228,12 @@ final class GuardEngineParityTest extends TestCase
                     'spend_today' => $amount(520),
                     'spend_month' => $amount(14000),
                     'hours' => $hours,
+                    'kill_hours' => $killHours,
+                    'sale_value_dispersion' => $pick([null, 20, 55.5]),
                     'changes' => $changes,
                     'killed' => mt_rand(0, 12) === 0,
-                ],
+                ] + (mt_rand(0, 2) === 0 ? ['counted_budgets' => ['c1' => $amount(160), 'c2' => $amount(120), 'c4' => $amount(200)]] : [])
+                  + (mt_rand(0, 2) === 0 ? ['month_days_left' => mt_rand(0, 30)] : []),
                 'executed' => (bool) mt_rand(0, 1),
                 'agent' => 'agent ' . $i,
             ];

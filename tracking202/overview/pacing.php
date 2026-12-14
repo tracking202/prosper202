@@ -64,7 +64,8 @@ if ($accountId === null) {
         if ($unread !== []) {
             throw new ValidationException('Pacing', array_fill_keys($unread, 'it takes one value'));
         }
-        $answer = (new PacingController($db, $accountId))->pacing($asked);
+        // With no budget entered, plan against last month's spend, labelled as such.
+        $answer = (new PacingController($db, $accountId, null, null, true))->pacing($asked);
         $report = $answer['data'] + array_intersect_key($answer, ['spend_ledger' => true]);
     } catch (ValidationException $refused) {
         $problem = 'That was not shown: ' . implode(' ', array_map(
@@ -119,7 +120,9 @@ template_top('Pacing');
         </select>
         <label class="form-label mb-0" for="pacing-budget">Monthly budget</label>
         <input class="form-control form-control-sm w-auto" type="text" inputmode="decimal" id="pacing-budget"
-            name="budget" placeholder="e.g. 45000" value="<?php echo $e($shown('budget', '')); ?>">
+            name="budget" placeholder="<?php echo $e(is_array($report) && ($report['budget_source'] ?? null) === 'last_month'
+                ? 'last month: ' . number_format((float) $report['budget'], 2, '.', '') : 'e.g. 45000'); ?>"
+            value="<?php echo $e($shown('budget', '')); ?>">
         <label class="form-label mb-0" for="pacing-target">Target cost per sale</label>
         <input class="form-control form-control-sm w-auto" type="text" inputmode="decimal" id="pacing-target"
             name="target_cpa" placeholder="optional" value="<?php echo $e($shown('target_cpa', '')); ?>">
@@ -174,9 +177,10 @@ template_top('Pacing');
     $target = $report['target'];
     $budget = $report['budget'];
     $range = $money($f['spend']['low']) . ' and ' . $money($f['spend']['high']);
+    $assumed = $report['budget_source'] === 'last_month';
     if ($budget === null) {
         $headline = $monthName . ' is heading for about ' . $money($f['spend']['mid']) . '.';
-        $lead = '8 times in 10 the month ends between ' . $range . ' if nothing changes.'
+        $lead = 'About 8 times in 10 the month ends between ' . $range . ' if nothing changes.'
             . ' Add your monthly budget to see the daily budget that lands on it.';
     } else {
         $gap = abs($f['spend']['mid'] - $budget);
@@ -191,8 +195,12 @@ template_top('Pacing');
             $over > 0.95 => 'It goes over in almost every run.',
             default => $percent($over) . ' chance of going over.',
         };
-        $lead = 'If nothing changes, 8 times in 10 the month ends between ' . $range
-            . ' against ' . $money($budget) . '. ' . $chance;
+        $lead = 'If nothing changes, about 8 times in 10 the month ends between ' . $range
+            . ' against ' . ($assumed ? 'last month\'s spend of ' : '') . $money($budget) . '. ' . $chance
+            . ($assumed ? ' No budget was entered, so last month\'s spend stands in for one: enter yours above.' : '');
+        if ($assumed) {
+            $headline = str_replace('budget.', 'last month\'s spend.', $headline);
+        }
     }
     $flagged = static fn (string $flag): bool => $plan !== null && in_array($flag, $plan['flags'], true);
     $platformLabel = $e($report['platform']['label']);
@@ -219,14 +227,22 @@ template_top('Pacing');
             <tbody>
                 <tr>
                     <th scope="row">Spend</th>
-                    <td class="num"><?php echo $money($report['so_far']['spend']); ?></td>
+                    <td class="num"><?php echo $money($report['so_far']['spend_expected']);
+                        if (abs($report['so_far']['spend_expected'] - $report['so_far']['spend']) >= 0.01) { ?>
+                            <div class="form-text"><?php echo $money($report['so_far']['spend']); ?> recorded; spend
+                                data is complete through <?php echo $e($report['so_far']['spend_complete_through']); ?></div>
+                        <?php } ?></td>
                     <td class="num"><?php echo $money($f['spend']['mid']); ?></td>
                     <td class="num"><?php
                         echo $money($f['spend']['low']); ?> &ndash; <?php echo $money($f['spend']['high']); ?></td>
                 </tr>
                 <tr>
                     <th scope="row">Conversions</th>
-                    <td class="num"><?php echo $count($report['so_far']['conversions']); ?></td>
+                    <td class="num"><?php echo $count($report['so_far']['conversions_expected']);
+                        if ($report['so_far']['conversions_to_come'] >= 0.5) { ?>
+                            <div class="form-text"><?php echo $count($report['so_far']['conversions']); ?> in,
+                                about <?php echo $count($report['so_far']['conversions_to_come']); ?> still to come</div>
+                        <?php } ?></td>
                     <td class="num"><?php echo $count($f['conversions']['mid']); ?></td>
                     <td class="num"><?php
                         echo $count($f['conversions']['low']); ?> &ndash; <?php
@@ -453,9 +469,10 @@ template_top('Pacing');
         <?php foreach ($report['notes'] as $note) { ?>
             <?php echo $e($note); ?>
         <?php } ?>
-        The range comes from 2,000 simulated rest-of-months at your recent pace, trend, weekday pattern and
-        day-to-day spread. Conversions that arrive days after the click are not in it, nor are budget changes
-        made this month.
+        The range comes from 2,000 simulated rest-of-months at your recent level, trend, weekday pattern and
+        day-to-day spread, and covers the month end about 8 times in 10. Sales still to come on recent clicks,
+        from your usual delay between click and sale, count in the conversions and the cost per sale.
+        Budget changes made this month are not in it.
     </p>
 <?php } ?>
 
