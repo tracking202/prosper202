@@ -451,6 +451,97 @@ final class ClickDeletionIntegrationTest extends TestCase
         ] : [], $sent);
     }
 
+    public static function pendingRetractionCases(): iterable
+    {
+        yield 'keep a matching retry' => [true, 1, 1];
+        yield 'cancel an unannounced replacement retraction' => [false, 2, 2];
+    }
+
+    /** @dataProvider pendingRetractionCases */
+    public function testClickDeletionReconcilesLiveRetractions(bool $matchingRetry, int $cancellations, int $newRetractions): void
+    {
+        self::click(100, 7);
+        $original = (int) self::record(100, 'original')['convId'];
+        $independent = (int) self::record(100, 'independent')['convId'];
+        $replacement = $matchingRetry ? null : (int) self::record(100, 'replacement')['convId'];
+        self::fixture("UPDATE 202_conversion_logs SET source='goal' WHERE conv_id IN ($original," . ($replacement ?? $original) . ')');
+        self::fixture('INSERT IGNORE INTO 202_ppc_accounts SET ppc_account_id=88110,user_id=1');
+        self::fixture("INSERT IGNORE INTO 202_ppc_account_pixels SET pixel_id=88110,ppc_account_id=88110,
+            pixel_type_id=4,pixel_code='https://network.test/reached?tx=[[transactionid]]'");
+        $conn = new Connection(self::$db);
+        $clock = time() + 300;
+        $calls = [];
+        $failOriginal = $matchingRetry;
+        $failRetraction = $matchingRetry;
+        $worker = new NotificationOutbox($conn, static function () use (&$clock): int {
+            return $clock;
+        }, static function (string $url) use (&$calls, &$failOriginal, &$failRetraction): bool {
+            $calls[] = $url;
+            if ($url === 'https://network.test/reached?tx=original' && $failOriginal) {
+                $failOriginal = false;
+                return false;
+            }
+            if ($url === 'https://network.test/update?kind=retraction&tx=original' && $failRetraction) {
+                $failRetraction = false;
+                return false;
+            }
+
+            return true;
+        });
+        (new CorrectionUrls($conn))->saveForAccount(1, 88110, [
+            88110 => 'https://network.test/update?kind=[[p202_notification]]&tx=[[transactionid]]',
+        ], $clock);
+        $conversions = ['original' => $original, 'independent' => $independent];
+        if ($replacement !== null) {
+            $conversions['replacement'] = $replacement;
+        }
+        foreach ($conversions as $tx => $id) {
+            self::fixture("INSERT INTO 202_notification_pending SET user_id=1,conv_id=$id,pixel_id=88110,
+                kind='reached',status='pending',url='https://network.test/reached?tx=$tx',next_attempt_at=$clock,created_at=$clock");
+        }
+
+        self::assertSame(1, $worker->sendDue(10, [$original])[$matchingRetry ? 'retrying' : 'sent']);
+        self::assertSame(1, $worker->sendDue(10, [$independent])['sent']);
+        if ($replacement !== null) {
+            $ledger = new MysqlConversionLedger($conn);
+            $ledger->clickTransaction(100, 1, function () use ($ledger, $worker, $original, $replacement): void {
+                $worker->onReplaced(1, $original, $replacement);
+                $ledger->supersedeGoalRow($original, $replacement, SupersededReason::REPLAY);
+            });
+        }
+        (new MysqlConversionRepository($conn))->softDelete($replacement ?? $original, 1);
+        $pendingId = self::n("SELECT notification_id FROM 202_notification_pending WHERE kind='retraction'");
+        if ($matchingRetry) {
+            $clock++;
+            self::assertSame(1, $worker->sendDue(10, [$original])['retrying']);
+        }
+        $retryDue = self::n("SELECT next_attempt_at FROM 202_notification_pending WHERE notification_id=$pendingId");
+
+        $preview = self::deletion()->preview(1, [100]);
+        self::assertSame($cancellations, $preview['totals']['postbacks_unsent_cancelled']);
+        self::assertSame($newRetractions, $preview['totals']['postbacks_may_have_been_sent']);
+        self::assertSame(1, self::deletion()->delete(1, [100])['clicks_deleted']);
+        self::assertSame(2, self::n("SELECT COUNT(*) FROM 202_notification_pending WHERE status='pending' AND kind='retraction'"));
+        self::assertSame(1, self::n("SELECT COUNT(*) FROM 202_notification_pending WHERE conv_id=$original AND kind='retraction'"));
+        if ($matchingRetry) {
+            self::assertSame(1, self::n("SELECT attempts FROM 202_notification_pending WHERE notification_id=$pendingId AND status='pending'"));
+            self::assertSame($retryDue, self::n("SELECT next_attempt_at FROM 202_notification_pending WHERE notification_id=$pendingId"));
+        } else {
+            self::assertSame(1, self::n("SELECT COUNT(*) FROM 202_notification_pending WHERE notification_id=$pendingId AND status='cancelled'"));
+        }
+        $calls = [];
+        self::assertSame($matchingRetry ? 1 : 2, $worker->sendDue(10)['sent']);
+        self::assertSame($matchingRetry ? ['https://network.test/update?kind=retraction&tx=independent'] : [
+            'https://network.test/update?kind=retraction&tx=original',
+            'https://network.test/update?kind=retraction&tx=independent',
+        ], $calls);
+        $clock = max($clock + 1, $retryDue + 1);
+        $calls = [];
+        self::assertSame($matchingRetry ? 1 : 0, $worker->sendDue(10)['sent']);
+        self::assertSame($matchingRetry ? ['https://network.test/update?kind=retraction&tx=original'] : [], $calls);
+        self::assertSame(0, $worker->sendDue(10)['sent']);
+    }
+
     public static function overtakingRetryCases(): iterable
     {
         yield 'retry after correction' => ['none', 'sent', 'original'];

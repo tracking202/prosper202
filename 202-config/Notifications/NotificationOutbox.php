@@ -331,6 +331,8 @@ final class NotificationOutbox implements OutcomeNotificationSink
             );
             $announcements = [];
             $standing = [];
+            $liveRetractions = [];
+            $liveIds = [];
             foreach ($rows as $row) {
                 $kind = (string) $row['kind'];
                 $status = (string) $row['status'];
@@ -338,7 +340,13 @@ final class NotificationOutbox implements OutcomeNotificationSink
                 $destination = (int) $row['destination'];
                 $key = $pixel . ':' . $destination;
                 if ($kind === self::KIND_RETRACTION) {
-                    if ($status !== 'cancelled') {
+                    if ($status === 'pending') {
+                        $id = (int) $row['notification_id'];
+                        $convId = (int) $row['conv_id'];
+                        $liveIds[] = $id;
+                        $first = $liveRetractions[$key][$convId] ?? $id;
+                        $liveRetractions[$key][$convId] = min($id, $first);
+                    } elseif ($status !== 'cancelled') {
                         $standing[$key][] = $row;
                     }
                     continue;
@@ -354,19 +362,34 @@ final class NotificationOutbox implements OutcomeNotificationSink
                     $announcements[$key][] = $row;
                 }
             }
+            $keep = [];
             foreach ($announcements as $key => $atDestination) {
                 // Keep one retraction for this outcome and destination. A
                 // later retry may have reopened it, even on an older row.
                 foreach ($atDestination as $announcement) {
+                    $convId = (int) $announcement['conv_id'];
+                    $matching = $liveRetractions[$key][$convId] ?? null;
                     foreach ($standing[$key] ?? [] as $retraction) {
+                        if ($matching !== null && $retraction['status'] === 'suppressed') {
+                            continue;
+                        }
                         if (self::coversAnnouncement($retraction, $announcement)) {
                             continue 2;
                         }
                     }
-                    $retractions[] = [
-                        (int) $announcement['conv_id'], (int) $announcement['pixel_id'], (int) $announcement['destination'],
-                    ];
+                    if ($matching !== null) {
+                        // A live retry for this conversion can still deliver
+                        // its existing retraction at its scheduled time.
+                        $keep[$matching] = true;
+                    } else {
+                        $retractions[] = [$convId, (int) $announcement['pixel_id'], (int) $announcement['destination']];
+                    }
                     break;
+                }
+            }
+            foreach ($liveIds as $id) {
+                if (!isset($keep[$id])) {
+                    $pending[] = $id;
                 }
             }
         }
@@ -411,17 +434,14 @@ final class NotificationOutbox implements OutcomeNotificationSink
             return $announcedAt !== null && $retractedAt > $announcedAt
                 && !in_array($announcement['status'], ['pending', 'failed'], true);
         }
-        if ((int) $retraction['attempts'] > 0 || !in_array($retraction['status'], ['pending', 'suppressed'], true)) {
+        if ($retraction['status'] !== 'suppressed'
+            || (int) $retraction['conv_id'] !== (int) $announcement['conv_id']) {
             return false;
         }
-        // A queued or suppressed retraction is an existing decision. For the
-        // same transaction it can still stand unless a known retry followed it.
-        $recordedAt = (int) $retraction['created_at'];
-
-        return ($announcedAt !== null && $recordedAt > $announcedAt)
-            || ((int) $retraction['conv_id'] === (int) $announcement['conv_id']
-                && (int) $retraction['notification_id'] > (int) $announcement['notification_id']
-                && ($announcedAt === null || $recordedAt >= $announcedAt));
+        // A suppressed retraction records a decision for this conversion
+        // unless a known retry of its announcement followed it.
+        return (int) $retraction['notification_id'] > (int) $announcement['notification_id']
+            && ($announcedAt === null || (int) $retraction['created_at'] >= $announcedAt);
     }
 
     /** @param array<int, int> $parents */
