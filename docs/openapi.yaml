@@ -13097,12 +13097,12 @@ paths:
         test's is) and the days left, read from Maxx's daily stats. Maxx moves
         traffic toward the variants that are winning, so there is no sample
         ratio check and no z-test, and the days left come from the slowest
-        variant still in the running at its own visitors a day. Only rows
-        Maxx recorded under the experiment as it is now, on the days after
-        its variants, goal or attribution window last changed, are counted
-        (counted_after); when Maxx does not say when that was, every day is
-        counted and warnings holds edits_unknown. A role without campaign
-        data gets the counts as null and `masked: true`.
+        variant still in the running at its own visitors a day. Where Maxx
+        supplies setup and finality flags, final rows from the current setup
+        count toward comparisons. Explicitly unknown setup rows can appear in
+        descriptive totals once final. Older responses use the last change
+        date and version when available. A role without campaign data gets
+        the counts as null and `masked: true`.
       operationId: getMaxxExperimentResults
       parameters:
         - {name: days, in: query, required: false, schema: {type: integer, minimum: 1, maximum: 180, default: 180}, description: "Days of stats to read"}
@@ -13123,10 +13123,10 @@ paths:
                       name: {type: string, nullable: true}
                       status: {type: string, nullable: true}
                       window_days: {type: integer}
-                      counted_after: {type: string, nullable: true, format: date, description: "The UTC day of the last change; only later days count. Null when Maxx did not say"}
+                      counted_after: {type: string, nullable: true, format: date, description: "The UTC day of the last change, or null when Maxx did not say"}
                       results_version: {type: integer, nullable: true}
                       days_counted: {type: integer}
-                      days_left_out: {type: integer, description: "Days in the window with rows only from before the last change"}
+                      days_left_out: {type: integer, description: "Days in the window with rows only from an earlier setup"}
                       sections:
                         type: array
                         items:
@@ -13150,7 +13150,7 @@ paths:
                             problems: {type: array, items: {type: string}}
                       warnings:
                         type: array
-                        items: {type: string, enum: [edits_unknown, variants_not_in_config, conversions_from_before_change]}
+                        items: {type: string, enum: [edits_unknown, variants_not_in_config, conversions_from_before_change, days_still_collecting]}
                   masked: {type: boolean, description: "Present and true when the role has no access to campaign data"}
         "403":
           $ref: "#/components/responses/Forbidden"

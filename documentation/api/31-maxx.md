@@ -81,16 +81,19 @@ because Maxx moves traffic toward the variants that are winning:
   whole UTC days counted, a day without its rows counting as a day without
   visitors. A variant still short of visitors that had none in those days
   leaves the days left null.
-- Only rows Maxx recorded under its variants, goal and attribution window
-  as they are now, on the days after the day they last changed, are
-  counted (`counted_after`, `days_left_out`). When
-  Maxx's answer does not say when that was, every day is counted and
-  `warnings` holds `edits_unknown`.
+- When Maxx supplies setup and finality flags, only final rows from its
+  current setup count toward the comparison. `days_left_out` counts days
+  with rows only from an earlier setup. Older answers use the date and
+  version of the last change when available (`counted_after`).
+- When the start of the current setup is unknown, `warnings` holds
+  `edits_unknown`. Explicitly unknown setup rows contribute descriptive
+  totals once final. Legacy responses without setup flags retain their
+  fallback comparison.
 
-A conversion is counted on the day it arrives, so for the length of the
-attribution window after a change a day can hold conversions of visitors
-from before it (`conversions_from_before_change`), and the last days hold
-fewer conversions than they will. A section whose variants cannot be
+When older traffic can still convert under the previous attribution window,
+`warnings` includes `conversions_from_before_change`. Recent rows waiting
+for more conversions are excluded and produce `days_still_collecting`.
+A section whose variants cannot be
 compared (one variant, more than 10, one with no visitors since the
 change, or one with more conversions than visitors) answers
 `analysis: null` and says why in `problems`; rows for a variant the

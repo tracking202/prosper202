@@ -42,6 +42,9 @@ final class MaxxController
 {
     public const UPSTREAM = 'maxx';
 
+    /** Maxx's longest attribution window, used when its prior setting is unavailable. */
+    private const MAX_RESULTS_SETTLE_HOURS = 720;
+
     /** Maxx's site keys (p202_…) and experiment keys (exp_…), as path segments. */
     public const SITE_KEY = '/^[a-z0-9]{2,8}_[A-Za-z0-9]{8,64}$/';
     public const EXPERIMENT_KEY = '/^exp_[A-Za-z0-9]{8,64}$/';
@@ -502,13 +505,10 @@ final class MaxxController
     /**
      * results() from the two answers it reads, at $now.
      *
-     * A day's row counts the experiment as it is now when its date (UTC) is
-     * after the day of the last change and Maxx wrote it under that change's
-     * version or later: the change's own day mixes both. When Maxx does not
-     * say when that was, every day counts and the answer warns. The days
-     * run are whole and part days from the first counted one; each
-     * variant's traffic now is its average over the last 7 whole UTC days
-     * counted, a day without its rows being a day it had no visitors.
+     * Maxx identifies rows from the current setup and which have finished
+     * collecting sales. Older answers use the last change date and version
+     * when known, and warn when they are unknown. The traffic estimate uses
+     * the last 7 whole UTC days that can be counted.
      *
      * @param array<string, mixed> $experiment Maxx's /config experiment
      * @param array<string, mixed> $stats Maxx's /stats answer
@@ -564,31 +564,51 @@ final class MaxxController
             $since = ['version' => $stats['results_version'], 'day' => $at->format('Y-m-d'), 'at' => $at->getTimestamp()];
         }
 
+        $completeThrough = $stats['complete_through'] ?? null;
+        if ($completeThrough !== null && !self::resultsDay($completeThrough)) {
+            throw $bad('stats whose complete_through day cannot be read');
+        }
         $warnings = [];
         $counts = [];
         $byDate = [];
         $counted = [];
         $leftOut = [];
+        $collecting = [];
         $unknown = [];
+        $unknownSetup = [];
+        $hasFinality = $completeThrough !== null;
         foreach ($rows as $row) {
             $date = is_array($row) ? ($row['date'] ?? null) : null;
+            $current = $row['current_setup'] ?? null;
             $readable = is_array($row)
-                && is_string($date) && preg_match('/^(\d{4})-(\d{2})-(\d{2})$/D', $date, $m) === 1 && checkdate((int) $m[2], (int) $m[3], (int) $m[1])
+                && self::resultsDay($date)
                 && is_string($row['section_key'] ?? null) && is_string($row['variant_key'] ?? null)
                 && is_int($row['assignments'] ?? null) && $row['assignments'] >= 0
                 && is_int($row['conversions'] ?? null) && $row['conversions'] >= 0
-                && (!$known || is_int($row['config_version'] ?? null));
+                && ($current === null || is_bool($current))
+                && (!array_key_exists('final', $row) || is_bool($row['final']))
+                && (!$known || $current !== null || is_int($row['config_version'] ?? null));
             if (!$readable) {
-                throw $bad('a stats row it cannot read (date, section_key, variant_key, assignments, conversions' . ($known ? ', config_version' : '') . ')');
+                throw $bad('a stats row whose date, variant, counts or setup and settlement fields cannot be read');
             }
-            if ($since !== null && ($date <= $since['day'] || (int) $row['config_version'] < (int) $since['version'])) {
+            $hasFinality = $hasFinality || array_key_exists('final', $row);
+            $isCurrent = $current ?? ($since === null
+                || ($date > $since['day'] && (int) $row['config_version'] >= (int) $since['version']));
+            if (!$isCurrent) {
                 $leftOut[$date] = true;
+                continue;
+            }
+            if (($row['final'] ?? true) === false) {
+                $collecting[$date] = true;
                 continue;
             }
             [$sk, $vk] = [$row['section_key'], $row['variant_key']];
             if (!in_array($vk, $layout[$sk] ?? [], true)) {
                 $unknown[$sk . "\n" . $vk] = true;
                 continue;
+            }
+            if (!$known && $current === null && array_key_exists('current_setup', $row)) {
+                $unknownSetup[$sk] = true;
             }
             $counts[$sk][$vk]['visitors'] = ($counts[$sk][$vk]['visitors'] ?? 0) + $row['assignments'];
             $counts[$sk][$vk]['conversions'] = ($counts[$sk][$vk]['conversions'] ?? 0) + $row['conversions'];
@@ -602,26 +622,36 @@ final class MaxxController
             $warnings[] = 'variants_not_in_config';
         }
         $window = $experiment['attribution_window_hours'] ?? null;
+        if (array_key_exists('results_settle_hours', $stats)) {
+            // Maxx uses its maximum window when the previous setup's window was not saved.
+            $window = $stats['results_settle_hours'] ?? self::MAX_RESULTS_SETTLE_HOURS;
+            if (!is_int($window) || $window < 0 || $window > self::MAX_RESULTS_SETTLE_HOURS) {
+                throw $bad('stats whose results_settle_hours cannot be read');
+            }
+        }
         if ($since !== null && is_int($window) && $now - $since['at'] < $window * 3600) {
-            // A conversion counts on the day it arrives: visitors who saw the
-            // variants before the change still convert inside the window.
             $warnings[] = 'conversions_from_before_change';
         }
-
-        // The days run, from the first counted day's midnight (UTC); the
-        // traffic now, from the whole days of the last 7 since then, less
-        // any whose rows were all left out for the edge's older version.
-        $utc = new \DateTimeZone('UTC');
-        $firstDay = null;
-        if ($counted !== []) {
-            $firstDay = min(array_keys($counted));
+        if ($collecting !== []) {
+            $warnings[] = 'days_still_collecting';
         }
-        $ran = $firstDay === null ? null : ($now - \DateTimeImmutable::createFromFormat('!Y-m-d', $firstDay, $utc)->getTimestamp()) / 86400;
+
+        // A partial or unconfirmed day contributes neither observations nor time toward a call.
+        $firstDay = $counted === [] ? null : min(array_keys($counted));
+        $ranUntil = $now;
+        if ($hasFinality && $firstDay !== null) {
+            $lastCounted = max(array_keys($counted));
+            $completeThrough ??= $lastCounted;
+            $ranUntil = min($now, strtotime(max($lastCounted, $completeThrough) . ' 00:00:00 UTC') + 86400);
+        }
+        $ran = $firstDay === null ? null : ($ranUntil - strtotime($firstDay . ' 00:00:00 UTC')) / 86400;
         $today = gmdate('Y-m-d', $now);
         $recent = [];
         for ($back = 7; $back >= 1; $back--) {
             $d = gmdate('Y-m-d', $now - $back * 86400);
-            if ($firstDay !== null && $d >= $firstDay && $d < $today && (isset($counted[$d]) || !isset($leftOut[$d]))) {
+            $complete = isset($counted[$d]) || (!isset($leftOut[$d]) && !isset($collecting[$d])
+                && ($completeThrough === null || $d <= $completeThrough));
+            if ($firstDay !== null && $d >= $firstDay && $d < $today && $complete) {
                 $recent[] = $d;
             }
         }
@@ -641,13 +671,15 @@ final class MaxxController
                     $rates[] = $sum / count($recent);
                 }
             }
-            $result = SplitTestAnalysis::analyze($versions, [
-                'confidence' => $settings['confidence'],
-                'mde' => $settings['mde'],
-                'adaptive' => true,
-                'days' => $ran !== null && $ran > 0 ? $ran : null,
-                'visitors_per_day_each' => $rates,
-            ]);
+            $result = isset($unknownSetup[$sectionKey])
+                ? ['problems' => ['Maxx did not report the start of the current setup.']]
+                : SplitTestAnalysis::analyze($versions, [
+                    'confidence' => $settings['confidence'],
+                    'mde' => $settings['mde'],
+                    'adaptive' => true,
+                    'days' => $ran !== null && $ran > 0 ? $ran : null,
+                    'visitors_per_day_each' => $rates,
+                ]);
             $out[] = [
                 'section_key' => $sectionKey,
                 'versions' => array_map(static fn (array $v): array => [
@@ -669,10 +701,16 @@ final class MaxxController
             'counted_after' => $since === null ? null : $since['day'],
             'results_version' => $since === null ? null : $since['version'],
             'days_counted' => count($counted),
-            'days_left_out' => count(array_diff_key($leftOut, $counted)),
+            'days_left_out' => count(array_diff_key($leftOut, $counted, $collecting)),
             'sections' => $out,
             'warnings' => $warnings,
         ];
+    }
+
+    private static function resultsDay(mixed $date): bool
+    {
+        return is_string($date) && preg_match('/^(\d{4})-(\d{2})-(\d{2})$/D', $date, $parts) === 1
+            && checkdate((int) $parts[2], (int) $parts[3], (int) $parts[1]);
     }
 
     /** insights (segment discovery) and live (today's edge counters). */

@@ -529,6 +529,90 @@ final class MaxxControllerTest extends TestCase
         self::assertNotContains('conversions_from_before_change', $later['warnings']);
     }
 
+    public function testResultsUseOnlyFinalRowsOfTheCurrentSetup(): void
+    {
+        $stats = self::statsOf([
+            ['2026-12-04', 'old', 50, 10, 9],
+            ['2026-12-04', 'new', 200, 50, 9],
+            ['2026-12-05', 'old', 200, 50, 9],
+            ['2026-12-05', 'new', 50, 5, 9],
+            ['2026-12-06', 'old', 70, 0, 9],
+            ['2026-12-06', 'new', 160, 0, 9],
+        ], 9, '2026-12-03T20:00:00Z') + [
+            'complete_through' => '2026-12-05',
+            'results_settle_hours' => 168,
+        ];
+        // The arrival-dated rows have the new version but can still include sales from earlier visits.
+        $current = ['visit_dated' => true, 'final' => true, 'current_setup' => true];
+        $earlier = ['visit_dated' => false, 'final' => true, 'current_setup' => false];
+        $collecting = ['visit_dated' => true, 'final' => false, 'current_setup' => true];
+        foreach ([$current, $current, $earlier, $earlier, $collecting, $collecting] as $i => $state) {
+            $stats['rows'][$i] += $state;
+        }
+        $data = MaxxController::resultsOf(
+            self::EXP,
+            self::experimentConfig()['experiment'],
+            $stats,
+            self::SETTINGS,
+            30,
+            gmmktime(12, 0, 0, 12, 8, 2026)
+        );
+        $section = $data['sections'][0];
+        self::assertSame(1, $data['days_counted']);
+        self::assertSame(1, $data['days_left_out']);
+        self::assertSame([50, 200], array_column($section['versions'], 'visitors'));
+        self::assertSame([10, 50], array_column($section['versions'], 'conversions'));
+        self::assertSame(250.0, $section['analysis']['plan']['visitors_per_day']);
+        self::assertSame(2.0, $section['analysis']['plan']['days_run']);
+        self::assertContains('conversions_from_before_change', $data['warnings']);
+        self::assertContains('days_still_collecting', $data['warnings']);
+    }
+
+    public function testExplicitCurrentSetupAllowsFinalRowsFromTheCreationDay(): void
+    {
+        $stats = self::statsOf([
+            ['2026-12-03', 'old', 120, 10, 9],
+            ['2026-12-03', 'new', 300, 20, 9],
+        ], 9, '2026-12-03T20:00:00Z') + ['results_settle_hours' => 0];
+        $stats['rows'][0] += ['current_setup' => true, 'final' => true];
+        $stats['rows'][1] += ['current_setup' => true, 'final' => true];
+        $data = MaxxController::resultsOf(
+            self::EXP,
+            self::experimentConfig()['experiment'],
+            $stats,
+            self::SETTINGS,
+            30,
+            gmmktime(12, 0, 0, 12, 4, 2026)
+        );
+        self::assertSame(1, $data['days_counted']);
+        self::assertSame([120, 300], array_column($data['sections'][0]['versions'], 'visitors'));
+        self::assertNotContains('conversions_from_before_change', $data['warnings']);
+    }
+
+    public function testExplicitUnknownSetupGivesFinalCountsWithoutComparingThem(): void
+    {
+        $stats = self::statsOf([
+            ['2026-12-03', 'old', 120, 10, 9],
+            ['2026-12-03', 'new', 300, 20, 9],
+            ['2026-12-04', 'old', 90, 3, 9],
+        ], null, null);
+        $stats['rows'][0] += ['current_setup' => null, 'final' => true];
+        $stats['rows'][1] += ['current_setup' => null, 'final' => true];
+        $stats['rows'][2] += ['current_setup' => null, 'final' => false];
+        $data = MaxxController::resultsOf(
+            self::EXP,
+            self::experimentConfig()['experiment'],
+            $stats,
+            self::SETTINGS,
+            30,
+            gmmktime(12, 0, 0, 12, 5, 2026)
+        );
+        self::assertSame([120, 300], array_column($data['sections'][0]['versions'], 'visitors'));
+        self::assertNull($data['sections'][0]['analysis']);
+        self::assertContains('edits_unknown', $data['warnings']);
+        self::assertContains('days_still_collecting', $data['warnings']);
+    }
+
     public function testAVariantWithNoVisitorsSinceTheChangeIsAProblemNotAnAnswer(): void
     {
         $rows = [['2026-12-05', 'old', 500, 25, 4]];
@@ -590,8 +674,10 @@ final class MaxxControllerTest extends TestCase
         yield 'a change time in another form' => [$config, ['results_changed_at' => '2026-12-01 20:00:00'] + $stats];
         yield 'a change time missing' => [$config, ['results_changed_at' => null] + $stats];
         yield 'a version as text' => [$config, ['results_version' => '4'] + $stats];
+        yield 'a date outside the calendar' => [$config, ['complete_through' => '2026-02-30'] + $stats];
+        yield 'a negative settlement window' => [$config, ['results_settle_hours' => -1] + $stats];
         $row = $stats['rows'][0];
-        foreach (['assignments' => '500', 'conversions' => -1, 'section_key' => null, 'date' => '2026-02-30', 'config_version' => null, 'variant_key' => 3] as $field => $value) {
+        foreach (['assignments' => '500', 'conversions' => -1, 'section_key' => null, 'date' => '2026-02-30', 'config_version' => null, 'variant_key' => 3, 'final' => null, 'current_setup' => 'false'] as $field => $value) {
             yield 'a row with ' . $field . ' ' . var_export($value, true) => [$config, ['rows' => [[$field => $value] + $row]] + $stats];
         }
         yield 'a row with assignments -1' => [$config, ['rows' => [['assignments' => -1] + $row]] + $stats];
