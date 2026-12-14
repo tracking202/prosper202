@@ -327,7 +327,7 @@ final class MaxxControllerTest extends TestCase
         self::assertSame('2026-03-01', $answer['measured']['first_day'], 'the empty day and the removed variant do not start it');
         self::assertSame(10, $answer['measured']['days']);
         self::assertEqualsWithDelta(70 / 1950, $answer['measured']['baseline_rate'], 1e-12);
-        self::assertEqualsWithDelta((6 * 200 + 150) / 7, $answer['measured']['visitors_per_day'], 1e-9, 'a week or more: the last 7 days');
+        self::assertEqualsWithDelta(200.0, $answer['measured']['visitors_per_day'], 1e-9, 'a week or more: the 7 whole days before today, not today\'s count so far');
         self::assertSame(['baseline' => 'measured', 'visitors_per_day' => 'measured'], $answer['source']);
         self::assertSame('2026-03-01', $answer['plan']['start']);
         self::assertSame(2, $answer['plan']['variants']);
@@ -370,11 +370,55 @@ final class MaxxControllerTest extends TestCase
         $answer = $this->controller(self::config($draft, 'sections_draft'), self::ok(['rows' => []]))
             ->testPlan(self::EXP, ['baseline' => '3.2', 'visitors_per_day' => '4000'], '2026-03-10')['data'];
         self::assertSame(['baseline' => 'given', 'visitors_per_day' => 'given'], $answer['source']);
+        self::assertSame('fixed', $answer['plan']['settings']['rule'], 'Maxx calls with its own rule, not the split test results\'');
         self::assertSame('hero', $answer['test']['section']);
         self::assertSame('2026-03-10', $answer['plan']['start'], 'no stats yet: it starts today');
         self::assertNull($answer['measured']['first_day']);
         self::assertArrayNotHasKey('progress', $answer['plan'], 'nobody has seen it yet');
+
+        $oneSided = $this->controller(self::config($draft, 'sections_draft'), self::ok(['rows' => []]))
+            ->testPlan(self::EXP, ['baseline' => '3.2', 'visitors_per_day' => '4000', 'one_sided' => '1', 'correction' => 'none'], '2026-03-10')['data'];
+        self::assertSame(1, $oneSided['plan']['settings']['sides']);
+        self::assertLessThan($answer['plan']['visitors_needed_per_variant'], $oneSided['plan']['visitors_needed_per_variant']);
         self::assertEqualsWithDelta(0.032, $answer['plan']['baseline_rate'], 1e-12);
+    }
+
+    public function testTodayListedApartCountsTowardTheTotalsAndNotTheRate(): void
+    {
+        $section = [['key' => 'hero', 'variants' => [['key' => 'a', 'control' => true], ['key' => 'b']]]];
+        $rows = [];
+        // Nine whole days, 2026-03-01 to 03-09, 100 visitors a day to each
+        // variant, and today so far apart: 30 and 20.
+        for ($d = 1; $d <= 9; $d++) {
+            $rows[] = self::statsRow(sprintf('2026-03-%02d', $d), 'hero', 'a', 100, 2);
+            $rows[] = self::statsRow(sprintf('2026-03-%02d', $d), 'hero', 'b', 100, 3);
+        }
+        $todayRows = [self::statsRow('2026-03-10', 'hero', 'a', 30, 1), self::statsRow('2026-03-10', 'hero', 'b', 20, 0)];
+        $apart = $this->controller(self::config($section), self::ok(['rows' => $rows, 'today' => ['date' => '2026-03-10', 'partial' => true, 'rows' => $todayRows]]))
+            ->testPlan(self::EXP, [], '2026-03-10')['data'];
+        $listed = $this->controller(self::config($section), self::ok(['rows' => [...$rows, ...$todayRows]]))
+            ->testPlan(self::EXP, [], '2026-03-10')['data'];
+
+        self::assertEqualsWithDelta(200.0, $apart['measured']['visitors_per_day'], 1e-9, 'a week of whole days before today, today left out');
+        self::assertSame([930, 920], array_column($apart['versions'], 'visitors'), "today's visitors are in the totals");
+        self::assertSame([19, 27], array_column($apart['versions'], 'conversions'));
+        self::assertSame(10, $apart['measured']['days']);
+        self::assertSame($apart, $listed, 'today read the same whether listed apart or among the rows');
+    }
+
+    public function testBeforeAWeekTheRateIsOverItsWholeDays(): void
+    {
+        $section = [['key' => 'hero', 'variants' => [['key' => 'a'], ['key' => 'b']]]];
+        $rows = [self::statsRow('2026-03-07', 'hero', 'a', 120, 2), self::statsRow('2026-03-08', 'hero', 'b', 90, 1), self::statsRow('2026-03-09', 'hero', 'a', 90, 1)];
+        $answer = $this->controller(self::config($section), self::ok(['rows' => $rows, 'today' => ['date' => '2026-03-10', 'partial' => true, 'rows' => [self::statsRow('2026-03-10', 'hero', 'b', 5, 0)]]]))
+            ->testPlan(self::EXP, [], '2026-03-10')['data'];
+        self::assertEqualsWithDelta(100.0, $answer['measured']['visitors_per_day'], 1e-9, '300 visitors over the 3 whole days');
+        self::assertSame(4, $answer['measured']['days']);
+
+        $startedToday = $this->controller(self::config($section), self::ok(['rows' => [], 'today' => ['date' => '2026-03-10', 'partial' => true, 'rows' => [self::statsRow('2026-03-10', 'hero', 'a', 40, 1), self::statsRow('2026-03-10', 'hero', 'b', 35, 1)]]]))
+            ->testPlan(self::EXP, [], '2026-03-10')['data'];
+        self::assertEqualsWithDelta(75.0, $startedToday['measured']['visitors_per_day'], 1e-9, 'no whole day yet: today so far');
+        self::assertSame('2026-03-10', $startedToday['measured']['first_day']);
     }
 
     /** @return iterable<string, array{0: list<array{0: int, 1: string}>, 1: class-string<\Throwable>}> */
@@ -384,6 +428,9 @@ final class MaxxControllerTest extends TestCase
         yield 'a stats row with a count that is not a whole number' => [[self::config($section), self::ok(['rows' => [self::statsRow('2026-03-09', 'hero', 'a', 10, 1), ['date' => '2026-03-09', 'section_key' => 'hero', 'variant_key' => 'b', 'assignments' => '10', 'conversions' => 1]]])], UpstreamUnavailableException::class];
         yield 'a stats row with no date' => [[self::config($section), self::ok(['rows' => [['section_key' => 'hero', 'variant_key' => 'a', 'assignments' => 10, 'conversions' => 1]]])], UpstreamUnavailableException::class];
         yield 'stats with no rows list' => [[self::config($section), self::ok(['days' => 180])], UpstreamUnavailableException::class];
+        yield 'a today that is not an object' => [[self::config($section), self::ok(['rows' => [], 'today' => 'none'])], UpstreamUnavailableException::class];
+        yield 'a today with no rows list' => [[self::config($section), self::ok(['rows' => [], 'today' => ['date' => '2026-03-10', 'partial' => true]])], UpstreamUnavailableException::class];
+        yield 'a today row with a count that is not a whole number' => [[self::config($section), self::ok(['rows' => [], 'today' => ['rows' => [['date' => '2026-03-10', 'section_key' => 'hero', 'variant_key' => 'a', 'assignments' => 1.5, 'conversions' => 0]]]])], UpstreamUnavailableException::class];
         yield 'a section with no variants list' => [[self::config([['key' => 'hero']])], UpstreamUnavailableException::class];
         yield 'a section with one variant' => [[self::config([['key' => 'hero', 'variants' => [['key' => 'a']]]])], ConflictException::class];
         yield 'an experiment with no sections' => [[self::config([])], ConflictException::class];

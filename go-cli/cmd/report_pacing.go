@@ -33,8 +33,10 @@ var reportPacingCmd = &cobra.Command{
 	Use:   "pacing",
 	Short: "Month-end spend at today's pace, and the daily budget that meets a monthly budget or target cost per sale",
 	Long: "Forecasts this month's spend, conversions and cost per sale from the account's own days\n" +
-		"(the last 63 days through yesterday, in the account's timezone), with a range that holds\n" +
-		"8 times in 10. With --budget it gives the chance the month passes it, and the average daily\n" +
+		"(the last 63 days through yesterday, in the account's timezone), with its 10th to 90th\n" +
+		"percentile range (about 8 months in 10 land in it). Sales still to come on recent clicks count\n" +
+		"in the conversions and the cost per sale, and days the spend data has not finished importing\n" +
+		"are forecast rather than read. With --budget it gives the chance the month passes it, and the average daily\n" +
 		"budget for the days left (today included) that lands on it; with --target-cpa as well, the\n" +
 		"daily spend that keeps the month at that cost per sale, which sets the daily budget where it\n" +
 		"binds first. --platform applies that ad platform's budget rules (how far a day may run over,\n" +
@@ -198,6 +200,15 @@ func formatPacingMoney(n float64, currency string) string {
 	return s + " " + currency
 }
 
+// plain: a money figure as a flag takes it, 2 decimals and no currency.
+func (a pacingAnswer) plain(keys ...string) string {
+	n, ok := a.num(keys...)
+	if !ok {
+		return "-"
+	}
+	return strconv.FormatFloat(n, 'f', 2, 64)
+}
+
 func (a pacingAnswer) count(keys ...string) string {
 	n, ok := a.num(keys...)
 	if !ok {
@@ -224,15 +235,24 @@ func (a pacingAnswer) flagged(name string) bool {
 	return false
 }
 
-// figureRows: the month so far, where it ends if nothing changes, and the range that holds 8 times in 10.
+// soFar names the month-so-far figure the server expects (spend with unfinished days at their expected
+// spend, sales with those still to come), falling back to the recorded one from a server that has none.
+func (a pacingAnswer) soFar(expected, recorded string) []string {
+	if a.at("so_far", expected) != nil {
+		return []string{"so_far", expected}
+	}
+	return []string{"so_far", recorded}
+}
+
+// figureRows: the month so far, where it ends if nothing changes, and its 10th to 90th percentile range.
 func (a pacingAnswer) figureRows() []map[string]interface{} {
 	if tracked, _ := a.at("tracked").(bool); !tracked {
 		return []map[string]interface{}{}
 	}
 	rows := []map[string]interface{}{
-		{"figure": "Spend", "so_far": a.money("so_far", "spend"), "month_end": a.money("forecast", "spend", "mid"),
+		{"figure": "Spend", "so_far": a.money(a.soFar("spend_expected", "spend")...), "month_end": a.money("forecast", "spend", "mid"),
 			"range": a.money("forecast", "spend", "low") + " to " + a.money("forecast", "spend", "high")},
-		{"figure": "Conversions", "so_far": a.count("so_far", "conversions"), "month_end": a.count("forecast", "conversions", "mid"),
+		{"figure": "Conversions", "so_far": a.count(a.soFar("conversions_expected", "conversions")...), "month_end": a.count("forecast", "conversions", "mid"),
 			"range": a.count("forecast", "conversions", "low") + " to " + a.count("forecast", "conversions", "high")},
 		{"figure": "Cost per sale", "so_far": a.money("so_far", "cpa"), "month_end": a.money("forecast", "cpa"), "range": ""},
 	}
@@ -273,6 +293,13 @@ func (a pacingAnswer) lines(schedule bool) []string {
 		done, _ := a.num("month", "days_done")
 		left, _ := a.num("month", "days_left")
 		out = append(out, fmt.Sprintf("%s: %s read through yesterday, %s left with today, in %s.", month, pacingDays(done), pacingDays(left), a.str("timezone")))
+		if toCome, ok := a.num("so_far", "conversions_to_come"); ok && toCome >= 0.5 {
+			out = append(out, fmt.Sprintf("Conversions so far: %s in, about %s still to come on this month's clicks.", a.count("so_far", "conversions"), a.count("so_far", "conversions_to_come")))
+		}
+		if usable, _ := a.at("last_month", "usable").(bool); usable && a.at("budget") == nil {
+			out = append(out, fmt.Sprintf("No --budget given. Last month (%s) spent %s: `--budget %s` plans against that.",
+				a.str("last_month", "month"), a.money("last_month", "spend"), a.plain("last_month", "spend")))
+		}
 		switch a.str("verdict") {
 		case "over":
 			out = append(out, fmt.Sprintf("At this pace the month spends about %s, over the %s budget (%s chance).", a.money("forecast", "spend", "mid"), a.money("budget"), a.percent("forecast", "chance_over_budget")))
@@ -310,7 +337,7 @@ func (a pacingAnswer) planLines() []string {
 		if remaining, ok := a.num("plan", "remaining"); ok && remaining < -0.005 {
 			over = ", " + formatPacingMoney(-remaining, a.str("currency")) + " over"
 		}
-		out = append(out, fmt.Sprintf("The budget is already spent: %s of %s%s. Pause or cut to the minimum for the days left, or agree the overage now.", a.money("so_far", "spend"), a.money("budget"), over))
+		out = append(out, fmt.Sprintf("The budget is already spent: %s of %s%s. Pause or cut to the minimum for the days left, or agree the overage now.", a.money(a.soFar("spend_expected", "spend")...), a.money("budget"), over))
 	case "target":
 		out = append(out, fmt.Sprintf("Set the average daily budget to %s: that keeps the month at the %s cost per sale. The full budget's pace would be %s a day.", a.money("plan", "daily_budget"), a.money("target_cpa"), a.money("plan", "even_pace")))
 	default:

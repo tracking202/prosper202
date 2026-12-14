@@ -304,6 +304,32 @@ func TestReportGeoExportPrintsTheLists(t *testing.T) {
 	}
 }
 
+// Figures pooled over several traffic source accounts come with no lists, and the reason is said instead.
+func TestReportGeoSaysWhyNoListsWereGiven(t *testing.T) {
+	why := "These figures pool the cost of 2 traffic source accounts, so a list pasted into one would carry the others' results: filter to one traffic source account for its lists."
+	body := strings.Replace(geoBody, `"exports":{"google_ads":"Location\tBid adjustment\nUnited States\t+25%","microsoft_ads":"Location\tBid Adjustment\nUnited States\t25",
+  "exclusions":"United Kingdom","budget_moves":null}`, `"exports":{"google_ads":null,"microsoft_ads":null,"exclusions":null,"budget_moves":null},"exports_withheld_because":"`+why+`"`, 1)
+	if body == geoBody {
+		t.Fatal("the fixture's exports were not replaced")
+	}
+	geoServer(t, true, geoAnswers(body))
+	stdout, stderr, err := executeCommand("report", "geo", "--export", "all")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stdout != "" || !strings.Contains(stderr, "No lists: "+why) {
+		t.Errorf("export: stdout %q, stderr %q", stdout, stderr)
+	}
+	geoServer(t, true, geoAnswers(body))
+	_, stderr, err = executeCommand("report", "geo", "--table")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(stderr, "No lists to paste: "+why) || strings.Contains(stderr, "add --export") {
+		t.Errorf("table note: %q", stderr)
+	}
+}
+
 // An account with nothing to judge lists its locations and says why under the table.
 func TestReportGeoNotJudgedSaysWhy(t *testing.T) {
 	body := `{"data":[{"id":1,"location":"Canada","class":null,"total_cost":10,"total_leads":0}],"level":"country","available_levels":["country"],

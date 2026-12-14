@@ -288,7 +288,9 @@ if ($fieldErrors === [] && $report !== null && $rangeDays < FatigueModel::WINDOW
                     if ($cross === null) {
                         $over = '&ndash;';
                     } elseif ($cross['in_days'] === 0) {
-                        $over = 'Already';
+                        $over = ($cross['surely'] ?? false) ? 'Already'
+                            : '<span title="Its cost per sale now is past the target, but its last 7 days\' sales'
+                                . ' could bring it under">Maybe already</span>';
                     } elseif ($cross['in_days'] === null) {
                         $over = 'Not within 90 days';
                     } else {
