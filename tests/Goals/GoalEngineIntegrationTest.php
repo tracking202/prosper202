@@ -377,11 +377,23 @@ final class GoalEngineIntegrationTest extends TestCase
         $hooks = new \Prosper202\Ltv\MysqlWebhookRepository($this->conn);
         $id = $hooks->create(1, 'https://8.8.8.8/v1/test', ['*'])['webhookId'];
         try {
-            $cases = [[0, true], [null, true], [-10, true], [12, false], [12, true], [0.000001, true], [0.00001, true]];
+            $cases = [[0, true], [null, true], [-10, true], [12, false], [12, true], [0.000001, true], [0.00001, true], [12, true]];
             foreach ($cases as $i => [$amount, $trusted]) {
                 $this->click(100 + $i, 7);
                 $event = $this->event('payment-' . $i, 'purchase', self::T + 1, [], $amount, $trusted, 'order-' . $i);
-                $this->ingest(100 + $i, [$event]);
+                if (!$trusted || $i === 7) {
+                    // A conversion pixel may set revenue but cannot confirm payment.
+                    $this->ingest(100 + $i, [$event]);
+                } else {
+                    $controller = new \Api\V3\Controllers\EventsController(self::$db, 1, fn() => $this->clock);
+                    $payload = ['click_id' => 100 + $i, 'events' => [[
+                        'event_id' => $event->eventId, 'name' => 'purchase', 'occurred_at' => self::T + 1,
+                        'revenue' => $amount, 'transaction_id' => $event->transactionId,
+                    ]]];
+                    $controller->create($payload);
+                    $controller->create($payload);
+                }
+                self::assertTrue($this->ingest(100 + $i, [$this->event('earlier', 'visit', self::T)])['replayed']);
                 self::assertSame('2.50000', $this->clickState(100 + $i)['payout']);
             }
             $deliveries = self::$db->query("SELECT payload FROM 202_ltv_webhook_deliveries WHERE webhook_id = $id ORDER BY delivery_id");
@@ -394,7 +406,7 @@ final class GoalEngineIntegrationTest extends TestCase
             }
             self::assertSame([
                 'order-0' => false, 'order-1' => false, 'order-2' => false, 'order-3' => false, 'order-4' => true,
-                'order-5' => false, 'order-6' => true,
+                'order-5' => false, 'order-6' => true, 'order-7' => false,
             ], $orders);
         } finally {
             $hooks->delete(1, $id);
