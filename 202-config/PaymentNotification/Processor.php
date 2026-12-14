@@ -852,8 +852,11 @@ final class Processor
             ? $this->remainingCredit($reversalId, $owner, $stored['sale'], true)
             : $stored['sale']);
         $stated = $n->amount !== null ? min(abs(Amount::toUnits($n->amount)), $cap) : $cap;
+        $matches = $stored['requested'] === null
+            ? $stated === $stored['reversed']
+            : self::refundAmountAtSale($n, $stored['sale']) === $stored['requested'];
         $by = self::units($stored['reversed']);
-        if ($another || $stated !== $stored['reversed']) {
+        if ($another || !$matches) {
             $states = '; this ' . $n->event . ($another ? ' is another notification than that reversal\'s and' : '')
                 . ' states ' . ($n->amount ?? 'its full amount, ' . self::units($stored['sale']));
             if ($stored['deleted']) {
@@ -987,7 +990,7 @@ final class Processor
             return null;
         }
 
-        $stated = $n->amount === null ? $stored['sale'] : min(abs(Amount::toUnits($n->amount)), $stored['sale']);
+        $stated = self::refundAmountAtSale($n, $stored['sale']);
         if ($stored['requested'] !== null) {
             $matches = $stated === $stored['requested'];
         } else {
@@ -999,6 +1002,12 @@ final class Processor
         }
 
         return $matches ? null : 'replacement:' . $fingerprint . ':' . $stated;
+    }
+
+    /** Normalize the requested refund against the sale, before applying available credit. */
+    private static function refundAmountAtSale(Notification $notification, int $sale): int
+    {
+        return $notification->amount === null ? $sale : min(abs(Amount::toUnits($notification->amount)), $sale);
     }
 
     /**

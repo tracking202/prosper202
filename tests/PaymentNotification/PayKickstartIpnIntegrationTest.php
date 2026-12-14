@@ -379,8 +379,14 @@ final class PayKickstartIpnIntegrationTest extends TestCase
         self::assertOutcome(OutcomeKind::DUPLICATE, 200, $this->post($later, self::KEY_1));
         $reversal = (int) self::conversionIds()[1];
         self::conversionRepository()->softDelete($reversal, self::ACCOUNT);
-        self::assertOutcome(OutcomeKind::DUPLICATE, 200, $this->post($later, self::KEY_1));
-        self::assertCount(3, self::conversions());
+        foreach (['35', ''] as $changed) {
+            $conflict = $this->post(['amount' => $changed] + $later, self::KEY_1);
+            self::assertOutcome(OutcomeKind::CONFLICT, 409, $conflict);
+            self::assertStringContainsString('20 of its 47 is still credited', $conflict->message);
+        }
+        self::assertOutcome(OutcomeKind::DUPLICATE, 200, $this->post(['amount' => '30.00'] + $later, self::KEY_1));
+        self::assertSame(['47.00000', '-20.00000', '-27.00000'], array_column(self::conversions(), 'click_payout'));
+        self::assertSame(['0', '1', '0'], array_column(self::conversions(), 'deleted'));
     }
 
     public function testCappedRefundRetryDoesNotRebookADeletedRefund(): void
