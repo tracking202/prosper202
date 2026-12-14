@@ -45,7 +45,11 @@ func newMCPInstallFixture(t *testing.T) *mcpInstallFixture {
 		}
 	}))
 	t.Cleanup(srv.Close)
-	f := &mcpInstallFixture{home: t.TempDir(), servers: map[string]map[string][]string{"claude": {}, "codex": {}}, fail: map[string]bool{}}
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &mcpInstallFixture{home: home, servers: map[string]map[string][]string{"claude": {}, "codex": {}}, fail: map[string]bool{}}
 	setTestHome(t, f.home)
 	writeTestConfigWithProfiles(t, f.home, "main", map[string]map[string]interface{}{
 		"main":     {"url": srv.URL, "api_key": "key-main-0001"},
@@ -65,9 +69,12 @@ func newMCPInstallFixture(t *testing.T) *mcpInstallFixture {
 	}
 
 	oldRun, oldLook, oldGOOS, oldNow, oldEnv := mcpInstallRun, mcpInstallLookPath, mcpInstallGOOS, mcpInstallNow, mcpInstallGetenv
+	oldExecutable := mcpUninstallExecutable
 	t.Cleanup(func() {
 		mcpInstallRun, mcpInstallLookPath, mcpInstallGOOS, mcpInstallNow, mcpInstallGetenv = oldRun, oldLook, oldGOOS, oldNow, oldEnv
+		mcpUninstallExecutable = oldExecutable
 	})
+	mcpUninstallExecutable = func() (string, error) { return f.command, nil }
 	mcpInstallGetenv = func(key string) string {
 		if key == "XDG_CONFIG_HOME" {
 			return f.xdg
@@ -377,6 +384,117 @@ func TestMCPInstallFollowsALinkedConfigFile(t *testing.T) {
 	}
 }
 
+func TestMCPInstallUndoNamesTheChangedConfig(t *testing.T) {
+	fixture := newMCPInstallFixture(t)
+	path := filepath.Join(fixture.home, "cursor's other settings.json")
+	result, err := fixture.install(t, "--client", "cursor", "--name", "another", "--config", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	quoted := "'" + strings.ReplaceAll(resolved, "'", `'\''`) + "'"
+	if got := result["undo"]; got != "p202 mcp uninstall --client cursor --name another --config "+quoted {
+		t.Errorf("undo = %q, want a command targeting %s", got, quoted)
+	}
+	if _, err := os.Stat(filepath.Join(fixture.home, ".cursor", "mcp.json")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("the default config was changed")
+	}
+}
+
+func TestMCPInstallPreservesADanglingLink(t *testing.T) {
+	fixture := newMCPInstallFixture(t)
+	path := filepath.Join(fixture.home, ".cursor", "mcp.json")
+	target := filepath.Join(fixture.home, "missing.json")
+	if err := os.Symlink(target, path); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fixture.install(t, "--client", "cursor"); err == nil {
+		t.Fatal("install unexpectedly accepted a dangling config link")
+	}
+	if got, err := os.Readlink(path); err != nil || got != target {
+		t.Fatalf("link changed: %q, %v", got, err)
+	}
+}
+
+func TestMCPConfigRejectsAnOutdatedSnapshot(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "mcp.json")
+	if err := os.WriteFile(path, []byte(`{"mcpServers":{}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	first, err := mcpReadConfig(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := mcpReadConfig(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first.servers["first"] = json.RawMessage(`{"command":"/first","args":[]}`)
+	firstBackup, err := first.write()
+	if err != nil {
+		t.Fatal(err)
+	}
+	other.servers["other"] = json.RawMessage(`{"command":"/other","args":[]}`)
+	if _, err := other.write(); err == nil || !strings.Contains(err.Error(), "changed while") {
+		t.Fatalf("writing an outdated snapshot: %v", err)
+	}
+	fresh, err := mcpReadConfig(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fresh.servers["other"] = other.servers["other"]
+	secondBackup, err := fresh.write()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(readMCPServers(t, path)) != 2 || firstBackup == secondBackup {
+		t.Fatal("retry lost a registration or reused a backup")
+	}
+	if len(readMCPServers(t, firstBackup)) != 0 || len(readMCPServers(t, secondBackup)) != 1 {
+		t.Fatal("backups do not preserve both previous config versions")
+	}
+}
+
+func TestMCPConfigPreservesBothFilesWhenItsLinkChanges(t *testing.T) {
+	dir := t.TempDir()
+	before := []byte(`{"mcpServers":{}}`)
+	first := filepath.Join(dir, "first.json")
+	second := filepath.Join(dir, "second.json")
+	link := filepath.Join(dir, "settings.json")
+	for _, path := range []string{first, second} {
+		if err := os.WriteFile(path, before, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(first, link); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	file, err := mcpReadConfig(link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file.servers["new"] = json.RawMessage(`{"command":"/p202","args":[]}`)
+	newLink := filepath.Join(dir, "new-settings-link")
+	if err := os.Symlink(second, newLink); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(newLink, link); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := file.write(); err == nil || !strings.Contains(err.Error(), "changed which config file") {
+		t.Fatalf("updating through a changed link: %v", err)
+	}
+	for _, path := range []string{first, second} {
+		data, err := os.ReadFile(path)
+		if err != nil || string(data) != string(before) {
+			t.Fatalf("config %s should be unchanged", path)
+		}
+	}
+}
+
 func TestMCPInstallPinsTheProfileInUse(t *testing.T) {
 	f := newMCPInstallFixture(t)
 	got, err := f.install(t, "--profile", "client-b", "--client", "cursor", "--name", "prosper202-b")
@@ -463,13 +581,13 @@ func TestMCPInstallClaudeCodeGoesThroughItsOwnCommand(t *testing.T) {
 		t.Fatalf("the same setup again: %v, %v; want no change", again, err)
 	}
 	_, err = f.install(t, "--client", "claude-code", "--access", "full")
-	if err == nil || !strings.Contains(err.Error(), "different server") || !strings.Contains(hintFor(err), "--force") {
+	if err == nil || !strings.Contains(err.Error(), "already has a server") || !strings.Contains(hintFor(err), "--name <other>") {
 		t.Fatalf("existing name: %v (hint %q)", err, hintFor(err))
 	}
-	if _, err := f.install(t, "--client", "claude-code", "--access", "full", "--force"); err != nil {
-		t.Fatal(err)
+	if _, err := f.install(t, "--client", "claude-code", "--access", "full", "--force"); err == nil || !strings.Contains(hintFor(err), "--name <other>") {
+		t.Fatalf("a forced replacement must preserve the native entry: %v", err)
 	}
-	if a := f.servers["claude"]["prosper202"]; !equalStrings(a, []string{f.command, "--profile=main", "mcp"}) {
+	if a := f.servers["claude"]["prosper202"]; !equalStrings(a, []string{f.command, "--profile=main", "--staged", "mcp"}) {
 		t.Errorf("after --force %q", a)
 	}
 	if _, _, err := executeCommand("mcp", "uninstall", "--client", "claude-code", "--json"); err != nil {
@@ -648,24 +766,108 @@ func TestMCPInstallClaudeCodeForceKeepsWhatItCannotReplace(t *testing.T) {
 	f := newMCPInstallFixture(t)
 	old := []string{"/usr/bin/someone-else", "serve"}
 	f.servers["claude"]["prosper202"] = old
-	f.fail["claude remove"] = true
-	if _, err := f.install(t, "--client", "claude-code", "--force"); err == nil || !strings.Contains(err.Error(), "left as it was") {
-		t.Fatalf("a remove that failed: %v", err)
+	if _, err := f.install(t, "--client", "claude-code", "--force"); err == nil || !strings.Contains(hintFor(err), "--name <other>") {
+		t.Fatalf("replacing a registration must fail with a new name as the alternative: %v", err)
 	}
 	for _, call := range f.calls {
-		if call[2] == "add" {
-			t.Errorf("ran %q after the remove failed", call)
+		if call[2] != "get" {
+			t.Errorf("ran %q while preserving an existing registration", call)
 		}
 	}
-	f.fail["claude remove"] = false
 	f.fail["claude add"] = true
-	_, err := f.install(t, "--client", "claude-code", "--force")
-	if err == nil || !strings.Contains(err.Error(), "has been removed") {
-		t.Fatalf("an add that failed after the remove: %v", err)
+	if _, err := f.install(t, "--client", "claude-code", "--name", "second"); err == nil || !strings.Contains(err.Error(), "failed") {
+		t.Fatalf("a failed add with another name must report failure: %v", err)
 	}
-	put := "claude mcp add --scope user prosper202 -- /usr/bin/someone-else serve"
-	if !strings.Contains(hintFor(err), put) {
-		t.Errorf("hint %q does not say how to put the server back (%s)", hintFor(err), put)
+	if got := f.servers["claude"]["prosper202"]; !equalStrings(got, old) {
+		t.Errorf("the original registration changed: %q", got)
+	}
+}
+
+func TestMCPUninstallVerifiesLocalExecutableAndArguments(t *testing.T) {
+	f := newMCPInstallFixture(t)
+	alias := filepath.Join(f.home, "p202-symlink")
+	if err := os.Symlink(f.command, alias); err != nil {
+		t.Fatal(err)
+	}
+	otherFolder := t.TempDir()
+	other := filepath.Join(otherFolder, "p202")
+	if err := os.WriteFile(other, []byte("fixture executable"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name    string
+		command string
+		args    []string
+		allowed bool
+	}{
+		{"local alias", alias, mcpServerArgs("main", "staged"), true},
+		{"different binary with the same name", other, mcpServerArgs("main", "staged"), false},
+		{"locally customized arguments", f.command, append(mcpServerArgs("main", "staged"), "--other-option"), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, client := range []string{"cursor", "codex", "claude-code"} {
+				path := filepath.Join(f.home, ".cursor", "mcp.json")
+				program := map[string]string{"codex": "codex", "claude-code": "claude"}[client]
+				if client == "cursor" {
+					data, _ := json.Marshal(map[string]any{"mcpServers": map[string]mcpServerEntry{"prosper202": {Command: tc.command, Args: tc.args}}})
+					if err := os.WriteFile(path, data, 0o600); err != nil {
+						t.Fatal(err)
+					}
+				} else {
+					f.servers[program]["prosper202"] = append([]string{tc.command}, tc.args...)
+				}
+				_, _, err := executeCommand("mcp", "uninstall", "--client", client, "--json")
+				if (err == nil) != tc.allowed {
+					t.Fatalf("%s: uninstall returned %v, want allowed=%v", client, err, tc.allowed)
+				}
+				present := false
+				if client == "cursor" {
+					_, present = readMCPServers(t, path)["prosper202"]
+				} else {
+					_, present = f.servers[program]["prosper202"]
+				}
+				if present == tc.allowed {
+					t.Fatalf("%s: registration presence %v after uninstall, want %v", client, present, !tc.allowed)
+				}
+			}
+		})
+	}
+}
+
+func TestMCPInstallAndUninstallKeepPreviousArgumentsPrivate(t *testing.T) {
+	f := newMCPInstallFixture(t)
+	path := filepath.Join(f.home, ".cursor", "mcp.json")
+	const privateValue = "fixture-private-argument"
+	before := `{"mcpServers":{"prosper202":{"command":"/other-app","args":["` + privateValue + `"]}}}`
+	for _, format := range []string{"--json", "--table"} {
+		for _, action := range []string{"install", "uninstall"} {
+			if err := os.WriteFile(path, []byte(before), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			f.servers["codex"]["prosper202"] = []string{"/other-app", privateValue}
+			for _, client := range []string{"cursor", "codex"} {
+				args := []string{"mcp", action, "--force", "--client", client, format}
+				if action == "install" {
+					args = append(args, "--command", f.command)
+				}
+				out, stderr, err := executeCommand(args...)
+				if err != nil || strings.Contains(out+stderr, privateValue) {
+					t.Errorf("%s %s %s must succeed without reporting the former arguments (err=%v)", client, action, format, err)
+				}
+			}
+		}
+	}
+}
+
+func TestMCPNativeFailuresKeepClientDiagnosticsPrivate(t *testing.T) {
+	f := newMCPInstallFixture(t)
+	const privateValue = "fixture-private-diagnostic"
+	mcpInstallRun = func(string, ...string) ([]byte, []byte, error) {
+		return []byte(privateValue), []byte(privateValue), errors.New(privateValue)
+	}
+	_, err := f.install(t, "--client", "codex")
+	if err == nil || strings.Contains(err.Error()+hintFor(err), privateValue) {
+		t.Fatal("expected an actionable error without the native client diagnostics")
 	}
 }
 
