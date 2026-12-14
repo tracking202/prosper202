@@ -10,6 +10,7 @@ use Prosper202\Database\Connection;
 use Prosper202\Destinations\DestinationEventId;
 use Prosper202\Destinations\MinorUnits;
 use Prosper202\Destinations\OpenAiAdsDestination;
+use Prosper202\Destinations\OpenAiStrategy\StrategySettings;
 use Prosper202\Notifications\PostbackResult;
 use Prosper202\Notifications\PostbackSender;
 
@@ -412,9 +413,13 @@ final class TrafficSourcePixels
             return null;
         }
         $campaignId = is_numeric($tokens[self::EVENT_CAMPAIGN] ?? null) ? (int) $tokens[self::EVENT_CAMPAIGN] : 0;
-        $settings = self::chatGptAdsDestination($conn, $ppcAccountId, $pixelId, $campaignId);
+        $oppref = is_string($tokens['oppref'] ?? null) ? trim($tokens['oppref']) : '';
         $convTime = $tokens[self::EVENT_CONVERSION_TIME] ?? null;
-        $event = OpenAiAdsDestination::pixelEvent($settings, $campaignId, is_int($convTime) ? $convTime : null);
+        $settings = self::chatGptAdsDestination($conn, $ppcAccountId, $oppref, $pixelId, $campaignId, is_int($convTime) ? $convTime : null);
+        if ($settings === null) {
+            return null;
+        }
+        $event = OpenAiAdsDestination::pixelEvent($settings, $campaignId, null);
         if ($event === null) {
             return null;
         }
@@ -423,7 +428,6 @@ final class TrafficSourcePixels
         if ($type === 'custom') {
             $query['custom_event_name'] = (string) ($event['custom_event_name'] ?? '');
         }
-        $oppref = is_string($tokens['oppref'] ?? null) ? trim($tokens['oppref']) : '';
         if ($oppref !== '') {
             $query['oppref'] = $oppref;
         }
@@ -457,13 +461,17 @@ final class TrafficSourcePixels
     }
 
     /**
-     * The settings of the source's account's first enabled ChatGPT Ads
-     * destination for $pixelId that takes conversions of $campaignId; [] when
-     * there is none. A row whose settings are not JSON is skipped, logged.
+     * The settings whose event type the browser's image for $pixelId and
+     * $campaignId carries: the source's account's first enabled ChatGPT Ads
+     * destination for them whose scope takes this click, else the first of
+     * them at all; [] when there is none. Null when a destination whose scope
+     * takes the click has its strategy in force at $convTime: that sale is
+     * the queue's alone to report, whichever destination comes first. A row
+     * whose settings are not JSON is skipped, logged.
      *
-     * @return array<string, mixed>
+     * @return array<string, mixed>|null
      */
-    private static function chatGptAdsDestination(Connection $conn, int $ppcAccountId, string $pixelId, int $campaignId): array
+    private static function chatGptAdsDestination(Connection $conn, int $ppcAccountId, string $oppref, string $pixelId, int $campaignId, ?int $convTime): ?array
     {
         // Strategy changes must be visible before the browser can emit an event.
         $stmt = $conn->prepareWrite(
@@ -474,6 +482,8 @@ final class TrafficSourcePixels
               ORDER BY d.destination_id'
         );
         $conn->bind($stmt, 'is', [$ppcAccountId, OpenAiAdsDestination::TYPE]);
+        $first = null;
+        $firstInScope = null;
         foreach ($conn->fetchAll($stmt) as $row) {
             $settings = json_decode((string) ($row['settings'] ?? ''), true);
             if (!is_array($settings)) {
@@ -484,12 +494,20 @@ final class TrafficSourcePixels
             if (($settings['pixel_id'] ?? null) !== $pixelId || !is_array($campaigns)) {
                 continue;
             }
-            if ($campaigns === [] || in_array($campaignId, array_map('intval', $campaigns), true)) {
-                return $settings;
+            if ($campaigns !== [] && !in_array($campaignId, array_map('intval', $campaigns), true)) {
+                continue;
             }
+            $first ??= $settings;
+            if (OpenAiAdsDestination::scopeRefusal($settings, $ppcAccountId, $oppref) !== null) {
+                continue;
+            }
+            if ($convTime !== null && StrategySettings::inForce($settings, $convTime) !== null) {
+                return null;
+            }
+            $firstInScope ??= $settings;
         }
 
-        return [];
+        return $firstInScope ?? $first ?? [];
     }
 
     /**

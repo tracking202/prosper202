@@ -190,6 +190,59 @@ final class OpenAiStrategyIntegrationTest extends TestCase
         self::assertStringContainsString('event=order_created&amp;event_id=MANAGED', (string) $this->pixel($managed, 101, 'MANAGED', '40.00'), 'the destination excludes the conversion campaign');
     }
 
+    /** @return array<string, ?string> the images for a managed sale from sources 70 and 71, and with and without an oppref */
+    private function sharedPixelImages(bool $managedFirst): array
+    {
+        self::fixture('DELETE FROM 202_ppc_accounts WHERE ppc_account_id = 71');
+        self::fixture("INSERT INTO 202_ppc_accounts SET ppc_account_id=71, user_id=1, ppc_network_id=1, ppc_account_name='Search', ppc_account_deleted=0");
+        $store = $this->store();
+        $create = function (array $scope, ?array $optimize) use ($store): void {
+            $id = (int) $store->create(1, OpenAiAdsDestination::TYPE, 'ChatGPT Ads', ['pixel_id' => 'px_4821', 'event_type' => 'order_created'] + $scope, ['conversions_api_key' => 'oai-capi-Key_0123456789abcdef'], time())['destination_id'];
+            if ($optimize !== null) {
+                $store->setStrategy(1, $id, $optimize, time() - 60);
+            }
+        };
+        $managed = [['scope' => 'source', 'ppc_account_id' => 70], ['enabled' => true, 'hold_days' => 3, 'others' => 'withhold']];
+        $plain = [['scope' => 'source', 'ppc_account_id' => 71], null];
+        foreach ($managedFirst ? [$managed, $plain] : [$plain, $managed] as [$scope, $optimize]) {
+            $create($scope, $optimize);
+        }
+        $convId = $this->sale(100, 'SHARED', '40.00', null);
+        $conn = new Connection(self::$db);
+        $tokens = TrafficSourcePixels::withConversionEventId($conn, ['payout' => '40.00'], 1, 100, $convId, 'SHARED');
+
+        return [
+            'from70' => TrafficSourcePixels::chatGptAdsEvent($conn, 70, 'px_4821', $tokens, 'USD'),
+            'from71' => TrafficSourcePixels::chatGptAdsEvent($conn, 71, 'px_4821', $tokens, 'USD'),
+        ];
+    }
+
+    /** @return array<string, array{bool}> */
+    public static function creationOrders(): array
+    {
+        return ['managed first' => [true], 'plain first' => [false]];
+    }
+
+    /** @dataProvider creationOrders */
+    public function testASharedPixelHoldsTheSaleOfTheSourceWhoseDestinationHasTheStrategy(bool $managedFirst): void
+    {
+        $images = $this->sharedPixelImages($managedFirst);
+        self::assertNull($images['from70'], 'the source with the strategy gets no browser goal');
+        self::assertStringContainsString('event=order_created&amp;event_id=SHARED', (string) $images['from71'], 'the source without one keeps its image');
+    }
+
+    public function testAnOpprefScopedStrategyHoldsOnlyClicksThatCarryAnOppref(): void
+    {
+        $store = $this->store();
+        $id = (int) $store->create(1, OpenAiAdsDestination::TYPE, 'ChatGPT Ads', ['pixel_id' => 'px_4821', 'scope' => 'oppref', 'event_type' => 'order_created'], ['conversions_api_key' => 'oai-capi-Key_0123456789abcdef'], time())['destination_id'];
+        $store->setStrategy(1, $id, ['enabled' => true, 'others' => 'withhold'], time() - 60);
+        $convId = $this->sale(100, 'OPP', '40.00', null);
+        $conn = new Connection(self::$db);
+        $tokens = TrafficSourcePixels::withConversionEventId($conn, ['payout' => '40.00'], 1, 100, $convId, 'OPP');
+        self::assertStringContainsString('event=order_created&amp;event_id=OPP', (string) TrafficSourcePixels::chatGptAdsEvent($conn, 70, 'px_4821', $tokens, 'USD'), 'the destination does not send a click without an oppref');
+        self::assertNull(TrafficSourcePixels::chatGptAdsEvent($conn, 70, 'px_4821', ['oppref' => 'opp-1'] + $tokens, 'USD'));
+    }
+
     public function testASaleInAnotherCurrencyIsNotComparedWithTheMinimums(): void
     {
         $store = $this->store();
