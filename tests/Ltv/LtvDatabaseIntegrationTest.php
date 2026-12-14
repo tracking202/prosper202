@@ -2692,6 +2692,74 @@ CHILD;
         self::assertNull($api->customerNextOffer($cid)['data']);
     }
 
+    public function testClickRetentionKeepsPreLedgerBuyerHistory(): void
+    {
+        [$api, $buyer, $policy] = $this->offerPoolFixture();
+        $customers = new MysqlCustomerRepository(self::$conn);
+        $nonLead = $customers->resolveOrCreateByAlias(1, 'custom', 'old-non-lead', [], null, time());
+        $unrelated = $customers->resolveOrCreateByAlias(1, 'custom', 'future-buyer', [], null, time());
+        $policy['pools'][0]['mode'] = 'automatic';
+        $policy['offers'] = [['campaign' => 8]];
+        $existingOrder = static function (int $click, int $customer, int $amount): void {
+            self::$db->query("INSERT INTO 202_conversion_logs SET user_id=1, campaign_id=8, click_id=$click,
+                payable=1, click_payout=$amount, source='postback', currency='USD',
+                superseded_reason='pre_ledger', conv_time=UNIX_TIMESTAMP()");
+            $conversion = self::$db->insert_id;
+            self::$db->query("INSERT INTO 202_revenue_events SET user_id=1, customer_id=$customer, event_type='purchase',
+                amount=$amount, currency='USD', source='import', conv_id=$conversion, click_id=$click,
+                occurred_at=UNIX_TIMESTAMP()");
+        };
+
+        // One click still has only the legacy cache, one has carried its
+        // value into the ledger, and a third was known to be a non-lead.
+        foreach ([3290, 3291, 3292] as $click) {
+            $this->insertClick($click, 50, 0, 8);
+        }
+        self::$db->query('UPDATE 202_clicks SET click_lead=1 WHERE click_id IN (3290,3291)');
+        $existingOrder(3290, $buyer, 40);
+        $existingOrder(3291, $buyer, 60);
+        $existingOrder(3292, $nonLead, 100);
+        $ledger = new \Prosper202\Conversion\Ledger\MysqlConversionLedger(self::$conn);
+        self::assertNotNull($ledger->clickTransaction(3291, 1, static fn () => $ledger->ensureManaged(3291, 1)));
+
+        $preview = static fn (int $customer): array => $api->previewOfferPools([
+            'customer_id' => $customer, 'policy' => $policy, 'pool' => 'studio',
+        ])['data']['decisions'][0];
+        $assertHistory = static function () use ($preview, $buyer, $unrelated, $nonLead): void {
+            self::assertStringStartsWith('Already owned', $preview($buyer)['excluded'][0]['reason'] ?? '');
+            $offer = $preview($unrelated)['offer'];
+            self::assertSame(8, $offer['campaign_id']);
+            self::assertSame(1, $offer['why']['buyers']);
+            self::assertSame(50.0, $offer['why']['estimated_profit']);
+            self::assertSame(8, $preview($nonLead)['offer']['campaign_id']);
+        };
+        $assertHistory();
+        self::assertNull($api->customerNextOffer($buyer)['data']);
+        self::assertSame(8, $api->customerNextOffer($nonLead)['data']['campaign_id']);
+
+        $retention = new \Prosper202\Click\ClickRetention(self::$conn);
+        self::assertSame(3, $retention->deleteClicks([3290, 3291, 3292])['202_clicks']);
+        self::assertSame(3, (int) $this->scalar('SELECT COUNT(*) FROM 202_revenue_events'));
+        $assertHistory();
+        self::assertNull($api->customerNextOffer($buyer)['data']);
+        self::assertSame(8, $api->customerNextOffer($nonLead)['data']['campaign_id']);
+
+        $api->saveOfferPools(['revision' => 0, 'policy' => $policy]);
+        $blocked = false;
+        try {
+            $api->recordNextOfferImpression($buyer, ['campaign_id' => 8, 'pool' => 'studio']);
+        } catch (\Api\V3\Exception\ValidationException) {
+            $blocked = true;
+        }
+        self::assertTrue($blocked);
+        self::assertSame(0, (int) $this->scalar('SELECT COUNT(*) FROM 202_offer_exposures'));
+
+        // Imports that outlived the click before the new retention run
+        // have no cache to consult, but still have purchase evidence.
+        $existingOrder(3293, $unrelated, 30);
+        self::assertNull($api->customerNextOffer($unrelated, ['pool' => 'studio'])['data']);
+    }
+
     public function testOfferPoolUpgradedBuyerKeepsOriginalOrderAndRefunds(): void
     {
         [$api, $cid, $policy] = $this->offerPoolFixture();
