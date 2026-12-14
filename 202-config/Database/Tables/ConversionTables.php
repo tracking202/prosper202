@@ -85,6 +85,7 @@ final class ConversionTables
             self::destinationDeliveries(),
             self::adConnections(),
             self::inboundLog(),
+            self::inboundLogPrune(),
             self::heldPaymentNotifications(),
             self::shopifyPendingRefunds(),
             self::shopifyRefundTransactions(),
@@ -458,6 +459,12 @@ final class ConversionTables
      * No row is an account made from 1.9.80 on that never had a token: it
      * reads as `token`, the DEFAULT; the 1.9.80 rung makes the table with a
      * row of `off` for every account already there.
+     * token_required_from: under `off`, when the token starts being required
+     * (the 1.9.81 rung sets it ahead for those accounts; NULL is no switch).
+     * mode_chosen_at: when the owner last chose the mode, which the rung
+     * leaves alone. switch_checked_at: when a passed switch was last looked
+     * at (held while postbacks still come without the token).
+     * switch_evidence_from: when prune coverage became available.
      */
     public static function postbackAuth(): SchemaDefinition
     {
@@ -466,6 +473,10 @@ final class ConversionTables
             "CREATE TABLE IF NOT EXISTS `" . TableRegistry::POSTBACK_AUTH . "` (
                 `user_id` mediumint(8) unsigned NOT NULL,
                 `auth_mode` varchar(8) CHARACTER SET ascii COLLATE ascii_bin NOT NULL DEFAULT 'token',
+                `token_required_from` int(10) unsigned DEFAULT NULL,
+                `mode_chosen_at` int(10) unsigned DEFAULT NULL,
+                `switch_checked_at` int(10) unsigned DEFAULT NULL,
+                `switch_evidence_from` int(10) unsigned DEFAULT NULL,
                 `token_sealed` varchar(255) CHARACTER SET ascii COLLATE ascii_bin DEFAULT NULL,
                 `token_created_at` int(10) unsigned DEFAULT NULL,
                 `previous_token_sealed` varchar(255) CHARACTER SET ascii COLLATE ascii_bin DEFAULT NULL,
@@ -648,6 +659,21 @@ final class ConversionTables
                 PRIMARY KEY (`inbound_id`),
                 KEY `user_recent` (`user_id`,`inbound_id`),
                 KEY `user_kind_recent` (`user_id`,`accepted`,`inbound_id`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
+        );
+    }
+
+    /** Latest receipt times omitted by retention or the minute cap in each account's log bucket. */
+    public static function inboundLogPrune(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::INBOUND_LOG_PRUNE,
+            "CREATE TABLE IF NOT EXISTS `" . TableRegistry::INBOUND_LOG_PRUNE . "` (
+                `user_id` mediumint(8) unsigned NOT NULL,
+                `accepted` tinyint(1) unsigned NOT NULL,
+                `removed_through` int(10) unsigned NOT NULL,
+                `capped_through` int(10) unsigned DEFAULT NULL,
+                PRIMARY KEY (`user_id`,`accepted`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
         );
     }
