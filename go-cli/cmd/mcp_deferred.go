@@ -126,8 +126,9 @@ var mcpDeferredToolSpecs = []mcpToolSpec{
 		Words: []string{"destinations", "conversions api", "server-side conversions", "ga4", "google ads", "chatgpt ads", "openai", "meta", "tiktok", "linkedin"}},
 	{Name: "destination_deliveries", Command: []string{"destination", "deliveries"}, Title: "A destination's delivery log", Kind: mcpRead, NotHosted: true,
 		Args: []mcpArg{idArg("id", "Destination id (from destination_list).", true)}, Omit: []string{"conv-id"},
-		Note:  destinationDeliveriesNote,
-		Words: []string{"delivery log", "failed conversions", "withheld conversions", "why a conversion did not reach the ad platform", "destinations"}},
+		Note: destinationDeliveriesNote,
+		Words: []string{"delivery log", "failed conversions", "withheld conversions", "why a conversion did not reach the ad platform", "destinations",
+			"are sales reaching facebook", "conversions sent to meta and google"}},
 	{Name: "destination_test", Command: []string{"destination", "test"}, Title: "Test a destination", Kind: mcpCreate, NotHosted: true, NotStaged: true, OpenWorld: true,
 		Args: []mcpArg{idArg("id", "Destination id (from destination_list).", true)},
 		// --real sends an event the platform saves and counts; the page asks before it, a tool call cannot.
@@ -197,7 +198,8 @@ var mcpDeferredToolSpecs = []mcpToolSpec{
 	{Name: "ltv_payback", Command: []string{"ltv", "payback"}, Title: "Payback months and LTV:CAC per traffic source", Kind: mcpRead,
 		Note: "Leave gross_margin_pct out to use the margin saved in the app; if the answer says none is saved, ask the business for it rather than guess. verdict: scale, keep, unsure (customers_to_settle says how many more would settle it) or cut; payback_low/high and ltv_cac_low/high are the likely range.",
 		Words: []string{"payback period", "cac payback", "ltv to cac", "ltv:cac", "ltv cac ratio", "customer acquisition cost payback",
-			"saas payback", "unit economics", "months to recover acquisition cost"}},
+			"saas payback", "unit economics", "months to recover acquisition cost",
+			"how long until a customer pays back what they cost", "earn back ad spend per customer"}},
 	{Name: "ad_spend_sync_status", Command: []string{"spend", "sync", "list"}, Title: "ChatGPT Ads spend sync status", Kind: mcpRead, NotHosted: true,
 		Words: []string{"spend sync", "is my spend sync working", "spend sync status", "last spend pull", "spend sync error", "chatgpt ads sync", "openai ads sync"}},
 	// Retention and lifetime value by cohort: GET /reports/cohort-curves, a reports read of counts and money that
@@ -205,7 +207,8 @@ var mcpDeferredToolSpecs = []mcpToolSpec{
 	{Name: "ltv_cohort_curves", Command: []string{"ltv", "curves"}, Title: "Retention and lifetime value by monthly cohort", Kind: mcpRead,
 		Note: "Months active and lifetime value come with a likely range; quote the range, not only the expected value. Lifetime value is revenue unless gross_margin_pct is given: ask for the margin rather than guess it.",
 		Words: []string{"cohort retention", "retention curve", "retention by cohort", "cohort analysis", "lifetime value by cohort",
-			"ltv curve", "customer churn curve", "are newer customers sticking", "36 month ltv", "ltv by traffic source"}},
+			"ltv curve", "customer churn curve", "are newer customers sticking", "36 month ltv", "ltv by traffic source",
+			"what is a customer worth over time", "customer lifetime value", "repeat purchase value"}},
 
 	// Setup › Check Links: links checked as an ad platform is handed them, and held to the account's trackers.
 	{Name: "tracker_check_links", Command: []string{"tracker", "check-links"}, Title: "Check tracking links before they go into an ad platform", Kind: mcpRead,
@@ -233,7 +236,7 @@ var mcpDeferredToolSpecs = []mcpToolSpec{
 	// Target bids from a campaign's lifetime value (Analyze › Target Bids), and the economics they read.
 	{Name: "report_bids", Command: []string{"report", "bids"}, Title: "Target bids from lifetime value", Kind: mcpRead, Omit: rareFilters, Required: []string{"aff-campaign-id"},
 		Note:  "inputs says where each figure came from (override, saved, measured, payout, default); give a figure to override it for this answer.",
-		Words: []string{"target bid", "target cpc", "how much can i bid", "max cpc from lifetime value", "target cpa", "payback period", "target roas", "bid calculator"}},
+		Words: []string{"target bid", "target cpc", "how much can i bid", "max cpc from lifetime value", "target cpa", "payback period", "target roas", "bid calculator", "what should i be bidding per click"}},
 	{Name: "campaign_economics_get", Command: []string{"campaign", "economics", "get"}, Title: "A campaign's unit economics", Kind: mcpRead,
 		Args:  []mcpArg{idArg("campaign_id", "Campaign id (from campaign_list).", true)},
 		Words: []string{"unit economics", "saved margin and churn", "campaign economics", "order value and churn"}},
@@ -362,7 +365,7 @@ var mcpDeferredToolSpecs = []mcpToolSpec{
 		Note: "Advance offset by listed until offset + listed >= matching or listed is zero. " +
 			"truncated means the scoring cap excluded rows. Totals and fixes cover all judged rows. " +
 			"fixes holds each platform's lists to paste (text), for the person to paste: nothing is changed on any platform.",
-		Words: []string{"wasted spend", "wasted ad spend", "losing money", "negative keywords", "exclusion list", "placement exclusions", "bid adjustments", "google ads", "meta ads", "tiktok ads", "microsoft ads", "how sure"}},
+		Words: []string{"wasted spend", "wasted ad spend", "losing money", "negative keywords", "exclusion list", "placement exclusions", "bid adjustments", "google ads", "meta ads", "tiktok ads", "microsoft ads", "how sure", "wasting money on ads"}},
 
 	// Analyze › Client Report: a window written up in sentences, from totals only.
 	{Name: "report_client", Command: []string{"report", "client"}, Title: "Client report for a date range", Kind: mcpRead,
@@ -393,12 +396,12 @@ var mcpDeferredToolSpecs = []mcpToolSpec{
 	// Analyze › Bot Clicks: each click scored for bot likelihood, with exclusions and a review request to send.
 	{Name: "report_bot_clicks", Command: []string{"report", "bot-clicks"}, Title: "Bot click scores, exclusions and a review request", Kind: mcpRead, Omit: append([]string{"print", "placements"}, rareFilters...),
 		Note:  "Each flagged address and placement with its likely and suspect clicks and likely_cost; exclusions holds the addresses and placements to block on the chosen platform, and request holds a review request as text for the person to send: nothing is sent or changed on any platform. Without ppc_account_id or ppc_network_id the figures cover every traffic source (the answer says all_traffic_sources is true): tell the user, or pass the platform's traffic source account.",
-		Words: []string{"bot clicks", "click fraud", "invalid clicks", "fake clicks", "bot traffic", "data centre traffic", "ip exclusions", "placement exclusions", "refund request", "invalid click refund", "google ads refund", "suspicious clicks"}},
+		Words: []string{"bot clicks", "click fraud", "invalid clicks", "fake clicks", "bot traffic", "data centre traffic", "ip exclusions", "placement exclusions", "refund request", "invalid click refund", "google ads refund", "suspicious clicks", "how many clicks are bots"}},
 	// Analyze › Platform Claims: what each ad platform claims beside the sales Prosper202 counted from its source.
 	{Name: "report_claims", Command: []string{"report", "claims"}, Title: "Ad platform claims against your own conversions", Kind: mcpRead, Omit: append([]string{"ppc-network-id"}, rareFilters...),
 		Required: []string{"claimed-conversions"},
 		Note:     "The claims are the figures the user reads in each ads manager; ids are ppc_network_list's. Nothing is read from any ad platform.",
-		Words:    []string{"platform over-claiming", "attribution reality check", "ad platforms claim more conversions", "meta claims more sales", "google ads conversions vs real", "double counted conversions", "view-through conversions", "platform reported revenue"}},
+		Words:    []string{"platform over-claiming", "attribution reality check", "ad platforms claim more conversions", "meta claims more sales", "google ads conversions vs real", "double counted conversions", "view-through conversions", "platform reported revenue", "facebook reports more sales than i count"}},
 	// Analyze › Hour by Day: each hour of each weekday judged against a target, with bids and schedules to paste.
 	{Name: "report_hour_by_day", Command: []string{"report", "hour-by-day"}, Title: "Hour-by-day results, bids and ad schedules", Kind: mcpRead, Omit: append([]string{"paste"}, rareFilters...),
 		Note:  "Each hour's chance_worse, verdict and bid_adjust (off: switch it off); paste holds the Google Ads, Microsoft Ads and Meta/TikTok schedules as text for the person to paste: nothing is changed on any platform.",

@@ -267,6 +267,9 @@ function RunHourlyCronJob()
         PruneAppRetention();
         PrunePurLinkExitOrder();
 
+        // Clicks' request headers past user 1's user_request_headers_days.
+        PruneRequestFlags();
+
         // The inbound log keeps each account's newest requests (InboundLog::KEEP_PER_ACCOUNT).
         PruneInboundLog();
 
@@ -337,6 +340,11 @@ function RunHourlyCronJob()
         // checked once a day; nothing is fetched while updates cannot be
         // verified here. After the hour is recorded: an outbound fetch.
         CheckSkillUpdates();
+        // The address lists AI assistants' operators publish, which a click
+        // naming an assistant is checked against: each a day after its last
+        // good fetch, an hour after a failed one. After the hour is recorded,
+        // as the fetches above are.
+        RefreshAssistantRanges();
 
         // The learning jobs, after the hour is recorded and last: each holds
         // an account's history in memory, and one that ended the process
@@ -393,6 +401,29 @@ function CheckSkillUpdates(): void
         }
     } catch (\Throwable $e) {
         error_log('Skill update check failed: ' . $e->getMessage());
+    }
+}
+
+/**
+ * The AI assistants' address lists (Prosper202\Click\AssistantRangeRefresh)
+ * that are due. A list that cannot be fetched is logged and recorded on its
+ * row, and the one fetched before is kept; only a database error lands in
+ * the catch.
+ */
+function RefreshAssistantRanges(): void
+{
+    try {
+        $refresh = new \Prosper202\Click\AssistantRangeRefresh(
+            new \Prosper202\Click\AssistantRangeStore(new \Prosper202\Database\Connection(getDatabaseConnection()))
+        );
+        $result = $refresh->runIfDue(time());
+        if ($result['fetched'] !== [] || $result['failed'] !== []) {
+            echo 'Assistant address lists: ' . count($result['fetched']) . ' refreshed, '
+                . count($result['failed']) . ' failed<br>';
+            flushOutput();
+        }
+    } catch (\Throwable $e) {
+        error_log('Assistant address list refresh failed: ' . $e->getMessage());
     }
 }
 
@@ -795,6 +826,29 @@ function PrunePurLinkExitOrder(): void
         error_log('PurLink exit retention: backlog remains; the next hourly run continues');
     } catch (\Throwable $error) {
         error_log('PurLink exit retention failed: ' . $error->getMessage());
+    }
+}
+
+/**
+ * Delete the request headers bot checks read (202_click_request_flags) once
+ * older than user 1's user_request_headers_days, ahead of their clicks
+ * (Prosper202\Click\RequestFlagsRetention). A backlog drains over the
+ * following hours; a failure is logged and the tier goes on.
+ */
+function PruneRequestFlags(): void
+{
+    try {
+        $conn = new \Prosper202\Database\Connection(getDatabaseConnection());
+        $retention = new \Prosper202\Click\RequestFlagsRetention($conn);
+        $report = $retention->run(time() + \Prosper202\Click\RequestFlagsRetention::RUN_SECONDS);
+        if ($report['rows'] > 0) {
+            echo ' Request headers: ' . (int) $report['rows'] . ' click(s)\' headers older than '
+                . date('Y-m-d', (int) $report['cutoff']) . ' deleted'
+                . ($report['complete'] ? '' : ', more next run') . '<br>';
+            flushOutput();
+        }
+    } catch (\Throwable $error) {
+        error_log('Request header retention failed: ' . $error->getMessage());
     }
 }
 
