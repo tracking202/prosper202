@@ -306,8 +306,12 @@ func mcpInstallProfile(skipCheck bool) (string, string, error) {
 	case errors.Is(err, errNoPrincipal):
 		return name, mcpShownAddress(p.URL) + " answers and accepts the key", nil
 	}
-	return "", "", withHint(fmt.Errorf("profile %q does not connect, so the app could not use it: %w", name, err),
-		"Fix the connection first (`p202 config test`), or pass --skip-check to write the setup anyway.")
+	return "", "", (&CLIError{
+		Category: api.ErrorCategory(err),
+		ExitCode: exitCodeForError(err),
+		Message:  fmt.Sprintf("profile %q could not connect to its Prosper202 install", name),
+		Cause:    err,
+	}).WithHint("Check the profile's address and API key, or pass --skip-check to write the setup anyway.")
 }
 
 // mcpShownAddress is the install's address without what a URL can carry
@@ -427,7 +431,10 @@ func mcpInstallByProgram(client mcpClient, server, command string, args []string
 		}
 		if mcpSameServer(found, command, args) {
 			result["changed"] = false
-			result["note"] = fmt.Sprintf("%s already starts this server as %q", client.name, server)
+			result["note"] = fmt.Sprintf("%s already has this registration as %q", client.name, server)
+			if found.unhealthy {
+				result["warning"] = "Claude Code reports that this registration is not connected. Check its MCP settings."
+			}
 			return nil
 		}
 		if client.addRefuses {
@@ -483,6 +490,7 @@ type mcpFound struct {
 	args    []string
 	// otherScope is a registration outside the scope add and remove address.
 	otherScope bool
+	unhealthy  bool
 }
 
 // mcpMissingServer recognizes a native client's explicit absence for the
@@ -709,7 +717,7 @@ func mcpEmptyJSON(v json.RawMessage) bool {
 func mcpReadClaudeGet(out []byte) mcpFound {
 	var command string
 	var args []string
-	var scoped, userScope, stdio, extra bool
+	var scoped, userScope, stdio, extra, unhealthy bool
 	lines := strings.Split(string(out), "\n")
 	for i, line := range lines {
 		line = strings.TrimSpace(line)
@@ -724,12 +732,15 @@ func mcpReadClaudeGet(out []byte) mcpFound {
 			userScope = strings.HasPrefix(line, "Scope: User config")
 		case strings.HasPrefix(line, "Type: "):
 			stdio = line == "Type: stdio"
-		case strings.HasPrefix(line, "Status: ") || strings.HasPrefix(line, "Issue: "):
+		case strings.HasPrefix(line, "Status: "):
+			unhealthy = unhealthy || line != "Status: ✓ Connected"
+		case strings.HasPrefix(line, "Issue: "):
+			unhealthy = true
 		default:
 			extra = true
 		}
 	}
-	return mcpFound{known: command != "" && userScope && stdio && !extra, command: command, args: args, otherScope: !scoped || !userScope}
+	return mcpFound{known: command != "" && userScope && stdio && !extra, command: command, args: args, otherScope: !scoped || !userScope, unhealthy: unhealthy}
 }
 
 // mcpMatchesLocalInstall checks the running p202's identity and an exact
@@ -818,14 +829,23 @@ type mcpConfigFile struct {
 
 func mcpLocateConfig(client mcpClient, given string) (string, error) {
 	if given != "" {
-		abs, err := filepath.Abs(given)
-		if err != nil {
-			return "", fmt.Errorf("resolving --config: %w", err)
+		// Keep the link and parent components for filesystem resolution and
+		// the recheck before writing. filepath.Abs would collapse them first.
+		if !filepath.IsAbs(given) {
+			wd, err := os.Getwd()
+			if err != nil {
+				return "", fmt.Errorf("resolving --config: %w", err)
+			}
+			if filepath.VolumeName(given) != "" || os.IsPathSeparator(given[0]) {
+				return "", validationError("--config must use an absolute path or a path relative to this directory")
+			}
+			given = wd + string(os.PathSeparator) + given
 		}
-		if _, err := os.Stat(filepath.Dir(abs)); err != nil {
+		dir, _ := filepath.Split(given)
+		if _, err := os.Stat(dir); err != nil {
 			return "", validationError("--config %q is in a folder that is not there", given)
 		}
-		return abs, nil
+		return given, nil
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -853,8 +873,9 @@ func mcpResolveConfigPath(path string) (string, error) {
 	}
 	if errors.Is(err, fs.ErrNotExist) {
 		if _, statErr := os.Lstat(path); errors.Is(statErr, fs.ErrNotExist) {
-			if dir, dirErr := filepath.EvalSymlinks(filepath.Dir(path)); dirErr == nil {
-				return filepath.Join(dir, filepath.Base(path)), nil
+			parent, file := filepath.Split(path)
+			if dir, dirErr := filepath.EvalSymlinks(parent); dirErr == nil {
+				return filepath.Join(dir, file), nil
 			}
 		}
 	}
@@ -1154,6 +1175,9 @@ func mcpInstallReport(cmd *cobra.Command, client mcpClient, result map[string]in
 		fmt.Fprintf(w, "%v; nothing was changed.\n", result["note"])
 	default:
 		fmt.Fprintf(w, "%s is set up to use Prosper202 with %s access.\n", client.name, access)
+	}
+	if warning, ok := result["warning"].(string); ok {
+		fmt.Fprintln(w, warning)
 	}
 	if result["replaced"] == true {
 		if dryRun {

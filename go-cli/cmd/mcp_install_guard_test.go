@@ -6,6 +6,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -342,10 +344,83 @@ func TestMCPClaudeHealthIssueDoesNotObscureOwnedRegistration(t *testing.T) {
 	f.got["claude prosper202"] = []byte("prosper202:\n  Scope: User config (available in all your projects)\n" +
 		"  Status: ✘ Failed to connect\n  Issue: CONNECTION_CLOSED: Connection closed\n" +
 		"  Type: stdio\n  Command: " + f.command + "\n  Args: " + strings.Join(args, " ") + "\n")
-	if got, err := f.install(t, "--client", "claude-code"); err != nil || got["changed"] != false {
-		t.Fatalf("health information obscured the existing registration: %v, %v", got, err)
+	if got, err := f.install(t, "--client", "claude-code"); err != nil || got["changed"] != false ||
+		!strings.Contains(fmt.Sprint(got["warning"]), "not connected") || strings.Contains(fmt.Sprint(got), "CONNECTION_CLOSED") {
+		t.Fatalf("health information should be separate from the existing registration: %v, %v", got, err)
 	}
 	if _, _, err := executeCommand("mcp", "uninstall", "--client", "claude-code"); err != nil || f.removeCalls() != 1 {
 		t.Fatalf("could not uninstall a registration with a failed health check: %v (%v)", err, f.calls)
+	}
+}
+
+func TestMCPInstallRedactsFailedProfileConnectionInTextAndJSON(t *testing.T) {
+	f := newMCPInstallFixture(t)
+	failedServer := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	failedServer.Close()
+	const username = "fixture-network-user"
+	const secret = "fixture-network-secret"
+	const query = "fixture-network-query"
+	target := strings.Replace(failedServer.URL, "://", "://"+username+":"+secret+"@", 1) + "?token=" + query
+	writeTestConfigWithProfiles(t, f.home, "main", map[string]map[string]interface{}{
+		"main": {"url": target, "api_key": "key-main-0001"},
+	})
+
+	for _, mode := range []string{"text", "json"} {
+		t.Run(mode, func(t *testing.T) {
+			args := []string{"mcp", "install", "--client", "cursor", "--command", f.command}
+			if mode == "json" {
+				args = append(args, "--json")
+			}
+			out, stderr, err := executeCommand(args...)
+			if err == nil || exitCodeForError(err) != ExitNetwork || !strings.Contains(err.Error(), "could not connect") {
+				t.Fatalf("expected safe network failure: %v", err)
+			}
+			envelope, jsonErr := json.Marshal(errorEnvelope(err))
+			if jsonErr != nil {
+				t.Fatal(jsonErr)
+			}
+			visible := out + stderr + err.Error() + string(envelope)
+			for _, value := range []string{username, secret, query} {
+				if strings.Contains(visible, value) {
+					t.Error("the failed connection exposed a saved URL detail")
+				}
+			}
+		})
+	}
+}
+
+func TestMCPInstallUsesTheFilesystemParentAfterASymlink(t *testing.T) {
+	f := newMCPInstallFixture(t)
+	root := filepath.Join(f.home, "configs")
+	intended := filepath.Join(root, "actual")
+	for _, dir := range []string{root, intended, filepath.Join(intended, "child")} {
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(filepath.Join(intended, "child"), filepath.Join(root, "link")); err != nil {
+		t.Fatal(err)
+	}
+	wrong := filepath.Join(root, "cursor.json")
+	original := []byte("{\"mcpServers\":{}}\n")
+	if err := os.WriteFile(wrong, original, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ambiguous := root + "/link/../cursor.json"
+	if _, err := f.install(t, "--client", "cursor", "--config", ambiguous); err != nil {
+		t.Fatal(err)
+	}
+	if got := readMCPServers(t, filepath.Join(intended, "cursor.json")); got["prosper202"] == nil {
+		t.Fatal("the actual parent did not receive the registration")
+	}
+	if _, _, err := executeCommand("mcp", "uninstall", "--client", "cursor", "--config", ambiguous); err != nil {
+		t.Fatal(err)
+	}
+	if got := readMCPServers(t, filepath.Join(intended, "cursor.json")); got["prosper202"] != nil {
+		t.Fatal("the intended registration was not removed")
+	}
+	raw, err := os.ReadFile(wrong)
+	if err != nil || string(raw) != string(original) {
+		t.Fatalf("the unrelated config changed: %v", err)
 	}
 }
