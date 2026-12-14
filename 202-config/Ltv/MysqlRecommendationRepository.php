@@ -382,7 +382,7 @@ final class MysqlRecommendationRepository
                 ON re.user_id = r.user_id AND re.customer_id = r.customer_id
              JOIN 202_conversion_logs cl
                 ON cl.conv_id = re.conv_id AND cl.user_id = re.user_id
-                AND cl.deleted = 0 AND cl.payable = 1 AND cl.superseded_by IS NULL AND cl.campaign_id = r.campaign_id
+                AND " . OfferSaleSql::original() . " AND cl.campaign_id = r.campaign_id
              SET r.converted_at = re.occurred_at
              WHERE r.user_id = ? AND r.converted_at IS NULL
                AND re.source IN ('conversion','import')
@@ -419,7 +419,7 @@ final class MysqlRecommendationRepository
                      SELECT re.customer_id, cl.campaign_id, MIN(re.occurred_at) AS first_at
                      FROM 202_revenue_events re
                      JOIN 202_conversion_logs cl ON cl.conv_id = re.conv_id AND cl.user_id = re.user_id
-                        AND cl.deleted = 0 AND cl.payable = 1 AND cl.superseded_by IS NULL
+                        AND " . OfferSaleSql::original() . "
                      WHERE re.user_id = ? AND re.source IN ('conversion','import')
                        AND re.event_type IN ('purchase','one_time') AND re.amount > 0
                      GROUP BY re.customer_id, cl.campaign_id
@@ -468,7 +468,7 @@ final class MysqlRecommendationRepository
             "SELECT cl.campaign_id, MAX(re.occurred_at) AS last_at
              FROM 202_revenue_events re
              JOIN 202_conversion_logs cl ON cl.conv_id = re.conv_id AND cl.user_id = re.user_id
-                AND cl.deleted = 0 AND cl.payable = 1 AND cl.superseded_by IS NULL
+                AND " . OfferSaleSql::original() . "
              WHERE re.user_id = ? AND re.customer_id = ?
                AND re.source IN ('conversion','import')
                AND re.event_type IN ('purchase','one_time') AND re.amount > 0
@@ -630,7 +630,7 @@ final class MysqlRecommendationRepository
             "SELECT COUNT(DISTINCT re.customer_id) AS total_buyers
              FROM 202_revenue_events re
              JOIN 202_conversion_logs cl ON cl.conv_id = re.conv_id AND cl.user_id = re.user_id
-                AND cl.deleted = 0 AND cl.payable = 1 AND cl.superseded_by IS NULL
+                AND " . OfferSaleSql::original() . "
              WHERE re.user_id = ? AND re.source IN ('conversion','import')
                AND re.event_type IN ('purchase','one_time') AND re.amount > 0"
         );
@@ -643,7 +643,7 @@ final class MysqlRecommendationRepository
                     AVG(CASE WHEN re.amount > 0 THEN re.amount END) AS avg_value
              FROM 202_revenue_events re
              JOIN 202_conversion_logs cl ON cl.conv_id = re.conv_id AND cl.user_id = re.user_id
-                AND cl.deleted = 0 AND cl.payable = 1 AND cl.superseded_by IS NULL
+                AND " . OfferSaleSql::original() . "
              WHERE re.user_id = ? AND re.source IN ('conversion','import')
                AND re.event_type IN ('purchase','one_time') AND re.amount > 0
                AND cl.campaign_id IN ({$placeholders})
@@ -754,7 +754,7 @@ final class MysqlRecommendationRepository
              JOIN 202_aff_campaigns ac ON ac.aff_campaign_id = cl.campaign_id AND ac.user_id = cl.user_id
                 AND ac.aff_campaign_deleted = 0
              WHERE cl.user_id = ? AND cl.deleted = 0 AND cl.conv_time >= ?
-               AND cl.payable = 1 AND cl.superseded_by IS NULL AND cl.click_payout > 0 {$notIn}
+               AND " . OfferSaleSql::original() . " AND cl.click_payout > 0 {$notIn}
              GROUP BY cl.campaign_id, ac.aff_campaign_name, ac.aff_campaign_url
              ORDER BY COUNT(*) DESC, cl.campaign_id ASC
              LIMIT 1"
