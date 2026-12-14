@@ -15,7 +15,7 @@ System health checks, diagnostics, and administration.
 | `GET` | `/system/metrics` | Admin | Comprehensive system metrics |
 | `GET` | `/system/info` | Admin + `access_to_settings` | What Account › Settings shows: versions, PHP limits, memcache, clicks, database size, cron, DataEngine, the GeoIP database and its refresh |
 | `GET` | `/system/login-log` | Admin + `access_to_settings` | Sign-in attempts, newest first: passed, failed or not completed |
-| `GET` `PUT` | `/system/retention` | Admin + `access_to_settings` | Automatic click-data deletion (days), and any scheduled one-off deletion |
+| `GET` `PUT` | `/system/retention` | Admin + `access_to_settings` | Automatic click-data deletion (days), how long clicks' request headers are kept, and any scheduled one-off deletion |
 | `POST` | `/system/retention/delete-before` | Admin + `access_to_settings` | Schedule the deletion of click data from before a day (`?dry_run=1` previews) |
 | `GET` `PUT` | `/system/isp-lookup` | Admin + `access_to_settings` | MaxMind ISP and carrier lookup |
 | `GET` | `/system/integrations` | Admin + `access_to_api_integrations` | The notification URLs to paste into ClickBank, JVZoo, Zaxaa, PayKickstart, Shopify |
@@ -294,13 +294,13 @@ password typed.
 
 ### Click-data retention
 
-The cron job reads both settings from user 1's preferences, so they are read
-and written there, whoever calls; they apply to every account's clicks.
+The cron job reads these settings from user 1's preferences, so they are
+read and written there, whoever calls; they apply to every account's clicks.
 
 `GET /system/retention`
 
 ```json
-{ "data": { "auto_delete_days": 180, "scheduled_deletion": { "before": "2026-01-01", "cutoff_time": 1767225600, "through_click_id": null, "clicks_remaining": 1500 } } }
+{ "data": { "auto_delete_days": 180, "request_headers_days": 60, "scheduled_deletion": { "before": "2026-01-01", "cutoff_time": 1767225600, "through_click_id": null, "clicks_remaining": 1500 } } }
 ```
 
 `scheduled_deletion` is null when no one-off deletion was scheduled; while one
@@ -314,8 +314,25 @@ the clicks below it.
 
 `PUT /system/retention` with `{"auto_delete_days": 180}` sets the automatic
 deletion: a whole number of days from 0 (keep every click) to 36500, as a
-JSON integer or a string of digits. The answer adds
-`previous_auto_delete_days`.
+JSON integer or a string of digits. `{"request_headers_days": 30}` sets how
+long each click's request headers are kept: 1 to 36500 days, with no value
+that keeps them for good. Send either or both; one not sent stays as it is.
+The answer adds `previous_auto_delete_days` and
+`previous_request_headers_days`. When the stored `request_headers_days` is not
+a number of days (a hand edit), a request that does not set it is a `409` and
+writes nothing; one that sets it replaces it, with
+`previous_request_headers_days` null.
+
+`request_headers_days` (60 unless changed, on a new install and an upgraded
+one) is how long `202_click_request_flags` keeps the request headers bot
+checks read for each click: codes and flags, and an app's package name from
+`X-Requested-With`. The cron
+job's hourly run deletes the rows recorded before midnight that began the day
+that many days ago (server time), a batch of 1,000 at a time for up to 20
+seconds, by the click's time (`recorded_at`); a click deleted sooner by
+`auto_delete_days` or a one-off deletion takes its headers with it. 60 days
+covers the Bot Clicks report's 30-day default and the 60 days Google's
+invalid click review takes requests for.
 
 With `auto_delete_days` N, the cron job deletes every click recorded before
 midnight that began the day N days ago (the server's time zone): N whole

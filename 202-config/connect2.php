@@ -249,7 +249,10 @@ if (!isset($_SESSION['privacy'])) {
 
     try {
         // No connection (an outage): nothing to read, and no second attempt.
-        $privacy = $db instanceof \mysqli ? memcache_mysql_fetch_assoc($user_sql) : false;
+        // Not cached: a kept answer made a change on Personal settings reach
+        // the click path up to 3 minutes late, and no writer can clear it,
+        // since the key names the request's host (systemHash()).
+        $privacy = $db instanceof \mysqli ? memcache_mysql_fetch_assoc($user_sql, false, 0) : false;
     } catch (\Prosper202\Database\Exceptions\QueryException $privacyReadError) {
         $privacy = false;
     }
@@ -1120,19 +1123,35 @@ class PLATFORMS
             $device_info = PLATFORMS::parseUserAgentInfo($db, $detect);
         }
 
-        return PLATFORMS::applyAddressVerdict($db, $device_info);
+        return PLATFORMS::applyAddressVerdict($db, $device_info, (string) $ua);
     }
 
     /**
-     * Type 4 and the "Bot" device model when this request's address is in a
-     * range botCheck() lists; the user agent's parse unchanged otherwise.
+     * What this request's address says: type 4 and the "Bot" device model
+     * when it is in a range botCheck() lists, and, when $ua names an
+     * assistant, whether the address is one its operator publishes
+     * ('assistant', Prosper202\Click\AssistantClaim); the user agent's
+     * parse unchanged otherwise.
      */
-    public static function applyAddressVerdict($db, array $device_info): array
+    public static function applyAddressVerdict($db, array $device_info, string $ua = ''): array
     {
         global $ip_address;
 
         if (!isset($ip_address)) {
             $ip_address = \Prosper202\Http\VisitorIp::fromServer($_SERVER);
+        }
+        if (\Prosper202\Click\ClickBotDetector::isAgentForPerson($ua)) {
+            // The address as the request gave it, not $ip_address, which the
+            // privacy setting may have masked to a /24 or /48. With no
+            // connection the lists cannot be read, so the claim is unknown.
+            $device_info['assistant'] = ($db instanceof \mysqli
+                ? \Prosper202\Click\AssistantClaim::forClick(
+                    $db,
+                    $ua,
+                    \Prosper202\Http\VisitorIp::fromServer($_SERVER),
+                    time()
+                )
+                : null) ?? \Prosper202\Click\AssistantClaim::UNKNOWN;
         }
         if (!$ip_address || !PLATFORMS::botCheck($ip_address)) {
             return $device_info;

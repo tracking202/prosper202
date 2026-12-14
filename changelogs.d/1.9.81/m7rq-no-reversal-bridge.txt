@@ -1,0 +1,2 @@
+-- Fixed: A refund, chargeback or other reversal, and any conversion with a negative amount, is no longer sent to the Landing Page Optimizer (and other webhooks subscribed to conversion.recorded) as a new conversion. Sales and conversions with a zero or positive amount are sent as before, and the reversal stays in the ledger and reports.
+app: Fixed: A refund is no longer sent to the Landing Page Optimizer as a conversion.

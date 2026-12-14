@@ -9,6 +9,7 @@ use Prosper202\Skills\SkillArchive;
 use Prosper202\Skills\SkillBundle;
 use Prosper202\Skills\SkillFormat;
 use Prosper202\Skills\SkillSettings;
+use Tests\Support\ScratchDir;
 
 /**
  * Every skill, written for every kind of setting, is a SKILL.md the skill
@@ -144,10 +145,7 @@ final class SkillBundleTest extends TestCase
             self::assertNotNull($refused, 'A text missing a placeholder loaded.');
             self::assertStringContainsString('{{prosper202_note}}', $refused->getMessage());
         } finally {
-            array_map('unlink', glob($dir . '/skill-text/*') ?: []);
-            @unlink($dir . '/skills.json');
-            @rmdir($dir . '/skill-text');
-            @rmdir($dir);
+            ScratchDir::remove($dir);
         }
     }
 

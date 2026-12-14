@@ -343,7 +343,7 @@ function p202_chrome_header(array $navigation, ?object $userObj, array $userData
 	if (defined('TRACKING202_ADS_URL')) {
 		// The logo follows the system theme until p202-chrome.js posts the
 		// page's own; every page has a dark mode, so every page asks for it.
-		$logoSrc = TRACKING202_ADS_URL . '/prosper202-cs-topleft/?t202aid=' . ($_SESSION['user_cirrus_link'] ?? '') . '&theme=auto';
+		$logoSrc = TRACKING202_ADS_URL . '/prosper202-cs-topleft/?theme=auto';
 		$html .= '<div class="p202c-brand"><iframe class="advertise-top-left" src="' . $e($logoSrc) . '" scrolling="no" frameborder="0" title="Prosper202"></iframe></div>';
 	}
 	$html .= '<nav class="p202c-nav" aria-label="Primary">';
@@ -429,8 +429,9 @@ function p202_chrome_header(array $navigation, ?object $userObj, array $userData
 			$p202ChatJson = JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE;
 			?>
 			<?php
-			// Server-side page-view (analytics tier, consent-gated) and the
-			// one-time EU/UK consent prompt; neither may break the page.
+			// Server-side page-view (recorded only after the user opted in) and
+			// the one-time usage-data question, asked of every user who has not
+			// chosen, at most once; neither may break the page.
 			$p202_needs_prompt = false;
 			try {
 				$p202_analytics = (defined('CONFIG_PATH') ? CONFIG_PATH : __DIR__) . '/Messaging/Analytics.class.php';
@@ -442,7 +443,7 @@ function p202_chrome_header(array $navigation, ?object $userObj, array $userData
 				Analytics::event('page_viewed', ['path' => $p202_route], 'analytics');
 				$p202_consent_db = $GLOBALS['db'] ?? null;
 				$p202_needs_prompt = ($p202_consent_db instanceof mysqli)
-					&& ConsentPolicy::needsEuPrompt($p202_consent_db, (int) $_SESSION['user_id']);
+					&& ConsentPolicy::takePrompt($p202_consent_db, (int) $_SESSION['user_id']);
 			} catch (\Throwable $p202_consent_e) {
 				$p202_needs_prompt = false;
 				error_log('[Consent] ' . $p202_consent_e->getMessage());

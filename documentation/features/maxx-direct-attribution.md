@@ -30,6 +30,8 @@ Refusal clears the page's context, raw click and original-subid cookies. The sim
 
 `conversion.recorded` carries a boolean `data.payload.consent_withheld` derived from the persisted conversion and click refusal state. The conversion stays in Prosper202's ledger and local reports.
 
+A refund, chargeback or other reversal, and any conversion with a negative amount, is not sent as `conversion.recorded`. It stays in Prosper202's ledger and reports.
+
 Before sending a `conversion.recorded` delivery to the account's paired Maxx webhook, the dispatcher rechecks the conversion and click under the existing click and consent locks. A refusal written after queueing suppresses the pending delivery. Its status becomes `failed`, its attempt count stays unchanged, and its reason begins `consent withheld:`. Suppression does not mark the webhook dead. Other webhook endpoints retain their existing delivery behavior.
 
 The dispatcher captures the paired-webhook classification before claiming the row, so disconnecting and pairing again cannot turn an already claimed Maxx conversion into an unrestricted generic delivery. A pairing-read failure leaves the row unclaimed. A consent-read or lock failure after claiming leaves the row pending until its lease expires, without counting an HTTP attempt. The guard holds the click and consent locks through the HTTP send, so a slow endpoint can delay other writes for that click until the request ends.
