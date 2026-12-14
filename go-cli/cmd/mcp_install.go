@@ -113,9 +113,10 @@ const mcpFirstAsk = "Which of my campaigns made or lost money last week?"
 var (
 	// mcpInstallRun answers the program's output and its warnings apart: an
 	// app's JSON answer is read from the first alone.
-	mcpInstallRun = func(program string, args ...string) (stdout, stderr []byte, err error) {
+	mcpInstallRun = func(program, directory string, args ...string) (stdout, stderr []byte, err error) {
 		var out, warn bytes.Buffer
 		c := osexec.Command(program, args...)
+		c.Dir = directory
 		c.Stdout, c.Stderr = &out, &warn
 		err = c.Run()
 		return out.Bytes(), warn.Bytes(), err
@@ -130,6 +131,26 @@ var (
 
 var mcpServerNamePattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 var mcpUndoFingerprintPattern = regexp.MustCompile(`^[a-f0-9]{64}$`)
+
+func (client mcpClient) run(program string, args ...string) ([]byte, []byte, error) {
+	if client.id != "codex" {
+		return mcpInstallRun(program, "", args...)
+	}
+	// Codex reads project servers from its working directory, but add and
+	// remove change global servers. Inspect and edit outside the project.
+	directory, err := os.MkdirTemp("", "p202-mcp-codex-")
+	if err != nil {
+		return nil, nil, fmt.Errorf("create a working directory for global Codex configuration: %w", err)
+	}
+	defer func() {
+		// The app's settings may already have changed, so a leftover empty
+		// folder is reported, not answered as the command's failure.
+		if rmErr := os.RemoveAll(directory); rmErr != nil {
+			fmt.Fprintf(os.Stderr, "warning: could not remove %s: %v\n", directory, rmErr)
+		}
+	}()
+	return mcpInstallRun(program, directory, args...)
+}
 
 var mcpInstallCmd = &cobra.Command{
 	Use:   "install",
@@ -474,8 +495,12 @@ func mcpInstallByProgram(client mcpClient, server, command string, args []string
 			if !found.known {
 				what = "a server"
 			}
-			return validationError("%s already has %s named %q", client.name, what, server).
-				WithHint("--force replaces it; --name <other> adds this one beside it. `%s` shows it.", shellLine(client.program, client.get(server)))
+			getCommand := shellLine(client.program, client.get(server))
+			conflict := validationError("%s already has %s named %q", client.name, what, server)
+			if client.id == "codex" {
+				return conflict.WithHint("--force replaces the global entry; --name <other> adds this one beside it. Run `%s` outside a project to inspect it.", getCommand)
+			}
+			return conflict.WithHint("--force replaces it; --name <other> adds this one beside it. `%s` shows it.", getCommand)
 		}
 		result["replaced"] = true
 	}
@@ -485,7 +510,7 @@ func mcpInstallByProgram(client mcpClient, server, command string, args []string
 		result["changed"] = false
 		return nil
 	}
-	_, _, err = mcpInstallRun(program, addArgs...)
+	_, _, err = client.run(program, addArgs...)
 	if err != nil {
 		return &CLIError{Category: "validation", ExitCode: ExitValidation,
 			Message: fmt.Sprintf("`%s` failed%s", shellLine(client.program, addArgs), mcpProgramStatus(err)), Cause: err,
@@ -547,7 +572,7 @@ func mcpLookup(client mcpClient, program, server string) (mcpFound, error) {
 
 func mcpLookupProgram(client mcpClient, program, server string) (mcpFound, error) {
 	getArgs := client.get(server)
-	out, warn, err := mcpInstallRun(program, getArgs...)
+	out, warn, err := client.run(program, getArgs...)
 	if err != nil {
 		if mcpMissingServer(client, server, out, warn) {
 			return mcpFound{}, nil
@@ -1147,7 +1172,7 @@ func runMCPUninstall(cmd *cobra.Command, _ []string) error {
 				WithHint("`%s` shows it; --force removes it anyway.", shellLine(client.program, client.get(server)))
 		}
 		if !dryRun {
-			_, _, err := mcpInstallRun(program, removeArgs...)
+			_, _, err := client.run(program, removeArgs...)
 			if err != nil {
 				return &CLIError{Category: "validation", ExitCode: ExitValidation, Cause: err,
 					Message: fmt.Sprintf("`%s` failed%s", shellLine(client.program, removeArgs), mcpProgramStatus(err)),

@@ -19,9 +19,11 @@ import (
 // mcpInstallFixture is a home with a profile on a server that answers, the
 // apps' folders, a p202 to start, and fake `claude`/`codex` programs.
 type mcpInstallFixture struct {
-	home    string
-	command string
-	calls   [][]string
+	home          string
+	command       string
+	calls         [][]string
+	directories   []string
+	projectServer []string
 	// servers is what the fake programs hold, by program and name.
 	servers map[string]map[string][]string
 	// fail makes one fake call fail as a broken setup would: "codex get",
@@ -107,9 +109,10 @@ func newMCPInstallFixture(t *testing.T) *mcpInstallFixture {
 	// replaces a name it has and its remove answers success either way. Both
 	// get commands exit 1 for a missing name, claude saying so on stdout in
 	// text and codex on stderr; codex answers a found one in JSON.
-	mcpInstallRun = func(program string, args ...string) ([]byte, []byte, error) {
+	mcpInstallRun = func(program, directory string, args ...string) ([]byte, []byte, error) {
 		prog := filepath.Base(program)
 		f.calls = append(f.calls, append([]string{prog}, args...))
+		f.directories = append(f.directories, directory)
 		held := f.servers[prog]
 		fail := errors.New("exit status 1")
 		if len(args) > 1 && f.fail[prog+" "+args[1]] {
@@ -139,6 +142,9 @@ func newMCPInstallFixture(t *testing.T) *mcpInstallFixture {
 				"  Command: " + cmdline[0] + "\n  Args: " + strings.Join(cmdline[1:], " ") + "\n\nTo remove this server, run: claude mcp remove " + args[2] + " -s user\n"), nil, nil
 		case len(args) > 2 && args[1] == "get":
 			cmdline, ok := held[args[2]]
+			if directory == "" && f.projectServer != nil {
+				cmdline, ok = f.projectServer, true
+			}
 			if !ok {
 				return nil, []byte("Error: No MCP server named '" + args[2] + "' found."), fail
 			}
@@ -668,6 +674,35 @@ func TestMCPUninstallSaysWhenThereIsNothingToRemove(t *testing.T) {
 	}
 }
 
+func TestMCPCodexInstallAndUninstallInspectTheGlobalRegistration(t *testing.T) {
+	f := newMCPInstallFixture(t)
+	project := t.TempDir()
+	t.Chdir(project)
+	f.projectServer = append([]string{f.command}, mcpServerArgs("main", "staged")...)
+	f.servers["codex"]["prosper202"] = []string{"/unrelated-global-server"}
+
+	_, _, err := executeCommand("mcp", "uninstall", "--client", "codex", "--json")
+	if err == nil || len(f.servers["codex"]["prosper202"]) != 1 {
+		t.Fatal("a matching project entry must not authorize removal of a different global entry")
+	}
+	delete(f.servers["codex"], "prosper202")
+	installed, err := f.install(t, "--client", "codex")
+	if err != nil || installed["changed"] != true {
+		t.Fatalf("an existing project entry must not prevent global install: %v, %v", installed, err)
+	}
+	if _, _, err := executeCommand("mcp", "uninstall", "--client", "codex", "--json"); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.servers["codex"]) != 0 {
+		t.Fatal("uninstall left the installed global server")
+	}
+	for i, directory := range f.directories {
+		if directory == "" || directory == project {
+			t.Errorf("Codex command %v used the project directory", f.calls[i])
+		}
+	}
+}
+
 func TestMCPUninstallRemovesOnlyItsServerFromAFile(t *testing.T) {
 	f := newMCPInstallFixture(t)
 	path := filepath.Join(f.home, ".config", "Claude", "claude_desktop_config.json")
@@ -888,7 +923,7 @@ func TestMCPInstallAndUninstallKeepPreviousArgumentsPrivate(t *testing.T) {
 func TestMCPNativeFailuresKeepClientDiagnosticsPrivate(t *testing.T) {
 	f := newMCPInstallFixture(t)
 	const privateValue = "fixture-private-diagnostic"
-	mcpInstallRun = func(string, ...string) ([]byte, []byte, error) {
+	mcpInstallRun = func(string, string, ...string) ([]byte, []byte, error) {
 		return []byte(privateValue), []byte(privateValue), errors.New(privateValue)
 	}
 	_, err := f.install(t, "--client", "codex")
