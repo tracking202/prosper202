@@ -135,6 +135,13 @@ retracted counts as done for a retraction and fails a restatement (Google
 restates no retracted order), a newer restatement already there counts as
 done, and `CONVERSION_EXPIRED` fails.
 
+GA4 refunds use the transaction ID of the exact purchase Prosper202 sent.
+The original currency and client ID must still match. Older deliveries
+without that recorded evidence require reconciliation. Refunds already sent
+or awaiting confirmation still count against the original purchase even if
+their ledger entries were deleted. A new refund is held if it would take
+the total above the purchase amount or the currently recorded refunds.
+
 If GA4 may have received a refund but its delivery cannot be confirmed, the
 log marks that refund failed with an unconfirmed-delivery reason. Prosper202
 will not resend it, including when the worker stops after recording the

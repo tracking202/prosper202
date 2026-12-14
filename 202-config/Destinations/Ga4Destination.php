@@ -157,6 +157,16 @@ final class Ga4Destination implements CorrectingDestination
             return new SendResult(false, false, null, $e->getMessage());
         }
         $summary = self::summary($body);
+        if (!$test) {
+            $purchase = $body['events'][0]['params'];
+            $summary['ga4_purchase'] = [
+                'transaction_id' => $purchase['transaction_id'],
+                'value' => $purchase['value'],
+                'currency' => $purchase['currency'],
+                'client_source' => self::clientSource($settings),
+                'client_fingerprint' => hash('sha256', $body['client_id']),
+            ];
+        }
         if (!$test && $now - $facts->convTime > self::MAX_AGE_SECONDS) {
             return new SendResult(false, false, null, 'not sent: the conversion is more than 72 hours old, which GA4 no longer takes', $summary);
         }
@@ -190,7 +200,11 @@ final class Ga4Destination implements CorrectingDestination
             return new SendResult(false, false, null, $e->getMessage());
         }
 
-        return $this->post($settings, (string) ($credentials['api_secret'] ?? ''), $body, false, $correction->beforeTransport, self::summary($body), refund: true);
+        $summary = self::summary($body);
+        $refund = $body['events'][0]['params'];
+        $summary['ga4_refund'] = ['units' => self::eventValueUnits((string) $refund['value']), 'currency' => $refund['currency']];
+
+        return $this->post($settings, (string) ($credentials['api_secret'] ?? ''), $body, false, $correction->beforeTransport, $summary, refund: true);
     }
 
     /**
@@ -364,6 +378,18 @@ final class Ga4Destination implements CorrectingDestination
         ];
     }
 
+    /** The amount GA4 receives after rounding, expressed in ledger units. */
+    public static function eventValueUnits(string $value): int
+    {
+        return \Prosper202\Conversion\Ledger\Amount::toUnits(round((float) $value, 2));
+    }
+
+    /** @param array<string, mixed> $settings */
+    public static function clientSource(array $settings): string
+    {
+        return (string) ($settings['client_id_source'] ?? 'click');
+    }
+
     /**
      * The GA client id: the click's own, or the one the settings say the
      * click carries (a test fire's made-up click carries none).
@@ -371,9 +397,9 @@ final class Ga4Destination implements CorrectingDestination
      * @param array<string, mixed> $settings
      * @param array<string, string> $click
      */
-    private static function clientId(array $settings, int $clickId, array $click, bool $real): string
+    public static function clientId(array $settings, int $clickId, array $click, bool $real): string
     {
-        $source = (string) ($settings['client_id_source'] ?? 'click');
+        $source = self::clientSource($settings);
         $clientId = $source === 'click' || !$real ? 'p202.' . $clickId : trim((string) ($click[$source] ?? ''));
         if ($clientId === '') {
             throw new DestinationInputException('settings.client_id_source', 'not sent: the click has no GA client id in ' . $source);

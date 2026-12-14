@@ -2416,7 +2416,9 @@ final class DestinationsIntegrationTest extends TestCase
         self::assertSame(1, $this->worker()->sendDue(10, 5, time() + 2)['sent']);
         $kept = json_decode((string) self::$db->query("SELECT summary FROM 202_destination_deliveries WHERE destination_id = $id")->fetch_row()[0], true);
         self::assertIsArray($kept);
-        self::assertSame(['correction_target'], array_keys($kept));
+        self::assertSame(['correction_target', 'ga4_purchase'], array_keys($kept));
+        self::assertSame('GA4-LONG-SUMMARY', $kept['ga4_purchase']['transaction_id']);
+        self::assertSame(hash('sha256', 'p202.100'), $kept['ga4_purchase']['client_fingerprint']);
         $this->bodies = [];
         (new MysqlConversionRepository(new Connection(self::$db)))->record(1, [
             'click_id' => 100, 'transaction_id' => 'GA4-LONG-SUMMARY', 'reversal' => true, 'payout' => '-4.90', 'source' => 'api',
@@ -2425,6 +2427,150 @@ final class DestinationsIntegrationTest extends TestCase
         self::assertSame(1, $this->worker()->sendDue(10, 5, time() + 2)['sent']);
         self::assertSame('sent', self::deliveries($id)[1]['status']);
         self::assertSame('refund', $this->bodies[0]['events'][0]['name']);
+    }
+
+    public function testGa4NeverRefundsASecondProvidersSaleThatWasNotSent(): void
+    {
+        $id = $this->destination();
+        $this->click(100);
+        $repo = new MysqlConversionRepository(new Connection(self::$db));
+        $common = ['click_id' => 100, 'transaction_id' => 'SAME-RECEIPT'];
+        $first = $repo->record(1, $common + ['source' => 'zaxaa', 'payout' => '47'], MatchMethod::CLICK_ID);
+        self::assertSame(1, $this->worker()->sendDue(10, 5, time() + 2)['sent']);
+        $second = $repo->record(1, $common + ['source' => 'jvzoo', 'payout' => '30'], MatchMethod::CLICK_ID);
+        self::assertNotSame($first['convId'], $second['convId']);
+        self::assertSame(1, $this->worker()->sendDue(10, 5, time() + 2)['withheld']);
+        $repo->record(1, $common + ['source' => 'jvzoo', 'payout' => '-30', 'reversal' => true], MatchMethod::CLICK_ID);
+        $this->worker()->sendDue(10, 5, time() + 2);
+        self::assertCount(1, $this->bodies, 'a different provider never refunds the sent purchase');
+        self::assertSame(['sent', 'withheld', 'cancelled'], array_column(self::deliveries($id), 'status'));
+
+        $repo->record(1, $common + ['source' => 'zaxaa', 'payout' => '-47', 'reversal' => true], MatchMethod::CLICK_ID);
+        self::assertSame(1, $this->worker()->sendDue(10, 5, time() + 2)['sent']);
+        self::assertSame(47, $this->bodies[1]['events'][0]['params']['value']);
+    }
+
+    public function testGa4RefundKeepsTheDispatchedOrderIdAfterAnOlderSaleIsDeleted(): void
+    {
+        $this->destination();
+        $this->campaign(32, null, mode: 'replace');
+        $this->click(100, campaign: 32);
+        $original = $this->record(100, 'ORIGINAL-ORDER');
+        $this->record(100, 'REPLACEMENT-ORDER');
+        self::assertSame(1, $this->worker()->sendDue(10, 5, time() + 2)['sent']);
+        self::assertSame('ORIGINAL-ORDER', $this->bodies[0]['events'][0]['params']['transaction_id']);
+
+        $repo = new MysqlConversionRepository(new Connection(self::$db));
+        $repo->softDelete($original, 1);
+        $repo->record(1, ['click_id' => 100, 'source' => 'api', 'transaction_id' => 'REPLACEMENT-ORDER',
+            'payout' => '-4.90', 'reversal' => true], MatchMethod::CLICK_ID);
+        self::assertSame(1, $this->worker()->sendDue(10, 5, time() + 2)['sent']);
+        self::assertSame('ORIGINAL-ORDER', $this->bodies[1]['events'][0]['params']['transaction_id']);
+    }
+
+    /** @dataProvider ga4PreviousRefundOutcomes */
+    public function testGa4WillNotDeductADeletedRefundAgain(int $httpStatus): void
+    {
+        $id = $this->destination();
+        $this->click(100);
+        $this->record(100, 'REBOOK-ORDER');
+        self::assertSame(1, $this->worker()->sendDue(10, 5, time() + 2)['sent']);
+        $repo = new MysqlConversionRepository(new Connection(self::$db));
+        $refund = ['click_id' => 100, 'source' => 'api', 'transaction_id' => 'REBOOK-ORDER',
+            'payout' => '-4.90', 'reversal' => true, 'reverses_partially' => true];
+        $first = $repo->record(1, $refund + ['reversal_ref' => 'first'], MatchMethod::CLICK_ID);
+        $this->answers[] = ['status' => $httpStatus];
+        $this->worker()->sendDue(10, 5, time() + 2);
+        $repo->softDelete((int) $first['convId'], 1);
+        $repo->record(1, $refund + ['reversal_ref' => 'replacement'], MatchMethod::CLICK_ID);
+        self::assertSame(1, $this->worker()->sendDue(10, 5, time() + 2)['withheld']);
+        self::assertCount(2, $this->bodies, 'no replacement refund left the queue');
+        self::assertStringContainsString('reconcile', self::deliveries($id)[2]['last_error']);
+
+        $repo->record(1, $refund + ['reversal_ref' => 'second-partial'], MatchMethod::CLICK_ID);
+        self::assertSame(1, $this->worker()->sendDue(10, 5, time() + 2)['sent']);
+        self::assertCount(3, $this->bodies, 'a distinct live partial has room under both totals');
+    }
+
+    public static function ga4PreviousRefundOutcomes(): iterable
+    {
+        yield 'delivered' => [204];
+        yield 'unconfirmed' => [502];
+    }
+
+    public function testGa4WithholdsTheRefundWhenClientSourceChangesDuringResolution(): void
+    {
+        $id = $this->destination(['client_id_source' => 'c1']);
+        $this->click(100);
+        self::fixture("INSERT INTO 202_tracking_c1 SET c1_id=83,c1='first-browser'");
+        self::fixture("INSERT INTO 202_clicks_tracking (click_id,c1_id) VALUES (100,83) ON DUPLICATE KEY UPDATE c1_id=83");
+        $this->record(100, 'BROWSER-SALE');
+        $now = time() + 2;
+        self::assertSame(1, $this->worker()->sendDue(10, 5, $now)['sent']);
+        self::assertSame('first-browser', $this->bodies[0]['client_id']);
+        (new MysqlConversionRepository(new Connection(self::$db)))->record(1, [
+            'click_id' => 100, 'source' => 'api', 'transaction_id' => 'BROWSER-SALE', 'payout' => '-4.90', 'reversal' => true,
+        ], MatchMethod::CLICK_ID);
+        $now = time() + 2;
+        $queue = $this->worker(resolver: function (string $host) use ($id): array {
+            $this->store()->update(1, $id, ['settings' => ['measurement_id' => 'G-ABC123', 'client_id_source' => 'click']], time());
+
+            return ['203.0.113.10'];
+        });
+        self::assertSame(1, $queue->sendDue(10, 5, $now)['retrying']);
+        self::assertSame(1, $this->worker()->sendDue(10, 5, $now + 2)['withheld']);
+        self::assertCount(1, $this->bodies);
+    }
+
+    public function testGa4RebuildsTheRefundAfterACustomerMergeDuringResolution(): void
+    {
+        $id = $this->destination(['send_user_data' => true, 'user_id_source' => 'customer']);
+        $this->click(100);
+        $sale = $this->record(100, 'MERGED-CUSTOMER-SALE');
+        self::fixture("INSERT INTO 202_customers (customer_id,user_id,primary_ref,first_seen_time,last_activity_time,created_at,updated_at)
+            VALUES (9,1,'customer-9',1,1,1,1), (10,1,'customer-10',1,1,1,1)");
+        self::fixture("UPDATE 202_conversion_logs SET customer_id=9 WHERE conv_id=$sale");
+        $now = time() + 2;
+        self::assertSame(1, $this->worker()->sendDue(10, 5, $now)['sent']);
+        self::assertSame('p202c.9', $this->bodies[0]['user_id']);
+        (new MysqlConversionRepository(new Connection(self::$db)))->record(1, [
+            'click_id' => 100, 'source' => 'api', 'transaction_id' => 'MERGED-CUSTOMER-SALE', 'payout' => '-4.90', 'reversal' => true,
+        ], MatchMethod::CLICK_ID);
+        $now = time() + 2;
+        $queue = $this->worker(resolver: static function (string $host): array {
+            (new \Api\V3\Controllers\LtvController(self::$db, 1))->mergeCustomer(10, ['source_customer_id' => 9]);
+
+            return ['203.0.113.10'];
+        });
+        self::assertSame(1, $queue->sendDue(10, 5, $now)['retrying']);
+        self::assertCount(1, $this->bodies);
+        self::assertSame(0, (int) self::deliveries($id)[1]['attempts']);
+        self::assertSame(1, $this->worker()->sendDue(10, 5, $now + 2)['sent']);
+        self::assertSame('p202c.10', $this->bodies[1]['user_id']);
+    }
+
+    public function testGa4DoesNotRefundInACurrencyDifferentFromTheSentPurchase(): void
+    {
+        $id = $this->destination();
+        $this->click(100);
+        $sale = $this->record(100, 'RELABELLED-CURRENCY');
+        $now = time() + 2;
+        self::assertSame(1, $this->worker()->sendDue(10, 5, $now)['sent']);
+        $refund = (new MysqlConversionRepository(new Connection(self::$db)))->record(1, [
+            'click_id' => 100, 'source' => 'api', 'transaction_id' => 'RELABELLED-CURRENCY', 'payout' => '-4.90', 'reversal' => true,
+        ], MatchMethod::CLICK_ID);
+        $now = time() + 2;
+        $refundId = (int) $refund['convId'];
+        $queue = $this->worker(resolver: static function (string $host) use ($sale, $refundId): array {
+            self::fixture("UPDATE 202_conversion_logs SET currency='EUR' WHERE conv_id IN ($sale,$refundId)");
+
+            return ['203.0.113.10'];
+        });
+        self::assertSame(1, $queue->sendDue(10, 5, $now)['retrying']);
+        self::assertCount(1, $this->bodies);
+        self::assertSame(1, $this->worker()->sendDue(10, 5, $now + 2)['withheld']);
+        self::assertStringContainsString('reported currency', self::deliveries($id)[1]['last_error']);
+        self::assertCount(1, $this->bodies);
     }
 
     /** @dataProvider ga4RefundFailures */
@@ -2439,6 +2585,7 @@ final class DestinationsIntegrationTest extends TestCase
         (new MysqlConversionRepository(new Connection(self::$db)))->record(1, [
             'click_id' => 100, 'transaction_id' => 'GA4-REFUND-OUTCOME', 'reversal' => true, 'payout' => '-4.90', 'source' => 'api',
         ], MatchMethod::CLICK_ID);
+        $now = time() + 2;
         $this->answers[] = ['status' => $status, 'error' => $status === 0 ? 'timed out' : null];
 
         self::assertSame(1, $queue->sendDue(10, 5, $now)['failed']);
@@ -2470,6 +2617,7 @@ final class DestinationsIntegrationTest extends TestCase
         (new MysqlConversionRepository(new Connection(self::$db)))->record(1, [
             'click_id' => 100, 'transaction_id' => 'GA4-REFUND-BEFORE-HANDOFF', 'reversal' => true, 'payout' => '-4.90', 'source' => 'api',
         ], MatchMethod::CLICK_ID);
+        $now = time() + 2;
 
         self::assertSame(1, $this->worker(resolver: static fn (string $host): array => [])->sendDue(10, 5, $now)['retrying']);
         self::assertCount(1, $this->bodies);
@@ -2487,6 +2635,7 @@ final class DestinationsIntegrationTest extends TestCase
         (new MysqlConversionRepository(new Connection(self::$db)))->record(1, [
             'click_id' => 100, 'transaction_id' => 'GA4-REFUND-INTERRUPTED', 'reversal' => true, 'payout' => '-4.90', 'source' => 'api',
         ], MatchMethod::CLICK_ID);
+        $now = time() + 2;
 
         $workerDb = self::openTestConnection();
         $transportStarted = false;
@@ -2535,6 +2684,7 @@ final class DestinationsIntegrationTest extends TestCase
         (new MysqlConversionRepository(new Connection(self::$db)))->record(1, [
             'click_id' => 100, 'transaction_id' => 'GA4-REFUND-USER-ID', 'reversal' => true, 'payout' => '-4.90', 'source' => 'api',
         ], MatchMethod::CLICK_ID);
+        $now = time() + 2;
         $queue = $this->worker(resolver: function (string $host) use ($id): array {
             $this->store()->update(1, $id, ['settings' => [
                 'measurement_id' => 'G-ABC123', 'user_id_source' => 'customer', 'send_user_data' => false,
