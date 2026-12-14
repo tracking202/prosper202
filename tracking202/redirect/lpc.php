@@ -59,19 +59,23 @@ $redirect_site_url = \Prosper202\Click\PurLinkDestination::choose(
 // is no click, as no cookie was.
 $lpcClickId = \Prosper202\Click\ClickId::parse(getCookie202('tracking202subid'));
 // No cookie (a visitor held back by the privacy setting): the click lp.php
-// found by the page's visitor id, which it hands on (LandingPageVisitorClick).
-if ($lpcClickId === null) {
-    try {
-        $lpcClickId = \Prosper202\Click\LandingPageVisitorClick::find(
-            \Prosper202\Repository\LookupRepositoryFactory::connection($db),
-            (string) $landingId,
-            $_GET,
-            $tracker_row,
-            time()
-        );
-    } catch (\Throwable $lpcVisitorError) {
-        error_log('lpc.php: the click of landing page ' . $landingId . '\'s visitor id could not be read: '
-            . $lpcVisitorError->getMessage());
+// found by the page's visitor id, which it hands on with the visitor's yes
+// (LandingPageVisitorClick), under the setting of the page's account.
+if ($lpcClickId === null && \Prosper202\Identity\RequestSignals::landingPageId($_GET) !== null) {
+    p202ApplyOwnerPrivacy($tracker_row['user_id']);
+    if (\Prosper202\Click\LandingPageVisitorClick::mayName($_GET, $_SERVER, !trackingEnabled())) {
+        try {
+            $lpcClickId = \Prosper202\Click\LandingPageVisitorClick::find(
+                \Prosper202\Repository\LookupRepositoryFactory::connection($db),
+                (string) $landingId,
+                $_GET,
+                $tracker_row,
+                time()
+            );
+        } catch (\Throwable $lpcVisitorError) {
+            error_log('lpc.php: the click of landing page ' . $landingId . '\'s visitor id could not be read: '
+                . \Prosper202\Click\PageUpdate::failureText($lpcVisitorError));
+        }
     }
 }
 $mysql['click_id'] = $lpcClickId === null ? '' : (string) $lpcClickId;
