@@ -692,23 +692,36 @@ final class ClickDeletionIntegrationTest extends TestCase
             self::n("SELECT next_attempt_at FROM 202_notification_pending WHERE conv_id=$conv"));
     }
 
-    public function testOldNotificationSchemaCanStillRecordAcknowledgementsAndPreview(): void
+    public static function oldNotificationSchemas(): iterable
+    {
+        yield 'before acknowledgement order and transport leases' => [false];
+        yield 'before durable attempt evidence only' => [true];
+    }
+
+    /** @dataProvider oldNotificationSchemas */
+    public function testOldNotificationSchemaCanStillRecordAcknowledgementsAndPreview(bool $hasAcknowledgementOrder): void
     {
         self::click(100, 7);
         $conv = (int) self::record(100, 'order')['convId'];
         self::fixture("INSERT INTO 202_notification_pending SET user_id=1,conv_id=$conv,pixel_id=88110,
             kind='reached',status='pending',url='https://network.test/reached',next_attempt_at=1,created_at=1");
-        self::fixture('ALTER TABLE 202_notification_pending DROP COLUMN transport_lease_until, DROP COLUMN acknowledgement_sequence');
-        self::fixture('DROP TABLE 202_notification_ack_counters');
+        self::fixture('ALTER TABLE 202_notification_pending DROP COLUMN attempt_evidence');
+        if (!$hasAcknowledgementOrder) {
+            self::fixture('ALTER TABLE 202_notification_pending DROP COLUMN transport_lease_until, DROP COLUMN acknowledgement_sequence');
+            self::fixture('DROP TABLE 202_notification_ack_counters');
+        }
         try {
             $worker = new NotificationOutbox(new Connection(self::$db), static fn (): int => self::T, static fn (string $url): bool => true);
             self::assertSame(1, $worker->sendDue(10)['sent']);
             self::assertSame(self::T, self::n("SELECT sent_at FROM 202_notification_pending WHERE conv_id=$conv"));
             self::assertSame(1, self::deletion()->preview(1, [100])['totals']['postbacks_may_have_been_sent']);
         } finally {
-            self::fixture('ALTER TABLE 202_notification_pending ADD acknowledgement_sequence bigint(20) unsigned DEFAULT NULL AFTER sent_at,'
-                . ' ADD transport_lease_until int(10) unsigned DEFAULT NULL AFTER acknowledgement_sequence');
-            self::fixture(\Prosper202\Database\Tables\ConversionTables::notificationAckCounters()->createStatement);
+            if (!$hasAcknowledgementOrder) {
+                self::fixture('ALTER TABLE 202_notification_pending ADD acknowledgement_sequence bigint(20) unsigned DEFAULT NULL AFTER sent_at,'
+                    . ' ADD transport_lease_until int(10) unsigned DEFAULT NULL AFTER acknowledgement_sequence');
+                self::fixture(\Prosper202\Database\Tables\ConversionTables::notificationAckCounters()->createStatement);
+            }
+            self::fixture('ALTER TABLE 202_notification_pending ADD attempt_evidence TEXT DEFAULT NULL AFTER transport_lease_until');
         }
     }
 
