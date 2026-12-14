@@ -375,6 +375,7 @@ final class OpenAiStrategyIntegrationTest extends TestCase
 
     public function testTheWorkerRechecksTheSharedPixelStrategyBeforeTheRequestLeaves(): void
     {
+        $this->campaign(32, null);
         $store = $this->store();
         $plain = $this->destination($store, null);
         $managed = $this->destination($store, ['enabled' => true, 'hold_days' => 3], ['campaign_ids' => [31]]);
@@ -400,6 +401,22 @@ final class OpenAiStrategyIntegrationTest extends TestCase
         self::assertSame(1, $queue->sendDue(20, 5, $now + 3 * 86400 + 120)['sent']);
         self::assertSame('sent', self::deliveries($managed)[0]['status']);
         self::assertSame(['CHANGING-SCOPE'], array_map(static fn (array $body): string => $body['events'][0]['id'], $this->bodies));
+    }
+
+    public function testWorkerLeavesADifferentSourceOnTheSharedPixelOutsideTheStrategy(): void
+    {
+        self::fixture('DELETE FROM 202_ppc_accounts WHERE ppc_account_id = 71');
+        self::fixture("INSERT INTO 202_ppc_accounts SET ppc_account_id=71,user_id=1,ppc_network_id=1,
+            ppc_account_name='Search',ppc_account_deleted=0");
+        $store = $this->store();
+        $this->destination($store, ['enabled' => true, 'hold_days' => 3], ['scope' => 'source', 'ppc_account_id' => 70]);
+        $this->destination($store, null, ['scope' => 'source', 'ppc_account_id' => 71]);
+        $this->sale(100, 'SOURCE-MANAGED', '40.00', null);
+        $this->sale(101, 'SOURCE-PLAIN', '40.00', null);
+        self::fixture('UPDATE 202_clicks SET ppc_account_id=71 WHERE click_id=101');
+
+        self::assertSame(1, $this->queue($store)->sendDue(20, 5, time() + 60)['sent']);
+        self::assertSame(['SOURCE-PLAIN'], array_map(static fn (array $body): string => $body['events'][0]['id'], $this->bodies));
     }
 
     public function testARelevantUnreadableStrategyScopeCannotReleaseTheOrdinaryDestinationEarly(): void
