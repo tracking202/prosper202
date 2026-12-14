@@ -26,6 +26,7 @@ final class ScopeRefusalServedIntegrationTest extends TestCase
     private const USER = 3961;
     private const VIEWER = 3962;
     private const SOURCE = 3961;
+    private const CORS_ORIGIN = 'https://client.example.test';
 
     /** @var resource|null */
     private static $server = null;
@@ -50,6 +51,8 @@ final class ScopeRefusalServedIntegrationTest extends TestCase
 
         self::$state = sys_get_temp_dir() . '/p202-served-state-' . bin2hex(random_bytes(6));
         mkdir(self::$state, 0700);
+        $corsConfig = self::$state . '/cors.php';
+        file_put_contents($corsConfig, '<?php define("API_CORS_ORIGIN", ' . var_export(self::CORS_ORIGIN, true) . ');');
         $probe = stream_socket_server('tcp://127.0.0.1:0');
         $name = (string) stream_socket_get_name($probe, false);
         $port = (int) substr($name, strrpos($name, ':') + 1);
@@ -59,6 +62,7 @@ final class ScopeRefusalServedIntegrationTest extends TestCase
         $env['P202_SERVER_STATE_DIR'] = self::$state;
         self::$server = proc_open(
             [PHP_BINARY, '-d', 'display_errors=0', '-d', 'log_errors=1', '-d', 'error_log=' . self::$log,
+                '-d', 'auto_prepend_file=' . $corsConfig,
                 '-S', "127.0.0.1:$port", '-t', $root],
             [0 => ['file', '/dev/null', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']],
             $pipes,
@@ -172,6 +176,29 @@ final class ScopeRefusalServedIntegrationTest extends TestCase
     private function serverLog(): string
     {
         return "\nserver log:\n" . (string) @file_get_contents(self::$log);
+    }
+
+    public function testConfiguredOriginCanSendTheApprovedTargetAndVerificationHeaders(): void
+    {
+        $this->requireScratch();
+        $handle = curl_init(self::$base . '/api/v3/ppc-networks/' . self::SOURCE);
+        curl_setopt_array($handle, [
+            CURLOPT_CUSTOMREQUEST => 'OPTIONS',
+            CURLOPT_HEADER => true,
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_TIMEOUT => 20,
+            CURLOPT_HTTPHEADER => [
+                'Origin: ' . self::CORS_ORIGIN,
+                'Access-Control-Request-Method: PUT',
+                'Access-Control-Request-Headers: cache-control, x-p202-task-target',
+            ],
+        ]);
+        $response = curl_exec($handle);
+        self::assertSame(204, curl_getinfo($handle, CURLINFO_RESPONSE_CODE), $this->serverLog());
+        self::assertIsString($response);
+        self::assertStringContainsString('Access-Control-Allow-Origin: ' . self::CORS_ORIGIN, $response);
+        self::assertMatchesRegularExpression('/^Access-Control-Allow-Headers:[^\r\n]*\bCache-Control\b/im', $response);
+        self::assertMatchesRegularExpression('/^Access-Control-Allow-Headers:[^\r\n]*\bX-P202-Task-Target\b/im', $response);
     }
 
     /** @return array{0: int, 1: array<string, mixed>, 2: string} */
