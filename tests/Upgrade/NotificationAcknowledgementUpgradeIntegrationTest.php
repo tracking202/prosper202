@@ -73,10 +73,12 @@ final class NotificationAcknowledgementUpgradeIntegrationTest extends TestCase
             self::row('202_version', ['version' => '1.9.81']);
             self::assertFalse(NotificationSchema::needsRepair($db));
 
-            self::q('ALTER TABLE 202_notification_pending DROP COLUMN acknowledgement_sequence');
-            self::assertTrue(NotificationSchema::needsRepair($db));
-            self::upgrade();
-            self::assertFalse(NotificationSchema::needsRepair($db));
+            foreach (['acknowledgement_sequence', 'transport_lease_until'] as $column) {
+                self::q('ALTER TABLE 202_notification_pending DROP COLUMN ' . $column);
+                self::assertTrue(NotificationSchema::needsRepair($db));
+                self::upgrade();
+                self::assertFalse(NotificationSchema::needsRepair($db));
+            }
 
             self::q('DROP TABLE 202_notification_ack_counters');
             self::assertTrue(NotificationSchema::needsRepair($db));
