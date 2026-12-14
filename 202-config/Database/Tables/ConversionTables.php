@@ -662,7 +662,7 @@ final class ConversionTables
         );
     }
 
-    /** Latest timestamp that retention removed from each account's log bucket. */
+    /** Latest receipt times omitted by retention or the minute cap in each account's log bucket. */
     public static function inboundLogPrune(): SchemaDefinition
     {
         return SchemaBuilder::fromRawSql(
@@ -671,6 +671,7 @@ final class ConversionTables
                 `user_id` mediumint(8) unsigned NOT NULL,
                 `accepted` tinyint(1) unsigned NOT NULL,
                 `removed_through` int(10) unsigned NOT NULL,
+                `capped_through` int(10) unsigned DEFAULT NULL,
                 PRIMARY KEY (`user_id`,`accepted`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
         );

@@ -450,6 +450,34 @@ final class PostbackTokenSwitchIntegrationTest extends TestCase
         self::assertSame('token', self::storedMode());
     }
 
+    public function testCapOmissionHoldsTheSwitchWhenReceiptsWereInsertedOutOfOrder(): void
+    {
+        self::leftOff(self::A);
+        self::assertTrue(self::rung(self::NOW));
+        $due = self::NOW + PostbackAuthStore::SWITCH_DAYS * 86400;
+        $cutoff = $due - PostbackAuthStore::HOLD_WINDOW_DAYS * 86400;
+        self::retained('token', $cutoff - 59, 1, false);
+        self::retained('token', $cutoff - 60, 1, false);
+        self::retained('token', $cutoff - 58, InboundLog::UNBACKED_PER_MINUTE - 2, false, 1);
+
+        $log = new InboundLog(self::$db);
+        $entry = new \Prosper202\InboundLog\Entry('gpb', 'GET', 200, 'duplicate', '', self::A, null, null, null, [], '');
+        self::assertFalse($log->append($entry, $cutoff));
+        self::assertFalse($log->append($entry, $cutoff - 2));
+
+        $held = self::store()->requirement(self::A, $due);
+        self::assertSame(PostbackAuthMode::OFF, $held->mode);
+        self::assertTrue($held->switchHeld($due));
+        self::assertSame('off', self::storedMode());
+        self::assertSame([$due, null], self::schedule(self::A));
+
+        $later = $due + PostbackAuthStore::RECHECK_SECONDS;
+        $switched = self::store()->requirement(self::A, $later);
+        self::assertSame(PostbackAuthMode::TOKEN, $switched->mode);
+        self::assertSame($later, $switched->switchedAt());
+        self::assertSame('token', self::storedMode());
+    }
+
     public function testDueSwitchReadsNewEvidenceOutsideTheCallersSnapshot(): void
     {
         self::leftOff(self::A);

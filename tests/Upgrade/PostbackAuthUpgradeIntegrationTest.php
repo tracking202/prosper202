@@ -233,6 +233,32 @@ final class PostbackAuthUpgradeIntegrationTest extends TestCase
         self::assertSame([5911 => 'off', 5912 => 'off'], self::requirements());
     }
 
+    public function testAnEarlier1981BuildRestartsCoverageWithoutMovingTheDueDate(): void
+    {
+        self::q(\Prosper202\Database\Tables\ConversionTables::postbackAuth()->createStatement);
+        $old = time() - 8 * 86400;
+        $due = $old + 86400;
+        self::q("INSERT INTO 202_postback_auth (user_id, auth_mode, updated_at, token_required_from, switch_evidence_from)"
+            . " VALUES (5911, 'off', $old, $due, $old)");
+        self::q('ALTER TABLE 202_inbound_log_prune DROP COLUMN capped_through');
+        self::stored('1.9.81');
+
+        $before = time();
+        try {
+            [$out, $err] = self::upgrade();
+            $this->assertUpgradedTo180($out, $err);
+            self::assertSame($due, self::switches()[5911]);
+            $row = self::$db->query('SELECT switch_evidence_from FROM 202_postback_auth WHERE user_id = 5911')->fetch_row();
+            self::assertGreaterThanOrEqual($before, (int) $row[0]);
+            self::assertLessThanOrEqual(time(), (int) $row[0]);
+            self::assertSame(1, self::$db->query("SHOW COLUMNS FROM 202_inbound_log_prune LIKE 'capped_through'")->num_rows);
+            self::assertSame([5911 => 'off'], self::requirements());
+        } finally {
+            self::q('DROP TABLE IF EXISTS 202_inbound_log_prune');
+            self::q(\Prosper202\Database\Tables\ConversionTables::inboundLogPrune()->createStatement);
+        }
+    }
+
     /** A run that stopped half way left its building table, and no table: the next run builds it again. */
     public function testARunThatStoppedHalfWayIsStartedAgain(): void
     {

@@ -90,7 +90,9 @@ final class InboundLog
             $conn = new Connection($this->db);
             $accepted = $userId > 0 && in_array($entry->outcome, self::BACKED_OUTCOMES, true);
             if (!$accepted && $this->unbackedCapReached($conn, $userId, $now)) {
-                return false;
+                if ($userId === 0 || $this->recordCappedReceipt($conn, $userId, $now)) {
+                    return false;
+                }
             }
             $stmt = $conn->prepareWrite(
                 'INSERT INTO ' . TableRegistry::INBOUND_LOG
@@ -200,12 +202,15 @@ final class InboundLog
         }
 
         // Match the pruner's lock order: inbound rows, then removal evidence.
-        $stmt = $conn->prepareWrite('SELECT accepted, removed_through FROM ' . TableRegistry::INBOUND_LOG_PRUNE
+        $stmt = $conn->prepareWrite('SELECT accepted, removed_through, capped_through FROM ' . TableRegistry::INBOUND_LOG_PRUNE
             . ' WHERE user_id = ? LOCK IN SHARE MODE');
         $conn->bind($stmt, 'i', [$userId]);
         foreach ($conn->fetchAll($stmt) as $bucket) {
             $fromForBucket = (int) $bucket['accepted'] === 1 ? $from : $lookbackStart;
             if ((int) $bucket['removed_through'] >= $fromForBucket) {
+                return false;
+            }
+            if ($bucket['capped_through'] !== null && (int) $bucket['capped_through'] >= $from) {
                 return false;
             }
         }
@@ -302,6 +307,25 @@ final class InboundLog
         $row = $conn->fetchOne($stmt);
 
         return $row !== null && (int) $row['received_at'] > $now - self::UNBACKED_WINDOW_SECONDS;
+    }
+
+    /** Record an attributed omission before dropping the row, even when receipt times and IDs disagree. */
+    private function recordCappedReceipt(Connection $conn, int $userId, int $now): bool
+    {
+        try {
+            $stmt = $conn->prepareWrite('INSERT INTO ' . TableRegistry::INBOUND_LOG_PRUNE
+                . ' (user_id, accepted, removed_through, capped_through) VALUES (?, 0, 0, ?)'
+                . ' ON DUPLICATE KEY UPDATE capped_through = GREATEST(COALESCE(capped_through, 0), ?)');
+            $conn->bind($stmt, 'iii', [$userId, $now, $now]);
+            $conn->executeUpdate($stmt);
+
+            return true;
+        } catch (\Throwable $e) {
+            // Keep the receipt when the omission could not be made durable.
+            error_log('Inbound log: could not record a capped receipt: ' . $e->getMessage());
+
+            return false;
+        }
     }
 
     /**

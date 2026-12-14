@@ -1298,6 +1298,35 @@ if (!function_exists('_upgrade_postback_auth_table')) {
     }
 }
 
+if (!function_exists('_upgrade_postback_coverage_has_cap_column')) {
+    /** Whether the schema can record capped inbound receipts. */
+    function _upgrade_postback_coverage_has_cap_column(): bool
+    {
+        $columns = _upgrade_conversion_ledger_probe('SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS'
+            . " WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = '202_inbound_log_prune' AND COLUMN_NAME = 'capped_through'",
+            'COLUMN_NAME', 'COLUMN_NAME');
+
+        return isset($columns['capped_through']);
+    }
+
+    /** Detect an older 1.9.81 schema or an interrupted coverage repair. */
+    function _upgrade_postback_coverage_needs_repair(): bool
+    {
+        if (!_upgrade_postback_coverage_has_cap_column()) {
+            return true;
+        }
+        $result = _upgrade_query("SELECT 1 FROM `202_postback_auth` WHERE auth_mode = 'off' AND mode_chosen_at IS NULL"
+            . ' AND token_required_from IS NOT NULL AND switch_evidence_from IS NULL LIMIT 1');
+        if (!$result instanceof \mysqli_result) {
+            return true;
+        }
+        $pending = $result->num_rows !== 0;
+        $result->free();
+
+        return $pending;
+    }
+}
+
 if (!function_exists('_upgrade_schedule_postback_token')) {
     /**
      * For the 1.9.81 rung: 202_postback_auth given token_required_from,
@@ -1328,9 +1357,20 @@ if (!function_exists('_upgrade_schedule_postback_token')) {
                 return false;
             }
         }
+        if (!_upgrade_postback_coverage_has_cap_column()
+            && _upgrade_query('UPDATE `202_postback_auth` SET switch_evidence_from = NULL'
+                . " WHERE auth_mode = 'off' AND mode_chosen_at IS NULL AND token_required_from IS NOT NULL") === false) {
+            _upgrade_note('could not restart inbound log coverage; the 1.9.81 upgrade will retry.');
+            return false;
+        }
         $pruneTable = \Prosper202\Database\Tables\ConversionTables::inboundLogPrune();
         if (_upgrade_query($pruneTable->createStatement) === false) {
             _upgrade_note('could not create the inbound log prune coverage table; the 1.9.81 upgrade will retry.');
+            return false;
+        }
+        if (!_upgrade_postback_coverage_has_cap_column() && _upgrade_query('ALTER TABLE `202_inbound_log_prune`'
+            . ' ADD COLUMN `capped_through` int(10) unsigned DEFAULT NULL AFTER `removed_through`') === false) {
+            _upgrade_note('could not add inbound log cap coverage; the 1.9.81 upgrade will retry.');
             return false;
         }
         $evidenceFrom = $now ?? time();
@@ -2003,6 +2043,9 @@ class UPGRADE
                 $laddered = \Prosper202\PaymentNotification\Shopify\SettlementSchema::repair(
                     DB::getInstance()->getConnection()
                 );
+                if ($laddered && _upgrade_postback_coverage_needs_repair()) {
+                    $laddered = _upgrade_schedule_postback_token();
+                }
             }
         } finally {
             _upgrade_query('SELECT RELEASE_LOCK(' . $lockName . ')');
