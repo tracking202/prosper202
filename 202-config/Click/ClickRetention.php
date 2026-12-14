@@ -383,25 +383,35 @@ final class ClickRetention
     {
         // Take the same click row locks as ledger writers before changing
         // conversion rows, so their final lead state settles first.
-        $lock = $this->conn->prepareWrite("SELECT user_id, click_id FROM 202_clicks WHERE click_id IN ($in)
-            ORDER BY click_id FOR UPDATE");
+        $lock = $this->conn->prepareWrite("SELECT c.user_id, c.click_id, c.click_lead FROM 202_clicks c
+            LEFT JOIN 202_clicks_rotator r ON r.click_id = c.click_id
+            WHERE c.click_id IN ($in) " . LatestVisit::orderBy('c', 'r') . ' FOR UPDATE');
         $this->conn->bind($lock, $types, $ids);
         $clicksByAccount = [];
         foreach ($this->conn->fetchAll($lock) as $visit) {
+            $userId = (int) $visit['user_id'];
             $clickId = (int) $visit['click_id'];
-            $clicksByAccount[(int) $visit['user_id']][$clickId] = $clickId;
+            // Start with the latest visit. Before 1.9.79 a re-click could
+            // have lead=0 even when an older visit still proves purchase.
+            if ((int) $visit['click_lead'] === 1) {
+                $clicksByAccount[$userId][$clickId] = false;
+            } else {
+                $clicksByAccount[$userId][$clickId] ??= $clickId;
+            }
         }
 
-        foreach ($clicksByAccount as $userId => $clicks) {
+        foreach ($clicksByAccount as $userId => $visits) {
+            $clicks = array_filter($visits);
+            if (!$clicks) {
+                continue;
+            }
             $placeholders = implode(',', array_fill(0, count($clicks), '?'));
             $stmt = $this->conn->prepareWrite(
                 "UPDATE 202_conversion_logs purchase
                  JOIN 202_revenue_events revenue ON revenue.user_id = purchase.user_id
                      AND revenue.conv_id = purchase.conv_id
-                 LEFT JOIN 202_clicks lead_visit ON lead_visit.user_id = purchase.user_id
-                     AND lead_visit.click_id = purchase.click_id AND lead_visit.click_lead = 1
                  SET purchase.superseded_reason = ?
-                 WHERE purchase.user_id = ? AND purchase.click_id IN ($placeholders) AND lead_visit.click_id IS NULL
+                 WHERE purchase.user_id = ? AND purchase.click_id IN ($placeholders)
                    AND purchase.superseded_reason = 'pre_ledger' AND purchase.superseded_by IS NULL
                    AND purchase.deleted = 0 AND purchase.payable = 1 AND purchase.reverses_conv_id IS NULL
                    AND revenue.amount > 0 AND revenue.event_type IN ('purchase','one_time','renewal')"
