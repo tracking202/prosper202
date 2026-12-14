@@ -847,7 +847,9 @@ final class Processor
     ): Outcome {
         $stored = $this->storedReversal($reversalId, $owner);
         // Capped as the reversal was: at the sale, or at what the sale still credited before it.
-        $cap = $stored['cap'];
+        $cap = $stored['cap'] ?? ($partial
+            ? $this->remainingCredit($reversalId, $owner, $stored['sale'], true)
+            : $stored['sale']);
         $stated = $n->amount !== null ? min(abs(Amount::toUnits($n->amount)), $cap) : $cap;
         $by = self::units($stored['reversed']);
         if ($another || $stated !== $stored['reversed']) {
@@ -892,19 +894,19 @@ final class Processor
         );
     }
 
-    /** What is still credited on this sale, counting only live reversals. */
-    private function remainingCredit(int $reversalId, int $owner, int $sale): int
+    /** Current credit, or the estimate from live predecessors for an older refund without a stored cap. */
+    private function remainingCredit(int $reversalId, int $owner, int $sale, bool $before = false): int
     {
         $conn = new Connection($this->db);
         // The writer just found this reversal on the primary. A lagging replica
         // can otherwise misclassify a retry immediately after it was recorded.
         $stmt = $conn->prepareWrite(
-            'SELECT earlier.click_payout FROM 202_conversion_logs current'
-            . ' JOIN 202_conversion_logs earlier ON earlier.reverses_conv_id = current.reverses_conv_id'
-            . ' AND earlier.user_id = current.user_id'
-            . ' AND earlier.deleted = 0 WHERE current.conv_id = ? AND current.user_id = ?'
+            'SELECT refund.click_payout FROM 202_conversion_logs current'
+            . ' JOIN 202_conversion_logs refund ON refund.reverses_conv_id = current.reverses_conv_id'
+            . ' AND refund.user_id = current.user_id AND (? = 0 OR refund.conv_id < current.conv_id)'
+            . ' AND refund.deleted = 0 WHERE current.conv_id = ? AND current.user_id = ?'
         );
-        $conn->bind($stmt, 'ii', [$reversalId, $owner]);
+        $conn->bind($stmt, 'iii', [$before ? 1 : 0, $reversalId, $owner]);
         foreach ($conn->fetchAll($stmt) as $row) {
             $sale -= abs(Amount::toUnits((string) $row['click_payout']));
         }
@@ -938,7 +940,7 @@ final class Processor
      * How much a reversal on file took back and how much the sale it
      * reverses holds, both as positive units, and whether it was deleted.
      *
-     * @return array{deleted: bool, reversed: int, sale: int, cap: int}
+     * @return array{deleted: bool, reversed: int, sale: int, cap: int|null}
      */
     private function storedReversal(int $conversionId, int $owner): array
     {
@@ -965,8 +967,7 @@ final class Processor
             'deleted' => (int) $row['deleted'] === 1,
             'reversed' => abs(Amount::toUnits((string) $row['reversed'])),
             'sale' => $sale,
-            // Older webhook rows used the whole sale as the cap.
-            'cap' => $row['reversal_cap'] === null ? $sale : Amount::toUnits((string) $row['reversal_cap']),
+            'cap' => $row['reversal_cap'] === null ? null : Amount::toUnits((string) $row['reversal_cap']),
         ];
     }
 
@@ -979,8 +980,10 @@ final class Processor
     ): ?string {
         $stored = $this->storedReversal($reversalId, $owner);
         $stated = $n->amount === null ? $stored['sale'] : min(abs(Amount::toUnits($n->amount)), $stored['sale']);
+        // Before partial PayKickstart refunds, the full sale was the cap.
+        $cap = $stored['cap'] ?? $stored['sale'];
 
-        return $stored['deleted'] && min($stated, $stored['cap']) !== $stored['reversed']
+        return $stored['deleted'] && min($stated, $cap) !== $stored['reversed']
             ? 'replacement:' . $fingerprint . ':' . $stated
             : null;
     }
@@ -989,7 +992,7 @@ final class Processor
      * What a recorded reversal took back, as its answer says it: the amount
      * stated, or the cap the writer applied naming both.
      *
-     * @param array{deleted: bool, reversed: int, sale: int, cap: int} $stored
+     * @param array{deleted: bool, reversed: int, sale: int, cap: int|null} $stored
      */
     private function reversedBy(Notification $n, array $stored): string
     {

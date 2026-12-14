@@ -592,6 +592,9 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
                 throw new ReversalException('Nothing remains of this sale to refund.', ReversalException::CONFLICT);
             }
             $amountUnits = -min(abs($explicitPayout ?? $left), $left);
+            if (ReversalCap::columnPresent($this->conn)) {
+                $reversalCap = $left;
+            }
             // A refund is in its sale's currency, as every reversal is.
             $money = ['currency' => $stamped ? $this->rowMoney((int) $reverses['conv_id'])['currency'] : RowCurrency::UNKNOWN];
         } elseif ($reverses !== null) {
