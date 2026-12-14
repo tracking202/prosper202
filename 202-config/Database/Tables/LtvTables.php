@@ -31,6 +31,7 @@ final class LtvTables
             self::customerFields(),
             self::customerFieldValues(),
             self::revenueEvents(),
+            self::revenueReceipts(),
             self::products(),
             self::revenueLineItems(),
             self::subscriptions(),
@@ -399,8 +400,27 @@ final class LtvTables
                 UNIQUE KEY `uniq_conv` (`conv_id`),
                 UNIQUE KEY `uniq_user_idempotency` (`user_id`,`idempotency_key`),
                 KEY `user_customer_time` (`user_id`,`customer_id`,`occurred_at`),
+                KEY `user_transaction` (`user_id`,`transaction_id`(80)),
+                KEY `user_customer_event` (`user_id`,`customer_id`,`event_id`),
                 KEY `user_time` (`user_id`,`occurred_at`),
                 KEY `subscription_lookup` (`subscription_id`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
+        );
+    }
+
+    /** A resumable approval journal. No names, email addresses, keys or raw exports. */
+    public static function revenueReceipts(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::REVENUE_RECEIPTS,
+            "CREATE TABLE IF NOT EXISTS `202_revenue_receipts` (
+                `user_id` mediumint(8) unsigned NOT NULL,
+                `batch_id` char(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                `export_hash` char(64) NOT NULL,
+                `receipt` mediumtext NOT NULL,
+                `updated_at` int(10) unsigned NOT NULL,
+                PRIMARY KEY (`user_id`,`batch_id`),
+                KEY `expires` (`updated_at`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
         );
     }

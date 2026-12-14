@@ -472,6 +472,15 @@ var mcpDeferredToolSpecs = []mcpToolSpec{
 		Args:  []mcpArg{idArg("id", "Goal id (from goal_list).", true)},
 		Words: []string{"goal outcomes", "who reached a goal", "goal conversions", "goals"}},
 
+	{Name: "ltv_ledger", Command: []string{"ltv", "ledger"}, Title: "Page a customer ledger", Kind: mcpRead, NotHosted: true,
+		Args: []mcpArg{idArg("customer_id", "Customer ID", true)}, Words: []string{"revenue history", "transaction lookup", "ledger"}},
+	{Name: "ltv_reconcile_preview", Command: []string{"ltv", "reconcile", "preview"}, Title: "Review a billing export", Kind: mcpRead, NotHosted: true,
+		Omit: []string{"file"}, JSON: reconcileInput(), Required: []string{"export"}, Words: []string{"reconcile payments", "missing refunds"}},
+	{Name: "ltv_reconcile_apply", Command: []string{"ltv", "reconcile", "apply"}, Title: "Record approved revenue", Kind: mcpCreate, NotHosted: true, NotStaged: true,
+		Omit: []string{"file"}, JSON: reconcileInput(), Required: []string{"batch"}, Note: "First send the reviewed export and its batch ID. Resume by ID until complete.", Words: []string{"reconcile payments", "resume revenue"}},
+	{Name: "ltv_reconcile_receipt", Command: []string{"ltv", "reconcile", "receipt"}, Title: "Get a reconciliation receipt", Kind: mcpRead, NotHosted: true,
+		Required: []string{"batch"}, Words: []string{"billing receipt", "reconcile after timeout"}},
+
 	// Keys a site's own server holds. Local only: AiConnect keeps an AI connection's key out of users,
 	// so a hosted model never mints a credential or reads a signing secret.
 	{Name: "api_key_create", Command: []string{"user", "apikey", "create"}, Title: "Create an API key", Kind: mcpCreate, NotHosted: true, NotStaged: true,
@@ -654,4 +663,11 @@ func mcpOneLine(t mcpTool) string {
 		d = d[:i+1]
 	}
 	return d
+}
+
+func reconcileInput() map[string]mcpProperty {
+	profile := mcpProperty{Type: "object", Description: "customer_id or customer_ref, optional account_email, billing_email and signup_at. Each events entry requires transaction_id, event_type (purchase, one_time, renewal or refund), amount (positive), currency and occurred_at in Unix seconds. Include refund_of on refunds."}
+	return map[string]mcpProperty{"export": {Type: "object", Required: []string{"version", "profiles"}, Properties: map[string]mcpProperty{
+		"version": {Type: "integer", Description: "1"}, "profiles": {Type: "array", Items: &profile},
+	}}}
 }

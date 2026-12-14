@@ -555,6 +555,43 @@ class LtvController
         return $this->customerDetail($customerId);
     }
 
+    private function reconciliation(): \Prosper202\Ltv\RevenueReconciliation
+    {
+        return new \Prosper202\Ltv\RevenueReconciliation($this->conn, $this->userId);
+    }
+
+    public function ledger(int $id, array $params): array
+    {
+        PayloadKeys::refuseUnknown($params, ['after', 'limit', 'transaction_id'], 'a ledger query');
+        $after = QueryInt::param($params, 'after', 0, 0, PHP_INT_MAX, 'last event ID');
+        $limit = QueryInt::param($params, 'limit', 50, 1, 200, 'events per page');
+        $this->requireCustomer($id);
+        return $this->wrap(fn() => ['data' => $this->reconciliation()->ledger($id, $after, $limit, $params['transaction_id'] ?? null)]);
+    }
+
+    public function previewReconciliation(array $body): array
+    {
+        PayloadKeys::refuseUnknown($body, ['export'], 'a reconciliation preview');
+        return $this->wrap(fn() => ['data' => $this->reconciliation()->preview($body['export'] ?? null)]);
+    }
+
+    public function reconciliationReceipt(string $batch): array
+    {
+        return $this->wrap(fn() => ['data' => $this->reconciliation()->receipt($batch)]);
+    }
+
+    public function applyReconciliation(array $body): array
+    {
+        PayloadKeys::refuseUnknown($body, ['batch_id', 'export', 'limit'], 'an approved reconciliation');
+        if (in_array(null, $body, true) || (array_key_exists('limit', $body) && !is_int($body['limit']))) {
+            throw new ValidationException('Omit missing fields and use an integer limit.');
+        }
+        $limit = QueryInt::param($body, 'limit', 50, 1, 100, 'rows per commit');
+        return $this->wrap(fn() => ['data' => $this->reconciliation()->apply(
+            $body['batch_id'] ?? null, $body['export'] ?? null, $limit
+        )]);
+    }
+
     // ── Inbound integration writes ───────────────────────────────────
 
     /**

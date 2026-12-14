@@ -5992,6 +5992,17 @@ class UPGRADE
             }
         }
 
+        // Reconcile the ledger before the 1.9.82 version stamp. Never advance
+        // an installation on which the resumable journal is not ready.
+        if ($prosper202_version === '1.9.81' && version_compare(PROSPER202::php_version(), '1.9.82', '>=')
+            && !_upgrade_measurement_tables([
+                \Prosper202\Database\Tables\LtvTables::revenueEvents(),
+                \Prosper202\Database\Tables\LtvTables::revenueReceipts(),
+            ])) {
+            _upgrade_note('Unable to install the revenue reconciliation journal. Retry the upgrade.');
+            return false;
+        }
+
         //This will enable p202 to downgrade to this version if installed over a newer version
         if (version_compare((string) $prosper202_version, '1.9.81', '>')) {
 

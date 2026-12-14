@@ -233,7 +233,7 @@ final class RolePermissionTest extends TestCase
             $key = $route['method'] . ' ' . $route['path'];
             if (preg_match('#^GET /ltv/(integrations|webhooks)(/|$)#', $key) === 1) {
                 $kind = 'settings_read';
-            } elseif ($route['method'] === 'GET') {
+            } elseif ($route['method'] === 'GET' || $key === 'POST /ltv/revenue/reconcile/preview') {
                 $kind = 'read';
             } elseif (preg_match('#^/ltv/(fields|webhooks|integrations)(/|$)#', $route['path']) === 1) {
                 $kind = 'settings_write';

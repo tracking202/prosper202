@@ -878,6 +878,7 @@ func TestLtvFieldsWebhooksIntegrations(t *testing.T) {
 // server stages no /ltv write, and --staged promises the write is withheld.
 // A new ltv command lands in one list or fails the test below.
 var ltvReads = map[string]bool{
+	"p202 ltv ledger": true, "p202 ltv reconcile preview": true, "p202 ltv reconcile receipt": true,
 	"p202 ltv summary": true, "p202 ltv customers": true, "p202 ltv breakdown": true, "p202 ltv cohorts": true,
 	"p202 ltv mrr": true, "p202 ltv predict": true, "p202 ltv products": true, "p202 ltv abm": true,
 	"p202 ltv engagement": true, "p202 ltv subscriptions": true, "p202 ltv companies": true,

@@ -18687,6 +18687,93 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
 
+  /ltv/customers/{id}/ledger:
+    get:
+      tags: [LTV]
+      operationId: ltvLedger
+      summary: Page revenue events in ascending event ID order
+      description: Requires ltv:read and campaign data. An exact source transaction ID is case sensitive.
+      parameters:
+        - {in: path, name: id, required: true, schema: {type: integer, minimum: 1}}
+        - {in: query, name: after, schema: {type: integer, minimum: 0}}
+        - {in: query, name: limit, schema: {type: integer, minimum: 1, maximum: 200, default: 50}}
+        - {in: query, name: transaction_id, schema: {type: string, maxLength: 255}}
+      responses:
+        '200':
+          description: Follow data.next_after until null
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      customer_id: {type: integer}
+                      events: {type: array, items: {$ref: '#/components/schemas/LtvCustomerRevenueEvent'}}
+                      next_after: {type: integer, nullable: true}
+        '404': {description: Unknown customer}
+  /ltv/revenue/reconcile/preview:
+    post:
+      tags: [LTV]
+      operationId: ltvReconciliationPreview
+      summary: Read an export against current revenue and return a reviewable batch ID
+      description: Requires ltv:read and campaign data. No changes or reservations.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [export]
+              properties:
+                export: {$ref: '#/components/schemas/LtvBillingExport'}
+      responses:
+        '200':
+          description: Review profiles, contact differences and individual payment and refund decisions
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/LtvRevenueReview'}
+        '422': {description: Invalid export}
+  /ltv/revenue/reconcile/apply:
+    post:
+      tags: [LTV]
+      operationId: ltvReconciliationApply
+      summary: Commit the next approved entries
+      description: Requires ltv:write and campaign data. Supply the exact export on first acceptance. Resume using batch_id alone.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [batch_id]
+              properties:
+                batch_id: {type: string, pattern: '^[a-f0-9]{64}$'}
+                export: {$ref: '#/components/schemas/LtvBillingExport'}
+                limit: {type: integer, minimum: 1, maximum: 100, default: 50}
+      responses:
+        '200':
+          description: Atomic receipt with remaining work
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/LtvRevenueReview'}
+        '409': {description: Approval stale or export changed}
+        '404': {description: Batch unknown and no export supplied}
+  /ltv/revenue/receipts/{batch}:
+    get:
+      tags: [LTV]
+      operationId: ltvReconciliationReceipt
+      summary: Recover the latest committed receipt with ltv:read and campaign data
+      parameters:
+        - {in: path, name: batch, required: true, schema: {type: string, pattern: '^[a-f0-9]{64}$'}}
+      responses:
+        '200':
+          description: Latest committed result without contacts
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/LtvRevenueReview'}
+        '404': {description: No accepted batch in this account}
   /ltv/customers/{id}/engagement:
     get:
       tags:
@@ -27330,6 +27417,60 @@ components:
             click_values_unlisted: {type: integer}
             message: {type: string, description: "The write only."}
 
+    LtvBillingExport:
+      type: object
+      required: [version, profiles]
+      additionalProperties: false
+      properties:
+        version: {type: integer, enum: [1]}
+        profiles:
+          type: array
+          minItems: 1
+          maxItems: 100
+          description: Up to 500 events across profiles. Missing or inconsistent stable references are held.
+          items:
+            type: object
+            additionalProperties: false
+            required: [events]
+            properties:
+              customer_id: {type: integer, minimum: 1}
+              customer_ref: {type: string, description: Existing custom alias}
+              signup_at: {type: integer, minimum: 1}
+              account_email: {type: string, format: email}
+              billing_email: {type: string, format: email}
+              events:
+                type: array
+                items:
+                  type: object
+                  additionalProperties: false
+                  required: [transaction_id, event_type, currency, occurred_at, amount]
+                  properties:
+                    transaction_id: {type: string, maxLength: 191}
+                    event_type: {type: string, enum: [purchase, one_time, renewal, refund]}
+                    amount: {description: Positive decimal with up to five fractional digits, oneOf: [{type: string}, {type: number}]}
+                    currency: {type: string, pattern: '^[A-Z]{3}$'}
+                    occurred_at: {type: integer, minimum: 1}
+                    refund_of: {type: string, description: Original payment transaction ID required for refunds only}
+    LtvRevenueReview:
+      type: object
+      properties:
+        data:
+          type: object
+          properties:
+            batch_id: {type: string}
+            outstanding: {type: integer, minimum: 0}
+            complete: {type: boolean, description: Present on committed receipts}
+            profiles: {type: array, items: {type: object}}
+            rows:
+              type: array
+              items:
+                type: object
+                properties:
+                  transaction_id: {type: string}
+                  profile: {type: integer, description: Zero-based profile index}
+                  status: {type: string, enum: [matched, conflict, hold, missing_payment, missing_refund, recorded]}
+                  event_id: {type: integer}
+                  reason: {type: string}
     LtvCustomerCrm:
       type: object
       additionalProperties: false

@@ -1,0 +1,110 @@
+package cmd
+
+import (
+	"encoding/json"
+	"p202/internal/api"
+	"regexp"
+	"strconv"
+
+	"github.com/spf13/cobra"
+)
+
+var receiptKey = regexp.MustCompile("^[0-9a-f]{64}$")
+
+func ledgerRun(cmd *cobra.Command, args []string) error {
+	id, err := ltvPathID(args[0], "customer id", ltvCustomerListHint)
+	if err != nil {
+		return err
+	}
+	q := map[string]string{}
+	for _, name := range []string{"after", "limit"} {
+		if cmd.Flags().Changed(name) {
+			n, _ := cmd.Flags().GetInt(name)
+			if n < 0 || (name == "limit" && (n < 1 || n > 200)) {
+				return validationError("invalid --%s", name).WithHint("Use a nonnegative cursor and 1 to 200 events.")
+			}
+			q[name] = strconv.Itoa(n)
+		}
+	}
+	if cmd.Flags().Changed("transaction-id") {
+		tx, _ := cmd.Flags().GetString("transaction-id")
+		if tx == "" {
+			return validationError("missing transaction id").WithHint("Give the original exact transaction reference.")
+		}
+		q["transaction_id"] = tx
+	}
+	return ltvGet("ltv/customers/"+id+"/ledger", q)
+}
+
+func reconcileRun(cmd *cobra.Command, _ []string) error {
+	body := map[string]any{}
+	if cmd.Name() != "preview" {
+		batch, _ := cmd.Flags().GetString("batch")
+		if !receiptKey.MatchString(batch) {
+			return validationError("invalid --batch").WithHint("Use the full approved batch ID from ltv reconcile preview.")
+		}
+		if cmd.Name() == "receipt" {
+			return ltvGet("ltv/revenue/receipts/"+batch, nil)
+		}
+		body["batch_id"] = batch
+		if cmd.Flags().Changed("limit") {
+			n, _ := cmd.Flags().GetInt("limit")
+			if n < 1 || n > 100 {
+				return validationError("invalid --limit").WithHint("Commit 1 to 100 entries at a time.")
+			}
+			body["limit"] = n
+		}
+	}
+	if cmd.Flags().Changed("export") || cmd.Flags().Changed("file") || cmd.Name() == "preview" {
+		raw, _ := cmd.Flags().GetString("export")
+		if cmd.Flags().Changed("file") {
+			if cmd.Flags().Changed("export") {
+				return validationError("choose --file or --export").WithHint("Use one version 1 export.")
+			}
+			file, _ := cmd.Flags().GetString("file")
+			data, err := readLtvInput("--file", file)
+			if err != nil {
+				return err
+			}
+			raw = string(data)
+		}
+		var input struct {
+			Version  int               `json:"version"`
+			Profiles []json.RawMessage `json:"profiles"`
+		}
+		if json.Unmarshal([]byte(raw), &input) != nil || input.Version != 1 || len(input.Profiles) == 0 {
+			return validationError("invalid reconciliation export").WithHint("Supply version 1 and a nonempty profiles array using --file or --export.")
+		}
+		body["export"] = json.RawMessage(raw)
+	}
+	c, err := api.NewFromConfig()
+	if err != nil {
+		return err
+	}
+	data, err := c.Post("ltv/revenue/reconcile/"+cmd.Name(), body)
+	if err != nil {
+		return err
+	}
+	return render(data)
+}
+
+func init() {
+	ledger := &cobra.Command{Use: "ledger <customer_id>", Short: "Page a customer ledger or find an exact transaction", Args: cobra.ExactArgs(1), RunE: ledgerRun}
+	ledger.Flags().Int("after", 0, "Last event ID on the previous page")
+	ledger.Flags().Int("limit", 50, "Events per page (1 to 200)")
+	ledger.Flags().String("transaction-id", "", "Exact source transaction ID")
+	group := &cobra.Command{Use: "reconcile", Short: "Review and resume historical revenue imports"}
+	preview := &cobra.Command{Use: "preview", Short: "Check an export without writing", Args: cobra.NoArgs, RunE: reconcileRun}
+	apply := &cobra.Command{Use: "apply", Short: "Commit or resume an approved batch", Args: cobra.NoArgs, RunE: ltvWrite(reconcileRun)}
+	receipt := &cobra.Command{Use: "receipt", Short: "Recover a committed batch receipt", Args: cobra.NoArgs, RunE: reconcileRun}
+	for _, c := range []*cobra.Command{preview, apply} {
+		c.Flags().String("export", "", "Version 1 billing export JSON, required until first acceptance")
+		c.Flags().String("file", "", "Read export JSON from a file or - for stdin")
+	}
+	for _, c := range []*cobra.Command{apply, receipt} {
+		c.Flags().String("batch", "", "Approved preview batch ID")
+	}
+	apply.Flags().Int("limit", 50, "Rows per commit (1 to 100)")
+	group.AddCommand(preview, apply, receipt)
+	ltvCmd.AddCommand(ledger, group)
+}
