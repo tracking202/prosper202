@@ -418,9 +418,39 @@ func rotatorRulesSchema() mcpProperty {
 	}
 }
 
+// mcpJob is a question people ask an AI about their own marketing, and the
+// always-loaded read tools that answer it. The instructions list them so a
+// model with many connectors knows when to reach for this one
+// (TestMCPInstructionsNameJobsTheServerAnswers holds each tool to the catalogue).
+type mcpJob struct {
+	Ask   string
+	Tools []string
+}
+
+// mcpJobs are the questions the instructions name, in the user's words.
+var mcpJobs = []mcpJob{
+	{"what made or lost money", []string{"report_breakdown", "report_winners", "report_losers"}},
+	{"what to pay per click", []string{"report_breakeven"}},
+	{"why a campaign is losing money", []string{"campaign_optimize"}},
+	{"where sales came from", []string{"attribution_breakdown"}},
+	{"where to move budget", []string{"report_budget_curves", "autopilot_suggest"}},
+	{"whether tracking works", []string{"landing_page_check", "click_conversions"}},
+}
+
+// mcpJobsLine is the instructions' sentence on when to use these tools.
+func mcpJobsLine() string {
+	parts := make([]string, 0, len(mcpJobs))
+	for _, j := range mcpJobs {
+		parts = append(parts, j.Ask+" ("+strings.Join(j.Tools, ", ")+")")
+	}
+	return "Use them, not a guess or a web search, whenever the user asks about their own ads, campaigns, traffic, spend, sales or customers: " +
+		strings.Join(parts, "; ") + ".\n"
+}
+
 // mcpInstructions is the server's instructions to the model.
-const mcpInstructions = "Prosper202 is a self-hosted tracker and analytics app for paid traffic and marketing campaigns. " +
-	"These tools read and change this user's own Prosper202 install through its API; the user's role there, and this connection's access, decide what is allowed.\n" +
+var mcpInstructions = "Prosper202 is a self-hosted tracker and analytics app for paid traffic and marketing campaigns. " +
+	"These tools read and change this user's own Prosper202 install through its API; the user's role there, and this connection's access, decide what is allowed. " +
+	mcpJobsLine() +
 	"- Find ids with the list tools (campaign_list, tracker_list, ppc_account_list, ...) before a get, update or delete.\n" +
 	"- Report tools take period (today, yesterday, last7, last30, thismonth, ...) or time_from and time_to, and filters such as aff_campaign_id or ppc_account_id.\n" +
 	// Every answer to a request taking offset carries truncated, as do the report commands' pages (winners and
