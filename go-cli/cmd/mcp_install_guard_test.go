@@ -346,9 +346,16 @@ func TestMCPClaudeHealthIssueDoesNotObscureOwnedRegistration(t *testing.T) {
 	f.got["claude prosper202"] = []byte("prosper202:\n  Scope: User config (available in all your projects)\n" +
 		"  Status: ✘ Failed to connect\n  Issue: CONNECTION_CLOSED: Connection closed\n" +
 		"  Type: stdio\n  Command: " + f.command + "\n  Args: " + strings.Join(args, " ") + "\n")
+	const recovery = "Run `claude mcp get prosper202` and verify that the server connects."
 	if got, err := f.install(t, "--client", "claude-code"); err != nil || got["changed"] != false ||
-		!strings.Contains(fmt.Sprint(got["warning"]), "not connected") || strings.Contains(fmt.Sprint(got), "CONNECTION_CLOSED") {
+		!strings.Contains(fmt.Sprint(got["warning"]), "not connected") || got["next"] != recovery ||
+		got["ask"] != nil || strings.Contains(fmt.Sprint(got), "CONNECTION_CLOSED") {
 		t.Fatalf("health information should be separate from the existing registration: %v, %v", got, err)
+	}
+	out, _, err := executeCommand("mcp", "install", "--client", "claude-code", "--command", f.command)
+	if err != nil || !strings.Contains(out, recovery) || strings.Contains(out, "Then ask it") ||
+		strings.Contains(out, "CONNECTION_CLOSED") {
+		t.Fatalf("expected a safe connection recovery step, got %q, %v", out, err)
 	}
 	if _, _, err := executeCommand("mcp", "uninstall", "--client", "claude-code"); err != nil || f.removeCalls() != 1 {
 		t.Fatalf("could not uninstall a registration with a failed health check: %v (%v)", err, f.calls)

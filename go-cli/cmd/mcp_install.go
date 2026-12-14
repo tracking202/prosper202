@@ -479,6 +479,8 @@ func mcpInstallByProgram(client mcpClient, server, command string, args []string
 			result["note"] = fmt.Sprintf("%s already has this registration as %q", client.name, server)
 			if found.unhealthy {
 				result["warning"] = "Claude Code reports that this registration is not connected. Check its MCP settings."
+				result["next"] = fmt.Sprintf("Run `%s` and verify that the server connects.", shellLine(client.program, client.get(server)))
+				delete(result, "ask")
 			}
 			return nil
 		}
@@ -782,7 +784,8 @@ func mcpReadClaudeGet(out []byte) mcpFound {
 		case strings.HasPrefix(line, "Type: "):
 			stdio = line == "Type: stdio"
 		case strings.HasPrefix(line, "Status: "):
-			unhealthy = unhealthy || line != "Status: ✓ Connected"
+			status := strings.TrimPrefix(line, "Status: ")
+			unhealthy = unhealthy || status != "✓ Connected" && status != "Connected"
 		case strings.HasPrefix(line, "Issue: "):
 			unhealthy = true
 		default:
@@ -1265,8 +1268,12 @@ func mcpInstallReport(cmd *cobra.Command, client mcpClient, result map[string]in
 		fmt.Fprintf(w, "  With full access, a write or delete runs as soon as %s's approval prompt is answered.\n  Do not set it to always allow the delete tools.\n", client.name)
 	}
 	if !dryRun {
-		fmt.Fprintf(w, "Next: %s\n", client.next)
-		fmt.Fprintf(w, "Then ask it: %q\n", mcpFirstAsk)
+		if next, ok := result["next"].(string); ok {
+			fmt.Fprintf(w, "Next: %s\n", next)
+		}
+		if ask, ok := result["ask"].(string); ok {
+			fmt.Fprintf(w, "Then ask it: %q\n", ask)
+		}
 	}
 	if undo, ok := result["undo"].(string); ok {
 		fmt.Fprintf(w, "Undo: %s\n", undo)
