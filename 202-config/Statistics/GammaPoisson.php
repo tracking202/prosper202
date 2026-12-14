@@ -5,15 +5,12 @@ declare(strict_types=1);
 namespace Prosper202\Statistics;
 
 /**
- * Conversions per unit of spend as a Poisson rate with a Gamma prior: after
- * `conversions` sales on `spend`, with a prior worth `priorConversions` sales
- * on `priorSpend`, the rate is Gamma(shape = priorConversions + conversions,
- * rate = priorSpend + spend). The chance that the true cost per conversion is
- * above a target is the chance that the rate is below 1/target, which is the
- * regularized lower incomplete gamma P(shape, rate / target).
+ * The gamma arithmetic behind conversions per unit of spend as a Poisson
+ * rate with a gamma prior (each of RatePrior's grid points): ln Γ, the regularized lower
+ * incomplete gamma, and from it the chance a gamma rate is below 1 / target
+ * and its expected shortfall.
  *
- * Pure arithmetic with no I/O, shared by every report that scores rows by
- * the odds they are losing money (Report\Waste).
+ * Pure arithmetic with no I/O.
  */
 final class GammaPoisson
 {
@@ -119,80 +116,29 @@ final class GammaPoisson
     }
 
     /**
-     * The chance that the true cost per conversion is above $targetCost,
-     * after $conversions on $spend, with a prior of $priorConversions
-     * conversions on $priorSpend.
+     * [P(rate < 1 / target), E[(1 − target × rate)⁺]] for a rate ~
+     * Gamma(shape a, rate = $inverseScale b): the chance the true cost per
+     * conversion is above $targetCost, and the share of the spend its sales
+     * are expected not to pay for at it. With c = 1 / target, E[rate; rate <
+     * c] = a / b × P(a + 1, b c), so the share is P(a, b c) − target × a / b
+     * × P(a + 1, b c), from one incomplete gamma: P(a + 1, x) = P(a, x) −
+     * x^a e^(−x) / Γ(a + 1).
+     *
+     * @return array{0: float, 1: float}
      */
-    public static function chanceCostAbove(
-        float $conversions,
-        float $spend,
-        float $targetCost,
-        float $priorConversions,
-        float $priorSpend
-    ): float {
-        self::requireCounts($conversions, $spend, $priorConversions, $priorSpend);
+    public static function belowAndShortfall(float $shape, float $inverseScale, float $targetCost): array
+    {
+        if (!is_finite($shape) || $shape <= 0.0 || !is_finite($inverseScale) || $inverseScale <= 0.0) {
+            throw new \InvalidArgumentException("A gamma needs a positive shape and inverse scale; got $shape, $inverseScale");
+        }
         if (!is_finite($targetCost) || $targetCost <= 0.0) {
             throw new \InvalidArgumentException("The target cost must be a positive number; got $targetCost");
         }
+        $x = $inverseScale / $targetCost;
+        $below = self::lowerRegularized($shape, $x);
+        $next = is_finite($x) ? max(0.0, $below - exp($shape * log($x) - $x - self::lnGamma($shape + 1.0))) : 1.0;
+        $share = $below - $targetCost * $shape / $inverseScale * $next;
 
-        return self::lowerRegularized($priorConversions + $conversions, ($priorSpend + $spend) / $targetCost);
-    }
-
-    /** The posterior mean cost per conversion: (prior spend + spend) / (prior conversions + conversions). */
-    public static function shrunkCost(float $conversions, float $spend, float $priorConversions, float $priorSpend): float
-    {
-        self::requireCounts($conversions, $spend, $priorConversions, $priorSpend);
-
-        return ($priorSpend + $spend) / ($priorConversions + $conversions);
-    }
-
-    /**
-     * The spend at which a row with $conversions would first be $sureness
-     * sure its cost per conversion is above $targetCost: the bound doubles
-     * from 50 targets until it is that sure, then a bisection to a part in
-     * 2^40 of the bound. The chance rises to 1 as spend grows, so a bound
-     * is always found.
-     */
-    public static function spendToBeSure(
-        float $conversions,
-        float $targetCost,
-        float $priorConversions,
-        float $priorSpend,
-        float $sureness
-    ): float {
-        if (!($sureness > 0.0 && $sureness < 1.0)) {
-            throw new \InvalidArgumentException("Sureness must be between 0 and 1; got $sureness");
-        }
-        $lo = 0.0;
-        $hi = $targetCost * 50.0;
-        while (self::chanceCostAbove($conversions, $hi, $targetCost, $priorConversions, $priorSpend) < $sureness) {
-            $lo = $hi;
-            $hi *= 2.0;
-            if (!is_finite($hi)) {
-                throw new \RuntimeException("No spend makes $conversions conversions $sureness sure to cost above $targetCost");
-            }
-        }
-        for ($i = 0; $i < 40; $i++) {
-            $mid = ($lo + $hi) / 2.0;
-            if (self::chanceCostAbove($conversions, $mid, $targetCost, $priorConversions, $priorSpend) >= $sureness) {
-                $hi = $mid;
-            } else {
-                $lo = $mid;
-            }
-        }
-
-        return $hi;
-    }
-
-    private static function requireCounts(float ...$values): void
-    {
-        foreach ($values as $value) {
-            if (!is_finite($value) || $value < 0.0) {
-                throw new \InvalidArgumentException("Counts and spend must be finite and not negative; got $value");
-            }
-        }
-        if ($values[2] + $values[0] <= 0.0) {
-            throw new \InvalidArgumentException('The prior must hold some conversions, or the row must have some');
-        }
+        return [$below, min(1.0, max(0.0, $share))];
     }
 }

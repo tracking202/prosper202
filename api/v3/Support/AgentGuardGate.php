@@ -30,6 +30,11 @@ use Prosper202\User\ApiKeyStore;
  * decided. A staged write is a proposal, so it is recorded unless the policy
  * refuses it outright; applying one is held like a direct write when the key
  * applying it is held, and is a person's approval otherwise.
+ *
+ * Every decision for an account is made under its lock, and the caps add up
+ * the budgets read with each change logged as run in the last 24 hours laid
+ * over them (GuardState::countedBudgets()), so two writes decided on one
+ * stale read of the platform cannot pass a cap together.
  */
 final class AgentGuardGate
 {

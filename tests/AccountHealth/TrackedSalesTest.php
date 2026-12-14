@@ -14,10 +14,11 @@ use Prosper202\AccountHealth\TrackedSales;
  * What TrackedSales matches, and which checks read it. A keyword text in
  * two places, a keyword Prosper202 saw no click on, a keyword Prosper202 saw
  * too few of Google's clicks on, and a campaign some of whose spending
- * keywords were not matched all keep Google's count. Only the waste checks
- * read the tracked sales; the checks about what Google does with its own
- * count read Google's, and tracked sales far below Google's are a finding
- * of their own.
+ * keywords were not matched all keep Google's count, and so does one it
+ * saw far more clicks on than Google counted. Only the waste checks read
+ * the tracked sales; the checks about what Google does with its own count
+ * read Google's, and tracked sales far from Google's, either way, or
+ * Prosper202's clicks far from the export's, are a finding of their own.
  */
 final class TrackedSalesTest extends TestCase
 {
@@ -67,6 +68,7 @@ final class TrackedSalesTest extends TestCase
             'matched' => 2,
             'in_several_places' => 2,
             'too_few_clicks' => 0,
+            'too_many_clicks' => 0,
             'not_found' => 1,
             'matched_spend_share' => 0.5,
             'not_found_by_spend' => [],
@@ -109,7 +111,7 @@ final class TrackedSalesTest extends TestCase
         self::assertSame(1, $m['keywords']['too_few_clicks']);
         self::assertSame(1, $m['keywords']['matched']);
         self::assertSame(0.3333, $m['keywords']['matched_spend_share']);
-        $checks = self::checks(HealthCheck::answer($d, 'USD', 'account', $m, TrackedSales::gapCheck($m, false, 'Google Ads')));
+        $checks = self::checks(HealthCheck::answer($d, 'USD', 'account', $m, TrackedSales::gapCheck($m, 'Google Ads')));
         self::assertSame('pass', $checks['kw-waste']['status'], (string) $checks['kw-waste']['evidence']);
         self::assertSame('mixed', $checks['kw-waste']['judged_on']);
 
@@ -226,7 +228,7 @@ final class TrackedSalesTest extends TestCase
         self::assertSame(['[roof leak]', 'gutter cleaning'], $m['keywords']['not_found_by_spend']);
         self::assertSame(10.0, $d->conv);
         self::assertSame(['account' => 'google', 'campaigns' => 'google', 'keywords' => 'google', 'search_terms' => 'google'], $m['judged_on']);
-        self::assertSame('na', TrackedSales::gapCheck($m, false, 'Google Ads')['s']);
+        self::assertSame('na', TrackedSales::gapCheck($m, 'Google Ads')['s']);
     }
 
     public function testTheTextIsCleanedAsProsper202CleanedItsKeywords(): void
@@ -278,7 +280,7 @@ final class TrackedSalesTest extends TestCase
         $d = ExportReader::read($export);
         $m = TrackedSales::apply($d, [], $tracked, self::same(...));
         self::assertSame(3, $m['campaigns']['matched_by_utm_campaign']);
-        $answer = HealthCheck::answer($d, 'USD', 'account', $m, TrackedSales::gapCheck($m, false, 'Google Ads'));
+        $answer = HealthCheck::answer($d, 'USD', 'account', $m, TrackedSales::gapCheck($m, 'Google Ads'));
         $checks = self::checks($answer);
 
         foreach (['smart-volume', 'tcpa-tight', 'value', 'conv-any'] as $id) {
@@ -296,7 +298,7 @@ final class TrackedSalesTest extends TestCase
         // Gamma has no sales tracked and 62 of Google's: with the tracked
         // count this far short, it is to review, not to pause.
         self::assertSame('review', $checks['camp-zero']['status']);
-        self::assertSame(['Gamma: $3,000 (review first: 0 tracked; Google counted 62)'], $checks['camp-zero']['items']);
+        self::assertSame(['Gamma: $3,000, 0 conversions where 10.5 were expected (review first: 0 tracked; Google counted 62)'], $checks['camp-zero']['items']);
         self::assertSame('spend_affected', $checks['camp-zero']['money_kind']);
         self::assertStringContainsString('Prosper202 tracked under half of the conversions Google counted on the rows matched.', (string) $checks['camp-zero']['fix']);
         self::assertContains(TrackedSales::GAP_CHECK, $answer['issues']);
@@ -320,7 +322,7 @@ final class TrackedSalesTest extends TestCase
         $d = ExportReader::read($export);
         $m = TrackedSales::apply($d, $tracked, [], self::same(...));
         self::assertSame(['rows' => 31, 'level' => 'keywords', 'google_conversions' => 62.0, 'tracked_conversions' => 1.0], $m['matched']);
-        $gap = TrackedSales::gapCheck($m, false, 'Google Ads');
+        $gap = TrackedSales::gapCheck($m, 'Google Ads');
         $answer = HealthCheck::answer($d, 'USD', 'account', $m, $gap);
         $checks = self::checks($answer);
 
@@ -332,8 +334,8 @@ final class TrackedSalesTest extends TestCase
         $withoutGap = HealthCheck::answer(ExportReader::read($export), 'USD', 'account', null);
         self::assertLessThan($withoutGap['score'], $answer['score']);
 
-        // Late sales: the same counts on dates that end this week.
-        self::assertStringContainsString('may still arrive', (string) TrackedSales::gapCheck($m, true, 'Google Ads')['ev']);
+        // Late sales: the same counts with 70% of the dates' sales expected in.
+        self::assertStringContainsString('may still arrive', (string) TrackedSales::gapCheck($m, 'Google Ads', ['share' => 0.7, 'basis' => 'source'])['ev']);
     }
 
     /**
@@ -367,7 +369,7 @@ final class TrackedSalesTest extends TestCase
     {
         [$d, $m] = self::lagging($winnerTracked, $withDud);
 
-        return self::checks(HealthCheck::answer($d, 'USD', 'account', $m, TrackedSales::gapCheck($m, $late, 'Google Ads'), $late));
+        return self::checks(HealthCheck::answer($d, 'USD', 'account', $m, TrackedSales::gapCheck($m, 'Google Ads', $late ? ['share' => 0.7, 'basis' => 'measured'] : null), $late));
     }
 
     public function testAKeywordGoogleCreditsIsToPauseWhenTheTrackedCountIsSure(): void
@@ -377,10 +379,13 @@ final class TrackedSalesTest extends TestCase
         self::assertSame('pass', $checks[TrackedSales::GAP_CHECK]['status']);
         $kw = $checks['kw-waste'];
         self::assertSame('fix', $kw['status']);
-        self::assertSame(['lagging (exact): $400, Shop > Main', 'dud (exact): $300, Shop > Main'], $kw['items']);
+        self::assertSame([
+            'lagging (exact): $400, 0 conversions where 19.5 were expected, Shop > Main',
+            'dud (exact): $300, 0 conversions where 12.4 were expected, Shop > Main',
+        ], $kw['items']);
         self::assertSame("Shop\tMain\tlagging\texact\nShop\tMain\tdud\texact", $kw['copy']);
-        self::assertSame(700.0, $kw['money']);
-        self::assertSame('no_conversions', $kw['money_kind']);
+        self::assertSame(678.38, $kw['money'], 'their spend less what the conversions still likely to come are worth');
+        self::assertSame('likely_waste', $kw['money_kind']);
         self::assertStringStartsWith('Pause them', (string) $kw['fix']);
         self::assertStringNotContainsString('review first', (string) $kw['fix']);
     }
@@ -392,22 +397,23 @@ final class TrackedSalesTest extends TestCase
         $kw = $checks['kw-waste'];
         self::assertSame('fix', $kw['status'], 'dud, with no conversions on either count, is still to pause');
         self::assertSame([
-            'dud (exact): $300, Shop > Main',
-            'lagging (exact): $400, Shop > Main (review first: 0 tracked; Google counted 4)',
+            'dud (exact): $300, 0 conversions where 12.4 were expected, Shop > Main',
+            'lagging (exact): $400, 0 conversions where 19.5 were expected, Shop > Main (review first: 0 tracked; Google counted 4)',
         ], $kw['items']);
         self::assertSame("Shop\tMain\tdud\texact", $kw['copy'], 'only what is to pause goes to the paste list');
-        self::assertSame(300.0, $kw['money']);
+        self::assertSame(288.38, $kw['money'], 'dud alone, less what its likely conversions are worth');
+        self::assertSame('likely_waste', $kw['money_kind']);
         self::assertStringContainsString('Google counted conversions on 1 more keyword with none tracked; it is to review first.', (string) $kw['evidence']);
-        self::assertStringContainsString('the dates end within the last 7 days, so sales from those days may still arrive.', (string) $kw['fix']);
+        self::assertStringContainsString('under 95% of the sales of these dates\' clicks are expected in by now, so some may still arrive.', (string) $kw['fix']);
         self::assertStringNotContainsString('under half', (string) $kw['fix']);
 
         $only = self::laggingChecks(20, true, false)['kw-waste'];
         self::assertSame('review', $only['status']);
-        self::assertSame(['lagging (exact): $400, Shop > Main (review first: 0 tracked; Google counted 4)'], $only['items']);
+        self::assertSame(['lagging (exact): $400, 0 conversions where 80.0 were expected, Shop > Main (review first: 0 tracked; Google counted 4)'], $only['items']);
         self::assertNull($only['copy']);
         self::assertSame(400.0, $only['money']);
         self::assertSame('spend_affected', $only['money_kind']);
-        self::assertStringStartsWith('Don’t pause it yet: Google counted conversions on it that Prosper202 has not tracked, and the dates end within the last 7 days', (string) $only['fix']);
+        self::assertStringStartsWith('Don’t pause it yet: Google counted conversions on it that Prosper202 has not tracked, and under 95% of the sales of these dates\' clicks are expected in by now', (string) $only['fix']);
     }
 
     public function testAKeywordGoogleCreditsIsToReviewWhenTheTrackedSalesFallFarShort(): void
@@ -418,8 +424,8 @@ final class TrackedSalesTest extends TestCase
         $kw = $checks['kw-waste'];
         self::assertSame('fix', $kw['status']);
         self::assertSame([
-            'dud (exact): $300, Shop > Main',
-            'lagging (exact): $400, Shop > Main (review first: 0 tracked; Google counted 4)',
+            'dud (exact): $300, 0 conversions where 5.6 were expected, Shop > Main',
+            'lagging (exact): $400, 0 conversions where 8.8 were expected, Shop > Main (review first: 0 tracked; Google counted 4)',
         ], $kw['items']);
         self::assertSame("Shop\tMain\tdud\texact", $kw['copy']);
         self::assertStringContainsString('Prosper202 tracked under half of the conversions Google counted on the rows matched.', (string) $kw['fix']);
@@ -428,14 +434,107 @@ final class TrackedSalesTest extends TestCase
         self::assertSame('review', self::laggingChecks(9, false, false)['kw-waste']['status']);
     }
 
-    public function testDatesEndingThisWeekAskForAReviewBeforeAnythingIsPaused(): void
+    public function testSalesStillToArriveAskForAReviewBeforeAnythingIsPaused(): void
     {
         $d = self::export();
         $m = TrackedSales::apply($d, self::KEYWORDS, [], self::same(...));
-        // 1 of Google's 7 on the matched keywords, but under 5 of Google's is a handful: not a gap.
-        self::assertSame('pass', TrackedSales::gapCheck(['matched' => ['rows' => 2, 'level' => 'keywords', 'google_conversions' => 4.0, 'tracked_conversions' => 0.0]] + $m, false, 'Google Ads')['s']);
-        $late = TrackedSales::gapCheck(['matched' => ['rows' => 2, 'level' => 'keywords', 'google_conversions' => 4.0, 'tracked_conversions' => 0.0]] + $m, true, 'Google Ads');
+        $few = ['matched' => ['rows' => 2, 'level' => 'keywords', 'google_conversions' => 4.0, 'tracked_conversions' => 0.0]] + $m;
+        // 0 of Google's 4 on the matched keywords, but under 5 of Google's is a handful: not a gap.
+        self::assertSame('pass', TrackedSales::gapCheck($few, 'Google Ads')['s']);
+        self::assertSame('pass', TrackedSales::gapCheck($few, 'Google Ads', ['share' => 0.96, 'basis' => 'source'])['s'], '96% in is in');
+        $late = TrackedSales::gapCheck($few, 'Google Ads', ['share' => 0.8, 'basis' => 'preset']);
         self::assertSame('warn', $late['s']);
-        self::assertStringContainsString('The dates end within the last 7 days, so sales from those days may still arrive.', (string) $late['ev']);
+        self::assertStringContainsString('About 80% of the sales of these dates\' clicks are expected in by now, from an assumed click-to-sale delay', (string) $late['ev']);
+        self::assertStringContainsString("Google Ads's measured click-to-sale delay", (string) TrackedSales::gapCheck($few, 'Google Ads', ['share' => 0.5, 'basis' => 'source'])['ev']);
+    }
+
+    /**
+     * Prosper202 saw three times Google's clicks on a keyword: the clicks
+     * (and sales) of another account or source are counted with it, so it
+     * keeps Google's count. The same test bounds the source's clicks as a
+     * whole: far more than the export's is a scope wider than the account.
+     */
+    public function testMoreClicksThanGoogleCountedAreAnotherAccountsAndKeepGooglesCount(): void
+    {
+        $d = self::export();
+        $tracked = self::KEYWORDS;
+        $tracked[0]['clicks'] = 30; // [roof leak]: Google counted 10
+        $m = TrackedSales::apply($d, $tracked, [], self::same(...));
+        self::assertSame(1, $m['keywords']['too_many_clicks']);
+        self::assertSame(1, $m['keywords']['matched']);
+        TrackedSales::counts($d, true);
+        self::assertSame([4.0, false], [$d->keywords[0]->conv, $d->keywords[0]->tracked]);
+        TrackedSales::counts($d, false);
+
+        // 15 of Google's 10 is the bound; 16 is past it.
+        $tracked[0]['clicks'] = 15;
+        self::assertSame(0, TrackedSales::apply(self::export(), $tracked, [], self::same(...))['keywords']['too_many_clicks']);
+        $tracked[0]['clicks'] = 16;
+        self::assertSame(1, TrackedSales::apply(self::export(), $tracked, [], self::same(...))['keywords']['too_many_clicks']);
+
+        self::assertSame(40.0, $m['clicks']['export'], 'the keyword report\'s clicks');
+        $wide = TrackedSales::gapCheck($m, 'Google Ads', null, 900, 'Google Ads');
+        self::assertSame('fail', $wide['s']);
+        self::assertStringContainsString('Prosper202 counted 900 clicks from Google Ads over these dates against Google\'s 40 in the export', (string) $wide['ev']);
+        self::assertStringContainsString('Choose the traffic source account this export is from', (string) $wide['fix']);
+        self::assertSame('warn', TrackedSales::gapCheck($m, 'Google Ads', null, 19, 'Google Ads › Main')['s'], 'under half reaches the link');
+        self::assertSame(TrackedSales::gapCheck($m, 'Google Ads')['s'], TrackedSales::gapCheck($m, 'Google Ads', null, 60, 'Google Ads')['s'], '60 of 40 is within the bound');
+    }
+
+    /**
+     * $900 on a keyword Google counts 100 clicks and 0 conversions on, while
+     * Prosper202, reading every account of the source, counts 200 clicks
+     * and 3 sales on its text: the other account's. Taking them called the
+     * keyword fine; past one and a half times Google's clicks it keeps
+     * Google's 0 and is flagged, and the source's clicks, over twice the
+     * export's, fail the gap check.
+     */
+    public function testAnotherAccountsSalesOnTheSameTextDoNotHideASpendingKeyword(): void
+    {
+        $rows = [[900.0, 0, 100]];
+        $tracked = [['name' => 'keyword 1', 'clicks' => 200, 'conversions' => 3, 'revenue' => 0.0]];
+        for ($i = 2; $i <= 11; $i++) {
+            $rows[] = [100.0, 3, 100];
+            $tracked[] = ['name' => "keyword $i", 'clicks' => 100, 'conversions' => 3, 'revenue' => 0.0];
+        }
+        $export = "Keyword report\n\"November 1, 2026 - November 30, 2026\"\nCampaign,Ad group,Keyword,Match type,Status,Impr.,Clicks,Cost,Conversions\n";
+        foreach ($rows as $i => [$cost, $conv, $clicks]) {
+            $export .= 'Shop,Main,keyword ' . ($i + 1) . ",Exact match,Enabled,1000,$clicks,$cost,$conv\n";
+        }
+        $d = ExportReader::read($export);
+        $m = TrackedSales::apply($d, $tracked, [], self::same(...));
+        self::assertSame(1, $m['keywords']['too_many_clicks']);
+        $gap = TrackedSales::gapCheck($m, 'Google Ads', null, 2200, 'Google Ads');
+        self::assertSame('fail', $gap['s']);
+        $checks = self::checks(HealthCheck::answer($d, 'USD', 'account', $m, $gap));
+        self::assertSame('fix', $checks['kw-waste']['status'], (string) $checks['kw-waste']['evidence']);
+        self::assertStringStartsWith('keyword 1 (exact): $900', $checks['kw-waste']['items'][0]);
+        self::assertGreaterThan(600.0, $checks['kw-waste']['money']);
+    }
+
+    /** Tracked sales over twice Google's on the rows matched fail as well as under half. */
+    public function testTrackedSalesFarAboveGooglesFailTheirOwnCheck(): void
+    {
+        $d = self::export();
+        $m = TrackedSales::apply($d, self::KEYWORDS, [], self::same(...));
+        $above = TrackedSales::gapCheck(['matched' => ['rows' => 2, 'level' => 'keywords', 'google_conversions' => 3.0, 'tracked_conversions' => 7.0]] + $m, 'Google Ads');
+        self::assertSame('fail', $above['s']);
+        self::assertStringContainsString('Over twice Google\'s', (string) $above['ev']);
+        self::assertSame('pass', TrackedSales::gapCheck(['matched' => ['rows' => 2, 'level' => 'keywords', 'google_conversions' => 3.0, 'tracked_conversions' => 6.0]] + $m, 'Google Ads')['s'], 'twice is the bound');
+        self::assertSame('pass', TrackedSales::gapCheck(['matched' => ['rows' => 2, 'level' => 'keywords', 'google_conversions' => 0.0, 'tracked_conversions' => 4.0]] + $m, 'Google Ads')['s'], 'under 5 tracked is a handful');
+    }
+
+    /** A matched row's coverage is Prosper202's clicks over Google's, and the waste checks are handed it. */
+    public function testAMatchedKeywordCarriesTheShareOfItsClicksProsper202Saw(): void
+    {
+        $d = self::export();
+        TrackedSales::apply($d, self::KEYWORDS, [], self::same(...));
+        self::assertSame([0.9, 1.0, 1.0, 0.6, 1.0], array_map(static fn (\stdClass $k): float => $k->trackedCover, $d->keywords));
+        TrackedSales::counts($d, true);
+        self::assertSame([0.9, 1.0, 1.0, 0.6, 1.0], array_map(static fn (\stdClass $k): float => $k->cover, $d->keywords));
+        self::assertSame(['prosper202', 'google', 'google', 'prosper202', 'google'], array_map(static fn (\stdClass $k): string => $k->countedBy, $d->keywords));
+        self::assertSame(0.6, $d->campaigns[1]->cover, 'Gutters, from its one spending keyword');
+        TrackedSales::counts($d, false);
+        self::assertSame([1.0, 1.0, 1.0, 1.0, 1.0], array_map(static fn (\stdClass $k): float => $k->cover, $d->keywords), 'Google\'s count is all of Google\'s clicks');
     }
 }

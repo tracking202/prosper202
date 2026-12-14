@@ -132,13 +132,13 @@ final class PostbackAuthReadiness
 
         $total = array_sum($counts);
         $without = $counts['none'] + $counts['invalid'];
-        // Nothing seen, or something seen whose credentials were not read: not known, so not "safe".
-        $known = $total > 0 && $counts[''] === 0;
+        $known = $total > 0 && $counts[''] === 0 && $without === 0
+            && InboundLog::completeForAuthReadiness($this->conn, $userId, $since, $now);
 
         return [
             'window_days' => self::WINDOW_DAYS,
             'since' => $since,
-            'covers_since' => $this->coversSince($userId, $since),
+            'covers_since' => InboundLog::retainedSince($this->conn, $userId, $since),
             'requests' => $total,
             'unread' => $counts[''],
             'without_credentials' => $without,
@@ -208,27 +208,5 @@ final class PostbackAuthReadiness
         }
 
         return $out;
-    }
-
-    /**
-     * How far back the log still holds the account's requests: $since, or
-     * later when a full bucket's oldest kept row is newer than that.
-     */
-    private function coversSince(int $userId, int $since): int
-    {
-        $stmt = $this->conn->prepareRead(
-            'SELECT accepted, COUNT(*) AS kept, MIN(received_at) AS oldest FROM ' . TableRegistry::INBOUND_LOG
-            . ' WHERE user_id = ? GROUP BY accepted'
-        );
-        $this->conn->bind($stmt, 'i', [$userId]);
-        $covers = $since;
-        foreach ($this->conn->fetchAll($stmt) as $row) {
-            $cap = (int) $row['accepted'] === 1 ? InboundLog::KEEP_PER_ACCOUNT : InboundLog::KEEP_REFUSED;
-            if ((int) $row['kept'] >= $cap) {
-                $covers = max($covers, (int) $row['oldest']);
-            }
-        }
-
-        return $covers;
     }
 }

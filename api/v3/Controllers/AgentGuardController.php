@@ -190,18 +190,16 @@ final class AgentGuardController
         if ($errors !== []) {
             throw new ValidationException('The check was not made', $errors);
         }
-        // With will_run the logged row reserves the change: the check and the
-        // row are made under the account's lock, so two callers cannot both
-        // be let through on the same count.
-        if ($willRun) {
-            $this->gate->lock($this->userId);
-        }
+        // Every check is made under the account's lock, as a held write is:
+        // with will_run the logged row reserves the change, and the next
+        // check lays it over the budgets it is given (GuardState::
+        // countedBudgets()), so two callers reading the same budgets cannot
+        // both be let through on the same count or the same cap.
+        $this->gate->lock($this->userId);
         try {
             return $this->checkLocked($tool, $args, $amounts, $willRun);
         } finally {
-            if ($willRun) {
-                $this->gate->release($this->userId);
-            }
+            $this->gate->release($this->userId);
         }
     }
 
