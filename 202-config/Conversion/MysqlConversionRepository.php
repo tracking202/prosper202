@@ -1875,19 +1875,20 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
      * lockClick(), whose row is $click): a pre-ledger value is carried in as
      * its baseline row, every live row is soft-deleted with its revenue
      * event voided and its postbacks cancelled or retracted, and the click
-     * is recomputed. ClickDeletion runs it before the click itself goes.
+     * is recomputed. When the click itself is deleted, also retire all pending
+     * notifications of older conversions so removing consent records is safe.
      * The report row is the caller's to refresh after the commit.
      *
      * @param array<string, mixed> $click
      * @return list<int> the conversions soft-deleted
      */
-    public function clearClickInTransaction(int $userId, int $clickId, array $click): array
+    public function clearClickInTransaction(int $userId, int $clickId, array $click, bool $deletingClick = false): array
     {
         if (!$this->conn->holdsLock('click:' . $clickId)) {
             throw new \LogicException('click ' . $clickId . ' is cleared under its lock, taken first in the transaction (MysqlConversionLedger::lockClick())');
         }
 
-        return $this->conn->joinTransaction(function () use ($userId, $clickId, $click): array {
+        return $this->conn->joinTransaction(function () use ($userId, $clickId, $click, $deletingClick): array {
             $ledger = new MysqlConversionLedger($this->conn);
             $ledger->ensureManaged($clickId, $userId);
 
@@ -1908,8 +1909,13 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
                 }
                 $this->voidRevenueEvent($convId, $row['customer_id'] !== null ? (int) $row['customer_id'] : 0, $userId);
                 // As softDeleteLocked(): its postbacks cancelled or retracted.
-                $this->outbox()->onReplaced($userId, $convId, null);
+                if (!$deletingClick) {
+                    $this->outbox()->onReplaced($userId, $convId, null);
+                }
                 $deleted[] = $convId;
+            }
+            if ($deletingClick) {
+                $this->outbox()->retireClick($userId, $clickId);
             }
 
             $ledger->recompute($clickId, (int) $click['aff_campaign_id'], $userId);

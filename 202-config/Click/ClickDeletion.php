@@ -216,19 +216,22 @@ final class ClickDeletion
             $clicks[$clickId]['visits']++;
         }
 
-        // Live conversions, and those whose revenue event a delete voids
-        // (MysqlConversionRepository::voidRevenueEvent(): a customer and an event).
+        // All conversions can have queued deliveries. Only live conversions
+        // contribute to the deletion count. Voiding revenue also requires a customer and an event.
         $stmt = $this->conn->prepareWrite(
-            'SELECT cl.conv_id, cl.click_id,
+            'SELECT cl.conv_id, cl.click_id, cl.deleted,
                     (cl.customer_id IS NOT NULL AND cl.customer_id > 0
                      AND EXISTS (SELECT 1 FROM 202_revenue_events re WHERE re.conv_id = cl.conv_id AND re.user_id = cl.user_id)) AS voids
              FROM 202_conversion_logs cl
-             WHERE cl.user_id = ? AND cl.deleted = 0 AND cl.click_id ' . $in
+             WHERE cl.user_id = ? AND cl.click_id ' . $in
         );
         $this->conn->bind($stmt, 'i' . $idTypes, [$userId, ...$ids]);
         $convIds = [];
         foreach ($this->conn->fetchAll($stmt) as $row) {
             $convIds[] = (int) $row['conv_id'];
+            if ((int) $row['deleted'] !== 0) {
+                continue;
+            }
             $totals['conversions']++;
             $totals['revenue_events_voided'] += (int) $row['voids'];
             if (isset($clicks[(int) $row['click_id']])) {
@@ -376,7 +379,7 @@ final class ClickDeletion
             }
         }
 
-        $out = ['conversions' => count($this->conversions->clearClickInTransaction($userId, $clickId, $click))];
+        $out = ['conversions' => count($this->conversions->clearClickInTransaction($userId, $clickId, $click, deletingClick: true))];
         $out += ['goal_outcomes' => 0, 'goal_events' => 0, 'goal_progress' => 0, 'goal_subjects' => 0, 'purlink_goal_subjects' => 0];
         foreach ($subjects as [$type, $subjectId]) {
             $out['goal_outcomes'] += $this->deleteOfSubject(

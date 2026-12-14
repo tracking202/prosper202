@@ -183,7 +183,7 @@ final class NotificationOutbox implements OutcomeNotificationSink
      * re-evaluation moved the outcome), or retired with no replacement
      * ($newConvId null). In the caller's transaction.
      */
-    public function onReplaced(int $userId, int $oldConvId, ?int $newConvId): void
+    public function onReplaced(int $userId, int $oldConvId, ?int $newConvId, bool $cancelPending = false): void
     {
         // The replaced row's reached rows and its corrections. A correction
         // on this row means its own reached was cancelled because a
@@ -192,21 +192,23 @@ final class NotificationOutbox implements OutcomeNotificationSink
         // went out.
         $stmt = $this->conn->prepareWrite(
             "SELECT notification_id, pixel_id, destination, kind, status, attempts FROM 202_notification_pending
-             WHERE conv_id = ? AND kind IN ('reached', 'correction') ORDER BY notification_id FOR UPDATE"
+             WHERE user_id = ? AND conv_id = ? AND kind IN ('reached', 'correction') ORDER BY notification_id FOR UPDATE"
         );
-        $this->conn->bind($stmt, 'i', [$oldConvId]);
+        $this->conn->bind($stmt, 'ii', [$userId, $oldConvId]);
         $old = $this->conn->fetchAll($stmt);
         if ($old === []) {
             return;
         }
         $now = $this->now();
-        [$unsent, $announced] = self::retirementReachedState($old);
-        foreach ($unsent as $notificationId) {
-            $this->setStatus(
-                $notificationId,
-                'cancelled',
-                $newConvId !== null ? 'the outcome was replaced by conversion ' . $newConvId . ' before this was sent' : 'the outcome was retired before this was sent'
-            );
+        [$pending, $announced] = self::retirementReachedState($old, $cancelPending);
+        $cancelReason = $newConvId !== null
+            ? 'the outcome was replaced by conversion ' . $newConvId . ' before this was sent'
+            : 'the outcome was retired before this was sent';
+        if ($cancelPending) {
+            $cancelReason = 'the click was deleted before another delivery could be sent';
+        }
+        foreach ($pending as $notificationId) {
+            $this->setStatus($notificationId, 'cancelled', $cancelReason);
         }
 
         // A row retired twice with nothing in its place — an operator's
@@ -251,6 +253,18 @@ final class NotificationOutbox implements OutcomeNotificationSink
         }
     }
 
+    /** Stop pending deliveries for every conversion of a deleted click, in the caller's click transaction. */
+    public function retireClick(int $userId, int $clickId): void
+    {
+        $stmt = $this->conn->prepareWrite(
+            'SELECT conv_id FROM 202_conversion_logs WHERE user_id = ? AND click_id = ? ORDER BY conv_id FOR UPDATE'
+        );
+        $this->conn->bind($stmt, 'ii', [$userId, $clickId]);
+        foreach ($this->conn->fetchAll($stmt) as $row) {
+            $this->onReplaced($userId, (int) $row['conv_id'], null, cancelPending: true);
+        }
+    }
+
     /**
      * Count pending cancellations and new retractions without writing to the outbox.
      *
@@ -274,8 +288,8 @@ final class NotificationOutbox implements OutcomeNotificationSink
                 $byConversion[(int) $row['conv_id']][] = $row;
             }
             foreach ($byConversion as $rows) {
-                [$unsent, $announced] = self::retirementReachedState($rows);
-                $counts['postbacks_unsent_cancelled'] += count($unsent);
+                [$pending, $announced] = self::retirementReachedState($rows, true);
+                $counts['postbacks_unsent_cancelled'] += count($pending);
                 $counts['postbacks_may_have_been_sent'] += count(array_diff_key($announced, self::standingRetractions($rows)));
             }
         }
@@ -286,29 +300,34 @@ final class NotificationOutbox implements OutcomeNotificationSink
     /**
      * Divide reached rows into unsent notifications and destinations that may have heard the outcome.
      * A correction also proves the destination heard an earlier version.
+     * Click deletion stops retries and corrections but counts their prior attempts as evidence.
      *
      * @param list<array<string, mixed>> $rows
      * @return array{list<int>, array<string, array{int, int}>}
      */
-    private static function retirementReachedState(array $rows): array
+    private static function retirementReachedState(array $rows, bool $cancelPending): array
     {
-        $unsent = [];
+        $pending = [];
         $announced = [];
         foreach ($rows as $row) {
             $kind = (string) $row['kind'];
             $status = (string) $row['status'];
             $attempts = (int) $row['attempts'];
             $at = [(int) $row['pixel_id'], (int) $row['destination']];
-            if ($kind === self::KIND_CORRECTION) {
-                $announced[$at[0] . ':' . $at[1]] = $at;
-            } elseif ($kind === self::KIND_REACHED && $status === 'pending' && $attempts === 0) {
-                $unsent[] = (int) $row['notification_id'];
-            } elseif ($kind === self::KIND_REACHED && $status !== 'cancelled' && !($status === 'withheld' && $attempts === 0)) {
+            if ($kind !== self::KIND_REACHED && $kind !== self::KIND_CORRECTION) {
+                continue;
+            }
+            $reached = $kind === self::KIND_REACHED;
+            if ($status === 'pending' && ($cancelPending || ($reached && $attempts === 0))) {
+                $pending[] = (int) $row['notification_id'];
+            }
+            $neverAttempted = $attempts === 0 && in_array($status, ['pending', 'withheld'], true);
+            if (!$reached || (!$neverAttempted && ($status !== 'cancelled' || ($cancelPending && $attempts > 0)))) {
                 $announced[$at[0] . ':' . $at[1]] = $at;
             }
         }
 
-        return [$unsent, $announced];
+        return [$pending, $announced];
     }
 
     /**
@@ -528,7 +547,8 @@ final class NotificationOutbox implements OutcomeNotificationSink
         $select = static fn (string $parts): string => 'SELECT n.notification_id, n.pixel_id, n.url, n.attempts, n.kind, ' . $parts
             . " FROM 202_notification_pending AS n
                 LEFT JOIN 202_conversion_logs AS cl ON cl.conv_id = n.conv_id AND cl.user_id = n.user_id
-                WHERE n.status = 'pending' AND n.next_attempt_at <= ?";
+                WHERE n.status = 'pending' AND n.next_attempt_at <= ?
+                  AND (n.kind = 'retraction' OR cl.deleted = 0)";
         $sql = '';
         $types = 'i';
         $binds = [$now];
@@ -588,8 +608,12 @@ final class NotificationOutbox implements OutcomeNotificationSink
                 $attempts = (int) $row['attempts'] + 1;
                 // Claim: only the worker that moves the attempt count sends.
                 $claim = $this->conn->prepareWrite(
-                    "UPDATE 202_notification_pending SET attempts = ?, next_attempt_at = ?
-                     WHERE notification_id = ? AND status = 'pending' AND attempts = ?"
+                    "UPDATE 202_notification_pending n SET attempts = ?, next_attempt_at = ?
+                     WHERE notification_id = ? AND status = 'pending' AND attempts = ?
+                       AND (kind = 'retraction' OR EXISTS (
+                           SELECT 1 FROM 202_conversion_logs cl WHERE cl.conv_id = n.conv_id
+                             AND cl.user_id = n.user_id AND cl.deleted = 0
+                       ))"
                 );
                 $this->conn->bind($claim, 'iiii', [$attempts, $now + self::backoff($attempts), $id, $attempts - 1]);
                 if ($this->conn->executeUpdate($claim) !== 1) {
@@ -603,11 +627,11 @@ final class NotificationOutbox implements OutcomeNotificationSink
                 $result = PostbackResult::of(($this->fetch)($url));
                 if ($result->isDelivered()) {
                     $done = $this->conn->prepareWrite(
-                        "UPDATE 202_notification_pending SET status = 'sent', sent_at = ?, last_error = NULL WHERE notification_id = ?"
+                        "UPDATE 202_notification_pending SET status = 'sent', sent_at = ?, last_error = NULL
+                         WHERE notification_id = ? AND status = 'pending' AND attempts = ?"
                     );
-                    $this->conn->bind($done, 'ii', [$now, $id]);
-                    $this->conn->executeUpdate($done);
-                    $out['sent']++;
+                    $this->conn->bind($done, 'iii', [$now, $id, $attempts]);
+                    $out['sent'] += $this->conn->executeUpdate($done);
                     continue;
                 }
                 // Only a host that gave no answer (a timeout, no connection) waits
@@ -622,10 +646,12 @@ final class NotificationOutbox implements OutcomeNotificationSink
                         . ' (notification ' . $id . ', ' . PostbackSender::origin($url) . '): ' . $result->reason);
                 }
                 $status = $result->isRefused() || $attempts >= self::MAX_ATTEMPTS ? 'failed' : 'pending';
-                $mark = $this->conn->prepareWrite('UPDATE 202_notification_pending SET status = ?, last_error = ? WHERE notification_id = ?');
-                $this->conn->bind($mark, 'ssi', [$status, $error, $id]);
-                $this->conn->executeUpdate($mark);
-                $out[$status === 'failed' ? 'failed' : 'retrying']++;
+                $mark = $this->conn->prepareWrite(
+                    "UPDATE 202_notification_pending SET status = ?, last_error = ?
+                     WHERE notification_id = ? AND status = 'pending' AND attempts = ?"
+                );
+                $this->conn->bind($mark, 'ssii', [$status, $error, $id, $attempts]);
+                $out[$status === 'failed' ? 'failed' : 'retrying'] += $this->conn->executeUpdate($mark);
             }
         }
 

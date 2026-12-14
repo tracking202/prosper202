@@ -362,6 +362,24 @@ final class MysqlClickRepository implements ClickRepositoryInterface
         return true;
     }
 
+    /** Record the direct-link CPA tracker while the account still owns the click. */
+    public function recordDirectLinkCpaTracker(int $userId, int $clickId, int $trackerId): void
+    {
+        (new MysqlConversionLedger($this->conn))->clickTransaction(
+            $clickId,
+            $userId,
+            function (?array $locked) use ($userId, $clickId, $trackerId): void {
+                if ($locked !== null && $this->accountsClickFirstTime($userId, $clickId) !== null) {
+                    $this->write(
+                        'INSERT INTO 202_cpa_trackers SET click_id = ?, tracker_id_public = ?',
+                        'ii',
+                        [$clickId, $trackerId]
+                    );
+                }
+            }
+        );
+    }
+
     /**
      * A landing page's dcs.updateDataObj() (PageUpdate): the click's c1-c4
      * and keyword, under its lock, only while every row of it is the

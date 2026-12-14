@@ -23,6 +23,9 @@ use Prosper202\Conversion\MysqlConversionRepository;
 use Prosper202\Database\Connection;
 use Prosper202\Database\SchemaInstaller;
 use Prosper202\Identity\ClickIdentity;
+use Prosper202\Identity\ConsentRefusal;
+use Prosper202\Notifications\CorrectionUrls;
+use Prosper202\Notifications\NotificationOutbox;
 
 /**
  * Deleting clicks with what they produced (POST /clicks/delete), on a real
@@ -96,7 +99,7 @@ final class ClickDeletionIntegrationTest extends TestCase
             '202_conversion_logs', '202_aff_campaigns', '202_attribution_pending', '202_users_pref',
             '202_goal_subjects', '202_goal_events', '202_goal_progress', '202_goal_outcomes', '202_purlink_goal_subjects',
             '202_app_installs', '202_customers', '202_customer_aliases', '202_revenue_events', '202_revenue_line_items',
-            '202_notification_pending', '202_dataengine_dirty_hours',
+            '202_notification_pending', '202_notification_correction_urls', '202_dataengine_dirty_hours',
         ]);
         foreach (array_unique($tables) as $t) {
             $exists = self::$db->query("SHOW TABLES LIKE '" . self::$db->real_escape_string($t) . "'");
@@ -306,6 +309,99 @@ final class ClickDeletionIntegrationTest extends TestCase
         self::assertSame(1, self::n("SELECT COUNT(*) FROM 202_notification_pending WHERE pixel_id = 120 AND kind = 'retraction'"));
         self::assertSame(1, self::n("SELECT COUNT(*) FROM 202_notification_pending WHERE pixel_id = 121 AND kind = 'retraction'"));
         self::assertSame(1, self::n("SELECT COUNT(*) FROM 202_notification_pending WHERE pixel_id = 122 AND kind = 'reached' AND status = 'cancelled'"));
+    }
+
+    public static function correctionUrlCases(): iterable
+    {
+        yield 'configured correction URL' => [true];
+        yield 'no correction URL' => [false];
+    }
+
+    /** @dataProvider correctionUrlCases */
+    public function testWithdrawalAndClickDeletionStopEarlierPostbackRetries(bool $withCorrectionUrl): void
+    {
+        self::click(100, 7);
+        $conn = new Connection(self::$db);
+        $convId = (int) self::record(100, 'order')['convId'];
+        $retiredId = (int) self::record(100, 'older-correction')['convId'];
+        (new MysqlConversionRepository($conn))->softDelete($retiredId, 1);
+
+        self::fixture("INSERT IGNORE INTO 202_ppc_accounts SET ppc_account_id = 88110, user_id = 1");
+        self::fixture("INSERT IGNORE INTO 202_ppc_account_pixels SET pixel_id = 88110, ppc_account_id = 88110,
+            pixel_type_id = 4, pixel_code = 'https://network.test/reached'");
+        $clock = time();
+        if ($withCorrectionUrl) {
+            (new CorrectionUrls($conn))->saveForAccount(1, 88110,
+                [88110 => 'https://network.test/update?kind=[[p202_notification]]&value=[[payout]]'], $clock);
+        }
+        self::fixture("INSERT INTO 202_notification_pending SET user_id = 1, conv_id = $convId, pixel_id = 88110,
+            kind = 'reached', status = 'pending', url = 'https://network.test/reached', next_attempt_at = 1, created_at = 1");
+        $calls = [];
+        $worker = new NotificationOutbox($conn, static function () use (&$clock): int {
+            return $clock;
+        }, static function (string $url) use (&$calls): bool {
+            $calls[] = $url;
+
+            return str_contains($url, 'kind=retraction');
+        });
+        self::assertSame(1, $worker->sendDue(10)['retrying']);
+        self::assertSame(1, self::n("SELECT attempts FROM 202_notification_pending WHERE conv_id = $convId"));
+        self::fixture("INSERT INTO 202_notification_pending SET user_id = 1, conv_id = $retiredId, pixel_id = 88110,
+            kind = 'correction', status = 'pending', url = 'https://network.test/correction', next_attempt_at = 1, created_at = 1");
+        ConsentRefusal::record($conn, 100, $clock);
+        self::assertTrue(ConsentRefusal::hasRefusalForDispatch($conn, 100));
+
+        $preview = self::deletion()->preview(1, [100]);
+        self::assertSame(1, $preview['totals']['conversions']);
+        self::assertSame(2, $preview['totals']['postbacks_unsent_cancelled']);
+        self::assertSame(2, $preview['totals']['postbacks_may_have_been_sent']);
+        self::assertSame(1, self::deletion()->delete(1, [100])['clicks_deleted']);
+        self::assertFalse(ConsentRefusal::hasRefusalForDispatch($conn, 100));
+        self::assertSame(2, self::n("SELECT COUNT(*) FROM 202_notification_pending
+            WHERE kind IN ('reached', 'correction') AND status = 'cancelled'"));
+        $expectedStatus = $withCorrectionUrl ? 'pending' : 'suppressed';
+        self::assertSame(2, self::n("SELECT COUNT(*) FROM 202_notification_pending
+            WHERE kind = 'retraction' AND status = '$expectedStatus'"));
+
+        $clock += NotificationOutbox::backoff(1) + 1;
+        self::assertSame($withCorrectionUrl ? 2 : 0, $worker->sendDue(10)['sent']);
+        self::assertSame($withCorrectionUrl ? [
+            'https://network.test/reached',
+            'https://network.test/update?kind=retraction&value=0.00',
+            'https://network.test/update?kind=retraction&value=0.00',
+        ] : ['https://network.test/reached'], $calls);
+    }
+
+    public function testAnAttemptFinishingAfterDeletionCannotRestoreItsRetry(): void
+    {
+        self::click(100, 7);
+        $convId = (int) self::record(100, 'order')['convId'];
+        self::fixture("INSERT INTO 202_notification_pending SET user_id = 1, conv_id = $convId, pixel_id = 88111,
+            kind = 'reached', status = 'pending', url = 'https://network.test/reached', next_attempt_at = 1, created_at = 1");
+        $worker = new NotificationOutbox(new Connection(self::$db), null, static function (string $url): bool {
+            self::assertSame('https://network.test/reached', $url);
+            self::assertSame(1, self::deletion()->delete(1, [100])['clicks_deleted']);
+
+            return false;
+        });
+        self::assertSame(0, $worker->sendDue(1)['retrying']);
+        self::assertSame(1, self::n("SELECT COUNT(*) FROM 202_notification_pending
+            WHERE conv_id = $convId AND kind = 'reached' AND status = 'cancelled' AND attempts = 1"));
+        self::assertSame(0, $worker->sendDue(10)['retrying']);
+    }
+
+    public function testTheWorkerSkipsAnOldPendingRowOnADeletedConversion(): void
+    {
+        self::click(100, 7);
+        $convId = (int) self::record(100, 'order')['convId'];
+        $conn = new Connection(self::$db);
+        (new MysqlConversionRepository($conn))->softDelete($convId, 1);
+        // A leftover from an older outbox implementation.
+        self::fixture("INSERT INTO 202_notification_pending SET user_id = 1, conv_id = $convId, pixel_id = 88112,
+            kind = 'reached', status = 'pending', attempts = 1, url = 'https://network.test/reached', next_attempt_at = 1, created_at = 1");
+        $worker = new NotificationOutbox($conn, null, static fn (string $url) => self::fail('Sent a deleted conversion: ' . $url));
+        self::assertSame(['sent' => 0, 'failed' => 0, 'retrying' => 0, 'withheld' => 0], $worker->sendDue(10));
+        self::assertSame(1, self::n("SELECT attempts FROM 202_notification_pending WHERE conv_id = $convId"));
     }
 
     public function testPreviewUsesTheCurrentRouteForVisitsInTheSameSecond(): void
@@ -637,6 +733,8 @@ final class ClickDeletionIntegrationTest extends TestCase
             } else {
                 $repo->recordClick($initial);
             }
+            // The same post-commit call used by the direct-link handler after its rollup.
+            $repo->recordDirectLinkCpaTracker(1, 100, 300);
         } finally {
             $requestDb->close();
         }
@@ -644,6 +742,8 @@ final class ClickDeletionIntegrationTest extends TestCase
             '202_clicks_visitor', '202_identity_observations'] as $table) {
             self::assertSame($survives ? 1 : 0, self::n("SELECT COUNT(*) FROM $table WHERE click_id = 100"), $table);
         }
+        self::assertSame($survives ? 1 : 0,
+            self::n('SELECT COUNT(*) FROM 202_cpa_trackers WHERE click_id = 100 AND tracker_id_public = 300'));
         if ($survives) {
             self::assertSame(RequestHeaderFlags::ENTRY_DIRECT_LINK,
                 self::n('SELECT entry FROM 202_click_request_flags WHERE click_id = 100'));
