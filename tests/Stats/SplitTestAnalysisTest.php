@@ -301,4 +301,114 @@ final class SplitTestAnalysisTest extends TestCase
         self::assertFalse($asMeant['sample_ratio']['mismatch']);
         self::assertSame('test', $asMeant['sample_ratio']['weights']);
     }
+
+    public function testAnAdaptiveTestHasNoSampleRatioCheckAndNoFixedSplitTests(): void
+    {
+        // Maxx sent B most of the traffic on purpose: no srm verdict.
+        $r = SplitTestAnalysis::analyze(self::two(1000, 50, 9000, 540), ['adaptive' => true]);
+        self::assertNotSame('srm', $r['verdict']['kind']);
+        self::assertArrayNotHasKey('sample_ratio', $r);
+        self::assertTrue($r['settings']['adaptive']);
+        self::assertContains('adaptive_split', $r['warnings']);
+        foreach (['expected_visitors', 'split_share', 'z', 'p_value', 'p_value_holm'] as $key) {
+            self::assertArrayNotHasKey($key, $r['versions'][1], $key);
+            self::assertArrayNotHasKey($key, $r['versions'][0], $key);
+        }
+        self::assertArrayHasKey('chance_best', $r['versions'][1]);
+        self::assertArrayHasKey('expected_loss', $r['versions'][1]);
+        // The same numbers read as a fixed split are a mismatch.
+        $fixed = SplitTestAnalysis::analyze(self::two(1000, 50, 9000, 540));
+        self::assertSame('srm', $fixed['verdict']['kind']);
+        self::assertArrayNotHasKey('adaptive', $fixed['settings']);
+        self::assertNotContains('adaptive_split', $fixed['warnings']);
+    }
+
+    public function testTheSlowestContenderDecidesTheDaysLeft(): void
+    {
+        $versions = [
+            ['name' => 'A', 'visitors' => 2000, 'conversions' => 100],
+            ['name' => 'B', 'visitors' => 2400, 'conversions' => 134],
+            ['name' => 'C', 'visitors' => 300, 'conversions' => 3],
+        ];
+        $fast = SplitTestAnalysis::analyze($versions, ['adaptive' => true, 'visitors_per_day_each' => [200, 240, 5]]);
+        $need = $fast['plan']['visitors_needed_per_version'];
+        self::assertGreaterThan(2400, $need);
+        // C has no chance of being best, so its trickle of traffic decides nothing.
+        self::assertLessThan(0.01, $fast['versions'][2]['chance_best']);
+        self::assertSame((int) max(ceil(($need - 2000) / 200), ceil(($need - 2400) / 240)), $fast['plan']['more_days']);
+        self::assertSame(($need - 2000) + ($need - 2400), $fast['plan']['more_visitors']);
+        // The test's traffic is the versions' together.
+        self::assertSame(445.0, $fast['plan']['visitors_per_day']);
+
+        $slowControl = SplitTestAnalysis::analyze($versions, ['adaptive' => true, 'visitors_per_day_each' => [20, 240, 5]]);
+        self::assertSame((int) ceil(($need - 2000) / 20), $slowControl['plan']['more_days']);
+
+        // A control that has fallen behind still counts: every lift is read against it.
+        $behind = SplitTestAnalysis::analyze([
+            ['name' => 'A', 'visitors' => 600, 'conversions' => 12],
+            ['name' => 'B', 'visitors' => 5000, 'conversions' => 250],
+            ['name' => 'C', 'visitors' => 5000, 'conversions' => 255],
+        ], ['adaptive' => true, 'visitors_per_day_each' => [2, 300, 300]]);
+        self::assertLessThan(0.01, $behind['versions'][0]['chance_best']);
+        self::assertGreaterThan(600, $behind['plan']['visitors_needed_per_version']);
+        self::assertSame((int) ceil(($behind['plan']['visitors_needed_per_version'] - 600) / 2), $behind['plan']['more_days']);
+
+        $stalled = SplitTestAnalysis::analyze($versions, ['adaptive' => true, 'visitors_per_day_each' => [0, 240, 5]]);
+        self::assertNull($stalled['plan']['more_days']);
+        self::assertNull(SplitTestAnalysis::analyze($versions, ['adaptive' => true])['plan']['more_days']);
+    }
+
+    public function testAnAdaptiveCallWaitsForTheVisitorsAtTheTrafficEachVersionGetsNow(): void
+    {
+        $versions = [
+            ['name' => 'A', 'visitors' => 3000, 'conversions' => 90],
+            ['name' => 'B', 'visitors' => 3000, 'conversions' => 120],
+        ];
+        $even = SplitTestAnalysis::analyze($versions, ['adaptive' => true, 'days' => 14, 'visitors_per_day_each' => [200, 200]]);
+        $tilted = SplitTestAnalysis::analyze($versions, ['adaptive' => true, 'days' => 14, 'visitors_per_day_each' => [20, 380]]);
+        self::assertSame('running', $even['verdict']['kind']);
+        self::assertContains('sample_size', $even['verdict']['held_by']);
+        // The same 400 a day, but the control's side now fills at a twentieth of it.
+        self::assertGreaterThan($even['plan']['more_visitors_to_call'], $tilted['plan']['more_visitors_to_call']);
+        self::assertSame((int) ceil($tilted['plan']['more_visitors_to_call'] / 400), $tilted['plan']['more_days_to_call']);
+        // A side that gets no traffic now confirms nothing.
+        $starved = SplitTestAnalysis::analyze($versions, ['adaptive' => true, 'days' => 14, 'visitors_per_day_each' => [0, 400]]);
+        self::assertNull($starved['plan']['more_visitors_to_call']);
+        self::assertNull($starved['plan']['more_days_to_call']);
+    }
+
+    public function testAnAdaptiveAnalysisMaskedGainsNoFiguresItDidNotHave(): void
+    {
+        foreach ([self::two(2000, 100, 2400, 134), self::two(200, 5, 240, 9)] as $versions) {
+            $r = SplitTestAnalysis::analyze($versions, ['adaptive' => true, 'days' => 10]);
+            $m = SplitTestAnalysis::masked($r);
+            self::assertArrayNotHasKey('sample_ratio', $m);
+            foreach ($m['versions'] as $v) {
+                self::assertSame(array_keys($r['versions'][$v['control'] ? 0 : 1]), array_keys($v));
+                self::assertNull($v['visitors']);
+                self::assertNull($v['conversions']);
+            }
+            self::assertNotSame('', $m['verdict']['summary']);
+        }
+    }
+
+    public function testAdaptiveSettingsThatCannotBeReadAreRefused(): void
+    {
+        foreach ([
+            ['adaptive' => true, 'weights' => [50, 50]],
+            ['visitors_per_day_each' => [1.0, 2.0]],
+            ['adaptive' => true, 'visitors_per_day_each' => [1.0]],
+            ['adaptive' => true, 'visitors_per_day_each' => [1.0, -2.0]],
+            ['adaptive' => true, 'visitors_per_day_each' => [1.0, '2']],
+            ['adaptive' => true, 'visitors_per_day_each' => [1.0, NAN]],
+            ['adaptive' => true, 'visitors_per_day_each' => [1.0, INF]],
+        ] as $bad) {
+            try {
+                SplitTestAnalysis::analyze(self::two(100, 5, 100, 6), $bad);
+                self::fail('took ' . var_export($bad, true));
+            } catch (\InvalidArgumentException) {
+                self::addToAssertionCount(1);
+            }
+        }
+    }
 }
