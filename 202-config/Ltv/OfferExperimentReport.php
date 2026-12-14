@@ -120,14 +120,15 @@ final class OfferExperimentReport
         if (!$ids || !$gross || !$currency) {
             return null;
         }
+        // Native reversals belong to their confirmed sale, even if the refund names another contact.
         $adjustments = $this->rows("SELECT r.event_id, r.transaction_id, r.amount, r.occurred_at, r.currency,
                 cl.reverses_conv_id, r.external_ref, cl.deleted, cl.superseded_by, cl.superseded_reason,
                 cl.click_id, cl.consent_withheld
             FROM 202_revenue_events r LEFT JOIN 202_conversion_logs cl ON cl.user_id = r.user_id AND cl.conv_id = r.conv_id
-            WHERE r.user_id = ? AND r.customer_id = ? AND r.amount < 0 AND r.occurred_at <= ?
-              AND ((r.event_type IN ('refund','chargeback') AND r.external_ref = BINARY ?)
+            WHERE r.user_id = ? AND r.amount < 0 AND r.occurred_at <= ?
+              AND ((r.event_type IN ('refund','chargeback') AND r.customer_id = ? AND r.external_ref = BINARY ?)
                 OR (r.event_type = 'adjustment' AND cl.reverses_conv_id IN (" . implode(',', $ids) . ')))
-            ORDER BY r.event_id', 'iis', [$d['customer_id'], time(), $tx]);
+            ORDER BY r.event_id', 'iis', [time(), $d['customer_id'], $tx]);
         $net = $observed = $gross;
         $refunds = [];
         foreach ($adjustments as $row) {

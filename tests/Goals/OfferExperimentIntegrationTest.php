@@ -11,6 +11,8 @@ use Api\V3\Controllers\OfferTestsController;
 use Api\V3\Exception\ConflictException;
 use Api\V3\Exception\ValidationException;
 use PHPUnit\Framework\TestCase;
+use Prosper202\Conversion\Ledger\MatchMethod;
+use Prosper202\Conversion\MysqlConversionRepository;
 use Prosper202\Lpo\MaxxClient;
 use Prosper202\Ltv\MysqlCustomerRepository;
 
@@ -166,6 +168,43 @@ final class OfferExperimentIntegrationTest extends TestCase
             $retried['maxx_action']
         );
         self::assertTrue($tests->report($second)['data']['active']);
+    }
+
+    public function testOfferExperimentNetsLinkedReversalFromAnotherContact(): void
+    {
+        [$tests, $buyer, $plan, $api] = $this->setupOffer();
+        $key = ['approval' => $tests->preview(['plan' => $plan])['data']['approval']];
+        $tests->publish($key + ['plan' => $plan]);
+        $decision = $tests->shown($key + ['customer_id' => $buyer, 'receipt' => self::signed(101, 'a1'),
+            'rendered' => true, 'consent' => true])['data']['decision'];
+
+        $writer = new MysqlConversionRepository($this->conn);
+        $purchase = ['click_id' => 101, 'customer_id' => $buyer, 'source' => 'shopify', 'transaction_id' => 'team-1'];
+        $record = fn (array $data): array => $this->conn->transaction(
+            fn (): array => $writer->recordInTransaction(1, $data + $purchase, MatchMethod::CLICK_ID)
+        );
+        $sale = $record(['payout' => '40']);
+        (new EventsController(self::$db, 1))->create(['click_id' => 101, 'events' => [[
+            'event_id' => 'paid', 'name' => 'purchase', 'transaction_id' => 'team-1', 'revenue' => 40,
+        ]]]);
+        $orders = fn (): array => $tests->report($key + ['decision' => $decision])['data']['traces'][0]['orders'];
+        $before = $orders();
+        self::assertCount(1, $before);
+        self::assertSame('40.00000', $before[0]['net']);
+
+        $refundContact = (new MysqlCustomerRepository($this->conn))
+            ->resolveOrCreateByAlias(1, 'custom', 'refund-contact', [], null, time());
+        $api->recordRevenue(['customer_id' => $refundContact, 'event_type' => 'refund', 'amount' => 10,
+            'transaction_id' => 'standalone-return', 'external_ref' => 'team-1', 'idempotency_key' => 'standalone-return']);
+        self::assertSame($before, $orders(), 'A reference alone cannot refund another customer’s order.');
+
+        $refund = $record(['customer_id' => $refundContact, 'reversal' => true]);
+        self::assertSame($sale['convId'], $refund['reversesConvId']);
+        $after = $orders();
+        self::assertCount(1, $after);
+        self::assertSame('0.00000', $after[0]['net']);
+        self::assertSame('0.00000', $after[0]['observation_net']);
+        self::assertSame(['-40.00000'], array_column($after[0]['refunds'], 'amount'));
     }
 
     public function testOfferExperimentKeepsFailedRendersAndRejectsAmbiguousPayments(): void
