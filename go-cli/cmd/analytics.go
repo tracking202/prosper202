@@ -57,7 +57,8 @@ var analyticsCmd = &cobra.Command{
 	Long: "Stats grouped by one dimension: the shorthand for `p202 report breakdown`.\n\n" +
 		"With --split-at, compare before and after a date: each value's totals on both\n" +
 		"sides, the change, and the daily rate on each side, so two windows of different\n" +
-		"lengths compare fairly.",
+		"lengths compare fairly. A side ending in the last 30 days may still be collecting\n" +
+		"sales, so its conversions and revenue read low; the answer says so.",
 	Example: "  p202 analytics --group-by country --period last30\n" +
 		"  p202 analytics --group-by country --split-at \"$(($(date -u +%s) - 30 * 86400))\"",
 	RunE: func(cmd *cobra.Command, args []string) error {

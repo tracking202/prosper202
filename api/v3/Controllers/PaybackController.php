@@ -29,8 +29,10 @@ use Prosper202\Ltv\Payback\PaybackReport;
  * what a paying customer cost, and its lifetime value against that cost,
  * each with its likely range and a verdict (PaybackReport). The cost is the
  * reports' (GET /reports/breakdown, the spend ledger's where it has the
- * hour) over the window; the revenue per account, refunds, churn and
- * expansion are the source's customers' as they stand.
+ * hour) over the window, over the paying customers whose click through the
+ * source was made in it; the revenue per account, refunds, churn and
+ * expansion are the source's customers' as they stand. Lifetime value is
+ * not discounted to today (settings.ltv_basis).
  *
  * Prosper202 does not know a business's gross margin: it is the one figure
  * asked for, as gross_margin_pct or as the margin the account saved on
@@ -229,6 +231,7 @@ class PaybackController
                 'target_ltv_cac' => $targetLtvCac,
                 'prior_subscription_months' => PaybackReport::PRIOR_SUBSCRIPTION_MONTHS,
                 'likely_range' => 0.8,
+                'ltv_basis' => 'undiscounted',
             ],
             'measured_over' => [
                 'churn_window_days' => PaybackMeasures::CHURN_WINDOW_DAYS,

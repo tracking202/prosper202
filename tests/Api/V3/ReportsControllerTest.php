@@ -7,6 +7,7 @@ namespace Tests\Api\V3;
 use Api\V3\Controllers\ReportsController;
 use Api\V3\Exception\DatabaseException;
 use Api\V3\Exception\ValidationException;
+use Api\V3\Support\HourByDayAnswer;
 use Tests\TestCase;
 
 /**
@@ -349,16 +350,31 @@ final class ReportsControllerTest extends TestCase
     /**
      * @param list<array<string, mixed>> $otherCurrencies ledger rows in a currency not the account's
      */
-    private function wasteDb(array $otherCurrencies = [], float $accountIncome = 200.0): \mysqli
-    {
+    /**
+     * @param array<string, float> $matured matured_cost by row name, where it is not the row's whole cost
+     * @param list<array<string, mixed>> $lags the delay query's buckets
+     */
+    private function wasteDb(
+        array $otherCurrencies = [],
+        float $accountIncome = 200.0,
+        ?array $matured = [],
+        array $lags = []
+    ): \mysqli {
         $rows = [
             ['id' => 1, 'name' => 'free stuff', 'total_clicks' => 100, 'total_leads' => 0, 'total_income' => 0, 'total_cost' => 100],
             ['id' => 2, 'name' => 'running shoes', 'total_clicks' => 50, 'total_leads' => 10, 'total_income' => 200, 'total_cost' => 50],
             ['id' => 3, 'name' => 'free tips', 'total_clicks' => 10, 'total_leads' => 0, 'total_income' => 0, 'total_cost' => 10],
         ];
+        foreach ($rows as $i => $row) {
+            if ($matured !== null) {
+                $rows[$i]['matured_cost'] = (string) ($matured[$row['name']] ?? $row['total_cost']);
+            }
+        }
 
         return $this->createMysqliMock([
             'converted_name' => [],
+            // The delay query reads the conversion logs too: it comes first.
+            'lag_bucket' => $lags,
             '202_conversion_logs' => $otherCurrencies,
             'user_account_currency' => [],
             'GROUP BY' => $rows,
@@ -412,6 +428,69 @@ final class ReportsControllerTest extends TestCase
         self::assertSame([[], 0, 3], [$past['data'], $past['listed'], $past['matching']]);
     }
 
+    /**
+     * A click's sales take time to come in, so its spend counts for the
+     * share of them the account's measured delay says are in: a row whose
+     * spend is mostly from the last hours is not waste for selling nothing
+     * yet.
+     */
+    public function testWasteReadsRecentSpendByTheShareOfItsSalesIn(): void
+    {
+        $now = 1_800_000_000;
+        $grown = (new ReportsController($this->wasteDb(), 1, self::noLedger()))->waste(['target_cpa' => '5'], $now);
+        $byName = array_column($grown['data'], null, 'name');
+        self::assertSame('waste', $byName['free stuff']['verdict']);
+        self::assertSame(100.0, $byName['free stuff']['matured_cost']);
+
+        $young = (new ReportsController($this->wasteDb([], 200.0, ['free stuff' => 3.5]), 1, self::noLedger()))
+            ->waste(['target_cpa' => '5'], $now);
+        $byName = array_column($young['data'], null, 'name');
+        self::assertNotSame('waste', $byName['free stuff']['verdict'], '$3.50 of its $100 has had time to sell');
+        self::assertSame(3.5, $byName['free stuff']['matured_cost']);
+        self::assertSame(100.0, $byName['free stuff']['total_cost']);
+
+        $d = $young['delay'];
+        self::assertIsArray($d, 'a window reaching into the last 30 days reads the delay');
+        self::assertSame(ReportsController::WASTE_HORIZON_DAYS, $d['horizon_days']);
+        self::assertSame(['from' => $now - 120 * 86400, 'to' => $now - 30 * 86400], $d['history_window']);
+        self::assertSame(
+            [0, 0, 0.0, 'days'],
+            [$d['sales_measured'], $d['sales_after_horizon'], $d['measured_weight'], $d['fallback_curve']]
+        );
+
+        // 30 measured sales, all in their first hour, weigh 30 / (30 + 20) against the preset.
+        $lags = [['lag_bucket' => 0, 'sales' => 30], ['lag_bucket' => -1, 'sales' => 2]];
+        $d = (new ReportsController($this->wasteDb([], 200.0, [], $lags), 1, self::noLedger()))
+            ->waste(['target_cpa' => '5'], $now)['delay'];
+        self::assertSame([30, 2, 0.6], [$d['sales_measured'], $d['sales_after_horizon'], $d['measured_weight']]);
+        self::assertLessThan(1.0, $d['median_days']);
+
+        $refused = [['lag_bucket' => 'soon', 'sales' => 1]];
+        try {
+            (new ReportsController($this->wasteDb([], 200.0, [], $refused), 1, self::noLedger()))
+                ->waste(['target_cpa' => '5'], $now);
+            self::fail('read a bucket that is not a number');
+        } catch (DatabaseException) {
+            self::assertTrue(true);
+        }
+    }
+
+    /** A window that ended a horizon ago has all its sales in: no delay is read or applied. */
+    public function testWasteOfAWindowWhoseSalesAreAllInReadsNoDelay(): void
+    {
+        $now = 1_800_000_000;
+        // Neither the delay query nor a matured_cost column may be asked for: either would throw here.
+        $db = $this->wasteDb([], 200.0, null, [['lag_bucket' => 'unread', 'sales' => 1]]);
+        $answer = (new ReportsController($db, 1, self::noLedger()))->waste([
+            'target_cpa' => '5',
+            'time_from' => (string) ($now - 90 * 86400),
+            'time_to' => (string) ($now - 31 * 86400),
+        ], $now);
+        self::assertNull($answer['delay']);
+        $byName = array_column($answer['data'], null, 'name');
+        self::assertSame(100.0, $byName['free stuff']['matured_cost']);
+    }
+
     public function testWasteWithinItsTargetHasNoAction(): void
     {
         $all = (new ReportsController($this->wasteDb(), 1, self::noLedger()))->waste([]);
@@ -428,7 +507,10 @@ final class ReportsControllerTest extends TestCase
      */
     private function wasteRowsDb(array $rows, array $window = []): \mysqli
     {
+        $rows = array_map(static fn (array $r): array => $r + ['matured_cost' => $r['total_cost']], $rows);
+
         return $this->createMysqliMock([
+            'lag_bucket' => [],
             'veto_name' => $window,
             'converted_name' => [],
             '202_conversion_logs' => [],
@@ -461,7 +543,10 @@ final class ReportsControllerTest extends TestCase
         $whole = (new ReportsController($this->wasteRowsDb($rows), 1, self::noLedger()))->waste($params);
         self::assertFalse($whole['truncated']);
         self::assertSame(['free'], array_column($whole['word_drains'], 'phrase'));
-        self::assertSame("[free shoes]\n[free boots]\n[free sandals]", $whole['fixes']['google']['lists'][0]['text']);
+        // Rows with the same figures are judged by different folds' priors, so their order is not asked.
+        $exact = explode("\n", $whole['fixes']['google']['lists'][0]['text']);
+        sort($exact);
+        self::assertSame(['[free boots]', '[free sandals]', '[free shoes]'], $exact);
 
         for ($i = count($rows); $i <= ReportsController::WASTE_MAX_ROWS; $i++) {
             $rows[] = $row("row $i", 0.01);
@@ -998,7 +1083,9 @@ final class ReportsControllerTest extends TestCase
     private static function summaryExtraRow(string $sql): ?array
     {
         return match (true) {
-            str_contains($sql, 'as unique_visitors') => ['unique_visitors' => 0, 'unidentified_clicks' => '0'],
+            str_contains($sql, 'as identified_visitors') => [
+                'identified_visitors' => 0, 'identified_clicks' => '0', 'unidentified_clicks' => '0',
+            ],
             str_contains($sql, 'as total_refunds') => [
                 'total_conversions' => '0', 'total_refunds' => '0',
                 'total_refund_amount' => '0.00000', 'refund_rate' => '0',
@@ -1231,24 +1318,30 @@ final class ReportsControllerTest extends TestCase
         [$cells, $monday, $tuesday3pm] = self::mondayAndTuesdayAfternoon();
         $missed = 'Tuesday 3:00 PM to 12:00 AM; Wednesday, Thursday, Friday, Saturday and Sunday all day';
         $windows = [
-            'a window that ends Tuesday 15:00' => [['time_from' => '2026-06-01', 'time_to' => (string) ($tuesday3pm - 1)], $tuesday3pm + 30 * 86400],
+            'a window that ends Tuesday 15:00' => [['time_from' => '2026-06-01', 'time_to' => (string) ($tuesday3pm - 1)], $tuesday3pm + 30 * 86400, true, $missed],
             // today, with the rest of the day still to come
-            'a window that runs to now' => [['time_from' => '2026-06-01'], $tuesday3pm - 1],
-            'a window to the end of a day not over yet' => [['time_from' => '2026-06-01', 'time_to' => '2026-06-02'], $tuesday3pm - 1],
-            'no window, the clicks starting Monday' => [[], $tuesday3pm - 1],
+            'a window that runs to now' => [['time_from' => '2026-06-01'], $tuesday3pm - 1, true, $missed],
+            'a window to the end of a day not over yet' => [['time_from' => '2026-06-01', 'time_to' => '2026-06-02'], $tuesday3pm - 1, true, $missed],
+            // the last 28 whole days, which leave out today (Tuesday), in
+            // which the campaign began on Monday
+            'no window, the clicks starting Monday' => [[], $tuesday3pm - 1, false, 'Tuesday, Wednesday, Thursday, Friday, Saturday and Sunday all day'],
         ];
-        foreach ($windows as $name => [$params, $now]) {
+        foreach ($windows as $name => [$params, $now, $ranBefore, $missedHere]) {
             $db = $this->createMysqliMock([
                 'SELECT user_timezone FROM 202_users' => ['user_timezone' => 'America/New_York'],
                 'GROUP BY day_of_week, hour_of_day' => self::hourByDayRows($cells, $monday + 1800, null, $tuesday3pm - 1800),
                 // running the week before too: the window is what is short
-                'as cost_before' => self::spentBefore(true),
+                'as cost_before' => self::spentBefore($ranBefore),
             ]);
             $result = (new ReportsController($db, 1, self::noLedger()))->hourByDay($params, $now);
             self::assertTrue($result['fitted'], $name);
             self::assertNull($result['schedule'], "$name: no schedule");
             self::assertNull($result['paste'], "$name: nothing to paste");
-            self::assertStringContainsString("does not reach 129 of its 168 hours ($missed)", (string) $result['not_scheduled_reason'], $name);
+            self::assertStringContainsString(
+                sprintf('does not reach %d of its 168 hours (%s)', $missedHere === $missed ? 129 : 144, $missedHere),
+                (string) $result['not_scheduled_reason'],
+                $name
+            );
             self::assertStringContainsString(
                 $params === [] ? 'the first cost in this window, Mon 1 Jun 2026 12:30 AM, had none in the 7 days before it, so the window does not reach' : 'pick a longer window',
                 (string) $result['not_scheduled_reason'],
@@ -1644,6 +1737,46 @@ final class ReportsControllerTest extends TestCase
         self::assertDoesNotMatchRegularExpression('/^\w+\t12:00 AM\t/m', $result['paste']['google_ads'], 'no block starts at midnight');
         self::assertStringContainsString("Monday: 6:00 AM to 12:00 AM", $result['paste']['meta_tiktok']);
         self::assertStringNotContainsString('all day', $result['paste']['meta_tiktok']);
+    }
+
+    /**
+     * With no window the report reads the last four weeks of whole days, so
+     * a first look shows a week's pattern rather than today's part-day, and
+     * says so; a window asked for is read as asked.
+     */
+    public function testHourByDayWithoutAWindowReadsTheLastFourWeeksOfWholeDays(): void
+    {
+        $now = 1794268800 + 15 * 3600; // 2026-11-10 15:00 UTC
+        $prepared = [];
+        $binds = [];
+        $db = $this->bindRecordingDb([
+            'SELECT user_timezone FROM 202_users' => [['user_timezone' => 'America/New_York']],
+            // spending since before the window, so it reaches the whole week
+            'GROUP BY day_of_week, hour_of_day' => self::hourByDayRows(self::weekWithDeadNights(), $now - 60 * 86400),
+        ], $prepared, $binds);
+        $result = (new ReportsController($db, 1, self::noLedger()))->hourByDay([], $now);
+
+        $zone = new \DateTimeZone('America/New_York');
+        [$from, $to] = [$result['window']['from'], $result['window']['to']];
+        self::assertTrue($result['window']['defaulted']);
+        $local = static fn (int $t): string => (new \DateTimeImmutable('@' . $t))
+            ->setTimezone($zone)
+            ->format('Y-m-d H:i:s');
+        self::assertSame('2026-10-13 00:00:00', $local($from), '28 days before today, at midnight');
+        self::assertSame('2026-11-10 00:00:00', $local($to + 1), 'today left out');
+        self::assertSame(HourByDayAnswer::defaultWindow('America/New_York', $now), [$from, $to]);
+        $main = array_values(array_filter(
+            $binds,
+            static fn (array $b): bool => str_contains($b['sql'], 'GROUP BY day_of_week, hour_of_day')
+        ));
+        self::assertCount(1, $main);
+        self::assertContains($from, $main[0]['values']);
+        self::assertContains($to, $main[0]['values']);
+        self::assertTrue($result['fitted']);
+
+        $asked = (new ReportsController($db, 1, self::noLedger()))->hourByDay(['period' => 'today'], $now);
+        self::assertFalse($asked['window']['defaulted']);
+        self::assertLessThan(86400 + 3600, $asked['window']['to'] - $asked['window']['from'], 'today, as asked');
     }
 
     public function testHourByDaySaysWhyItCannotJudge(): void

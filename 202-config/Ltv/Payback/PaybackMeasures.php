@@ -91,13 +91,20 @@ final class PaybackMeasures
     }
 
     /**
-     * Customers first seen in the window, by source: everyone identified
+     * Customers acquired in the window, by source: everyone identified
      * (`new_customers`, sign-ups and leads included), those of them who have
      * paid (`new_paying`: revenue that a refund has not taken back, or an
      * active or past-due subscription that bills), and those who have not
      * paid but are on a trial (`new_on_trial`), who may still pay. An
      * acquisition cost is spend over paying customers: over sign-ups it reads
      * as cheaper than it is by however many never pay.
+     *
+     * A customer is acquired when the click their source is read from was
+     * made, the time the spend on it is counted at, so the window's spend is
+     * divided by the customers that spend brought in: one who clicked before
+     * the window and signed up in it was paid for by the window before. A
+     * customer with no click, or first seen before it, is acquired when first
+     * seen.
      *
      * @return list<array{id: ?int, name: ?string, new_customers: int, new_paying: int, new_on_trial: int}>
      */
@@ -109,13 +116,14 @@ final class PaybackMeasures
         // The expression appears twice, followed by the trial and account predicates.
         $types = 'iiii';
         $binds = [$asOf, $asOf, $asOf, $userId];
+        $acquired = "LEAST(COALESCE(ck.click_time, c.first_seen_time), c.first_seen_time)";
         if ($from !== null) {
-            $where .= ' AND c.first_seen_time >= ?';
+            $where .= " AND $acquired >= ?";
             $types .= 'i';
             $binds[] = $from;
         }
         if ($to !== null) {
-            $where .= ' AND c.first_seen_time <= ?';
+            $where .= " AND $acquired <= ?";
             $types .= 'i';
             $binds[] = $to;
         }

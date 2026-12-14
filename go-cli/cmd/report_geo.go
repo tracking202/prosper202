@@ -42,9 +42,10 @@ var reportGeoCmd = &cobra.Command{
 	Use:   "geo",
 	Short: "How sure each location's results are, and its bid change",
 	Long: "Judges each country, region or city with cost or a sale in the window against a target cost per sale\n" +
-		"(--metric cpa) or return on spend (--metric roas). A location's own figure is shrunk toward the account's by\n" +
-		"how much it has seen, so a few lucky sales are not read as a winner: estimate, with a 10th-90th percentile\n" +
-		"range, and chance_beats_target. Each gets a class: scale (80% sure or more it beats the target by 5% or more,\n" +
+		"(--metric cpa) or return on spend (--metric roas). A location's own figure is shrunk by how much it has seen\n" +
+		"toward its country's (a region or city) or the account's (a country), so a few lucky sales are not read as a\n" +
+		"winner, and sales that vary more than a steady rate from day to day count for less (model.dispersion):\n" +
+		"estimate, with a 10th-90th percentile range, and chance_beats_target. Each gets a class: scale (80% sure or more it beats the target by 5% or more,\n" +
 		"with a bid increase up to --max-increase percent), pull (80% sure or more it misses by 5% or more, with a\n" +
 		"bid cut; 5% is half the smallest bid change, so a keep can show a chance of 80% or more), exclude (90% sure\n" +
 		"it misses, with enough seen), early (too little seen to judge: no estimate when no cost is recorded) or\n" +
@@ -65,14 +66,17 @@ var reportGeoCmd = &cobra.Command{
 		"have yet; sales_to_come is what that cost will still bring. The note under the table says when the cost is\n" +
 		"one set CPC rather than what was paid, when cost is recorded only on sales (most of it: not judged), when\n" +
 		"the GeoIP database is old and when a proxy nobody listed is placing visitors at its own address.\n\n" +
-		"The target is the account's own over the window unless --target sets one, or break-even where the\n" +
-		"account spends more than it earns (model.target_basis: account, break_even or set); under roas a location with\n" +
-		"fewer than 10 sales counts in it at the others' average sale value. Traffic GeoIP could not place\n" +
+		"The target is break-even where the sales carry income (a cost per sale of the average sale value, a return\n" +
+		"of 1) and the account's own where they carry none, unless --target sets one (model.target_basis: break_even,\n" +
+		"account or set). Traffic GeoIP could not place\n" +
 		"is summed apart (unplaced) and judged nowhere. --compare previous adds each location's class in the window\n" +
 		"before (previous_class, judged against this window's target; null with no traffic then).\n\n" +
 		"--export prints the lists to paste: google-ads or microsoft-ads location bid adjustments, exclusions, or\n" +
-		"budget-moves for platforms without location bids (Meta, TikTok); all prints each. Nothing is changed on any\n" +
-		"platform.",
+		"budget-moves for platforms without location bids (Meta, TikTok); all prints each. A bid adjustment is the\n" +
+		"change from the location's bid now and an upload replaces its adjustment, so where it has one enter\n" +
+		"(1 + now) x (1 + change) - 1. A city with no region in a country with regions (ambiguous) is left out of\n" +
+		"the lists, and when the cost is more than one traffic source account's there are none (--ppc-account-id\n" +
+		"for one account's). Nothing is changed on any platform.",
 	Example: "  p202 report geo --period last30\n" +
 		"  p202 report geo --level region --metric roas --target 2.5\n" +
 		"  p202 report geo --period last30 --export google-ads\n" +
@@ -139,7 +143,7 @@ func geoParams(cmd *cobra.Command) (map[string]string, error) {
 		v = strings.TrimSpace(v)
 		if !geoTargetPattern.MatchString(v) || strings.Trim(strings.ReplaceAll(v, ".", ""), "0") == "" {
 			return nil, validationError("invalid --target %q: a number above 0, with up to 6 decimals: the cost per sale to beat (--metric cpa) or income per unit of cost (--metric roas)", v).
-				WithHint("Pass a plain number such as 25 or 2.5, with no currency sign or %% sign; leave --target out to judge against the account's own.")
+				WithHint("Pass a plain number such as 25 or 2.5, with no currency sign or %% sign; leave --target out to judge against break-even, or the account's own where sales carry no income.")
 		}
 		params["target"] = v
 	}
@@ -230,7 +234,8 @@ type geoAnswer struct {
 		} `json:"geoip"`
 		ProxyWarning *string `json:"proxy_warning"`
 	} `json:"placement"`
-	Exports map[string]*string `json:"exports"`
+	Exports                map[string]*string `json:"exports"`
+	ExportsWithheldBecause *string            `json:"exports_withheld_because"`
 }
 
 // geoTableRows keeps a table to the columns that judge a location; --wide or --fields shows the rest.
@@ -339,7 +344,7 @@ func geoSummaryNote(a geoAnswer) string {
 		if a.Model.TargetSet {
 			whose = "as set"
 		} else if a.Model.Basis == "break_even" {
-			whose = "break-even: the account spends more than it earns"
+			whose = "break-even: a sale costs what it earns"
 		}
 		scale := a.Totals.Classes["scale"]
 		parts = append(parts, fmt.Sprintf("Target: %s (%s). Scale %d location(s) (%s spend); pull or exclude %d (%s spend, %s of it not earning).",
@@ -378,7 +383,9 @@ func geoSummaryNote(a geoAnswer) string {
 			}
 			parts = append(parts, "The window before was not judged: "+why)
 		}
-		if a.Totals.Classes["scale"].Locations+a.Totals.Classes["pull"].Locations+a.Totals.Classes["exclude"].Locations > 0 {
+		if a.ExportsWithheldBecause != nil && *a.ExportsWithheldBecause != "" {
+			parts = append(parts, "No lists to paste: "+*a.ExportsWithheldBecause)
+		} else if a.Totals.Classes["scale"].Locations+a.Totals.Classes["pull"].Locations+a.Totals.Classes["exclude"].Locations > 0 {
 			parts = append(parts, "Lists to paste: add --export google-ads, microsoft-ads, exclusions, budget-moves or all.")
 		}
 	}
@@ -398,6 +405,10 @@ func printGeoExports(w, errw io.Writer, a geoAnswer, which string) error {
 			why = *a.NotJudgedBecause
 		}
 		_, err := fmt.Fprintln(errw, "No lists: the locations were not judged ("+why+").")
+		return err
+	}
+	if a.ExportsWithheldBecause != nil && *a.ExportsWithheldBecause != "" {
+		_, err := fmt.Fprintln(errw, "No lists: "+*a.ExportsWithheldBecause)
 		return err
 	}
 	var b strings.Builder
@@ -433,7 +444,7 @@ func init() {
 	enumFlag(reportGeoCmd, "level", newEnum(geoLevels, enumFoldCase()))
 	reportGeoCmd.Flags().String("metric", "cpa", "What to judge: {values} (cpa: cost per sale; roas: income per unit of cost)")
 	enumFlag(reportGeoCmd, "metric", newEnum(geoMetrics, enumFoldCase()))
-	reportGeoCmd.Flags().String("target", "", "The cost per sale (cpa) or return (roas) to beat; the account's own over the window when left out")
+	reportGeoCmd.Flags().String("target", "", "The cost per sale (cpa) or return (roas) to beat; break-even when left out, or the account's own where sales carry no income")
 	reportGeoCmd.Flags().String("max-increase", "", "The largest bid increase, in percent, 10 to 300 (default 50)")
 	reportGeoCmd.Flags().String("compare", "", "Add each location's class in the window before: {values}")
 	enumFlag(reportGeoCmd, "compare", newEnum(geoCompares, enumFoldCase()))
