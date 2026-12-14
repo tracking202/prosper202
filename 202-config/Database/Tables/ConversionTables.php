@@ -284,6 +284,7 @@ final class ConversionTables
                 `created_at` int(10) unsigned NOT NULL,
                 `sent_at` int(10) unsigned DEFAULT NULL,
                 `acknowledgement_sequence` bigint(20) unsigned DEFAULT NULL,
+                `transport_lease_until` int(10) unsigned DEFAULT NULL,
                 PRIMARY KEY (`notification_id`),
                 UNIQUE KEY `conv_destination_kind` (`conv_id`,`pixel_id`,`destination`,`kind`,`generation`),
                 KEY `status_next` (`status`,`next_attempt_at`),

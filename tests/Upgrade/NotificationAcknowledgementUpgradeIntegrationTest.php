@@ -36,7 +36,7 @@ final class NotificationAcknowledgementUpgradeIntegrationTest extends TestCase
         $freshQueue = self::shape('202_notification_pending');
         $freshCounter = self::shape('202_notification_ack_counters');
         try {
-            self::q('ALTER TABLE 202_notification_pending DROP COLUMN acknowledgement_sequence');
+            self::q('ALTER TABLE 202_notification_pending DROP COLUMN transport_lease_until, DROP COLUMN acknowledgement_sequence');
             self::q('DROP TABLE 202_notification_ack_counters');
             self::q('INSERT INTO 202_notification_pending SET user_id=' . self::USER . ",conv_id=99066000,pixel_id=10,
                 kind='reached',status='sent',url='https://network.test/reached',attempts=1,next_attempt_at=61,created_at=1,sent_at=1");
@@ -46,8 +46,8 @@ final class NotificationAcknowledgementUpgradeIntegrationTest extends TestCase
 
             self::assertSame($freshQueue, self::shape('202_notification_pending'));
             self::assertSame($freshCounter, self::shape('202_notification_ack_counters'));
-            self::assertNull($db->query('SELECT acknowledgement_sequence FROM 202_notification_pending WHERE user_id=' . self::USER)
-                ->fetch_row()[0]);
+            self::assertSame([null, null], $db->query('SELECT acknowledgement_sequence, transport_lease_until'
+                . ' FROM 202_notification_pending WHERE user_id=' . self::USER)->fetch_row());
             self::q('INSERT INTO 202_notification_ack_counters SET user_id=' . self::USER . ',last_sequence=7');
             self::q('UPDATE 202_notification_pending SET acknowledgement_sequence=7 WHERE user_id=' . self::USER);
             self::upgrade();
