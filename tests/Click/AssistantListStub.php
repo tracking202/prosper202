@@ -121,9 +121,6 @@ PHP;
             proc_close($this->proc);
             $this->proc = null;
         }
-        foreach (glob($this->dir . '/*') ?: [] as $file) {
-            @unlink($file);
-        }
-        @rmdir($this->dir);
+        \Tests\Support\ScratchDir::remove($this->dir);
     }
 }
