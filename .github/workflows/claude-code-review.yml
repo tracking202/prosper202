@@ -24,11 +24,11 @@ concurrency:
 
 jobs:
   claude-review:
-    # Optional: Filter by PR author
-    # if: |
-    #   github.event.pull_request.user.login == 'external-contributor' ||
-    #   github.event.pull_request.user.login == 'new-developer' ||
-    #   github.event.pull_request.author_association == 'FIRST_TIME_CONTRIBUTOR'
+    # Not on a run Dependabot starts: it gets Dependabot's secret store, which
+    # holds no CLAUDE_CODE_OAUTH_TOKEN, and the action refuses a bot actor, so
+    # every such run failed as "not reviewed". A human's push to its branch
+    # still runs the review.
+    if: github.actor != 'dependabot[bot]'
 
     runs-on: ubuntu-latest
     permissions:
