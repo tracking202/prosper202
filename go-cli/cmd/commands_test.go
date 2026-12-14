@@ -158,8 +158,8 @@ func TestCommandsSubtreeAndPlainForms(t *testing.T) {
 // Raised to 38,675 for `p202 learning`'s 4 commands, bringing it to 38,578.
 // Price Tests brings it to 38,565.
 // Raised to 38,900 when both merged, bringing it to 38,819.
-// The combined click-delete and Maxx experiment catalog uses 38,991 bytes.
-const briefCatalogBudget = 39025
+// The combined click-delete, MCP install, and Maxx experiment catalog uses 39,181 bytes.
+const briefCatalogBudget = 39225
 
 func TestCommandsBriefIsTheCatalogAnAgentReads(t *testing.T) {
 	setTestHome(t, t.TempDir())

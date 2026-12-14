@@ -877,6 +877,69 @@ stdin/stdout. The app starts it and calls its tools; each tool is one CLI
 command, with an input schema made from the command's flags and a read-only or
 destructive hint, so the app runs reads and asks before writes.
 
+`p202 mcp install` writes that setup into the app for you:
+
+```bash
+p202 mcp install --client claude-desktop                  # writes become proposals (the default)
+p202 mcp install --client claude-code --access read-only  # reads only
+p202 mcp install --client cursor --access full            # reads and writes
+p202 mcp uninstall --client claude-desktop                # takes it out again
+```
+
+- `--client` is `claude-desktop`, `claude-code`, `cursor` or `codex`.
+  Claude Code and Codex are set up through their own `claude mcp add` and
+  `codex mcp add`, which must be on PATH. Claude Desktop and Cursor keep their
+  servers in a JSON file (`claude_desktop_config.json` in the app's settings
+  folder, `~/.cursor/mcp.json`; `--config` names another): the file is copied
+  beside itself (`.before-p202-<time>`) before it changes, and only the
+  named server's entry changes. Existing links point to the file being
+  edited. If the link target is missing or the settings change during
+  preparation, check the path and retry. The command requires a JSON object.
+- The server is pinned to the profile in use by name (`--profile=<name>` is
+  its first argument), so switching profiles later does not move the app to
+  another install; `--name` sets the server's name, for a second install
+  beside the first. The profile is checked first: the install has to answer
+  and accept the key (`--skip-check` writes the setup anyway). The API key is
+  not written into the app's settings; the server reads it from the profile.
+- With the default `--access staged`, every write the app makes is recorded
+  as a proposal and changes nothing until you run `p202 change apply`; the
+  app cannot apply its own proposals. `--access read-only` offers only the
+  reading tools, and `--access full` runs writes once the app's own approval
+  prompt is answered.
+- On Codex and with JSON configurations, `--force` replaces an existing
+  same-name registration. In Claude Code, choose another name or manage the
+  existing registration in Claude Code before installing again. Repeating an
+  identical setup changes nothing. Before an add, each app is asked what it has
+  under the name (`claude mcp get`, `codex mcp get --json`), and a failure
+  to answer stops the command rather than reading as "nothing there".
+  `--dry-run` says what would change. Reports and errors
+  keep prior server arguments and native client diagnostics private.
+- For Codex, inspect the named server in `$CODEX_HOME/config.toml` (by
+  default `~/.codex/config.toml`) before using `--force`. Install and uninstall
+  affect only the global user registration. For a name found only in a
+  project or profile, choose another name to install or manage it in Codex.
+- `p202 mcp uninstall` verifies that the registration points to the running
+  `p202` executable, uses one of the argument lists written by install, and
+  holds no settings install does not write (an environment, a working
+  folder, headers). Inspect the registration before using `--force` to remove
+  any other. A Claude Code registration outside its user scope is never
+  removed, `--force` or not: manage it in Claude Code. `--staged` is refused;
+  `--dry-run` previews.
+- The undo line is shown only after a change, and includes `--name` and
+  `--config` where they were given. After a replacement there is no undo
+  line: the restore line names the copy of the file to put back, or says no
+  copy of the app's own registration was kept.
+- The profile check names the install by its scheme, host and path only;
+  a user name, password, query or fragment in the saved address is not shown.
+- The app starts the `p202` it is given, so the setup names an absolute path:
+  the `p202` on PATH when it is this one, otherwise this program's own path
+  (`--command` names another, which must be an executable file). A build `go run` made is refused, since it is
+  gone once it exits.
+- Restart Claude Desktop or Cursor afterwards; Claude Code and Codex pick it
+  up in a new session.
+
+By hand:
+
 ```bash
 claude mcp add prosper202 -- p202 mcp --read-only    # reads only (start here)
 claude mcp add prosper202 -- p202 --staged mcp       # writes become proposals
