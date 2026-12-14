@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Prosper202\Ltv;
 
 use Prosper202\Database\Connection;
+use Prosper202\Identity\CustomerId;
+use Prosper202\Identity\IdentityKeys;
 use RuntimeException;
 
 /**
@@ -44,6 +46,8 @@ final class MysqlPersonalizationRepository
 
     /** Seconds a sealed snapshot keeps replaying (UX: reloads never break). */
     public const REPLAY_WINDOW = 2592000; // 30 days
+
+    private ?IdentityKeys $identityKeys = null;
 
     public function __construct(private Connection $conn)
     {
@@ -103,6 +107,13 @@ final class MysqlPersonalizationRepository
      * Returns null when no explicit signal resolves. IP-based guessing is
      * deliberately not an option here (wrong-person PII risk).
      *
+     * A ref from the URL (1 and 2) resolves only when cust_sig is the
+     * account's signature of it (CustomerId: "<type>:<ref>", the type the
+     * lookup uses; a c-param value signs as custom). The URL is the
+     * visitor's to write, and a resolved customer gets a token that unlocks
+     * their CRM fields, so an unsigned or wrongly signed ref resolves nobody
+     * and is not looked up.
+     *
      * @param array<string, mixed> $get Typically $_GET.
      * @param int $cookieClickId Click id from the request's subid cookie (0 = none).
      * @param bool $allowClickFallback When false, only the explicit URL
@@ -124,7 +135,7 @@ final class MysqlPersonalizationRepository
             // alias types for DIFFERENT customers, and an untyped match
             // could seal another customer's CRM fields into the token.
             $type = $this->aliasTypeFromRequest($get);
-            if ($type !== null) {
+            if ($type !== null && $this->refIsSigned($userId, $type, $ref, $get)) {
                 $found = $this->lookupAlias($userId, $type, $ref);
                 if ($found !== null) {
                     return $found;
@@ -135,9 +146,10 @@ final class MysqlPersonalizationRepository
         $cparam = $this->customerCParamPref($userId);
         if ($cparam >= 1 && $cparam <= 4) {
             $key = 'c' . $cparam;
-            if (isset($get[$key]) && is_scalar($get[$key]) && trim((string) $get[$key]) !== '') {
+            $value = isset($get[$key]) && is_scalar($get[$key]) ? trim((string) $get[$key]) : '';
+            if ($value !== '' && $this->refIsSigned($userId, 'custom', $value, $get)) {
                 // Ingest registers c-param fallback refs as 'custom' aliases.
-                $found = $this->lookupAlias($userId, 'custom', trim((string) $get[$key]));
+                $found = $this->lookupAlias($userId, 'custom', $value);
                 if ($found !== null) {
                     return $found;
                 }
@@ -540,6 +552,32 @@ final class MysqlPersonalizationRepository
         }
 
         return 'custom';
+    }
+
+    /**
+     * Whether the request's cust_sig is the account's signature of this ref
+     * under this type. A missing or malformed signature is refused before
+     * the account's keys are read; the comparison is constant time
+     * (CustomerId::verify). A key that cannot be read throws, so the caller
+     * resolves nobody rather than trusting the ref.
+     *
+     * @param array<string, mixed> $get
+     */
+    private function refIsSigned(int $userId, string $type, string $ref, array $get): bool
+    {
+        $signature = $get['cust_sig'] ?? null;
+        if (!is_string($signature) || preg_match('/^[0-9a-fA-F]{64}$/D', trim($signature)) !== 1) {
+            return false;
+        }
+        $canonical = CustomerId::canonical($ref, $type);
+        if ($canonical === null) {
+            return false;
+        }
+        $this->identityKeys ??= new IdentityKeys($this->conn);
+
+        $link = $this->identityKeys->forUser($userId)['link'];
+
+        return CustomerId::verify($link, $canonical, $signature);
     }
 
     private function lookupAlias(int $userId, string $type, string $ref): ?int
