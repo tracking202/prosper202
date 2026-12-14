@@ -17258,6 +17258,8 @@ paths:
                           Supply it as X-P202-Task-Target on every authenticated write.
                           A different installation or account returns HTTP 409 before dispatch.
                           This optional precondition grants no permissions.
+                          Queuing and starting server sync jobs also return 409 when bound.
+                          Use direct CLI sync to verify the destination on each write.
                         properties:
                           target_id:
                             type: string

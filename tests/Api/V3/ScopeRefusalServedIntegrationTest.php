@@ -128,6 +128,7 @@ final class ScopeRefusalServedIntegrationTest extends TestCase
             . ", ppc_network_name = 'served source', ppc_network_time = " . time());
         $label = AiConnect::label('Claude');
         $keys = [
+            'admin' => [self::USER, null, null],
             'plain' => [self::USER, 'campaigns:read', null],
             'old_connection' => [self::USER, self::connectionScopeBefore('ppc-networks'), $label],
             'connection' => [self::USER, (string) AiConnect::scopeFor('write'), $label],
@@ -197,6 +198,25 @@ final class ScopeRefusalServedIntegrationTest extends TestCase
             $context
         );
         self::assertStringEndsWith(' ' . $body['remedy'], (string) $body['message'], $context);
+    }
+
+    public function testApprovedCoordinatorCannotQueueOrStartUnboundDestinationWrites(): void
+    {
+        self::requireScratch();
+        $key = self::$keys['admin'];
+        [, $body] = self::request('GET', '/capabilities', $key);
+        $target = $body['data']['principal']['target_id'];
+        foreach (['/sync/jobs', '/sync/re-sync', '/sync/worker/run', '/sync/jobs/absent/run'] as $path) {
+            [$status, , $raw] = self::request('POST', $path, $key, [], $target);
+            self::assertSame(409, $status, $path . $raw);
+            self::assertStringContainsString('destination', $raw);
+        }
+        [$status] = self::request('POST', '/sync/jobs?staged=1', $key, [], $target);
+        self::assertContains($status, [409, 422]);
+        [$status] = self::request('GET', '/sync/jobs/absent', $key, null, $target);
+        self::assertSame(404, $status);
+        [$status] = self::request('POST', '/sync/jobs/absent/run', $key, []);
+        self::assertSame(404, $status);
     }
 
     public function testTaskTargetIsAnAccountPreconditionAndNeverGrantsAccess(): void
