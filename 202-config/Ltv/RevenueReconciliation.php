@@ -73,9 +73,10 @@ final class RevenueReconciliation
                 WHERE user_id = ? AND event_id IN ($marks) ORDER BY event_id", str_repeat('i', count($ids)), $ids);
             $byEvent = [];
             foreach ($items as $item) {
-                $byEvent[$item['event_id']][] = $item;
+                $byEvent[$item['event_id']][] = LtvNumbers::decimals($item, ['amount', 'quantity']);
             }
             foreach ($rows as &$row) {
+                $row = LtvNumbers::decimals($row, ['amount']);
                 $row['items'] = $byEvent[$row['event_id']] ?? [];
             }
             unset($row);
@@ -312,10 +313,12 @@ final class RevenueReconciliation
     {
         foreach ($receipt['profiles'] as &$profile) {
             unset($profile['alias_hash']);
+            $profile = LtvNumbers::decimals($profile, ['mrr']);
         }
         unset($profile);
         foreach ($receipt['rows'] as &$row) {
             unset($row['approved_payment']);
+            $row = LtvNumbers::decimals($row, ['amount']);
         }
         unset($row);
         return $receipt;

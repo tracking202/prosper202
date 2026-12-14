@@ -1734,7 +1734,7 @@ CHILD;
     private const LTV_TEXT_FIELDS = [
         'primary_ref', 'first_name', 'last_name', 'email', 'phone', 'company', 'address_line1', 'address_line2',
         'city', 'region', 'postal_code', 'country', 'status', 'alias_type', 'alias_value', 'external_sub_id',
-        'plan_name', 'currency', 'billing_interval', 'event_type', 'source', 'external_ref', 'transaction_id',
+        'plan_name', 'currency', 'billing_interval', 'event_type', 'source', 'external_ref', 'transaction_id', 'refund_of',
         'sku', 'product_name', 'event_name', 'campaign_name', 'landing_page', 'name', 'url', 'basis',
         'dry_run', 'action', 'resource', 'mode', 'effect',
         'top_campaign_name', 'top_event_name', 'external_product_id', 'domain', 'normalized_name', 'webhook_url',
@@ -2059,6 +2059,10 @@ CHILD;
             'GET /ltv/summary' => [fn () => $ltv->summary([]), 'LtvSummary', 'object'],
             'GET /ltv/customers' => [fn () => $ltv->customers([]), 'LtvCustomer', 'list'],
             'GET /ltv/customers/{id}' => [fn () => $ltv->customerDetail($id), 'LtvCustomerDetail', 'object'],
+            'GET /ltv/customers/{id}/ledger' => [fn () => $ltv->ledger($id, []), 'LtvLedgerPage', 'object'],
+            'GET /ltv/revenue/receipts/{batch}' => [
+                fn () => $ltv->reconciliationReceipt($seed['batch']), 'LtvRevenueReviewData', 'object',
+            ],
             'GET /ltv/customers/{id}/engagement' => [fn () => $ltv->customerEngagement($id, []), 'LtvCustomerEngagement', 'object'],
             'GET /ltv/customers/{id}/next-offer' => [fn () => $ltv->customerNextOffer($id), 'LtvNextOffer', 'object'],
             'GET /ltv/abm' => [fn () => $ltv->abm([]), 'LtvAbmAccount', 'list'],
@@ -2187,7 +2191,19 @@ CHILD;
             created_at=1, updated_at=1");
         $ltv->createIntegration(['provider' => 'stripe', 'name' => '123', 'config' => ['plan' => '7']]);
 
-        return ['ltv' => $ltv, 'customer' => $id, 'product' => $product, 'company' => $company, 'webhook' => 5];
+        // Match the saved order so reading a receipt leaves the other totals unchanged.
+        $order = $ltv->ledger($id, ['transaction_id' => '1001'])['data']['events'][0];
+        $input = ['export' => ['version' => 1, 'profiles' => [[
+            'customer_id' => $id, 'customer_ref' => '0042',
+            'events' => [array_intersect_key($order, array_flip([
+                'transaction_id', 'event_type', 'amount', 'currency', 'occurred_at',
+            ]))],
+        ]]]];
+        $review = $ltv->previewReconciliation($input)['data'];
+        self::assertSame('matched', $review['rows'][0]['status']);
+        $ltv->applyReconciliation(['batch_id' => $review['batch_id']] + $input);
+
+        return ['batch' => $review['batch_id'], 'ltv' => $ltv, 'customer' => $id, 'product' => $product, 'company' => $company, 'webhook' => 5];
     }
 
     /**

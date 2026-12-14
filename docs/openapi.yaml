@@ -19195,12 +19195,7 @@ paths:
               schema:
                 type: object
                 properties:
-                  data:
-                    type: object
-                    properties:
-                      customer_id: {type: integer}
-                      events: {type: array, items: {$ref: '#/components/schemas/LtvCustomerRevenueEvent'}}
-                      next_after: {type: integer, nullable: true}
+                  data: {$ref: '#/components/schemas/LtvLedgerPage'}
         '404': {description: Unknown customer}
   /ltv/revenue/reconcile/preview:
     post:
@@ -19261,7 +19256,10 @@ paths:
           description: Latest committed result without contacts
           content:
             application/json:
-              schema: {$ref: '#/components/schemas/LtvRevenueReview'}
+              schema:
+                type: object
+                properties:
+                  data: {$ref: '#/components/schemas/LtvRevenueReviewData'}
         '404': {description: No accepted batch in this account}
   /ltv/customers/{id}/engagement:
     get:
@@ -28096,26 +28094,76 @@ components:
                     currency: {type: string, pattern: '^[A-Z]{3}$'}
                     occurred_at: {type: integer, minimum: 1}
                     refund_of: {type: string, description: Original payment transaction ID required for refunds only}
+    LtvLedgerPage:
+      type: object
+      properties:
+        customer_id: {type: integer}
+        events: {type: array, items: {$ref: '#/components/schemas/LtvLedgerEvent'}}
+        next_after: {type: integer, nullable: true}
+    LtvLedgerEvent:
+      type: object
+      properties:
+        event_id: {type: integer}
+        event_type: {type: string}
+        amount: {type: number}
+        currency: {type: string}
+        occurred_at: {type: integer}
+        source: {type: string}
+        conv_id: {type: integer, nullable: true}
+        subscription_id: {type: integer, nullable: true}
+        click_id: {type: integer, nullable: true}
+        external_ref: {type: string, nullable: true}
+        transaction_id: {type: string, nullable: true}
+        created_at: {type: integer}
+        items: {type: array, items: {$ref: '#/components/schemas/LtvLedgerItem'}}
+    LtvLedgerItem:
+      type: object
+      properties:
+        event_id: {type: integer}
+        product_id: {type: integer, nullable: true}
+        sku: {type: string, nullable: true}
+        quantity: {type: number}
+        amount: {type: number}
     LtvRevenueReview:
       type: object
       properties:
-        data:
-          type: object
-          properties:
-            batch_id: {type: string}
-            outstanding: {type: integer, minimum: 0}
-            complete: {type: boolean, description: Present on committed receipts}
-            profiles: {type: array, items: {type: object}}
-            rows:
-              type: array
-              items:
-                type: object
-                properties:
-                  transaction_id: {type: string}
-                  profile: {type: integer, description: Zero-based profile index}
-                  status: {type: string, enum: [matched, conflict, hold, missing_payment, missing_refund, recorded]}
-                  event_id: {type: integer}
-                  reason: {type: string}
+        data: {$ref: '#/components/schemas/LtvRevenueReviewData'}
+    LtvRevenueReviewData:
+      type: object
+      required: [batch_id, outstanding, profiles, rows]
+      properties:
+        batch_id: {type: string}
+        outstanding: {type: integer, minimum: 0}
+        complete: {type: boolean, description: Present on committed receipts}
+        profiles: {type: array, items: {$ref: '#/components/schemas/LtvRevenueProfile'}}
+        rows: {type: array, items: {$ref: '#/components/schemas/LtvRevenueRow'}}
+    LtvRevenueProfile:
+      type: object
+      required: [status]
+      properties:
+        status: {type: string, enum: [matched, hold]}
+        reason: {type: string}
+        customer_id: {type: integer}
+        mrr: {type: number, nullable: true}
+        contacts: {type: object, description: Preview only}
+        signup_at: {type: integer, nullable: true}
+        first_payment_at: {type: integer, nullable: true}
+        first_tracked_visit_at: {type: integer, nullable: true}
+    LtvRevenueRow:
+      type: object
+      required: [transaction_id, event_type, amount, currency, occurred_at, refund_of, customer_id, profile, status]
+      properties:
+        transaction_id: {type: string}
+        event_type: {type: string}
+        amount: {type: number}
+        currency: {type: string}
+        occurred_at: {type: integer}
+        refund_of: {type: string, nullable: true}
+        customer_id: {type: integer, nullable: true}
+        profile: {type: integer, description: Zero-based profile index}
+        status: {type: string, enum: [matched, conflict, hold, missing_payment, missing_refund, recorded]}
+        event_id: {type: integer}
+        reason: {type: string}
     LtvCustomerCrm:
       type: object
       additionalProperties: false
