@@ -7,6 +7,7 @@ namespace Tests\PaymentNotification;
 use PHPUnit\Framework\TestCase;
 use Prosper202\Click\ClickRecord;
 use Prosper202\Click\MysqlClickRepository;
+use Prosper202\Conversion\MysqlConversionRepository;
 use Prosper202\Database\Connection;
 use Prosper202\Database\Tables\ConversionTables;
 use Prosper202\PaymentNotification\HeldNotifications;
@@ -718,6 +719,21 @@ final class ShopifyWebhookIntegrationTest extends TestCase
             array_column(self::conversions(), 'click_payout'));
         self::assertOutcome(OutcomeKind::DUPLICATE, 200, $this->deliver('refunds/create',
             ShopifyAdapterTest::refund(['id' => 9100003, 'refund_line_items' => []])));
+
+        $db = self::requireScratch();
+        $refunds = $db->query('SELECT MIN(conv_id) FROM 202_conversion_logs WHERE reverses_conv_id IS NOT NULL'
+            . ' AND click_id = ' . self::CLICK . ' AND user_id = ' . self::ACCOUNT);
+        self::assertInstanceOf(\mysqli_result::class, $refunds);
+        (new MysqlConversionRepository(new Connection($db)))->softDelete((int) $refunds->fetch_row()[0], self::ACCOUNT);
+        $lastRefund = ShopifyAdapterTest::refund(['id' => 9100003, 'refund_line_items' => []]);
+        $lastRefund['transactions'][0]['amount'] = '25';
+        $changed = $this->deliver('refunds/create', $lastRefund);
+        self::assertOutcome(OutcomeKind::CONFLICT, 409, $changed);
+        self::assertSame(200, (new ShopifyAdapter())->deliveryStatus($changed->kind));
+        $lastRefund['transactions'][0]['amount'] = '20.00';
+        self::assertOutcome(OutcomeKind::DUPLICATE, 200, $this->deliver('refunds/create', $lastRefund));
+        self::assertSame(['59.00000', '-20.00000', '-20.00000', '-19.00000'],
+            array_column(self::conversions(), 'click_payout'));
     }
 
     public function testTheSaleIsBridgedAndItsPartialRefundIsNot(): void
