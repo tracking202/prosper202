@@ -577,9 +577,9 @@ func TestMCPDeferredToolsSayWhenTheyReachOut(t *testing.T) {
 	}
 	for _, tool := range tools {
 		// The test fire, the connection check and every campaign tool make the install call OpenAI.
-		// Every Maxx tool makes the install call Maxx, on Tracking202.
+		// Maxx tools and offer test preview/publish call the paired Maxx service.
 		want := tool.Name == "destination_test" || tool.Name == "ad_connection_check" || strings.HasPrefix(tool.Name, "ad_campaign_") ||
-			strings.HasPrefix(tool.Name, "maxx_")
+			strings.HasPrefix(tool.Name, "maxx_") || tool.Name == "offer_test_preview" || tool.Name == "offer_test_publish"
 		if tool.Annotations.OpenWorldHint != want {
 			t.Errorf("%s openWorldHint %v, want %v", tool.Name, tool.Annotations.OpenWorldHint, want)
 		}

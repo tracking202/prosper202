@@ -490,10 +490,10 @@ var mcpDeferredToolSpecs = []mcpToolSpec{
 
 	{Name: "offer_test_discover", Command: []string{"ltv", "offer-tests", "discover"}, Title: "Discover offer tests and campaign goals", Kind: mcpRead, NotHosted: true,
 		Words: []string{"offer experiments", "offer tests", "map goals", "upgrade tests"}},
-	{Name: "offer_test_preview", Command: []string{"ltv", "offer-tests", "preview"}, Title: "Preview a Maxx offer test", Kind: mcpRead, NotHosted: true,
+	{Name: "offer_test_preview", Command: []string{"ltv", "offer-tests", "preview"}, Title: "Preview a Maxx offer test", Kind: mcpRead, NotHosted: true, OpenWorld: true,
 		Omit: []string{"file"}, JSON: offerTestSchema(), Required: []string{"plan"}, Note: "Read offer_test_discover first. Returns an approval digest, never an impression.",
 		Words: []string{"preview offer test", "review variants", "simulate upgrade"}},
-	{Name: "offer_test_publish", Command: []string{"ltv", "offer-tests", "publish"}, Title: "Activate approved offer measurement", Kind: mcpUpdate, NotHosted: true, NotStaged: true,
+	{Name: "offer_test_publish", Command: []string{"ltv", "offer-tests", "publish"}, Title: "Activate approved offer measurement", Kind: mcpUpdate, NotHosted: true, NotStaged: true, OpenWorld: true,
 		Omit: []string{"file"}, JSON: offerTestSchema(), Required: []string{"plan", "approval"}, Note: "Publish the reviewed Maxx version separately. Use the unchanged plan and approval from preview.",
 		Words: []string{"publish offer test", "activate upgrade test"}},
 	{Name: "offer_test_shown", Command: []string{"ltv", "offer-tests", "shown"}, Title: "Record a delivered offer test", Kind: mcpCreate, NotHosted: true, NotStaged: true,
