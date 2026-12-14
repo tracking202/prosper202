@@ -445,8 +445,12 @@ func mcpInstallByProgram(client mcpClient, server, command string, args []string
 			if !found.known {
 				what = "a server"
 			}
-			return validationError("%s already has %s named %q", client.name, what, server).
-				WithHint("--force replaces the global entry; --name <other> adds this one beside it. Run `%s` outside a project to inspect it.", shellLine(client.program, client.get(server)))
+			getCommand := shellLine(client.program, client.get(server))
+			conflict := validationError("%s already has %s named %q", client.name, what, server)
+			if client.id == "codex" {
+				return conflict.WithHint("--force replaces the global entry; --name <other> adds this one beside it. Run `%s` outside a project to inspect it.", getCommand)
+			}
+			return conflict.WithHint("--force replaces it; --name <other> adds this one beside it. `%s` shows it.", getCommand)
 		}
 		result["replaced"] = true
 	}
