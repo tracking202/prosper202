@@ -197,7 +197,14 @@ final class InboundLog
             }
         }
 
-        if ($checkCap && self::capMayHaveDroppedRows($conn, $userId, $from, $to, current: true)) {
+        if ($checkCap && self::hasUnbackedBurst(
+            $conn,
+            $userId,
+            $lookbackStart,
+            $to,
+            self::UNBACKED_WINDOW_SECONDS - 1,
+            current: true
+        )) {
             return false;
         }
 
@@ -273,7 +280,12 @@ final class InboundLog
             return false;
         }
 
-        return (int) $kept['n'] < self::UNBACKED_PER_MINUTE || !self::capMayHaveDroppedRows($conn, $userId, $from, $to);
+        // Include the full minute before the report starts. Its earliest
+        // second can be needed to recognize a burst inserted out of order.
+        $lookbackStart = max(0, ($from ?? 0) - self::UNBACKED_WINDOW_SECONDS);
+
+        return (int) $kept['n'] < self::UNBACKED_PER_MINUTE
+            || !self::hasUnbackedBurst($conn, $userId, $lookbackStart, $to, self::UNBACKED_WINDOW_SECONDS);
     }
 
     /** The writer counts only rows strictly newer than one minute ago. */
@@ -282,20 +294,26 @@ final class InboundLog
         return max(0, $from - self::UNBACKED_WINDOW_SECONDS + 1);
     }
 
-    /** A saturated minute can extend into the window. */
-    private static function capMayHaveDroppedRows(Connection $conn, int $userId, ?int $from, ?int $to, bool $current = false): bool
-    {
+    /** Whether an insertion-order run of unbacked receipts reached the cap within the given span. */
+    private static function hasUnbackedBurst(
+        Connection $conn,
+        int $userId,
+        int $from,
+        ?int $to,
+        int $maxSpanSeconds,
+        bool $current = false
+    ): bool {
         $sql = 'SELECT received_at FROM ' . TableRegistry::INBOUND_LOG
             . ' WHERE user_id = ? AND accepted = 0 AND received_at >= ? AND received_at <= ? ORDER BY inbound_id';
         $times = $current ? $conn->prepareWrite($sql . ' LOCK IN SHARE MODE') : $conn->prepareRead($sql);
-        $conn->bind($times, 'iii', [$userId, self::unbackedLookbackStart($from ?? 0), $to ?? PHP_INT_MAX]);
+        $conn->bind($times, 'iii', [$userId, $from, $to ?? PHP_INT_MAX]);
         $run = [];
         foreach ($conn->fetchAll($times) as $r) {
             $run[] = (int) $r['received_at'];
             if (count($run) > self::UNBACKED_PER_MINUTE) {
                 array_shift($run);
             }
-            if (count($run) === self::UNBACKED_PER_MINUTE && $run[count($run) - 1] - $run[0] < self::UNBACKED_WINDOW_SECONDS) {
+            if (count($run) === self::UNBACKED_PER_MINUTE && $run[count($run) - 1] - $run[0] <= $maxSpanSeconds) {
                 return true;
             }
         }

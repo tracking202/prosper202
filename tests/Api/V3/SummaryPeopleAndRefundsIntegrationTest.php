@@ -256,6 +256,31 @@ final class SummaryPeopleAndRefundsIntegrationTest extends TestCase
         }
     }
 
+    public function testAnOmissionAtTheWindowStartKeepsTheCountALowerBound(): void
+    {
+        $start = self::$now - 3000;
+        $end = $start + 120;
+        $user = self::USER;
+        $values = [];
+        foreach ([-59, -60, ...range(-58, -1)] as $offset) {
+            $values[] = '(' . $user . ', ' . ($start + $offset) . ", 'pb', 'GET', 200, 'duplicate', 0)";
+        }
+        self::q(self::INSERT_LOG . implode(', ', $values));
+        try {
+            $log = new InboundLog(self::$db);
+            $entry = new \Prosper202\InboundLog\Entry('pb', 'GET', 200, 'unknown_click', '', $user, null, null, null, [], '');
+            self::assertFalse($log->append($entry, $start));
+            self::assertTrue($log->append($entry, $end));
+
+            [, $unmatched] = $this->summary(['time_from' => (string) $start, 'time_to' => (string) ($end + 1)]);
+            self::assertSame(['conversions' => 1, 'complete' => false], $unmatched);
+        } finally {
+            $first = $start - 60;
+            self::q("DELETE FROM 202_inbound_log WHERE user_id = $user AND received_at BETWEEN $first AND $end");
+            self::q("DELETE FROM 202_inbound_log_prune WHERE user_id = $user");
+        }
+    }
+
     /** A bucket the prune has filled is whole only for a window that starts after its oldest row. */
     public function testAPrunedBucketIsCompleteOnlyBeforeItsOldestRow(): void
     {
