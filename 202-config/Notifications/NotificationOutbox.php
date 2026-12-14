@@ -544,7 +544,7 @@ final class NotificationOutbox implements OutcomeNotificationSink
         $unanswered = [];
         $now = $this->now();
         // The refusal is read beside each row, as DestinationQueue::deliver() reads it (#27: the ledger row is the account's own).
-        $select = static fn (string $parts): string => 'SELECT n.notification_id, n.pixel_id, n.url, n.attempts, n.kind, ' . $parts
+        $select = static fn (string $parts): string => 'SELECT n.notification_id, n.user_id, n.pixel_id, n.url, n.attempts, n.kind, ' . $parts
             . " FROM 202_notification_pending AS n
                 LEFT JOIN 202_conversion_logs AS cl ON cl.conv_id = n.conv_id AND cl.user_id = n.user_id
                 WHERE n.status = 'pending' AND n.next_attempt_at <= ?
@@ -593,13 +593,14 @@ final class NotificationOutbox implements OutcomeNotificationSink
                     continue;
                 }
                 $id = (int) $row['notification_id'];
+                $userId = (int) $row['user_id'];
                 $consent = AdPlatformConsent::fromParts($row);
                 if ((string) $row['kind'] !== self::KIND_RETRACTION && !$consent->allows()) {
                     $hold = $this->conn->prepareWrite(
                         "UPDATE 202_notification_pending SET status = 'withheld', last_error = ?
-                         WHERE notification_id = ? AND status = 'pending' AND attempts = ?"
+                         WHERE notification_id = ? AND user_id = ? AND status = 'pending' AND attempts = ?"
                     );
-                    $this->conn->bind($hold, 'sii', [mb_strimwidth((string) $consent->reason(), 0, 255, '…', 'UTF-8'), $id, (int) $row['attempts']]);
+                    $this->conn->bind($hold, 'siii', [mb_strimwidth((string) $consent->reason(), 0, 255, '…', 'UTF-8'), $id, $userId, (int) $row['attempts']]);
                     if ($this->conn->executeUpdate($hold) === 1) {
                         $out['withheld']++;
                     }
@@ -609,13 +610,13 @@ final class NotificationOutbox implements OutcomeNotificationSink
                 // Claim: only the worker that moves the attempt count sends.
                 $claim = $this->conn->prepareWrite(
                     "UPDATE 202_notification_pending n SET attempts = ?, next_attempt_at = ?
-                     WHERE notification_id = ? AND status = 'pending' AND attempts = ?
+                     WHERE notification_id = ? AND user_id = ? AND status = 'pending' AND attempts = ?
                        AND (kind = 'retraction' OR EXISTS (
                            SELECT 1 FROM 202_conversion_logs cl WHERE cl.conv_id = n.conv_id
                              AND cl.user_id = n.user_id AND cl.deleted = 0
                        ))"
                 );
-                $this->conn->bind($claim, 'iiii', [$attempts, $now + self::backoff($attempts), $id, $attempts - 1]);
+                $this->conn->bind($claim, 'iiiii', [$attempts, $now + self::backoff($attempts), $id, $userId, $attempts - 1]);
                 if ($this->conn->executeUpdate($claim) !== 1) {
                     continue;
                 }
@@ -628,9 +629,9 @@ final class NotificationOutbox implements OutcomeNotificationSink
                 if ($result->isDelivered()) {
                     $done = $this->conn->prepareWrite(
                         "UPDATE 202_notification_pending SET status = 'sent', sent_at = ?, last_error = NULL
-                         WHERE notification_id = ? AND status = 'pending' AND attempts = ?"
+                         WHERE notification_id = ? AND user_id = ? AND status = 'pending' AND attempts = ?"
                     );
-                    $this->conn->bind($done, 'iii', [$now, $id, $attempts]);
+                    $this->conn->bind($done, 'iiii', [$now, $id, $userId, $attempts]);
                     $out['sent'] += $this->conn->executeUpdate($done);
                     continue;
                 }
@@ -648,9 +649,9 @@ final class NotificationOutbox implements OutcomeNotificationSink
                 $status = $result->isRefused() || $attempts >= self::MAX_ATTEMPTS ? 'failed' : 'pending';
                 $mark = $this->conn->prepareWrite(
                     "UPDATE 202_notification_pending SET status = ?, last_error = ?
-                     WHERE notification_id = ? AND status = 'pending' AND attempts = ?"
+                     WHERE notification_id = ? AND user_id = ? AND status = 'pending' AND attempts = ?"
                 );
-                $this->conn->bind($mark, 'ssii', [$status, $error, $id, $attempts]);
+                $this->conn->bind($mark, 'ssiii', [$status, $error, $id, $userId, $attempts]);
                 $out[$status === 'failed' ? 'failed' : 'retrying'] += $this->conn->executeUpdate($mark);
             }
         }
