@@ -284,7 +284,7 @@ final class OpenAiAdsDestination implements DestinationType
         } catch (DestinationInputException $e) {
             return new SendResult(false, false, null, $e->getMessage());
         }
-        $summary = self::summary($body, $facts);
+        $summary = self::summary($body, $facts) + ['pixel_id' => $settings['pixel_id']];
         $time = $test ? $now : $facts->convTime;
         if ($now - $time > self::MAX_AGE_SECONDS) {
             return new SendResult(false, false, null, 'not sent: the conversion is more than 7 days old, older than OpenAI accepts', $summary);

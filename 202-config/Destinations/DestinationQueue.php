@@ -86,6 +86,8 @@ final class DestinationQueue
         ['64:ff9b::', 96], ['64:ff9b:1::', 48], ['2002::', 16], ['2001::', 32], ['ff00::', 8],
     ];
 
+    private const OPENAI_SETTINGS_CHANGED = 'waiting to rebuild the event because the ChatGPT Ads delivery rules changed';
+
     private readonly DestinationStore $store;
     /** @var \Closure(string): bool */
     private \Closure $mayBeEuropean;
@@ -190,8 +192,10 @@ final class DestinationQueue
                     break 2;
                 }
                 $key = (int) $row['user_id'] . ':' . (int) $row['destination_id'];
-                $destinations[$key] ??= $this->destination((int) $row['user_id'], (int) $row['destination_id']);
-                $destination = $destinations[$key];
+                $destination = $destinations[$key] ?? null;
+                if ($destination === null || (is_array($destination) && $destination['adapter'] instanceof OpenAiAdsDestination)) {
+                    $destination = $destinations[$key] = $this->destination((int) $row['user_id'], (int) $row['destination_id']);
+                }
                 if ($destination === null) {
                     $this->finish($after, 'cancelled', null, 'the destination was deleted before this was sent', null, $now);
                     $out['cancelled']++;
@@ -623,12 +627,12 @@ final class DestinationQueue
             $result = $destination['adapter']->send($destination['settings'], $destination['credentials'], $facts, false, $now);
         } catch (DestinationConsentWithdrawn) {
             return ['withheld', new SendResult(false, false, null, self::REFUSED . ' on a visit or event of its click')];
-        } catch (DestinationSaleChanged) {
+        } catch (DestinationSaleChanged $changed) {
             return ['pending', new SendResult(
                 false,
                 false,
                 null,
-                'waiting to rebuild the event because the sale changed before it was sent',
+                $changed->getMessage() ?: 'waiting to rebuild the event because the sale changed before it was sent',
                 waitUntil: $now + 1,
             )];
         }
@@ -725,8 +729,41 @@ final class DestinationQueue
         $clickId = (int) $conv['click_id'];
         $value = (string) $conv['click_payout'];
         $decision = null;
+        $click = null;
+        $recheckOpenAi = null;
         if ($destination['adapter'] instanceof OpenAiAdsDestination) {
-            $strategy ??= StrategySettings::inForce($destination['settings'], (int) $conv['conv_time']);
+            if ($now === null) {
+                $strategy ??= StrategySettings::inForce($destination['settings'], (int) $conv['conv_time']);
+            } else {
+                $click = TrafficSourcePixels::clickTokens($this->conn, $userId, $clickId, true);
+                if ($click === null) {
+                    return ['failed', new SendResult(false, false, null, 'not sent: the conversion\'s click ' . $clickId . ' is not found')];
+                }
+                $oppref = trim((string) ($click['tokens']['oppref'] ?? ''));
+                $refusal = OpenAiAdsDestination::scopeRefusal($destination['settings'], $click['ppc_account_id'], $oppref);
+                if ($refusal !== null) {
+                    return ['withheld', new SendResult(false, false, null, $refusal)];
+                }
+                $select = fn (): array => $this->openAiDeliverySelection(
+                    $destination, $convId, (int) $conv['campaign_id'], (int) $conv['conv_time'], $click['ppc_account_id'], $oppref
+                );
+                $selection = $select();
+                if (!$selection['current']) {
+                    return ['pending', new SendResult(false, false, null, self::OPENAI_SETTINGS_CHANGED, waitUntil: $now + 1)];
+                }
+                $owner = $selection['owner'];
+                if ($owner !== null && $owner['id'] !== (int) $destination['destination_id']) {
+                    $why = $owner['sent'] ? ' already sent this sale to the shared pixel' : ' decides this sale for the shared pixel';
+                    return ['cancelled', new SendResult(false, false, null,
+                        'not sent: ChatGPT Ads destination ' . $owner['id'] . $why)];
+                }
+                $strategy = $owner['strategy'] ?? null;
+                $recheckOpenAi = static function () use ($select, $selection): void {
+                    if ($select() !== $selection) {
+                        throw new DestinationSaleChanged(self::OPENAI_SETTINGS_CHANGED);
+                    }
+                };
+            }
         } else {
             $strategy = null;
         }
@@ -769,7 +806,7 @@ final class DestinationQueue
             }
             $value = Amount::fromUnits($net);
         }
-        $click = TrafficSourcePixels::clickTokens($this->conn, $userId, $clickId, true);
+        $click ??= TrafficSourcePixels::clickTokens($this->conn, $userId, $clickId, true);
         if ($click === null) {
             return ['failed', new SendResult(false, false, null, 'not sent: the conversion\'s click ' . $clickId . ' is not found')];
         }
@@ -826,15 +863,119 @@ final class DestinationQueue
             $userData && $destination['adapter'] instanceof OpenAiAdsDestination && self::visitorMayBeIdentified($conv)
                 ? (OpenAiBrowserRef::of($this->conn, $clickId) ?: null) : null,
             $address !== null && $ipSetting === VisitorIp::TRUNCATED,
-            beforeTransport: fn () => $this->assertReadyForDispatch(
-                $userId,
-                $clickId,
-                $convId,
-                $destination['adapter'] instanceof ConversionsApiDestination || $decision !== null ? $value : null,
-                $currency,
-            ),
+            beforeTransport: function () use ($recheckOpenAi, $userId, $clickId, $convId, $destination, $decision, $value, $currency): void {
+                $recheckOpenAi?->__invoke();
+                $this->assertReadyForDispatch(
+                    $userId,
+                    $clickId,
+                    $convId,
+                    $destination['adapter'] instanceof ConversionsApiDestination || $decision !== null ? $value : null,
+                    $currency,
+                );
+            },
             strategy: $decision,
         );
+    }
+
+    /**
+     * Resolve one in-force strategy per account, pixel and conversion, even
+     * when some of its delivery rows have already been tried or withheld.
+     * The longest hold wins. The oldest destination wins a tie. When the
+     * pixel already got this conversion, nothing else is sent to it.
+     *
+     * @param array<string, mixed> $destination
+     * @return array{current: bool, owner: array{id: int, strategy: array<string, mixed>, sent: bool}|null}
+     */
+    private function openAiDeliverySelection(
+        array $destination,
+        int $convId,
+        int $campaignId,
+        int $convTime,
+        int $sourceId,
+        string $oppref
+    ): ?array {
+        $stmt = $this->conn->prepareWrite(
+            "SELECT d.destination_id, d.settings, d.enabled, d.deleted_at, q.status, q.summary
+             FROM 202_destinations d
+             LEFT JOIN 202_destination_deliveries q ON q.destination_id = d.destination_id AND q.user_id = d.user_id
+                AND q.conv_id = ? AND q.kind = 'conversion' AND q.status = 'sent'
+             WHERE d.user_id = ? AND d.type = ?
+               AND ((d.enabled = 1 AND d.deleted_at IS NULL) OR q.status IS NOT NULL)
+             ORDER BY d.destination_id"
+        );
+        $this->conn->bind($stmt, 'iis', [$convId, (int) $destination['user_id'], OpenAiAdsDestination::TYPE]);
+        $pixelId = $destination['settings']['pixel_id'] ?? '';
+        $current = false;
+        $owner = null;
+        $sent = null;
+        foreach ($this->conn->fetchAll($stmt) as $row) {
+            $settings = json_decode((string) $row['settings'], true);
+            $id = (int) $row['destination_id'];
+            if ($row['status'] === 'sent') {
+                $summary = json_decode((string) $row['summary'], true);
+                if (($summary['pixel_id'] ?? $settings['pixel_id'] ?? null) === $pixelId) {
+                    $sent ??= $id;
+                }
+            }
+            if ((int) $row['enabled'] !== 1 || $row['deleted_at'] !== null) {
+                continue;
+            }
+            if (!is_array($settings) || !is_string($settings['pixel_id'] ?? null) || $settings['pixel_id'] === '') {
+                throw new DestinationInputException('settings.pixel_id', 'ChatGPT Ads destination ' . $id
+                    . '\'s pixel settings cannot be read; save the destination again.');
+            }
+            if ($id === (int) $destination['destination_id']) {
+                $current = $settings === $destination['settings'];
+            }
+            if ($settings['pixel_id'] !== $pixelId) {
+                continue;
+            }
+            $optimize = $settings['optimize'] ?? null;
+            if ($optimize === null || (is_array($optimize) && ($optimize['enabled'] ?? null) === false)) {
+                continue;
+            }
+            if (!is_array($optimize) || ($optimize['enabled'] ?? null) !== true
+                || !is_int($optimize['since'] ?? null) || $optimize['since'] <= 0) {
+                throw new DestinationInputException('settings.optimize', 'ChatGPT Ads destination ' . $id
+                    . '\'s optimization strategy cannot be read; save the strategy again.');
+            }
+            $strategy = StrategySettings::inForce($settings, $convTime);
+            if ($strategy === null) {
+                continue;
+            }
+            $campaigns = $settings['campaign_ids'] ?? [];
+            if (!is_array($campaigns) || !array_is_list($campaigns)
+                || array_filter($campaigns, 'is_int') !== $campaigns) {
+                throw new DestinationInputException('settings.campaign_ids', 'ChatGPT Ads destination ' . $id
+                    . '\'s campaign scope cannot be read; save the destination again.');
+            }
+            if ($campaigns !== [] && !in_array($campaignId, $campaigns, true)) {
+                continue;
+            }
+            $scope = $settings['scope'] ?? 'oppref';
+            if (!in_array($scope, OpenAiAdsDestination::SCOPES, true)
+                || ($scope === 'source' && (!is_int($settings['ppc_account_id'] ?? null) || $settings['ppc_account_id'] <= 0))) {
+                throw new DestinationInputException('settings.scope', 'ChatGPT Ads destination ' . $id
+                    . '\'s click scope cannot be read; save the destination again.');
+            }
+            if (OpenAiAdsDestination::scopeRefusal($settings, $sourceId, $oppref) !== null) {
+                continue;
+            }
+            $hold = $strategy['hold_days'];
+            if (!is_int($hold) || $hold < 0 || $hold > StrategySettings::MAX_HOLD_DAYS) {
+                throw new DestinationInputException('settings.optimize.hold_days', 'ChatGPT Ads destination ' . $id
+                    . '\'s strategy wait cannot be read; save the strategy again.');
+            }
+            if ($owner === null || $hold > $owner['strategy']['hold_days']) {
+                $owner = ['id' => $id, 'strategy' => $strategy, 'sent' => false];
+            }
+        }
+
+        if ($owner !== null && $sent !== null) {
+            $owner = ['id' => $sent, 'strategy' => $owner['strategy'], 'sent' => true];
+        }
+
+        return ['current' => $current, 'owner' => $owner];
     }
 
     /**

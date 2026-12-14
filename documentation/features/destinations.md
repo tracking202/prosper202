@@ -480,6 +480,13 @@ so it can credit people who saw an ad without clicking it. The others are
 withheld, and say why in the log. A campaign can be sent as its own event
 type (`event_types`).
 
+When several destinations in your account use the same pixel, an active
+optimization strategy takes over deliveries for sales in its campaign and
+click scope. If more than one strategy applies, the longest wait wins.
+Destinations with equal waits use the oldest destination's strategy. The
+delivery log shows which destination decides whether the sale goes to
+ChatGPT Ads.
+
 What OpenAI does not take, and what that means here:
 
 - **Only the first event counts.** OpenAI keeps the first event it gets
