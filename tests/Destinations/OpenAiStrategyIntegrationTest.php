@@ -280,7 +280,7 @@ final class OpenAiStrategyIntegrationTest extends TestCase
 
         self::assertSame(1, $queue->sendDue(20, 5, time() + 60)['sent']);
         self::assertSame(['OTHER-CAMPAIGN'], array_map(static fn (array $body): string => $body['events'][0]['id'], $this->bodies));
-        self::assertSame(['cancelled', 'cancelled', 'sent'], array_column(self::deliveries($plain), 'status'));
+        self::assertSame(['pending', 'pending', 'sent'], array_column(self::deliveries($plain), 'status'));
         self::assertSame(['pending', 'pending'], array_column(self::deliveries($managed), 'status'));
 
         (new MysqlConversionRepository(new Connection(self::$db)))->record(1, [
@@ -320,13 +320,13 @@ final class OpenAiStrategyIntegrationTest extends TestCase
         $queue = $this->queue($store);
 
         $firstRun = $queue->sendDue(20, 5, time() + 2 * 86400);
-        self::assertSame([0, 1, 1], [$firstRun['sent'], $firstRun['retrying'], $firstRun['cancelled']]);
+        self::assertSame([0, 2, 0], [$firstRun['sent'], $firstRun['retrying'], $firstRun['cancelled']]);
         self::assertStringContainsString('destination ' . $winner, self::deliveries($loser)[0]['last_error']);
 
         $after = time() + 3 * 86400 + 120;
         self::assertSame(1, $queue->sendDue(20, 5, $after)['withheld']);
-        self::assertSame(['withheld', 'cancelled'], [self::deliveries($winner)[0]['status'], self::deliveries($loser)[0]['status']]);
         self::assertSame(0, $queue->sendDue(20, 5, $after + 60)['sent']);
+        self::assertSame(['withheld', 'cancelled'], [self::deliveries($winner)[0]['status'], self::deliveries($loser)[0]['status']]);
         self::assertSame([], $this->bodies);
     }
 
@@ -341,8 +341,9 @@ final class OpenAiStrategyIntegrationTest extends TestCase
         $now = time() + 60;
 
         self::assertSame(0, $queue->sendDue(20, 5, $now)['sent']);
-        self::assertSame(['pending', 'cancelled'], [self::deliveries($winner)[0]['status'], self::deliveries($loser)[0]['status']]);
+        self::assertSame(['pending', 'pending'], [self::deliveries($winner)[0]['status'], self::deliveries($loser)[0]['status']]);
         self::assertSame(1, $queue->sendDue(20, 5, $now + 600)['sent']);
+        self::assertSame('cancelled', self::deliveries($loser)[0]['status']);
         self::assertSame(['lead_created', 'lead_created'], array_map(static fn (array $body): string => $body['events'][0]['type'], $this->bodies));
     }
 
@@ -373,18 +374,28 @@ final class OpenAiStrategyIntegrationTest extends TestCase
         self::assertCount(1, $this->bodies);
     }
 
-    public function testTheWorkerRechecksTheSharedPixelStrategyBeforeTheRequestLeaves(): void
+    public static function scopeChangeQueueCases(): array
+    {
+        return ['strategy already queued' => [true], 'strategy had no delivery' => [false]];
+    }
+
+    /** @dataProvider scopeChangeQueueCases */
+    public function testTheWorkerRechecksTheSharedPixelStrategyBeforeTheRequestLeaves(bool $alreadyQueued): void
     {
         $this->campaign(32, null);
         $store = $this->store();
         $plain = $this->destination($store, null);
         $managed = $this->destination($store, ['enabled' => true, 'hold_days' => 3], ['campaign_ids' => [31]]);
-        $this->sale(100, 'CHANGING-SCOPE', '40.00', null);
-
-        // Both rows are already queued. Put the strategy outside the sale's
-        // campaign, then restore its scope while the ordinary request is being prepared.
         $settings = $store->get(1, $managed)['settings'];
-        $store->update(1, $managed, ['settings' => ['campaign_ids' => [32]] + $settings], time());
+        $outside = ['settings' => ['campaign_ids' => [32]] + $settings];
+        if (!$alreadyQueued) {
+            $store->update(1, $managed, $outside, time());
+        }
+        $this->sale(100, 'CHANGING-SCOPE', '40.00', null);
+        if ($alreadyQueued) {
+            $store->update(1, $managed, $outside, time());
+        }
+        self::assertCount($alreadyQueued ? 1 : 0, self::deliveries($managed));
         $this->duringLookup = static function () use ($store, $managed, $settings): void {
             $store->update(1, $managed, ['settings' => $settings], time());
         };
@@ -397,10 +408,103 @@ final class OpenAiStrategyIntegrationTest extends TestCase
         self::assertStringContainsString('delivery rules changed', self::deliveries($plain)[0]['last_error']);
 
         self::assertSame(0, $queue->sendDue(20, 5, $now + 2)['sent']);
-        self::assertSame('cancelled', self::deliveries($plain)[0]['status']);
+        self::assertSame('pending', self::deliveries($plain)[0]['status']);
+        self::assertSame('pending', self::deliveries($managed)[0]['status']);
         self::assertSame(1, $queue->sendDue(20, 5, $now + 3 * 86400 + 120)['sent']);
         self::assertSame('sent', self::deliveries($managed)[0]['status']);
         self::assertSame(['CHANGING-SCOPE'], array_map(static fn (array $body): string => $body['events'][0]['id'], $this->bodies));
+    }
+
+    public static function waitChangeCases(): array
+    {
+        return [
+            'while the first strategy waits' => [false, false],
+            'during lookup for the first strategy' => [true, false],
+            'after a previous arbitration cancellation' => [false, true],
+        ];
+    }
+
+    /** @dataProvider waitChangeCases */
+    public function testAnElectedSiblingCanTakeOverWhenItsWaitIncreases(bool $duringLookup, bool $legacyCancellation): void
+    {
+        $store = $this->store();
+        $first = $this->destination($store, ['enabled' => true, 'hold_days' => 3]);
+        $second = $this->destination($store, ['enabled' => true, 'hold_days' => 1], ['event_type' => 'lead_created']);
+        $this->sale(100, 'CHANGE-HOLD', '40.00', null);
+        $queue = $this->queue($store);
+        $now = time() + 60;
+        self::assertSame(0, $queue->sendDue(20, 5, $now)['sent']);
+
+        if ($legacyCancellation) {
+            self::fixture("UPDATE 202_destination_deliveries SET status = 'cancelled',
+                last_error = 'not sent: ChatGPT Ads destination $first decides this sale for the shared pixel'
+                WHERE destination_id = $second");
+        }
+        $increase = static fn () => $store->setStrategy(1, $second, ['enabled' => true, 'hold_days' => 4], $now + 3600);
+        if ($duringLookup) {
+            $this->duringLookup = $increase;
+        } else {
+            $increase();
+        }
+        self::assertSame(0, $queue->sendDue(20, 5, $now + 3 * 86400)['sent']);
+        self::assertSame([], $this->bodies);
+
+        $after = $now + 4 * 86400;
+        self::assertSame(1, $queue->sendDue(20, 5, $after)['sent']);
+        self::assertSame(0, $queue->sendDue(20, 5, $after + 60)['sent']);
+        self::assertSame(['cancelled', 'sent'], [self::deliveries($first)[0]['status'], self::deliveries($second)[0]['status']]);
+        self::assertSame(['lead_created'], array_map(static fn (array $body): string => $body['events'][0]['type'], $this->bodies));
+    }
+
+    public function testANewlyApplicableStrategyCanResumeAnEarlierScopeRefusal(): void
+    {
+        self::fixture('DELETE FROM 202_ppc_accounts WHERE ppc_account_id = 71');
+        self::fixture("INSERT INTO 202_ppc_accounts SET ppc_account_id=71,user_id=1,ppc_network_id=1,
+            ppc_account_name='Search',ppc_account_deleted=0");
+        $store = $this->store();
+        $first = $this->destination($store, ['enabled' => true, 'hold_days' => 3]);
+        $second = $this->destination($store, ['enabled' => true, 'hold_days' => 4],
+            ['scope' => 'source', 'ppc_account_id' => 71, 'event_type' => 'lead_created']);
+        $this->sale(100, 'CHANGE-CLICK-SCOPE', '40.00', null);
+        $queue = $this->queue($store);
+        $now = time() + 60;
+        self::assertSame(1, $queue->sendDue(20, 5, $now)['withheld']);
+        self::assertSame('withheld', self::deliveries($second)[0]['status']);
+
+        $settings = $store->get(1, $second)['settings'];
+        unset($settings['ppc_account_id']);
+        $store->update(1, $second, ['settings' => ['scope' => 'all'] + $settings], $now + 3600);
+        self::assertSame(0, $queue->sendDue(20, 5, $now + 3 * 86400)['sent']);
+        self::assertSame('pending', self::deliveries($second)[0]['status']);
+        self::assertSame(1, $queue->sendDue(20, 5, $now + 4 * 86400)['sent']);
+        self::assertSame(0, $queue->sendDue(20, 5, $now + 4 * 86400 + 60)['sent']);
+        self::assertSame(['cancelled', 'sent'], [self::deliveries($first)[0]['status'], self::deliveries($second)[0]['status']]);
+        self::assertSame(['lead_created'], array_map(static fn (array $body): string => $body['events'][0]['type'], $this->bodies));
+    }
+
+    public static function priorStrategyDecisions(): array
+    {
+        return ['sent custom event' => ['custom', 'sent'], 'withheld event' => ['withhold', 'withheld']];
+    }
+
+    /** @dataProvider priorStrategyDecisions */
+    public function testAPriorStrategyDecisionStillCoversTheOriginalPixelWhenTheDestinationMoves(string $others, string $status): void
+    {
+        $store = $this->store();
+        $managed = $this->destination($store, ['enabled' => true, 'hold_days' => 0, 'min_value' => '50.00', 'others' => $others]);
+        $plain = $this->destination($store, null);
+        $this->sale(100, 'DECIDED', '40.00', null);
+        $queue = $this->queue($store);
+        $now = time() + 60;
+        self::assertSame(1, $queue->sendDue(1, 5, $now)[$status]);
+        self::assertSame('pending', self::deliveries($plain)[0]['status']);
+
+        $settings = $store->get(1, $managed)['settings'];
+        $store->update(1, $managed, ['settings' => ['pixel_id' => 'px_other'] + $settings], $now);
+        self::assertSame(0, $queue->sendDue(20, 5, $now + 1)['sent']);
+        self::assertSame('cancelled', self::deliveries($plain)[0]['status']);
+        self::assertSame($status === 'sent' ? ['custom'] : [],
+            array_map(static fn (array $body): string => $body['events'][0]['type'], $this->bodies));
     }
 
     public function testWorkerLeavesADifferentSourceOnTheSharedPixelOutsideTheStrategy(): void
