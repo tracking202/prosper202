@@ -1093,4 +1093,4 @@ Use `GET /ltv/offer-tests/report?approval=…`. Supply `decision` to trace one e
 
 A tracked goal alone cannot prove payment. The report requires an eligible payment record or a trusted, authenticated purchase with a matching transaction, campaign, customer, visit and time. Multiple mapped goals for one order count once. Unresolved matches remain unattributed. Reference the original order when recording a refund and give the refund its own stable ID. A $40 order with a $10 return nets $30. Returns after day 90 change current net revenue while the example's observation total stays fixed.
 
-Send `POST /ltv/offer-tests/pause` with `approval` to stop new decisions. Pause the experiment in Maxx to restore control traffic. Read both states back. History stays available for refunds. Start a new reviewed revision to resume.
+Send `POST /ltv/offer-tests/pause` with `approval` to stop new decisions. Check `maxx_action` before pausing the experiment in Maxx. Leave page traffic unchanged if another active mapping uses the same experiment. Read both states back. History stays available for refunds. Start a new reviewed revision to resume.

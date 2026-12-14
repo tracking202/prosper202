@@ -18903,7 +18903,7 @@ paths:
                 approval: {type: string, pattern: '^[0-9a-f]{64}$'}
       responses:
         '200':
-          description: Inactive mapping. Pause the page experiment separately
+          description: Inactive mapping and maxx_action. Pause page traffic only if no active mapping uses the experiment.
         '403':
           $ref: '#/components/responses/Forbidden'
         '404':

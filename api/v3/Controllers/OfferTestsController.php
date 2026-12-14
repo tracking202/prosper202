@@ -297,7 +297,12 @@ final class OfferTestsController
             WHERE user_id = ? AND approval = ? AND active = 1');
         $this->conn->bind($stmt, 'iis', [time(), $this->userId, $row['approval']]);
         $this->conn->executeUpdate($stmt);
-        return ['data' => $this->test($row['approval']) + ['maxx_action' => 'Pause page traffic with maxx experiment pause.']];
+        $activeOwner = $this->rows('SELECT approval FROM 202_offer_tests
+            WHERE user_id = ? AND experiment = ? AND active = 1', 's', [$row['snapshot']['experiment']]);
+        $action = $activeOwner
+            ? 'Another active offer test uses this Maxx experiment. Leave page traffic unchanged.'
+            : 'Pause page traffic with maxx experiment pause.';
+        return ['data' => $this->test($row['approval']) + ['maxx_action' => $action]];
     }
 
     public function report(array $query): array

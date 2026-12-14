@@ -140,6 +140,34 @@ final class OfferExperimentIntegrationTest extends TestCase
         self::assertNull($tests->report($key)['data']['descriptive_leader']);
     }
 
+    public function testRetryingAnOldPauseKeepsItsMaxxExperimentRunningForTheNewRevision(): void
+    {
+        [$tests, , $plan] = $this->setupOffer();
+        $first = ['approval' => $tests->preview(['plan' => $plan])['data']['approval']];
+        $tests->publish($first + ['plan' => $plan]);
+        $paused = $tests->pause($first)['data'];
+        self::assertFalse($paused['active']);
+        self::assertSame('Pause page traffic with maxx experiment pause.', $paused['maxx_action']);
+        self::assertSame($paused, $tests->pause($first)['data']);
+
+        // The mapping is revised while the same experiment and page version keep running.
+        $second = ['approval' => $tests->preview(['plan' => $plan])['data']['approval']];
+        self::assertNotSame($first, $second);
+        $replacement = $tests->publish($second + ['plan' => $plan])['data'];
+        self::assertTrue($replacement['active']);
+        self::assertSame($paused['snapshot']['experiment'], $replacement['snapshot']['experiment']);
+        self::assertSame($paused['snapshot']['version'], $replacement['snapshot']['version']);
+
+        $retried = $tests->pause($first)['data'];
+        self::assertFalse($retried['active']);
+        self::assertSame($paused['paused_at'], $retried['paused_at']);
+        self::assertSame(
+            'Another active offer test uses this Maxx experiment. Leave page traffic unchanged.',
+            $retried['maxx_action']
+        );
+        self::assertTrue($tests->report($second)['data']['active']);
+    }
+
     public function testOfferExperimentKeepsFailedRendersAndRejectsAmbiguousPayments(): void
     {
         [$tests, $id, $plan] = $this->setupOffer();

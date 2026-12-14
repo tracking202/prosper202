@@ -502,7 +502,7 @@ var mcpDeferredToolSpecs = []mcpToolSpec{
 	{Name: "offer_test_report", Command: []string{"ltv", "offer-tests", "report"}, Title: "Trace an offer test and paid outcomes", Kind: mcpRead, NotHosted: true,
 		Required: []string{"approval"}, Words: []string{"view offer test", "trace upgrade", "trace variant refunds", "monitor offer"}},
 	{Name: "offer_test_pause", Command: []string{"ltv", "offer-tests", "pause"}, Title: "Pause offer measurement", Kind: mcpUpdate, NotHosted: true, NotStaged: true,
-		Required: []string{"approval"}, Note: "Stops new decisions here. Also use maxx_experiment_pause to stop serving variants.", Words: []string{"pause offer test", "stop upgrade test"}},
+		Required: []string{"approval"}, Note: "Stops new decisions here. Check maxx_action before pausing page traffic.", Words: []string{"pause offer test", "stop upgrade test"}},
 
 	// Keys a site's own server holds. Local only: AiConnect keeps an AI connection's key out of users,
 	// so a hosted model never mints a credential or reads a signing secret.

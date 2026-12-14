@@ -97,7 +97,7 @@ func init() {
 		{"publish", "Activate the approved measurement plan for a running Maxx experiment", true},
 		{"shown", "Record a consented delivery using a signed Maxx receipt", true},
 		{"report", "Read a page of results or trace a decision and its refunds", false},
-		{"pause", "Stop new decisions locally. Pause the Maxx experiment separately", true},
+		{"pause", "Stop new decisions locally and check whether to pause the Maxx experiment", true},
 	} {
 		cmd := &cobra.Command{Use: spec.name, Short: spec.help, Args: cobra.NoArgs, RunE: offerTestRun}
 		if spec.write {
