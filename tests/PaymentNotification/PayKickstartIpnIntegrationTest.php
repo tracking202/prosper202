@@ -368,6 +368,85 @@ final class PayKickstartIpnIntegrationTest extends TestCase
      * stating another amount, refused naming what is still credited; at
      * another time it is a later refund and takes back the rest (T4PZ).
      */
+    public function testCappedRefundStillDeduplicatesAfterDeletingAnEarlierRefund(): void
+    {
+        $this->post(self::fields(), self::KEY_1);
+        $first = self::fields(['event' => 'refund', 'amount' => '20', 'transaction_time' => (string) (self::$now + 1)]);
+        $later = self::fields(['event' => 'refund', 'amount' => '30', 'transaction_time' => (string) (self::$now + 2)]);
+        self::assertOutcome(OutcomeKind::REVERSED, 200, $this->post($first, self::KEY_1));
+        self::assertOutcome(OutcomeKind::REVERSED, 200, $this->post($later, self::KEY_1));
+        self::assertSame(['47.00000', '-20.00000', '-27.00000'], array_column(self::conversions(), 'click_payout'));
+        self::assertOutcome(OutcomeKind::DUPLICATE, 200, $this->post($later, self::KEY_1));
+        $reversal = (int) self::conversionIds()[1];
+        self::conversionRepository()->softDelete($reversal, self::ACCOUNT);
+        foreach (['35', ''] as $changed) {
+            $conflict = $this->post(['amount' => $changed] + $later, self::KEY_1);
+            self::assertOutcome(OutcomeKind::CONFLICT, 409, $conflict);
+            self::assertStringContainsString('20 of its 47 is still credited', $conflict->message);
+        }
+        self::assertOutcome(OutcomeKind::DUPLICATE, 200, $this->post(['amount' => '30.00'] + $later, self::KEY_1));
+        self::assertSame(['47.00000', '-20.00000', '-27.00000'], array_column(self::conversions(), 'click_payout'));
+        self::assertSame(['0', '1', '0'], array_column(self::conversions(), 'deleted'));
+    }
+
+    public function testCappedRefundRetryDoesNotRebookADeletedRefund(): void
+    {
+        $this->post(self::fields(), self::KEY_1);
+        $first = self::fields(['event' => 'refund', 'amount' => '20', 'transaction_time' => (string) (self::$now + 1)]);
+        $later = self::fields(['event' => 'refund', 'amount' => '30', 'transaction_time' => (string) (self::$now + 2)]);
+        self::assertOutcome(OutcomeKind::REVERSED, 200, $this->post($first, self::KEY_1));
+        self::assertOutcome(OutcomeKind::REVERSED, 200, $this->post($later, self::KEY_1));
+        $reversals = self::conversionIds();
+        self::conversionRepository()->softDelete((int) $reversals[1], self::ACCOUNT);
+        self::conversionRepository()->softDelete((int) $reversals[2], self::ACCOUNT);
+        self::assertSame(['0', '1', '1'], array_column(self::conversions(), 'deleted'));
+        self::assertOutcome(OutcomeKind::DUPLICATE, 200, $this->post($later, self::KEY_1));
+        self::assertSame(
+            [['47.00000', '0'], ['-20.00000', '1'], ['-27.00000', '1']],
+            array_map(static fn (array $r): array => [$r['click_payout'], $r['deleted']], self::conversions())
+        );
+
+        $replacement = ['amount' => '35'] + $later;
+        self::assertOutcome(OutcomeKind::REVERSED, 200, $this->post($replacement, self::KEY_1));
+        $rerendered = ['amount' => '35.00', 'buyer_email' => 'changed@example.com'] + $replacement;
+        self::assertOutcome(OutcomeKind::DUPLICATE, 200, $this->post($rerendered, self::KEY_2));
+        self::assertOutcome(OutcomeKind::DUPLICATE, 200, $this->post($later, self::KEY_1));
+        $replacementId = (int) self::conversionIds()[3];
+        foreach (['27', ''] as $changed) {
+            $conflict = $this->post(['amount' => $changed] + $later, self::KEY_1);
+            self::assertOutcome(OutcomeKind::CONFLICT, 409, $conflict);
+            self::assertSame($replacementId, $conflict->conversionId);
+            self::assertStringContainsString('12 of its 47 is still credited', $conflict->message);
+        }
+        self::assertSame(
+            [['47.00000', '0'], ['-20.00000', '1'], ['-27.00000', '1'], ['-35.00000', '0']],
+            array_map(static fn (array $r): array => [$r['click_payout'], $r['deleted']], self::conversions())
+        );
+        $atAnotherTime = ['amount' => '', 'transaction_time' => (string) (self::$now + 3)] + $later;
+        self::assertOutcome(OutcomeKind::REVERSED, 200, $this->post($atAnotherTime, self::KEY_1));
+        self::assertSame(['47.00000', '-20.00000', '-27.00000', '-35.00000', '-12.00000'],
+            array_column(self::conversions(), 'click_payout'));
+    }
+
+    public function testOlderCappedRefundStillDeduplicatesWithALivePredecessor(): void
+    {
+        $this->post(self::fields(), self::KEY_1);
+        $first = self::fields(['event' => 'refund', 'amount' => '20', 'transaction_time' => (string) (self::$now + 1)]);
+        $later = self::fields(['event' => 'refund', 'amount' => '30', 'transaction_time' => (string) (self::$now + 2)]);
+        self::assertOutcome(OutcomeKind::REVERSED, 200, $this->post($first, self::KEY_1));
+        self::assertOutcome(OutcomeKind::REVERSED, 200, $this->post($later, self::KEY_1));
+        $reversal = (int) self::conversionIds()[2];
+        // A refund recorded before this upgrade has neither amount snapshot.
+        self::q('UPDATE 202_conversion_logs SET reversal_cap = NULL, reversal_requested = NULL WHERE conv_id = ' . $reversal);
+        self::conversionRepository()->softDelete($reversal, self::ACCOUNT);
+
+        self::assertOutcome(OutcomeKind::DUPLICATE, 200, $this->post($later, self::KEY_1));
+        self::assertSame(
+            [['47.00000', '0'], ['-20.00000', '0'], ['-27.00000', '1']],
+            array_map(static fn (array $r): array => [$r['click_payout'], $r['deleted']], self::conversions())
+        );
+    }
+
     public function testAFullRefundAfterAPartialOneTakesBackWhatIsStillCredited(): void
     {
         $this->post(self::fields(), self::KEY_1);
@@ -908,6 +987,32 @@ final class PayKickstartIpnIntegrationTest extends TestCase
         );
         self::assertOutcome(OutcomeKind::DUPLICATE, 200, $this->post($later, self::KEY_1));
         self::assertCount(3, self::conversions());
+
+        $previousReplacement = (int) self::conversionIds()[2];
+        $this->conversionRepository()->softDelete($previousReplacement, self::ACCOUNT);
+        $replacement = ['amount' => '25.00'] + $later;
+        self::assertOutcome(OutcomeKind::REVERSED, 200, $this->post($replacement, self::KEY_1));
+        $retry = $this->post($later, self::KEY_1);
+        self::assertOutcome(OutcomeKind::DUPLICATE, 200, $retry);
+        self::assertSame($previousReplacement, $retry->conversionId);
+        self::assertCount(4, self::conversions());
+    }
+
+    public function testRerenderedSameTimeRefundReplacesOnlyOnce(): void
+    {
+        $this->post(self::fields(), self::KEY_1);
+        $at = (string) (self::$now + 60);
+        $first = self::fields(['event' => 'refund', 'amount' => '10.00', 'transaction_time' => $at]);
+        $later = self::fields(['event' => 'refund', 'amount' => '20.00', 'transaction_time' => $at]);
+        self::assertOutcome(OutcomeKind::REVERSED, 200, $this->post($first, self::KEY_1));
+        self::conversionRepository()->softDelete((int) self::conversionIds()[1], self::ACCOUNT);
+        self::assertOutcome(OutcomeKind::REVERSED, 200, $this->post($later, self::KEY_1));
+        self::assertOutcome(OutcomeKind::DUPLICATE, 200, $this->post($later, self::KEY_1));
+        $rerendered = ['amount' => '20', 'buyer_email' => 'changed@example.com', 'licenses' => 'LIC-2'] + $later;
+        $retry = $this->post($rerendered, self::KEY_2);
+        self::assertSame([
+            OutcomeKind::DUPLICATE, ['47.00000', '-10.00000', '-20.00000'],
+        ], [$retry->kind, array_column(self::conversions(), 'click_payout')]);
     }
 
     public function testARefundWithAnIdOfItsOwnIsToldApartByIt(): void
