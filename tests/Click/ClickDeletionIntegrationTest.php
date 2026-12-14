@@ -1498,4 +1498,134 @@ final class ClickDeletionIntegrationTest extends TestCase
         self::assertSame(1, $byId['deleted']['clicks_deleted']);
         self::assertSame([], self::rowsOf(103));
     }
+
+    public static function rejectedCorrectionTimings(): iterable
+    {
+        yield 'rejected before deletion' => [false];
+        yield 'rejected after deletion cancels the claim' => [true];
+    }
+
+    /** @dataProvider rejectedCorrectionTimings */
+    public function testARejectedCorrectionLeavesTheAcceptedOriginalAsTheRetractionTarget(bool $deleteDuringSend): void
+    {
+        $conn = new Connection(self::$db);
+        $clock = time() + 300;
+        [$original, $independent, $replacement] = self::seedClickRetractionTransactions($conn, $clock, true);
+        $otherDb = new \mysqli();
+        $this->connectRequestDb($otherDb);
+        try {
+            $otherConn = new Connection($otherDb);
+            $deletion = new ClickDeletion($otherConn, new MysqlConversionRepository($otherConn), new ClickRetention($otherConn));
+            $calls = [];
+            $worker = new NotificationOutbox($conn, static function () use (&$clock): int {
+                return $clock;
+            }, static function (string $url) use (&$calls, $conn, $deletion, $deleteDuringSend): bool|PostbackResult {
+                self::assertFalse($conn->inTransaction());
+                $calls[] = $url;
+                if ($url === 'https://network.test/update?kind=correction&tx=replacement') {
+                    if ($deleteDuringSend) {
+                        self::assertSame(1, $deletion->delete(1, [100])['clicks_deleted']);
+                    }
+
+                    return PostbackResult::failed('the fixture rejected the correction', 422);
+                }
+
+                return true;
+            });
+            self::assertSame(1, $worker->sendDue(10, [$original])['sent']);
+            self::assertSame(1, $worker->sendDue(10, [$independent])['sent']);
+            ++$clock;
+            $ledger = new MysqlConversionLedger($conn);
+            $ledger->clickTransaction(100, 1, static function () use ($ledger, $worker, $original, $replacement): void {
+                $worker->onReplaced(1, $original, $replacement);
+                $ledger->supersedeGoalRow($original, $replacement, SupersededReason::REPLAY);
+            });
+            $worker->sendDue(1, [$replacement]);
+            self::assertSame([
+                'https://network.test/reached?tx=original',
+                'https://network.test/reached?tx=independent',
+                'https://network.test/update?kind=correction&tx=replacement',
+            ], $calls);
+            if (!$deleteDuringSend) {
+                self::assertSame(1, $deletion->delete(1, [100])['clicks_deleted']);
+            }
+
+            $clock += NotificationOutbox::backoff(1) + 1;
+            $calls = [];
+            $worker->sendDue(10);
+            self::assertEqualsCanonicalizing([
+                'https://network.test/update?kind=retraction&tx=original',
+                'https://network.test/update?kind=retraction&tx=independent',
+            ], $calls);
+            $clock += NotificationOutbox::backoff(2) + 1;
+            $calls = [];
+            self::assertSame(0, $worker->sendDue(10)['sent']);
+            self::assertSame([], $calls);
+        } finally {
+            $otherDb->close();
+        }
+    }
+
+    public function testAConfirmedRetractionCoversAnEarlierAttemptedPendingAnnouncementAtClickDeletion(): void
+    {
+        $conn = new Connection(self::$db);
+        $clock = time() + 300;
+        [$original, $independent] = self::seedClickRetractionTransactions($conn, $clock, false);
+        $calls = [];
+        $worker = new NotificationOutbox($conn, static function () use (&$clock): int {
+            return $clock;
+        }, static function (string $url) use (&$calls, $conn): bool {
+            self::assertFalse($conn->inTransaction());
+            $calls[] = $url;
+
+            return $url !== 'https://network.test/reached?tx=original';
+        });
+        self::assertSame(1, $worker->sendDue(10, [$original])['retrying']);
+        self::assertSame(1, $worker->sendDue(10, [$independent])['sent']);
+        (new MysqlConversionRepository($conn))->softDelete($original, 1);
+        ++$clock;
+        self::assertSame(1, $worker->sendDue(10, [$original])['sent']);
+        self::assertSame([
+            'https://network.test/reached?tx=original',
+            'https://network.test/reached?tx=independent',
+            'https://network.test/update?kind=retraction&tx=original',
+        ], $calls);
+
+        self::assertSame(1, self::deletion()->delete(1, [100])['clicks_deleted']);
+        $clock += NotificationOutbox::backoff(1) + 1;
+        $calls = [];
+        $worker->sendDue(10);
+        self::assertSame(['https://network.test/update?kind=retraction&tx=independent'], $calls);
+        $clock += NotificationOutbox::backoff(2) + 1;
+        $calls = [];
+        self::assertSame(0, $worker->sendDue(10)['sent']);
+        self::assertSame([], $calls);
+    }
+
+    /** @return array{int, int, int} Original, independent, and optional replacement (zero when absent). */
+    private static function seedClickRetractionTransactions(Connection $conn, int $clock, bool $withReplacement): array
+    {
+        self::click(100, 7);
+        $original = (int) self::record(100, 'original')['convId'];
+        $independent = (int) self::record(100, 'independent')['convId'];
+        $transactions = ['original' => $original, 'independent' => $independent];
+        $replacement = 0;
+        if ($withReplacement) {
+            $replacement = (int) self::record(100, 'replacement')['convId'];
+            $transactions['replacement'] = $replacement;
+            self::fixture("UPDATE 202_conversion_logs SET source='goal' WHERE conv_id IN ($original,$replacement)");
+        }
+        self::fixture('INSERT IGNORE INTO 202_ppc_accounts SET ppc_account_id=88110,user_id=1');
+        self::fixture("INSERT IGNORE INTO 202_ppc_account_pixels SET pixel_id=88110,ppc_account_id=88110,
+            pixel_type_id=4,pixel_code='https://network.test/reached?tx=[[transactionid]]'");
+        (new CorrectionUrls($conn))->saveForAccount(1, 88110, [
+            88110 => 'https://network.test/update?kind=[[p202_notification]]&tx=[[transactionid]]',
+        ], $clock);
+        foreach ($transactions as $tx => $id) {
+            self::fixture("INSERT INTO 202_notification_pending SET user_id=1,conv_id=$id,pixel_id=88110,
+                kind='reached',status='pending',url='https://network.test/reached?tx=$tx',next_attempt_at=$clock,created_at=$clock");
+        }
+
+        return [$original, $independent, $replacement];
+    }
 }
