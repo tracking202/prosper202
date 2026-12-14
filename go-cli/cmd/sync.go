@@ -423,34 +423,69 @@ func prepareBoundSync(entity string, sources, targets []map[string]interface{}, 
 	return index, nil
 }
 
-// Records and foreign keys are matched by name, and a name two rows share
-// resolves to whichever comes first, so a bound sync refuses such a name in a
-// selected entity or any parent it references before anything is written.
-func refuseAmbiguousBoundKeys(entities []string, sourceData, targetData map[string][]map[string]interface{}, src, dst entityLookups) error {
-	checked := map[string]bool{}
-	pending := append([]string(nil), entities...)
-	for len(pending) > 0 {
-		entity := pending[0]
-		pending = pending[1:]
-		if checked[entity] {
+// boundSyncKeys collects the natural keys of selected source records and the
+// source records they reference, including their ancestors.
+func boundSyncKeys(entities []string, sourceData map[string][]map[string]interface{}, lookups entityLookups) map[string]map[string]bool {
+	selected := map[string]bool{}
+	for _, entity := range entities {
+		selected[entity] = true
+	}
+	referencedIDs := map[string]map[string]bool{}
+	keys := map[string]map[string]bool{}
+	// Walk dependents first so all their references are known when a parent
+	// type is visited.
+	for index := len(syncDependencyOrder) - 1; index >= 0; index-- {
+		entity := syncDependencyOrder[index]
+		ids := referencedIDs[entity]
+		if !selected[entity] && len(ids) == 0 {
 			continue
 		}
-		checked[entity] = true
-		for _, parent := range syncFKDependencies[entity] {
-			pending = append(pending, parent)
+		entityKeys := map[string]bool{}
+		for _, row := range sourceData[entity] {
+			if !selected[entity] && !ids[firstStringFromRow(row, syncEntityIDFields[entity]...)] {
+				continue
+			}
+			if key := naturalKeyForEntity(entity, row, lookups); key != "" {
+				entityKeys[key] = true
+			}
+			for fkField, parent := range syncFKDependencies[entity] {
+				id := scalarString(row[fkField])
+				if id == "" || id == "0" {
+					continue
+				}
+				if referencedIDs[parent] == nil {
+					referencedIDs[parent] = map[string]bool{}
+				}
+				referencedIDs[parent][id] = true
+			}
+		}
+		keys[entity] = entityKeys
+	}
+	return keys
+}
+
+// Refuse a shared name before writing when sync can match that name. Any row
+// on either install with the same key is relevant, even if another row with
+// that key is the one the selected records reference.
+func refuseAmbiguousBoundKeys(entities []string, sourceData, targetData map[string][]map[string]interface{}, src, dst entityLookups) error {
+	selectedKeys := boundSyncKeys(entities, sourceData, src)
+	for _, entity := range syncDependencyOrder {
+		entityKeys := selectedKeys[entity]
+		if len(entityKeys) == 0 {
+			continue
 		}
 		count := func(rows []map[string]interface{}, lookups entityLookups) map[string]int {
 			seen := map[string]int{}
 			for _, row := range rows {
-				if key := naturalKeyForEntity(entity, row, lookups); key != "" {
+				if key := naturalKeyForEntity(entity, row, lookups); entityKeys[key] {
 					seen[key]++
 				}
 			}
 			return seen
 		}
 		sourceKeys, targetKeys := count(sourceData[entity], src), count(targetData[entity], dst)
-		keys := make([]string, 0, len(sourceKeys))
-		for key := range sourceKeys {
+		keys := make([]string, 0, len(entityKeys))
+		for key := range entityKeys {
 			keys = append(keys, key)
 		}
 		sort.Strings(keys)
@@ -522,7 +557,7 @@ func runSyncProfiles(entities []string, sourceClient, targetClient *api.Client, 
 			}
 		}
 	}
-	if bound && !opts.DryRun {
+	if bound {
 		for _, entity := range entities {
 			if (entity == "rotators" || entity == "trackers") && len(sourceData[entity]) > 0 {
 				return nil, validationError("task-bound sync cannot copy %s completely", entity).

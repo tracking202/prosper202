@@ -14,7 +14,7 @@ import (
 	"p202/internal/syncstate"
 )
 
-func ambiguityFixture(t *testing.T, campaigns, pages string) *httptest.Server {
+func ambiguityFixture(t *testing.T, campaigns, pages, networks string) *httptest.Server {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
 			t.Errorf("unexpected write %s %s", r.Method, r.URL.Path)
@@ -26,6 +26,8 @@ func ambiguityFixture(t *testing.T, campaigns, pages string) *httptest.Server {
 			fmt.Fprint(w, `{"data":{"preferred":"v3","supported":["v3"]}}`)
 		case "/api/v3/capabilities":
 			fmt.Fprintf(w, `{"data":{"principal":{"user_id":1,"target_id":"%s"}}}`, fixtureTargetID)
+		case "/api/v3/aff-networks":
+			fmt.Fprintf(w, `{"data":%s}`, networks)
 		case "/api/v3/campaigns":
 			fmt.Fprintf(w, `{"data":%s}`, campaigns)
 		case "/api/v3/landing-pages":
@@ -62,8 +64,8 @@ func TestTaskTargetSyncRefusesAmbiguousNames(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Cleanup(resetCommandState)
-			src := ambiguityFixture(t, tc.sourceCampaigns, tc.pages)
-			dst := ambiguityFixture(t, tc.targetCampaigns, `[]`)
+			src := ambiguityFixture(t, tc.sourceCampaigns, tc.pages, `[]`)
+			dst := ambiguityFixture(t, tc.targetCampaigns, `[]`, `[]`)
 			syncProfiles(t, src.URL, dst.URL)
 			pinFixture(t, dst.URL)
 			args := []string{"re-sync", "--from", "source", "--to", "target"}
@@ -84,8 +86,8 @@ func TestTaskTargetSyncRefusesAmbiguousNames(t *testing.T) {
 // nobody makes, so it does not stop a bound sync.
 func TestTaskTargetSyncIgnoresDuplicatesTheSourceDoesNotName(t *testing.T) {
 	t.Cleanup(resetCommandState)
-	src := ambiguityFixture(t, `[{"aff_campaign_id":11,"aff_campaign_name":"Summer"}]`, `[]`)
-	dst := ambiguityFixture(t, `[{"aff_campaign_id":51,"aff_campaign_name":"Spring"},{"aff_campaign_id":52,"aff_campaign_name":"Spring"},{"aff_campaign_id":53,"aff_campaign_name":"Summer"}]`, `[]`)
+	src := ambiguityFixture(t, `[{"aff_campaign_id":11,"aff_campaign_name":"Summer"}]`, `[]`, `[]`)
+	dst := ambiguityFixture(t, `[{"aff_campaign_id":51,"aff_campaign_name":"Spring"},{"aff_campaign_id":52,"aff_campaign_name":"Spring"},{"aff_campaign_id":53,"aff_campaign_name":"Summer"}]`, `[]`, `[]`)
 	syncProfiles(t, src.URL, dst.URL)
 	pinFixture(t, dst.URL)
 	for _, args := range [][]string{{"sync", "campaigns", "--dry-run"}, {"re-sync"}, {"re-sync", "--force-update"}} {
@@ -196,5 +198,58 @@ func TestTaskTargetSyncRefusesLocalDNIAndKeepsDestinationLink(t *testing.T) {
 	linkedSource.Store(false)
 	if err := run("re-sync", "--force-update"); err != nil || updates.Load() != 1 || creates.Load() != 0 {
 		t.Fatalf("portable rename should update once while retaining DNI: err %v, updates %d, creates %d", err, updates.Load(), creates.Load())
+	}
+}
+
+func TestTaskTargetSyncChecksOnlyNamesOfReferencedAncestors(t *testing.T) {
+	const (
+		page            = `[{"landing_page_id":1,"aff_campaign_id":11,"landing_page_url":"https://a.example.com/"}]`
+		sourceCampaigns = `[
+			{"aff_campaign_id":11,"aff_campaign_name":"Summer","aff_network_id":21},
+			{"aff_campaign_id":12,"aff_campaign_name":"Spring","aff_network_id":22},
+			{"aff_campaign_id":13,"aff_campaign_name":"Spring","aff_network_id":23}
+		]`
+		targetCampaigns = `[{"aff_campaign_id":51,"aff_campaign_name":"Summer","aff_network_id":61}]`
+		sourceNetworks  = `[
+			{"aff_network_id":21,"aff_network_name":"Selected network"},
+			{"aff_network_id":22,"aff_network_name":"Unrelated network"},
+			{"aff_network_id":23,"aff_network_name":"Unrelated network"}
+		]`
+	)
+	cases := []struct {
+		name, targetNetworks, wantError string
+	}{
+		{
+			"unrelated campaigns and networks can share names",
+			`[{"aff_network_id":61,"aff_network_name":"Selected network"}]`,
+			"",
+		},
+		{
+			"a referenced grandparent cannot share a destination name",
+			`[{"aff_network_id":61,"aff_network_name":"Selected network"},{"aff_network_id":62,"aff_network_name":"Selected network"}]`,
+			"aff-networks[Selected network]: 2 records on the destination",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Cleanup(resetCommandState)
+			src := ambiguityFixture(t, sourceCampaigns, page, sourceNetworks)
+			dst := ambiguityFixture(t, targetCampaigns, `[]`, tc.targetNetworks)
+			syncProfiles(t, src.URL, dst.URL)
+			pinFixture(t, dst.URL)
+
+			args := []string{"sync", "landing-pages", "--from", "source", "--to", "target"}
+			if tc.wantError == "" {
+				args = append(args, "--dry-run")
+			}
+			_, _, err := executeCommand(args...)
+			if tc.wantError == "" {
+				if err != nil {
+					t.Fatalf("want the preview to run, got %v", err)
+				}
+			} else if err == nil || !strings.Contains(err.Error(), tc.wantError) {
+				t.Fatalf("want a refusal containing %q, got %v", tc.wantError, err)
+			}
+		})
 	}
 }

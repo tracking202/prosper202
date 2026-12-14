@@ -940,6 +940,10 @@ func TestTaskTargetSyncRefusesACampaignWithInstallLocalLinks(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), field) {
 				t.Fatalf("want a refusal naming %s, got %v", field, err)
 			}
+			_, _, err = executeCommand("sync", "campaigns", "--dry-run", "--from", "source", "--to", "target")
+			if err == nil || !strings.Contains(err.Error(), field) {
+				t.Errorf("preview should refuse campaign link %s, got %v", field, err)
+			}
 		})
 	}
 }
