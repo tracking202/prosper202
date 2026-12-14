@@ -12,6 +12,7 @@ use Prosper202\Conversion\Ledger\RowCurrency;
 use Prosper202\Conversion\Ledger\ConversionSource;
 use Prosper202\Conversion\Ledger\DedupeKey;
 use Prosper202\Conversion\Ledger\AmountOutOfRange;
+use Prosper202\Conversion\Ledger\ReversalCap;
 use Prosper202\Conversion\Ledger\ReversalException;
 use Prosper202\Conversion\Ledger\TransactionSale;
 use Prosper202\Conversion\PurLinkCampaignChanged;
@@ -370,7 +371,8 @@ final class Processor
         // the sale still credits, so a sale takes several partial refunds;
         // one keyed only by its body cannot be told from that body rendered
         // again, so it stays the sale's one reversal (T4PZ).
-        $partial = $ownId || $exact || $provider->source() === ConversionSource::SHOPIFY;
+        $partial = $provider->source() === ConversionSource::SHOPIFY
+            || (($ownId || $exact) && ReversalCap::columnPresent(new Connection($this->db)));
         $bodyKey = $request->heldKeys['body'] ?? self::bodyFingerprint($request->fields);
         $body = $exact ? ($request->heldKeys['notification'] ?? $provider->fingerprint($request)) : $bodyKey;
         $reference = $ownId ? (string) $n->transactionId : 'body:' . $body;
@@ -416,16 +418,17 @@ final class Processor
         ]);
         try {
             $result = $write($reference);
-            // Its key names a reversal since deleted, but it takes back
-            // another amount, which that refund sent again would not: it is a
-            // later refund, recorded under its body as before 1.9.80, so the
-            // sale is reversed again as it would have been.
+            // A provider may reuse the time of a deleted refund for a refund
+            // of a different amount. Use that amount and the provider's
+            // fingerprint for the replacement so a rerendered retry deduplicates.
             if (
                 $result['reason'] === 'duplicate' && !$carriedPath && !$ownId
                 && $provider instanceof KeyedRefundsByBodyBefore1980
-                && $this->deletedReversalOfAnotherAmount($n, $result['conv_id'], $owner, $partial)
             ) {
-                $result = $write('body:' . $bodyKey);
+                $replacement = $this->replacementReference($n, $result['conv_id'], $owner, $body);
+                if ($replacement !== null) {
+                    $result = $write($replacement);
+                }
             }
         } catch (ReversalException $e) {
             // Partial refunds conflict only when nothing of the sale is left.
@@ -844,7 +847,7 @@ final class Processor
     ): Outcome {
         $stored = $this->storedReversal($reversalId, $owner);
         // Capped as the reversal was: at the sale, or at what the sale still credited before it.
-        $cap = $partial ? $this->remainingBefore($reversalId, $owner, $stored['sale']) : $stored['sale'];
+        $cap = $stored['cap'];
         $stated = $n->amount !== null ? min(abs(Amount::toUnits($n->amount)), $cap) : $cap;
         $by = self::units($stored['reversed']);
         if ($another || $stated !== $stored['reversed']) {
@@ -860,7 +863,7 @@ final class Processor
                 );
             }
             $rest = $partial
-                ? $this->remainingBefore($reversalId, $owner, $stored['sale'], false)
+                ? $this->remainingCredit($reversalId, $owner, $stored['sale'])
                 : $stored['sale'] - $stored['reversed'];
             $credited = $rest > 0
                 ? ', and ' . self::units($rest) . ' of its ' . self::units($stored['sale']) . ' is still credited'
@@ -889,11 +892,8 @@ final class Processor
         );
     }
 
-    /**
-     * What the sale a reversal reverses still credited just before it
-     * ($before), or still credits now, counting only live reversals.
-     */
-    private function remainingBefore(int $reversalId, int $owner, int $sale, bool $before = true): int
+    /** What is still credited on this sale, counting only live reversals. */
+    private function remainingCredit(int $reversalId, int $owner, int $sale): int
     {
         $conn = new Connection($this->db);
         // The writer just found this reversal on the primary. A lagging replica
@@ -901,10 +901,10 @@ final class Processor
         $stmt = $conn->prepareWrite(
             'SELECT earlier.click_payout FROM 202_conversion_logs current'
             . ' JOIN 202_conversion_logs earlier ON earlier.reverses_conv_id = current.reverses_conv_id'
-            . ' AND earlier.user_id = current.user_id AND (? = 0 OR earlier.conv_id < current.conv_id)'
+            . ' AND earlier.user_id = current.user_id'
             . ' AND earlier.deleted = 0 WHERE current.conv_id = ? AND current.user_id = ?'
         );
-        $conn->bind($stmt, 'iii', [$before ? 1 : 0, $reversalId, $owner]);
+        $conn->bind($stmt, 'ii', [$reversalId, $owner]);
         foreach ($conn->fetchAll($stmt) as $row) {
             $sale -= abs(Amount::toUnits((string) $row['click_payout']));
         }
@@ -938,14 +938,16 @@ final class Processor
      * How much a reversal on file took back and how much the sale it
      * reverses holds, both as positive units, and whether it was deleted.
      *
-     * @return array{deleted: bool, reversed: int, sale: int}
+     * @return array{deleted: bool, reversed: int, sale: int, cap: int}
      */
     private function storedReversal(int $conversionId, int $owner): array
     {
         $conn = new Connection($this->db);
         // The duplicate was found on the primary, so read the same database.
+        $cap = ReversalCap::columnPresent($conn) ? 'r.reversal_cap' : 'NULL';
         $stmt = $conn->prepareWrite(
-            'SELECT r.click_payout AS reversed, r.deleted, s.click_payout AS sale FROM 202_conversion_logs r'
+            'SELECT r.click_payout AS reversed, r.deleted, s.click_payout AS sale, ' . $cap . ' AS reversal_cap'
+            . ' FROM 202_conversion_logs r'
             . ' JOIN 202_conversion_logs s ON s.conv_id = r.reverses_conv_id AND s.user_id = r.user_id'
             . ' WHERE r.conv_id = ? AND r.user_id = ? LIMIT 1'
         );
@@ -957,32 +959,37 @@ final class Processor
             );
         }
 
+        $sale = abs(Amount::toUnits((string) $row['sale']));
+
         return [
             'deleted' => (int) $row['deleted'] === 1,
             'reversed' => abs(Amount::toUnits((string) $row['reversed'])),
-            'sale' => abs(Amount::toUnits((string) $row['sale'])),
+            'sale' => $sale,
+            // Older webhook rows used the whole sale as the cap.
+            'cap' => $row['reversal_cap'] === null ? $sale : Amount::toUnits((string) $row['reversal_cap']),
         ];
     }
 
-    /**
-     * Whether a reversal is deleted and took back another amount than this
-     * refund states (capped as repeatedReversal() caps it), the comparison
-     * repeatedReversal() makes.
-     */
-    private function deletedReversalOfAnotherAmount(Notification $n, int $reversalId, int $owner, bool $partial): bool
-    {
+    /** Stable reference for a changed refund at a deleted refund's time. */
+    private function replacementReference(
+        Notification $n,
+        int $reversalId,
+        int $owner,
+        string $fingerprint
+    ): ?string {
         $stored = $this->storedReversal($reversalId, $owner);
-        $cap = $partial ? $this->remainingBefore($reversalId, $owner, $stored['sale']) : $stored['sale'];
-        $stated = $n->amount !== null ? min(abs(Amount::toUnits($n->amount)), $cap) : $cap;
+        $stated = $n->amount === null ? $stored['sale'] : min(abs(Amount::toUnits($n->amount)), $stored['sale']);
 
-        return $stored['deleted'] && $stated !== $stored['reversed'];
+        return $stored['deleted'] && min($stated, $stored['cap']) !== $stored['reversed']
+            ? 'replacement:' . $fingerprint . ':' . $stated
+            : null;
     }
 
     /**
      * What a recorded reversal took back, as its answer says it: the amount
      * stated, or the cap the writer applied naming both.
      *
-     * @param array{deleted: bool, reversed: int, sale: int} $stored
+     * @param array{deleted: bool, reversed: int, sale: int, cap: int} $stored
      */
     private function reversedBy(Notification $n, array $stored): string
     {

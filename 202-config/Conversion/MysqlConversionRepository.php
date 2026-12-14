@@ -15,6 +15,7 @@ use Prosper202\Conversion\Ledger\LedgerIntegrityException;
 use Prosper202\Conversion\Ledger\MatchMethod;
 use Prosper202\Conversion\Ledger\MysqlConversionLedger;
 use Prosper202\Conversion\Ledger\PayoutMode;
+use Prosper202\Conversion\Ledger\ReversalCap;
 use Prosper202\Conversion\Ledger\ReversalException;
 use Prosper202\Conversion\Ledger\RowCurrency;
 use Prosper202\Conversion\Ledger\SourceRef;
@@ -520,7 +521,8 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
 
         $shopifyPartial = $reverses !== null && !$reversesCarried
             && $source === ConversionSource::SHOPIFY && ($reverses['source'] ?? null) === ConversionSource::SHOPIFY->value;
-        $partial = $reverses !== null && !$reversesCarried && !$shopifyPartial && !empty($data['reverses_partially']);
+        $partial = $reverses !== null && !$reversesCarried && !$shopifyPartial
+            && !empty($data['reverses_partially']) && ReversalCap::columnPresent($this->conn);
         if ($reverses !== null && !$shopifyPartial && !$partial) {
             // The carried value stands for every sale before the ledger: each
             // transaction id is taken back from it once.
@@ -569,6 +571,7 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
         $ledger->ensureManaged($clickId, $userId);
 
         $money = [];
+        $reversalCap = null;
         if ($reverses !== null && $reversesCarried) {
             // Capped under the lock, so concurrent refunds cannot take back more than is left.
             $left = $this->carriedLeft($reverses, $userId);
@@ -608,6 +611,7 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
                         ReversalException::CONFLICT
                     );
                 }
+                $reversalCap = $left;
                 if ($explicitPayout !== null ? abs($explicitPayout) > $left : $left < $saleUnits) {
                     $explicitPayout = $left;
                 }
@@ -727,6 +731,11 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
             array_push($columns, 'currency', 'stated_amount', 'stated_currency', 'currency_basis');
             $types .= 'sssi';
             array_push($values, $rowCurrency, $statedUnits !== null ? Amount::fromUnits($statedUnits) : null, $statedCurrency, $rowBasis);
+        }
+        if ($reversalCap !== null) {
+            $columns[] = 'reversal_cap';
+            $types .= 's';
+            $values[] = Amount::fromUnits($reversalCap);
         }
         // A refusal is written by the row's own INSERT, so it cannot be lost
         // between the request and the send. Without the column (the 1.9.80
