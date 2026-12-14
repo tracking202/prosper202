@@ -237,7 +237,7 @@ func clickDeleteWhat(t *clickDeleteTotals) string {
 		s += fmt.Sprintf("; %d postback(s) that may have reached their destination get a retraction record. Delivery requires a configured correction URL", t.PostbacksMayHaveBeenSent)
 	}
 	if t.PostbacksUnsentCancelled > 0 {
-		s += fmt.Sprintf("; %d postback(s) not yet sent are cancelled", t.PostbacksUnsentCancelled)
+		s += fmt.Sprintf("; %d pending postback delivery attempt(s) are cancelled", t.PostbacksUnsentCancelled)
 	}
 	return s
 }
@@ -408,7 +408,8 @@ func newClickDeleteCmd() *cobra.Command {
 			"approved earlier, use --ids and the profile you used for the preview. A filter\n" +
 			"invocation makes a fresh selection.\n\n" +
 			"Conversion rows stay, marked deleted, as `conversion delete-subids` leaves them; a\n" +
-			"customer's revenue from them is voided. Sent postbacks get a retraction record.\n" +
+			"customer's revenue from them is voided. Pending deliveries stop. Postbacks that\n" +
+			"may have reached their destination get a retraction record.\n" +
 			"Delivery requires a configured correction URL. A click\n" +
 			"an app install is attributed to is refused. It cannot be undone.\n\n" +
 			"Needs a role that may delete subids, and a key with conversions:write. Cannot be staged.",

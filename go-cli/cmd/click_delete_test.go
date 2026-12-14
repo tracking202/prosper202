@@ -14,7 +14,7 @@ const clickDeleteCheck = `{"data":{"dry_run":true,"mode":"filter","matching":2,"
   "clicks":[{"click_id":940003,"aff_campaign_id":12,"click_time":1,"click_lead":1,"visits":1,"conversions":1,"goal_outcomes":2},
             {"click_id":940007,"aff_campaign_id":12,"click_time":2,"click_lead":0,"visits":2,"conversions":0,"goal_outcomes":0}],
   "would_delete":{"clicks":2,"visits":3,"conversions":1,"revenue_events_voided":1,"goal_outcomes":3,"goal_outcomes_live":2,
-    "goal_events":2,"goal_progress":1,"goal_subjects":1,"purlink_goal_subjects":0,"postbacks_unsent_cancelled":0,"postbacks_may_have_been_sent":1,
+    "goal_events":2,"goal_progress":1,"goal_subjects":1,"purlink_goal_subjects":0,"postbacks_unsent_cancelled":1,"postbacks_may_have_been_sent":1,
     "rows":{"202_clicks":3}},
   "kept":{},"note":"n"}}`
 
@@ -110,7 +110,7 @@ func TestClickDeleteDryRunSendsOnlyTheCheckAndSaysWhatWouldGo(t *testing.T) {
 		t.Fatalf("requests = %+v, want only the check", *seen)
 	}
 	for _, want := range []string{"2 click(s) (3 visit(s)) with 1 conversion(s) and 2 goal outcome(s)", "1 customer revenue event(s)",
-		"1 postback(s) that may have reached their destination", "Nothing was deleted"} {
+		"1 postback(s) that may have reached their destination", "1 pending postback delivery attempt(s) are cancelled", "Nothing was deleted"} {
 		if !strings.Contains(stderr, want) {
 			t.Errorf("stderr lacks %q: %s", want, stderr)
 		}
