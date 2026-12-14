@@ -10,6 +10,8 @@ func TestOfferPoolWorkflow(t *testing.T) {
 		args                      []string
 		method, path, query, body string
 	}{
+		{[]string{"ltv", "offer-pools", "compare", "--after", "7", "--limit", "2", "--revision", "0"}, "POST", "/ltv/offer-pools/compare", "", `{"after":7,"limit":2,"revision":0}`},
+		{[]string{"mcp", "call", "offer_pools_compare", "--read-only", "--input", `{"policy":` + policy + "}"}, "POST", "/ltv/offer-pools/compare", "", `{"policy":` + policy + "}"},
 		{[]string{"ltv", "offer-pools", "show"}, "GET", "/ltv/offer-pools", "", ""},
 		{[]string{"ltv", "offer-pools", "preview", "--customer-id", "42", "--pool", "shop", "--policy", policy}, "POST", "/ltv/offer-pools/preview", "", `{"customer_id":42,"pool":"shop","policy":` + policy + "}"},
 		{[]string{"ltv", "offer-pools", "apply", "--revision", "0", "--policy", policy}, "PUT", "/ltv/offer-pools", "", `{"revision":0,"policy":` + policy + "}"},

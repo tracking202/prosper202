@@ -18772,6 +18772,33 @@ paths:
           description: Stale revision
         '422':
           description: Invalid policy
+  /ltv/offer-pools/compare:
+    post:
+      tags: [LTV]
+      summary: Explain how an offer policy would change recommendations
+      description: Requires ltv:read, campaign data and Setup. No writes or delivery. Use the first revision and next_after as after to continue. Sum page distributions by campaign ID and none.
+      operationId: ltvCompareOfferPools
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                policy: {$ref: '#/components/schemas/LtvOfferPolicy'}
+                after: {type: integer, minimum: 0}
+                revision: {type: integer, minimum: 0}
+                limit: {type: integer, minimum: 1, maximum: 20, default: 10}
+      responses:
+        '200':
+          description: Page counts, before and after distribution, customer IDs, evidence, exclusions, reasons, policy revision and next_after (null at end)
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          description: Saved policy changed
+        '422':
+          description: Invalid page or draft
   /ltv/offer-pools/preview:
     post:
       tags: [LTV]

@@ -1236,6 +1236,7 @@ Read the revision and catalog, edit the full policy, preview a customer and publ
 p202 --json ltv offer-pools show > current.json
 jq '.data.policy' current.json > policy.json
 # Edit policy.json using the IDs in current.json.
+p202 --json ltv offer-pools compare --file policy.json --limit 10
 p202 --json ltv offer-pools preview --file policy.json --customer-id 42 --pool studio
 p202 --json ltv offer-pools apply --file policy.json --revision "$(jq '.data.revision' current.json)"
 p202 --json ltv offer-pools show
@@ -1246,7 +1247,9 @@ p202 --json ltv next-offer impression 42 --pool studio --campaign-id 8
 
 Use `--file -` for stdin or `--policy` for inline JSON. Omit the draft from preview to explain saved decisions. Omit `--pool` to infer context. Customers with multiple businesses need a source for a single recommendation. On a revision conflict, reread, merge and preview again. These writes cannot be staged.
 
-The local MCP offers the deferred tools `offer_pools_get`, `offer_pools_preview`, `offer_pools_apply`, `next_offer_get` and `next_offer_impression`. Pass `policy` as an object. Hosted connections without LTV access do not expose these tools. See the offer pools section of the LTV API guide for fields and examples.
+Local and hosted MCP can request `offer_pools_get` and `offer_pools_compare` through `get_more_tools`. Hosted users must opt into customer records and have campaign data and Setup access. Check `whoami` for `ltv.offer_pools_read`. Publishing and logging deliveries stay local. For a single customer the local tools include `offer_pools_preview` and `next_offer_get`.
+
+Pass `policy` as an object or omit it to inspect saved choices. Count the `none` bucket alongside campaign IDs. Sum `distribution.before`, `distribution.after` and `changed` across pages, using the same draft, the first `revision` and `next_after` as `after` until null. The comparison includes customer IDs, evidence counts, the reason for each choice and up to eight excluded campaigns per side. Each page uses current history. Restart if the revision changes. A subscriber without mapped offers receives no generic fallback. Use local `offer_pools_apply` only after approval, then `next_offer_impression` only after delivery.
 
 Reads take `--cf key=value`, `--cf key.min=N`, `--cf key.max=N` (custom-field
 filters, at most 3; `.min`/`.max` on number and date fields) on summary,

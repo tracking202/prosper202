@@ -2529,6 +2529,54 @@ CHILD;
         return [new \Api\V3\Controllers\LtvController(self::$db, 1), $cid, $policy];
     }
 
+    public function testOfferPoolCohortHasExplanationsAndMatchesPublicationWithoutExposures(): void
+    {
+        [$api, $cid, $policy] = $this->offerPoolFixture();
+        $customers = new MysqlCustomerRepository(self::$conn);
+        $other = $customers->resolveOrCreateByAlias(1, 'custom', 'other-person', [], null, time());
+        $customers->resolveOrCreateByAlias(2, 'custom', 'unrelated', [], null, time());
+        self::$db->query("INSERT INTO 202_conversion_logs SET click_id=9011, user_id=1,
+            click_payout=10, campaign_id=9, conv_time=UNIX_TIMESTAMP(), deleted=0");
+        self::assertNull($api->customerNextOffer($cid)['data']);
+        $page = $api->compareOfferPools(['policy' => $policy, 'limit' => 1])['data'];
+        $first = $page['customers'][0];
+        self::assertSame($cid, $first['customer_id']);
+        self::assertSame($cid, $page['next_after']);
+        self::assertNull($first['before']['campaign_id']);
+        self::assertStringContainsString('Subscription', $first['before']['reason']);
+        self::assertSame(8, $first['after']['campaign_id']);
+        self::assertSame(0, $first['after']['evidence']['visited_campaigns']);
+        self::assertGreaterThan(0, $first['after']['evidence']['owned_signals']);
+        $exclusions = array_column($first['after']['excluded'], 'reason', 'campaign_id');
+        self::assertStringContainsString('subscribed', $exclusions[7]);
+        self::assertStringNotContainsString('https://', json_encode($page, JSON_THROW_ON_ERROR));
+        $next = ['after' => $cid, 'revision' => 0, 'policy' => $policy];
+        $last = $api->compareOfferPools($next)['data'];
+        self::assertSame([$other], array_column($last['customers'], 'customer_id'));
+        self::assertNull($last['next_after']);
+        $all = $api->compareOfferPools(['policy' => $policy])['data'];
+        self::assertSame(2, $all['changed']);
+        self::assertSame(1, $all['distribution']['before'][9]);
+        self::assertSame(1, $all['distribution']['after'][8]);
+        self::assertSame(1, $all['distribution']['after']['none']);
+        self::assertSame(0, $api->offerPools()['data']['revision']);
+        $api->saveOfferPools(['revision' => 0, 'policy' => $policy]);
+        $saved = $api->compareOfferPools([])['data'];
+        self::assertSame(0, $saved['changed']);
+        foreach ($all['customers'] as $row) {
+            $live = $api->customerNextOffer($row['customer_id'])['data'];
+            self::assertSame($row['after']['campaign_id'], $live['campaign_id'] ?? null);
+        }
+        $paused = $policy;
+        $paused['pools'][0]['paused'] = true;
+        $preview = $api->compareOfferPools(['policy' => $paused])['data'];
+        self::assertSame(1, $preview['changed']);
+        self::assertNull($preview['customers'][0]['after']['campaign_id']);
+        self::assertSame(0, (int) self::$db->query('SELECT COUNT(*) FROM 202_offer_exposures')->fetch_row()[0]);
+        $this->expectException(\Api\V3\Exception\ConflictException::class);
+        $api->compareOfferPools($next);
+    }
+
     public function testOfferPoolDraftPublishImpressionAndExpiry(): void
     {
         [$api, $cid, $policy] = $this->offerPoolFixture();

@@ -134,6 +134,19 @@ final class MysqlOfferPoolRepository
                 unset($facts['shown'][$source][$id][$index]);
             }
         }
+        return $this->rank($userId, $policy, $engine, $facts, $now, $source);
+    }
+
+    /** Use identical ownership and scoring on both sides of a comparison and on delivery. */
+    private function rank(
+        int $userId,
+        array $policy,
+        OfferPoolEngine $engine,
+        array $facts,
+        int $now,
+        ?string $source,
+        ?array $stats = null
+    ): array {
         $sources = $engine->sources($facts, $source);
         if (!$sources) {
             return [];
@@ -143,7 +156,7 @@ final class MysqlOfferPoolRepository
         if (!$automatic) {
             return $engine->rank($sources, $facts, [], [], $now);
         }
-        $stats = $this->sales($userId, $now, $policy['offers']);
+        $stats ??= $this->sales($userId, $now, $policy['offers']);
         $paths = [];
         $owned = array_keys($facts['paid']);
         if ($owned) {
@@ -161,6 +174,106 @@ final class MysqlOfferPoolRepository
         }
 
         return $engine->rank($sources, $facts, $stats, $paths, $now);
+    }
+
+    public function compare(
+        int $userId,
+        ?array $current,
+        ?array $draft,
+        int $after,
+        int $limit,
+        int $now
+    ): array {
+        $customers = $this->rows(
+            'SELECT customer_id, first_click_id FROM 202_customers WHERE user_id = ?
+             AND merged_into_customer_id IS NULL AND customer_id > ? ORDER BY customer_id LIMIT ?',
+            $userId,
+            $after,
+            $limit + 1
+        );
+        $more = count($customers) > $limit;
+        $campaigns = $this->campaigns($userId);
+        $legacy = new MysqlRecommendationRepository($this->conn);
+        $sides = [];
+        foreach (['before' => $current['policy'] ?? null, 'after' => $draft] as $key => $policy) {
+            if ($policy !== null) {
+                $sides[$key] = [$policy, new OfferPoolEngine($policy, $campaigns),
+                    $policy['pools'] ? $this->sales($userId, $now, $policy['offers']) : []];
+            }
+        }
+        $rows = [];
+        $distribution = ['before' => ['none' => 0], 'after' => ['none' => 0]];
+        $changed = 0;
+        foreach (array_slice($customers, 0, $limit) as $customer) {
+            $id = (int) $customer['customer_id'];
+            $facts = $this->history($userId, $id, (int) $customer['first_click_id'], $now);
+            $row = ['customer_id' => $id];
+            foreach (['before', 'after'] as $side) {
+                if (isset($sides[$side])) {
+                    [$policy, $engine, $stats] = $sides[$side];
+                    $decisions = $this->rank($userId, $policy, $engine, $facts, $now, null, $stats);
+                    $row[$side] = self::explain($decisions, $facts);
+                } elseif ($side === 'after') {
+                    $row[$side] = $row['before'];
+                } else {
+                    $offer = $legacy->nextOffer($userId, $id, $now);
+                    $row[$side] = self::explain([], $facts, $offer);
+                    if ($offer === null && $legacy->unmappedSubscriber($userId, $id)) {
+                        $row[$side]['reason'] = 'Subscription has no configured offer mapping';
+                    }
+                }
+                $bucket = $row[$side]['campaign_id'] ?? 'none';
+                $distribution[$side][$bucket] = ($distribution[$side][$bucket] ?? 0) + 1;
+            }
+            $row['changed'] = $row['before']['campaign_id'] !== $row['after']['campaign_id']
+                || $row['before']['pool'] !== $row['after']['pool'];
+            $changed += (int) $row['changed'];
+            $rows[] = $row;
+            $after = $id;
+        }
+
+        return [
+            'revision' => $current['revision'] ?? 0, 'as_of' => $now, 'count' => count($rows),
+            'changed' => $changed, 'distribution' => $distribution, 'customers' => $rows,
+            'next_after' => $more ? $after : null,
+        ];
+    }
+
+    /** Restrict a hosted page to decision facts. Never include contacts or destination URLs. */
+    private static function explain(array $decisions, array $facts, ?array $legacy = null): array
+    {
+        $choice = count($decisions) === 1 ? reset($decisions) : null;
+        $offer = $choice['offer'] ?? $legacy;
+        $why = $offer['why'] ?? [];
+        $reasons = [];
+        $sample = [];
+        foreach ($decisions as $decision) {
+            foreach ($decision['excluded'] as $excluded) {
+                $reason = $excluded['reason'];
+                $reasons[$reason] = ($reasons[$reason] ?? 0) + 1;
+                if (count($sample) < 8) {
+                    $sample[] = ['pool' => $decision['pool'], 'campaign_id' => $excluded['campaign_id'], 'reason' => $reason];
+                }
+            }
+        }
+        $reason = $why['reason'] ?? $why['basis'] ?? match (count($decisions)) {
+            0 => 'No matching business or customer evidence',
+            1 => $choice['paused'] ? 'Pool paused' : 'No eligible offer',
+            default => 'Multiple businesses match. Choose a pool before delivery.',
+        };
+
+        return [
+            'campaign_id' => $offer['campaign_id'] ?? null,
+            'pool' => $choice['pool'] ?? null, 'reason' => $reason,
+            'evidence' => [
+                'owned_signals' => count($facts['owned']), 'blocked_signals' => count($facts['blocked']),
+                'visited_campaigns' => count($facts['interest']), 'paid_campaigns' => count($facts['paid']),
+                'matching_pools' => count($decisions), 'buyers' => $why['buyers'] ?? null,
+                'follow_on' => $why['follow_on'] ?? null, 'paid_rows' => $why['paid_rows'] ?? null,
+                'impressions' => $why['shown'] ?? null,
+            ],
+            'excluded_count' => array_sum($reasons), 'excluded' => $sample,
+        ];
     }
 
     private function campaigns(int $userId): array

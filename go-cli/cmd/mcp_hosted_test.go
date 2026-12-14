@@ -132,6 +132,7 @@ func TestHostedMCPToolsStayInsideTheAIKeyAreas(t *testing.T) {
 		t.Fatal(err)
 	}
 	readAreas, writeAreas := phpAreaList(t, src, "READ_AREAS"), phpAreaList(t, src, "WRITE_AREAS")
+	optional := phpAreaList(t, src, "OPT_IN_READ_AREAS")
 	usedRead, usedWrite := map[string]bool{}, map[string]bool{}
 	// The deferred tools the hosted relay may load are held to the same areas.
 	for _, s := range mcpAllToolSpecs() {
@@ -190,7 +191,8 @@ func TestHostedMCPToolsStayInsideTheAIKeyAreas(t *testing.T) {
 				// A read tool's POST that changes no setup is asked a read scope (mcpReadToolPosts).
 				if method == "GET" || mcpReadToolPosts[hit] == s.Name {
 					usedRead[area] = true
-					if !readAreas[area] {
+					optInTool := s.Name == "offer_pools_compare" || s.Name == "offer_pools_get"
+					if !readAreas[area] && !(optInTool && area == "ltv" && optional[area]) {
 						t.Errorf("%s (staged %v) reads %s, outside AiConnect::READ_AREAS: %s", s.Name, staged, area, hit)
 					}
 				} else {

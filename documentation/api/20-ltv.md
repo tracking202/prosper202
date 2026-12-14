@@ -1009,6 +1009,7 @@ Both Setup and campaign-data permission are required. Read and preview use `ltv:
 | Method | Path | Effect |
 | --- | --- | --- |
 | GET | `/ltv/offer-pools` | Read `data.revision`, `data.policy` and the catalog of campaigns, categories, products and plans |
+| POST | `/ltv/offer-pools/compare` | Compare saved and optional draft `policy` across a page. With `limit` 1–20 (default 10), pass the same draft, `revision` and last `next_after` as `after` until null. Sum the page distributions. A 409 requires a fresh comparison. No impression is logged. |
 | POST | `/ltv/offer-pools/preview` | Validate a full `policy` or omit it to use saved settings. Add `customer_id` to simulate and optionally `pool` to select a source |
 | PUT | `/ltv/offer-pools` | Publish a complete `policy` and the `revision` read earlier. A stale revision returns 409. Reload and reconcile the changes |
 | GET | `/ltv/customers/42/next-offer?pool=studio` | Read one eligible offer or `data: null` |

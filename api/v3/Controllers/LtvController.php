@@ -355,6 +355,30 @@ class LtvController
         });
     }
 
+    /** A read-only, keyset-paged comparison against the currently published policy. */
+    public function compareOfferPools(array $payload): array
+    {
+        PayloadKeys::refuseUnknown($payload, ['after', 'limit', 'revision', 'policy'], 'an offer comparison');
+        PayloadKeys::refuse(PayloadKeys::objectErrors($payload, 'policy', ['pools', 'offers'], 'offer pool policy'));
+        $after = QueryInt::param($payload, 'after', 0, 0, PHP_INT_MAX, 'last customer id');
+        $limit = QueryInt::param($payload, 'limit', 10, 1, 20, 'customers per page');
+        $revision = QueryInt::param($payload, 'revision', -1, 0, PHP_INT_MAX, 'saved policy revision');
+        if ($after && $revision < 0) {
+            throw new ValidationException('Missing revision', ['revision' => 'Use the revision from the first page']);
+        }
+
+        return $this->wrap(fn (): array => $this->conn->transaction(function () use ($payload, $after, $limit, $revision): array {
+            $repo = new MysqlOfferPoolRepository($this->conn);
+            $current = $repo->current($this->userId);
+            if ($revision >= 0 && $revision !== ($current['revision'] ?? 0)) {
+                throw new ConflictException('The saved offer policy changed. Restart the comparison.');
+            }
+            $draft = array_key_exists('policy', $payload) ? $this->checkedPolicy($repo, $payload) : null;
+
+            return ['data' => $repo->compare($this->userId, $current, $draft, $after, $limit, time())];
+        }));
+    }
+
     /** Validate only, or simulate a saved policy or a draft for a customer. */
     public function previewOfferPools(array $payload): array
     {

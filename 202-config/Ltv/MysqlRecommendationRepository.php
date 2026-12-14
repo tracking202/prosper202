@@ -168,8 +168,25 @@ final class MysqlRecommendationRepository
         });
     }
 
+    public function unmappedSubscriber(int $userId, int $customerId): bool
+    {
+        $stmt = $this->conn->prepareWrite(
+            "SELECT 1 FROM 202_subscriptions WHERE user_id = ? AND customer_id = ?
+             AND status IN ('active', 'trialing') LIMIT 1"
+        );
+        $this->conn->bind($stmt, 'ii', [$userId, $customerId]);
+
+        return $this->conn->fetchOne($stmt) !== null;
+    }
+
     private function unconfiguredOffer(int $userId, int $customerId, int $now): ?array
     {
+        // There is no reliable mapping from a subscription to a campaign
+        // until the account configures its pools. Never guess from account
+        // popularity for a subscriber without purchase or click provenance.
+        if ($this->unmappedSubscriber($userId, $customerId)) {
+            return null;
+        }
         $converted = $this->convertedCampaigns($userId, $customerId);
 
         // Fatigue: campaigns this customer has been shown repeatedly (per the
@@ -742,7 +759,7 @@ final class MysqlRecommendationRepository
         // adjustments, not orders) — they must neither rank nor qualify a
         // campaign here. Zero-payout goals are not paid purchases either.
         $stmt = $this->conn->prepareRead(
-            "SELECT cl.campaign_id, ac.aff_campaign_name AS name, ac.aff_campaign_url AS url
+            "SELECT cl.campaign_id, ac.aff_campaign_name AS name, ac.aff_campaign_url AS url, COUNT(*) AS paid_rows
              FROM 202_conversion_logs cl
              JOIN 202_aff_campaigns ac ON ac.aff_campaign_id = cl.campaign_id AND ac.user_id = cl.user_id
                 AND ac.aff_campaign_deleted = 0
@@ -757,6 +774,7 @@ final class MysqlRecommendationRepository
 
         return $this->hydrate($row, $row !== null ? [
             'basis' => 'account_top_recent',
+            'paid_rows' => (int) $row['paid_rows'],
             'window_days' => (int) (self::FALLBACK_WINDOW / 86400),
         ] : null);
     }
