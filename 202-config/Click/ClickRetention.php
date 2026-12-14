@@ -373,8 +373,8 @@ final class ClickRetention
     }
 
     /**
-     * A linked pre-ledger purchase survives retention, but a known non-lead
-     * must still be excluded after its visits have gone.
+     * Keep the standing of a pre-ledger non-lead before deleting its
+     * visits. Its LTV revenue event may only be imported after retention.
      *
      * @param list<int> $ids
      */
@@ -394,16 +394,13 @@ final class ClickRetention
         foreach ($clicksByAccount as $userId => $clicks) {
             $placeholders = implode(',', array_fill(0, count($clicks), '?'));
             $stmt = $this->conn->prepareWrite(
-                "UPDATE 202_conversion_logs purchase
-                 JOIN 202_revenue_events revenue ON revenue.user_id = purchase.user_id
-                     AND revenue.conv_id = purchase.conv_id
-                 LEFT JOIN 202_clicks lead_visit ON lead_visit.user_id = purchase.user_id
-                     AND lead_visit.click_id = purchase.click_id AND lead_visit.click_lead = 1
-                 SET purchase.superseded_reason = ?
-                 WHERE purchase.user_id = ? AND purchase.click_id IN ($placeholders) AND lead_visit.click_id IS NULL
-                   AND purchase.superseded_reason = 'pre_ledger' AND purchase.superseded_by IS NULL
-                   AND purchase.deleted = 0 AND purchase.payable = 1 AND purchase.reverses_conv_id IS NULL
-                   AND revenue.amount > 0 AND revenue.event_type IN ('purchase','one_time','renewal')"
+                "UPDATE 202_conversion_logs cl
+                 LEFT JOIN 202_clicks lead_visit ON lead_visit.user_id = cl.user_id
+                     AND lead_visit.click_id = cl.click_id AND lead_visit.click_lead = 1
+                 SET cl.superseded_reason = ?
+                 WHERE cl.user_id = ? AND cl.click_id IN ($placeholders) AND lead_visit.click_id IS NULL
+                   AND cl.superseded_reason = 'pre_ledger' AND cl.superseded_by IS NULL
+                   AND cl.deleted = 0 AND cl.payable = 1 AND cl.reverses_conv_id IS NULL"
             );
             $this->conn->bind($stmt, 'si' . str_repeat('i', count($clicks)), [
                 SupersededReason::LEGACY_NON_LEAD->value, $userId, ...array_values($clicks),
