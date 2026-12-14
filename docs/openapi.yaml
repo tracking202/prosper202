@@ -14183,9 +14183,11 @@ paths:
         how many more are needed instead. `ad_groups` reads cost, goal
         events and Prosper202's clicks, leads and income by ad group (each
         ad group read as one theme), with a verdict only when the data is
-        90% sure. `goal_counts` compares the goal events sent with those
-        OpenAI reports. `attribution` shows last-click beside multi-touch
-        for ChatGPT traffic sources. When the strategy is off, every part
+        90% sure. `goal_counts` shows the goal events Prosper202 sent for
+        the destination and the conversions OpenAI reports. When filtered
+        to an OpenAI campaign, only OpenAI's count is narrowed and the
+        answer gives no delivery-gap warning. `attribution` shows last-click
+        beside multi-touch for ChatGPT traffic sources. When the strategy is off, every part
         is read as if it were switched on with its defaults (`read_as`).
         Role permissions `access_to_setup_section` and
         `access_to_campaign_data`.
@@ -14195,7 +14197,7 @@ paths:
         - {name: parts, in: query, description: "Comma-separated: preview, target, ad_groups, goal_counts, attribution. All when left out.", schema: {type: string}}
         - {name: days, in: query, schema: {type: integer, minimum: 1, maximum: 90, default: 30}}
         - {name: breakeven, in: query, description: "A cost per goal event to judge ad groups against, in the account currency; the measured one when left out.", schema: {type: string, pattern: '^\d{1,9}(\.\d{1,2})?$'}}
-        - {name: campaign_ref, in: query, description: "One ChatGPT Ads campaign id for the ad-group read.", schema: {type: string, maxLength: 128}}
+        - {name: campaign_ref, in: query, description: "One ChatGPT Ads campaign id for ad groups and reported conversions. The Prosper202 sent count still covers the destination.", schema: {type: string, maxLength: 128}}
       responses:
         "200":
           description: The strategy read
