@@ -3,14 +3,18 @@ package cmd
 import (
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
 
 	"p202/internal/api"
+	"p202/internal/syncstate"
 )
 
 const fixtureTargetID = "1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef"
@@ -328,6 +332,172 @@ func TestTaskTargetSyncScopesIncrementalIDsAndChecksEqualReads(t *testing.T) {
 	}
 	if writes.Load() != 1 {
 		t.Fatalf("writes %d", writes.Load())
+	}
+}
+
+func TestTaskTargetForceSyncUsesDiscoveredDestinationVersion(t *testing.T) {
+	for _, tc := range []struct {
+		name, etag      string
+		incremental     bool
+		destinationEdit bool
+		missingRow      bool
+		unbound         bool
+		unchangedSource bool
+		wantCode        string
+		wantError       string
+	}{
+		{name: "natural key succeeds", etag: `"listed"`},
+		{name: "manifest id succeeds", etag: `"listed"`, incremental: true},
+		{name: "natural key conflict", etag: `"listed"`, destinationEdit: true, wantCode: "version_conflict", wantError: "Version mismatch"},
+		{name: "manifest id conflict", etag: `"listed"`, incremental: true, destinationEdit: true, wantCode: "version_conflict", wantError: "Version mismatch"},
+		{name: "natural key with no tag", wantError: "did not supply a usable version"},
+		{name: "manifest id with no tag", incremental: true, wantError: "did not supply a usable version"},
+		{name: "natural key with a blank tag", etag: " \t", wantError: "did not supply a usable version"},
+		{name: "manifest id with a padded tag", etag: ` "listed" `, incremental: true, wantError: "did not supply a usable version"},
+		{name: "natural key without task target", etag: `"listed"`, unbound: true},
+		{name: "manifest id without task target or discovery row", incremental: true, missingRow: true, unbound: true},
+		{name: "manifest id without task target and unchanged source", incremental: true, unbound: true, unchangedSource: true},
+		{name: "manifest id missing from discovery", incremental: true, missingRow: true, wantError: "mapped destination aff-networks[9] is missing"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Cleanup(resetCommandState)
+			var started atomic.Bool
+			var puts, updates atomic.Int32
+			fixture := func(source bool) *httptest.Server {
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					switch {
+					case r.URL.Path == "/api/versions":
+						fmt.Fprint(w, `{"data":{"preferred":"v3","supported":["v3"]}}`)
+					case r.URL.Path == "/api/v3/capabilities":
+						fmt.Fprintf(w, `{"data":{"principal":{"user_id":1,"target_id":"%s"}}}`, fixtureTargetID)
+					case r.URL.Path == "/api/v3/aff-networks" && r.Method == http.MethodGet:
+						switch {
+						case source && tc.incremental && !tc.unchangedSource && started.Load():
+							fmt.Fprint(w, `{"data":[{"aff_network_id":1,"aff_network_name":"Renamed","dni_network_id":8,"etag":"\"source\""}]}`)
+						case source:
+							fmt.Fprint(w, `{"data":[{"aff_network_id":1,"aff_network_name":"Shared","dni_network_id":7,"etag":"\"source\""}]}`)
+						case tc.incremental && !started.Load():
+							fmt.Fprint(w, `{"data":[{"aff_network_id":9,"aff_network_name":"Shared","dni_network_id":7}]}`)
+						case tc.missingRow:
+							fmt.Fprint(w, `{"data":[{"aff_network_id":10,"aff_network_name":"Renamed","dni_network_id":7,"etag":"\"other\""}]}`)
+						default:
+							row := map[string]interface{}{"aff_network_id": 9, "aff_network_name": "Shared", "dni_network_id": 2}
+							if tc.etag != "" {
+								row["etag"] = tc.etag
+							}
+							if err := json.NewEncoder(w).Encode(map[string]interface{}{"data": []interface{}{row}}); err != nil {
+								t.Error(err)
+							}
+						}
+					case !source && r.URL.Path == "/api/v3/aff-networks/9" && r.Method == http.MethodPut:
+						puts.Add(1)
+						tag := r.Header.Get("If-Match")
+						wantTag, wantTarget := tc.etag, fixtureTargetID
+						if tc.unbound {
+							wantTag, wantTarget = "", ""
+						}
+						if tag != wantTag || r.Header.Get("X-P202-Task-Target") != wantTarget {
+							t.Errorf("PUT sent If-Match %q and task target %q, wanted %q and %q", tag,
+								r.Header.Get("X-P202-Task-Target"), wantTag, wantTarget)
+						}
+						// The fake destination checks the version it has at update time.
+						if tc.destinationEdit && tag != "" {
+							w.WriteHeader(http.StatusConflict)
+							fmt.Fprint(w, `{"message":"Version mismatch","code":"version_conflict","status":409}`)
+							return
+						}
+						updates.Add(1)
+						fmt.Fprint(w, `{"data":{"aff_network_id":9}}`)
+					default:
+						if r.Method != http.MethodGet {
+							t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
+						}
+						fmt.Fprint(w, `{"data":[]}`)
+					}
+				}))
+				t.Cleanup(srv.Close)
+				return srv
+			}
+			source, dest := fixture(true), fixture(false)
+			syncProfiles(t, source.URL, dest.URL)
+			if !tc.unbound {
+				pinFixture(t, dest.URL)
+			}
+			run := func(command string, flags ...string) error {
+				args := []string{command}
+				if command == "sync" {
+					args = append(args, "aff-networks")
+				}
+				args = append(args, "--from", "source", "--to", "target")
+				_, _, err := executeCommand(append(args, flags...)...)
+				return err
+			}
+			readMapping := func() (syncstate.MappingEntry, bool) {
+				files, err := filepath.Glob(filepath.Join(syncstate.Dir(), "*.json"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(files) == 0 {
+					return syncstate.MappingEntry{}, false
+				}
+				if len(files) != 1 {
+					t.Fatalf("unexpected manifest files: %v", files)
+				}
+				raw, err := os.ReadFile(files[0])
+				if err != nil {
+					t.Fatal(err)
+				}
+				var manifest syncstate.Manifest
+				if err := json.Unmarshal(raw, &manifest); err != nil {
+					t.Fatal(err)
+				}
+				return manifest.GetMapping("aff-networks", "1")
+			}
+			command := "sync"
+			if tc.incremental {
+				if err := run("sync"); err != nil {
+					t.Fatal(err)
+				}
+				command = "re-sync"
+			}
+			before, existed := readMapping()
+			if existed != tc.incremental {
+				t.Fatalf("unexpected initial manifest state: %+v, exists=%t", before, existed)
+			}
+			started.Store(true)
+			err := run(command, "--force-update")
+			switch {
+			case tc.wantError == "" && err != nil:
+				t.Fatal(err)
+			case tc.wantError != "" && (err == nil || !strings.Contains(err.Error(), tc.wantError)):
+				t.Fatalf("wanted %q, got %v", tc.wantError, err)
+			}
+			if tc.wantCode != "" {
+				var conflict *api.APIError
+				if !errors.As(err, &conflict) || conflict.Code != tc.wantCode {
+					t.Fatalf("wanted API error code %q, got %v", tc.wantCode, err)
+				}
+			}
+			after, recorded := readMapping()
+			switch {
+			case tc.unchangedSource:
+				if puts.Load() != 0 || !recorded || after.SourceHash != before.SourceHash {
+					t.Fatalf("unchanged source should keep its mapping without updating: %+v, PUTs %d", after, puts.Load())
+				}
+			case tc.wantError == "":
+				if puts.Load() != 1 || updates.Load() != 1 || !recorded || after.TargetID != "9" || after.SourceHash == before.SourceHash {
+					t.Fatalf("wanted one confirmed update and refreshed mapping: %+v, PUTs %d, updates %d", after, puts.Load(), updates.Load())
+				}
+			case tc.destinationEdit:
+				if puts.Load() != 1 || updates.Load() != 0 || after != before || recorded != existed {
+					t.Fatalf("version conflict changed the destination or manifest: %+v, PUTs %d, updates %d", after, puts.Load(), updates.Load())
+				}
+			default:
+				if puts.Load() != 0 || after != before || recorded != existed {
+					t.Fatalf("missing destination evidence sent a PUT or changed the manifest: %+v, PUTs %d", after, puts.Load())
+				}
+			}
+		})
 	}
 }
 

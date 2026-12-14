@@ -392,8 +392,9 @@ func runSyncProfiles(entities []string, sourceClient, targetClient *api.Client, 
 	for _, currentEntity := range entities {
 		result := syncdata.EntityResult{}
 		targetIndex := buildEntityIndex(currentEntity, targetData[currentEntity], targetLookups)
-		targetByID := make(map[string]map[string]interface{})
-		if opts.Incremental && opts.ForceUpdate {
+		var targetByID map[string]map[string]interface{}
+		if bound && opts.Incremental && opts.ForceUpdate {
+			targetByID = make(map[string]map[string]interface{}, len(targetData[currentEntity]))
 			for _, row := range targetData[currentEntity] {
 				if id := firstStringFromRow(row, syncEntityIDFields[currentEntity]...); id != "" {
 					targetByID[id] = row
@@ -429,21 +430,28 @@ func runSyncProfiles(entities []string, sourceClient, targetClient *api.Client, 
 			}
 
 			targetRow, exists := targetIndex[key]
+			legacyMapped := false
 			if opts.Incremental && manifest != nil && sourceID != "" {
 				if entry, mapped := manifest.GetMapping(currentEntity, sourceID); mapped {
-					if !opts.ForceUpdate {
+					sourceUnchanged := entry.SourceHash != "" && entry.SourceHash == sourceHash
+					if !opts.ForceUpdate || (!bound && sourceUnchanged) {
 						result.Skipped++
-						if entry.SourceHash != "" && entry.SourceHash == sourceHash {
+						if sourceUnchanged {
 							idMap.Set(currentEntity, sourceID, entry.TargetID)
 						}
 						continue
 					}
-					// A source hash says nothing about a concurrent destination edit.
-					// Use the current mapped row, even when its natural key changed.
-					targetRow, exists = targetByID[entry.TargetID]
-					if !exists {
-						return nil, validationError("mapped destination %s[%s] is missing", currentEntity, entry.TargetID).
-							WithHint("Compare the two profiles and run sync again to rebuild the mapping.")
+					if !bound {
+						// Legacy incremental sync writes to the saved ID without a discovery check.
+						targetRow = map[string]interface{}{syncEntityIDFields[currentEntity][0]: entry.TargetID}
+						exists, legacyMapped = true, true
+					} else {
+						// The source hash does not capture changes to the mapped destination.
+						targetRow, exists = targetByID[entry.TargetID]
+						if !exists {
+							return nil, validationError("mapped destination %s[%s] is missing", currentEntity, entry.TargetID).
+								WithHint("Compare the two profiles and run sync again to rebuild the mapping.")
+						}
 					}
 				}
 			}
@@ -456,8 +464,7 @@ func runSyncProfiles(entities []string, sourceClient, targetClient *api.Client, 
 			}
 
 			if exists {
-				targetComparable := normalizeComparableRecord(currentEntity, targetRow, targetLookups)
-				if comparableEqual(sourceComparable, targetComparable) {
+				if !legacyMapped && comparableEqual(sourceComparable, normalizeComparableRecord(currentEntity, targetRow, targetLookups)) {
 					result.Skipped++
 					recordEntityMapping(currentEntity, sourceRow, targetRow, idMap)
 					continue
@@ -476,10 +483,13 @@ func runSyncProfiles(entities []string, sourceClient, targetClient *api.Client, 
 					continue
 				}
 
-				etag, _ := targetRow["etag"].(string)
-				if bound && (etag == "" || etag == "*" || strings.ContainsAny(etag, "\r\n,")) {
-					return nil, validationError("destination %s[%s] did not supply a usable version", currentEntity, targetID).
-						WithHint("Refresh the destination and check its API version before forcing a write.")
+				var etag string
+				if bound {
+					etag, _ = targetRow["etag"].(string)
+					if etag == "" || etag == "*" || etag != strings.TrimSpace(etag) || strings.ContainsAny(etag, "\r\n,") {
+						return nil, validationError("destination %s[%s] did not supply a usable version", currentEntity, targetID).
+							WithHint("Refresh the destination and check its API version before forcing a write.")
+					}
 				}
 				if !opts.DryRun {
 					if _, err := targetClient.PutIfMatch(portableEntities[currentEntity]+"/"+targetID, payload, etag); err != nil {
@@ -494,8 +504,12 @@ func runSyncProfiles(entities []string, sourceClient, targetClient *api.Client, 
 					}
 					updated := cloneMap(payload)
 					updated[syncEntityIDFields[currentEntity][0]] = parseNumericOrString(targetID)
-					targetIndex[key] = updated
-					replaceEntityRecord(targetData, currentEntity, key, updated, targetLookups)
+					if legacyMapped {
+						targetData[currentEntity] = append(targetData[currentEntity], updated)
+					} else {
+						targetIndex[key] = updated
+						replaceEntityRecord(targetData, currentEntity, key, updated, targetLookups)
+					}
 					targetLookups = buildEntityLookups(targetData)
 				}
 
