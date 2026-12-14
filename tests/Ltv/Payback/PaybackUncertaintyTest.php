@@ -63,6 +63,29 @@ final class PaybackUncertaintyTest extends TestCase
         }
     }
 
+    public function testARangeAroundAPointIsTheGammaPercentilesOfItsCounts(): void
+    {
+        // No cancellation in 6 months, shown as a sixth of one: the range is
+        // the Jeffreys posterior's, Gamma(0.5, 6), not the point times the
+        // factors of half an event, which put the 90th percentile at a third.
+        $point = (1 / 6) / 6;
+        [$low, $high] = PaybackUncertainty::rangeAround($point, 0.5, 6.0);
+        self::assertEqualsWithDelta(0.0078954 / 6, $low * $point, 1e-7);
+        self::assertEqualsWithDelta(1.3527717 / 6, $high * $point, 1e-7);
+        self::assertGreaterThan(2.5 * PaybackUncertainty::rateFactors(0.5)[1], $high);
+
+        // Where the point is the count over the exposure, the two agree.
+        [$low, $high] = PaybackUncertainty::rangeAround(5.0 / 40, 5.0, 40.0);
+        [$factorLow, $factorHigh] = PaybackUncertainty::rateFactors(5.0);
+        self::assertEqualsWithDelta($factorLow, $low, 1e-9);
+        self::assertEqualsWithDelta($factorHigh, $high, 1e-9);
+
+        // Each end stays on its side of a point the counts do not centre on.
+        [$low, $high] = PaybackUncertainty::rangeAround(1.0, 50.0, 10.0);
+        self::assertSame(1.0, $low);
+        self::assertGreaterThan(1.0, $high);
+    }
+
     public function testMovesAreAddedInQuadratureAndANeverStaysNever(): void
     {
         [$low, $high] = PaybackUncertainty::combined(10.0, [5.0, 10.0], [20.0, 10.0]);

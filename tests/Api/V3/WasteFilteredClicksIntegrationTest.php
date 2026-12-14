@@ -105,7 +105,8 @@ final class WasteFilteredClicksIntegrationTest extends TestCase
             // The account's real sales, so the totals are an ordinary account's.
             'wfc winner' => [[100.0, 10, 0]],
         ];
-        $time = time() - 3600;
+        // Older than the click-to-sale horizon, so every row's spend counts whole.
+        $time = time() - 40 * 86400;
         $values = [];
         foreach ($rows as $name => $clicks) {
             self::q("INSERT INTO 202_keywords SET keyword = '" . self::$db->real_escape_string($name) . "'");
@@ -124,7 +125,12 @@ final class WasteFilteredClicksIntegrationTest extends TestCase
     private static function waste(array $extra = []): array
     {
         return (new ReportsController(self::$db, self::USER))->waste(
-            ['period' => 'last7', 'target_cpa' => '20', 'platform' => 'google'] + $extra
+            [
+                'time_from' => (string) (time() - 45 * 86400),
+                'time_to' => (string) (time() - 35 * 86400),
+                'target_cpa' => '20',
+                'platform' => 'google',
+            ] + $extra
         );
     }
 

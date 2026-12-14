@@ -189,7 +189,7 @@ final class ClientReportIntegrationTest extends TestCase
 
     public function testAWindowWithoutTwoEndsIsRefusedAsThisReportsOwnNeed(): void
     {
-        foreach ([[], ['period' => 'alltime'], ['time_from' => '2026-11-01']] as $params) {
+        foreach ([['period' => 'alltime'], ['time_from' => '2026-11-01']] as $params) {
             try {
                 $this->report($params);
                 self::fail('accepted ' . json_encode($params));
@@ -335,6 +335,80 @@ final class ClientReportIntegrationTest extends TestCase
                 self::q("DELETE FROM $table WHERE user_id = $user");
             }
         }
+    }
+
+    public function testNoWindowIsLastMonthWhole(): void
+    {
+        $answer = $this->report([]);
+
+        self::assertSame('November 2026', $answer['data']['period_label']);
+        self::assertSame('October 2026', $answer['data']['previous_label']);
+    }
+
+    public function testShowRealLeavesFilteredClicksOutAndSaysSo(): void
+    {
+        $time = (new \DateTimeImmutable('2026-11-20 12:00', new \DateTimeZone(self::ZONE)))->getTimestamp();
+        self::q('INSERT INTO 202_dataengine SET user_id = ' . self::USER . ', click_id = ' . (self::FIRST_CLICK + 900)
+            . ", click_time = $time, aff_campaign_id = " . self::$ids['search']
+            . ', ppc_account_id = 0, ppc_network_id = 0,'
+            . ' landing_page_id = 0, keyword_id = 0, ip_id = 0, click_referer_site_url_id = 0, device_id = 0,'
+            . ' click_filtered = 1, click_bot = 1, click_lead = 0, clicks = 1, click_out = 1, leads = 0,'
+            . " payout = 0, income = 0, cost = '7.00000'");
+        try {
+            $cost = static fn (array $answer): float
+                => array_column($answer['data']['figures'], null, 'metric')['cost']['value'];
+            $all = $this->report(['period' => 'lastmonth']);
+            $real = $this->report(['period' => 'lastmonth', 'show' => 'real']);
+
+            self::assertSame(47.0, $cost($all), 'every click, the filtered one too');
+            self::assertSame('all', $all['data']['clicks_counted']);
+            self::assertSame(
+                40.0,
+                $cost($real),
+                'the filtered click and its cost left out, as the Overview does under Show: real'
+            );
+            self::assertSame('real', $real['data']['clicks_counted']);
+            self::assertStringContainsString('Counts real clicks only', $real['text']);
+        } finally {
+            self::q('DELETE FROM 202_dataengine WHERE click_id = ' . (self::FIRST_CLICK + 900));
+        }
+
+        foreach (['leads', 'filtered', 'real,leads'] as $show) {
+            try {
+                $this->report(['period' => 'lastmonth', 'show' => $show]);
+                self::fail("accepted show=$show");
+            } catch (ValidationException $refused) {
+                self::assertArrayHasKey('show', $refused->getFieldErrors(), $show);
+            }
+        }
+    }
+
+    public function testAWindowWhoseSalesAreStillComingIsNotFinal(): void
+    {
+        // Nov 8 at 12:00: November so far holds clicks from today back to
+        // a week ago, most of whose sales are still to come by the preset
+        // curve (no sale here has a conversion log to measure one on);
+        // October 1 to 8 is more than 30 days old and complete.
+        $now = (new \DateTimeImmutable('2026-11-08 12:00', new \DateTimeZone(self::ZONE)))->getTimestamp();
+        $answer = (new ReportsController(self::$db, self::USER))->clientReport(['period' => 'thismonth'], $now);
+        $r = $answer['data'];
+
+        self::assertFalse($r['late_sales']['complete']);
+        self::assertLessThan(0.8, $r['late_sales']['share_arrived']);
+        self::assertGreaterThan(0.5, $r['late_sales']['share_arrived']);
+        self::assertSame(1.0, $r['late_sales']['previous_share_arrived']);
+        $conv = array_column($r['figures'], null, 'metric')['conv'];
+        self::assertTrue($conv['not_final']);
+        self::assertSame(6.0, $conv['recorded']);
+        self::assertSame(8.0, $conv['value'], 'about 9.4 expected, no more than one per click of the 8');
+        self::assertSame(0, $answer['late_sales']['measured_sales']);
+        self::assertSame('days', $answer['late_sales']['fallback_curve']);
+        self::assertStringContainsString('not final', $answer['text']);
+
+        $controller = new ReportsController(self::$db, self::USER);
+        $long = $controller->clientReport(['period' => 'lastmonth'], self::NOW + 60 * 86400);
+        self::assertNull($long['late_sales'], 'both windows are past the horizon: no late-sales read at all');
+        self::assertTrue($long['data']['late_sales']['complete']);
     }
 
     public function testAnUnknownParameterIsRefusedByName(): void

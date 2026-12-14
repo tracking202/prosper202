@@ -249,6 +249,22 @@ type splitAgg struct {
 
 func perDay(v float64, s splitSpan) float64 { return v / s.days() }
 
+// splitLateSalesDays is how recent a side's end must be for its sales to be
+// still arriving: Prosper202 counts a sale on its click's day, and
+// `report late-sales` looks 30 days past a click by default.
+const splitLateSalesDays = 30
+
+// splitLateSalesNote says why conversions and revenue on a recent side read
+// low. A count, not a guess: the account's delay is not read here.
+const splitLateSalesNote = "Sales are counted on the click's day, so a side ending in the last 30 days may still be collecting sales: " +
+	"its conversions and revenue read low until they arrive. Compare clicks, or read each day's expected final count with `p202 report late-sales`."
+
+// salesStillComing reports whether a side ends recently enough that sales
+// on its clicks may still be arriving.
+func salesStillComing(s splitSpan, now time.Time) bool {
+	return s.to > now.Unix()-splitLateSalesDays*86400
+}
+
 // runAnalyticsSplit fetches the breakdown for both sides, every page, and
 // renders one row per dimension value.
 func runAnalyticsSplit(cmd *cobra.Command, c *api.Client, groupBy string, plan *splitPlan) error {
@@ -300,6 +316,7 @@ func runAnalyticsSplit(cmd *cobra.Command, c *api.Client, groupBy string, plan *
 		rows = append(rows, splitRow(a, plan))
 	}
 
+	now := reportNow()
 	meta := map[string]interface{}{
 		"group_by":     groupBy,
 		"split_at":     plan.at,
@@ -309,20 +326,23 @@ func runAnalyticsSplit(cmd *cobra.Command, c *api.Client, groupBy string, plan *
 			"time_from": plan.window.from,
 			"time_to":   plan.window.to,
 		},
-		"before":   splitSideMeta(plan.before, totals[0], len(sides[0].rows)),
-		"after":    splitSideMeta(plan.after, totals[1], len(sides[1].rows)),
+		"before":   splitSideMeta(plan.before, totals[0], len(sides[0].rows), now),
+		"after":    splitSideMeta(plan.after, totals[1], len(sides[1].rows), now),
 		"sort":     plan.sortField(),
 		"sort_by":  "absolute value",
 		"sort_dir": plan.sortDir,
 		"rows":     len(aggs),
 		"returned": len(rows),
 	}
+	if salesStillComing(plan.after, now) {
+		meta["note"] = splitLateSalesNote
+	}
 	payload, err := json.Marshal(map[string]interface{}{"data": rows, "meta": meta})
 	if err != nil {
 		return fmt.Errorf("encoding the comparison: %w", err)
 	}
 	if !jsonOutput {
-		printSplitSummary(os.Stderr, plan, totals, len(aggs), len(rows))
+		printSplitSummary(os.Stderr, plan, totals, len(aggs), len(rows), now)
 	}
 	renderWithColumns(payload, splitTableColumns(), splitAllColumns())
 	return nil
@@ -423,15 +443,16 @@ func pctChange(before, after float64) interface{} {
 	return roundTo((after-before)/before*100, 2)
 }
 
-func splitSideMeta(s splitSpan, totals [3]float64, rows int) map[string]interface{} {
+func splitSideMeta(s splitSpan, totals [3]float64, rows int, now time.Time) map[string]interface{} {
 	m := map[string]interface{}{
-		"time_from":     s.from,
-		"time_to":       s.to,
-		"time_from_utc": utcStamp(s.from),
-		"time_to_utc":   utcStamp(s.to),
-		"seconds":       s.seconds(),
-		"days":          roundTo(s.days(), 4),
-		"rows":          rows,
+		"sales_still_coming": salesStillComing(s, now),
+		"time_from":          s.from,
+		"time_to":            s.to,
+		"time_from_utc":      utcStamp(s.from),
+		"time_to_utc":        utcStamp(s.to),
+		"seconds":            s.seconds(),
+		"days":               roundTo(s.days(), 4),
+		"rows":               rows,
 	}
 	for i, metric := range splitMetrics {
 		m[metric.name] = roundTo(totals[i], 4)
@@ -440,7 +461,7 @@ func splitSideMeta(s splitSpan, totals [3]float64, rows int) map[string]interfac
 	return m
 }
 
-func printSplitSummary(w io.Writer, plan *splitPlan, totals [2][3]float64, rows, shown int) {
+func printSplitSummary(w io.Writer, plan *splitPlan, totals [2][3]float64, rows, shown int, now time.Time) {
 	fmt.Fprintf(w, "Split at %s (%d); window: %s\n", utcStamp(plan.at), plan.at, plan.windowSource)
 	for i, side := range []struct {
 		name string
@@ -458,6 +479,9 @@ func printSplitSummary(w io.Writer, plan *splitPlan, totals [2][3]float64, rows,
 		fmt.Fprint(w, " The sides differ in length: compare the *_per_day columns, not the totals.")
 	}
 	fmt.Fprintln(w)
+	if salesStillComing(plan.after, now) {
+		fmt.Fprintln(w, splitLateSalesNote)
+	}
 }
 
 func splitAllColumns() []string {

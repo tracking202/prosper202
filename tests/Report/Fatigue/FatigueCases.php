@@ -170,6 +170,12 @@ final class FatigueCases
                 ),
                 'options' => [],
             ],
+            // Read by a click's value: exposures are clicks, events are sales, its rate pulled toward the account's.
+            ['data' => self::data(self::asSales($noisy), true, true), 'options' => ['events' => 'sales', 'target' => 25.0]],
+            [
+                'data' => $sales = self::data(self::asSales(self::withRevenue($mixed, 55.0)), true, true),
+                'options' => ['events' => 'sales', 'salesSettled' => $sales['last'] - 2],
+            ],
             // Hours read with an account's own weekly cycle and bar: both offsets in one fit.
             [
                 'data' => self::data(self::hours(new FatigueRandom(20261211), $wearing, 1, 20, 0.7), true, true),
@@ -194,6 +200,26 @@ final class FatigueCases
         foreach ($ads as $k => $ad) {
             foreach ($ad['days'] as $j => $r) {
                 $ads[$k]['days'][$j]['clicks'] = (int) round($r['clicks'] * exp($size * $cycle[$r['d'] % 7]));
+            }
+        }
+
+        return $ads;
+    }
+
+    /**
+     * The same ads read by a click's value: each day's events become its exposures and its sales its events.
+     *
+     * @param list<array{name: string, days: list<array<string, int|float>>}> $ads
+     * @return list<array{name: string, days: list<array<string, int|float>>}>
+     */
+    public static function asSales(array $ads): array
+    {
+        foreach ($ads as $i => $ad) {
+            foreach ($ad['days'] as $j => $r) {
+                $sales = (int) round($r['clicks'] * 0.08 + 0.5 * ($r['conv'] ?? 0));
+                $ads[$i]['days'][$j]['impr'] = $r['clicks'];
+                $ads[$i]['days'][$j]['clicks'] = $sales;
+                $ads[$i]['days'][$j]['conv'] = $sales;
             }
         }
 
