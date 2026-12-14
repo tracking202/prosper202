@@ -13627,7 +13627,11 @@ paths:
                               type: object
                               nullable: true
                               additionalProperties: true
-                              description: "SplitTestResult's analysis with settings.adaptive true and no sample_ratio, expected_visitors, split_share, z, p_value or p_value_holm; null when problems is not empty"
+                              description: >-
+                                Adaptive analysis with settings.adaptive true. The versions carry beta-binomial
+                                comparisons, and the plan uses measured traffic per contender. There is no sample
+                                ratio check, z-test or fixed-allocation sequential test. Null when there are problems
+                                or the comparison is unconfirmed.
                             problems: {type: array, items: {type: string}}
                       warnings:
                         type: array

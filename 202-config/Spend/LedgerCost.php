@@ -192,14 +192,22 @@ final class LedgerCost
      * The spend of [$from, $to] (inclusive) that no click carries, per day
      * of $timezone (Y-m-d => spend, days with none left out): the hours of
      * each ledger ad in $currency that no click of the account carried the
-     * ad in, matched as forReport() matches them. Pacing adds it to an
-     * unfiltered account's days, since it was spent.
+     * ad in, matched as forReport() matches them. An unallocated bucket is
+     * attributed to the local day its hour starts, once across adjacent
+     * windows. A partial bucket starting before $from belongs to the prior
+     * window. Pacing adds unallocated spend to an unfiltered account's days.
      *
      * @return array<string, float>
      */
     public static function unallocatedByDay(Connection $conn, int $userId, int $from, int $to, string $currency, string $timezone): array
     {
         [$lo, $hi] = self::hours($from, $to);
+        if ($lo < $from) {
+            $lo += 3600;
+        }
+        if ($lo > $hi) {
+            return [];
+        }
         $local = "DATE_FORMAT(" . LocalTime::datetimeSql('hour_start', $timezone) . ", '%Y-%m-%d')";
         $stmt = $conn->prepareRead("SELECT $local AS day, CAST(SUM(spend) AS DECIMAL(40,24)) AS spend FROM 202_spend_ledger"
             . ' WHERE user_id = ? AND currency = ? AND hour_start >= ? AND hour_start <= ? GROUP BY day');

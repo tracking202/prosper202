@@ -111,6 +111,8 @@ final class SplitTestFiguresAreMaskedTest extends TestCase
                         $key === 'conversion_rate' => 4,
                         str_starts_with((string) $key, 'chance'),
                         str_starts_with((string) $key, 'lift'),
+                        $key === 'observed_lift',
+                        $key === 'observed_lift_to_call',
                         str_starts_with((string) $key, 'sequential_lift') => 2,
                         default => null,
                     };

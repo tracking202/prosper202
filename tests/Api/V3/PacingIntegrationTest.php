@@ -10,6 +10,8 @@ use Prosper202\Conversion\Ledger\MatchMethod;
 use Prosper202\Conversion\MysqlConversionRepository;
 use Prosper202\Database\Connection;
 use Prosper202\Database\SchemaInstaller;
+use Prosper202\Report\Pacing\PaceEngine;
+use Prosper202\Spend\LedgerCost;
 
 /**
  * GET /reports/pacing on a real server (CLAUDE.md #9): the account's days are
@@ -525,6 +527,35 @@ final class PacingIntegrationTest extends TestCase
             self::assertStringContainsString('not in these figures', implode(' ', $search['notes']));
         } finally {
             self::q('DELETE FROM 202_spend_ledger WHERE user_id = ' . self::USER);
+        }
+    }
+
+    public function testFractionalTimeZoneKeepsUntiedLedgerSpendOnItsHourStartDay(): void
+    {
+        $zone = new \DateTimeZone('Asia/Kolkata');
+        $now = new \DateTimeImmutable('2026-12-10 22:00:00', $zone);
+        $firstDay = $now->setTime(0, 0)->modify('-' . PaceEngine::HISTORY_DAYS . ' days');
+        $bucket = intdiv($firstDay->getTimestamp(), 3600) * 3600;
+        $nextBucket = $bucket + 3600;
+        $user = self::USER;
+        self::q("UPDATE 202_users SET user_timezone = 'Asia/Kolkata' WHERE user_id = $user");
+        try {
+            foreach ([$bucket => 25, $nextBucket => 13] as $hour => $spend) {
+                self::q("INSERT INTO 202_spend_ledger SET user_id = $user, platform = 'openai_ads',"
+                    . " account_ref = 'adacct_pace', ad_ref = 'ad_unallocated_boundary', hour_start = $hour,"
+                    . " spend = $spend, currency = 'USD', created_at = 0, updated_at = 0");
+            }
+            $ledger = new Connection(self::$db);
+            $from = $firstDay->getTimestamp();
+            $past = LedgerCost::unallocatedByDay($ledger, $user, $bucket, $from - 1, 'USD', $zone->getName());
+            $next = LedgerCost::unallocatedByDay($ledger, $user, $from, $nextBucket, 'USD', $zone->getName());
+            self::assertSame([$firstDay->modify('-1 day')->format('Y-m-d') => 25.0], $past);
+            self::assertSame([$firstDay->format('Y-m-d') => 13.0], $next);
+            $answer = (new PacingController(self::$db, $user, null, $now->getTimestamp()))->pacing([])['data'];
+            self::assertTrue($answer['tracked']);
+        } finally {
+            self::q("DELETE FROM 202_spend_ledger WHERE user_id = $user");
+            self::q("UPDATE 202_users SET user_timezone = '" . self::ZONE . "' WHERE user_id = $user");
         }
     }
 

@@ -1,0 +1,2 @@
+-- Changed: Landing page personalization resolves a customer from a cust or customer_ref on the page URL, or from the account's customer c-param, only when the link also carries a valid cust_sig (HMAC-SHA256 of "<cust_type>:<cust>" with the identity linking key; a c-param value signs as custom). Links without it no longer personalize; p202 user identity-key get shows the key. A visitor recognized by an earlier click already linked to a customer is unchanged.
+app: Changed: Landing page personalization needs a signed customer id (cust_sig) on the link.

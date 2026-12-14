@@ -538,10 +538,10 @@ final class MaxxControllerTest extends TestCase
         }
         $data = MaxxController::resultsOf(self::EXP, self::experimentConfig()['experiment'], self::settledStatsOf($rows, 1, '2026-11-01T00:00:00Z', '2026-12-09'), self::SETTINGS, 180, $now);
         $plan = $data['sections'][0]['analysis']['plan'];
-        self::assertGreaterThan(0, $plan['more_visitors']);
-        // The visitors still to come arrive at each variant's recent traffic.
+        $need = $plan['visitors_needed_per_version'];
+        self::assertGreaterThan(2700, $need);
+        self::assertSame((int) max(ceil(($need - 900) / 100), ceil(($need - 2700) / 300)), $plan['more_days']);
         self::assertSame(400.0, $plan['visitors_per_day']);
-        self::assertSame((int) ceil($plan['more_visitors'] / 400), $plan['more_days']);
         // Only the nine settled days count toward the runtime.
         self::assertSame(9.0, $plan['days_run']);
     }
@@ -567,6 +567,7 @@ final class MaxxControllerTest extends TestCase
         $plan = MaxxController::resultsOf(self::EXP, self::experimentConfig()['experiment'], self::settledStatsOf($stopped, 1, '2026-11-01T00:00:00Z', '2026-12-09'), self::SETTINGS, 180, $now)['sections'][0]['analysis']['plan'];
         self::assertNull($plan['visitors_per_day']);
         self::assertNull($plan['more_days']);
+        self::assertNull($plan['more_days_to_call']);
     }
 
     public function testResultsWithoutChangeMetadataShowDescriptiveCountsAndWarn(): void

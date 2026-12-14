@@ -452,43 +452,44 @@ final class SplitTestAnalysisTest extends TestCase
         $versions = [
             ['name' => 'A', 'visitors' => 2000, 'conversions' => 100],
             ['name' => 'B', 'visitors' => 2400, 'conversions' => 134],
-            ['name' => 'C', 'visitors' => 3000, 'conversions' => 30],
+            ['name' => 'C', 'visitors' => 300, 'conversions' => 3],
         ];
         $fast = SplitTestAnalysis::analyze($versions, ['adaptive' => true, 'visitors_per_day_each' => [200, 240, 5]]);
-        $plan = $fast['plan'];
-        self::assertGreaterThan(0, $plan['more_visitors']);
-        // The visitors still to come arrive at the versions' traffic together.
-        self::assertSame(445.0, $plan['visitors_per_day']);
-        self::assertSame((int) ceil($plan['more_visitors'] / 445), $plan['more_days']);
-        // C has no chance of being best, so its traffic decides nothing.
+        $need = $fast['plan']['visitors_needed_per_version'];
+        self::assertGreaterThan(2400, $need);
+        // C has no chance of being best, so its trickle of traffic decides nothing.
         self::assertLessThan(0.01, $fast['versions'][2]['chance_best']);
-        foreach ([0, 500] as $rateC) {
-            $other = SplitTestAnalysis::analyze($versions, ['adaptive' => true, 'visitors_per_day_each' => [200, 240, $rateC]]);
-            self::assertSame($plan['more_days'], $other['plan']['more_days'], "C at $rateC a day");
+        self::assertSame((int) max(ceil(($need - 2000) / 200), ceil(($need - 2400) / 240)), $fast['plan']['more_days']);
+        self::assertSame(($need - 2000) + ($need - 2400), $fast['plan']['more_visitors']);
+        // The test's traffic is the versions' together.
+        self::assertSame(445.0, $fast['plan']['visitors_per_day']);
+        foreach ([0, 500] as $nonContenderRate) {
+            $other = SplitTestAnalysis::analyze($versions, [
+                'adaptive' => true, 'visitors_per_day_each' => [200, 240, $nonContenderRate],
+            ]);
+            self::assertSame($fast['plan']['more_days'], $other['plan']['more_days']);
         }
 
         $slowControl = SplitTestAnalysis::analyze($versions, ['adaptive' => true, 'visitors_per_day_each' => [20, 240, 5]]);
-        self::assertGreaterThan($plan['more_days'], $slowControl['plan']['more_days']);
+        self::assertSame((int) ceil(($need - 2000) / 20), $slowControl['plan']['more_days']);
 
         // A control that has fallen behind still counts: every lift is read against it.
-        $behindVersions = [
+        $behind = SplitTestAnalysis::analyze([
             ['name' => 'A', 'visitors' => 600, 'conversions' => 12],
             ['name' => 'B', 'visitors' => 5000, 'conversions' => 250],
             ['name' => 'C', 'visitors' => 5000, 'conversions' => 255],
-        ];
-        $behind = SplitTestAnalysis::analyze($behindVersions, ['adaptive' => true, 'visitors_per_day_each' => [2, 300, 300]]);
-        $fed = SplitTestAnalysis::analyze($behindVersions, ['adaptive' => true, 'visitors_per_day_each' => [200, 300, 300]]);
-        self::assertLessThan(0.05, $behind['versions'][0]['chance_best']);
-        self::assertGreaterThan($fed['plan']['more_days'] * 10, $behind['plan']['more_days']);
+        ], ['adaptive' => true, 'visitors_per_day_each' => [2, 300, 300]]);
+        self::assertLessThan(0.01, $behind['versions'][0]['chance_best']);
+        self::assertGreaterThan(600, $behind['plan']['visitors_needed_per_version']);
+        self::assertSame((int) ceil(($behind['plan']['visitors_needed_per_version'] - 600) / 2), $behind['plan']['more_days']);
 
         $stalled = SplitTestAnalysis::analyze($versions, ['adaptive' => true, 'visitors_per_day_each' => [0, 240, 5]]);
-        self::assertNull($stalled['plan']['more_visitors']);
         self::assertNull($stalled['plan']['more_days']);
-        // Without each version's traffic now, the split so far gives no days left.
-        self::assertNull(SplitTestAnalysis::analyze($versions, ['adaptive' => true, 'days' => 10])['plan']['more_days']);
+        $withoutCurrentRates = SplitTestAnalysis::analyze($versions, ['adaptive' => true, 'days' => 10]);
+        self::assertNull($withoutCurrentRates['plan']['more_days']);
     }
 
-    public function testAnAdaptivePlanWaitsForTheVisitorsAtTheTrafficEachVersionGetsNow(): void
+    public function testAnAdaptiveCallWaitsForTheVisitorsAtTheTrafficEachVersionGetsNow(): void
     {
         $versions = [
             ['name' => 'A', 'visitors' => 3000, 'conversions' => 90],
@@ -497,13 +498,14 @@ final class SplitTestAnalysisTest extends TestCase
         $even = SplitTestAnalysis::analyze($versions, ['adaptive' => true, 'days' => 14, 'visitors_per_day_each' => [200, 200]]);
         $tilted = SplitTestAnalysis::analyze($versions, ['adaptive' => true, 'days' => 14, 'visitors_per_day_each' => [20, 380]]);
         self::assertSame('running', $even['verdict']['kind']);
+        self::assertContains('sample_size', $even['verdict']['held_by']);
         // The same 400 a day, but the control's side now fills at a twentieth of it.
-        self::assertGreaterThan($even['plan']['more_visitors'], $tilted['plan']['more_visitors']);
-        self::assertSame((int) ceil($tilted['plan']['more_visitors'] / 400), $tilted['plan']['more_days']);
+        self::assertGreaterThan($even['plan']['more_visitors_to_call'], $tilted['plan']['more_visitors_to_call']);
+        self::assertSame((int) ceil($tilted['plan']['more_visitors_to_call'] / 400), $tilted['plan']['more_days_to_call']);
         // A side that gets no traffic now confirms nothing.
         $starved = SplitTestAnalysis::analyze($versions, ['adaptive' => true, 'days' => 14, 'visitors_per_day_each' => [0, 400]]);
-        self::assertNull($starved['plan']['more_visitors']);
-        self::assertNull($starved['plan']['more_days']);
+        self::assertNull($starved['plan']['more_visitors_to_call']);
+        self::assertNull($starved['plan']['more_days_to_call']);
     }
 
     public function testAnAdaptiveAnalysisMaskedGainsNoFiguresItDidNotHave(): void
