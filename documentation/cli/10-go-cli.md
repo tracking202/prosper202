@@ -572,8 +572,10 @@ p202 conversion undo-upload 7
   those hours (its cron job).
 - **`click delete`** deletes clicks of the account with every visit, their
   conversions (the rows stay, marked deleted, as `delete-subids` leaves them;
-  a customer's revenue from them is voided, their postbacks cancelled or
-  retracted) and the goal outcomes of the click and its PurLink subjects.
+  a customer's revenue from them is voided, and their postbacks are
+  cancelled or registered for retraction) and the goal outcomes of the
+  click and its PurLink subjects. Retraction delivery requires a
+  configured correction URL.
   Name them by id (one, or `--ids`, at most 500), or by a window (`--period`,
   or `--time-from` and `--time-to`) and at least one of `click list`'s
   filters; a click is selected when any of its visits matches, and the whole

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -211,6 +212,20 @@ func clickDeletePreviewIDs(check clickDeleteAnswer) ([]string, error) {
 	return ids, nil
 }
 
+func clickDeleteMatchesExplicitIDs(requested []int64, listed []string) bool {
+	if len(requested) != len(listed) {
+		return false
+	}
+	ids := slices.Clone(requested)
+	slices.Sort(ids)
+	for i, id := range ids {
+		if strconv.FormatInt(id, 10) != listed[i] {
+			return false
+		}
+	}
+	return true
+}
+
 // clickDeleteWhat says what a check counted, in words.
 func clickDeleteWhat(t *clickDeleteTotals) string {
 	s := fmt.Sprintf("%d click(s) (%d visit(s)) with %d conversion(s) and %d goal outcome(s)",
@@ -219,7 +234,7 @@ func clickDeleteWhat(t *clickDeleteTotals) string {
 		s += fmt.Sprintf("; %d customer revenue event(s) are voided", t.RevenueEventsVoided)
 	}
 	if t.PostbacksMayHaveBeenSent > 0 {
-		s += fmt.Sprintf("; %d postback(s) that may have reached their destination are retracted there", t.PostbacksMayHaveBeenSent)
+		s += fmt.Sprintf("; %d postback(s) that may have reached their destination get a retraction record. Delivery requires a configured correction URL", t.PostbacksMayHaveBeenSent)
 	}
 	if t.PostbacksUnsentCancelled > 0 {
 		s += fmt.Sprintf("; %d postback(s) not yet sent are cancelled", t.PostbacksUnsentCancelled)
@@ -254,9 +269,19 @@ func runClickDelete(cmd *cobra.Command, args []string) error {
 	if !check.Data.DryRun {
 		return updateMalformed("checking the clicks", errors.New("the response is not a dry run"))
 	}
+	mode := "click_ids"
+	if byFilter {
+		mode = "filter"
+	}
+	if check.Data.Mode != mode {
+		return updateMalformed("checking the clicks", errors.New("the preview used a different selection mode"))
+	}
 	originalIDs, err := clickDeletePreviewIDs(check)
 	if err != nil {
 		return err
+	}
+	if !byFilter && !clickDeleteMatchesExplicitIDs(body["click_ids"].([]int64), originalIDs) {
+		return updateMalformed("checking the clicks", errors.New("the preview lists different click IDs from those requested"))
 	}
 	totals := check.Data.WouldDelete
 	if dryRun {
@@ -310,10 +335,17 @@ func runClickDelete(cmd *cobra.Command, args []string) error {
 		err := updateMalformed("deleting the clicks", errors.New("the server returned a preview instead of the deletion result"))
 		return withHint(err, "%s", clickDeleteRecoveryHint(profile, originalIDs))
 	}
+	d := done.Data.Deleted
+	matching := *check.Data.Matching
+	if done.Data.Mode != mode || *done.Data.Matching != matching || d.AlreadyGone < 0 || d.AlreadyGone > matching ||
+		*d.ClicksDeleted != matching-d.AlreadyGone ||
+		(byFilter && (done.Data.ThroughClickID == nil || *done.Data.ThroughClickID != *check.Data.ThroughClickID)) {
+		err := updateMalformed("deleting the clicks", errors.New("the deletion result does not match the original preview"))
+		return withHint(err, "%s", clickDeleteRecoveryHint(profile, originalIDs))
+	}
 	if err := renderClickDelete(data, done); err != nil {
 		return err
 	}
-	d := done.Data.Deleted
 	gone := ""
 	if d.AlreadyGone > 0 {
 		gone = fmt.Sprintf(" %d were already gone.", d.AlreadyGone)
@@ -376,7 +408,8 @@ func newClickDeleteCmd() *cobra.Command {
 			"approved earlier, use --ids and the profile you used for the preview. A filter\n" +
 			"invocation makes a fresh selection.\n\n" +
 			"Conversion rows stay, marked deleted, as `conversion delete-subids` leaves them; a\n" +
-			"customer's revenue from them is voided and postbacks they sent are retracted. A click\n" +
+			"customer's revenue from them is voided. Sent postbacks get a retraction record.\n" +
+			"Delivery requires a configured correction URL. A click\n" +
 			"an app install is attributed to is refused. It cannot be undone.\n\n" +
 			"Needs a role that may delete subids, and a key with conversions:write. Cannot be staged.",
 		Example: "  p202 click delete --ids 940001,940002 --dry-run\n" +

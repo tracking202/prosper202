@@ -33,6 +33,10 @@ func clickDeleteResponder(write func() (int, string)) func(updateRequest) (int, 
 
 var clickDeleteFilterArgs = []string{"click", "delete", "--period", "today", "--ip", "203.0.113.9", "--aff-campaign-id", "12"}
 
+func explicitClickDeleteAnswer(answer string) string {
+	return strings.NewReplacer(`"mode":"filter"`, `"mode":"click_ids"`, `"through_click_id":940007,`, "").Replace(answer)
+}
+
 func TestClickDeleteByFilterListsThenDeletesWhatTheListCounted(t *testing.T) {
 	seen := updateServer(t, clickDeleteResponder(func() (int, string) { return 200, clickDeleteDoneAnswer }))
 
@@ -73,11 +77,11 @@ func TestClickDeleteByFilterListsThenDeletesWhatTheListCounted(t *testing.T) {
 func TestClickDeleteByIdsSendsTheIdsAndNoCount(t *testing.T) {
 	seen := updateServer(t, func(r updateRequest) (int, string) {
 		if r.dryRun() {
-			return 200, strings.Replace(strings.Replace(clickDeleteCheck, `"mode":"filter"`, `"mode":"click_ids"`, 1), `"through_click_id":940007,`, ``, 1)
+			return 200, explicitClickDeleteAnswer(clickDeleteCheck)
 		}
-		return 200, strings.Replace(clickDeleteDoneAnswer, `"through_click_id":940007,`, ``, 1)
+		return 200, explicitClickDeleteAnswer(clickDeleteDoneAnswer)
 	})
-	if _, stderr, err := executeCommand("click", "delete", "--ids", "940003, 940007", "--force", "--json"); err != nil {
+	if _, stderr, err := executeCommand("click", "delete", "--ids", "940007, 940003", "--force", "--json"); err != nil {
 		t.Fatalf("click delete --ids: %v\n%s", err, stderr)
 	}
 	if len(*seen) != 2 {
@@ -85,8 +89,8 @@ func TestClickDeleteByIdsSendsTheIdsAndNoCount(t *testing.T) {
 	}
 	for _, r := range *seen {
 		ids, _ := r.Body["click_ids"].([]interface{})
-		if len(ids) != 2 || ids[0] != float64(940003) || ids[1] != float64(940007) {
-			t.Errorf("body = %v, want click_ids [940003, 940007] as numbers", r.Body)
+		if len(ids) != 2 || ids[0] != float64(940007) || ids[1] != float64(940003) {
+			t.Errorf("body = %v, want click_ids [940007, 940003] as numbers", r.Body)
 		}
 		for _, k := range []string{"filter", "expect_clicks", "through_click_id", "selection_hash"} {
 			if _, ok := r.Body[k]; ok {
@@ -218,9 +222,12 @@ func TestClickDeleteThatStoppedPartWaySaysWhatToDoNext(t *testing.T) {
 }
 
 func TestClickDeleteByIdsPartialFailureAvoidsResendingTheWholeBatch(t *testing.T) {
-	seen := updateServer(t, clickDeleteResponder(func() (int, string) {
+	seen := updateServer(t, func(r updateRequest) (int, string) {
+		if r.dryRun() {
+			return 200, explicitClickDeleteAnswer(clickDeleteCheck)
+		}
 		return 500, `{"error":true,"status":500,"code":"write_committed","message":"Deleting stopped at click 940007; one click was deleted.","details":{"clicks_deleted":1,"remaining_click_ids":["940007"]}}`
-	}))
+	})
 	_, _, err := executeCommand("click", "delete", "--ids", "940003,940007", "--force")
 	if err == nil || !strings.Contains(hintFor(err), "--ids 940007 --dry-run") {
 		t.Fatalf("error = %v, want a failure with guidance to preview the remainder", err)
@@ -266,6 +273,41 @@ func TestClickDeleteRefusesAnExecutionReplyThatRepeatsThePreview(t *testing.T) {
 	}
 	if len(*seen) != 2 {
 		t.Fatalf("requests = %+v, want a preview and one execution attempt", *seen)
+	}
+}
+
+func TestClickDeleteRejectsASubstitutedExplicitPreview(t *testing.T) {
+	seen := updateServer(t, func(r updateRequest) (int, string) {
+		return 200, explicitClickDeleteAnswer(clickDeleteCheck)
+	})
+	_, _, err := executeCommand("click", "delete", "--ids", "940003,940008", "--force")
+	if err == nil || exitCodeForError(err) != ExitServer || !strings.Contains(err.Error(), "different click IDs") {
+		t.Fatalf("error = %v, want an explicit preview mismatch", err)
+	}
+	if len(*seen) != 1 || !(*seen)[0].dryRun() {
+		t.Fatalf("requests = %+v, want only the preview", *seen)
+	}
+}
+
+func TestClickDeleteRejectsInconsistentCompletion(t *testing.T) {
+	for _, change := range [][2]string{
+		{`"mode":"filter"`, `"mode":"click_ids"`},
+		{`"matching":2`, `"matching":3`},
+		{`"clicks_deleted":2`, `"clicks_deleted":1`},
+		{`"through_click_id":940007`, `"through_click_id":940008`},
+	} {
+		t.Run(change[0], func(t *testing.T) {
+			seen := updateServer(t, clickDeleteResponder(func() (int, string) {
+				return 200, strings.Replace(clickDeleteDoneAnswer, change[0], change[1], 1)
+			}))
+			_, _, err := executeCommand(append(clickDeleteFilterArgs, "--force")...)
+			if err == nil || exitCodeForError(err) != ExitServer || !strings.Contains(hintFor(err), "original IDs still exist (940003,940007)") {
+				t.Fatalf("error = %v, want an inconsistent execution with recovery", err)
+			}
+			if len(*seen) != 2 {
+				t.Fatalf("requests = %+v, want no automatic retry", *seen)
+			}
+		})
 	}
 }
 

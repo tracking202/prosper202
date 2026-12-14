@@ -255,8 +255,10 @@ latest visit), and the totals: `clicks`, `visits`, `conversions`,
 `revenue_events_voided`, `goal_outcomes` (`goal_outcomes_live` of them
 current), `goal_events`, `goal_progress`, `goal_subjects`,
 `purlink_goal_subjects`, the postbacks a delete cancels
-(`postbacks_unsent_cancelled`) or retracts (`postbacks_may_have_been_sent`),
-and `rows`, per click table. By filter it also answers the `matching` count,
+(`postbacks_unsent_cancelled`) or registers for retraction
+(`postbacks_may_have_been_sent`). Delivery requires a correction URL
+configured for the destination. The preview also includes
+`rows`, counted per click table. By filter it answers the `matching` count,
 `through_click_id` (the highest click ID or 0 for none), and a
 `selection_hash` for the exact list.
 

@@ -305,6 +305,18 @@ final class ClickDeletionIntegrationTest extends TestCase
         self::assertSame(1, self::n("SELECT COUNT(*) FROM 202_notification_pending WHERE pixel_id = 122 AND kind = 'reached' AND status = 'cancelled'"));
     }
 
+    public function testPreviewUsesTheCurrentRouteForVisitsInTheSameSecond(): void
+    {
+        self::click(100, 7);
+        self::fixture('INSERT INTO 202_clicks SET click_id = 100, user_id = 1, aff_campaign_id = 8,'
+            . ' click_payout = 10, click_cpc = 0, click_time = ' . self::T . ', rotator_id = 20, rule_id = 21');
+        self::fixture('INSERT INTO 202_clicks_rotator SET click_id = 100, rotator_id = 20, rule_redirect_id = 21');
+
+        $preview = self::deletion()->preview(1, [100]);
+        self::assertSame(8, $preview['clicks'][0]['aff_campaign_id']);
+        self::assertSame(2, $preview['clicks'][0]['visits']);
+    }
+
     public function testAnotherAccountsClickIsNeverDeletedAndAClickWithAnInstallIsRefusedWhole(): void
     {
         self::click(200, 9, 2);

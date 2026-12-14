@@ -193,8 +193,9 @@ final class ClickDeletion
         // Every visit's row: the preview shows each click as it is now (its
         // latest visit's campaign and time) and how many visits go with it.
         $stmt = $this->conn->prepareWrite(
-            'SELECT click_id, click_time, click_lead, aff_campaign_id FROM 202_clicks WHERE user_id = ? AND click_id ' . $in
-            . ' ORDER BY click_id, click_time'
+            'SELECT c.click_id, c.click_time, c.click_lead, c.aff_campaign_id FROM 202_clicks AS c'
+            . ' LEFT JOIN 202_clicks_rotator AS r ON r.click_id = c.click_id WHERE c.user_id = ? AND c.click_id ' . $in
+            . ' ' . LatestVisit::orderBy('c', 'r')
         );
         $this->conn->bind($stmt, 'i' . $idTypes, [$userId, ...$ids]);
         foreach ($this->conn->fetchAll($stmt) as $row) {
@@ -202,16 +203,17 @@ final class ClickDeletion
             if ((int) $row['click_lead'] === 1) {
                 $leadIds[$clickId] = $clickId;
             }
-            $visits = ($clicks[$clickId]['visits'] ?? 0) + 1;
-            $clicks[$clickId] = [
+            $clicks[$clickId] ??= [
                 'click_id' => $clickId,
                 'aff_campaign_id' => (int) $row['aff_campaign_id'],
                 'click_time' => (int) $row['click_time'],
-                'click_lead' => max((int) $row['click_lead'], $clicks[$clickId]['click_lead'] ?? 0),
-                'visits' => $visits,
+                'click_lead' => 0,
+                'visits' => 0,
                 'conversions' => 0,
                 'goal_outcomes' => 0,
             ];
+            $clicks[$clickId]['click_lead'] = max((int) $row['click_lead'], $clicks[$clickId]['click_lead']);
+            $clicks[$clickId]['visits']++;
         }
 
         // Live conversions, and those whose revenue event a delete voids
@@ -275,6 +277,7 @@ final class ClickDeletion
         }
         $totals['clicks'] = count($clicks);
         $totals['visits'] = $rows['202_clicks'];
+        ksort($clicks, SORT_NUMERIC);
 
         return ['clicks' => array_values($clicks), 'totals' => $totals, 'rows' => $rows, 'kept' => self::KEPT];
     }
