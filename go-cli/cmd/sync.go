@@ -411,6 +411,44 @@ func prepareBoundSync(entity string, sources, targets []map[string]interface{}, 
 	return index, nil
 }
 
+// otherBoundOwner names a source other than sourceID that targetID is, or is
+// now being, mapped to, or "" when targetID is free for sourceID.
+func otherBoundOwner(entity, sourceID, targetID string, manifest *syncstate.Manifest, idMap *syncdata.IDMapping) string {
+	if entry, ok := manifest.GetMapping(entity, sourceID); ok && entry.TargetID != targetID {
+		return sourceID + " (mapped to " + entry.TargetID + ")"
+	}
+	if current, ok := idMap.Get(entity, sourceID); ok && current != targetID {
+		return sourceID + " (mapped to " + current + ")"
+	}
+	for id, entry := range manifest.Mappings[entity] {
+		if entry.TargetID == targetID && id != sourceID {
+			return id
+		}
+	}
+	for id, current := range idMap.All()[entity] {
+		if current == targetID && id != sourceID {
+			return id
+		}
+	}
+	return ""
+}
+
+// A parent resolved by name must be the one this source's parent is mapped to.
+func verifyBoundReferences(entity string, sourceRow, payload map[string]interface{}, manifest *syncstate.Manifest, idMap *syncdata.IDMapping) error {
+	for fkField, refEntity := range syncFKDependencies[entity] {
+		rawSourceID := scalarString(sourceRow[fkField])
+		if rawSourceID == "" || rawSourceID == "0" {
+			continue
+		}
+		targetID := scalarString(payload[fkField])
+		if owner := otherBoundOwner(refEntity, rawSourceID, targetID, manifest, idMap); owner != "" {
+			return validationError("%s %s would point at destination %s[%s], which is mapped to source %s, not %s", entity, fkField, refEntity, targetID, owner, rawSourceID).
+				WithHint("Run `p202 re-sync --force-update` so the mapped parent is restored first; nothing was written for this record.")
+		}
+	}
+	return nil
+}
+
 func runSyncProfiles(entities []string, sourceClient, targetClient *api.Client, opts syncOptions, manifest *syncstate.Manifest) (*syncRunOutput, error) {
 	sourceData, err := fetchPortableEntityData(sourceClient)
 	if err != nil {
@@ -422,6 +460,17 @@ func runSyncProfiles(entities []string, sourceClient, targetClient *api.Client, 
 			if (entity == "rotators" || entity == "trackers") && len(sourceData[entity]) > 0 {
 				return nil, validationError("task-bound sync cannot copy %s completely", entity).
 					WithHint("Select a supported entity. Direct sync cannot preserve all redirector rules or public tracker identifiers.")
+			}
+			if entity != "campaigns" {
+				continue
+			}
+			for _, row := range sourceData[entity] {
+				for _, field := range []string{"app_registration_id", "attribution_model_id"} {
+					if v := scalarString(row[field]); v != "" && v != "0" {
+						return nil, validationError("task-bound sync cannot copy campaign %s's %s", firstStringFromRow(row, syncEntityIDFields[entity]...), field).
+							WithHint("Unlink the app registration and attribution model on the source campaign, or copy that campaign by hand: their IDs name different records on another install.")
+					}
+				}
 			}
 		}
 	}
@@ -449,7 +498,7 @@ func runSyncProfiles(entities []string, sourceClient, targetClient *api.Client, 
 		})
 
 		var targetByID map[string]int
-		if bound && opts.Incremental && opts.ForceUpdate && manifest != nil {
+		if bound && opts.Incremental && manifest != nil {
 			targetByID, err = prepareBoundSync(currentEntity, sourceRows, targetData[currentEntity], sourceLookups, targetLookups, manifest)
 			if err != nil {
 				return nil, err
@@ -480,7 +529,7 @@ func runSyncProfiles(entities []string, sourceClient, targetClient *api.Client, 
 			}
 
 			targetRow, exists := targetIndex[key]
-			legacyMapped := false
+			legacyMapped, boundMapped := false, false
 			if opts.Incremental && manifest != nil && sourceID != "" {
 				if entry, mapped := manifest.GetMapping(currentEntity, sourceID); mapped {
 					sourceUnchanged := entry.SourceHash != "" && entry.SourceHash == sourceHash
@@ -498,7 +547,7 @@ func runSyncProfiles(entities []string, sourceClient, targetClient *api.Client, 
 					} else {
 						// The source hash does not capture changes to the mapped destination.
 						targetRow = targetData[currentEntity][targetByID[entry.TargetID]]
-						exists = true
+						exists, boundMapped = true, true
 					}
 				}
 			}
@@ -509,8 +558,20 @@ func runSyncProfiles(entities []string, sourceClient, targetClient *api.Client, 
 				}
 				continue
 			}
+			if bound && manifest != nil {
+				if err := verifyBoundReferences(currentEntity, sourceRow, payload, manifest, idMap); err != nil {
+					return nil, err
+				}
+			}
 
 			if exists {
+				if bound && manifest != nil && !boundMapped {
+					targetID := firstStringFromRow(targetRow, syncEntityIDFields[currentEntity]...)
+					if owner := otherBoundOwner(currentEntity, sourceID, targetID, manifest, idMap); owner != "" {
+						return nil, validationError("destination %s[%s] named %q is mapped to source %s, not %s", currentEntity, targetID, key, owner, sourceID).
+							WithHint("Run `p202 re-sync --force-update` to restore the mapped record's name first; nothing was written for this record.")
+					}
+				}
 				if !legacyMapped && comparableEqual(sourceComparable, normalizeComparableRecord(currentEntity, targetRow, targetLookups)) {
 					result.Skipped++
 					recordEntityMapping(currentEntity, sourceRow, targetRow, idMap)
@@ -579,7 +640,27 @@ func runSyncProfiles(entities []string, sourceClient, targetClient *api.Client, 
 				continue
 			}
 
+			if bound && manifest != nil && sourceID != "" {
+				if entry, mapped := manifest.GetMapping(currentEntity, sourceID); mapped {
+					for _, row := range targetData[currentEntity] {
+						if firstStringFromRow(row, syncEntityIDFields[currentEntity]...) == entry.TargetID {
+							return nil, validationError("source %s[%s] is mapped to destination %s, which now has another name", currentEntity, key, entry.TargetID).
+								WithHint("Run `p202 re-sync --force-update` to restore the mapped record instead of creating a second one; nothing was written for this record.")
+						}
+					}
+				}
+			}
 			if opts.DryRun {
+				if targetByID != nil {
+					// Let dependents in the preview resolve a parent it would create.
+					planned := cloneMap(payload)
+					plannedID := "planned:" + currentEntity + ":" + sourceID
+					planned[syncEntityIDFields[currentEntity][0]] = plannedID
+					targetData[currentEntity] = append(targetData[currentEntity], planned)
+					targetLookups = buildEntityLookups(targetData)
+					targetIndex[key] = planned
+					recordEntityMappingByID(currentEntity, sourceRow, plannedID, idMap)
+				}
 				result.Synced++
 				continue
 			}

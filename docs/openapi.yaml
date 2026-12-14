@@ -24548,8 +24548,8 @@ components:
             - nothing_to_update
             - version_conflict
             - already_exists
-            - task_target_mismatch
             - name_taken
+            - task_target_mismatch
             - idempotency_key_reused
             - idempotency_in_flight
             - idempotency_indeterminate
