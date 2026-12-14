@@ -235,6 +235,9 @@ final class AccountScopedWriteTest extends TestCase
         '202-config/Click/ClickRetention.php' => [
             'table built at runtime | {{$table}} | DELETE FROM {{$table}} WHERE click_id IN ( {$in} )' => self::R_RETENTION,
         ],
+        '202-config/Click/RequestFlagsRetention.php' => [
+            'owned through its parent | 202_click_request_flags | recorded_at < ?' => self::R_RETENTION,
+        ],
         '202-config/Click/Filter/RepeatVisitCleanup.php' => [
             'no user_id tie | 202_last_ips | l.time < {$day} AND ( s.user_id IS NULL OR s.repeat_visits = 0 OR s.repeat_window <= 86400 OR l.time < {$now} - s.repeat_window )' => self::R_RETENTION,
         ],
@@ -441,7 +444,7 @@ final class AccountScopedWriteTest extends TestCase
         ],
     ];
 
-    private const REVIEWED_CEILING = 135;
+    private const REVIEWED_CEILING = 136;
 
     private const STATEMENT_ENDS = ['ORDER', 'LIMIT'];
 
