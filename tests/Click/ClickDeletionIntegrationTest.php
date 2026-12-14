@@ -10,8 +10,10 @@ use Api\V3\Exception\ValidationException;
 use Api\V3\Exception\WriteCommittedException;
 use PHPUnit\Framework\TestCase;
 use Prosper202\Click\ClickDeletion;
+use Prosper202\Click\ClickDeletionConflict;
 use Prosper202\Click\ClickDeletionRefused;
 use Prosper202\Click\ClickRetention;
+use Prosper202\Click\LatestVisit;
 use Prosper202\Conversion\Ledger\MatchMethod;
 use Prosper202\Conversion\MysqlConversionRepository;
 use Prosper202\Database\Connection;
@@ -314,6 +316,144 @@ final class ClickDeletionIntegrationTest extends TestCase
         foreach ([100, 101, 102] as $clickId) {
             self::assertNotSame([], self::rowsOf($clickId));
         }
+    }
+
+    public function testExplicitIdsRefuseAHugeDecimalWithoutClippingIt(): void
+    {
+        self::click(100, 7);
+        $api = new ClicksController(self::$db, 1);
+        $preview = $api->delete(['click_ids' => ['100']], true)['data'];
+        self::assertSame([100], array_column($preview['clicks'], 'click_id'));
+        try {
+            $api->delete(['click_ids' => [str_repeat('9', strlen((string) PHP_INT_MAX))]], true);
+            self::fail('an out-of-range ID was accepted');
+        } catch (ValidationException $e) {
+            self::assertArrayHasKey('click_ids.0', $e->getFieldErrors());
+        }
+    }
+
+    public function testExplicitPreviewRefusesAClickThatDisappearsAfterPrecheck(): void
+    {
+        self::click(100, 7);
+        $requestDb = new class extends \mysqli {
+            public ?\Closure $beforeLockedPreview = null;
+
+            public function prepare(string $query): \mysqli_stmt|false
+            {
+                if ($this->beforeLockedPreview !== null && str_contains($query, 'SELECT click_id, user_id FROM 202_clicks')
+                    && str_ends_with($query, 'LOCK IN SHARE MODE')) {
+                    ($this->beforeLockedPreview)();
+                    $this->beforeLockedPreview = null;
+                }
+
+                return parent::prepare($query);
+            }
+        };
+        $requestDb->real_connect(
+            (string) getenv('P202_TEST_DB_HOST'),
+            (string) (getenv('P202_TEST_DB_USER') ?: 'root'),
+            (string) (getenv('P202_TEST_DB_PASS') ?: ''),
+            (string) (getenv('P202_TEST_DB_NAME') ?: 'prosper202'),
+            (int) (getenv('P202_TEST_DB_PORT') ?: 3306)
+        );
+        $requestDb->beforeLockedPreview = static fn () => self::fixture('DELETE FROM 202_clicks WHERE click_id = 100 AND user_id = 1');
+        try {
+            (new ClicksController($requestDb, 1))->delete(['click_ids' => [100]], true);
+            self::fail('an explicit preview silently omitted a selected ID');
+        } catch (ConflictException $e) {
+            self::assertStringContainsString('changed while it was being previewed', $e->getMessage());
+        } finally {
+            $requestDb->close();
+        }
+    }
+
+    /** @return iterable<string, array{int}> */
+    public static function mixedOwnerOrders(): iterable
+    {
+        yield 'requesting account first' => [self::T + 10];
+        yield 'requesting account latest' => [self::T - 10];
+    }
+
+    /** @dataProvider mixedOwnerOrders */
+    public function testMixedOwnerVisitsAreRefusedBeforePreviewCountsOrDelete(int $otherVisitTime): void
+    {
+        self::click(100, 7);
+        self::fixture("INSERT INTO 202_clicks SET click_id = 100, user_id = 2, aff_campaign_id = 9,
+            click_payout = 10, click_cpc = 0, click_lead = 0, click_time = $otherVisitTime");
+        LatestVisit::refresh(new Connection(self::$db), 100);
+        $api = new ClicksController(self::$db, 1);
+        $filter = ['time_from' => self::T - 20, 'time_to' => self::T + 20, 'aff_campaign_id' => 7];
+
+        foreach ([['click_ids' => [100]], ['filter' => $filter]] as $payload) {
+            try {
+                $api->delete($payload, true);
+                self::fail('mixed-owner visits cannot be previewed');
+            } catch (ConflictException $e) {
+                self::assertSame(['click_ids' => [100]], $e->getDetails());
+            }
+        }
+        try {
+            self::deletion()->delete(1, [100]);
+            self::fail('the locked delete must refuse mixed-owner visits');
+        } catch (ClickDeletionConflict $e) {
+            self::assertSame([100], $e->clickIds);
+        }
+        self::assertSame(1, self::n('SELECT COUNT(*) FROM 202_clicks WHERE click_id = 100 AND user_id = 1'));
+        self::assertSame(1, self::n('SELECT COUNT(*) FROM 202_clicks WHERE click_id = 100 AND user_id = 2'));
+    }
+
+    public function testFilterDriftBeforeAnyCommitLeavesTheClickUntouched(): void
+    {
+        self::click(100, 7);
+        $before = self::rowsOf(100);
+        $conn = new Connection(self::$db);
+        try {
+            self::deletion()->delete(1, [100], static function (int $clickId) use ($conn): bool {
+                self::assertSame(100, $clickId);
+                self::assertTrue($conn->inTransaction());
+
+                return false;
+            });
+            self::fail('a click that no longer satisfies its filter was deleted');
+        } catch (ClickDeletionConflict $e) {
+            self::assertSame([100], $e->clickIds);
+        }
+        self::assertSame($before, self::rowsOf(100));
+    }
+
+    /** @return iterable<string, array{string}> */
+    public static function driftingFilters(): iterable
+    {
+        yield 'lead predicate changes' => ['click_lead = 1'];
+        yield 'visit leaves the date window' => ['click_time = ' . (self::T + 1000)];
+    }
+
+    /** @dataProvider driftingFilters */
+    public function testFilterDriftDuringDeletionPreservesTheOriginalUnprocessedSuffix(string $change): void
+    {
+        foreach ([100, 102, 103] as $id) {
+            self::click($id, 7);
+        }
+        $api = new ClicksController(self::$db, 1);
+        $filter = ['time_from' => self::T - 10, 'time_to' => self::T + 10, 'click_lead' => 0];
+        $preview = $api->delete(['filter' => $filter], true)['data'];
+        self::assertSame([100, 102, 103], array_column($preview['clicks'], 'click_id'));
+        $payload = ['filter' => $filter, 'expect_clicks' => $preview['matching'],
+            'through_click_id' => $preview['through_click_id'], 'selection_hash' => $preview['selection_hash']];
+        self::fixture("CREATE TRIGGER scratch_test_click_filter_drift AFTER DELETE ON 202_clicks_spy FOR EACH ROW
+            BEGIN IF OLD.click_id = 100 THEN UPDATE 202_clicks SET $change WHERE click_id = 102 AND user_id = 1; END IF; END");
+        try {
+            $api->delete($payload, false);
+            self::fail('a click left the confirmed selection during this batch');
+        } catch (WriteCommittedException $e) {
+            self::assertInstanceOf(ClickDeletionConflict::class, $e->getPrevious()?->getPrevious());
+            self::assertSame(['clicks_deleted' => 1, 'remaining_click_ids' => ['102', '103']], $e->getDetails());
+        } finally {
+            self::fixture('DROP TRIGGER scratch_test_click_filter_drift');
+        }
+        self::assertSame([], self::rowsOf(100));
+        self::assertNotSame([], self::rowsOf(102));
+        self::assertNotSame([], self::rowsOf(103));
     }
 
     /** @return iterable<string, array{bool}> */

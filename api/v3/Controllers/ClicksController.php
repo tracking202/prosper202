@@ -15,7 +15,9 @@ use Api\V3\Support\PayloadKeys;
 use Api\V3\Support\ReportFilter;
 use Api\V3\Support\StatementHelpers;
 use Prosper202\Click\ClickDeletion;
+use Prosper202\Click\ClickDeletionConflict;
 use Prosper202\Click\ClickDeletionRefused;
+use Prosper202\Click\ClickId;
 use Prosper202\Click\ClickRetention;
 use Prosper202\Conversion\BatchInterrupted;
 use Prosper202\Conversion\MysqlConversionRepository;
@@ -576,6 +578,7 @@ class ClicksController
 
         $deletion = $this->clickDeletion();
         $answer = ['dry_run' => $dryRun, 'mode' => $hasIds ? 'click_ids' : 'filter'];
+        $selection = null;
         if ($hasIds) {
             foreach (['expect_clicks', 'through_click_id', 'selection_hash'] as $field) {
                 if (array_key_exists($field, $payload)) {
@@ -622,6 +625,7 @@ class ClicksController
             $answer['through_click_id'] = $through ?? ($ids === [] ? 0 : $ids[$count - 1]);
         }
 
+        $this->deletionRead(fn () => $deletion->assertVisitsOwned($this->userId, $ids));
         $installs = $this->deletionRead(fn (): array => $deletion->namedByInstalls($this->userId, $ids));
         if ($installs !== []) {
             throw new ValidationException('Clicks with app installs', [
@@ -633,10 +637,10 @@ class ClicksController
 
         if ($dryRun) {
             $preview = $this->deletionRead(fn (): array => $deletion->preview($this->userId, $ids));
+            if (array_column($preview['clicks'], 'click_id') !== $ids) {
+                throw new ConflictException('The click list changed while it was being previewed. Run the request again with ?dry_run=1.');
+            }
             if (!$hasIds) {
-                if (array_column($preview['clicks'], 'click_id') !== $ids) {
-                    throw new ConflictException('The click list changed while it was being previewed. Run the request again with ?dry_run=1.');
-                }
                 $answer['selection_hash'] = $this->selectionHash($ids);
             }
 
@@ -650,7 +654,10 @@ class ClicksController
 
         set_time_limit(0);
         try {
-            $done = $deletion->delete($this->userId, $ids);
+            $matchesFilter = $selection === null ? null : fn (int $clickId): bool => $this->matchesDeletionFilter($selection, $clickId);
+            $done = $deletion->delete($this->userId, $ids, $matchesFilter);
+        } catch (ClickDeletionConflict $e) {
+            throw new ConflictException($e->getMessage() . ' Nothing was deleted.', ['click_ids' => $e->clickIds], $e);
         } catch (ClickDeletionRefused $e) {
             throw new ConflictException($e->getMessage() . ' Nothing was deleted.', ['click_ids' => array_keys($e->installsByClick)], $e);
         } catch (BatchInterrupted $e) {
@@ -689,6 +696,8 @@ class ClicksController
     {
         try {
             return $fn();
+        } catch (ClickDeletionConflict $e) {
+            throw new ConflictException($e->getMessage() . ' Nothing was deleted.', ['click_ids' => $e->clickIds], $e);
         } catch (\Api\V3\HttpException $e) {
             throw $e;
         } catch (\Throwable $e) {
@@ -713,18 +722,16 @@ class ClicksController
         }
         $ids = [];
         foreach ($value as $i => $item) {
-            if (is_string($item) && preg_match('/^[1-9][0-9]{0,18}$/D', $item) === 1) {
-                $item = (int) $item;
-            }
-            if (!is_int($item) || $item <= 0) {
+            $id = ClickId::parse($item);
+            if ($id === null) {
                 throw new ValidationException('Invalid click_ids', [
                     'click_ids.' . $i => 'must be a click id, a positive whole number; got ' . json_encode($item, JSON_PARTIAL_OUTPUT_ON_ERROR),
                 ]);
             }
-            if (isset($ids[$item])) {
-                throw new ValidationException('Invalid click_ids', ['click_ids.' . $i => 'click ' . $item . ' is listed twice']);
+            if (isset($ids[$id])) {
+                throw new ValidationException('Invalid click_ids', ['click_ids.' . $i => 'click ' . $id . ' is listed twice']);
             }
-            $ids[$item] = $item;
+            $ids[$id] = $id;
         }
         $ids = array_values($ids);
         sort($ids);
@@ -796,8 +803,12 @@ class ClicksController
         $read = [];
         foreach (['expect_clicks' => 'matching', 'through_click_id' => 'through_click_id'] as $field => $answer) {
             $value = $payload[$field] ?? null;
-            if (is_string($value) && preg_match('/^(0|[1-9][0-9]{0,17})$/D', $value) === 1) {
-                $value = (int) $value;
+            if (is_string($value)) {
+                if ($field === 'through_click_id') {
+                    $value = $value === '0' ? 0 : ClickId::parse($value);
+                } elseif (preg_match('/^(0|[1-9][0-9]{0,17})$/D', $value) === 1) {
+                    $value = (int) $value;
+                }
             }
             if (is_int($value) && $value >= 0) {
                 $read[$field] = $value;
@@ -848,6 +859,25 @@ class ClicksController
         $stmt->close();
 
         return $ids;
+    }
+
+    /**
+     * Check whether any current visit of this locked click matches the resolved selection.
+     * The locking read uses the latest committed values, even if the ledger already read a snapshot.
+     *
+     * @param array{where: list<string>, binds: list<mixed>, types: string, joins: string} $selection
+     */
+    private function matchesDeletionFilter(array $selection, int $clickId): bool
+    {
+        $stmt = $this->prepare('SELECT 1 FROM 202_clicks c ' . $selection['joins'] . ' WHERE '
+            . implode(' AND ', $selection['where']) . ' AND c.click_id = ? LIMIT 1 LOCK IN SHARE MODE');
+        $binds = [...$selection['binds'], $clickId];
+        $this->bind($stmt, $selection['types'] . 'i', ...$binds);
+        $this->execute($stmt, 'Click deletion: rechecking the filter failed');
+        $matches = is_array($this->resultOf($stmt, 'Click deletion: rechecking the filter failed')->fetch_assoc());
+        $stmt->close();
+
+        return $matches;
     }
 
     /**

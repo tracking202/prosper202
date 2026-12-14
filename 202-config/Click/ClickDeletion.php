@@ -86,6 +86,48 @@ final class ClickDeletion
         return array_map(static fn (array $r): int => (int) $r['click_id'], $this->conn->fetchAll($stmt));
     }
 
+    /** @param list<int> $clickIds Clicks selected for this account. */
+    public function assertVisitsOwned(int $userId, array $clickIds): void
+    {
+        $this->assertVisitOwners($userId, $this->visitOwners(self::ids($clickIds)));
+    }
+
+    /**
+     * @param list<int> $ids
+     * @return array<int, array<int, true>> Owner IDs keyed by click ID.
+     */
+    private function visitOwners(array $ids, bool $lockRows = false): array
+    {
+        if ($ids === []) {
+            return [];
+        }
+        $stmt = $this->conn->prepareWrite(
+            'SELECT click_id, user_id FROM 202_clicks WHERE click_id ' . self::in($ids) . ' ORDER BY click_id'
+            . ($lockRows ? ' LOCK IN SHARE MODE' : '')
+        );
+        $this->conn->bind($stmt, str_repeat('i', count($ids)), $ids);
+        $owners = [];
+        foreach ($this->conn->fetchAll($stmt) as $row) {
+            $owners[(int) $row['click_id']][(int) $row['user_id']] = true;
+        }
+
+        return $owners;
+    }
+
+    /** @param array<int, array<int, true>> $owners */
+    private function assertVisitOwners(int $userId, array $owners): void
+    {
+        $conflicts = [];
+        foreach ($owners as $clickId => $accounts) {
+            if ($accounts !== [$userId => true]) {
+                $conflicts[] = $clickId;
+            }
+        }
+        if ($conflicts !== []) {
+            throw new ClickDeletionConflict('Not every visit of the selected clicks belongs to this account.', $conflicts);
+        }
+    }
+
     /**
      * The clicks an app install of the account names, each with how many.
      *
@@ -121,6 +163,18 @@ final class ClickDeletion
     public function preview(int $userId, array $clickIds): array
     {
         $ids = self::ids($clickIds);
+
+        return $this->conn->transaction(function () use ($userId, $ids): array {
+            $owners = $this->visitOwners($ids, lockRows: true);
+            $this->assertVisitOwners($userId, $owners);
+
+            return $this->previewCounts($userId, array_keys($owners));
+        });
+    }
+
+    /** @param list<int> $ids */
+    private function previewCounts(int $userId, array $ids): array
+    {
         $clicks = [];
         $totals = array_fill_keys([
             'clicks', 'visits', 'conversions', 'revenue_events_voided', 'goal_outcomes', 'goal_outcomes_live',
@@ -238,11 +292,13 @@ final class ClickDeletion
      * by another request) is counted as such and passed over.
      *
      * @param list<int> $clickIds
+     * @param (callable(int): bool)|null $matchesFilter Rechecks the resolved selection while the click is locked.
      * @return array{clicks_deleted: int, already_gone: int, conversions: int, goal_outcomes: int, goal_events: int, goal_progress: int, goal_subjects: int, purlink_goal_subjects: int, rows: array<string, int>}
      * @throws ClickDeletionRefused when a click is named by an app install (nothing of that click was written)
+     * @throws ClickDeletionConflict when ownership or filter membership changes before the first delete
      * @throws BatchInterrupted when a click's delete fails; the clicks before it stay deleted
      */
-    public function delete(int $userId, array $clickIds): array
+    public function delete(int $userId, array $clickIds, ?callable $matchesFilter = null): array
     {
         $done = [
             'clicks_deleted' => 0, 'already_gone' => 0, 'conversions' => 0, 'goal_outcomes' => 0,
@@ -252,7 +308,17 @@ final class ClickDeletion
         $ledger = new MysqlConversionLedger($this->conn);
         $ids = self::ids($clickIds);
         foreach ($ids as $index => $clickId) {
-            $work = fn (?array $click): ?array => $click === null ? null : $this->deleteLocked($userId, $clickId, $click);
+            $work = function (?array $click) use ($userId, $clickId, $matchesFilter): ?array {
+                $owners = $this->visitOwners([$clickId], lockRows: true);
+                if ($click !== null || isset($owners[$clickId][$userId])) {
+                    $this->assertVisitOwners($userId, $owners);
+                }
+                if ($matchesFilter !== null && ($click === null || !$matchesFilter($clickId))) {
+                    throw new ClickDeletionConflict('A click no longer matches the confirmed filter. Preview the selection again.', [$clickId]);
+                }
+
+                return $click === null ? null : $this->deleteLocked($userId, $clickId, $click);
+            };
             try {
                 try {
                     $one = $ledger->clickTransaction($clickId, $userId, $work);
@@ -264,7 +330,7 @@ final class ClickDeletion
                     }
                     $one = $ledger->clickTransaction($clickId, $userId, $work);
                 }
-            } catch (ClickDeletionRefused $e) {
+            } catch (ClickDeletionRefused | ClickDeletionConflict $e) {
                 if ($done['clicks_deleted'] > 0) {
                     throw new BatchInterrupted('click ' . $clickId, $done['clicks_deleted'], null, $e, array_slice($ids, $index));
                 }
