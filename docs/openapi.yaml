@@ -4260,19 +4260,19 @@ paths:
 
         **Check** with `?dry_run=1`: nothing is written, and the answer lists
         each click (`clicks`) and counts what would go (`would_delete`, with
-        `rows` per click table). For a filter it also counts the clicks
-        (`matching`) and names the highest id (`through_click_id`). **Delete**
-        by sending the same body; a filter's delete carries `expect_clicks`
-        (the check's `matching`) and `through_click_id`, and runs only if the
-        clicks the filter selects up to that id still number `expect_clicks`.
-        Otherwise nothing is deleted and the answer is a `409`. A click
-        recorded after the check (a higher id) is never deleted.
+        `rows` per click table). A filter also returns `matching`, the
+        highest ID (`through_click_id`), and a `selection_hash` for those IDs.
+        **Delete** by sending the same body; a filter's delete also carries
+        `expect_clicks` (the check's `matching`), `through_click_id`, and
+        `selection_hash`. It deletes only the click IDs shown in the check.
+        A changed selection returns `409` without deleting anything.
 
         A click an app install was attributed to is refused (`422`, or `409`
         when the install arrived after the check): the install's own goal
         outcomes would go on counting what its conversions paid. If the
-        delete stops part-way, the clicks before the failure stay deleted and
-        the answer says how many; sending the same request again is safe.
+        delete stops part-way, the clicks before the failure stay deleted.
+        For a delete by ID, preview and retry only `details.remaining_click_ids`.
+        For a filter, run the preview again.
 
         Needs the role permissions `access_to_update_section` and
         `delete_individual_subids` (as Delete Subids does), and the key
@@ -4301,7 +4301,7 @@ paths:
             `conversions:write`.
         "409":
           description: |
-            A filter's selection no longer counts `expect_clicks`, or an app
+            A filter selects different click IDs than the preview, or an app
             install was attributed to a click after the check; nothing was
             deleted. `details` carry `expect_clicks`, `matching` and
             `through_click_id`, or the `click_ids` an install names.
@@ -4309,10 +4309,10 @@ paths:
           $ref: "#/components/responses/ValidationError"
         "500":
           description: >-
-            The delete stopped part-way: the message says how many clicks were
-            deleted before it, which stay deleted. Sending the same
-            `click_ids` again deletes the rest; a filter is checked again
-            first.
+            If the delete stopped part-way, `details.clicks_deleted` gives
+            the number already deleted. For a delete by ID, preview and retry
+            only `details.remaining_click_ids`. For a filter, run the preview
+            again.
 
   /spend-ledger:
     get:
@@ -27066,6 +27066,10 @@ components:
           type: integer
           minimum: 0
           description: With `filter`, required to delete; the check's `through_click_id`. Ignored in a dry run.
+        selection_hash:
+          type: string
+          pattern: '^[0-9a-f]{64}$'
+          description: With `filter`, required to delete; the check's `selection_hash`. Ignored in a dry run.
 
     ClickDeletionResponse:
       type: object
@@ -27078,6 +27082,7 @@ components:
             filter: {type: object, description: "The filter as read."}
             matching: {type: integer, description: "The clicks selected."}
             through_click_id: {type: integer, description: "A filter's highest click id among them (0 when none)."}
+            selection_hash: {type: string, pattern: '^[0-9a-f]{64}$', description: "On a filter preview, identifies the exact set of click IDs."}
             clicks:
               type: array
               description: Only on a check. Each click as it is now (its latest visit).

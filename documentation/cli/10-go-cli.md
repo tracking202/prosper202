@@ -577,12 +577,12 @@ p202 conversion undo-upload 7
   Name them by id (one, or `--ids`, at most 500), or by a window (`--period`,
   or `--time-from` and `--time-to`) and at least one of `click list`'s
   filters; a click is selected when any of its visits matches, and the whole
-  click goes. The check lists each click and what would go with them; by
-  filter the delete carries the count and the highest click id, as
-  `update-cpc` does, so a click recorded after the check is never deleted and
-  a moved selection deletes nothing (exit 1). A click an app install is
-  attributed to is refused. Reports leave them out once the data engine
-  rebuilds those hours. It cannot be undone.
+  click goes. The check lists each click and what would go with it. A filter
+  delete confirms the exact list, so a changed selection deletes nothing
+  (exit 1). If a delete by ID stops after committing some clicks, preview
+  again from the click where it stopped onward. A click attributed to an app
+  install is refused. Reports leave deleted clicks out after the data engine
+  rebuilds those hours. Deletion cannot be undone.
 - **`conversion mark-subids`** records each subid's click as converted at its
   campaign's payout (source `subid_upload`), once per click.
   **`conversion delete-subids`** clears each subid's conversions (the clicks

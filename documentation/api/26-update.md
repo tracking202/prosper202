@@ -256,8 +256,9 @@ latest visit), and the totals: `clicks`, `visits`, `conversions`,
 current), `goal_events`, `goal_progress`, `goal_subjects`,
 `purlink_goal_subjects`, the postbacks a delete cancels
 (`postbacks_unsent_cancelled`) or retracts (`postbacks_may_have_been_sent`),
-and `rows`, per click table. By filter it also answers `matching` and
-`through_click_id`, the highest click id among them (0 for none).
+and `rows`, per click table. By filter it also answers the `matching` count,
+`through_click_id` (the highest click ID or 0 for none), and a
+`selection_hash` for the exact list.
 
 ```bash
 curl -X POST "$P202/api/v3/clicks/delete?dry_run=1" -H "Authorization: Bearer $KEY" \
@@ -268,6 +269,7 @@ curl -X POST "$P202/api/v3/clicks/delete?dry_run=1" -H "Authorization: Bearer $K
 {
   "data": {
     "dry_run": true, "mode": "filter", "matching": 2, "through_click_id": 940007,
+    "selection_hash": "f72ba6d87181f05e71b3746870ff9f5ec61e350fae9f990d587ab2f4a283dd32",
     "clicks": [
       {"click_id": 940003, "aff_campaign_id": 12, "click_time": 1797189130, "click_lead": 1, "visits": 1, "conversions": 1, "goal_outcomes": 2},
       {"click_id": 940007, "aff_campaign_id": 12, "click_time": 1797189190, "click_lead": 0, "visits": 2, "conversions": 0, "goal_outcomes": 0}
@@ -282,18 +284,18 @@ curl -X POST "$P202/api/v3/clicks/delete?dry_run=1" -H "Authorization: Bearer $K
 ```
 
 **2. Delete**: the same body without `?dry_run=1`. By filter it also carries
-`expect_clicks` (the check's `matching`) and `through_click_id`. Only the
-clicks up to that id are taken, so a click recorded after the check is never
-deleted, and if they no longer number `expect_clicks` the answer is a `409`
-with `expect_clicks`, `matching` and `through_click_id` in `details`, and
-nothing is deleted: check again. By ids neither field is sent. The answer has
+`expect_clicks` (the check's `matching`), `through_click_id`, and
+`selection_hash`. The server checks the exact click IDs up to that bound
+against the preview. A different set returns `409` with `expect_clicks`,
+`matching`, and `through_click_id` in `details`. Nothing is deleted, even
+when the count stays the same. By IDs omit all three preview fields. The answer has
 `deleted`: `clicks_deleted`, `already_gone` (a click deleted since the check,
 or by an earlier request), `conversions`, the goal counts and `rows`.
 
-Each click is deleted in its own transaction, in id order. If one fails after
-others were deleted, those stay deleted and the answer is a `500` saying how
-many; send the same `click_ids` again (a deleted one counts as
-`already_gone`), or check a filter again.
+Each click is deleted in its own transaction, in ID order. If one fails
+after others were deleted, those stay deleted. The `500` reports
+`details.clicks_deleted`; for a delete by ID, preview and retry only the
+`details.remaining_click_ids`. For a filter, run the preview again.
 
 A click an app install is attributed to is refused (`422` at the check, `409`
 if one arrived since), and nothing is deleted: the install's own goal

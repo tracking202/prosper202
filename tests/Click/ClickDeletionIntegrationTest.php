@@ -7,6 +7,7 @@ namespace Tests\Click;
 use Api\V3\Controllers\ClicksController;
 use Api\V3\Exception\ConflictException;
 use Api\V3\Exception\ValidationException;
+use Api\V3\Exception\WriteCommittedException;
 use PHPUnit\Framework\TestCase;
 use Prosper202\Click\ClickDeletion;
 use Prosper202\Click\ClickDeletionRefused;
@@ -287,6 +288,71 @@ final class ClickDeletionIntegrationTest extends TestCase
         self::assertSame(1, self::n('SELECT COUNT(*) FROM 202_conversion_logs WHERE click_id = 100 AND deleted = 0'));
     }
 
+    public function testTheEndpointRefusesAnEqualCountWithDifferentClicks(): void
+    {
+        self::click(100, 7);
+        self::click(101, 8);
+        self::click(102, 7);
+        $api = new ClicksController(self::$db, 1);
+        $filter = ['time_from' => (string) (self::T - 100), 'time_to' => (string) (self::T + 1000), 'aff_campaign_id' => 7];
+        $preview = $api->delete(['filter' => $filter], true)['data'];
+        self::assertSame([100, 102], array_column($preview['clicks'], 'click_id'));
+
+        self::fixture('UPDATE 202_clicks SET aff_campaign_id = 8 WHERE user_id = 1 AND click_id = 100');
+        self::fixture('UPDATE 202_clicks SET aff_campaign_id = 7 WHERE user_id = 1 AND click_id = 101');
+        try {
+            $api->delete([
+                'filter' => $filter,
+                'expect_clicks' => $preview['matching'],
+                'through_click_id' => $preview['through_click_id'],
+                'selection_hash' => $preview['selection_hash'],
+            ], false);
+            self::fail('a different selection with the same count was deleted');
+        } catch (ConflictException $e) {
+            self::assertSame(['expect_clicks' => 2, 'matching' => 2, 'through_click_id' => 102], $e->getDetails());
+        }
+        foreach ([100, 101, 102] as $clickId) {
+            self::assertNotSame([], self::rowsOf($clickId));
+        }
+    }
+
+    public function testPartialDeletionReturnsTheIDsThatCanBeRetried(): void
+    {
+        self::click(100, 7);
+        self::click(102, 7);
+        $api = new ClicksController(self::$db, 1);
+        $payload = ['click_ids' => [100, 102]];
+        $remaining = [];
+
+        self::fixture("CREATE TRIGGER scratch_test_stop_second_click BEFORE DELETE ON 202_clicks FOR EACH ROW
+            BEGIN IF OLD.click_id = 102 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'scratch fixture interruption'; END IF; END");
+        try {
+            $api->delete($payload, false);
+            self::fail('the second fixture click should stop this batch');
+        } catch (WriteCommittedException $e) {
+            self::assertStringContainsString('Preview again using only the remaining click IDs', $e->getMessage());
+            self::assertSame(['clicks_deleted' => 1, 'remaining_click_ids' => [102]], $e->getDetails());
+            $remaining = $e->getDetails()['remaining_click_ids'];
+        } finally {
+            self::fixture('DROP TRIGGER scratch_test_stop_second_click');
+        }
+        self::assertSame([], self::rowsOf(100));
+        self::assertNotSame([], self::rowsOf(102));
+
+        try {
+            $api->delete($payload, false);
+            self::fail('the controller rejects retries that include the already-deleted click');
+        } catch (ValidationException $e) {
+            self::assertStringContainsString('100', $e->getFieldErrors()['click_ids']);
+        }
+        self::assertNotSame([], self::rowsOf(102));
+        $retry = $api->delete(['click_ids' => $remaining], true)['data'];
+        self::assertSame([102], array_column($retry['clicks'], 'click_id'));
+        $done = $api->delete(['click_ids' => $remaining], false)['data'];
+        self::assertSame(1, $done['deleted']['clicks_deleted']);
+        self::assertSame([], self::rowsOf(102));
+    }
+
     public function testTheEndpointPreviewsThenDeletesAFilterOnlyWhileItStillSelectsTheSameClicks(): void
     {
         self::click(100, 7, 1, self::T, 1);
@@ -316,13 +382,11 @@ final class ClickDeletionIntegrationTest extends TestCase
         self::assertSame(102, $check['through_click_id']);
         self::assertSame([100, 101, 102], array_column($check['clicks'], 'click_id'));
 
-        // A click recorded after the check, with a higher id, is not taken.
-        self::click(104, 7, 1, self::T + 40, 1);
         // One taken out of the selection after the check: the count moved.
         $moved = $check;
         self::fixture('UPDATE 202_clicks SET aff_campaign_id = 8 WHERE click_id = 101');
         try {
-            $api->delete(['filter' => $window + ['aff_campaign_id' => 7], 'expect_clicks' => $moved['matching'], 'through_click_id' => $moved['through_click_id']], false);
+            $api->delete(['filter' => $window + ['aff_campaign_id' => 7], 'expect_clicks' => $moved['matching'], 'through_click_id' => $moved['through_click_id'], 'selection_hash' => $moved['selection_hash']], false);
             self::fail('a moved selection was deleted');
         } catch (ConflictException $e) {
             self::assertSame(['expect_clicks' => 3, 'matching' => 2, 'through_click_id' => 102], $e->getDetails());
@@ -336,7 +400,26 @@ final class ClickDeletionIntegrationTest extends TestCase
             self::assertArrayHasKey('expect_clicks', $e->getFieldErrors());
         }
 
-        $done = $api->delete(['filter' => $window + ['aff_campaign_id' => 7], 'expect_clicks' => 2, 'through_click_id' => 102], false)['data'];
+        $current = $api->delete(['filter' => $window + ['aff_campaign_id' => 7]], true)['data'];
+        try {
+            $api->delete([
+                'filter' => $window + ['aff_campaign_id' => 7],
+                'expect_clicks' => $current['matching'],
+                'through_click_id' => $current['through_click_id'],
+            ], false);
+            self::fail('the count and bound alone confirmed a filter delete');
+        } catch (ValidationException $e) {
+            self::assertArrayHasKey('selection_hash', $e->getFieldErrors());
+        }
+
+        // A matching click recorded after this preview is not taken.
+        self::click(104, 7, 1, self::T + 40, 1);
+        $done = $api->delete([
+            'filter' => $window + ['aff_campaign_id' => 7],
+            'expect_clicks' => $current['matching'],
+            'through_click_id' => $current['through_click_id'],
+            'selection_hash' => $current['selection_hash'],
+        ], false)['data'];
         self::assertFalse($done['dry_run']);
         self::assertSame(2, $done['deleted']['clicks_deleted']);
         self::assertSame([], self::rowsOf(100));

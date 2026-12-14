@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -18,6 +19,8 @@ import (
 
 // clickDeleteMax is ClickDeletion::MAX_CLICKS: the most clicks one request deletes.
 const clickDeleteMax = 500
+
+var clickDeleteHashPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 // clickDeleteFilterFlags are the filters `click delete` takes besides the
 // window: GET /clicks's, as `click list` takes them.
@@ -52,6 +55,7 @@ type clickDeleteAnswer struct {
 		Mode           string                   `json:"mode"`
 		Matching       *int64                   `json:"matching"`
 		ThroughClickID *int64                   `json:"through_click_id"`
+		SelectionHash  string                   `json:"selection_hash"`
 		Clicks         []map[string]interface{} `json:"clicks"`
 		WouldDelete    *clickDeleteTotals       `json:"would_delete"`
 		Deleted        *clickDeleteDone         `json:"deleted"`
@@ -69,6 +73,8 @@ func readClickDeleteAnswer(data []byte, what string, filter bool) (clickDeleteAn
 		return a, updateMalformed(what, errors.New("matching is missing"))
 	case filter && d.ThroughClickID == nil:
 		return a, updateMalformed(what, errors.New("through_click_id is missing"))
+	case filter && !clickDeleteHashPattern.MatchString(d.SelectionHash):
+		return a, updateMalformed(what, errors.New("selection_hash is missing or malformed"))
 	case d.DryRun && (d.WouldDelete == nil || d.WouldDelete.Clicks == nil || d.WouldDelete.Conversions == nil || d.WouldDelete.GoalOutcomesLive == nil):
 		return a, updateMalformed(what, errors.New("would_delete or its counts are missing"))
 	case !d.DryRun && (d.Deleted == nil || d.Deleted.ClicksDeleted == nil):
@@ -218,6 +224,9 @@ func runClickDelete(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
+	if !check.Data.DryRun {
+		return updateMalformed("checking the clicks", errors.New("the response is not a dry run"))
+	}
 	totals := check.Data.WouldDelete
 	if dryRun {
 		if err := renderClickDelete(data, check); err != nil {
@@ -251,12 +260,11 @@ func runClickDelete(cmd *cobra.Command, args []string) error {
 		}
 	}
 
-	// The delete, bounded by what the check listed: by filter it runs only
-	// if those clicks still number `matching` up to the highest id seen, so
-	// it never deletes a click nobody saw.
+	// A filter's delete confirms the exact click IDs from the preview.
 	if byFilter {
 		body["expect_clicks"] = *check.Data.Matching
 		body["through_click_id"] = *check.Data.ThroughClickID
+		body["selection_hash"] = check.Data.SelectionHash
 	}
 	data, err = c.PostUpdate("clicks/delete", nil, body)
 	if err != nil {
@@ -294,7 +302,7 @@ func clickDeleteRequestError(err error, deleting, byFilter bool) error {
 	if byFilter {
 		return updateRequestError(err, "Each click is deleted on its own, so some may have been deleted and stay deleted. Run the same command again: it lists what is left and asks again.")
 	}
-	return updateRequestError(err, "Each click is deleted on its own, so some may have been deleted and stay deleted. Run the same command again to delete the rest: a click already deleted is counted as already gone.")
+	return updateRequestError(err, "Some clicks may have been deleted and stay deleted. Preview only the click where the server stopped and any higher IDs from the original request. If the server did not report where it stopped, check which original IDs still exist before retrying.")
 }
 
 func newClickDeleteCmd() *cobra.Command {
@@ -308,9 +316,8 @@ func newClickDeleteCmd() *cobra.Command {
 			"a click when any of its visits matches, and the whole click goes. At most 500 clicks a run.\n\n" +
 			"It lists the clicks first (POST /clicks/delete?dry_run=1) with what goes with them,\n" +
 			"then asks (--force skips the question; --dry-run stops after the list). By filter, the\n" +
-			"delete carries the count and the highest click id the list saw, and the server deletes\n" +
-			"only if those clicks still number the same, so a click recorded after the list is never\n" +
-			"deleted, and when the selection moved nothing is (exit 1; run the command again).\n\n" +
+			"server deletes only the click IDs shown in that preview. A changed selection stops the\n" +
+			"delete (exit 1; run the command again to preview the current selection).\n\n" +
 			"Conversion rows stay, marked deleted, as `conversion delete-subids` leaves them; a\n" +
 			"customer's revenue from them is voided and postbacks they sent are retracted. A click\n" +
 			"an app install is attributed to is refused. It cannot be undone.\n\n" +
@@ -336,7 +343,7 @@ func newClickDeleteCmd() *cobra.Command {
 	enumFlag(cmd, "filter_reason", newEnum(clickFilterReasons))
 	cmd.Flags().String("ids", "", "Comma-separated click ids to delete, at most 500")
 	cmd.Flags().Bool("dry-run", false, "List the clicks and what would go with them, and delete nothing")
-	cmd.Flags().BoolP("force", "f", false, "Delete without asking (by filter, the count is still checked)")
+	cmd.Flags().BoolP("force", "f", false, "Delete without asking (by filter, the previewed selection is still checked)")
 	return cmd
 }
 

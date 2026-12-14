@@ -34,8 +34,8 @@ use Prosper202\Goals\GoalSubject;
  * So a click is either wholly deleted or untouched, and a conversion or goal
  * event arriving for it waits on its lock and then finds no click. A batch
  * stopped part-way keeps the clicks before the failure deleted
- * (BatchInterrupted); deleting the same clicks again is safe, since one that
- * is gone has nothing left to delete.
+ * (BatchInterrupted), which names the unfinished IDs so the caller can
+ * check and retry them.
  *
  * A click an app install names is refused: the install's goal outcomes are
  * the install's, and its conversions sit on the click, so deleting the click
@@ -250,7 +250,8 @@ final class ClickDeletion
             'rows' => array_fill_keys(ClickRetention::TABLES, 0),
         ];
         $ledger = new MysqlConversionLedger($this->conn);
-        foreach (self::ids($clickIds) as $clickId) {
+        $ids = self::ids($clickIds);
+        foreach ($ids as $index => $clickId) {
             $work = fn (?array $click): ?array => $click === null ? null : $this->deleteLocked($userId, $clickId, $click);
             try {
                 try {
@@ -265,11 +266,11 @@ final class ClickDeletion
                 }
             } catch (ClickDeletionRefused $e) {
                 if ($done['clicks_deleted'] > 0) {
-                    throw new BatchInterrupted('click ' . $clickId, $done['clicks_deleted'], null, $e);
+                    throw new BatchInterrupted('click ' . $clickId, $done['clicks_deleted'], null, $e, array_slice($ids, $index));
                 }
                 throw $e;
             } catch (\Throwable $e) {
-                throw new BatchInterrupted('click ' . $clickId, $done['clicks_deleted'], null, $e);
+                throw new BatchInterrupted('click ' . $clickId, $done['clicks_deleted'], null, $e, array_slice($ids, $index));
             }
             if ($one === null) {
                 $done['already_gone']++;

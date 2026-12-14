@@ -545,7 +545,7 @@ class ClicksController
     // ─── POST /clicks/delete ────────────────────────────────────────────
 
     /** What POST /clicks/delete takes in its body. */
-    public const DELETE_FIELDS = ['click_ids', 'filter', 'expect_clicks', 'through_click_id'];
+    public const DELETE_FIELDS = ['click_ids', 'filter', 'expect_clicks', 'through_click_id', 'selection_hash'];
 
     private const DELETE_NOTE = 'A click is deleted with all its visits. Reports leave the deleted clicks, conversions and goal'
         . ' outcomes out once the data engine has rebuilt the hours they were in (its cron job).';
@@ -556,9 +556,8 @@ class ClicksController
      * `filter`, GET /clicks's filters, which must hold a window and at least
      * one other filter. `?dry_run=1` answers what would be deleted and
      * writes nothing. A filter's delete carries the dry run's `matching` and
-     * `through_click_id` back as expect_clicks and through_click_id, and runs
-     * only if the clicks up to that id still number the same; otherwise
-     * nothing is deleted and the answer is a 409 with the new count.
+     * `through_click_id` and `selection_hash` back as confirmation. The
+     * delete acts on the same sorted click IDs the preview listed.
      *
      * @param array<string, mixed> $payload
      * @return array<string, mixed>
@@ -578,7 +577,7 @@ class ClicksController
         $deletion = $this->clickDeletion();
         $answer = ['dry_run' => $dryRun, 'mode' => $hasIds ? 'click_ids' : 'filter'];
         if ($hasIds) {
-            foreach (['expect_clicks', 'through_click_id'] as $field) {
+            foreach (['expect_clicks', 'through_click_id', 'selection_hash'] as $field) {
                 if (array_key_exists($field, $payload)) {
                     throw new ValidationException('Invalid click deletion', [$field => 'goes with filter: click_ids name the clicks themselves']);
                 }
@@ -597,8 +596,9 @@ class ClicksController
             $answer['filter'] = $filter;
             $expect = null;
             $through = null;
+            $selectionHash = null;
             if (!$dryRun) {
-                [$expect, $through] = self::deleteSnapshot($payload);
+                [$expect, $through, $selectionHash] = self::deleteSnapshot($payload);
             }
             $ids = $this->filterIds($selection, $through);
             $count = count($ids);
@@ -609,13 +609,12 @@ class ClicksController
                         . ' and delete the rest in another request. Nothing was deleted',
                 ]);
             }
-            if (!$dryRun && $count !== $expect) {
+            if (!$dryRun && ($count !== $expect || $selectionHash !== $this->selectionHash($ids))) {
                 $now = $this->filterIds($selection, null);
                 $nowCount = count($now) > ClickDeletion::MAX_CLICKS ? 'more than ' . ClickDeletion::MAX_CLICKS : (string) count($now);
                 throw new ConflictException(
-                    'The clicks this filter selects changed after they were counted: ' . $expect . ' were confirmed and ' . $count
-                    . ' match now up to click ' . $through . '. Nothing was deleted. Run the request again with ?dry_run=1 and confirm'
-                    . ' the clicks it lists (' . $nowCount . ' now).',
+                    'The clicks this filter selects no longer match the preview. Nothing was deleted. Run the request again'
+                    . ' with ?dry_run=1 and confirm the clicks it lists (' . $nowCount . ' now).',
                     ['expect_clicks' => $expect, 'matching' => $count, 'through_click_id' => $through]
                 );
             }
@@ -634,6 +633,12 @@ class ClicksController
 
         if ($dryRun) {
             $preview = $this->deletionRead(fn (): array => $deletion->preview($this->userId, $ids));
+            if (!$hasIds) {
+                if (array_column($preview['clicks'], 'click_id') !== $ids) {
+                    throw new ConflictException('The click list changed while it was being previewed. Run the request again with ?dry_run=1.');
+                }
+                $answer['selection_hash'] = $this->selectionHash($ids);
+            }
 
             return ['data' => $answer + [
                 'clicks' => $preview['clicks'],
@@ -652,11 +657,16 @@ class ClicksController
             if (!$e->wroteSomething()) {
                 throw new DatabaseException('Click deletion stopped at ' . $e->at . ' before any click was deleted', $e);
             }
+            $retry = $hasIds
+                ? 'Preview again using only the remaining click IDs in details.remaining_click_ids.'
+                : 'Run the check (?dry_run=1) again and confirm what it lists to delete the rest.';
+            $details = ['clicks_deleted' => $e->committed];
+            if ($hasIds) {
+                $details['remaining_click_ids'] = $e->remainingIds;
+            }
             throw new WriteCommittedException('clicks', $e, 'Deleting stopped at ' . $e->at . ': ' . $e->committed . ' '
                 . ($e->committed === 1 ? 'click was' : 'clicks were') . ' deleted before it, with their conversions and goal outcomes,'
-                . ' and stay deleted. ' . ($hasIds
-                    ? 'Sending the same request again deletes the rest: a click already deleted is counted as already_gone.'
-                    : 'Run the check (?dry_run=1) again and confirm what it lists to delete the rest.'));
+                . ' and stay deleted. ' . $retry, $details);
         } catch (\Api\V3\HttpException $e) {
             throw $e;
         } catch (\Throwable $e) {
@@ -779,9 +789,9 @@ class ClicksController
     }
 
     /**
-     * expect_clicks and through_click_id: what a filter's dry run answered.
+     * The count, highest click ID and selection hash of a filter's preview.
      *
-     * @return array{0: int, 1: int}
+     * @return array{0: int, 1: int, 2: string}
      */
     private static function deleteSnapshot(array $payload): array
     {
@@ -800,11 +810,21 @@ class ClicksController
                 ? 'must be the whole number a dry run answered as ' . $answer
                 : 'is required to delete by filter: send the request with ?dry_run=1 first, and confirm its ' . $answer . ' here';
         }
-        if ($errors !== []) {
+        $selectionHash = $payload['selection_hash'] ?? null;
+        if (!is_string($selectionHash) || preg_match('/^[0-9a-f]{64}$/D', $selectionHash) !== 1) {
+            $errors['selection_hash'] = 'must be the selection_hash the dry run returned';
+        }
+        if ($errors !== [] || !is_string($selectionHash)) {
             throw new ValidationException('Invalid click deletion', $errors);
         }
 
-        return [$read['expect_clicks'], $read['through_click_id']];
+        return [$read['expect_clicks'], $read['through_click_id'], $selectionHash];
+    }
+
+    /** @param list<int> $ids The account's selected click IDs, sorted ascending. */
+    private function selectionHash(array $ids): string
+    {
+        return hash('sha256', $this->userId . ':' . implode(',', $ids));
     }
 
     /**

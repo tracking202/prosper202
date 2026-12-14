@@ -7,7 +7,9 @@ import (
 	"p202/internal/api"
 )
 
-const clickDeleteCheck = `{"data":{"dry_run":true,"mode":"filter","matching":2,"through_click_id":940007,
+const clickDeleteSelectionHash = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
+const clickDeleteCheck = `{"data":{"dry_run":true,"mode":"filter","matching":2,"through_click_id":940007,"selection_hash":"` + clickDeleteSelectionHash + `",
   "clicks":[{"click_id":940003,"aff_campaign_id":12,"click_time":1,"click_lead":1,"visits":1,"conversions":1,"goal_outcomes":2},
             {"click_id":940007,"aff_campaign_id":12,"click_time":2,"click_lead":0,"visits":2,"conversions":0,"goal_outcomes":0}],
   "would_delete":{"clicks":2,"visits":3,"conversions":1,"revenue_events_voided":1,"goal_outcomes":3,"goal_outcomes_live":2,
@@ -59,8 +61,8 @@ func TestClickDeleteByFilterListsThenDeletesWhatTheListCounted(t *testing.T) {
 	if _, ok := check.Body["expect_clicks"]; ok {
 		t.Errorf("the check sent expect_clicks: %v", check.Body)
 	}
-	if del.Body["expect_clicks"] != float64(2) || del.Body["through_click_id"] != float64(940007) {
-		t.Errorf("delete = %v, want the check's matching and through_click_id", del.Body)
+	if del.Body["expect_clicks"] != float64(2) || del.Body["through_click_id"] != float64(940007) || del.Body["selection_hash"] != clickDeleteSelectionHash {
+		t.Errorf("delete = %v, want the check's matching, through_click_id and selection_hash", del.Body)
 	}
 	if !strings.Contains(stderr, "Deleted 2 click(s) with 1 conversion(s)") {
 		t.Errorf("stderr should say what was deleted: %s", stderr)
@@ -85,7 +87,7 @@ func TestClickDeleteByIdsSendsTheIdsAndNoCount(t *testing.T) {
 		if len(ids) != 2 || ids[0] != float64(940003) || ids[1] != float64(940007) {
 			t.Errorf("body = %v, want click_ids [940003, 940007] as numbers", r.Body)
 		}
-		for _, k := range []string{"filter", "expect_clicks", "through_click_id"} {
+		for _, k := range []string{"filter", "expect_clicks", "through_click_id", "selection_hash"} {
 			if _, ok := r.Body[k]; ok {
 				t.Errorf("body = %v: an id delete sends no %s", r.Body, k)
 			}
@@ -151,7 +153,7 @@ func TestClickDeleteAsksBeforeDeleting(t *testing.T) {
 
 func TestClickDeleteWithNothingSelectedDeletesNothing(t *testing.T) {
 	seen := updateServer(t, func(r updateRequest) (int, string) {
-		return 200, `{"data":{"dry_run":true,"mode":"filter","matching":0,"through_click_id":0,"clicks":[],
+		return 200, `{"data":{"dry_run":true,"mode":"filter","matching":0,"through_click_id":0,"selection_hash":"` + clickDeleteSelectionHash + `","clicks":[],
 		  "would_delete":{"clicks":0,"visits":0,"conversions":0,"goal_outcomes_live":0},"kept":{},"note":"n"}}`
 	})
 	_, stderr, err := executeCommand(append(clickDeleteFilterArgs, "--force")...)
@@ -189,6 +191,36 @@ func TestClickDeleteThatStoppedPartWaySaysWhatToDoNext(t *testing.T) {
 	}
 	if hint := hintFor(err); !strings.Contains(hint, "stay deleted") || !strings.Contains(hint, "lists what is left") {
 		t.Errorf("hint = %q", hint)
+	}
+}
+
+func TestClickDeleteByIdsPartialFailureAvoidsResendingTheWholeBatch(t *testing.T) {
+	seen := updateServer(t, clickDeleteResponder(func() (int, string) {
+		return 500, `{"error":true,"status":500,"code":"write_committed","message":"Deleting stopped at click 940007; one click was deleted.","details":{"clicks_deleted":1,"remaining_click_ids":[940007]}}`
+	}))
+	_, _, err := executeCommand("click", "delete", "--ids", "940003,940007", "--force")
+	if err == nil || !strings.Contains(hintFor(err), "Preview only the click where the server stopped") {
+		t.Fatalf("error = %v, want a failure with guidance to preview the remainder", err)
+	}
+	if len(*seen) != 2 {
+		t.Fatalf("requests = %+v, want a preview and a single attempt", *seen)
+	}
+}
+
+func TestClickDeleteWithoutAPreviewSelectionHashDoesNotApply(t *testing.T) {
+	for _, token := range []string{"", "bad"} {
+		t.Run("selection_hash_"+token, func(t *testing.T) {
+			seen := updateServer(t, func(r updateRequest) (int, string) {
+				return 200, strings.Replace(clickDeleteCheck, clickDeleteSelectionHash, token, 1)
+			})
+			_, _, err := executeCommand(append(clickDeleteFilterArgs, "--force")...)
+			if err == nil || !strings.Contains(err.Error(), "selection_hash") || exitCodeForError(err) != ExitServer {
+				t.Fatalf("error = %v, want an unreadable preview", err)
+			}
+			if len(*seen) != 1 {
+				t.Fatalf("requests = %+v, want a single preview", *seen)
+			}
+		})
 	}
 }
 

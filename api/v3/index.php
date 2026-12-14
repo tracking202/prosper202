@@ -2733,7 +2733,11 @@ try {
     );
 } catch (WriteCommittedException $e) {
     error_log(p202UncaughtLogLine('API v3 write committed, then failed', $e));
-    Bootstrap::errorResponse($e->getMessage(), $e->getHttpStatus(), ['code' => $e->errorCode()]);
+    Bootstrap::errorResponse(
+        $e->getMessage(),
+        $e->getHttpStatus(),
+        ['code' => $e->errorCode()] + ($e->getDetails() !== [] ? ['details' => $e->getDetails()] : [])
+    );
 } catch (TooManyRequestsException $e) {
     header('Retry-After: ' . $e->retryAfter);
     Bootstrap::errorResponse(
