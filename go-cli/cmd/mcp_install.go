@@ -21,6 +21,7 @@ import (
 	"p202/internal/atomicfile"
 	configpkg "p202/internal/config"
 
+	"github.com/pelletier/go-toml/v2"
 	"github.com/spf13/cobra"
 )
 
@@ -123,6 +124,7 @@ var (
 	mcpInstallNow          = time.Now
 	mcpUninstallExecutable = os.Executable
 	mcpInstallGetenv       = os.Getenv
+	mcpCodexReadUser       = mcpReadCodexUser
 )
 
 var mcpServerNamePattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
@@ -415,7 +417,14 @@ func mcpInstallByProgram(client mcpClient, server, command string, args []string
 	if err != nil {
 		return err
 	}
+	if client.id == "codex" {
+		result["scope"] = "global"
+	}
 	if found.present {
+		if client.id == "codex" && found.otherScope {
+			return validationError("Codex already has a server named %q outside its global user config", server).
+				WithHint("Use --name <other> or manage the existing server in Codex. This command installs in global user config.")
+		}
 		if mcpSameServer(found, command, args) {
 			result["changed"] = false
 			result["note"] = fmt.Sprintf("%s already starts this server as %q", client.name, server)
@@ -426,6 +435,10 @@ func mcpInstallByProgram(client mcpClient, server, command string, args []string
 				WithHint("Choose --name <other> to keep the existing registration, or manage it in %s before installing again.", client.name)
 		}
 		if !force {
+			if client.id == "codex" {
+				return validationError("Codex already has a different global user server named %q", server).
+					WithHint("Inspect the entry in Codex's global config.toml. Use --force to replace that entry or --name <other> to keep it.")
+			}
 			what := "a different server"
 			if !found.known {
 				what = "a server"
@@ -484,6 +497,23 @@ func mcpMissingServer(client mcpClient, server string, out, warn []byte) bool {
 }
 
 func mcpLookup(client mcpClient, program, server string) (mcpFound, error) {
+	effective, err := mcpLookupProgram(client, program, server)
+	if err != nil || client.id != "codex" {
+		return effective, err
+	}
+	// Codex's effective output also includes project and profile settings.
+	// Native add/remove edit the base user file. Inspect that exact entry.
+	global, err := mcpCodexReadUser(server)
+	if err != nil {
+		return mcpFound{}, err
+	}
+	global.otherScope = effective.present && !global.present
+	global.present = global.present || effective.present
+	global.known = global.known && mcpSameServer(effective, global.command, global.args)
+	return global, nil
+}
+
+func mcpLookupProgram(client mcpClient, program, server string) (mcpFound, error) {
 	getArgs := client.get(server)
 	out, warn, err := mcpInstallRun(program, getArgs...)
 	if err != nil {
@@ -502,6 +532,122 @@ func mcpLookup(client mcpClient, program, server string) (mcpFound, error) {
 // mcpSameServer checks the command and the ordered arguments as reported.
 func mcpSameServer(found mcpFound, command string, args []string) bool {
 	return found.known && found.command == command && equalStrings(found.args, args)
+}
+
+// mcpReadCodexUser reads the base user config that Codex's native add and
+// remove commands edit. Only the selected server is used for verification.
+func mcpReadCodexUser(server string) (mcpFound, error) {
+	home := mcpInstallGetenv("CODEX_HOME")
+	if home == "" {
+		userHome, err := os.UserHomeDir()
+		if err != nil || !filepath.IsAbs(userHome) {
+			return mcpFound{}, validationError("could not locate Codex's global user config").
+				WithHint("Set CODEX_HOME to the absolute path of your Codex configuration directory.")
+		}
+		home = filepath.Join(userHome, ".codex")
+	} else {
+		resolved, err := filepath.EvalSymlinks(home)
+		if err != nil {
+			return mcpFound{}, validationError("could not resolve the CODEX_HOME directory").
+				WithHint("Set CODEX_HOME to an existing Codex configuration directory.")
+		}
+		home, err = filepath.Abs(resolved)
+		if err != nil {
+			return mcpFound{}, validationError("could not verify the CODEX_HOME path").
+				WithHint("Set CODEX_HOME to the resolved absolute path of your Codex configuration directory.")
+		}
+		info, err := os.Stat(home)
+		if err != nil || !info.IsDir() {
+			return mcpFound{}, validationError("CODEX_HOME does not point to a directory").
+				WithHint("Set CODEX_HOME to an existing Codex configuration directory.")
+		}
+	}
+	path := filepath.Join(home, "config.toml")
+	unreadable := func() (mcpFound, error) {
+		// TOML decoder diagnostics can include private config values.
+		return mcpFound{}, validationError("could not inspect Codex's global user config at %s", path).
+			WithHint("Check that Codex can open and parse this file, then retry. Nothing was changed.")
+	}
+	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return mcpFound{}, nil
+	}
+	if err != nil {
+		return unreadable()
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		info, err = os.Stat(path)
+	}
+	if err != nil || !info.Mode().IsRegular() {
+		return unreadable()
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return unreadable()
+	}
+	var config map[string]any
+	if toml.Unmarshal(raw, &config) != nil {
+		return unreadable()
+	}
+	servers, exists := config["mcp_servers"]
+	if !exists {
+		return mcpFound{}, nil
+	}
+	registry, ok := servers.(map[string]any)
+	if !ok {
+		return unreadable()
+	}
+	entry, exists := registry[server]
+	if !exists {
+		return mcpFound{}, nil
+	}
+	fields, ok := entry.(map[string]any)
+	if !ok {
+		return unreadable()
+	}
+	return mcpCodexUserEntry(fields), nil
+}
+
+func mcpCodexUserEntry(fields map[string]any) mcpFound {
+	found := mcpFound{present: true}
+	for key, value := range fields {
+		switch key {
+		case "command":
+			found.command, _ = value.(string)
+		case "args":
+			args, ok := value.([]any)
+			if !ok {
+				return found
+			}
+			for _, arg := range args {
+				s, ok := arg.(string)
+				if !ok {
+					return found
+				}
+				found.args = append(found.args, s)
+			}
+		case "enabled":
+			if value != true {
+				return found
+			}
+		case "required":
+			if value != false {
+				return found
+			}
+		case "env":
+			if env, ok := value.(map[string]any); !ok || len(env) != 0 {
+				return found
+			}
+		case "env_vars":
+			if env, ok := value.([]any); !ok || len(env) != 0 {
+				return found
+			}
+		default:
+			return found
+		}
+	}
+	found.known = found.command != "" && len(found.args) > 0
+	return found
 }
 
 // mcpReadCodexGet reads `codex mcp get --json`.
@@ -578,7 +724,7 @@ func mcpReadClaudeGet(out []byte) mcpFound {
 			userScope = strings.HasPrefix(line, "Scope: User config")
 		case strings.HasPrefix(line, "Type: "):
 			stdio = line == "Type: stdio"
-		case strings.HasPrefix(line, "Status: "):
+		case strings.HasPrefix(line, "Status: ") || strings.HasPrefix(line, "Issue: "):
 		default:
 			extra = true
 		}
@@ -907,6 +1053,9 @@ func runMCPUninstall(cmd *cobra.Command, _ []string) error {
 	dryRun, _ := cmd.Flags().GetBool("dry-run")
 	force, _ := cmd.Flags().GetBool("force")
 	result := map[string]interface{}{"client": client.id, "name": server, "dry_run": dryRun}
+	if client.id == "codex" {
+		result["scope"] = "global"
+	}
 	if client.program != "" {
 		program, err := mcpInstallLookPath(client.program)
 		if err != nil {
@@ -922,9 +1071,13 @@ func runMCPUninstall(cmd *cobra.Command, _ []string) error {
 		if err != nil {
 			return err
 		}
-		if !found.present {
+		if !found.present || (client.id == "codex" && found.otherScope) {
 			delete(result, "runs")
-			result["note"] = fmt.Sprintf("%s has no server named %q; nothing was changed", client.name, server)
+			if client.id == "codex" {
+				result["note"] = fmt.Sprintf("Codex has no global user server named %q; nothing was changed", server)
+			} else {
+				result["note"] = fmt.Sprintf("%s has no server named %q; nothing was changed", client.name, server)
+			}
 			return mcpUninstallReport(cmd, client, result)
 		}
 		if found.otherScope {
@@ -932,6 +1085,10 @@ func runMCPUninstall(cmd *cobra.Command, _ []string) error {
 				WithHint("`%s` shows where it is; manage it in %s.", shellLine(client.program, client.get(server)), client.name)
 		}
 		if !force && (!found.known || !mcpMatchesLocalInstall(found.command, found.args)) {
+			if client.id == "codex" {
+				return validationError("Codex's global user server %q could not be verified as a registration of this p202", server).
+					WithHint("Inspect the entry in Codex's global config.toml before removing it with --force.")
+			}
 			return validationError("%s's server %q could not be verified as a registration of this p202", client.name, server).
 				WithHint("`%s` shows it; --force removes it anyway.", shellLine(client.program, client.get(server)))
 		}
@@ -1044,8 +1201,12 @@ func mcpUninstallReport(cmd *cobra.Command, client mcpClient, result map[string]
 	switch {
 	case result["note"] != nil:
 		fmt.Fprintf(w, "%v.\n", result["note"])
+	case dryRun && client.id == "codex":
+		fmt.Fprintf(w, "Dry run: server %q would be removed from Codex's global user config. Nothing was changed.\n", result["name"])
 	case dryRun:
 		fmt.Fprintf(w, "Dry run: %s's server %q would be removed; nothing was changed.\n", client.name, result["name"])
+	case changed && client.id == "codex":
+		fmt.Fprintf(w, "Removed server %q from Codex's global user config.\n", result["name"])
 	case changed:
 		when := "Restart " + client.name + " for it to take effect."
 		if client.program != "" {

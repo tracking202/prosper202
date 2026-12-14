@@ -888,6 +888,10 @@ p202 mcp uninstall --client claude-desktop                # takes it out again
   to answer stops the command rather than reading as "nothing there".
   `--dry-run` says what would change. Reports and errors
   keep prior server arguments and native client diagnostics private.
+- For Codex, inspect the named server in `$CODEX_HOME/config.toml` (by
+  default `~/.codex/config.toml`) before using `--force`. Install and uninstall
+  affect only the global user registration. For a name found only in a
+  project or profile, choose another name to install or manage it in Codex.
 - `p202 mcp uninstall` verifies that the registration points to the running
   `p202` executable, uses one of the argument lists written by install, and
   holds no settings install does not write (an environment, a working

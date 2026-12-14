@@ -73,10 +73,19 @@ func newMCPInstallFixture(t *testing.T) *mcpInstallFixture {
 
 	oldRun, oldLook, oldGOOS, oldNow, oldEnv := mcpInstallRun, mcpInstallLookPath, mcpInstallGOOS, mcpInstallNow, mcpInstallGetenv
 	oldExecutable := mcpUninstallExecutable
+	oldCodexRead := mcpCodexReadUser
 	t.Cleanup(func() {
 		mcpInstallRun, mcpInstallLookPath, mcpInstallGOOS, mcpInstallNow, mcpInstallGetenv = oldRun, oldLook, oldGOOS, oldNow, oldEnv
 		mcpUninstallExecutable = oldExecutable
+		mcpCodexReadUser = oldCodexRead
 	})
+	mcpCodexReadUser = func(server string) (mcpFound, error) {
+		args, present := f.servers["codex"][server]
+		if !present {
+			return mcpFound{}, nil
+		}
+		return mcpFound{present: true, known: true, command: args[0], args: args[1:]}, nil
+	}
 	mcpUninstallExecutable = func() (string, error) { return f.command, nil }
 	mcpInstallGetenv = func(key string) string {
 		if key == "XDG_CONFIG_HOME" {
@@ -552,8 +561,19 @@ func TestMCPInstallRefusesATemporaryBuild(t *testing.T) {
 
 func TestMCPInstallRefusesAProfileThatDoesNotConnect(t *testing.T) {
 	f := newMCPInstallFixture(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		conn, _, err := w.(http.Hijacker).Hijack()
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		if err := conn.Close(); err != nil {
+			t.Error(err)
+		}
+	}))
+	t.Cleanup(server.Close)
 	writeTestConfigWithProfiles(t, f.home, "main", map[string]map[string]interface{}{
-		"main": {"url": "http://127.0.0.1:1", "api_key": "key-main-0001"},
+		"main": {"url": server.URL, "api_key": "key-main-0001"},
 	})
 	_, err := f.install(t, "--client", "cursor")
 	if err == nil || !strings.Contains(hintFor(err), "--skip-check") {

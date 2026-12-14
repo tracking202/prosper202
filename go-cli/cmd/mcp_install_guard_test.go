@@ -5,6 +5,7 @@ package cmd
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -210,5 +211,141 @@ func TestMCPInstallRefusesACommandThatCannotRun(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(f.home, ".cursor", "mcp.json")); err == nil {
 		t.Error("the file was written")
+	}
+}
+
+func TestMCPInstallCodexVerifiesTheGlobalUserEntry(t *testing.T) {
+	for _, scope := range []string{"default", "CODEX_HOME"} {
+		t.Run(scope, func(t *testing.T) {
+			f := newMCPInstallFixture(t)
+			mcpCodexReadUser = mcpReadCodexUser
+			t.Setenv("CODEX_HOME", "")
+			home := filepath.Join(f.home, ".codex")
+			if scope == "CODEX_HOME" {
+				home = t.TempDir()
+				t.Setenv("CODEX_HOME", home)
+			}
+			if err := os.MkdirAll(home, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(home, "config.toml")
+			args := mcpServerArgs("main", "staged")
+			encoded, err := json.Marshal(args)
+			if err != nil {
+				t.Fatal(err)
+			}
+			fields := fmt.Sprintf("command = %q\nargs = %s\n", f.command, encoded)
+			f.servers["codex"]["prosper202"] = append([]string{f.command}, args...)
+			fixtures := []struct {
+				name, data string
+			}{
+				{"required ignored by native read", "[mcp_servers.\"prosper202\"]\n" + fields + "required = true\n"},
+				{"dotted approval policy", `mcp_servers."prosper202".command = ` + fmt.Sprintf("%q\n", f.command) +
+					fmt.Sprintf("mcp_servers.prosper202.args = %s\n", encoded) +
+					"mcp_servers.prosper202.default_tools_approval_mode = 'prompt'\n"},
+				{"inline table options", fmt.Sprintf("mcp_servers = { prosper202 = { command = %q, args = %s, required = true } }\n", f.command, encoded)},
+			}
+			for _, tc := range fixtures {
+				t.Run(tc.name, func(t *testing.T) {
+					f.calls = nil
+					if err := os.WriteFile(path, []byte(tc.data), 0o600); err != nil {
+						t.Fatal(err)
+					}
+					if _, err := f.install(t, "--client", "codex"); err == nil || !strings.Contains(hintFor(err), "--force") {
+						t.Fatalf("install accepted a customized user registration: %v", err)
+					}
+					_, _, err := executeCommand("mcp", "uninstall", "--client", "codex")
+					if err == nil || !strings.Contains(hintFor(err), "--force") {
+						t.Fatalf("uninstall accepted a customized user registration: %v", err)
+					}
+					after, err := os.ReadFile(path)
+					if err != nil || string(after) != tc.data || len(f.calls) != 2 || f.calls[0][2] != "get" || f.calls[1][2] != "get" {
+						t.Fatalf("customized registration changed or reached a native write: %v (%v)", f.calls, err)
+					}
+				})
+			}
+			if err := os.WriteFile(path, []byte("[mcp_servers.prosper202]\n"+fields+"enabled = true\nrequired = false\nenv = {}\nenv_vars = []\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if got, err := f.install(t, "--client", "codex"); err != nil || got["changed"] != false || got["scope"] != "global" {
+				t.Fatalf("user registration with standard defaults was not treated as identical: %v, %v", got, err)
+			}
+			out, _, err := executeCommand("mcp", "uninstall", "--client", "codex", "--table")
+			if err != nil || !strings.Contains(out, "from Codex's global user config") {
+				t.Fatalf("uninstall of the owned user registration: %q (%v)", out, err)
+			}
+			if _, ok := f.servers["codex"]["prosper202"]; ok {
+				t.Fatal("owned registration was not removed via the native client")
+			}
+		})
+	}
+}
+
+func TestMCPInstallCodexDoesNotMistakeEffectiveScopeForGlobal(t *testing.T) {
+	f := newMCPInstallFixture(t)
+	mcpCodexReadUser = mcpReadCodexUser
+	home := t.TempDir()
+	t.Setenv("CODEX_HOME", home)
+	path := filepath.Join(home, "config.toml")
+	args := mcpServerArgs("main", "staged")
+	f.servers["codex"]["prosper202"] = append([]string{f.command}, args...)
+	base := "[mcp_servers.other]\ncommand = 'unrelated'\n"
+	if err := os.WriteFile(path, []byte(base), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.install(t, "--client", "codex", "--force"); err == nil || !strings.Contains(hintFor(err), "--name <other>") {
+		t.Fatalf("global install shadowed project-only registration: %v", err)
+	}
+	out, _, err := executeCommand("mcp", "uninstall", "--client", "codex", "--force", "--table")
+	if err != nil || !strings.Contains(out, "no global user server") {
+		t.Fatalf("uninstall should leave project-only registration alone: %s (%v)", out, err)
+	}
+	if len(f.calls) != 2 || f.calls[0][2] != "get" || f.calls[1][2] != "get" {
+		t.Fatalf("project-only registration reached a native write: %v", f.calls)
+	}
+	after, err := os.ReadFile(path)
+	if err != nil || string(after) != base {
+		t.Fatalf("global user config changed: %v", err)
+	}
+
+	// A matching project registration must not authorize removing a global
+	// entry with the same name and completely different settings.
+	if err := os.WriteFile(path, []byte(base+"\n[mcp_servers.prosper202]\ncommand = 'different-global-server'\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = executeCommand("mcp", "uninstall", "--client", "codex")
+	if err == nil || len(f.calls) != 3 || f.calls[2][2] != "get" {
+		t.Fatalf("project scope authorized global removal: %v (%v)", f.calls, err)
+	}
+}
+
+func TestMCPUninstallCodexRefusesUnreadableGlobalConfig(t *testing.T) {
+	f := newMCPInstallFixture(t)
+	mcpCodexReadUser = mcpReadCodexUser
+	home := t.TempDir()
+	t.Setenv("CODEX_HOME", home)
+	f.servers["codex"]["prosper202"] = append([]string{f.command}, mcpServerArgs("main", "staged")...)
+	const private = "fixture-private"
+	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte("broken = ["+private+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, stderr, err := executeCommand("mcp", "uninstall", "--client", "codex", "--force")
+	if err == nil || !strings.Contains(err.Error(), "could not inspect") || strings.Contains(out+stderr+err.Error(), private) || len(f.calls) != 1 || f.calls[0][2] != "get" {
+		t.Fatalf("expected private-safe refusal from global config inspection, got %q, %q, %v, calls=%v", out, stderr, err, f.calls)
+	}
+}
+
+func TestMCPClaudeHealthIssueDoesNotObscureOwnedRegistration(t *testing.T) {
+	f := newMCPInstallFixture(t)
+	args := mcpServerArgs("main", "staged")
+	f.servers["claude"]["prosper202"] = append([]string{f.command}, args...)
+	f.got["claude prosper202"] = []byte("prosper202:\n  Scope: User config (available in all your projects)\n" +
+		"  Status: ✘ Failed to connect\n  Issue: CONNECTION_CLOSED: Connection closed\n" +
+		"  Type: stdio\n  Command: " + f.command + "\n  Args: " + strings.Join(args, " ") + "\n")
+	if got, err := f.install(t, "--client", "claude-code"); err != nil || got["changed"] != false {
+		t.Fatalf("health information obscured the existing registration: %v, %v", got, err)
+	}
+	if _, _, err := executeCommand("mcp", "uninstall", "--client", "claude-code"); err != nil || f.removeCalls() != 1 {
+		t.Fatalf("could not uninstall a registration with a failed health check: %v (%v)", err, f.calls)
 	}
 }
