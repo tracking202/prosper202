@@ -50,6 +50,12 @@ final class SplitTestFiguresAreMaskedTest extends TestCase
                 ['name' => 'A', 'visitors' => 300, 'conversions' => 2],
                 ['name' => 'B', 'visitors' => 310, 'conversions' => 9],
             ], ['days' => 9]),
+            // An adaptive test (Maxx's results): its own split, no sample ratio.
+            SplitTestAnalysis::analyze([
+                ['name' => 'A', 'visitors' => 2100, 'conversions' => 63],
+                ['name' => 'B', 'visitors' => 6900, 'conversions' => 262],
+                ['name' => 'C', 'visitors' => 400, 'conversions' => 9],
+            ], ['days' => 12.5, 'adaptive' => true, 'visitors_per_day_each' => [150, 520, 12]]),
         ];
     }
 
@@ -148,21 +154,29 @@ final class SplitTestFiguresAreMaskedTest extends TestCase
             [$a, $b] = $full['versions'];
             $total = $a['visitors'] + $b['visitors'];
             $shareA = $a['visitors'] / $total;
-            self::assertEqualsWithDelta($total, $fromZ($b['z'], $a['conversion_rate'], $b['conversion_rate'], $shareA), 0.5, "case $i");
             self::assertSame($a['visitors'], self::denominator($a['conversion_rate']) * intdiv($a['visitors'], self::denominator($a['conversion_rate'])), "case $i");
 
             [$ma, $mb] = $masked['versions'];
-            foreach (['z', 'p_value', 'p_value_holm'] as $key) {
-                self::assertNull($mb[$key], "case $i: $key");
+            if (($full['settings']['adaptive'] ?? false) === true) {
+                // An adaptive test has no z, p-values or chi-square to begin with, and masking adds none.
+                foreach (['z', 'p_value', 'p_value_holm', 'expected_visitors'] as $key) {
+                    self::assertArrayNotHasKey($key, $mb, "case $i: $key");
+                }
+                self::assertArrayNotHasKey('sample_ratio', $masked, "case $i");
+            } else {
+                self::assertEqualsWithDelta($total, $fromZ($b['z'], $a['conversion_rate'], $b['conversion_rate'], $shareA), 0.5, "case $i");
+                foreach (['z', 'p_value', 'p_value_holm'] as $key) {
+                    self::assertNull($mb[$key], "case $i: $key");
+                }
+                self::assertNull($masked['sample_ratio']['chi_square'], "case $i");
             }
-            self::assertNull($masked['sample_ratio']['chi_square'], "case $i");
             self::assertNull($masked['plan']['detectable_lift_now'], "case $i");
             self::assertNull($masked['plan']['visitors_per_day'], "case $i");
             foreach ($masked['versions'] as $v) {
                 self::assertLessThan(10001, self::denominator($v['conversion_rate']), "case $i: the rate is no exact fraction of the count");
             }
         }
-        self::assertSame(3, $read, 'the tests at or above the floor are read');
+        self::assertSame(4, $read, 'the tests at or above the floor are read');
 
         $full = self::equalTest();
         $masked = self::asTheRoleReadsIt($full)['data']['analysis'];
