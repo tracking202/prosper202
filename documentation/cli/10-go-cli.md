@@ -862,8 +862,9 @@ p202 mcp uninstall --client claude-desktop                # takes it out again
   servers in a JSON file (`claude_desktop_config.json` in the app's settings
   folder, `~/.cursor/mcp.json`; `--config` names another): the file is copied
   beside itself (`.before-p202-<time>`) before it changes, and only the
-  named server's entry changes. A file that is not a JSON object is left as
-  it is and refused.
+  named server's entry changes. Existing links point to the file being
+  edited. If the link target is missing or the settings change during
+  preparation, check the path and retry. The command requires a JSON object.
 - The server is pinned to the profile in use by name (`--profile=<name>` is
   its first argument), so switching profiles later does not move the app to
   another install; `--name` sets the server's name, for a second install
@@ -875,17 +876,19 @@ p202 mcp uninstall --client claude-desktop                # takes it out again
   app cannot apply its own proposals. `--access read-only` offers only the
   reading tools, and `--access full` runs writes once the app's own approval
   prompt is answered.
-- A server of the same name is left alone unless `--force`; the same setup
-  run again changes nothing. Before an add, each app is asked what it has
+- On Codex and with JSON configurations, `--force` replaces an existing
+  same-name registration. In Claude Code, choose another name or manage the
+  existing registration in Claude Code before installing again. Repeating an
+  identical setup changes nothing. Before an add, each app is asked what it has
   under the name (`claude mcp get`, `codex mcp get --json`), and a failure
   to answer stops the command rather than reading as "nothing there".
-  `--force` on Claude Code removes the old server before adding the new one,
-  since its add refuses a name it has; if the add then fails, the error says
-  the command that puts the old one back. `--dry-run` says what would change.
-- `p202 mcp uninstall` removes only a server whose arguments are the ones
-  install writes (`--profile=<name>` first, and `mcp`); a server of the same
-  name set up another way is left alone unless `--force`. The undo line
-  install prints names `--name` and `--config` where they were given.
+  `--dry-run` says what would change. Reports and errors
+  keep prior server arguments and native client diagnostics private.
+- `p202 mcp uninstall` verifies that the registration points to the running
+  `p202` executable and uses one of the argument lists written by install.
+  Inspect the registration before using `--force` to remove a server that
+  points to another executable, including one selected with `--command`.
+  The undo line includes `--name` and `--config` where they were given.
 - The app starts the `p202` it is given, so the setup names an absolute path:
   the `p202` on PATH when it is this one, otherwise this program's own path
   (`--command` names another). A build `go run` made is refused, since it is
