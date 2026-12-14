@@ -78,7 +78,7 @@ func RenderCSV(data []byte) {
 // RenderWith renders data according to opts.
 func RenderWith(data []byte, opts Opts) {
 	if opts.Quiet {
-		renderQuiet(data, opts.ExactNumbers)
+		renderQuiet(data)
 		return
 	}
 	if opts.NDJSON {
@@ -217,8 +217,8 @@ func renderCompactJSON(data []byte, parsed interface{}) {
 }
 
 // renderQuiet prints one id per row (no header) for scripting pipelines.
-func renderQuiet(data []byte, exactNumbers bool) {
-	for _, obj := range rowsOf(data, exactNumbers) {
+func renderQuiet(data []byte) {
+	for _, obj := range rowsOf(data, true) {
 		if id := idOf(obj); id != "" {
 			fmt.Println(id)
 		}

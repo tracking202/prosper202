@@ -199,11 +199,13 @@ func clickDeletePreviewIDs(check clickDeleteAnswer) ([]string, error) {
 	}
 
 	ids := make([]string, 0, len(check.Data.Clicks))
+	var last int64
 	for _, row := range check.Data.Clicks {
 		var id int64
-		if err := json.Unmarshal(row["click_id"], &id); err != nil || id <= 0 {
-			return nil, updateMalformed("checking the clicks", errors.New("a listed click ID is missing or invalid"))
+		if err := json.Unmarshal(row["click_id"], &id); err != nil || id <= last {
+			return nil, updateMalformed("checking the clicks", errors.New("the listed click IDs are missing, invalid or out of order"))
 		}
+		last = id
 		ids = append(ids, strconv.FormatInt(id, 10))
 	}
 	return ids, nil
@@ -302,7 +304,11 @@ func runClickDelete(cmd *cobra.Command, args []string) error {
 	}
 	done, err := readClickDeleteAnswer(data, "deleting the clicks", false)
 	if err != nil {
-		return err
+		return withHint(err, "%s", clickDeleteRecoveryHint(profile, originalIDs))
+	}
+	if done.Data.DryRun {
+		err := updateMalformed("deleting the clicks", errors.New("the server returned a preview instead of the deletion result"))
+		return withHint(err, "%s", clickDeleteRecoveryHint(profile, originalIDs))
 	}
 	if err := renderClickDelete(data, done); err != nil {
 		return err
@@ -326,35 +332,33 @@ func clickDeleteRequestError(err error, byFilter bool, profile string, originalI
 		}
 		return withHint(err, "Nothing was deleted. Review the clicks named by the server before previewing the update again on profile %q.", profile)
 	}
-	if remaining := clickDeleteRemainingIDs(apiErr); len(remaining) > 0 {
+	if remaining := clickDeleteRemainingIDs(apiErr, originalIDs); len(remaining) > 0 {
 		return withHint(err, "On profile %q, preview only the remaining original clicks with `--ids %s --dry-run`. If one was removed concurrently, check which of these IDs still exist before retrying.", profile, strings.Join(remaining, ","))
 	}
-	return updateRequestError(err, fmt.Sprintf("Some clicks may already have been deleted. On profile %q, check which original IDs still exist (%s), then preview only those IDs with `--ids ... --dry-run`.", profile, strings.Join(originalIDs, ",")))
+	return updateRequestError(err, clickDeleteRecoveryHint(profile, originalIDs))
 }
 
-// The server reports IDs as strings to preserve integer precision. A malformed
-// or missing remainder falls back to checking the original IDs manually.
-func clickDeleteRemainingIDs(err *api.APIError) []string {
+func clickDeleteRecoveryHint(profile string, originalIDs []string) string {
+	return fmt.Sprintf("Some clicks may already have been deleted. On profile %q, check which original IDs still exist (%s), then preview only those IDs with `--ids ... --dry-run`.", profile, strings.Join(originalIDs, ","))
+}
+
+// A partial write must name exactly the unprocessed suffix of the original preview.
+func clickDeleteRemainingIDs(err *api.APIError, originalIDs []string) []string {
 	if err == nil || err.Status != 500 || err.Code != "write_committed" {
 		return nil
 	}
 	details, _ := err.Raw["details"].(map[string]interface{})
 	remaining, _ := details["remaining_click_ids"].([]interface{})
-	if len(remaining) == 0 || len(remaining) > clickDeleteMax {
+	if len(remaining) == 0 || len(remaining) > len(originalIDs) {
 		return nil
 	}
-	ids := make([]string, 0, len(remaining))
-	var last int64
-	for _, raw := range remaining {
-		text, _ := raw.(string)
-		id, err := strconv.ParseInt(text, 10, 64)
-		if err != nil || id <= last || strconv.FormatInt(id, 10) != text {
+	suffix := originalIDs[len(originalIDs)-len(remaining):]
+	for i, raw := range remaining {
+		if text, ok := raw.(string); !ok || text != suffix[i] {
 			return nil
 		}
-		last = id
-		ids = append(ids, text)
 	}
-	return ids
+	return suffix
 }
 
 func newClickDeleteCmd() *cobra.Command {

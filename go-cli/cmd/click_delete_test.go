@@ -232,9 +232,12 @@ func TestClickDeleteByIdsPartialFailureAvoidsResendingTheWholeBatch(t *testing.T
 
 func TestClickDeleteByFilterRecoveryUsesTheExactRemainingIDs(t *testing.T) {
 	const wideID = "9007199254740993"
-	seen := updateServer(t, clickDeleteResponder(func() (int, string) {
+	seen := updateServer(t, func(r updateRequest) (int, string) {
+		if r.dryRun() {
+			return 200, strings.ReplaceAll(clickDeleteCheck, "940007", wideID)
+		}
 		return 500, `{"error":true,"status":500,"code":"write_committed","message":"Deleting stopped after one click.","details":{"clicks_deleted":1,"remaining_click_ids":["` + wideID + `"]}}`
-	}))
+	})
 	profile, err := config.LoadProfile()
 	if err != nil {
 		t.Fatal(err)
@@ -251,6 +254,35 @@ func TestClickDeleteByFilterRecoveryUsesTheExactRemainingIDs(t *testing.T) {
 	}
 	if len(*seen) != 2 {
 		t.Fatalf("requests = %+v, want no automatic reattempt", *seen)
+	}
+}
+
+func TestClickDeleteRefusesAnExecutionReplyThatRepeatsThePreview(t *testing.T) {
+	seen := updateServer(t, clickDeleteResponder(func() (int, string) { return 200, clickDeleteCheck }))
+	_, _, err := executeCommand(append(clickDeleteFilterArgs, "--force")...)
+	if err == nil || exitCodeForError(err) != ExitServer || !strings.Contains(err.Error(), "preview instead of the deletion result") ||
+		!strings.Contains(hintFor(err), `On profile "default", check which original IDs still exist (940003,940007)`) {
+		t.Fatalf("error = %v, want an ambiguous execution with recovery using the original IDs", err)
+	}
+	if len(*seen) != 2 {
+		t.Fatalf("requests = %+v, want a preview and one execution attempt", *seen)
+	}
+}
+
+func TestClickDeleteIgnoresARecoveryListThatIsNotTheOriginalSuffix(t *testing.T) {
+	for _, id := range []string{"940003", "9007199254740993"} {
+		t.Run(id, func(t *testing.T) {
+			seen := updateServer(t, clickDeleteResponder(func() (int, string) {
+				return 500, `{"error":true,"status":500,"code":"write_committed","message":"Deleting stopped after one click.","details":{"remaining_click_ids":["` + id + `"]}}`
+			}))
+			_, _, err := executeCommand(append(clickDeleteFilterArgs, "--force")...)
+			if err == nil || !strings.Contains(hintFor(err), "which original IDs still exist (940003,940007)") {
+				t.Fatalf("error = %v, want manual verification of the original IDs", err)
+			}
+			if len(*seen) != 2 {
+				t.Fatalf("requests = %+v, want no automatic reattempt", *seen)
+			}
+		})
 	}
 }
 
