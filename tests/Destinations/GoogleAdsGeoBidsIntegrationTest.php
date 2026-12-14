@@ -9,6 +9,7 @@ use Api\V3\Controllers\ReportsController;
 use Api\V3\Exception\ConflictException;
 use Api\V3\Exception\GuardRefusedException;
 use Api\V3\Exception\NotFoundException;
+use Api\V3\Exception\UpstreamUnavailableException;
 use Api\V3\Exception\ValidationException;
 use Api\V3\Support\AgentGuardGate;
 use Api\V3\Support\ReportFilter;
@@ -308,6 +309,41 @@ final class GoogleAdsGeoBidsIntegrationTest extends TestCase
         $applied = $this->api()->googleAdsGeoBids($id, $body + ['plan' => $again['plan']], false)['data'];
         self::assertSame($again['changes'], $applied['applied']);
         self::assertCount(1, $this->google->writes());
+    }
+
+    public function testUnreadableCriteriaCannotApplyAnExclusionPreviewThatPredatesANewTarget(): void
+    {
+        $id = $this->destination();
+        // Give Texas a clear loss and keep ordinary bid adjustments out of this preview.
+        self::fixture('UPDATE 202_dataengine SET cost = 20000 WHERE user_id = 1 AND region_id = ' . $this->regions['Texas']);
+        $this->google->campaigns[FakeGoogleAds::CAMPAIGN]['strategy'] = 'TARGET_ROAS';
+        $body = ['campaign_id' => FakeGoogleAds::CAMPAIGN, 'report' => ['target' => '50'] + $this->report()];
+        $preview = $this->api()->googleAdsGeoBids($id, $body, true)['data'];
+        self::assertSame(['exclude'], array_column($preview['changes'], 'action'), json_encode($preview, JSON_THROW_ON_ERROR));
+        self::assertSame(['Texas, United States'], array_column($preview['changes'], 'location'));
+        self::assertSame([], $this->google->writes());
+
+        $apply = $body + ['plan' => $preview['plan']];
+        $this->google->criteria['1026339'] = ['id' => '2', 'negative' => false, 'modifier' => null];
+        try {
+            $this->api()->googleAdsGeoBids($id, $apply, false);
+            self::fail('the old exclusion was applied after Austin was targeted');
+        } catch (ConflictException $e) {
+            self::assertSame($preview['plan'], $e->getDetails()['previewed']);
+        }
+        $before = $this->google->mutates;
+
+        foreach (['[]', '{"results":null}', '{"results":{}}', '{"results":[[]]}'] as $unreadable) {
+            $this->google->criteriaBody = $unreadable;
+            try {
+                $this->api()->googleAdsGeoBids($id, $apply, false);
+                self::fail('the old exclusion was applied using unreadable criteria: ' . $unreadable);
+            } catch (UpstreamUnavailableException $e) {
+                self::assertSame('unreadable_answer', $e->getDetails()['reason']);
+            }
+            self::assertSame($before, $this->google->mutates);
+            self::assertArrayNotHasKey('21176', $this->google->criteria, 'Texas was not excluded');
+        }
     }
 
     public function testTheBodyIsReadStrictlyAndTheTrafficSourceIsNamed(): void

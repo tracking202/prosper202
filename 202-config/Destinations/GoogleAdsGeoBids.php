@@ -771,7 +771,12 @@ final class GoogleAdsGeoBids
                 throw new DestinationInputException('google_ads', 'Google Ads did not ' . $what . ': ' . $read['error']);
             }
 
-            throw new AdPlatformUnavailable($read['status'] === 429 ? AdPlatformUnavailable::RATE_LIMITED : AdPlatformUnavailable::UNREACHABLE, 'Google Ads did not ' . $what . ': ' . $read['error']);
+            $reason = match (true) {
+                $read['status'] === 429 => AdPlatformUnavailable::RATE_LIMITED,
+                $read['status'] >= 200 && $read['status'] < 300 => AdPlatformUnavailable::UNREADABLE,
+                default => AdPlatformUnavailable::UNREACHABLE,
+            };
+            throw new AdPlatformUnavailable($reason, 'Google Ads did not ' . $what . ': ' . $read['error']);
         }
 
         return ['rows' => $read['rows'], 'more' => $read['more']];

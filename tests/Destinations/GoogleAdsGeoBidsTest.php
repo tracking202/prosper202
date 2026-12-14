@@ -198,16 +198,39 @@ final class GoogleAdsGeoBidsTest extends TestCase
 
     public function testCriteriaThatAreNotAListOfRowsAreUnreadableNotFewerLocations(): void
     {
-        foreach (['{"results":{"a":{"campaignCriterion":{}}}}', '{"results":"none"}', '{"results":[1]}', '{"results":[[{"campaignCriterion":{}}]]}'] as $body) {
-            $this->setUp();
+        foreach ([
+            '[]' => 'not its JSON',
+            '[{}]' => 'not its JSON',
+            '{"results":null}' => 'not a list of rows',
+            '{"results":{}}' => 'not a list of rows',
+            '{"results":{"a":{"campaignCriterion":{}}}}' => 'not a list of rows',
+            '{"results":{"0":{"campaignCriterion":{}}}}' => 'not a list of rows',
+            '{"results":"none"}' => 'not a list of rows',
+            '{"results":[1]}' => 'not a list of rows',
+            '{"results":[null]}' => 'not a list of rows',
+            '{"results":[[]]}' => 'not a list of rows',
+            '{"results":[[{"campaignCriterion":{}}]]}' => 'not a list of rows',
+        ] as $body => $message) {
             $this->g->criteriaBody = $body;
             try {
                 $this->plan('region', [self::row('Texas, US', 'Texas', 'US', 'exclude', -0.9)]);
-                $this->fail('planned on criteria that are not a list of rows: ' . $body);
+                $this->fail('planned on unreadable criteria: ' . $body);
             } catch (AdPlatformUnavailable $e) {
-                $this->assertStringContainsString('not a list of rows', $e->getMessage());
+                $this->assertSame(AdPlatformUnavailable::UNREADABLE, $e->reason);
+                $this->assertStringContainsString($message, $e->getMessage());
             }
         }
+        $this->assertSame([], $this->g->mutates);
+    }
+
+    public function testOmittedAndEmptyResultsBothDescribeAValidEmptySearch(): void
+    {
+        foreach (['{}', '{"fieldMask":"campaignCriterion.resourceName"}', '{"results":[]}'] as $body) {
+            $this->g->criteriaBody = $body;
+            $plan = $this->plan('region', [self::row('Texas, US', 'Texas', 'US', 'exclude', -0.9)]);
+            $this->assertSame(['exclude'], array_column($plan['changes'], 'action'), $body);
+        }
+        $this->assertSame([], $this->g->mutates);
     }
 
     public function testSmartBiddingTakesOnlyExclusionsAndSaysSo(): void

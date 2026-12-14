@@ -75,7 +75,7 @@ final class GoogleAdsApi
      */
     public function search(string $customerId, ?string $loginCustomerId, string $query, #[\SensitiveParameter] array $credentials, #[\SensitiveParameter] string $token): array
     {
-        $answer = $this->call(
+        $answer = $this->request(
             'POST',
             'customers/' . $customerId . '/googleAds:search',
             json_encode(['query' => $query], JSON_THROW_ON_ERROR),
@@ -86,13 +86,22 @@ final class GoogleAdsApi
         if ($answer['error'] !== null) {
             return ['rows' => [], 'more' => false, 'error' => $answer['error'], 'status' => $answer['status']];
         }
-        // No results key is Google's way of saying none; anything else that is not a list of rows is not an answer, never fewer rows.
-        $results = $answer['json']['results'] ?? [];
-        if (!is_array($results) || !array_is_list($results) || array_filter($results, static fn (mixed $r): bool => !is_array($r) || array_is_list($r) && $r !== []) !== []) {
-            return ['rows' => [], 'more' => false, 'error' => 'Google Ads answered a search with results that are not a list of rows.', 'status' => $answer['status']];
+        // Google omits results when there are no rows. A present value
+        // must be a JSON list, and each row must be a JSON object.
+        $json = $answer['json'];
+        $results = property_exists($json, 'results') ? $json->results : [];
+        $invalid = ['rows' => [], 'more' => false, 'error' => 'Google Ads answered a search with results that are not a list of rows.', 'status' => $answer['status']];
+        if (!is_array($results)) {
+            return $invalid;
         }
-        $rows = $results;
-        $next = $answer['json']['nextPageToken'] ?? null;
+        $rows = [];
+        foreach ($results as $row) {
+            if (!$row instanceof \stdClass) {
+                return $invalid;
+            }
+            $rows[] = self::associative($row);
+        }
+        $next = $json->nextPageToken ?? null;
 
         return ['rows' => $rows, 'more' => is_string($next) && $next !== '', 'error' => null, 'status' => $answer['status']];
     }
@@ -111,8 +120,22 @@ final class GoogleAdsApi
      */
     public function call(string $method, string $path, ?string $body, #[\SensitiveParameter] array $credentials, #[\SensitiveParameter] string $token, ?string $loginCustomerId): array
     {
+        $answer = $this->request($method, $path, $body, $credentials, $token, $loginCustomerId);
+        $answer['json'] = self::associative($answer['json']);
+
+        return $answer;
+    }
+
+    /**
+     * Preserve the JSON shapes so a search can validate its list before normalizing its rows.
+     *
+     * @param array<string, mixed> $credentials
+     * @return array{json: \stdClass, error: ?string, status: int, sent: bool}
+     */
+    private function request(string $method, string $path, ?string $body, #[\SensitiveParameter] array $credentials, #[\SensitiveParameter] string $token, ?string $loginCustomerId): array
+    {
         $secrets = [$credentials['developer_token'] ?? null, $credentials['oauth_client_secret'] ?? null, $credentials[AuthorisedDestination::GRANT] ?? null, $token];
-        $failed = static fn (string $why, int $status = 0, bool $sent = true): array => ['json' => [], 'error' => GoogleAdsOAuth::redact($why, $secrets), 'status' => $status, 'sent' => $sent];
+        $failed = static fn (string $why, int $status = 0, bool $sent = true): array => ['json' => new \stdClass(), 'error' => GoogleAdsOAuth::redact($why, $secrets), 'status' => $status, 'sent' => $sent];
         $headers = ['Authorization: Bearer ' . $token, 'developer-token: ' . (string) ($credentials['developer_token'] ?? ''), 'User-Agent: Prosper202-Destinations/1'];
         if ($body !== null) {
             $headers[] = 'Content-Type: application/json';
@@ -148,15 +171,30 @@ final class GoogleAdsApi
             return $failed('Google Ads\' answer was cut off (' . $sent['error'] . ')', $sent['status']);
         }
         try {
-            $json = json_decode($sent['body'], true, 32, JSON_THROW_ON_ERROR);
+            $json = json_decode($sent['body'], false, 32, JSON_THROW_ON_ERROR);
         } catch (\JsonException) {
             $json = null;
         }
-        // A list is never read from an answer that is not Google's JSON (CLAUDE.md #4).
-        if (!is_array($json) || ($json !== [] && array_is_list($json))) {
+        if (!$json instanceof \stdClass) {
             return $failed('Google Ads answered ' . $sent['status'] . ' with something that is not its JSON', $sent['status']);
         }
 
         return ['json' => $json, 'error' => null, 'status' => $sent['status'], 'sent' => true];
+    }
+
+    /**
+     * @param \stdClass|array<array-key, mixed> $node
+     * @return array<array-key, mixed>
+     */
+    private static function associative(\stdClass|array $node): array
+    {
+        $out = (array) $node;
+        foreach ($out as $key => $value) {
+            if (is_array($value) || $value instanceof \stdClass) {
+                $out[$key] = self::associative($value);
+            }
+        }
+
+        return $out;
     }
 }
