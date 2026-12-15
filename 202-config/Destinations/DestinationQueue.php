@@ -1384,14 +1384,15 @@ final class DestinationQueue
     {
         try {
             $result = $destination['adapter']->send($destination['settings'], $destination['credentials'], $facts, false, $now);
-        } catch (DestinationConsentWithdrawn) {
-            return ['withheld', new SendResult(false, false, null, self::REFUSED . ' on a visit or event of its click')];
+        } catch (DestinationConsentWithdrawn $withdrawn) {
+            $reason = $withdrawn->getMessage() ?: self::REFUSED . ' on a visit or event of its click';
+            return ['withheld', new SendResult(false, false, null, $reason)];
         } catch (DestinationSaleChanged) {
             return ['pending', new SendResult(
                 false,
                 false,
                 null,
-                'waiting to rebuild the event because the sale changed before it was sent',
+                'waiting to rebuild the event because the sale or destination settings changed before it was sent',
                 waitUntil: $now + 1,
             )];
         }
@@ -1591,7 +1592,9 @@ final class DestinationQueue
                 $convId,
                 $checked,
                 $currency,
-                $style === CorrectingDestination::REFUND ? (int) $destination['destination_id'] : null,
+                $destination,
+                $ip,
+                $style === CorrectingDestination::REFUND,
             ),
         );
     }
@@ -1599,6 +1602,8 @@ final class DestinationQueue
     /**
      * Match the writer's lock order: the ledger click row, then consent.
      * Hold both only for the final decision, before handing off to transport.
+     *
+     * @param array<string, mixed> $destination
      */
     private function assertReadyForDispatch(
         int $userId,
@@ -1606,10 +1611,14 @@ final class DestinationQueue
         int $convId,
         string $saleValue,
         string $currency,
-        ?int $refundDestinationId = null,
+        array $destination,
+        string $ip,
+        bool $queueRefunds,
     ): void {
         $ledger = new MysqlConversionLedger($this->conn);
-        $ledger->clickTransaction($clickId, $userId, function (?array $click) use ($userId, $clickId, $convId, $saleValue, $currency, $refundDestinationId): void {
+        $ledger->clickTransaction($clickId, $userId, function (?array $click) use (
+            $userId, $clickId, $convId, $saleValue, $currency, $destination, $ip, $queueRefunds,
+        ): void {
             $current = $click !== null && $this->saleMatches($userId, $clickId, $convId, $saleValue, $currency);
             ConsentRefusal::whileLocked($this->conn, $clickId, function () use ($clickId): void {
                 if (ConsentRefusal::hasRefusalForDispatch($this->conn, $clickId)) {
@@ -1619,11 +1628,28 @@ final class DestinationQueue
             if (!$current) {
                 throw new DestinationSaleChanged();
             }
+            // Settings can change while the adapter prepares the request.
+            // Rebuild a stale payload and honor current account and install privacy.
+            $destinationId = (int) $destination['destination_id'];
+            $stmt = $this->conn->prepareWrite('SELECT type, settings FROM 202_destinations
+                WHERE destination_id = ? AND user_id = ? AND enabled = 1 AND deleted_at IS NULL LOCK IN SHARE MODE');
+            $this->conn->bind($stmt, 'ii', [$destinationId, $userId]);
+            $row = $this->conn->fetchOne($stmt);
+            if ($row === null || $row['type'] !== $destination['type']
+                || json_decode($row['settings'], true) !== $destination['settings']) {
+                throw new DestinationSaleChanged();
+            }
+            $privacy = $this->privacyRefusal(
+                $userId, $ip, $destination['adapter']->takesConsent(), $destination['settings'], current: true
+            );
+            if ($privacy !== null) {
+                throw new DestinationConsentWithdrawn($privacy);
+            }
             // Backfills can have refunds already on file. Commit their queue
             // rows before handing the purchase off. Any later refund can see
             // the existing purchase delivery and queues itself.
-            if ($refundDestinationId !== null) {
-                $this->queueCorrectionsForSale($userId, $refundDestinationId, $convId, time());
+            if ($queueRefunds) {
+                $this->queueCorrectionsForSale($userId, $destinationId, $convId, time());
             }
         });
     }

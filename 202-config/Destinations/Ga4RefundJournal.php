@@ -224,8 +224,11 @@ final class Ga4RefundJournal
             if (fread($lock, 1) === '1' && !is_file($path)) {
                 throw new \RuntimeException('Missing GA4 refund journal');
             }
-            $entries = file_exists($path) ? json_decode((string) file_get_contents($path), true, 8, JSON_THROW_ON_ERROR) : [];
-            if (!is_array($entries)) {
+            // Only a brand-new purchase starts empty. The writer always persists
+            // a receipt, so neither {} nor [] is evidence that nothing was sent.
+            $exists = file_exists($path);
+            $entries = $exists ? json_decode((string) file_get_contents($path), true, 8, JSON_THROW_ON_ERROR) : [];
+            if (!is_array($entries) || ($exists && $entries === [])) {
                 throw new \RuntimeException('Invalid GA4 refund journal');
             }
             foreach ($entries as $key => $entry) {

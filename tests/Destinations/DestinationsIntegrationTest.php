@@ -40,6 +40,8 @@ final class DestinationsIntegrationTest extends TestCase
 
     /** @var list<array<string, mixed>> decoded bodies the transport was handed */
     private array $bodies = [];
+    /** @var list<string> measurement IDs passed to the fake GA4 transport */
+    private array $streams = [];
     /** @var list<array<string, mixed>> answers the transport gives, in order (then 204) */
     private array $answers = [];
 
@@ -65,6 +67,7 @@ final class DestinationsIntegrationTest extends TestCase
         $this->campaign(31, null);
         $this->campaign(40, null, user: 2);
         $this->bodies = [];
+        $this->streams = [];
         $this->answers = [];
     }
 
@@ -73,6 +76,8 @@ final class DestinationsIntegrationTest extends TestCase
     {
         $guard = new WebhookGuard($resolver ?? static fn (string $host): array => ['203.0.113.10'], '203.0.113.0/24');
         $transport = function (array $options): array {
+            parse_str((string) parse_url($options[CURLOPT_URL], PHP_URL_QUERY), $query);
+            $this->streams[] = (string) ($query['measurement_id'] ?? '');
             $this->bodies[] = json_decode((string) $options[CURLOPT_POSTFIELDS], true);
 
             return (array_shift($this->answers) ?? []) + ['status' => 204, 'error' => null, 'primary_ip' => '203.0.113.10', 'location' => null, 'body' => ''];
@@ -258,7 +263,7 @@ final class DestinationsIntegrationTest extends TestCase
         $this->record(101, 'ORD-6');
         self::assertSame(1, $this->worker(mayBeEuropean: false)->sendDue(10, 5, time() + 1)['sent']);
 
-        self::assertSame(['198.51.100.7', ''], $this->asked, 'the click\'s address, and none for a click without one');
+        self::assertSame(['198.51.100.7', '', ''], $this->asked, 'the permitted click is checked again at handoff');
 
         self::fixture("UPDATE 202_users_pref SET user_pref_privacy='all' WHERE user_id=1");
         $this->click(102);
@@ -353,7 +358,7 @@ final class DestinationsIntegrationTest extends TestCase
         $this->click(100);
         $this->record(100, 'ORD-20');
         self::assertSame(1, $this->worker(mayBeEuropean: false)->sendDue(10, 5, time() + 1)['sent']);
-        self::assertSame(['2001:db8::7'], $this->asked, 'the IPv6 address, not its row id');
+        self::assertSame(['2001:db8::7', '2001:db8::7'], $this->asked, 'the IPv6 address at preparation and handoff');
 
         // The real check: GeoIP cannot place a click with no address, so it is held back.
         $this->click(101);
@@ -2706,8 +2711,17 @@ final class DestinationsIntegrationTest extends TestCase
         self::assertCount(3, $this->bodies);
     }
 
-    /** @dataProvider ga4PreviousRefundOutcomes */
-    public function testEmptyJournalMountDoesNotAuthorizeARestoredRefund(int $status): void
+    public static function ga4UnavailableHistories(): iterable
+    {
+        foreach (self::ga4PreviousRefundOutcomes() as $outcome => [$status]) {
+            yield "$outcome, missing mount" => [$status, null];
+            yield "$outcome, empty map" => [$status, '{}'];
+            yield "$outcome, empty list" => [$status, '[]'];
+        }
+    }
+
+    /** @dataProvider ga4UnavailableHistories */
+    public function testUnavailableJournalDoesNotAuthorizeARestoredRefund(int $status, ?string $damage): void
     {
         $id = $this->destination();
         $this->click(100);
@@ -2725,8 +2739,16 @@ final class DestinationsIntegrationTest extends TestCase
         self::fixture('INSERT INTO 202_destination_deliveries SELECT * FROM pre_mount');
         self::fixture('DROP TEMPORARY TABLE pre_mount');
         $root = getenv('P202_SERVER_STATE_DIR');
-        rename($root . '/ga4-refunds', $root . '/offline');
-        mkdir($root . '/ga4-refunds', 0700);
+        if ($damage === null) {
+            rename($root . '/ga4-refunds', $root . '/offline');
+            mkdir($root . '/ga4-refunds', 0700);
+        } else {
+            $locks = glob($root . '/ga4-refunds/*.lock');
+            self::assertCount(1, $locks);
+            $path = substr($locks[0], 0, -5);
+            self::assertFileExists($path);
+            self::assertSame(strlen($damage), file_put_contents($path, $damage));
+        }
         self::assertSame(1, $this->worker()->sendDue(10, 5, $now + 60)['withheld']);
         self::assertStringContainsString('journal', self::deliveries($id)[1]['last_error']);
         self::assertCount(2, $this->bodies);
@@ -2892,6 +2914,55 @@ final class DestinationsIntegrationTest extends TestCase
         self::assertSame(1, $this->worker()->sendDue(10, 5, $now + 2)['sent']);
         self::assertSame('refund', $this->bodies[1]['events'][0]['name']);
         self::assertArrayNotHasKey('user_id', $this->bodies[1]);
+    }
+
+    public function testChangedMeasurementIdRebuildsThePurchaseBeforeDispatch(): void
+    {
+        $id = $this->destination();
+        $this->click(100);
+        $this->record(100, 'NEW-STREAM');
+        $worker = $this->worker(resolver: function (string $host) use ($id): array {
+            $this->store()->update(1, $id, ['settings' => ['measurement_id' => 'G-DEF456']], time());
+            return ['203.0.113.10'];
+        });
+        $now = time() + 2;
+        self::assertSame(1, $worker->sendDue(10, 5, $now)['retrying']);
+        self::assertSame([], $this->bodies);
+        self::assertSame(1, $this->worker()->sendDue(10, 5, $now + 5)['sent']);
+        self::assertCount(1, $this->bodies);
+        self::assertSame(['G-DEF456'], $this->streams);
+    }
+
+    public static function privacyOwners(): iterable
+    {
+        yield 'installation' => [1];
+        yield 'owning account' => [2];
+    }
+
+    /** @dataProvider privacyOwners */
+    public function testPrivacyChangeDuringResolutionWithholdsPurchaseAndRefund(int $privacyOwner): void
+    {
+        $id = $this->destination(user: 2);
+        $this->click(100, user: 2, campaign: 40);
+        $this->record(100, 'LATE-PRIVACY', 2);
+        (new MysqlConversionRepository(new Connection(self::$db)))->record(2, [
+            'click_id' => 100, 'transaction_id' => 'LATE-PRIVACY', 'reversal' => true, 'payout' => '-2.00', 'source' => 'api',
+        ], MatchMethod::CLICK_ID);
+        $other = self::openTestConnection();
+        try {
+            $worker = $this->worker(resolver: static function (string $host) use ($other, $privacyOwner): array {
+                self::assertTrue($other->query("UPDATE 202_users_pref SET user_pref_privacy='all' WHERE user_id=$privacyOwner"));
+                return ['203.0.113.10'];
+            });
+            $run = $worker->sendDue(10, 5, time() + 2);
+            self::assertSame(0, $run['sent']);
+            self::assertSame('withheld', self::deliveries($id)[0]['status']);
+            self::assertStringContainsString('privacy setting', self::deliveries($id)[0]['last_error']);
+            self::assertSame(0, $this->worker()->sendDue(10, 5, time() + 120)['sent']);
+            self::assertSame([], $this->bodies);
+        } finally {
+            $other->close();
+        }
     }
 
     public function testFinalPrivacyReadSeesAnUpdateAfterTheTransactionSnapshot(): void

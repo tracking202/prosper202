@@ -176,6 +176,9 @@ file locking and atomic renames. Keep it separate from the database backup
 and preserve it when moving a worker or restoring the database. Do not
 recreate an empty journal for a previously active installation. If the
 journal is unavailable, leave refunds withheld until it is recovered.
+An empty or unreadable purchase receipt also holds refunds. Restore the
+intact receipt history before retrying. An empty file cannot prove that
+a refund was never sent.
 Purchases and Google Ads adjustments do not require this directory.
 
 The worker records a handoff before sending. A restored queue entry for an
