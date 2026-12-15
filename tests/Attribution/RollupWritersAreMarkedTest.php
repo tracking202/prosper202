@@ -103,6 +103,7 @@ final class RollupWritersAreMarkedTest extends TestCase
         '202-config/Database/Tables/ClickTables.php' => 'schema definitions: CREATE TABLE IF NOT EXISTS, no row',
         '202-config/Database/Tables/ConversionTables.php' => 'schema definitions: CREATE TABLE IF NOT EXISTS, no row',
         '202-config/Database/Tables/MiscTables.php' => 'schema definitions: CREATE TABLE IF NOT EXISTS, no row',
+        '202-config/PaymentNotification/ProviderReceiptSchema.php' => 'upgrade adds the Maxx confirmation state and receipt index without changing any reported amount or count',
         '202-config/Database/Schema/PartitionStrategy.php' => 'names the tables it partitions: DDL that moves no row and changes no value',
         // Writers whose table the scan cannot read (a variable, a property,
         // a sprintf %s), each with the tables it can reach.

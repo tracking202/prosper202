@@ -52,6 +52,10 @@ final class ShopifyRefundsToSettleIntegrationTest extends TestCase
             return;
         }
         require_once __DIR__ . '/../../202-config/static-endpoint-helpers.php';
+        // Unverified events share a per-minute allowance across all providers.
+        // Isolate this connection from earlier suites without clearing their logs.
+        self::q('CREATE TEMPORARY TABLE shopify_test_log LIKE 202_inbound_log');
+        self::q('ALTER TABLE shopify_test_log RENAME TO 202_inbound_log');
         self::cleanUp();
         foreach ([self::ACCOUNT, self::OTHER] as $user) {
             self::user($user);
