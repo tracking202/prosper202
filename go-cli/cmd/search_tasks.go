@@ -56,9 +56,8 @@ var searchTasks = []searchTask{
 		Phrases: []string{"traffic source accounts", "ad accounts"}},
 	{Run: "p202 ppc-network update",
 		Phrases: []string{"rename traffic source", "rename ad network"}},
-	// Creating each thing. An ask to add one named the thing its list's page
-	// is called, so it found the list, or whichever command said "add" most:
-	// "add a new traffic source" found `ppc-account pixel create`.
+	// Creating each thing: an ask to add one names the thing, which is its
+	// list page's name ("add a new traffic source" found a pixel command).
 	{Run: "p202 ppc-network create",
 		Phrases: []string{"add a traffic source", "new ad network", "add an ad network"}},
 	{Run: "p202 ppc-account create",
@@ -88,7 +87,14 @@ var searchTasks = []searchTask{
 	{Run: "p202 user create",
 		Phrases: []string{"add a user", "new team member", "invite a teammate", "give someone a login"}},
 	{Run: "p202 user apikey create",
-		Phrases: []string{"new api key", "generate an api key", "api key for a script or an agent"}},
+		Phrases: []string{"new api key", "generate an api key", "api key for a script or an agent", "scoped api key",
+			"api key that cannot write"}},
+	{Run: "p202 user apikey rotate",
+		Phrases: []string{"replace an api key", "api key leaked", "swap a key without an outage"}},
+	{Run: "p202 user apikey list",
+		Phrases: []string{"my api keys", "which api keys are active"}},
+	{Run: "p202 user apikey delete",
+		Phrases: []string{"revoke an api key", "end a leaked key at once"}},
 	{Run: "p202 attribution model create",
 		Phrases: []string{"add an attribution model", "new attribution model"}},
 	{Run: "p202 attribution export create",
