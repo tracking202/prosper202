@@ -12,7 +12,10 @@ final class OfferPoolEngine
 
     private array $pools;
     private array $offers;
-    private array $members = [];
+    private array $hosts = [];
+    private array $campaignSelectors = [];
+    private array $categorySelectors = [];
+    private array $domainSelectors = [];
     private array $aliases = [];
     private array $signals = [];
 
@@ -21,6 +24,7 @@ final class OfferPoolEngine
         $this->pools = array_column($policy['pools'], null, 'id');
         $this->offers = array_column($policy['offers'], null, 'campaign');
         foreach ($campaigns as $id => $campaign) {
+            $this->hosts[$id] = OfferPoolPolicy::host($campaign['url']);
             $this->aliases[$id] = ["campaign:$id"];
             foreach (['product', 'plan', 'sku'] as $field) {
                 $value = $this->offers[$id][$field] ?? '';
@@ -36,20 +40,32 @@ final class OfferPoolEngine
                     $signals["$type:$value"] = true;
                 }
             }
-            $this->members[$key] = [];
+            // Index only the configured selectors. A domain can grow to
+            // thousands of campaigns after publication and match every pool.
             $this->signals[$key] = $signals;
-            foreach ($campaigns as $id => $row) {
-                if (
-                    in_array($id, $pool['campaigns'], true)
-                    || in_array((int) $row['category'], $pool['categories'], true)
-                    || in_array(OfferPoolPolicy::host($row['url']), $pool['domains'], true)
-                    || array_intersect_key($signals, array_flip($this->aliases[$id]))
-                ) {
-                    $this->members[$key][$id] = true;
-                    $this->signals[$key] += array_fill_keys($this->aliases[$id], true);
-                }
+            $this->campaignSelectors[$key] = array_fill_keys($pool['campaigns'], true);
+            $this->categorySelectors[$key] = array_fill_keys($pool['categories'], true);
+            $this->domainSelectors[$key] = array_fill_keys($pool['domains'], true);
+        }
+    }
+
+    private function member(string $pool, int $id): bool
+    {
+        if (!isset($this->campaigns[$id])) {
+            return false;
+        }
+        if (isset($this->campaignSelectors[$pool][$id])
+            || isset($this->categorySelectors[$pool][(int) $this->campaigns[$id]['category']])
+            || isset($this->domainSelectors[$pool][$this->hosts[$id]])) {
+            return true;
+        }
+        foreach ($this->aliases[$id] as $alias) {
+            if (isset($this->signals[$pool][$alias])) {
+                return true;
             }
         }
+
+        return false;
     }
 
     /** A shared campaign needs an exact site match that resolves to just one source. */
@@ -61,7 +77,7 @@ final class OfferPoolEngine
         $matches = [];
         foreach ($this->pools as $id => $pool) {
             $domain = in_array($origin, $pool['domains'], true);
-            $member = isset($this->members[$id][$campaign]);
+            $member = $this->member($id, $campaign);
             if ($campaign > 0 && !$member) {
                 continue;
             }
@@ -86,12 +102,26 @@ final class OfferPoolEngine
             return isset($this->pools[$source]) ? [$source] : [];
         }
         $sources = [];
+        $signals = $facts['owned'] + $facts['blocked'];
+        $history = $facts['interest'];
+        foreach ($this->aliases as $id => $aliases) {
+            foreach ($aliases as $alias) {
+                if (isset($signals[$alias])) {
+                    $history[$id] = true;
+                    break;
+                }
+            }
+        }
         foreach ($this->pools as $key => $pool) {
-            if (
-                array_intersect_key($this->signals[$key], $facts['owned'] + $facts['blocked'])
-                || array_intersect_key($this->members[$key], $facts['interest'])
-            ) {
+            if (array_intersect_key($this->signals[$key], $signals)) {
                 $sources[] = $key;
+                continue;
+            }
+            foreach ($history as $id => $_) {
+                if ($this->member($key, $id)) {
+                    $sources[] = $key;
+                    break;
+                }
             }
         }
 
@@ -128,14 +158,17 @@ final class OfferPoolEngine
             $rejected = [];
             $candidates = [];
             $units = [];
-            $transitions = array_intersect_key($facts['paid'], $this->members[$source]);
+            $transitions = array_filter(
+                $facts['paid'],
+                fn (int $id): bool => $this->member($source, $id),
+                ARRAY_FILTER_USE_KEY
+            );
             foreach ([$source, ...$pool['allow']] as $to) {
                 $target = $this->pools[$to];
-                foreach ($this->members[$to] as $id => $_) {
-                    if (isset($candidates[$id])) {
+                foreach ($this->campaigns as $id => $campaign) {
+                    if (isset($candidates[$id]) || !$this->member($to, $id)) {
                         continue;
                     }
-                    $campaign = $this->campaigns[$id];
                     $rule = $this->offers[$id] ?? [
                         'kind' => 'standard', 'requires' => [], 'excludes' => [], 'priority' => 0, 'margin' => 100,
                     ];
@@ -220,7 +253,7 @@ final class OfferPoolEngine
         if ($rule['kind'] === 'context') {
             return 'Context only';
         }
-        if (OfferPoolPolicy::host($this->campaigns[$id]['url']) === '' || trim($this->campaigns[$id]['name']) === '') {
+        if ($this->hosts[$id] === '' || trim($this->campaigns[$id]['name']) === '') {
             return 'Missing name or valid destination';
         }
         foreach ($this->aliases[$id] as $alias) {
