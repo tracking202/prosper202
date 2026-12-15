@@ -210,6 +210,52 @@ final class TwoPlatformsShareATransactionIdIntegrationTest extends TestCase
         self::assertSame($rows[0]['conv_id'], $rows[1]['reverses']);
     }
 
+    public static function sharedPostbackOwners(): iterable
+    {
+        yield 'JVZoo first' => [true];
+        yield 'Zaxaa first' => [false];
+    }
+
+    /** @dataProvider sharedPostbackOwners */
+    public function testAClaimedPostbackCannotBeTakenByAnotherProvider(bool $jvzooFirst): void
+    {
+        $this->pair();
+        self::assertTrue(self::postback('47.00')['recorded']);
+        $first = fn () => $jvzooFirst ? $this->jvzoo('SALE', '47.00') : $this->zaxaa('SALE', '47.00');
+        $second = fn () => $jvzooFirst ? $this->zaxaa('SALE', '47.00') : $this->jvzoo('SALE', '47.00');
+        $refund = fn () => $jvzooFirst ? $this->zaxaa('REFUND', '47.00') : $this->jvzoo('RFND', '-47.00');
+        self::assertOutcome(OutcomeKind::DUPLICATE, $first());
+        self::assertOutcome(OutcomeKind::NOTHING_TO_REVERSE, $refund());
+        self::assertSame('47.00000', self::clickPayout());
+        self::assertOutcome(OutcomeKind::RECORDED, $second());
+        self::assertOutcome(OutcomeKind::DUPLICATE, $second());
+        self::assertSame('94.00000', self::clickPayout());
+        self::assertOutcome(OutcomeKind::REVERSED, $refund());
+        self::assertOutcome(OutcomeKind::DUPLICATE, $refund());
+        $rows = self::rows();
+        self::assertCount(3, $rows);
+        self::assertSame($rows[1]['conv_id'], $rows[2]['reverses']);
+        self::assertSame('47.00000', self::clickPayout());
+        self::assertContains('conversion.paid_confirmed', $this->dispatch());
+    }
+
+    /** @dataProvider sharedPostbackOwners */
+    public function testTheFirstVerifiedRefundReservesItsPostbackAcrossOtherSales(bool $jvzooFirst): void
+    {
+        $this->pair();
+        self::assertTrue(self::postback('47.00')['recorded']);
+        $refund = fn () => $jvzooFirst ? $this->jvzoo('RFND', '-47.00') : $this->zaxaa('REFUND', '47.00');
+        self::assertOutcome(OutcomeKind::REVERSED, $refund());
+        self::assertOutcome(OutcomeKind::RECORDED, $jvzooFirst ? $this->zaxaa('SALE', '47.00') : $this->jvzoo('SALE', '47.00'));
+        self::assertOutcome(OutcomeKind::CONFLICT, $jvzooFirst ? $this->jvzoo('SALE', '47.00') : $this->zaxaa('SALE', '47.00'));
+        self::assertOutcome(OutcomeKind::DUPLICATE, $refund());
+        $rows = self::rows();
+        self::assertCount(3, $rows);
+        self::assertSame($rows[0]['conv_id'], $rows[1]['reverses']);
+        self::assertSame('47.00000', self::clickPayout());
+        self::assertNotContains('conversion.paid_confirmed', $this->dispatch());
+    }
+
     private function pair(bool $enabled = true, int $account = self::ACCOUNT): int
     {
         $url = 'https://maxx.example.test/hooks';

@@ -1271,7 +1271,14 @@ final class ClickBankInsIntegrationTest extends TestCase
         self::assertSame('0.00000', self::clickPayout());
     }
 
-    public function testAMixedRowsRefundReversesTheClaimedPostbackAndSuppressesItsPaidConfirmation(): void
+    public static function mixedRowArrivals(): iterable
+    {
+        yield 'provider sale before refund' => [false];
+        yield 'refund before provider sale' => [true];
+    }
+
+    /** @dataProvider mixedRowArrivals */
+    public function testAMixedRowsRefundReversesTheClaimedPostbackAndSuppressesItsPaidConfirmation(bool $refundFirst): void
     {
         $db = self::requireScratch();
         $user = self::FIRST;
@@ -1295,14 +1302,19 @@ final class ClickBankInsIntegrationTest extends TestCase
             ]);
             self::assertGreaterThan(0, $lead['convId']);
             self::assertTrue($sale['recorded']);
-            self::assertOutcome(OutcomeKind::DUPLICATE, 200, $this->post([], self::FIRST_KEY));
-            $paid = $db->query("SELECT payload FROM 202_ltv_webhook_deliveries WHERE webhook_id=$hook
-                AND event_name='conversion.paid_confirmed'")->fetch_all(MYSQLI_ASSOC);
-            self::assertCount(1, $paid);
-            self::assertSame((int) $sale['conv_id'], json_decode($paid[0]['payload'], true, 512, JSON_THROW_ON_ERROR)['data']['payload']['conv_id']);
-
-            $refund = ['transactionType' => 'RFND', 'trackingCodes' => [], 'totalAccountAmount' => '-37.62'];
-            self::assertOutcome(OutcomeKind::REVERSED, 200, $this->post($refund, self::FIRST_KEY));
+            $refund = ['transactionType' => 'RFND', 'totalAccountAmount' => '-37.62'];
+            if ($refundFirst) {
+                self::assertOutcome(OutcomeKind::REVERSED, 200, $this->post($refund, self::FIRST_KEY));
+                self::assertOutcome(OutcomeKind::CONFLICT, 200, $this->post([], self::FIRST_KEY));
+            } else {
+                self::assertOutcome(OutcomeKind::DUPLICATE, 200, $this->post([], self::FIRST_KEY));
+                $paid = $db->query("SELECT payload FROM 202_ltv_webhook_deliveries WHERE webhook_id=$hook
+                    AND event_name='conversion.paid_confirmed'")->fetch_all(MYSQLI_ASSOC);
+                self::assertCount(1, $paid);
+                self::assertSame((int) $sale['conv_id'], json_decode($paid[0]['payload'], true, 512, JSON_THROW_ON_ERROR)['data']['payload']['conv_id']);
+                $refund['trackingCodes'] = [];
+                self::assertOutcome(OutcomeKind::REVERSED, 200, $this->post($refund, self::FIRST_KEY));
+            }
             self::assertOutcome(OutcomeKind::DUPLICATE, 200, $this->post(['attemptCount' => 2] + $refund, self::FIRST_KEY));
             $rows = self::conversions();
             self::assertSame(['3.00000', '37.62000', '-37.62000'], array_column($rows, 'click_payout'));

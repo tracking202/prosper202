@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Prosper202\PaymentNotification;
 
 use Prosper202\Conversion\Ledger\ConversionSource;
+use Prosper202\Conversion\Ledger\TransactionSale;
 use Prosper202\Database\Connection;
 
 /**
@@ -35,6 +36,12 @@ final readonly class ProviderReceipt
     {
         if (!$conn->inTransaction()) {
             throw new \LogicException('A payment receipt must be claimed in the credit transaction.');
+        }
+
+        // A duplicate sale and its confirmation use separate transactions.
+        // Recheck under the click lock in case another provider claimed it.
+        if (TransactionSale::ownedByAnother($conn, $user, $click, $conversion, $this->provider, true)) {
+            throw new ProviderReceiptConflict();
         }
 
         // Both unique keys arbitrate across click locks. After a conflicting

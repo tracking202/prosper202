@@ -341,6 +341,8 @@ final class Processor
                 $this->recordReversal($n, $clickId, $owner, $provider, $request, $original, $target),
                 $currency
             );
+        } catch (ProviderReceiptConflict) {
+            return self::receiptConflict($original, $owner);
         } catch (ReversalException $e) {
             if (!$retryIfTargetChanged || $e->kind !== ReversalException::TARGET_CHANGED) {
                 throw $e;

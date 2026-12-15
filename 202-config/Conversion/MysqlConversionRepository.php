@@ -821,6 +821,16 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
             throw new RuntimeException('conversion insert for click ' . $clickId . ' returned no id');
         }
 
+        // A verified refund may precede the provider's sale notification.
+        // Bind the shared transaction now, in the reversal transaction, so
+        // a retry cannot acquire a second target after another provider pays.
+        if ($reverses !== null && !$reversesCarried && $source->isPaymentProvider()
+            && isset($data['expected_reversal_target']) && !$receiptTarget['claimed']
+            && $reverses['source'] !== $source->value) {
+            (new ProviderReceipt($source, $transactionId, null))->claim(
+                $this->conn, $userId, $clickId, (int) $reverses['conv_id']
+            );
+        }
         $receipt = $data['provider_receipt'] ?? null;
         if ($receipt instanceof ProviderReceipt && $payable && $amountUnits > 0 && $reverses === null) {
             if ($receipt->provider !== $source || $receipt->transactionId !== $transactionId) {
