@@ -154,9 +154,9 @@ final class ConversionTables
             TableRegistry::PROVIDER_RECEIPT_CLAIMS,
             "CREATE TABLE IF NOT EXISTS `" . TableRegistry::PROVIDER_RECEIPT_CLAIMS . "` (
                 `user_id` mediumint(8) unsigned NOT NULL,
-                `provider` varchar(32) NOT NULL,
-                `receipt_hash` char(64) NOT NULL,
-                `payment_hash` char(64) DEFAULT NULL,
+                `provider` varchar(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                `receipt_hash` char(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                `payment_hash` char(64) CHARACTER SET ascii COLLATE ascii_bin DEFAULT NULL,
                 `click_id` bigint(20) unsigned NOT NULL,
                 `conv_id` int(11) unsigned NOT NULL,
                 PRIMARY KEY (`user_id`,`provider`,`receipt_hash`),
@@ -172,9 +172,9 @@ final class ConversionTables
             TableRegistry::PROVIDER_PAYMENT_ALIASES,
             "CREATE TABLE IF NOT EXISTS `" . TableRegistry::PROVIDER_PAYMENT_ALIASES . "` (
                 `user_id` mediumint(8) unsigned NOT NULL,
-                `provider` varchar(32) NOT NULL,
-                `payment_hash` char(64) NOT NULL,
-                `receipt_hash` char(64) NOT NULL,
+                `provider` varchar(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                `payment_hash` char(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                `receipt_hash` char(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
                 PRIMARY KEY (`user_id`,`provider`,`payment_hash`)
             ) ENGINE=InnoDB DEFAULT CHARSET=ascii COLLATE=ascii_bin"
         );
