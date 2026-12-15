@@ -605,6 +605,18 @@ func runSyncProfiles(entities []string, sourceClient, targetClient *api.Client, 
 	return syncProfileRows(entities, targetClient, opts, manifest, sourceData, targetData, bound)
 }
 
+// Omit installation-specific links from bound comparisons and writes. Even
+// a null source link would explicitly unlink a destination override on PUT.
+func omitLocalSyncLinks(entity string, record map[string]any) {
+	switch entity {
+	case "aff-networks":
+		delete(record, "dni_network_id")
+	case "campaigns":
+		delete(record, "app_registration_id")
+		delete(record, "attribution_model_id")
+	}
+}
+
 func syncProfileRows(entities []string, targetClient *api.Client, opts syncOptions, manifest *syncstate.Manifest, sourceData, targetData map[string][]map[string]interface{}, bound bool) (*syncRunOutput, error) {
 	sourceLookups := buildEntityLookups(sourceData)
 	targetLookups := buildEntityLookups(targetData)
@@ -649,9 +661,8 @@ func syncProfileRows(entities []string, targetClient *api.Client, opts syncOptio
 			}
 
 			sourceComparable := normalizeComparableRecord(currentEntity, sourceRow, sourceLookups)
-			preserveDNI := bound && currentEntity == "aff-networks"
-			if preserveDNI {
-				delete(sourceComparable, "dni_network_id")
+			if bound {
+				omitLocalSyncLinks(currentEntity, sourceComparable)
 			}
 			sourceHash := comparableHash(sourceComparable)
 			if sourceID != "" {
@@ -688,8 +699,8 @@ func syncProfileRows(entities []string, targetClient *api.Client, opts syncOptio
 				}
 				continue
 			}
-			if preserveDNI {
-				delete(payload, "dni_network_id")
+			if bound {
+				omitLocalSyncLinks(currentEntity, payload)
 			}
 			if bound && manifest != nil {
 				if err := verifyBoundReferences(currentEntity, sourceRow, payload, manifest, idMap); err != nil {
@@ -706,8 +717,8 @@ func syncProfileRows(entities []string, targetClient *api.Client, opts syncOptio
 					}
 				}
 				targetComparable := normalizeComparableRecord(currentEntity, targetRow, targetLookups)
-				if preserveDNI {
-					delete(targetComparable, "dni_network_id")
+				if bound {
+					omitLocalSyncLinks(currentEntity, targetComparable)
 				}
 				if !legacyMapped && comparableEqual(sourceComparable, targetComparable) {
 					result.Skipped++

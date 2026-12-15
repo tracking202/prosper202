@@ -160,8 +160,10 @@ p202 --profile shop --task-target "$TASK_TARGET" --staged category create --aff-
 With `sync` or `re-sync`, approve the destination. Task-bound sync writes
 directly to that destination and keeps its manifest locally. Rotators and
 trackers cannot be copied completely by direct sync. A bound run that selects
-source records of either type stops before any writes. A task target
-refusal stops even `--skip-errors`. Children of `exec` inherit the approved
+source records of either type stops before any writes. Bound sync preserves
+the destination's campaign attribution model and app registration. A source
+campaign with either link must be copied manually. A task target refusal
+stops imports and sync even with `--skip-errors`. Children of `exec` inherit the approved
 target. Use a separate task for another destination. A bound apply or discard must use the proposal
 owner's account. `tracker test`, `tracker check` and `conversion simulate`
 record traffic through public endpoints that cannot verify a bound task.

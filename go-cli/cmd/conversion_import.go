@@ -670,11 +670,11 @@ func isClickNotFound(err error) bool {
 	return errors.As(err, &apiErr) && apiErr.Status == 404 && strings.HasPrefix(strings.ToLower(apiErr.Message), "click not found")
 }
 
-// abortsImport reports errors that every later request would repeat (a refused key, no connection,
-// an install that refuses the CLI without an active licence, a rate limit until its window passes).
+// abortsImport stops a batch on a target refusal, even transient drift, or
+// a failure that every later request would repeat.
 func abortsImport(err error) bool {
 	cat := api.ErrorCategory(err)
-	return cat == "auth" || cat == "network" || cat == "licence" || cat == "rate_limited"
+	return api.IsTargetRefusal(err) || cat == "auth" || cat == "network" || cat == "licence" || cat == "rate_limited"
 }
 
 // oneLine flattens an error for a table cell.

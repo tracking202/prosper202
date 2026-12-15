@@ -7,7 +7,9 @@ Cross-platform CLI distributed as a single static binary with zero dependencies.
 Before a write, confirm the URL and account with `p202 whoami --json`.
 Keep its `data.task_target` in the approved plan and pass it unchanged
 as `--task-target`, `P202_TASK_TARGET` or the MCP `task_target` argument.
-A reconnect to another installation or user stops the write. Resolve
+A reconnect to another installation or user stops the write, including
+the rest of an import or sync with `--skip-errors`. Bound sync leaves the
+destination's campaign attribution model and app registration in place. Resolve
 the site separately. See the [agent workflow](../../docs/cli-agent.md#bind-an-agent-task-before-writing).
 
 ## Installation

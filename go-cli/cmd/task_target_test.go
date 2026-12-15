@@ -947,3 +947,128 @@ func TestTaskTargetSyncRefusesACampaignWithInstallLocalLinks(t *testing.T) {
 		})
 	}
 }
+
+func TestTaskTargetImportStopsOnRefusalEvenWithSkipErrors(t *testing.T) {
+	for _, mode := range []string{"server", "account changed"} {
+		t.Run(mode, func(t *testing.T) {
+			tmp := t.TempDir()
+			setTestHome(t, tmp)
+			t.Cleanup(resetCommandState)
+			var posts, checks atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/api/versions":
+					fmt.Fprint(w, `{"data":{"preferred":"v3","supported":["v3"]}}`)
+				case "/api/v3/capabilities":
+					account := 1
+					if checks.Add(1) == 2 && mode == "account changed" {
+						account = 2
+					}
+					fmt.Fprintf(w, `{"data":{"principal":{"user_id":%d,"target_id":"%s"}}}`, account, fixtureTargetID)
+				case "/api/v3/aff-networks":
+					if r.Method != "POST" || r.Header.Get("X-P202-Task-Target") != fixtureTargetID {
+						t.Errorf("unexpected import request %s", r.Method)
+					}
+					if posts.Add(1) == 2 && mode == "server" {
+						w.WriteHeader(http.StatusConflict)
+						fmt.Fprint(w, `{"status":409,"error":true,"code":"task_target_mismatch","message":"Task target changed"}`)
+						return
+					}
+					fmt.Fprint(w, `{"data":{"aff_network_id":11}}`)
+				default:
+					t.Errorf("unexpected path %s", r.URL.Path)
+				}
+			}))
+			t.Cleanup(srv.Close)
+			writeTestConfig(t, tmp, srv.URL, "fixture-import-key")
+			pinFixture(t, srv.URL)
+			file := filepath.Join(tmp, "rows.json")
+			if err := os.WriteFile(file, []byte(`[{"aff_network_name":"First"},{"aff_network_name":"Second"},{"aff_network_name":"Third"}]`), 0600); err != nil {
+				t.Fatal(err)
+			}
+			_, _, err := executeCommand("import", "aff-networks", file, "--skip-errors", "--json")
+			wantPosts := int32(2)
+			if mode == "account changed" {
+				wantPosts = 1
+			}
+			if checks.Load() != 2 || posts.Load() != wantPosts || !api.IsTargetRefusal(err) || !strings.Contains(err.Error(), "record 2 of 3") {
+				t.Fatalf("expected stop at second record, got checks=%d posts=%d err=%v", checks.Load(), posts.Load(), err)
+			}
+			hint := api.HintFor(err)
+			if exitCodeForError(err) != ExitValidation || !strings.Contains(hint, "Restore") || !strings.Contains(hint, "profile") || !strings.Contains(hint, "whoami") {
+				t.Errorf("lost target refusal: exit=%d hint=%q", exitCodeForError(err), api.HintFor(err))
+			}
+		})
+	}
+}
+
+func TestTaskTargetSyncPreservesCampaignLinks(t *testing.T) {
+	for _, command := range []string{"sync", "re-sync"} {
+		t.Run(command, func(t *testing.T) {
+			t.Cleanup(resetCommandState)
+			var edit atomic.Bool
+			var writes atomic.Int32
+			fixture := func(source bool) *httptest.Server {
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					switch r.URL.Path {
+					case "/api/versions":
+						fmt.Fprint(w, `{"data":{"preferred":"v3","supported":["v3"]}}`)
+					case "/api/v3/capabilities":
+						fmt.Fprintf(w, `{"data":{"principal":{"user_id":1,"target_id":"%s"}}}`, fixtureTargetID)
+					case "/api/v3/campaigns":
+						row := map[string]any{"aff_campaign_id": 5, "aff_campaign_name": "Trial", "aff_campaign_url": "https://shop.example.com/trial", "etag": "v1", "app_registration_id": nil, "attribution_model_id": nil}
+						if !source {
+							row["aff_campaign_id"], row["app_registration_id"], row["attribution_model_id"] = 8, 16, 17
+						} else if edit.Load() {
+							row["aff_campaign_url"] = "https://shop.example.com/new"
+						}
+						json.NewEncoder(w).Encode(map[string]any{"data": []any{row}})
+					case "/api/v3/campaigns/8":
+						writes.Add(1)
+						var body map[string]any
+						if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+							t.Error(err)
+						}
+						if source || r.Method != "PUT" || r.Header.Get("If-Match") != "v1" || body["aff_campaign_url"] != "https://shop.example.com/new" {
+							t.Errorf("unexpected campaign update %v", body)
+						}
+						for _, field := range []string{"app_registration_id", "attribution_model_id"} {
+							if _, found := body[field]; found {
+								t.Errorf("campaign update included destination link %s", field)
+							}
+						}
+						fmt.Fprint(w, `{"data":{"aff_campaign_id":8}}`)
+					default:
+						fmt.Fprint(w, `{"data":[]}`)
+					}
+				}))
+				t.Cleanup(srv.Close)
+				return srv
+			}
+			src, dst := fixture(true), fixture(false)
+			syncProfiles(t, src.URL, dst.URL)
+			pinFixture(t, dst.URL)
+			run := func(args ...string) {
+				t.Helper()
+				if _, _, err := executeCommand(append(args, "--from", "source", "--to", "target")...); err != nil {
+					t.Fatal(err)
+				}
+			}
+			run("sync", "campaigns")
+			args := []string{command, "--force-update"}
+			if command == "sync" {
+				args = append(args, "campaigns")
+			}
+			run(args...)
+			if writes.Load() != 0 {
+				t.Errorf("local links alone caused %d updates", writes.Load())
+			}
+			edit.Store(true)
+			run(append(args, "--dry-run")...)
+			run(args...)
+			if writes.Load() != 1 {
+				t.Errorf("expected just the portable change, got %d writes", writes.Load())
+			}
+		})
+	}
+}
