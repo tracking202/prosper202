@@ -126,6 +126,7 @@ final class PayloadValidationIntegrationTest extends TestCase
         ])['data']];
         yield 'text ad' => [TextAdsController::class, static fn (self $t): array => (new TextAdsController(self::$db, self::USER))->create([
             'text_ad_name' => 'ad', 'text_ad_headline' => 'h', 'text_ad_description' => 'd', 'text_ad_display_url' => 'x.example',
+            'aff_campaign_id' => $t->campaign()['aff_campaign_id'],
         ])['data']];
         yield 'tracker with a CPC' => [TrackersController::class, static fn (self $t): array => (new TrackersController(self::$db, self::USER))->create([
             'aff_campaign_id' => $t->campaign()['aff_campaign_id'], 'ppc_account_id' => $t->ppcAccount, 'click_cpc' => '0.25',

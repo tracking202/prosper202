@@ -26527,8 +26527,9 @@ components:
           description: >-
             0 (the default) for a campaign's ad, which names its campaign in aff_campaign_id;
             1 for an advanced landing page's ad, which names a page with landing_page_type 1 in
-            landing_page_id. A write naming a simple landing page for a type 1 ad is refused
-            with a 422 naming landing_page_id, as Get Links never offers such an ad.
+            landing_page_id. A write that leaves the ad naming none (0), or a type 1 ad naming a
+            simple landing page, is refused with a 422 naming the field, as Get Links never offers
+            such an ad. An ad stored that way before the API checked it saves when re-sent as it is.
         text_ad_deleted:
           type: integer
           readOnly: true
@@ -26561,8 +26562,9 @@ components:
           description: >-
             0 (the default) for a campaign's ad, which names its campaign in aff_campaign_id;
             1 for an advanced landing page's ad, which names a page with landing_page_type 1 in
-            landing_page_id. A write naming a simple landing page for a type 1 ad is refused
-            with a 422 naming landing_page_id, as Get Links never offers such an ad.
+            landing_page_id. A write that leaves the ad naming none (0), or a type 1 ad naming a
+            simple landing page, is refused with a 422 naming the field, as Get Links never offers
+            such an ad. An ad stored that way before the API checked it saves when re-sent as it is.
 
     TextAdUpdate:
       type: object
@@ -26588,8 +26590,9 @@ components:
           description: >-
             0 (the default) for a campaign's ad, which names its campaign in aff_campaign_id;
             1 for an advanced landing page's ad, which names a page with landing_page_type 1 in
-            landing_page_id. A write naming a simple landing page for a type 1 ad is refused
-            with a 422 naming landing_page_id, as Get Links never offers such an ad.
+            landing_page_id. A write that leaves the ad naming none (0), or a type 1 ad naming a
+            simple landing page, is refused with a 422 naming the field, as Get Links never offers
+            such an ad. An ad stored that way before the API checked it saves when re-sent as it is.
 
     TextAdResponse:
       type: object
