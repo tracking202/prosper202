@@ -43,8 +43,8 @@ use Prosper202\AdPlatforms\AdPlatformUnavailable;
  *
  * @phpstan-import-type Claim from GoogleAdsGeoReceipts
  * @phpstan-import-type Receipt from GoogleAdsGeoReceipts
- * @phpstan-type Judged array{location: string, name: string, country_code: ?string, region_name: ?string, class: string, bid_adjustment: float, ambiguous?: bool, evidence?: string}
- * @phpstan-type Place array{resource: string, id: string, name: string, canonical: string, country_code: string}
+ * @phpstan-type Judged array{location: string, name: string, country_code: ?string, region_name: ?string, class: string, bid_adjustment: float, ambiguous?: bool, evidence?: string, observations?: list<string>}
+ * @phpstan-type Place Found
  * @phpstan-type Found array{resource: string, id: string, name: string, canonical: string, country_code: string, type: string}
  * @phpstan-type Change array{location: string, class: string, action: string, google_location: array{id: string, name: string}, from: ?float, to: ?float, via: ?string}
  * @phpstan-type LeftAlone array{location: string, class: string, reason: string, why: string}
@@ -143,19 +143,21 @@ final class GoogleAdsGeoBids
         $targets = $this->targets($credentials, $customerId, $loginCustomerId, $campaignId, $token);
 
         $consumed = [];
+        $consumedObservations = [];
         $consumedFromReport = [];
         $confirmed = [];
         $pending = false;
         foreach ($receipts as $receipt) {
             if ($receipt['status'] === 'pending') {
                 $own = $targets['by_resource']['geoTargetConstants/' . $receipt['geo_id']] ?? null;
-                if (!self::isShown($own, $receipt['target'])) {
+                if (!self::isShown($own, $receipt['target'], $receipt['criterion'], $receipt['signature'])) {
                     $pending = true;
                     continue;
                 }
                 $confirmed[] = $receipt;
             }
             $consumed[$receipt['geo_id']][$receipt['evidence']] = true;
+            $consumedObservations[$receipt['evidence']] = true;
             if ($receipt['report_evidence'] === $reportEvidence) {
                 $consumedFromReport[$receipt['geo_id']] = true;
             }
@@ -174,11 +176,23 @@ final class GoogleAdsGeoBids
             . ($level === 'country' ? '' : trim($row['name']));
         $wanted = array_fill_keys(array_map($key, $acting), true);
         $relevant = array_filter($rows, static fn (array $row): bool => isset($wanted[$key($row)]));
-        $places = $this->places($credentials, $customerId, $loginCustomerId, $level, $relevant, $token);
+        $places = $this->places($credentials, $customerId, $loginCustomerId, $level, $relevant, $token, $targets['descriptions']);
         $evidenceByPlace = [];
+        $actionsByPlace = [];
+        $adjustmentsByPlace = [];
         foreach ($places as $index => $place) {
-            if (!isset($place['why'])) {
-                $evidenceByPlace[$place['id']][$rows[$index]['evidence'] ?? ''] = true;
+            if (isset($place['why'])) {
+                continue;
+            }
+            foreach ($rows[$index]['observations'] ?? [$rows[$index]['evidence'] ?? ''] as $observed) {
+                $evidenceByPlace[$place['id']][$observed] = true;
+            }
+            if (isset($acting[$index]) && !($rows[$index]['ambiguous'] ?? false)) {
+                $actionsByPlace[$place['id']][$rows[$index]['class']] = true;
+                $adjustment = $rows[$index]['bid_adjustment'];
+                if (!isset($adjustmentsByPlace[$place['id']]) || abs($adjustment) < abs($adjustmentsByPlace[$place['id']])) {
+                    $adjustmentsByPlace[$place['id']] = $adjustment;
+                }
             }
         }
 
@@ -216,21 +230,28 @@ final class GoogleAdsGeoBids
             }
             $google = ['id' => $place['id'], 'name' => $place['canonical']];
             $own = $targets['by_resource'][$place['resource']] ?? null;
-            $evidence = $row['evidence'] ?? '';
-            if (isset($consumed[$place['id']][$evidence]) || isset($consumedFromReport[$place['id']])) {
-                $alone('already_applied', 'Google Ads has already received and confirmed the recommendation from these report figures.');
-                continue;
-            }
             if ($pending) {
                 $alone('pending_verification', 'Google Ads did not confirm an earlier attempt in this campaign. Preview again to check it before sending any more changes.');
                 continue;
             }
-            $unclaimed = array_diff_key($evidenceByPlace[$place['id']], $consumed[$place['id']] ?? []);
+            if (count($actionsByPlace[$place['id']] ?? []) > 1) {
+                $alone('ambiguous', 'Report rows for this Google Ads location call for conflicting actions.');
+                continue;
+            }
+            $observations = $row['observations'] ?? [$row['evidence'] ?? ''];
+            $used = isset($row['observations']) ? $consumedObservations : ($consumed[$place['id']] ?? []);
+            if (isset($consumedFromReport[$place['id']]) || array_diff_key(array_fill_keys($observations, true), $used) === []) {
+                $alone('already_applied', 'Google Ads has already received and confirmed the recommendation from these report observations.');
+                continue;
+            }
+            $unclaimed = array_diff_key($evidenceByPlace[$place['id']], $used);
             ksort($unclaimed, SORT_STRING);
-            $claim = static function (?float $start, ?float $target) use (&$claims, $place, $unclaimed, $reportEvidence): void {
+            $claim = static function (?float $start, ?float $target) use (&$claims, $place, $own, $unclaimed, $reportEvidence): void {
+                $signature = self::placeSignature($place);
                 foreach (array_keys($unclaimed) as $observed) {
-                    $claims[] = ['geo_id' => $place['id'], 'evidence' => (string) $observed,
-                        'report_evidence' => $reportEvidence, 'start' => $start, 'target' => $target];
+                    $claims[] = ['geo_id' => $place['id'], 'evidence' => (string) $observed, 'report_evidence' => $reportEvidence,
+                        'start' => $start, 'target' => $target, 'criterion' => $own['resource'] ?? null,
+                        'signature' => $signature];
                 }
             };
             if ($exclude) {
@@ -308,7 +329,7 @@ final class GoogleAdsGeoBids
             }
 
             $start = $own['modifier'] ?? $inherited['modifier'] ?? 1.0;
-            $modifier = round($start * (1.0 + $row['bid_adjustment']), 2);
+            $modifier = round($start * (1.0 + $adjustmentsByPlace[$place['id']]), 2);
             if (!self::validModifier($start) || !self::validModifier($modifier)) {
                 $alone('out_of_range', 'The effective starting bid and the resulting bid must both be in Google Ads’s range of -90% to +900%.');
                 continue;
@@ -382,7 +403,7 @@ final class GoogleAdsGeoBids
      * changes Google shows done; throws when it shows none or only some.
      *
      * @param array<string, mixed> $credentials
-     * @param array{changes: list<Change>, operations: list<array<string, mixed>>} $plan as plan() made it
+     * @param array{changes: list<Change>, operations: list<array<string, mixed>>, claims: list<Claim>} $plan as plan() made it
      * @return list<Change>
      * @throws DestinationInputException when Google refused the changes and none was made
      * @throws AdPlatformUnavailable when Google could not be asked, or what it did cannot be shown
@@ -395,6 +416,11 @@ final class GoogleAdsGeoBids
         }
         $token = $this->token($credentials);
         $sent = $this->mutate($credentials, $customerId, $loginCustomerId, $plan['operations'], $token, false);
+        if (!$sent['sent']) {
+            throw new AdPlatformUnavailable(AdPlatformUnavailable::UNREACHABLE,
+                'The request was not sent to Google Ads. ' . ($sent['error'] ?? 'Preview again after the connection recovers.'));
+        }
+
         $preview = 'Preview again to read back the attempt. Further writes are held until Google confirms it.';
         try {
             $now = $this->targets($credentials, $customerId, $loginCustomerId, $campaignId, $token);
@@ -406,10 +432,12 @@ final class GoogleAdsGeoBids
         }
         $done = [];
         $missing = [];
+        $expected = array_column($plan['claims'], null, 'geo_id');
         foreach ($plan['changes'] as $change) {
             $resource = 'geoTargetConstants/' . $change['google_location']['id'];
             $own = $now['by_resource'][$resource] ?? null;
-            if (self::isShown($own, $change['to'] === null ? null : 1.0 + $change['to'])) {
+            $claim = $expected[$change['google_location']['id']];
+            if (self::isShown($own, $claim['target'], $claim['criterion'], $claim['signature'])) {
                 $done[] = $change;
             } else {
                 $missing[] = $change['location'];
@@ -418,10 +446,10 @@ final class GoogleAdsGeoBids
         if ($missing === []) {
             return $done;
         }
-        // One atomic mutate that Google answered as refused (or held back by its rate limit), or that was
-        // never sent, and the campaign shows none of it: nothing was made. No answer, or Google's own
+        // One atomic mutate that Google answered as refused (or held back by its rate limit),
+        // and the campaign shows none of it: nothing was made. No answer, or Google's own
         // failure, says nothing about a write still in flight, so that stays unconfirmed (CLAUDE.md #13).
-        if ($done === [] && $sent['error'] !== null && (!$sent['sent'] || self::refusal($sent['status']) || $sent['status'] === 429)) {
+        if ($done === [] && $sent['error'] !== null && (self::refusal($sent['status']) || $sent['status'] === 429)) {
             if (self::refusal($sent['status'])) {
                 throw new DestinationInputException('google_ads', 'Google Ads refused the changes, and none was made: ' . $sent['error']);
             }
@@ -444,10 +472,10 @@ final class GoogleAdsGeoBids
         return is_finite($modifier) && $modifier >= self::MIN_MODIFIER && $modifier <= self::MAX_MODIFIER;
     }
 
-    /** @param array{resource: string, negative: bool, modifier: ?float}|null $own */
-    private static function isShown(?array $own, ?float $target): bool
+    /** @param array{resource: string, negative: bool, modifier: ?float, signature: string}|null $own */
+    private static function isShown(?array $own, ?float $target, ?string $criterion, ?string $signature): bool
     {
-        return $own !== null && ($target === null
+        return $own !== null && $signature === $own['signature'] && ($criterion === null || $criterion === $own['resource']) && ($target === null
             ? $own['negative']
             : !$own['negative'] && $own['modifier'] !== null && abs($own['modifier'] - $target) < 0.0000001);
     }
@@ -461,9 +489,14 @@ final class GoogleAdsGeoBids
      */
     private static function fingerprint(string $customerId, array $campaignState, array $operations, array $changes, array $claims, array $startingCriteria): string
     {
-        $preview = json_encode([$customerId, $campaignState, $operations, $changes, $claims, $startingCriteria], JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION);
+        $flags = JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION;
+        $preview = hash_init('sha256');
+        hash_update($preview, json_encode([$customerId, $campaignState, $operations, $changes, $startingCriteria], $flags));
+        foreach ($claims as $claim) {
+            hash_update($preview, json_encode($claim, $flags));
+        }
 
-        return substr(hash('sha256', $preview), 0, 16);
+        return substr(hash_final($preview), 0, 16);
     }
 
     /** +25%, -30%. */
@@ -588,9 +621,10 @@ final class GoogleAdsGeoBids
      * row's index.
      *
      * @param array<int, Judged> $rows
+     * @param array<string, Found> $descriptions
      * @return array<int, Place|Unplaced>
      */
-    private function places(array $credentials, string $customerId, ?string $loginCustomerId, string $level, array $rows, string $token): array
+    private function places(array $credentials, string $customerId, ?string $loginCustomerId, string $level, array $rows, string $token, array $descriptions): array
     {
         $out = [];
         $wanted = [];
@@ -610,12 +644,12 @@ final class GoogleAdsGeoBids
         if ($level === 'country') {
             foreach (array_chunk(array_keys($wanted), self::LOOKUP_BATCH) as $codes) {
                 $found = $this->constants($credentials, $customerId, $loginCustomerId, "geo_target_constant.target_type = 'Country' AND geo_target_constant.country_code IN ("
-                    . implode(', ', array_map(static fn (string $c): string => "'" . $c . "'", $codes)) . ')', $token);
+                    . implode(', ', array_map(static fn (string $c): string => "'" . $c . "'", $codes)) . ')', $token, $descriptions);
                 foreach ($codes as $code) {
                     $matches = array_values(array_filter($found, static fn (array $p): bool => $p['country_code'] === $code && count(self::parts($p['canonical'])) === 1));
                     foreach ($wanted[$code][$code] as $i) {
                         $out[$i] = match (count($matches)) {
-                            1 => self::place($matches[0]),
+                            1 => $matches[0],
                             0 => ['why' => 'not_found', 'reason' => 'Google Ads has no country with the code ' . $code . '.'],
                             default => ['why' => 'ambiguous', 'reason' => 'Google Ads has more than one country with the code ' . $code . '.'],
                         };
@@ -630,7 +664,7 @@ final class GoogleAdsGeoBids
             foreach (array_chunk(array_keys($names), self::LOOKUP_BATCH) as $batch) {
                 $batch = array_map('strval', $batch);
                 $found = $this->constants($credentials, $customerId, $loginCustomerId, "geo_target_constant.country_code = '" . $code . "' AND geo_target_constant.name IN ("
-                    . implode(', ', array_map(static fn (string $n): string => (string) self::literal($n), $batch)) . ')', $token);
+                    . implode(', ', array_map(static fn (string $n): string => (string) self::literal($n), $batch)) . ')', $token, $descriptions);
                 foreach ($batch as $name) {
                     foreach ($names[$name] as $i) {
                         $out[$i] = self::pick($level, $rows[$i], $name, $code, $found);
@@ -659,15 +693,15 @@ final class GoogleAdsGeoBids
             if ($place['country_code'] !== $code || $parts[0] !== $name) {
                 continue;
             }
-            if ($level === 'region' && count($parts) === 2 && !in_array($place['type'], ['City', 'Postal Code', 'Neighborhood', 'Airport', 'University'], true)) {
+            if ($level === 'region' && count($parts) === 2 && (self::TYPE_RANK[$place['type']] ?? null) === self::LEVEL_RANK['region']) {
                 $matches[] = $place;
             }
-            if ($level === 'city' && $place['type'] === 'City' && (count($parts) === 2 || (count($parts) === 3 && ($region === null || $parts[1] === $region)))) {
+            if ($level === 'city' && $place['type'] === 'City' && (($region === null && count($parts) === 2) || (count($parts) === 3 && ($region === null || $parts[1] === $region)))) {
                 $matches[] = $place;
             }
         }
         if (count($matches) === 1) {
-            return self::place($matches[0]);
+            return $matches[0];
         }
         $what = $level === 'region' ? 'region' : 'city';
         if ($matches === []) {
@@ -680,24 +714,20 @@ final class GoogleAdsGeoBids
             . '), so none was picked; set it by hand in Google Ads.'];
     }
 
-    /**
-     * @param Found $found
-     * @return Place
-     */
-    private static function place(array $found): array
+    /** @param Place $place */
+    private static function placeSignature(array $place): string
     {
-        unset($found['type']);
-
-        return $found;
+        return hash('sha256', json_encode($place, JSON_THROW_ON_ERROR));
     }
 
     /**
      * Google locations a GAQL condition names; with $enabledOnly, only those
      * Google still offers (a new target is never one being retired).
      *
+     * @param array<string, Found> $descriptions
      * @return list<Found>
      */
-    private function constants(array $credentials, string $customerId, ?string $loginCustomerId, string $where, string $token, bool $enabledOnly = true): array
+    private function constants(array $credentials, string $customerId, ?string $loginCustomerId, string $where, string $token, array &$descriptions, bool $enabledOnly = true): array
     {
         $read = $this->search($customerId, $loginCustomerId, 'SELECT geo_target_constant.resource_name, geo_target_constant.id, geo_target_constant.name,'
             . ' geo_target_constant.canonical_name, geo_target_constant.country_code, geo_target_constant.target_type FROM geo_target_constant'
@@ -708,12 +738,18 @@ final class GoogleAdsGeoBids
         $out = [];
         foreach ($read['rows'] as $row) {
             $place = self::placeOf($row['geoTargetConstant'] ?? null);
-            if ($place !== null) {
-                $out[] = $place;
+            if ($place === null) {
+                throw new AdPlatformUnavailable(AdPlatformUnavailable::UNREADABLE, 'Google Ads returned an incomplete or contradictory location identity.');
             }
+            $resource = $place['resource'];
+            if (isset($descriptions[$resource]) && $descriptions[$resource] !== $place) {
+                throw new AdPlatformUnavailable(AdPlatformUnavailable::UNREADABLE, 'Google Ads returned conflicting descriptions of the same location.');
+            }
+            $descriptions[$resource] = $place;
+            $out[$resource] = $place;
         }
 
-        return $out;
+        return array_values($out);
     }
 
     /**
@@ -726,19 +762,24 @@ final class GoogleAdsGeoBids
         }
         $resource = $c['resourceName'] ?? null;
         $canonical = $c['canonicalName'] ?? null;
+        $id = $c['id'] ?? null;
+        $name = $c['name'] ?? null;
+        $type = $c['targetType'] ?? null;
         $code = $c['countryCode'] ?? null;
         if (!is_string($resource) || preg_match('/\AgeoTargetConstants\/([1-9][0-9]{0,18})\z/D', $resource, $m) !== 1
-            || !is_string($canonical) || trim($canonical) === '' || !is_string($code) || preg_match('/\A[A-Z]{2}\z/D', $code) !== 1) {
+            || (!(is_string($id) || is_int($id)) || (string) $id !== $m[1])
+            || !is_string($canonical) || !is_string($name) || trim($name) === '' || !is_string($type) || trim($type) === ''
+            || !is_string($code) || preg_match('/\A[A-Z]{2}\z/D', $code) !== 1) {
             return null;
         }
 
         return [
             'resource' => $resource,
             'id' => $m[1],
-            'name' => is_string($c['name'] ?? null) ? $c['name'] : self::parts($canonical)[0],
+            'name' => $name,
             'canonical' => $canonical,
             'country_code' => $code,
-            'type' => is_string($c['targetType'] ?? null) ? $c['targetType'] : '',
+            'type' => $type,
         ];
     }
 
@@ -748,7 +789,7 @@ final class GoogleAdsGeoBids
      *
      * `other` lists the types of targeted radii and location groups.
      *
-     * @return array{by_resource: array<string, array{resource: string, negative: bool, modifier: ?float}>, positive: list<array{place: Place, modifier: ?float, type: string}>, negative: list<array{place: Place, modifier: ?float, type: string}>, other: list<string>}
+     * @return array{by_resource: array<string, array{resource: string, negative: bool, modifier: ?float, signature: string}>, descriptions: array<string, Found>, positive: list<array{place: Place, modifier: ?float, type: string}>, negative: list<array{place: Place, modifier: ?float, type: string}>, other: list<string>}
      */
     private function targets(array $credentials, string $customerId, ?string $loginCustomerId, string $campaignId, string $token): array
     {
@@ -809,12 +850,14 @@ final class GoogleAdsGeoBids
             ];
         }
         $described = [];
+        $descriptions = [];
         $wanted = array_keys($byResource);
         foreach (array_chunk($wanted, self::LOOKUP_BATCH) as $batch) {
             foreach ($this->constants($credentials, $customerId, $loginCustomerId, 'geo_target_constant.resource_name IN ('
-                . implode(', ', array_map(static fn (string $r): string => "'" . $r . "'", $batch)) . ')', $token, false) as $place) {
+                . implode(', ', array_map(static fn (string $r): string => "'" . $r . "'", $batch)) . ')', $token, $descriptions, false) as $place) {
                 if (isset($byResource[$place['resource']])) {
-                    $described[$place['resource']] = ['place' => self::place($place), 'modifier' => $byResource[$place['resource']]['modifier'], 'type' => $place['type']];
+                    $byResource[$place['resource']]['signature'] = self::placeSignature($place);
+                    $described[$place['resource']] = ['place' => $place, 'modifier' => $byResource[$place['resource']]['modifier'], 'type' => $place['type']];
                 }
             }
         }
@@ -833,7 +876,7 @@ final class GoogleAdsGeoBids
             }
         }
 
-        return ['by_resource' => $byResource, 'positive' => $positive, 'negative' => $negative, 'other' => $other];
+        return ['by_resource' => $byResource, 'descriptions' => $descriptions, 'positive' => $positive, 'negative' => $negative, 'other' => $other];
     }
 
     /** @return array{id: string, name: string, status: string, channel: string, bidding_strategy_type: string, location_bids: bool, note: ?string} */

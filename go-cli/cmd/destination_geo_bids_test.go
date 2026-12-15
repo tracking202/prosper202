@@ -126,7 +126,7 @@ func TestDestinationGeoBidsHintsTheNextStepOnTheServersAnswers(t *testing.T) {
 		not    string
 	}{
 		{"moved since the preview", http.StatusConflict,
-			`{"error":true,"status":409,"message":"The changes are no longer the ones previewed. Nothing was changed; preview again.","details":{"plan":"aaaaaaaaaaaaaaaa","previewed":"1f0c9a2b7d3e4f50"}}`,
+			`{"error":true,"status":409,"message":"The changes are no longer the ones previewed. Nothing was changed; preview again.","details":{"previewed":"1f0c9a2b7d3e4f50"}}`,
 			ExitValidation, "--time-from and --time-to", "already exists"},
 		{"waiting for read-back", http.StatusConflict,
 			`{"error":true,"status":409,"message":"Previous write pending","details":{"reason":"pending_verification"}}`,
@@ -202,4 +202,11 @@ func TestDestinationGeoBidsNamesTheUpgradeOnAServerWithoutIt(t *testing.T) {
 		srv.Close()
 	}
 	resetAllFlags(destinationGeoBidsCmd)
+}
+
+func TestDestinationGeoBidsRefusedPreviewOnlyOffersCorrection(t *testing.T) {
+	note := geoBidsNote([]byte(strings.Replace(geoBidsPreview, `"accepted":true`, `"accepted":false`, 1)))
+	if !strings.Contains(note, "new --dry-run") || strings.Contains(note, "--plan") {
+		t.Fatalf("refused preview note = %q", note)
+	}
 }

@@ -531,6 +531,8 @@ final class ConversionTables
                 `status` enum('pending','applied','retryable') NOT NULL,
                 `start_modifier` double DEFAULT NULL,
                 `target_modifier` double DEFAULT NULL,
+                `expected_criterion` varchar(96) DEFAULT NULL,
+                `location_signature` char(64) DEFAULT NULL,
                 `attempted_at` int(10) unsigned NOT NULL,
                 `resolved_at` int(10) unsigned DEFAULT NULL,
                 PRIMARY KEY (`user_id`,`customer_id`,`campaign_id`,`evidence`,`geo_id`),

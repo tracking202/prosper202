@@ -14514,12 +14514,14 @@ paths:
         `?dry_run=1` leaves Google Ads unchanged and returns the changes, Google's own
         check of them (`google_check`) and `plan`. Applying takes that plan
         back; if a starting bid, proposed change, campaign name or campaign status differs
-        from the preview, the answer is 409 and nothing is written. The changes are
+        from the preview, the answer is 409 and nothing is written. A new
+        approval token is returned by preview. The changes are
         sent as one request. Prosper202 records the effective starting
         values and targets before sending it. `applied` is what the campaign
         shows afterwards. A confirmed recommendation for the same report
-        observations is consumed across previews, percentage choices and
-        destination aliases. A 502 with `details.reason` `unconfirmed`
+        click observations is consumed across previews, filters, geographic
+        levels and destination aliases. New or revised observations remain
+        eligible. Each report may contain up to 50,000 tracked observations. A 502 with `details.reason` `unconfirmed`
         means the changes may have been made. Preview again to verify them.
         Until verified, further writes to that campaign are held.
         Role permissions

@@ -11,8 +11,8 @@ use Prosper202\Database\Connection;
  * session lock serializes campaign operations across aliases without a
  * database transaction spanning the network call.
  *
- * @phpstan-type Claim array{geo_id: string, evidence: string, report_evidence: string, start: ?float, target: ?float}
- * @phpstan-type Receipt array{geo_id: string, evidence: string, report_evidence: string, target: ?float, status: 'applied'|'pending'}
+ * @phpstan-type Claim array{geo_id: string, evidence: string, report_evidence: string, start: ?float, target: ?float, criterion: ?string, signature: string}
+ * @phpstan-type Receipt array{geo_id: string, evidence: string, report_evidence: string, target: ?float, criterion: ?string, signature: ?string, status: 'applied'|'pending'}
  */
 final class GoogleAdsGeoReceipts
 {
@@ -62,25 +62,27 @@ final class GoogleAdsGeoReceipts
     }
 
     /** @param list<string> $evidence @return list<Receipt> */
-    public function forPlan(array $evidence, string $reportEvidence): array
+    public function forPlan(array $evidence): array
     {
-        $matchingEvidence = 'report_evidence = ?';
-        if ($evidence !== []) {
-            $matchingEvidence .= ' OR evidence IN (' . implode(',', array_fill(0, count($evidence), '?')) . ')';
+        $sql = 'SELECT geo_id, evidence, report_evidence, target_modifier, expected_criterion, location_signature, status
+             FROM 202_google_ads_geo_receipts WHERE user_id = ? AND customer_id = ? AND campaign_id = ?';
+        $scope = [$this->userId, $this->customerId, $this->campaignId];
+        $rows = $this->conn->fetchAll($this->statement($sql . " AND status = 'pending'", 'iss', $scope));
+        foreach (array_chunk($evidence, 500) as $chunk) {
+            $filter = implode(',', array_fill(0, count($chunk), '?'));
+            foreach ($this->conn->fetchAll($this->statement($sql . " AND status = 'applied' AND evidence IN ($filter)",
+                'iss' . str_repeat('s', count($chunk)), [...$scope, ...$chunk])) as $row) {
+                $rows[] = $row;
+            }
         }
-        $rows = $this->conn->fetchAll($this->statement(
-            "SELECT geo_id, evidence, report_evidence, target_modifier, status FROM 202_google_ads_geo_receipts
-             WHERE user_id = ? AND customer_id = ? AND campaign_id = ?
-               AND (status = 'pending' OR (status = 'applied' AND (" . $matchingEvidence . ')))',
-            'isss' . str_repeat('s', count($evidence)),
-            [$this->userId, $this->customerId, $this->campaignId, $reportEvidence, ...$evidence]
-        ));
 
         return array_map(static fn (array $row): array => [
             'geo_id' => (string) $row['geo_id'],
             'evidence' => (string) $row['evidence'],
             'report_evidence' => (string) $row['report_evidence'],
             'target' => $row['target_modifier'] === null ? null : (float) $row['target_modifier'],
+            'criterion' => $row['expected_criterion'] === null ? null : (string) $row['expected_criterion'],
+            'signature' => $row['location_signature'] === null ? null : (string) $row['location_signature'],
             'status' => $row['status'] === 'pending' ? 'pending' : 'applied',
         ], $rows);
     }
@@ -92,33 +94,37 @@ final class GoogleAdsGeoReceipts
             return;
         }
         $this->conn->transaction(function () use ($claims): void {
-            foreach ($claims as $claim) {
-                $previous = $this->conn->fetchOne($this->statement(
+            foreach (array_chunk($claims, 250) as $chunk) {
+                $keys = self::claimKeys($chunk);
+                $previous = $this->conn->fetchAll($this->statement(
                     'SELECT status FROM 202_google_ads_geo_receipts
-                     WHERE user_id = ? AND customer_id = ? AND campaign_id = ? AND geo_id = ? AND evidence = ? FOR UPDATE',
-                    'issss',
-                    [$this->userId, $this->customerId, $this->campaignId, $claim['geo_id'], $claim['evidence']]
+                     WHERE user_id = ? AND customer_id = ? AND campaign_id = ? AND ' . $keys['where'] . ' FOR UPDATE',
+                    'iss' . $keys['types'],
+                    [$this->userId, $this->customerId, $this->campaignId, ...$keys['values']]
                 ));
-                if ($previous === null) {
-                    $this->conn->executeUpdate($this->statement(
-                        "INSERT INTO 202_google_ads_geo_receipts
-                         SET user_id = ?, customer_id = ?, campaign_id = ?, geo_id = ?, evidence = ?, report_evidence = ?, status = 'pending',
-                             start_modifier = ?, target_modifier = ?, attempted_at = UNIX_TIMESTAMP()",
-                        'isssssdd',
-                        [$this->userId, $this->customerId, $this->campaignId, $claim['geo_id'], $claim['evidence'],
-                            $claim['report_evidence'], $claim['start'], $claim['target']]
-                    ));
-                    continue;
+                foreach ($previous as $row) {
+                    if ($row['status'] !== 'retryable') {
+                        throw new \RuntimeException('Google Ads geo recommendation is already reserved.');
+                    }
                 }
-                if ($previous['status'] !== 'retryable') {
-                    throw new \RuntimeException('Google Ads geo recommendation is already reserved.');
+
+                $values = [];
+                foreach ($chunk as $claim) {
+                    array_push($values, $this->userId, $this->customerId, $this->campaignId, $claim['geo_id'], $claim['evidence'],
+                        $claim['report_evidence'], $claim['start'], $claim['target'], $claim['criterion'], $claim['signature']);
                 }
+                $tuples = implode(',', array_fill(0, count($chunk), "(?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, UNIX_TIMESTAMP())"));
                 $this->conn->executeUpdate($this->statement(
-                    "UPDATE 202_google_ads_geo_receipts
-                     SET status = 'pending', report_evidence = ?, start_modifier = ?, target_modifier = ?, attempted_at = UNIX_TIMESTAMP(), resolved_at = NULL
-                     WHERE user_id = ? AND customer_id = ? AND campaign_id = ? AND geo_id = ? AND evidence = ?",
-                    'sddissss',
-                    [$claim['report_evidence'], $claim['start'], $claim['target'], $this->userId, $this->customerId, $this->campaignId, $claim['geo_id'], $claim['evidence']]
+                    'INSERT INTO 202_google_ads_geo_receipts
+                     (user_id, customer_id, campaign_id, geo_id, evidence, report_evidence, status, start_modifier,
+                      target_modifier, expected_criterion, location_signature, attempted_at)
+                     VALUES ' . $tuples . "
+                     ON DUPLICATE KEY UPDATE status = 'pending', report_evidence = VALUES(report_evidence),
+                        start_modifier = VALUES(start_modifier), target_modifier = VALUES(target_modifier),
+                        expected_criterion = VALUES(expected_criterion), location_signature = VALUES(location_signature),
+                        attempted_at = VALUES(attempted_at), resolved_at = NULL",
+                    str_repeat('isssssddss', count($chunk)),
+                    $values
                 ));
             }
         });
@@ -131,15 +137,34 @@ final class GoogleAdsGeoReceipts
             return;
         }
         $this->conn->transaction(function () use ($claims, $status): void {
-            foreach ($claims as $claim) {
+            foreach (array_chunk($claims, 250) as $chunk) {
+                $keys = self::claimKeys($chunk);
                 $this->conn->executeUpdate($this->statement(
                     "UPDATE 202_google_ads_geo_receipts SET status = ?, resolved_at = UNIX_TIMESTAMP()
-                     WHERE user_id = ? AND customer_id = ? AND campaign_id = ? AND geo_id = ? AND evidence = ? AND status = 'pending'",
-                    'sissss',
-                    [$status, $this->userId, $this->customerId, $this->campaignId, $claim['geo_id'], $claim['evidence']]
+                     WHERE user_id = ? AND customer_id = ? AND campaign_id = ? AND status = 'pending' AND " . $keys['where'],
+                    'siss' . $keys['types'],
+                    [$status, $this->userId, $this->customerId, $this->campaignId, ...$keys['values']]
                 ));
             }
         });
+    }
+
+    /**
+     * @param list<array{geo_id: string, evidence: string}> $claims
+     * @return array{where: string, types: string, values: list<string>}
+     */
+    private static function claimKeys(array $claims): array
+    {
+        $values = [];
+        foreach ($claims as $claim) {
+            array_push($values, $claim['evidence'], $claim['geo_id']);
+        }
+
+        return [
+            'where' => '(evidence, geo_id) IN (' . implode(',', array_fill(0, count($claims), '(?, ?)')) . ')',
+            'types' => str_repeat('ss', count($claims)),
+            'values' => $values,
+        ];
     }
 
     /** @param list<int|float|string|null> $values */

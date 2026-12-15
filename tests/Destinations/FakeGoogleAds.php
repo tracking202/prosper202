@@ -65,6 +65,10 @@ final class FakeGoogleAds
     public array $tokenAnswer = ['status' => 200, 'body' => '{"access_token":"' . self::ACCESS . '","expires_in":3599,"token_type":"Bearer"}'];
     private int $nextCriterion = 100;
 
+    /** @var (\Closure(string, string): string)|null */
+    public ?\Closure $searchAnswer = null;
+    public bool $adsDnsUnavailable = false;
+
     public function bids(): GoogleAdsGeoBids
     {
         return new GoogleAdsGeoBids(new GoogleAdsApi($this->sender()));
@@ -72,7 +76,7 @@ final class FakeGoogleAds
 
     public function sender(): WebhookSender
     {
-        $guard = new WebhookGuard(static fn (string $host): array => ['203.0.113.10'], '203.0.113.0/24');
+        $guard = new WebhookGuard(fn (string $host): array => $this->adsDnsUnavailable && $host === 'googleads.googleapis.com' ? [] : ['203.0.113.10'], '203.0.113.0/24');
         $transport = function (array $options): array {
             $url = (string) $options[CURLOPT_URL];
             $headers = [];
@@ -100,7 +104,9 @@ final class FakeGoogleAds
                     return ['body' => $this->campaignBody] + $ok;
                 }
 
-                return ['body' => $this->search((string) $body['query'])] + $ok;
+                $query = (string) $body['query'];
+                $answer = $this->search($query);
+                return ['body' => $this->searchAnswer === null ? $answer : ($this->searchAnswer)($query, $answer)] + $ok;
             }
             if (str_ends_with($url, '/campaignCriteria:mutate')) {
                 return $this->mutate($body) + $ok;

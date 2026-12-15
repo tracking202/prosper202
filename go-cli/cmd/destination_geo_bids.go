@@ -187,13 +187,14 @@ func geoBidsNote(data []byte) string {
 	if !d.DryRun {
 		return fmt.Sprintf("Applied %d changes; Google Ads shows each of them.", len(d.Applied))
 	}
+	if d.GoogleCheck != nil && d.GoogleCheck.Accepted != nil && !*d.GoogleCheck.Accepted {
+		return "Google Ads would refuse these changes. Correct the issue in google_check and run a new --dry-run."
+	}
 	note := fmt.Sprintf("Nothing was changed. To apply these %d changes, run the same command without --dry-run and with --plan %s.", len(d.Changes), d.Plan)
 	if d.PlanMatches != nil && !*d.PlanMatches {
 		note = "The plan you passed no longer matches: the campaign or the figures moved. " + note
 	}
-	if d.GoogleCheck != nil && d.GoogleCheck.Accepted != nil && !*d.GoogleCheck.Accepted {
-		note += " Google Ads would refuse them as they stand: read google_check first."
-	} else if d.GoogleCheck != nil && d.GoogleCheck.Accepted == nil {
+	if d.GoogleCheck != nil && d.GoogleCheck.Accepted == nil {
 		note += " Google Ads could not check them just now."
 	}
 	return canonicalFlags(note)

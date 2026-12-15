@@ -345,6 +345,17 @@ final class GoogleAdsGeoBidsTest extends TestCase
         self::assertSame([$rows[1]['evidence']], array_column($fresh['claims'], 'evidence'));
     }
 
+    public function testConflictingAliasesCannotClaimTheLocation(): void
+    {
+        $plan = $this->plan('region', [
+            self::row('California, US', 'California', 'US', 'pull', -0.3),
+            self::row('California (alternate)', 'California', 'US', 'exclude', -0.9),
+        ]);
+        self::assertSame([], $plan['operations']);
+        self::assertSame([], $plan['claims']);
+        self::assertSame(['California, US' => 'ambiguous', 'California (alternate)' => 'ambiguous'], self::why($plan));
+    }
+
     private static function reason(array $plan, string $location): string
     {
         return (string) array_column($plan['left_alone'], 'reason', 'location')[$location];

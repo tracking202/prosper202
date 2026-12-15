@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Api\V3\Controllers;
 
+use Api\V3\Apps\Android\InstallTokenKey;
 use Api\V3\Exception\ConflictException;
 use Api\V3\Exception\NotFoundException;
 use Api\V3\Exception\UpstreamUnavailableException;
@@ -420,7 +421,7 @@ final class DestinationsController
                 return null;
             }
             [$customerId, $loginCustomerId] = self::googleAccount($destination['settings'], $id);
-            $geo = (new ReportsController($this->db, $this->userId))->geo($report);
+            $geo = $this->conn->transaction(fn (): array => (new ReportsController($this->db, $this->userId))->geo($report, includeObservations: true));
             if ($geo['judged'] !== true) {
                 throw new ValidationException('Not judged', ['report' => 'The locations were not judged, so there is nothing to write: '
                     . (is_string($geo['not_judged_because'] ?? null) ? $geo['not_judged_because'] : 'see GET /reports/geo')]);
@@ -442,10 +443,8 @@ final class DestinationsController
                     'class' => (string) $row['class'],
                     'bid_adjustment' => (float) $row['bid_adjustment'],
                     'ambiguous' => ($row['ambiguous'] ?? false) === true,
-                    // The location's recorded observations, before time-sensitive judgement or a chosen multiplier.
-                    'evidence' => hash('sha256', json_encode([
-                        $level, $row['total_clicks'], $row['total_cost'], $row['total_leads'], $row['refunded_sales'], $row['total_income'],
-                    ], JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION)),
+                    'observations' => $row['observations'],
+                    'evidence' => hash('sha256', implode('', $row['observations'])),
                 ];
             }
             $observations = [];
@@ -459,14 +458,16 @@ final class DestinationsController
             $receipts = new GoogleAdsGeoReceipts($this->conn, $this->userId, $customerId, $campaignId);
             $locked = $receipts->locked(function () use ($receipts, $destination, $customerId, $loginCustomerId, $campaignId, $level, $rows, $reportEvidence, $geo, $allSources, $pooled, $plan, $dryRun, $id): array {
                 $bids = $this->geoBids();
-                $evidence = array_values(array_unique(array_column($rows, 'evidence')));
+                $evidence = array_values(array_unique(array_merge([], ...array_column($rows, 'observations'))));
                 $planned = $bids->plan($destination['credentials'], $customerId, $loginCustomerId, $campaignId, $level, $rows,
-                    $receipts->forPlan($evidence, $reportEvidence), $reportEvidence);
+                    $receipts->forPlan($evidence), $reportEvidence);
                 $receipts->resolve($planned['confirmed'], 'applied');
 
-                $freshPlan = substr(hash('sha256', json_encode([
-                    $planned['plan'], $reportEvidence, $geo['model']['metric'] ?? null, $geo['model']['target'] ?? null,
-                ], JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION)), 0, 16);
+                $key = InstallTokenKey::load($this->db) ?? throw new \RuntimeException('The installation approval key is unavailable.');
+                $approval = json_encode([
+                    $this->userId, $planned['plan'], $reportEvidence, $geo['model']['metric'] ?? null, $geo['model']['target'] ?? null,
+                ], JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION);
+                $freshPlan = substr(hash_hmac('sha256', "google-ads-geo-approval\0" . $approval, $key), 0, 16);
                 $answer = [
                     'dry_run' => $dryRun,
                     'destination_id' => $id,
@@ -491,9 +492,8 @@ final class DestinationsController
                         'google_check' => $bids->check($destination['credentials'], $customerId, $loginCustomerId, $planned['operations']),
                     ];
                 }
-                if ($plan !== $freshPlan) {
+                if ($plan === null || !hash_equals($freshPlan, $plan)) {
                     throw new ConflictException('The changes are no longer the ones previewed: the campaign, its locations or the report moved since. Nothing was changed; preview again.', [
-                        'plan' => $freshPlan,
                         'previewed' => $plan,
                     ]);
                 }

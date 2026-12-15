@@ -911,19 +911,20 @@ applies them from Geo Confidence.
   `accepted` true, false with Google's message, or null when Google could
   not be asked), and a `plan`. Applying sends the plan back. If a starting
   bid, proposed change or campaign name or status differs from the preview, the answer
-  is a `409` and nothing is written.
+  is a `409` and nothing is written. Run another preview to obtain a new plan.
   A fixed `time_from` and `time_to` keep the report window from moving.
-- **Apply once.** Prosper202 records each attempt before contacting Google.
-  A confirmed recommendation stays consumed for the same account, Google
-  customer, campaign, location and report observations. Previewing again,
-  using another destination for the same Google customer, or choosing a
-  different bid percentage leaves that recommendation consumed. Report rows
-  that resolve to the same Google location share the result. New observations
-  at that location can support a new recommendation, which requires its own
-  preview and approval. Concurrent requests for the same campaign get a
-  `409` with `details.reason` `campaign_busy` while another request runs.
+- **Apply once.** Prosper202 records the underlying click observations and their
+  report-value revisions before contacting Google. The same observations cannot
+  move the campaign's bids again through a different filter, narrower window,
+  destination alias or geographic level. Distinct clicks with identical totals
+  remain eligible. A location can receive a new recommendation when it has new
+  or revised observations. Report rows resolving to the same Google location
+  share the result. Conflicting actions for the same location are left alone.
+  Narrow the report to at most 50,000 observations per plan. Concurrent requests
+  for the same campaign get a `409` with `details.reason` `campaign_busy`.
 - **One change, read back.** Prosper202 sends the operations together and lists
-  what the campaign shows afterwards in `applied`. A confirmed refusal is
+  what the campaign shows afterwards in `applied`. An updated criterion must
+  retain its identity. A refusal before sending can be retried. A confirmed refusal is
   a `422` with Google's reason. An uncertain result is a `502` with
   `details.reason` `unconfirmed`. Preview again to check what Google shows.
   When the recorded targets are visible, the preview marks them already
