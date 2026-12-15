@@ -27,6 +27,8 @@ use Prosper202\Ltv\CompanyConflictException;
 use Prosper202\Ltv\LtvConflictException;
 use Prosper202\Ltv\LtvInputException;
 use Prosper202\Ltv\MysqlCustomerRepository;
+use Prosper202\Ltv\MysqlOfferPoolRepository;
+use Prosper202\Ltv\OfferPoolPolicy;
 use Prosper202\Ltv\MysqlIntegrationRepository;
 use Prosper202\Ltv\RecordNotFoundException;
 use Prosper202\Ltv\MysqlLtvRepository;
@@ -329,15 +331,117 @@ class LtvController
         });
     }
 
-    public function customerNextOffer(int $customerId, array $params = []): array
+    /** Return the account graph and selectable catalog identifiers. */
+    public function offerPools(array $params = []): array
     {
         self::refuseUnknownParams($params, []);
+
+        return $this->wrap(function (): array {
+            $repo = new MysqlOfferPoolRepository($this->conn);
+            $current = $repo->current($this->userId) ?? ['revision' => 0, 'policy' => OfferPoolPolicy::EMPTY];
+            $catalog = $repo->catalog($this->userId);
+            foreach (['campaigns', 'products', 'categories'] as $list) {
+                $catalog[$list] = array_values($catalog[$list]);
+                foreach ($catalog[$list] as &$entry) {
+                    $entry['id'] = (int) $entry['id'];
+                    if (isset($entry['category'])) {
+                        $entry['category'] = (int) $entry['category'];
+                    }
+                }
+                unset($entry);
+            }
+
+            return ['data' => $current + ['catalog' => $catalog]];
+        });
+    }
+
+    /** Validate only, or simulate a saved policy or a draft for a customer. */
+    public function previewOfferPools(array $payload): array
+    {
+        PayloadKeys::refuseUnknown($payload, ['customer_id', 'pool', 'policy'], 'a pool preview');
+        PayloadKeys::refuse(PayloadKeys::objectErrors($payload, 'policy', ['pools', 'offers'], 'offer pool policy'));
+        $pool = self::offerPool($payload);
+        $customerId = QueryInt::param($payload, 'customer_id', 0, 1, PHP_INT_MAX, 'a customer id');
+        if ($customerId) {
+            $this->requireCustomer($customerId);
+        }
+
+        return $this->wrap(function () use ($payload, $customerId, $pool): array {
+            $repo = new MysqlOfferPoolRepository($this->conn);
+            $current = $repo->current($this->userId);
+            $policy = $current['policy'] ?? OfferPoolPolicy::EMPTY;
+            if (array_key_exists('policy', $payload)) {
+                $policy = $this->checkedPolicy($repo, $payload);
+            }
+            if ($pool !== null && !in_array($pool, array_column($policy['pools'], 'id'), true)) {
+                throw new ValidationException('Unknown pool', ['pool' => 'Choose a pool in this policy']);
+            }
+            $decisions = $customerId ? $repo->decisions($this->userId, $customerId, $policy, time(), $pool) : [];
+
+            return ['data' => [
+                'revision' => $current['revision'] ?? 0, 'policy' => $policy, 'decisions' => array_values($decisions),
+            ]];
+        });
+    }
+
+    /** Replace the complete graph only if the caller edited the current revision. */
+    public function saveOfferPools(array $payload): array
+    {
+        PayloadKeys::refuseUnknown($payload, ['revision', 'policy'], 'offer pools');
+        PayloadKeys::refuse(PayloadKeys::objectErrors($payload, 'policy', ['pools', 'offers'], 'offer pool policy'));
+        if (!is_int($payload['revision'] ?? null) || $payload['revision'] < 0) {
+            throw new ValidationException('Missing or invalid revision', ['revision' => 'Read the current version first']);
+        }
+
+        return $this->wrap(function () use ($payload): array {
+            $repo = new MysqlOfferPoolRepository($this->conn);
+            if (!isset($payload['policy'])) {
+                throw new ValidationException('Missing policy', ['policy' => 'Supply pools and offers']);
+            }
+            try {
+                $published = $repo->save($this->userId, $payload['revision'], $payload['policy']);
+            } catch (\InvalidArgumentException $e) {
+                throw new ValidationException('Invalid offer pool policy', ['policy' => $e->getMessage()]);
+            }
+
+            return ['data' => $published];
+        });
+    }
+
+    private function checkedPolicy(MysqlOfferPoolRepository $repo, array $payload): array
+    {
+        if (!isset($payload['policy'])) {
+            throw new ValidationException('Missing policy', ['policy' => 'Supply pools and offers']);
+        }
+        try {
+            return OfferPoolPolicy::validate($payload['policy'], $repo->catalog($this->userId));
+        } catch (\InvalidArgumentException $e) {
+            throw new ValidationException('Invalid offer pool policy', ['policy' => $e->getMessage()]);
+        }
+    }
+
+    private static function offerPool(array $input): ?string
+    {
+        if (!array_key_exists('pool', $input)) {
+            return null;
+        }
+        if (!is_string($input['pool']) || !preg_match(OfferPoolPolicy::KEY, $input['pool'])) {
+            throw new ValidationException('Invalid offer pool', ['pool' => 'Use the pool key from Setup']);
+        }
+
+        return $input['pool'];
+    }
+
+    public function customerNextOffer(int $customerId, array $params = []): array
+    {
+        self::refuseUnknownParams($params, ['pool']);
+        $pool = self::offerPool($params);
         $this->requireCustomer($customerId);
 
-        return $this->wrap(function () use ($customerId): array {
+        return $this->wrap(function () use ($customerId, $pool): array {
             $recommendations = new \Prosper202\Ltv\MysqlRecommendationRepository($this->conn);
 
-            return ['data' => $recommendations->nextOffer($this->userId, $customerId)];
+            return ['data' => $recommendations->nextOffer($this->userId, $customerId, null, $pool)];
         });
     }
 
@@ -349,33 +453,65 @@ class LtvController
      */
     public function recordNextOfferImpression(int $customerId, array $payload): array
     {
-        \Api\V3\Support\PayloadKeys::refuseUnknown($payload, ['campaign_id'], 'a next-offer impression');
+        PayloadKeys::refuseUnknown($payload, ['campaign_id', 'pool'], 'a next-offer impression');
         $this->requireCustomer($customerId);
 
         return $this->wrap(function () use ($customerId, $payload): array {
             $recommendations = new \Prosper202\Ltv\MysqlRecommendationRepository($this->conn);
 
-            $campaignId = QueryInt::param($payload, 'campaign_id', 0, 1, PHP_INT_MAX, 'the offer shown; leave it out to show the recommended one');
-            $basis = 'api';
-            if ($campaignId <= 0) {
-                $offer = $recommendations->nextOffer($this->userId, $customerId);
-                if ($offer === null) {
-                    throw new ValidationException(
-                        'No current recommendation to record; pass campaign_id for the offer you delivered',
-                        ['campaign_id' => 'Required when no recommendation is available']
-                    );
-                }
-                $campaignId = (int) $offer['campaign_id'];
-                $basis = (string) ($offer['why']['basis'] ?? 'api');
-            }
-
-            $recommendations->recordImpression($this->userId, $customerId, $campaignId, 'api', $basis);
-
-            return [
-                '_status' => 201,
-                'data' => ['customer_id' => $customerId, 'campaign_id' => $campaignId, 'surface' => 'api'],
-            ];
+            return $recommendations->deliver(
+                $this->userId,
+                $customerId,
+                fn (): array => $this->recordDelivery($recommendations, $customerId, $payload)
+            );
         });
+    }
+
+    private function recordDelivery(
+        \Prosper202\Ltv\MysqlRecommendationRepository $recommendations,
+        int $customerId,
+        array $payload
+    ): array {
+        $campaignId = QueryInt::param($payload, 'campaign_id', 0, 1, PHP_INT_MAX, 'the offer shown; leave it out to show the recommended one');
+        $pool = self::offerPool($payload);
+        $view = $recommendations->customerView($this->userId, $customerId, null, $pool);
+        $offer = $view['offer'];
+        if ($view['pools'] !== null || $pool !== null) {
+            $decision = count($view['pools'] ?? []) === 1 ? reset($view['pools']) : null;
+            $offer = $decision['offer'] ?? null;
+            if ($campaignId && $decision) {
+                $options = array_filter([$offer, ...$decision['alternatives']]);
+                $offer = array_column($options, null, 'campaign_id')[$campaignId] ?? null;
+            }
+            if ($offer === null) {
+                throw new ValidationException('No eligible offer in this pool', [
+                    'pool' => 'Select a single source pool and an eligible campaign',
+                ]);
+            }
+        } elseif ($campaignId > 0) {
+            $offer = ['campaign_id' => $campaignId];
+        }
+        if ($offer === null) {
+            throw new ValidationException(
+                'No current recommendation to record; pass campaign_id for the offer you delivered',
+                ['campaign_id' => 'Required when no recommendation is available']
+            );
+        }
+        $campaignId = (int) $offer['campaign_id'];
+        $recommendations->recordImpression(
+            $this->userId,
+            $customerId,
+            $campaignId,
+            'api',
+            $offer['why']['basis'] ?? 'api',
+            null,
+            $offer['why']['pool'] ?? null
+        );
+
+        return [
+            '_status' => 201,
+            'data' => ['customer_id' => $customerId, 'campaign_id' => $campaignId, 'surface' => 'api'],
+        ];
     }
 
     public function abm(array $params): array
