@@ -621,6 +621,153 @@ final class OpenAiStrategyIntegrationTest extends TestCase
         self::assertSame('lead_created', $this->bodies[0]['events'][0]['type']);
     }
 
+    public static function retryScopeChanges(): iterable
+    {
+        yield 'move after individual retry' => ['move', false];
+        yield 'disable after bulk retry' => ['disable', true];
+        yield 'delete after individual retry' => ['delete', false];
+        yield 'campaign exclusion after bulk retry' => ['campaign', true];
+        yield 'strategy removed after individual retry' => ['off', false];
+    }
+
+    /** @dataProvider retryScopeChanges */
+    public function testReopenedRetryKeepsSuppressionWithoutAnEligibleOwner(string $change, bool $bulk): void
+    {
+        $store = $this->store();
+        $managed = $this->destination($store, ['enabled' => true, 'hold_days' => 0, 'min_value' => '50', 'others' => 'withhold']);
+        $plain = $this->destination($store, null);
+        $this->sale(100, 'SCOPE', '40.00', null);
+        $now = time() + 60;
+        $queue = $this->queue($store);
+        self::assertSame(1, $queue->sendDue(1, 5, $now)['withheld']);
+        $id = (int) self::$db->query("SELECT delivery_id FROM 202_destination_deliveries WHERE destination_id=$managed")->fetch_row()[0];
+        self::assertSame(1, $queue->resend(1, $managed, $bulk ? null : $id, 'withheld', $now + 1)['queued']);
+        $settings = $store->get(1, $managed)['settings'];
+        $this->campaign(32, null);
+        match ($change) {
+            'move' => $store->update(1, $managed, ['settings' => ['pixel_id' => 'px_other'] + $settings], $now + 2),
+            'disable' => $store->update(1, $managed, ['enabled' => false], $now + 2),
+            'delete' => $store->delete(1, $managed, $now + 2),
+            'campaign' => $store->update(1, $managed, ['settings' => ['campaign_ids' => [32]] + $settings], $now + 2),
+            'off' => $store->setStrategy(1, $managed, ['enabled' => false], $now + 2),
+        };
+        $this->queue($store)->sendDue(20, 5, $now + 120);
+        $this->queue($store)->sendDue(20, 5, $now + 600);
+        self::assertSame([], $this->bodies);
+        self::assertSame('cancelled', self::deliveries($plain)[0]['status']);
+    }
+
+    public static function interruptedHandoffs(): iterable
+    {
+        yield 'original pixel and decision' => ['same'];
+        yield 'moved destination' => ['move'];
+        yield 'decision changed to goal' => ['goal'];
+        yield 'owner disabled' => ['disable'];
+    }
+
+    /** @dataProvider interruptedHandoffs */
+    public function testInterruptedHandoffCanOnlyRepeatTheOriginalCustomEvent(string $change): void
+    {
+        $store = $this->store();
+        $rules = ['enabled' => true, 'hold_days' => 0, 'others' => 'custom'];
+        $managed = $this->destination($store, $rules + ['min_value' => '50']);
+        $plain = $this->destination($store, null);
+        $this->sale(100, 'INTERRUPT', '40.00', null);
+        $now = time() + 60;
+        self::fixture("CREATE TRIGGER interrupt_send BEFORE UPDATE ON 202_destination_deliveries FOR EACH ROW
+            BEGIN IF NEW.status='sent' THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='interrupted finish'; END IF; END");
+        try {
+            $this->queue($store)->sendDue(1, 5, $now);
+            self::fail('the fixture must interrupt the finish after a successful request');
+        } catch (\Exception $e) {
+            self::assertStringContainsString('interrupted finish', $e->getMessage());
+        } finally {
+            self::fixture('DROP TRIGGER interrupt_send');
+        }
+        self::assertSame('pending', self::deliveries($managed)[0]['status']);
+        self::assertSame('custom', $this->bodies[0]['events'][0]['type']);
+        $settings = $store->get(1, $managed)['settings'];
+        match ($change) {
+            'move' => $store->update(1, $managed, ['settings' => ['pixel_id' => 'px_other'] + $settings], $now + 1),
+            'goal' => $store->setStrategy(1, $managed, $rules + ['min_value' => '10'], $now + 1),
+            'disable' => $store->update(1, $managed, ['enabled' => false], $now + 1),
+            'same' => null,
+        };
+        $this->queue($store)->sendDue(20, 5, $now + 600);
+        self::assertCount($change === 'same' ? 2 : 1, $this->bodies);
+        if ($change === 'same') {
+            self::assertSame($this->bodies[0], $this->bodies[1]);
+        }
+        self::assertNotSame('sent', self::deliveries($plain)[0]['status']);
+        self::assertSame($change === 'same', self::deliveries($managed)[0]['status'] === 'sent');
+    }
+
+    public function testRefusedRetryCannotEraseAnUnconfirmedCustomHandoff(): void
+    {
+        $store = $this->store();
+        $rules = ['enabled' => true, 'hold_days' => 0, 'others' => 'custom'];
+        $managed = $this->destination($store, $rules + ['min_value' => '50']);
+        $this->sale(100, 'NO-ANSWER', '40.00', null);
+        $this->responseStatuses = [0, 400];
+        $now = time() + 60;
+        $queue = $this->queue($store);
+        self::assertSame(1, $queue->sendDue(1, 5, $now)['retrying']);
+        self::assertSame(1, $queue->sendDue(1, 5, $now + 600)['failed']);
+        $store->setStrategy(1, $managed, $rules + ['min_value' => '10'], $now + 601);
+        self::assertSame(1, $queue->resend(1, $managed, null, 'failed', $now + 602)['queued']);
+        self::assertSame(1, $queue->sendDue(1, 5, $now + 603)['failed']);
+        self::assertCount(2, $this->bodies);
+        self::assertSame('custom', $this->bodies[0]['events'][0]['type']);
+        self::assertSame($this->bodies[0], $this->bodies[1]);
+    }
+
+    public function testFreeOrderDoesNotPassMinimumsOrConsumeTheFirstPaidOrder(): void
+    {
+        $store = $this->store();
+        $rules = ['enabled' => true, 'hold_days' => 0, 'min_value' => '10', 'min_profit' => '5',
+            'margin_pct' => 50, 'others' => 'withhold', 'new_customers_only' => true];
+        $dest = $this->destination($store, $rules);
+        $this->sale(100, 'FREE', '0.00', 9);
+        $this->sale(101, 'FIRST', '50.00', 9);
+        $this->sale(102, 'REPEAT', '60.00', 9);
+        $queue = $this->queue($store);
+        $now = time() + 60;
+        $read = (new StrategyRead(new Connection(self::$db), $store, $queue))->read(1, $dest, ['preview'], null, null, 30, $now);
+        self::assertSame(1, $read['preview']['goal']['n']);
+        self::assertSame('50.00000', $read['preview']['goal']['amount']['USD']);
+        $queue->sendDue(20, 5, $now);
+        self::assertSame(['withheld', 'sent', 'withheld'], array_column(self::deliveries($dest), 'status'));
+        self::assertSame('FIRST', $this->bodies[0]['events'][0]['id']);
+    }
+
+    public function testAmountlessLeadsRemainStepsWithMoneyRules(): void
+    {
+        $store = $this->store();
+        $this->destination($store, ['enabled' => true, 'hold_days' => 0, 'min_value' => '10', 'others' => 'withhold',
+            'new_customers_only' => true], ['event_type' => 'lead_created']);
+        $this->sale(100, 'FIRST-LEAD', '0.00', 9);
+        $this->sale(101, 'SECOND-LEAD', '0.00', 9);
+        self::assertSame(1, $this->queue($store)->sendDue(20, 5, time() + 60)['sent']);
+        self::assertSame('lead_created', $this->bodies[0]['events'][0]['type']);
+    }
+
+    public function testProfitPreviewAndTargetRoundAtTheirOwnFinalBoundary(): void
+    {
+        $store = $this->store();
+        $dest = $this->destination($store, ['enabled' => true, 'hold_days' => 0, 'value' => 'profit', 'margin_pct' => 50.01]);
+        for ($i = 0; $i < 30; $i++) {
+            $this->sale(300 + $i, 'PRECISE-' . $i, '99.99', null);
+        }
+        $queue = $this->queue($store);
+        $now = time() + 60;
+        $read = (new StrategyRead(new Connection(self::$db), $store, $queue))->read(1, $dest, ['preview', 'target'], null, null, 30, $now);
+        self::assertSame(30, $queue->sendDue(40, 15, $now)['sent']);
+        self::assertSame(150000, array_sum(array_map(static fn (array $body): int => $body['events'][0]['data']['amount'], $this->bodies)));
+        self::assertSame('1500.00000', $read['preview']['goal']['amount']['USD']);
+        self::assertSame(['mean' => '50.00', 'low' => '50.00', 'high' => '50.00'], $read['target'][0]['value']);
+        self::assertSame('50.00', $read['target'][0]['breakeven']);
+    }
+
     public function testProfitRoundsOnceToTheCurrencyMinorUnit(): void
     {
         $store = $this->store();
@@ -991,6 +1138,24 @@ final class OpenAiStrategyIntegrationTest extends TestCase
         self::assertNull($mixed['ad_groups']['ad_groups'][0]['cost_per_goal']);
         self::assertStringContainsString('reporting time zone', implode(' ', $mixed['goal_counts']['notes']));
         self::assertStringNotContainsString('fewer goal conversions', implode(' ', $mixed['goal_counts']['notes']));
+    }
+
+    public function testDelayedGoalIsCountedAtSendWithoutAFalseDeliveryGap(): void
+    {
+        $store = $this->store();
+        $dest = $this->destination($store, ['enabled' => true, 'hold_days' => 3]);
+        $this->sale(100, 'HELD', '40.00', null);
+        $queue = $this->queue($store);
+        $sent = time() + 3 * 86400 + 60;
+        self::assertSame(1, $queue->sendDue(10, 5, $sent)['sent']);
+        $day = gmdate('Y-m-d', $sent);
+        self::fixture("INSERT INTO 202_ad_platform_conversions SET user_id=1, platform='openai_ads', account_ref='acct_1',
+            ad_ref='ad_a', day='$day', timezone='UTC', conversions=0, updated_at=$sent");
+        $strategy = new StrategyRead(new Connection(self::$db), $store, $queue);
+        $read = $strategy->read(1, $dest, ['goal_counts'], null, null, 1, $sent + 86400)['goal_counts'];
+        self::assertSame([1, 0], [$read['goal_sent'], $read['openai_goal_conversions']]);
+        self::assertStringContainsString('earlier sales', implode(' ', $read['notes']));
+        self::assertStringNotContainsString('fewer goal conversions', implode(' ', $read['notes']));
     }
 
     public function testCampaignGoalCountsDoNotReportADestinationDeliveryDeficit(): void
