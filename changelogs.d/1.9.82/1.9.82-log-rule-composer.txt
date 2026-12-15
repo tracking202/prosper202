@@ -1,0 +1,2 @@
+-- Fixed: A payment notification that verified but was refused while it was read (a malformed field, a JVZoo tid that is not a click id) is logged with the type and receipt it carries, in the server log and in Setup › Inbound Log, where a search by receipt now finds it. Only the address it came from was logged before.
+app: Fixed: Setup › Inbound Log finds a refused payment notification by its receipt.
