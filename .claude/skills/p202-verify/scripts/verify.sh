@@ -527,8 +527,8 @@ phpunit_ran_nothing() {
 # not run it, and the tree is nowhere near clean (api/v3 alone carries a few
 # hundred findings), so a tier that fails on any finding would fail on every
 # touch of a legacy file and be switched off within the week. This one fails
-# only when a change makes a file worse than it was at HEAD; a brand-new file
-# has no HEAD and must be clean.
+# only when a change makes a file worse than it was at the base (--since REF,
+# else HEAD); a file new since the base must be clean.
 # Turns one phpcs run into "ERRORS WARNINGS", or "?" when phpcs did not
 # actually analyse the file. Neither the exit code nor the summary report
 # can carry that distinction, and both were tried:
@@ -572,27 +572,27 @@ phpcs_counts_file() {
     phpcs_counts_from_run "$rc" "$out"
 }
 
-# The HEAD path to ratchet $1 against. A path that exists at HEAD is its
-# own baseline. A path that does not may still be a rename: git's rename
-# detection covers a staged move (with or without edits), and an exact
-# content match against a deleted path covers an unstaged plain move. With
-# neither, the file is new and must be clean. The first version treated
-# every path absent from HEAD as new, so moving a legacy file failed the
-# ratchet on every finding it already had.
+# The path at the base (--since REF, else HEAD) to ratchet $1 against. A
+# path that exists at the base is its own baseline. A path that does not
+# may still be a rename: git's rename detection covers a staged move (with
+# or without edits), and an exact content match against a deleted path
+# covers an unstaged plain move. With neither, the file is new and must be
+# clean. The first version treated every path absent from HEAD as new, so
+# moving a legacy file failed the ratchet on every finding it already had.
 phpcs_baseline_path() {
-    local f="$1" old blob d
-    if git cat-file -e "HEAD:$f" 2>/dev/null; then
+    local f="$1" old blob d base="${DIFF_BASE:-HEAD}"
+    if git cat-file -e "$base:$f" 2>/dev/null; then
         echo "$f"
         return
     fi
-    old=$(git diff -M50 --name-status HEAD 2>/dev/null | awk -F'\t' -v f="$f" '$1 ~ /^R/ && $3 == f { print $2; exit }')
+    old=$(git diff -M50 --name-status "$base" 2>/dev/null | awk -F'\t' -v f="$f" '$1 ~ /^R/ && $3 == f { print $2; exit }')
     if [ -n "$old" ]; then
         echo "$old"
         return
     fi
     blob=$(git hash-object "$f" 2>/dev/null) || return 0
-    git diff --name-only --diff-filter=D HEAD 2>/dev/null | while IFS= read -r d; do
-        if [ "$(git rev-parse "HEAD:$d" 2>/dev/null)" = "$blob" ]; then
+    git diff --name-only --diff-filter=D "$base" 2>/dev/null | while IFS= read -r d; do
+        if [ "$(git rev-parse "$base:$d" 2>/dev/null)" = "$blob" ]; then
             echo "$d"
             break
         fi
@@ -602,7 +602,7 @@ phpcs_baseline_path() {
 phpcs_counts_at_head() {
     local out rc
     # shellcheck disable=SC2086
-    out=$( git show "HEAD:$1" 2>/dev/null | $PHPCS_CMD -d memory_limit=512M --standard=PSR12 --report=json --stdin-path="$1" - 2>&1 )
+    out=$( git show "${DIFF_BASE:-HEAD}:$1" 2>/dev/null | $PHPCS_CMD -d memory_limit=512M --standard=PSR12 --report=json --stdin-path="$1" - 2>&1 )
     rc=$?
     phpcs_counts_from_run "$rc" "$out"
 }
@@ -638,9 +638,9 @@ run_phpcs() {
         # `phpcs --standard=PSR12 .` fails on either, so a new file may not
         # introduce warnings any more than errors.
         if [ "$we" -gt "$he" ] || [ "$ww" -gt "$hw" ]; then
-            printf 'phpcs: %s: %s errors / %s warnings, was %s / %s at HEAD%s\n' "$f" "$we" "$ww" "$he" "$hw" "${base:+ ($base)}"
+            printf 'phpcs: %s: %s errors / %s warnings, was %s / %s at %s%s\n' "$f" "$we" "$ww" "$he" "$hw" "${DIFF_BASE:-HEAD}" "${base:+ ($base)}"
             if [ -z "$base" ]; then
-                printf 'phpcs: %s has no baseline at HEAD; if it is a renamed legacy file with edits, stage the rename (git add -A) so it can be matched\n' "$f"
+                printf 'phpcs: %s has no baseline at %s; if it is a renamed legacy file with edits, stage the rename (git add -A) so it can be matched\n' "$f" "${DIFF_BASE:-HEAD}"
             fi
             worse=$((worse + 1))
         elif [ "$we" -gt 0 ] || [ "$ww" -gt 0 ]; then
