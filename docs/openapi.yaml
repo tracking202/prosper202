@@ -18199,6 +18199,10 @@ paths:
                                 type: boolean
                               settings_write:
                                 type: boolean
+                              offer_pools_read:
+                                type: boolean
+                              offer_pools_write:
+                                type: boolean
                       server:
                         type: object
                         additionalProperties: true
@@ -19643,6 +19647,74 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
 
+  /ltv/offer-pools:
+    get:
+      tags: [LTV]
+      summary: Read the offer policy and account catalog
+      description: Requires ltv:read, campaign data and Setup. Revision zero means no policy has been published.
+      operationId: ltvOfferPools
+      responses:
+        '200':
+          description: Current revision, policy and available memberships
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: {$ref: '#/components/schemas/LtvOfferPools'}
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    put:
+      tags: [LTV]
+      summary: Replace the complete offer policy
+      description: Requires ltv:write, campaign data and Setup. Empty pools disable recommendations.
+      operationId: ltvSaveOfferPools
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [revision, policy]
+              properties:
+                revision: {type: integer, minimum: 0}
+                policy: {$ref: '#/components/schemas/LtvOfferPolicy'}
+      responses:
+        '200':
+          description: Published policy and incremented revision
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          description: Stale revision
+        '422':
+          description: Invalid policy
+  /ltv/offer-pools/preview:
+    post:
+      tags: [LTV]
+      summary: Validate a draft and optionally simulate a customer
+      description: Requires ltv:read, campaign data and Setup. No policy writes or impressions.
+      operationId: ltvPreviewOfferPools
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                customer_id: {type: integer, minimum: 1}
+                pool: {type: string}
+                policy: {$ref: '#/components/schemas/LtvOfferPolicy'}
+      responses:
+        '200':
+          description: Revision, normalized policy and decisions with offer, alternatives and exclusions
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          description: Invalid draft or source pool
   /ltv/customers/{id}/next-offer:
     get:
       tags:
@@ -19651,6 +19723,10 @@ paths:
       description: Needs the `ltv:read` scope.
       operationId: ltvCustomerNextOffer
       parameters:
+      - name: pool
+        in: query
+        description: Source pool key. Without it a configured account needs exactly one matching customer pool.
+        schema: {type: string}
       - name: id
         in: path
         required: true
@@ -19697,6 +19773,7 @@ paths:
             schema:
               type: object
               properties:
+                pool: {type: string, description: Source pool key used for the delivery}
                 campaign_id:
                   type: integer
               additionalProperties: true
@@ -27754,7 +27831,7 @@ components:
         superseded_reason:
           type: string
           nullable: true
-          enum: [replace, batch, pre_ledger, replay, reevaluation, null]
+          enum: [replace, batch, pre_ledger, legacy_non_lead, replay, reevaluation, null]
         goal_id:
           type: integer
           nullable: true
@@ -28045,7 +28122,7 @@ components:
         superseded_reason:
           type: string
           nullable: true
-          enum: [replace, batch, pre_ledger, replay, reevaluation, null]
+          enum: [replace, batch, pre_ledger, legacy_non_lead, replay, reevaluation, null]
         superseded_by:
           type: integer
           nullable: true
@@ -28692,6 +28769,52 @@ components:
         occurred_at: {type: integer, description: "Unix seconds"}
         click_id: {type: integer, nullable: true}
 
+    LtvOfferPools:
+      type: object
+      properties:
+        revision: {type: integer}
+        policy: {$ref: '#/components/schemas/LtvOfferPolicy'}
+        catalog: {type: object, description: Campaigns and categories and products with ids plus exact plan names}
+    LtvOfferPolicy:
+      type: object
+      additionalProperties: false
+      required: [pools, offers]
+      properties:
+        pools: {type: array, maxItems: 100, items: {$ref: '#/components/schemas/LtvOfferPool'}}
+        offers: {type: array, maxItems: 2000, items: {$ref: '#/components/schemas/LtvOfferRule'}}
+    LtvOfferPool:
+      type: object
+      additionalProperties: false
+      required: [id, name]
+      properties:
+        id: {type: string, pattern: '^[a-z][a-z0-9_-]{0,39}$'}
+        name: {type: string}
+        mode: {type: string, enum: [automatic, manual, hybrid], default: hybrid}
+        paused: {type: boolean, default: false}
+        campaigns: {type: array, items: {type: integer}}
+        products: {type: array, items: {type: integer}}
+        categories: {type: array, items: {type: integer}}
+        plans: {type: array, items: {type: string}}
+        skus: {type: array, items: {type: string}}
+        domains: {type: array, items: {type: string}}
+        allow: {type: array, items: {type: string}}
+        exclude: {type: array, items: {type: integer}}
+        limit: {type: integer, minimum: 0, maximum: 100, default: 3}
+        days: {type: integer, minimum: 1, maximum: 365, default: 21}
+    LtvOfferRule:
+      type: object
+      additionalProperties: false
+      required: [campaign]
+      properties:
+        campaign: {type: integer}
+        kind: {type: string, enum: [standard, upgrade, downgrade, context]}
+        product: {type: integer}
+        plan: {type: string}
+        sku: {type: string}
+        priority: {type: integer, minimum: 0, maximum: 100}
+        margin: {type: integer, minimum: 0, maximum: 100}
+        requires: {type: array, items: {type: string}}
+        excludes: {type: array, items: {type: string}}
     LtvNextOffer:
       type: object
       description: The campaign to offer a customer next, and why; GET /ltv/customers/{id}/next-offer answers null when there is none.
@@ -28699,7 +28822,7 @@ components:
         campaign_id: {type: integer}
         name: {type: string}
         url: {type: string, description: "The campaign's URL, or empty when it is not http(s)"}
-        why: {type: object, additionalProperties: true, description: "basis (transition, engagement or account_top_recent) and the figures the pick was made from"}
+        why: {type: object, additionalProperties: true, description: "Decision basis and ranking inputs. Pooled decisions include source pool, destination, confidence, kind, score, reason and exposure counts."}
 
     LtvSummary:
       type: object

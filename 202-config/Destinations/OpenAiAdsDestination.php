@@ -298,7 +298,16 @@ final class OpenAiAdsDestination implements DestinationType
         $url = 'https://' . self::HOST . '/v1/events?pid=' . rawurlencode((string) $settings['pixel_id']);
         // OpenAI's host, or the loopback stand-in P202_OPENAI_ADS_ENDPOINT names for tests and live passes.
         $this->sender ??= \Prosper202\AdPlatforms\OpenAiAds\AdvertiserApi::eventsSender();
-        $sent = $this->sender->post($url, $json, ['Content-Type: application/json', 'Authorization: Bearer ' . $key, 'User-Agent: Prosper202-Destinations/1'], [443], beforeTransport: $facts->beforeTransport);
+        $before = $facts->beforeTransport;
+        if ($facts->strategy !== null && $before !== null && !$test) {
+            // Remember the event, not any visitor fields. A restart may only
+            // submit the same decision, event id and amount to this pixel.
+            $event = $body['events'][0];
+            $identity = [$event['id'], $event['type'], $event['custom_event_name'] ?? null, $event['timestamp_ms'], $event['data']];
+            $handoff = ($facts->strategy->goal ? 'goal:' : 'custom:') . hash('sha256', json_encode($identity, JSON_THROW_ON_ERROR));
+            $before = static fn () => $before($handoff);
+        }
+        $sent = $this->sender->post($url, $json, ['Content-Type: application/json', 'Authorization: Bearer ' . $key, 'User-Agent: Prosper202-Destinations/1'], [443], beforeTransport: $before);
         $redact = static fn (string $text): string => $key === '' ? $text : str_replace([$key, rawurlencode($key)], '…', $text);
 
         if ($sent['refused'] !== null) {
