@@ -110,6 +110,9 @@ final class LtvMaintenance
     /** Expired personalization tokens deleted per statement. */
     public const PURGE_BATCH = 5000;
 
+    /** Expired offer exposures removed per statement and tenant. */
+    private const EXPOSURE_PURGE_BATCH = 10000;
+
     /** @var callable(): int */
     private $clock;
 
@@ -547,9 +550,26 @@ final class LtvMaintenance
     private function transitions(array &$report): bool
     {
         $users = $this->conn->fetchAll($this->conn->prepareWrite(
-            "SELECT DISTINCT user_id FROM 202_revenue_events WHERE source IN ('conversion','import') ORDER BY user_id"
+            "SELECT DISTINCT user_id FROM 202_revenue_events WHERE source IN ('conversion','import')
+             UNION SELECT user_id FROM 202_offer_pools ORDER BY user_id"
         ));
         $recommendations = new MysqlRecommendationRepository($this->conn);
+        $exposureCutoff = time() - 365 * 86400;
+        // Start with accounts that still have expired rows. Each interrupted
+        // run removes work, even if it only gets one statement before the deadline.
+        $expired = $this->conn->prepareWrite(
+            'SELECT DISTINCT user_id FROM 202_offer_exposures WHERE shown_at <= ? ORDER BY user_id'
+        );
+        $this->conn->bind($expired, 'i', [$exposureCutoff]);
+        foreach ($this->conn->fetchAll($expired) as $row) {
+            do {
+                if ($this->outOfTime()) {
+                    return false;
+                }
+                $this->batches++;
+                $pruned = $this->pruneOfferExposures((int) $row['user_id'], $exposureCutoff);
+            } while ($pruned === self::EXPOSURE_PURGE_BATCH);
+        }
         foreach ($users as $row) {
             if ($this->outOfTime()) {
                 return false;
@@ -561,6 +581,14 @@ final class LtvMaintenance
         }
 
         return true;
+    }
+
+    private function pruneOfferExposures(int $userId, int $cutoff): int
+    {
+        $prune = $this->conn->prepareWrite('DELETE FROM 202_offer_exposures WHERE user_id = ? AND shown_at <= ? LIMIT ?');
+        $this->conn->bind($prune, 'iii', [$userId, $cutoff, self::EXPOSURE_PURGE_BATCH]);
+
+        return $this->conn->executeUpdate($prune);
     }
 
     /**

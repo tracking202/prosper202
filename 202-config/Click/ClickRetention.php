@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Prosper202\Click;
 
+use Prosper202\Conversion\Ledger\SupersededReason;
 use Prosper202\Database\Connection;
 use Prosper202\Report\RollupDirty;
 
@@ -374,6 +375,7 @@ final class ClickRetention
         $types = str_repeat('i', count($ids));
 
         return $this->conn->joinTransaction(function () use ($ids, $in, $types): array {
+            $this->preserveLegacyPurchaseStanding($ids, $in, $types);
             // Read before the rows go: the hours are the rows' own.
             RollupDirty::clicksDeleted($this->conn, $ids);
             $rows = [];
@@ -385,6 +387,47 @@ final class ClickRetention
 
             return $rows;
         });
+    }
+
+    /**
+     * Keep the standing of a pre-ledger non-lead before deleting its
+     * visits. Its LTV revenue event may only be imported after retention.
+     *
+     * @param list<int> $ids
+     */
+    private function preserveLegacyPurchaseStanding(array $ids, string $in, string $types): void
+    {
+        // Take the same click row locks as ledger writers before changing
+        // conversion rows, so their final lead state settles first.
+        $lock = $this->conn->prepareWrite("SELECT user_id, click_id, click_lead FROM 202_clicks WHERE click_id IN ($in)
+            ORDER BY click_id FOR UPDATE");
+        $this->conn->bind($lock, $types, $ids);
+        $clicksByAccount = [];
+        foreach ($this->conn->fetchAll($lock) as $visit) {
+            $userId = (int) $visit['user_id'];
+            $clickId = (int) $visit['click_id'];
+            $clicksByAccount[$userId][$clickId] =
+                ($clicksByAccount[$userId][$clickId] ?? false) || (int) $visit['click_lead'] === 1;
+        }
+
+        foreach ($clicksByAccount as $userId => $clicks) {
+            $nonLeads = array_keys(array_filter($clicks, static fn (bool $hasLead): bool => !$hasLead));
+            if ($nonLeads === []) {
+                continue;
+            }
+
+            $placeholders = implode(',', array_fill(0, count($nonLeads), '?'));
+            $stmt = $this->conn->prepareWrite(
+                "UPDATE 202_conversion_logs SET superseded_reason = ?
+                 WHERE user_id = ? AND click_id IN ($placeholders)
+                   AND superseded_reason = 'pre_ledger' AND superseded_by IS NULL
+                   AND deleted = 0 AND payable = 1 AND reverses_conv_id IS NULL"
+            );
+            $this->conn->bind($stmt, 'si' . str_repeat('i', count($nonLeads)), [
+                SupersededReason::LEGACY_NON_LEAD->value, $userId, ...$nonLeads,
+            ]);
+            $this->conn->executeUpdate($stmt);
+        }
     }
 
     /**
