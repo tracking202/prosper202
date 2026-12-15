@@ -14482,12 +14482,12 @@ paths:
       description: >-
         What the per-destination optimization strategy would do and is
         doing, from this install's own data. `preview` replays the last
-        `days` of sales through the rules (new customers only, minimum
+        30 days of sales through the rules (new customers only, minimum
         value or profit, no refund during the wait) and counts what each
         rule excluded. `target` suggests a target cost per goal event from
         the profit each goal event brings within 90 days (a sale's own
         profit, or for a step such as a booking the profit of the sales its
-        customer made after it), shown as a mean with a 90% range; the
+        customer made after it), shown as a mean with an 80% range. The
         suggestion is the low end less 30%, and below 30 events it says
         how many more are needed instead. `ad_groups` reads cost, goal
         events and Prosper202's clicks, leads and income by ad group (each
@@ -14504,7 +14504,7 @@ paths:
       parameters:
         - {name: id, in: path, required: true, schema: {type: integer}}
         - {name: parts, in: query, description: "Comma-separated: preview, target, ad_groups, goal_counts, attribution. All when left out.", schema: {type: string}}
-        - {name: days, in: query, schema: {type: integer, minimum: 1, maximum: 90, default: 30}}
+        - {name: days, in: query, description: "Window for ad_groups, goal_counts and attribution. Preview uses 30 days and targets use 90-day windows.", schema: {type: integer, minimum: 1, maximum: 90, default: 30}}
         - {name: breakeven, in: query, description: "A cost per goal event to judge ad groups against, in the account currency; the measured one when left out.", schema: {type: string, pattern: '^\d{1,9}(\.\d{1,2})?$'}}
         - {name: campaign_ref, in: query, description: "One ChatGPT Ads campaign id for ad groups and reported conversions. The Prosper202 sent count still covers the destination.", schema: {type: string, maxLength: 128}}
       responses:
@@ -14524,7 +14524,7 @@ paths:
                       strategy:
                         $ref: "#/components/schemas/DestinationStrategy"
                       preview: {type: object, nullable: true, additionalProperties: true}
-                      target: {type: object, nullable: true, additionalProperties: true}
+                      target: {type: array, description: "One target per goal event type.", items: {type: object, additionalProperties: true}}
                       ad_groups: {type: object, nullable: true, additionalProperties: true}
                       goal_counts: {type: object, nullable: true, additionalProperties: true}
                       attribution: {type: object, nullable: true, additionalProperties: true}
@@ -33278,7 +33278,7 @@ components:
         min_profit: {type: string, nullable: true, description: "A minimum profit per sale in the account currency."}
         others: {type: string, enum: [custom, withhold], default: custom}
         value: {type: string, enum: [revenue, profit], default: revenue}
-        margin_pct: {type: number, nullable: true, minimum: 0, maximum: 100, description: "Gross margin used for profit; the campaign's, then the account's, when left out."}
+        margin_pct: {type: number, nullable: true, minimum: 0.01, maximum: 100, description: "Gross margin used for profit, defaulting to the campaign margin and then the account margin."}
         since: {type: integer, readOnly: true, description: "When the strategy was switched on, kept by Prosper202."}
     DestinationDelivery:
       type: object
