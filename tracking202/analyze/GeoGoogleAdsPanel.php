@@ -98,6 +98,13 @@ final class GeoGoogleAdsPanel
         return self::ask(static fn (): array => $controller->googleAdsCampaigns($destinationId), 'Reading the account\'s campaigns');
     }
 
+    /** @param array<string, mixed> $data the controller’s preview or apply result */
+    public static function campaignLabel(array $data): string
+    {
+        return $data['campaign']['name'] . ' (Google Ads customer ' . $data['customer_id']
+            . ', campaign ' . $data['campaign']['id'] . ')';
+    }
+
     /** A bid adjustment as Google Ads shows it: +25%, -10%, or none. */
     public static function bid(mixed $fraction): string
     {

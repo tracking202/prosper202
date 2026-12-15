@@ -510,14 +510,16 @@ template_top('Geo Confidence');
                 if ($gads['applied'] !== null) {
                     $applied = $gads['applied'];
                     $done = $applied['applied'];
+                    $campaignLabel = GeoGoogleAdsPanel::campaignLabel($applied);
                     echo p202_flash('ok', $done === []
-                        ? 'Nothing needed changing in ' . $applied['campaign']['name'] . '.'
-                        : 'Applied ' . count($done) . (count($done) === 1 ? ' change' : ' changes') . ' to ' . $applied['campaign']['name'] . '. Read back from Google Ads, the campaign shows each one.');
+                        ? 'Nothing needed changing in ' . $campaignLabel . '.'
+                        : 'Applied ' . count($done) . (count($done) === 1 ? ' change' : ' changes') . ' to ' . $campaignLabel . '. Read back from Google Ads, the campaign shows each one.');
                     if ($done !== []) {
                         echo GeoGoogleAdsPanel::table($done, 'The changes applied to the campaign');
                     }
                 } elseif ($gads['preview'] !== null) {
                     $preview = $gads['preview'];
+                    $campaignLabel = GeoGoogleAdsPanel::campaignLabel($preview);
                     $changes = $preview['changes'];
                     $check = $preview['google_check'];
                     foreach ($preview['warnings'] as $warning) {
@@ -529,8 +531,8 @@ template_top('Geo Confidence');
                         echo p202_flash('warn', 'Google Ads could not check these changes just now: ' . (string) $check['message']);
                     } ?>
                     <p class="mb-2"><?php echo $changes === []
-                        ? 'No new changes are available for <strong>' . $e($preview['campaign']['name']) . '</strong>.'
-                        : 'These ' . count($changes) . ' changes would be written to <strong>' . $e($preview['campaign']['name']) . '</strong>. Bid percentages apply once to the effective current bid.'; ?></p>
+                        ? 'No new changes are available for <strong>' . $e($campaignLabel) . '</strong>.'
+                        : 'These ' . count($changes) . ' changes would be written to <strong>' . $e($campaignLabel) . '</strong>. Bid percentages apply once to the effective current bid.'; ?></p>
                     <?php if ($changes !== []) {
                         echo GeoGoogleAdsPanel::table($changes, 'The changes Apply would write to the campaign');
                     }
@@ -573,7 +575,7 @@ template_top('Geo Confidence');
                     }
                     $options = [];
                     foreach ($gads['campaigns']['campaigns'] as $campaign) {
-                        $options[(string) $campaign['id']] = (string) $campaign['name'] . ($campaign['status'] === 'PAUSED' ? ' (paused)' : '')
+                        $options[(string) $campaign['id']] = (string) $campaign['name'] . ' (campaign ' . $campaign['id'] . ')' . ($campaign['status'] === 'PAUSED' ? ' (paused)' : '')
                             . ($campaign['note'] !== null ? ': ' . (string) $campaign['note'] : '');
                     }
                     if ($options === []) {

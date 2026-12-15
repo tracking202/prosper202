@@ -66,6 +66,7 @@ final class GoogleAdsGeoBids
     /** Names looked up in one search. */
     private const LOOKUP_BATCH = 100;
     public const LEVELS = ['country', 'region', 'city'];
+    private const LEVEL_RANK = ['country' => 0, 'region' => 1, 'city' => 3];
     /**
      * How broad a Google location type is, for telling which targets cannot
      * lie inside a place of a level (0 country, 1 region, 3 city); a type
@@ -256,8 +257,8 @@ final class GoogleAdsGeoBids
                     $alone('targeted', 'The campaign targets ' . $unplaced['place']['canonical'] . ', which Google\'s location names do not place inside or outside it, so excluding it could stop the campaign there.');
                     continue;
                 }
-                if ($targets['positive'] !== [] && self::container($targets['positive'], $place) === null) {
-                    $alone('outside', 'The campaign does not show there: it is outside every location the campaign targets.');
+                if ($targets['positive'] !== [] && self::container($targets['positive'], $place, $level) === null) {
+                    $alone('outside', 'The campaign has no verified broader target that covers this location.');
                     continue;
                 }
                 $taken[$place['resource']] = $row['location'];
@@ -275,11 +276,17 @@ final class GoogleAdsGeoBids
                 $alone('excluded', 'It lies inside ' . $excludedBy[0]['place']['canonical'] . ', which the campaign excludes, so it has no bid to change.');
                 continue;
             }
-            $container = self::container($targets['positive'], $place);
+            $sameName = array_filter($targets['positive'], static fn (array $target): bool => $target['place']['resource'] !== $place['resource']
+                && self::within($place, $target['place']) && self::within($target['place'], $place));
+            if ($sameName !== []) {
+                $alone('ambiguous_basis', 'A different Google Ads location has the same name and geography path. It does not establish a broader target for this location.');
+                continue;
+            }
+            $container = self::container($targets['positive'], $place, $level);
             if ($own === null && $container === null) {
                 $alone('outside', $targets['positive'] === []
                     ? 'The campaign targets every location, so adding this one with a bid would narrow the campaign to it. Add the countries you show in to the campaign in Google Ads first.'
-                    : 'It is outside every location the campaign targets, so adding it would make the campaign show there.');
+                    : 'The campaign has no verified broader target that covers it. Adding it could make the campaign show in a new location.');
                 continue;
             }
 
@@ -288,13 +295,14 @@ final class GoogleAdsGeoBids
                 && self::within($place, $target['place']));
             $ancestors = array_values(array_filter($bidTargets, static fn (array $target): bool => $target['place']['resource'] !== $place['resource']
                 && self::within($target['place'], $place)));
-            $inherited = self::container($ancestors, $place);
+            $unknownAncestor = array_filter($ancestors, static fn (array $target): bool => !self::isBroaderTarget($target, $place, $level));
+            $inherited = self::container($ancestors, $place, $level);
             $competing = $own === null || $own['modifier'] === null
                 ? array_filter($ancestors, static fn (array $target): bool => $inherited !== null
                     && $inherited['place']['resource'] !== $target['place']['resource']
                     && (!self::within($target['place'], $inherited['place']) || self::within($inherited['place'], $target['place'])))
                 : [];
-            if ($targets['other'] !== [] || $overlap !== null || $inside !== [] || $competing !== []) {
+            if ($targets['other'] !== [] || $overlap !== null || $inside !== [] || $unknownAncestor !== [] || $competing !== []) {
                 $alone('ambiguous_basis', 'Overlapping location targets, a radius or a location group prevent verifying one effective starting bid for this location.');
                 continue;
             }
@@ -339,7 +347,7 @@ final class GoogleAdsGeoBids
             'claims' => $claims,
             'confirmed' => $confirmed,
             'verification_pending' => $pending,
-            'plan' => self::fingerprint($customerId, [$campaignId, $campaign['status'], $campaign['channel'], $campaign['bidding_strategy_type']],
+            'plan' => self::fingerprint($customerId, [$campaignId, $campaign['name'], $campaign['status'], $campaign['channel'], $campaign['bidding_strategy_type']],
                 $operations, $changes, $claims, $startingCriteria),
         ];
     }
@@ -509,17 +517,33 @@ final class GoogleAdsGeoBids
      * @param Place $place
      * @return array{place: Place, modifier: ?float, type: string}|null
      */
-    private static function container(array $positive, array $place): ?array
+    private static function container(array $positive, array $place, string $level): ?array
     {
         $best = null;
         foreach ($positive as $target) {
-            if ($target['place']['resource'] !== $place['resource'] && self::within($target['place'], $place)
+            if (self::isBroaderTarget($target, $place, $level)
                 && ($best === null || count(self::parts($target['place']['canonical'])) > count(self::parts($best['place']['canonical'])))) {
                 $best = $target;
             }
         }
 
         return $best;
+    }
+
+    /**
+     * Canonical names can be shared by different Google locations. A target
+     * proves reach only when its type and strictly shorter path both place
+     * the proposed location inside it.
+     *
+     * @param array{place: Place, type: string} $target
+     * @param Place $place
+     */
+    private static function isBroaderTarget(array $target, array $place, string $level): bool
+    {
+        return $target['place']['resource'] !== $place['resource']
+            && (self::TYPE_RANK[$target['type']] ?? PHP_INT_MAX) < self::LEVEL_RANK[$level]
+            && count(self::parts($target['place']['canonical'])) < count(self::parts($place['canonical']))
+            && self::within($target['place'], $place);
     }
 
     /**
@@ -535,7 +559,7 @@ final class GoogleAdsGeoBids
      */
     private static function unplaceable(array $positive, array $place, string $level): ?array
     {
-        $rank = ['country' => 0, 'region' => 1, 'city' => 3][$level];
+        $rank = self::LEVEL_RANK[$level];
         // A target inside $place names, above itself, the chain $place's own name gives, as far as its name goes.
         $chain = array_reverse(self::parts($place['canonical']));
         foreach ($positive as $target) {
@@ -735,6 +759,7 @@ final class GoogleAdsGeoBids
             throw new DestinationInputException('campaign_id', 'The campaign has more locations than Google Ads answers in one page; change it in Google Ads.');
         }
         $byResource = [];
+        $criterionNames = [];
         $other = [];
         $scope = 'customers/' . $customerId . '/campaignCriteria/' . $campaignId . '~';
         foreach ($read['rows'] as $row) {
@@ -745,6 +770,10 @@ final class GoogleAdsGeoBids
                 || preg_match('/\A[1-9][0-9]{0,18}\z/D', substr($resource, strlen($scope))) !== 1) {
                 throw new AdPlatformUnavailable(AdPlatformUnavailable::UNREADABLE, 'Google Ads answered a criterion outside the requested customer and campaign, or without a valid criterion ID.');
             }
+            if (isset($criterionNames[$resource])) {
+                throw new AdPlatformUnavailable(AdPlatformUnavailable::UNREADABLE, 'Google Ads returned the same campaign criterion more than once.');
+            }
+            $criterionNames[$resource] = true;
             if (array_key_exists('negative', $criterion) && !is_bool($criterion['negative'])) {
                 throw new AdPlatformUnavailable(AdPlatformUnavailable::UNREADABLE, 'Google Ads answered a campaign criterion with an unreadable exclusion setting.');
             }
@@ -810,15 +839,27 @@ final class GoogleAdsGeoBids
     /** @return array{id: string, name: string, status: string, channel: string, bidding_strategy_type: string, location_bids: bool, note: ?string} */
     private function campaign(array $credentials, string $customerId, ?string $loginCustomerId, string $campaignId, string $token): array
     {
-        $read = $this->search($customerId, $loginCustomerId, 'SELECT campaign.id, campaign.name, campaign.status,'
+        $read = $this->search($customerId, $loginCustomerId, 'SELECT campaign.resource_name, campaign.id, campaign.name, campaign.status,'
             . ' campaign.advertising_channel_type, campaign.bidding_strategy_type FROM campaign WHERE campaign.id = ' . $campaignId, $credentials, $token, 'read campaign ' . $campaignId);
-        $campaign = count($read['rows']) === 1 ? self::campaignOf($read['rows'][0]) : null;
-        if ($campaign === null) {
+        if ($read['more'] || count($read['rows']) > 1) {
+            throw new AdPlatformUnavailable(AdPlatformUnavailable::UNREADABLE, 'Google Ads did not return exactly one complete answer for the requested campaign.');
+        }
+        if ($read['rows'] === []) {
             throw new DestinationInputException('campaign_id', 'Google Ads account ' . GoogleAdsAccounts::dashed($customerId) . ' has no campaign ' . $campaignId
                 . '. List its campaigns with GET /destinations/{id}/google-ads/campaigns.');
         }
-        if ($campaign['id'] !== $campaignId) {
-            throw new AdPlatformUnavailable(AdPlatformUnavailable::UNREADABLE, 'Google Ads answered a different campaign from the one requested.');
+        $raw = $read['rows'][0]['campaign'] ?? null;
+        $campaign = self::campaignOf($read['rows'][0]);
+        if (!is_array($raw) || $campaign === null) {
+            throw new AdPlatformUnavailable(AdPlatformUnavailable::UNREADABLE, 'Google Ads answered without a readable campaign identity.');
+        }
+        if ($campaign['id'] !== $campaignId || ($raw['resourceName'] ?? null) !== 'customers/' . $customerId . '/campaigns/' . $campaignId) {
+            throw new AdPlatformUnavailable(AdPlatformUnavailable::UNREADABLE, 'Google Ads answered a different customer or campaign from the one requested.');
+        }
+        foreach (['name', 'status', 'advertisingChannelType', 'biddingStrategyType'] as $field) {
+            if (!is_string($raw[$field] ?? null) || trim($raw[$field]) === '') {
+                throw new AdPlatformUnavailable(AdPlatformUnavailable::UNREADABLE, 'Google Ads answered with incomplete campaign details.');
+            }
         }
         if ($campaign['status'] === 'REMOVED') {
             throw new DestinationInputException('campaign_id', 'Campaign ' . $campaign['name'] . ' is removed in Google Ads. Nothing was changed.');

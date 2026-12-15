@@ -894,8 +894,8 @@ applies them from Geo Confidence.
   the campaign. `keep` and `early` are left alone. Prosper202 matches
   locations by name and country and gives a reason when it cannot match exactly.
 - **What is never done.** Where the campaign shows is never widened: a bid is
-  set only on a location the campaign targets or one inside a target (a
-  state of a targeted country) and not inside a location it excludes, and an
+  set only on a location the campaign targets or one inside a verified
+  broader target (a state of a targeted country) and not inside a location it excludes, and an
   exclusion is never added for a location the campaign targets or one that
   holds, or could hold, a target (a targeted postal code names no city, so a
   city in its state is left alone). A campaign that also targets a radius or
@@ -910,7 +910,7 @@ applies them from Geo Confidence.
   the reasons, `warnings`, Google's own check of the changes (`google_check`:
   `accepted` true, false with Google's message, or null when Google could
   not be asked), and a `plan`. Applying sends the plan back. If a starting
-  bid, proposed change or campaign status differs from the preview, the answer
+  bid, proposed change or campaign name or status differs from the preview, the answer
   is a `409` and nothing is written.
   A fixed `time_from` and `time_to` keep the report window from moving.
 - **Apply once.** Prosper202 records each attempt before contacting Google.

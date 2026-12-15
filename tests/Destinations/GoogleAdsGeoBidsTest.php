@@ -398,10 +398,47 @@ final class GoogleAdsGeoBidsTest extends TestCase
         $this->assertSame([], $plan['operations']);
 
         unset($this->g->criteria['1026339']);
-        $this->g->otherCriteria = [['id' => '7', 'type' => 'PROXIMITY', 'negative' => false]];
+        $this->g->otherCriteria = [['id' => '9', 'type' => 'PROXIMITY', 'negative' => false]];
         $plan = $this->plan('region', [$row]);
         $this->assertSame(['Texas, US' => 'ambiguous_basis'], self::why($plan));
         $this->assertSame([], $plan['operations']);
+    }
+
+    public function testAParentMustBeBroaderInBothNameAndTargetType(): void
+    {
+        $row = self::row('Springfield, Illinois, US', 'Springfield', 'US', 'scale', 0.2, 'Illinois');
+        $this->g->criteria = ['9061234' => ['id' => '7', 'negative' => false, 'modifier' => null]];
+        $plan = $this->plan('city', [$row]);
+        self::assertSame(['Springfield, Illinois, US' => 'ambiguous_basis'], self::why($plan));
+        self::assertSame([], $plan['operations']);
+        self::assertSame([], $plan['claims']);
+
+        // The path alone does not make a neighborhood a city’s ancestor.
+        $this->g->places['9061234']['canonical'] = 'Illinois,United States';
+        $plan = $this->plan('city', [$row]);
+        self::assertSame(['Springfield, Illinois, US' => 'outside'], self::why($plan));
+        self::assertSame([], $plan['operations']);
+
+        $this->g->criteria = ['21147' => ['id' => '8', 'negative' => false, 'modifier' => 1.1]];
+        $plan = $this->plan('city', [$row]);
+        self::assertSame('add_bid', $plan['changes'][0]['action']);
+        self::assertSame(1.32, $plan['operations'][0]['create']['bidModifier']);
+
+        $this->g->criteria = ['21155' => ['id' => '9', 'negative' => false, 'modifier' => 1.1]];
+        $plan = $this->plan('city', [$row]);
+        self::assertSame(['Springfield, Illinois, US' => 'outside'], self::why($plan));
+
+        $this->g->criteria = ['1016367' => ['id' => '10', 'negative' => false, 'modifier' => 1.1]];
+        $plan = $this->plan('city', [$row]);
+        self::assertSame('set_bid', $plan['changes'][0]['action']);
+        self::assertSame(1.32, $plan['operations'][0]['update']['bidModifier']);
+
+        // A shorter name of an incompatible type cannot supply the implicit starting bid either.
+        $this->g->criteria['1016367']['modifier'] = null;
+        $this->g->criteria['9061234'] = ['id' => '11', 'negative' => false, 'modifier' => 1.1];
+        $plan = $this->plan('city', [$row]);
+        self::assertSame(['Springfield, Illinois, US' => 'ambiguous_basis'], self::why($plan));
+        self::assertSame([], $plan['operations']);
     }
 
     public function testTheCampaignsReachIsReadFromEveryTargetOrNotAtAll(): void
