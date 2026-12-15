@@ -425,7 +425,7 @@ var ltvEngagementCmd = &cobra.Command{
 		if err := render(engagement); err != nil {
 			return err
 		}
-		nextOffer, err := c.Get(fmt.Sprintf("ltv/customers/%s/next-offer", args[0]), nil)
+		nextOffer, err := c.Get(fmt.Sprintf("ltv/customers/%s/next-offer", args[0]), offerPoolParams(cmd))
 		if err != nil {
 			return err
 		}

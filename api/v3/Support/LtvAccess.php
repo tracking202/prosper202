@@ -22,7 +22,8 @@ final class LtvAccess
      * Integrations' to read). crm_write: customers, companies, products.
      * incoming: revenue, events, subscriptions, next-offer impressions an
      * integration sends. settings_write: fields, webhooks, integrations, and
-     * the LTV › Settings preferences.
+     * the LTV › Settings preferences. Offer pool reads (including draft
+     * previews) and publication both require campaign data and Setup.
      *
      * @var array<string, array{scope: string, permissions: list<string>}>
      */
@@ -35,6 +36,14 @@ final class LtvAccess
         'crm_write' => ['scope' => 'ltv:write', 'permissions' => ['access_to_setup_section']],
         'incoming' => ['scope' => 'ltv:write', 'permissions' => ['access_to_campaign_data']],
         'settings_write' => ['scope' => 'ltv:write', 'permissions' => ['access_to_api_integrations']],
+        'offer_pools_read' => [
+            'scope' => 'ltv:read',
+            'permissions' => ['access_to_campaign_data', 'access_to_setup_section'],
+        ],
+        'offer_pools_write' => [
+            'scope' => 'ltv:write',
+            'permissions' => ['access_to_campaign_data', 'access_to_setup_section'],
+        ],
     ];
 
     /**

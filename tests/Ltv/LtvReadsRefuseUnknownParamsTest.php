@@ -37,7 +37,7 @@ final class LtvReadsRefuseUnknownParamsTest extends TestCase
         ];
         yield 'GET /ltv/customers/{id}' => ['customerDetail', [5], ''];
         yield 'GET /ltv/customers/{id}/engagement' => ['customerEngagement', [5], 'days'];
-        yield 'GET /ltv/customers/{id}/next-offer' => ['customerNextOffer', [5], ''];
+        yield 'GET /ltv/customers/{id}/next-offer' => ['customerNextOffer', [5], 'pool'];
         yield 'GET /ltv/abm' => ['abm', [], 'days, limit, offset'];
         yield 'GET /ltv/abm/company' => ['abmCompany', [], 'name, days'];
         yield 'GET /ltv/breakdown' => [
@@ -48,6 +48,7 @@ final class LtvReadsRefuseUnknownParamsTest extends TestCase
         yield 'GET /ltv/cohorts' => ['cohorts', [], 'months'];
         yield 'GET /ltv/mrr' => ['mrr', [], ''];
         yield 'GET /ltv/predict' => ['predict', [], self::WINDOW . ', by, cf.<field_key>'];
+        yield 'GET /ltv/offer-pools' => ['offerPools', [], ''];
         yield 'GET /ltv/products' => ['products', [], 'limit, offset'];
         yield 'GET /ltv/companies' => ['listCompanies', [], 'limit, offset'];
         yield 'GET /ltv/subscriptions' => ['listSubscriptions', [], 'limit, offset, status'];

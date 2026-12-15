@@ -33,11 +33,13 @@ final class LtvPagesRequirePermissionTest extends TestCase
         'tracking202/ajax/ltv_customer.php' => 'access_to_setup_section',
         'tracking202/ajax/ltv_products.php' => 'access_to_setup_section',
         'tracking202/ajax/ltv_settings.php' => 'access_to_api_integrations',
+        'tracking202/setup/offer_pools.php' => 'access_to_setup_section',
     ];
 
     /** page => a permission its reads ask on top of access_to_campaign_data */
     private const READ_ALSO = [
         'tracking202/ajax/ltv_settings.php' => 'access_to_api_integrations',
+        'tracking202/setup/offer_pools.php' => 'access_to_setup_section',
     ];
 
     public function testEveryLtvEntryPageIsListed(): void
