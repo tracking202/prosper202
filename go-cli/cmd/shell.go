@@ -153,6 +153,9 @@ func runInteractive(state *shell.State) error {
 // If jsonOutput is set, emits JSONL (one JSON object per command). Returns
 // an error if any command fails and stopOnError is true.
 func runBatch(commands []string, state *shell.State, stopOnError bool) error {
+	if err := refuseExecScriptProfileChange(commands); err != nil {
+		return err
+	}
 	var failures []error // every failed command's error, built-ins included
 	activeProfile := currentProfileName()
 	ran := 0 // commands that ran before the current one, built-ins included
@@ -423,6 +426,9 @@ func switchProfile(name string) (string, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return "", validationError("profile name is required")
+	}
+	if err := refuseExecProfileChange(name, ""); err != nil {
+		return "", err
 	}
 
 	cfg, err := configpkg.Load()

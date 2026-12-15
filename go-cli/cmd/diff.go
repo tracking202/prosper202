@@ -55,19 +55,21 @@ var diffCmd = &cobra.Command{
 			return validationError("--from and --to are required").WithHint("Pass profile names, e.g. --from prod --to staging; `p202 config list-profiles` shows them.")
 		}
 
-		fromClient, err := api.NewFromProfile(fromProfile)
-		if err != nil {
-			return err
-		}
-		toClient, err := api.NewFromProfile(toProfile)
+		// Bound as sync binds them, so a pinned diff reads only the
+		// installations and accounts a pinned sync would write between.
+		fromClient, toClient, _, _, err := syncEndpoints(fromProfile, toProfile)
 		if err != nil {
 			return err
 		}
 
-		if handled, err := tryServerPlan(fromClient, target, fromProfile, toProfile); err != nil {
-			return err
-		} else if handled {
-			return nil
+		// The source's plan names neither end's account, so a pinned diff
+		// compares on this machine through the bound clients.
+		if _, bound := api.TaskBinding(); !bound {
+			if handled, err := tryServerPlan(fromClient, target, fromProfile, toProfile); err != nil {
+				return err
+			} else if handled {
+				return nil
+			}
 		}
 
 		done := metrics.Timer("diff", target)
@@ -157,6 +159,9 @@ func tryServerPlan(c *api.Client, entity, fromProfile, toProfile string) (bool, 
 		// refused with the refusal never shown.
 		if refused := syncURLRefusal(err, fromProfile, toProfile); refused != nil {
 			return true, refused
+		}
+		if api.IsTargetRefusal(err) {
+			return true, err
 		}
 		return false, nil //nolint:nilerr // probe-and-fall-back: any other failure (a 404 or 405, a server error) leaves the diff to this machine
 	}

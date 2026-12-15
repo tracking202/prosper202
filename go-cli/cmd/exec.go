@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 
 	"p202/internal/api"
+	"p202/internal/shell"
 
 	"github.com/spf13/cobra"
 )
@@ -267,6 +268,64 @@ func execFailure(results map[string]execResult) error {
 	return fmt.Errorf("one or more profiles failed")
 }
 
+// execProfileEnv names the profile a child's result is labelled with. A
+// flag, a shell body or `use` inside the child cannot replace it.
+const execProfileEnv = "P202_EXEC_PROFILE"
+
+func refuseExecProfileChange(profile, group string) error {
+	assigned := strings.TrimSpace(os.Getenv(execProfileEnv))
+	if assigned == "" {
+		return nil
+	}
+	profile = strings.TrimSpace(profile)
+	if strings.TrimSpace(group) == "" && (profile == "" || profile == assigned) {
+		return nil
+	}
+	return &api.RequestError{Kind: "validation", Op: "task_target_profile", Err: fmt.Errorf(
+		"exec runs this command for profile %q, so it cannot select another profile or group; nothing further was sent. "+
+			"Remove --profile, --group and `use` from the command and choose profiles with exec --profiles. Compare whoami before retrying", assigned)}
+}
+
+// refuseExecScriptProfileChange reads a whole shell script before its first
+// command runs, so a profile change later in it stops nothing half done.
+func refuseExecScriptProfileChange(commands []string) error {
+	if strings.TrimSpace(os.Getenv(execProfileEnv)) == "" {
+		return nil
+	}
+	for _, line := range commands {
+		tokens, err := shell.TokenizeLine(strings.TrimSpace(line))
+		if err != nil {
+			return &api.RequestError{Kind: "validation", Op: "task_target_profile", Err: fmt.Errorf(
+				"cannot read %q to confirm it keeps the profile exec assigned (%w); nothing was sent", line, err)}
+		}
+		if len(tokens) >= 2 && strings.EqualFold(tokens[0], "use") {
+			if err := refuseExecProfileChange(strings.Join(tokens[1:], " "), ""); err != nil {
+				return err
+			}
+		}
+		for j, tok := range tokens {
+			name, value, inline := strings.Cut(tok, "=")
+			if name != "--profile" && name != "--group" {
+				continue
+			}
+			if !inline {
+				value = ""
+				if j+1 < len(tokens) {
+					value = tokens[j+1]
+				}
+			}
+			group := ""
+			if name == "--group" {
+				value, group = "", "--group"
+			}
+			if err := refuseExecProfileChange(value, group); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 // execChildArgs builds the argv for one profile's child process. Split out
 // so the flags that must survive the process boundary are testable: a child
 // inherits none of the parent's, and --staged silently not crossing would
@@ -289,7 +348,7 @@ func defaultExecProfileRunner(call execCall) execResult {
 	}
 
 	command := osexec.Command(executable, execChildArgs(call)...)
-	extra := append(execChildEnv(call), "P202_EXEC_CHILD=1")
+	extra := append(execChildEnv(call), "P202_EXEC_CHILD=1", execProfileEnv+"="+call.Profile)
 	// A persistent flag on the child could be overridden in the inner
 	// command. Pin through the environment, just as for an approved batch.
 	if target, _ := api.TaskBinding(); target != "" {

@@ -46,6 +46,9 @@ var rootCmd = &cobra.Command{
 	SilenceUsage:  true,
 	PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
 		activeCommandPath = cmd.CommandPath()
+		if err := refuseExecProfileChange(profileName, groupName); err != nil {
+			return err
+		}
 		configpkg.SetActiveOverride(profileName)
 		api.SetStagedMode(stagedWrites)
 		// install and uninstall are run by a person, and answer like any command.

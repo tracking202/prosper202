@@ -541,20 +541,21 @@ func (c *Client) ensureCapabilities() {
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", "p202-cli/2.0 (Go)")
 
-	client := c.http
-	if targetRequired {
-		bounded := *client
-		bounded.Transport = taskTransport{base: client.Transport}
-		client = &bounded
-	}
-	resp, err := client.Do(req)
+	// Capabilities vouch for the server a preview or proposal is sent to, so
+	// another server's answer, reached by a redirect, vouches for nothing.
+	resp, err := c.unredirected().Do(req)
 	if err != nil {
 		c.capabilitiesErr = err
 		return
 	}
 	defer resp.Body.Close()
-	if targetRequired && resp.StatusCode >= 300 && resp.StatusCode < 400 {
-		c.capabilitiesErr = targetError("task_target_redirect", "capabilities redirected. Check the installation URL and compare whoami before retrying")
+	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+		if targetRequired {
+			c.capabilitiesErr = targetError("task_target_redirect", "capabilities redirected. Check the installation URL and compare whoami before retrying")
+			return
+		}
+		c.capabilitiesErr = &APIError{Status: resp.StatusCode, Message: fmt.Sprintf(
+			"capabilities request returned HTTP %d (a redirect, not followed); set the profile URL to the installation's final address", resp.StatusCode)}
 		return
 	}
 	if resp.StatusCode >= 400 {
@@ -589,6 +590,13 @@ func (c *Client) ensureCapabilities() {
 // must not be accepted from a remote response.
 var apiVersionPattern = regexp.MustCompile(`^[0-9]{1,4}$`)
 
+// unredirected answers a redirect with its own status, unfollowed.
+func (c *Client) unredirected() *http.Client {
+	bounded := *c.http
+	bounded.Transport = taskTransport{base: c.http.Transport}
+	return &bounded
+}
+
 // negotiateVersionLocked must be called with c.mu held.
 func (c *Client) negotiateVersionLocked() {
 	if sendRefusal("GET", "versions") != nil {
@@ -601,12 +609,12 @@ func (c *Client) negotiateVersionLocked() {
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", "p202-cli/2.0 (Go)")
 
-	resp, err := c.http.Do(req)
+	resp, err := c.unredirected().Do(req)
 	if err != nil {
 		return
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode >= 400 {
+	if resp.StatusCode >= 300 {
 		return
 	}
 
