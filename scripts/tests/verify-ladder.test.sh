@@ -226,6 +226,32 @@ fi
 
 out=$( cd "$repo" && "$SCRIPT" --since 2>&1 ); rc=$?
 check "--since with no value exits 2" "2" "$rc"
+
+echo
+echo "--plan composes with --changed and --since in any order"
+
+# --plan lists the tiers and exits 0, in any order with --changed and
+# --since; before, a --changed after --plan ran the tiers instead.
+want=$(plan_of --since HEAD~1)
+for args in "--plan --changed --since HEAD~1" "--changed --plan --since HEAD~1" \
+            "--since HEAD~1 --plan --changed" "--plan --since HEAD~1 --changed"; do
+    # shellcheck disable=SC2086
+    out=$( cd "$repo" && "$SCRIPT" $args 2>/dev/null ); rc=$?
+    check "$args exits 0" "0" "$rc"
+    check "$args prints only the tiers --since HEAD~1 selects" "$want" "$(printf '%s' "$out" | tr '\n' ' ' | sed 's/ *$//')"
+done
+out=$( cd "$repo" && "$SCRIPT" --plan --changed 2>/dev/null ); rc=$?
+check "--plan --changed exits 0" "0" "$rc"
+check "--plan --changed lists the working tree's tiers" "$(plan_of)" "$(printf '%s' "$out" | tr '\n' ' ' | sed 's/ *$//')"
+
+# --probe and --tier choose tiers another way: combined with a mode that
+# selects from the diff, either order is refused rather than one ignored.
+for args in "--probe --changed" "--changed --probe" "--probe --plan" "--plan --probe" \
+            "--tier go --plan" "--plan --tier go" "--tier go --changed" "--changed --tier go"; do
+    # shellcheck disable=SC2086
+    out=$( cd "$repo" && "$SCRIPT" $args 2>&1 ); rc=$?
+    check "$args exits 2" "2" "$rc"
+done
 rm -rf "$repo"
 
 echo

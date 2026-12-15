@@ -74,7 +74,8 @@ suggestion.
 # only the tiers implied by your working-tree diff
 .claude/skills/p202-verify/scripts/verify.sh --changed
 
-# see which tiers --changed would pick, without running any
+# see which tiers --changed would pick, without running any (add --since REF
+# in any order; --probe and --tier do not combine with --changed or --plan)
 .claude/skills/p202-verify/scripts/verify.sh --plan
 
 # after committing, --changed has nothing left to look at and every tier it

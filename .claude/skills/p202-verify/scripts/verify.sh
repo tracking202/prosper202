@@ -27,6 +27,7 @@ Usage: verify.sh [options]
   --since REF      compare against REF instead of the working tree, so a
                    change that is already committed still selects tiers
   --plan           print the tiers --changed would run, without running them
+                   (with --changed and --since in any order)
   --tier NAME      run one tier (repeatable)
   --list           list tier names
   -h, --help       this message
@@ -49,15 +50,18 @@ else
 fi
 cd "$ROOT" || { echo "cannot cd to repo root" >&2; exit 2; }
 
-MODE=run
+# Mode flags are read whole, so their order does not matter.
+PROBE=0
+CHANGED=0
+PLAN=0
 # Empty means "compare against the working tree"; --since sets a ref.
 DIFF_BASE=""
 SELECTED=""
 
 while [ $# -gt 0 ]; do
     case "$1" in
-        --probe)   MODE=probe ;;
-        --changed) MODE=changed ;;
+        --probe)   PROBE=1 ;;
+        --changed) CHANGED=1 ;;
         --since)
             shift
             [ $# -gt 0 ] || { echo "--since needs a ref" >&2; exit 2; }
@@ -65,7 +69,7 @@ while [ $# -gt 0 ]; do
             git rev-parse --verify --quiet "$DIFF_BASE^{commit}" >/dev/null \
                 || { echo "--since: no such commit: $DIFF_BASE" >&2; exit 2; }
             ;;
-        --plan)    MODE=plan ;;
+        --plan)    PLAN=1 ;;
         --list)    echo "$ALL_TIERS" | tr ' ' '\n'; exit 0 ;;
         --tier)
             shift
@@ -77,6 +81,18 @@ while [ $# -gt 0 ]; do
     esac
     shift
 done
+
+# --plan lists what --changed selects; --probe and --tier choose otherwise.
+if [ "$PROBE" = 1 ] && { [ "$CHANGED" = 1 ] || [ "$PLAN" = 1 ] || [ -n "$SELECTED" ]; }; then
+    echo "--probe reports the environment only; it does not combine with --changed, --plan or --tier" >&2; exit 2
+fi
+if [ -n "$SELECTED" ] && { [ "$CHANGED" = 1 ] || [ "$PLAN" = 1 ]; }; then
+    echo "--tier names the tiers to run; it does not combine with --changed or --plan, which select them from the diff" >&2; exit 2
+fi
+MODE=run
+[ "$PROBE" = 1 ] && MODE=probe
+[ "$CHANGED" = 1 ] && MODE=changed
+[ "$PLAN" = 1 ] && MODE=plan
 
 # A linked vendor/ resolves every class to the checkout it points at, so the
 # ladder would report on that tree, not this one. The ladder's own tests
