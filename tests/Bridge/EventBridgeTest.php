@@ -62,6 +62,54 @@ final class EventBridgeTest extends TestCase
         yield 'missing ledger column' => [1054, "Unknown column 'maxx_paid_confirmed' in field list", false];
     }
 
+    public function testOnlyScopedShopifyPaymentsWaitForAConfirmedRefundLedgerWrite(): void
+    {
+        foreach ([false, true] as $confirmation) {
+            $db = new FakeMysqliConnection();
+            $lookup = $confirmation ? 'FROM 202_provider_receipt_claims' : 'FROM 202_conversion_logs';
+            $db->whenQueryContainsReturnRows($lookup, [['owned' => 1]]);
+            $db->whenQueryContainsReturnRows('FROM 202_shopify_pending_refunds', [[
+                'refund_id' => '88', 'order_id' => '123', 'occurred_at' => 1,
+                'transactions' => json_encode([
+                    ['id' => '91', 'status' => 'pending', 'amount' => '12.00', 'currency' => 'USD'],
+                    ['id' => '92', 'status' => 'pending', 'amount' => '47.00', 'currency' => 'USD'],
+                ], JSON_THROW_ON_ERROR),
+            ]]);
+            $db->whenQueryContainsReturnRows('FROM 202_shopify_refund_transactions', [[
+                'transaction_id' => '91', 'status' => 'success', 'amount' => '12.00', 'currency' => 'USD',
+            ]]);
+            self::assertTrue(PaidConfirmation::awaitsShopifySettlement(new Connection($db), 7, 8, 9, '123', $confirmation));
+            self::assertSame($confirmation ? [7, hash('sha256', '123'), 8, 9] : [7, 8, 9, '123'],
+                $db->statementsContaining($lookup)[0]->boundValues);
+            foreach (['FROM 202_shopify_pending_refunds', 'FROM 202_shopify_refund_transactions'] as $table) {
+                $read = $db->statementsContaining($table)[0];
+                self::assertSame([7, '123'], $read->boundValues);
+                self::assertStringContainsString('LOCK IN SHARE MODE', $read->sql);
+            }
+        }
+
+        $other = new FakeMysqliConnection();
+        self::assertFalse(PaidConfirmation::awaitsShopifySettlement(new Connection($other), 7, 8, 9, '123', true));
+        self::assertSame([], $other->statementsContaining('FROM 202_shopify_pending_refunds'));
+    }
+
+    public function testAnOpenShopifyRefundWithNoSuccessfulPaymentReturnDoesNotDefer(): void
+    {
+        $db = new FakeMysqliConnection();
+        $db->whenQueryContainsReturnRows('FROM 202_conversion_logs', [['owned' => 1]]);
+        $db->whenQueryContainsReturnRows('FROM 202_shopify_pending_refunds', [[
+            'refund_id' => '88', 'order_id' => '123', 'occurred_at' => 1,
+            'transactions' => json_encode([
+                ['id' => '91', 'status' => 'pending', 'amount' => '12.00', 'currency' => 'USD'],
+                ['id' => '92', 'status' => 'pending', 'amount' => '47.00', 'currency' => 'USD'],
+            ], JSON_THROW_ON_ERROR),
+        ]]);
+        $db->whenQueryContainsReturnRows('FROM 202_shopify_refund_transactions', [[
+            'transaction_id' => '91', 'status' => 'failure', 'amount' => '12.00', 'currency' => 'USD',
+        ]]);
+        self::assertFalse(PaidConfirmation::awaitsShopifySettlement(new Connection($db), 7, 8, 9, '123', false));
+    }
+
     public function testEmitWrapsPayloadInVersionedEnvelope(): void
     {
         $write = new FakeMysqliConnection();

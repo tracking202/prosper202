@@ -138,29 +138,37 @@ final class RefundSettlementStore
 
     /**
      * A refund whose own rows disagree is answered with `refused` set, so it
-     * fails alone and the order's other refunds are still settled.
+     * fails alone and the order's other refunds are still settled. A dispatcher
+     * already holding the click lock uses current reads of both tables.
      *
      * @return list<array{refund_id: string, order_id: string, occurred_at: int, refused: ?string,
      *     pending: bool, amount: string, currency: ?string}>
      */
-    public function forOrder(int $userId, string $orderId): array
+    public function forOrder(int $userId, string $orderId, bool $lock = false): array
     {
         self::id($orderId);
+        $current = $lock ? ' LOCK IN SHARE MODE' : '';
+        $stmt = $this->conn->prepareWrite(
+            'SELECT refund_id, order_id, occurred_at, transactions FROM 202_shopify_pending_refunds'
+            . ' WHERE user_id = ? AND order_id = ? AND completed_at IS NULL ORDER BY refund_id' . $current
+        );
+        $this->conn->bind($stmt, 'is', [$userId, $orderId]);
+        $pending = $this->conn->fetchAll($stmt);
+        if ($pending === []) {
+            return [];
+        }
+
         $stmt = $this->conn->prepareWrite(
             'SELECT transaction_id, status, amount, currency FROM 202_shopify_refund_transactions WHERE user_id = ? AND order_id = ?'
+            . $current
         );
         $this->conn->bind($stmt, 'is', [$userId, $orderId]);
         $updates = [];
         foreach ($this->conn->fetchAll($stmt) as $row) {
             $updates[$row['transaction_id']] = ['status' => $row['status'], 'amount' => $row['amount'], 'currency' => $row['currency']];
         }
-        $stmt = $this->conn->prepareWrite(
-            'SELECT refund_id, order_id, occurred_at, transactions FROM 202_shopify_pending_refunds'
-            . ' WHERE user_id = ? AND order_id = ? AND completed_at IS NULL ORDER BY refund_id'
-        );
-        $this->conn->bind($stmt, 'is', [$userId, $orderId]);
         $result = [];
-        foreach ($this->conn->fetchAll($stmt) as $row) {
+        foreach ($pending as $row) {
             $refused = null;
             try {
                 $transactions = json_decode($row['transactions'], true, 64, JSON_THROW_ON_ERROR);

@@ -449,6 +449,189 @@ final class ShopifyWebhookIntegrationTest extends TestCase
         }
     }
 
+    /** @return iterable<string, array{bool, string}> */
+    public static function paidSettlementFailures(): iterable
+    {
+        yield 'full direct refund' => [false, '59.00'];
+        yield 'full generic refund' => [true, '59.00'];
+        yield 'partial direct refund' => [false, '12.00'];
+        yield 'partial generic refund' => [true, '12.00'];
+    }
+
+    /** @dataProvider paidSettlementFailures */
+    public function testUnwrittenShopifySettlementDefersPairedPaidDeliveryUntilProviderRetry(bool $generic, string $amount): void
+    {
+        $db = self::requireScratch();
+        $user = self::ACCOUNT;
+        $paired = $this->pairPaidOrderWebhook();
+        self::q("INSERT INTO 202_ltv_webhooks SET user_id=$user, webhook_secret='fake',
+            webhook_url='https://ordinary.example.test/hooks', created_at=1, updated_at=1");
+        $ordinary = $db->insert_id;
+        $order = self::order();
+        $tx = (string) $order['id'];
+        $seen = [];
+        $send = static function (array $delivery) use (&$seen): array {
+            $seen[(int) $delivery['webhook_id']][] = json_decode($delivery['payload'], true, 512, JSON_THROW_ON_ERROR);
+            return [true, 204, ''];
+        };
+        try {
+            if ($generic) {
+                $this->recordGenericOrder($tx);
+                WebhookDispatcher::runExclusive(new Connection($db), time() + 10, $send);
+                self::assertFalse($seen[$paired][0]['data']['payload']['paid_order']);
+            }
+            $seen = [];
+            $success = ['id' => 77195, 'order_id' => $tx, 'kind' => 'refund',
+                'status' => 'success', 'amount' => $amount, 'currency' => 'USD'];
+            $pending = ShopifyAdapterTest::refund(['refund_line_items' => [], 'transactions' => [
+                ['id' => 77195, 'kind' => 'refund', 'status' => 'pending', 'amount' => $amount, 'currency' => 'USD'],
+            ]]);
+            self::assertSame(OutcomeKind::IGNORED, $this->deliver('order_transactions/create', $success)->kind);
+            self::assertSame(OutcomeKind::IGNORED, $this->deliver('refunds/create', $pending)->kind);
+
+            self::q("CREATE TRIGGER fixture_shopify_reversal_failure BEFORE INSERT ON 202_conversion_logs FOR EACH ROW
+                BEGIN IF NEW.reverses_conv_id IS NOT NULL THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'fixture refund cannot be written'; END IF; END");
+            try {
+                [$failed, $status] = $this->answer(ShopifyAdapterTest::webhook('orders/paid', $order));
+                self::assertSame(OutcomeKind::FAILED, $failed->kind, $failed->message);
+                self::assertSame(500, $status);
+            } finally {
+                self::q('DROP TRIGGER fixture_shopify_reversal_failure');
+            }
+            $store = new RefundSettlementStore(new Connection($db));
+            $open = $store->forOrder($user, $tx);
+            self::assertCount(1, $open);
+            self::assertFalse($open[0]['pending']);
+            self::assertSame(number_format((float) $amount, 5, '.', ''), $open[0]['amount']);
+            self::assertSame(['59.00000'], array_column(self::conversions(), 'click_payout'));
+
+            $result = WebhookDispatcher::runExclusive(new Connection($db), time() + 10, $send);
+            self::assertSame(1, $result['deferred']);
+            self::assertArrayNotHasKey($paired, $seen);
+            $queued = $db->query("SELECT delivery_id, status, attempts, next_attempt_at FROM 202_ltv_webhook_deliveries
+                WHERE webhook_id=$paired ORDER BY delivery_id DESC LIMIT 1")->fetch_assoc();
+            self::assertSame('pending', $queued['status']);
+            self::assertSame(0, (int) $queued['attempts']);
+            self::assertGreaterThan(time(), (int) $queued['next_attempt_at']);
+            if (!$generic) {
+                self::assertTrue($seen[$ordinary][0]['data']['payload']['paid_order']);
+            }
+
+            self::assertOutcome(OutcomeKind::DUPLICATE, 200, $this->deliver('orders/paid', $order));
+            self::assertSame([], $store->forOrder($user, $tx));
+            self::assertSame(['59.00000', number_format(-(float) $amount, 5, '.', '')], array_column(self::conversions(), 'click_payout'));
+            self::q('UPDATE 202_ltv_webhook_deliveries SET next_attempt_at=1 WHERE delivery_id=' . (int) $queued['delivery_id']);
+            WebhookDispatcher::runExclusive(new Connection($db), time() + 10, $send);
+            if ($generic) {
+                self::assertArrayNotHasKey($paired, $seen);
+                $delivery = $db->query('SELECT status, attempts, last_response_body FROM 202_ltv_webhook_deliveries
+                    WHERE delivery_id=' . (int) $queued['delivery_id'])->fetch_assoc();
+                self::assertSame('failed', $delivery['status']);
+                self::assertSame(0, (int) $delivery['attempts']);
+                self::assertStringStartsWith('paid confirmation suppressed:', $delivery['last_response_body']);
+            } else {
+                self::assertCount(1, $seen[$paired]);
+                self::assertSame('conversion.recorded', $seen[$paired][0]['event']);
+                self::assertFalse($seen[$paired][0]['data']['payload']['paid_order']);
+            }
+        } finally {
+            self::q("UPDATE 202_users_pref SET lpo_status='inactive',lpo_bridge_config=NULL WHERE user_id=$user");
+        }
+    }
+
+    /** @return iterable<string, array{bool, bool}> */
+    public static function refundedOrderArrivals(): iterable
+    {
+        yield 'refunded status before direct sale' => [false, false];
+        yield 'refunded status before generic confirmation' => [true, false];
+        yield 'refunded update after a queued direct sale' => [false, true];
+        yield 'refunded update after a queued generic confirmation' => [true, true];
+    }
+
+    /** @dataProvider refundedOrderArrivals */
+    public function testRefundedShopifyOrderStatusDisqualifiesPaidCreditOnStaleRetries(bool $generic, bool $paidFirst): void
+    {
+        $db = self::requireScratch();
+        $user = self::ACCOUNT;
+        $paired = $this->pairPaidOrderWebhook();
+        $paid = self::order();
+        $refunded = ['financial_status' => 'refunded'] + $paid;
+        try {
+            if ($generic) {
+                $this->recordGenericOrder((string) $paid['id']);
+            }
+            $expected = $generic ? OutcomeKind::DUPLICATE : OutcomeKind::RECORDED;
+            if ($paidFirst) {
+                self::assertOutcome($expected, 200, $this->deliver('orders/paid', $paid));
+                $expected = OutcomeKind::DUPLICATE;
+            }
+            self::assertOutcome($expected, 200, $this->deliver('orders/create', $refunded));
+            self::assertOutcome(OutcomeKind::DUPLICATE, 200, $this->deliver('orders/create', $refunded));
+            self::assertOutcome(OutcomeKind::DUPLICATE, 200, $this->deliver('orders/paid', $paid));
+            self::assertSame(['59.00000'], array_column(self::conversions(), 'click_payout'));
+
+            $seen = [];
+            WebhookDispatcher::runExclusive(new Connection($db), time() + 10, static function (array $row) use (&$seen, $paired): array {
+                if ((int) $row['webhook_id'] === $paired) {
+                    $seen[] = json_decode($row['payload'], true, 512, JSON_THROW_ON_ERROR);
+                }
+                return [true, 204, ''];
+            });
+            self::assertCount(1, $seen);
+            self::assertSame('conversion.recorded', $seen[0]['event']);
+            self::assertFalse($seen[0]['data']['payload']['paid_order']);
+        } finally {
+            self::q("UPDATE 202_users_pref SET lpo_status='inactive',lpo_bridge_config=NULL WHERE user_id=$user");
+        }
+    }
+
+    public function testRefundedStatusSurvivesAHeldShopifyOrderAndStalePaidReplay(): void
+    {
+        $db = self::requireScratch();
+        $user = self::ACCOUNT;
+        $paid = self::order(['currency' => 'EUR']);
+        $refunded = ['financial_status' => 'refunded'] + $paid;
+        $hook = $this->pairPaidOrderWebhook();
+        try {
+            self::assertSame(OutcomeKind::CURRENCY_MISMATCH, $this->deliver('orders/paid', $paid)->kind);
+            self::assertSame(OutcomeKind::CURRENCY_MISMATCH, $this->deliver('orders/create', $refunded)->kind);
+            self::assertSame(OutcomeKind::CURRENCY_MISMATCH, $this->deliver('orders/paid', $paid)->kind);
+            self::q("UPDATE 202_users_pref SET user_account_currency='EUR' WHERE user_id=$user");
+            $done = (new HeldReplay($db))->replay($user, 'shopify');
+            self::assertSame(1, $done['recorded'], $done['first_refusal']);
+            self::assertOutcome(OutcomeKind::DUPLICATE, 200, $this->deliver('orders/paid', $paid));
+            self::assertSame(['59.00000'], array_column(self::conversions(), 'click_payout'));
+            $events = $db->query("SELECT event_name, payload FROM 202_ltv_webhook_deliveries WHERE webhook_id=$hook")->fetch_all(MYSQLI_ASSOC);
+            self::assertSame(['conversion.recorded'], array_column($events, 'event_name'));
+            self::assertFalse(json_decode($events[0]['payload'], true, 512, JSON_THROW_ON_ERROR)['data']['payload']['paid_order']);
+        } finally {
+            self::q("UPDATE 202_users_pref SET user_account_currency='USD',lpo_status='inactive',lpo_bridge_config=NULL WHERE user_id=$user");
+            self::q("DELETE FROM 202_held_payment_notifications WHERE user_id=$user");
+        }
+    }
+
+    private function recordGenericOrder(string $tx): void
+    {
+        self::assertTrue(p202RecordLegacyConversion(self::requireScratch(), self::CLICK, 2, MatchMethod::CLICK_ID, [
+            'user_id' => self::ACCOUNT, 'source' => 'postback', 'transaction_id' => $tx,
+            'use_pixel_payout' => true, 'payout' => '59.00',
+        ])['recorded']);
+    }
+
+    private function pairPaidOrderWebhook(): int
+    {
+        $user = self::ACCOUNT;
+        $url = 'https://maxx.example.test/hooks';
+        self::q("INSERT INTO 202_ltv_webhooks SET user_id=$user, webhook_secret='fake', webhook_url='$url', created_at=1, updated_at=1");
+        $hook = self::requireScratch()->insert_id;
+        $config = json_encode(['webhook_id' => $hook, 'config' => [
+            'hook_url' => $url, 'enabled_events' => ['*'], 'paid_confirmation_v1' => true,
+        ]], JSON_THROW_ON_ERROR);
+        self::q("UPDATE 202_users_pref SET lpo_status='active', lpo_bridge_config=" . self::str($config) . " WHERE user_id=$user");
+
+        return $hook;
+    }
+
     public function testDelayedRefundWithMixedRowsReversesTheClaimedPostbackAndSuppressesPaidConfirmation(): void
     {
         $db = self::requireScratch();

@@ -46,6 +46,17 @@ final class ShopifyAdapter implements ProviderAdapter, AnswersWithItsOwnStatus
 
     /** The financial_status of an order that has been paid, refunds included. */
     private const PAID = ['paid', 'partially_refunded', 'refunded'];
+    private const REFUNDED_ORDER_SUFFIX = ' (refunded)';
+
+    /** The event name retains this status when a held order is replayed. */
+    public static function isRefundedOrder(Notification $notification): bool
+    {
+        return $notification->kind === NotificationKind::SALE
+            && in_array($notification->event, [
+                'orders/create' . self::REFUNDED_ORDER_SUFFIX,
+                'orders/paid' . self::REFUNDED_ORDER_SUFFIX,
+            ], true);
+    }
 
     /** decimal(11,5): at most six whole digits and five decimals, read exactly. */
     private const AMOUNT = '/^\d{1,6}(?:\.\d{1,5})?$/D';
@@ -337,7 +348,7 @@ final class ShopifyAdapter implements ProviderAdapter, AnswersWithItsOwnStatus
 
         return new Notification(
             NotificationKind::SALE,
-            $topic,
+            $status === 'refunded' ? $topic . self::REFUNDED_ORDER_SUFFIX : $topic,
             $orderId,
             null,
             $amount,

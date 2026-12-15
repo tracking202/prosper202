@@ -12,6 +12,7 @@ use Prosper202\Identity\ConsentRefusal;
 use Prosper202\Ltv\MysqlWebhookRepository;
 use Prosper202\PaymentNotification\ProviderReceipt;
 use Prosper202\PaymentNotification\ProviderReceiptConflict;
+use Prosper202\PaymentNotification\Shopify\RefundSettlementStore;
 use Prosper202\Webhooks\StandardWebhook;
 
 /** A verified provider matched a generic sale already announced to ordinary webhooks. */
@@ -23,6 +24,7 @@ final class PaidConfirmation
     // Only a new sale recorded under the shared order protocol may be confirmed.
     public const AWAITING_PROVIDER = 2;
     private const QUEUED = 1;
+    private const REFUNDED_SHOPIFY = 3;
 
     // Bound both queueing and retries by the sale's age. Bandit retains its
     // shared order credit markers for 30 days and attributes purchases for
@@ -155,7 +157,46 @@ final class PaidConfirmation
     {
         $row = self::sale($conn, $user, $click, $id, $now, confirmed: false);
 
-        return $row !== null && self::matchesDelivery($row, $payload);
+        return $row !== null && (int) $row['maxx_paid_confirmed'] !== self::REFUNDED_SHOPIFY
+            && self::matchesDelivery($row, $payload);
+    }
+
+    /**
+     * A terminal Shopify refund can be on file before its ledger reversal.
+     * Read its progress on the primary under the same click lock as handoff.
+     */
+    public static function awaitsShopifySettlement(
+        Connection $conn,
+        int $user,
+        int $click,
+        int $id,
+        string $order,
+        bool $confirmation,
+    ): bool {
+        if ($confirmation) {
+            $stmt = $conn->prepareWrite("SELECT 1 FROM 202_provider_receipt_claims
+                WHERE user_id = ? AND provider = 'shopify' AND receipt_hash = ? AND click_id = ? AND conv_id = ?
+                LOCK IN SHARE MODE");
+            $conn->bind($stmt, 'isii', [$user, hash('sha256', $order), $click, $id]);
+        } else {
+            $stmt = $conn->prepareWrite("SELECT 1 FROM 202_conversion_logs
+                WHERE user_id = ? AND click_id = ? AND conv_id = ? AND source = 'shopify' AND transaction_id = ?
+                LOCK IN SHARE MODE");
+            $conn->bind($stmt, 'iiis', [$user, $click, $id, $order]);
+        }
+        if ($conn->fetchOne($stmt) === null) {
+            return false;
+        }
+
+        foreach ((new RefundSettlementStore($conn))->forOrder($user, $order, lock: true) as $refund) {
+            // Even a partial settlement prevents paid credit once recorded.
+            // Other transactions in this refund may still be waiting.
+            if ($refund['refused'] === null && Amount::toUnits($refund['amount']) > 0) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static function matchesDelivery(array $row, array $payload): bool
@@ -164,6 +205,24 @@ final class PaidConfirmation
             && $row['transaction_id'] === $payload['transaction_id']
             && (int) $row['campaign_id'] === $payload['campaign_id'] && $row['currency'] === $payload['currency']
             && Amount::toUnits($row['click_payout']) === Amount::toUnits($payload['payout']);
+    }
+
+    /** Persist Shopify's refunded status without affecting the gross sale or its ledger payouts. */
+    public static function rememberRefundedShopifyOrder(Connection $conn, int $user, int $click, int $id): void
+    {
+        try {
+            $stmt = $conn->prepareWrite('UPDATE 202_conversion_logs SET maxx_paid_confirmed = ?
+                WHERE user_id = ? AND click_id = ? AND conv_id = ?');
+            $conn->bind($stmt, 'iiii', [self::REFUNDED_SHOPIFY, $user, $click, $id]);
+            $conn->executeUpdate($stmt);
+        } catch (\Throwable $error) {
+            // Before the bridge schema is upgraded, the gross sale can still
+            // be recorded and its refunded notification cannot emit paid credit.
+            if (!Connection::isMysqlError($error, 1054, '')
+                || !str_contains($error->getMessage(), 'maxx_paid_confirmed')) {
+                throw $error;
+            }
+        }
     }
 
     /** Own an accepted receipt, and confirm a matching sale only when its delivery is eligible. */
@@ -175,13 +234,14 @@ final class PaidConfirmation
         ProviderReceipt $receipt,
         string $amount,
         ?string $currency,
-        int $providerTime
+        int $providerTime,
+        bool $shopifyRefunded = false,
     ): void {
         if (Amount::toUnits($amount) <= 0) {
             return;
         }
         $queueFailure = (new MysqlConversionLedger($conn))->clickTransaction($click, $user, static function (?array $visit) use (
-            $conn, $user, $click, $id, $amount, $currency, $providerTime, $receipt
+            $conn, $user, $click, $id, $amount, $currency, $providerTime, $receipt, $shopifyRefunded
         ): ?\Throwable {
             if (!$visit) {
                 throw new \RuntimeException('The matched conversion click is no longer available.');
@@ -197,6 +257,10 @@ final class PaidConfirmation
             }
             // Ownership stands for older sales and accounts without the bridge.
             $receipt->claim($conn, $user, $click, $id);
+            if ($shopifyRefunded) {
+                self::rememberRefundedShopifyOrder($conn, $user, $click, $id);
+                return null;
+            }
             if (!$receipt->allowsPaidCredit || $row['source'] === $receipt->provider->value) {
                 return null;
             }

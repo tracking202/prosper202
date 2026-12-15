@@ -17,6 +17,7 @@ use Prosper202\Conversion\Ledger\ReversalException;
 use Prosper202\Conversion\Ledger\TransactionSale;
 use Prosper202\Conversion\PurLinkCampaignChanged;
 use Prosper202\Database\Connection;
+use Prosper202\PaymentNotification\Shopify\ShopifyAdapter;
 
 /**
  * What a verified notification does to the ledger, for every provider: a
@@ -196,9 +197,10 @@ final class Processor
             );
         }
 
+        $shopifyRefunded = $provider instanceof ShopifyAdapter && ShopifyAdapter::isRefundedOrder($n);
         $receipt = new ProviderReceipt($provider->source(), $transactionId,
             $provider instanceof SignsThePaymentNotTheClick ? $provider->signedPayment($transactionId, $amount) : null,
-            $this->uniquelyVerified($request));
+            $this->uniquelyVerified($request) && !$shopifyRefunded);
         [$time, $dated] = self::dated($n->occurredAt, $this->latestVisitTime($clickId), 'the click');
         $what = [
             'transaction_id' => $transactionId,
@@ -206,6 +208,7 @@ final class Processor
             'payout' => $amount,
             'conv_time' => $time,
             'provider_receipt' => $receipt,
+            'shopify_order_refunded' => $shopifyRefunded,
         ];
         if ($n->currency !== null) {
             // Keep the provider's unit even when it matches today's preference.
@@ -246,6 +249,22 @@ final class Processor
             // A sale sent again after its refund (JVZoo's when a refund is
             // undone) is not on file as counted, so it is no duplicate.
             $reversal = $this->liveReversalOf($result['conv_id'], $owner);
+            // This is the verified sale path, after amount and reversal checks.
+            // A prior generic postback did not itself prove payment.
+            if ($provider->source()->isPaymentProvider() && ($reversal === null || $shopifyRefunded)) {
+                // A signature that covers payment fields only cannot attest
+                // the provider time for deriving an unstated currency.
+                $providerTime = $provider instanceof SignsThePaymentNotTheClick ? time() : $time;
+                try {
+                    \Prosper202\Bridge\PaidConfirmation::enqueue(
+                        new Connection($this->db), $owner, $clickId, $result['conv_id'],
+                        $receipt, $amount, $n->currency, $providerTime, shopifyRefunded: $shopifyRefunded,
+                    );
+                } catch (ProviderReceiptConflict) {
+                    return self::receiptConflict($transactionId, $owner);
+                }
+            }
+
             if ($reversal !== null) {
                 return new Outcome(
                     OutcomeKind::CONFLICT,
@@ -255,22 +274,6 @@ final class Processor
                     $result['conv_id'],
                     $owner
                 );
-            }
-
-            // This is the verified sale path, after amount and reversal checks.
-            // A prior generic postback did not itself prove payment.
-            if ($provider->source()->isPaymentProvider()) {
-                // A signature that covers payment fields only cannot attest
-                // the provider time for deriving an unstated currency.
-                $providerTime = $provider instanceof SignsThePaymentNotTheClick ? time() : $time;
-                try {
-                    \Prosper202\Bridge\PaidConfirmation::enqueue(
-                        new Connection($this->db), $owner, $clickId, $result['conv_id'],
-                        $receipt, $amount, $n->currency, $providerTime
-                    );
-                } catch (ProviderReceiptConflict) {
-                    return self::receiptConflict($transactionId, $owner);
-                }
             }
 
             return new Outcome(

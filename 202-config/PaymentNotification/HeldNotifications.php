@@ -7,6 +7,7 @@ namespace Prosper202\PaymentNotification;
 use Prosper202\Click\ClickRef;
 use Prosper202\Database\Connection;
 use Prosper202\Database\Schema\TableRegistry;
+use Prosper202\PaymentNotification\Shopify\ShopifyAdapter;
 
 /**
  * Notifications refused because they state another currency than the
@@ -36,7 +37,7 @@ final class HeldNotifications
 
     /**
      * Keeps the notification for the account; false when the account holds
-     * KEEP_PER_ACCOUNT already. A row that is held already stays as it is.
+     * KEEP_PER_ACCOUNT already. A refunded Shopify update also marks an order already held.
      */
     public function hold(
         int $userId,
@@ -52,6 +53,7 @@ final class HeldNotifications
         $conn = new Connection($this->db);
         $source = $provider->source()->value;
         $currency = strtoupper($n->currency);
+        $refundedOrder = $provider instanceof ShopifyAdapter && ShopifyAdapter::isRefundedOrder($n);
         $key = $provider instanceof FingerprintsNotifications ? $provider->fingerprint($request) : null;
         $bodyKey = Processor::bodyFingerprint($request->fields);
         // A refund with no id of its own is told from another refund of the sale by the key its
@@ -65,6 +67,11 @@ final class HeldNotifications
         $held = $conn->prepareWrite('SELECT held_id FROM ' . self::TABLE . ' WHERE user_id = ? AND dedupe = ? LIMIT 1');
         $conn->bind($held, 'is', [$userId, $dedupe]);
         if ($conn->fetchOne($held) !== null) {
+            if ($refundedOrder) {
+                $update = $conn->prepareWrite('UPDATE ' . self::TABLE . ' SET event = ? WHERE user_id = ? AND dedupe = ?');
+                $conn->bind($update, 'sis', [$n->event, $userId, $dedupe]);
+                $conn->executeUpdate($update);
+            }
             return true;
         }
         $count = $conn->prepareWrite('SELECT COUNT(*) AS n FROM ' . self::TABLE . ' WHERE user_id = ?');
@@ -77,12 +84,12 @@ final class HeldNotifications
             . ' amount, currency, click_id, purlink_subid, occurred_at, received_at, notification_key, body_key,'
             . ' dedupe, uniquely_verified)'
             . ' VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
-            . ' ON DUPLICATE KEY UPDATE held_id = held_id'
+            . ' ON DUPLICATE KEY UPDATE event = IF(?, VALUES(event), event)'
         );
-        $conn->bind($stmt, 'isssssssisiisssi', [
+        $conn->bind($stmt, 'isssssssisiisssii', [
             $userId, $source, $n->kind->value, mb_substr($n->event, 0, 64, 'UTF-8'), $n->transactionId,
             $n->originalTransactionId, $n->amount, $currency, $n->clickId, $n->purLinkSubid, $n->occurredAt, $now,
-            $key, $bodyKey, $dedupe, (int) $uniquelyVerified,
+            $key, $bodyKey, $dedupe, (int) $uniquelyVerified, (int) $refundedOrder,
         ]);
         $conn->executeInsert($stmt);
 

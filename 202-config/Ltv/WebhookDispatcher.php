@@ -66,6 +66,9 @@ final class WebhookDispatcher
 
     public const EXPIRED_REASON = 'expired: still unsent 7 days after it was queued, so it was not sent';
 
+    private const SETTLEMENT_PENDING = 'Shopify refund settlement is awaiting a ledger write.';
+    private const CONSENT_WITHHELD = 'consent withheld: the Maxx conversion was not sent';
+
     /** @var callable(array<string, mixed>): array{0: bool, 1: ?int, 2: string} */
     private $send;
 
@@ -261,13 +264,14 @@ final class WebhookDispatcher
 
                 $started = ($this->clock)();
                 $outcome = $this->sendDelivery($delivery);
-                if ($outcome === null) {
-                    $repo->suppressDelivery(
-                        $deliveryId,
-                        (int) $delivery['user_id'],
-                        time(),
-                        'consent withheld: the Maxx conversion was not sent'
-                    );
+                if ($outcome === self::SETTLEMENT_PENDING) {
+                    // The existing claim already schedules another check.
+                    // Waiting for a refund is not an attempt or a webhook failure.
+                    $report['deferred']++;
+                    continue;
+                }
+                if (is_string($outcome)) {
+                    $repo->suppressDelivery($deliveryId, (int) $delivery['user_id'], time(), $outcome);
                     $report['failed']++;
                     continue;
                 }
@@ -291,7 +295,8 @@ final class WebhookDispatcher
         return $report;
     }
 
-    private function sendDelivery(array $delivery): ?array
+    /** @return array{0:bool, 1:?int, 2:string}|string transport outcome or local deferral or suppression reason */
+    private function sendDelivery(array $delivery): array|string
     {
         if (!in_array($delivery['event_name'], ['conversion.recorded', PaidConfirmation::EVENT], true)) {
             return $this->transport($delivery);
@@ -301,7 +306,9 @@ final class WebhookDispatcher
             throw new \RuntimeException('The conversion delivery has no known Maxx pairing classification');
         }
         if (!$delivery['maxx_paired_conversion']) {
-            return $delivery['event_name'] === PaidConfirmation::EVENT ? null : $this->transport($delivery);
+            return $delivery['event_name'] === PaidConfirmation::EVENT
+                ? 'paid confirmation suppressed: this webhook is no longer paired with Maxx'
+                : $this->transport($delivery);
         }
         $envelope = json_decode((string) $delivery['payload'], true, 512, JSON_THROW_ON_ERROR);
         $payload = is_array($envelope) ? ($envelope['data']['payload'] ?? null) : null;
@@ -312,7 +319,7 @@ final class WebhookDispatcher
             throw new \RuntimeException('The Maxx conversion consent_withheld marker is not a boolean');
         }
         if (($payload['consent_withheld'] ?? false) === true) {
-            return null;
+            return self::CONSENT_WITHHELD;
         }
         $clickId = $payload['click_id'] ?? null;
         $convId = $payload['conv_id'] ?? null;
@@ -323,29 +330,38 @@ final class WebhookDispatcher
         return (new MysqlConversionLedger($this->conn))->clickTransaction(
             $clickId,
             $userId,
-            function (?array $click) use ($delivery, $userId, $clickId, $convId, $payload): ?array {
+            function (?array $click) use ($delivery, $userId, $clickId, $convId, $payload): array|string {
                 if ($click === null) {
-                    return null;
+                    return 'Maxx conversion suppressed: its click is no longer available';
                 }
 
                 return ConsentRefusal::whileLocked(
                     $this->conn,
                     $clickId,
-                    function () use ($delivery, $userId, $clickId, $convId, $payload): ?array {
+                    function () use ($delivery, $userId, $clickId, $convId, $payload): array|string {
                         if (
                             ConsentRefusal::hasRefusalForDispatch($this->conn, $clickId)
                             || ConsentWithheld::ofConversion($this->conn, $userId, $clickId, $convId)
                         ) {
-                            return null;
+                            return self::CONSENT_WITHHELD;
                         }
 
-                        if ($delivery['event_name'] === PaidConfirmation::EVENT
-                            && !PaidConfirmation::canSend($this->conn, $delivery, $convId, $clickId, ($this->clock)())) {
-                            return null;
+                        $confirmation = $delivery['event_name'] === PaidConfirmation::EVENT;
+                        $paidOrder = ($payload['paid_order'] ?? false) === true;
+                        $now = ($this->clock)();
+                        if ($confirmation && !PaidConfirmation::canSend($this->conn, $delivery, $convId, $clickId, $now)) {
+                            return 'paid confirmation suppressed: its sale, age or pairing is no longer eligible';
                         }
 
-                        if ($delivery['event_name'] === 'conversion.recorded' && ($payload['paid_order'] ?? false) === true
-                            && !PaidConfirmation::canSendRecordedPaidOrder($this->conn, $userId, $clickId, $convId, $payload, ($this->clock)())) {
+                        $recordedEligible = !$confirmation && $paidOrder
+                            && PaidConfirmation::canSendRecordedPaidOrder($this->conn, $userId, $clickId, $convId, $payload, $now);
+                        if (($confirmation || $recordedEligible) && PaidConfirmation::awaitsShopifySettlement(
+                            $this->conn, $userId, $clickId, $convId, $payload['transaction_id'], $confirmation
+                        )) {
+                            return self::SETTLEMENT_PENDING;
+                        }
+
+                        if (!$confirmation && $paidOrder && !$recordedEligible) {
                             // Keep the ordinary conversion event. DeliverySender signs the
                             // revised body at transport, and all event IDs stay the same.
                             $envelope = json_decode($delivery['payload'], false, 512, JSON_THROW_ON_ERROR);

@@ -837,6 +837,9 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
                 throw new \LogicException('Verified provider receipt disagrees with the conversion.');
             }
             $receipt->claim($this->conn, $userId, $clickId, $convId);
+            if ($source === ConversionSource::SHOPIFY && ($data['shopify_order_refunded'] ?? false) === true) {
+                PaidConfirmation::rememberRefundedShopifyOrder($this->conn, $userId, $clickId, $convId);
+            }
         }
 
         if (str_starts_with($dedupeKey, 'row-pending:')) {
