@@ -893,7 +893,9 @@ applies them from Geo Confidence.
   of 0.10 to 10.00 are left alone. One judged `exclude` is excluded from
   the campaign. `keep` and `early` are left alone. Prosper202 matches
   locations by name and country. It verifies the hierarchy for both current
-  criteria and proposed changes, and explains when a location cannot be placed.
+  criteria and proposed changes. A city with a known region must have a verified
+  administrative ancestor of the same name. If multiple plausible cities remain,
+  the report leaves that location alone.
 - **What is never done.** Where the campaign shows is never widened: a bid is
   set only on a location the campaign targets or one inside a verified
   broader target (a state of a targeted country) and not inside a location it excludes, and an
@@ -928,8 +930,9 @@ applies them from Geo Confidence.
   for the same campaign get a `409` with `details.reason` `campaign_busy`.
 - **One change, read back.** Prosper202 sends the operations together and lists
   what the campaign shows afterwards in `applied`. An updated criterion must
-  retain its identity. A refusal before sending can be retried. A confirmed refusal is
-  a `422` with Google's reason. An uncertain result is a `502` with
+  retain its identity. Immediate and later read-back both check the approved
+  location and its verified ancestors, including their IDs and types. A refusal
+  before sending can be retried. A confirmed refusal is a `422` with Google's reason. An uncertain result is a `502` with
   `details.reason` `unconfirmed`. Preview again to check what Google shows.
   When the recorded targets are visible, the preview marks them already
   applied. While any target still cannot be verified, `verification_pending`
