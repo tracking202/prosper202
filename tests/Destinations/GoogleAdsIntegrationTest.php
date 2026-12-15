@@ -9,6 +9,7 @@ use Prosper202\Attribution\WebhookGuard;
 use Prosper202\Attribution\WebhookSender;
 use Prosper202\Conversion\Ledger\MatchMethod;
 use Prosper202\Conversion\MysqlConversionRepository;
+use Prosper202\Conversion\RevenueUploadImporter;
 use Prosper202\Database\Connection;
 use Prosper202\Destinations\DestinationInputException;
 use Prosper202\Destinations\DestinationKeyMissing;
@@ -41,6 +42,7 @@ final class GoogleAdsIntegrationTest extends TestCase
     private array $requests = [];
     /** @var list<array{status: int, body: string}> the upload endpoint's answers, in order (then 200) */
     private array $answers = [];
+    private ?\Closure $beforeOAuth = null;
 
     protected function setUp(): void
     {
@@ -58,6 +60,7 @@ final class GoogleAdsIntegrationTest extends TestCase
         $this->campaign(40, null, user: 2);
         $this->requests = [];
         $this->answers = [];
+        $this->beforeOAuth = null;
     }
 
     private function store(): DestinationStore
@@ -67,10 +70,16 @@ final class GoogleAdsIntegrationTest extends TestCase
             $url = (string) $options[CURLOPT_URL];
             $this->requests[] = ['url' => $url, 'body' => (string) $options[CURLOPT_POSTFIELDS]];
 
-            $answer = str_contains($url, 'oauth2') ? null : array_shift($this->answers);
+            $oauth = str_contains($url, 'oauth2');
+            if ($oauth && $this->beforeOAuth !== null) {
+                $before = $this->beforeOAuth;
+                $this->beforeOAuth = null;
+                $before();
+            }
+            $answer = $oauth ? null : array_shift($this->answers);
 
             return ['status' => $answer['status'] ?? 200, 'error' => null, 'primary_ip' => '203.0.113.10', 'location' => null,
-                'body' => $answer['body'] ?? (str_contains($url, 'oauth2') ? '{"access_token":"ya29.a","expires_in":3599}' : '{"results":[{}]}')];
+                'body' => $answer['body'] ?? ($oauth ? '{"access_token":"ya29.a","expires_in":3599}' : '{"results":[{}]}')];
         };
 
         return new DestinationStore(new Connection(self::$db), [GoogleAdsDestination::TYPE => new GoogleAdsDestination(new WebhookSender($guard, $transport))]);
@@ -683,6 +692,133 @@ final class GoogleAdsIntegrationTest extends TestCase
         $sent = $this->adjustments();
         self::assertSame([['RESTATEMENT', 'ORD-155', 25.0]], array_map(static fn (array $a): array => [$a['adjustmentType'], $a['orderId'], (float) $a['restatementValue']['adjustedValue']], $sent), 'the order Google holds takes the replacement\'s value, once');
         self::assertSame([], $this->uploads(), 'the replacement is not uploaded as a second conversion');
+    }
+
+    public static function replacementMatchMethods(): iterable
+    {
+        yield 'same-IP guess' => [MatchMethod::SAME_IP, false];
+        yield 'named click' => [MatchMethod::CLICK_ID, true];
+    }
+
+    /** @dataProvider replacementMatchMethods */
+    public function testGoogleDoesNotAdjustAnUploadedOrderFromAGuessedReplacement(MatchMethod $method, bool $eligible): void
+    {
+        $now = time();
+        $this->campaign(32, null, 'replace');
+        $id = $this->destination();
+        $this->store()->authorise(1, $id, self::REFRESH, $now);
+        $this->click(158, 32, time: $now - 7 * 3600);
+        self::fixture("INSERT INTO 202_google SET click_id=158, gclid='Cj0KCQ-test', utm_source_id=0, utm_medium_id=0, utm_campaign_id=0, utm_content_id=0");
+        $repo = new MysqlConversionRepository(new Connection(self::$db));
+        $original = $repo->record(1, ['click_id' => 158, 'payout' => '10', 'transaction_id' => 'ORIGINAL'], MatchMethod::CLICK_ID);
+        $uploadedAt = time() + 2;
+        self::assertSame(1, $this->worker()->sendDue(10, 15, $uploadedAt)['sent']);
+        self::assertSame('ORIGINAL', $this->uploads()[0]['orderId']);
+        $this->requests = [];
+
+        $replacement = $repo->record(1, [
+            'click_id' => 158, 'payout' => '40', 'transaction_id' => 'REPLACEMENT', 'source' => 'pixel',
+        ], $method);
+        self::fixture('UPDATE 202_destination_deliveries SET created_at=' . ($uploadedAt + 1) . " WHERE destination_id=$id AND kind='correction'");
+        $this->worker()->sendDue(10, 15, $uploadedAt + GoogleAdsDestination::ADJUSTMENT_HOLD + 60);
+        self::assertSame([], $this->uploads(), 'the replacement must not be uploaded as a new order');
+        $adjustments = $this->adjustments();
+        if ($eligible) {
+            self::assertCount(1, $adjustments);
+            self::assertSame(['ORIGINAL', 'RESTATEMENT', 40], [
+                $adjustments[0]['orderId'], $adjustments[0]['adjustmentType'], $adjustments[0]['restatementValue']['adjustedValue'],
+            ]);
+            return;
+        }
+        self::assertSame([], $adjustments, 'the guessed sale cannot change or retract the earlier named upload');
+        $conversions = array_column(self::deliveries($id), null, 'conv_id');
+        $corrections = array_column(self::corrections($id), null, 'conv_id');
+        self::assertSame('withheld', $conversions[$replacement['convId']]['status']);
+        self::assertSame('withheld', $corrections[$original['convId']]['status']);
+        self::assertStringContainsString($method->label(), $corrections[$original['convId']]['last_error']);
+    }
+
+    public static function replacementCurrencies(): iterable
+    {
+        yield 'original currency matches' => ['USD', true];
+        yield 'new currency cannot update original orders' => ['EUR', false];
+    }
+
+    /** @dataProvider replacementCurrencies */
+    public function testARevenueImportReassignsValueAcrossTwoAlreadyUploadedOrdersOnce(string $currency, bool $adjustable): void
+    {
+        $now = time();
+        $id = $this->destination();
+        $this->store()->authorise(1, $id, self::REFRESH, $now);
+        $this->adsClick(159, $now - 7 * 3600);
+        $conn = new Connection(self::$db);
+        $repo = new MysqlConversionRepository($conn);
+        $a = $repo->record(1, ['click_id' => 159, 'payout' => '10', 'transaction_id' => 'ORDER-A'], MatchMethod::CLICK_ID);
+        $b = $repo->record(1, ['click_id' => 159, 'payout' => '20', 'transaction_id' => 'ORDER-B'], MatchMethod::CLICK_ID);
+        $uploadedAt = time() + 2;
+        self::assertSame(2, $this->worker()->sendDue(10, 15, $uploadedAt)['sent']);
+        $balances = array_column($this->uploads(), 'conversionValue', 'orderId');
+        self::assertSame(['ORDER-A' => 10, 'ORDER-B' => 20], $balances);
+        $this->requests = [];
+
+        $csv = fopen('php://memory', 'r+');
+        self::assertIsResource($csv);
+        try {
+            fwrite($csv, "subid,amount\n159,40\n");
+            rewind($csv);
+            $report = (new RevenueUploadImporter($conn, $repo))->import(1, 'revenue.csv', $csv, 0, 1);
+        } finally {
+            fclose($csv);
+        }
+        self::assertSame(1, $report['recorded']);
+        $previous = self::$db->query('SELECT superseded_by FROM 202_conversion_logs WHERE conv_id IN (' . (int) $a['convId']
+            . ', ' . (int) $b['convId'] . ') ORDER BY conv_id')->fetch_all();
+        self::assertNotNull($previous[0][0]);
+        self::assertSame($previous[0][0], $previous[1][0]);
+        $winner = (int) $previous[0][0];
+        self::fixture("UPDATE 202_conversion_logs SET currency='$currency' WHERE conv_id=$winner");
+        self::fixture('UPDATE 202_destination_deliveries SET created_at=' . ($uploadedAt + 1) . " WHERE destination_id=$id AND kind='correction'");
+        $sendAt = $uploadedAt + GoogleAdsDestination::ADJUSTMENT_HOLD + 60;
+        $this->worker()->sendDue(20, 30, $sendAt);
+        self::assertSame([], $this->uploads(), 'the import must not create a third uploaded order');
+        $adjustments = $this->adjustments();
+        foreach ($adjustments as $adjustment) {
+            $balances[$adjustment['orderId']] = $adjustment['restatementValue']['adjustedValue'] ?? 0;
+        }
+        self::assertSame($adjustable ? ['ORDER-A' => 40, 'ORDER-B' => 0] : ['ORDER-A' => 10, 'ORDER-B' => 20], $balances);
+        self::assertCount($adjustable ? 2 : 0, $adjustments);
+        $this->worker()->sendDue(20, 30, $sendAt + 3600);
+        self::assertSame([], $this->adjustments());
+    }
+
+    public function testGoogleRechecksTheWinningMatchAtAdjustmentHandoff(): void
+    {
+        $now = time();
+        $this->campaign(32, null, 'replace');
+        $id = $this->destination();
+        $this->store()->authorise(1, $id, self::REFRESH, $now);
+        $this->click(160, 32, time: $now - 7 * 3600);
+        self::fixture("INSERT INTO 202_google SET click_id=160, gclid='Cj0KCQ-test', utm_source_id=0, utm_medium_id=0, utm_campaign_id=0, utm_content_id=0");
+        $repo = new MysqlConversionRepository(new Connection(self::$db));
+        $repo->record(1, ['click_id' => 160, 'payout' => '10', 'transaction_id' => 'ORIGINAL'], MatchMethod::CLICK_ID);
+        $uploadedAt = time() + 2;
+        self::assertSame(1, $this->worker()->sendDue(10, 15, $uploadedAt)['sent']);
+        $this->requests = [];
+        $repo->record(1, ['click_id' => 160, 'payout' => '20', 'transaction_id' => 'NAMED'], MatchMethod::CLICK_ID);
+        self::fixture('UPDATE 202_destination_deliveries SET created_at=' . ($uploadedAt + 1) . " WHERE destination_id=$id AND kind='correction'");
+
+        // The named correction has been built when OAuth runs. Another writer
+        // replaces it before transport starts, so the final lock must recheck.
+        $this->beforeOAuth = static function () use ($repo): void {
+            $repo->record(1, [
+                'click_id' => 160, 'payout' => '40', 'transaction_id' => 'GUESSED', 'source' => 'pixel',
+            ], MatchMethod::SAME_IP);
+        };
+        $result = $this->worker()->sendDue(10, 15, $uploadedAt + GoogleAdsDestination::ADJUSTMENT_HOLD + 60);
+        self::assertNull($this->beforeOAuth, 'the named correction reached the OAuth preflight');
+        self::assertGreaterThan(0, $result['withheld']);
+        self::assertSame([], $this->uploads());
+        self::assertSame([], $this->adjustments());
     }
 
     public function testARefundOfASaleNeverSentIsNotSent(): void
