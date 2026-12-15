@@ -1240,26 +1240,50 @@ function changelogPremium(): array
     return $flat;
 }
 
+/**
+ * Registers or deregisters this install with the AutoCron service: the
+ * decoded answer, or null. A deregister token the service issues is stored
+ * (Prosper202\Cron\AutoCronClient); Account › Settings calls
+ * autoCronClient() itself to say what a token problem means.
+ */
 function callAutoCron($endpoint)
+{
+    return autoCronClient()->call((string) $endpoint, autoCronUrl((string) $endpoint), time())->answer;
+}
+
+function autoCronUrl(string $endpoint): string
 {
     $domain = base64_encode(p202TrackingBaseUrl());
 
-    // Initiate curl
-    $ch = curl_init();
-    $result = \Prosper202\Http\FixedHostRoute::exec($ch, [
-        CURLOPT_URL => 'https://my.tracking202.com/api/v2/autocron/' . $endpoint . '/' . $domain,
-        CURLOPT_SSL_VERIFYPEER => true,
-        CURLOPT_SSL_VERIFYHOST => 2,
-        CURLOPT_RETURNTRANSFER => true,
-        // Bound the wait so a slow/unreachable service can't hang the caller (e.g. install)
-        CURLOPT_CONNECTTIMEOUT => 5,
-        CURLOPT_TIMEOUT => 10,
-    ]);
+    return 'https://my.tracking202.com/api/v2/autocron/' . $endpoint . '/' . $domain;
+}
 
-    // close connection
-    curl_close($ch);
+function autoCronClient(): \Prosper202\Cron\AutoCronClient
+{
+    try {
+        $keys = new \Prosper202\Cron\MysqlAutoCronKeyStore(DB::getInstance()->getConnection());
+    } catch (\Throwable $e) {
+        error_log('AutoCron: no database for its keys: ' . $e->getMessage());
+        $keys = null;
+    }
 
-    return json_decode($result, true);
+    return new \Prosper202\Cron\AutoCronClient($keys, static function (string $url, array $headers) {
+        $ch = curl_init();
+        $result = \Prosper202\Http\FixedHostRoute::exec($ch, [
+            CURLOPT_URL => $url,
+            // The token and nonce go in headers, out of URL logs.
+            CURLOPT_HTTPHEADER => $headers,
+            CURLOPT_SSL_VERIFYPEER => true,
+            CURLOPT_SSL_VERIFYHOST => 2,
+            CURLOPT_RETURNTRANSFER => true,
+            // Bound the wait so a slow/unreachable service can't hang the caller (e.g. install)
+            CURLOPT_CONNECTTIMEOUT => 5,
+            CURLOPT_TIMEOUT => 10,
+        ]);
+        curl_close($ch);
+
+        return $result;
+    });
 }
 
 function getDNIHost(): string
