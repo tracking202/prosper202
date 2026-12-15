@@ -16,6 +16,8 @@ import (
 )
 
 func resetHostedOutput() {
+	// Every flag's value, --read-only, --input and --deferred included.
+	resetAllFlags(rootCmd)
 	mcpToolRun = false
 	jsonOutput, ndjsonOutput, csvOutput, quietOutput, tableOutput = false, false, false, false, false
 	compactJSON, outputImplicit, outputSource = false, false, sourceDefault
@@ -265,9 +267,6 @@ func TestHostedScopeRefusalSaysConnectAgain(t *testing.T) {
 			}
 			return &http.Response{StatusCode: status, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
 		})
-		// A write connection's call: a test before this one may have left
-		// the flag set.
-		mcpReadOnly = false
 		var stderr bytes.Buffer
 		if code := run([]string{"mcp", "call", "ppc_network_update", "--input", `{"id":"1","ppc_network_name":"Main"}`}, &stderr); code != ExitAuth {
 			t.Fatalf("exit %d, want %d: %s", code, ExitAuth, stderr.String())
@@ -284,5 +283,40 @@ func TestHostedScopeRefusalSaysConnectAgain(t *testing.T) {
 			t.Fatalf("envelope %+v", e.Error)
 		}
 		resetHostedOutput()
+	}
+}
+
+// A read-only call, then a write, in one process: the reset between them
+// clears every flag the engine reads, so the write is not refused for a
+// --read-only the call before it set.
+func TestHostedWriteRunsAfterAReadOnlyCall(t *testing.T) {
+	t.Setenv("P202_HOSTED_URL", "https://install.example")
+	t.Setenv("P202_HOSTED_API_KEY", "probe-key-0123456789abcdef")
+	t.Cleanup(resetHostedOutput)
+	saved := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = saved })
+	writes := 0
+	http.DefaultTransport = fetchFunc(func(r *http.Request) (*http.Response, error) {
+		body := `{"data":{"ppc_network_id":1,"ppc_network_name":"Google Ads - Main"}}`
+		switch {
+		case r.URL.Path == "/api/versions":
+			body = `{"data":{"preferred":"v3","supported":["v3"]}}`
+		case r.URL.Path == "/api/v3/capabilities":
+			body = `{"data":{"features":{}}}`
+		case r.Method != http.MethodGet:
+			writes++
+		case strings.HasSuffix(r.URL.Path, "/ppc-networks"):
+			body = `{"data":[{"ppc_network_id":1,"ppc_network_name":"Google Ads - Main"}]}`
+		}
+		return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
+	})
+	var stderr bytes.Buffer
+	if code := run([]string{"mcp", "call", "ppc_network_list", "--input", "{}", "--read-only"}, &stderr); code != 0 {
+		t.Fatalf("the read-only call: exit %d, %s", code, stderr.String())
+	}
+	resetHostedOutput()
+	stderr.Reset()
+	if code := run([]string{"mcp", "call", "ppc_network_update", "--input", `{"id":"1","ppc_network_name":"Main"}`}, &stderr); code != 0 || writes != 1 {
+		t.Fatalf("the write after it: exit %d after %d writes, %s", code, writes, stderr.String())
 	}
 }
