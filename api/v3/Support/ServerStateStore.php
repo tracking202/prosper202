@@ -1871,32 +1871,17 @@ class ServerStateStore implements QuotaStore
         $tmp = rtrim((string)sys_get_temp_dir(), '/');
         $legacy = $tmp . '/p202-api-v3-state';
 
-        // A process with no database identity in scope (a test run, a script
-        // that loads the configuration inside a function) reads and writes a
-        // different store than the web tier, with no error at all, so it
-        // says so once per process (error pattern #3).
-        //
-        // The unscoped path is NOT $legacy. It was, and $legacy is what a
-        // new instance with no directory of its own used to adopt (it no
-        // longer adopts anything, below): every process without an identity
-        // kept writing the directory the next instance installed on the host
-        // took as its own. Measured: an identity-less store's create
-        // replayed, and its staged DELETE listed, in a brand-new instance on
-        // another database.
+        // A process with no database name in scope (a test run, a script that
+        // loads the configuration inside a function) refuses. It used one
+        // "unscoped" directory, which every such process on the host shared,
+        // whatever install or test run it was (CLAUDE.md #11).
         global $dbname, $dbhost;
         if (!is_string($dbname) || trim($dbname) === '') {
-            $unscoped = $legacy . '-unscoped';
-            static $warned = false;
-            if (!$warned) {
-                $warned = true;
-                error_log(
-                    'p202: no database identity in scope when resolving the v3 API state directory; '
-                    . 'using the unscoped path ' . $unscoped . '. A process that reaches this reads '
-                    . 'different state than the web tier — load 202-config.php at file scope, or '
-                    . 'set P202_SERVER_STATE_DIR.'
-                );
-            }
-            return self::privateTempDirectory($unscoped);
+            throw new DatabaseException('', new \LogicException(
+                'The default API state directory is named by the database, and no database name ($dbname) is in'
+                . ' scope: load 202-config.php at file scope, set P202_SERVER_STATE_DIR, or give the store a'
+                . ' directory.'
+            ));
         }
         $host = is_string($dbhost) ? $dbhost : '';
 
