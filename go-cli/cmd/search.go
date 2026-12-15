@@ -35,9 +35,9 @@ const (
 	confidentCoverage  = 0.75
 	defaultSearchLimit = 5
 	// quietLead is how far ahead of the next command the first must score, in
-	// either ranker, for --quiet to print it. Of the 25 eval asks with a
+	// either ranker, for --quiet to print it. Of the 24 eval asks with a
 	// confident first result 4 were wrong, each with a lead under 1.04 or a
-	// word no command has; any lead from 1.15 to 1.4 keeps the same 18 right.
+	// word no command has; any lead from 1.15 to 1.4 prints the same 17 right.
 	quietLead = 1.25
 )
 
@@ -77,7 +77,8 @@ var searchSynonymGroups = [][]string{
 	{"profit", "net"},
 	{"cost", "spend"},
 	{"delete", "remove"},
-	{"create", "add", "new"},
+	// "set up" is the compound below: setting a thing up is making one.
+	{"create", "add", "new", "set up"},
 	// "change my timezone", "edit a campaign": the words people use for an
 	// update. "change" is also the staged-changes command's name, which a
 	// direct match still ranks above a synonym.
@@ -117,6 +118,9 @@ var searchCompounds = map[[2]string]string{
 	{"e", "mail"}:    "email",
 	{"web", "hook"}:  "webhook",
 	{"post", "back"}: "postback",
+	// One verb, kept apart from the UI's Setup section: "set" alone read as
+	// update, and "up" began update, upload and upgrade.
+	{"set", "up"}: "set up",
 }
 
 // stemWord folds the plural forms a query and a description may disagree
@@ -413,7 +417,8 @@ var searchCmd = &cobra.Command{
 		"\"Update CPC\") and the words people use for it (\"realtime traffic\"). Lists the best\n" +
 		"matches (5 by default), best first, each with why it matched, the share of your\n" +
 		"words it matched (coverage) and a command line to try. Plural forms, common\n" +
-		"synonyms (referrer/referer, offer/campaign, dead/broken, undo/revert, link/url),\n" +
+		"synonyms (referrer/referer, offer/campaign, dead/broken, undo/revert, link/url,\n" +
+		"create/add/new/set up),\n" +
 		"inflected forms (imported, charged) and split words (real time, real-time) match.\n" +
 		"Misspellings are not corrected: a word no command mentions is listed above the\n" +
 		"results (unknown_terms in JSON); the commands lack it or call it something else.\n" +
