@@ -89,9 +89,12 @@ requires --interval day.
 
 Derived metrics (leads, income, cost, net) requested without --seasonal or
 --events are composed from driver forecasts (clicks and the linking rates),
-so leads = clicks x conv_rate, income = leads x avg_payout, and net =
-income - cost hold exactly; --all-metrics forecasts all core metrics
-together this way.
+so leads = clicks x click_conv_rate / 100, income = leads x avg_payout, and
+net = income - cost hold exactly; --all-metrics forecasts all core metrics
+together this way. click_conv_rate is conversions / clicks x 100, as in
+p202 report breakeven; it is not the reports' conv_rate (conversions /
+click-throughs, which differs on landing-page traffic), and --metric
+conv_rate forecasts the reports' conv_rate.
 
 Bounds are empirical quantiles from a rolling backtest (meta "bounds" names
 the pair, e.g. p05-p95 (90%)); short histories fall back to Gaussian bounds

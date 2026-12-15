@@ -1559,7 +1559,7 @@ p202 forecast --metric profit --seasonal --events
 | Flag | Default | Meaning |
 |------|---------|---------|
 | `--metric`, `-m` | required unless `--all-metrics` | clicks, leads/conversions, revenue/income, cost, profit/net, epc, avg_cpc, conv_rate, roi, cpa |
-| `--all-metrics` | off | Clicks, leads, income, cost, net together, kept consistent (`net = income − cost`, `leads = clicks × conv_rate`) |
+| `--all-metrics` | off | Clicks, leads, income, cost, net together, kept consistent (`net = income − cost`, `leads = clicks × click_conv_rate ÷ 100`; `click_conv_rate` is leads ÷ clicks × 100, as in `report breakeven`, not the reports' `conv_rate`, leads ÷ click-throughs, which `--metric conv_rate` forecasts) |
 | `--horizon`, `-n` | 7 | Periods to forecast (max 365) |
 | `--interval`, `-i` | day | hour, day, week, month |
 | `--history` | last90 (last30 hourly) | Training window |
