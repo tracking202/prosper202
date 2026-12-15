@@ -1084,6 +1084,8 @@ Both Setup and campaign-data permission are required. Read and preview use `ltv:
 | GET | `/ltv/customers/42/next-offer?pool=studio` | Read one eligible offer or `data: null` |
 | POST | `/ltv/customers/42/next-offer/impression` | Send the same `pool` and delivered `campaign_id` once. An ineligible offer returns 422 |
 
+The comparison counts a customer as `changed` when the campaign ID or source pool ID differs, including a pool change when neither side offers a campaign. `evidence.visited_campaigns` counts visits to distinct campaigns during the 90-day pool lookback. When the legacy recommender supplies a choice, `evidence.legacy_selection` gives its basis, any applicable lookback and the last engagement time when available.
+
 For example, edit the IDs using the account catalog and submit this draft to the preview endpoint.
 
 ```json

@@ -9,6 +9,7 @@ final class OfferPoolEngine
 {
     /** A source-scoped preview returns the complete ranking for that business. */
     private const OVERVIEW_ROWS = 10;
+    public const COMPARISON_EXCLUSIONS = 8;
 
     private array $pools;
     private array $offers;
@@ -128,9 +129,18 @@ final class OfferPoolEngine
         return $sources;
     }
 
-    /** Return independent decisions for the CRM. A sender must select exactly one context. */
-    public function rank(array $sources, array $facts, array $sales, array $paths, int $now): array
-    {
+    /**
+     * Return independent decisions for the CRM. A sender must select exactly one context.
+     * Cohort comparisons need only each source's winner, totals and sampled exclusions.
+     */
+    public function rank(
+        array $sources,
+        array $facts,
+        array $sales,
+        array $paths,
+        int $now,
+        bool $comparison = false
+    ): array {
         $decisions = [];
         // A campaign order and its linked plan/product are alternative ways of proving ownership.
         // Expand only one hop so shared products cannot imply ownership of unrelated bundles.
@@ -155,6 +165,8 @@ final class OfferPoolEngine
         foreach ($sources as $source) {
             $pool = $this->pools[$source];
             $eligible = [];
+            $eligibleTotal = 0;
+            $winner = null;
             $rejected = [];
             $candidates = [];
             $units = [];
@@ -165,7 +177,7 @@ final class OfferPoolEngine
             );
             foreach ([$source, ...$pool['allow']] as $to) {
                 $target = $this->pools[$to];
-                foreach ($this->campaigns as $id => $campaign) {
+                foreach ($this->campaigns as $id => $_) {
                     if (isset($candidates[$id]) || !$this->member($to, $id)) {
                         continue;
                     }
@@ -178,7 +190,7 @@ final class OfferPoolEngine
                     ));
                     $reason = $this->exclusion($id, $pool, $target, $rule, $owned, $blocked, $count);
                     if ($reason !== null) {
-                        $rejected[$id] = ['campaign_id' => $id, 'name' => $campaign['name'], 'reason' => $reason];
+                        $rejected[$id] = $reason;
                         continue;
                     }
                     unset($rejected[$id]);
@@ -203,36 +215,51 @@ final class OfferPoolEngine
                     $comparable
                 );
                 if ($why === null) {
-                    $rejected[$id] = [
-                        'campaign_id' => $id, 'name' => $campaign['name'],
-                        'reason' => 'No recent paid orders, follow-on purchases or direct interest',
-                    ];
+                    $rejected[$id] = 'No recent paid orders, follow-on purchases or direct interest';
                     continue;
                 }
-                $eligible[] = [
+                $eligibleTotal++;
+                $offer = [
                     'campaign_id' => $id, 'name' => $campaign['name'], 'url' => $campaign['url'],
                     'why' => $why + [
                         'pool' => $source, 'destination' => $to, 'destination_name' => $this->pools[$to]['name'],
                         'kind' => $rule['kind'], 'shown' => $count, 'days' => $pool['days'],
                     ],
                 ];
+                if ($comparison) {
+                    if ($winner === null || self::compareOffers($offer, $winner) < 0) {
+                        $winner = $offer;
+                    }
+                } else {
+                    $eligible[] = $offer;
+                }
             }
-            usort($eligible, static fn ($a, $b) => $b['why']['score'] <=> $a['why']['score']
-                ?: $a['campaign_id'] <=> $b['campaign_id']);
-            $winner = array_shift($eligible);
+            if (!$comparison) {
+                usort($eligible, self::compareOffers(...));
+                $winner = array_shift($eligible);
+            }
             // Keep the full field in contention, then retain details only for
             // the overview rows. The same catalog can match a hundred pools.
             $limit = count($sources) > 1 ? self::OVERVIEW_ROWS : null;
+            $excluded = [];
+            foreach (array_slice($rejected, 0, $comparison ? self::COMPARISON_EXCLUSIONS : $limit, true) as $id => $reason) {
+                $excluded[] = ['campaign_id' => $id, 'name' => $this->campaigns[$id]['name'], 'reason' => $reason];
+            }
             $decisions[$source] = [
                 'pool' => $source, 'name' => $pool['name'], 'mode' => $pool['mode'], 'paused' => $pool['paused'],
                 'offer' => $winner,
-                'alternatives_total' => count($eligible), 'excluded_total' => count($rejected),
+                'alternatives_total' => max(0, $eligibleTotal - 1), 'excluded_total' => count($rejected),
                 'alternatives' => array_slice($eligible, 0, $limit),
-                'excluded' => array_values(array_slice($rejected, 0, $limit)),
+                'excluded' => $excluded,
             ];
         }
 
         return $decisions;
+    }
+
+    private static function compareOffers(array $a, array $b): int
+    {
+        return $b['why']['score'] <=> $a['why']['score'] ?: $a['campaign_id'] <=> $b['campaign_id'];
     }
 
     private function exclusion(

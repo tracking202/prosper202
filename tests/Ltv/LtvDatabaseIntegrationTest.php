@@ -2584,6 +2584,113 @@ CHILD;
         $api->compareOfferPools($next);
     }
 
+    /**
+     * @runInSeparateProcess
+     * @preserveGlobalState disabled
+     */
+    public function testOfferPoolCohortComparesTwoPoliciesUnderWebWorkerMemoryLimit(): void
+    {
+        ini_set('memory_limit', '128M');
+        $now = time();
+        $api = new \Api\V3\Controllers\LtvController(self::$db, 1);
+        $customers = new MysqlCustomerRepository(self::$conn);
+        $cohort = [];
+        foreach ([900001, 900002, 900003] as $click) {
+            self::$db->query("INSERT INTO 202_clicks SET click_id=$click, user_id=1,
+                aff_campaign_id=10001, click_time=$now");
+            $cohort[] = $customers->resolveOrCreateByAlias(1, 'custom', "cohort-$click", [], $click, $now);
+        }
+
+        // Populate a full qualifying catalog without retaining the seed rows in PHP.
+        self::$db->query('CREATE TEMPORARY TABLE cohort_campaigns (id INT NOT NULL PRIMARY KEY)');
+        for ($first = 10001; $first <= 40000; $first += 1000) {
+            $values = array_map(static fn (int $id): string => "($id)", range($first, $first + 999));
+            self::$db->query('INSERT INTO cohort_campaigns (id) VALUES ' . implode(',', $values));
+        }
+        self::$db->query("INSERT INTO 202_aff_campaigns (aff_campaign_id, user_id, aff_campaign_name, aff_campaign_url)
+            SELECT id, 1, CONCAT('Studio campaign ', id), CONCAT('https://studio.example/', id) FROM cohort_campaigns");
+        self::$db->query("INSERT INTO 202_customers
+            (customer_id, user_id, primary_ref, first_seen_time, last_activity_time, created_at, updated_at)
+            SELECT id, 1, CONCAT('buyer-', id), $now, $now, $now, $now FROM cohort_campaigns");
+        self::$db->query("INSERT INTO 202_conversion_logs
+            (conv_id, click_id, campaign_id, user_id, click_payout, click_time, conv_time,
+             time_difference, pixel_type, user_agent, customer_id, source, dedupe_key, currency)
+            SELECT id, id, id, 1, 20, $now, $now, '', 3, '', id, 'postback', 'purchase', 'USD' FROM cohort_campaigns");
+        self::$db->query("INSERT INTO 202_revenue_events
+            (user_id, customer_id, event_type, amount, currency, occurred_at, source, conv_id, click_id, created_at)
+            SELECT 1, id, 'purchase', 20, 'USD', $now, 'conversion', id, id, $now FROM cohort_campaigns");
+        self::$db->query('DROP TEMPORARY TABLE cohort_campaigns');
+
+        $policy = ['pools' => [
+            ['id' => 'studio', 'name' => 'Studio', 'domains' => ['studio.example'], 'limit' => 3],
+        ], 'offers' => []];
+        $api->saveOfferPools(['revision' => 0, 'policy' => $policy]);
+        $policy['pools'][0]['limit'] = 4;
+        $page = $api->compareOfferPools(['policy' => $policy, 'revision' => 1, 'limit' => 2])['data'];
+        self::assertSame(array_slice($cohort, 0, 2), array_column($page['customers'], 'customer_id'));
+        self::assertSame($cohort[1], $page['next_after']);
+        self::assertSame(1, $page['revision']);
+        self::assertSame(2, $page['count']);
+        self::assertSame(0, $page['changed']);
+        foreach (['before', 'after'] as $side) {
+            self::assertSame(['none' => 0, 10001 => 2], $page['distribution'][$side]);
+            foreach ($page['customers'] as $row) {
+                self::assertSame(10001, $row[$side]['campaign_id']);
+                self::assertSame(1, $row[$side]['evidence']['buyers']);
+                self::assertSame([], $row[$side]['excluded']);
+            }
+        }
+        self::assertSame(3, $api->offerPools()['data']['policy']['pools'][0]['limit']);
+        self::assertSame(0, (int) $this->scalar('SELECT COUNT(*) FROM 202_offer_exposures'));
+        self::assertSame(0, (int) $this->scalar('SELECT COUNT(*) FROM 202_offer_recommendations'));
+    }
+
+    public function testOfferPoolCohortSeparatesVisitEvidenceFromLegacySelection(): void
+    {
+        $now = time();
+        $oldVisit = $now - 91 * 86400;
+        $customers = new MysqlCustomerRepository(self::$conn);
+        self::$db->query("INSERT INTO 202_clicks (click_id,user_id,aff_campaign_id,click_time)
+            VALUES (101,1,0,$now),(102,1,7,$oldVisit)");
+        self::$db->query("INSERT INTO 202_aff_campaigns SET aff_campaign_id=7, user_id=1,
+            aff_campaign_name='Studio', aff_campaign_url='https://studio.example/7'");
+        $campaignless = $customers->resolveOrCreateByAlias(1, 'custom', 'campaignless', [], 101, $now);
+        $subscriber = $customers->resolveOrCreateByAlias(1, 'custom', 'old-visit', [], 102, $now);
+        self::$db->query("INSERT INTO 202_subscriptions SET customer_id=$subscriber, user_id=1,
+            external_sub_id='old-visit-test', plan_name='Studio', status='trialing', mrr=0");
+        $api = new \Api\V3\Controllers\LtvController(self::$db, 1);
+        $rows = array_column($api->compareOfferPools([])['data']['customers'], 'before', 'customer_id');
+
+        self::assertNull($rows[$campaignless]['campaign_id']);
+        self::assertNull($rows[$campaignless]['evidence']['legacy_selection']);
+        self::assertSame(0, $rows[$campaignless]['evidence']['visited_campaigns']);
+        self::assertSame(7, $rows[$subscriber]['campaign_id']);
+        self::assertSame(0, $rows[$subscriber]['evidence']['visited_campaigns']);
+        self::assertSame(90, $rows[$subscriber]['evidence']['pool_visit_window_days']);
+        self::assertSame([
+            'basis' => 'engagement', 'window_days' => null, 'last_engaged_at' => $oldVisit,
+        ], $rows[$subscriber]['evidence']['legacy_selection']);
+    }
+
+    public function testOfferPoolCohortReportsPoolChangesWhenBothSidesHaveNoOffer(): void
+    {
+        [$api, $cid, $policy] = $this->offerPoolFixture();
+        $policy['pools'][0]['paused'] = true;
+        $api->saveOfferPools(['revision' => 0, 'policy' => $policy]);
+        $policy['pools'][0]['id'] = 'studio-renamed';
+        $page = $api->compareOfferPools(['policy' => $policy])['data'];
+        self::assertSame(1, $page['changed']);
+        self::assertSame(1, $page['distribution']['before']['none']);
+        self::assertSame(1, $page['distribution']['after']['none']);
+        $row = $page['customers'][0];
+        self::assertSame($cid, $row['customer_id']);
+        self::assertTrue($row['changed']);
+        self::assertNull($row['before']['campaign_id']);
+        self::assertNull($row['after']['campaign_id']);
+        self::assertSame('studio', $row['before']['pool']);
+        self::assertSame('studio-renamed', $row['after']['pool']);
+    }
+
     public function testOfferPoolReadOnMergedCustomerHasNoOffer(): void
     {
         [$api, $target, $policy] = $this->offerPoolFixture();

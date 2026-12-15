@@ -23,6 +23,7 @@ final class MysqlOfferPoolRepository
     // The reversal can carry a later campaign or a different customer reference.
     private const CAMPAIGN = 'IF(cl.reverses_conv_id IS NULL, cl.campaign_id, sale.campaign_id)';
     private const BUYER = 'IF(cl.reverses_conv_id IS NULL, re.customer_id, original.customer_id)';
+    private const VISIT_WINDOW_DAYS = 90;
 
     public function __construct(private readonly Connection $conn)
     {
@@ -151,7 +152,8 @@ final class MysqlOfferPoolRepository
         int $now,
         ?string $source,
         ?array $stats = null,
-        bool $single = false
+        bool $single = false,
+        bool $comparison = false
     ): array {
         $sources = $engine->sources($facts, $source);
         if (!$sources || ($single && count($sources) !== 1)) {
@@ -160,7 +162,7 @@ final class MysqlOfferPoolRepository
         $pools = array_column($policy['pools'], null, 'id');
         $automatic = array_filter($sources, static fn ($key) => $pools[$key]['mode'] !== 'manual');
         if (!$automatic) {
-            return $engine->rank($sources, $facts, [], [], $now);
+            return $engine->rank($sources, $facts, [], [], $now, $comparison);
         }
         $stats ??= $this->sales($userId, $now, $policy['offers']);
         $paths = [];
@@ -179,7 +181,7 @@ final class MysqlOfferPoolRepository
             }
         }
 
-        return $engine->rank($sources, $facts, $stats, $paths, $now);
+        return $engine->rank($sources, $facts, $stats, $paths, $now, $comparison);
     }
 
     public function compare(
@@ -217,8 +219,16 @@ final class MysqlOfferPoolRepository
             foreach (['before', 'after'] as $side) {
                 if (isset($sides[$side])) {
                     [$policy, $engine, $stats] = $sides[$side];
-                    $decisions = $this->rank($userId, $policy, $engine, $facts, $now, null, $stats);
-                    $row[$side] = self::explain($decisions, $facts);
+                    $row[$side] = self::explain($this->rank(
+                        $userId,
+                        $policy,
+                        $engine,
+                        $facts,
+                        $now,
+                        null,
+                        $stats,
+                        comparison: true
+                    ), $facts);
                 } elseif ($side === 'after') {
                     $row[$side] = $row['before'];
                 } else {
@@ -256,7 +266,7 @@ final class MysqlOfferPoolRepository
         foreach ($decisions as $decision) {
             $excludedCount += $decision['excluded_total'];
             foreach ($decision['excluded'] as $excluded) {
-                if (count($sample) >= 8) {
+                if (count($sample) >= OfferPoolEngine::COMPARISON_EXCLUSIONS) {
                     break;
                 }
                 $sample[] = ['pool' => $decision['pool'], 'campaign_id' => $excluded['campaign_id'], 'reason' => $excluded['reason']];
@@ -273,7 +283,13 @@ final class MysqlOfferPoolRepository
             'pool' => $choice['pool'] ?? null, 'reason' => $reason,
             'evidence' => [
                 'owned_signals' => count($facts['owned']), 'blocked_signals' => count($facts['blocked']),
-                'visited_campaigns' => count($facts['interest']), 'paid_campaigns' => count($facts['paid']),
+                'visited_campaigns' => count($facts['interest']) - (int) isset($facts['interest'][0]),
+                'paid_campaigns' => count($facts['paid']),
+                'pool_visit_window_days' => self::VISIT_WINDOW_DAYS,
+                'legacy_selection' => $legacy === null ? null : [
+                    'basis' => $why['basis'] ?? null, 'window_days' => $why['window_days'] ?? null,
+                    'last_engaged_at' => $why['last_engaged_at'] ?? null,
+                ],
                 'matching_pools' => count($decisions), 'buyers' => $why['buyers'] ?? null,
                 'follow_on' => $why['follow_on'] ?? null, 'paid_rows' => $why['paid_rows'] ?? null,
                 'impressions' => $why['shown'] ?? null,
@@ -439,7 +455,7 @@ final class MysqlOfferPoolRepository
                 $customerId,
                 $first,
                 $userId,
-                $now - 90 * 86400,
+                $now - self::VISIT_WINDOW_DAYS * 86400,
                 $now
             ) as $row
         ) {
