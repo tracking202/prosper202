@@ -4,26 +4,22 @@ declare(strict_types=1);
 
 namespace Prosper202\Cron;
 
+use Prosper202\Lock\FileLock;
+use Prosper202\Lock\FileLockFailed;
+
 /**
- * One run at a time of a cron job's work: an flock() on a file in
+ * One run at a time of a cron job's work: a FileLock on a file in
  * 202-cronjobs/, held until the run ends, however it ends. FILE is
  * 202-cronjobs/index.php's, for the whole run; ANALYTICS_DELIVERY_FILE is the
  * analytics delivery's, which index.php's hourly tier and
  * 202-cronjobs/sync-messaging.php both make
- * (MessagingService::deliverPendingExclusive()). It is
- * released when this object goes (at the latest when the request or the
- * process ends, an uncaught error or a fatal one included), and the kernel
- * releases it when the process dies, so nothing removes the file and no age
- * makes the lock stale: a run that
- * takes an hour keeps the next ones out for the hour. The file stays where it
- * is, because a run that removed it while another held it would let a third
- * lock a new file beside it.
+ * (MessagingService::deliverPendingExclusive()). It is released when this
+ * object goes, so a run that takes an hour keeps the next ones out for the
+ * hour; FileLock says what else holds.
  *
  * Every way the cron is run reaches index.php: a signed-in page's ping, a
  * scheduler's curl or `php` line, the Docker cron services, AutoCron. They
- * can be different users (a crontab's `php` as root, the pings as the web
- * server), so the run that makes the file leaves it readable by every user,
- * and a run that may not write it locks it read-only, which flock() allows.
+ * can be different users, which FileLock's file allows.
  */
 final class CronLock
 {
@@ -38,17 +34,13 @@ final class CronLock
      */
     public const ANALYTICS_PAGE_FILE = 'analytics-page.lock';
 
-    /**
-     * @param resource $handle
-     */
-    private function __construct(private $handle)
+    private function __construct(private readonly FileLock $lock)
     {
     }
 
     public function __destruct()
     {
-        flock($this->handle, LOCK_UN);
-        fclose($this->handle);
+        $this->lock->release();
     }
 
     /** @param self::FILE|self::ANALYTICS_DELIVERY_FILE|self::ANALYTICS_PAGE_FILE $file */
@@ -66,19 +58,21 @@ final class CronLock
      */
     public static function take(string $path): ?self
     {
-        $handle = self::open($path);
-        $wouldBlock = 0;
-        // A stream that cannot lock is refused before flock(), which on one
-        // reports $wouldBlock from whatever errno an earlier call left.
-        if (stream_supports_lock($handle) && flock($handle, LOCK_EX | LOCK_NB, $wouldBlock)) {
-            return new self($handle);
+        try {
+            $lock = FileLock::take($path);
+        } catch (FileLockFailed $e) {
+            throw new CronLockFailed(match ($e->step) {
+                FileLockFailed::MAKE => 'the cron job could not make its lock file ' . $path . ', so it ran nothing:'
+                    . ' make ' . dirname($path) . ' writable by the user the web server runs as, or make the file'
+                    . ' there, readable by every user that runs the cron job.',
+                FileLockFailed::OPEN => 'the cron job could not open its lock file ' . $path . ', so it ran nothing:'
+                    . ' make it readable by every user that runs the cron job (chmod 644).',
+                default => 'the cron job could not lock ' . $path . ', so it ran nothing: the filesystem'
+                    . ' it is on may not support locks (flock).',
+            }, 0, $e);
         }
-        fclose($handle);
-        if ($wouldBlock === 1) {
-            return null;
-        }
-        throw new CronLockFailed('the cron job could not lock ' . $path . ', so it ran nothing: the filesystem'
-            . ' it is on may not support locks (flock).');
+
+        return $lock === null ? null : new self($lock);
     }
 
     /**
@@ -101,66 +95,12 @@ final class CronLock
     }
 
     /**
-     * Whether a run holds the lock now, or null when that cannot be read. It
-     * takes a shared lock for an instant: a run starting in that instant finds
-     * the lock held and skips, which the next minute's run makes good.
+     * Whether a run holds the lock now, or null when that cannot be read. A
+     * run starting in the instant it is read finds the lock held and skips,
+     * which the next minute's run makes good.
      */
     public static function isHeld(string $path): ?bool
     {
-        if (!file_exists($path)) {
-            return false;
-        }
-        $handle = @fopen($path, 're');
-        if ($handle === false) {
-            return null;
-        }
-        try {
-            $wouldBlock = 0;
-            if (stream_supports_lock($handle) && flock($handle, LOCK_SH | LOCK_NB, $wouldBlock)) {
-                flock($handle, LOCK_UN);
-
-                return false;
-            }
-
-            return $wouldBlock === 1 ? true : null;
-        } finally {
-            fclose($handle);
-        }
-    }
-
-    /**
-     * 'e' throughout: a process the run starts does not inherit the lock and
-     * hold it past the run.
-     *
-     * @return resource
-     * @throws CronLockFailed
-     */
-    private static function open(string $path)
-    {
-        $handle = @fopen($path, 'xe');
-        if ($handle !== false) {
-            if (!@chmod($path, 0644)) {
-                error_log('Cron job: ' . $path . ' could not be made readable by every user; a run made as another'
-                    . ' user may not be able to lock it: ' . (error_get_last()['message'] ?? 'chmod failed'));
-            }
-
-            return $handle;
-        }
-        $handle = @fopen($path, 'ce');
-        if ($handle !== false) {
-            return $handle;
-        }
-        if (!is_file($path)) {
-            throw new CronLockFailed('the cron job could not make its lock file ' . $path . ', so it ran nothing:'
-                . ' make ' . dirname($path) . ' writable by the user the web server runs as, or make the file'
-                . ' there, readable by every user that runs the cron job.');
-        }
-        $handle = @fopen($path, 're');
-        if ($handle === false) {
-            throw new CronLockFailed('the cron job could not open its lock file ' . $path . ', so it ran nothing:'
-                . ' make it readable by every user that runs the cron job (chmod 644).');
-        }
-
-        return $handle;
+        return FileLock::isHeld($path);
     }
 }
