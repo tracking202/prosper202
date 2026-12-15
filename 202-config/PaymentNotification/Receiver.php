@@ -155,7 +155,7 @@ final class Receiver
                     && in_array($outcome->kind, [OutcomeKind::RECORDED, OutcomeKind::DUPLICATE, OutcomeKind::CONFLICT], true)) {
                     $sale = $outcome;
                     $outcome = (new SettlementCoordinator($this->db, $this->provider))
-                        ->afterSale($sale, $notification->transactionId, $request);
+                        ->afterSale($sale, $notification->transactionId, $request, $verification->accounts());
                 }
                 $outcome = $this->keepRefusedShopifyRefund($outcome);
             }

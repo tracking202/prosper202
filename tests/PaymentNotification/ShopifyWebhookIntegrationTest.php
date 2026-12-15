@@ -586,6 +586,30 @@ final class ShopifyWebhookIntegrationTest extends TestCase
         }
     }
 
+    public function testAFirstSaleCannotSettleARefundCopiedBetweenSharedAccountsBeforeEitherOrder(): void
+    {
+        self::secret(self::OTHER, self::SECRET);
+        $order = self::order();
+        $refundId = '9100999';
+        $transactionId = '77199';
+        $orderId = (string) $order['id'];
+        $store = new RefundSettlementStore(new Connection(self::requireScratch()));
+        foreach ([self::ACCOUNT, self::OTHER] as $account) {
+            // Earlier versions stored both callbacks in every verifying account.
+            $store->register($account, $refundId, $orderId, time(), [
+                ['id' => $transactionId, 'status' => 'pending', 'amount' => '59.00', 'currency' => 'USD'],
+            ]);
+            $store->update($account, $orderId, $transactionId, 'success', '59.00', 'USD', time());
+        }
+        self::assertSame([], self::conversions());
+        self::assertOutcome(OutcomeKind::RECORDED, 200, $this->deliver('orders/paid', $order));
+        self::assertOutcome(OutcomeKind::RECORDED, 200, $this->deliver('orders/paid', self::order(click: self::OTHER_CLICK)));
+        self::assertSame(['59.00000', '59.00000'], array_column(self::conversions(), 'click_payout'));
+        self::assertSame([null, null], array_column(self::conversions(), 'reverses_conv_id'));
+        $review = self::requireScratch()->query("SELECT refused_reason FROM 202_shopify_pending_refunds WHERE refund_id='$refundId'");
+        self::assertCount(2, array_filter(array_column($review->fetch_all(MYSQLI_ASSOC), 'refused_reason')));
+    }
+
     public function testPendingRefundWaitsForSettlementAndRetriesAreIdempotent(): void
     {
         $this->deliver('orders/paid', self::order());

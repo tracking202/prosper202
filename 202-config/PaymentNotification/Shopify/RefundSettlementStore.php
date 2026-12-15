@@ -92,6 +92,28 @@ final class RefundSettlementStore
     }
 
     /**
+     * A legacy refund could have been copied to multiple verifying accounts.
+     * Include closed copies so an old reversal cannot be applied a second time.
+     *
+     * @param list<int> $accounts
+     * @return list<array{user_id:int|string, refund_id:string}>
+     */
+    public function duplicateReceiptsForOrder(array $accounts, string $orderId): array
+    {
+        $accountList = implode(',', array_fill(0, count($accounts), '?'));
+        $stmt = $this->conn->prepareWrite("SELECT user_id, refund_id FROM 202_shopify_pending_refunds
+            WHERE user_id IN ($accountList) AND order_id = ? ORDER BY user_id, refund_id FOR UPDATE");
+        $this->conn->bind($stmt, str_repeat('i', count($accounts)) . 's', [...$accounts, $orderId]);
+
+        $byRefund = [];
+        foreach ($this->conn->fetchAll($stmt) as $receipt) {
+            $byRefund[$receipt['refund_id']][] = $receipt;
+        }
+
+        return array_merge([], ...array_values(array_filter($byRefund, static fn (array $receipts): bool => count($receipts) > 1)));
+    }
+
+    /**
      * A refund whose own rows disagree is answered with `refused` set, so it
      * fails alone and the order's other refunds are still settled.
      *

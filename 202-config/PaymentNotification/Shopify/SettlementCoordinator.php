@@ -19,6 +19,8 @@ use Prosper202\PaymentNotification\Verification;
 /** Reconciles authenticated Shopify refund and terminal transaction events. */
 final class SettlementCoordinator
 {
+    private const AMBIGUOUS = 'The Shopify refund cannot be assigned to one verified account and order click.';
+
     private readonly Connection $conn;
     private readonly RefundSettlementStore $store;
 
@@ -99,11 +101,10 @@ final class SettlementCoordinator
             return $owners[0];
         }
 
-        $reason = 'The Shopify refund cannot be assigned to one verified account and order click.';
         foreach ($receipts as $receipt) {
             // Older versions could register one pending refund in every
             // verifying account. Close those copies without applying money.
-            $this->store->complete((int) $receipt['user_id'], $receipt['refund_id'], time(), $reason);
+            $this->store->complete((int) $receipt['user_id'], $receipt['refund_id'], time(), self::AMBIGUOUS);
         }
         if ($isRefund) {
             // Show ambiguous refunds for manual settlement on accounts where
@@ -111,22 +112,39 @@ final class SettlementCoordinator
             foreach ($owners as $owner) {
                 $this->store->register($owner, $event['id'], $orderId, $event['occurred_at'], $event['transactions']);
                 $this->store->orderOnFile($owner, $orderId);
-                $this->store->complete($owner, $event['id'], time(), $reason);
+                $this->store->complete($owner, $event['id'], time(), self::AMBIGUOUS);
             }
         }
 
-        return new Outcome(OutcomeKind::CONFLICT, $reason . self::BY_HAND);
+        return new Outcome(OutcomeKind::CONFLICT, self::AMBIGUOUS . self::BY_HAND);
     }
 
     /**
      * A sale's answer with what became of the order's pending refunds. The
      * sale has landed, so it keeps its conversion; only a failure a retry can
      * mend changes the status, and Shopify sends the order again.
+     *
+     * @param list<int>|null $verifiedAccounts Accounts that verified the sale callback, when available.
      */
-    public function afterSale(Outcome $sale, string $orderId, InboundRequest $request): Outcome
+    public function afterSale(Outcome $sale, string $orderId, InboundRequest $request, ?array $verifiedAccounts = null): Outcome
     {
-        $this->store->orderOnFile((int) $sale->accountId, $orderId);
-        $settled = $this->reconcile((int) $sale->accountId, $orderId, $request);
+        $account = (int) $sale->accountId;
+        // A held replay has no signed request to revalidate. Restrict the
+        // duplicate check to live accounts sharing the order owner's key.
+        $verifiedAccounts ??= $this->accountsSharingCredentials($account);
+        if (count($verifiedAccounts) > 1) {
+            $this->conn->transaction(function () use ($verifiedAccounts, $orderId): void {
+                $accounts = $this->lockAccounts($verifiedAccounts);
+                if (count($accounts) < 2) {
+                    return;
+                }
+                foreach ($this->store->duplicateReceiptsForOrder($accounts, $orderId) as $receipt) {
+                    $this->store->complete((int) $receipt['user_id'], $receipt['refund_id'], time(), self::AMBIGUOUS);
+                }
+            });
+        }
+        $this->store->orderOnFile($account, $orderId);
+        $settled = $this->reconcile($account, $orderId, $request);
         if ($settled === null) {
             return $sale;
         }
@@ -134,6 +152,21 @@ final class SettlementCoordinator
         $message = $sale->message . ' A pending refund of this order: ' . $settled->message;
 
         return new Outcome($kind, $message, $sale->conversionId, $sale->accountId);
+    }
+
+    /** @return list<int> */
+    private function accountsSharingCredentials(int $account): array
+    {
+        $keys = $this->provider->storedSecrets($this->conn);
+        $accepted = $keys[$account] ?? [];
+        $accounts = [$account];
+        foreach ($keys as $peer => $secrets) {
+            if ($peer !== $account && array_intersect($accepted, $secrets) !== []) {
+                $accounts[] = $peer;
+            }
+        }
+
+        return $accounts;
     }
 
     /**

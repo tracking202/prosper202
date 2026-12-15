@@ -1290,9 +1290,10 @@ final class ClickBankInsIntegrationTest extends TestCase
         $deleted = $this->post(['receipt' => 'DELETED1'] + $chargeback, self::FIRST_KEY);
         self::assertOutcome(OutcomeKind::NO_CLICK, 200, $deleted);
 
-        $this->post(['receipt' => 'POSTBK01'], self::FIRST_KEY);
-        self::q("UPDATE 202_conversion_logs SET source = 'postback' WHERE transaction_id = 'POSTBK01' AND click_id = "
-            . self::CLICK);
+        self::assertTrue(p202RecordLegacyConversion(self::requireScratch(), self::CLICK, 2, MatchMethod::CLICK_ID, [
+            'user_id' => self::FIRST, 'source' => 'postback', 'transaction_id' => 'POSTBK01',
+            'use_pixel_payout' => true, 'payout' => '37.62',
+        ])['recorded']);
         $postback = $this->post(['receipt' => 'POSTBK01'] + $chargeback, self::FIRST_KEY);
         self::assertOutcome(OutcomeKind::NO_CLICK, 200, $postback);
 
