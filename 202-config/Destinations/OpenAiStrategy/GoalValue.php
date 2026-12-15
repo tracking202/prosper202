@@ -65,6 +65,7 @@ final class GoalValue
         $settings = $destination['settings'];
         $currency = RowCurrency::knownOf($this->conn, $userId);
         $strategy['value'] = 'profit';
+        $scope = is_array($settings['campaign_ids'] ?? null) ? array_values(array_filter($settings['campaign_ids'], 'is_int')) : [];
         $hold = (int) $strategy['hold_days'];
         $recent = $this->judged($destination, $strategy, $now - self::DAYS * 86400, $now - $hold * 86400);
         $mature = $this->judged($destination, $strategy, $now - (self::DAYS + self::FOLLOW) * 86400, $now - self::FOLLOW * 86400);
@@ -80,8 +81,8 @@ final class GoalValue
             $isSale = $type === 'order_created' || $withMoney * 2 >= count($sample);
             $seed = crc32($destination['destination_id'] . ':' . $type);
             $out[] = $isSale
-                ? $this->sale($userId, $type, $events, $mature[$type] ?? [], $currency, $seed, $strategy)
-                : $this->step($userId, $type, $mature[$type] ?? [], $currency, $seed, $strategy);
+                ? $this->sale($userId, $type, $events, $mature[$type] ?? [], $currency, $seed, $strategy, $scope)
+                : $this->step($userId, $type, $mature[$type] ?? [], $currency, $seed, $strategy, $scope);
         }
 
         return $out;
@@ -130,9 +131,10 @@ final class GoalValue
      * @param list<array<string, mixed>> $events goal sales whose wait is over
      * @param list<array<string, mixed>> $mature goal sales old enough to follow for FOLLOW days
      * @param array<string, mixed> $strategy
+     * @param list<int> $scope
      * @return array<string, mixed>
      */
-    private function sale(int $userId, string $type, array $events, array $mature, string $currency, int $seed, array $strategy): array
+    private function sale(int $userId, string $type, array $events, array $mature, string $currency, int $seed, array $strategy, array $scope): array
     {
         $answer = self::blank($type, 'sale');
         [$groups, $answer['other_currency'], $noMargin] = $this->profits($events, $currency, static fn (array $e): array => []);
@@ -144,7 +146,7 @@ final class GoalValue
         $answer = self::priced($answer, $groups, $seed);
         // Repeat purchases within FOLLOW days, for those old enough to have had them: shown, not used for the target.
         if (count($mature) >= self::MIN_EVENTS) {
-            [$withRepeats, , $missing] = $this->profits($mature, $currency, fn (array $e): array => $this->later($userId, $e, $currency));
+            [$withRepeats, , $missing] = $this->profits($mature, $currency, fn (array $e): array => $this->later($userId, $e, $currency, $strategy, $scope));
             if ($missing === 0 && array_sum(array_map('count', $withRepeats)) >= self::MIN_EVENTS) {
                 $r = Ranges::mean($withRepeats, $seed + 1);
                 $answer['with_repeats'] = ['days' => self::FOLLOW, 'events' => $r['events'], 'mean' => self::money($r['mean']), 'low' => self::money($r['low']), 'high' => self::money($r['high'])];
@@ -159,9 +161,10 @@ final class GoalValue
     /**
      * @param list<array<string, mixed>> $steps goal steps old enough to follow for FOLLOW days
      * @param array<string, mixed> $strategy
+     * @param list<int> $scope
      * @return array<string, mixed>
      */
-    private function step(int $userId, string $type, array $steps, string $currency, int $seed, array $strategy): array
+    private function step(int $userId, string $type, array $steps, string $currency, int $seed, array $strategy, array $scope): array
     {
         $answer = self::blank($type, 'step');
         $known = [];
@@ -177,7 +180,7 @@ final class GoalValue
         $noMargin = 0;
         foreach ($known as $s) {
             $value = 0.0;
-            $sales = $this->later($userId, $s, $currency);
+            $sales = $this->later($userId, $s, $currency, $strategy, $scope);
             foreach ($sales as $sale) {
                 if ($sale === null) {
                     $noMargin++;
@@ -248,12 +251,15 @@ final class GoalValue
     /**
      * The profit of each paid sale the event's customer made in the account
      * currency within FOLLOW days after it (refunds recorded now taken off),
-     * null for one whose campaign has no margin known.
+     * null for one whose campaign has no margin known. The destination's own
+     * margin prices a sale of a campaign it sends ($scope, empty for all).
      *
      * @param array<string, mixed> $event
+     * @param array<string, mixed> $strategy
+     * @param list<int> $scope
      * @return list<?float>
      */
-    private function later(int $userId, array $event, string $currency): array
+    private function later(int $userId, array $event, string $currency, array $strategy, array $scope): array
     {
         if ($event['customer'] <= 0) {
             return [];
@@ -283,7 +289,8 @@ final class GoalValue
             if ($net === null) {
                 continue;
             }
-            [$margin] = $this->qualifier->margin($userId, (int) $sale['campaign_id'], []);
+            $campaignId = (int) $sale['campaign_id'];
+            [$margin] = $this->qualifier->margin($userId, $campaignId, $scope === [] || in_array($campaignId, $scope, true) ? $strategy : []);
             $out[] = $margin === null ? null : $net * $margin / 100 / self::UNIT;
         }
 
