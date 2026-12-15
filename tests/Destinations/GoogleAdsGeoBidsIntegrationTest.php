@@ -464,6 +464,133 @@ final class GoogleAdsGeoBidsIntegrationTest extends TestCase
         self::assertSame(0, (int) self::$db->query('SELECT COUNT(*) FROM 202_google_ads_geo_receipts')->fetch_row()[0]);
     }
 
+    public function testPostalCoverageRemainsUncertainWhenCountyPathsArePresent(): void
+    {
+        $this->seedOaklandReport();
+        $id = $this->destination();
+        $body = ['campaign_id' => FakeGoogleAds::CAMPAIGN, 'report' => ['level' => 'city', 'target' => '36'] + $this->report()];
+        $oakland = 'Oakland, California, United States';
+        $austin = 'Austin, Texas, United States';
+        $this->google->criteria['2840']['modifier'] = 1.1;
+        $open = $this->api()->googleAdsGeoBids($id, $body, true)['data'];
+        self::assertSame('add_bid', array_column($open['changes'], 'action', 'location')[$oakland]);
+        self::assertSame('exclude', array_column($open['changes'], 'action', 'location')[$austin]);
+        $this->google->mutates = [];
+        $this->google->places['900001'] = ['name' => '94607', 'canonical' => '94607,California,United States',
+            'country' => 'US', 'type' => 'Postal Code', 'status' => 'ENABLED'];
+        $this->google->places['900002'] = ['name' => '78701', 'canonical' => '78701,Texas,United States',
+            'country' => 'US', 'type' => 'Postal Code', 'status' => 'ENABLED'];
+        $this->google->places['900003'] = ['name' => 'Alameda County', 'canonical' => 'Alameda County,California,United States',
+            'country' => 'US', 'type' => 'County', 'status' => 'ENABLED'];
+        $this->google->places['900004'] = ['name' => 'Travis County', 'canonical' => 'Travis County,Texas,United States',
+            'country' => 'US', 'type' => 'County', 'status' => 'ENABLED'];
+        $this->google->criteria['900001'] = ['id' => '51', 'negative' => false, 'modifier' => 1.8];
+        $this->google->criteria['900002'] = ['id' => '52', 'negative' => false, 'modifier' => 1.3];
+        foreach ([false, true] as $county) {
+            if ($county) {
+                $this->google->places['900001']['canonical'] = '94607,Alameda County,California,United States';
+                $this->google->places['900002']['canonical'] = '78701,Travis County,Texas,United States';
+            }
+            $preview = $this->api()->googleAdsGeoBids($id, $body, true)['data'];
+            self::assertSame([], $preview['changes']);
+            $why = array_column($preview['left_alone'], 'why', 'location');
+            self::assertSame('ambiguous_basis', $why[$oakland]);
+            self::assertSame('targeted', $why[$austin]);
+            $this->api()->googleAdsGeoBids($id, $body + ['plan' => $preview['plan']], false);
+        }
+        self::assertSame([], $this->google->mutates, 'neither validation nor apply received uncertain locations');
+        self::assertSame(0, (int) self::$db->query('SELECT COUNT(*) FROM 202_google_ads_geo_receipts')->fetch_row()[0]);
+
+        // A county witness does not replace a missing witness for its state.
+        $this->google->places = array_diff_key($this->google->places, [21137 => true]);
+        try {
+            $this->api()->googleAdsGeoBids($id, $body, true);
+            self::fail('the county path was accepted without its state');
+        } catch (UpstreamUnavailableException $e) {
+            self::assertSame('unreadable_answer', $e->getDetails()['reason']);
+        }
+        self::assertSame([], $this->google->mutates);
+    }
+
+    public function testProposedLocationsMustHaveVerifiedAncestryBeforeValidationOrApply(): void
+    {
+        $this->seedOaklandReport();
+        $id = $this->destination();
+        $body = ['campaign_id' => FakeGoogleAds::CAMPAIGN, 'report' => ['level' => 'city', 'target' => '36'] + $this->report()];
+        $initial = $this->api()->googleAdsGeoBids($id, $body, true)['data'];
+        self::assertSame(['add_bid', 'exclude'], array_column($initial['changes'], 'action'));
+        $this->google->mutates = [];
+        $catalog = $this->google->places;
+        $this->google->places = array_diff_key($catalog, [21137 => true, 21176 => true]);
+
+        $incomplete = $this->api()->googleAdsGeoBids($id, $body + ['plan' => $initial['plan']], true)['data'];
+        self::assertSame([], $incomplete['changes']);
+        self::assertFalse($incomplete['plan_matches']);
+        $why = array_column($incomplete['left_alone'], 'reason', 'location');
+        self::assertStringContainsString('did not establish this location', $why['Oakland, California, United States']);
+        self::assertStringContainsString('did not establish this location', $why['Austin, Texas, United States']);
+        try {
+            $this->api()->googleAdsGeoBids($id, $body + ['plan' => $initial['plan']], false);
+            self::fail('a stale approval was applied after ancestry disappeared');
+        } catch (ConflictException $e) {
+            self::assertSame(['previewed' => $initial['plan']], $e->getDetails());
+        }
+        self::assertSame([], $this->google->mutates);
+        self::assertSame(0, (int) self::$db->query('SELECT COUNT(*) FROM 202_google_ads_geo_receipts')->fetch_row()[0]);
+
+        $this->google->places = $catalog;
+        $fresh = $this->api()->googleAdsGeoBids($id, $body, true)['data'];
+        $applied = $this->api()->googleAdsGeoBids($id, $body + ['plan' => $fresh['plan']], false)['data'];
+        self::assertSame($initial['changes'], $applied['applied']);
+        self::assertCount(1, $this->google->writes());
+    }
+
+    public function testDoesNotWriteASeparateExclusionUnderAnExcludedState(): void
+    {
+        $this->seedOaklandReport();
+        $id = $this->destination();
+        $body = ['campaign_id' => FakeGoogleAds::CAMPAIGN, 'report' => ['level' => 'city', 'target' => '36'] + $this->report()];
+        $this->google->criteria['21176'] = ['id' => '52', 'negative' => true, 'modifier' => null];
+        $preview = $this->api()->googleAdsGeoBids($id, $body, true)['data'];
+        $why = array_column($preview['left_alone'], 'reason', 'location');
+        self::assertStringContainsString('A separate exclusion would persist', $why['Austin, Texas, United States'] ?? '');
+        $applied = $this->api()->googleAdsGeoBids($id, $body + ['plan' => $preview['plan']], false)['data'];
+        self::assertSame(['1022762'], array_column(array_column($applied['applied'], 'google_location'), 'id'));
+        $receipts = self::$db->query('SELECT DISTINCT geo_id FROM 202_google_ads_geo_receipts')->fetch_all(MYSQLI_ASSOC);
+        self::assertSame(['1022762'], array_column($receipts, 'geo_id'));
+        foreach ($this->google->mutates as $mutation) {
+            self::assertStringNotContainsString('geoTargetConstants/1026339', json_encode($mutation, JSON_THROW_ON_ERROR));
+        }
+    }
+
+    public function testAnApprovalCannotMoveToAnAliasButReceiptsRemainShared(): void
+    {
+        $id = $this->destination();
+        $alias = $this->destination();
+        $body = ['campaign_id' => FakeGoogleAds::CAMPAIGN, 'report' => $this->report()];
+        $preview = $this->api()->googleAdsGeoBids($id, $body, true)['data'];
+        $store = new DestinationStore(new Connection(self::$db));
+        $store->update(1, $id, ['enabled' => false], time());
+        $other = $this->api()->googleAdsGeoBids($alias, $body + ['plan' => $preview['plan']], true)['data'];
+        self::assertSame($preview['changes'], $other['changes']);
+        self::assertFalse($other['plan_matches']);
+        try {
+            $this->api()->googleAdsGeoBids($alias, $body + ['plan' => $preview['plan']], false);
+            self::fail("the disabled destination's approval was accepted through an alias");
+        } catch (ConflictException $e) {
+            self::assertSame(['previewed' => $preview['plan']], $e->getDetails());
+        }
+        self::assertSame([], $this->google->writes());
+        self::assertSame(0, (int) self::$db->query('SELECT COUNT(*) FROM 202_google_ads_geo_receipts')->fetch_row()[0]);
+
+        $this->api()->googleAdsGeoBids($alias, $body + ['plan' => $other['plan']], false);
+        $store->update(1, $id, ['enabled' => true], time());
+        $shared = $this->api()->googleAdsGeoBids($id, $body, true)['data'];
+        self::assertSame([], $shared['changes']);
+        self::assertContains('already_applied', array_column($shared['left_alone'], 'why'));
+        self::assertCount(1, $this->google->writes());
+    }
+
     public function testAnotherSessionCannotClaimTheCampaignWhileWriting(): void
     {
         $id = $this->destination();
@@ -563,6 +690,13 @@ final class GoogleAdsGeoBidsIntegrationTest extends TestCase
         self::assertSame([], $held['changes']);
         self::assertContains('pending_verification', array_column($held['left_alone'], 'why'));
         self::assertTrue($held['verification_pending']);
+        $alias = $this->destination();
+        try {
+            $this->api()->googleAdsGeoBids($alias, $body + ['plan' => $preview['plan']], false);
+            self::fail('an older alias approval hid the pending-verification hold');
+        } catch (ConflictException $e) {
+            self::assertSame('pending_verification', $e->getDetails()['reason']);
+        }
         try {
             $this->api()->googleAdsGeoBids($id, $body + ['plan' => $held['plan']], false);
             self::fail('a pending campaign appeared eligible for apply');

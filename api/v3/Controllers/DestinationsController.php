@@ -468,7 +468,7 @@ final class DestinationsController
 
                 $key = InstallTokenKey::load($this->db) ?? throw new \RuntimeException('The installation approval key is unavailable.');
                 $approval = json_encode([
-                    $this->userId, $planned['plan'], $reportEvidence, $geo['model']['metric'] ?? null, $geo['model']['target'] ?? null, $sourceScope,
+                    $this->userId, $id, $planned['plan'], $reportEvidence, $geo['model']['metric'] ?? null, $geo['model']['target'] ?? null, $sourceScope,
                 ], JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION);
                 $freshPlan = substr(hash_hmac('sha256', "google-ads-geo-approval\0" . $approval, $key), 0, 16);
                 $answer = [
@@ -495,15 +495,15 @@ final class DestinationsController
                         'google_check' => $bids->check($destination['credentials'], $customerId, $loginCustomerId, $planned['operations']),
                     ];
                 }
-                if ($plan === null || !hash_equals($freshPlan, $plan)) {
-                    throw new ConflictException('The changes are no longer the ones previewed: the campaign, its locations or the report moved since. Nothing was changed; preview again.', [
-                        'previewed' => $plan,
-                    ]);
-                }
-
                 if ($planned['verification_pending']) {
                     throw new ConflictException('Google Ads has not confirmed an earlier write in this campaign. Preview again to check it before sending more changes.', [
                         'reason' => 'pending_verification',
+                    ]);
+                }
+
+                if ($plan === null || !hash_equals($freshPlan, $plan)) {
+                    throw new ConflictException('The changes are no longer the ones previewed: the campaign, its locations or the report moved since. Nothing was changed; preview again.', [
+                        'previewed' => $plan,
                     ]);
                 }
 

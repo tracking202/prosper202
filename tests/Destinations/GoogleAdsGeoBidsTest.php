@@ -428,9 +428,11 @@ final class GoogleAdsGeoBidsTest extends TestCase
         $this->g->places['9061234']['name'] = 'Illinois';
         $this->g->places['9061234']['canonical'] = 'Illinois,United States';
         $plan = $this->plan('city', [$row]);
-        self::assertSame(['Springfield, Illinois, US' => 'outside'], self::why($plan));
+        self::assertSame(['Springfield, Illinois, US' => 'ambiguous_basis'], self::why($plan));
         self::assertSame([], $plan['operations']);
 
+        $this->g->places['9061234']['name'] = 'Springfield';
+        $this->g->places['9061234']['canonical'] = 'Springfield,Illinois,United States';
         $this->g->criteria = ['21147' => ['id' => '8', 'negative' => false, 'modifier' => 1.1]];
         $plan = $this->plan('city', [$row]);
         self::assertSame('add_bid', $plan['changes'][0]['action']);

@@ -892,13 +892,16 @@ applies them from Geo Confidence.
   value 1.00. Ambiguous starting bids and results outside Google's range
   of 0.10 to 10.00 are left alone. One judged `exclude` is excluded from
   the campaign. `keep` and `early` are left alone. Prosper202 matches
-  locations by name and country and gives a reason when it cannot match exactly.
+  locations by name and country. It verifies the hierarchy for both current
+  criteria and proposed changes, and explains when a location cannot be placed.
 - **What is never done.** Where the campaign shows is never widened: a bid is
   set only on a location the campaign targets or one inside a verified
   broader target (a state of a targeted country) and not inside a location it excludes, and an
   exclusion is never added for a location the campaign targets or one that
   holds, or could hold, a target (a targeted postal code names no city, so a
-  city in its state is left alone). A campaign that also targets a radius or
+  city in its state is left alone even if the postal path names a county).
+  A separate child exclusion is also skipped when a verified parent already
+  excludes it. A campaign that also targets a radius or
   a location group takes no exclusions. A campaign that targets every
   location takes exclusions but no new bids. Smart Bidding campaigns (target
   CPA or ROAS, maximise conversions or conversion value), and any whose bid
@@ -909,7 +912,8 @@ applies them from Geo Confidence.
   It lists `changes` (each with the effective bid before and after), `left_alone` with
   the reasons, `warnings`, Google's own check of the changes (`google_check`:
   `accepted` true, false with Google's message, or null when Google could
-  not be asked), and a `plan`. Applying sends the plan back. If a starting
+  not be asked), and a `plan`. Apply with the selected destination and the
+  same plan. If a starting
   bid, proposed change or campaign name or status differs from the preview, the answer
   is a `409` and nothing is written. Run another preview to obtain a new plan.
   A fixed `time_from` and `time_to` keep the report window from moving.

@@ -47,6 +47,8 @@ use Prosper202\AdPlatforms\AdPlatformUnavailable;
  * @phpstan-import-type EvidenceSet from GoogleAdsGeoReceipts
  * @phpstan-type Judged array{location: string, name: string, country_code: ?string, region_name: ?string, class: string, bid_adjustment: float, ambiguous?: bool, evidence?: string, observations?: list<string>}
  * @phpstan-type Place Found
+ * @phpstan-type Coverage array{ancestors: list<Found>, region: ?Found}
+ * @phpstan-type ParentIndex array<string, array<string, array<string, Found>>>
  * @phpstan-type Found array{resource: string, id: string, name: string, canonical: string, country_code: string, type: string}
  * @phpstan-type Change array{location: string, class: string, action: string, google_location: array{id: string, name: string}, from: ?float, to: ?float, via: ?string}
  * @phpstan-type LeftAlone array{location: string, class: string, reason: string, why: string}
@@ -192,7 +194,12 @@ final class GoogleAdsGeoBids
             . ($level === 'country' ? '' : trim($row['name']));
         $wanted = array_fill_keys(array_map($key, $acting), true);
         $relevant = array_filter($rows, static fn (array $row): bool => isset($wanted[$key($row)]));
-        $places = $this->places($credentials, $customerId, $loginCustomerId, $level, $relevant, $token, $targets['descriptions']);
+        $descriptions = $targets['descriptions'];
+        $places = $this->places($credentials, $customerId, $loginCustomerId, $level, $relevant, $token, $descriptions);
+        $resolved = array_filter($places, static fn (array $place): bool => !isset($place['why']));
+        $parents = $this->campaignParents($credentials, $customerId, $loginCustomerId, $token, $resolved, $descriptions, $targets['parents']);
+        $coverage = $targets['coverage'];
+        $proposedScope = [];
         $evidenceByPlace = [];
         $actionsByPlace = [];
         $adjustmentsByPlace = [];
@@ -200,6 +207,15 @@ final class GoogleAdsGeoBids
             if (isset($place['why'])) {
                 continue;
             }
+            $resource = $place['resource'];
+            $verified = $coverage[$resource] ?? self::coverage($place, $parents);
+            if ($verified === null) {
+                $places[$index] = ['why' => 'ambiguous_basis',
+                    'reason' => 'Google Ads did not establish this location’s ancestry. No change can be made until its broader locations can be verified.'];
+                continue;
+            }
+            $coverage[$resource] = $verified;
+            $proposedScope[$resource] = self::coverageIdentity($verified);
             foreach ($rows[$index]['observations'] ?? [$rows[$index]['evidence'] ?? ''] as $observed) {
                 $evidenceByPlace[$place['id']][$observed] = true;
             }
@@ -270,11 +286,19 @@ final class GoogleAdsGeoBids
                         'signature' => $signature];
                 }
             };
+            if ($own !== null && $own['negative']) {
+                $alone($exclude ? 'unchanged' : 'excluded', $exclude
+                    ? 'It is already excluded from the campaign.'
+                    : 'The campaign excludes it, so it has no bid to change.');
+                continue;
+            }
+            $excludedBy = self::container($targets['negative'], $place, $level, $coverage);
+            if ($excludedBy !== null) {
+                $alone($exclude ? 'unchanged' : 'excluded', 'It lies inside ' . $excludedBy['place']['canonical'] . ', which the campaign excludes'
+                    . ($exclude ? '. A separate exclusion would persist after that broader exclusion was removed.' : ', so it has no bid to change.'));
+                continue;
+            }
             if ($exclude) {
-                if ($own !== null && $own['negative']) {
-                    $alone('unchanged', 'It is already excluded from the campaign.');
-                    continue;
-                }
                 if ($own !== null) {
                     $alone('targeted', 'The campaign targets it by name, so excluding it would stop the campaign there: remove it from the campaign\'s locations in Google Ads if that is what you want.');
                     continue;
@@ -289,12 +313,16 @@ final class GoogleAdsGeoBids
                     $alone('targeted', 'The campaign targets ' . $inside[0]['place']['canonical'] . ' inside it, so excluding it would stop the campaign there.');
                     continue;
                 }
-                $unplaced = self::unplaceable($targets['positive'], $place, $level);
+                $unplaced = self::unplaceable($targets['positive'], $place, $level, $coverage);
                 if ($unplaced !== null) {
                     $alone('targeted', 'The campaign targets ' . $unplaced['place']['canonical'] . ', which Google\'s location names do not place inside or outside it, so excluding it could stop the campaign there.');
                     continue;
                 }
-                if ($targets['positive'] !== [] && self::container($targets['positive'], $place, $level) === null) {
+                if (self::unplaceable($targets['negative'], $place, $level, $coverage) !== null) {
+                    $alone('ambiguous_basis', 'Google Ads did not establish whether an existing exclusion already covers this location.');
+                    continue;
+                }
+                if ($targets['positive'] !== [] && self::container($targets['positive'], $place, $level, $coverage) === null) {
                     $alone('outside', 'The campaign has no verified broader target that covers this location.');
                     continue;
                 }
@@ -304,16 +332,7 @@ final class GoogleAdsGeoBids
                 $claim(null, null);
                 continue;
             }
-            if ($own !== null && $own['negative']) {
-                $alone('excluded', 'The campaign excludes it, so it has no bid to change.');
-                continue;
-            }
-            $excludedBy = array_values(array_filter($targets['negative'], static fn (array $t): bool => self::within($t['place'], $place)));
-            if ($excludedBy !== []) {
-                $alone('excluded', 'It lies inside ' . $excludedBy[0]['place']['canonical'] . ', which the campaign excludes, so it has no bid to change.');
-                continue;
-            }
-            if (self::unplaceable($targets['negative'], $place, $level) !== null || $targets['other_negative']) {
+            if (self::unplaceable($targets['negative'], $place, $level, $coverage) !== null || $targets['other_negative']) {
                 $alone('ambiguous_basis', 'A campaign exclusion cannot be placed against this location, so one effective starting bid cannot be verified.');
                 continue;
             }
@@ -323,7 +342,7 @@ final class GoogleAdsGeoBids
                 $alone('ambiguous_basis', 'A different Google Ads location has the same name and geography path. It does not establish a broader target for this location.');
                 continue;
             }
-            $container = self::container($targets['positive'], $place, $level);
+            $container = self::container($targets['positive'], $place, $level, $coverage);
             if ($own === null && $container === null) {
                 $alone('outside', $targets['positive'] === []
                     ? 'The campaign targets every location, so adding this one with a bid would narrow the campaign to it. Add the countries you show in to the campaign in Google Ads first.'
@@ -331,19 +350,23 @@ final class GoogleAdsGeoBids
                 continue;
             }
 
-            $overlap = self::unplaceable($bidTargets, $place, $level);
+            $overlap = self::unplaceable($targets['positive'], $place, $level, $coverage);
+            if ($overlap !== null) {
+                $alone('ambiguous_basis', 'Google Ads did not establish whether ' . $overlap['place']['canonical'] . ' overlaps this location, so one effective starting bid cannot be verified.');
+                continue;
+            }
             $inside = array_filter($bidTargets, static fn (array $target): bool => $target['place']['resource'] !== $place['resource']
                 && self::within($place, $target['place']));
             $ancestors = array_values(array_filter($bidTargets, static fn (array $target): bool => $target['place']['resource'] !== $place['resource']
                 && self::within($target['place'], $place)));
-            $unknownAncestor = array_filter($ancestors, static fn (array $target): bool => !self::isBroaderTarget($target, $place, $level));
-            $inherited = self::container($ancestors, $place, $level);
+            $unknownAncestor = array_filter($ancestors, static fn (array $target): bool => !self::isBroaderTarget($target, $place, $level, $coverage[$place['resource']]));
+            $inherited = self::container($ancestors, $place, $level, $coverage);
             $competing = $own === null || $own['modifier'] === null
                 ? array_filter($ancestors, static fn (array $target): bool => $inherited !== null
                     && $inherited['place']['resource'] !== $target['place']['resource']
                     && (!self::within($target['place'], $inherited['place']) || self::within($inherited['place'], $target['place'])))
                 : [];
-            if ($targets['other'] !== [] || $overlap !== null || $inside !== [] || $unknownAncestor !== [] || $competing !== []) {
+            if ($targets['other'] !== [] || $inside !== [] || $unknownAncestor !== [] || $competing !== []) {
                 $alone('ambiguous_basis', 'Overlapping location targets, a radius or a location group prevent verifying one effective starting bid for this location.');
                 continue;
             }
@@ -379,6 +402,8 @@ final class GoogleAdsGeoBids
                 : 'Google Ads did not say how the campaign is bid') . ', so no bid adjustment is written; only exclusions are.';
         }
 
+        ksort($proposedScope, SORT_STRING);
+
         return [
             'campaign' => $campaign,
             'changes' => $changes,
@@ -389,7 +414,7 @@ final class GoogleAdsGeoBids
             'confirmed' => $confirmed,
             'verification_pending' => $pending,
             'plan' => self::fingerprint($customerId, [$campaignId, $campaign['name'], $campaign['status'], $campaign['channel'], $campaign['bidding_strategy_type']],
-                $operations, $changes, $claims, $startingCriteria, $targets['scope']),
+                $operations, $changes, $claims, $startingCriteria, $targets['scope'], $proposedScope),
         ];
     }
 
@@ -506,12 +531,13 @@ final class GoogleAdsGeoBids
      * @param list<Change> $changes
      * @param list<Claim> $claims
      * @param list<list<string|float|null>> $startingCriteria
+     * @param array<string, list<array{string, string}>> $proposedScope
      */
-    private static function fingerprint(string $customerId, array $campaignState, array $operations, array $changes, array $claims, array $startingCriteria, string $scope): string
+    private static function fingerprint(string $customerId, array $campaignState, array $operations, array $changes, array $claims, array $startingCriteria, string $scope, array $proposedScope): string
     {
         $flags = JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION;
         $preview = hash_init('sha256');
-        hash_update($preview, json_encode([$customerId, $campaignState, $operations, $changes, $startingCriteria, $scope], $flags));
+        hash_update($preview, json_encode([$customerId, $campaignState, $operations, $changes, $startingCriteria, $scope, $proposedScope], $flags));
         foreach ($claims as $claim) {
             hash_update($preview, json_encode($claim, $flags));
         }
@@ -568,13 +594,14 @@ final class GoogleAdsGeoBids
      *
      * @param list<array{place: Place, modifier: ?float, type: string}> $positive
      * @param Place $place
+     * @param array<string, Coverage> $coverage
      * @return array{place: Place, modifier: ?float, type: string}|null
      */
-    private static function container(array $positive, array $place, string $level): ?array
+    private static function container(array $positive, array $place, string $level, array $coverage): ?array
     {
         $best = null;
         foreach ($positive as $target) {
-            if (self::isBroaderTarget($target, $place, $level)
+            if (self::isBroaderTarget($target, $place, $level, $coverage[$place['resource']])
                 && ($best === null || count(self::parts($target['place']['canonical'])) > count(self::parts($best['place']['canonical'])))) {
                 $best = $target;
             }
@@ -584,57 +611,61 @@ final class GoogleAdsGeoBids
     }
 
     /**
-     * Canonical names can be shared by different Google locations. A target
-     * proves reach only when its type and strictly shorter path both place
-     * the proposed location inside it.
+     * A broader reach is proved by the exact identity of an independently
+     * read ancestor at a broader level supported by the planner.
      *
      * @param array{place: Place, type: string} $target
      * @param Place $place
+     * @param Coverage $coverage
      */
-    private static function isBroaderTarget(array $target, array $place, string $level): bool
+    private static function isBroaderTarget(array $target, array $place, string $level, array $coverage): bool
     {
         return $target['place']['resource'] !== $place['resource']
             && (self::TYPE_RANK[$target['type']] ?? PHP_INT_MAX) < self::LEVEL_RANK[$level]
-            && count(self::parts($target['place']['canonical'])) < count(self::parts($place['canonical']))
-            && self::within($target['place'], $place);
+            && in_array($target['place']['resource'], array_column($coverage['ancestors'], 'resource'), true);
     }
 
     /**
-     * A targeted location that could lie inside $place although its name
-     * does not say so (a postal code names no city, a county is not named
-     * by the city that holds it), so an exclusion of $place could cut it.
-     * A target of a level no narrower than $place's cannot lie inside it,
-     * nor can one whose name places it under a different parent.
+     * Find a target that could overlap the location despite not having a
+     * known ancestor/child relationship. A county label and a city label
+     * do not establish different areas, even with a complete path.
      *
-     * @param list<array{place: Place, modifier: ?float, type: string}> $positive
+     * @param list<array{place: Place, modifier: ?float, type: string}> $targets
      * @param Place $place
+     * @param array<string, Coverage> $coverage
      * @return array{place: Place, modifier: ?float, type: string}|null
      */
-    private static function unplaceable(array $positive, array $place, string $level): ?array
+    private static function unplaceable(array $targets, array $place, string $level, array $coverage): ?array
     {
-        $rank = self::LEVEL_RANK[$level];
-        // A target inside $place names, above itself, the chain $place's own name gives, as far as its name goes.
-        $chain = array_reverse(self::parts($place['canonical']));
-        foreach ($positive as $target) {
+        $proposed = $coverage[$place['resource']];
+        foreach ($targets as $target) {
             $existing = $target['place'];
-            if ($existing['country_code'] !== $place['country_code'] || self::within($existing, $place) || self::within($place, $existing)) {
+            if ($existing['resource'] === $place['resource'] || $existing['country_code'] !== $place['country_code']
+                || self::isBroaderTarget($target, $place, $level, $proposed)) {
                 continue;
             }
-            $path = self::parts($existing['canonical']);
-            $targetRank = self::TYPE_RANK[$target['type']] ?? PHP_INT_MAX;
-            // A country-level city path may be legitimate, but it does not prove a regional mismatch.
-            if (($targetRank === 3 && count($path) === 2 && ($rank === 1 || ($rank === 3 && $path[0] === $place['name'])))
-                || ($rank === 3 && count($chain) === 2 && ($targetRank === 1 || ($targetRank === 3 && $path[0] === $place['name'])))) {
-                return $target;
-            }
-            if ($targetRank <= $rank) {
+            $scope = $coverage[$existing['resource']];
+            if (in_array($place['resource'], array_column($scope['ancestors'], 'resource'), true)) {
                 continue;
             }
-            $theirs = array_reverse(array_slice($path, 1));
-            $n = min(count($chain), count($theirs));
-            if (array_slice($chain, 0, $n) === array_slice($theirs, 0, $n)) {
-                return $target;
+            $ours = $proposed['region'];
+            $theirs = $scope['region'];
+            if ($ours !== null && $theirs !== null && $ours['type'] === $theirs['type']) {
+                if ($ours['resource'] !== $theirs['resource'] && !self::within($ours, $theirs)) {
+                    continue;
+                }
+                // Cities sharing the same verified regional parent can be
+                // distinguished by name. This says nothing about counties,
+                // postal codes or any other kind of target in that region.
+                if ($place['type'] === 'City' && $existing['type'] === 'City'
+                    && ($proposed['ancestors'][0]['resource'] ?? null) === $ours['resource']
+                    && ($scope['ancestors'][0]['resource'] ?? null) === $ours['resource']
+                    && trim($place['name']) !== trim($existing['name'])) {
+                    continue;
+                }
             }
+
+            return $target;
         }
 
         return null;
@@ -654,7 +685,7 @@ final class GoogleAdsGeoBids
      * @param array<string, Found> $descriptions
      * @return array<int, Place|Unplaced>
      */
-    private function places(array $credentials, string $customerId, ?string $loginCustomerId, string $level, array $rows, string $token, array $descriptions): array
+    private function places(array $credentials, string $customerId, ?string $loginCustomerId, string $level, array $rows, string $token, array &$descriptions): array
     {
         $out = [];
         $wanted = [];
@@ -828,7 +859,7 @@ final class GoogleAdsGeoBids
      *
      * `other` lists the types of targeted radii and location groups.
      *
-     * @return array{scope: string, other_negative: bool, by_resource: array<string, array{resource: string, negative: bool, modifier: ?float, signature: string}>, descriptions: array<string, Found>, positive: list<array{place: Place, modifier: ?float, type: string}>, negative: list<array{place: Place, modifier: ?float, type: string}>, other: list<string>}
+     * @return array{scope: string, parents: ParentIndex, coverage: array<string, Coverage>, other_negative: bool, by_resource: array<string, array{resource: string, negative: bool, modifier: ?float, signature: string}>, descriptions: array<string, Found>, positive: list<array{place: Place, modifier: ?float, type: string}>, negative: list<array{place: Place, modifier: ?float, type: string}>, other: list<string>}
      */
     private function targets(array $credentials, string $customerId, ?string $loginCustomerId, string $campaignId, string $token): array
     {
@@ -908,19 +939,21 @@ final class GoogleAdsGeoBids
             throw new AdPlatformUnavailable(AdPlatformUnavailable::UNREADABLE, 'Google Ads did not describe ' . (count($wanted) - count($described))
                 . ' of the campaign\'s ' . count($wanted) . ' locations, so where it shows cannot be told.');
         }
-        $parents = $this->campaignParents($credentials, $customerId, $loginCustomerId, $token, $descriptions);
+        $parents = $this->campaignParents($credentials, $customerId, $loginCustomerId, $token, array_column($described, 'place'), $descriptions);
+        $coverage = [];
         $positive = [];
         $negative = [];
         foreach ($described as $resource => $target) {
             $place = $target['place'];
             $path = self::parts($place['canonical']);
-            $ancestors = count($path) === 1 ? $path : array_slice($path, 1);
-            if (!isset($parents[$place['country_code']][implode(',', $ancestors)])) {
+            $verified = self::coverage($place, $parents);
+            if ($verified === null) {
                 throw new AdPlatformUnavailable(AdPlatformUnavailable::UNREADABLE, 'Google Ads did not establish the ancestry of an existing campaign location.');
             }
+            $coverage[$resource] = $verified;
             $criterionNames[$byResource[$resource]['resource']] = [
                 'LOCATION', $byResource[$resource]['negative'], $place['resource'], $place['type'], $place['country_code'], $path,
-                $byResource[$resource]['modifier'],
+                $byResource[$resource]['modifier'], self::coverageIdentity($verified),
             ];
             if ($byResource[$resource]['negative']) {
                 $negative[] = $target;
@@ -930,64 +963,116 @@ final class GoogleAdsGeoBids
         }
 
         ksort($criterionNames, SORT_STRING);
-        $coverage = hash('sha256', json_encode($criterionNames, JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION));
+        $scopeHash = hash('sha256', json_encode($criterionNames, JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION));
 
         return ['by_resource' => $byResource, 'descriptions' => $descriptions, 'positive' => $positive, 'negative' => $negative,
-            'other' => $other, 'other_negative' => $otherNegative, 'scope' => $coverage];
+            'other' => $other, 'other_negative' => $otherNegative, 'scope' => $scopeHash, 'parents' => $parents, 'coverage' => $coverage];
     }
 
     /**
-     * Independently corroborate the parent named by each existing criterion.
-     * The country is looked up by code, never inferred from a path component.
+     * Read every named ancestor, including the country by code, for either
+     * existing campaign criteria or proposed additions and bid changes.
      *
      * @param array<string, mixed> $credentials
+     * @param array<array-key, Found> $places
      * @param array<string, Found> $descriptions
-     * @return array<string, array<string, true>>
+     * @param ParentIndex $parents
+     * @return ParentIndex
      */
-    private function campaignParents(array $credentials, string $customerId, ?string $loginCustomerId, string $token, array &$descriptions): array
-    {
+    private function campaignParents(
+        array $credentials,
+        string $customerId,
+        ?string $loginCustomerId,
+        string $token,
+        array $places,
+        array &$descriptions,
+        array $parents = [],
+    ): array {
         $countryCodes = [];
         $wanted = [];
-        foreach ($descriptions as $place) {
+        foreach ($places as $place) {
             $code = $place['country_code'];
-            $countryCodes[$code] = true;
+            if (!isset($parents[$code][''])) {
+                $countryCodes[$code] = true;
+            }
             $path = self::parts($place['canonical']);
-            if (count($path) > 2) {
-                $name = self::literal($path[1]);
-                if ($name === null) {
-                    throw new AdPlatformUnavailable(AdPlatformUnavailable::UNREADABLE, 'Google Ads returned an unreadable campaign location parent name.');
+            for ($i = 1, $last = count($path) - 1; $i < $last; $i++) {
+                $suffix = implode(',', array_slice($path, $i));
+                $name = self::literal($path[$i]);
+                if ($name !== null && !isset($parents[$code][$suffix])) {
+                    $wanted[$code][$name] = true;
                 }
-                $wanted[$code][$name] = true;
             }
         }
 
-        $roots = [];
         foreach (array_chunk(array_keys($countryCodes), self::LOOKUP_BATCH) as $batch) {
             $condition = "geo_target_constant.target_type = 'Country' AND geo_target_constant.country_code IN ("
                 . implode(', ', array_map(static fn (string $code): string => "'" . $code . "'", $batch)) . ')';
             foreach ($this->constants($credentials, $customerId, $loginCustomerId, $condition, $token, $descriptions) as $country) {
                 $code = $country['country_code'];
-                if ($country['type'] !== 'Country' || !in_array($code, $batch, true) || isset($roots[$code])) {
-                    throw new AdPlatformUnavailable(AdPlatformUnavailable::UNREADABLE, 'Google Ads did not uniquely establish the country of an existing campaign location.');
+                if ($country['type'] !== 'Country' || !in_array($code, $batch, true) || isset($parents[$code][''])) {
+                    throw new AdPlatformUnavailable(AdPlatformUnavailable::UNREADABLE, 'Google Ads did not uniquely establish a country in the location hierarchy.');
                 }
-                $roots[$code] = trim($country['canonical']);
+                $parents[$code][''][$country['resource']] = $country;
             }
         }
-        $parents = [];
-        foreach ($roots as $code => $root) {
-            $parents[$code][$root] = true;
-            foreach (array_chunk(array_keys($wanted[$code] ?? []), self::LOOKUP_BATCH) as $batch) {
+        foreach ($wanted as $code => $names) {
+            foreach (array_chunk(array_keys($names), self::LOOKUP_BATCH) as $batch) {
                 $condition = "geo_target_constant.country_code = '" . $code . "' AND geo_target_constant.name IN (" . implode(', ', $batch) . ')';
                 foreach ($this->constants($credentials, $customerId, $loginCustomerId, $condition, $token, $descriptions, false) as $parent) {
-                    $path = self::parts($parent['canonical']);
-                    if ($parent['country_code'] === $code && $path[count($path) - 1] === $root) {
-                        $parents[$code][implode(',', $path)] = true;
+                    if ($parent['country_code'] === $code && in_array(self::literal(trim($parent['name'])), $batch, true)) {
+                        $suffix = implode(',', self::parts($parent['canonical']));
+                        $parents[$code][$suffix][$parent['resource']] = $parent;
                     }
                 }
             }
         }
 
         return $parents;
+    }
+
+    /**
+     * @param Place $place
+     * @param ParentIndex $parents
+     * @return Coverage|null
+     */
+    private static function coverage(array $place, array $parents): ?array
+    {
+        $path = self::parts($place['canonical']);
+        $last = count($path) - 1;
+        $country = array_values($parents[$place['country_code']][''] ?? [])[0] ?? null;
+        if ($country === null || trim($country['canonical']) !== $path[$last]
+            || ($last === 0 && $country['resource'] !== $place['resource'])) {
+            return null;
+        }
+        $ancestors = [];
+        $region = (self::TYPE_RANK[$place['type']] ?? null) === 1 ? $place : null;
+        for ($i = 1; $i < $last; $i++) {
+            $suffix = implode(',', array_slice($path, $i));
+            $matches = $parents[$place['country_code']][$suffix] ?? [];
+            if (count($matches) !== 1) {
+                return null;
+            }
+            $ancestor = array_values($matches)[0];
+            $ancestors[] = $ancestor;
+            if ((self::TYPE_RANK[$ancestor['type']] ?? null) === 1) {
+                $region = $ancestor;
+            }
+        }
+        if ($last > 0) {
+            $ancestors[] = $country;
+        }
+
+        return ['ancestors' => $ancestors, 'region' => $region];
+    }
+
+    /**
+     * @param Coverage $coverage
+     * @return list<array{string, string}>
+     */
+    private static function coverageIdentity(array $coverage): array
+    {
+        return array_map(static fn (array $place): array => [$place['resource'], $place['type']], $coverage['ancestors']);
     }
 
     /** @return array{id: string, name: string, status: string, channel: string, bidding_strategy_type: string, location_bids: bool, note: ?string} */
