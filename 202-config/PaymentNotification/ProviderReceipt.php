@@ -17,8 +17,12 @@ final readonly class ProviderReceipt
     private string $receiptHash;
     private ?string $paymentHash;
 
-    public function __construct(public ConversionSource $provider, public string $transactionId, ?string $signedPayment)
-    {
+    public function __construct(
+        public ConversionSource $provider,
+        public string $transactionId,
+        ?string $signedPayment,
+        public bool $allowsPaidCredit = false,
+    ) {
         if (!$provider->isPaymentProvider() || $transactionId === '') {
             throw new \InvalidArgumentException('A provider receipt requires a payment provider and transaction ID.');
         }
@@ -50,13 +54,7 @@ final readonly class ProviderReceipt
             throw new ProviderReceiptConflict();
         }
         if ($this->paymentHash !== null) {
-            $signed = $conn->prepareWrite('SELECT receipt_hash FROM 202_provider_receipt_claims
-                WHERE user_id = ? AND provider = ? AND payment_hash = ? FOR UPDATE');
-            $conn->bind($signed, 'iss', [$user, $this->provider->value, $this->paymentHash]);
-            $signedClaim = $conn->fetchOne($signed);
-            if ($signedClaim !== null && $signedClaim['receipt_hash'] !== $this->receiptHash) {
-                throw new ProviderReceiptConflict();
-            }
+            $this->claimSignedAlias($conn, $user);
         }
 
         // Older provider rows predate receipt claims. Honor their original
@@ -68,6 +66,29 @@ final readonly class ProviderReceipt
         $conn->bind($historical, 'iss', [$user, $this->provider->value, $this->transactionId]);
         $owner = $conn->fetchOne($historical);
         if ($owner !== null && (int) $owner['conv_id'] !== $conversion) {
+            throw new ProviderReceiptConflict();
+        }
+    }
+
+    private function claimSignedAlias(Connection $conn, int $user): void
+    {
+        // Claims on older installs already carry their first signed identity.
+        $old = $conn->prepareWrite('SELECT receipt_hash FROM 202_provider_receipt_claims
+            WHERE user_id = ? AND provider = ? AND payment_hash = ? FOR UPDATE');
+        $conn->bind($old, 'iss', [$user, $this->provider->value, $this->paymentHash]);
+        $oldClaim = $conn->fetchOne($old);
+        if ($oldClaim !== null && $oldClaim['receipt_hash'] !== $this->receiptHash) {
+            throw new ProviderReceiptConflict();
+        }
+
+        $insert = $conn->prepareWrite('INSERT INTO 202_provider_payment_aliases (user_id, provider, payment_hash, receipt_hash)
+            VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE receipt_hash = receipt_hash');
+        $conn->bind($insert, 'isss', [$user, $this->provider->value, $this->paymentHash, $this->receiptHash]);
+        $conn->executeUpdate($insert);
+        $check = $conn->prepareWrite('SELECT receipt_hash FROM 202_provider_payment_aliases
+            WHERE user_id = ? AND provider = ? AND payment_hash = ? FOR UPDATE');
+        $conn->bind($check, 'iss', [$user, $this->provider->value, $this->paymentHash]);
+        if (($conn->fetchOne($check)['receipt_hash'] ?? null) !== $this->receiptHash) {
             throw new ProviderReceiptConflict();
         }
     }

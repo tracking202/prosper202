@@ -7,9 +7,11 @@ namespace Tests\PaymentNotification;
 use PHPUnit\Framework\TestCase;
 use Prosper202\Click\ClickRecord;
 use Prosper202\Click\MysqlClickRepository;
+use Prosper202\Conversion\Ledger\MatchMethod;
 use Prosper202\Conversion\MysqlConversionRepository;
 use Prosper202\Database\Connection;
 use Prosper202\Database\Tables\ConversionTables;
+use Prosper202\Ltv\WebhookDispatcher;
 use Prosper202\PaymentNotification\HeldNotifications;
 use Prosper202\PaymentNotification\HeldReplay;
 use Prosper202\PaymentNotification\InboundRequest;
@@ -387,6 +389,64 @@ final class ShopifyWebhookIntegrationTest extends TestCase
 
         self::assertOutcome(OutcomeKind::REVERSED, 200, $outcome);
         self::assertSame(['59.00000', '-20.00000'], array_column(self::conversions(), 'click_payout'));
+    }
+
+    public static function paidConfirmationRefundTimings(): iterable
+    {
+        yield 'before its first delivery' => [false];
+        yield 'after the delivery will retry' => [true];
+    }
+
+    /** @dataProvider paidConfirmationRefundTimings */
+    public function testARefundFindsTheVerifiedGenericOrderAndStopsPaidConfirmation(bool $failedOnce): void
+    {
+        $db = self::requireScratch();
+        $now = time();
+        $url = 'https://maxx.example.test/hooks';
+        self::q('INSERT INTO 202_ltv_webhooks SET user_id=' . self::ACCOUNT . ", webhook_secret='fake',
+            webhook_url='$url',created_at=1,updated_at=1");
+        $config = ['webhook_id' => $db->insert_id, 'config' => [
+            'hook_url' => $url, 'enabled_events' => ['*'], 'paid_confirmation_v1' => true,
+        ]];
+        self::q("UPDATE 202_users_pref SET lpo_status='active', lpo_bridge_config="
+            . self::str(json_encode($config, JSON_THROW_ON_ERROR)) . ' WHERE user_id=' . self::ACCOUNT);
+        try {
+            $order = self::order();
+            $record = p202RecordLegacyConversion($db, self::CLICK, 2, MatchMethod::CLICK_ID, [
+                'user_id' => self::ACCOUNT, 'source' => 'postback', 'transaction_id' => (string) $order['id'],
+                'use_pixel_payout' => true, 'payout' => '59.00',
+            ]);
+            self::assertTrue($record['recorded']);
+            self::assertOutcome(OutcomeKind::DUPLICATE, 200, $this->deliver('orders/paid', $order));
+            $pending = $db->query("SELECT COUNT(*) FROM 202_ltv_webhook_deliveries WHERE event_name='conversion.paid_confirmed' AND user_id=" . self::ACCOUNT);
+            self::assertSame(1, (int) $pending->fetch_row()[0]);
+            $attempts = 0;
+            $send = static function (array $row) use (&$attempts): array {
+                if ($row['event_name'] === 'conversion.paid_confirmed') {
+                    ++$attempts;
+                    return [false, 503, 'The fixture is temporarily unavailable.'];
+                }
+                return [true, 204, ''];
+            };
+            if ($failedOnce) {
+                WebhookDispatcher::runExclusive(new Connection($db), $now + 10, $send);
+                self::assertSame(1, $attempts);
+            }
+
+            $refund = ShopifyAdapterTest::refund([
+                'refund_line_items' => [],
+                'transactions' => [['id' => 77001, 'kind' => 'refund', 'status' => 'success', 'amount' => '59.00', 'currency' => 'USD']],
+            ]);
+            self::assertOutcome(OutcomeKind::REVERSED, 200, $this->deliver('refunds/create', $refund));
+            $rows = self::conversions();
+            self::assertSame(['postback', 'shopify'], array_column($rows, 'source'));
+            self::assertSame(['59.00000', '-59.00000'], array_column($rows, 'click_payout'));
+            self::assertSame((int) $record['conv_id'], (int) $rows[1]['reverses_conv_id']);
+            WebhookDispatcher::runExclusive(new Connection($db), $now + 86400, $send);
+            self::assertSame((int) $failedOnce, $attempts, 'the refunded sale cannot earn a paid confirmation');
+        } finally {
+            self::q("UPDATE 202_users_pref SET lpo_status='inactive',lpo_bridge_config=NULL WHERE user_id=" . self::ACCOUNT);
+        }
     }
 
     public function testPendingRefundWaitsForSettlementAndRetriesAreIdempotent(): void

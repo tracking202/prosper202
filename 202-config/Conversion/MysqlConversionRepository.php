@@ -1129,10 +1129,13 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
             // reference and a real amount qualifies for a purchase experiment.
             /** @var ConversionSource $source */
             $source = $prepared['source'];
+            $receipt = $data['provider_receipt'] ?? null;
+            $verifiedPayment = $source->isPaymentProvider()
+                && $receipt instanceof \Prosper202\PaymentNotification\ProviderReceipt && $receipt->allowsPaidCredit;
             $paidOrder = $prepared['payable'] && $transactionId !== null
                 && empty($data['payout_defaulted']) && ($prepared['explicitPayout'] ?? 0) > 0
                 && (float) ($result['payout'] ?? 0) > 0 && empty($result['unconverted'])
-                && ($source->isPaymentProvider() || ($source === ConversionSource::GOAL
+                && ($verifiedPayment || ($source === ConversionSource::GOAL
                     && ($data['goal_paid_revenue'] ?? false) === true
                     && in_array(strtolower(trim((string) ($data['event_name'] ?? ''))), ['purchase', 'order_paid'], true)));
             EventBridge::emit($this->conn, $userId, 'conversion.recorded', [

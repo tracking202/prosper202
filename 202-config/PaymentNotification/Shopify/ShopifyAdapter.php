@@ -485,15 +485,8 @@ final class ShopifyAdapter implements ProviderAdapter, AnswersWithItsOwnStatus
             return $named;
         }
         $conn = new Connection($this->db);
-        $in = implode(', ', array_fill(0, count($this->accounts), '?'));
-        $stmt = $conn->prepareRead(
-            'SELECT DISTINCT click_id FROM 202_conversion_logs WHERE transaction_id = ? AND source = ?'
-            . ' AND reverses_conv_id IS NULL AND deleted = 0 AND user_id IN (' . $in . ')'
-        );
-        $conn->bind($stmt, 'ss' . str_repeat('i', count($this->accounts)), [
-            $orderId, ConversionSource::SHOPIFY->value, ...$this->accounts,
-        ]);
-        $clicks = array_map(static fn (array $row): int => (int) $row['click_id'], $conn->fetchAll($stmt));
+        $sales = ShopifyOrderSales::find($conn, $this->accounts, [$orderId]);
+        $clicks = array_values(array_unique(array_map('intval', array_column($sales, 'click_id'))));
         if (count($clicks) === 1) {
             return ClickRef::click($clicks[0]);
         }

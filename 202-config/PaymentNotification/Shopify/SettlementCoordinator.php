@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Prosper202\PaymentNotification\Shopify;
 
-use Prosper202\Conversion\Ledger\ConversionSource;
 use Prosper202\Conversion\Ledger\Amount;
 use Prosper202\Database\Connection;
 use Prosper202\PaymentNotification\InboundRequest;
@@ -234,13 +233,11 @@ final class SettlementCoordinator
      */
     public function clicksOf(int $account, string $orderId): array
     {
-        $stmt = $this->conn->prepareWrite(
-            'SELECT DISTINCT click_id FROM 202_conversion_logs WHERE user_id = ? AND transaction_id = ?'
-            . ' AND source = ? AND reverses_conv_id IS NULL AND deleted = 0 ORDER BY click_id'
-        );
-        $this->conn->bind($stmt, 'iss', [$account, $orderId, ConversionSource::SHOPIFY->value]);
+        $sales = ShopifyOrderSales::find($this->conn, [$account], [$orderId]);
+        $clicks = array_values(array_unique(array_map('intval', array_column($sales, 'click_id'))));
+        sort($clicks, SORT_NUMERIC);
 
-        return array_map(static fn (array $row): int => (int) $row['click_id'], $this->conn->fetchAll($stmt));
+        return $clicks;
     }
 
     private const BY_HAND = ' Its amount stays counted in the sale. Check the refund in Shopify, then record or close'

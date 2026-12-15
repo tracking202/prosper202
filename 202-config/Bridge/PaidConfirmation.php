@@ -126,7 +126,7 @@ final class PaidConfirmation
             && Amount::toUnits($row['click_payout']) === Amount::toUnits($payload['payout']);
     }
 
-    /** Own the receipt on a matched sale and queue a confirmation if the sale can be sent to Maxx. */
+    /** Own an accepted receipt, and confirm a matching sale only when its delivery is eligible. */
     public static function enqueue(
         Connection $conn,
         int $user,
@@ -137,72 +137,103 @@ final class PaidConfirmation
         ?string $currency,
         int $providerTime
     ): void {
-        $tx = $receipt->transactionId;
-        try {
-            if (Amount::toUnits($amount) <= 0) {
+        if (Amount::toUnits($amount) <= 0) {
+            return;
+        }
+        $queueFailure = (new MysqlConversionLedger($conn))->clickTransaction($click, $user, static function (?array $visit) use (
+            $conn, $user, $click, $id, $amount, $currency, $providerTime, $receipt
+        ): ?\Throwable {
+            if (!$visit) {
+                throw new \RuntimeException('The matched conversion click is no longer available.');
+            }
+            $match = $conn->prepareWrite("SELECT transaction_id, click_payout, source FROM 202_conversion_logs
+                WHERE user_id = ? AND click_id = ? AND conv_id = ? AND payable = 1 AND reverses_conv_id IS NULL
+                  AND source IN ('postback','pixel','universal_pixel','api','subid_upload','revenue_upload','legacy_pixel', ?) FOR UPDATE");
+            $conn->bind($match, 'iiis', [$user, $click, $id, $receipt->provider->value]);
+            $row = $conn->fetchOne($match);
+            if (!$row || $row['transaction_id'] !== $receipt->transactionId
+                || Amount::toUnits($row['click_payout']) !== Amount::toUnits($amount)) {
+                throw new ProviderReceiptConflict();
+            }
+            // Ownership stands for older sales and accounts without the bridge.
+            $receipt->claim($conn, $user, $click, $id);
+            if (!$receipt->allowsPaidCredit || $row['source'] === $receipt->provider->value) {
+                return null;
+            }
+            try {
+                $conn->withSavepoint(static function () use ($conn, $user, $click, $id, $receipt, $currency, $providerTime): void {
+                    self::queueConfirmation($conn, $user, $click, $id, $receipt->transactionId, $currency, $providerTime);
+                });
+            } catch (\Throwable $failure) {
+                if (Connection::isRetryableLockError($failure) || $conn->isRollbackOnly()) {
+                    throw $failure;
+                }
+                // A failed outbox write leaves the receipt claimed and the sale
+                // awaiting confirmation. Its provider retry can finish queueing.
+                return $failure;
+            }
+
+            return null;
+        });
+        if ($queueFailure !== null) {
+            throw $queueFailure;
+        }
+    }
+
+    private static function queueConfirmation(
+        Connection $conn,
+        int $user,
+        int $click,
+        int $id,
+        string $tx,
+        ?string $currency,
+        int $providerTime
+    ): void {
+        $now = time();
+        $unit = RowCurrency::read($currency);
+        if ($currency === null) {
+            [$unit, $basis] = RowCurrency::inForceAt($conn, $user, $providerTime, false);
+            if ($basis !== RowCurrency::BASIS_WRITTEN) {
                 return;
             }
-            (new MysqlConversionLedger($conn))->clickTransaction($click, $user, static function (?array $visit) use (
-                $conn, $user, $click, $id, $tx, $amount, $currency, $providerTime, $receipt
-            ): void {
-                if (!$visit) {
-                    return;
-                }
-                $now = time();
-                $unit = RowCurrency::read($currency);
-                if ($currency === null) {
-                    [$unit, $basis] = RowCurrency::inForceAt($conn, $user, $providerTime, false);
-                    if ($basis !== RowCurrency::BASIS_WRITTEN) {
-                        return;
-                    }
-                }
-                $row = self::sale($conn, $user, $click, $id, $now);
-                if (!$row || $row['transaction_id'] !== $tx
-                    || $unit === RowCurrency::UNKNOWN || $row['currency'] !== $unit
-                    || Amount::toUnits($row['click_payout']) !== Amount::toUnits($amount)) {
-                    return;
-                }
-                $receipt->claim($conn, $user, $click, $id);
-
-                // Delivery eligibility is separate from receipt ownership.
-                if ((int) $row['maxx_paid_confirmed'] !== self::AWAITING_PROVIDER || (int) $row['consent_withheld'] !== 0
-                    || (int) $row['conv_time'] < $now - self::MAX_CONFIRMATION_AGE_SECONDS
-                    || ConsentRefusal::hasRefusalForDispatch($conn, $click)) {
-                    return;
-                }
-                $hook = self::destination($conn, $user);
-                if (!$hook) {
-                    return;
-                }
-                $data = [
-                    'bridge_version' => EventBridge::BRIDGE_VERSION,
-                    'install' => EventBridge::installContext($conn, $user),
-                    'payload' => [
-                        'paid_order' => true, 'consent_withheld' => false,
-                        'click_id' => $click, 'conv_id' => $id, 'campaign_id' => (int) $row['campaign_id'],
-                        'transaction_id' => $tx, 'idempotency_key' => $click . ':' . $tx,
-                        'payout' => (float) $row['click_payout'], 'currency' => $unit,
-                        'conv_time' => (int) $row['conv_time'], 'click_time' => (int) $row['click_time'],
-                    ],
-                    'ext' => new \stdClass(),
-                ];
-                $body = json_encode(MysqlWebhookRepository::envelope(self::EVENT, $data, $now,
-                    StandardWebhook::newMessageId()), JSON_THROW_ON_ERROR);
-                $stmt = $conn->prepareWrite("INSERT INTO 202_ltv_webhook_deliveries
-                    (webhook_id, user_id, event_name, payload, status, attempts, next_attempt_at, created_at, updated_at)
-                    VALUES (?, ?, ?, ?, 'pending', 0, ?, ?, ?)");
-                $conn->bind($stmt, 'iissiii', [(int) $hook['webhook_id'], $user, self::EVENT, $body, $now, $now, $now]);
-                $conn->executeUpdate($stmt);
-                $stmt = $conn->prepareWrite('UPDATE 202_conversion_logs SET maxx_paid_confirmed = 1
-                    WHERE user_id = ? AND click_id = ? AND conv_id = ?');
-                $conn->bind($stmt, 'iii', [$user, $click, $id]);
-                $conn->executeUpdate($stmt);
-            });
-        } catch (ProviderReceiptConflict $conflict) {
-            throw $conflict;
-        } catch (\Throwable $e) {
-            // A bridge failure must not change the verified payment result.
-            error_log('Maxx payment confirmation unavailable for conversion ' . $id . ': ' . $e->getMessage());
+        }
+        $row = self::sale($conn, $user, $click, $id, $now);
+        if (!$row || $unit === RowCurrency::UNKNOWN || $row['currency'] !== $unit
+            || (int) $row['maxx_paid_confirmed'] !== self::AWAITING_PROVIDER || (int) $row['consent_withheld'] !== 0
+            || (int) $row['conv_time'] < $now - self::MAX_CONFIRMATION_AGE_SECONDS
+            || ConsentRefusal::hasRefusalForDispatch($conn, $click)) {
+            return;
+        }
+        $hook = self::destination($conn, $user);
+        if (!$hook) {
+            return;
+        }
+        $data = [
+            'bridge_version' => EventBridge::BRIDGE_VERSION,
+            'install' => EventBridge::installContext($conn, $user),
+            'payload' => [
+                'paid_order' => true, 'consent_withheld' => false,
+                'click_id' => $click, 'conv_id' => $id, 'campaign_id' => (int) $row['campaign_id'],
+                'transaction_id' => $tx, 'idempotency_key' => $click . ':' . $tx,
+                'payout' => (float) $row['click_payout'], 'currency' => $unit,
+                'conv_time' => (int) $row['conv_time'], 'click_time' => (int) $row['click_time'],
+            ],
+            'ext' => new \stdClass(),
+        ];
+        $body = json_encode(MysqlWebhookRepository::envelope(self::EVENT, $data, $now,
+            StandardWebhook::newMessageId()), JSON_THROW_ON_ERROR);
+        $stmt = $conn->prepareWrite("INSERT INTO 202_ltv_webhook_deliveries
+            (webhook_id, user_id, event_name, payload, status, attempts, next_attempt_at, created_at, updated_at)
+            VALUES (?, ?, ?, ?, 'pending', 0, ?, ?, ?)");
+        $conn->bind($stmt, 'iissiii', [(int) $hook['webhook_id'], $user, self::EVENT, $body, $now, $now, $now]);
+        if ($conn->executeUpdate($stmt) !== 1) {
+            throw new \RuntimeException('The verified payment could not be queued for Maxx.');
+        }
+        $stmt = $conn->prepareWrite('UPDATE 202_conversion_logs SET maxx_paid_confirmed = ?
+            WHERE user_id = ? AND click_id = ? AND conv_id = ? AND maxx_paid_confirmed = ?');
+        $conn->bind($stmt, 'iiiii', [self::QUEUED, $user, $click, $id, self::AWAITING_PROVIDER]);
+        if ($conn->executeUpdate($stmt) !== 1) {
+            throw new \RuntimeException('The verified payment confirmation state could not be updated.');
         }
     }
 }

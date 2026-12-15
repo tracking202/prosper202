@@ -71,6 +71,7 @@ final class ConversionTables
         return [
             self::conversionLogs(),
             self::providerReceiptClaims(),
+            self::providerPaymentAliases(),
             self::attributionPending(),
             self::attributionBackfill(),
             self::conversionUploads(),
@@ -160,6 +161,21 @@ final class ConversionTables
                 `conv_id` int(11) unsigned NOT NULL,
                 PRIMARY KEY (`user_id`,`provider`,`receipt_hash`),
                 UNIQUE KEY `signed_payment` (`user_id`,`provider`,`payment_hash`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=ascii COLLATE=ascii_bin"
+        );
+    }
+
+    /** Every accepted signed payment identity has one receipt owner. */
+    public static function providerPaymentAliases(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::PROVIDER_PAYMENT_ALIASES,
+            "CREATE TABLE IF NOT EXISTS `" . TableRegistry::PROVIDER_PAYMENT_ALIASES . "` (
+                `user_id` mediumint(8) unsigned NOT NULL,
+                `provider` varchar(32) NOT NULL,
+                `payment_hash` char(64) NOT NULL,
+                `receipt_hash` char(64) NOT NULL,
+                PRIMARY KEY (`user_id`,`provider`,`payment_hash`)
             ) ENGINE=InnoDB DEFAULT CHARSET=ascii COLLATE=ascii_bin"
         );
     }
@@ -751,6 +767,7 @@ final class ConversionTables
                 `claimed_at` int(10) unsigned DEFAULT NULL,
                 `tried_at` int(10) unsigned DEFAULT NULL,
                 `last_answer` varchar(500) NOT NULL DEFAULT '',
+                `uniquely_verified` tinyint(1) unsigned NOT NULL DEFAULT '0',
                 PRIMARY KEY (`held_id`),
                 UNIQUE KEY `user_dedupe` (`user_id`,`dedupe`),
                 KEY `user_source` (`user_id`,`source`,`held_id`)

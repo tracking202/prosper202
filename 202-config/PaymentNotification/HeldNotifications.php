@@ -43,7 +43,8 @@ final class HeldNotifications
         ProviderAdapter $provider,
         Notification $n,
         InboundRequest $request,
-        int $now
+        int $now,
+        bool $uniquelyVerified = false,
     ): bool {
         if ($n->clickId === null || $n->currency === null) {
             throw new \LogicException('a notification is held for its currency once its click is known');
@@ -74,14 +75,14 @@ final class HeldNotifications
         $stmt = $conn->prepareWrite(
             'INSERT INTO ' . self::TABLE . ' (user_id, source, kind, event, transaction_id, original_transaction_id,'
             . ' amount, currency, click_id, purlink_subid, occurred_at, received_at, notification_key, body_key,'
-            . ' dedupe)'
-            . ' VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+            . ' dedupe, uniquely_verified)'
+            . ' VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
             . ' ON DUPLICATE KEY UPDATE held_id = held_id'
         );
-        $conn->bind($stmt, 'isssssssisiisss', [
+        $conn->bind($stmt, 'isssssssisiisssi', [
             $userId, $source, $n->kind->value, mb_substr($n->event, 0, 64, 'UTF-8'), $n->transactionId,
             $n->originalTransactionId, $n->amount, $currency, $n->clickId, $n->purLinkSubid, $n->occurredAt, $now,
-            $key, $bodyKey, $dedupe,
+            $key, $bodyKey, $dedupe, (int) $uniquelyVerified,
         ]);
         $conn->executeInsert($stmt);
 
@@ -122,7 +123,7 @@ final class HeldNotifications
         $conn = new Connection($this->db);
         $stmt = $conn->prepareRead(
             'SELECT held_id, kind, event, transaction_id, original_transaction_id, amount, currency, click_id,'
-            . ' purlink_subid, occurred_at, notification_key, body_key FROM ' . self::TABLE
+            . ' purlink_subid, occurred_at, notification_key, body_key, uniquely_verified FROM ' . self::TABLE
             . ' WHERE user_id = ? AND source = ? AND currency = ? AND held_id > ?'
             . ' AND (claimed_at IS NULL OR claimed_at < ?) ORDER BY held_id LIMIT ?'
         );

@@ -9,6 +9,7 @@ use Prosper202\Click\ClickRecord;
 use Prosper202\Click\MysqlClickRepository;
 use Prosper202\Conversion\Ledger\ConversionSource;
 use Prosper202\Conversion\Ledger\MatchMethod;
+use Prosper202\Conversion\Ledger\RowCurrency;
 use Prosper202\Database\Connection;
 use Prosper202\PaymentNotification\InboundRequest;
 use Prosper202\PaymentNotification\JVZoo\JVZooAdapter;
@@ -18,6 +19,7 @@ use Prosper202\PaymentNotification\Outcome;
 use Prosper202\PaymentNotification\OutcomeKind;
 use Prosper202\PaymentNotification\Receiver;
 use Prosper202\PaymentNotification\ProviderReceipt;
+use Prosper202\PaymentNotification\ProviderReceiptConflict;
 use Prosper202\PaymentNotification\Zaxaa\ZaxaaAdapter;
 use Prosper202\PaymentNotification\Zaxaa\ZaxaaSignature;
 
@@ -41,6 +43,9 @@ final class TwoPlatformsShareATransactionIdIntegrationTest extends TestCase
     private const CLICK = 99150101;
     private const SECOND_CLICK = 99150102;
     private const CAMPAIGN = 991561;
+    private const SHARED_ACCOUNT = 991502;
+    private const SHARED_CLICK = 99150201;
+    private const SHARED_CAMPAIGN = 991562;
     private const ZAXAA_KEY = 'zaxaa-X5TX-sig-1';
     private const JVZOO_KEY = 'jvzipn-X5TX-key-1';
     /** A receipt both platforms' formats accept. */
@@ -205,11 +210,11 @@ final class TwoPlatformsShareATransactionIdIntegrationTest extends TestCase
         self::assertSame($rows[0]['conv_id'], $rows[1]['reverses']);
     }
 
-    private function pair(bool $enabled = true): int
+    private function pair(bool $enabled = true, int $account = self::ACCOUNT): int
     {
         $url = 'https://maxx.example.test/hooks';
         foreach ([$url, 'https://ordinary.example.test/'] as $i => $target) {
-            self::q('INSERT INTO 202_ltv_webhooks SET user_id=' . self::ACCOUNT . ", webhook_secret='fake',
+            self::q('INSERT INTO 202_ltv_webhooks SET user_id=' . $account . ", webhook_secret='fake',
                 webhook_url='$target',created_at=1,updated_at=1");
             if (!$i) {
                 $hook = self::requireScratch()->insert_id;
@@ -221,14 +226,14 @@ final class TwoPlatformsShareATransactionIdIntegrationTest extends TestCase
         }
         $state = json_encode(['webhook_id' => $hook, 'config' => $config], JSON_THROW_ON_ERROR);
         self::q("UPDATE 202_users_pref SET lpo_status='active',lpo_bridge_config=" . self::str($state)
-            . ' WHERE user_id=' . self::ACCOUNT);
+            . ' WHERE user_id=' . $account);
         return $hook;
     }
 
-    private function deliveries(): array
+    private function deliveries(int $account = self::ACCOUNT): array
     {
         return self::requireScratch()->query('SELECT webhook_id, event_name, payload FROM 202_ltv_webhook_deliveries
-            WHERE user_id=' . self::ACCOUNT . ' ORDER BY delivery_id')->fetch_all(MYSQLI_ASSOC);
+            WHERE user_id=' . $account . ' ORDER BY delivery_id')->fetch_all(MYSQLI_ASSOC);
     }
 
     private function dispatch(): array
@@ -324,12 +329,156 @@ final class TwoPlatformsShareATransactionIdIntegrationTest extends TestCase
         self::assertSame([], $this->dispatch());
     }
 
-    public function testAConcurrentConfirmationWaitsForReceiptOwnershipAcrossClickLocks(): void
+    /** @return iterable<string, array{string, string, string, bool}> */
+    public static function confirmationWriteFailures(): iterable
+    {
+        yield 'the confirmation delivery fails' => [
+            'INSERT', '202_ltv_webhook_deliveries', "NEW.event_name = 'conversion.paid_confirmed'", true,
+        ];
+        yield 'the queued state update fails after the delivery insert' => [
+            'UPDATE', '202_conversion_logs', 'NEW.maxx_paid_confirmed = 1 AND OLD.maxx_paid_confirmed = 2', true,
+        ];
+        yield 'the durable claim fails' => [
+            'INSERT', '202_provider_receipt_claims', 'NEW.user_id = ' . self::ACCOUNT, false,
+        ];
+    }
+
+    /** @dataProvider confirmationWriteFailures */
+    public function testTransientConfirmationFailureCanBeRetriedOnTheOriginalSale(
+        string $operation,
+        string $table,
+        string $condition,
+        bool $claimSurvives,
+    ): void {
+        $this->pair();
+        self::assertTrue(self::postback('47.00')['recorded']);
+        self::q("CREATE TRIGGER fixture_x5tx_confirmation_failure BEFORE $operation ON $table FOR EACH ROW
+            BEGIN IF $condition THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'The confirmation fixture cannot write'; END IF; END");
+        try {
+            self::assertOutcome(OutcomeKind::FAILED, $this->zaxaa('SALE', '47.00'));
+            $claims = self::$db->query('SELECT COUNT(*) FROM 202_provider_receipt_claims WHERE user_id=' . self::ACCOUNT);
+            self::assertSame((int) $claimSurvives, (int) $claims->fetch_row()[0]);
+            self::assertSame(['conversion.recorded', 'conversion.recorded'], array_column($this->deliveries(), 'event_name'));
+            self::assertOutcome($claimSurvives ? OutcomeKind::CONFLICT : OutcomeKind::FAILED,
+                $this->zaxaa('SALE', '47.00', self::SECOND_CLICK));
+        } finally {
+            self::q('DROP TRIGGER fixture_x5tx_confirmation_failure');
+        }
+        if ($claimSurvives) {
+            self::assertOutcome(OutcomeKind::CONFLICT, $this->zaxaa('SALE', '47.00', self::SECOND_CLICK));
+        }
+        self::assertOutcome(OutcomeKind::DUPLICATE, $this->zaxaa('SALE', '47.00'));
+        self::assertOutcome(OutcomeKind::CONFLICT, $this->zaxaa('SALE', '47.00', self::SECOND_CLICK));
+        self::assertOutcome(OutcomeKind::DUPLICATE, $this->zaxaa('SALE', '47.00'));
+        self::assertSame(['conversion.recorded', 'conversion.recorded', 'conversion.paid_confirmed'], array_column($this->deliveries(), 'event_name'));
+    }
+
+    public function testAHistoricalGenericSaleReservesTheReceiptWithoutReplayCredit(): void
+    {
+        self::assertTrue(self::postback('47.00')['recorded']);
+        self::q('UPDATE 202_conversion_logs SET currency_basis=' . RowCurrency::BASIS_UPGRADE . ' WHERE click_id=' . self::CLICK);
+        $this->pair();
+        self::assertOutcome(OutcomeKind::DUPLICATE, $this->jvzoo('SALE', '47.00'));
+        self::assertOutcome(OutcomeKind::CONFLICT, $this->jvzoo('SALE', '47.00', click: self::SECOND_CLICK));
+        self::assertSame([], $this->deliveries());
+        self::assertSame(['postback'], array_column(self::rows(), 'source'));
+    }
+
+    public function testEquivalentPaymentFormatsBothKeepTheSameReceiptOwner(): void
+    {
+        $this->pair();
+        self::assertTrue(self::postback('47.00')['recorded']);
+        self::assertOutcome(OutcomeKind::DUPLICATE, $this->zaxaa('SALE', '47.00'));
+        self::assertOutcome(OutcomeKind::DUPLICATE, $this->zaxaa('SALE', '47.0'));
+        $aliases = self::$db->query('SELECT payment_hash, receipt_hash FROM 202_provider_payment_aliases WHERE user_id=' . self::ACCOUNT);
+        $rows = $aliases->fetch_all(MYSQLI_ASSOC);
+        self::assertCount(2, array_unique(array_column($rows, 'payment_hash')));
+        self::assertSame([hash('sha256', self::RECEIPT)], array_values(array_unique(array_column($rows, 'receipt_hash'))));
+        self::assertSame(1, count(array_filter($this->dispatch(), static fn ($event) => $event === 'conversion.paid_confirmed')));
+    }
+
+    public function testASecondSignedIdentityCannotBeBoundToAnotherReceipt(): void
+    {
+        $first = self::postback('47.00');
+        $second = self::postback('47.00', click: self::SECOND_CLICK);
+        self::assertTrue($first['recorded']);
+        self::assertTrue($second['recorded']);
+        $conn = new Connection(self::requireScratch());
+        foreach (['fixture-payment-first', 'fixture-payment-alias'] as $identity) {
+            $conn->transaction(static fn () => (new ProviderReceipt(ConversionSource::ZAXAA, self::RECEIPT, $identity))
+                ->claim($conn, self::ACCOUNT, self::CLICK, $first['conv_id']));
+        }
+
+        $this->expectException(ProviderReceiptConflict::class);
+        $conn->transaction(static fn () => (new ProviderReceipt(ConversionSource::ZAXAA, 'other-fixture-receipt', 'fixture-payment-alias'))
+            ->claim($conn, self::ACCOUNT, self::SECOND_CLICK, $second['conv_id']));
+    }
+
+    public static function sharedCredentialArrivalOrders(): iterable
+    {
+        yield 'generic sale first' => [true];
+        yield 'provider sale first' => [false];
+    }
+
+    /** @dataProvider sharedCredentialArrivalOrders */
+    public function testSharedVerificationDoesNotEarnPaidCreditInEitherArrivalOrder(bool $genericFirst): void
+    {
+        try {
+            self::user(self::SHARED_ACCOUNT);
+            self::q('INSERT INTO 202_users_pref SET user_id=' . self::SHARED_ACCOUNT . ", user_account_currency='USD', "
+                . ZaxaaSignature::COLUMN . '=' . self::str(self::ZAXAA_KEY));
+            self::q('INSERT INTO 202_aff_campaigns SET aff_campaign_id=' . self::SHARED_CAMPAIGN . ', user_id=' . self::SHARED_ACCOUNT
+                . ", aff_network_id=1, aff_campaign_name='shared', aff_campaign_url='https://example.test/', aff_campaign_time=1,"
+                . " aff_campaign_payout=30, aff_campaign_foreign_payout=30, payout_mode='accumulate'");
+            $this->pair(account: self::SHARED_ACCOUNT);
+            (new MysqlClickRepository(new Connection(self::requireScratch())))->recordClick(new ClickRecord(
+                clickId: self::SHARED_CLICK,
+                userId: self::SHARED_ACCOUNT,
+                clickTime: time() - 600,
+                affCampaignId: self::SHARED_CAMPAIGN,
+                clickPayout: '30.00',
+                recordsCampaignRows: false,
+            ));
+            $this->pair();
+            if ($genericFirst) {
+                self::assertTrue(self::postback('47.00')['recorded']);
+            }
+            self::assertOutcome($genericFirst ? OutcomeKind::DUPLICATE : OutcomeKind::RECORDED, $this->zaxaa('SALE', '47.00'));
+            self::assertOutcome(OutcomeKind::CONFLICT, $this->zaxaa('SALE', '47.00', self::SECOND_CLICK));
+            self::assertOutcome(OutcomeKind::RECORDED, $this->zaxaa('SALE', '47.00', self::SHARED_CLICK));
+            $deliveries = [...$this->deliveries(), ...$this->deliveries(self::SHARED_ACCOUNT)];
+            self::assertCount(4, $deliveries);
+            foreach ($deliveries as $delivery) {
+                self::assertSame('conversion.recorded', $delivery['event_name']);
+                self::assertFalse(json_decode($delivery['payload'], true)['data']['payload']['paid_order']);
+            }
+        } finally {
+            self::q('DELETE FROM 202_attribution_pending WHERE conv_id IN (SELECT conv_id FROM 202_conversion_logs WHERE click_id=' . self::SHARED_CLICK . ')');
+            foreach (self::CLICK_TABLES as $table) {
+                self::q("DELETE FROM $table WHERE click_id=" . self::SHARED_CLICK);
+            }
+            foreach (['202_conversion_logs', '202_provider_receipt_claims', '202_provider_payment_aliases', '202_ltv_webhook_deliveries',
+                '202_ltv_webhooks', '202_aff_campaigns', '202_users_pref', '202_users'] as $table) {
+                self::q("DELETE FROM $table WHERE user_id=" . self::SHARED_ACCOUNT);
+            }
+        }
+    }
+
+    /** @return iterable<string, array{bool}> */
+    public static function concurrentReceiptClaims(): iterable
+    {
+        yield 'a second confirmation of an already owned receipt' => [false];
+        yield 'a second claim to the same alternate storage identity' => [true];
+    }
+
+    /** @dataProvider concurrentReceiptClaims */
+    public function testAConcurrentConfirmationWaitsForReceiptOwnershipAcrossClickLocks(bool $alias): void
     {
         $this->pair();
         $first = self::postback('47.00');
+        $second = self::postback('47.00', click: self::SECOND_CLICK);
         self::assertTrue($first['recorded']);
-        self::assertTrue(self::postback('47.00', click: self::SECOND_CLICK)['recorded']);
+        self::assertTrue($second['recorded']);
         $holder = new \mysqli(
             (string) getenv('P202_TEST_DB_HOST'),
             (string) (getenv('P202_TEST_DB_USER') ?: 'root'),
@@ -338,21 +487,42 @@ final class TwoPlatformsShareATransactionIdIntegrationTest extends TestCase
             (int) (getenv('P202_TEST_DB_PORT') ?: 3306)
         );
         $conn = new Connection($holder);
+        $otherReceipt = 'other-fixture-receipt';
+        $sharedIdentity = 'fixture-payment-alias';
+        if ($alias) {
+            $conn->transaction(static function () use ($conn, $first, $second, $otherReceipt): void {
+                (new ProviderReceipt(ConversionSource::ZAXAA, self::RECEIPT, 'fixture-payment-first'))
+                    ->claim($conn, self::ACCOUNT, self::CLICK, $first['conv_id']);
+                (new ProviderReceipt(ConversionSource::ZAXAA, $otherReceipt, 'fixture-payment-second'))
+                    ->claim($conn, self::ACCOUNT, self::SECOND_CLICK, $second['conv_id']);
+            });
+        }
         $child = null;
         $pipes = [];
         try {
             (new \Prosper202\Conversion\Ledger\MysqlConversionLedger($conn))->clickTransaction(self::CLICK, self::ACCOUNT,
-                static function (?array $visit) use ($conn, $first, &$child, &$pipes): void {
+                static function (?array $visit) use ($conn, $first, $second, $alias, $otherReceipt, $sharedIdentity, &$child, &$pipes): void {
                     self::assertNotNull($visit);
-                    (new ProviderReceipt(ConversionSource::JVZOO, self::RECEIPT, null))->claim($conn, self::ACCOUNT, self::CLICK, $first['conv_id']);
-                    $child = proc_open([PHP_BINARY, __DIR__ . '/fixtures/receipt-notification-runner.php'],
+                    if ($alias) {
+                        (new ProviderReceipt(ConversionSource::ZAXAA, self::RECEIPT, $sharedIdentity))
+                            ->claim($conn, self::ACCOUNT, self::CLICK, $first['conv_id']);
+                        $input = [
+                            'user' => self::ACCOUNT, 'click' => self::SECOND_CLICK, 'conversion' => $second['conv_id'],
+                            'receipt' => $otherReceipt, 'identity' => $sharedIdentity,
+                        ];
+                    } else {
+                        (new ProviderReceipt(ConversionSource::JVZOO, self::RECEIPT, null))
+                            ->claim($conn, self::ACCOUNT, self::CLICK, $first['conv_id']);
+                        $fields = JVZooAdapterTest::sale([
+                            'ctransaction' => 'SALE', 'caffitid' => (string) self::SECOND_CLICK, 'ctransreceipt' => self::RECEIPT,
+                            'ctransamount' => '47.00', 'ctranstime' => (string) time(),
+                        ]);
+                        $input = JVZooAdapterTest::signed($fields, self::JVZOO_KEY);
+                    }
+                    $child = proc_open([PHP_BINARY, __DIR__ . '/fixtures/receipt-notification-runner.php', $alias ? 'alias' : 'receipt'],
                         [['pipe', 'r'], ['pipe', 'w'], ['pipe', 'w']], $pipes);
                     self::assertIsResource($child);
-                    $fields = JVZooAdapterTest::sale([
-                        'ctransaction' => 'SALE', 'caffitid' => (string) self::SECOND_CLICK, 'ctransreceipt' => self::RECEIPT,
-                        'ctransamount' => '47.00', 'ctranstime' => (string) time(),
-                    ]);
-                    fwrite($pipes[0], json_encode(JVZooAdapterTest::signed($fields, self::JVZOO_KEY), JSON_THROW_ON_ERROR));
+                    fwrite($pipes[0], json_encode($input, JSON_THROW_ON_ERROR));
                     fclose($pipes[0]);
 
                     stream_set_timeout($pipes[1], 8);
@@ -370,6 +540,11 @@ final class TwoPlatformsShareATransactionIdIntegrationTest extends TestCase
                     self::fail('The second provider notification did not wait for the other click’s receipt claim.');
                 });
             self::assertSame('CONFLICT', trim((string) fgets($pipes[1])));
+            if ($alias) {
+                $owners = self::$db->query('SELECT receipt_hash FROM 202_provider_payment_aliases WHERE user_id=' . self::ACCOUNT
+                    . ' AND payment_hash=' . self::str(hash('sha256', $sharedIdentity)))->fetch_all(MYSQLI_ASSOC);
+                self::assertSame([hash('sha256', self::RECEIPT)], array_column($owners, 'receipt_hash'));
+            }
             self::assertNotContains('conversion.paid_confirmed', $this->dispatch());
         } finally {
             $holder->close();
@@ -570,6 +745,7 @@ final class TwoPlatformsShareATransactionIdIntegrationTest extends TestCase
         self::q("UPDATE 202_users_pref SET lpo_status='inactive', lpo_bridge_config=NULL, user_account_currency='USD' WHERE user_id=" . self::ACCOUNT);
         self::q("DELETE FROM 202_conversion_logs WHERE click_id IN ($clicks)");
         self::q("DELETE FROM 202_provider_receipt_claims WHERE user_id = " . self::ACCOUNT);
+        self::q('DELETE FROM 202_provider_payment_aliases WHERE user_id = ' . self::ACCOUNT);
         foreach (self::CLICK_TABLES as $table) {
             self::q("DELETE FROM $table WHERE click_id IN ($clicks)");
         }

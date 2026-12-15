@@ -166,6 +166,14 @@ final class Processor
         );
     }
 
+    /** Held replay narrows ownership to one account, so use the stored verifier evidence. */
+    private function uniquelyVerified(InboundRequest $request): bool
+    {
+        return $request->heldKeys === null
+            ? $this->verifiedBy === 1
+            : ($request->heldKeys['uniquely_verified'] ?? false);
+    }
+
     private function recordSale(
         Notification $n,
         int $clickId,
@@ -189,7 +197,8 @@ final class Processor
         }
 
         $receipt = new ProviderReceipt($provider->source(), $transactionId,
-            $provider instanceof SignsThePaymentNotTheClick ? $provider->signedPayment($transactionId, $amount) : null);
+            $provider instanceof SignsThePaymentNotTheClick ? $provider->signedPayment($transactionId, $amount) : null,
+            $this->uniquelyVerified($request));
         [$time, $dated] = self::dated($n->occurredAt, $this->latestVisitTime($clickId), 'the click');
         $what = [
             'transaction_id' => $transactionId,
@@ -250,7 +259,7 @@ final class Processor
 
             // This is the verified sale path, after amount and reversal checks.
             // A prior generic postback did not itself prove payment.
-            if ($provider->source()->isPaymentProvider() && $this->verifiedBy === 1) {
+            if ($provider->source()->isPaymentProvider()) {
                 // A signature that covers payment fields only cannot attest
                 // the provider time for deriving an unstated currency.
                 $providerTime = $provider instanceof SignsThePaymentNotTheClick ? time() : $time;
@@ -675,14 +684,23 @@ final class Processor
     ): bool {
         $signed = $provider->signedPayment($transactionId, $amount);
         $conn = new Connection($this->db);
-        $stmt = $conn->prepareRead(
-            'SELECT conv_id, click_id, transaction_id, click_payout FROM 202_conversion_logs'
-            . ' WHERE user_id = ? AND source = ? AND reverses_conv_id IS NULL AND transaction_id IS NOT NULL'
-            . ' AND transaction_id = LEFT(?, CHAR_LENGTH(transaction_id))'
+        $stmt = $conn->prepareWrite(
+            'SELECT c.conv_id, c.click_id, c.transaction_id, c.click_payout, NULL AS receipt_hash FROM 202_conversion_logs c'
+            . ' WHERE c.user_id = ? AND c.source = ? AND c.reverses_conv_id IS NULL AND c.transaction_id IS NOT NULL'
+            . ' AND c.transaction_id = LEFT(?, CHAR_LENGTH(c.transaction_id))'
+            . ' UNION ALL SELECT c.conv_id, c.click_id, c.transaction_id, c.click_payout, p.receipt_hash'
+            . ' FROM 202_provider_receipt_claims p JOIN 202_conversion_logs c'
+            . ' ON c.user_id = p.user_id AND c.click_id = p.click_id AND c.conv_id = p.conv_id'
+            . ' WHERE p.user_id = ? AND p.provider = ? AND c.source <> p.provider AND c.reverses_conv_id IS NULL'
+            . ' AND c.transaction_id = LEFT(?, CHAR_LENGTH(c.transaction_id))'
         );
-        $conn->bind($stmt, 'iss', [$owner, $provider->source()->value, $signed]);
+        $source = $provider->source()->value;
+        $conn->bind($stmt, 'ississ', [$owner, $source, $signed, $owner, $source, $signed]);
         foreach ($conn->fetchAll($stmt) as $row) {
             $onFile = (string) $row['transaction_id'];
+            if ($row['receipt_hash'] !== null && $row['receipt_hash'] !== hash('sha256', $onFile)) {
+                continue;
+            }
             if ((int) $row['click_id'] === $clickId && $onFile === $transactionId) {
                 continue;
             }
@@ -797,7 +815,14 @@ final class Processor
         $settable = in_array(strtoupper((string) $n->currency), UsersController::SUPPORTED_CURRENCIES, true);
         $held = false;
         try {
-            $held = $settable && (new HeldNotifications($this->db))->hold($owner, $provider, $n, $request, time());
+            $held = $settable && (new HeldNotifications($this->db))->hold(
+                $owner,
+                $provider,
+                $n,
+                $request,
+                time(),
+                $this->uniquelyVerified($request)
+            );
         } catch (\Throwable $e) {
             error_log(sprintf(
                 '%s notification: the %s refused for its currency could not be held for account %d: %s',

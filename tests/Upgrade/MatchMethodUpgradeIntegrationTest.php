@@ -30,6 +30,9 @@ final class MatchMethodUpgradeIntegrationTest extends TestCase
     /** @var array<string, list<array<string, mixed>>> the installer's columns, per table */
     private static array $installed = [];
 
+    private const SIGNED_ALIASES = '202_provider_payment_aliases';
+    private const HELD = '202_held_payment_notifications';
+
     public static function setUpBeforeClass(): void
     {
         if (!self::connectScratch()) {
@@ -37,7 +40,7 @@ final class MatchMethodUpgradeIntegrationTest extends TestCase
         }
         $found = self::$db->query('SELECT version FROM 202_version');
         self::$versions = array_column($found instanceof \mysqli_result ? $found->fetch_all(MYSQLI_ASSOC) : [], 'version');
-        foreach (self::TABLES as $table) {
+        foreach ([...self::TABLES, self::SIGNED_ALIASES, self::HELD] as $table) {
             self::$installed[$table] = self::columns($table);
         }
     }
@@ -96,6 +99,7 @@ final class MatchMethodUpgradeIntegrationTest extends TestCase
             self::q('ALTER TABLE 202_conversion_logs DROP COLUMN maxx_paid_confirmed');
         }
         self::q('DROP TABLE 202_provider_receipt_claims');
+        self::q('DROP TABLE ' . self::SIGNED_ALIASES);
         $receiptIndex = self::$db->query("SHOW INDEX FROM 202_conversion_logs WHERE Key_name = 'provider_receipt'");
         if ($receiptIndex->num_rows > 0) {
             self::q('ALTER TABLE 202_conversion_logs DROP INDEX provider_receipt');
@@ -168,13 +172,39 @@ final class MatchMethodUpgradeIntegrationTest extends TestCase
 
         // Start this time with the 1.9.80 schema, so only the new rung can add the receipt schema.
         self::q('DROP TABLE 202_provider_receipt_claims');
+        self::q('DROP TABLE ' . self::SIGNED_ALIASES);
         self::q('ALTER TABLE 202_conversion_logs DROP INDEX provider_receipt');
+        self::q('ALTER TABLE ' . self::HELD . ' DROP COLUMN uniquely_verified');
         self::q("UPDATE 202_version SET version = '1.9.80'");
         [$out, $err] = self::upgrade();
         self::assertSame('RETURNED true', $out, $err);
         $receiptIndex = self::$db->query("SHOW INDEX FROM 202_conversion_logs WHERE Key_name = 'provider_receipt'")->fetch_all(MYSQLI_ASSOC);
         self::assertSame(['user_id', 'source', 'transaction_id'], array_column($receiptIndex, 'Column_name'));
         self::assertSame('0', (string) self::$db->query('SELECT COUNT(*) FROM 202_provider_receipt_claims')->fetch_row()[0]);
+        $aliases = self::SIGNED_ALIASES;
+        self::assertSame(self::$installed[$aliases], self::columns($aliases));
+        $held = self::HELD;
+        self::assertSame(self::$installed[$held], self::columns($held));
+        $identityIndex = self::$db->query("SHOW INDEX FROM $aliases WHERE Key_name = 'PRIMARY'")->fetch_all(MYSQLI_ASSOC);
+        self::assertSame(['user_id', 'provider', 'payment_hash'], array_column($identityIndex, 'Column_name'));
+
+        // Early builds already stamped 1.9.81 kept their original claims.
+        self::q("DROP TABLE $aliases");
+        self::q("ALTER TABLE $held DROP COLUMN uniquely_verified");
+        self::q("INSERT INTO $held SET user_id = 891280, source = 'zaxaa', kind = 'sale', currency = 'EUR',
+            click_id = 1, received_at = 1, body_key = REPEAT('0', 64), dedupe = REPEAT('1', 64)");
+        self::q("INSERT INTO 202_provider_receipt_claims SET user_id = 1, provider = 'zaxaa',
+            receipt_hash = REPEAT('a', 64), payment_hash = REPEAT('b', 64), click_id = 1, conv_id = 1");
+        self::assertTrue(\Prosper202\PaymentNotification\ProviderReceiptSchema::needsRepair(self::$db));
+        [$out, $err] = self::upgrade();
+        self::assertSame('RETURNED true', $out, $err);
+        self::assertFalse(\Prosper202\PaymentNotification\ProviderReceiptSchema::needsRepair(self::$db));
+        self::assertSame(self::$installed[$aliases], self::columns($aliases));
+        self::assertSame(self::$installed[$held], self::columns($held));
+        self::assertSame('0', (string) self::$db->query("SELECT uniquely_verified FROM $held WHERE user_id = 891280")->fetch_row()[0]);
+        self::q("DELETE FROM $held WHERE user_id = 891280");
+        self::assertSame(str_repeat('b', 64), self::$db->query('SELECT payment_hash FROM 202_provider_receipt_claims')->fetch_row()[0]);
+        self::q("DELETE FROM 202_provider_receipt_claims WHERE user_id = 1 AND provider = 'zaxaa' AND receipt_hash = REPEAT('a', 64)");
         self::assertSame('postback', (string) self::$db->query('SELECT source FROM 202_conversion_logs')->fetch_row()[0]);
     }
 }

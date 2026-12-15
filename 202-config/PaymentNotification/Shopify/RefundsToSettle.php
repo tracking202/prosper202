@@ -353,21 +353,14 @@ final class RefundsToSettle
         if ($orderIds === []) {
             return [];
         }
-        $in = implode(', ', array_fill(0, count($orderIds), '?'));
-        $stmt = $this->conn->prepareWrite(
-            'SELECT DISTINCT transaction_id, click_id FROM 202_conversion_logs WHERE user_id = ? AND source = ?'
-            . ' AND reverses_conv_id IS NULL AND deleted = 0 AND transaction_id IN (' . $in . ')'
-            . ' ORDER BY click_id'
-        );
-        $this->conn->bind(
-            $stmt,
-            'is' . str_repeat('s', count($orderIds)),
-            [$account, ConversionSource::SHOPIFY->value, ...$orderIds]
-        );
         $clicks = [];
-        foreach ($this->conn->fetchAll($stmt) as $row) {
-            $clicks[(string) $row['transaction_id']][] = (int) $row['click_id'];
+        foreach (ShopifyOrderSales::find($this->conn, [$account], $orderIds) as $row) {
+            $clicks[(string) $row['transaction_id']][(int) $row['click_id']] = (int) $row['click_id'];
         }
+        foreach ($clicks as &$orderClicks) {
+            sort($orderClicks, SORT_NUMERIC);
+        }
+        unset($orderClicks);
 
         return $clicks;
     }
@@ -385,19 +378,8 @@ final class RefundsToSettle
         if ($orderIds === [] || !RowCurrency::columnsPresent($this->conn)) {
             return [];
         }
-        $in = implode(', ', array_fill(0, count($orderIds), '?'));
-        $stmt = $this->conn->prepareWrite(
-            'SELECT transaction_id, click_id, currency FROM 202_conversion_logs WHERE user_id = ? AND source = ?'
-            . ' AND reverses_conv_id IS NULL AND deleted = 0 AND transaction_id IN (' . $in . ')'
-            . ' ORDER BY conv_id'
-        );
-        $this->conn->bind(
-            $stmt,
-            'is' . str_repeat('s', count($orderIds)),
-            [$account, ConversionSource::SHOPIFY->value, ...$orderIds]
-        );
         $currencies = [];
-        foreach ($this->conn->fetchAll($stmt) as $row) {
+        foreach (ShopifyOrderSales::find($this->conn, [$account], $orderIds, withCurrency: true) as $row) {
             $currencies[(string) $row['transaction_id']][(int) $row['click_id']] ??= RowCurrency::read($row['currency'] ?? null);
         }
 
