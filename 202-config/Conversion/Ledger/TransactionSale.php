@@ -26,6 +26,8 @@ use Prosper202\Database\Connection;
  * second platform's sale under the id is merged into it as the first
  * platform's was; and a reversal from such a path takes back the click's
  * first sale under the id, whichever platform it was.
+ *
+ * @phpstan-type ReversalTarget array{sale:?array<string, mixed>, claimed:bool, manual_direct:bool}
  */
 final class TransactionSale
 {
@@ -58,6 +60,77 @@ final class TransactionSale
         }
 
         return DedupeKey::providerTransaction($source, $transactionId);
+    }
+
+    /**
+     * A verified provider receipt fixes the reversal's ledger row. A claim
+     * on another click, or a claim left behind by a removed row, prevents
+     * automatic fallback to another conversion with the same transaction.
+     *
+     * @return ReversalTarget
+     */
+    public static function reversalTarget(
+        Connection $conn,
+        int $user,
+        int $click,
+        string $transaction,
+        ConversionSource $source,
+        bool $withCurrency,
+        bool $lockClaim = false,
+        bool $allowHistoricalDirect = false,
+    ): array {
+        $currency = $withCurrency ? 'c.currency' : 'NULL AS currency';
+        $columns = "c.conv_id, c.click_payout, c.conv_time, c.deleted, c.source, $currency";
+        $historicalDirect = false;
+        if ($source->isPaymentProvider()) {
+            try {
+                $claim = $conn->prepareWrite("SELECT p.click_id AS receipt_click_id, $columns
+                    FROM 202_provider_receipt_claims p LEFT JOIN 202_conversion_logs c
+                      ON c.user_id = p.user_id AND c.click_id = p.click_id AND c.conv_id = p.conv_id
+                      AND c.click_id = ? AND c.transaction_id = ? AND c.reverses_conv_id IS NULL
+                      AND c.payable = 1 AND c.superseded_by IS NULL AND COALESCE(c.superseded_reason, '') = ''
+                    WHERE p.user_id = ? AND p.provider = ? AND p.receipt_hash = ?" . ($lockClaim ? ' FOR UPDATE' : ''));
+                $conn->bind($claim, 'isiss', [$click, $transaction, $user, $source->value, hash('sha256', $transaction)]);
+                $claimed = $conn->fetchOne($claim);
+                if ($claimed !== null) {
+                    // Inbound Log can explicitly select a historical direct
+                    // sale on another click for an ambiguous old Shopify order.
+                    $historicalDirect = $allowHistoricalDirect && $source === ConversionSource::SHOPIFY
+                        && (int) $claimed['receipt_click_id'] !== $click;
+                    if (!$historicalDirect) {
+                        return ['sale' => $claimed['conv_id'] === null ? null : $claimed, 'claimed' => true,
+                            'manual_direct' => $allowHistoricalDirect];
+                    }
+                }
+            } catch (\RuntimeException $failure) {
+                if (!Connection::isMysqlError($failure, 1146, '')) {
+                    throw $failure;
+                }
+                // Older installs have provider sales on file without a receipt table.
+            }
+        }
+
+        $restriction = $historicalDirect ? ' AND c.source = ' . self::quoted($source) : self::restriction('c.source', $source);
+        $stmt = $conn->prepareWrite("SELECT $columns FROM 202_conversion_logs c
+            WHERE c.user_id = ? AND c.click_id = ? AND c.transaction_id = ? AND c.reverses_conv_id IS NULL"
+            . $restriction . ' ORDER BY ' . self::order('c.', $source) . ' LIMIT 1');
+        $conn->bind($stmt, 'iis', [$user, $click, $transaction]);
+
+        return ['sale' => $conn->fetchOne($stmt), 'claimed' => $historicalDirect, 'manual_direct' => $allowHistoricalDirect];
+    }
+
+    /**
+     * @param ReversalTarget $target
+     * @return array{conv_id:?int, currency:?string, claimed:bool, manual_direct:bool}
+     */
+    public static function reversalExpectation(array $target): array
+    {
+        return [
+            'conv_id' => isset($target['sale']['conv_id']) ? (int) $target['sale']['conv_id'] : null,
+            'currency' => $target['sale']['currency'] ?? null,
+            'claimed' => $target['claimed'],
+            'manual_direct' => $target['manual_direct'],
+        ];
     }
 
     /**

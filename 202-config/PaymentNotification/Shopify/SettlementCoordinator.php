@@ -77,7 +77,7 @@ final class SettlementCoordinator
 
     /**
      * Choose and persist one verification target before a delayed transaction
-     * can settle anything. An earlier refund receipt fixes the account.
+     * can settle anything. Earlier refund receipts or terminal transactions fix the account.
      *
      * @param list<int> $accounts
      * @param array<string, mixed> $event
@@ -90,7 +90,11 @@ final class SettlementCoordinator
         $orderId = $event['order_id'];
         $isRefund = $event['type'] === 'refund';
         $receipts = $this->store->receiptsForEvent($accounts, $orderId, $event['id'], $isRefund);
-        $known = array_values(array_unique(array_map('intval', array_column($receipts, 'user_id'))));
+        $transactionIds = $isRefund ? array_column($event['transactions'], 'id') : [$event['id']];
+        $known = array_values(array_unique([
+            ...array_map('intval', array_column($receipts, 'user_id')),
+            ...$this->store->terminalOwners($accounts, $orderId, $transactionIds),
+        ]));
         if (count($known) === 1) {
             return $known[0];
         }
@@ -100,6 +104,11 @@ final class SettlementCoordinator
         if ($known === [] && count($owners) === 1 && count($clicks) === 1) {
             return $owners[0];
         }
+        if ($known === [] && $owners === []) {
+            // Shared credentials prove no particular account yet. Ask for a
+            // retry so an eventual verified order can establish its owner.
+            return new Outcome(OutcomeKind::FAILED, 'The Shopify order is not on file in a verified account yet. Send the refund webhook again once the order is recorded.');
+        }
 
         foreach ($receipts as $receipt) {
             // Older versions could register one pending refund in every
@@ -107,11 +116,13 @@ final class SettlementCoordinator
             $this->store->complete((int) $receipt['user_id'], $receipt['refund_id'], time(), self::AMBIGUOUS);
         }
         if ($isRefund) {
-            // Show ambiguous refunds for manual settlement on accounts where
-            // the order is on file. Their rows cannot trigger a reversal.
-            foreach ($owners as $owner) {
+            // Only accounts with order or receipt evidence can review the
+            // ambiguous refund. Their closed rows cannot trigger a reversal.
+            foreach (array_unique([...$owners, ...$known]) as $owner) {
                 $this->store->register($owner, $event['id'], $orderId, $event['occurred_at'], $event['transactions']);
-                $this->store->orderOnFile($owner, $orderId);
+                if (in_array($owner, $owners, true)) {
+                    $this->store->orderOnFile($owner, $orderId);
+                }
                 $this->store->complete($owner, $event['id'], time(), self::AMBIGUOUS);
             }
         }

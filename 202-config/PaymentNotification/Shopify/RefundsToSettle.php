@@ -228,7 +228,8 @@ final class RefundsToSettle
             $amount,
             null,
             $click,
-            $at > 0 ? $at : null
+            $at > 0 ? $at : null,
+            allowHistoricalDirect: count($clicks) > 1,
         );
         $outcome = (new Processor($this->db))->process(
             $notification,

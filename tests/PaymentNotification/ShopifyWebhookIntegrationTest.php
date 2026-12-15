@@ -449,6 +449,62 @@ final class ShopifyWebhookIntegrationTest extends TestCase
         }
     }
 
+    public function testDelayedRefundWithMixedRowsReversesTheClaimedPostbackAndSuppressesPaidConfirmation(): void
+    {
+        $db = self::requireScratch();
+        $user = self::ACCOUNT;
+        $url = 'https://maxx.example.test/hooks';
+        self::q("INSERT INTO 202_ltv_webhooks SET user_id=$user, webhook_secret='fake',
+            webhook_url='$url', created_at=1, updated_at=1");
+        $hook = $db->insert_id;
+        $config = json_encode(['webhook_id' => $hook, 'config' => [
+            'hook_url' => $url, 'enabled_events' => ['*'], 'paid_confirmation_v1' => true,
+        ]], JSON_THROW_ON_ERROR);
+        self::q("UPDATE 202_users_pref SET lpo_status='active', lpo_bridge_config=" . self::str($config) . " WHERE user_id=$user");
+        try {
+            $order = self::order();
+            $tx = (string) $order['id'];
+            $lead = (new MysqlConversionRepository(new Connection($db)))->record($user, [
+                'click_id' => self::CLICK, 'source' => 'goal', 'transaction_id' => $tx,
+                'payout' => '3.00', 'dedupe_key' => 'goal:fixture-paid-lead',
+            ], MatchMethod::CLICK_ID);
+            $sale = p202RecordLegacyConversion($db, self::CLICK, 2, MatchMethod::CLICK_ID, [
+                'user_id' => $user, 'source' => 'postback', 'transaction_id' => $tx,
+                'use_pixel_payout' => true, 'payout' => '59.00',
+            ]);
+            self::assertGreaterThan(0, $lead['convId']);
+            self::assertTrue($sale['recorded']);
+            self::assertOutcome(OutcomeKind::DUPLICATE, 200, $this->deliver('orders/paid', $order));
+            $paid = $db->query("SELECT payload FROM 202_ltv_webhook_deliveries WHERE webhook_id=$hook
+                AND event_name='conversion.paid_confirmed'")->fetch_all(MYSQLI_ASSOC);
+            self::assertCount(1, $paid);
+            self::assertSame((int) $sale['conv_id'], json_decode($paid[0]['payload'], true, 512, JSON_THROW_ON_ERROR)['data']['payload']['conv_id']);
+
+            $pending = ShopifyAdapterTest::refund(['refund_line_items' => [], 'transactions' => [
+                ['id' => 77122, 'kind' => 'refund', 'status' => 'pending', 'amount' => '59.00', 'currency' => 'USD'],
+            ]]);
+            $success = ['id' => 77122, 'order_id' => $tx, 'kind' => 'refund',
+                'status' => 'success', 'amount' => '59.00', 'currency' => 'USD'];
+            self::assertSame(OutcomeKind::IGNORED, $this->deliver('refunds/create', $pending)->kind);
+            self::assertSame(OutcomeKind::REVERSED, $this->deliver('order_transactions/create', $success)->kind);
+            self::assertSame(OutcomeKind::IGNORED, $this->deliver('order_transactions/create', $success)->kind);
+            $rows = self::conversions();
+            self::assertSame(['3.00000', '59.00000', '-59.00000'], array_column($rows, 'click_payout'));
+            self::assertSame((int) $sale['conv_id'], (int) $rows[2]['reverses_conv_id']);
+
+            $sent = [];
+            WebhookDispatcher::runExclusive(new Connection($db), time() + 10, static function (array $row) use (&$sent, $hook): array {
+                if ((int) $row['webhook_id'] === $hook) {
+                    $sent[] = $row['event_name'];
+                }
+                return [true, 204, ''];
+            });
+            self::assertSame(['conversion.recorded', 'conversion.recorded'], $sent);
+        } finally {
+            self::q("UPDATE 202_users_pref SET lpo_status='inactive',lpo_bridge_config=NULL WHERE user_id=$user");
+        }
+    }
+
     /** @return iterable<string, array{bool, bool}> */
     public static function directPaidRefundTimings(): iterable
     {
@@ -523,7 +579,8 @@ final class ShopifyWebhookIntegrationTest extends TestCase
     public static function pendingRefundOwnership(): iterable
     {
         yield 'two matching orders and a shared secret' => ['ambiguous'];
-        yield 'one matching order when shared refund arrived' => ['known'];
+        yield 'one matching order when the shared refund arrived before its terminal transaction' => ['known'];
+        yield 'one matching order when the shared terminal transaction arrived first' => ['terminal-first'];
         yield 'earlier versions stored ambiguous copies' => ['legacy'];
         yield 'a distinct secret and a refund before either order' => ['distinct'];
     }
@@ -551,6 +608,10 @@ final class ShopifyWebhookIntegrationTest extends TestCase
         if ($match !== 'distinct') {
             $recordOrder(self::ACCOUNT, self::CLICK);
         }
+        if ($match === 'terminal-first') {
+            self::assertSame(OutcomeKind::IGNORED, $this->deliver('order_transactions/create', $terminal)->kind);
+            $recordOrder(self::OTHER, self::OTHER_CLICK);
+        }
         $ambiguous = in_array($match, ['ambiguous', 'legacy'], true);
         if ($ambiguous) {
             $recordOrder(self::OTHER, self::OTHER_CLICK);
@@ -564,14 +625,19 @@ final class ShopifyWebhookIntegrationTest extends TestCase
             }
             self::assertSame(OutcomeKind::CONFLICT, $this->deliver('order_transactions/create', $terminal)->kind);
         } else {
-            self::assertSame($ambiguous ? OutcomeKind::CONFLICT : OutcomeKind::IGNORED,
-                $this->deliver('refunds/create', $pending)->kind);
+            $expected = match ($match) {
+                'ambiguous' => OutcomeKind::CONFLICT,
+                'terminal-first' => OutcomeKind::REVERSED,
+                default => OutcomeKind::IGNORED,
+            };
+            $outcome = $this->deliver('refunds/create', $pending);
+            self::assertSame($expected, $outcome->kind, $outcome->message);
         }
         if ($match === 'distinct') {
             $this->deliver('order_transactions/create', $terminal);
             $recordOrder(self::ACCOUNT, self::CLICK);
         }
-        if (!$ambiguous) {
+        if (!$ambiguous && $match !== 'terminal-first') {
             $recordOrder(self::OTHER, self::OTHER_CLICK);
         }
         $this->deliver('order_transactions/create', $terminal);
@@ -584,6 +650,29 @@ final class ShopifyWebhookIntegrationTest extends TestCase
             $manual = self::requireScratch()->query('SELECT refused_reason FROM 202_shopify_pending_refunds WHERE refund_id=' . (int) $pending['id']);
             self::assertCount(2, array_filter(array_column($manual->fetch_all(MYSQLI_ASSOC), 'refused_reason')));
         }
+    }
+
+    public function testSharedRefundAndTerminalRequestRedeliveryUntilTheOrderEstablishesAnOwner(): void
+    {
+        self::secret(self::OTHER, self::SECRET);
+        $order = self::order();
+        $pending = ShopifyAdapterTest::refund(['refund_line_items' => [], 'transactions' => [
+            ['id' => 77128, 'kind' => 'refund', 'status' => 'pending', 'amount' => '59.00', 'currency' => 'USD'],
+        ]]);
+        $success = ['id' => 77128, 'order_id' => $order['id'], 'kind' => 'refund',
+            'status' => 'success', 'amount' => '59.00', 'currency' => 'USD'];
+        foreach (['refunds/create' => $pending, 'order_transactions/create' => $success] as $topic => $body) {
+            [$outcome, $status] = $this->answer(ShopifyAdapterTest::webhook($topic, $body));
+            self::assertSame(OutcomeKind::FAILED, $outcome->kind, $outcome->message);
+            self::assertSame(500, $status);
+        }
+        self::assertSame([], self::conversions());
+        self::assertOutcome(OutcomeKind::RECORDED, 200, $this->deliver('orders/paid', $order));
+        self::assertSame(OutcomeKind::IGNORED, $this->deliver('order_transactions/create', $success)->kind);
+        self::assertSame(OutcomeKind::REVERSED, $this->deliver('refunds/create', $pending)->kind);
+        self::assertOutcome(OutcomeKind::RECORDED, 200, $this->deliver('orders/paid', self::order(click: self::OTHER_CLICK)));
+        self::assertSame(OutcomeKind::IGNORED, $this->deliver('refunds/create', $pending)->kind);
+        self::assertSame(['59.00000', '-59.00000', '59.00000'], array_column(self::conversions(), 'click_payout'));
     }
 
     public function testAFirstSaleCannotSettleARefundCopiedBetweenSharedAccountsBeforeEitherOrder(): void

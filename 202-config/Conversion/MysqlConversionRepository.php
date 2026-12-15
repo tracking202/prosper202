@@ -158,7 +158,9 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
      *        reversal (true = this reverses the earlier row carrying the same
      *        transaction_id; a negative explicit payout with a transaction id
      *        on file is a reversal too), reversal_ref (the network's reversal
-     *        id, default "1"), reversal_replacement_fingerprint (PayKickstart:
+     *        id, default "1"), expected_reversal_target (the provider's
+     *        preflight sale identity and currency, rechecked under the click lock),
+     *        reversal_replacement_fingerprint (PayKickstart:
      *        the provider's fingerprint shared by replacements at that time),
      *        reverses_carried_value (true = with no row
      *        under the transaction_id, the reversal nets against the click's
@@ -439,17 +441,19 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
         $reverses = null;
         $reversesCarried = false;
         if ($transactionId !== null && ($wantsReversal || ($explicitPayout !== null && $explicitPayout < 0))) {
-            $targetStmt = $this->conn->prepareWrite(
-                'SELECT conv_id, click_payout, deleted, source FROM 202_conversion_logs
-                 WHERE click_id = ? AND transaction_id = ? AND reverses_conv_id IS NULL'
-                . TransactionSale::restriction('source', $source)
-                . ' ORDER BY ' . TransactionSale::order('', $source) . ' LIMIT 1'
-            );
-            $this->conn->bind($targetStmt, 'is', [$clickId, $transactionId]);
-            $target = $this->conn->fetchOne($targetStmt);
+            $expectation = $data['expected_reversal_target'] ?? null;
+            $receiptTarget = TransactionSale::reversalTarget($this->conn, $userId, $clickId, $transactionId, $source,
+                $stamped, lockClaim: true, allowHistoricalDirect: ($expectation['manual_direct'] ?? false) === true);
+            $target = $receiptTarget['sale'];
+            if ($expectation !== null && $expectation !== TransactionSale::reversalExpectation($receiptTarget)) {
+                throw new ReversalException(
+                    'The refund sale changed before it could be locked.',
+                    ReversalException::TARGET_CHANGED
+                );
+            }
             if ($target !== null && (int) $target['deleted'] === 0) {
                 $reverses = $target;
-            } elseif ($target === null && $wantsReversal && !empty($data['reverses_carried_value'])) {
+            } elseif ($target === null && !$receiptTarget['claimed'] && $wantsReversal && !empty($data['reverses_carried_value'])) {
                 $reverses = $this->carriedValue($ledger, $clickId, $userId);
                 $reversesCarried = $reverses !== null;
             }

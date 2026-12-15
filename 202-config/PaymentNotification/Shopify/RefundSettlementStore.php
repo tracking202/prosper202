@@ -92,6 +92,29 @@ final class RefundSettlementStore
     }
 
     /**
+     * A terminal callback may arrive before the refund receipt. Its stored
+     * account still constrains which verifying account can own that refund.
+     *
+     * @param list<int> $accounts
+     * @param list<string> $transactionIds
+     * @return list<int>
+     */
+    public function terminalOwners(array $accounts, string $orderId, array $transactionIds): array
+    {
+        if ($transactionIds === []) {
+            return [];
+        }
+        $accountList = implode(',', array_fill(0, count($accounts), '?'));
+        $transactionList = implode(',', array_fill(0, count($transactionIds), '?'));
+        $stmt = $this->conn->prepareWrite("SELECT user_id FROM 202_shopify_refund_transactions
+            WHERE user_id IN ($accountList) AND order_id = ? AND transaction_id IN ($transactionList) FOR UPDATE");
+        $this->conn->bind($stmt, str_repeat('i', count($accounts)) . str_repeat('s', count($transactionIds) + 1),
+            [...$accounts, $orderId, ...$transactionIds]);
+
+        return array_values(array_unique(array_map('intval', array_column($this->conn->fetchAll($stmt), 'user_id'))));
+    }
+
+    /**
      * A legacy refund could have been copied to multiple verifying accounts.
      * Include closed copies so an old reversal cannot be applied a second time.
      *

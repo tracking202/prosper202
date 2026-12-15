@@ -691,6 +691,9 @@ if (!function_exists('p202RecordConversion')) {
         if (isset($log['reversal_ref']) && (string) $log['reversal_ref'] !== '') {
             $data['reversal_ref'] = (string) $log['reversal_ref'];
         }
+        if (!empty($log['reversal']) && isset($log['expected_reversal_target'])) {
+            $data['expected_reversal_target'] = $log['expected_reversal_target'];
+        }
         if (!empty($log['reversal']) && isset($log['reversal_replacement_fingerprint'])) {
             $data['reversal_replacement_fingerprint'] = (string) $log['reversal_replacement_fingerprint'];
         }
@@ -1544,6 +1547,7 @@ if (!function_exists('p202RecordLegacyConversion')) {
                 'reversal'        => !empty($opts['reversal']),
                 'reversal_ref'    => (string) ($opts['reversal_ref'] ?? ''),
                 'reversal_replacement_fingerprint' => $opts['reversal_replacement_fingerprint'] ?? null,
+                'expected_reversal_target' => $opts['expected_reversal_target'] ?? null,
                 'reverses_carried_value' => !empty($opts['reverses_carried_value']),
                 'cap_at_sale'     => !empty($opts['cap_at_sale']),
                 'reverses_partially' => !empty($opts['reverses_partially']),

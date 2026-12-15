@@ -11,6 +11,7 @@ use Prosper202\Conversion\Ledger\MatchMethod;
 use Prosper202\Conversion\Ledger\MysqlConversionLedger;
 use Prosper202\Conversion\MysqlConversionRepository;
 use Prosper202\Database\Connection;
+use Prosper202\Ltv\WebhookDispatcher;
 use Prosper202\PaymentNotification\ClickBank\ClickBankAdapter;
 use Prosper202\PaymentNotification\InboundRequest;
 use Prosper202\PaymentNotification\Outcome;
@@ -1268,6 +1269,58 @@ final class ClickBankInsIntegrationTest extends TestCase
         self::assertSame(['postback', 'clickbank'], array_column(self::conversions(), 'source'));
         self::assertSame(['37.62000', '-37.62000'], array_column(self::conversions(), 'click_payout'));
         self::assertSame('0.00000', self::clickPayout());
+    }
+
+    public function testAMixedRowsRefundReversesTheClaimedPostbackAndSuppressesItsPaidConfirmation(): void
+    {
+        $db = self::requireScratch();
+        $user = self::FIRST;
+        $url = 'https://maxx.example.test/hooks';
+        self::q("INSERT INTO 202_ltv_webhooks SET user_id=$user, webhook_secret='fake',
+            webhook_url='$url', created_at=1, updated_at=1");
+        $hook = $db->insert_id;
+        $state = json_encode(['webhook_id' => $hook, 'config' => [
+            'paid_confirmation_v1' => true, 'hook_url' => $url, 'enabled_events' => ['*'],
+        ]], JSON_THROW_ON_ERROR);
+        try {
+            self::q("UPDATE 202_users_pref SET lpo_status='active', lpo_bridge_config=" . self::str($state)
+                . " WHERE user_id=$user");
+            $lead = self::conversionRepository()->record($user, [
+                'click_id' => self::CLICK, 'source' => 'goal', 'transaction_id' => 'CWOGBZLN',
+                'payout' => '3.00', 'dedupe_key' => 'goal:fixture-paid-lead',
+            ], MatchMethod::CLICK_ID);
+            $sale = p202RecordLegacyConversion($db, self::CLICK, 2, MatchMethod::CLICK_ID, [
+                'user_id' => $user, 'source' => 'postback', 'transaction_id' => 'CWOGBZLN',
+                'use_pixel_payout' => true, 'payout' => '37.62',
+            ]);
+            self::assertGreaterThan(0, $lead['convId']);
+            self::assertTrue($sale['recorded']);
+            self::assertOutcome(OutcomeKind::DUPLICATE, 200, $this->post([], self::FIRST_KEY));
+            $paid = $db->query("SELECT payload FROM 202_ltv_webhook_deliveries WHERE webhook_id=$hook
+                AND event_name='conversion.paid_confirmed'")->fetch_all(MYSQLI_ASSOC);
+            self::assertCount(1, $paid);
+            self::assertSame((int) $sale['conv_id'], json_decode($paid[0]['payload'], true, 512, JSON_THROW_ON_ERROR)['data']['payload']['conv_id']);
+
+            $refund = ['transactionType' => 'RFND', 'trackingCodes' => [], 'totalAccountAmount' => '-37.62'];
+            self::assertOutcome(OutcomeKind::REVERSED, 200, $this->post($refund, self::FIRST_KEY));
+            self::assertOutcome(OutcomeKind::DUPLICATE, 200, $this->post(['attemptCount' => 2] + $refund, self::FIRST_KEY));
+            $rows = self::conversions();
+            self::assertSame(['3.00000', '37.62000', '-37.62000'], array_column($rows, 'click_payout'));
+            self::assertSame((int) $sale['conv_id'], (int) $rows[2]['reverses_conv_id']);
+            self::assertSame('3.00000', self::clickPayout());
+            $sent = [];
+            WebhookDispatcher::runExclusive(new Connection($db), time() + 10, static function (array $row) use (&$sent, $hook): array {
+                if ((int) $row['webhook_id'] === $hook) {
+                    $sent[] = $row['event_name'];
+                }
+                return [true, 204, ''];
+            });
+            self::assertSame(['conversion.recorded', 'conversion.recorded'], $sent);
+        } finally {
+            self::q("DELETE FROM 202_ltv_webhook_deliveries WHERE webhook_id=$hook");
+            self::q("DELETE FROM 202_ltv_webhooks WHERE webhook_id=$hook");
+            self::q("UPDATE 202_users_pref SET lpo_status=DEFAULT, lpo_bridge_config=DEFAULT WHERE user_id=$user");
+        }
     }
 
     /**
