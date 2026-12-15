@@ -974,7 +974,12 @@ final class DestinationQueue
             if (($receipts[$pixelId] ?? false) || ($status === 'sent' && ($receiptPixel ?? $settings['pixel_id'] ?? null) === $pixelId)) {
                 $sent ??= $id;
             }
-            if (isset($receipts[$pixelId]) || ($receiptPixel === $pixelId && self::isOpenAiStrategyReceipt($summary, $status))) {
+            // A failed or withheld decision still blocks siblings on that pixel.
+            // On the deciding row's own retry, run its strategy again instead.
+            $retryingHere = $id === (int) $destination['destination_id'] && $status === 'pending'
+                && !($receipts[$pixelId] ?? false);
+            if (!$retryingHere && (isset($receipts[$pixelId])
+                || ($receiptPixel === $pixelId && self::isOpenAiStrategyReceipt($summary, $status)))) {
                 $priorDecision ??= $id;
             }
             if ((int) $row['enabled'] !== 1 || $row['deleted_at'] !== null) {
