@@ -1275,11 +1275,14 @@ final class ClickBankInsIntegrationTest extends TestCase
     {
         yield 'provider sale before refund' => [false];
         yield 'refund before provider sale' => [true];
+        yield 'postback reversal after provider sale' => [false, true];
     }
 
     /** @dataProvider mixedRowArrivals */
-    public function testAMixedRowsRefundReversesTheClaimedPostbackAndSuppressesItsPaidConfirmation(bool $refundFirst): void
-    {
+    public function testAMixedRowsRefundReversesTheClaimedPostbackAndSuppressesItsPaidConfirmation(
+        bool $refundFirst,
+        bool $postback = false
+    ): void {
         $db = self::requireScratch();
         $user = self::FIRST;
         $url = 'https://maxx.example.test/hooks';
@@ -1312,10 +1315,21 @@ final class ClickBankInsIntegrationTest extends TestCase
                     AND event_name='conversion.paid_confirmed'")->fetch_all(MYSQLI_ASSOC);
                 self::assertCount(1, $paid);
                 self::assertSame((int) $sale['conv_id'], json_decode($paid[0]['payload'], true, 512, JSON_THROW_ON_ERROR)['data']['payload']['conv_id']);
-                $refund['trackingCodes'] = [];
-                self::assertOutcome(OutcomeKind::REVERSED, 200, $this->post($refund, self::FIRST_KEY));
+                if ($postback) {
+                    $undo = static fn () => self::conversionRepository()->record($user, [
+                        'click_id' => self::CLICK, 'source' => 'postback', 'transaction_id' => 'CWOGBZLN',
+                        'reversal' => true, 'payout' => '-37.62',
+                    ], MatchMethod::CLICK_ID);
+                    $undo();
+                    $undo();
+                } else {
+                    $refund['trackingCodes'] = [];
+                    self::assertOutcome(OutcomeKind::REVERSED, 200, $this->post($refund, self::FIRST_KEY));
+                }
             }
-            self::assertOutcome(OutcomeKind::DUPLICATE, 200, $this->post(['attemptCount' => 2] + $refund, self::FIRST_KEY));
+            if (!$postback) {
+                self::assertOutcome(OutcomeKind::DUPLICATE, 200, $this->post(['attemptCount' => 2] + $refund, self::FIRST_KEY));
+            }
             $rows = self::conversions();
             self::assertSame(['3.00000', '37.62000', '-37.62000'], array_column($rows, 'click_payout'));
             self::assertSame((int) $sale['conv_id'], (int) $rows[2]['reverses_conv_id']);

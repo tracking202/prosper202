@@ -153,4 +153,6 @@ Early installations already stamped 1.9.81 need the payment receipt schema as we
 
 Prosper202 binds each verified receipt to one sale per account and payment provider, whether the provider or a generic postback arrives first. A receipt already linked to one click cannot confirm a sale on another click. If queueing a confirmation fails, the provider can retry the same sale. A successful retry queues one confirmation. Different payment providers can issue the same receipt number for distinct sales.
 
+A verified refund that arrives before the provider's sale notification can bind the matching postback to that provider. Repeating the refund still reverses only that postback. An unrelated goal with the same transaction ID keeps its payout. Another provider must record its own sale before it can reverse that sale.
+
 Paid-order credit requires a notification that verified for exactly one account. When multiple accounts share verification credentials, their normal conversion payouts still follow the existing ledger rules. A held notification retains the verification evidence from its arrival. Older held records without that evidence can still be recorded in the ledger.
