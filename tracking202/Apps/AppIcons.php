@@ -22,14 +22,17 @@ final class AppIcons
     /**
      * Keep an icon StoreListing fetched. Only a data: URI of an image type
      * StoreListing accepts is stored, so nothing else can reach an <img src>.
+     * An icon that differs, byte for byte, stamps the registration's updated_at.
      */
     public function store(int $userId, int $registrationId, string $dataUri): void
     {
         if (preg_match(self::DATA_URI, $dataUri) !== 1) {
             throw new \InvalidArgumentException('AppIcons::store(): not an image data URI');
         }
-        $stmt = $this->conn->prepareWrite('UPDATE 202_app_registrations SET app_icon = ? WHERE registration_id = ? AND user_id = ?');
-        $this->conn->bind($stmt, 'sii', [$dataUri, $registrationId, $userId]);
+        // Base64 is case-sensitive and the column's collation is not, so the bytes are compared.
+        $stmt = $this->conn->prepareWrite('UPDATE 202_app_registrations SET app_icon = ?, updated_at = ?
+            WHERE registration_id = ? AND user_id = ? AND NOT (CAST(app_icon AS BINARY) <=> CAST(? AS BINARY))');
+        $this->conn->bind($stmt, 'siiis', [$dataUri, time(), $registrationId, $userId, $dataUri]);
         $this->conn->executeUpdate($stmt);
     }
 

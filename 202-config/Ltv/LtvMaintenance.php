@@ -328,7 +328,8 @@ final class LtvMaintenance
     /**
      * One batch, inside its transaction: each account's rows locked and
      * asked again (a renewal since the read moved one on, and a locking read
-     * sees it), moved, announced, and their customers' rollups refreshed.
+     * sees it), moved, announced, and their customers stamped (updated_at)
+     * and their rollups refreshed.
      * Answers [past_due, canceled, customers refreshed, announced, too old
      * to announce].
      *
@@ -351,6 +352,7 @@ final class LtvMaintenance
             $this->conn->bind($stmt, 'i' . str_repeat('i', count($subs)) . 'si', [$userId, ...$subs, $status, $now]);
             // new status => [subscription id, customer id, the moment it took effect]
             $to = ['canceled' => [], 'past_due' => []];
+            $moved = [];
             foreach ($this->conn->fetchAll($stmt) as $row) {
                 $canceling = (int) $row['cancel_at'] < $now;
                 $to[$canceling ? 'canceled' : 'past_due'][] = [
@@ -388,6 +390,7 @@ final class LtvMaintenance
                 }
                 $counts[$newStatus === 'canceled' ? 1 : 0] += $written;
                 foreach ($changes as [$subscriptionId, $customerId, $effectiveAt]) {
+                    $moved[$customerId] = $customerId;
                     if ($effectiveAt < $now - self::EVENT_WINDOW_SECONDS) {
                         $counts[4]++;
                         continue;
@@ -399,6 +402,15 @@ final class LtvMaintenance
                     ]);
                     $counts[3]++;
                 }
+            }
+            if ($moved !== []) {
+                // A customer's answer lists its subscriptions, so a status moved is a change to it.
+                $stmt = $this->conn->prepareWrite(
+                    'UPDATE 202_customers SET updated_at = ?
+                     WHERE user_id = ? AND customer_id IN (' . self::placeholders(count($moved)) . ')'
+                );
+                $this->conn->bind($stmt, 'ii' . str_repeat('i', count($moved)), [$now, $userId, ...array_values($moved)]);
+                $this->conn->executeUpdate($stmt);
             }
             $counts[2] += $this->refreshSubscriptionRollups($userId, array_keys($ids['customers']), $now);
         }
