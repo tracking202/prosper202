@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Prosper202\Ltv;
 
+use InvalidArgumentException;
 use Prosper202\Click\LatestVisit;
 use Prosper202\Conversion\Ledger\LedgerReportSql;
 use Prosper202\Database\Connection;
@@ -24,6 +25,10 @@ final class MysqlOfferPoolRepository
     private const CAMPAIGN = 'IF(cl.reverses_conv_id IS NULL, cl.campaign_id, sale.campaign_id)';
     private const BUYER = 'IF(cl.reverses_conv_id IS NULL, re.customer_id, original.customer_id)';
     private const VISIT_WINDOW_DAYS = 90;
+    // A campaign count bounds the ranking maps. A separate byte cap bounds TEXT URLs.
+    private const COMPARISON_CATALOG_ROWS = 60000;
+    private const COMPARISON_CAMPAIGN_BYTES = 16 * 1024 * 1024;
+    private const LIVE_CAMPAIGNS = ' FROM 202_aff_campaigns WHERE user_id = ? AND aff_campaign_deleted = 0';
 
     public function __construct(private readonly Connection $conn)
     {
@@ -200,44 +205,22 @@ final class MysqlOfferPoolRepository
             $limit + 1
         );
         $more = count($customers) > $limit;
-        $campaigns = $this->campaigns($userId);
-        $legacy = new MysqlRecommendationRepository($this->conn);
-        $sides = [];
-        foreach (['before' => $current['policy'] ?? null, 'after' => $draft] as $key => $policy) {
-            if ($policy !== null) {
-                $sides[$key] = [$policy, new OfferPoolEngine($policy, $campaigns),
-                    $policy['pools'] ? $this->sales($userId, $now, $policy['offers']) : []];
-            }
+        $customers = array_slice($customers, 0, $limit);
+        $saved = $current['policy'] ?? null;
+        $campaigns = $draft !== null || ($customers && !empty($saved['pools']))
+            ? $this->comparisonCampaigns($userId) : [];
+        if ($draft !== null) {
+            $draft = $this->comparisonDraft($userId, $draft, $campaigns);
         }
+        $before = $this->explainCohortSide($userId, $saved, $campaigns, $customers, $now);
+        $afterDraft = $draft === null ? $before : $this->explainCohortSide($userId, $draft, $campaigns, $customers, $now);
         $rows = [];
         $distribution = ['before' => ['none' => 0], 'after' => ['none' => 0]];
         $changed = 0;
-        foreach (array_slice($customers, 0, $limit) as $customer) {
+        foreach ($customers as $customer) {
             $id = (int) $customer['customer_id'];
-            $facts = $this->history($userId, $id, (int) $customer['first_click_id'], $now);
-            $row = ['customer_id' => $id];
+            $row = ['customer_id' => $id, 'before' => $before[$id], 'after' => $afterDraft[$id]];
             foreach (['before', 'after'] as $side) {
-                if (isset($sides[$side])) {
-                    [$policy, $engine, $stats] = $sides[$side];
-                    $row[$side] = self::explain($this->rank(
-                        $userId,
-                        $policy,
-                        $engine,
-                        $facts,
-                        $now,
-                        null,
-                        $stats,
-                        comparison: true
-                    ), $facts);
-                } elseif ($side === 'after') {
-                    $row[$side] = $row['before'];
-                } else {
-                    $offer = $legacy->nextOffer($userId, $id, $now);
-                    $row[$side] = self::explain([], $facts, $offer);
-                    if ($offer === null && $legacy->unmappedSubscriber($userId, $id)) {
-                        $row[$side]['reason'] = 'Subscription has no configured offer mapping';
-                    }
-                }
                 $bucket = $row[$side]['campaign_id'] ?? 'none';
                 $distribution[$side][$bucket] = ($distribution[$side][$bucket] ?? 0) + 1;
             }
@@ -253,6 +236,90 @@ final class MysqlOfferPoolRepository
             'changed' => $changed, 'distribution' => $distribution, 'customers' => $rows,
             'next_after' => $more ? $after : null,
         ];
+    }
+
+    private function comparisonCampaigns(int $userId): array
+    {
+        $size = $this->rows(
+            'SELECT COUNT(*) AS row_count, SUM(OCTET_LENGTH(aff_campaign_name) + OCTET_LENGTH(aff_campaign_url)) AS bytes'
+            . self::LIVE_CAMPAIGNS,
+            $userId
+        )[0];
+        $this->checkComparisonSize('live campaigns', (int) $size['row_count'], (int) $size['bytes']);
+
+        return $this->indexedRows(
+            'SELECT aff_campaign_id AS id, aff_network_id AS category, aff_campaign_name AS name, aff_campaign_url AS url'
+            . self::LIVE_CAMPAIGNS . ' ORDER BY aff_campaign_name',
+            'id',
+            [$userId]
+        );
+    }
+
+    private function comparisonDraft(int $userId, array $draft, array $campaigns): array
+    {
+        $catalog = ['campaigns' => $campaigns];
+        foreach ([
+            'categories' => ['aff_network_id', '202_aff_networks WHERE user_id = ? AND aff_network_deleted = 0'],
+            'products' => ['product_id', '202_products WHERE user_id = ?'],
+        ] as $kind => [$id, $filter]) {
+            $count = $this->rows("SELECT COUNT(*) AS row_count FROM $filter", $userId)[0];
+            $this->checkComparisonSize($kind, (int) $count['row_count']);
+            $catalog[$kind] = $this->indexedRows("SELECT $id AS id FROM $filter", 'id', [$userId], keysOnly: true);
+        }
+        try {
+            return OfferPoolPolicy::validate($draft, $catalog);
+        } catch (InvalidArgumentException $e) {
+            throw new LtvInputException('policy', 'Invalid offer pool policy', $e->getMessage());
+        }
+    }
+
+    private function checkComparisonSize(string $catalog, int $count, int $bytes = 0): void
+    {
+        $limit = match (true) {
+            $count > self::COMPARISON_CATALOG_ROWS => number_format(self::COMPARISON_CATALOG_ROWS) . " $catalog",
+            $bytes > self::COMPARISON_CAMPAIGN_BYTES => intdiv(self::COMPARISON_CAMPAIGN_BYTES, 1024 * 1024)
+                . ' MiB of campaign names and URLs',
+            default => null,
+        };
+        if ($limit === null) {
+            return;
+        }
+        throw new LtvInputException(
+            'policy',
+            'Offer pool comparison catalog is too large.',
+            "The comparison limit is $limit. Use the customer and pool preview to inspect individual decisions."
+        );
+    }
+
+    /** Build one policy's engine and sales map at a time within the page's transaction. */
+    private function explainCohortSide(int $userId, ?array $policy, array $campaigns, array $customers, int $now): array
+    {
+        if (!$customers) {
+            return [];
+        }
+        $engine = $policy === null || !$policy['pools'] ? null : new OfferPoolEngine($policy, $campaigns);
+        $stats = $engine === null ? [] : $this->sales($userId, $now, $policy['offers'], liveCampaignsOnly: true);
+        $legacy = $policy === null ? new MysqlRecommendationRepository($this->conn) : null;
+        $rows = [];
+        foreach ($customers as $customer) {
+            unset($facts);
+            $id = (int) $customer['customer_id'];
+            $facts = $this->history($userId, $id, (int) $customer['first_click_id'], $now);
+            if ($engine !== null) {
+                $rows[$id] = self::explain(
+                    $this->rank($userId, $policy, $engine, $facts, $now, null, $stats, comparison: true),
+                    $facts
+                );
+                continue;
+            }
+            $offer = $legacy?->nextOffer($userId, $id, $now);
+            $rows[$id] = self::explain([], $facts, $offer);
+            if ($offer === null && $legacy?->unmappedSubscriber($userId, $id)) {
+                $rows[$id]['reason'] = 'Subscription has no configured offer mapping';
+            }
+        }
+
+        return $rows;
     }
 
     /** Restrict a hosted page to decision facts. Never include contacts or destination URLs. */
@@ -477,7 +544,7 @@ final class MysqlOfferPoolRepository
     }
 
     /** Paid orders and corrections only. Never count a tracked goal as a sale. */
-    private function sales(int $userId, int $now, array $offers): array
+    private function sales(int $userId, int $now, array $offers, bool $liveCampaignsOnly = false): array
     {
         $since = $now - 180 * 86400;
         // Settle refunds per buyer and currency first. A customer who paid in two
@@ -488,30 +555,31 @@ final class MysqlOfferPoolRepository
         // separate for buyer evidence and leave amounts out of ranking.
         $unit = "re.currency, IF(re.currency REGEXP '^[A-Z]{3}$', 0, re.event_id)";
         $buyer = self::BUYER;
+        $liveCampaign = $liveCampaignsOnly
+            ? ' JOIN 202_aff_campaigns ac ON ac.user_id = cl.user_id AND ac.aff_campaign_deleted = 0
+                AND ac.aff_campaign_id = ' . self::CAMPAIGN
+            : '';
         $aggregate = "SELECT item, COUNT(DISTINCT IF(net > 0, customer_id, NULL)) AS buyers,
                      SUM(orders) AS orders,
                      IF(MIN(currency) = MAX(currency), MIN(currency), NULL) AS currency,
                      IF(MIN(currency) = MAX(currency), SUM(GREATEST(net, 0)), NULL) AS net FROM (";
-        $stats = array_column($this->rows(
-            $aggregate . "SELECT " . self::CAMPAIGN . " AS item, {$buyer} AS customer_id, COALESCE(re.currency, '') AS currency,
+        $sql = $aggregate . "SELECT " . self::CAMPAIGN . " AS item, {$buyer} AS customer_id, COALESCE(re.currency, '') AS currency,
                     SUM(IF(re.amount > 0 AND re.event_type IN ('purchase','one_time'), 1, 0)) AS orders,
                     SUM(IF(re.event_type IN ('refund','chargeback'), -ABS(re.amount), re.amount)) AS net
              FROM 202_revenue_events re
              JOIN 202_conversion_logs cl ON cl.user_id = re.user_id AND cl.conv_id = re.conv_id"
              . self::SALE_JOIN . OfferSaleSql::original('sale') . self::ORIGINAL_EVENT_JOIN . "
                 AND original.event_type IN ('purchase','one_time') AND original.occurred_at BETWEEN ? AND ?
+             $liveCampaign
              WHERE re.user_id = ? AND re.occurred_at BETWEEN ? AND ?
                AND {$counted}
                AND (cl.reverses_conv_id IS NULL OR original.event_id IS NOT NULL)
                AND ((re.event_type IN ('purchase','one_time') AND re.amount > 0) OR re.event_type IN ('refund','chargeback')
                     OR (re.event_type = 'adjustment' AND re.amount < 0 AND original.event_id IS NOT NULL))
-             GROUP BY item, {$buyer}, {$unit}) AS paid GROUP BY item",
-            $since,
-            $now,
-            $userId,
-            $since,
-            $now
-        ), null, 'item');
+             GROUP BY item, {$buyer}, {$unit}) AS paid GROUP BY item";
+        $params = [$since, $now, $userId, $since, $now];
+        $stats = $liveCampaignsOnly ? $this->indexedRows($sql, 'item', $params)
+            : array_column($this->rows($sql, ...$params), null, 'item');
 
         // Learn from itemized API orders even without attribution. Pick one identifier per
         // offer and prefer attributed sales so an order cannot vote twice for one campaign.
@@ -561,5 +629,18 @@ final class MysqlOfferPoolRepository
         $this->conn->bind($stmt, str_repeat('i', count($ids)), $ids);
 
         return $this->conn->fetchAll($stmt);
+    }
+
+    /** @param list<int> $ids */
+    private function indexedRows(string $sql, string $key, array $ids, bool $keysOnly = false): array
+    {
+        $stmt = $this->conn->prepareWrite($sql);
+        $this->conn->bind($stmt, str_repeat('i', count($ids)), $ids);
+        $rows = [];
+        $this->conn->eachRow($stmt, static function (array $row) use (&$rows, $key, $keysOnly): void {
+            $rows[$row[$key]] = $keysOnly ? true : $row;
+        });
+
+        return $rows;
     }
 }

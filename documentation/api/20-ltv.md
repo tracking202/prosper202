@@ -1086,6 +1086,8 @@ Both Setup and campaign-data permission are required. Read and preview use `ltv:
 
 The comparison counts a customer as `changed` when the campaign ID or source pool ID differs, including a pool change when neither side offers a campaign. `evidence.visited_campaigns` counts visits to distinct campaigns during the 90-day pool lookback. When the legacy recommender supplies a choice, `evidence.legacy_selection` gives its basis, any applicable lookback and the last engagement time when available.
 
+The cohort API returns 422 if the catalog exceeds 60,000 live campaigns or 16 MiB of combined campaign names and URLs. Draft validation also has a limit of 60,000 categories and 60,000 products. The customer and pool preview can inspect an individual decision.
+
 For example, edit the IDs using the account catalog and submit this draft to the preview endpoint.
 
 ```json

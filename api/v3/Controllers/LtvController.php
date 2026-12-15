@@ -373,10 +373,13 @@ class LtvController
             if ($revision >= 0 && $revision !== ($current['revision'] ?? 0)) {
                 throw new ConflictException('The saved offer policy changed. Restart the comparison.');
             }
-            $draft = array_key_exists('policy', $payload) ? $this->checkedPolicy($repo, $payload) : null;
+            if (array_key_exists('policy', $payload) && $payload['policy'] === null) {
+                throw new ValidationException('Missing policy', ['policy' => 'Supply pools and offers']);
+            }
+            $draft = $payload['policy'] ?? null;
 
             return ['data' => $repo->compare($this->userId, $current, $draft, $after, $limit, time())];
-        }));
+        }, consistentRead: true));
     }
 
     /** Validate only, or simulate a saved policy or a draft for a customer. */

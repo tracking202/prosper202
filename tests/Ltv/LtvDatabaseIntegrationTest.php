@@ -2603,7 +2603,7 @@ CHILD;
 
         // Populate a full qualifying catalog without retaining the seed rows in PHP.
         self::$db->query('CREATE TEMPORARY TABLE cohort_campaigns (id INT NOT NULL PRIMARY KEY)');
-        for ($first = 10001; $first <= 40000; $first += 1000) {
+        for ($first = 10001; $first <= 60000; $first += 1000) {
             $values = array_map(static fn (int $id): string => "($id)", range($first, $first + 999));
             self::$db->query('INSERT INTO cohort_campaigns (id) VALUES ' . implode(',', $values));
         }
@@ -2626,7 +2626,8 @@ CHILD;
         ], 'offers' => []];
         $api->saveOfferPools(['revision' => 0, 'policy' => $policy]);
         $policy['pools'][0]['limit'] = 4;
-        $page = $api->compareOfferPools(['policy' => $policy, 'revision' => 1, 'limit' => 2])['data'];
+        $request = ['policy' => $policy, 'revision' => 1, 'limit' => 2];
+        $page = $api->compareOfferPools($request)['data'];
         self::assertSame(array_slice($cohort, 0, 2), array_column($page['customers'], 'customer_id'));
         self::assertSame($cohort[1], $page['next_after']);
         self::assertSame(1, $page['revision']);
@@ -2641,8 +2642,81 @@ CHILD;
             }
         }
         self::assertSame(3, $api->offerPools()['data']['policy']['pools'][0]['limit']);
+
+        self::$db->query("UPDATE 202_aff_campaigns
+            SET aff_campaign_name=RPAD(aff_campaign_name, 50, 'x'), aff_campaign_url=RPAD(aff_campaign_url, 235, 'x')");
+        $wide = $api->compareOfferPools($request)['data'];
+        unset($wide['as_of'], $page['as_of']);
+        self::assertSame($page, $wide);
+
+        self::$db->query("UPDATE 202_aff_campaigns SET aff_campaign_url=RPAD(aff_campaign_url, 350, 'x')");
+        try {
+            $api->compareOfferPools($request);
+            self::fail('The full cohort must be refused when campaign text exceeds the comparison budget.');
+        } catch (\Api\V3\Exception\ValidationException $e) {
+            self::assertStringContainsString('16 MiB', $e->getFieldErrors()['policy']);
+        }
+
+        self::$db->query("UPDATE 202_aff_campaigns SET aff_campaign_url='https://studio.example/'");
+        self::$db->query("INSERT INTO 202_aff_campaigns
+            (aff_campaign_id, user_id, aff_campaign_name, aff_campaign_url)
+            SELECT aff_campaign_id+100000, user_id, aff_campaign_name, aff_campaign_url
+            FROM 202_aff_campaigns ORDER BY aff_campaign_id LIMIT 10001");
+        try {
+            $api->compareOfferPools(['revision' => 1, 'limit' => 2]);
+            self::fail('The full cohort must be refused when its campaign count exceeds the comparison budget.');
+        } catch (\Api\V3\Exception\ValidationException $e) {
+            self::assertStringContainsString('60,000 live campaigns', $e->getFieldErrors()['policy']);
+        }
+        self::assertSame(1, (int) $this->scalar('SELECT revision FROM 202_offer_pools WHERE user_id=1'));
         self::assertSame(0, (int) $this->scalar('SELECT COUNT(*) FROM 202_offer_exposures'));
         self::assertSame(0, (int) $this->scalar('SELECT COUNT(*) FROM 202_offer_recommendations'));
+    }
+
+    public function testOfferPoolCohortKeepsOneSnapshotOnReadCommittedConnections(): void
+    {
+        [$api, , $policy] = $this->offerPoolFixture();
+        $writer = new \mysqli(
+            (string) getenv('P202_TEST_DB_HOST'),
+            (string) (getenv('P202_TEST_DB_USER') ?: 'root'),
+            (string) (getenv('P202_TEST_DB_PASS') ?: ''),
+            (string) getenv('P202_TEST_DB_NAME'),
+            (int) (getenv('P202_TEST_DB_PORT') ?: 3306)
+        );
+        self::$db->query('SET SESSION TRANSACTION ISOLATION LEVEL READ COMMITTED');
+        try {
+            self::$conn->transaction(function () use ($writer): void {
+                $sql = 'SELECT COUNT(*) FROM 202_aff_campaigns WHERE user_id=1';
+                $count = (int) $this->scalar($sql);
+                $writer->query("INSERT INTO 202_aff_campaigns SET aff_campaign_id=12, user_id=1,
+                    aff_campaign_name='New campaign', aff_campaign_url='https://studio.example/12'");
+                self::assertSame($count, (int) $this->scalar($sql));
+            }, consistentRead: true);
+            $page = $api->compareOfferPools(['policy' => $policy])['data'];
+            self::assertSame(8, $page['customers'][0]['after']['campaign_id']);
+        } finally {
+            self::$db->query('SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+            $writer->close();
+        }
+    }
+
+    public function testOfferPoolCohortValidatesDraftReferencesAgainstTheAccountCatalog(): void
+    {
+        [$api, , $policy] = $this->offerPoolFixture();
+        self::$db->query("INSERT INTO 202_products SET product_id=22, user_id=2, external_product_id='outside'");
+        $foreignProduct = $policy;
+        $foreignProduct['offers'][3]['product'] = 22;
+        foreach ([
+            [null, 'Supply pools and offers'],
+            [$foreignProduct, 'unavailable in this account'],
+        ] as [$draft, $expected]) {
+            try {
+                $api->compareOfferPools(['policy' => $draft]);
+                self::fail('The cohort accepts only drafts with valid account references.');
+            } catch (\Api\V3\Exception\ValidationException $e) {
+                self::assertStringContainsString($expected, $e->getFieldErrors()['policy']);
+            }
+        }
     }
 
     public function testOfferPoolCohortSeparatesVisitEvidenceFromLegacySelection(): void

@@ -19271,6 +19271,8 @@ paths:
         campaign ID or source pool ID differs, including a pool ID change when both sides have no offer.
         evidence.visited_campaigns counts the last 90 days for pool matching. For a legacy choice,
         evidence.legacy_selection gives its basis, applicable lookback in days and last engagement time when available.
+        Supports up to 60,000 live campaigns and 16 MiB of combined campaign names and URLs.
+        Draft validation supports up to 60,000 categories and 60,000 products.
       operationId: ltvCompareOfferPools
       requestBody:
         required: false
@@ -19292,7 +19294,7 @@ paths:
         '409':
           description: Saved policy changed
         '422':
-          description: Invalid page or draft
+          description: Invalid page or draft, or the account catalog exceeds a comparison limit
   /ltv/offer-pools/preview:
     post:
       tags: [LTV]

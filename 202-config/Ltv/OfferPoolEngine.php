@@ -10,6 +10,7 @@ final class OfferPoolEngine
     /** A source-scoped preview returns the complete ranking for that business. */
     private const OVERVIEW_ROWS = 10;
     public const COMPARISON_EXCLUSIONS = 8;
+    private const DEFAULT_OFFER = ['kind' => 'standard', 'requires' => [], 'excludes' => [], 'priority' => 0, 'margin' => 100];
 
     private array $pools;
     private array $offers;
@@ -26,7 +27,6 @@ final class OfferPoolEngine
         $this->offers = array_column($policy['offers'], null, 'campaign');
         foreach ($campaigns as $id => $campaign) {
             $this->hosts[$id] = OfferPoolPolicy::host($campaign['url']);
-            $this->aliases[$id] = ["campaign:$id"];
             foreach (['product', 'plan', 'sku'] as $field) {
                 $value = $this->offers[$id][$field] ?? '';
                 if ($value !== '' && $value !== 0) {
@@ -60,7 +60,7 @@ final class OfferPoolEngine
             || isset($this->domainSelectors[$pool][$this->hosts[$id]])) {
             return true;
         }
-        foreach ($this->aliases[$id] as $alias) {
+        foreach ($this->aliases[$id] ?? [] as $alias) {
             if (isset($this->signals[$pool][$alias])) {
                 return true;
             }
@@ -105,6 +105,11 @@ final class OfferPoolEngine
         $sources = [];
         $signals = $facts['owned'] + $facts['blocked'];
         $history = $facts['interest'];
+        foreach ($signals as $key => $_) {
+            if (str_starts_with($key, 'campaign:')) {
+                $history[(int) substr($key, 9)] = true;
+            }
+        }
         foreach ($this->aliases as $id => $aliases) {
             foreach ($aliases as $alias) {
                 if (isset($signals[$alias])) {
@@ -169,6 +174,7 @@ final class OfferPoolEngine
             $winner = null;
             $rejected = [];
             $candidates = [];
+            $shown = [];
             $units = [];
             $transitions = array_filter(
                 $facts['paid'],
@@ -181,9 +187,7 @@ final class OfferPoolEngine
                     if (isset($candidates[$id]) || !$this->member($to, $id)) {
                         continue;
                     }
-                    $rule = $this->offers[$id] ?? [
-                        'kind' => 'standard', 'requires' => [], 'excludes' => [], 'priority' => 0, 'margin' => 100,
-                    ];
+                    $rule = $this->offers[$id] ?? self::DEFAULT_OFFER;
                     $count = count(array_filter(
                         $facts['shown'][$source][$id] ?? [],
                         static fn ($time) => $time > $now - $pool['days'] * 86400
@@ -194,7 +198,10 @@ final class OfferPoolEngine
                         continue;
                     }
                     unset($rejected[$id]);
-                    $candidates[$id] = [$to, $rule, $count];
+                    $candidates[$id] = $to;
+                    if ($count > 0) {
+                        $shown[$id] = $count;
+                    }
                     if (($sales[$id]['buyers'] ?? 0) > 0) {
                         $units[$sales[$id]['currency'] ?? ''] = true;
                     }
@@ -203,8 +210,9 @@ final class OfferPoolEngine
 
             // Apply the same scoring rule to every contender, including cross-sells.
             $comparable = count($units) === 1 && preg_match('/^[A-Z]{3}$/D', (string) array_key_first($units));
-            foreach ($candidates as $id => [$to, $rule, $count]) {
+            foreach ($candidates as $id => $to) {
                 $campaign = $this->campaigns[$id];
+                $rule = $this->offers[$id] ?? self::DEFAULT_OFFER;
                 $why = $this->score(
                     $pool,
                     $rule,
@@ -223,7 +231,7 @@ final class OfferPoolEngine
                     'campaign_id' => $id, 'name' => $campaign['name'], 'url' => $campaign['url'],
                     'why' => $why + [
                         'pool' => $source, 'destination' => $to, 'destination_name' => $this->pools[$to]['name'],
-                        'kind' => $rule['kind'], 'shown' => $count, 'days' => $pool['days'],
+                        'kind' => $rule['kind'], 'shown' => $shown[$id] ?? 0, 'days' => $pool['days'],
                     ],
                 ];
                 if ($comparison) {
@@ -283,7 +291,7 @@ final class OfferPoolEngine
         if ($this->hosts[$id] === '' || trim($this->campaigns[$id]['name']) === '') {
             return 'Missing name or valid destination';
         }
-        foreach ($this->aliases[$id] as $alias) {
+        foreach (["campaign:$id", ...($this->aliases[$id] ?? [])] as $alias) {
             if (isset($blocked[$alias])) {
                 return 'Suppressed after ' . str_replace('_', ' ', $blocked[$alias]);
             }

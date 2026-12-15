@@ -461,12 +461,13 @@ final class Connection
      *
      * @template T
      * @param callable(): T $fn
+     * @param bool $consistentRead Use a read-only repeatable snapshot for this transaction.
      * @return T
      * @throws LogicException inside another transaction on this connection
      * @throws Throwable re-throws whatever the callback threw after rollback
      * @throws QueryException when the rollback itself fails
      */
-    public function transaction(callable $fn): mixed
+    public function transaction(callable $fn, bool $consistentRead = false): mixed
     {
         $this->refuseAfterFailedRollback();
         if ($this->inTransaction()) {
@@ -475,6 +476,9 @@ final class Connection
                     . ' commit the outer one. Run work that belongs to the caller\'s transaction with'
                     . ' Connection::joinTransaction().'
             );
+        }
+        if ($consistentRead && !$this->write->query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY')) {
+            throw $this->boundaryFailed('Unable to configure a consistent read transaction');
         }
         if (!$this->write->begin_transaction()) {
             throw $this->boundaryFailed('Unable to begin transaction');
