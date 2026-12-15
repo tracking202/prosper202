@@ -7,6 +7,10 @@ Cross-platform CLI distributed as a single static binary with zero dependencies.
 Before a write, confirm the URL and account with `p202 whoami --json`.
 Keep its `data.task_target` in the approved plan and pass it unchanged
 as `--task-target`, `P202_TASK_TARGET` or the MCP `task_target` argument.
+Use that same value for the preview. A dry run refuses redirects so it
+cannot lose the preview flag. A bound `exec` runs one profile at a time.
+On a target stop, `error.task_target_stop` reports `refused` or `unconfirmed`
+and the results mark later profiles `not_attempted`.
 A reconnect to another installation or user stops the write, including
 the rest of an import or sync with `--skip-errors`. Shell batches also stop
 when they cannot verify the target, even without `--stop-on-error`.

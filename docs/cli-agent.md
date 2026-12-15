@@ -147,8 +147,10 @@ Record the URL, user ID and `data.task_target` from the approved connection
 in the task. Resolve the site, business and campaign separately within that
 account. A matching campaign name or number alone cannot identify the account.
 
-Use the same saved value on every write, including retries, proposals and
-approvals. Set `P202_TASK_TARGET` for one task, pass `--task-target` on
+Use the same saved value on the preview and every write, including retries,
+proposals and approvals. A pinned dry run and a campaign-specific app link
+plan verify that account before fetching the preview. A dry run never
+follows a redirect, even when no target is pinned. Set `P202_TASK_TARGET` for one task, pass `--task-target` on
 the command, or supply `task_target` as a string in the MCP arguments.
 An argument cannot override a pinned server or environment value.
 
@@ -177,8 +179,13 @@ trackers cannot be copied completely by direct sync. A bound run that selects
 source records of either type stops before any writes. Bound sync preserves
 the destination's campaign attribution model and app registration. A source
 campaign with either link must be copied manually. A task target refusal
-stops imports and sync even with `--skip-errors`. Children of `exec` inherit the approved
-target. Use a separate task for another destination. A bound apply or discard must use the proposal
+stops imports and sync even with `--skip-errors`. On a target stop, the JSON
+error field `task_target_stop` is `refused` or `unconfirmed`. A bound `exec`
+runs profiles one at a time. Each child inherits the approved target. If
+a child reports a target stop, check each profile's `status` in `results`.
+Keep completed work, verify any unconfirmed outcome, and resume only
+the missing work. Later profiles are marked `not_attempted`. Use a separate
+task for another destination. A bound apply or discard must use the proposal
 owner's account. `tracker test`, `tracker check` and `conversion simulate`
 record traffic through public endpoints that cannot verify a bound task.
 Use `tracker get` or `conversion postback-url` to inspect the setup.

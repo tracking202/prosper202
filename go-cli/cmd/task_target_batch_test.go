@@ -25,6 +25,9 @@ func refuseTaskBatch(w http.ResponseWriter) {
 
 func checkTaskBatchStop(t *testing.T, err error) {
 	t.Helper()
+	if err == nil {
+		t.Fatal("expected a target refusal")
+	}
 	hint := hintFor(err)
 	if !api.IsTargetRefusal(err) || exitCodeForError(err) != ExitValidation || !strings.Contains(hint, "whoami") {
 		t.Fatalf("expected the typed refusal and recovery hint, got err=%v hint=%q", err, hint)
@@ -33,11 +36,12 @@ func checkTaskBatchStop(t *testing.T, err error) {
 
 func TestTaskTargetStopsBulkDeleteInCLIAndMCP(t *testing.T) {
 	for _, mode := range []struct {
-		name     string
-		staged   bool
-		mcp      bool
-		atWrite  bool
-		redirect bool
+		name      string
+		staged    bool
+		mcp       bool
+		atWrite   bool
+		redirect  bool
+		malformed bool
 	}{
 		{name: "CLI preflight"},
 		{name: "CLI staged write", staged: true, atWrite: true},
@@ -45,6 +49,8 @@ func TestTaskTargetStopsBulkDeleteInCLIAndMCP(t *testing.T) {
 		{name: "MCP staged preflight", staged: true, mcp: true},
 		{name: "CLI first reply recorded then write redirect", atWrite: true, redirect: true},
 		{name: "MCP staged write redirect", staged: true, mcp: true, atWrite: true, redirect: true},
+		{name: "malformed CLI", atWrite: true, redirect: true, malformed: true},
+		{name: "malformed staged MCP", staged: true, mcp: true, atWrite: true, redirect: true, malformed: true},
 	} {
 		t.Run(mode.name, func(t *testing.T) {
 			tmp := t.TempDir()
@@ -67,7 +73,10 @@ func TestTaskTargetStopsBulkDeleteInCLIAndMCP(t *testing.T) {
 						t.Errorf("unexpected delete request %s %s", r.Method, r.URL)
 					}
 					if deletes.Add(1) == 2 && mode.atWrite {
-						if mode.redirect {
+						if mode.malformed {
+							w.Header().Set("Location", "http://[invalid")
+							w.WriteHeader(307)
+						} else if mode.redirect {
 							http.Redirect(w, r, "/unserved", http.StatusTemporaryRedirect)
 						} else {
 							refuseTaskBatch(w)
@@ -399,7 +408,7 @@ func TestTaskTargetStopsURLReplacementAndKeepsUndo(t *testing.T) {
 }
 
 func TestTaskTargetShellStopsOnFirstUnverifiedCommand(t *testing.T) {
-	for _, mode := range []string{"preflight", "assignment", "401", "staged", "307 without location", "300 with location", "inner target"} {
+	for _, mode := range []string{"preflight", "assignment", "401", "staged", "307 without location", "300 with location", "inner target", "malformed confirmation"} {
 		t.Run(mode, func(t *testing.T) {
 			tmp := t.TempDir()
 			setTestHome(t, tmp)
@@ -421,6 +430,12 @@ func TestTaskTargetShellStopsOnFirstUnverifiedCommand(t *testing.T) {
 						}
 					}
 					taskBatchReply(w, 1)
+				case "/api/v3/staged-changes/chg_2":
+					if r.Method != "GET" || r.Header.Get("X-P202-Task-Target") != fixtureTargetID {
+						t.Error("unexpected confirmation")
+					}
+					w.Header().Set("Location", "http://[invalid")
+					w.WriteHeader(307)
 				case "/api/v3/campaigns/1", "/api/v3/campaigns/2", "/api/v3/campaigns/3":
 					if writes.Add(1) == 2 {
 						switch mode {
@@ -448,6 +463,9 @@ func TestTaskTargetShellStopsOnFirstUnverifiedCommand(t *testing.T) {
 			writeTestConfig(t, tmp, srv.URL, "test-key-123456")
 			pinFixture(t, srv.URL)
 			second := "campaign delete 2 --force"
+			if mode == "malformed confirmation" {
+				second = "change apply chg_2"
+			}
 			if mode == "inner target" {
 				second += " --task-target changed"
 			}
@@ -470,7 +488,7 @@ func TestTaskTargetShellStopsOnFirstUnverifiedCommand(t *testing.T) {
 				t.Fatalf("wrong certainty: %v", err)
 			}
 			want := int32(2)
-			if mode == "preflight" || mode == "401" {
+			if mode == "preflight" || mode == "401" || mode == "malformed confirmation" {
 				want = 1
 			}
 			if mode == "inner target" {
@@ -605,6 +623,174 @@ func TestTaskTargetTrafficSourceRepairBindsReportAndKeepsProgress(t *testing.T) 
 				}
 			} else if writes.Load() != 0 {
 				t.Errorf("wrote %d times on refused report", writes.Load())
+			}
+		})
+	}
+}
+
+func TestTaskTargetPreview(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args []string
+	}{
+		{"CLI", []string{"--staged", "campaign", "delete", "--ids", "1,2,3", "--dry-run"}},
+		{"MCP delete", []string{"mcp", "call", "campaign_delete", "--input", `{"id":"1","dry_run":true}`}},
+		{"MCP pause", []string{"mcp", "call", "ad_campaign_pause", "--input", `{"connection_id":"1","id":"cmpn_1","dry_run":true}`}},
+		{"app link", []string{"app", "link", "2", "--campaign-id", "7"}},
+	} {
+		for _, mode := range []string{"approved", "other user", "clone", "307", "308", "malformed"} {
+			t.Run(tc.name+"/"+mode, func(t *testing.T) {
+				tmp := t.TempDir()
+				setTestHome(t, tmp)
+				t.Cleanup(resetCommandState)
+				var sent, unsafe atomic.Int32
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					switch r.URL.Path {
+					case "/api/versions":
+						fmt.Fprint(w, `{"data":{"preferred":"v3","supported":["v3"]}}`)
+					case "/api/v3/capabilities":
+						user := 1
+						if mode == "other user" {
+							user = 2
+						}
+						fmt.Fprintf(w, `{"data":{"principal":{"user_id":%d,"target_id":"%s"},"features":{"delete_dry_run":true,"staged_writes":true}}}`, user, fixtureTargetID)
+					default:
+						count := sent.Add(1)
+						if r.Header.Get("X-P202-Task-Target") != fixtureTargetID || r.URL.Query().Has("staged") || (r.Method != "GET" && r.URL.Query().Get("dry_run") != "1") {
+							unsafe.Add(1)
+						}
+						if count == 1 {
+							switch mode {
+							case "307", "308":
+								status := 307
+								if mode == "308" {
+									status = 308
+								}
+								http.Redirect(w, r, r.URL.Path, status)
+								return
+							case "malformed":
+								w.Header().Set("Location", "http://[invalid")
+								w.WriteHeader(307)
+								return
+							}
+						}
+						fmt.Fprint(w, `{"data":{"dry_run":true,"record":{"id":"1"}}}`)
+					}
+				}))
+				defer srv.Close()
+				writeTestConfig(t, tmp, srv.URL, "test-key-123456")
+				pinFixture(t, srv.URL)
+				if mode == "clone" {
+					pinFixture(t, "https://approved.example")
+				}
+				_, _, err := executeCommand(tc.args...)
+				want := int32(1)
+				if mode == "approved" {
+					if err != nil {
+						t.Fatal(err)
+					}
+					if tc.name == "CLI" {
+						want = 3
+					}
+				} else {
+					checkTaskBatchStop(t, err)
+					if api.IsTargetWriteUnconfirmed(err) {
+						t.Fatal("a preview was counted as a write")
+					}
+					if mode == "other user" || mode == "clone" {
+						want = 0
+					}
+				}
+				if sent.Load() != want || unsafe.Load() != 0 {
+					t.Fatalf("sent=%d want=%d unsafe=%d", sent.Load(), want, unsafe.Load())
+				}
+			})
+		}
+	}
+}
+
+func TestTaskTargetExecStop(t *testing.T) {
+	for _, mode := range []string{"different user", "unknown", "staged shell", "inner flag", "all approved"} {
+		t.Run(mode, func(t *testing.T) {
+			tmp := t.TempDir()
+			setTestHome(t, tmp)
+			t.Cleanup(resetCommandState)
+			t.Setenv(mcpTestChildEnv, "1")
+			var checks, writes atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/api/versions":
+					fmt.Fprint(w, `{"data":{"preferred":"v3","supported":["v3"]}}`)
+				case "/api/v3/capabilities":
+					user := 1
+					if r.Header.Get("Cache-Control") == "no-cache" && checks.Add(1) == 2 && mode != "unknown" && mode != "all approved" {
+						user = 2
+					}
+					taskBatchReply(w, user)
+				default:
+					if writes.Add(1) == 2 && mode == "unknown" {
+						w.Header().Set("Location", "http://[invalid")
+						w.WriteHeader(307)
+						return
+					}
+					if r.URL.Query().Get("staged") == "1" {
+						w.WriteHeader(202)
+						fmt.Fprint(w, `{"data":{"change_id":"chg_first","status":"pending"}}`)
+					} else {
+						w.WriteHeader(204)
+					}
+				}
+			}))
+			defer srv.Close()
+			profiles := map[string]map[string]interface{}{}
+			for _, name := range []string{"a", "b", "c"} {
+				profiles[name] = map[string]interface{}{"url": srv.URL, "api_key": "test-key-123456"}
+			}
+			writeTestConfigWithProfiles(t, tmp, "a", profiles)
+			pinFixture(t, srv.URL)
+			args := []string{"exec", "--profiles", "a,b,c", "--", "campaign", "delete", "2", "--force"}
+			if mode == "staged shell" {
+				args = []string{"--staged", "shell", "-c", strings.Join(args, " ") + "; campaign delete 3 --force"}
+			}
+			if mode == "inner flag" {
+				args = append(args, "--task-target", os.Getenv("P202_TASK_TARGET"))
+				t.Setenv("P202_TASK_TARGET", "")
+			}
+			out, _, err := executeCommand(append([]string{"--json"}, args...)...)
+			if mode == "all approved" {
+				if err != nil || writes.Load() != 3 {
+					t.Fatalf("writes=%d err=%v", writes.Load(), err)
+				}
+				return
+			}
+			checkTaskBatchStop(t, err)
+			want := int32(1)
+			if mode == "unknown" {
+				want = 2
+			}
+			if api.IsTargetWriteUnconfirmed(err) != (mode == "unknown") || checks.Load() != 2 || writes.Load() != want || !strings.Contains(out, "not_attempted") || !strings.Contains(out, "completed") {
+				t.Fatalf("checks=%d writes=%d out=%s err=%v", checks.Load(), writes.Load(), out, err)
+			}
+		})
+	}
+}
+
+func TestTaskTargetShellStopsInvalidMCPArgument(t *testing.T) {
+	for _, input := range []string{`"other"`, `""`, `42`} {
+		t.Run(input, func(t *testing.T) {
+			tmp := t.TempDir()
+			setTestHome(t, tmp)
+			t.Cleanup(resetCommandState)
+			var writes atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(withCapabilities(func(w http.ResponseWriter, r *http.Request) { writes.Add(1); w.WriteHeader(204) })))
+			defer srv.Close()
+			writeTestConfig(t, tmp, srv.URL, "test-key-123456")
+			pinFixture(t, srv.URL)
+			line := `mcp call campaign_delete --task-target ` + os.Getenv("P202_TASK_TARGET") + ` --input '{"id":"2","task_target":` + input + `}'; campaign delete 3 --force`
+			_, _, err := executeCommand("shell", "-c", line)
+			checkTaskBatchStop(t, err)
+			if writes.Load() != 0 {
+				t.Fatal("continued after a refused task target")
 			}
 		})
 	}

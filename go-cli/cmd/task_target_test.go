@@ -962,7 +962,7 @@ func TestTaskTargetSyncRefusesACampaignWithInstallLocalLinks(t *testing.T) {
 }
 
 func TestTaskTargetImportStopsOnRefusalEvenWithSkipErrors(t *testing.T) {
-	for _, mode := range []string{"server", "account changed", "staged refusal"} {
+	for _, mode := range []string{"server", "account changed", "staged refusal", "unconfirmed"} {
 		t.Run(mode, func(t *testing.T) {
 			tmp := t.TempDir()
 			setTestHome(t, tmp)
@@ -983,6 +983,10 @@ func TestTaskTargetImportStopsOnRefusalEvenWithSkipErrors(t *testing.T) {
 						t.Errorf("unexpected import request %s", r.Method)
 					}
 					if posts.Add(1) == 2 && mode != "account changed" {
+						if mode == "unconfirmed" {
+							w.WriteHeader(307)
+							return
+						}
 						w.WriteHeader(http.StatusConflict)
 						fmt.Fprint(w, `{"status":409,"error":true,"code":"task_target_mismatch","message":"Task target changed"}`)
 						return
@@ -1020,6 +1024,9 @@ func TestTaskTargetImportStopsOnRefusalEvenWithSkipErrors(t *testing.T) {
 				t.Fatalf("expected stop at second record, got checks=%d posts=%d err=%v", checks.Load(), posts.Load(), err)
 			}
 			hint := api.HintFor(err)
+			if !strings.Contains(hint, "records 2 to 3") || (mode == "unconfirmed" && !strings.Contains(hint, "Verify whether record 2")) {
+				t.Fatalf("lost import progress: %s", hint)
+			}
 			if exitCodeForError(err) != ExitValidation || !strings.Contains(hint, "Restore") || !strings.Contains(hint, "profile") || !strings.Contains(hint, "whoami") {
 				t.Errorf("lost target refusal: exit=%d hint=%q", exitCodeForError(err), api.HintFor(err))
 			}

@@ -212,6 +212,9 @@ func renderDeletePreviews(c *api.Client, endpoint string, ids []string) error {
 	for _, id := range ids {
 		data, err := c.DeletePreview(endpoint + "/" + id)
 		if err != nil {
+			if api.IsTargetRefusal(err) {
+				return fmt.Errorf("previewing %s/%s after %d previews, rest not attempted: %w", endpoint, id, len(previews), err)
+			}
 			if refused := licenceRefusal(err); refused != nil {
 				// Every remaining id would meet the same 402: stop, and report
 				// it as the licence refusal (exit 6, the licence hint).

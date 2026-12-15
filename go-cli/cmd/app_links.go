@@ -47,7 +47,7 @@ var appLinkCmd = &cobra.Command{
 		if campaign != "" {
 			params["campaign_id"] = campaign
 		}
-		if apply {
+		if target, _ := api.TaskBinding(); apply || (campaign != "" && target != "") {
 			if err := c.BindTaskReads(); err != nil {
 				return err
 			}

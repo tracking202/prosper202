@@ -11,6 +11,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"p202/internal/api"
+
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 )
@@ -947,10 +949,10 @@ func mcpToolArgv(root *cobra.Command, s mcpToolSpec, input []byte) ([]string, er
 	var selected string
 	if raw, ok := args["task_target"]; ok && !s.readOnly() {
 		if json.Unmarshal(raw, &selected) != nil || strings.TrimSpace(selected) == "" || strings.ContainsRune(selected, 0) {
-			return nil, validationError("task_target must be the approved whoami task_target")
+			return nil, &api.RequestError{Kind: "validation", Op: "task_target_invalid", Err: errors.New("task_target must be the approved whoami task_target")}
 		}
 		if taskTarget != "" && taskTarget != selected {
-			return nil, validationError("task_target differs from the task bound to this MCP server. Restore the intended connection and compare whoami")
+			return nil, &api.RequestError{Kind: "validation", Op: "task_target_mismatch", Err: errors.New("task_target differs from the task bound to this MCP server. Restore the intended connection and compare whoami")}
 		}
 		delete(args, "task_target")
 	}

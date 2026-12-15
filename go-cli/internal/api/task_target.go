@@ -60,12 +60,25 @@ func (c *Client) verifyTarget(h *http.Client) (string, error) {
 	return id, err
 }
 
-func rejectTaskRedirect(*http.Request, []*http.Request) error {
-	return targetError("task_target_redirect", "the approved installation did not serve this request directly. Check the configured installation URL, restore the approved profile and compare whoami before retrying")
+// Inspect the status before net/http parses Location. A malformed URL
+// fails before CheckRedirect and would otherwise look like a network error.
+// Wrap the platform transport so hosted fetch still uses manual redirects.
+type taskTransport struct {
+	base http.RoundTripper
 }
 
-func rejectTaskWriteRedirect(*http.Request, []*http.Request) error {
-	return targetError("task_target_write_redirect", "the approved installation redirected a write after it was sent. Its outcome is unknown. Restore the approved profile, compare whoami and check the record or proposal before retrying")
+func (t taskTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	base := t.base
+	if base == nil {
+		base = http.DefaultTransport
+	}
+	resp, err := base.RoundTrip(req)
+	if err == nil && resp != nil && resp.StatusCode >= 300 && resp.StatusCode < 400 {
+		// Return the original status to doWith, which closes the body and
+		// knows whether a change was dispatched.
+		resp.Header.Del("Location")
+	}
+	return resp, err
 }
 
 func (c *Client) ProfileAddress() (string, string) { return c.profileName, c.rootURL }
@@ -88,13 +101,10 @@ func (c *Client) BindTaskReads() error {
 }
 
 func (c *Client) bindEndpoint(destination bool) (string, error) {
-	bounded := *c.http
-	bounded.CheckRedirect = rejectTaskRedirect
-	pin, id, err := c.endpoint(&bounded, destination)
+	pin, id, err := c.endpoint(c.http, destination)
 	if err != nil {
 		return "", err
 	}
-	c.http = &bounded
 	c.readIdentity = id
 	return pin, nil
 }

@@ -205,7 +205,7 @@ func recoverCommandContext(args []string) {
 // human-readable "Error [category]: ..." line followed by a "Hint:" line
 // when there is a recovery step to suggest.
 func printError(w io.Writer, err error) {
-	if jsonOutput || ndjsonOutput {
+	if jsonOutput || ndjsonOutput || (os.Getenv("P202_EXEC_CHILD") == "1" && api.IsTargetRefusal(err)) {
 		// No HTML escaping: hints contain "<key>"-style placeholders that
 		// agents should see verbatim.
 		var buf bytes.Buffer

@@ -298,6 +298,14 @@ func mayExistNote(entity string, failures []importFailure) string {
 	return fmt.Sprintf("%s: check `p202 %s list` first and leave out any that is there.", noun, strings.TrimSuffix(entity, "s"))
 }
 
+type targetImportStop struct {
+	error
+	resume string
+}
+
+func (e targetImportStop) Unwrap() error            { return e.error }
+func (e targetImportStop) TargetResumeHint() string { return e.resume }
+
 // importStoppedHint is the next step for an import that stopped at record
 // at of total, with sent records imported or staged and failures refused
 // before it under --skip-errors: the stopping error's own step, then the
@@ -308,6 +316,17 @@ func mayExistNote(entity string, failures []importFailure) string {
 // instead. A create that failed with a 5xx or on the connection may have
 // been written, so the record is looked up first.
 func importStoppedHint(stopped, err error, entity string, at, total, sent int, failures []importFailure) error {
+	if api.IsTargetRefusal(err) {
+		next := append(failureRecords(failures), rangeOf(at, total)...)
+		resume := fmt.Sprintf("Exclude confirmed imports and proposals. After fixing any refusals, retry only the missing entries from %s.", recordsNamed(next))
+		if api.IsTargetWriteUnconfirmed(err) {
+			resume = fmt.Sprintf("Verify whether record %d or its proposal already exists first. ", at) + resume
+		}
+		if note := mayExistNote(entity, failures); note != "" {
+			resume += " " + note
+		}
+		return targetImportStop{stopped, resume}
+	}
 	if sent == 0 && len(failures) == 0 {
 		if note := mayExistNote(entity, []importFailure{{record: at, err: err}}); note != "" {
 			return withHint(stopped, "%s", strings.TrimSpace(rawHintFor(err)+" "+note))

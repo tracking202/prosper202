@@ -246,6 +246,12 @@ func errorEnvelope(err error) map[string]interface{} {
 		"message":   canonicalFlags(err.Error()),
 		"exit_code": exitCodeForError(err),
 	}
+	if api.IsTargetRefusal(err) {
+		env["task_target_stop"] = "refused"
+		if api.IsTargetWriteUnconfirmed(err) {
+			env["task_target_stop"] = "unconfirmed"
+		}
+	}
 	if category := api.ErrorCategory(err); category != "" {
 		env["category"] = category
 	} else {

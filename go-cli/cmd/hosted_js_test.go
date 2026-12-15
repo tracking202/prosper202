@@ -294,20 +294,24 @@ func TestHostedTaskTargetAfterReconnect(t *testing.T) {
 	saved := http.DefaultTransport
 	t.Cleanup(func() { http.DefaultTransport = saved; resetHostedOutput(); resetAllFlags(rootCmd) })
 	t.Setenv("P202_HOSTED_API_KEY", "probe-key-0123456789abcdef")
-	writes := 0
+	writes, previews, user := 0, 0, 1
 	http.DefaultTransport = fetchFunc(func(r *http.Request) (*http.Response, error) {
 		body := `{"data":{"ppc_network_id":1,"ppc_network_name":"Main"}}`
 		switch r.URL.Path {
 		case "/api/versions":
 			body = `{"data":{"preferred":"v3","supported":["v3"]}}`
 		case "/api/v3/capabilities":
-			body = `{"data":{"principal":{"user_id":1,"target_id":"` + fixtureTargetID + `"}}}`
+			body = fmt.Sprintf(`{"data":{"principal":{"user_id":%d,"target_id":"%s"},"features":{"delete_dry_run":true}}}`, user, fixtureTargetID)
 		default:
 			if r.Method != "GET" {
-				if r.Header.Get("X-P202-Task-Target") != fixtureTargetID || r.URL.Host != "selected.example" {
+				if r.Header.Get("X-P202-Task-Target") != fixtureTargetID || r.URL.Host != "selected.example" || user != 1 {
 					t.Error("unexpected write destination")
 				}
-				writes++
+				if r.URL.Query().Get("dry_run") == "1" {
+					previews++
+				} else {
+					writes++
+				}
 			}
 		}
 		return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
@@ -337,7 +341,30 @@ func TestHostedTaskTargetAfterReconnect(t *testing.T) {
 			t.Fatalf("host %s unexpected result %d %s", tc.host, code, stderr.String())
 		}
 	}
-	if writes != 1 {
-		t.Fatalf("writes = %d", writes)
+	for _, tool := range []string{"campaign_delete", "ad_campaign_pause"} {
+		for _, tc := range []struct {
+			host string
+			user int
+		}{{"selected", 1}, {"selected", 2}, {"elsewhere", 1}} {
+			resetHostedOutput()
+			resetAllFlags(rootCmd)
+			user = tc.user
+			t.Setenv("P202_HOSTED_URL", "https://"+tc.host+".example")
+			input := map[string]any{"id": "1", "dry_run": true, "task_target": target}
+			if tool == "ad_campaign_pause" {
+				input["id"] = "cmpn_1"
+				input["connection_id"] = "1"
+			}
+			b, _ := json.Marshal(input)
+			var stderr bytes.Buffer
+			code := run([]string{"mcp", "call", tool, "--input", string(b)}, &stderr)
+			approved := tc.host == "selected" && user == 1
+			if (code == 0) != approved || (!approved && !strings.Contains(stderr.String(), "task_target_mismatch")) || api.ChangeSent() {
+				t.Fatalf("preview %s host %s user %d got %d %s", tool, tc.host, user, code, stderr.String())
+			}
+		}
+	}
+	if writes != 1 || previews != 2 {
+		t.Fatalf("writes = %d, previews = %d", writes, previews)
 	}
 }

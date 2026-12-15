@@ -268,11 +268,18 @@ func HintFor(err error) string {
 		return ""
 	}
 	if IsTargetRefusal(err) {
+		hint := "Restore the approved profile or reconnect to the original installation and account. Check whoami before retrying."
 		var reqErr *RequestError
 		if errors.As(err, &reqErr) {
-			return reqErr.Err.Error()
+			hint = reqErr.Err.Error()
 		}
-		return "Restore the approved profile or reconnect to the original installation and account. Check whoami before retrying."
+		// Keep the identity check ahead of any batch recovery steps.
+		// Ordinary command retry hints can contradict a target refusal.
+		var resume interface{ TargetResumeHint() string }
+		if errors.As(err, &resume) {
+			hint += " " + resume.TargetResumeHint()
+		}
+		return hint
 	}
 	var hinted Hinted
 	if errors.As(err, &hinted) {
@@ -840,7 +847,10 @@ func (c *Client) doWith(httpClient *http.Client, method, path string, params map
 	readsAsPost := method == http.MethodPost && isReadOnlyPost(path)
 	// A preview is dry_run=1, the only value this client sends; anything
 	// else is taken to change data.
-	changes := method != http.MethodGet && method != http.MethodHead && !readsAsPost && params["dry_run"] != "1"
+	writeMethod := method != http.MethodGet && method != http.MethodHead && !readsAsPost
+	preview := writeMethod && params["dry_run"] == "1"
+	changes := writeMethod && !preview
+	verify := (changes && targetRequired) || (preview && taskTarget != "")
 	if readOnlyMode && method != http.MethodGet && method != http.MethodHead && !readsAsPost {
 		return nil, &RequestError{Kind: "validation", Op: "read_only", Err: fmt.Errorf(
 			"%s %s would change data, and this connection is read-only; nothing was sent", method, path)}
@@ -921,14 +931,10 @@ func (c *Client) doWith(httpClient *http.Client, method, path string, params map
 	if !changes && c.readIdentity != "" {
 		req.Header.Set("X-P202-Task-Target", c.readIdentity)
 	}
-	if changes && targetRequired {
+	if verify {
 		if appRoute {
 			return nil, targetError("task_target_unavailable", "public app tokens cannot verify the selected account. Use the authenticated API for agent writes")
 		}
-		// A redirect could take the body to a second installation.
-		bounded := *httpClient
-		bounded.CheckRedirect = rejectTaskRedirect
-		httpClient = &bounded
 		id, verifyErr := c.verifyTarget(httpClient)
 		if verifyErr != nil {
 			return nil, verifyErr
@@ -936,8 +942,16 @@ func (c *Client) doWith(httpClient *http.Client, method, path string, params map
 		if c.readIdentity != "" && id != c.readIdentity {
 			return nil, targetError("task_target_mismatch", "the approved account differs from the account used to prepare this write. Restore the approved profile and compare whoami before retrying")
 		}
-		bounded.CheckRedirect = rejectTaskWriteRedirect
 		req.Header.Set("X-P202-Task-Target", id)
+	}
+	// Even an interactive preview must never follow a redirect that
+	// drops dry_run=1. Only an actual change can have an unknown outcome.
+	checkingIdentity := targetRequired && path == "capabilities" && headers["Cache-Control"] == "no-cache"
+	direct := preview || verify || checkingIdentity || c.readIdentity != ""
+	if direct {
+		bounded := *httpClient
+		bounded.Transport = taskTransport{base: httpClient.Transport}
+		httpClient = &bounded
 	}
 	if changes {
 		// Before it goes: once sent, it may land whatever comes back.
@@ -951,16 +965,11 @@ func (c *Client) doWith(httpClient *http.Client, method, path string, params map
 		return nil, &RequestError{Kind: "network", Op: "send_request", Err: err}
 	}
 	defer resp.Body.Close()
-
-	// CheckRedirect only runs if net/http intends to follow the response.
-	// A 300 or a 307 without Location cannot confirm a bound operation.
-	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
-		if changes && targetRequired {
-			return nil, rejectTaskWriteRedirect(req, nil)
+	if direct && resp.StatusCode >= 300 && resp.StatusCode < 400 {
+		if changes {
+			return nil, targetError("task_target_write_redirect", "the approved installation redirected a write after it was sent. Its outcome is unknown. Restore the approved profile, compare whoami and check the record or proposal before retrying")
 		}
-		if c.readIdentity != "" || (targetRequired && path == "capabilities" && headers["Cache-Control"] == "no-cache") {
-			return nil, rejectTaskRedirect(req, nil)
-		}
+		return nil, targetError("task_target_redirect", "the approved installation did not serve this request directly. Check the configured installation URL, restore the approved profile and compare whoami before retrying")
 	}
 
 	readLimit := limit

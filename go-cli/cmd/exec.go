@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"p202/internal/api"
 
@@ -62,6 +63,13 @@ var execCmd = &cobra.Command{
 			concurrency = len(profiles)
 		}
 
+		// A pin can come from either process, including an inner MCP
+		// argument or shell command. Finish each check before starting
+		// another profile when an approval can be in force.
+		if _, bound := api.TaskBinding(); bound || execCanBind(subArgs) {
+			concurrency = 1
+		}
+		var stopped atomic.Bool
 		jobs := make(chan string, len(profiles))
 		resultsCh := make(chan execResult, len(profiles))
 		var wg sync.WaitGroup
@@ -71,11 +79,18 @@ var execCmd = &cobra.Command{
 			go func() {
 				defer wg.Done()
 				for profile := range jobs {
-					resultsCh <- execProfileRunner(execCall{
+					if stopped.Load() {
+						return
+					}
+					result := execProfileRunner(execCall{
 						Profile:   profile,
 						SubArgs:   subArgs,
 						ForceJSON: jsonOutput,
 					})
+					if api.IsTargetRefusal(result.Err) {
+						stopped.Store(true)
+					}
+					resultsCh <- result
 				}
 			}()
 		}
@@ -109,13 +124,20 @@ var execCmd = &cobra.Command{
 			resultsObj := payload["results"].(map[string]interface{})
 			errorsObj := payload["errors"].(map[string]string)
 			for _, profile := range sortedProfiles {
-				result := resultMap[profile]
+				result, ran := resultMap[profile]
+				if !ran {
+					resultsObj[profile] = map[string]string{"status": "not_attempted"}
+					continue
+				}
 				entry := map[string]interface{}{
 					"exit_code": result.ExitCode,
 					"stdout":    result.Stdout,
 					"stderr":    result.Stderr,
 				}
 
+				if stopped.Load() {
+					entry["status"] = execStatus(result)
+				}
 				var parsed interface{}
 				if strings.TrimSpace(result.Stdout) != "" && json.Unmarshal([]byte(result.Stdout), &parsed) == nil {
 					entry["output"] = parsed
@@ -143,8 +165,15 @@ var execCmd = &cobra.Command{
 		}
 
 		for _, profile := range sortedProfiles {
-			result := resultMap[profile]
+			result, ran := resultMap[profile]
 			fmt.Printf("=== %s ===\n", profile)
+			if !ran {
+				fmt.Println("not_attempted")
+				continue
+			}
+			if stopped.Load() {
+				fmt.Println(execStatus(result))
+			}
 			if strings.TrimSpace(result.Stdout) != "" {
 				fmt.Println(strings.TrimRight(result.Stdout, "\n"))
 			}
@@ -167,6 +196,29 @@ var execCmd = &cobra.Command{
 	},
 }
 
+func execCanBind(args []string) bool {
+	for _, arg := range args {
+		name, _, _ := strings.Cut(arg, "=")
+		if name == "mcp" || name == "shell" || strings.ReplaceAll(name, "_", "-") == "--task-target" {
+			return true
+		}
+	}
+	return false
+}
+
+func execStatus(r execResult) string {
+	switch {
+	case api.IsTargetWriteUnconfirmed(r.Err):
+		return "unconfirmed"
+	case api.IsTargetRefusal(r.Err):
+		return "refused"
+	case r.Err != nil || r.ExitCode != 0:
+		return "failed"
+	default:
+		return "completed"
+	}
+}
+
 // execFailure is the parent's error for a run with failed children: the
 // licence refusal (category licence, exit 6, the licence hint) when every
 // failed child exited for it, so the contract the children honoured survives
@@ -175,6 +227,9 @@ func execFailure(results map[string]execResult) error {
 	failed, refused, limited := 0, 0, 0
 	var limitedProfiles []string
 	for _, r := range results {
+		if api.IsTargetRefusal(r.Err) {
+			return fmt.Errorf("stopped at profile %s (%s), remaining profiles not attempted: %w", r.Profile, execStatus(r), r.Err)
+		}
 		if r.Err == nil && r.ExitCode == 0 {
 			continue
 		}
@@ -224,15 +279,13 @@ func defaultExecProfileRunner(call execCall) execResult {
 	}
 
 	command := osexec.Command(executable, execChildArgs(call)...)
-	extra := execChildEnv(call)
+	extra := append(execChildEnv(call), "P202_EXEC_CHILD=1")
 	// A persistent flag on the child could be overridden in the inner
 	// command. Pin through the environment, just as for an approved batch.
 	if target, _ := api.TaskBinding(); target != "" {
 		extra = append(extra, "P202_TASK_TARGET="+target)
 	}
-	if len(extra) > 0 {
-		command.Env = append(os.Environ(), extra...)
-	}
+	command.Env = append(os.Environ(), extra...)
 	// Capture stdout and stderr into distinct buffers so per-profile JSON on
 	// stdout parses cleanly and stderr (warnings, hints) is reported separately
 	// instead of being mixed in by CombinedOutput().
@@ -254,8 +307,36 @@ func defaultExecProfileRunner(call execCall) execResult {
 	var exitErr *osexec.ExitError
 	if errors.As(err, &exitErr) {
 		result.ExitCode = exitErr.ExitCode()
+		if stop := execTargetStop(result.Stderr); stop != nil {
+			result.Err = stop
+		}
 	}
 	return result
+}
+
+// Children emit a typed error envelope for a target stop even when
+// stdout is a table. Ignore warnings printed before that final line.
+func execTargetStop(stderr string) error {
+	var envelope struct {
+		Error struct {
+			Stop                    string `json:"task_target_stop"`
+			Category, Message, Hint string
+		}
+	}
+	line := strings.TrimSpace(stderr)
+	if json.Unmarshal([]byte(line[strings.LastIndexByte(line, '\n')+1:]), &envelope) != nil {
+		return nil
+	}
+	e := envelope.Error
+	op := "task_target_child"
+	switch e.Stop {
+	case "unconfirmed":
+		op = "task_target_write_redirect"
+	case "refused":
+	default:
+		return nil
+	}
+	return &api.RequestError{Kind: e.Category, Op: op, Err: errors.New(strings.TrimSpace(e.Message + " " + e.Hint))}
 }
 
 func init() {
