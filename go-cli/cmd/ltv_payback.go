@@ -76,7 +76,9 @@ var ltvPaybackCmd = &cobra.Command{
 			}
 			return err
 		}
-		renderWithColumns(data, ltvPaybackTableColumns, nil)
+		if err := renderWithColumns(data, ltvPaybackTableColumns, nil); err != nil {
+			return err
+		}
 		noteForPeople(cmd, ltvPaybackNote(data))
 		notePagedRows(cmd, data)
 		return nil
@@ -337,7 +339,9 @@ var ltvPaybackRefitCmd = &cobra.Command{
 			}
 			return err
 		}
-		renderWithColumns(data, []string{"status", "currency", "fitted_at", "fit_seconds"}, nil)
+		if err := renderWithColumns(data, []string{"status", "currency", "fitted_at", "fit_seconds"}, nil); err != nil {
+			return err
+		}
 		noteForPeople(cmd, ltvPaybackRefitNote(data))
 		return nil
 	},

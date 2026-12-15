@@ -129,8 +129,7 @@ var reportGroupsCmd = &cobra.Command{
 		if len(opts.Fields) == 0 && !opts.NDJSON {
 			opts.Fields = reportGroupsColumns
 		}
-		output.RenderWith(encoded, opts)
-		return nil
+		return output.RenderWith(encoded, opts)
 	},
 }
 

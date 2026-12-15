@@ -32,7 +32,6 @@ var encodingErrorSinks = map[string]string{
 	"internal/metrics/metrics.go: Emit":            "diagnostics on stderr: the event is not written",
 	"internal/output/output.go: renderJSON":        "decoded; says so on stderr and prints the answer unformatted",
 	"internal/output/output.go: renderCompactJSON": "decoded; says so on stderr and prints the answer unformatted",
-	"internal/output/output.go: renderNDJSON":      "decoded; the row's line is left out, with nothing said",
 	"internal/output/output.go: formatScalar":      "decoded; a table cell shows the value's %v form",
 }
 

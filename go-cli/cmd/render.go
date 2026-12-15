@@ -40,7 +40,9 @@ func render(data []byte) error {
 	if len(bytes.TrimSpace(data)) == 0 {
 		return emptyAnswerError()
 	}
-	output.RenderWith(data, renderOpts())
+	if err := output.RenderWith(data, renderOpts()); err != nil {
+		return err
+	}
 	if jsonOutput || ndjsonOutput || quietOutput {
 		return nil
 	}
