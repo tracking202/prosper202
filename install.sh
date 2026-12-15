@@ -661,6 +661,15 @@ install_dependencies() {
 
     cd "$SCRIPT_DIR"
 
+    # install only warns when composer.lock has drifted from composer.json, and its
+    # output is hidden below; validate refuses that (exit 2) from Composer 1.10 on.
+    local validate_output
+    if ! validate_output=$($composer_cmd validate --no-check-publish --no-check-all --no-interaction 2>&1); then
+        print_error "composer validate refused composer.json and composer.lock:"
+        echo "$validate_output"
+        return 1
+    fi
+
     local composer_args="--no-interaction"
 
     if [ "$DEV_MODE" = true ]; then
@@ -1008,19 +1017,20 @@ start_docker_containers() {
 
     print_success "Database is ready"
 
-    # Install dependencies inside container
+    # Install dependencies inside container: the set the entrypoint installs, which
+    # APP_ENV decides (docker-compose.yaml defaults it to development, the dev set).
     print_info "Installing dependencies in container..."
-    $compose_cmd exec -T web composer install --no-dev --no-interaction --optimize-autoloader > "$TMP_DIR/docker_output.log" 2>&1 &
+    # shellcheck disable=SC2016 # $APP_ENV is the container's, expanded there
+    local install_script='composer validate --no-check-publish --no-check-all && if [ "$APP_ENV" = development ] || [ "$APP_ENV" = dev ]; then composer install --no-interaction; else composer install --no-dev --no-interaction --optimize-autoloader; fi'
+    $compose_cmd exec -T web sh -c "$install_script" > "$TMP_DIR/docker_output.log" 2>&1 &
     local pid=$!
     spinner $pid "Installing dependencies..."
     wait $pid
     local composer_result=$?
 
     if [ $composer_result -ne 0 ]; then
-        print_warning "Dependency installation had issues. Check container logs."
-        if [ "$VERBOSE" = true ]; then
-            cat "$TMP_DIR/docker_output.log"
-        fi
+        print_warning "Dependency installation had issues:"
+        cat "$TMP_DIR/docker_output.log"
     else
         print_success "Dependencies installed"
     fi
