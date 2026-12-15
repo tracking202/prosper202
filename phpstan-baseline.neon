@@ -6,8 +6,43 @@ parameters:
 			path: '202-account/account.php'
 
 		-
+			identifier: prosper202.stringCastOfRequestParam
+			count: 45
+			path: '202-account/account.php'
+
+		-
+			identifier: prosper202.stringCastOfRequestParam
+			count: 13
+			path: '202-account/administration.php'
+
+		-
+			identifier: prosper202.stringCastOfRequestParam
+			count: 1
+			path: '202-account/ajax/dni.php'
+
+		-
+			identifier: prosper202.stringCastOfRequestParam
+			count: 3
+			path: '202-account/ajax/messaging/consent.php'
+
+		-
+			identifier: prosper202.stringCastOfRequestParam
+			count: 4
+			path: '202-account/ajax/messaging/track.php'
+
+		-
+			identifier: prosper202.stringCastOfRequestParam
+			count: 1
+			path: '202-account/ajax/validate-apikey.php'
+
+		-
 			identifier: prosper202.numericCastOfRequestParam
 			count: 1
+			path: '202-account/api-integrations.php'
+
+		-
+			identifier: prosper202.stringCastOfRequestParam
+			count: 11
 			path: '202-account/api-integrations.php'
 
 		-
@@ -16,9 +51,44 @@ parameters:
 			path: '202-account/attribution.php'
 
 		-
+			identifier: prosper202.stringCastOfRequestParam
+			count: 23
+			path: '202-account/attribution.php'
+
+		-
+			identifier: prosper202.stringCastOfRequestParam
+			count: 2
+			path: '202-account/auto-upgrade.php'
+
+		-
+			identifier: prosper202.stringCastOfRequestParam
+			count: 2
+			path: '202-account/connect-ai.php'
+
+		-
 			identifier: prosper202.numericCastOfRequestParam
 			count: 2
 			path: '202-account/user-management.php'
+
+		-
+			identifier: prosper202.stringCastOfRequestParam
+			count: 17
+			path: '202-account/user-management.php'
+
+		-
+			identifier: prosper202.stringCastOfRequestParam
+			count: 2
+			path: '202-account/vip-perks.php'
+
+		-
+			identifier: prosper202.stringCastOfRequestParam
+			count: 2
+			path: '202-config/class-dataengine.php'
+
+		-
+			identifier: prosper202.stringCastOfRequestParam
+			count: 4
+			path: '202-config/clickserver_api_management.php'
 
 		-
 			identifier: prosper202.numericCastOfRequestParam
@@ -31,6 +101,11 @@ parameters:
 			path: '202-config/functions-ui-overview.php'
 
 		-
+			identifier: prosper202.stringCastOfRequestParam
+			count: 1
+			path: '202-config/get_apikey.php'
+
+		-
 			message: '#^Direct \$stmt\-\>bind_param\(\) bypasses Connection\:\:bind\(\) ref safety\. Use \$this\-\>conn\-\>bind\(\$stmt, \$types, \$values\) instead\. \(CLAUDE\.md \#7\)$#'
 			identifier: prosper202.directStmtCall
 			count: 7
@@ -40,6 +115,11 @@ parameters:
 			message: '#^Direct \$stmt\-\>execute\(\) bypasses Connection\:\:execute\(\) checked execution\. Use \$this\-\>conn\-\>execute\(\$stmt\) instead\. \(CLAUDE\.md \#1\)$#'
 			identifier: prosper202.directStmtCall
 			count: 7
+			path: '202-config/install.php'
+
+		-
+			identifier: prosper202.stringCastOfRequestParam
+			count: 10
 			path: '202-config/install.php'
 
 		-
@@ -53,11 +133,61 @@ parameters:
 			identifier: prosper202.directStmtCall
 			count: 2
 			path: '202-config/migrations/run_ltv_migration.php'
+
+		-
+			identifier: prosper202.stringCastOfRequestParam
+			count: 6
+			path: '202-config/setup-config.php'
+
+		-
+			identifier: prosper202.stringCastOfRequestParam
+			count: 2
+			path: '202-config/upgrade.php'
 
 		-
 			identifier: prosper202.numericCastOfRequestParam
 			count: 1
 			path: '202-cronjobs/dej.php'
+
+		-
+			identifier: prosper202.stringCastOfRequestParam
+			count: 2
+			path: 'api/v1/functions.php'
+
+		-
+			identifier: prosper202.stringCastOfRequestParam
+			count: 6
+			path: 'api/v3/Apps/Android/InstallReport.php'
+
+		-
+			identifier: prosper202.stringCastOfRequestParam
+			count: 5
+			path: 'api/v3/Controllers/AppInstallsController.php'
+
+		-
+			identifier: prosper202.stringCastOfRequestParam
+			count: 1
+			path: 'api/v3/Controllers/AppLinksController.php'
+
+		-
+			identifier: prosper202.stringCastOfRequestParam
+			count: 1
+			path: 'api/v3/Controllers/AppNotificationsController.php'
+
+		-
+			identifier: prosper202.stringCastOfRequestParam
+			count: 4
+			path: 'api/v3/Controllers/AppPostbacksController.php'
+
+		-
+			identifier: prosper202.stringCastOfRequestParam
+			count: 1
+			path: 'api/v3/Controllers/AppReportController.php'
+
+		-
+			identifier: prosper202.stringCastOfRequestParam
+			count: 2
+			path: 'api/v3/Controllers/AttributionController.php'
 
 		-
 			message: '#^Direct \$stmt\-\>bind_param\(\) bypasses Connection\:\:bind\(\) ref safety\. Use \$this\-\>conn\-\>bind\(\$stmt, \$types, \$values\) instead\. \(CLAUDE\.md \#7\)$#'
@@ -66,8 +196,48 @@ parameters:
 			path: api/v3/Controllers/CapabilitiesController.php
 
 		-
+			identifier: prosper202.stringCastOfRequestParam
+			count: 1
+			path: 'api/v3/Controllers/GoalsController.php'
+
+		-
+			identifier: prosper202.stringCastOfRequestParam
+			count: 2
+			path: 'api/v3/Controllers/LtvController.php'
+
+		-
+			identifier: prosper202.stringCastOfRequestParam
+			count: 2
+			path: 'api/v3/Controllers/StagedChangesController.php'
+
+		-
+			identifier: prosper202.stringCastOfRequestParam
+			count: 1
+			path: 'api/v3/Controllers/SyncController.php'
+
+		-
+			identifier: prosper202.stringCastOfRequestParam
+			count: 2
+			path: 'api/v3/Support/PreviousWindow.php'
+
+		-
+			identifier: prosper202.stringCastOfRequestParam
+			count: 2
+			path: 'api/v3/index.php'
+
+		-
+			identifier: prosper202.stringCastOfRequestParam
+			count: 1
+			path: 'tracking202/ajax/click_conversions.php'
+
+		-
 			identifier: prosper202.numericCastOfRequestParam
 			count: 3
+			path: 'tracking202/ajax/click_history.php'
+
+		-
+			identifier: prosper202.stringCastOfRequestParam
+			count: 1
 			path: 'tracking202/ajax/click_history.php'
 
 		-
@@ -81,13 +251,48 @@ parameters:
 			path: 'tracking202/ajax/dni_get_offers.php'
 
 		-
+			identifier: prosper202.stringCastOfRequestParam
+			count: 2
+			path: 'tracking202/ajax/dni_get_offers.php'
+
+		-
+			identifier: prosper202.stringCastOfRequestParam
+			count: 16
+			path: 'tracking202/ajax/generate_tracking_link.php'
+
+		-
 			identifier: prosper202.numericCastOfRequestParam
 			count: 1
 			path: 'tracking202/ajax/get_adv_landing_code.php'
 
 		-
+			identifier: prosper202.stringCastOfRequestParam
+			count: 2
+			path: 'tracking202/ajax/get_adv_landing_code.php'
+
+		-
+			identifier: prosper202.stringCastOfRequestParam
+			count: 1
+			path: 'tracking202/ajax/get_landing_code.php'
+
+		-
+			identifier: prosper202.stringCastOfRequestParam
+			count: 3
+			path: 'tracking202/ajax/rotator.php'
+
+		-
+			identifier: prosper202.stringCastOfRequestParam
+			count: 24
+			path: 'tracking202/ajax/set_user_prefs.php'
+
+		-
 			identifier: prosper202.numericCastOfRequestParam
 			count: 2
+			path: 'tracking202/analyze/MobileAppsReportController.php'
+
+		-
+			identifier: prosper202.stringCastOfRequestParam
+			count: 13
 			path: 'tracking202/analyze/MobileAppsReportController.php'
 
 		-
@@ -96,8 +301,18 @@ parameters:
 			path: 'tracking202/setup/MobileAppsController.php'
 
 		-
+			identifier: prosper202.stringCastOfRequestParam
+			count: 26
+			path: 'tracking202/setup/MobileAppsController.php'
+
+		-
 			identifier: prosper202.numericCastOfRequestParam
 			count: 5
+			path: 'tracking202/setup/aff_campaigns.php'
+
+		-
+			identifier: prosper202.stringCastOfRequestParam
+			count: 25
 			path: 'tracking202/setup/aff_campaigns.php'
 
 		-
@@ -106,8 +321,18 @@ parameters:
 			path: 'tracking202/setup/aff_networks.php'
 
 		-
+			identifier: prosper202.stringCastOfRequestParam
+			count: 7
+			path: 'tracking202/setup/aff_networks.php'
+
+		-
 			identifier: prosper202.numericCastOfRequestParam
 			count: 2
+			path: 'tracking202/setup/landing_pages.php'
+
+		-
+			identifier: prosper202.stringCastOfRequestParam
+			count: 17
 			path: 'tracking202/setup/landing_pages.php'
 
 		-
@@ -116,8 +341,18 @@ parameters:
 			path: 'tracking202/setup/ppc_accounts.php'
 
 		-
+			identifier: prosper202.stringCastOfRequestParam
+			count: 26
+			path: 'tracking202/setup/ppc_accounts.php'
+
+		-
 			identifier: prosper202.numericCastOfRequestParam
 			count: 2
+			path: 'tracking202/setup/rotator.php'
+
+		-
+			identifier: prosper202.stringCastOfRequestParam
+			count: 3
 			path: 'tracking202/setup/rotator.php'
 
 		-
@@ -131,11 +366,45 @@ parameters:
 			path: 'tracking202/setup/text_ads.php'
 
 		-
+			identifier: prosper202.stringCastOfRequestParam
+			count: 31
+			path: 'tracking202/setup/text_ads.php'
+
+		-
+			identifier: prosper202.stringCastOfRequestParam
+			count: 2
+			path: 'tracking202/static/gpx.php'
+
+		-
+			identifier: prosper202.stringCastOfRequestParam
+			count: 1
+			path: 'tracking202/static/landing.php'
+
+		-
 			identifier: prosper202.numericCastOfRequestParam
 			count: 1
 			path: 'tracking202/static/p13n_event.php'
 
 		-
+			identifier: prosper202.stringCastOfRequestParam
+			count: 2
+			path: 'tracking202/static/upx.php'
+
+		-
+			identifier: prosper202.stringCastOfRequestParam
+			count: 1
+			path: 'tracking202/update/delete-subids.php'
+
+		-
+			identifier: prosper202.stringCastOfRequestParam
+			count: 1
+			path: 'tracking202/update/subids.php'
+
+		-
 			identifier: prosper202.numericCastOfRequestParam
 			count: 3
+			path: 'tracking202/update/upload.php'
+		-
+			identifier: prosper202.stringCastOfRequestParam
+			count: 2
 			path: 'tracking202/update/upload.php'
