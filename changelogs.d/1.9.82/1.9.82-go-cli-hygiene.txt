@@ -1,0 +1,2 @@
+-- Fixed: Go CLI: `p202 eval run --only` can be given more than once. It kept only the last value, so `--only a --only b` ran case b alone and said nothing. Each use now adds its case ids, the comma form (`--only a,b`) works as before, and the two can be mixed; a value that names no case id is still refused.
+app: Fixed: p202 eval run --only can be repeated; it used to run only the last one's cases.

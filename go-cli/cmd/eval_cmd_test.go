@@ -101,6 +101,54 @@ func TestEvalRunAllPassingExitsZero(t *testing.T) {
 	}
 }
 
+// --only was a string flag: `--only pass-1 --only fail-1` ran fail-1 alone, with nothing said.
+func TestEvalRunOnlyIsRepeatable(t *testing.T) {
+	stubBin, casesFile := writeEvalFixture(t)
+	setTestHome(t, t.TempDir())
+
+	for _, tc := range []struct {
+		only []string
+		want string // the ids run, in the file's order
+	}{
+		{[]string{"--only", "pass-1", "--only", "fail-1"}, "pass-1,fail-1"},
+		{[]string{"--only", "fail-1", "--only", "pass-1"}, "pass-1,fail-1"},
+		{[]string{"--only", "pass-1,fail-1"}, "pass-1,fail-1"},
+		{[]string{"--only", " fail-1 , pass-1 ", "--only", "pass-1"}, "pass-1,fail-1"},
+		// After a repeated run: the earlier values are not this run's.
+		{[]string{"--only", "pass-1"}, "pass-1"},
+	} {
+		args := append([]string{"eval", "run", "--cases", casesFile, "--agent-cmd", evalTestAgent, "--p202-bin", stubBin, "--json"}, tc.only...)
+		stdout, _, _ := executeCommand(args...)
+		var out struct {
+			Data []struct {
+				ID string `json:"id"`
+			} `json:"data"`
+		}
+		if err := json.Unmarshal([]byte(stdout), &out); err != nil {
+			t.Fatalf("%v: stdout is not JSON: %v\n%s", tc.only, err, stdout)
+		}
+		var ids []string
+		for _, r := range out.Data {
+			ids = append(ids, r.ID)
+		}
+		if got := strings.Join(ids, ","); got != tc.want {
+			t.Errorf("%v ran %q, want %q", tc.only, got, tc.want)
+		}
+	}
+
+	// An empty value selects nothing; it must not read as "every case".
+	for _, empty := range []string{"", " ", ","} {
+		stdout, _, err := executeCommand("eval", "run", "--cases", casesFile, "--agent-cmd", evalTestAgent,
+			"--p202-bin", stubBin, "--json", "--only", "pass-1", "--only", empty)
+		if err == nil || exitCodeForError(err) != ExitValidation || !strings.Contains(err.Error(), "--only was given an empty value") {
+			t.Errorf("--only %q: %v (stdout %q), want it refused as an empty value", empty, err, stdout)
+		}
+		if hint := hintFor(err); !strings.Contains(hint, "--only") {
+			t.Errorf("--only %q: hint %q, want it to say what --only takes", empty, hint)
+		}
+	}
+}
+
 // The incident: a stale p202 answered every command with an unknown-flag
 // error, and a case whose runs_one_of named that command — with a rubric,
 // so no other check ran — read needs_judge, which does not fail the job. A

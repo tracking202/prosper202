@@ -159,7 +159,8 @@ The agent command's contract: read the ask, drive the `p202` found on PATH
 command with its `exit_code`, `null` when it never finished) and must print
 a line starting with `PASS` or `FAIL`; without it, rubric cases report
 `needs_judge` instead of silently passing. Iterate on one case with
-`--only <id>`; gate CI on `--priority critical,high`.
+`--only <id>` (several: `--only a,b`, or repeat the flag); gate CI on
+`--priority critical,high`.
 
 A starter file ships in `tests/fixtures/agent-eval/cases/smoke.json`.
 Reseeding is cheap because `seed.sh` replays on its idempotency keys;
