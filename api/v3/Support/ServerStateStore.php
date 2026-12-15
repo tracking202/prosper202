@@ -81,6 +81,16 @@ class ServerStateStore implements QuotaStore
     private const int SET_ASIDE_RETRY_SECONDS = 86400;
     private const string SET_ASIDE_NAME = '/\Arestored-(\d{8}T\d{6}Z)-[0-9a-f]{6}\z/';
 
+    /** A sync job's statuses once it has ended; none of them changes again. */
+    public const array FINISHED_JOB_STATUSES = ['succeeded', 'failed', 'cancelled', 'partial'];
+
+    /**
+     * How long a settled sync job (settleJob()) and its event log are kept
+     * after it was settled (documentation/api/16-sync.md). Longer than an
+     * Idempotency-Key replays the 202 that names it.
+     */
+    public const int SETTLED_JOB_KEPT_SECONDS = 30 * 86400;
+
     private readonly string $baseDir;
 
     /** Whether this store has checked its records against the database's epoch (once, before the first use of them). */
@@ -1319,16 +1329,97 @@ class ServerStateStore implements QuotaStore
         return is_array($item) && (int) ($item['expires_at'] ?? 0) >= time();
     }
 
-    /** @return array<int, array<string, mixed>> */
+    /**
+     * The jobs with one of $statuses (all when empty). Asked only for
+     * statuses a job has before it ends, settled jobs are skipped unopened.
+     *
+     * @return array<int, array<string, mixed>>
+     */
     public function listJobs(array $statuses = [], int $limit = 50): array
+    {
+        $unfinishedOnly = $statuses !== [] && array_intersect($statuses, self::FINISHED_JOB_STATUSES) === [];
+
+        return $this->readJobs($statuses, $limit, $unfinishedOnly);
+    }
+
+    /**
+     * Every job not settled, whatever its status: the worker's list. A job
+     * that ended is in it until the worker settles it.
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    public function listUnsettledJobs(): array
+    {
+        return $this->readJobs([], 0, true);
+    }
+
+    /**
+     * Mark a job that has ended, and holds no keys, as one the worker and
+     * the queued lookups skip unopened; pruneSettledJobs() removes it later.
+     */
+    public function settleJob(string $jobId): void
+    {
+        $job = $this->getJob($jobId);
+        if ($job === null || !in_array((string)($job['status'] ?? ''), self::FINISHED_JOB_STATUSES, true)) {
+            throw new \LogicException('Only a job that has ended is settled: ' . $jobId);
+        }
+        $this->ensureDir($this->settledJobsDir());
+        if (file_put_contents($this->settledJobsDir() . '/' . $this->slug($jobId), '') === false) {
+            throw new DatabaseException('Could not settle sync job ' . $jobId);
+        }
+    }
+
+    /**
+     * Remove every job settled more than $olderThanSeconds ago: its record,
+     * its event log and their lock files. The number removed.
+     */
+    public function pruneSettledJobs(int $olderThanSeconds = self::SETTLED_JOB_KEPT_SECONDS, ?int $now = null): int
+    {
+        $this->checkAgainstARestore();
+        $cutoff = ($now ?? time()) - $olderThanSeconds;
+        $removed = 0;
+        foreach (@scandir($this->settledJobsDir()) ?: [] as $name) {
+            $marker = $this->settledJobsDir() . '/' . $name;
+            if ($name === '.' || $name === '..' || !is_file($marker)) {
+                continue;
+            }
+            $settledAt = @filemtime($marker);
+            if ($settledAt === false || $settledAt >= $cutoff) {
+                continue;
+            }
+            $record = $this->dir('jobs') . '/' . $name . '.json';
+            $events = $this->dir('jobs') . '/' . $name . '.events.json';
+            foreach ([$record, $events] as $file) {
+                if (is_file($file) && !@unlink($file)) {
+                    continue 2; // kept, and tried again by the next run
+                }
+            }
+            $this->unlinkUnheldLock($record . '.lock');
+            $this->unlinkUnheldLock($events . '.lock');
+            $this->unlinkUnheldLock($this->dir('locks') . '/job-' . $name . '.lock');
+            @unlink($marker);
+            $removed++;
+        }
+
+        return $removed;
+    }
+
+    private function settledJobsDir(): string
+    {
+        return $this->dir('jobs') . '/settled';
+    }
+
+    /** @return array<int, array<string, mixed>> */
+    private function readJobs(array $statuses, int $limit, bool $skipSettled): array
     {
         $this->checkAgainstARestore();
         $files = glob($this->dir('jobs') . '/*.json') ?: [];
         sort($files, SORT_STRING);
+        $settled = $skipSettled ? array_flip(@scandir($this->settledJobsDir()) ?: []) : [];
 
         $rows = [];
         foreach ($files as $path) {
-            if (str_ends_with($path, '.events.json')) {
+            if (str_ends_with($path, '.events.json') || isset($settled[basename($path, '.json')])) {
                 continue;
             }
             $job = $this->readJsonFile($path, []);
