@@ -73,8 +73,11 @@ final class GoalValue
         $out = [];
         foreach ($types as $type) {
             $events = $recent[$type] ?? [];
-            $withMoney = count(array_filter($events, static fn (array $e): bool => $e['gross'] > 0));
-            $isSale = $events !== [] && $withMoney * 2 >= count($events);
+            // Historical evidence can identify the event type, but cannot
+            // substitute for recent sales when pricing a new target.
+            $sample = $events !== [] ? $events : $mature[$type];
+            $withMoney = count(array_filter($sample, static fn (array $e): bool => $e['gross'] > 0));
+            $isSale = $type === 'order_created' || $withMoney * 2 >= count($sample);
             $seed = crc32($destination['destination_id'] . ':' . $type);
             $out[] = $isSale
                 ? $this->sale($userId, $type, $events, $mature[$type] ?? [], $currency, $seed, $strategy)

@@ -33,7 +33,7 @@ use Prosper202\Statistics\RatePrior;
  */
 final class AdGroupThemes
 {
-    public const string UNALIGNED = 'The synced goals have no single reporting time zone. Spend and sends cover rolling hours, but goals cover only complete days. Cost per goal, verdicts and delivery-gap warnings are unavailable.';
+    public const string UNALIGNED = 'The reporting time zone is missing, mixed or splits a UTC hour. Spend uses whole hourly buckets and may include or omit part of a day. Cost per goal, verdicts and delivery-gap warnings are unavailable.';
     public const string PLATFORM = 'openai_ads';
     public const int LIMIT = 50;
     public const float SURE = 0.9;
