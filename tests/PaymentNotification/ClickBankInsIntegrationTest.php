@@ -30,17 +30,17 @@ final class ClickBankInsIntegrationTest extends TestCase
 {
     use \Tests\Report\ScratchReportDatabase;
 
-    private const FIRST = 990501;
-    private const SECOND = 990502;
-    private const SHARING = 990503;
-    private const EUROS = 990504;
+    private const FIRST = 991001;
+    private const SECOND = 991002;
+    private const SHARING = 991003;
+    private const EUROS = 991004;
     /** An account deleted in Account › Users, whose preferences row still holds its key. */
-    private const DELETED = 990506;
-    private const CLICK = 99050101;
-    private const SECOND_CLICK = 99050111;
-    private const SHARING_CLICK = 99050121;
-    private const EUROS_CLICK = 99050131;
-    private const DELETED_CLICK = 99050151;
+    private const DELETED = 991006;
+    private const CLICK = 99100101;
+    private const SECOND_CLICK = 99100111;
+    private const SHARING_CLICK = 99100121;
+    private const EUROS_CLICK = 99100131;
+    private const DELETED_CLICK = 99100151;
 
     private const FIRST_KEY = 'FIRSTACCOUNT0001';
     private const SECOND_KEY = 'SECONDACCOUNT001';
