@@ -1,0 +1,415 @@
+package cmd
+
+import (
+	"fmt"
+	"math"
+	"regexp"
+	"sort"
+	"strings"
+)
+
+// How `p202 search` uses what a command does (command_effects.go):
+//
+//   - a destructive command ranks below every candidate that destroys
+//     nothing, unless the request names its act ("merge", "delete");
+//   - a request that asks to read ("show", "which", "read") ranks the reads
+//     as a list of their own, first; the commands that change data follow;
+//   - a request of several tasks is also answered part by part (steps).
+//
+// The request's verb is read from a word list, not understood: a request
+// with no verb the lists know is "unstated" and keeps the fused order,
+// destructive commands last.
+
+type searchIntent string
+
+const (
+	intentRead     searchIntent = "read"
+	intentChange   searchIntent = "change"
+	intentUnstated searchIntent = "unstated"
+)
+
+func stemSet(words string) map[string]bool {
+	out := map[string]bool{}
+	for _, w := range strings.Fields(words) {
+		out[stemWord(w)] = true
+	}
+	return out
+}
+
+var (
+	// intentFillers come before the verb and decide nothing. After a
+	// subject the sentence states something ("we track customers in LTV")
+	// unless a word of asking follows ("I want to", "can you").
+	intentFillers  = stemSet("m a an the my our this that these those some all every each so now first")
+	intentSubjects = stemSet("i we you they")
+	intentAsking   = stemSet("please kindly can could would will should must want need like to let us help me just d ll")
+	// questionWords open a question, which is a read; questionAux only as
+	// the request's first word ("is the kill switch on").
+	questionWords = stemSet("what which who whose why when where whether how")
+	questionAux   = stemSet("is are does do did has have was were am any")
+	// "how do I delete", "where can I add", "what command merges", "a way
+	// to": the verb after says what is asked.
+	metaAfterHow = stemSet("to do does can could should would will did")
+
+	// A verb also used as a noun ("the customer list", "an engagement
+	// record") says what is asked only as a sentence's first word. Verbs that
+	// ask for a thing whether or not it exists yet (get, give me, export,
+	// report) are in neither list: "give me its tracking link" may need one
+	// made.
+	readVerbs        = stemSet("show display read see tell inspect identify compare explain summarize summarise describe diagnose analyze analyse investigate verify validate calculate compute predict lookup")
+	readVerbsFirst   = stemSet("list check view review look find search watch monitor download print query preview audit trace measure estimate forecast size rank sort group break")
+	changeVerbs      = stemSet("create add make delete remove erase merge rotate revoke archive discard undo revert restore rollback apply enable disable pause resume activate deactivate publish connect disconnect uninstall register assign rename replace clone duplicate reset clear attach configure edit modify grant approve cancel simulate resend retry refit backfill wipe purge destroy regenerate insert define combine dedupe")
+	changeVerbsFirst = stemSet("record change update set import upload copy link sync run mark schedule install move tag post push track cap limit block point issue store split fix repair use start stop switch turn hold release send save new build setup put write submit kill launch load")
+)
+
+// requestIntent reads what a request asks for from its verb, which it also
+// returns: the first word, fillers aside, of the first sentence that opens
+// with a verb or a question. Failing that, a verb that is never a noun in
+// the request's first clause. A part of a request with no verb of its own
+// keeps the request's (inherit).
+//
+// Only a sentence's opening is read: "Import the file, and tell me what was
+// new" is a change, though "tell" is a read's verb.
+func requestIntent(query string, inherit searchIntent) (searchIntent, string) {
+	sentences := sentenceEnd.Split(query, -1)
+	for _, s := range sentences {
+		if intent, verb := openingVerb(searchTokens(s)); intent != "" {
+			return intent, verb
+		}
+	}
+	for _, t := range searchTokens(stepSeparator.Split(sentences[0], 2)[0]) {
+		switch {
+		case readVerbs[t]:
+			return intentRead, t
+		case changeVerbs[t]:
+			return intentChange, t
+		}
+	}
+	return inherit, ""
+}
+
+var sentenceEnd = regexp.MustCompile(`[.?!]\s+`)
+
+// openingVerb is the intent a sentence opens with, and its verb; "" when its
+// first word, fillers aside, is neither a verb the lists know nor a question.
+func openingVerb(toks []string) (searchIntent, string) {
+	start := 0
+	for i, t := range toks {
+		next := ""
+		if i+1 < len(toks) {
+			next = toks[i+1]
+		}
+		if ((t == "how" || t == "where") && metaAfterHow[next]) || (t == "way" && next == "to") || (t == "command" && i < 5) {
+			start = i + 1
+			break
+		}
+	}
+	subject, asking := false, false
+	for i := start; i < len(toks); i++ {
+		t := toks[i]
+		if start == 0 && (questionWords[t] || (i == 0 && questionAux[t])) {
+			return intentRead, ""
+		}
+		subject, asking = subject || intentSubjects[t], asking || intentAsking[t]
+		if intentFillers[t] || intentSubjects[t] || intentAsking[t] || questionWords[t] || questionAux[t] {
+			continue
+		}
+		if subject && !asking && start == 0 {
+			return "", ""
+		}
+		next := ""
+		if i+1 < len(toks) {
+			next = toks[i+1]
+		}
+		switch {
+		case t == "get" && next == "rid":
+			return intentChange, "rid"
+		case readVerbs[t] || readVerbsFirst[t]:
+			return intentRead, t
+		case changeVerbs[t] || changeVerbsFirst[t]:
+			return intentChange, t
+		}
+		return "", ""
+	}
+	return "", ""
+}
+
+// destructiveActs are the words of a destructive command's name that say
+// what it does, each with its kind of act. TestEveryCommandHasAnEffect
+// holds every destructive command to having one.
+var destructiveActs = map[string]string{
+	"delete": "delete", "remove": "delete", "erase": "delete", "clear": "delete", "reset": "delete",
+	"merge": "merge", "rotate": "rotate", "revoke": "revoke", "archive": "archive", "discard": "discard",
+	"undo": "undo", "apply": "apply", "close": "close", "set": "set",
+}
+
+// destructiveActsAlso are acts a command's name does not say.
+var destructiveActsAlso = map[string][]string{
+	"p202 goal delete":            {"archive"},
+	"p202 conversion undo-upload": {"delete"}, // it deletes the upload's conversions
+	"p202 system retention set":   {"delete"}, // it sets what is deleted
+}
+
+// actWords are the words of a request that ask for each kind of act.
+var actWords = map[string]map[string]bool{
+	"delete":  stemSet("delete remove erase clear reset wipe purge destroy rid drop trash forget deletion removal erasure"),
+	"merge":   stemSet("merge combine consolidate dedupe deduplicate"),
+	"rotate":  stemSet("rotate regenerate reissue renew replace rotation change reset"),
+	"revoke":  stemSet("revoke"),
+	"archive": stemSet("archive retire"),
+	"discard": stemSet("discard cancel reject"),
+	"undo":    stemSet("undo revert rollback restore reverse"),
+	"apply":   stemSet("apply approve"),
+	"close":   stemSet("close dismiss"),
+	"set":     stemSet("set replace change update edit modify configure"),
+}
+
+// actsOf are the kinds of act a destructive command performs.
+func actsOf(path string) []string {
+	words := strings.Fields(path)
+	var out []string
+	for _, w := range strings.Split(words[len(words)-1], "-") {
+		if act, ok := destructiveActs[w]; ok && !containsString(out, act) {
+			out = append(out, act)
+		}
+	}
+	return append(out, destructiveActsAlso[path]...)
+}
+
+// actsNamedIn are the kinds of destructive act a request asks for, in its
+// own words as written.
+func actsNamedIn(query string) map[string]bool {
+	out := map[string]bool{}
+	for _, t := range searchTokens(query) {
+		for act, words := range actWords {
+			if words[t] {
+				out[act] = true
+			}
+		}
+	}
+	return out
+}
+
+func namesItsAct(path string, named map[string]bool) bool {
+	for _, act := range actsOf(path) {
+		if named[act] {
+			return true
+		}
+	}
+	return false
+}
+
+// searchAsk is what a request says beyond its words: what it asks for, the
+// verb that says so, the destructive acts it names, and for a part that
+// points back ("then apply it") the command group the part before it found.
+type searchAsk struct {
+	intent searchIntent
+	verb   string
+	acts   map[string]bool
+	group  string
+}
+
+func askOf(query string, inherit searchIntent) searchAsk {
+	intent, verb := requestIntent(query, inherit)
+	return searchAsk{intent: intent, verb: verb, acts: actsNamedIn(query)}
+}
+
+// readsFor reports whether a command line belongs with the reads of a
+// request: it only reads or only previews (--dry-run), or it is the write
+// the request's own verb names (`p202 ad-connection check` re-reads the
+// account and stores what it found).
+func (a searchAsk) readsFor(path, line string) bool {
+	if previews(line) {
+		return true
+	}
+	switch effectOfLine(path, line) {
+	case effectRead:
+		return true
+	case effectWrite:
+		words := strings.Fields(path)
+		return a.verb != "" && stemWord(strings.Split(words[len(words)-1], "-")[0]) == a.verb
+	}
+	return false
+}
+
+func commandGroup(path string) string {
+	if words := strings.Fields(path); len(words) > 1 {
+		return words[1]
+	}
+	return ""
+}
+
+// tier is where a candidate goes in a request's answer: 0 with the answers,
+// 1 after them (a write, for a read request), 2 last (a destructive command
+// the request does not name), 3 never (a page with no command).
+//
+// A request that is a task's page or phrase word for word is that task's
+// ("Get Links" makes a link, "webhook secret leaked" rotates the secret),
+// except that a read request is never answered with a destructive command
+// unless the line offered is its preview.
+func (a searchAsk) tier(f fusedCommand, termSet map[string]bool) int {
+	effect := effectOfLine(f.key, f.try)
+	exact := namesAGroupExactly(f.doc, termSet)
+	switch {
+	case f.cmd == nil:
+		return 3
+	case a.intent == intentRead && (a.readsFor(f.key, f.try) || (exact && effect == effectWrite)):
+		return 0
+	case a.intent == intentRead && effect == effectWrite:
+		return 1
+	case a.intent == intentRead:
+		return 2
+	case effect == effectDestructive && !previews(f.try) && !exact && !namesItsAct(f.key, a.acts):
+		return 2
+	}
+	return 0
+}
+
+// orderByEffect puts the fused candidates in the order the request asks
+// for. A read request gets the reads as their own fusion (each ranker's
+// best ten reads), then the writes, then the destructive commands; any
+// other gets the fused order with the destructive commands it does not name
+// moved to the end.
+func orderByEffect(fused []fusedCommand, summed, bm25f []rankedCommand, terms []string, ask searchAsk) []fusedCommand {
+	termSet := termSetOf(terms)
+	out := fused
+	if ask.intent == intentRead {
+		reads := func(list []rankedCommand) []rankedCommand {
+			var kept []rankedCommand
+			for _, r := range list {
+				if r.cmd != nil && ask.readsFor(r.key, r.try) {
+					kept = append(kept, r)
+				}
+			}
+			return kept
+		}
+		out = nil
+		for _, f := range fused {
+			if !ask.readsFor(f.key, f.try) {
+				out = append(out, f)
+			}
+		}
+		out = append(out, fuseRankings(reads(summed), reads(bm25f), terms)...)
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if ti, tj := ask.tier(out[i], termSet), ask.tier(out[j], termSet); ti != tj {
+			return ti < tj
+		}
+		return ask.group != "" && commandGroup(out[i].key) == ask.group && commandGroup(out[j].key) != ask.group
+	})
+	return out
+}
+
+// searchStep is one part of a request of several tasks, with its own
+// candidates.
+type searchStep struct {
+	Part         string         `json:"part"`
+	Intent       searchIntent   `json:"intent"`
+	GoodMatch    bool           `json:"good_match"`
+	UnknownTerms []string       `json:"unknown_terms,omitempty"`
+	NotInCLI     string         `json:"not_in_cli,omitempty"`
+	Results      []searchResult `json:"results"`
+}
+
+const (
+	stepResults = 3
+	maxSteps    = 8
+	stepsHint   = "This reads as %d tasks: `steps` has the commands for each part."
+)
+
+var stepSeparator = regexp.MustCompile(`(?i)\s*(?:[,;]|\.\s|\b(?:and then|and also|and|then|plus|also|after that)\b)\s*`)
+
+// requestParts splits a request at its commas and conjunctions; a part with
+// no word to search for is dropped.
+func requestParts(query string) []string {
+	var out []string
+	for _, p := range stepSeparator.Split(query, -1) {
+		if p = strings.Trim(p, " \t\n.?!:"); len(searchQueryTerms([]string{p})) > 0 {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+var backPointers = stemSet("it its them their they one that those these")
+
+// pointsBack reports whether a part names what the part before it did by a
+// pronoun ("then apply it", "make a key for them").
+func pointsBack(part string) bool {
+	for _, t := range searchTokens(part) {
+		if backPointers[t] {
+			return true
+		}
+	}
+	return false
+}
+
+// addSearchSteps answers a request of several tasks part by part: when no
+// one command is a confident answer for all of it, or when two of its parts
+// each begin with a verb ("create a campaign, then make a tracker").
+func addSearchSteps(summed, bm25f *rankCorpus, a *searchAnswer, limit int) {
+	parts := requestParts(a.Query)
+	if len(parts) < 2 || len(parts) > maxSteps {
+		return
+	}
+	verbs := 0
+	for _, p := range parts {
+		if intent, _ := requestIntent(p, ""); intent != "" {
+			verbs++
+		}
+	}
+	if a.GoodMatch && verbs < 2 {
+		return
+	}
+	if limit > stepResults {
+		limit = stepResults
+	}
+	intent, group := a.Intent, ""
+	for _, p := range parts {
+		ask := askOf(p, intent)
+		if pointsBack(p) {
+			ask.group = group
+		}
+		part := searchRequest(summed, bm25f, p, limit, ask)
+		step := searchStep{Part: p, Intent: ask.intent, GoodMatch: part.GoodMatch, UnknownTerms: part.UnknownTerms, Results: part.Results}
+		if t := part.notInCLI; t != nil {
+			step.NotInCLI = t.Instead
+		}
+		if len(part.Results) > 0 {
+			group = commandGroup(part.Results[0].Command)
+		}
+		intent = ask.intent
+		a.Steps = append(a.Steps, step)
+	}
+	a.Hint = fmt.Sprintf(stepsHint, len(a.Steps))
+	if !a.GoodMatch {
+		a.Hint += " " + weakMatchHint
+	}
+}
+
+// readFirst finishes the answer to a read request: a first result that is
+// not with its answers is no confident answer, and the best-ranked command
+// that changes data is named when it matched more of the words than the
+// first, since the reads were put ahead of it on the strength of one verb.
+func readFirst(a *searchAnswer, ask searchAsk, ordered []fusedCommand, terms []string) {
+	if ask.intent != intentRead || len(a.Results) == 0 {
+		return
+	}
+	termSet := termSetOf(terms)
+	for _, f := range ordered {
+		switch tier := ask.tier(f, termSet); {
+		case tier == 3:
+			continue
+		case f.key == a.Results[0].Command && tier != 0:
+			a.GoodMatch = false
+			a.Hint = "No command that only reads matches; these change data. " + weakMatchHint
+			return
+		case tier != 0:
+			if math.Round(f.coverage*100)/100 > a.Results[0].Coverage {
+				a.Hint = strings.TrimSpace(fmt.Sprintf("Read as a request to read, so commands that only read come first; `%s` (%s) matched more of its words. %s",
+					f.key, effectOfLine(f.key, f.try), a.Hint))
+			}
+			return
+		}
+	}
+}

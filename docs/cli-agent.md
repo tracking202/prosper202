@@ -83,9 +83,27 @@ The whole catalog is about 25,000 characters (about 6,000 tokens); `commands --j
 
 Search returns candidates, best first (5 by default; `--limit N` changes it), like `cf cli search`: check the one you take with `--help` or `--dry-run`. `good_match` is `true` when the first result matched at least three quarters of the query's words. It is a signal, not a verdict: when it was calibrated, 92 of the 97 confident first results were right, but on 30 phrasings sealed before it was tuned only 13 of the 19 confident ones were, and many right answers sit below it. When `good_match` is `false` (a table says "No confident match" above the list, and the JSON carries a `hint` naming `p202 commands --brief`), read the candidates, and the catalog, before choosing; `p202 search breakdown by currency` is weak because no report has a currency dimension. `--quiet` prints a command path alone, so it prints the first one, the one `good_match` vouches for, and only for a confident answer; otherwise it exits 1 with the candidates in its hint.
 
+Each result carries `effect`: `read` (changes nothing), `write`, or `destructive` (deletes a record, data, a credential or access, merges records, rotates a secret, applies a staged change); a read that writes with a flag lists it under `writes_with` (`--apply` on `p202 goal reevaluate`). `intent` says how the request was read from the word that opens it: `read` (show, list, check, which, is ...), `change` (create, record, delete, set up ...; "how do I delete" is read by "delete"), or `unstated`. For a `read` request the commands that only read come first, ranked among themselves, then the writes, then the destructive commands; when the best-ranked command that changes data matched more words than the first read, `hint` names it. For any other request a destructive command is moved to the end unless the request names its act ("merge these two customers" puts `p202 ltv customer merge` first) or is its task's phrase word for word. Check `effect` before running a candidate: a read request is never a reason to run a `write` or `destructive` one. `good_match` is `false` for a read request whose first result is not one of its reads (`hint` then says none matches), and `score` no longer falls strictly down a list ordered this way: the order of `results` is the ranking.
+
+A request of several tasks is also answered part by part:
+
+```json
+{"query":"List the staged changes, show the first one, then apply it.","good_match":false,"intent":"read",
+ "hint":"This reads as 3 tasks: `steps` has the commands for each part. ...","results":[...],
+ "steps":[
+  {"part":"List the staged changes","intent":"read","good_match":true,
+   "results":[{"command":"p202 change list","effect":"read","coverage":1,"try":"p202 change list --status staged", ...}]},
+  {"part":"show the first one","intent":"read","good_match":false,
+   "results":[{"command":"p202 change show","effect":"read","coverage":0.67, ...}]},
+  {"part":"apply it","intent":"change","good_match":true,
+   "results":[{"command":"p202 change apply","effect":"destructive","coverage":1, ...}]}]}
+```
+
+`steps` appears when no one command is a confident answer for the whole request, or when two of its parts each open with a verb; each step has up to three results, its own `intent` and `good_match`, and `not_in_cli` when no command does that part. The request is split at commas, semicolons, sentence ends and "and", "then", "plus", "also". A part that points back ("the first one", "apply it") prefers the command group the part before it found.
+
 Search fails (exit 1, nothing on stdout) in two cases only: nothing matches any word, or the query names a web UI page or task no command does (Watch TV202, Hot Deals, the 1-click upgrade) -- then the error says where it is done instead. That second answer needs the page or phrase named in full: a word that merely resembles one ("up" for "upgrade") gets candidates instead.
 
-**`p202 commands --json`** prints `{schema, cli_version, global_flags, commands}`. Each command has `path`, `use`, `aliases`, `short`, `long`, `example`, `runnable` and `flags`. Each flag has `name`, `shorthand`, `type`, `default`, `usage` and `required`. A flag that takes a fixed set of values also carries `allowed_values`, `value_aliases` (for example `{"lp": "landing_page"}`), and `value_list: true` when it takes a comma-separated list. A command that does what a web UI page does carries `tasks`: each `{run, ui_pages, phrases}`, the exact command line for the page (`p202 click list --follow` for Spy). The pages no command does are listed once under `not_in_cli`, each with `instead` and `hint`. Global flags (`--json`, `--profile`, `--staged`, ...) are listed once under `global_flags`. Hidden flags and `help` are left out. The order is stable. `--ndjson` prints one command per line (after a `global_flags` line, and before a closing `not_in_cli` line), `--quiet` prints paths only, and plain output is an indented list.
+**`p202 commands --json`** prints `{schema, cli_version, global_flags, commands}`. Each command has `path`, `use`, `aliases`, `short`, `long`, `example`, `runnable` and `flags`; a runnable command also has `effect` (`read`, `write` or `destructive`, as in search results). Each flag has `name`, `shorthand`, `type`, `default`, `usage` and `required`. A flag that takes a fixed set of values also carries `allowed_values`, `value_aliases` (for example `{"lp": "landing_page"}`), and `value_list: true` when it takes a comma-separated list. A command that does what a web UI page does carries `tasks`: each `{run, ui_pages, phrases}`, the exact command line for the page (`p202 click list --follow` for Spy). The pages no command does are listed once under `not_in_cli`, each with `instead` and `hint`. Global flags (`--json`, `--profile`, `--staged`, ...) are listed once under `global_flags`. Hidden flags and `help` are left out. The order is stable. `--ndjson` prints one command per line (after a `global_flags` line, and before a closing `not_in_cli` line), `--quiet` prints paths only, and plain output is an indented list.
 
 Every flag with a fixed set of values lists the set in its `--help` text. A value outside the set fails with exit 1 before the command sends anything, and the message names every accepted value. (A report dimension missing from the CLI's list is first looked up in the server's `/capabilities`; see [Break down performance by dimension](#break-down-performance-by-dimension).)
 
@@ -1575,8 +1593,12 @@ claude mcp add prosper202 -- p202 mcp                # reads and writes
   `get_more_tools`, which takes the task in words (`{"task": "why did a
   conversion not reach Google Ads"}`), adds the matching tools to the list
   (`notifications/tools/list_changed`) and answers each one's name, what it
-  does and its input schema. A deferred tool called by name before that is
-  loaded and run. Today they are `destination_list`, `destination_deliveries`
+  does, its `effect` (`read`, `write` or `destructive`) and its input schema.
+  A task that asks to read lists its read tools first (`intent` says how the
+  task was read); a destructive tool comes last unless the task names its
+  act. `cli` names the commands no tool runs that `p202 search` puts first
+  for the task: they need a terminal. A deferred tool called by name before
+  that is loaded and run. Today they are `destination_list`, `destination_deliveries`
   and `destination_test` (Setup › Destinations), `ad_connection_list` and
   `ad_connection_check`, `ad_campaign_list`, `ad_campaign_pause`,
   `ad_campaign_activate` and `ad_campaign_spend`, and `ad_spend` and

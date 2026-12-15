@@ -81,9 +81,10 @@ dead/broken, undo/revert and link/url match, and "per"/"by" ask for a breakdown.
 page or phrase counts in full only when the query names all of it. Each result says
 why it matched and, when a flag value or a task matched, gives the command line to
 try (`p202 search spy` offers `p202 click list --follow`); `--json` returns
-`{query, terms, unknown_terms, good_match, hint, results[]}` (`hint`, naming the
-catalog, only when `good_match` is false), each result with `coverage`, the share of
-the query's words it matched. An inflected word matches its
+`{query, terms, unknown_terms, good_match, hint, intent, results[], steps[]}` (`hint`
+names the catalog when `good_match` is false, and says so when the request was
+answered by `steps` or its reads were put first), each result with `coverage`, the
+share of the query's words it matched, and `effect` (below). An inflected word matches its
 base when the commands use the base (`imported` = `import`). There is no typo
 correction: the askers are mostly agents, and on their asks edit-distance matching
 only turned correct words into wrong ones (`came` into `name`, `tmp` into `tcp`). A
@@ -101,6 +102,51 @@ confident match; otherwise it exits 1 with the candidates in its hint. Search fa
 on stdout) only when nothing matches, or when the query names, in full, a UI page
 no command does (Watch TV202, Hot Deals & Discounts, VIP Perks Profile, Help,
 Home, the 1-click upgrade); it then says where that is done instead.
+
+Every result says what running it does, as `effect`: `read` (changes nothing),
+`write` (creates or changes something) or `destructive` (deletes a record, data, a
+credential or access, merges records, rotates a secret, or applies a staged change).
+A read that writes with a flag lists the flag (`writes_with`: `p202 goal reevaluate`
+previews until `--apply`). `p202 commands --json` carries the same `effect` for every
+runnable command; the list is `commandEffectTable` in `go-cli/cmd/command_effects.go`,
+and a test fails for a command that is not on it. Search orders by it:
+
+- `intent` says how the request was read, from the word that opens it or one of its
+  sentences: `read` (show, list, read, check, which, what, is ...), `change` (create,
+  record, delete, merge, set up ...; "how do I delete" and "what command merges" are
+  read by the verb after), or `unstated` when it opens with neither ("customer
+  list", and verbs that ask for a thing whether or not it exists yet: get, give me,
+  export, report).
+- A `read` request lists the commands that only read first, ranked among
+  themselves, then the writes, then the destructive commands. With them go a write
+  the request's own verb names (`p202 ad-connection check` for "check the ad
+  connection") and a line that only previews (`--dry-run` under `try`). When the
+  best-ranked command that changes data matched more words than the first read,
+  `hint` names it: the request was read as a read by one word.
+- Any other request keeps the ranking, with each destructive command moved to the
+  end unless the request names its act (delete, remove, erase, merge, rotate,
+  revoke, archive, discard, undo, apply ...) or is its task's page or phrase word
+  for word ("webhook secret leaked"). "merge these two customers" puts `p202 ltv
+  customer merge` first; "server-confirmed leads", every word of which is in `p202
+  conversion undo-upload`'s text, no longer does.
+- A request of several tasks is also answered part by part under `steps`, each
+  `{part, intent, good_match, results[]}` with up to three results (and
+  `not_in_cli` for a part no command does): when no one command is a confident
+  answer for all of it, or when two of its parts each open with a verb ("list the staged
+  changes, then apply the first one"). It is split at commas, semicolons,
+  sentence ends and "and", "then", "plus", "also"; a part with no verb keeps the
+  intent of the part before it, and one that points back ("then apply it") prefers
+  the command group the part before it found. A table prints the parts below the
+  list.
+
+`good_match` is still about words, with one addition: it is false for a read request
+whose first result is not one of its reads. The verb lists are word lists, not understanding. On 52
+requests written and hashed before this ordering existed (22 reads, 22 changes, 8
+of several tasks), before and after: a command that only reads came first for 14
+and 22 of the reads, no destructive command stood above a read for 17 and 22, the
+right read was first for 11 and 16; a change found its own command first for 16
+and 16; 0 and 7 of the 8 were answered by steps, with the right command first in
+its step for 15 of 23 labelled parts.
 
 `p202 commands [command...]` lists the command tree, or one subtree. `--json`
 returns `{schema, cli_version, global_flags, commands[]}`: per command its path,
@@ -949,7 +995,13 @@ Claude Desktop and Cursor take the same command in their MCP settings:
   takes the task in words (`{"task": "why did a conversion not reach Google
   Ads"}`), adds the matching tools to the list (the app hears
   `notifications/tools/list_changed`) and answers their names and what each
-  does. A deferred tool called by name before that is loaded and run, so an
+  does, with each tool's `effect` (`read`, `write` or `destructive`, as `p202
+  search` has it). A task that asks to read (`intent: "read"`) lists its read
+  tools first; any other lists a destructive tool last unless the task names
+  its act. When `p202 search` ranks commands no tool runs ahead of every
+  tool's command, they are named under `cli` (`p202 ltv customers` for "read
+  one customer's profile"): a terminal runs them, the server does not. A
+  deferred tool called by name before that is loaded and run, so an
   app that ignores the notification still works; the answer also gives each
   tool's input schema. `p202 mcp tools --deferred` lists them; `p202 mcp
   call` runs them as any other tool, with the same `--read-only` and

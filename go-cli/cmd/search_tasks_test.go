@@ -250,6 +250,8 @@ var searchKnownMisses = map[string]string{
 	"staged-001-apply-writes-the-reviewed-payload":                          "the task is a create with --staged; the expected command is the apply step (fourth)",
 	"triage-002-no-sale-value-given-is-not-invented":                        "\"losing money\" is not read as losers (fifth)",
 	"update-001-a-cost-set-on-one-campaign-only":                            "a campaign name and two days crowd out \"record that cost on those clicks\" (sixth)",
+	"discovery-002-a-setup-request-is-answered-step-by-step":                "four tasks in one request: answered under steps (TestSearchAnswersACompoundRequestByItsSteps); event send first",
+	"discovery-003-the-mcp-server-says-what-a-read-task-needs":              "the case's command is its surface, p202 mcp; search finds the task's read, ltv customers",
 }
 
 // The agent-eval asks are what an agent is actually asked, each with the

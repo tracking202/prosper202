@@ -66,6 +66,25 @@ import (
 // fuzzy matching did that was worth keeping was grammar -- "imported" to
 // import, "charged" to charge -- and lemmaOf does that by rule, only for a
 // word the index does not know, only to a word it does.
+//
+// Ordering by effect (search_effect.go) comes after the fusion: a read
+// request gets its reads as a fusion of their own, a destructive command the
+// request does not name goes last, and a request of several tasks is also
+// answered part by part. On 52 requests written and hashed before it existed
+// (22 reads, 22 changes, 8 of several tasks with 23 labelled parts), before
+// and after: a command that only reads first for a read 14 and 22, no
+// destructive command above a read 17 and 22, the right read first 11 and
+// 16, in the first five 21 and 22; a change's own command first 16 and 16,
+// in the first five 22 and 22; answered by steps 0 and 7 of 8, a part's
+// command first in its step 15 of 23, in its first three 20. That run showed
+// one task phrase wrong ("signup" on `event send` took "create a goal for
+// signups"); with it removed, on a set no longer sealed, 18 of 23. On the 42
+// requests it was built against: 11, 14, 9 and 14 of 18 reads before, 18,
+// 18, 12 and 17 after; 16 and 17 of 18 changes first; 6 of 6 by steps and 17
+// of 18 parts first. The agent-eval asks' first command did not move (84 of
+// 101 before and after). The verbs are a word list, and what it does not
+// know it leaves alone: a request that opens with get, give me or export is
+// ordered as before, except for the destructive commands.
 
 type searchFieldID int
 

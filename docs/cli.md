@@ -76,7 +76,10 @@ else. Each result says why it matched and, when a flag value or a task
 matched, prints the command line to try. It lists candidates, best first (`--limit N`,
 default 5), and says when the first is not a confident match (`good_match: false` in
 JSON: it matched under three quarters of your words); `--quiet` prints the first path
-alone, and only for a confident match. It fails (exit 1, nothing on stdout) only when nothing matches, or
+alone, and only for a confident match. Each result says its `effect` (read, write or
+destructive); a request that asks to read lists the commands that only read first, a
+destructive command comes last unless the request names its act (delete, merge), and a
+request of several tasks is also answered part by part (`steps` in JSON). It fails (exit 1, nothing on stdout) only when nothing matches, or
 when the words name a UI page no command does, which it answers with where that page's
 work is done instead.
 

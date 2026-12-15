@@ -214,6 +214,10 @@ type searchResult struct {
 	Coverage float64  `json:"coverage"`
 	Matched  []string `json:"matched"`
 	Try      string   `json:"try,omitempty"`
+	// Effect is what running it does: read, write or destructive
+	// (command_effects.go). WritesWith are the flags that make a read write.
+	Effect     commandEffect `json:"effect"`
+	WritesWith []string      `json:"writes_with,omitempty"`
 }
 
 // searchAnswer is what a search prints: candidates, best first, and whether
@@ -232,8 +236,13 @@ type searchAnswer struct {
 	// Hint is the next step when the first result is not a confident answer.
 	// A table prints it below the list; an agent gets JSON, so it is here too,
 	// or an agent holding weak candidates is never pointed at the catalog.
-	Hint    string         `json:"hint,omitempty"`
+	Hint string `json:"hint,omitempty"`
+	// Intent is what the request asks for, read or change, by its verb;
+	// "unstated" when it has none (search_effect.go).
+	Intent  searchIntent   `json:"intent"`
 	Results []searchResult `json:"results"`
+	// Steps are a request of several tasks, part by part.
+	Steps []searchStep `json:"steps,omitempty"`
 
 	// notInCLI is the UI page (or task) no command does, when the query
 	// names it.
@@ -241,15 +250,30 @@ type searchAnswer struct {
 }
 
 func runSearch(tree commandTree, words []string, limit int) searchAnswer {
+	return searchCorpora(buildSummedCorpus(tree), buildBM25FCorpus(tree), strings.Join(words, " "), limit)
+}
+
+// searchCorpora answers a request, and each of its parts when it has several.
+func searchCorpora(summed, bm25f *rankCorpus, query string, limit int) searchAnswer {
+	answer := searchRequest(summed, bm25f, query, limit, askOf(query, intentUnstated))
+	if answer.notInCLI == nil && len(answer.Results) > 0 {
+		addSearchSteps(summed, bm25f, &answer, limit)
+	}
+	return answer
+}
+
+// searchRequest ranks the commands for one request, or one part of one.
+func searchRequest(summed, bm25f *rankCorpus, query string, limit int, ask searchAsk) searchAnswer {
+	words := []string{query}
 	terms, grouping := parseSearchQuery(words)
-	answer := searchAnswer{Query: strings.Join(words, " "), Terms: terms, UnknownTerms: []string{}, Results: []searchResult{}}
+	answer := searchAnswer{Query: query, Terms: terms, UnknownTerms: []string{}, Intent: ask.intent, Results: []searchResult{}}
 	if len(terms) == 0 {
 		return answer
 	}
-	summed, bm25f := buildSummedCorpus(tree), buildBM25FCorpus(tree)
 	terms, answer.UnknownTerms = foldTerms(bm25f, terms)
 	answer.Terms = terms
-	fused := fuseRankings(rankSummed(summed, terms, grouping), rankBM25F(bm25f, terms, grouping), terms)
+	bySummed, byBM25F := rankSummed(summed, terms, grouping), rankBM25F(bm25f, terms, grouping)
+	fused := fuseRankings(bySummed, byBM25F, terms)
 	docs := map[string]*rankDoc{}
 	for i := range bm25f.docs {
 		docs[bm25f.docs[i].key] = &bm25f.docs[i]
@@ -263,6 +287,7 @@ func runSearch(tree commandTree, words []string, limit int) searchAnswer {
 		answer.notInCLI = fused[0].notInCLI
 		return answer
 	}
+	fused = orderByEffect(fused, bySummed, byBM25F, terms, ask)
 	for _, f := range fused {
 		if f.notInCLI != nil || f.cmd == nil {
 			continue // a page with no command is an answer only when it is the best one
@@ -274,6 +299,9 @@ func runSearch(tree commandTree, words []string, limit int) searchAnswer {
 			Coverage: math.Round(f.coverage*100) / 100,
 			Matched:  matchedReasons(bm25f, docs[f.key], terms),
 			Try:      f.try,
+
+			Effect:     effectOfLine(f.key, f.try),
+			WritesWith: commandWritesWith[f.key],
 		})
 		if len(answer.Results) == limit {
 			break
@@ -283,6 +311,7 @@ func runSearch(tree commandTree, words []string, limit int) searchAnswer {
 	if !answer.GoodMatch {
 		answer.Hint = weakMatchHint
 	}
+	readFirst(&answer, ask, fused, terms)
 	return answer
 }
 
@@ -371,11 +400,19 @@ var searchCmd = &cobra.Command{
 		"script never runs a guess. It fails (exit 1) only when nothing matches, or when\n" +
 		"the words name a web UI page no command does, and then it says where that is\n" +
 		"done instead.\n\n" +
+		"Each result says its effect: read, write or destructive (deletes, merges, rotates\n" +
+		"or applies a staged change). A request that asks to read (show, list, which, is\n" +
+		"...) gets the commands that only read first, as a ranking of their own; a\n" +
+		"destructive command comes last unless the request names its act (delete, merge)\n" +
+		"or is its task's phrase word for word. intent in JSON says how the request was\n" +
+		"read. A request of several tasks (\"list the staged changes, then apply the\n" +
+		"first one\") is also answered part by part, under steps.\n\n" +
 		"Search matches words, not meaning: on 36 tasks as an agent phrased them, written\n" +
 		"before this version was measured, the first result was right for 27 and the first\n" +
 		"five held the right command for 34. A model reading `p202 commands --brief` chose\n" +
 		"right first for 34: an agent choosing a command does better reading the catalog.",
-	Example: "  p202 search breakdown by browser\n  p202 search realtime traffic\n  p202 search dead links --json\n  p202 search undo url change",
+	Example: "  p202 search breakdown by browser\n  p202 search realtime traffic\n  p202 search dead links --json\n  p202 search undo url change\n" +
+		"  p202 search \"list the staged changes, show the first one, then apply it\" --json",
 	Args: func(cmd *cobra.Command, args []string) error {
 		if len(searchQueryTerms(args)) == 0 {
 			return validationError("search needs words that describe the task").
@@ -423,14 +460,30 @@ func writeSearchAnswer(w io.Writer, a searchAnswer) error {
 		fmt.Fprintf(w, "No confident match for %q (the first matches %.0f%% of its words); the closest:\n\n", a.Query, a.Results[0].Coverage*100)
 		defer fmt.Fprintln(w, "\n"+a.Hint)
 	}
-	for _, r := range a.Results {
-		fmt.Fprintf(w, "%s — %s\n", r.Command, r.Short)
-		fmt.Fprintf(w, "    matched: %s\n", strings.Join(r.Matched, "; "))
-		if r.Try != "" {
-			fmt.Fprintf(w, "    try: %s\n", r.Try)
+	writeSearchResults(w, a.Results, "")
+	for _, step := range a.Steps {
+		fmt.Fprintf(w, "\n%q:\n", step.Part)
+		if step.NotInCLI != "" {
+			fmt.Fprintf(w, "    no command: %s\n", step.NotInCLI)
 		}
+		writeSearchResults(w, step.Results, "    ")
 	}
 	return nil
+}
+
+func writeSearchResults(w io.Writer, results []searchResult, indent string) {
+	for _, r := range results {
+		fmt.Fprintf(w, "%s%s — %s\n", indent, r.Command, r.Short)
+		effect := string(r.Effect)
+		if len(r.WritesWith) > 0 {
+			effect += " (writes with " + strings.Join(r.WritesWith, ", ") + ")"
+		}
+		fmt.Fprintf(w, "%s    effect: %s\n", indent, effect)
+		fmt.Fprintf(w, "%s    matched: %s\n", indent, strings.Join(r.Matched, "; "))
+		if r.Try != "" {
+			fmt.Fprintf(w, "%s    try: %s\n", indent, r.Try)
+		}
+	}
 }
 
 func init() {

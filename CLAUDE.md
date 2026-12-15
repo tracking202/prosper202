@@ -627,7 +627,11 @@ gets an entry in `searchTasks` (`cmd/search_tasks.go`) with its command
 line, pages and the words people use
 (`TestEveryUIMenuLabelHasASearchTask`, `TestSearchFindsTheEvalAsksCommand`,
 `searchKnownMisses`). Write phrases from the task, never from an eval ask.
-Search returns candidates with `coverage` and `good_match`; it fails only
+Search returns candidates with `coverage`, `good_match` and each one's
+`effect` (read, write, destructive), which orders them: reads first for a
+read request, an unnamed destructive command last, a request of several
+tasks under `steps` (`cmd/search_effect.go`). A new command goes into
+`commandEffectTable` (`TestEveryCommandHasAnEffect`). Search fails only
 when nothing matches or the query names a page no command does. There is no
 fuzzy matching, and unknown words are reported (`unknown_terms`), which says
 the commands lack the word, not the capability. Measurements are in
