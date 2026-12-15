@@ -523,10 +523,10 @@ final class ConversionTables
             TableRegistry::GOOGLE_ADS_GEO_RECEIPTS,
             "CREATE TABLE IF NOT EXISTS `" . TableRegistry::GOOGLE_ADS_GEO_RECEIPTS . "` (
                 `user_id` mediumint(8) unsigned NOT NULL,
-                `customer_id` char(10) NOT NULL,
-                `campaign_id` varchar(19) NOT NULL,
-                `geo_id` varchar(19) NOT NULL,
-                `evidence` char(64) NOT NULL,
+                `ads_account_id` char(10) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                `campaign_id` varchar(19) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                `geo_id` varchar(19) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                `evidence` char(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
                 `report_evidence` char(64) NOT NULL,
                 `status` enum('pending','applied','retryable') NOT NULL,
                 `start_modifier` double DEFAULT NULL,
@@ -535,9 +535,9 @@ final class ConversionTables
                 `location_signature` char(64) DEFAULT NULL,
                 `attempted_at` int(10) unsigned NOT NULL,
                 `resolved_at` int(10) unsigned DEFAULT NULL,
-                PRIMARY KEY (`user_id`,`customer_id`,`campaign_id`,`evidence`,`geo_id`),
-                KEY `campaign_status` (`user_id`,`customer_id`,`campaign_id`,`status`),
-                KEY `campaign_report` (`user_id`,`customer_id`,`campaign_id`,`report_evidence`)
+                PRIMARY KEY (`user_id`,`ads_account_id`,`campaign_id`,`evidence`,`geo_id`),
+                KEY `campaign_status` (`user_id`,`ads_account_id`,`campaign_id`,`status`),
+                KEY `campaign_report` (`user_id`,`ads_account_id`,`campaign_id`,`report_evidence`)
             ) ENGINE=InnoDB DEFAULT CHARSET=ascii COLLATE=ascii_bin"
         );
     }

@@ -68,7 +68,7 @@ final class GoogleAdsGeoReceipts
     {
         $targets = [];
         $stmt = $this->statement("SELECT DISTINCT geo_id, target_modifier, expected_criterion, location_signature
-            FROM 202_google_ads_geo_receipts WHERE user_id = ? AND customer_id = ? AND campaign_id = ?
+            FROM 202_google_ads_geo_receipts WHERE user_id = ? AND ads_account_id = ? AND campaign_id = ?
               AND status = 'pending'", 'iss', $this->scope());
         $this->conn->eachRow($stmt, static function (array $row) use (&$targets): void {
             $targets[] = self::target($row);
@@ -94,7 +94,7 @@ final class GoogleAdsGeoReceipts
         $observations = [];
         $locations = [];
         $sql = 'SELECT geo_id, evidence, report_evidence, target_modifier, expected_criterion, location_signature, status
-            FROM 202_google_ads_geo_receipts WHERE user_id = ? AND customer_id = ? AND campaign_id = ?';
+            FROM 202_google_ads_geo_receipts WHERE user_id = ? AND ads_account_id = ? AND campaign_id = ?';
         $statuses = $confirmedKeys === [] ? "status = 'applied'" : "status IN ('applied', 'pending')";
         foreach (array_chunk($evidence, 500) as $chunk) {
             $filter = implode(',', array_fill(0, count($chunk), '?'));
@@ -115,7 +115,7 @@ final class GoogleAdsGeoReceipts
             // The prior plan also consumed a confirmed change's entire report.
             // Keep that marker even when its individual keys are out of scope.
             $stmt = $this->statement("SELECT DISTINCT geo_id, target_modifier, expected_criterion, location_signature
-                FROM 202_google_ads_geo_receipts WHERE user_id = ? AND customer_id = ? AND campaign_id = ?
+                FROM 202_google_ads_geo_receipts WHERE user_id = ? AND ads_account_id = ? AND campaign_id = ?
                   AND status = 'pending' AND report_evidence = ?", 'isss', [...$this->scope(), $reportEvidence]);
             $this->conn->eachRow($stmt, static function (array $row) use ($confirmedKeys, &$locations): void {
                 if (isset($confirmedKeys[self::targetKey(self::target($row))])) {
@@ -145,7 +145,7 @@ final class GoogleAdsGeoReceipts
                     // keys. Each statement advances a bounded set of rows.
                     $updated = $this->conn->executeUpdate($this->statement(
                         "UPDATE 202_google_ads_geo_receipts SET status = 'applied', resolved_at = UNIX_TIMESTAMP()
-                         WHERE user_id = ? AND customer_id = ? AND campaign_id = ? AND status = 'pending'
+                         WHERE user_id = ? AND ads_account_id = ? AND campaign_id = ? AND status = 'pending'
                            AND geo_id = ? AND target_modifier <=> ? AND expected_criterion <=> ?
                            AND location_signature <=> ?
                          ORDER BY evidence LIMIT 500",
@@ -191,7 +191,7 @@ final class GoogleAdsGeoReceipts
                 $keys = self::claimKeys($chunk);
                 $previous = $this->conn->fetchAll($this->statement(
                     'SELECT status FROM 202_google_ads_geo_receipts
-                     WHERE user_id = ? AND customer_id = ? AND campaign_id = ? AND ' . $keys['where'] . ' FOR UPDATE',
+                     WHERE user_id = ? AND ads_account_id = ? AND campaign_id = ? AND ' . $keys['where'] . ' FOR UPDATE',
                     'iss' . $keys['types'],
                     [$this->userId, $this->customerId, $this->campaignId, ...$keys['values']]
                 ));
@@ -209,7 +209,7 @@ final class GoogleAdsGeoReceipts
                 $tuples = implode(',', array_fill(0, count($chunk), "(?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, UNIX_TIMESTAMP())"));
                 $this->conn->executeUpdate($this->statement(
                     'INSERT INTO 202_google_ads_geo_receipts
-                     (user_id, customer_id, campaign_id, geo_id, evidence, report_evidence, status, start_modifier,
+                     (user_id, ads_account_id, campaign_id, geo_id, evidence, report_evidence, status, start_modifier,
                       target_modifier, expected_criterion, location_signature, attempted_at)
                      VALUES ' . $tuples . "
                      ON DUPLICATE KEY UPDATE status = 'pending', report_evidence = VALUES(report_evidence),
@@ -242,7 +242,7 @@ final class GoogleAdsGeoReceipts
         $keys = self::claimKeys($claims);
         $this->conn->executeUpdate($this->statement(
             "UPDATE 202_google_ads_geo_receipts SET status = ?, resolved_at = UNIX_TIMESTAMP()
-             WHERE user_id = ? AND customer_id = ? AND campaign_id = ? AND status = 'pending' AND " . $keys['where'],
+             WHERE user_id = ? AND ads_account_id = ? AND campaign_id = ? AND status = 'pending' AND " . $keys['where'],
             'siss' . $keys['types'],
             [$status, ...$this->scope(), ...$keys['values']]
         ));

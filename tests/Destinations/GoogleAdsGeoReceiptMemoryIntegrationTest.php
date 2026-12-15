@@ -49,11 +49,11 @@ final class GoogleAdsGeoReceiptMemoryIntegrationTest extends TestCase
         self::assertNotFalse($previousLimit);
         try {
             self::sequence();
-            self::q("INSERT INTO 202_google_ads_geo_receipts (user_id, customer_id, campaign_id, geo_id,
+            self::q("INSERT INTO 202_google_ads_geo_receipts (user_id, ads_account_id, campaign_id, geo_id,
                 evidence, report_evidence, status, target_modifier, location_signature, attempted_at)
                 SELECT $user,'$customer','$campaign','21137',SHA2(CONCAT('applied:',n),256),'$report',
                     'applied',1.5,'$signature',1 FROM geo_receipt_sequence");
-            self::q("INSERT INTO 202_google_ads_geo_receipts (user_id, customer_id, campaign_id, geo_id,
+            self::q("INSERT INTO 202_google_ads_geo_receipts (user_id, ads_account_id, campaign_id, geo_id,
                 evidence, report_evidence, status, target_modifier, location_signature, attempted_at)
                 SELECT $user,'$customer','$campaign','21137',SHA2(CONCAT('pending:',n),256),'$olderReport',
                     'pending',1.5,IF(n=0,'$otherSignature','$signature'),1 FROM geo_receipt_sequence");
@@ -141,11 +141,11 @@ final class GoogleAdsGeoReceiptMemoryIntegrationTest extends TestCase
             foreach (array_chunk($observations, 500) as $chunk) {
                 $values = array_map(static fn (string $evidence): string => "($user,'$customer','$campaign',
                     '$geoId'," . self::str($evidence) . ",'$digest','applied',1.5,'$signature',1)", $chunk);
-                self::q('INSERT INTO 202_google_ads_geo_receipts (user_id,customer_id,campaign_id,geo_id,
+                self::q('INSERT INTO 202_google_ads_geo_receipts (user_id,ads_account_id,campaign_id,geo_id,
                     evidence,report_evidence,status,target_modifier,location_signature,attempted_at) VALUES ' . implode(',', $values));
             }
             unset($observations, $chunk, $values);
-            self::q("INSERT INTO 202_google_ads_geo_receipts (user_id,customer_id,campaign_id,geo_id,evidence,
+            self::q("INSERT INTO 202_google_ads_geo_receipts (user_id,ads_account_id,campaign_id,geo_id,evidence,
                 report_evidence,status,target_modifier,location_signature,attempted_at)
                 SELECT $user,'$customer','$campaign','$geoId',SHA2(CONCAT('disjoint receipt:',n),256),
                     '$digest','pending',1.5,'$signature',1 FROM geo_receipt_sequence");
