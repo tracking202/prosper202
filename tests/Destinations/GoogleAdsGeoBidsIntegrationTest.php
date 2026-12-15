@@ -92,15 +92,24 @@ final class GoogleAdsGeoBidsIntegrationTest extends TestCase
         foreach ($this->regions as $name => $regionId) {
             self::fixture("INSERT INTO 202_locations_region SET region_id = $regionId, main_country_id = " . $this->countries['US'] . ", region_name = '$name'");
         }
+        $this->seedGeoRows([
+            [$this->regions['California'], 600.0, 40, 2000.0],
+            [$this->regions['Texas'], 1000.0, 2, 100.0],
+            [$this->regions['Illinois'], 1000.0, 30, 300.0],
+        ], 700000);
+    }
+
+    /** @param list<array{int, float, int, float}> $rows */
+    private function seedGeoRows(array $rows, int $click): void
+    {
         $at = time() - 60 * 86400;
-        $click = 700000;
-        foreach ([['California', 600.0, 40, 2000.0], ['Texas', 1000.0, 2, 100.0], ['Illinois', 1000.0, 30, 300.0]] as [$region, $cost, $leads, $income]) {
+        foreach ($rows as [$region, $cost, $leads, $income]) {
             foreach ([1, 2] as $user) {
                 $click++;
                 // The other account's rows are where user 1's are: never in user 1's answer.
                 $leadsHere = $user === 1 ? $leads : 500;
                 self::fixture("INSERT INTO 202_dataengine SET user_id = $user, click_id = $click, click_time = $at, ppc_account_id = " . self::SOURCE . ', keyword_id = 0, clicks = 10,'
-                    . ' country_id = ' . $this->countries['US'] . ', region_id = ' . $this->regions[$region] . ', city_id = 0,'
+                    . ' country_id = ' . $this->countries['US'] . ', region_id = ' . $region . ', city_id = 0,'
                     . ' landing_page_id = 0, ip_id = 0, click_referer_site_url_id = 0, device_id = 0, c1_id = 0, utm_source_id = 0, rotator_id = 0, rule_id = 0,'
                     . " click_out = 1, leads = $leadsHere, click_lead = 0, click_filtered = 0, click_bot = 0, payout = 0, income = $income, cost = $cost");
                 self::fixture("INSERT INTO 202_conversion_logs SET user_id = $user, click_id = $click, campaign_id = 1, click_payout = $income, click_time = $at,"
@@ -215,6 +224,39 @@ final class GoogleAdsGeoBidsIntegrationTest extends TestCase
         self::fixture("UPDATE 202_dataengine SET clicks = clicks + 1 WHERE user_id = 1 AND region_id = " . $this->regions['California']);
         $fresh = $this->api()->googleAdsGeoBids($alias, $body, true)['data'];
         self::assertSame(['California, United States'], array_column($fresh['changes'], 'location'));
+        $this->api()->googleAdsGeoBids($alias, $body + ['plan' => $fresh['plan']], false);
+        self::assertCount(2, $this->google->writes());
+    }
+
+    public function testAnUnrelatedObservationCannotReapplyEquivalentLocationRows(): void
+    {
+        $this->regions['California alias'] = 97204;
+        $aliasRegion = $this->regions['California alias'];
+        self::fixture("INSERT INTO 202_locations_region SET region_id = $aliasRegion, main_country_id = "
+            . $this->countries['US'] . ", region_name = 'California'");
+        $this->seedGeoRows([[$aliasRegion, 900.0, 65, 3500.0]], 700100);
+        // Illinois observations can affect the report, but this campaign excludes Illinois.
+        $this->google->criteria['21147'] = ['id' => '9', 'negative' => true, 'modifier' => null];
+
+        $id = $this->destination();
+        $alias = $this->destination();
+        $body = ['campaign_id' => FakeGoogleAds::CAMPAIGN, 'report' => $this->report()];
+        $preview = $this->api()->googleAdsGeoBids($id, $body, true)['data'];
+        self::assertSame(1, count(array_filter($preview['changes'], static fn (array $row): bool => $row['google_location']['id'] === '21137')));
+        $this->api()->googleAdsGeoBids($id, $body + ['plan' => $preview['plan']], false);
+        $claims = self::$db->query("SELECT COUNT(*) FROM 202_google_ads_geo_receipts WHERE geo_id = '21137' AND status = 'applied'")->fetch_row()[0];
+        self::assertSame(2, (int) $claims);
+
+        self::fixture('UPDATE 202_dataengine SET clicks = clicks + 1 WHERE user_id = 1 AND region_id = ' . $this->regions['Illinois']);
+        $again = $this->api()->googleAdsGeoBids($alias, $body, true)['data'];
+        self::assertNotSame($preview['plan'], $again['plan']);
+        self::assertSame([], $again['changes']);
+        $this->api()->googleAdsGeoBids($alias, $body + ['plan' => $again['plan']], false);
+        self::assertCount(1, $this->google->writes());
+
+        self::fixture("UPDATE 202_dataengine SET clicks = clicks + 1 WHERE user_id = 1 AND region_id = $aliasRegion");
+        $fresh = $this->api()->googleAdsGeoBids($alias, $body, true)['data'];
+        self::assertSame(['21137'], array_column(array_column($fresh['changes'], 'google_location'), 'id'));
         $this->api()->googleAdsGeoBids($alias, $body + ['plan' => $fresh['plan']], false);
         self::assertCount(2, $this->google->writes());
     }
@@ -451,6 +493,118 @@ final class GoogleAdsGeoBidsIntegrationTest extends TestCase
         $applied = $this->api()->googleAdsGeoBids($id, $body + ['plan' => $again['plan']], false)['data'];
         self::assertSame($again['changes'], $applied['applied']);
         self::assertCount(1, $this->google->writes());
+    }
+
+    public function testActivatingAPausedCampaignRequiresAnotherApproval(): void
+    {
+        $id = $this->destination();
+        $body = ['campaign_id' => FakeGoogleAds::CAMPAIGN, 'report' => $this->report()];
+        $this->google->campaigns[FakeGoogleAds::CAMPAIGN]['status'] = 'PAUSED';
+        $paused = $this->api()->googleAdsGeoBids($id, $body, true)['data'];
+        self::assertSame('PAUSED', $paused['campaign']['status']);
+        $this->google->campaigns[FakeGoogleAds::CAMPAIGN]['status'] = 'ENABLED';
+        try {
+            $this->api()->googleAdsGeoBids($id, $body + ['plan' => $paused['plan']], false);
+            self::fail('applied a plan approved while the campaign was paused');
+        } catch (ConflictException $e) {
+            self::assertNotSame($paused['plan'], $e->getDetails()['plan']);
+        }
+        self::assertSame([], $this->google->writes());
+        $enabled = $this->api()->googleAdsGeoBids($id, $body, true)['data'];
+        self::assertSame($paused['changes'], $enabled['changes']);
+        $this->api()->googleAdsGeoBids($id, $body + ['plan' => $enabled['plan']], false);
+        self::assertCount(1, $this->google->writes());
+    }
+
+    public function testUnexpectedCampaignAndCriterionResponsesCannotWriteOrConfirm(): void
+    {
+        $id = $this->destination();
+        $body = ['campaign_id' => FakeGoogleAds::CAMPAIGN, 'report' => $this->report()];
+        $preview = $this->api()->googleAdsGeoBids($id, $body, true)['data'];
+        $this->google->campaignBody = json_encode(['results' => [['campaign' => [
+            'id' => '9002', 'name' => 'Other campaign', 'status' => 'ENABLED',
+            'advertisingChannelType' => 'SEARCH', 'biddingStrategyType' => 'MANUAL_CPC',
+        ]]]], JSON_THROW_ON_ERROR);
+        try {
+            $this->api()->googleAdsGeoBids($id, $body + ['plan' => $preview['plan']], false);
+            self::fail('a different campaign was accepted');
+        } catch (UpstreamUnavailableException $e) {
+            self::assertSame('unreadable_answer', $e->getDetails()['reason']);
+        }
+        $this->google->campaignBody = null;
+        foreach (['customers/3335556666/campaignCriteria/9001~1', 'customers/4445556666/campaignCriteria/9002~1'] as $foreignCriterion) {
+            $this->google->criteriaBody = self::countryCriterion($foreignCriterion);
+            try {
+                $this->api()->googleAdsGeoBids($id, $body + ['plan' => $preview['plan']], false);
+                self::fail('a criterion outside the campaign was accepted');
+            } catch (UpstreamUnavailableException $e) {
+                self::assertSame('unreadable_answer', $e->getDetails()['reason']);
+            }
+        }
+        self::assertSame([], $this->google->writes());
+
+        $this->google->criteriaBody = null;
+        $this->google->mutateAnswer = ['status' => 0, 'error' => 'Operation timed out', 'apply' => false];
+        try {
+            $this->api()->googleAdsGeoBids($id, $body + ['plan' => $preview['plan']], false);
+            self::fail('a timed-out write appeared confirmed');
+        } catch (UpstreamUnavailableException $e) {
+            self::assertSame('unconfirmed', $e->getDetails()['reason']);
+        }
+
+        // An unrelated campaign shows the requested bid, which cannot settle this campaign's receipt.
+        $change = array_column($preview['changes'], null, 'location')['California, United States'];
+        $this->google->criteriaBody = json_encode(['results' => [['campaignCriterion' => [
+            'resourceName' => 'customers/' . FakeGoogleAds::CUSTOMER . '/campaignCriteria/9002~7',
+            'type' => 'LOCATION', 'negative' => false, 'location' => ['geoTargetConstant' => 'geoTargetConstants/21137'],
+            'bidModifier' => 1.0 + $change['to'],
+        ]]]], JSON_THROW_ON_ERROR);
+        try {
+            $this->api()->googleAdsGeoBids($id, $body, true);
+            self::fail('a different campaign was allowed to verify the pending receipt');
+        } catch (UpstreamUnavailableException $e) {
+            self::assertSame('unreadable_answer', $e->getDetails()['reason']);
+        }
+        self::assertSame('pending', self::$db->query('SELECT DISTINCT status FROM 202_google_ads_geo_receipts')->fetch_row()[0]);
+        self::assertCount(1, $this->google->writes());
+    }
+
+    public function testAResponseFromAnUnexpectedPeerDoesNotPermitResending(): void
+    {
+        $id = $this->destination();
+        $body = ['campaign_id' => FakeGoogleAds::CAMPAIGN, 'report' => $this->report()];
+        $preview = $this->api()->googleAdsGeoBids($id, $body, true)['data'];
+        $this->google->mutateAnswer = ['status' => 200, 'primary_ip' => '203.0.113.11', 'apply' => true];
+        $this->google->afterMutate = function (): void {
+            // The test transport has applied the request, but the first read is stale.
+            $this->google->criteriaBody = self::countryCriterion('customers/' . FakeGoogleAds::CUSTOMER . '/campaignCriteria/9001~1');
+        };
+        try {
+            $this->api()->googleAdsGeoBids($id, $body + ['plan' => $preview['plan']], false);
+            self::fail('the current campaign state had not been verified');
+        } catch (UpstreamUnavailableException $e) {
+            self::assertSame('unconfirmed', $e->getDetails()['reason']);
+        }
+        self::assertArrayHasKey('21137', $this->google->criteria);
+        self::assertSame('pending', self::$db->query('SELECT DISTINCT status FROM 202_google_ads_geo_receipts')->fetch_row()[0]);
+        $held = $this->api()->googleAdsGeoBids($id, $body, true)['data'];
+        self::assertTrue($held['verification_pending']);
+        self::assertSame([], $held['changes']);
+
+        $this->google->criteriaBody = null;
+        $confirmed = $this->api()->googleAdsGeoBids($id, $body, true)['data'];
+        self::assertFalse($confirmed['verification_pending']);
+        self::assertContains('already_applied', array_column($confirmed['left_alone'], 'why'));
+        self::assertSame([], $confirmed['changes']);
+        self::assertCount(1, $this->google->writes());
+    }
+
+    private static function countryCriterion(string $resource): string
+    {
+        return json_encode(['results' => [['campaignCriterion' => [
+            'resourceName' => $resource, 'type' => 'LOCATION', 'negative' => false,
+            'location' => ['geoTargetConstant' => 'geoTargetConstants/2840'],
+        ]]]], JSON_THROW_ON_ERROR);
     }
 
     public function testNewReportObservationsRequireReapprovalEvenWithTheSameTarget(): void

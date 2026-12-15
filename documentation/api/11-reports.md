@@ -910,15 +910,16 @@ applies them from Geo Confidence.
   the reasons, `warnings`, Google's own check of the changes (`google_check`:
   `accepted` true, false with Google's message, or null when Google could
   not be asked), and a `plan`. Applying sends the plan back. If a starting
-  bid or a proposed change differs from the preview, the answer is a `409`
-  and nothing is written.
+  bid, proposed change or campaign status differs from the preview, the answer
+  is a `409` and nothing is written.
   A fixed `time_from` and `time_to` keep the report window from moving.
 - **Apply once.** Prosper202 records each attempt before contacting Google.
   A confirmed recommendation stays consumed for the same account, Google
   customer, campaign, location and report observations. Previewing again,
   using another destination for the same Google customer, or choosing a
-  different bid percentage leaves that recommendation consumed. New
-  observations can support a new recommendation, which requires its own
+  different bid percentage leaves that recommendation consumed. Report rows
+  that resolve to the same Google location share the result. New observations
+  at that location can support a new recommendation, which requires its own
   preview and approval. Concurrent requests for the same campaign get a
   `409` with `details.reason` `campaign_busy` while another request runs.
 - **One change, read back.** Prosper202 sends the operations together and lists

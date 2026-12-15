@@ -160,14 +160,26 @@ final class GoogleAdsGeoBids
             }
         }
 
-        $acting = array_values(array_filter($rows, static fn (array $r): bool => $r['class'] === 'exclude'
-            || (($r['class'] === 'scale' || $r['class'] === 'pull') && $r['bid_adjustment'] != 0.0)));
+        $acting = array_filter($rows, static fn (array $r): bool => $r['class'] === 'exclude'
+            || (($r['class'] === 'scale' || $r['class'] === 'pull') && $r['bid_adjustment'] != 0.0));
         if (count($acting) > self::MAX_CHANGES) {
             throw new DestinationInputException('report', count($acting) . ' locations are judged scale, pull back or exclude; at most '
                 . self::MAX_CHANGES . ' are written at once. Narrow the report (a coarser level or a filter).');
         }
         $smart = !self::adjustsBids($campaign['bidding_strategy_type']);
-        $places = $this->places($credentials, $customerId, $loginCustomerId, $level, $acting, $token);
+        // Names with the same lookup key can resolve to the same Google location.
+        // Include their observations even if the current report calls one of them Keep.
+        $key = static fn (array $row): string => strtoupper($row['country_code'] ?? '') . "\0"
+            . ($level === 'country' ? '' : trim($row['name']));
+        $wanted = array_fill_keys(array_map($key, $acting), true);
+        $relevant = array_filter($rows, static fn (array $row): bool => isset($wanted[$key($row)]));
+        $places = $this->places($credentials, $customerId, $loginCustomerId, $level, $relevant, $token);
+        $evidenceByPlace = [];
+        foreach ($places as $index => $place) {
+            if (!isset($place['why'])) {
+                $evidenceByPlace[$place['id']][$rows[$index]['evidence'] ?? ''] = true;
+            }
+        }
 
         $changes = [];
         $leftAlone = [];
@@ -212,6 +224,14 @@ final class GoogleAdsGeoBids
                 $alone('pending_verification', 'Google Ads did not confirm an earlier attempt in this campaign. Preview again to check it before sending any more changes.');
                 continue;
             }
+            $unclaimed = array_diff_key($evidenceByPlace[$place['id']], $consumed[$place['id']] ?? []);
+            ksort($unclaimed, SORT_STRING);
+            $claim = static function (?float $start, ?float $target) use (&$claims, $place, $unclaimed, $reportEvidence): void {
+                foreach (array_keys($unclaimed) as $observed) {
+                    $claims[] = ['geo_id' => $place['id'], 'evidence' => (string) $observed,
+                        'report_evidence' => $reportEvidence, 'start' => $start, 'target' => $target];
+                }
+            };
             if ($exclude) {
                 if ($own !== null && $own['negative']) {
                     $alone('unchanged', 'It is already excluded from the campaign.');
@@ -243,7 +263,7 @@ final class GoogleAdsGeoBids
                 $taken[$place['resource']] = $row['location'];
                 $changes[] = ['location' => $row['location'], 'class' => $row['class'], 'action' => 'exclude', 'google_location' => $google, 'from' => null, 'to' => null, 'via' => null];
                 $operations[] = ['create' => ['campaign' => $campaignResource, 'location' => ['geoTargetConstant' => $place['resource']], 'negative' => true]];
-                $claims[] = ['geo_id' => $place['id'], 'evidence' => $evidence, 'report_evidence' => $reportEvidence, 'start' => null, 'target' => null];
+                $claim(null, null);
                 continue;
             }
             if ($own !== null && $own['negative']) {
@@ -291,7 +311,7 @@ final class GoogleAdsGeoBids
             }
 
             $taken[$place['resource']] = $row['location'];
-            $claims[] = ['geo_id' => $place['id'], 'evidence' => $evidence, 'report_evidence' => $reportEvidence, 'start' => $start, 'target' => $modifier];
+            $claim($start, $modifier);
             $startingCriteria[] = [$own['resource'] ?? null, $own['modifier'] ?? null, $inherited['place']['resource'] ?? null, $container['place']['resource'] ?? null];
             $changes[] = ['location' => $row['location'], 'class' => $row['class'], 'action' => $own === null ? 'add_bid' : 'set_bid',
                 'google_location' => $google, 'from' => round($start - 1.0, 4), 'to' => round($modifier - 1.0, 4),
@@ -319,7 +339,8 @@ final class GoogleAdsGeoBids
             'claims' => $claims,
             'confirmed' => $confirmed,
             'verification_pending' => $pending,
-            'plan' => self::fingerprint($customerId, $campaignId, $operations, $changes, $claims, $startingCriteria),
+            'plan' => self::fingerprint($customerId, [$campaignId, $campaign['status'], $campaign['channel'], $campaign['bidding_strategy_type']],
+                $operations, $changes, $claims, $startingCriteria),
         ];
     }
 
@@ -424,14 +445,15 @@ final class GoogleAdsGeoBids
     }
 
     /**
+     * @param list<string> $campaignState
      * @param list<array<string, mixed>> $operations
      * @param list<Change> $changes
      * @param list<Claim> $claims
      * @param list<list<string|float|null>> $startingCriteria
      */
-    private static function fingerprint(string $customerId, string $campaignId, array $operations, array $changes, array $claims, array $startingCriteria): string
+    private static function fingerprint(string $customerId, array $campaignState, array $operations, array $changes, array $claims, array $startingCriteria): string
     {
-        $preview = json_encode([$customerId, $campaignId, $operations, $changes, $claims, $startingCriteria], JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION);
+        $preview = json_encode([$customerId, $campaignState, $operations, $changes, $claims, $startingCriteria], JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION);
 
         return substr(hash('sha256', $preview), 0, 16);
     }
@@ -541,7 +563,7 @@ final class GoogleAdsGeoBids
      * Each judged location's Google location, or why it has none, by the
      * row's index.
      *
-     * @param list<Judged> $rows
+     * @param array<int, Judged> $rows
      * @return array<int, Place|Unplaced>
      */
     private function places(array $credentials, string $customerId, ?string $loginCustomerId, string $level, array $rows, string $token): array
@@ -714,15 +736,20 @@ final class GoogleAdsGeoBids
         }
         $byResource = [];
         $other = [];
+        $scope = 'customers/' . $customerId . '/campaignCriteria/' . $campaignId . '~';
         foreach ($read['rows'] as $row) {
             $criterion = is_array($row['campaignCriterion'] ?? null) ? $row['campaignCriterion'] : [];
             $resource = $criterion['resourceName'] ?? null;
             $type = $criterion['type'] ?? null;
+            if (!is_string($resource) || !str_starts_with($resource, $scope)
+                || preg_match('/\A[1-9][0-9]{0,18}\z/D', substr($resource, strlen($scope))) !== 1) {
+                throw new AdPlatformUnavailable(AdPlatformUnavailable::UNREADABLE, 'Google Ads answered a criterion outside the requested customer and campaign, or without a valid criterion ID.');
+            }
             if (array_key_exists('negative', $criterion) && !is_bool($criterion['negative'])) {
                 throw new AdPlatformUnavailable(AdPlatformUnavailable::UNREADABLE, 'Google Ads answered a campaign criterion with an unreadable exclusion setting.');
             }
             if ($type !== 'LOCATION') {
-                if (!is_string($resource) || !in_array($type, ['PROXIMITY', 'LOCATION_GROUP'], true)) {
+                if (!in_array($type, ['PROXIMITY', 'LOCATION_GROUP'], true)) {
                     throw new AdPlatformUnavailable(AdPlatformUnavailable::UNREADABLE, 'Google Ads answered a campaign criterion that is not a location, radius or location group, which is not what was asked.');
                 }
                 // A radius or location group reaches places no location name can be compared with: only one marked negative is known not to.
@@ -732,7 +759,7 @@ final class GoogleAdsGeoBids
                 continue;
             }
             $geo = $criterion['location']['geoTargetConstant'] ?? null;
-            if (!is_string($resource) || !is_string($geo) || preg_match('/\AgeoTargetConstants\/[1-9][0-9]{0,18}\z/D', $geo) !== 1) {
+            if (!is_string($geo) || preg_match('/\AgeoTargetConstants\/[1-9][0-9]{0,18}\z/D', $geo) !== 1) {
                 throw new AdPlatformUnavailable(AdPlatformUnavailable::UNREADABLE, 'Google Ads answered a campaign location without its location, which is not what its API documents.');
             }
             $modifier = null;
@@ -790,8 +817,14 @@ final class GoogleAdsGeoBids
             throw new DestinationInputException('campaign_id', 'Google Ads account ' . GoogleAdsAccounts::dashed($customerId) . ' has no campaign ' . $campaignId
                 . '. List its campaigns with GET /destinations/{id}/google-ads/campaigns.');
         }
+        if ($campaign['id'] !== $campaignId) {
+            throw new AdPlatformUnavailable(AdPlatformUnavailable::UNREADABLE, 'Google Ads answered a different campaign from the one requested.');
+        }
         if ($campaign['status'] === 'REMOVED') {
             throw new DestinationInputException('campaign_id', 'Campaign ' . $campaign['name'] . ' is removed in Google Ads. Nothing was changed.');
+        }
+        if (!in_array($campaign['status'], ['ENABLED', 'PAUSED'], true)) {
+            throw new AdPlatformUnavailable(AdPlatformUnavailable::UNREADABLE, 'Google Ads did not report whether the campaign was enabled or paused.');
         }
 
         return $campaign;

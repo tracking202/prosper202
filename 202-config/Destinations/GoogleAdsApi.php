@@ -157,7 +157,9 @@ final class GoogleAdsApi
             return $failed('not sent: ' . $sent['refused'], 0, false);
         }
         if ($sent['strayed'] !== null) {
-            return $failed('not sent: the connection went to ' . $sent['strayed'] . ' instead of the checked address ' . $sent['pinned'], 0, false);
+            // The sender learned the peer from the completed transport. Reject its
+            // response, but keep the write uncertain because the request may have arrived.
+            return $failed('the connection went to ' . $sent['strayed'] . ' instead of the checked address ' . $sent['pinned']);
         }
         if ($sent['status'] === 0) {
             return $failed('no answer from Google Ads: ' . ($sent['error'] ?? 'the request failed') . '. Try again in a minute');

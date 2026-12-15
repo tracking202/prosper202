@@ -320,19 +320,29 @@ final class GoogleAdsGeoBidsTest extends TestCase
     {
         $rows = [
             ['evidence' => str_repeat('a', 64)] + self::row('Austin, Texas, US', 'Austin', 'US', 'pull', -0.2, 'Texas'),
-            ['evidence' => str_repeat('b', 64)] + self::row('Austin, US', 'Austin', 'US', 'pull', -0.25, 'Texas'),
+            ['evidence' => str_repeat('b', 64)] + self::row('Austin, US', 'Austin', 'US', 'keep', 0.0, 'Texas'),
         ];
         $bids = $this->bids();
         $reportEvidence = str_repeat('c', 64);
         $plan = $bids->plan(self::credentials(), self::CUSTOMER, null, self::CAMPAIGN, 'city', $rows, [], $reportEvidence);
         self::assertCount(1, $plan['changes']);
+        self::assertSame(array_column($rows, 'evidence'), array_column($plan['claims'], 'evidence'));
         $bids->apply(self::credentials(), self::CUSTOMER, null, self::CAMPAIGN, $plan);
-        $claims = $plan['claims'];
-        $receipts = [$claims[0] + ['status' => 'applied']];
+        $receipts = array_map(static fn (array $claim): array => $claim + ['status' => 'applied'], $plan['claims']);
 
-        $again = $bids->plan(self::credentials(), self::CUSTOMER, null, self::CAMPAIGN, 'city', array_reverse($rows), $receipts, $reportEvidence);
+        // New observations elsewhere can reclassify a row without changing its own evidence.
+        $rows[1]['class'] = 'pull';
+        $rows[1]['bid_adjustment'] = -0.25;
+        $changedReport = str_repeat('d', 64);
+        $again = $bids->plan(self::credentials(), self::CUSTOMER, null, self::CAMPAIGN, 'city', array_reverse($rows), $receipts, $changedReport);
         self::assertSame([], $again['operations']);
         self::assertSame(['Austin, US' => 'already_applied', 'Austin, Texas, US' => 'already_applied'], self::why($again));
+        self::assertCount(1, $this->g->writes());
+
+        $rows[1]['evidence'] = str_repeat('e', 64);
+        $fresh = $bids->plan(self::credentials(), self::CUSTOMER, null, self::CAMPAIGN, 'city', $rows, $receipts, str_repeat('f', 64));
+        self::assertCount(1, $fresh['operations']);
+        self::assertSame([$rows[1]['evidence']], array_column($fresh['claims'], 'evidence'));
     }
 
     private static function reason(array $plan, string $location): string

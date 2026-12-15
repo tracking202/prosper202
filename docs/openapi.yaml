@@ -14513,8 +14513,8 @@ paths:
 
         `?dry_run=1` leaves Google Ads unchanged and returns the changes, Google's own
         check of them (`google_check`) and `plan`. Applying takes that plan
-        back; if a starting bid or a proposed change differs from the
-        preview, the answer is 409 and nothing is written. The changes are
+        back; if a starting bid, proposed change or campaign status differs
+        from the preview, the answer is 409 and nothing is written. The changes are
         sent as one request. Prosper202 records the effective starting
         values and targets before sending it. `applied` is what the campaign
         shows afterwards. A confirmed recommendation for the same report

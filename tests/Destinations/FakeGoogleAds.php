@@ -57,6 +57,8 @@ final class FakeGoogleAds
     public $afterMutate = null;
     /** What a read of the campaign's criteria answers instead of them. */
     public ?string $criteriaBody = null;
+    /** Overrides the fixture’s single-campaign response. */
+    public ?string $campaignBody = null;
     /** The campaign's locations answer 500 once a mutate that writes was sent. */
     public bool $readBackFails = false;
     /** @var array{status: int, body: string, error?: ?string} */
@@ -92,6 +94,10 @@ final class FakeGoogleAds
 
                 if ($this->criteriaBody !== null && str_contains((string) $body['query'], 'FROM campaign_criterion')) {
                     return ['body' => $this->criteriaBody] + $ok;
+                }
+
+                if ($this->campaignBody !== null && str_contains((string) $body['query'], 'FROM campaign WHERE campaign.id =')) {
+                    return ['body' => $this->campaignBody] + $ok;
                 }
 
                 return ['body' => $this->search((string) $body['query'])] + $ok;
