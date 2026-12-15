@@ -113,10 +113,12 @@ refunded, over its paid sales 60 to 420 days old (a sale's refunds are
 taken as in once it is 60 days old). The learned share replaces 0 only when
 a backtest on the account's own sales shows it would have predicted better:
 it is fitted again at the start of each of the past twelve 30-day periods,
-from only the sales and refunds on record then, and scored on the share the
-next period's sales went on to lose. With fewer than 30 sales to learn from,
-or a backtest it does not win, the share is 0 and a sale goes at its value
-net of the refunds so far.
+using the sales and refunds whose ledger ingestion dates fall on or before
+that cutoff. A backdated refund begins informing the model when Prosper202
+records it. Older rows without an ingestion date still count toward the
+current estimate and measured outcomes. With fewer than 30 sales to learn
+from, or a backtest it does not win, the share is 0 and a sale goes at its
+value net of the refunds so far.
 
 **Corrections in the log.** A refund to Google Ads or GA4 is a delivery of
 kind `correction` in the destination's log, under the refund's conversion

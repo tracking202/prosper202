@@ -8,6 +8,7 @@ use Prosper202\Bridge\EventBridge;
 use Prosper202\Conversion\Ledger\Amount;
 use Prosper202\Conversion\Ledger\ConsentWithheld;
 use Prosper202\Conversion\Ledger\ExplicitZeroPayout;
+use Prosper202\Conversion\Ledger\IngestionTime;
 use Prosper202\Conversion\Ledger\ConversionSource;
 use Prosper202\Conversion\Ledger\DedupeKey;
 use Prosper202\Conversion\Ledger\ExchangeRateCache;
@@ -788,6 +789,11 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
             $columns[] = ExplicitZeroPayout::COLUMN;
             $types .= 'i';
             $values[] = 1;
+        }
+        if (IngestionTime::columnPresent($this->conn, true)) {
+            $columns[] = IngestionTime::COLUMN;
+            $types .= 'i';
+            $values[] = time();
         }
         // Last: prepareInsert() drops it while the 1.9.79 upgrade has not added it.
         $columns[] = 'match_method';

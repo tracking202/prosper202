@@ -716,7 +716,7 @@ function p202_destination_edit(array $d, array $campaigns, ?array $posted, array
 
 /**
  * A destination's delivery log, a page at a time, with a send-again button on
- * each failed or withheld row.
+ * each failed or withheld row that can be retried.
  *
  * @param array<string, mixed> $d
  * @param list<array<string, mixed>> $rows one more than $perPage when a next page exists
@@ -754,6 +754,8 @@ function p202_destination_log(array $d, array $rows, ?string $status, int $page,
                     <thead><tr><th>When</th><th>Conversion</th><th>Status</th><th class="num">Tries</th><th>Last answer</th><th></th></tr></thead>
                     <tbody>
                         <?php foreach ($rows as $row) {
+                            $unconfirmedRefund = $row['kind'] === DestinationQueue::KIND_CORRECTION
+                                && str_starts_with((string) ($row['last_error'] ?? ''), Ga4Destination::REFUND_UNCONFIRMED);
                             $conversion = match (true) {
                                 $row['conv_id'] === null => 'test',
                                 $row['click_id'] !== null => '<a href="' . p202_setup_e($base) . 'tracking202/logs/?click_id=' . (int) $row['click_id']
@@ -767,7 +769,9 @@ function p202_destination_log(array $d, array $rows, ?string $status, int $page,
                             <td class="num"><?php echo (int) $row['attempts']; ?></td>
                             <td><?php echo p202_setup_e(trim(($row['last_status_code'] !== null ? $row['last_status_code'] . ' ' : '') . (string) ($row['last_error'] ?? ''))); ?></td>
                             <td>
-                                <?php if (in_array($row['kind'], DestinationQueue::SENT_KINDS, true) && in_array($row['status'], DestinationQueue::RESENDABLE, true)) { ?>
+                                <?php if ($unconfirmedRefund) { ?>
+                                <span class="text-body-secondary">Check the original GA4 stream before making a manual correction.</span>
+                                <?php } elseif (in_array($row['kind'], DestinationQueue::SENT_KINDS, true) && in_array($row['status'], DestinationQueue::RESENDABLE, true)) { ?>
                                 <form method="post" action="<?php echo $link($status, $page); ?>">
                                     <?php echo p202_setup_token_field($token); ?>
                                     <input type="hidden" name="action" value="resend"><input type="hidden" name="destination_id" value="<?php echo $id; ?>"><input type="hidden" name="delivery_id" value="<?php echo (int) $row['delivery_id']; ?>">
