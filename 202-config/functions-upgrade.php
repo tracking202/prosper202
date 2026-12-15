@@ -6030,6 +6030,8 @@ class UPGRADE
                 // The payback model fitted from each account's customers
                 // (Prosper202\Ltv\Payback\Learning\PaybackLearningStore).
                 \Prosper202\Database\Tables\LtvTables::paybackLearning(),
+                \Prosper202\Database\Tables\LtvTables::offerPools(),
+                \Prosper202\Database\Tables\LtvTables::offerExposures(),
                 \Prosper202\Database\Tables\ClickTables::reClickBackfill(),
                 // The egress proxy set on Account › Settings (Prosper202\Http\EgressProxyStore).
                 \Prosper202\Database\Tables\SecretTables::egressProxy(),
