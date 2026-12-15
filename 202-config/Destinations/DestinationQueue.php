@@ -1694,7 +1694,8 @@ final class DestinationQueue
         $purchase = $summary['ga4_purchase'] ?? null;
         $target = $summary['correction_target'] ?? null;
         $verified = null;
-        if (is_array($purchase) && is_string($purchase['transaction_id'] ?? null)
+        if (is_array($purchase) && ($purchase['event_name'] ?? null) === 'purchase'
+            && is_string($purchase['transaction_id'] ?? null)
             && $purchase['transaction_id'] !== '' && is_numeric($purchase['value'] ?? null)
             && is_string($purchase['currency'] ?? null) && is_string($purchase['client_source'] ?? null)
             && is_string($purchase['client_fingerprint'] ?? null)) {

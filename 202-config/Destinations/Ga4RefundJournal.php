@@ -21,6 +21,43 @@ final class Ga4RefundJournal
     {
     }
 
+    private function directory(): string
+    {
+        $root = rtrim(trim((string) getenv('P202_SERVER_STATE_DIR')), '/');
+        $dir = $root . '/ga4-refunds';
+        if (!str_starts_with($root, '/') || !is_dir($dir) || !is_readable($dir) || !is_writable($dir)) {
+            throw new \RuntimeException('Shared GA4 refund journal unavailable');
+        }
+
+        return $dir;
+    }
+
+    private function installation(): string
+    {
+        return hash('sha256', 'ga4-refunds:' . InstallId::of($this->conn->writeConnection()));
+    }
+
+    /** Provision once on a new shared volume. Automatic dispatch never initializes an empty mount. */
+    public function initialize(): void
+    {
+        $dir = $this->directory();
+        $files = scandir($dir);
+        if ($files !== ['.', '..']) {
+            throw new \RuntimeException('Provision only an unused GA4 refund directory');
+        }
+        $file = fopen($dir . '/installation', 'xb');
+        if (!$file) {
+            throw new \RuntimeException('Cannot initialize GA4 refund directory');
+        }
+        try {
+            if (fwrite($file, $this->installation()) !== 64 || !fflush($file) || !fsync($file)) {
+                throw new \RuntimeException('Cannot initialize GA4 refund directory');
+            }
+        } finally {
+            fclose($file);
+        }
+    }
+
     /** A reversal reference survives a replay which allocated a new local sale id. */
     public static function key(string $dedupeKey): string
     {
@@ -107,29 +144,54 @@ final class Ga4RefundJournal
     }
 
     /**
+     * Resolve the current attempt of the account's original reversal. The
+     * database may have rolled back to an older, failed handoff.
+     *
+     * @return array{conversion_id: int, refund: array{units: int, currency: string, receipt: string}, status: string}
+     */
+    public function inspect(int $userId, int $deliveryId, bool $lock = false): array
+    {
+        $stmt = $this->conn->prepareWrite("SELECT conv_id, summary FROM 202_destination_deliveries
+            WHERE user_id = ? AND delivery_id = ? AND kind = 'correction' AND status = 'failed' AND last_error = ?"
+            . ($lock ? ' FOR UPDATE' : ''));
+        $this->conn->bind($stmt, 'iis', [$userId, $deliveryId, Ga4Destination::REFUND_HANDOFF]);
+        $row = $this->conn->fetchOne($stmt);
+        $proof = json_decode((string) ($row['summary'] ?? ''), true)['ga4_refund'] ?? null;
+        if (!preg_match('/\A([a-f0-9]{64}):([a-f0-9]{64}):[a-f0-9]{32}\z/', $proof['receipt'] ?? '', $parts)) {
+            throw new \RuntimeException('This delivery does not have an unconfirmed receipt');
+        }
+        [, $this->purchase, $this->refund] = $parts;
+        $status = '';
+        $this->update(function (array $entries) use ($proof, &$status): void {
+            $entry = $entries[$this->refund] ?? null;
+            if ($entry === null || $entry['units'] !== $proof['units'] || $entry['currency'] !== $proof['currency']) {
+                throw new \RuntimeException('The GA4 receipt is missing or its amount has changed');
+            }
+            $this->attempt = $entry['attempt'];
+            $status = $entry['status'];
+        }, true);
+
+        return ['conversion_id' => (int) $row['conv_id'], 'refund' => $this->summary($proof['units'], $proof['currency']),
+            'status' => $status];
+    }
+
+    /**
      * An operator verified this precise handoff in GA4, with workers stopped.
      * Never send here. The ordinary worker must validate the entire sale again.
      */
     public function reconcile(int $userId, int $deliveryId, string $receipt, bool $sent): void
     {
-        if (!preg_match('/\A([a-f0-9]{64}):([a-f0-9]{64}):([a-f0-9]{32})\z/', $receipt, $parts)) {
-            throw new \InvalidArgumentException('Invalid GA4 receipt');
-        }
-        [, $this->purchase, $this->refund, $this->attempt] = $parts;
         $this->conn->transaction(function () use ($userId, $deliveryId, $receipt, $sent): void {
-            $stmt = $this->conn->prepareWrite("SELECT summary FROM 202_destination_deliveries
-                WHERE user_id = ? AND delivery_id = ? AND kind = 'correction' AND status = 'failed' AND last_error = ? FOR UPDATE");
-            $this->conn->bind($stmt, 'iis', [$userId, $deliveryId, Ga4Destination::REFUND_HANDOFF]);
-            $row = $this->conn->fetchOne($stmt);
-            $proof = json_decode((string) ($row['summary'] ?? ''), true)['ga4_refund'] ?? null;
-            if (($proof['receipt'] ?? null) !== $receipt) {
-                throw new \RuntimeException('This delivery does not have that unconfirmed receipt');
+            $current = $this->inspect($userId, $deliveryId, true);
+            if (!hash_equals($current['refund']['receipt'], $receipt)) {
+                throw new \RuntimeException('GA4 receipt changed; inspect the current attempt');
             }
             $this->finish($sent);
             $stmt = $this->conn->prepareWrite("UPDATE 202_destination_deliveries
-                SET status = ?, last_error = NULL, attempts = 0, next_attempt_at = ?, sent_at = ?
+                SET status = ?, last_error = NULL, attempts = 0, next_attempt_at = ?, sent_at = ?, summary = ?
                 WHERE user_id = ? AND delivery_id = ? AND status = 'failed' AND last_error = ?");
-            $this->conn->bind($stmt, 'siiiis', [$sent ? 'sent' : 'pending', time(), $sent ? time() : null,
+            $this->conn->bind($stmt, 'siisiis', [$sent ? 'sent' : 'pending', time(), $sent ? time() : null,
+                json_encode(['ga4_refund' => $current['refund']], JSON_THROW_ON_ERROR),
                 $userId, $deliveryId, Ga4Destination::REFUND_HANDOFF]);
             if ($this->conn->executeUpdate($stmt) !== 1) {
                 throw new \RuntimeException('GA4 delivery changed');
@@ -143,12 +205,13 @@ final class Ga4RefundJournal
      *
      * @param \Closure(array<string, array{units: int, currency: string, status: string, attempt: string}>): void $change
      */
-    private function update(\Closure $change): void
+    private function update(\Closure $change, bool $readOnly = false): void
     {
-        $root = rtrim(trim((string) getenv('P202_SERVER_STATE_DIR')), '/');
-        $dir = $root . '/ga4-refunds';
-        if (!str_starts_with($root, '/') || !is_dir($dir) || !is_readable($dir) || !is_writable($dir)) {
-            throw new \RuntimeException('Shared GA4 refund journal unavailable');
+        $dir = $this->directory();
+        $marker = $dir . '/installation';
+        clearstatcache(true, $marker);
+        if (!is_file($marker) || file_get_contents($marker) !== $this->installation()) {
+            throw new \RuntimeException('The shared GA4 journal does not belong to this installation');
         }
         $path = "$dir/$this->purchase";
         $lock = fopen($path . '.lock', 'c+');
@@ -174,6 +237,9 @@ final class Ga4RefundJournal
                 }
             }
             $change($entries);
+            if ($readOnly) {
+                return;
+            }
             $data = json_encode($entries, JSON_THROW_ON_ERROR);
             $file = fopen($temp, 'xb');
             if (!$file) {

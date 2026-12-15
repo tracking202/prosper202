@@ -48,6 +48,7 @@ final class DestinationsIntegrationTest extends TestCase
         $this->databaseSetUp();
         mkdir(getenv('P202_SERVER_STATE_DIR') . '/ga4-refunds', 0700, true);
         \Prosper202\Database\InstallId::ensure(self::$db);
+        (new Ga4RefundJournal(new Connection(self::$db)))->initialize();
         foreach (['202_destinations', '202_destination_deliveries', '202_customers', '202_clicks_advance', '202_clicks_site', '202_site_urls', '202_ips', '202_ips_v6'] as $t) {
             self::$db->query('TRUNCATE TABLE ' . $t);
         }
@@ -2663,6 +2664,87 @@ final class DestinationsIntegrationTest extends TestCase
         yield 'definite rejection' => [400, false];
     }
 
+    public function testRestoredFailedDeliveryRequiresTheMostRecentAttemptForReconciliation(): void
+    {
+        $id = $this->destination();
+        $this->click(100);
+        $this->record(100, 'OLD-FAILURE');
+        $worker = $this->worker();
+        $now = time() + 5;
+        self::assertSame(1, $worker->sendDue(10, 5, $now)['sent']);
+        (new MysqlConversionRepository(new Connection(self::$db)))->record(1, [
+            'click_id' => 100, 'transaction_id' => 'OLD-FAILURE', 'reversal' => true, 'payout' => '-4.90', 'source' => 'api',
+        ], MatchMethod::CLICK_ID);
+        $this->answers = [['status' => 0], ['status' => 0]];
+        self::assertSame(1, $worker->sendDue(10, 5, $now)['failed']);
+        $delivery = (int) self::$db->query("SELECT delivery_id FROM 202_destination_deliveries WHERE destination_id=$id AND kind='correction'")->fetch_row()[0];
+        $journal = new Ga4RefundJournal(new Connection(self::$db));
+        $first = $journal->inspect(1, $delivery)['refund']['receipt'];
+        self::fixture('CREATE TEMPORARY TABLE old_failure AS SELECT * FROM 202_destination_deliveries');
+        $journal->reconcile(1, $delivery, $first, false);
+        self::assertSame(1, $worker->sendDue(10, 5, $now + 60)['failed']);
+        $second = $journal->inspect(1, $delivery)['refund']['receipt'];
+        self::assertNotSame($first, $second);
+        self::fixture('DELETE FROM 202_destination_deliveries');
+        self::fixture('INSERT INTO 202_destination_deliveries SELECT * FROM old_failure');
+        self::fixture('DROP TEMPORARY TABLE old_failure');
+        $journal = new Ga4RefundJournal(new Connection(self::$db));
+        self::assertSame($second, $journal->inspect(1, $delivery)['refund']['receipt']);
+        try {
+            $journal->reconcile(1, $delivery, $first, false);
+            self::fail('old attempt released a later handoff');
+        } catch (\RuntimeException $e) {
+            self::assertStringContainsString('receipt changed', $e->getMessage());
+        }
+        $journal->reconcile(1, $delivery, $second, true);
+        self::assertSame('sent', self::deliveries($id)[1]['status']);
+        self::assertSame(0, $worker->sendDue(10, 5, $now + 120)['sent']);
+        self::assertCount(3, $this->bodies);
+    }
+
+    /** @dataProvider ga4PreviousRefundOutcomes */
+    public function testEmptyJournalMountDoesNotAuthorizeARestoredRefund(int $status): void
+    {
+        $id = $this->destination();
+        $this->click(100);
+        $this->record(100, 'MOUNT');
+        $worker = $this->worker();
+        $now = time() + 5;
+        self::assertSame(1, $worker->sendDue(10, 5, $now)['sent']);
+        (new MysqlConversionRepository(new Connection(self::$db)))->record(1, [
+            'click_id' => 100, 'transaction_id' => 'MOUNT', 'reversal' => true, 'payout' => '-4.90', 'source' => 'api',
+        ], MatchMethod::CLICK_ID);
+        self::fixture('CREATE TEMPORARY TABLE pre_mount AS SELECT * FROM 202_destination_deliveries');
+        $this->answers[] = ['status' => $status];
+        $worker->sendDue(10, 5, $now);
+        self::fixture('DELETE FROM 202_destination_deliveries');
+        self::fixture('INSERT INTO 202_destination_deliveries SELECT * FROM pre_mount');
+        self::fixture('DROP TEMPORARY TABLE pre_mount');
+        $root = getenv('P202_SERVER_STATE_DIR');
+        rename($root . '/ga4-refunds', $root . '/offline');
+        mkdir($root . '/ga4-refunds', 0700);
+        self::assertSame(1, $this->worker()->sendDue(10, 5, $now + 60)['withheld']);
+        self::assertStringContainsString('journal', self::deliveries($id)[1]['last_error']);
+        self::assertCount(2, $this->bodies);
+    }
+
+    public function testGa4DoesNotRefundACustomLeadEvent(): void
+    {
+        $id = $this->destination(['event_name' => 'generate_lead']);
+        $this->click(100);
+        $this->record(100, 'CUSTOM-LEAD');
+        $worker = $this->worker();
+        $now = time() + 5;
+        self::assertSame(1, $worker->sendDue(10, 5, $now)['sent']);
+        (new MysqlConversionRepository(new Connection(self::$db)))->record(1, [
+            'click_id' => 100, 'transaction_id' => 'CUSTOM-LEAD', 'reversal' => true, 'payout' => '-4.90', 'source' => 'api',
+        ], MatchMethod::CLICK_ID);
+        self::assertSame(1, $worker->sendDue(10, 5, $now)['withheld']);
+        self::assertStringContainsString('purchase', self::deliveries($id)[1]['last_error']);
+        self::assertCount(1, $this->bodies);
+        self::assertSame('generate_lead', $this->bodies[0]['events'][0]['name']);
+    }
+
     public function testMissingSharedJournalWithholdsOnlyTheGa4Refund(): void
     {
         $id = $this->destination();
@@ -2674,7 +2756,7 @@ final class DestinationsIntegrationTest extends TestCase
         (new MysqlConversionRepository(new Connection(self::$db)))->record(1, [
             'click_id' => 100, 'transaction_id' => 'NO-JOURNAL', 'reversal' => true, 'payout' => '-4.90', 'source' => 'api',
         ], MatchMethod::CLICK_ID);
-        rmdir(getenv('P202_SERVER_STATE_DIR') . '/ga4-refunds');
+        rename(getenv('P202_SERVER_STATE_DIR') . '/ga4-refunds', getenv('P202_SERVER_STATE_DIR') . '/offline');
         self::assertSame(1, $worker->sendDue(10, 5, $now)['withheld']);
         self::assertStringContainsString('journal', self::deliveries($id)[1]['last_error']);
         self::assertCount(1, $this->bodies);

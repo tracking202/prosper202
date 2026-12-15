@@ -160,6 +160,7 @@ final class Ga4Destination implements CorrectingDestination
         if (!$test) {
             $purchase = $body['events'][0]['params'];
             $summary['ga4_purchase'] = [
+                'event_name' => $body['events'][0]['name'],
                 'transaction_id' => $purchase['transaction_id'],
                 'value' => $purchase['value'],
                 'currency' => $purchase['currency'],
