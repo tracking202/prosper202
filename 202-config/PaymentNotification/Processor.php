@@ -188,12 +188,15 @@ final class Processor
             );
         }
 
+        $receipt = new ProviderReceipt($provider->source(), $transactionId,
+            $provider instanceof SignsThePaymentNotTheClick ? $provider->signedPayment($transactionId, $amount) : null);
         [$time, $dated] = self::dated($n->occurredAt, $this->latestVisitTime($clickId), 'the click');
         $what = [
             'transaction_id' => $transactionId,
             'use_pixel_payout' => true,
             'payout' => $amount,
             'conv_time' => $time,
+            'provider_receipt' => $receipt,
         ];
         if ($n->currency !== null) {
             // Keep the provider's unit even when it matches today's preference.
@@ -206,6 +209,8 @@ final class Processor
         }
         try {
             $result = $this->record($clickId, $owner, $provider, $request, $what);
+        } catch (ProviderReceiptConflict) {
+            return self::receiptConflict($transactionId, $owner);
         } catch (PurLinkCampaignChanged) {
             return $this->unknownClick($clickId, $provider->clickField());
         }
@@ -249,10 +254,14 @@ final class Processor
                 // A signature that covers payment fields only cannot attest
                 // the provider time for deriving an unstated currency.
                 $providerTime = $provider instanceof SignsThePaymentNotTheClick ? time() : $time;
-                \Prosper202\Bridge\PaidConfirmation::enqueue(
-                    new Connection($this->db), $owner, $clickId, $result['conv_id'],
-                    $transactionId, $amount, $n->currency, $providerTime
-                );
+                try {
+                    \Prosper202\Bridge\PaidConfirmation::enqueue(
+                        new Connection($this->db), $owner, $clickId, $result['conv_id'],
+                        $receipt, $amount, $n->currency, $providerTime
+                    );
+                } catch (ProviderReceiptConflict) {
+                    return self::receiptConflict($transactionId, $owner);
+                }
             }
 
             return new Outcome(
@@ -268,6 +277,12 @@ final class Processor
         }
 
         throw new \RuntimeException($on . ': the conversion writer answered "' . $result['reason'] . '"');
+    }
+
+    private static function receiptConflict(string $transactionId, int $owner): Outcome
+    {
+        return new Outcome(OutcomeKind::CONFLICT, 'Transaction ' . $transactionId
+            . ' is already attached to another sale of this payment provider. Nothing was recorded.', null, $owner);
     }
 
     private function reversal(

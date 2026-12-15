@@ -91,7 +91,7 @@ final class ShopifyWebhookIntegrationTest extends TestCase
             self::q("DELETE FROM $table WHERE user_id IN (" . self::ACCOUNT . ', ' . self::OTHER . ')');
         }
         $range = 'BETWEEN ' . self::CLICK . ' AND ' . (self::CLICK + 99);
-        foreach ([...self::CLICK_TABLES, '202_conversion_logs'] as $table) {
+        foreach ([...self::CLICK_TABLES, '202_conversion_logs', '202_provider_receipt_claims'] as $table) {
             self::q("DELETE FROM $table WHERE click_id $range");
         }
         self::secret(self::ACCOUNT, self::SECRET);
@@ -126,7 +126,7 @@ final class ShopifyWebhookIntegrationTest extends TestCase
         $range = 'BETWEEN ' . self::CLICK . ' AND ' . (self::CLICK + 99);
         self::q('DELETE FROM 202_attribution_pending WHERE conv_id IN'
             . " (SELECT conv_id FROM 202_conversion_logs WHERE click_id $range)");
-        foreach ([...self::CLICK_TABLES, '202_conversion_logs'] as $table) {
+        foreach ([...self::CLICK_TABLES, '202_conversion_logs', '202_provider_receipt_claims'] as $table) {
             self::q("DELETE FROM $table WHERE click_id $range");
         }
         $users = self::ACCOUNT . ', ' . self::OTHER;
@@ -814,7 +814,12 @@ final class ShopifyWebhookIntegrationTest extends TestCase
     {
         $this->deliver('orders/paid', self::order());
         self::recordClick(self::CLICK + 1);
-        $this->deliver('orders/paid', self::order([], self::CLICK + 1));
+        // Refunds still refuse duplicate orders that predate receipt ownership.
+        self::assertTrue(p202RecordLegacyConversion(self::requireScratch(), self::CLICK + 1, 2,
+            \Prosper202\Conversion\Ledger\MatchMethod::CLICK_ID, [
+                'user_id' => self::ACCOUNT, 'source' => 'shopify', 'transaction_id' => (string) self::order()['id'],
+                'use_pixel_payout' => true, 'payout' => '59.00', 'currency' => 'USD',
+            ])['recorded']);
 
         $outcome = $this->deliver('refunds/create', ShopifyAdapterTest::refund(['refund_line_items' => []]));
 
@@ -871,8 +876,11 @@ final class ShopifyWebhookIntegrationTest extends TestCase
     {
         self::recordClick(self::CLICK + 1);
         $this->deliver('orders/paid', self::order());
-        $this->deliver('orders/paid', self::order([], self::CLICK + 1));
-        self::q("UPDATE 202_conversion_logs SET source = 'postback' WHERE click_id = " . (self::CLICK + 1));
+        self::assertTrue(p202RecordLegacyConversion(self::requireScratch(), self::CLICK + 1, 2,
+            \Prosper202\Conversion\Ledger\MatchMethod::CLICK_ID, [
+                'user_id' => self::ACCOUNT, 'source' => 'postback', 'transaction_id' => (string) self::order()['id'],
+                'use_pixel_payout' => true, 'payout' => '59.00', 'currency' => 'USD',
+            ])['recorded']);
 
         $outcome = $this->deliver('refunds/create', ShopifyAdapterTest::refund(['refund_line_items' => []]));
 

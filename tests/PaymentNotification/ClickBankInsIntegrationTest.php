@@ -94,6 +94,7 @@ final class ClickBankInsIntegrationTest extends TestCase
             self::q("DELETE FROM $table WHERE click_id BETWEEN " . self::CLICK . ' AND ' . (self::CLICK + 99));
         }
         self::q('DELETE FROM 202_conversion_logs WHERE click_id BETWEEN ' . self::CLICK . ' AND ' . (self::CLICK + 99));
+        self::q('DELETE FROM 202_provider_receipt_claims WHERE click_id BETWEEN ' . self::CLICK . ' AND ' . (self::CLICK + 99));
         self::key(self::FIRST, self::FIRST_KEY);
         self::key(self::SECOND, self::SECOND_KEY);
         self::key(self::SHARING, null);
@@ -1285,7 +1286,11 @@ final class ClickBankInsIntegrationTest extends TestCase
             recordsCampaignRows: false,
         ));
         $this->post([], self::FIRST_KEY);
-        $this->post(['trackingCodes' => [(string) $other]], self::FIRST_KEY);
+        // Old ledgers could carry the same receipt on two clicks. Refunds must still refuse that ambiguity.
+        self::assertTrue(p202RecordLegacyConversion(self::requireScratch(), $other, 2, \Prosper202\Conversion\Ledger\MatchMethod::CLICK_ID, [
+            'user_id' => self::FIRST, 'source' => 'clickbank', 'transaction_id' => 'CWOGBZLN',
+            'use_pixel_payout' => true, 'payout' => '37.62', 'currency' => 'USD',
+        ])['recorded']);
         $twice = $this->post($chargeback, self::FIRST_KEY);
         self::assertOutcome(OutcomeKind::CONFLICT, 409, $twice);
         self::assertSame('Transaction CWOGBZLN is recorded on more than one click, and this CGBK names none, so it'

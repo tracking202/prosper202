@@ -10,6 +10,8 @@ use Prosper202\Conversion\Ledger\RowCurrency;
 use Prosper202\Database\Connection;
 use Prosper202\Identity\ConsentRefusal;
 use Prosper202\Ltv\MysqlWebhookRepository;
+use Prosper202\PaymentNotification\ProviderReceipt;
+use Prosper202\PaymentNotification\ProviderReceiptConflict;
 use Prosper202\Webhooks\StandardWebhook;
 
 /** A verified provider matched a generic sale already announced to ordinary webhooks. */
@@ -72,21 +74,21 @@ final class PaidConfirmation
         return $conn->fetchOne($stmt);
     }
 
-    /** Called under the click lock. A refund, deletion or lost consent cancels a waiting confirmation. */
+    /** A live generic sale that can own a matching verified receipt. Called under the click lock. */
     private static function sale(Connection $conn, int $user, int $click, int $id, int $now): ?array
     {
         $stmt = $conn->prepareWrite("SELECT c.transaction_id, c.campaign_id, c.click_payout, c.currency,
-                c.conv_time, c.click_time, c.maxx_paid_confirmed, c.currency_basis, c.stated_amount, c.stated_currency
+                c.conv_time, c.click_time, c.maxx_paid_confirmed, c.consent_withheld, c.currency_basis, c.stated_amount, c.stated_currency
             FROM 202_conversion_logs c WHERE c.user_id = ? AND c.click_id = ? AND c.conv_id = ?
               AND c.source IN ('postback','pixel','universal_pixel','api','subid_upload','revenue_upload','legacy_pixel')
-              AND c.conv_time BETWEEN ? AND ?
+              AND c.conv_time <= ?
               AND c.campaign_id > 0 AND c.click_payout > 0 AND c.deleted = 0 AND c.payable = 1
-              AND c.consent_withheld = 0 AND c.reverses_conv_id IS NULL AND c.superseded_by IS NULL
+              AND c.reverses_conv_id IS NULL AND c.superseded_by IS NULL
               AND COALESCE(c.superseded_reason, '') = ''
               AND NOT EXISTS (SELECT 1 FROM 202_conversion_logs r WHERE r.user_id = c.user_id
                   AND r.click_id = c.click_id AND r.reverses_conv_id = c.conv_id AND r.deleted = 0
                   AND r.superseded_by IS NULL AND COALESCE(r.superseded_reason, '') = '') FOR UPDATE");
-        $conn->bind($stmt, 'iiiii', [$user, $click, $id, $now - self::MAX_CONFIRMATION_AGE_SECONDS, $now]);
+        $conn->bind($stmt, 'iiii', [$user, $click, $id, $now]);
 
         $sale = $conn->fetchOne($stmt);
         if (!$sale || (int) $sale['currency_basis'] !== RowCurrency::BASIS_WRITTEN) {
@@ -113,37 +115,37 @@ final class PaidConfirmation
             || $hook['webhook_url'] !== $delivery['webhook_url']) {
             return false;
         }
-        $row = self::sale($conn, $user, $click, $id, $now ?? time());
+        $now ??= time();
+        $row = self::sale($conn, $user, $click, $id, $now);
         $payload = json_decode($delivery['payload'], true, 512, JSON_THROW_ON_ERROR)['data']['payload'];
 
-        return $row && (int) $row['maxx_paid_confirmed'] === self::QUEUED && $row['transaction_id'] === $payload['transaction_id']
+        return $row && (int) $row['maxx_paid_confirmed'] === self::QUEUED
+            && (int) $row['consent_withheld'] === 0 && (int) $row['conv_time'] >= $now - self::MAX_CONFIRMATION_AGE_SECONDS
+            && $row['transaction_id'] === $payload['transaction_id']
             && (int) $row['campaign_id'] === $payload['campaign_id'] && $row['currency'] === $payload['currency']
             && Amount::toUnits($row['click_payout']) === Amount::toUnits($payload['payout']);
     }
 
-    /** Claim and queue together. Keeping the claim on the sale survives delivery-history pruning. */
+    /** Own the receipt on a matched sale and queue a confirmation if the sale can be sent to Maxx. */
     public static function enqueue(
         Connection $conn,
         int $user,
         int $click,
         int $id,
-        string $tx,
+        ProviderReceipt $receipt,
         string $amount,
         ?string $currency,
         int $providerTime
     ): void {
+        $tx = $receipt->transactionId;
         try {
-            if ($tx === '' || Amount::toUnits($amount) <= 0) {
+            if (Amount::toUnits($amount) <= 0) {
                 return;
             }
             (new MysqlConversionLedger($conn))->clickTransaction($click, $user, static function (?array $visit) use (
-                $conn, $user, $click, $id, $tx, $amount, $currency, $providerTime
+                $conn, $user, $click, $id, $tx, $amount, $currency, $providerTime, $receipt
             ): void {
-                if (!$visit || ConsentRefusal::hasRefusalForDispatch($conn, $click)) {
-                    return;
-                }
-                $hook = self::destination($conn, $user);
-                if (!$hook) {
+                if (!$visit) {
                     return;
                 }
                 $now = time();
@@ -155,9 +157,21 @@ final class PaidConfirmation
                     }
                 }
                 $row = self::sale($conn, $user, $click, $id, $now);
-                if (!$row || (int) $row['maxx_paid_confirmed'] !== self::AWAITING_PROVIDER || $row['transaction_id'] !== $tx
+                if (!$row || $row['transaction_id'] !== $tx
                     || $unit === RowCurrency::UNKNOWN || $row['currency'] !== $unit
                     || Amount::toUnits($row['click_payout']) !== Amount::toUnits($amount)) {
+                    return;
+                }
+                $receipt->claim($conn, $user, $click, $id);
+
+                // Delivery eligibility is separate from receipt ownership.
+                if ((int) $row['maxx_paid_confirmed'] !== self::AWAITING_PROVIDER || (int) $row['consent_withheld'] !== 0
+                    || (int) $row['conv_time'] < $now - self::MAX_CONFIRMATION_AGE_SECONDS
+                    || ConsentRefusal::hasRefusalForDispatch($conn, $click)) {
+                    return;
+                }
+                $hook = self::destination($conn, $user);
+                if (!$hook) {
                     return;
                 }
                 $data = [
@@ -184,6 +198,8 @@ final class PaidConfirmation
                 $conn->bind($stmt, 'iii', [$user, $click, $id]);
                 $conn->executeUpdate($stmt);
             });
+        } catch (ProviderReceiptConflict $conflict) {
+            throw $conflict;
         } catch (\Throwable $e) {
             // A bridge failure must not change the verified payment result.
             error_log('Maxx payment confirmation unavailable for conversion ' . $id . ': ' . $e->getMessage());

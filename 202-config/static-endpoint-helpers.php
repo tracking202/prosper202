@@ -677,6 +677,9 @@ if (!function_exists('p202RecordConversion')) {
                 3 => \Prosper202\Conversion\Ledger\ConversionSource::UNIVERSAL_PIXEL->value,
                 default => \Prosper202\Conversion\Ledger\ConversionSource::API->value,
             };
+        if (($log['provider_receipt'] ?? null) instanceof \Prosper202\PaymentNotification\ProviderReceipt) {
+            $data['provider_receipt'] = $log['provider_receipt'];
+        }
         if (isset($log['currency']) && (string) $log['currency'] !== '') {
             // The currency a payment provider states its amount in, when it
             // is not the account's: the row records the amount in it.
@@ -1546,6 +1549,7 @@ if (!function_exists('p202RecordLegacyConversion')) {
                 'reverses_partially' => !empty($opts['reverses_partially']),
                 'event_name'      => (string) ($opts['event_name'] ?? ''),
                 'notify_traffic_source' => !empty($opts['notify_traffic_source']),
+                'provider_receipt' => $opts['provider_receipt'] ?? null,
                 'currency'        => (string) ($opts['currency'] ?? ''),
                 // Absent: a request that cannot carry p202_consent (a payment notification).
                 'consent_withheld' => $opts['consent_withheld'] ?? false,

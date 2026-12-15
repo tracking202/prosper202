@@ -95,6 +95,11 @@ final class MatchMethodUpgradeIntegrationTest extends TestCase
         if (in_array('maxx_paid_confirmed', array_column(self::columns('202_conversion_logs'), 'COLUMN_NAME'), true)) {
             self::q('ALTER TABLE 202_conversion_logs DROP COLUMN maxx_paid_confirmed');
         }
+        self::q('DROP TABLE 202_provider_receipt_claims');
+        $receiptIndex = self::$db->query("SHOW INDEX FROM 202_conversion_logs WHERE Key_name = 'provider_receipt'");
+        if ($receiptIndex->num_rows > 0) {
+            self::q('ALTER TABLE 202_conversion_logs DROP INDEX provider_receipt');
+        }
         self::q('DELETE FROM 202_version');
         self::row('202_version', ['version' => '1.9.78']);
     }
@@ -137,6 +142,9 @@ final class MatchMethodUpgradeIntegrationTest extends TestCase
         [$out, $err] = self::upgrade();
         self::assertSame('RETURNED true', $out, $err);
         self::assertSame('1.9.81', (string) self::$db->query('SELECT version FROM 202_version')->fetch_row()[0]);
+        $receiptIndex = self::$db->query("SHOW INDEX FROM 202_conversion_logs WHERE Key_name = 'provider_receipt'")->fetch_all(MYSQLI_ASSOC);
+        self::assertSame(['user_id', 'source', 'transaction_id'], array_column($receiptIndex, 'Column_name'));
+        self::assertSame('0', (string) self::$db->query('SELECT COUNT(*) FROM 202_provider_receipt_claims')->fetch_row()[0]);
         foreach (self::TABLES as $table) {
             self::assertSame(self::$installed[$table], self::columns($table), "the upgraded $table is the installed one");
         }
@@ -157,5 +165,16 @@ final class MatchMethodUpgradeIntegrationTest extends TestCase
             self::assertSame(self::$installed[$table], self::columns($table));
         }
         self::assertStringNotContainsString('Prosper202 upgrade', $err);
+
+        // Start this time with the 1.9.80 schema, so only the new rung can add the receipt schema.
+        self::q('DROP TABLE 202_provider_receipt_claims');
+        self::q('ALTER TABLE 202_conversion_logs DROP INDEX provider_receipt');
+        self::q("UPDATE 202_version SET version = '1.9.80'");
+        [$out, $err] = self::upgrade();
+        self::assertSame('RETURNED true', $out, $err);
+        $receiptIndex = self::$db->query("SHOW INDEX FROM 202_conversion_logs WHERE Key_name = 'provider_receipt'")->fetch_all(MYSQLI_ASSOC);
+        self::assertSame(['user_id', 'source', 'transaction_id'], array_column($receiptIndex, 'Column_name'));
+        self::assertSame('0', (string) self::$db->query('SELECT COUNT(*) FROM 202_provider_receipt_claims')->fetch_row()[0]);
+        self::assertSame('postback', (string) self::$db->query('SELECT source FROM 202_conversion_logs')->fetch_row()[0]);
     }
 }

@@ -7,6 +7,7 @@ namespace Tests\PaymentNotification;
 use PHPUnit\Framework\TestCase;
 use Prosper202\Click\ClickRecord;
 use Prosper202\Click\MysqlClickRepository;
+use Prosper202\Conversion\Ledger\ConversionSource;
 use Prosper202\Conversion\Ledger\MatchMethod;
 use Prosper202\Database\Connection;
 use Prosper202\PaymentNotification\InboundRequest;
@@ -16,6 +17,7 @@ use Prosper202\PaymentNotification\JVZoo\JVZooRole;
 use Prosper202\PaymentNotification\Outcome;
 use Prosper202\PaymentNotification\OutcomeKind;
 use Prosper202\PaymentNotification\Receiver;
+use Prosper202\PaymentNotification\ProviderReceipt;
 use Prosper202\PaymentNotification\Zaxaa\ZaxaaAdapter;
 use Prosper202\PaymentNotification\Zaxaa\ZaxaaSignature;
 
@@ -37,6 +39,7 @@ final class TwoPlatformsShareATransactionIdIntegrationTest extends TestCase
 
     private const ACCOUNT = 991501;
     private const CLICK = 99150101;
+    private const SECOND_CLICK = 99150102;
     private const CAMPAIGN = 991561;
     private const ZAXAA_KEY = 'zaxaa-X5TX-sig-1';
     private const JVZOO_KEY = 'jvzipn-X5TX-key-1';
@@ -82,14 +85,16 @@ final class TwoPlatformsShareATransactionIdIntegrationTest extends TestCase
     {
         $db = self::requireScratch();
         self::clearClicks();
-        (new MysqlClickRepository(new Connection($db)))->recordClick(new ClickRecord(
-            clickId: self::CLICK,
-            userId: self::ACCOUNT,
-            clickTime: time() - 600,
-            affCampaignId: self::CAMPAIGN,
-            clickPayout: '30.00',
-            recordsCampaignRows: false,
-        ));
+        foreach ([self::CLICK, self::SECOND_CLICK] as $click) {
+            (new MysqlClickRepository(new Connection($db)))->recordClick(new ClickRecord(
+                clickId: $click,
+                userId: self::ACCOUNT,
+                clickTime: time() - 600,
+                affCampaignId: self::CAMPAIGN,
+                clickPayout: '30.00',
+                recordsCampaignRows: false,
+            ));
+        }
         $this->log = (string) tempnam(sys_get_temp_dir(), 'p202-x5tx-log');
         $this->previousLog = (string) ini_get('error_log');
         ini_set('error_log', $this->log);
@@ -265,6 +270,117 @@ final class TwoPlatformsShareATransactionIdIntegrationTest extends TestCase
         self::assertCount(3, $this->deliveries());
     }
 
+    public function testOneReceiptCannotConfirmTwoGenericSalesOnDifferentClicks(): void
+    {
+        $this->pair();
+        self::assertTrue(self::postback('47.00')['recorded']);
+        self::assertTrue(self::postback('47.00', click: self::SECOND_CLICK)['recorded']);
+        self::assertOutcome(OutcomeKind::DUPLICATE, $this->zaxaa('SALE', '47.00'));
+        self::assertOutcome(OutcomeKind::DUPLICATE, $this->zaxaa('SALE', '47.00'));
+        self::assertOutcome(OutcomeKind::CONFLICT, $this->zaxaa('SALE', '47.00', self::SECOND_CLICK));
+        self::assertSame(1, count(array_filter($this->dispatch(), static fn ($event) => $event === 'conversion.paid_confirmed')));
+        $rows = self::$db->query('SELECT source, maxx_paid_confirmed FROM 202_conversion_logs WHERE user_id = ' . self::ACCOUNT
+            . ' ORDER BY click_id')->fetch_all(MYSQLI_ASSOC);
+        self::assertSame(['postback', 'postback'], array_column($rows, 'source'));
+        self::assertSame([1, 2], array_map('intval', array_column($rows, 'maxx_paid_confirmed')));
+
+        // Another provider really did make a distinct payment with its own receipt.
+        self::assertOutcome(OutcomeKind::DUPLICATE, $this->jvzoo('SALE', '47.00', click: self::SECOND_CLICK));
+        self::assertSame(['conversion.paid_confirmed'], $this->dispatch());
+    }
+
+    public function testProviderFirstReceiptCannotConfirmAGenericSaleOnAnotherClick(): void
+    {
+        $this->pair();
+        self::assertOutcome(OutcomeKind::RECORDED, $this->jvzoo('SALE', '47.00'));
+        self::assertTrue(self::postback('47.00', click: self::SECOND_CLICK)['recorded']);
+        self::assertOutcome(OutcomeKind::CONFLICT, $this->jvzoo('SALE', '47.00', click: self::SECOND_CLICK));
+        self::assertNotContains('conversion.paid_confirmed', $this->dispatch());
+
+        // The pre-upgrade ledger's provider sale also establishes ownership.
+        self::q('DELETE FROM 202_provider_receipt_claims WHERE user_id = ' . self::ACCOUNT);
+        self::assertOutcome(OutcomeKind::CONFLICT, $this->jvzoo('SALE', '47.00', click: self::SECOND_CLICK));
+        self::assertOutcome(OutcomeKind::DUPLICATE, $this->jvzoo('SALE', '47.00'));
+        self::assertSame([], $this->dispatch());
+    }
+
+    public function testGenericFirstReceiptCannotRecordAProviderSaleOnAnotherClick(): void
+    {
+        $this->pair();
+        self::assertTrue(self::postback('47.00')['recorded']);
+        self::assertOutcome(OutcomeKind::DUPLICATE, $this->jvzoo('SALE', '47.00'));
+        self::assertOutcome(OutcomeKind::CONFLICT, $this->jvzoo('SALE', '47.00', click: self::SECOND_CLICK));
+        self::assertSame(1, (int) self::$db->query('SELECT COUNT(*) FROM 202_conversion_logs WHERE user_id = ' . self::ACCOUNT)->fetch_row()[0]);
+        self::assertSame(['postback'], array_column(self::rows(), 'source'));
+    }
+
+    public function testAValidGenericPaymentOwnsTheReceiptWithoutAPairedMaxxReceiver(): void
+    {
+        self::assertTrue(self::postback('47.00')['recorded']);
+        self::assertOutcome(OutcomeKind::DUPLICATE, $this->jvzoo('SALE', '47.00'));
+        $this->pair();
+        self::assertOutcome(OutcomeKind::CONFLICT, $this->jvzoo('SALE', '47.00', click: self::SECOND_CLICK));
+        self::assertSame(['postback'], array_column(self::rows(), 'source'));
+        self::assertSame([], $this->dispatch());
+    }
+
+    public function testAConcurrentConfirmationWaitsForReceiptOwnershipAcrossClickLocks(): void
+    {
+        $this->pair();
+        $first = self::postback('47.00');
+        self::assertTrue($first['recorded']);
+        self::assertTrue(self::postback('47.00', click: self::SECOND_CLICK)['recorded']);
+        $holder = new \mysqli(
+            (string) getenv('P202_TEST_DB_HOST'),
+            (string) (getenv('P202_TEST_DB_USER') ?: 'root'),
+            (string) (getenv('P202_TEST_DB_PASS') ?: ''),
+            (string) getenv('P202_TEST_DB_NAME'),
+            (int) (getenv('P202_TEST_DB_PORT') ?: 3306)
+        );
+        $conn = new Connection($holder);
+        $child = null;
+        $pipes = [];
+        try {
+            (new \Prosper202\Conversion\Ledger\MysqlConversionLedger($conn))->clickTransaction(self::CLICK, self::ACCOUNT,
+                static function (?array $visit) use ($conn, $first, &$child, &$pipes): void {
+                    self::assertNotNull($visit);
+                    (new ProviderReceipt(ConversionSource::JVZOO, self::RECEIPT, null))->claim($conn, self::ACCOUNT, self::CLICK, $first['conv_id']);
+                    $child = proc_open([PHP_BINARY, __DIR__ . '/fixtures/receipt-notification-runner.php'],
+                        [['pipe', 'r'], ['pipe', 'w'], ['pipe', 'w']], $pipes);
+                    self::assertIsResource($child);
+                    $fields = JVZooAdapterTest::sale([
+                        'ctransaction' => 'SALE', 'caffitid' => (string) self::SECOND_CLICK, 'ctransreceipt' => self::RECEIPT,
+                        'ctransamount' => '47.00', 'ctranstime' => (string) time(),
+                    ]);
+                    fwrite($pipes[0], json_encode(JVZooAdapterTest::signed($fields, self::JVZOO_KEY), JSON_THROW_ON_ERROR));
+                    fclose($pipes[0]);
+
+                    stream_set_timeout($pipes[1], 8);
+                    $thread = trim((string) fgets($pipes[1]));
+                    self::assertMatchesRegularExpression('/\A[1-9][0-9]*\z/', $thread);
+                    $deadline = microtime(true) + 8;
+                    do {
+                        $waiting = self::$db->query('SELECT COUNT(*) FROM information_schema.INNODB_TRX'
+                            . " WHERE trx_mysql_thread_id = $thread AND trx_state = 'LOCK WAIT'");
+                        if ((int) $waiting->fetch_row()[0] === 1) {
+                            return;
+                        }
+                        usleep(250000);
+                    } while (microtime(true) < $deadline);
+                    self::fail('The second provider notification did not wait for the other click’s receipt claim.');
+                });
+            self::assertSame('CONFLICT', trim((string) fgets($pipes[1])));
+            self::assertNotContains('conversion.paid_confirmed', $this->dispatch());
+        } finally {
+            $holder->close();
+            if (is_resource($child)) {
+                fclose($pipes[1]);
+                fclose($pipes[2]);
+                proc_close($child);
+            }
+        }
+    }
+
     public function testEnablingConfirmationCannotRecreditAnEarlierSale(): void
     {
         $hook = $this->pair(false);
@@ -382,13 +498,13 @@ final class TwoPlatformsShareATransactionIdIntegrationTest extends TestCase
         self::assertSame([], $this->dispatch());
     }
 
-    private function zaxaa(string $type, string $amount): Outcome
+    private function zaxaa(string $type, string $amount, int $click = self::CLICK): Outcome
     {
         $fields = ZaxaaAdapterTest::sale([
             'trans_type' => $type, 'trans_receipt' => self::RECEIPT, 'trans_amount' => $amount,
             'trans_date' => gmdate('Y-m-d H:i:s') . ' UTC',
         ]);
-        $fields['products'][0]['custom'] = (string) self::CLICK;
+        $fields['products'][0]['custom'] = (string) $click;
         $fields['products'][0]['amount'] = $amount;
         $body = ZaxaaAdapterTest::signed($fields, self::ZAXAA_KEY);
         $request = new InboundRequest('POST', 'application/x-www-form-urlencoded', $body, '203.0.113.9', '203.0.113.9', 'Zaxaa ZPN');
@@ -396,10 +512,10 @@ final class TwoPlatformsShareATransactionIdIntegrationTest extends TestCase
         return (new Receiver(new ZaxaaAdapter(), self::requireScratch()))->receive($request);
     }
 
-    private function jvzoo(string $type, string $amount, ?int $time = null): Outcome
+    private function jvzoo(string $type, string $amount, ?int $time = null, int $click = self::CLICK): Outcome
     {
         $fields = JVZooAdapterTest::sale([
-            'ctransaction' => $type, 'caffitid' => (string) self::CLICK, 'ctransreceipt' => self::RECEIPT,
+            'ctransaction' => $type, 'caffitid' => (string) $click, 'ctransreceipt' => self::RECEIPT,
             'ctransamount' => $amount, 'ctranstime' => (string) ($time ?? time()),
         ]);
         $body = JVZooAdapterTest::signed($fields, self::JVZOO_KEY);
@@ -413,9 +529,9 @@ final class TwoPlatformsShareATransactionIdIntegrationTest extends TestCase
      *
      * @return array<string, mixed>
      */
-    private static function postback(string $amount, ?int $time = null): array
+    private static function postback(string $amount, ?int $time = null, int $click = self::CLICK): array
     {
-        return p202RecordLegacyConversion(self::requireScratch(), self::CLICK, 2, MatchMethod::CLICK_ID, [
+        return p202RecordLegacyConversion(self::requireScratch(), $click, 2, MatchMethod::CLICK_ID, [
             'user_id' => self::ACCOUNT, 'source' => 'postback', 'transaction_id' => self::RECEIPT,
             'use_pixel_payout' => true, 'payout' => $amount,
         ] + ($time === null ? [] : ['conv_time' => $time]));
@@ -446,15 +562,16 @@ final class TwoPlatformsShareATransactionIdIntegrationTest extends TestCase
 
     private static function clearClicks(): void
     {
-        $click = self::CLICK;
-        self::q("DELETE FROM 202_attribution_pending WHERE conv_id IN (SELECT conv_id FROM 202_conversion_logs WHERE click_id = $click)");
+        $clicks = self::CLICK . ', ' . self::SECOND_CLICK;
+        self::q("DELETE FROM 202_attribution_pending WHERE conv_id IN (SELECT conv_id FROM 202_conversion_logs WHERE click_id IN ($clicks))");
         self::q('DELETE FROM 202_ltv_webhook_deliveries WHERE user_id=' . self::ACCOUNT);
         self::q('DELETE FROM 202_ltv_webhooks WHERE user_id=' . self::ACCOUNT);
         self::q('DELETE FROM 202_currency_changes WHERE user_id=' . self::ACCOUNT);
         self::q("UPDATE 202_users_pref SET lpo_status='inactive', lpo_bridge_config=NULL, user_account_currency='USD' WHERE user_id=" . self::ACCOUNT);
-        self::q("DELETE FROM 202_conversion_logs WHERE click_id = $click");
+        self::q("DELETE FROM 202_conversion_logs WHERE click_id IN ($clicks)");
+        self::q("DELETE FROM 202_provider_receipt_claims WHERE user_id = " . self::ACCOUNT);
         foreach (self::CLICK_TABLES as $table) {
-            self::q("DELETE FROM $table WHERE click_id = $click");
+            self::q("DELETE FROM $table WHERE click_id IN ($clicks)");
         }
     }
 

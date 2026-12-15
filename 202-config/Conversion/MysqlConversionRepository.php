@@ -815,6 +815,14 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
             throw new RuntimeException('conversion insert for click ' . $clickId . ' returned no id');
         }
 
+        $receipt = $data['provider_receipt'] ?? null;
+        if ($receipt instanceof \Prosper202\PaymentNotification\ProviderReceipt && $payable && $amountUnits > 0 && $reverses === null) {
+            if ($receipt->provider !== $source || $receipt->transactionId !== $transactionId) {
+                throw new \LogicException('Verified provider receipt disagrees with the conversion.');
+            }
+            $receipt->claim($this->conn, $userId, $clickId, $convId);
+        }
+
         if (str_starts_with($dedupeKey, 'row-pending:')) {
             $dedupeKey = DedupeKey::row($convId);
             $keyStmt = $this->conn->prepareWrite(
