@@ -749,10 +749,10 @@ function p202_destination_strategy_fields(int $id, array $settings, ?array $post
                         <input class="form-check-input" type="checkbox" id="e<?php echo $id; ?>_opt_enabled" name="opt_enabled" value="1"<?php echo $on('enabled'); ?>>
                         <label class="form-check-label" for="e<?php echo $id; ?>_opt_enabled">Send OpenAI only the sales worth paying for again</label>
                     </div>
-                    <div class="form-text mb-2">Off by default. A sale waits, then goes as the event type above only if it was not refunded and meets the rules below; the rest go as the custom event <?php echo StrategySettings::OTHER_EVENT; ?>, which OpenAI reports but does not bid on. Preview it before you switch it on.</div>
+                    <div class="form-text mb-2">Off by default. A sale waits, then goes as the event type above only if it meets the refund limit and the other rules below; the rest go as the custom event <?php echo StrategySettings::OTHER_EVENT; ?>, which OpenAI reports but does not bid on. Preview it before you switch it on.</div>
                     <div class="row g-3 mb-2">
                         <?php echo $input('hold_days', 'Wait (days)', 'From 0 to 6: OpenAI refuses events more than 7 days old.', (string) StrategySettings::DEFAULT_HOLD_DAYS);
-                        echo $input('max_refund_pct', 'Refunded past (%)', 'A sale refunded more than this during the wait does not count.', (string) StrategySettings::DEFAULT_MAX_REFUND_PCT); ?>
+                        echo $input('max_refund_pct', 'Refund limit (%)', 'A sale refunded by this percentage or more during the wait does not count.', (string) StrategySettings::DEFAULT_MAX_REFUND_PCT); ?>
                     </div>
                     <div class="form-check mb-2">
                         <input class="form-check-input" type="checkbox" id="e<?php echo $id; ?>_opt_new_customers_only" name="opt_new_customers_only" value="1"<?php echo $on('new_customers_only'); ?>>
@@ -762,8 +762,8 @@ function p202_destination_strategy_fields(int $id, array $settings, ?array $post
                         <summary>Advanced <span class="p202-disclosure__hint">minimums, value sent, sales that do not count</span></summary>
                         <div class="p202-disclosure__body">
                             <div class="row g-3 mb-2">
-                                <?php echo $input('min_value', 'Minimum order value', 'Optional, in the sale\'s currency.');
-                                echo $input('min_profit', 'Minimum profit', 'Optional: revenue less refunds, times the margin.');
+                                <?php echo $input('min_value', 'Minimum order value', 'Both minimums use the account currency. When either is set, sales in other currencies do not qualify.');
+                                echo $input('min_profit', 'Minimum profit', 'Optional. Profit is revenue less refunds, multiplied by the margin.');
                                 echo $select('value', 'Value sent', ['revenue' => 'Revenue', 'profit' => 'Profit']);
                                 echo $input('margin_pct', 'Margin (%)', 'For profit; blank uses the campaign\'s, then the account\'s.');
                                 echo $select('others', 'Sales that do not count', ['custom' => 'Send as ' . StrategySettings::OTHER_EVENT, 'withhold' => 'Do not send']); ?>

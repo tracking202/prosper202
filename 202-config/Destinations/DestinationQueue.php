@@ -492,19 +492,70 @@ final class DestinationQueue
         if ($deliveryId === null && !in_array($status, self::RESENDABLE, true)) {
             throw new DestinationInputException('status', 'status must be one of: ' . implode(', ', self::RESENDABLE) . '.');
         }
-        if ($this->store->get($userId, $destinationId) === null) {
+        $destination = $this->store->get($userId, $destinationId);
+        if ($destination === null) {
             return null;
         }
-        $set = "` SET status = 'pending', attempts = 0, next_attempt_at = ?, last_status_code = NULL, last_error = NULL, sent_at = NULL
-             WHERE user_id = ? AND destination_id = ? AND kind = 'conversion'";
+        if ($destination['type'] !== OpenAiAdsDestination::TYPE || !$this->openAiReceiptsAvailable()) {
+            return $this->requeue($userId, $destinationId, $deliveryId, $status, $now);
+        }
+
+        // Pin the configured pixel on the primary while reopening only its
+        // unsent decision. An edit to another pixel must retain the old one.
+        $resend = function () use ($userId, $destinationId, $deliveryId, $status, $now): ?array {
+            $read = $this->conn->prepareWrite(
+                'SELECT settings FROM 202_destinations WHERE user_id = ? AND destination_id = ? AND deleted_at IS NULL FOR UPDATE'
+            );
+            $this->conn->bind($read, 'ii', [$userId, $destinationId]);
+            $row = $this->conn->fetchOne($read);
+            if ($row === null) {
+                return null;
+            }
+            $pixel = json_decode((string) $row['settings'], true)['pixel_id'] ?? null;
+            if (!is_string($pixel) || $pixel === '') {
+                throw new DestinationInputException('settings.pixel_id', 'Save the ChatGPT Ads pixel ID before retrying this delivery.');
+            }
+
+            return $this->requeue($userId, $destinationId, $deliveryId, $status, $now, $pixel);
+        };
+
+        return $this->conn->inTransaction() ? $this->conn->joinTransaction($resend) : $this->conn->transaction($resend);
+    }
+
+    /** @return array{queued: int, more: bool} */
+    private function requeue(int $userId, int $destinationId, ?int $deliveryId, string $status, int $now, ?string $pixel = null): array
+    {
+        $set = '';
+        $guard = '';
+        $types = 'i';
+        $values = [$now];
+        if ($pixel !== null) {
+            // Retire both forms of evidence in the same update. Otherwise a
+            // cancelled former owner can reclaim the sale on a later retry.
+            $path = '$.' . json_encode($pixel, JSON_THROW_ON_ERROR);
+            $set = ", openai_strategy_receipts = JSON_REMOVE(openai_strategy_receipts, ?),
+                summary = IF(CAST(JSON_UNQUOTE(JSON_EXTRACT(summary, '$.pixel_id')) AS BINARY) = CAST(? AS BINARY), NULL, summary)";
+            $guard = " AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(openai_strategy_receipts, ?)), 'false') = 'false'";
+            $types .= 'ss';
+            array_push($values, $path, $pixel);
+        }
+        $sql = 'UPDATE `' . TableRegistry::DESTINATION_DELIVERIES
+            . "` SET status = 'pending', attempts = 0, next_attempt_at = ?, last_status_code = NULL, last_error = NULL, sent_at = NULL$set
+             WHERE user_id = ? AND destination_id = ? AND kind = 'conversion'$guard";
+        $types .= 'ii';
+        array_push($values, $userId, $destinationId);
+        if ($pixel !== null) {
+            $types .= 's';
+            $values[] = $path;
+        }
         if ($deliveryId !== null) {
-            $stmt = $this->conn->prepareWrite('UPDATE `' . TableRegistry::DESTINATION_DELIVERIES . $set . " AND status IN ('failed', 'withheld') AND delivery_id = ?");
-            $this->conn->bind($stmt, 'iiii', [$now, $userId, $destinationId, $deliveryId]);
+            $stmt = $this->conn->prepareWrite($sql . " AND status IN ('failed', 'withheld') AND delivery_id = ?");
+            $this->conn->bind($stmt, $types . 'i', [...$values, $deliveryId]);
 
             return ['queued' => $this->conn->executeUpdate($stmt), 'more' => false];
         }
-        $stmt = $this->conn->prepareWrite('UPDATE `' . TableRegistry::DESTINATION_DELIVERIES . $set . ' AND status = ? AND created_at >= ? ORDER BY delivery_id LIMIT ' . self::RESEND_BATCH);
-        $this->conn->bind($stmt, 'iiisi', [$now, $userId, $destinationId, $status, $now - self::RESEND_DAYS * 86400]);
+        $stmt = $this->conn->prepareWrite($sql . ' AND status = ? AND created_at >= ? ORDER BY delivery_id LIMIT ' . self::RESEND_BATCH);
+        $this->conn->bind($stmt, $types . 'si', [...$values, $status, $now - self::RESEND_DAYS * 86400]);
         $queued = $this->conn->executeUpdate($stmt);
 
         return ['queued' => $queued, 'more' => $queued === self::RESEND_BATCH];
@@ -847,8 +898,11 @@ final class DestinationQueue
             if ($now !== null) {
                 $settings = $destination['settings'];
                 $campaignId = (int) $conv['campaign_id'];
-                $requalify = static function (array $sale) use ($primary, $userId, $settings, $strategy, $decision, $campaignId): bool {
-                    if ((int) $sale['campaign_id'] !== $campaignId) {
+                $customer = (int) ($conv['customer_id'] ?? 0);
+                $requalify = static function (array $sale) use ($primary, $userId, $settings, $strategy, $decision, $campaignId, $customer): bool {
+                    // A merge can leave the goal unchanged but invalidate the
+                    // customer identifier and hashes in the prepared request.
+                    if ((int) $sale['campaign_id'] !== $campaignId || (int) $sale['customer_id'] !== $customer) {
                         return false;
                     }
                     // A customer merge or a new margin can change the event

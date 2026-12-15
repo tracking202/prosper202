@@ -566,12 +566,100 @@ final class OpenAiStrategyIntegrationTest extends TestCase
         self::assertSame('lead_created', $this->bodies[0]['events'][0]['type']);
     }
 
+    public static function ownershipTransfers(): iterable
+    {
+        yield 'first owner now out of scope' => ['excluded', false];
+        yield 'first owner out of scope with legacy summary only' => ['excluded', true];
+        yield 'new owner withholds then retries' => ['withheld', false];
+        yield 'new owner fails then retries in bulk' => ['failed', false];
+    }
+
+    /** @dataProvider ownershipTransfers */
+    public function testHandedOffRetryCannotBeCancelledByAnOlderDecision(string $outcome, bool $legacy): void
+    {
+        $store = $this->store();
+        $rules = ['enabled' => true, 'hold_days' => 0, 'others' => 'withhold'];
+        $first = $this->destination($store, $rules + ['min_value' => '50.00']);
+        $second = $this->destination($store, $rules, ['event_type' => 'lead_created']);
+        $conv = $this->sale(100, 'HANDOVER', '40.00', null);
+        $queue = $this->queue($store);
+        $now = time() + 60;
+        self::assertSame(1, $queue->sendDue(20, 5, $now)['withheld']);
+        self::assertSame('cancelled', self::deliveries($second)[0]['status']);
+        if ($legacy) {
+            self::fixture("UPDATE 202_destination_deliveries SET openai_strategy_receipts=NULL WHERE destination_id=$first");
+        }
+        if ($outcome === 'excluded') {
+            $this->campaign(32, null);
+            $settings = $store->get(1, $first)['settings'];
+            $store->update(1, $first, ['settings' => ['campaign_ids' => [32]] + $settings], $now + 1);
+        }
+        $later = ['hold_days' => 1] + $rules;
+        $store->setStrategy(1, $second, $later + ['min_value' => $outcome === 'withheld' ? '50.00' : '10.00'], $now + 1);
+        $delivery = static fn (int $dest): int => (int) self::$db->query(
+            "SELECT delivery_id FROM 202_destination_deliveries WHERE conv_id=$conv AND destination_id=$dest"
+        )->fetch_row()[0];
+        self::assertSame(1, $queue->resend(1, $first, $delivery($first), 'withheld', $now + 2)['queued']);
+        $queue->sendDue(20, 5, $now + 3);
+        self::assertSame([], $this->bodies);
+        self::assertNull($this->pixel($conv, 100, 'HANDOVER', '40.00'));
+        $this->responseStatuses = $outcome === 'failed' ? [400] : [];
+        $queue->sendDue(20, 5, $now + 86400);
+        $queue->sendDue(20, 5, $now + 90000);
+        self::assertSame('cancelled', self::deliveries($first)[0]['status']);
+        if ($outcome !== 'excluded') {
+            self::assertSame($outcome, self::deliveries($second)[0]['status']);
+            $this->bodies = [];
+            $store->setStrategy(1, $second, $later + ['min_value' => '10.00'], $now + 90001);
+            $id = $outcome === 'failed' ? null : $delivery($second);
+            self::assertSame(1, $queue->resend(1, $second, $id, $outcome, $now + 90002)['queued']);
+            $queue->sendDue(20, 5, $now + 90003);
+        }
+        $queue->sendDue(20, 5, $now + 94000);
+        self::assertSame('sent', self::deliveries($second)[0]['status']);
+        self::assertCount(1, $this->bodies);
+        self::assertSame('lead_created', $this->bodies[0]['events'][0]['type']);
+    }
+
+    public function testProfitRoundsOnceToTheCurrencyMinorUnit(): void
+    {
+        $store = $this->store();
+        $this->destination($store, ['enabled' => true, 'hold_days' => 0, 'value' => 'profit', 'margin_pct' => 50.01]);
+        foreach ([['99.99', 'USD'], ['99.98', 'USD'], ['50.00', 'USD'], ['0.9999', 'KWD'], ['99.00', 'JPY']] as $i => [$gross, $currency]) {
+            $conv = $this->sale(100 + $i, 'ROUND-' . $i, $gross, null);
+            self::fixture("UPDATE 202_conversion_logs SET currency='$currency' WHERE conv_id=$conv");
+        }
+        self::assertSame(5, $this->queue($store)->sendDue(20, 5, time() + 60)['sent']);
+        self::assertSame([5000, 5000, 2501, 500, 50], array_map(
+            static fn (array $body): int => $body['events'][0]['data']['amount'], $this->bodies
+        ));
+    }
+
+    public function testNonpayableSignupDoesNotMakeTheFirstOrderARepeat(): void
+    {
+        $store = $this->store();
+        $dest = $this->destination($store, ['enabled' => true, 'hold_days' => 0, 'new_customers_only' => true]);
+        $this->click(100, 31);
+        $signup = (new MysqlConversionRepository(new Connection(self::$db)))->record(1, [
+            'click_id' => 100, 'payout' => '0', 'payable' => false, 'transaction_id' => 'SIGNUP', 'source' => 'api',
+        ], MatchMethod::CLICK_ID);
+        self::fixture('UPDATE 202_conversion_logs SET customer_id=9 WHERE conv_id=' . (int) $signup['convId']);
+        self::assertSame([], self::deliveries($dest));
+        $this->sale(101, 'FIRST', '100.00', 9);
+        $this->sale(102, 'REPEAT', '100.00', 9);
+        self::assertSame(2, $this->queue($store)->sendDue(20, 5, time() + 60)['sent']);
+        self::assertSame(['order_created', 'custom'], array_map(
+            static fn (array $body): string => $body['events'][0]['type'], $this->bodies
+        ));
+    }
+
     public static function qualificationChanges(): array
     {
         return [
             'lower margin' => ['margin', 10, 'withheld'],
             'different profit' => ['margin', 40, 'sent'],
             'customer merged' => ['merge', 50, 'withheld'],
+            'identity only' => ['identity', 50, 'sent'],
         ];
     }
 
@@ -583,10 +671,10 @@ final class OpenAiStrategyIntegrationTest extends TestCase
         $this->destination($store, [
             'enabled' => true, 'hold_days' => 0, 'others' => 'withhold', 'new_customers_only' => true,
             'value' => 'profit', 'min_profit' => '30.00',
-        ]);
+        ], ['send_user_data' => true]);
         $queue = $this->queue($store);
         $now = time() + 60;
-        $this->sale(100, 'EARLIER', '100.00', 9);
+        $this->sale(100, 'EARLIER', '100.00', $change === 'identity' ? null : 9);
         self::assertSame(1, $queue->sendDue(20, 5, $now)['sent']);
         self::assertSame(5000, $this->bodies[0]['events'][0]['data']['amount']);
         $this->sale(101, 'REQUALIFY', '100.00', 10);
@@ -600,7 +688,7 @@ final class OpenAiStrategyIntegrationTest extends TestCase
             );
             try {
                 $conn = new Connection($db);
-                if ($change === 'merge') {
+                if ($change === 'merge' || $change === 'identity') {
                     (new MysqlCustomerCrmRepository($conn, new MysqlCustomerRepository($conn), new MysqlCustomerFieldRepository($conn)))
                         ->merge(1, 10, 9);
                 } else {
@@ -615,7 +703,9 @@ final class OpenAiStrategyIntegrationTest extends TestCase
         self::assertSame(1, $out['retrying']);
         self::assertSame(1, $queue->sendDue(20, 5, $now + 3)[$expected]);
         self::assertCount($expected === 'sent' ? 2 : 1, $this->bodies);
-        if ($expected === 'sent') {
+        if ($change === 'identity') {
+            self::assertSame([hash('sha256', 'p202c.9')], $this->bodies[1]['events'][0]['user']['external_ids_sha256']);
+        } elseif ($expected === 'sent') {
             self::assertSame(4000, $this->bodies[1]['events'][0]['data']['amount']);
         }
     }
@@ -861,6 +951,48 @@ final class OpenAiStrategyIntegrationTest extends TestCase
         self::assertNull((new StrategyRead(new Connection(self::$db), $store, $this->queue($store)))->read(2, $dest, ['preview'], null, null, 30, time()), 'another account\'s destination reads as none');
     }
 
+    public static function reportingZones(): iterable
+    {
+        yield 'UTC' => ['UTC', '2026-06-18', 24];
+        yield 'short day' => ['America/Los_Angeles', '2026-03-08', 23];
+        yield 'long day' => ['America/Los_Angeles', '2026-11-01', 25];
+    }
+
+    /** @dataProvider reportingZones */
+    public function testReportDaysMatchSpendGoalsAndSends(string $zone, string $day, int $hours): void
+    {
+        $store = $this->store();
+        $destination = $this->destination($store, null);
+        $start = (new \DateTimeImmutable($day, new \DateTimeZone($zone)))->getTimestamp();
+        $end = $start + $hours * 3600;
+        $now = $end + 6 * 3600;
+        foreach ([$start - 3600, $start, $end - 3600, $end] as $i => $hour) {
+            self::fixture("INSERT INTO 202_spend_ledger SET user_id=1, platform='openai_ads', account_ref='acct_1',
+                campaign_ref='cmpn_a', ad_group_ref='adgrp_a', ad_ref='ad_a', hour_start=$hour,
+                spend=100, impressions=900, platform_clicks=30, currency='USD', created_at=1, updated_at=1");
+            $convId = 2000 + $i;
+            self::fixture("INSERT INTO 202_destination_deliveries SET user_id=1, destination_id=$destination, conv_id=$convId,
+                kind='conversion', status='sent', summary='{}', next_attempt_at=$hour, sent_at=$hour, created_at=$hour");
+        }
+        self::fixture("INSERT INTO 202_ad_platform_conversions SET user_id=1, platform='openai_ads', account_ref='acct_1',
+            ad_ref='ad_a', day='$day', timezone='$zone', conversions=20, updated_at=$now");
+        $strategy = new StrategyRead(new Connection(self::$db), $store, $this->queue($store));
+        $read = $strategy->read(1, $destination, ['ad_groups', 'goal_counts'], '40.00', null, 1, $now);
+        $groups = $read['ad_groups'];
+        self::assertSame([$start, $end - 1], [$groups['from'], $groups['to']]);
+        self::assertSame('200.00', $groups['totals']['spend']);
+        self::assertSame('making_money', $groups['ad_groups'][0]['verdict']);
+        self::assertSame([2, 20], [$read['goal_counts']['goal_sent'], $read['goal_counts']['openai_goal_conversions']]);
+
+        self::fixture("INSERT INTO 202_ad_platform_conversions SET user_id=1, platform='openai_ads', account_ref='acct_2',
+            ad_ref='ad_b', day='$day', timezone='Asia/Tokyo', conversions=5, updated_at=$now");
+        $mixed = $strategy->read(1, $destination, ['ad_groups', 'goal_counts'], '40.00', null, 1, $now);
+        self::assertNull($mixed['ad_groups']['ad_groups'][0]['verdict']);
+        self::assertNull($mixed['ad_groups']['ad_groups'][0]['cost_per_goal']);
+        self::assertStringContainsString('reporting time zone', implode(' ', $mixed['goal_counts']['notes']));
+        self::assertStringNotContainsString('fewer goal conversions', implode(' ', $mixed['goal_counts']['notes']));
+    }
+
     public function testCampaignGoalCountsDoNotReportADestinationDeliveryDeficit(): void
     {
         $store = $this->store();
@@ -877,7 +1009,7 @@ final class OpenAiStrategyIntegrationTest extends TestCase
         }
         for ($convId = 1000; $convId < 1010; $convId++) {
             self::fixture("INSERT INTO 202_destination_deliveries SET user_id=1, destination_id=$destination, conv_id=$convId,
-                kind='conversion', status='sent', summary='{}', next_attempt_at=$now, sent_at=$now, created_at=$now");
+                kind='conversion', status='sent', summary='{}', next_attempt_at=$hour, sent_at=$hour, created_at=$hour");
         }
 
         $strategy = new StrategyRead(new Connection(self::$db), $store, $this->queue($store));
