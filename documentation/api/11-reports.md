@@ -885,11 +885,14 @@ with `--plan`.
 API keys covered by AI agent limits can preview these changes. A person
 applies them from Geo Confidence.
 
-- **What is written.** A location judged `scale` or `pull` gets its
-  `bid_adjustment` as the campaign's location bid adjustment; one judged
-  `exclude` is excluded from the campaign. `keep` and `early` are not
-  touched. Each location is matched to Google's location by name and
-  country; one that matches none, or several, is left alone with the reason.
+- **What is written.** The percentage for a location judged `scale` or `pull`
+  applies once to its effective current bid. A 30% reduction from a 1.10
+  modifier writes 0.77. The starting modifier comes from the location, the
+  nearest applicable containing target with a modifier, or the neutral
+  value 1.00. Ambiguous starting bids and results outside Google's range
+  of 0.10 to 10.00 are left alone. One judged `exclude` is excluded from
+  the campaign. `keep` and `early` are left alone. Prosper202 matches
+  locations by name and country and gives a reason when it cannot match exactly.
 - **What is never done.** Where the campaign shows is never widened: a bid is
   set only on a location the campaign targets or one inside a target (a
   state of a targeted country) and not inside a location it excludes, and an
@@ -902,21 +905,32 @@ applies them from Geo Confidence.
   strategy Google does not name, take exclusions only. A destination that is
   switched off changes nothing. Only Search, Display and Shopping campaigns
   are changed, at most 1000 locations at once.
-- **Preview, then apply what was shown.** The preview changes nothing: it
-  lists `changes` (each with the bid before and after), `left_alone` with
+- **Preview, then apply what was shown.** Preview leaves Google Ads unchanged.
+  It lists `changes` (each with the effective bid before and after), `left_alone` with
   the reasons, `warnings`, Google's own check of the changes (`google_check`:
   `accepted` true, false with Google's message, or null when Google could
   not be asked), and a `plan`. Applying sends the plan back. If a starting
   bid or a proposed change differs from the preview, the answer is a `409`
   and nothing is written.
-  A fixed `time_from` and `time_to` keep the report from moving.
-- **One change, read back.** The changes are sent to Google as one change,
-  which Google makes whole or not at all, and the campaign is read back. The
-  answer lists what the campaign now shows (`applied`). When Google refused
-  the change, it is a `422` naming Google's reason and nothing was made.
-  When the answer is unclear, it is a `502` with `details.reason`
-  `unconfirmed`: the change may have been made, so preview again, which
-  leaves out what is already done, before applying again.
+  A fixed `time_from` and `time_to` keep the report window from moving.
+- **Apply once.** Prosper202 records each attempt before contacting Google.
+  A confirmed recommendation stays consumed for the same account, Google
+  customer, campaign, location and report observations. Previewing again,
+  using another destination for the same Google customer, or choosing a
+  different bid percentage leaves that recommendation consumed. New
+  observations can support a new recommendation, which requires its own
+  preview and approval. Concurrent requests for the same campaign get a
+  `409` with `details.reason` `campaign_busy` while another request runs.
+- **One change, read back.** Prosper202 sends the operations together and lists
+  what the campaign shows afterwards in `applied`. A confirmed refusal is
+  a `422` with Google's reason. An uncertain result is a `502` with
+  `details.reason` `unconfirmed`. Preview again to check what Google shows.
+  When the recorded targets are visible, the preview marks them already
+  applied. While any target still cannot be verified, `verification_pending`
+  is true and further campaign writes are held (`409` on apply with
+  `details.reason` `pending_verification`). The earlier bids can stay visible
+  while a request is in flight. If the hold persists, check the campaign
+  in Google Ads and contact your Prosper202 administrator to investigate.
 - **Which clicks.** Name the traffic source whose clicks Google sent with
   `ppc_account_id` or `ppc_network_id`. To use every traffic source, omit
   both source filters and set `all_traffic_sources: true`. A source that

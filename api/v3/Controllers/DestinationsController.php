@@ -26,6 +26,7 @@ use Prosper202\Destinations\DestinationStore;
 use Prosper202\Destinations\GoogleAdsAccounts;
 use Prosper202\Destinations\GoogleAdsApi;
 use Prosper202\Destinations\GoogleAdsGeoBids;
+use Prosper202\Destinations\GoogleAdsGeoReceipts;
 use Prosper202\Destinations\GoogleAdsPicker;
 use Prosper202\Destinations\GoogleAdsOAuth;
 use Prosper202\Destinations\OpenAiAdsDestination;
@@ -431,6 +432,7 @@ final class DestinationsController
                     . ' Name one traffic source account (ppc_account_id), or remove the source filters and send all_traffic_sources: true to judge on every source\'s clicks.']);
             }
             $rows = [];
+            $level = (string) $geo['level'];
             foreach ($geo['data'] as $row) {
                 $rows[] = [
                     'location' => (string) $row['location'],
@@ -440,41 +442,89 @@ final class DestinationsController
                     'class' => (string) $row['class'],
                     'bid_adjustment' => (float) $row['bid_adjustment'],
                     'ambiguous' => ($row['ambiguous'] ?? false) === true,
+                    // The location's recorded observations, before time-sensitive judgement or a chosen multiplier.
+                    'evidence' => hash('sha256', json_encode([
+                        $level, $row['total_clicks'], $row['total_cost'], $row['total_leads'], $row['refunded_sales'], $row['total_income'],
+                    ], JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION)),
                 ];
             }
-            $bids = $this->geoBids();
-            $planned = $bids->plan($destination['credentials'], $customerId, $loginCustomerId, $campaignId, (string) $geo['level'], $rows);
-            $answer = [
-                'dry_run' => $dryRun,
-                'destination_id' => $id,
-                'customer_id' => $customerId,
-                'campaign' => $planned['campaign'],
-                'report' => [
-                    'level' => $geo['level'],
-                    'metric' => $geo['model']['metric'] ?? null,
-                    'target' => $geo['model']['target'] ?? null,
-                    'all_traffic_sources' => $allSources,
-                ],
-                'changes' => $planned['changes'],
-                'left_alone' => $planned['left_alone'],
-                'warnings' => $pooled === null ? $planned['warnings']
-                    : [...$planned['warnings'], 'These figures pool every traffic source account\'s cost, so other sources\' results move this campaign\'s bids.'],
-                'plan' => $planned['plan'],
-            ];
-            if ($dryRun) {
-                return $answer + [
-                    'plan_matches' => $plan === null ? null : $plan === $planned['plan'],
-                    'google_check' => $bids->check($destination['credentials'], $customerId, $loginCustomerId, $planned['operations']),
-                ];
+            $observations = [];
+            foreach ($rows as $row) {
+                $observations[] = [$row['location'], $row['country_code'], $row['region_name'], $row['evidence']];
             }
-            if ($plan !== $planned['plan']) {
-                throw new ConflictException('The changes are no longer the ones previewed: the campaign, its locations or the report moved since. Nothing was changed; preview again.', [
-                    'plan' => $planned['plan'],
-                    'previewed' => $plan,
+            sort($observations);
+            // Two report names can resolve to one Google location. The whole report's
+            // observations stop a fresh preview from picking its other name instead.
+            $reportEvidence = hash('sha256', json_encode([$level, $observations], JSON_THROW_ON_ERROR));
+            $receipts = new GoogleAdsGeoReceipts($this->conn, $this->userId, $customerId, $campaignId);
+            $locked = $receipts->locked(function () use ($receipts, $destination, $customerId, $loginCustomerId, $campaignId, $level, $rows, $reportEvidence, $geo, $allSources, $pooled, $plan, $dryRun, $id): array {
+                $bids = $this->geoBids();
+                $evidence = array_values(array_unique(array_column($rows, 'evidence')));
+                $planned = $bids->plan($destination['credentials'], $customerId, $loginCustomerId, $campaignId, $level, $rows,
+                    $receipts->forPlan($evidence, $reportEvidence), $reportEvidence);
+                $receipts->resolve($planned['confirmed'], 'applied');
+
+                $freshPlan = substr(hash('sha256', json_encode([
+                    $planned['plan'], $reportEvidence, $geo['model']['metric'] ?? null, $geo['model']['target'] ?? null,
+                ], JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION)), 0, 16);
+                $answer = [
+                    'dry_run' => $dryRun,
+                    'destination_id' => $id,
+                    'customer_id' => $customerId,
+                    'campaign' => $planned['campaign'],
+                    'report' => [
+                        'level' => $geo['level'],
+                        'metric' => $geo['model']['metric'] ?? null,
+                        'target' => $geo['model']['target'] ?? null,
+                        'all_traffic_sources' => $allSources,
+                    ],
+                    'changes' => $planned['changes'],
+                    'left_alone' => $planned['left_alone'],
+                    'verification_pending' => $planned['verification_pending'],
+                    'warnings' => $pooled === null ? $planned['warnings']
+                        : [...$planned['warnings'], 'These figures pool every traffic source account\'s cost, so other sources\' results move this campaign\'s bids.'],
+                    'plan' => $freshPlan,
+                ];
+                if ($dryRun) {
+                    return $answer + [
+                        'plan_matches' => $plan === null ? null : $plan === $freshPlan,
+                        'google_check' => $bids->check($destination['credentials'], $customerId, $loginCustomerId, $planned['operations']),
+                    ];
+                }
+                if ($plan !== $freshPlan) {
+                    throw new ConflictException('The changes are no longer the ones previewed: the campaign, its locations or the report moved since. Nothing was changed; preview again.', [
+                        'plan' => $freshPlan,
+                        'previewed' => $plan,
+                    ]);
+                }
+
+                if ($planned['verification_pending']) {
+                    throw new ConflictException('Google Ads has not confirmed an earlier write in this campaign. Preview again to check it before sending more changes.', [
+                        'reason' => 'pending_verification',
+                    ]);
+                }
+
+                $claims = $planned['claims'];
+                $receipts->reserve($claims);
+                try {
+                    $applied = $bids->apply($destination['credentials'], $customerId, $loginCustomerId, $campaignId, $planned);
+                } catch (DestinationInputException | AdPlatformUnavailable $e) {
+                    if (!$e instanceof AdPlatformUnavailable || $e->reason !== AdPlatformUnavailable::UNCONFIRMED) {
+                        $receipts->resolve($claims, 'retryable');
+                    }
+                    throw $e;
+                }
+                $receipts->resolve($claims, 'applied');
+
+                return $answer + ['applied' => $applied];
+            });
+            if ($locked === null) {
+                throw new ConflictException('A Google Ads location bid request is already running for this campaign. Preview again after it completes.', [
+                    'reason' => 'campaign_busy',
                 ]);
             }
 
-            return $answer + ['applied' => $bids->apply($destination['credentials'], $customerId, $loginCustomerId, $campaignId, $planned)];
+            return $locked['result'];
         }) ?? throw self::notFound($id)];
     }
 

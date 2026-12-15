@@ -133,13 +133,20 @@ func geoBidsError(c *api.Client, err error, id string) error {
 	}
 	switch apiErr.Status {
 	case http.StatusConflict:
+		details, _ := apiErr.Raw["details"].(map[string]interface{})
+		switch details["reason"] {
+		case "campaign_busy":
+			return withHint(err, "Another Google Ads request is running for this campaign. Retry with --dry-run after it completes.")
+		case "pending_verification":
+			return withHint(err, "Use --dry-run to check the previous attempt. Wait for verification_pending to clear before applying any new plan.")
+		}
 		return withHint(err, "The campaign or the figures moved since the preview: run it again with --dry-run and apply the plan it prints. --time-from and --time-to fix the window, so the figures stop moving.")
 	case http.StatusNotFound:
 		return withHint(err, "%s", destinationListHint)
 	case http.StatusBadGateway:
 		details, _ := apiErr.Raw["details"].(map[string]interface{})
 		if reason, _ := details["reason"].(string); reason == "unconfirmed" {
-			return withHint(err, "The changes may have been made: do not apply again until --dry-run shows where the campaign stands (a change already made is left out of the new plan).")
+			return withHint(err, "The changes may have been made: do not apply again until --dry-run confirms the earlier attempt and verification_pending clears.")
 		}
 	case http.StatusUnprocessableEntity:
 		if _, ok := apiErr.FieldErrors["campaign_id"]; ok {
@@ -156,11 +163,12 @@ func geoBidsError(c *api.Client, err error, id string) error {
 func geoBidsNote(data []byte) string {
 	var resp struct {
 		Data struct {
-			DryRun      bool              `json:"dry_run"`
-			Changes     []json.RawMessage `json:"changes"`
-			Plan        string            `json:"plan"`
-			PlanMatches *bool             `json:"plan_matches"`
-			GoogleCheck *struct {
+			VerificationPending bool              `json:"verification_pending"`
+			DryRun              bool              `json:"dry_run"`
+			Changes             []json.RawMessage `json:"changes"`
+			Plan                string            `json:"plan"`
+			PlanMatches         *bool             `json:"plan_matches"`
+			GoogleCheck         *struct {
 				Accepted *bool `json:"accepted"`
 			} `json:"google_check"`
 			Applied []json.RawMessage `json:"applied"`
@@ -170,8 +178,11 @@ func geoBidsNote(data []byte) string {
 		return ""
 	}
 	d := resp.Data
+	if d.VerificationPending {
+		return "Google Ads has not confirmed the earlier attempt. Run the same command with --dry-run to check it again."
+	}
 	if len(d.Changes) == 0 {
-		return "Nothing to change: no location is sure enough to move."
+		return "There are no new changes to apply. See left_alone for details."
 	}
 	if !d.DryRun {
 		return fmt.Sprintf("Applied %d changes; Google Ads shows each of them.", len(d.Applied))

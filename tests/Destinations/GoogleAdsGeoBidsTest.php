@@ -75,14 +75,14 @@ final class GoogleAdsGeoBidsTest extends TestCase
         ]);
 
         $this->assertSame([
-            ['location' => 'California, US', 'class' => 'scale', 'action' => 'add_bid', 'google_location' => ['id' => '21137', 'name' => 'California,United States'], 'from' => null, 'to' => 0.25, 'via' => 'United States'],
-            ['location' => 'Texas, US', 'class' => 'pull', 'action' => 'set_bid', 'google_location' => ['id' => '21176', 'name' => 'Texas,United States'], 'from' => 0.1, 'to' => -0.3, 'via' => null],
+            ['location' => 'California, US', 'class' => 'scale', 'action' => 'add_bid', 'google_location' => ['id' => '21137', 'name' => 'California,United States'], 'from' => 0.0, 'to' => 0.25, 'via' => 'United States'],
+            ['location' => 'Texas, US', 'class' => 'pull', 'action' => 'set_bid', 'google_location' => ['id' => '21176', 'name' => 'Texas,United States'], 'from' => 0.1, 'to' => -0.23, 'via' => null],
         ], $plan['changes']);
         // Adding Ontario would make a US campaign show in Canada; keep is not written at all.
         $this->assertSame(['Ontario, CA' => 'outside'], self::why($plan));
         $this->assertSame([
             ['create' => ['campaign' => 'customers/' . self::CUSTOMER . '/campaigns/' . self::CAMPAIGN, 'location' => ['geoTargetConstant' => 'geoTargetConstants/21137'], 'bidModifier' => 1.25]],
-            ['update' => ['resourceName' => 'customers/' . self::CUSTOMER . '/campaignCriteria/' . self::CAMPAIGN . '~7', 'bidModifier' => 0.7], 'updateMask' => 'bidModifier'],
+            ['update' => ['resourceName' => 'customers/' . self::CUSTOMER . '/campaignCriteria/' . self::CAMPAIGN . '~7', 'bidModifier' => 0.77], 'updateMask' => 'bidModifier'],
         ], $plan['operations']);
         $this->assertMatchesRegularExpression('/\A[0-9a-f]{16}\z/', $plan['plan']);
         $this->assertSame([], $plan['warnings']);
@@ -316,14 +316,33 @@ final class GoogleAdsGeoBidsTest extends TestCase
         $this->assertSame('Its name cannot be looked up in Google Ads.', self::reason($plan, 'Quote "this" \'one\''));
     }
 
+    public function testASecondReportNameCannotApplyAgainToTheSameGoogleLocation(): void
+    {
+        $rows = [
+            ['evidence' => str_repeat('a', 64)] + self::row('Austin, Texas, US', 'Austin', 'US', 'pull', -0.2, 'Texas'),
+            ['evidence' => str_repeat('b', 64)] + self::row('Austin, US', 'Austin', 'US', 'pull', -0.25, 'Texas'),
+        ];
+        $bids = $this->bids();
+        $reportEvidence = str_repeat('c', 64);
+        $plan = $bids->plan(self::credentials(), self::CUSTOMER, null, self::CAMPAIGN, 'city', $rows, [], $reportEvidence);
+        self::assertCount(1, $plan['changes']);
+        $bids->apply(self::credentials(), self::CUSTOMER, null, self::CAMPAIGN, $plan);
+        $claims = $plan['claims'];
+        $receipts = [$claims[0] + ['status' => 'applied']];
+
+        $again = $bids->plan(self::credentials(), self::CUSTOMER, null, self::CAMPAIGN, 'city', array_reverse($rows), $receipts, $reportEvidence);
+        self::assertSame([], $again['operations']);
+        self::assertSame(['Austin, US' => 'already_applied', 'Austin, Texas, US' => 'already_applied'], self::why($again));
+    }
+
     private static function reason(array $plan, string $location): string
     {
         return (string) array_column($plan['left_alone'], 'reason', 'location')[$location];
     }
 
-    public function testABidAlreadyInPlaceOrOutOfGooglesRangeIsLeftAlone(): void
+    public function testInheritedModifiersAndGooglesRange(): void
     {
-        $this->g->criteria['21176'] = ['id' => '7', 'negative' => false, 'modifier' => 0.7];
+        $this->g->criteria['2840']['modifier'] = 1.1;
         $this->g->criteria['21137'] = ['id' => '8', 'negative' => true, 'modifier' => null];
         $plan = $this->plan('region', [
             self::row('Texas, US', 'Texas', 'US', 'pull', -0.3),
@@ -331,7 +350,47 @@ final class GoogleAdsGeoBidsTest extends TestCase
             self::row('Illinois, US', 'Illinois', 'US', 'scale', 9.5),
         ]);
 
-        $this->assertSame(['Texas, US' => 'unchanged', 'California, US' => 'excluded', 'Illinois, US' => 'out_of_range'], self::why($plan));
+        $this->assertSame(['California, US' => 'excluded', 'Illinois, US' => 'out_of_range'], self::why($plan));
+        $this->assertSame('add_bid', $plan['changes'][0]['action']);
+        $this->assertSame(0.1, $plan['changes'][0]['from']);
+        $this->assertSame(0.77, $plan['operations'][0]['create']['bidModifier']);
+
+        // An existing location with no explicit modifier inherits too.
+        $this->g->criteria['21176'] = ['id' => '7', 'negative' => false, 'modifier' => null];
+        $row = self::row('Texas, US', 'Texas', 'US', 'pull', -0.3);
+        $plan = $this->plan('region', [$row]);
+        $this->assertSame('set_bid', $plan['changes'][0]['action']);
+        $this->assertSame('United States', $plan['changes'][0]['via']);
+        $this->assertSame(0.77, $plan['operations'][0]['update']['bidModifier']);
+
+        $this->g->criteria['21176']['modifier'] = 0.1;
+        $plan = $this->plan('region', [$row]);
+        $this->assertSame(['Texas, US' => 'out_of_range'], self::why($plan));
+        $this->assertSame([], $plan['operations']);
+
+        $this->g->criteria['21176']['modifier'] = 11.0;
+        $plan = $this->plan('region', [$row]);
+        $this->assertSame(['Texas, US' => 'out_of_range'], self::why($plan));
+        $this->assertSame([], $plan['operations']);
+
+        $this->g->criteria['21176']['modifier'] = 1.0;
+        $plan = $this->plan('region', [self::row('Texas, US', 'Texas', 'US', 'pull', -0.001)]);
+        $this->assertSame(['Texas, US' => 'unchanged'], self::why($plan));
+    }
+
+    public function testABidWithAnAmbiguousEffectiveBasisIsLeftAlone(): void
+    {
+        $this->g->criteria['21176'] = ['id' => '7', 'negative' => false, 'modifier' => 1.1];
+        $this->g->criteria['1026339'] = ['id' => '8', 'negative' => false, 'modifier' => 1.2];
+        $row = self::row('Texas, US', 'Texas', 'US', 'pull', -0.3);
+        $plan = $this->plan('region', [$row]);
+        $this->assertSame(['Texas, US' => 'ambiguous_basis'], self::why($plan));
+        $this->assertSame([], $plan['operations']);
+
+        unset($this->g->criteria['1026339']);
+        $this->g->otherCriteria = [['id' => '7', 'type' => 'PROXIMITY', 'negative' => false]];
+        $plan = $this->plan('region', [$row]);
+        $this->assertSame(['Texas, US' => 'ambiguous_basis'], self::why($plan));
         $this->assertSame([], $plan['operations']);
     }
 
@@ -373,13 +432,15 @@ final class GoogleAdsGeoBidsTest extends TestCase
         $this->assertFalse($this->g->mutates[1]['validateOnly']);
         $this->assertSame($plan['operations'], $this->g->mutates[1]['operations']);
         $this->assertSame(1.25, $this->g->criteria['21137']['modifier']);
-        $this->assertSame(0.7, $this->g->criteria['21176']['modifier']);
+        $this->assertSame(0.77, $this->g->criteria['21176']['modifier']);
 
-        // Planned again, nothing is left to change, so the fingerprint moves and an old plan cannot be replayed.
+        // The receipts consume the underlying evidence even though applying it again would produce new targets.
         $again = $bids->plan(self::credentials(), self::CUSTOMER, null, self::CAMPAIGN, 'region', [
             self::row('California, US', 'California', 'US', 'scale', 0.25),
             self::row('Texas, US', 'Texas', 'US', 'pull', -0.3),
-        ]);
+        ], array_map(static fn (array $claim): array => [
+            'geo_id' => $claim['geo_id'], 'evidence' => $claim['evidence'], 'report_evidence' => $claim['report_evidence'], 'target' => $claim['target'], 'status' => 'applied',
+        ], $plan['claims']));
         $this->assertSame([], $again['operations']);
         $this->assertNotSame($plan['plan'], $again['plan']);
     }

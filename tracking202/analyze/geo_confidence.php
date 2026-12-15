@@ -529,8 +529,8 @@ template_top('Geo Confidence');
                         echo p202_flash('warn', 'Google Ads could not check these changes just now: ' . (string) $check['message']);
                     } ?>
                     <p class="mb-2"><?php echo $changes === []
-                        ? 'Nothing to change in <strong>' . $e($preview['campaign']['name']) . '</strong>: its bids and exclusions already match these calls, or none of them can be written to it.'
-                        : 'These ' . count($changes) . ' changes would be written to <strong>' . $e($preview['campaign']['name']) . '</strong>. Nothing has been sent yet.'; ?></p>
+                        ? 'No new changes are available for <strong>' . $e($preview['campaign']['name']) . '</strong>.'
+                        : 'These ' . count($changes) . ' changes would be written to <strong>' . $e($preview['campaign']['name']) . '</strong>. Bid percentages apply once to the effective current bid.'; ?></p>
                     <?php if ($changes !== []) {
                         echo GeoGoogleAdsPanel::table($changes, 'The changes Apply would write to the campaign');
                     }
@@ -558,6 +558,13 @@ template_top('Geo Confidence');
                             <div class="form-text mt-2">If the campaign or these figures change before you press Apply, nothing is written and you are asked to preview again.</div>
                         </form>
                     <?php } else { ?>
+                        <?php if ($preview['verification_pending']) { ?>
+                            <form method="post" action="<?php echo $e($postTo); ?>#geo-google-ads">
+                                <?php echo GeoGoogleAdsPanel::carried($token, (int) $gads['destination'], $gads['campaign'], $gads['report'], $gads['all_sources']); ?>
+                                <input type="hidden" name="gads_action" value="preview">
+                                <button type="submit" class="btn btn-primary">Check Google Ads again</button>
+                            </form>
+                        <?php } ?>
                         <a class="btn btn-secondary" href="<?php echo $e($campaignsLink((int) $gads['destination'])); ?>">Choose another campaign</a>
                     <?php }
                 } elseif ($gads['campaigns'] !== null) {

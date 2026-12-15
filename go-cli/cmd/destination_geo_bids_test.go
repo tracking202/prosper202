@@ -128,6 +128,12 @@ func TestDestinationGeoBidsHintsTheNextStepOnTheServersAnswers(t *testing.T) {
 		{"moved since the preview", http.StatusConflict,
 			`{"error":true,"status":409,"message":"The changes are no longer the ones previewed. Nothing was changed; preview again.","details":{"plan":"aaaaaaaaaaaaaaaa","previewed":"1f0c9a2b7d3e4f50"}}`,
 			ExitValidation, "--time-from and --time-to", "already exists"},
+		{"waiting for read-back", http.StatusConflict,
+			`{"error":true,"status":409,"message":"Previous write pending","details":{"reason":"pending_verification"}}`,
+			ExitValidation, "verification_pending", "--time-from"},
+		{"campaign busy", http.StatusConflict,
+			`{"error":true,"status":409,"message":"Campaign busy","details":{"reason":"campaign_busy"}}`,
+			ExitValidation, "Retry with --dry-run", "--time-from"},
 		{"may have been made", http.StatusBadGateway,
 			`{"error":true,"status":502,"message":"Google Ads took the changes, but the campaign does not show 1 of the 2 as made.","details":{"upstream":"google_ads","reason":"unconfirmed","made":1,"not_shown":1}}`,
 			ExitServer, "do not apply again", "run the same command again"},
@@ -155,6 +161,13 @@ func TestDestinationGeoBidsHintsTheNextStepOnTheServersAnswers(t *testing.T) {
 }
 
 // A 404 from a server that does not list the routes names the upgrade; from one that does, the destination ids.
+func TestDestinationGeoBidsPendingPreviewExplainsReadBack(t *testing.T) {
+	note := geoBidsNote([]byte(`{"data":{"dry_run":true,"changes":[],"verification_pending":true}}`))
+	if !strings.Contains(note, "Run the same command with --dry-run") {
+		t.Fatalf("pending preview note = %q", note)
+	}
+}
+
 func TestDestinationGeoBidsNamesTheUpgradeOnAServerWithoutIt(t *testing.T) {
 	for _, advertise := range []bool{false, true} {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

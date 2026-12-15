@@ -14480,7 +14480,11 @@ paths:
         Judges the locations as GET /reports/geo does with `report` (its
         query parameters, as an object) and writes the calls to one campaign
         of the destination's Google Ads account: a location bid adjustment
-        for each location judged `scale` or `pull`, an excluded location for
+        for each location judged `scale` or `pull`, applied once as a
+        percentage of the effective current bid (location, containing
+        target or neutral 1.00). For example, a 30% reduction from 1.10
+        writes 0.77. Ambiguous bases and out-of-range modifiers are left
+        alone. It adds an excluded location for
         each judged `exclude`. Locations judged `keep` or `early` are not
         touched.
 
@@ -14507,22 +14511,25 @@ paths:
         `warnings` says they are pooled. A city the report marks
         `ambiguous` is left alone.
 
-        `?dry_run=1` writes nothing: it answers the changes, Google's own
+        `?dry_run=1` leaves Google Ads unchanged and returns the changes, Google's own
         check of them (`google_check`) and `plan`. Applying takes that plan
         back; if a starting bid or a proposed change differs from the
         preview, the answer is 409 and nothing is written. The changes are
-        sent as one request that Google applies whole or not at all, and
-        `applied` is what the campaign shows afterwards. 502 with
-        `details.reason` `unconfirmed` when the campaign does not show the
-        changes made (or could not be read back): they may have been, so
-        preview again before applying. Role permissions
+        sent as one request. Prosper202 records the effective starting
+        values and targets before sending it. `applied` is what the campaign
+        shows afterwards. A confirmed recommendation for the same report
+        observations is consumed across previews, percentage choices and
+        destination aliases. A 502 with `details.reason` `unconfirmed`
+        means the changes may have been made. Preview again to verify them.
+        Until verified, further writes to that campaign are held.
+        Role permissions
         `access_to_setup_section` and `access_to_campaign_data`.
         API keys covered by AI agent limits can preview. A person applies
         the changes from Geo Confidence.
       operationId: applyDestinationGoogleAdsGeoBids
       parameters:
         - {name: id, in: path, required: true, schema: {type: integer}}
-        - {name: dry_run, in: query, required: false, schema: {type: string, enum: ["1"]}, description: "Read the campaign and answer what would change; nothing is written"}
+        - {name: dry_run, in: query, required: false, schema: {type: string, enum: ["1"]}, description: "Read the campaign, check pending attempts and show what would change without writing to Google Ads"}
       requestBody:
         required: true
         content:
@@ -14579,9 +14586,10 @@ paths:
                           properties:
                             location: {type: string}
                             class: {type: string}
-                            why: {type: string, enum: [smart_bidding, not_found, ambiguous, duplicate, out_of_range, excluded, unchanged, targeted, outside, other_targeting]}
+                            why: {type: string, enum: [smart_bidding, not_found, ambiguous, duplicate, out_of_range, excluded, unchanged, targeted, outside, other_targeting, ambiguous_basis, already_applied, pending_verification]}
                             reason: {type: string}
                       warnings: {type: array, items: {type: string}}
+                      verification_pending: {type: boolean, description: "Further campaign writes are held while an earlier attempt awaits Google Ads read-back"}
                       plan: {type: string, description: "The previewed before-and-after changes' fingerprint: send it back to apply them"}
                       plan_matches: {type: boolean, nullable: true, description: "Dry run only: whether the plan sent is this one (null when none was sent)"}
                       google_check:
@@ -14600,7 +14608,7 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
         "409":
-          description: "The plan sent is not the changes the campaign and the report give now; nothing was written. `details.plan` is the current one, `details.previewed` the one sent"
+          description: "A stale preview, another request running (campaign_busy), or an earlier attempt awaiting read-back (pending_verification). No new change was sent to Google Ads."
           content:
             application/json:
               schema:
@@ -24864,9 +24872,9 @@ components:
           properties:
             id: {type: string, description: "Google's location (geo target constant) ID"}
             name: {type: string, description: "Google's full name for it"}
-        from: {type: number, nullable: true, description: "The bid adjustment now, a fraction (0.1 is +10%); for add_bid, the containing location's; null when none is set"}
+        from: {type: number, nullable: true, description: "The effective starting bid adjustment as a fraction (0.1 is +10%, 0 is neutral); null for an exclusion"}
         to: {type: number, nullable: true, description: "The bid adjustment written, a fraction; null for an exclusion"}
-        via: {type: string, nullable: true, description: "add_bid only: the targeted location it lies inside"}
+        via: {type: string, nullable: true, description: "The containing target used for inheritance or to establish targeting for an added bid"}
 
     UpstreamFailure:
       allOf:
