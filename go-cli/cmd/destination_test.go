@@ -679,3 +679,42 @@ func TestPayloadCheckAndHashMatchAskTheInstall(t *testing.T) {
 		}
 	}
 }
+
+func TestDestinationStrategyMarginValidation(t *testing.T) {
+	tmp := t.TempDir()
+	setTestHome(t, tmp)
+	t.Cleanup(resetCommandState)
+	calls := 0
+	srv := httptest.NewServer(withCapabilities(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		switch r.URL.Path {
+		case "/api/v3/destinations/3":
+			_, _ = io.WriteString(w, `{"data":{"type":"openai_ads","settings":{}}}`)
+		case "/api/v3/destinations/3/strategy":
+			body, err := io.ReadAll(r.Body)
+			if err != nil || r.URL.Query().Get("dry_run") != "1" || !strings.Contains(string(body), `"margin_pct":0.01`) {
+				t.Errorf("bad preview: %s %s %v", r.URL, body, err)
+			}
+			_, _ = io.WriteString(w, `{"data":{"dry_run":true}}`)
+		default:
+			t.Errorf("unexpected request %s", r.URL)
+		}
+	}))
+	defer srv.Close()
+	writeTestConfig(t, tmp, srv.URL, "fixture-key")
+	run := func(margin string) error {
+		_, _, err := executeCommand("destination", "set-strategy", "3", "--on", "--margin-pct", margin, "--dry-run", "--json")
+		return err
+	}
+	for _, bad := range []string{"0.001", "NaN", "100.01"} {
+		if err := run(bad); err == nil || exitCodeForError(err) != ExitValidation || !strings.Contains(err.Error(), "0.01") || hintFor(err) == "" {
+			t.Fatalf("margin %s: expected an actionable validation error, got %v", bad, err)
+		}
+	}
+	if calls != 0 {
+		t.Fatalf("invalid margin reached the server %d times", calls)
+	}
+	if err := run("0.01"); err != nil || calls != 2 {
+		t.Fatalf("expected one read and one preview, got %d calls: %v", calls, err)
+	}
+}

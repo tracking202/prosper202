@@ -764,6 +764,7 @@ final class DestinationQueue
         $decision = null;
         $click = null;
         $recheckOpenAi = null;
+        $requalify = null;
         if ($destination['adapter'] instanceof OpenAiAdsDestination) {
             if ($now === null) {
                 $strategy ??= StrategySettings::inForce($destination['settings'], (int) $conv['conv_time']);
@@ -828,7 +829,10 @@ final class DestinationQueue
                     . $hold . '-day wait, before deciding whether this sale goes to ChatGPT Ads as the goal', waitUntil: $until)];
             }
             // A look back (no $now) judges the sale by what was known when its wait ended.
-            $decision = (new Qualifier($this->conn))->decide($userId, $destination['settings'], $strategy, $conv, true, $now === null ? $until : null);
+            // A worker must read margins and account currency from the same
+            // primary as the ledger, including when a read replica is configured.
+            $primary = new Connection($this->conn->writeConnection());
+            $decision = (new Qualifier($primary))->decide($userId, $destination['settings'], $strategy, $conv, true, $now === null ? $until : null);
             if (!$decision->send) {
                 $sendsOthers = ($strategy['others'] ?? 'custom') === 'custom';
                 $why = match (true) {
@@ -840,6 +844,20 @@ final class DestinationQueue
                 return ['withheld', new SendResult(false, false, null, self::STRATEGY_HELD . $why)];
             }
             $value = $decision->net;
+            if ($now !== null) {
+                $settings = $destination['settings'];
+                $campaignId = (int) $conv['campaign_id'];
+                $requalify = static function (array $sale) use ($primary, $userId, $settings, $strategy, $decision, $campaignId): bool {
+                    if ((int) $sale['campaign_id'] !== $campaignId) {
+                        return false;
+                    }
+                    // A customer merge or a new margin can change the event
+                    // without changing the ledger balance. Do not reuse caches.
+                    $fresh = (new Qualifier($primary))->decide($userId, $settings, $strategy, $sale, true);
+                    return $fresh->send && $fresh->goal === $decision->goal
+                        && $fresh->amount === $decision->amount && $fresh->net === $decision->net;
+                };
+            }
         }
         if ($destination['adapter'] instanceof ConversionsApiDestination) {
             // These platforms take one event a sale and no adjustment: the
@@ -916,7 +934,7 @@ final class DestinationQueue
             $userData && $destination['adapter'] instanceof OpenAiAdsDestination && self::visitorMayBeIdentified($conv)
                 ? (OpenAiBrowserRef::of($this->conn, $clickId) ?: null) : null,
             $address !== null && $ipSetting === VisitorIp::TRUNCATED,
-            beforeTransport: function () use ($recheckOpenAi, $userId, $clickId, $convId, $destination, $decision, $value, $currency): void {
+            beforeTransport: function () use ($recheckOpenAi, $requalify, $userId, $clickId, $convId, $destination, $decision, $value, $currency): void {
                 $recheckOpenAi?->__invoke();
                 $this->assertReadyForDispatch(
                     $userId,
@@ -924,6 +942,7 @@ final class DestinationQueue
                     $convId,
                     $destination['adapter'] instanceof ConversionsApiDestination || $decision !== null ? $value : null,
                     $currency,
+                    $requalify,
                 );
             },
             strategy: $decision,
@@ -974,9 +993,10 @@ final class DestinationQueue
             if (($receipts[$pixelId] ?? false) || ($status === 'sent' && ($receiptPixel ?? $settings['pixel_id'] ?? null) === $pixelId)) {
                 $sent ??= $id;
             }
-            // A failed or withheld decision still blocks siblings on that pixel.
-            // On the deciding row's own retry, run its strategy again instead.
-            $retryingHere = $id === (int) $destination['destination_id'] && $status === 'pending'
+            // All siblings must see the same reopened decision. A different
+            // pixel or a confirmed send keeps its original protection.
+            $retryingHere = $status === 'pending' && (int) $row['enabled'] === 1
+                && $row['deleted_at'] === null && ($settings['pixel_id'] ?? null) === $pixelId
                 && !($receipts[$pixelId] ?? false);
             if (!$retryingHere && (isset($receipts[$pixelId])
                 || ($receiptPixel === $pixelId && self::isOpenAiStrategyReceipt($summary, $status)))) {
@@ -1037,7 +1057,8 @@ final class DestinationQueue
                 $reason = (string) ($row['last_error'] ?? '');
                 $campaignExcluded = $reason === "the conversion's campaign is not one this destination sends";
                 $yielded = str_starts_with($reason, 'not sent: ChatGPT Ads destination ')
-                    && str_ends_with($reason, ' decides this sale for the shared pixel');
+                    && (str_ends_with($reason, ' decides this sale for the shared pixel')
+                        || str_ends_with($reason, ' decided this sale for the shared pixel'));
                 $scopeExcluded = in_array($reason, [OpenAiAdsDestination::SOURCE_SCOPE_REFUSAL, OpenAiAdsDestination::OPPREF_SCOPE_REFUSAL], true);
                 $canResume = ($status === 'cancelled' && ($campaignExcluded || $yielded))
                     || ($status === 'withheld' && $scopeExcluded);
@@ -1159,11 +1180,12 @@ final class DestinationQueue
         int $convId,
         ?string $saleValue,
         string $currency,
+        ?\Closure $requalify,
     ): void {
         $ledger = new MysqlConversionLedger($this->conn);
-        $ledger->clickTransaction($clickId, $userId, function (?array $click) use ($userId, $clickId, $convId, $saleValue, $currency): void {
+        $ledger->clickTransaction($clickId, $userId, function (?array $click) use ($userId, $clickId, $convId, $saleValue, $currency, $requalify): void {
             $current = $click !== null
-                && ($saleValue === null || $this->saleMatches($userId, $clickId, $convId, $saleValue, $currency));
+                && ($saleValue === null || $this->saleMatches($userId, $clickId, $convId, $saleValue, $currency, $requalify));
             ConsentRefusal::whileLocked($this->conn, $clickId, function () use ($clickId): void {
                 if (ConsentRefusal::hasRefusalForDispatch($this->conn, $clickId)) {
                     throw new DestinationConsentWithdrawn();
@@ -1175,10 +1197,11 @@ final class DestinationQueue
         });
     }
 
-    private function saleMatches(int $userId, int $clickId, int $convId, string $value, string $currency): bool
+    private function saleMatches(int $userId, int $clickId, int $convId, string $value, string $currency, ?\Closure $requalify): bool
     {
         $stmt = $this->conn->prepareWrite(
-            'SELECT conv_id, click_payout, payable, deleted, superseded_by, superseded_reason, reverses_conv_id, currency
+            'SELECT conv_id, click_payout, payable, deleted, superseded_by, superseded_reason, reverses_conv_id, currency,
+                    campaign_id, conv_time, customer_id
              FROM 202_conversion_logs WHERE conv_id = ? AND user_id = ? AND click_id = ?'
         );
         $this->conn->bind($stmt, 'iii', [$convId, $userId, $clickId]);
@@ -1186,8 +1209,8 @@ final class DestinationQueue
 
         return $sale !== null
             && $sale['superseded_by'] === null
-            && CountedAmount::of($this->conn, $sale, true) === Amount::toUnits($value)
-            && RowCurrency::read($sale['currency'] ?? null) === $currency;
+            && RowCurrency::read($sale['currency'] ?? null) === $currency
+            && ($requalify !== null ? $requalify($sale) : CountedAmount::of($this->conn, $sale, true) === Amount::toUnits($value));
     }
 
     /**

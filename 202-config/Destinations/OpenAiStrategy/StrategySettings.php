@@ -116,8 +116,8 @@ final class StrategySettings
         }
         if (array_key_exists('margin_pct', $given) && $given['margin_pct'] !== null) {
             $margin = $given['margin_pct'];
-            if (!is_int($margin) && !is_float($margin) || !is_finite((float) $margin) || (float) $margin <= 0 || (float) $margin > 100) {
-                throw new DestinationInputException('settings.optimize.margin_pct', 'optimize.margin_pct must be a number above 0 and at most 100: the gross margin used to work out profit, in percent (leave it out to use the campaign\'s, then the account\'s).');
+            if (!is_int($margin) && !is_float($margin) || !is_finite((float) $margin) || (float) $margin < 0.01 || (float) $margin > 100) {
+                throw new DestinationInputException('settings.optimize.margin_pct', 'optimize.margin_pct must be between 0.01 and 100 percent. Leave it out to use the campaign margin, then the account margin.');
             }
             $out['margin_pct'] = round((float) $margin, 2);
         }

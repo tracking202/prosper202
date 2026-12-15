@@ -20,6 +20,10 @@ use Prosper202\Destinations\DestinationStore;
 use Prosper202\Destinations\OpenAiAdsDestination;
 use Prosper202\Destinations\OpenAiStrategy\AdGroupThemes;
 use Prosper202\Destinations\OpenAiStrategy\StrategyRead;
+use Prosper202\Ltv\MysqlCustomerCrmRepository;
+use Prosper202\Ltv\MysqlCustomerFieldRepository;
+use Prosper202\Ltv\MysqlCustomerRepository;
+use Prosper202\Ltv\Payback\PaybackMargin;
 use Tests\Apps\Android\AndroidDatabase;
 
 /**
@@ -526,6 +530,96 @@ final class OpenAiStrategyIntegrationTest extends TestCase
             array_map(static fn (array $body): string => $body['events'][0]['type'], $this->bodies));
     }
 
+    public static function retryWithNewOwner(): array
+    {
+        return [
+            'withheld, sibling cancelled' => ['withheld', 20],
+            'failed, sibling cancelled' => ['failed', 20],
+            'withheld, sibling pending' => ['withheld', 1],
+            'failed, sibling pending' => ['failed', 1],
+        ];
+    }
+
+    /** @dataProvider retryWithNewOwner */
+    public function testSamePixelResendCanChangeStrategyOwner(string $status, int $limit): void
+    {
+        $store = $this->store();
+        $rules = ['enabled' => true, 'hold_days' => 0, 'others' => 'withhold'];
+        $first = $this->destination($store, $rules + ['min_value' => $status === 'withheld' ? '50.00' : '10.00']);
+        $second = $this->destination($store, $rules, ['event_type' => 'lead_created']);
+        $this->sale(100, 'CHANGE-WINNER', '40.00', null);
+        $queue = $this->queue($store);
+        $now = time() + 60;
+        $this->responseStatuses = $status === 'failed' ? [400] : [];
+        self::assertSame(1, $queue->sendDue($limit, 5, $now)[$status]);
+        self::assertSame($limit === 1 ? 'pending' : 'cancelled', self::deliveries($second)[0]['status']);
+        $this->bodies = [];
+        $store->setStrategy(1, $first, $rules, $now + 1);
+        $store->setStrategy(1, $second, ['hold_days' => 1] + $rules, $now + 1);
+        self::assertSame(1, $queue->resend(1, $first, null, $status, $now + 2)['queued']);
+        $queue->sendDue(20, 5, $now + 3);
+        self::assertSame([], $this->bodies);
+        self::assertSame(1, $queue->sendDue(20, 5, $now + 86400)['sent']);
+        $queue->sendDue(20, 5, $now + 90000);
+        self::assertSame(['cancelled', 'sent'], [self::deliveries($first)[0]['status'], self::deliveries($second)[0]['status']]);
+        self::assertCount(1, $this->bodies);
+        self::assertSame('lead_created', $this->bodies[0]['events'][0]['type']);
+    }
+
+    public static function qualificationChanges(): array
+    {
+        return [
+            'lower margin' => ['margin', 10, 'withheld'],
+            'different profit' => ['margin', 40, 'sent'],
+            'customer merged' => ['merge', 50, 'withheld'],
+        ];
+    }
+
+    /** @dataProvider qualificationChanges */
+    public function testWorkerRequalifiesAtHandoff(string $change, int $margin, string $expected): void
+    {
+        $store = $this->store();
+        (new PaybackMargin(new Connection(self::$db)))->save(1, 50);
+        $this->destination($store, [
+            'enabled' => true, 'hold_days' => 0, 'others' => 'withhold', 'new_customers_only' => true,
+            'value' => 'profit', 'min_profit' => '30.00',
+        ]);
+        $queue = $this->queue($store);
+        $now = time() + 60;
+        $this->sale(100, 'EARLIER', '100.00', 9);
+        self::assertSame(1, $queue->sendDue(20, 5, $now)['sent']);
+        self::assertSame(5000, $this->bodies[0]['events'][0]['data']['amount']);
+        $this->sale(101, 'REQUALIFY', '100.00', 10);
+        $this->duringLookup = static function () use ($change, $margin): void {
+            $db = new \mysqli(
+                (string) getenv('P202_TEST_DB_HOST'),
+                (string) (getenv('P202_TEST_DB_USER') ?: 'root'),
+                (string) (getenv('P202_TEST_DB_PASS') ?: ''),
+                (string) (getenv('P202_TEST_DB_NAME') ?: 'prosper202'),
+                (int) (getenv('P202_TEST_DB_PORT') ?: 3306)
+            );
+            try {
+                $conn = new Connection($db);
+                if ($change === 'merge') {
+                    (new MysqlCustomerCrmRepository($conn, new MysqlCustomerRepository($conn), new MysqlCustomerFieldRepository($conn)))
+                        ->merge(1, 10, 9);
+                } else {
+                    (new PaybackMargin($conn))->save(1, $margin);
+                }
+            } finally {
+                $db->close();
+            }
+        };
+        $out = $queue->sendDue(20, 5, $now + 1);
+        self::assertCount(1, $this->bodies, 'no stale goal or stale profit was handed to transport');
+        self::assertSame(1, $out['retrying']);
+        self::assertSame(1, $queue->sendDue(20, 5, $now + 3)[$expected]);
+        self::assertCount($expected === 'sent' ? 2 : 1, $this->bodies);
+        if ($expected === 'sent') {
+            self::assertSame(4000, $this->bodies[1]['events'][0]['data']['amount']);
+        }
+    }
+
     public function testSamePixelResendRechecksTheWithheldSale(): void
     {
         $store = $this->store();
@@ -884,6 +978,26 @@ final class OpenAiStrategyIntegrationTest extends TestCase
         self::assertLessThan(40.0, (float) $target['value']['low']);
         self::assertGreaterThan(40.0, (float) $target['value']['high']);
         self::assertEqualsWithDelta((float) $target['value']['low'] * 0.7, (float) $target['suggested'], 0.006, 'the low end less 30%');
+    }
+
+    public function testStrategyWindowTargetsAndMarginValidationMatchTheApi(): void
+    {
+        $store = $this->store();
+        $dest = $this->destination($store, null);
+        $controller = new DestinationsController(self::$db, 1);
+        $read = $controller->strategy($dest, ['days' => '7', 'parts' => 'preview,target'])['data'];
+        self::assertSame(30, $read['preview']['days']);
+        self::assertTrue(array_is_list($read['target']));
+        foreach ([true, false] as $dryRun) {
+            try {
+                $controller->setStrategy($dest, ['optimize' => ['enabled' => true, 'margin_pct' => 0.001]], $dryRun);
+                self::fail('a margin too small to store must be refused');
+            } catch (ValidationException) {
+                self::assertArrayNotHasKey('optimize', $store->get(1, $dest)['settings']);
+            }
+        }
+        $controller->setStrategy($dest, ['optimize' => ['enabled' => true, 'margin_pct' => 0.01]], false);
+        self::assertSame(0.01, $store->get(1, $dest)['settings']['optimize']['margin_pct']);
     }
 
     public function testTheApiChangeKeepsTheOtherSettingsAndADryRunChangesNothing(): void
