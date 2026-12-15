@@ -34,10 +34,8 @@ const (
 	// with a neighbour that also matches every word.
 	confidentCoverage  = 0.75
 	defaultSearchLimit = 5
-	// quietLead is how far ahead of the next command the first must score, in
-	// either ranker, for --quiet to print it. Of the 24 eval asks with a
-	// confident first result 4 were wrong, each with a lead under 1.04 or a
-	// word no command has; any lead from 1.15 to 1.4 prints the same 17 right.
+	// quietLead is the lead over the next command, in either ranker, --quiet
+	// wants of the first result; measured in search_rank.go's header.
 	quietLead = 1.25
 )
 
@@ -247,9 +245,8 @@ type searchAnswer struct {
 	// notInCLI is the UI page (or task) no command does, when the query
 	// names it.
 	notInCLI *taskInfo
-	// lead is the first result's score over the next command's, in the
-	// ranker that separates them most; named, that the query is one of its
-	// pages or phrases word for word. --quiet reads both (quietRefusal).
+	// lead is the first result's score over the next command's in the ranker
+	// that separates them most; named, that the query is its page or phrase.
 	lead  float64
 	named bool
 }
@@ -324,11 +321,8 @@ func leadOver(ranked []rankedCommand, key string) float64 {
 	return own / next
 }
 
-// quietRefusal is why --quiet does not print the first result, or "" when
-// it does. good_match counts matched words, and a wrong first result matches
-// them too: `ppc-account pixel create` matched all of "add a new traffic
-// source". So --quiet also wants every word known and a clear lead, unless
-// the query is the task's own page or phrase.
+// quietRefusal is why --quiet does not print the first result, or "": a
+// wrong first result matches the words too, so good_match is not enough.
 func quietRefusal(a searchAnswer) string {
 	switch {
 	case len(a.Results) == 0:
@@ -418,8 +412,8 @@ var searchCmd = &cobra.Command{
 		"matches (5 by default), best first, each with why it matched, the share of your\n" +
 		"words it matched (coverage) and a command line to try. Plural forms, common\n" +
 		"synonyms (referrer/referer, offer/campaign, dead/broken, undo/revert, link/url,\n" +
-		"create/add/new/set up),\n" +
-		"inflected forms (imported, charged) and split words (real time, real-time) match.\n" +
+		"create/add/new/set up), inflected forms (imported, charged) and split words (real\n" +
+		"time, real-time) match.\n" +
 		"Misspellings are not corrected: a word no command mentions is listed above the\n" +
 		"results (unknown_terms in JSON); the commands lack it or call it something else.\n" +
 		"No server is contacted.\n\n" +

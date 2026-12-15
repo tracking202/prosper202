@@ -320,10 +320,8 @@ func TestSearchFindsTheEvalAsksCommand(t *testing.T) {
 	t.Logf("%d of %d asks find their command first", found, checked)
 }
 
-// An ask to add a thing names the thing, and the thing's name is its list
-// command's page: "add a new traffic source" found `ppc-account pixel
-// create` and "set up a new offer with a payout" `campaign list`, each as a
-// good match that --quiet printed.
+// An ask to add a thing names the thing, which is its list page's name: the
+// first two found `ppc-account pixel create` and `campaign list`, as good matches.
 func TestSearchFindsTheCreateCommandForANewThing(t *testing.T) {
 	setTestHome(t, t.TempDir())
 	for query, want := range map[string]string{

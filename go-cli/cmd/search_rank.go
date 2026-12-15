@@ -66,6 +66,16 @@ import (
 // fuzzy matching did that was worth keeping was grammar -- "imported" to
 // import, "charged" to charge -- and lemmaOf does that by rule, only for a
 // word the index does not know, only to a word it does.
+//
+// An ask to add or set up a thing found the thing's list page, or whichever
+// command said "add" most. With a task for each create command and "set up"
+// read as create, on 30 tasks an agent wrote and sealed before the change:
+// first for 17 (10 before), in the first three for 19 (14); on
+// TestSearchHeldOutTasks' 20, 11 and 15 (7 and 13); the eval asks, 84 of 101
+// before and after. --quiet's lead (quietLead): of the 23 eval asks with a
+// confident first result 3 were wrong, each with a lead under 1.04 or a word
+// no command has, and any lead from 1.15 to 1.4 prints the same 17, all
+// right. On the sealed 30 it printed 12, 9 right; 18 and 6 before.
 
 type searchFieldID int
 

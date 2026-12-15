@@ -77,7 +77,8 @@ flags accept, and the tasks it runs: the web UI page that does the same ("Spy",
 "Update CPC", "Analyze › IPs") and the words people use for it ("realtime traffic",
 "live clicks"). Plurals fold (`IPs` = `ip`), split words join (`real time` and
 `real-time` = `realtime`), synonyms such as referrer/referer, offer/campaign,
-dead/broken, undo/revert and link/url match, and "per"/"by" ask for a breakdown. A
+dead/broken, undo/revert, link/url and create/add/new/set up match, and "per"/"by"
+ask for a breakdown. A
 page or phrase counts in full only when the query names all of it. Each result says
 why it matched and, when a flag value or a task matched, gives the command line to
 try (`p202 search spy` offers `p202 click list --follow`); `--json` returns
@@ -96,8 +97,11 @@ field on its own, summed), and one that combines a word's evidence across a
 command's fields before saturating it (BM25F). Search lists candidates, best
 first (`--limit`, default 5); `good_match` is true when the first matched at least
 three quarters of the query's words, and a table says "No confident match" above
-the list when it did not. `--quiet` prints the first path alone, and only for a
-confident match; otherwise it exits 1 with the candidates in its hint. Search fails (exit 1, nothing
+the list when it did not. `--quiet` prints the first path alone, for a script to
+run, and asks more than `good_match` before it does: no word in `unknown_terms`,
+and a first result scoring at least 1.25 times the next command in one of the two
+rankings, unless the words are a page's or a task's own name. Otherwise it exits 1
+with the reason and, in its hint, the candidates. Without `--quiet`, search fails (exit 1, nothing
 on stdout) only when nothing matches, or when the query names, in full, a UI page
 no command does (Watch TV202, Hot Deals & Discounts, VIP Perks Profile, Help,
 Home, the 1-click upgrade); it then says where that is done instead.
