@@ -10,6 +10,7 @@ final class OfferPoolEngine
     /** A source-scoped preview returns the complete ranking for that business. */
     private const OVERVIEW_ROWS = 10;
     public const COMPARISON_EXCLUSIONS = 8;
+    public const TRANSITION_WINDOW_SECONDS = 365 * 86400;
     private const DEFAULT_OFFER = ['kind' => 'standard', 'requires' => [], 'excludes' => [], 'priority' => 0, 'margin' => 100];
 
     private array $pools;
@@ -137,6 +138,9 @@ final class OfferPoolEngine
     /**
      * Return independent decisions for the CRM. A sender must select exactly one context.
      * Cohort comparisons need only each source's winner, totals and sampled exclusions.
+     *
+     * @param (callable(list<int>, callable(array): void): void)|null $streamPaths
+     * @param (callable(string, int): array<int, int>)|null $impressions
      */
     public function rank(
         array $sources,
@@ -144,7 +148,9 @@ final class OfferPoolEngine
         array $sales,
         array $paths,
         int $now,
-        bool $comparison = false
+        bool $comparison = false,
+        ?callable $streamPaths = null,
+        ?callable $impressions = null
     ): array {
         $decisions = [];
         // A campaign order and its linked plan/product are alternative ways of proving ownership.
@@ -176,6 +182,10 @@ final class OfferPoolEngine
             $candidates = [];
             $shown = [];
             $units = [];
+            $strengths = [];
+            $supports = [];
+            $cutoff = $now - $pool['days'] * 86400;
+            $counts = !$pool['paused'] && $impressions !== null ? $impressions($source, $cutoff) : null;
             $transitions = array_filter(
                 $facts['paid'],
                 fn (int $id): bool => $this->member($source, $id),
@@ -188,9 +198,9 @@ final class OfferPoolEngine
                         continue;
                     }
                     $rule = $this->offers[$id] ?? self::DEFAULT_OFFER;
-                    $count = count(array_filter(
+                    $count = $counts !== null ? ($counts[$id] ?? 0) : count(array_filter(
                         $facts['shown'][$source][$id] ?? [],
-                        static fn ($time) => $time > $now - $pool['days'] * 86400
+                        static fn ($time) => $time > $cutoff
                     ));
                     $reason = $this->exclusion($id, $pool, $target, $rule, $owned, $blocked, $count);
                     if ($reason !== null) {
@@ -210,15 +220,36 @@ final class OfferPoolEngine
 
             // Apply the same scoring rule to every contender, including cross-sells.
             $comparable = count($units) === 1 && preg_match('/^[A-Z]{3}$/D', (string) array_key_first($units));
+            unset($counts);
+            if ($streamPaths !== null && $pool['mode'] !== 'manual' && $transitions && $candidates) {
+                $streamPaths(array_keys($transitions), static function (array $row) use (&$strengths, &$supports, $candidates, $now): void {
+                    $id = (int) $row['to_campaign_id'];
+                    if (isset($candidates[$id])) {
+                        $strength = $strengths[$id] ?? 0.0;
+                        $support = $supports[$id] ?? 0;
+                        self::addTransition($strength, $support, $row, $now);
+                        $strengths[$id] = $strength;
+                        $supports[$id] = $support;
+                    }
+                });
+            }
             foreach ($candidates as $id => $to) {
                 $campaign = $this->campaigns[$id];
                 $rule = $this->offers[$id] ?? self::DEFAULT_OFFER;
+                $strength = $strengths[$id] ?? 0.0;
+                $support = $supports[$id] ?? 0;
+                if ($pool['mode'] !== 'manual') {
+                    foreach (array_intersect_key($paths[$id] ?? [], $transitions) as $row) {
+                        self::addTransition($strength, $support, $row, $now);
+                    }
+                }
                 $why = $this->score(
                     $pool,
                     $rule,
                     $sales[$id] ?? [],
                     $facts['interest'][$id] ?? 0,
-                    array_intersect_key($paths[$id] ?? [], $transitions),
+                    $strength,
+                    $support,
                     $now,
                     $comparable
                 );
@@ -263,6 +294,16 @@ final class OfferPoolEngine
         }
 
         return $decisions;
+    }
+
+    private static function addTransition(float &$strength, int &$support, array $row, int $now): void
+    {
+        $age = max(0, $now - (int) $row['last_seen_at']);
+        if ($age <= self::TRANSITION_WINDOW_SECONDS) {
+            $buyers = (int) $row['transition_count'];
+            $strength += MysqlRecommendationRepository::wilsonLowerBound($buyers, (int) $row['from_customers']) * (0.5 ** ($age / 15552000));
+            $support += $buyers;
+        }
     }
 
     private static function compareOffers(array $a, array $b): int
@@ -325,7 +366,8 @@ final class OfferPoolEngine
         array $rule,
         array $sales,
         int $last,
-        array $paths,
+        float $strength,
+        int $support,
         int $now,
         bool $comparable
     ): ?array {
@@ -340,18 +382,6 @@ final class OfferPoolEngine
         $profit = $buyers && $comparable
             ? max(0, (float) $sales['net']) / max(1, (int) $sales['orders']) * $rule['margin'] / 100 : null;
         $evidence = [];
-        $strength = 0.0;
-        $support = 0;
-        foreach ($paths as $row) {
-            $age = max(0, $now - (int) $row['last_seen_at']);
-            if ($age > 365 * 86400) {
-                continue;
-            }
-            $n = (int) $row['from_customers'];
-            $k = (int) $row['transition_count'];
-            $strength += MysqlRecommendationRepository::wilsonLowerBound($k, $n) * (0.5 ** ($age / 15552000));
-            $support += $k;
-        }
         if (!$buyers && !$strength && !$last && !$priority) {
             return null;
         }

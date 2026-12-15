@@ -2508,7 +2508,7 @@ CHILD;
     }
 
     /** A paid account with no campaign attribution and a second, unrelated business. */
-    private function offerPoolFixture(): array
+    private function offerPoolFixture(bool $subscriber = true): array
     {
         $cid = (new MysqlCustomerRepository(self::$conn))->resolveOrCreateByAlias(1, 'custom', 'pool-test', [], null, time());
         foreach ([7 => 'Starter', 8 => 'Team', 9 => 'Visit', 10 => 'Addon', 11 => 'Extra'] as $id => $name) {
@@ -2516,8 +2516,10 @@ CHILD;
             self::$db->query("INSERT INTO 202_aff_campaigns SET aff_campaign_id=$id, user_id=1,
                 aff_campaign_name='$name', aff_campaign_url='https://$domain.example/$id'");
         }
-        self::$db->query("INSERT INTO 202_subscriptions SET customer_id=$cid, user_id=1,
-            external_sub_id='sub-test', plan_name='Unlimited', status='active', mrr=0");
+        if ($subscriber) {
+            self::$db->query("INSERT INTO 202_subscriptions SET customer_id=$cid, user_id=1,
+                external_sub_id='sub-test', plan_name='Unlimited', status='active', mrr=0");
+        }
         self::$db->query("INSERT INTO 202_products SET product_id=21, user_id=1, external_product_id='addon', sku='X1'");
         $policy = [
             'pools' => [
@@ -2603,7 +2605,7 @@ CHILD;
 
         // Populate a full qualifying catalog without retaining the seed rows in PHP.
         self::$db->query('CREATE TEMPORARY TABLE cohort_campaigns (id INT NOT NULL PRIMARY KEY)');
-        for ($first = 10001; $first <= 60000; $first += 1000) {
+        for ($first = 10001; $first <= 70000; $first += 1000) {
             $values = array_map(static fn (int $id): string => "($id)", range($first, $first + 999));
             self::$db->query('INSERT INTO cohort_campaigns (id) VALUES ' . implode(',', $values));
         }
@@ -2644,10 +2646,23 @@ CHILD;
         self::assertSame(3, $api->offerPools()['data']['policy']['pools'][0]['limit']);
 
         self::$db->query("UPDATE 202_aff_campaigns
-            SET aff_campaign_name=RPAD(aff_campaign_name, 50, 'x'), aff_campaign_url=RPAD(aff_campaign_url, 235, 'x')");
+            SET aff_campaign_name=RPAD(aff_campaign_name, 50, 'x'), aff_campaign_url=RPAD(aff_campaign_url, 229, 'x')");
+        self::$db->query("UPDATE 202_aff_campaigns SET aff_campaign_url=CONCAT(aff_campaign_url,'x')
+            WHERE aff_campaign_id <= 47216");
         $wide = $api->compareOfferPools($request)['data'];
         unset($wide['as_of'], $page['as_of']);
         self::assertSame($page, $wide);
+
+        self::$db->query("INSERT INTO 202_offer_transitions
+            (user_id, from_campaign_id, to_campaign_id, transition_count, from_customers, last_seen_at)
+            SELECT 1, 10002, aff_campaign_id, 1, 50000, $now FROM 202_aff_campaigns WHERE aff_campaign_id <> 10002");
+        $dense = $api->compareOfferPools(['after' => 10001, 'limit' => 1] + $request)['data'];
+        self::assertSame(10002, $dense['next_after']);
+        foreach (['before', 'after'] as $side) {
+            self::assertSame(10001, $dense['customers'][0][$side]['campaign_id']);
+            self::assertSame(1, $dense['customers'][0][$side]['evidence']['follow_on']);
+            self::assertSame(1, $dense['customers'][0][$side]['excluded_count']);
+        }
 
         self::$db->query("UPDATE 202_aff_campaigns SET aff_campaign_url=RPAD(aff_campaign_url, 350, 'x')");
         try {
@@ -2661,7 +2676,7 @@ CHILD;
         self::$db->query("INSERT INTO 202_aff_campaigns
             (aff_campaign_id, user_id, aff_campaign_name, aff_campaign_url)
             SELECT aff_campaign_id+100000, user_id, aff_campaign_name, aff_campaign_url
-            FROM 202_aff_campaigns ORDER BY aff_campaign_id LIMIT 10001");
+            FROM 202_aff_campaigns ORDER BY aff_campaign_id LIMIT 1");
         try {
             $api->compareOfferPools(['revision' => 1, 'limit' => 2]);
             self::fail('The full cohort must be refused when its campaign count exceeds the comparison budget.');
@@ -2671,6 +2686,109 @@ CHILD;
         self::assertSame(1, (int) $this->scalar('SELECT revision FROM 202_offer_pools WHERE user_id=1'));
         self::assertSame(0, (int) $this->scalar('SELECT COUNT(*) FROM 202_offer_exposures'));
         self::assertSame(0, (int) $this->scalar('SELECT COUNT(*) FROM 202_offer_recommendations'));
+    }
+
+    /**
+     * @runInSeparateProcess
+     * @preserveGlobalState disabled
+     */
+    public function testOfferPoolCohortKeepsDenseSmallCatalogEvidenceUnderWebWorkerMemoryLimit(): void
+    {
+        ini_set('memory_limit', '128M');
+        $now = time();
+        $api = new \Api\V3\Controllers\LtvController(self::$db, 1);
+        $customer = (new MysqlCustomerRepository(self::$conn))->resolveOrCreateByAlias(1, 'custom', 'bookstore', [], null, $now);
+        self::$db->query('CREATE TEMPORARY TABLE cohort_books (id INT NOT NULL PRIMARY KEY)');
+        $values = array_map(static fn (int $id): string => "($id)", range(10001, 10821));
+        self::$db->query('INSERT INTO cohort_books (id) VALUES ' . implode(',', $values));
+        self::$db->query("INSERT INTO 202_aff_campaigns (aff_campaign_id, user_id, aff_campaign_name, aff_campaign_url)
+            SELECT id, 1, CONCAT('Book ', id), CONCAT('https://books.example/', id) FROM cohort_books");
+        self::$db->query("INSERT INTO 202_conversion_logs
+            (conv_id, click_id, campaign_id, user_id, click_payout, click_time, conv_time,
+             time_difference, pixel_type, user_agent, customer_id, source, dedupe_key, currency)
+            SELECT id, id, id, 1, 20, $now, $now, '', 3, '', $customer, 'postback', 'purchase', 'USD'
+            FROM cohort_books WHERE id < 10821");
+        self::$db->query("INSERT INTO 202_revenue_events
+            (user_id, customer_id, event_type, amount, currency, occurred_at, source, conv_id, click_id, created_at)
+            SELECT 1, $customer, 'purchase', 20, 'USD', $now, 'conversion', id, id, $now
+            FROM cohort_books WHERE id < 10821");
+        // A separate temporary copy keeps this cross join compatible with MySQL 8.
+        self::$db->query('CREATE TEMPORARY TABLE cohort_book_destinations AS SELECT id FROM cohort_books');
+        self::$db->query("INSERT INTO 202_offer_transitions
+            (user_id, from_campaign_id, to_campaign_id, transition_count, from_customers, last_seen_at)
+            SELECT 1, a.id, b.id, 1, 50000, $now
+            FROM cohort_books a JOIN cohort_book_destinations b ON a.id < b.id");
+        self::$db->query('DROP TEMPORARY TABLE cohort_book_destinations, cohort_books');
+
+        $policy = ['pools' => [
+            ['id' => 'books', 'name' => 'Books', 'domains' => ['books.example']],
+            ['id' => 'one-book', 'name' => 'One book', 'campaigns' => [10002]],
+        ], 'offers' => []];
+        $api->saveOfferPools(['revision' => 0, 'policy' => $policy]);
+        self::assertNull($api->customerNextOffer($customer)['data']);
+        array_pop($policy['pools']);
+        $page = $api->compareOfferPools(['policy' => $policy, 'revision' => 1, 'limit' => 1])['data'];
+        self::assertSame(1, $page['count']);
+        self::assertSame(1, $page['changed']);
+        $row = $page['customers'][0];
+        self::assertSame($customer, $row['customer_id']);
+        self::assertSame(2, $row['before']['evidence']['matching_pools']);
+        self::assertNull($row['before']['campaign_id']);
+        self::assertSame(821, $row['before']['excluded_count']);
+        self::assertSame(10821, $row['after']['campaign_id']);
+        self::assertSame(820, $row['after']['evidence']['follow_on']);
+        self::assertSame(820, $row['after']['excluded_count']);
+        foreach (['before', 'after'] as $side) {
+            self::assertSame(range(10001, 10008), array_column($row[$side]['excluded'], 'campaign_id'));
+        }
+        self::assertSame(0, (int) $this->scalar('SELECT COUNT(*) FROM 202_offer_exposures'));
+        self::assertSame(0, (int) $this->scalar('SELECT COUNT(*) FROM 202_offer_recommendations'));
+    }
+
+    public function testOfferPoolCohortDeclinesAnOversizedCustomerHistoryWithACursorHint(): void
+    {
+        $now = time();
+        $customers = new MysqlCustomerRepository(self::$conn);
+        $large = $customers->resolveOrCreateByAlias(1, 'custom', 'large-history', [], null, $now);
+        $next = $customers->resolveOrCreateByAlias(1, 'custom', 'next-customer', [], null, $now);
+        $api = new \Api\V3\Controllers\LtvController(self::$db, 1);
+        for ($first = 1; $first <= 12000; $first += 1000) {
+            $values = array_map(
+                static fn (int $id): string => "(1,$large,'large-$id','Plan $id','trialing')",
+                range($first, $first + 999)
+            );
+            self::$db->query('INSERT INTO 202_subscriptions (user_id, customer_id, external_sub_id, plan_name, status)
+                VALUES ' . implode(',', $values));
+        }
+        $atLimit = $api->compareOfferPools(['limit' => 1])['data']['customers'][0];
+        self::assertSame(12000, $atLimit['before']['evidence']['owned_signals']);
+        self::$db->query("INSERT INTO 202_subscriptions SET user_id=1, customer_id=$large, external_sub_id='large-12001',
+            plan_name='Plan 12001', status='trialing'");
+        try {
+            $api->compareOfferPools(['limit' => 1]);
+            self::fail('A truncation would silently remove customer evidence.');
+        } catch (\Api\V3\Exception\ValidationException $e) {
+            self::assertStringContainsString("after=$large", $e->getFieldErrors()['after']);
+        }
+        $page = $api->compareOfferPools(['after' => $large, 'revision' => 0, 'limit' => 1])['data'];
+        self::assertSame([$next], array_column($page['customers'], 'customer_id'));
+    }
+
+    public function testOfferPoolCohortCountsOnlyDeliveriesInEachSourcesRollingWindow(): void
+    {
+        [$api, $customer, $policy] = $this->offerPoolFixture();
+        $now = time();
+        $past = $now - 8 * 86400;
+        self::$db->query("INSERT INTO 202_offer_exposures (user_id,customer_id,pool,campaign_id,shown_at) VALUES
+            (1,$customer,'studio',8,$now),(1,$customer,'studio',8,$past),(1,$customer,'shop',8,$now)");
+        $api->saveOfferPools(['revision' => 0, 'policy' => $policy]);
+        $policy['pools'][0]['limit'] = 2;
+        $row = $api->compareOfferPools(['policy' => $policy])['data']['customers'][0];
+        $reasons = array_column($row['before']['excluded'], 'reason', 'campaign_id');
+        self::assertSame('Frequency limit reached (1 deliveries)', $reasons[8]);
+        self::assertSame(8, $row['after']['campaign_id']);
+        self::assertSame(1, $row['after']['evidence']['impressions']);
+        self::assertSame(3, (int) $this->scalar('SELECT COUNT(*) FROM 202_offer_exposures'));
     }
 
     public function testOfferPoolCohortKeepsOneSnapshotOnReadCommittedConnections(): void
@@ -3063,7 +3181,7 @@ CHILD;
     /** @dataProvider legacyRevenueImportOrders */
     public function testLateRevenueImportDoesNotRestoreAnExpiredNonLead(bool $importFirst): void
     {
-        [$api, $customer, $policy] = $this->offerPoolFixture();
+        [$api, $customer, $policy] = $this->offerPoolFixture(subscriber: false);
         $customers = new MysqlCustomerRepository(self::$conn);
         $control = $customers->resolveOrCreateByAlias(1, 'custom', 'historic-buyer', [], null, time());
         $now = time();
@@ -3120,7 +3238,7 @@ CHILD;
 
         $policy['pools'][0]['mode'] = 'manual';
         $policy['offers'] = [
-            $policy['offers'][1],
+            ['campaign' => 8, 'priority' => 50],
             ['campaign' => 11, 'kind' => 'upgrade', 'requires' => ['campaign:8'], 'priority' => 10],
         ];
         $preview = static fn (int $buyer): array => $api->previewOfferPools([

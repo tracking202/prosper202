@@ -158,16 +158,29 @@ final class MysqlOfferPoolRepository
         ?string $source,
         ?array $stats = null,
         bool $single = false,
-        bool $comparison = false
+        ?int $comparisonCustomer = null
     ): array {
         $sources = $engine->sources($facts, $source);
         if (!$sources || ($single && count($sources) !== 1)) {
             return [];
         }
+        if ($comparisonCustomer !== null) {
+            return $engine->rank(
+                $sources,
+                $facts,
+                $stats ?? [],
+                [],
+                $now,
+                comparison: true,
+                streamPaths: fn (array $origins, callable $accept) => $this->streamComparisonPaths($userId, $origins, $now, $accept),
+                impressions: fn (string $pool, int $cutoff): array =>
+                    $this->comparisonImpressions($userId, $comparisonCustomer, $pool, $cutoff)
+            );
+        }
         $pools = array_column($policy['pools'], null, 'id');
         $automatic = array_filter($sources, static fn ($key) => $pools[$key]['mode'] !== 'manual');
         if (!$automatic) {
-            return $engine->rank($sources, $facts, [], [], $now, $comparison);
+            return $engine->rank($sources, $facts, [], [], $now);
         }
         $stats ??= $this->sales($userId, $now, $policy['offers']);
         $paths = [];
@@ -186,7 +199,43 @@ final class MysqlOfferPoolRepository
             }
         }
 
-        return $engine->rank($sources, $facts, $stats, $paths, $now, $comparison);
+        return $engine->rank($sources, $facts, $stats, $paths, $now);
+    }
+
+    /** Stream only this pool's paid origins, leaving eligible-destination aggregation to the scorer. */
+    private function streamComparisonPaths(int $userId, array $origins, int $now, callable $accept): void
+    {
+        $placeholders = implode(',', array_fill(0, count($origins), '?'));
+        $stmt = $this->conn->prepareWrite(
+            "SELECT t.to_campaign_id, t.transition_count, t.from_customers, t.last_seen_at
+             FROM 202_offer_transitions t
+             JOIN 202_aff_campaigns ac ON ac.user_id = t.user_id AND ac.aff_campaign_id = t.to_campaign_id
+                 AND ac.aff_campaign_deleted = 0
+             WHERE t.user_id = ? AND t.last_seen_at >= ? AND t.from_campaign_id IN ($placeholders)"
+        );
+        $this->conn->bind($stmt, 'ii' . str_repeat('i', count($origins)), [
+            $userId, $now - OfferPoolEngine::TRANSITION_WINDOW_SECONDS, ...$origins,
+        ]);
+        $this->conn->eachRow($stmt, $accept);
+    }
+
+    /** Count one source's rolling deliveries without retaining individual exposure rows. */
+    private function comparisonImpressions(int $userId, int $customerId, string $pool, int $cutoff): array
+    {
+        $stmt = $this->conn->prepareWrite(
+            'SELECT e.campaign_id, COUNT(*) AS impressions FROM 202_offer_exposures e
+             JOIN 202_aff_campaigns ac ON ac.user_id = e.user_id AND ac.aff_campaign_id = e.campaign_id
+                 AND ac.aff_campaign_deleted = 0
+             WHERE e.user_id = ? AND e.customer_id = ? AND e.pool = BINARY ? AND e.shown_at > ?
+             GROUP BY e.campaign_id'
+        );
+        $this->conn->bind($stmt, 'iisi', [$userId, $customerId, $pool, $cutoff]);
+        $counts = [];
+        $this->conn->eachRow($stmt, static function (array $row) use (&$counts): void {
+            $counts[(int) $row['campaign_id']] = (int) $row['impressions'];
+        });
+
+        return $counts;
     }
 
     public function compare(
@@ -304,15 +353,16 @@ final class MysqlOfferPoolRepository
         foreach ($customers as $customer) {
             unset($facts);
             $id = (int) $customer['customer_id'];
-            $facts = $this->history($userId, $id, (int) $customer['first_click_id'], $now);
+            $historyBudget = new OfferCohortHistory($id);
+            $facts = $this->history($userId, $id, (int) $customer['first_click_id'], $now, $historyBudget);
             if ($engine !== null) {
                 $rows[$id] = self::explain(
-                    $this->rank($userId, $policy, $engine, $facts, $now, null, $stats, comparison: true),
+                    $this->rank($userId, $policy, $engine, $facts, $now, null, $stats, comparisonCustomer: $id),
                     $facts
                 );
                 continue;
             }
-            $offer = $legacy?->nextOffer($userId, $id, $now);
+            $offer = $legacy?->legacyCohortOffer($userId, $id, $now, $historyBudget);
             $rows[$id] = self::explain([], $facts, $offer);
             if ($offer === null && $legacy?->unmappedSubscriber($userId, $id)) {
                 $rows[$id]['reason'] = 'Subscription has no configured offer mapping';
@@ -399,9 +449,12 @@ final class MysqlOfferPoolRepository
     }
 
     /** Signals are keyed by their namespace. Repeated charges never vote more than once for ownership. */
-    private function history(int $userId, int $customerId, int $first, int $now): array
+    private function history(int $userId, int $customerId, int $first, int $now, ?OfferCohortHistory $budget = null): array
     {
         $facts = ['owned' => [], 'blocked' => [], 'paid' => [], 'interest' => [], 'shown' => []];
+        $read = $budget === null
+            ? $this->rows(...)
+            : fn (string $sql, int ...$ids): array => $budget->rows($this->conn, $sql, str_repeat('i', count($ids)), $ids);
         $counted = '(' . OfferSaleSql::original() . ' OR (cl.reverses_conv_id IS NOT NULL AND cl.superseded_by IS NULL AND '
             . LedgerReportSql::countedPredicate('cl') . '))';
         // A reversal without item detail settles the original sale as a whole.
@@ -411,7 +464,7 @@ final class MysqlOfferPoolRepository
         $buyer = self::BUYER;
         // Start both branches from one customer's indexed events. The second
         // finds credits whose own customer reference differs from the sale's.
-        $orders = $this->rows(
+        $orders = $read(
             "SELECT DISTINCT " . self::CAMPAIGN . " AS campaign_id, li.product_id, BINARY COALESCE(NULLIF(li.sku, ''), p.sku) AS sku,
                     (re.conv_id IS NOT NULL AND re.amount > 0 AND re.amount <= COALESCE((
                     SELECT SUM(ABS(credit.amount))
@@ -481,6 +534,7 @@ final class MysqlOfferPoolRepository
                 }
             }
         }
+        unset($orders);
         // Suppress a returned item as a new pitch, but respect another live purchase.
         $facts['blocked'] += array_diff_key($returned, $facts['owned']);
         foreach (array_keys($facts['paid']) as $campaign) {
@@ -491,7 +545,7 @@ final class MysqlOfferPoolRepository
         $inactive = [];
         $active = [];
         foreach (
-            $this->rows(
+            $read(
                 "SELECT plan_name, status FROM 202_subscriptions
              WHERE user_id = ? AND customer_id = ? AND plan_name IS NOT NULL AND plan_name <> ''
              ORDER BY updated_at ASC, subscription_id ASC",
@@ -513,7 +567,7 @@ final class MysqlOfferPoolRepository
         $facts['blocked'] += array_diff_key($inactive, $active);
         $latest = LatestVisit::isLatest('ck');
         foreach (
-            $this->rows(
+            $read(
                 "SELECT ck.aff_campaign_id AS id, MAX(ck.click_time) AS last_at
              FROM (SELECT click_id FROM 202_clicks_tracking WHERE customer_id = ? UNION SELECT ?) visits
              JOIN 202_clicks ck ON ck.click_id = visits.click_id AND ck.user_id = ?
@@ -527,6 +581,9 @@ final class MysqlOfferPoolRepository
             ) as $row
         ) {
             $facts['interest'][(int) $row['id']] = (int) $row['last_at'];
+        }
+        if ($budget !== null) {
+            return $facts;
         }
         foreach (
             $this->rows(
