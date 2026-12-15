@@ -526,6 +526,69 @@ final class OpenAiStrategyIntegrationTest extends TestCase
             array_map(static fn (array $body): string => $body['events'][0]['type'], $this->bodies));
     }
 
+    public function testSamePixelResendRechecksTheWithheldSale(): void
+    {
+        $store = $this->store();
+        $dest = $this->destination($store, [
+            'enabled' => true, 'hold_days' => 0, 'min_value' => '50.00', 'others' => 'withhold',
+        ]);
+        $this->sale(100, 'RECHECK-HELD', '40.00', null);
+        $queue = $this->queue($store);
+        $now = time() + 60;
+        self::assertSame(1, $queue->sendDue(20, 5, $now)['withheld']);
+        $id = (int) self::$db->query("SELECT delivery_id FROM 202_destination_deliveries WHERE destination_id=$dest")->fetch_row()[0];
+        self::assertSame(1, $queue->resend(1, $dest, $id, 'withheld', $now + 1)['queued']);
+        self::assertSame(1, $queue->sendDue(20, 5, $now + 2)['withheld']);
+        self::assertStringStartsWith(DestinationQueue::STRATEGY_HELD, self::deliveries($dest)[0]['last_error']);
+        self::assertSame([], $this->bodies);
+    }
+
+    public function testBulkResendRequalifiesAFailedGoalAfterAPartialRefund(): void
+    {
+        $store = $this->store();
+        $dest = $this->destination($store, [
+            'enabled' => true, 'hold_days' => 0, 'min_value' => '50.00', 'others' => 'custom',
+        ]);
+        $this->sale(100, 'RECHECK-FAILED', '60.00', null);
+        $this->responseStatuses = [400, 200];
+        $queue = $this->queue($store);
+        $now = time() + 60;
+        self::assertSame(1, $queue->sendDue(20, 5, $now)['failed']);
+        self::assertSame('order_created', $this->bodies[0]['events'][0]['type']);
+        (new MysqlConversionRepository(new Connection(self::$db)))->record(1, [
+            'click_id' => 100, 'payout' => '-20.00', 'transaction_id' => 'RECHECK-FAILED', 'source' => 'api',
+        ], MatchMethod::CLICK_ID);
+        self::assertSame(1, $queue->resend(1, $dest, null, 'failed', $now + 1)['queued']);
+        self::assertSame(1, $queue->sendDue(20, 5, $now + 2)['sent']);
+        self::assertCount(2, $this->bodies);
+        $event = $this->bodies[1]['events'][0];
+        self::assertSame('custom', $event['type']);
+        self::assertSame('p202_sale', $event['custom_event_name']);
+        self::assertSame(4000, $event['data']['amount']);
+    }
+
+    public function testSharedPixelCannotUseASiblingsConsentForEuropeanVisitors(): void
+    {
+        $store = $this->store();
+        $first = $this->destination($store, null);
+        $second = $this->destination($store, ['enabled' => true, 'hold_days' => 0]);
+        $settings = $store->get(1, $second)['settings'];
+        $settings['consent'] = ['ad_user_data' => 'granted', 'ad_personalization' => 'granted'];
+        try {
+            $store->update(1, $second, ['settings' => $settings], time());
+            self::fail('ChatGPT Ads does not support per-destination consent signals.');
+        } catch (DestinationInputException $e) {
+            self::assertStringContainsString('consent', $e->getMessage());
+        }
+        $this->sale(100, 'SHARED-EEA', '40.00', null);
+        $queue = new DestinationQueue(new Connection(self::$db), $store, static fn (string $ip): bool => true);
+        self::assertSame(2, $queue->sendDue(20, 5, time() + 60)['withheld']);
+        foreach ([$first, $second] as $dest) {
+            self::assertStringContainsString('no field', self::deliveries($dest)[0]['last_error']);
+        }
+        self::assertSame([], $this->bodies);
+    }
+
     public static function siblingResendOrders(): array
     {
         return ['resend first' => [false], 'original sibling first' => [true]];
