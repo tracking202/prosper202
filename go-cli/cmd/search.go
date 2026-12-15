@@ -315,7 +315,10 @@ func leadOver(ranked []rankedCommand, key string) float64 {
 			next = r.score
 		}
 	}
-	if next == 0 {
+	switch {
+	case own == 0:
+		return 0
+	case next == 0:
 		return math.Inf(1)
 	}
 	return own / next
