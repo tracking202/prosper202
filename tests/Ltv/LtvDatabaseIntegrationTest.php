@@ -2635,6 +2635,18 @@ CHILD;
         $scoped = $api->previewOfferPools(['customer_id' => $cid, 'pool' => 'brand1'])['data']['decisions'][0];
         self::assertSame($first['offer'], $scoped['offer']);
         self::assertCount(1499, $scoped['alternatives']);
+        // Only the visited campaign has evidence in automatic mode. The cohort
+        // must count every exclusion even though it returns just eight examples.
+        foreach ($policy['pools'] as $index => $pool) {
+            $policy['pools'][$index]['mode'] = 'automatic';
+        }
+        $comparison = $api->compareOfferPools(['policy' => $policy, 'limit' => 1])['data']['customers'][0];
+        self::assertSame($cid, $comparison['customer_id']);
+        self::assertNull($comparison['after']['campaign_id']);
+        self::assertSame(80, $comparison['after']['evidence']['matching_pools']);
+        self::assertSame(80 * 1499, $comparison['after']['excluded_count']);
+        self::assertCount(8, $comparison['after']['excluded']);
+        self::assertSame(0, $comparison['before']['excluded_count']);
         self::assertSame(0, (int) $this->scalar('SELECT COUNT(*) FROM 202_offer_exposures'));
     }
 

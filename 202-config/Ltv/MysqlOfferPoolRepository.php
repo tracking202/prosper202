@@ -139,7 +139,7 @@ final class MysqlOfferPoolRepository
                 unset($facts['shown'][$source][$id][$index]);
             }
         }
-        return $this->rank($userId, $policy, $engine, $facts, $now, $source);
+        return $this->rank($userId, $policy, $engine, $facts, $now, $source, single: $single);
     }
 
     /** Use identical ownership and scoring on both sides of a comparison and on delivery. */
@@ -150,7 +150,8 @@ final class MysqlOfferPoolRepository
         array $facts,
         int $now,
         ?string $source,
-        ?array $stats = null
+        ?array $stats = null,
+        bool $single = false
     ): array {
         $sources = $engine->sources($facts, $source);
         if (!$sources || ($single && count($sources) !== 1)) {
@@ -250,15 +251,15 @@ final class MysqlOfferPoolRepository
         $choice = count($decisions) === 1 ? reset($decisions) : null;
         $offer = $choice['offer'] ?? $legacy;
         $why = $offer['why'] ?? [];
-        $reasons = [];
+        $excludedCount = 0;
         $sample = [];
         foreach ($decisions as $decision) {
+            $excludedCount += $decision['excluded_total'];
             foreach ($decision['excluded'] as $excluded) {
-                $reason = $excluded['reason'];
-                $reasons[$reason] = ($reasons[$reason] ?? 0) + 1;
-                if (count($sample) < 8) {
-                    $sample[] = ['pool' => $decision['pool'], 'campaign_id' => $excluded['campaign_id'], 'reason' => $reason];
+                if (count($sample) >= 8) {
+                    break;
                 }
+                $sample[] = ['pool' => $decision['pool'], 'campaign_id' => $excluded['campaign_id'], 'reason' => $excluded['reason']];
             }
         }
         $reason = $why['reason'] ?? $why['basis'] ?? match (count($decisions)) {
@@ -277,7 +278,7 @@ final class MysqlOfferPoolRepository
                 'follow_on' => $why['follow_on'] ?? null, 'paid_rows' => $why['paid_rows'] ?? null,
                 'impressions' => $why['shown'] ?? null,
             ],
-            'excluded_count' => array_sum($reasons), 'excluded' => $sample,
+            'excluded_count' => $excludedCount, 'excluded' => $sample,
         ];
     }
 
