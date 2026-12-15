@@ -137,6 +137,66 @@ final class GoogleAdsIntegrationTest extends TestCase
         return $out;
     }
 
+    public function testCustomerErasureDuringGoogleAuthorizationRebuildsTheUpload(): void
+    {
+        $id = $this->destination(['send_user_data' => true]);
+        $this->store()->authorise(1, $id, self::REFRESH, time());
+        $this->adsClick(71302, time() - 7 * 3600);
+        $conv = $this->record(71302, 'CONTACT-PREFLIGHT');
+        self::fixture("INSERT INTO 202_customers SET customer_id=9, user_id=1, primary_ref='contact',
+            email='buyer@example.com', phone='+15551234567', first_seen_time=1, last_activity_time=1, created_at=1, updated_at=1");
+        self::fixture("UPDATE 202_conversion_logs SET customer_id=9 WHERE conv_id=$conv");
+        $this->beforeOAuth = static function (): void {
+            self::fixture('UPDATE 202_customers SET email=NULL, phone=NULL WHERE customer_id=9 AND user_id=1');
+        };
+        $now = time() + 5;
+        $this->worker()->sendDue(10, 5, $now);
+        self::assertNull($this->beforeOAuth);
+        self::assertSame([], $this->uploads());
+        self::assertSame('pending', self::deliveries($id)[0]['status']);
+        self::assertSame(1, $this->worker()->sendDue(10, 5, $now + 60)['sent']);
+        $sent = $this->uploads();
+        self::assertCount(1, $sent);
+        self::assertArrayNotHasKey('userIdentifiers', $sent[0]);
+        self::assertSame('Cj0KCQ-test', $sent[0]['gclid']);
+    }
+
+    public static function googleRefundAmounts(): iterable
+    {
+        yield 'smallest positive balance' => ['19.900', '-19.899', 0.001];
+        yield 'three decimal refund' => ['19.900', '-1.005', 18.895];
+        yield 'three decimal purchase' => ['19.901', '-1.005', 18.896];
+        yield 'rounds to terminal zero' => ['19.900', '-19.8999', null];
+    }
+
+    /** @dataProvider googleRefundAmounts */
+    public function testGoogleUsesCurrencyPrecisionBeforeCheckingZero(string $sale, string $refund, ?float $expected): void
+    {
+        self::fixture("UPDATE 202_users_pref SET user_account_currency='KWD' WHERE user_id=1");
+        $id = $this->destination();
+        $this->store()->authorise(1, $id, self::REFRESH, time());
+        $this->adsClick(71303, time() - 7 * 3600);
+        $repo = new MysqlConversionRepository(new Connection(self::$db));
+        $order = ['click_id' => 71303, 'transaction_id' => 'PRECISION', 'source' => 'shopify', 'currency' => 'KWD'];
+        $repo->record(1, $order + ['payout' => $sale], MatchMethod::CLICK_ID);
+        $now = time() + 5;
+        self::assertSame(1, $this->worker()->sendDue(10, 5, $now)['sent']);
+        self::assertSame((float) $sale, $this->uploads()[0]['conversionValue']);
+        $repo->record(1, $order + [
+            'reversal' => true, 'reverses_partially' => true, 'reversal_ref' => 'part', 'payout' => $refund,
+        ], MatchMethod::CLICK_ID);
+        $outcome = $this->worker()->sendDue(10, 5, $now + GoogleAdsDestination::ADJUSTMENT_HOLD + 60);
+        $sent = $this->adjustments();
+        if ($expected === null) {
+            self::assertSame([], $sent);
+            self::assertSame(1, $outcome['withheld']);
+            return;
+        }
+        self::assertSame(1, $outcome['sent']);
+        self::assertCount(1, $sent);
+        self::assertSame(['adjustedValue' => $expected, 'currencyCode' => 'KWD'], $sent[0]['restatementValue']);
+    }
+
     public function testPrivacyChangeDuringGoogleAuthorizationPreventsClickUpload(): void
     {
         $id = $this->destination();

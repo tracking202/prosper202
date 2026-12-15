@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Prosper202\Destinations;
 
 use Prosper202\Attribution\WebhookSender;
-use Prosper202\Conversion\Ledger\Amount;
 use Prosper202\Http\PostedId;
 
 /**
@@ -389,10 +388,10 @@ final class GoogleAdsDestination implements CorrectingDestination, AuthorisedDes
         }
         // Google treats a zero restatement as terminal. Keep counted zero
         // available for a later correction and surface the difference locally.
-        if ($correction->value !== null && Amount::toUnits($correction->value) === 0) {
+        $adjustment = self::adjustment($settings, $correction, $now);
+        if (($adjustment['restatementValue']['adjustedValue'] ?? null) === 0.0) {
             return new SendResult(false, false, null, 'withheld: the conversion still counts at zero; reconcile its value in Google Ads because a zero restatement prevents later adjustments', withheld: true);
         }
-        $adjustment = self::adjustment($settings, $correction, $now);
         $summary = self::adjustmentSummary($adjustment);
         $retract = $adjustment['adjustmentType'] === 'RETRACTION';
         if (self::clickType($correction->click) === 'wbraid') {
@@ -511,6 +510,12 @@ final class GoogleAdsDestination implements CorrectingDestination, AuthorisedDes
         return new SendResult(false, false, $status, 'Google Ads refused it: ' . $text);
     }
 
+    /** The exact currency rounding used for both Google uploads and restatements. */
+    public static function wireValue(string $value, string $currency): float
+    {
+        return MinorUnits::of($value, $currency) / (10 ** MinorUnits::exponent($currency));
+    }
+
     /**
      * The ConversionAdjustment: by order id alone, never with a click and
      * time (Google refuses both together).
@@ -528,7 +533,7 @@ final class GoogleAdsDestination implements CorrectingDestination, AuthorisedDes
             'adjustmentDateTime' => self::dateTime($now, $correction->zone),
         ];
         if (!$retract) {
-            $adjustment['restatementValue'] = ['adjustedValue' => round((float) $correction->value, 2), 'currencyCode' => $correction->currency];
+            $adjustment['restatementValue'] = ['adjustedValue' => self::wireValue((string) $correction->value, $correction->currency), 'currencyCode' => $correction->currency];
         }
 
         return $adjustment;
@@ -609,7 +614,7 @@ final class GoogleAdsDestination implements CorrectingDestination, AuthorisedDes
         $conversion += [
             'conversionAction' => self::actionResource($settings, $facts->campaignId),
             'conversionDateTime' => self::dateTime($testTime ?? $facts->convTime, $facts->zone),
-            'conversionValue' => round((float) $facts->value, 2),
+            'conversionValue' => self::wireValue($facts->value, $facts->currency),
             'currencyCode' => $facts->currency,
             'orderId' => $facts->transactionId,
         ];

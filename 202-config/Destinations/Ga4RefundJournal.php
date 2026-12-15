@@ -42,10 +42,18 @@ final class Ga4RefundJournal
     public function initialize(): void
     {
         $dir = $this->directory();
-        $files = scandir($dir);
-        if ($files !== ['.', '..']) {
-            throw new \RuntimeException('Provision only an unused GA4 refund directory');
+        $proofs = dirname($dir) . '/ga4-refund-proofs';
+        if ((!is_dir($proofs) && !mkdir($proofs, 0700))
+            || scandir($dir) !== ['.', '..'] || scandir($proofs) !== ['.', '..']) {
+            throw new \RuntimeException('Provision only unused GA4 refund directories');
         }
+        $this->initializeDirectory($proofs);
+        $this->initializeDirectory($dir);
+        self::syncDirectory(dirname($dir));
+    }
+
+    private function initializeDirectory(string $dir): void
+    {
         $file = fopen($dir . '/installation', 'xb');
         if (!$file) {
             throw new \RuntimeException('Cannot initialize GA4 refund directory');
@@ -56,6 +64,22 @@ final class Ga4RefundJournal
             }
         } finally {
             fclose($file);
+        }
+        self::syncDirectory($dir);
+    }
+
+    private static function syncDirectory(string $dir): void
+    {
+        $handle = fopen($dir, 'r');
+        if (!$handle) {
+            throw new \RuntimeException('Cannot open GA4 journal directory');
+        }
+        try {
+            if (!fsync($handle)) {
+                throw new \RuntimeException('Cannot sync GA4 journal directory');
+            }
+        } finally {
+            fclose($handle);
         }
     }
 
@@ -106,6 +130,11 @@ final class Ga4RefundJournal
                     if (($counted[$key]['units'] ?? null) !== $receipt['units']
                         || ($counted[$key]['currency'] ?? null) !== $receipt['currency']) {
                         throw new DestinationConsentWithdrawn('withheld: reconcile missing GA4 refund history for the purchase');
+                    }
+                }
+                foreach ($counted as $key => $prior) {
+                    if (!isset($entries[$key]) || $entries[$key]['status'] === 'unsent') {
+                        throw new DestinationConsentWithdrawn('withheld: the GA4 journal is missing a previously counted refund');
                     }
                 }
                 $entries[$this->refund] = [
@@ -209,11 +238,16 @@ final class Ga4RefundJournal
     private function update(\Closure $change, bool $readOnly = false): void
     {
         $dir = $this->directory();
-        $marker = $dir . '/installation';
-        clearstatcache(true, $marker);
-        if (!is_file($marker) || file_get_contents($marker) !== $this->installation()) {
-            throw new \RuntimeException('The shared GA4 journal does not belong to this installation');
+        $proofs = dirname($dir) . '/ga4-refund-proofs';
+        $installation = $this->installation();
+        foreach ([$dir, $proofs] as $directory) {
+            $marker = $directory . '/installation';
+            clearstatcache(true, $marker);
+            if (!is_file($marker) || file_get_contents($marker) !== $installation) {
+                throw new \RuntimeException('Shared GA4 journal unavailable or belongs to a different installation');
+            }
         }
+        $proof = "$proofs/$this->purchase";
         $path = "$dir/$this->purchase";
         $lock = fopen($path . '.lock', 'c+');
         if (!$lock || !flock($lock, LOCK_EX)) {
@@ -222,13 +256,18 @@ final class Ga4RefundJournal
         $temp = $path . '.' . bin2hex(random_bytes(12));
         try {
             clearstatcache(true, $path);
-            if (fread($lock, 1) === '1' && !is_file($path)) {
-                throw new \RuntimeException('Missing GA4 refund journal');
-            }
-            // Only a brand-new purchase starts empty. The writer always persists
-            // a receipt, so neither {} nor [] is evidence that nothing was sent.
+            clearstatcache(true, $proof);
+            // Compare all three records before treating even a well-formed
+            // receipt as current. Never reconstruct a lost digest on a retry.
             $exists = file_exists($path);
-            $entries = $exists ? json_decode((string) file_get_contents($path), true, 8, JSON_THROW_ON_ERROR) : [];
+            $content = $exists ? file_get_contents($path) : '';
+            $digest = stream_get_contents($lock);
+            if ($content === false || $digest === false || ($exists
+                ? !is_file($proof) || $digest !== hash('sha256', $content) || file_get_contents($proof) !== $digest
+                : $digest !== '' || file_exists($proof))) {
+                throw new \RuntimeException('Missing or stale GA4 refund journal');
+            }
+            $entries = $exists ? json_decode($content, true, 8, JSON_THROW_ON_ERROR) : [];
             if (!is_array($entries) || ($exists && $entries === [])) {
                 throw new \RuntimeException('Invalid GA4 refund journal');
             }
@@ -256,12 +295,28 @@ final class Ga4RefundJournal
             } finally {
                 fclose($file);
             }
-            if (!rewind($lock) || fwrite($lock, '1') !== 1 || !fflush($lock) || !fsync($lock)) {
+            // Advance both independent witnesses before replacing the receipt.
+            // A crash between writes leaves a mismatch and blocks transport.
+            $next = hash('sha256', $data);
+            $witness = fopen($proof, $exists ? 'r+b' : 'xb');
+            if (!$witness) {
+                throw new \RuntimeException('Cannot open GA4 journal proof');
+            }
+            try {
+                if (fwrite($witness, $next) !== 64 || !fflush($witness) || !fsync($witness)) {
+                    throw new \RuntimeException('Cannot persist GA4 journal proof');
+                }
+            } finally {
+                fclose($witness);
+            }
+            self::syncDirectory($proofs);
+            if (!rewind($lock) || fwrite($lock, $next) !== 64 || !fflush($lock) || !fsync($lock)) {
                 throw new \RuntimeException('Cannot persist GA4 journal marker');
             }
             if (!rename($temp, $path)) {
                 throw new \RuntimeException('Cannot install GA4 receipt');
             }
+            self::syncDirectory($dir);
         } finally {
             if (file_exists($temp)) {
                 unlink($temp);

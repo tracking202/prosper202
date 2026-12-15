@@ -2754,6 +2754,58 @@ final class DestinationsIntegrationTest extends TestCase
         self::assertCount(2, $this->bodies);
     }
 
+    public static function incompletePartialHistories(): iterable
+    {
+        foreach (self::ga4PreviousRefundOutcomes() as $outcome => [$status]) {
+            foreach (['stale purchase', 'missing purchase and lock', 'stale directory', 'missing proof'] as $damage) {
+                yield "$outcome, $damage" => [$status, $damage];
+            }
+        }
+    }
+
+    /** @dataProvider incompletePartialHistories */
+    public function testRestoredSecondPartialRequiresLatestReceipt(int $status, string $damage): void
+    {
+        $id = $this->destination();
+        $this->click(100);
+        $repo = new MysqlConversionRepository(new Connection(self::$db));
+        $order = ['click_id' => 100, 'transaction_id' => 'STALE', 'source' => 'shopify', 'currency' => 'USD'];
+        $repo->record(1, $order + ['payout' => '19.90'], MatchMethod::CLICK_ID);
+        $now = time() + 5;
+        self::assertSame(1, $this->worker()->sendDue(10, 5, $now)['sent']);
+        $refund = ['reversal' => true, 'reverses_partially' => true] + $order;
+        $repo->record(1, $refund + ['reversal_ref' => 'A', 'payout' => '-1.00'], MatchMethod::CLICK_ID);
+        self::assertSame(1, $this->worker()->sendDue(10, 5, $now)['sent']);
+        $root = getenv('P202_SERVER_STATE_DIR');
+        $locks = glob($root . '/ga4-refunds/*.lock');
+        self::assertCount(1, $locks);
+        $path = substr($locks[0], 0, -5);
+        $first = file_get_contents($path);
+        $firstLock = file_get_contents($locks[0]);
+        $repo->record(1, $refund + ['reversal_ref' => 'B', 'payout' => '-2.00'], MatchMethod::CLICK_ID);
+        self::fixture('CREATE TEMPORARY TABLE pre_second AS SELECT * FROM 202_destination_deliveries');
+        $this->answers[] = ['status' => $status];
+        $this->worker()->sendDue(10, 5, $now);
+        self::assertCount(3, $this->bodies);
+        self::fixture('DELETE FROM 202_destination_deliveries');
+        self::fixture('INSERT INTO 202_destination_deliveries SELECT * FROM pre_second');
+        self::fixture('DROP TEMPORARY TABLE pre_second');
+        if ($damage === 'missing purchase and lock') {
+            unlink($path);
+            unlink($locks[0]);
+        } elseif ($damage === 'missing proof') {
+            unlink($root . '/ga4-refund-proofs/' . basename($path));
+        } else {
+            file_put_contents($path, $first);
+            if ($damage === 'stale directory') {
+                file_put_contents($locks[0], $firstLock);
+            }
+        }
+        self::assertSame(1, $this->worker()->sendDue(10, 5, $now + 60)['withheld']);
+        self::assertStringContainsString('journal', self::deliveries($id)[2]['last_error']);
+        self::assertCount(3, $this->bodies);
+    }
+
     public function testGa4DoesNotRefundACustomLeadEvent(): void
     {
         $id = $this->destination(['event_name' => 'generate_lead']);

@@ -32,6 +32,7 @@ final class DestinationEventIdTest extends TestCase
         self::assertSame('ORD-FIRST', DestinationEventId::of(new Connection($db), 1, 4242, 7, 'ORD-SECOND'));
         $read = $db->statementsContaining('superseded_by = ?');
         self::assertCount(1, $read);
+        self::assertSame('postback', DestinationEventId::firstReplaced(new Connection($db), 1, 4242, 7)['source']);
 
         $blank = new FakeMysqliConnection();
         $blank->whenQueryContainsReturnRows('superseded_by = ?', [['conv_id' => 3, 'transaction_id' => '', 'source' => 'postback']]);

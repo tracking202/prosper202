@@ -179,16 +179,21 @@ Before enabling automatic GA4 refunds, configure the same absolute
 `P202_SERVER_STATE_DIR` on every worker and create a private `ga4-refunds`
 subdirectory there. On the first installation only, run
 `php bin/reconcile-ga4-refund.php initialize` to bind the empty directory
-to this installation. Leave the marker with the receipts. Workers refuse a
-missing or different marker, including an empty mount point after a restore.
-Use persistent storage outside the web root that supports
-file locking and atomic renames. Keep it separate from the database backup
-and preserve it when moving a worker or restoring the database. Do not
-recreate an empty journal for a previously active installation. If the
-journal is unavailable, leave refunds withheld until it is recovered.
-An empty or unreadable purchase receipt also holds refunds. Restore the
-intact receipt history before retrying. An empty file cannot prove that
-a refund was never sent.
+to this installation. Initialization also creates a private sibling directory
+named `ga4-refund-proofs`. Each purchase has a receipt, a lock with its latest
+digest and a separate copy of that digest in the proofs directory. Workers
+check both installation markers and all three records before sending. Missing,
+empty or stale records hold the refund for investigation.
+
+Use persistent shared storage outside the web root with file locks, atomic
+renames and support for syncing files and directories. Keep both directories
+outside the database backup. Preserve the latest proofs independently of
+receipt snapshots. Do not initialize a replacement volume for an existing
+installation. If either directory might have rolled back, stop refund workers
+or unmount the proofs directory before restoring. Reconcile the original GA4
+stream and recover the latest matching records before resuming. Rolling back
+both directories and the database together can erase all local evidence of
+a handoff. A matching pair of old snapshots cannot rule out a duplicate.
 Purchases and Google Ads adjustments do not require this directory.
 
 The worker records a handoff before sending. A restored queue entry for an

@@ -1375,7 +1375,8 @@ final class DestinationQueue
             $sentValue = $summary['value'] ?? null;
             $sameValue = $value === null
                 ? ($summary['adjustment_type'] ?? null) === 'RETRACTION'
-                : is_numeric($sentValue) && round((float) $value, 2) === round((float) $sentValue, 2) && ($summary['currency'] ?? null) === $currency;
+                : is_numeric($sentValue) && ($summary['currency'] ?? null) === $currency
+                    && GoogleAdsDestination::wireValue($value, $currency) === (float) $sentValue;
             $matches = $sentRevision === $revision || (!array_key_exists('google_revision', $summary)
                 && $sentAt > (int) $row['created_at'] && $sameValue);
             $covered = $newest === null ? $matches : $covered && $matches;
@@ -1646,6 +1647,7 @@ final class DestinationQueue
                 $destination,
                 $conv,
                 $click,
+                [$customerId, $emails, $phones],
                 $identified,
                 $style === CorrectingDestination::REFUND,
             ),
@@ -1659,6 +1661,7 @@ final class DestinationQueue
      * @param array<string, mixed> $destination
      * @param array<string, mixed> $prepared
      * @param array<string, mixed> $preparedClick
+     * @param array{0: ?int, 1: list<string>, 2: list<string>} $preparedCustomer
      */
     private function assertReadyForDispatch(
         int $userId,
@@ -1669,12 +1672,13 @@ final class DestinationQueue
         array $destination,
         array $prepared,
         array $preparedClick,
+        array $preparedCustomer,
         bool $identified,
         bool $queueRefunds,
     ): void {
         $ledger = new MysqlConversionLedger($this->conn);
         $ledger->clickTransaction($clickId, $userId, function (?array $click) use (
-            $userId, $clickId, $convId, $saleValue, $currency, $destination, $prepared, $preparedClick, $identified, $queueRefunds,
+            $userId, $clickId, $convId, $saleValue, $currency, $destination, $prepared, $preparedClick, $preparedCustomer, $identified, $queueRefunds,
         ): void {
             $current = $click !== null && $this->saleMatches($userId, $clickId, $convId, $saleValue, $currency);
             ConsentRefusal::whileLocked($this->conn, $clickId, function () use ($clickId): void {
@@ -1709,6 +1713,17 @@ final class DestinationQueue
             );
             if ($privacy !== null) {
                 throw new DestinationConsentWithdrawn($privacy);
+            }
+            // OAuth or name resolution can outlive a customer's erasure.
+            // Lock the account-scoped contact row only for the handoff check.
+            if (self::sendsUserData($destination['settings']) && $this->customer(
+                $destination['adapter'],
+                $destination['settings'],
+                (int) ($fresh['customer_id'] ?? 0),
+                $userId,
+                current: true
+            ) !== $preparedCustomer) {
+                throw new DestinationSaleChanged();
             }
             // An allowed address change still invalidates the old visitor payload.
             $freshClick = TrafficSourcePixels::clickTokens($this->conn, $userId, $clickId, true);
@@ -1986,12 +2001,18 @@ final class DestinationQueue
      * @param array<string, mixed> $settings
      * @return array{0: int|null, 1: list<string>, 2: list<string>}
      */
-    private function customer(DestinationType $adapter, array $settings, int $customerId, int $userId): array
-    {
+    private function customer(
+        DestinationType $adapter,
+        array $settings,
+        int $customerId,
+        int $userId,
+        bool $current = false
+    ): array {
         if ($customerId <= 0) {
             return [null, [], []];
         }
-        $stmt = $this->conn->prepareWrite('SELECT email, phone FROM `' . TableRegistry::CUSTOMERS . '` WHERE customer_id = ? AND user_id = ? LIMIT 1');
+        $stmt = $this->conn->prepareWrite('SELECT email, phone FROM `' . TableRegistry::CUSTOMERS . '`
+            WHERE customer_id = ? AND user_id = ? LIMIT 1' . ($current ? ' LOCK IN SHARE MODE' : ''));
         $this->conn->bind($stmt, 'ii', [$customerId, $userId]);
         $row = $this->conn->fetchOne($stmt);
         if ($row === null) {
