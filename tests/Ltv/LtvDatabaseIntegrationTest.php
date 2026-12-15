@@ -2745,6 +2745,96 @@ CHILD;
         self::assertSame(0, (int) $this->scalar('SELECT COUNT(*) FROM 202_offer_recommendations'));
     }
 
+    /**
+     * Every comparison cap is reached at once: the full catalog with long hosts, a
+     * sale and a delivery per campaign, a transition to every destination, and a
+     * customer history at the row cap with wide values, on both sides of a draft.
+     *
+     * @runInSeparateProcess
+     * @preserveGlobalState disabled
+     */
+    public function testOfferPoolCohortFitsEveryComparisonCapAtOnceUnderWebWorkerMemoryLimit(): void
+    {
+        ini_set('memory_limit', '128M');
+        $now = time();
+        $api = new \Api\V3\Controllers\LtvController(self::$db, 1);
+        $target = (new MysqlCustomerRepository(self::$conn))
+            ->resolveOrCreateByAlias(1, 'custom', 'wide-history', [], null, $now);
+        $host = str_repeat('a', 50) . '.' . str_repeat('b', 50) . '.' . str_repeat('c', 50) . '.studio.example';
+        self::$db->query('CREATE TEMPORARY TABLE cap_campaigns (id INT NOT NULL PRIMARY KEY)');
+        for ($first = 10001; $first <= 70000; $first += 1000) {
+            $values = array_map(static fn (int $id): string => "($id)", range($first, $first + 999));
+            self::$db->query('INSERT INTO cap_campaigns (id) VALUES ' . implode(',', $values));
+        }
+        self::$db->query("INSERT INTO 202_aff_campaigns (aff_campaign_id, user_id, aff_campaign_name, aff_campaign_url)
+            SELECT id, 1, RPAD(CONCAT('Studio campaign ', id), 50, 'x'),
+                RPAD(CONCAT('https://$host/', id, '/'), 229, 'x')
+            FROM cap_campaigns");
+        self::assertSame(16740000, (int) $this->scalar('SELECT SUM(OCTET_LENGTH(aff_campaign_name)
+            + OCTET_LENGTH(aff_campaign_url)) FROM 202_aff_campaigns WHERE user_id=1'));
+        self::$db->query("INSERT INTO 202_customers
+            (customer_id, user_id, primary_ref, first_seen_time, last_activity_time, created_at, updated_at)
+            SELECT id, 1, CONCAT('buyer-', id), $now, $now, $now, $now FROM cap_campaigns");
+        self::$db->query("INSERT INTO 202_conversion_logs
+            (conv_id, click_id, campaign_id, user_id, click_payout, click_time, conv_time,
+             time_difference, pixel_type, user_agent, customer_id, source, dedupe_key, currency)
+            SELECT id, id, id, 1, 20, $now, $now, '', 3, '', id, 'postback', 'purchase', 'USD' FROM cap_campaigns");
+        // MySQL cannot open a temporary table twice in one statement.
+        self::$db->query("INSERT INTO 202_conversion_logs
+            (conv_id, click_id, campaign_id, user_id, click_payout, click_time, conv_time,
+             time_difference, pixel_type, user_agent, customer_id, source, dedupe_key, currency)
+            SELECT id + 100000, id + 100000, id, 1, 20, $now, $now, '', 3, '', $target, 'postback', 'purchase', 'USD'
+            FROM cap_campaigns WHERE id <= 16000");
+        self::$db->query("INSERT INTO 202_revenue_events
+            (user_id, customer_id, event_type, amount, currency, occurred_at, source, conv_id, click_id, created_at)
+            SELECT 1, customer_id, 'purchase', 20, 'USD', $now, 'conversion', conv_id, click_id, $now
+            FROM 202_conversion_logs WHERE user_id = 1");
+        self::$db->query("INSERT INTO 202_subscriptions (user_id, customer_id, external_sub_id, plan_name, status)
+            SELECT 1, $target, CONCAT('wide-', id), RPAD(CONCAT('Plan ', id, ' '), 255, 'p'), 'active'
+            FROM cap_campaigns WHERE id <= 16000");
+        self::$db->query("INSERT INTO 202_offer_exposures (user_id, customer_id, pool, campaign_id, shown_at)
+            SELECT 1, $target, 'studio', id, $now - 60 FROM cap_campaigns");
+        self::$db->query("INSERT INTO 202_offer_transitions
+            (user_id, from_campaign_id, to_campaign_id, transition_count, from_customers, last_seen_at)
+            SELECT 1, 10001, id, 1, 50000, $now FROM cap_campaigns WHERE id <> 10001");
+        self::$db->query('DROP TEMPORARY TABLE cap_campaigns');
+
+        $policy = [
+            'pools' => [['id' => 'studio', 'name' => 'Studio', 'domains' => [$host], 'limit' => 3]],
+            'offers' => [],
+        ];
+        $api->saveOfferPools(['revision' => 0, 'policy' => $policy]);
+        $policy['pools'][0]['limit'] = 4;
+        gc_collect_cycles();
+        memory_reset_peak_usage();
+        $page = $api->compareOfferPools(['policy' => $policy, 'revision' => 1, 'limit' => 1])['data'];
+        $peak = memory_get_peak_usage();
+        self::assertLessThan(96 * 1024 * 1024, $peak, 'The comparison must keep a quarter of a 128 MiB worker free.');
+        $row = $page['customers'][0];
+        self::assertSame($target, $row['customer_id']);
+        foreach (['before', 'after'] as $side) {
+            self::assertSame(6000, $row[$side]['evidence']['paid_campaigns']);
+            self::assertSame(16001, $row[$side]['campaign_id']);
+            self::assertSame(1, $row[$side]['evidence']['impressions']);
+            self::assertSame(6000, $row[$side]['excluded_count']);
+        }
+
+        // A history under the row cap is still refused once its text passes the byte cap.
+        self::$db->query("DELETE FROM 202_revenue_events WHERE customer_id = $target");
+        self::$db->query("INSERT INTO 202_subscriptions (user_id, customer_id, external_sub_id, plan_name, status)
+            SELECT 1, $target, CONCAT('wider-', aff_campaign_id),
+                RPAD(CONCAT('Plan ', aff_campaign_id, ' '), 255, 'p'), 'active'
+            FROM 202_aff_campaigns WHERE aff_campaign_id BETWEEN 20001 AND 23000");
+        try {
+            $api->compareOfferPools(['revision' => 1, 'limit' => 1]);
+            self::fail('A history over the byte cap must be refused, not truncated.');
+        } catch (\Api\V3\Exception\ValidationException $e) {
+            self::assertStringContainsString('2 MiB of evidence text', $e->getFieldErrors()['after']);
+            self::assertStringContainsString("after=$target", $e->getFieldErrors()['after']);
+        }
+        self::assertSame(0, (int) $this->scalar('SELECT COUNT(*) FROM 202_offer_recommendations'));
+    }
+
     public function testOfferPoolCohortDeclinesAnOversizedCustomerHistoryWithACursorHint(): void
     {
         $now = time();

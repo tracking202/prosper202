@@ -477,8 +477,11 @@ final class Connection
                     . ' Connection::joinTransaction().'
             );
         }
-        if ($consistentRead && !$this->write->query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY')) {
-            throw $this->boundaryFailed('Unable to configure a consistent read transaction');
+        if ($consistentRead) {
+            $configured = $this->write->query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY');
+            if ($configured === false) {
+                throw $this->boundaryFailed('Unable to configure a consistent read transaction');
+            }
         }
         if (!$this->write->begin_transaction()) {
             throw $this->boundaryFailed('Unable to begin transaction');

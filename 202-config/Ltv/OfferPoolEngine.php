@@ -26,8 +26,11 @@ final class OfferPoolEngine
     {
         $this->pools = array_column($policy['pools'], null, 'id');
         $this->offers = array_column($policy['offers'], null, 'campaign');
+        $interned = [];
         foreach ($campaigns as $id => $campaign) {
-            $this->hosts[$id] = OfferPoolPolicy::host($campaign['url']);
+            // A comparison catalog carries the host instead of the URL; share one string per host.
+            $host = $campaign['host'] ?? OfferPoolPolicy::host($campaign['url']);
+            $this->hosts[$id] = $interned[$host] ??= $host;
             foreach (['product', 'plan', 'sku'] as $field) {
                 $value = $this->offers[$id][$field] ?? '';
                 if ($value !== '' && $value !== 0) {
@@ -88,7 +91,7 @@ final class OfferPoolEngine
             }
             if (
                 $domain || ($member && !$pool['domains'] && ($landingHost === $origin
-                || OfferPoolPolicy::host($this->campaigns[$campaign]['url']) === $origin))
+                || ($this->hosts[$campaign] ?? null) === $origin))
             ) {
                 $matches[] = $id;
             }
@@ -259,7 +262,7 @@ final class OfferPoolEngine
                 }
                 $eligibleTotal++;
                 $offer = [
-                    'campaign_id' => $id, 'name' => $campaign['name'], 'url' => $campaign['url'],
+                    'campaign_id' => $id, 'name' => $campaign['name'], 'url' => $campaign['url'] ?? '',
                     'why' => $why + [
                         'pool' => $source, 'destination' => $to, 'destination_name' => $this->pools[$to]['name'],
                         'kind' => $rule['kind'], 'shown' => $shown[$id] ?? 0, 'days' => $pool['days'],

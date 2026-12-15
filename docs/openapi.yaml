@@ -19273,7 +19273,8 @@ paths:
         evidence.legacy_selection gives its basis, applicable lookback in days and last engagement time when available.
         Supports up to 60,000 live campaigns and 16 MiB of combined campaign names and URLs.
         Draft validation supports up to 60,000 categories and 60,000 products.
-        If one customer's history read exceeds 12,000 evidence rows, the comparison returns 422 with that customer's ID.
+        If one customer's history exceeds 12,000 evidence rows or 2 MiB of evidence text in total,
+        the comparison returns 422 with that customer's ID.
       operationId: ltvCompareOfferPools
       requestBody:
         required: false

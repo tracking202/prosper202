@@ -296,12 +296,22 @@ final class MysqlOfferPoolRepository
         )[0];
         $this->checkComparisonSize('live campaigns', (int) $size['row_count'], (int) $size['bytes']);
 
-        return $this->indexedRows(
+        // Keep the host, not the URL: the comparison never shows a destination URL.
+        $stmt = $this->conn->prepareWrite(
             'SELECT aff_campaign_id AS id, aff_network_id AS category, aff_campaign_name AS name, aff_campaign_url AS url'
-            . self::LIVE_CAMPAIGNS . ' ORDER BY aff_campaign_name',
-            'id',
-            [$userId]
+            . self::LIVE_CAMPAIGNS . ' ORDER BY aff_campaign_name'
         );
+        $this->conn->bind($stmt, 'i', [$userId]);
+        $campaigns = [];
+        $hosts = [];
+        $this->conn->eachRow($stmt, static function (array $row) use (&$campaigns, &$hosts): void {
+            $host = OfferPoolPolicy::host((string) $row['url']);
+            $campaigns[$row['id']] = [
+                'category' => $row['category'], 'name' => $row['name'], 'host' => $hosts[$host] ??= $host,
+            ];
+        });
+
+        return $campaigns;
     }
 
     private function comparisonDraft(int $userId, array $draft, array $campaigns): array

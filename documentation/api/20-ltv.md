@@ -1088,7 +1088,7 @@ The comparison counts a customer as `changed` when the campaign ID or source poo
 
 The cohort API returns 422 if the catalog exceeds 60,000 live campaigns or 16 MiB of combined campaign names and URLs. Draft validation also has a limit of 60,000 categories and 60,000 products. The customer and pool preview can inspect an individual decision.
 
-A history read that exceeds 12,000 evidence rows returns 422 with the customer's ID. Use a smaller page to inspect earlier customers, or pass that ID as `after` with the same revision to continue without evaluating that customer.
+A customer whose history exceeds 12,000 evidence rows or 2 MiB of evidence text, counted across all of that customer's history reads, returns 422 with the customer's ID. Use a smaller page to inspect earlier customers, or pass that ID as `after` with the same revision to continue without evaluating that customer.
 
 For example, edit the IDs using the account catalog and submit this draft to the preview endpoint.
 

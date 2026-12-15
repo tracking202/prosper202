@@ -1260,7 +1260,7 @@ Pass `policy` as an object or omit it to inspect saved choices. Count the `none`
 
 A cohort comparison supports up to 60,000 live campaigns and 16 MiB of combined campaign names and URLs. Draft validation also supports up to 60,000 categories and 60,000 products. If the catalog exceeds a limit, the API returns 422 before ranking the cohort. Use the customer and pool preview to inspect a specific decision.
 
-The comparison also returns 422 if one customer's history read exceeds 12,000 evidence rows. The response names the customer. A smaller page can retrieve earlier customers. Reuse the first revision and pass that customer's ID as `after` if you choose to continue without evaluating that customer.
+The comparison also returns 422 if one customer's history exceeds 12,000 evidence rows or 2 MiB of evidence text, counted across all of that customer's history reads. The response names the customer. A smaller page can retrieve earlier customers. Reuse the first revision and pass that customer's ID as `after` if you choose to continue without evaluating that customer.
 
 Reads take `--cf key=value`, `--cf key.min=N`, `--cf key.max=N` (custom-field
 filters, at most 3; `.min`/`.max` on number and date fields) on summary,
