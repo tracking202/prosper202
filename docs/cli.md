@@ -1571,7 +1571,7 @@ p202 forecast --metric profit --seasonal --events
 | `--no-level-shift` | off | Do not fit only the newest regime after a detected level shift |
 | `--no-anomaly-mask`, `--anomaly-sigma`, `--anomaly-cycles` | off / 5 / 4 | Transient (outage/spike) masking controls |
 
-Each row carries the point forecast, `lower_bound`/`upper_bound`, and quantile columns; the meta reports the method and ensemble `weights`, `bounds`/`bounds_source`, rolling `mae`/`rmse`, `data_points_used`, `anomalies_masked`, `level_shift_at`, `composition`, and `seasonal_applied`. Forecasts are read-only and deterministic for the same history.
+Each row carries the point forecast, `lower_bound`/`upper_bound`, and quantile columns; the meta reports the method and ensemble `weights`, `bounds`/`bounds_source`, rolling `mae`/`rmse`, `data_points_used`, `anomalies_masked`, `level_shift_at`, `composition`, and `seasonal_applied`. In `--json`, `--csv` and `--ndjson` predictions, bounds, quantiles, `mae` and `rmse` carry 5 decimals, the precision money is stored at (a $0.004 CPC forecast is 0.00422, not 0); only the table rounds for display, as it does for every report. Forecasts are read-only and deterministic for the same history.
 
 ## Rotators
 

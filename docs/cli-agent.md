@@ -1122,7 +1122,7 @@ p202 forecast --all-metrics [-n horizon] [-i interval] [--history P] [filters...
 
 Metrics: `clicks`, `leads` (alias `conversions`), `revenue` (alias `income`), `cost`, `profit` (alias `net`), `epc`, `avg_cpc`, `conv_rate`, `roi`, `cpa`. `--all-metrics` returns clicks, leads, income, cost, and net in one row per date with the identities `leads = clicks × conv_rate` and `net = income − cost` holding exactly.
 
-Output rows carry the point forecast, `lower_bound`/`upper_bound` (the band `--confidence` selects; the meta's `bounds` names it), and the remaining quantile columns `p05`…`p95`. `--confidence` takes any level (default 0.95) and snaps to the nearest emitted band: below 0.65 → p25–p75 (50%), below 0.85 → p10–p90 (80%), otherwise p05–p95 (90%); read `bounds` for the one delivered. Read the meta before trusting a forecast:
+Output rows carry the point forecast, `lower_bound`/`upper_bound` (the band `--confidence` selects; the meta's `bounds` names it), and the remaining quantile columns `p05`…`p95`. `--confidence` takes any level (default 0.95) and snaps to the nearest emitted band: below 0.65 → p25–p75 (50%), below 0.85 → p10–p90 (80%), otherwise p05–p95 (90%); read `bounds` for the one delivered. In `--json`, `--csv` and `--ndjson` predictions, bounds, quantiles and the meta's `mae`/`rmse` carry 5 decimals (the precision money is stored at), so a sub-cent `avg_cpc` or `epc` forecast is not rounded to 0; only the table rounds for display. Read the meta before trusting a forecast:
 
 | Meta key | Meaning |
 |----------|---------|
