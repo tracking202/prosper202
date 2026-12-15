@@ -351,17 +351,8 @@ final class Processor
     ): int|Outcome {
         $accounts = $verification->accounts();
         $conn = new Connection($this->db);
-        // From the primary, as saleOnFile() reads: a sale just written is the one this takes back.
-        $stmt = $conn->prepareWrite(
-            'SELECT DISTINCT click_id FROM 202_conversion_logs WHERE transaction_id = ? AND source = ?'
-            . ' AND reverses_conv_id IS NULL AND deleted = 0'
-            . ' AND user_id IN (' . implode(', ', array_fill(0, count($accounts), '?')) . ')'
-            . ' ORDER BY click_id LIMIT 2'
-        );
-        $conn->bind($stmt, 'ss' . str_repeat('i', count($accounts)), [
-            $original, $provider->source()->value, ...$accounts,
-        ]);
-        $clicks = array_map(static fn (array $row): int => (int) $row['click_id'], $conn->fetchAll($stmt));
+        $sales = ProviderSaleLookup::find($conn, $provider->source(), $accounts, [$original]);
+        $clicks = array_values(array_unique(array_map('intval', array_column($sales, 'click_id'))));
         if ($clicks === []) {
             return self::noClick(
                 $n,

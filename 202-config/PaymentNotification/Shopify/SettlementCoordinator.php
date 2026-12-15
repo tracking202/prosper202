@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace Prosper202\PaymentNotification\Shopify;
 
 use Prosper202\Conversion\Ledger\Amount;
+use Prosper202\Conversion\Ledger\ConversionSource;
 use Prosper202\Database\Connection;
+use Prosper202\PaymentNotification\ProviderSaleLookup;
 use Prosper202\PaymentNotification\InboundRequest;
 use Prosper202\PaymentNotification\Notification;
 use Prosper202\PaymentNotification\NotificationKind;
@@ -29,36 +31,91 @@ final class SettlementCoordinator
     /** @param array<string, mixed> $event */
     public function accept(array $event, Verification $verification, InboundRequest $request): Outcome
     {
-        $active = [];
-        $refusal = null;
-        foreach ($verification->accounts() as $account) {
-            // Data that disagrees with what is stored is refused, not retried.
-            try {
-                $saved = $this->save($account, $event);
-            } catch (SettlementConflict $e) {
-                $refusal ??= new Outcome(OutcomeKind::CONFLICT, $e->getMessage(), null, $account);
-                continue;
-            } catch (\InvalidArgumentException $e) {
-                $refusal ??= new Outcome(OutcomeKind::MALFORMED, $e->getMessage(), null, $account);
-                continue;
-            }
-            if ($saved) {
-                $active[] = $account;
-            }
+        try {
+            $account = $this->conn->transaction(function () use ($event, $verification): int|Outcome|null {
+                $accounts = $this->lockAccounts($verification->accounts());
+                if ($accounts === []) {
+                    return null;
+                }
+                $account = $this->target($accounts, $event);
+                if ($account instanceof Outcome) {
+                    return $account;
+                }
+                if ($event['type'] === 'refund') {
+                    $this->store->register($account, $event['id'], $event['order_id'],
+                        $event['occurred_at'], $event['transactions']);
+                } else {
+                    $this->store->update($account, $event['order_id'], $event['id'], $event['status'],
+                        $event['amount'], $event['currency'], time());
+                }
+
+                return $account;
+            });
+        } catch (SettlementConflict | \InvalidArgumentException $e) {
+            $accounts = $verification->accounts();
+            return new Outcome($e instanceof SettlementConflict ? OutcomeKind::CONFLICT : OutcomeKind::MALFORMED,
+                $e->getMessage(), null, count($accounts) === 1 ? $accounts[0] : null);
         }
-        $settled = null;
-        foreach ($active as $account) {
-            $settled = self::worse($settled, $this->reconcile($account, $event['order_id'], $request));
+
+        if ($account instanceof Outcome) {
+            return $account;
         }
-        $outcome = self::worse($refusal, $settled);
-        if ($outcome !== null) {
-            return $outcome;
+        if ($account !== null) {
+            $settled = $this->reconcile($account, $event['order_id'], $request);
+            if ($settled !== null) {
+                return $settled;
+            }
         }
 
         return new Outcome(OutcomeKind::IGNORED,
-            $active === [] ? 'Verified, but the account is no longer active; nothing was saved.'
+            $account === null ? 'Verified, but the account is no longer active; nothing was saved.'
                 : 'Verified. Refund settlement is saved and will be reconciled when its transaction and order are available.',
-            null, count($active) === 1 ? $active[0] : null);
+            null, $account);
+    }
+
+    /**
+     * Choose and persist one verification target before a delayed transaction
+     * can settle anything. An earlier refund receipt fixes the account.
+     *
+     * @param list<int> $accounts
+     * @param array<string, mixed> $event
+     */
+    private function target(array $accounts, array $event): int|Outcome
+    {
+        if (count($accounts) === 1) {
+            return $accounts[0];
+        }
+        $orderId = $event['order_id'];
+        $isRefund = $event['type'] === 'refund';
+        $receipts = $this->store->receiptsForEvent($accounts, $orderId, $event['id'], $isRefund);
+        $known = array_values(array_unique(array_map('intval', array_column($receipts, 'user_id'))));
+        if (count($known) === 1) {
+            return $known[0];
+        }
+        $sales = ProviderSaleLookup::find($this->conn, ConversionSource::SHOPIFY, $accounts, [$orderId]);
+        $owners = array_values(array_unique(array_map('intval', array_column($sales, 'user_id'))));
+        $clicks = array_unique(array_map('intval', array_column($sales, 'click_id')));
+        if ($known === [] && count($owners) === 1 && count($clicks) === 1) {
+            return $owners[0];
+        }
+
+        $reason = 'The Shopify refund cannot be assigned to one verified account and order click.';
+        foreach ($receipts as $receipt) {
+            // Older versions could register one pending refund in every
+            // verifying account. Close those copies without applying money.
+            $this->store->complete((int) $receipt['user_id'], $receipt['refund_id'], time(), $reason);
+        }
+        if ($isRefund) {
+            // Show ambiguous refunds for manual settlement on accounts where
+            // the order is on file. Their rows cannot trigger a reversal.
+            foreach ($owners as $owner) {
+                $this->store->register($owner, $event['id'], $orderId, $event['occurred_at'], $event['transactions']);
+                $this->store->orderOnFile($owner, $orderId);
+                $this->store->complete($owner, $event['id'], time(), $reason);
+            }
+        }
+
+        return new Outcome(OutcomeKind::CONFLICT, $reason . self::BY_HAND);
     }
 
     /**
@@ -80,31 +137,24 @@ final class SettlementCoordinator
     }
 
     /**
-     * The purge locks this same row before deleting settlement data. Verify
-     * and write while holding it so an in-flight webhook cannot recreate the
-     * deleted account's rows after the purge commits.
-     *
-     * @param array<string, mixed> $event
+     * Serialize ownership decisions and exclude accounts the purge has deleted.
+     * @param list<int> $accounts
+     * @return list<int>
      */
-    private function save(int $account, array $event): bool
+    private function lockAccounts(array $accounts): array
     {
-        return $this->conn->transaction(function () use ($account, $event): bool {
+        $active = [];
+        sort($accounts, SORT_NUMERIC);
+        foreach ($accounts as $account) {
             $stmt = $this->conn->prepareWrite('SELECT user_deleted FROM 202_users WHERE user_id = ? FOR UPDATE');
             $this->conn->bind($stmt, 'i', [$account]);
             $user = $this->conn->fetchOne($stmt);
-            if ($user === null || (int) $user['user_deleted'] !== 0) {
-                return false;
+            if ($user !== null && (int) $user['user_deleted'] === 0) {
+                $active[] = $account;
             }
-            if ($event['type'] === 'refund') {
-                $this->store->register($account, $event['id'], $event['order_id'],
-                    $event['occurred_at'], $event['transactions']);
-            } else {
-                $this->store->update($account, $event['order_id'], $event['id'], $event['status'],
-                    $event['amount'], $event['currency'], time());
-            }
+        }
 
-            return true;
-        });
+        return $active;
     }
 
     /**
@@ -233,7 +283,7 @@ final class SettlementCoordinator
      */
     public function clicksOf(int $account, string $orderId): array
     {
-        $sales = ShopifyOrderSales::find($this->conn, [$account], [$orderId]);
+        $sales = ProviderSaleLookup::find($this->conn, ConversionSource::SHOPIFY, [$account], [$orderId]);
         $clicks = array_values(array_unique(array_map('intval', array_column($sales, 'click_id'))));
         sort($clicks, SORT_NUMERIC);
 

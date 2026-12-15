@@ -1250,6 +1250,26 @@ final class ClickBankInsIntegrationTest extends TestCase
         self::assertSame('0.00000', self::clickPayout());
     }
 
+    public function testAReversalWithNoTrackingCodeFindsAVerifiedGenericSale(): void
+    {
+        $sale = p202RecordLegacyConversion(self::requireScratch(), self::CLICK, 2, MatchMethod::CLICK_ID, [
+            'user_id' => self::FIRST, 'source' => 'postback', 'transaction_id' => 'CWOGBZLN',
+            'use_pixel_payout' => true, 'payout' => '37.62',
+        ]);
+        self::assertTrue($sale['recorded']);
+        $refund = [
+            'transactionType' => 'RFND', 'trackingCodes' => [], 'totalAccountAmount' => '-37.62',
+            'transactionTime' => self::stated(time()),
+        ];
+        self::assertOutcome(OutcomeKind::NO_CLICK, 200, $this->post($refund, self::FIRST_KEY));
+        self::assertOutcome(OutcomeKind::DUPLICATE, 200, $this->post([], self::FIRST_KEY));
+        self::assertOutcome(OutcomeKind::REVERSED, 200, $this->post($refund, self::FIRST_KEY));
+        self::assertOutcome(OutcomeKind::DUPLICATE, 200, $this->post(['attemptCount' => 2] + $refund, self::FIRST_KEY));
+        self::assertSame(['postback', 'clickbank'], array_column(self::conversions(), 'source'));
+        self::assertSame(['37.62000', '-37.62000'], array_column(self::conversions(), 'click_payout'));
+        self::assertSame('0.00000', self::clickPayout());
+    }
+
     /**
      * The sale a reversal with no tracking code takes back is a live ClickBank
      * sale of the account whose key decrypted it; any other answers no_click,

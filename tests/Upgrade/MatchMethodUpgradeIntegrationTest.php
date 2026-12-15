@@ -5,6 +5,15 @@ declare(strict_types=1);
 namespace Tests\Upgrade;
 
 use PHPUnit\Framework\TestCase;
+use Prosper202\Click\ClickRecord;
+use Prosper202\Click\MysqlClickRepository;
+use Prosper202\Conversion\Ledger\MatchMethod;
+use Prosper202\Database\Connection;
+use Prosper202\PaymentNotification\OutcomeKind;
+use Prosper202\PaymentNotification\Receiver;
+use Prosper202\PaymentNotification\Shopify\ShopifyAdapter;
+use Tests\PaymentNotification\ShopifyAdapterTest;
+use Tests\Support\StoredShopifySecret;
 
 /**
  * The 1.9.78 -> 1.9.79 rung adds match_method to 202_conversion_logs and
@@ -213,5 +222,74 @@ final class MatchMethodUpgradeIntegrationTest extends TestCase
         self::assertSame(str_repeat('b', 64), self::$db->query('SELECT payment_hash FROM 202_provider_receipt_claims')->fetch_row()[0]);
         self::q("DELETE FROM 202_provider_receipt_claims WHERE user_id = 1 AND provider = 'zaxaa' AND receipt_hash = REPEAT('a', 64)");
         self::assertSame('postback', (string) self::$db->query('SELECT source FROM 202_conversion_logs')->fetch_row()[0]);
+
+        // A base current-version install may have neither receipt table.
+        self::q('DROP TABLE 202_provider_receipt_claims, ' . $aliases);
+        self::q('ALTER TABLE 202_conversion_logs DROP INDEX provider_receipt, DROP COLUMN maxx_paid_confirmed');
+        self::q("ALTER TABLE $held DROP COLUMN uniquely_verified");
+        [$out, $err] = self::upgrade();
+        self::assertSame('RETURNED true', $out, $err);
+        [$out, $err] = self::upgrade();
+        self::assertSame('RETURNED true', $out, $err);
+        self::assertFalse(\Prosper202\PaymentNotification\ProviderReceiptSchema::needsRepair(self::$db));
+        self::assertRepairedLedgerConfirmsARecentVerifiedOrder();
+    }
+
+    private static function assertRepairedLedgerConfirmsARecentVerifiedOrder(): void
+    {
+        require_once __DIR__ . '/../../202-config/static-endpoint-helpers.php';
+        $db = self::requireScratch();
+        $user = 891281;
+        $campaign = 891281;
+        $click = 89128101;
+        $time = time();
+        $secret = 'local-upgrade-shopify-key';
+        try {
+            self::user($user);
+            self::q("INSERT INTO 202_aff_campaigns SET aff_campaign_id=$campaign, user_id=$user, aff_network_id=1,
+                aff_campaign_name='Upgrade checkout', aff_campaign_url='https://store.example.test', aff_campaign_time=1,
+                aff_campaign_payout=0, aff_campaign_foreign_payout=0, payout_mode='accumulate'");
+            $url = 'https://maxx.example.test/hooks';
+            self::q("INSERT INTO 202_ltv_webhooks SET user_id=$user, webhook_secret='fake', webhook_url='$url',
+                created_at=1, updated_at=1");
+            $config = self::str(json_encode(['webhook_id' => $db->insert_id, 'config' => [
+                'hook_url' => $url, 'enabled_events' => ['*'], 'paid_confirmation_v1' => true,
+            ]], JSON_THROW_ON_ERROR));
+            self::q("INSERT INTO 202_users_pref SET user_id=$user, user_account_currency='USD', lpo_status='active',
+                lpo_bridge_config=$config");
+            StoredShopifySecret::set($db, $user, $secret);
+            (new MysqlClickRepository(new Connection($db)))->recordClick(new ClickRecord(
+                clickId: $click, userId: $user, clickTime: $time - 600,
+                affCampaignId: $campaign, clickPayout: '0', recordsCampaignRows: false,
+            ));
+            $order = ShopifyAdapterTest::order([
+                'created_at' => gmdate(DATE_ATOM, $time - 60), 'processed_at' => gmdate(DATE_ATOM, $time - 60),
+                'line_items' => [['properties' => [['name' => 't202subid', 'value' => (string) $click]]]],
+            ]);
+            $sale = p202RecordLegacyConversion($db, $click, 2, MatchMethod::CLICK_ID, [
+                'user_id' => $user, 'source' => 'postback', 'transaction_id' => (string) $order['id'],
+                'use_pixel_payout' => true, 'payout' => '59.00',
+            ]);
+            self::assertTrue($sale['recorded']);
+            $receiver = new Receiver(new ShopifyAdapter($db), $db);
+            $request = ShopifyAdapterTest::webhook('orders/paid', $order, $secret);
+            for ($attempt = 0; $attempt < 2; $attempt++) {
+                $outcome = $receiver->receive($request);
+                self::assertSame(OutcomeKind::DUPLICATE, $outcome->kind, $outcome->message);
+            }
+            $deliveries = $db->query("SELECT event_name FROM 202_ltv_webhook_deliveries WHERE user_id=$user ORDER BY delivery_id");
+            self::assertSame(['conversion.recorded', 'conversion.paid_confirmed'], array_column($deliveries->fetch_all(MYSQLI_ASSOC), 'event_name'));
+        } finally {
+            self::q("DELETE FROM 202_attribution_pending WHERE conv_id IN (SELECT conv_id FROM 202_conversion_logs WHERE user_id=$user)");
+            foreach (['202_clicks', '202_clicks_spy', '202_clicks_advance', '202_clicks_tracking', '202_clicks_rotator',
+                '202_clicks_record', '202_clicks_site', '202_attribution_rollup_dirty_clicks', '202_dataengine',
+                '202_click_latest_visits'] as $table) {
+                self::q("DELETE FROM $table WHERE click_id=$click");
+            }
+            foreach (['202_conversion_logs', '202_provider_receipt_claims', '202_ltv_webhook_deliveries', '202_ltv_webhooks',
+                '202_aff_campaigns', '202_integration_secrets', '202_users_pref', '202_users'] as $table) {
+                self::q("DELETE FROM $table WHERE user_id=$user");
+            }
+        }
     }
 }

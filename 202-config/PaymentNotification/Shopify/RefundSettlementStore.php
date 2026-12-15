@@ -75,6 +75,23 @@ final class RefundSettlementStore
     }
 
     /**
+     * Previously stored receipts for this refund or one of its transactions.
+     * @param list<int> $accounts
+     * @return list<array{user_id:int|string, refund_id:string}>
+     */
+    public function receiptsForEvent(array $accounts, string $orderId, string $id, bool $refund): array
+    {
+        $accountList = implode(',', array_fill(0, count($accounts), '?'));
+        $match = $refund ? 'refund_id = ?'
+            : "JSON_SEARCH(IF(JSON_VALID(transactions), transactions, '[]'), 'one', ?, NULL, '$[*].id') IS NOT NULL";
+        $stmt = $this->conn->prepareWrite("SELECT user_id, refund_id FROM 202_shopify_pending_refunds
+            WHERE user_id IN ($accountList) AND order_id = ? AND $match ORDER BY user_id, refund_id FOR UPDATE");
+        $this->conn->bind($stmt, str_repeat('i', count($accounts)) . 'ss', [...$accounts, $orderId, $id]);
+
+        return $this->conn->fetchAll($stmt);
+    }
+
+    /**
      * A refund whose own rows disagree is answered with `refused` set, so it
      * fails alone and the order's other refunds are still settled.
      *

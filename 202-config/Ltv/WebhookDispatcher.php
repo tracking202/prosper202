@@ -323,7 +323,7 @@ final class WebhookDispatcher
         return (new MysqlConversionLedger($this->conn))->clickTransaction(
             $clickId,
             $userId,
-            function (?array $click) use ($delivery, $userId, $clickId, $convId): ?array {
+            function (?array $click) use ($delivery, $userId, $clickId, $convId, $payload): ?array {
                 if ($click === null) {
                     return null;
                 }
@@ -331,7 +331,7 @@ final class WebhookDispatcher
                 return ConsentRefusal::whileLocked(
                     $this->conn,
                     $clickId,
-                    function () use ($delivery, $userId, $clickId, $convId): ?array {
+                    function () use ($delivery, $userId, $clickId, $convId, $payload): ?array {
                         if (
                             ConsentRefusal::hasRefusalForDispatch($this->conn, $clickId)
                             || ConsentWithheld::ofConversion($this->conn, $userId, $clickId, $convId)
@@ -342,6 +342,15 @@ final class WebhookDispatcher
                         if ($delivery['event_name'] === PaidConfirmation::EVENT
                             && !PaidConfirmation::canSend($this->conn, $delivery, $convId, $clickId, ($this->clock)())) {
                             return null;
+                        }
+
+                        if ($delivery['event_name'] === 'conversion.recorded' && ($payload['paid_order'] ?? false) === true
+                            && !PaidConfirmation::canSendRecordedPaidOrder($this->conn, $userId, $clickId, $convId, $payload, ($this->clock)())) {
+                            // Keep the ordinary conversion event. DeliverySender signs the
+                            // revised body at transport, and all event IDs stay the same.
+                            $envelope = json_decode($delivery['payload'], false, 512, JSON_THROW_ON_ERROR);
+                            $envelope->data->payload->paid_order = false;
+                            $delivery['payload'] = json_encode($envelope, JSON_THROW_ON_ERROR);
                         }
 
                         return $this->transport($delivery);

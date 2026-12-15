@@ -199,7 +199,7 @@ final class ConversionBridgeIntegrationTest extends TestCase
             ['goal', 'purchase', 18, 'commission', false, false],
             ['goal', 'Purchase', 18, 'paid', false, true],
             ['goal', 'order_paid', 18, 'paid-again', false, true],
-            ['shopify', '', 18, 'order', false, true],
+            ['shopify', '', 18, 'order', false, false],
             ['api', 'purchase', 18, 'manual', false, false],
         ];
         foreach ($cases as $i => [$source, $event, $amount, $tx, $default, $expected]) {

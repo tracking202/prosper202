@@ -8,6 +8,7 @@ use Prosper202\Conversion\Ledger\Amount;
 use Prosper202\Conversion\Ledger\ConversionSource;
 use Prosper202\Conversion\Ledger\RowCurrency;
 use Prosper202\Database\Connection;
+use Prosper202\PaymentNotification\ProviderSaleLookup;
 use Prosper202\InboundLog\Entry;
 use Prosper202\InboundLog\InboundLog;
 use Prosper202\PaymentNotification\HeldNotifications;
@@ -354,7 +355,7 @@ final class RefundsToSettle
             return [];
         }
         $clicks = [];
-        foreach (ShopifyOrderSales::find($this->conn, [$account], $orderIds) as $row) {
+        foreach (ProviderSaleLookup::find($this->conn, ConversionSource::SHOPIFY, [$account], $orderIds) as $row) {
             $clicks[(string) $row['transaction_id']][(int) $row['click_id']] = (int) $row['click_id'];
         }
         foreach ($clicks as &$orderClicks) {
@@ -379,7 +380,7 @@ final class RefundsToSettle
             return [];
         }
         $currencies = [];
-        foreach (ShopifyOrderSales::find($this->conn, [$account], $orderIds, withCurrency: true) as $row) {
+        foreach (ProviderSaleLookup::find($this->conn, ConversionSource::SHOPIFY, [$account], $orderIds, withCurrency: true) as $row) {
             $currencies[(string) $row['transaction_id']][(int) $row['click_id']] ??= RowCurrency::read($row['currency'] ?? null);
         }
 

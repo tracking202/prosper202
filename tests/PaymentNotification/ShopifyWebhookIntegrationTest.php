@@ -449,6 +449,143 @@ final class ShopifyWebhookIntegrationTest extends TestCase
         }
     }
 
+    /** @return iterable<string, array{bool, bool}> */
+    public static function directPaidRefundTimings(): iterable
+    {
+        yield 'unrefunded paid order' => [false, false];
+        yield 'refund before sending' => [true, false];
+        yield 'refund after a temporary delivery failure' => [true, true];
+    }
+
+    /** @dataProvider directPaidRefundTimings */
+    public function testPairedDirectPaidDeliveryRechecksRefundsWithoutChangingOrdinaryEvents(bool $refund, bool $retry): void
+    {
+        $db = self::requireScratch();
+        $user = self::ACCOUNT;
+        self::q("INSERT INTO 202_ltv_webhooks SET user_id=$user, webhook_secret='fake',
+            webhook_url='https://maxx.example.test/hooks', created_at=1, updated_at=1");
+        $paired = $db->insert_id;
+        self::q("INSERT INTO 202_ltv_webhooks SET user_id=$user, webhook_secret='fake',
+            webhook_url='https://ordinary.example.test/hooks', created_at=1, updated_at=1");
+        $ordinary = $db->insert_id;
+        $config = json_encode(['webhook_id' => $paired], JSON_THROW_ON_ERROR);
+        self::q("UPDATE 202_users_pref SET lpo_status='active', lpo_bridge_config=" . self::str($config) . " WHERE user_id=$user");
+        try {
+            self::assertOutcome(OutcomeKind::RECORDED, 200, $this->deliver('orders/paid', self::order()));
+            $seen = [];
+            $send = static function (array $row) use (&$seen, $paired, $retry): array {
+                $seen[(int) $row['webhook_id']][] = $row;
+                if ($retry && (int) $row['webhook_id'] === $paired && count($seen[$paired]) === 1) {
+                    return [false, 503, 'The fixture is temporarily unavailable.'];
+                }
+
+                return [true, 204, ''];
+            };
+            if ($retry) {
+                WebhookDispatcher::runExclusive(new Connection($db), time() + 10, $send);
+                self::assertCount(1, $seen[$paired]);
+                self::q("UPDATE 202_ltv_webhook_deliveries SET next_attempt_at=1 WHERE webhook_id=$paired");
+            }
+            if ($refund) {
+                self::assertOutcome(OutcomeKind::REVERSED, 200, $this->deliver('refunds/create', ShopifyAdapterTest::refund([
+                    'refund_line_items' => [],
+                    'transactions' => [['id' => 77002, 'kind' => 'refund', 'status' => 'success', 'amount' => '59.00', 'currency' => 'USD']],
+                ])));
+            }
+            WebhookDispatcher::runExclusive(new Connection($db), time() + 10, $send);
+            $ordinaryRow = $seen[$ordinary][0];
+            $pairedRow = $seen[$paired][(int) $retry];
+            foreach ([$ordinaryRow, $pairedRow] as $row) {
+                self::assertSame('conversion.recorded', $row['event_name']);
+                self::assertStringContainsString('"ext":{}', $row['payload']);
+                $wire = json_decode($row['payload'], true, 512, JSON_THROW_ON_ERROR);
+                self::assertSame(59, $wire['data']['payload']['payout']);
+                $headers = \Prosper202\Ltv\DeliverySender::headers($row, 1700000000);
+                $signature = \Prosper202\Webhooks\StandardWebhook::signatures(['fake'], $wire['id'], 1700000000, $row['payload']);
+                self::assertContains('webhook-signature: ' . $signature, $headers);
+            }
+            $paid = static fn (array $row): bool => json_decode($row['payload'], true, 512, JSON_THROW_ON_ERROR)['data']['payload']['paid_order'];
+            self::assertTrue($paid($ordinaryRow));
+            self::assertSame(!$refund, $paid($pairedRow));
+            if ($retry) {
+                self::assertTrue($paid($seen[$paired][0]));
+                self::assertSame(
+                    json_decode($seen[$paired][0]['payload'], true)['id'],
+                    json_decode($pairedRow['payload'], true)['id']
+                );
+            }
+        } finally {
+            self::q("UPDATE 202_users_pref SET lpo_status='inactive', lpo_bridge_config=NULL WHERE user_id=$user");
+        }
+    }
+
+    /** @return iterable<string, array{string}> */
+    public static function pendingRefundOwnership(): iterable
+    {
+        yield 'two matching orders and a shared secret' => ['ambiguous'];
+        yield 'one matching order when shared refund arrived' => ['known'];
+        yield 'earlier versions stored ambiguous copies' => ['legacy'];
+        yield 'a distinct secret and a refund before either order' => ['distinct'];
+    }
+
+    /** @dataProvider pendingRefundOwnership */
+    public function testPendingRefundIsResolvedAcrossAllVerifiedAccounts(string $match): void
+    {
+        if ($match !== 'distinct') {
+            self::secret(self::OTHER, self::SECRET);
+        }
+        $order = self::order();
+        $recordOrder = function (int $user, int $click) use ($order, $match): void {
+            self::assertTrue(p202RecordLegacyConversion(self::requireScratch(), $click, 2, MatchMethod::CLICK_ID, [
+                'user_id' => $user, 'source' => 'postback', 'transaction_id' => (string) $order['id'],
+                'use_pixel_payout' => true, 'payout' => '59.00',
+            ])['recorded']);
+            $secret = $match === 'distinct' && $user === self::OTHER ? self::OTHER_SECRET : self::SECRET;
+            self::assertOutcome(OutcomeKind::DUPLICATE, 200, $this->deliver('orders/paid', self::order(click: $click), $secret));
+        };
+        $pending = ShopifyAdapterTest::refund(['refund_line_items' => [], 'transactions' => [
+            ['id' => 77101, 'kind' => 'refund', 'status' => 'pending', 'amount' => '59.00', 'currency' => 'USD'],
+        ]]);
+        $terminal = ['id' => 77101, 'order_id' => $order['id'], 'kind' => 'refund',
+            'status' => 'success', 'amount' => '59.00', 'currency' => 'USD'];
+        if ($match !== 'distinct') {
+            $recordOrder(self::ACCOUNT, self::CLICK);
+        }
+        $ambiguous = in_array($match, ['ambiguous', 'legacy'], true);
+        if ($ambiguous) {
+            $recordOrder(self::OTHER, self::OTHER_CLICK);
+        }
+        if ($match === 'legacy') {
+            $store = new RefundSettlementStore(new Connection(self::requireScratch()));
+            foreach ([self::ACCOUNT, self::OTHER] as $user) {
+                $store->register($user, (string) $pending['id'], (string) $order['id'], strtotime($pending['created_at']), [
+                    ['id' => '77101', 'status' => 'pending', 'amount' => '59.00', 'currency' => 'USD'],
+                ]);
+            }
+            self::assertSame(OutcomeKind::CONFLICT, $this->deliver('order_transactions/create', $terminal)->kind);
+        } else {
+            self::assertSame($ambiguous ? OutcomeKind::CONFLICT : OutcomeKind::IGNORED,
+                $this->deliver('refunds/create', $pending)->kind);
+        }
+        if ($match === 'distinct') {
+            $this->deliver('order_transactions/create', $terminal);
+            $recordOrder(self::ACCOUNT, self::CLICK);
+        }
+        if (!$ambiguous) {
+            $recordOrder(self::OTHER, self::OTHER_CLICK);
+        }
+        $this->deliver('order_transactions/create', $terminal);
+        $this->deliver('refunds/create', $pending);
+        $this->deliver('order_transactions/create', $terminal);
+
+        $reversals = array_values(array_filter(self::conversions(), static fn (array $row): bool => $row['reverses_conv_id'] !== null));
+        self::assertSame($ambiguous ? [] : [(string) self::ACCOUNT], array_column($reversals, 'user_id'));
+        if ($ambiguous) {
+            $manual = self::requireScratch()->query('SELECT refused_reason FROM 202_shopify_pending_refunds WHERE refund_id=' . (int) $pending['id']);
+            self::assertCount(2, array_filter(array_column($manual->fetch_all(MYSQLI_ASSOC), 'refused_reason')));
+        }
+    }
+
     public function testPendingRefundWaitsForSettlementAndRetriesAreIdempotent(): void
     {
         $this->deliver('orders/paid', self::order());

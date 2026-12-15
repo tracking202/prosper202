@@ -74,13 +74,16 @@ final class PaidConfirmation
         return $conn->fetchOne($stmt);
     }
 
-    /** A live generic sale that can own a matching verified receipt. Called under the click lock. */
-    private static function sale(Connection $conn, int $user, int $click, int $id, int $now): ?array
+    /** Read the live sale under the click lock, using its original accounting unit. */
+    private static function sale(Connection $conn, int $user, int $click, int $id, int $now, bool $confirmed = true): ?array
     {
+        $sources = $confirmed
+            ? "'postback','pixel','universal_pixel','api','subid_upload','revenue_upload','legacy_pixel'"
+            : "'clickbank','paykickstart','jvzoo','shopify','zaxaa','goal'";
         $stmt = $conn->prepareWrite("SELECT c.transaction_id, c.campaign_id, c.click_payout, c.currency,
                 c.conv_time, c.click_time, c.maxx_paid_confirmed, c.consent_withheld, c.currency_basis, c.stated_amount, c.stated_currency
             FROM 202_conversion_logs c WHERE c.user_id = ? AND c.click_id = ? AND c.conv_id = ?
-              AND c.source IN ('postback','pixel','universal_pixel','api','subid_upload','revenue_upload','legacy_pixel')
+              AND c.source IN ($sources)
               AND c.conv_time <= ?
               AND c.campaign_id > 0 AND c.click_payout > 0 AND c.deleted = 0 AND c.payable = 1
               AND c.reverses_conv_id IS NULL AND c.superseded_by IS NULL
@@ -120,7 +123,21 @@ final class PaidConfirmation
         $payload = json_decode($delivery['payload'], true, 512, JSON_THROW_ON_ERROR)['data']['payload'];
 
         return $row && (int) $row['maxx_paid_confirmed'] === self::QUEUED
-            && (int) $row['consent_withheld'] === 0 && (int) $row['conv_time'] >= $now - self::MAX_CONFIRMATION_AGE_SECONDS
+            && (int) $row['conv_time'] >= $now - self::MAX_CONFIRMATION_AGE_SECONDS
+            && self::matchesDelivery($row, $payload);
+    }
+
+    /** Recheck a paid conversion.recorded immediately before its paired transport. */
+    public static function canSendRecordedPaidOrder(Connection $conn, int $user, int $click, int $id, array $payload, int $now): bool
+    {
+        $row = self::sale($conn, $user, $click, $id, $now, confirmed: false);
+
+        return $row !== null && self::matchesDelivery($row, $payload);
+    }
+
+    private static function matchesDelivery(array $row, array $payload): bool
+    {
+        return (int) $row['consent_withheld'] === 0
             && $row['transaction_id'] === $payload['transaction_id']
             && (int) $row['campaign_id'] === $payload['campaign_id'] && $row['currency'] === $payload['currency']
             && Amount::toUnits($row['click_payout']) === Amount::toUnits($payload['payout']);

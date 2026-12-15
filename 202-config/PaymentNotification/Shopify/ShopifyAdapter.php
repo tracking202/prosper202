@@ -8,6 +8,7 @@ use Prosper202\Click\ClickRef;
 use Prosper202\Conversion\Ledger\Amount;
 use Prosper202\Conversion\Ledger\ConversionSource;
 use Prosper202\Database\Connection;
+use Prosper202\PaymentNotification\ProviderSaleLookup;
 use Prosper202\PaymentNotification\AnswersWithItsOwnStatus;
 use Prosper202\PaymentNotification\ClickField;
 use Prosper202\PaymentNotification\InboundRequest;
@@ -485,7 +486,7 @@ final class ShopifyAdapter implements ProviderAdapter, AnswersWithItsOwnStatus
             return $named;
         }
         $conn = new Connection($this->db);
-        $sales = ShopifyOrderSales::find($conn, $this->accounts, [$orderId]);
+        $sales = ProviderSaleLookup::find($conn, ConversionSource::SHOPIFY, $this->accounts, [$orderId]);
         $clicks = array_values(array_unique(array_map('intval', array_column($sales, 'click_id'))));
         if (count($clicks) === 1) {
             return ClickRef::click($clicks[0]);
