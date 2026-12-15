@@ -505,17 +505,22 @@ final class ShopifyWebhookIntegrationTest extends TestCase
         }
     }
 
-    /** @return iterable<string, array{bool, bool}> */
+    /** @return iterable<string, array{bool, bool, bool}> */
     public static function directPaidRefundTimings(): iterable
     {
-        yield 'unrefunded paid order' => [false, false];
-        yield 'refund before sending' => [true, false];
-        yield 'refund after a temporary delivery failure' => [true, true];
+        yield 'unrefunded paid order' => [false, false, false];
+        yield 'refund before sending' => [true, false, false];
+        yield 'refund after a temporary delivery failure' => [true, true, false];
+        yield 'paired queue failure recovers once' => [false, true, true];
+        yield 'paired queue failure recovers before a refund' => [true, false, true];
     }
 
     /** @dataProvider directPaidRefundTimings */
-    public function testPairedDirectPaidDeliveryRechecksRefundsWithoutChangingOrdinaryEvents(bool $refund, bool $retry): void
-    {
+    public function testPairedDirectPaidDeliveryRechecksRefundsWithoutChangingOrdinaryEvents(
+        bool $refund,
+        bool $retry,
+        bool $queueFails
+    ): void {
         $db = self::requireScratch();
         $user = self::ACCOUNT;
         self::q("INSERT INTO 202_ltv_webhooks SET user_id=$user, webhook_secret='fake',
@@ -524,10 +529,39 @@ final class ShopifyWebhookIntegrationTest extends TestCase
         self::q("INSERT INTO 202_ltv_webhooks SET user_id=$user, webhook_secret='fake',
             webhook_url='https://ordinary.example.test/hooks', created_at=1, updated_at=1");
         $ordinary = $db->insert_id;
-        $config = json_encode(['webhook_id' => $paired], JSON_THROW_ON_ERROR);
+        $config = json_encode(['webhook_id' => $paired, 'config' => [
+            'paid_confirmation_v1' => true, 'enabled_events' => ['*'], 'hook_url' => 'https://maxx.example.test/hooks',
+        ]], JSON_THROW_ON_ERROR);
         self::q("UPDATE 202_users_pref SET lpo_status='active', lpo_bridge_config=" . self::str($config) . " WHERE user_id=$user");
         try {
-            self::assertOutcome(OutcomeKind::RECORDED, 200, $this->deliver('orders/paid', self::order()));
+            $order = self::order();
+            if ($queueFails) {
+                self::q("CREATE TRIGGER test_direct_paid_queue BEFORE INSERT ON 202_ltv_webhook_deliveries FOR EACH ROW
+                    BEGIN
+                        IF NEW.webhook_id = $paired THEN
+                            SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Fixture prevents the direct paid delivery';
+                        END IF;
+                    END");
+                try {
+                    self::assertOutcome(OutcomeKind::FAILED, 500, $this->deliver('orders/paid', $order));
+                    self::assertSame([], self::conversions());
+                    foreach (['202_provider_receipt_claims', '202_ltv_webhook_deliveries'] as $table) {
+                        self::assertSame(0, (int) $db->query("SELECT COUNT(*) FROM $table WHERE user_id=$user")->fetch_row()[0]);
+                    }
+                } finally {
+                    self::q('DROP TRIGGER test_direct_paid_queue');
+                }
+            }
+            self::assertOutcome(OutcomeKind::RECORDED, 200, $this->deliver('orders/paid', $order));
+            for ($attempt = 0; $attempt < 2; $attempt++) {
+                self::assertOutcome(OutcomeKind::DUPLICATE, 200, $this->deliver('orders/paid', $order));
+            }
+            self::assertCount(1, self::conversions());
+            self::assertSame(1, (int) $db->query("SELECT COUNT(*) FROM 202_provider_receipt_claims WHERE user_id=$user")->fetch_row()[0]);
+            $queued = $db->query("SELECT webhook_id, event_name FROM 202_ltv_webhook_deliveries WHERE user_id=$user ORDER BY delivery_id")
+                ->fetch_all(MYSQLI_ASSOC);
+            self::assertSame([$paired, $ordinary], array_map('intval', array_column($queued, 'webhook_id')));
+            self::assertSame(['conversion.recorded', 'conversion.recorded'], array_column($queued, 'event_name'));
             $seen = [];
             $send = static function (array $row) use (&$seen, $paired, $retry): array {
                 $seen[(int) $row['webhook_id']][] = $row;
@@ -573,6 +607,26 @@ final class ShopifyWebhookIntegrationTest extends TestCase
         } finally {
             self::q("UPDATE 202_users_pref SET lpo_status='inactive', lpo_bridge_config=NULL WHERE user_id=$user");
         }
+    }
+
+    public function testPairingDoesNotReplayAnEarlierDirectPaidOrder(): void
+    {
+        $db = self::requireScratch();
+        $user = self::ACCOUNT;
+        $order = self::order();
+        self::assertOutcome(OutcomeKind::RECORDED, 200, $this->deliver('orders/paid', $order));
+        $url = 'https://maxx.example.test/hooks';
+        self::q("INSERT INTO 202_ltv_webhooks SET user_id=$user, webhook_secret='fake',
+            webhook_url='$url', created_at=1, updated_at=1");
+        $config = json_encode(['webhook_id' => $db->insert_id, 'config' => [
+            'paid_confirmation_v1' => true, 'enabled_events' => ['*'], 'hook_url' => $url,
+        ]], JSON_THROW_ON_ERROR);
+        self::q("UPDATE 202_users_pref SET lpo_status='active', lpo_bridge_config=" . self::str($config) . " WHERE user_id=$user");
+        for ($attempt = 0; $attempt < 2; $attempt++) {
+            self::assertOutcome(OutcomeKind::DUPLICATE, 200, $this->deliver('orders/paid', $order));
+        }
+        self::assertCount(1, self::conversions());
+        self::assertSame(0, (int) $db->query("SELECT COUNT(*) FROM 202_ltv_webhook_deliveries WHERE user_id=$user")->fetch_row()[0]);
     }
 
     /** @return iterable<string, array{string}> */

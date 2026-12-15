@@ -50,7 +50,7 @@ final class PaidConfirmation
     }
 
     /** Only the paired endpoint explicitly enabled by the signed config may receive this event. */
-    private static function destination(Connection $conn, int $user): ?array
+    private static function destination(Connection $conn, int $user, string $event = self::EVENT): ?array
     {
         // A visit read can predate a disconnect. Use current reads for both
         // records and hold them through dispatch inside the click transaction.
@@ -63,15 +63,38 @@ final class PaidConfirmation
         if (($config['paid_confirmation_v1'] ?? null) !== true || !is_int($hook) || $hook <= 0
             || !is_string($config['hook_url'] ?? null)
             || !is_array($config['enabled_events'] ?? null)
-            || (!in_array('*', $config['enabled_events'], true) && !in_array(self::EVENT, $config['enabled_events'], true))) {
+            || (!in_array('*', $config['enabled_events'], true) && !in_array($event, $config['enabled_events'], true))) {
             return null;
         }
         $stmt = $conn->prepareWrite("SELECT webhook_id, webhook_url FROM 202_ltv_webhooks
             WHERE user_id = ? AND webhook_id = ? AND status = 'active' AND webhook_url = BINARY ?
               AND (subscribed_events = '' OR FIND_IN_SET(?, subscribed_events)) LOCK IN SHARE MODE");
-        $conn->bind($stmt, 'iiss', [$user, $hook, $config['hook_url'], self::EVENT]);
+        $conn->bind($stmt, 'iiss', [$user, $hook, $config['hook_url'], $event]);
 
         return $conn->fetchOne($stmt);
+    }
+
+    /**
+     * Queue the paired direct-sale event in the new conversion and receipt transaction.
+     *
+     * @param array<string, mixed> $payload the original conversion.recorded payload
+     */
+    public static function enqueueRecorded(Connection $conn, int $user, array $payload): ?int
+    {
+        $event = 'conversion.recorded';
+        $hook = self::destination($conn, $user, $event);
+        if ($hook === null) {
+            return null;
+        }
+        $webhookId = (int) $hook['webhook_id'];
+        (new MysqlWebhookRepository($conn))->enqueueTo($user, $webhookId, $event, [
+            'bridge_version' => EventBridge::BRIDGE_VERSION,
+            'install' => EventBridge::installContext($conn, $user),
+            'payload' => $payload,
+            'ext' => new \stdClass(),
+        ]);
+
+        return $webhookId;
     }
 
     /** Read the live sale under the click lock, using its original accounting unit. */

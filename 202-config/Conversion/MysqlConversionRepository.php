@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Prosper202\Conversion;
 
 use Prosper202\Bridge\EventBridge;
+use Prosper202\Bridge\PaidConfirmation;
 use Prosper202\Conversion\Ledger\Amount;
 use Prosper202\Conversion\Ledger\ConsentWithheld;
 use Prosper202\Conversion\Ledger\ExplicitZeroPayout;
@@ -27,6 +28,7 @@ use Prosper202\Ltv\MysqlCustomerRepository;
 use Prosper202\Destinations\DestinationQueue;
 use Prosper202\Identity\ConsentRefusal;
 use Prosper202\Notifications\NotificationOutbox;
+use Prosper202\PaymentNotification\ProviderReceipt;
 use RuntimeException;
 use Throwable;
 
@@ -796,10 +798,10 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
         if ($transactionId !== null && $payable && $amountUnits > 0 && $reverses === null
             && !$consentWithheld && empty($data['skip_bridge']) && !$source->isPaymentProvider()
             && $source !== ConversionSource::GOAL
-            && \Prosper202\Bridge\PaidConfirmation::acceptsNewSale($this->conn, $userId)) {
+            && PaidConfirmation::acceptsNewSale($this->conn, $userId)) {
             $columns[] = 'maxx_paid_confirmed';
             $types .= 'i';
-            $values[] = \Prosper202\Bridge\PaidConfirmation::AWAITING_PROVIDER;
+            $values[] = PaidConfirmation::AWAITING_PROVIDER;
         }
         // Last: prepareInsert() drops it while the 1.9.79 upgrade has not added it.
         $columns[] = 'match_method';
@@ -820,7 +822,7 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
         }
 
         $receipt = $data['provider_receipt'] ?? null;
-        if ($receipt instanceof \Prosper202\PaymentNotification\ProviderReceipt && $payable && $amountUnits > 0 && $reverses === null) {
+        if ($receipt instanceof ProviderReceipt && $payable && $amountUnits > 0 && $reverses === null) {
             if ($receipt->provider !== $source || $receipt->transactionId !== $transactionId) {
                 throw new \LogicException('Verified provider receipt disagrees with the conversion.');
             }
@@ -918,7 +920,7 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
         $ledger->recompute($clickId, $clickCampaignId, $userId);
         $ledger->enqueue(array_values(array_filter([$convId, $reverses !== null ? (int) $reverses['conv_id'] : null])), 'recorded');
 
-        return [
+        $result = [
             'convId' => $convId, 'duplicate' => false, 'clickFound' => true, 'customerId' => $customerId,
             'dedupeKey' => $dedupeKey,
             'reversesConvId' => $reverses !== null ? (int) $reverses['conv_id'] : null,
@@ -931,6 +933,17 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
             // LTV fields recorded nowhere, as no customer resolved
             'ltvDropped' => $ltvDropped,
         ];
+
+        if ($receipt instanceof ProviderReceipt && !$consentWithheld && empty($data['skip_bridge'])) {
+            $payload = self::bridgePayload($prepared, $result, false);
+            if ($payload['paid_order'] && $result['reversesConvId'] === null) {
+                // The click lock and receipt own this conversion. An outbox failure
+                // must roll back both, so a provider retry can safely do all three.
+                $result['pairedWebhookId'] = PaidConfirmation::enqueueRecorded($this->conn, $userId, $payload);
+            }
+        }
+
+        return $result;
     }
 
     /**
@@ -1105,8 +1118,6 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
     private function afterRecordCommit(int $userId, array $prepared, array $result): void
     {
         $clickId = (int) $prepared['clickId'];
-        $transactionId = $prepared['transactionId'];
-        $convTime = (int) $prepared['convTime'];
         /** @var array<string, mixed> $data */
         $data = $prepared['data'];
 
@@ -1128,41 +1139,57 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
                 error_log('p202 conversion bridge: consent could not be confirmed for conversion '
                     . (int) $result['convId'] . ': ' . $e->getMessage());
             }
-            // A positive commission alone can be a lead or a cart. Only a
-            // provider sale or an explicitly named purchase with an order
-            // reference and a real amount qualifies for a purchase experiment.
-            /** @var ConversionSource $source */
-            $source = $prepared['source'];
-            $receipt = $data['provider_receipt'] ?? null;
-            $verifiedPayment = $source->isPaymentProvider()
-                && $receipt instanceof \Prosper202\PaymentNotification\ProviderReceipt && $receipt->allowsPaidCredit;
-            $paidOrder = $prepared['payable'] && $transactionId !== null
-                && empty($data['payout_defaulted']) && ($prepared['explicitPayout'] ?? 0) > 0
-                && (float) ($result['payout'] ?? 0) > 0 && empty($result['unconverted'])
-                && ($verifiedPayment || ($source === ConversionSource::GOAL
-                    && ($data['goal_paid_revenue'] ?? false) === true
-                    && in_array(strtolower(trim((string) ($data['event_name'] ?? ''))), ['purchase', 'order_paid'], true)));
-            EventBridge::emit($this->conn, $userId, 'conversion.recorded', [
-                'paid_order'      => $paidOrder,
-                'idempotency_key' => $clickId . ':' . ($transactionId !== null
-                    ? $transactionId
-                    // blank txids are stored as distinct rows: key by
-                    // conversion row id so consumers never collapse them
-                    : 'conv:' . $result['convId']),
-                'click_id'        => $clickId,
-                'transaction_id'  => $transactionId !== null ? $transactionId : '',
-                'conv_id'         => $result['convId'],
-                'campaign_id'     => (int) ($result['campaignId'] ?? 0),
-                'payout'          => (float) ($result['payout'] ?? 0),
-                // The currency the payout is in ('' when none was recorded).
-                'currency'        => (string) ($result['currency'] ?? ''),
-                'conv_time'       => $convTime,
-                'click_time'      => (int) ($result['clickTime'] ?? 0),
-                'pixel_type'      => (int) ($data['pixel_type'] ?? 0),
-                'ip'              => (string) ($data['ip'] ?? ''),
-                'consent_withheld' => $consentWithheld,
-            ]);
+            EventBridge::emit(
+                $this->conn,
+                $userId,
+                'conversion.recorded',
+                self::bridgePayload($prepared, $result, $consentWithheld),
+                excludeWebhookId: $result['pairedWebhookId'] ?? null
+            );
         }
+    }
+
+    /** Compose the same conversion event for paired and ordinary subscribers. */
+    private static function bridgePayload(array $prepared, array $result, bool $consentWithheld): array
+    {
+        $clickId = (int) $prepared['clickId'];
+        $transactionId = $prepared['transactionId'];
+        $convTime = (int) $prepared['convTime'];
+        $data = $prepared['data'];
+        // A positive commission alone can be a lead or a cart. Only a
+        // provider sale or an explicitly named purchase with an order
+        // reference and a real amount qualifies for a purchase experiment.
+        /** @var ConversionSource $source */
+        $source = $prepared['source'];
+        $receipt = $data['provider_receipt'] ?? null;
+        $verifiedPayment = $source->isPaymentProvider()
+            && $receipt instanceof ProviderReceipt && $receipt->allowsPaidCredit;
+        $paidOrder = $prepared['payable'] && $transactionId !== null
+            && empty($data['payout_defaulted']) && ($prepared['explicitPayout'] ?? 0) > 0
+            && (float) ($result['payout'] ?? 0) > 0 && empty($result['unconverted'])
+            && ($verifiedPayment || ($source === ConversionSource::GOAL
+                && ($data['goal_paid_revenue'] ?? false) === true
+                && in_array(strtolower(trim((string) ($data['event_name'] ?? ''))), ['purchase', 'order_paid'], true)));
+        return [
+            'paid_order'      => $paidOrder,
+            'idempotency_key' => $clickId . ':' . ($transactionId !== null
+                ? $transactionId
+                // blank txids are stored as distinct rows: key by
+                // conversion row id so consumers never collapse them
+                : 'conv:' . $result['convId']),
+            'click_id'        => $clickId,
+            'transaction_id'  => $transactionId !== null ? $transactionId : '',
+            'conv_id'         => $result['convId'],
+            'campaign_id'     => (int) ($result['campaignId'] ?? 0),
+            'payout'          => (float) ($result['payout'] ?? 0),
+            // The currency the payout is in ('' when none was recorded).
+            'currency'        => (string) ($result['currency'] ?? ''),
+            'conv_time'       => $convTime,
+            'click_time'      => (int) ($result['clickTime'] ?? 0),
+            'pixel_type'      => (int) ($data['pixel_type'] ?? 0),
+            'ip'              => (string) ($data['ip'] ?? ''),
+            'consent_withheld' => $consentWithheld,
+        ];
     }
 
     /**

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Upgrade;
 
+use Api\V3\Controllers\AdministrationController;
 use PHPUnit\Framework\TestCase;
 use Prosper202\Click\ClickRecord;
 use Prosper202\Click\MysqlClickRepository;
@@ -126,10 +127,10 @@ final class MatchMethodUpgradeIntegrationTest extends TestCase
     }
 
     /** @return array{0: string, 1: string} what the runner printed, and what the ladder logged */
-    private static function upgrade(): array
+    private static function upgrade(string ...$options): array
     {
         $proc = proc_open(
-            [PHP_BINARY, '-d', 'display_errors=stderr', '-d', 'error_log=', __DIR__ . '/fixtures/ladder-runner.php'],
+            [PHP_BINARY, '-d', 'display_errors=stderr', '-d', 'error_log=', __DIR__ . '/fixtures/ladder-runner.php', ...$options],
             [1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
             $pipes,
             null,
@@ -227,11 +228,6 @@ final class MatchMethodUpgradeIntegrationTest extends TestCase
         self::q('DROP TABLE 202_provider_receipt_claims, ' . $aliases);
         self::q('ALTER TABLE 202_conversion_logs DROP INDEX provider_receipt, DROP COLUMN maxx_paid_confirmed');
         self::q("ALTER TABLE $held DROP COLUMN uniquely_verified");
-        [$out, $err] = self::upgrade();
-        self::assertSame('RETURNED true', $out, $err);
-        [$out, $err] = self::upgrade();
-        self::assertSame('RETURNED true', $out, $err);
-        self::assertFalse(\Prosper202\PaymentNotification\ProviderReceiptSchema::needsRepair(self::$db));
         self::assertRepairedLedgerConfirmsARecentVerifiedOrder();
     }
 
@@ -266,19 +262,44 @@ final class MatchMethodUpgradeIntegrationTest extends TestCase
                 'created_at' => gmdate(DATE_ATOM, $time - 60), 'processed_at' => gmdate(DATE_ATOM, $time - 60),
                 'line_items' => [['properties' => [['name' => 't202subid', 'value' => (string) $click]]]],
             ]);
+            $info = new AdministrationController($db, $user);
+            self::assertSame('1.9.81', $info->info()['data']['schema_version']);
+            self::assertTrue($info->info()['data']['database_upgrade_needed']);
+            [$out, $err] = self::upgrade('--needed');
+            self::assertSame('RETURNED true', $out, $err);
+            $receiver = new Receiver(new ShopifyAdapter($db), $db);
+            $directOrder = ['id' => $order['id'] + 10] + $order;
+            $directRequest = ShopifyAdapterTest::webhook('orders/paid', $directOrder, $secret);
+            $request = ShopifyAdapterTest::webhook('orders/paid', $order, $secret);
+            $pending = $receiver->receive($directRequest);
+            self::assertSame(OutcomeKind::UPGRADE_PENDING, $pending->kind, $pending->message);
+            self::assertSame(503, $receiver->status($pending));
+            self::assertStringContainsString('202-config/upgrade.php', $pending->message);
+            self::assertSame(0, (int) $db->query("SELECT COUNT(*) FROM 202_conversion_logs WHERE user_id=$user")->fetch_row()[0]);
+            for ($attempt = 0; $attempt < 2; $attempt++) {
+                [$out, $err] = self::upgrade();
+                self::assertSame('RETURNED true', $out, $err);
+            }
+            self::assertFalse($info->info()['data']['database_upgrade_needed']);
+            [$out, $err] = self::upgrade('--needed');
+            self::assertSame('RETURNED false', $out, $err);
+            $recorded = $receiver->receive($directRequest);
+            self::assertSame(OutcomeKind::RECORDED, $recorded->kind, $recorded->message);
+            self::assertSame(200, $receiver->status($recorded));
             $sale = p202RecordLegacyConversion($db, $click, 2, MatchMethod::CLICK_ID, [
                 'user_id' => $user, 'source' => 'postback', 'transaction_id' => (string) $order['id'],
                 'use_pixel_payout' => true, 'payout' => '59.00',
             ]);
             self::assertTrue($sale['recorded']);
-            $receiver = new Receiver(new ShopifyAdapter($db), $db);
-            $request = ShopifyAdapterTest::webhook('orders/paid', $order, $secret);
             for ($attempt = 0; $attempt < 2; $attempt++) {
                 $outcome = $receiver->receive($request);
                 self::assertSame(OutcomeKind::DUPLICATE, $outcome->kind, $outcome->message);
             }
             $deliveries = $db->query("SELECT event_name FROM 202_ltv_webhook_deliveries WHERE user_id=$user ORDER BY delivery_id");
-            self::assertSame(['conversion.recorded', 'conversion.paid_confirmed'], array_column($deliveries->fetch_all(MYSQLI_ASSOC), 'event_name'));
+            self::assertSame(
+                ['conversion.recorded', 'conversion.recorded', 'conversion.paid_confirmed'],
+                array_column($deliveries->fetch_all(MYSQLI_ASSOC), 'event_name')
+            );
         } finally {
             self::q("DELETE FROM 202_attribution_pending WHERE conv_id IN (SELECT conv_id FROM 202_conversion_logs WHERE user_id=$user)");
             foreach (['202_clicks', '202_clicks_spy', '202_clicks_advance', '202_clicks_tracking', '202_clicks_rotator',
