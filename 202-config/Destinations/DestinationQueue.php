@@ -251,7 +251,8 @@ final class DestinationQueue
                 if (is_array($destination) && $destination['adapter'] instanceof OpenAiAdsDestination) {
                     $strategyDecided = str_starts_with($result?->reason ?? '', self::STRATEGY_HELD)
                         || (in_array($status, ['sent', 'failed'], true) && array_key_exists('goal', $summary ?? []));
-                    if ($status === 'sent' || $strategyDecided) {
+                    $rateLimited = $result?->status === 429 && array_key_exists('goal', $summary ?? []);
+                    if ($status === 'sent' || $strategyDecided || $rateLimited) {
                         // Remember the pixel and the terminal strategy decision
                         // even if the destination is later edited or disabled.
                         $receipt = ['pixel_id' => $destination['settings']['pixel_id']];
@@ -434,6 +435,11 @@ final class DestinationQueue
             return ['kind' => 'not_sent', 'reason' => 'not sent: ' . $e->getMessage()];
         }
         if ($facts instanceof ConversionFacts) {
+            try {
+                OpenAiAdsDestination::body($destination['settings'], $facts);
+            } catch (DestinationInputException $e) {
+                return ['kind' => 'not_sent', 'reason' => $e->getMessage()];
+            }
             $held = OpenAiAdsDestination::outOfScope($destination['settings'], $facts);
             if ($held !== null) {
                 return ['kind' => 'not_sent', 'reason' => $held];
@@ -838,8 +844,15 @@ final class DestinationQueue
                     $destination, $convId, (int) $conv['campaign_id'], (int) $conv['conv_time'], $click['ppc_account_id'], $oppref, $lock
                 );
                 $selection = $select();
+                $prior = fn (bool $lock): bool => $this->priorOpenAiHandoff(
+                    $userId, $clickId, $convId, $destination['settings']['pixel_id'], $lock
+                );
                 if (!$selection['current']) {
                     return ['pending', new SendResult(false, false, null, self::OPENAI_SETTINGS_CHANGED, waitUntil: $now + 1)];
+                }
+                if ($prior(false)) {
+                    return ['cancelled', new SendResult(false, false, null,
+                        'not sent: a previous version of this sale was already handed to the same ChatGPT Ads pixel')];
                 }
                 $owner = $selection['owner'];
                 if ($selection['uncertain']) {
@@ -871,8 +884,11 @@ final class DestinationQueue
                     return ['withheld', new SendResult(false, false, null, $refusal)];
                 }
                 $strategy = $owner['strategy'] ?? null;
-                $recheckOpenAi = function (?string $handoff) use ($select, $selection, $destination, $convId): void {
-                    if ($select(true) !== $selection) {
+                $recheckOpenAi = function (?string $handoff) use (
+                    $select, $selection, $destination, $convId, $prior, $userId, $clickId, $click, $setting, $ip
+                ): void {
+                    $this->checkOpenAiContext($userId, $clickId, $click, $setting, $ip);
+                    if ($select(true) !== $selection || $prior(true)) {
                         throw new DestinationSaleChanged(self::OPENAI_SETTINGS_CHANGED);
                     }
                     if ($handoff !== null) {
@@ -1164,6 +1180,65 @@ final class DestinationQueue
         return ['current' => $current, 'uncertain' => $uncertain, 'owner' => $owner];
     }
 
+    /**
+     * Recheck the account and visit used to prepare the event while the
+     * ledger holds the click. A changed visit also invalidates the regional
+     * privacy decision and any visitor data derived from it.
+     *
+     * @param array<string, mixed> $click
+     */
+    private function checkOpenAiContext(int $userId, int $clickId, array $click, string $setting, string $ip): void
+    {
+        $stmt = $this->conn->prepareWrite('SELECT user_id FROM 202_users
+            WHERE user_id = ? AND user_active = 1 AND user_deleted = 0 LOCK IN SHARE MODE');
+        $this->conn->bind($stmt, 'i', [$userId]);
+        if ($this->conn->fetchOne($stmt) === null
+            || PrivacySetting::forAccountOrFail($this->conn, $userId, true) !== $setting) {
+            throw new DestinationSaleChanged('waiting to check the current account and privacy settings');
+        }
+        $stmt = $this->conn->prepareWrite('SELECT ' . IpAddressSql::address('ip', 'ip6') . ' AS ip_address
+            FROM 202_clicks_advance ca LEFT JOIN 202_ips ip ON ip.ip_id = ca.ip_id'
+            . IpAddressSql::join('ip', 'ip6') . ' WHERE ca.click_id = ? LOCK IN SHARE MODE');
+        $this->conn->bind($stmt, 'i', [$clickId]);
+        $address = (string) ($this->conn->fetchOne($stmt)['ip_address'] ?? '');
+        $current = TrafficSourcePixels::clickTokens($this->conn, $userId, $clickId, true);
+        if ($address !== $ip || $current === null || $current['ppc_account_id'] !== $click['ppc_account_id']
+            || $current['tokens']['oppref'] !== $click['tokens']['oppref']) {
+            throw new DestinationSaleChanged(self::OPENAI_SETTINGS_CHANGED);
+        }
+    }
+
+    /**
+     * DestinationEventId names the entire replacement chain after its
+     * earliest sale. The ledger points all predecessors at the winner.
+     * Even a moved or disabled sibling can own that event on this pixel.
+     */
+    private function priorOpenAiHandoff(int $userId, int $clickId, int $convId, string $pixel, bool $lock): bool
+    {
+        $stmt = $this->conn->prepareWrite("SELECT q.status, q.summary, q.openai_strategy_receipts, d.settings
+            FROM 202_conversion_logs cl
+            JOIN 202_destination_deliveries q ON q.conv_id = cl.conv_id AND q.user_id = cl.user_id AND q.kind = 'conversion'
+            JOIN 202_destinations d ON d.destination_id = q.destination_id AND d.user_id = q.user_id AND d.type = ?
+            WHERE cl.user_id = ? AND cl.click_id = ? AND cl.superseded_by = ?
+              AND cl.superseded_reason IN ('replace', 'batch')" . ($lock ? ' LOCK IN SHARE MODE' : ''));
+        $this->conn->bind($stmt, 'siii', [OpenAiAdsDestination::TYPE, $userId, $clickId, $convId]);
+        foreach ($this->conn->fetchAll($stmt) as $row) {
+            $state = self::openAiReceipts($row['openai_strategy_receipts'])[$pixel] ?? null;
+            if ($state === true || (is_string($state) && $state !== 'retry')) {
+                return true;
+            }
+            if ($row['status'] === 'sent') {
+                $summary = json_decode((string) $row['summary'], true);
+                $settings = json_decode((string) $row['settings'], true);
+                if (($summary['pixel_id'] ?? $settings['pixel_id'] ?? null) === $pixel) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
     private function openAiReceiptsAvailable(): bool
     {
         if ($this->canRecordOpenAiReceipts !== null) {
@@ -1270,13 +1345,17 @@ final class DestinationQueue
             $receipts[$oldPixel] ??= $row['status'] === 'sent';
         }
         $pixel = $summary['pixel_id'] ?? null;
-        if (is_string($pixel) && self::isOpenAiStrategyReceipt($summary, $status)) {
+        if (is_string($pixel) && (self::isOpenAiStrategyReceipt($summary, $status)
+            || ($code === 429 && array_key_exists('goal', $summary)))) {
             $state = $receipts[$pixel] ?? null;
             $unconfirmed = is_string($state) && $state !== 'retry';
             if ($status === 'sent') {
                 $receipts[$pixel] = true;
-            } elseif ($state !== true && (!$unconfirmed || ($code >= 400 && $code < 500 && !str_starts_with($state, 'repeat:')))) {
-                $receipts[$pixel] = false;
+            } elseif ($state !== true && (!$unconfirmed
+                || ($code >= 400 && $code < 500 && $code !== 408 && !str_starts_with($state, 'repeat:')))) {
+                // A first 429 explicitly rejected the payload. Requalify
+                // on automatic retry while still suppressing ordinary rows.
+                $receipts[$pixel] = $code === 429 && $status === 'pending' ? 'retry' : false;
             }
         }
         if ($receipts === $previous) {
