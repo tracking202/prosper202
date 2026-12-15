@@ -115,6 +115,10 @@ return [
         'mysql-tinybird-evaluation.md',
         'task-plan-*.md',
 
+        // For the repository and the MCP registry, not for an install.
+        'llms.txt',             // summary for AI tools reading the repository
+        'server.json',          // MCP registry entry for the hosted connector
+
     ],
 
     // Directories that ship only in part: everything directly under the key
