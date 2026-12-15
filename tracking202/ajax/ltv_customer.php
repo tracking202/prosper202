@@ -98,11 +98,18 @@ try {
             $saveError = 'Your session token was invalid — please try again.';
         } else {
             try {
-                $sourceId = p202_ltv_posted_id(
-                    $_POST['source_customer_id'] ?? null,
-                    'Pick the customer to merge away from the list.'
+                $pickSource = 'Pick the customer to merge away from the list.';
+                $sourceId = p202_ltv_posted_id($_POST['source_customer_id'] ?? null, $pickSource);
+                // merge() refuses another account's source as API input ("source_customer_id N not found").
+                if (!$customersRepo->customerBelongsToUser($sourceId, $userId)) {
+                    throw new \RuntimeException($pickSource);
+                }
+                p202_ltv_write(
+                    fn () => $crm->merge($userId, $sourceId, $customerId),
+                    $noCustomer,
+                    'One of the two customers was changed by another request while this merge ran, and nothing'
+                        . ' was merged. ' . $pickSource
                 );
-                $crm->merge($userId, $sourceId, $customerId);
                 $saved = true; // fall through to render the refreshed detail
             } catch (\RuntimeException $mergeError) {
                 $saveError = $mergeError->getMessage();
@@ -141,11 +148,9 @@ try {
             $saveError = 'Your session token was invalid — please try again.';
         } else {
             try {
-                $customersRepo->deleteAlias(
-                    $userId,
-                    $customerId,
-                    p202_ltv_posted_id($_POST['alias_id'] ?? null, 'Pick the identity to unlink from the list.')
-                );
+                $pick = 'Pick the identity to unlink from the list.';
+                $aliasId = p202_ltv_posted_id($_POST['alias_id'] ?? null, $pick);
+                p202_ltv_write(fn () => $customersRepo->deleteAlias($userId, $customerId, $aliasId), $pick);
                 $saved = true;
             } catch (\RuntimeException $aliasError) {
                 $saveError = $aliasError->getMessage();

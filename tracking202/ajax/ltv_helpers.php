@@ -124,6 +124,25 @@ function p202_ltv_posted_choice(mixed $posted, array $choices, string $default, 
 }
 
 /**
+ * What $write returns; a record not the account's is refused with $pick, and a
+ * concurrent change it lost with $conflict (none: the repository's sentence).
+ *
+ * @template T
+ * @param callable(): T $write
+ * @return T
+ */
+function p202_ltv_write(callable $write, string $pick, ?string $conflict = null): mixed
+{
+    try {
+        return $write();
+    } catch (\Prosper202\Ltv\RecordNotFoundException $notFound) {
+        throw new \RuntimeException($pick, 0, $notFound);
+    } catch (\Prosper202\Ltv\LtvConflictException $lost) {
+        throw $conflict === null ? $lost : new \RuntimeException($conflict, 0, $lost);
+    }
+}
+
+/**
  * Neutralize spreadsheet formula injection for exported cells: Excel treats
  * cells starting with =, +, -, or @ (or tab/CR) as formulas even inside an
  * HTML .xls table, and refs/names/emails/companies are customer-controlled

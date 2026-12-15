@@ -148,10 +148,9 @@ try {
                         break;
 
                     case 'delete_field':
-                        $fieldsRepo->delete(
-                            $userId,
-                            p202_ltv_posted_id($_POST['field_id'] ?? null, 'Pick the field to delete from the list.')
-                        );
+                        $pick = 'Pick the field to delete from the list.';
+                        $fieldId = p202_ltv_posted_id($_POST['field_id'] ?? null, $pick);
+                        p202_ltv_write(fn () => $fieldsRepo->delete($userId, $fieldId), $pick);
                         $notice = 'Custom field and all its stored values deleted.';
                         break;
 
@@ -177,25 +176,22 @@ try {
                         break;
 
                     case 'delete_webhook':
-                        $webhooksRepo->delete(
-                            $userId,
-                            p202_ltv_posted_id($_POST['webhook_id'] ?? null, 'Pick the webhook to delete from the list.')
-                        );
+                        $pick = 'Pick the webhook to delete from the list.';
+                        $webhookId = p202_ltv_posted_id($_POST['webhook_id'] ?? null, $pick);
+                        p202_ltv_write(fn () => $webhooksRepo->delete($userId, $webhookId), $pick);
                         $notice = 'Webhook deleted.';
                         break;
 
                     case 'revive_webhook':
-                        $reviveId = p202_ltv_posted_id($_POST['webhook_id'] ?? null, 'Pick the webhook to revive from the list.');
-                        try {
-                            $revival = $webhooksRepo->revive($userId, $reviveId, true, time());
-                        } catch (\Prosper202\Ltv\RecordNotFoundException) {
-                            throw new \RuntimeException('That webhook is not one of this account\'s.');
-                        } catch (\Prosper202\Ltv\LtvConflictException) {
-                            // revive() waited for a dispatcher run still sending, and changed nothing.
-                            throw new \RuntimeException('Webhook #' . $reviveId . ' was not revived: webhook'
-                                . ' deliveries are being sent right now. Nothing was changed; Revive it again'
-                                . ' in a minute.');
-                        }
+                        $pick = 'Pick the webhook to revive from the list.';
+                        $reviveId = p202_ltv_posted_id($_POST['webhook_id'] ?? null, $pick);
+                        // A conflict is revive() having waited for a dispatcher run still sending.
+                        $revival = p202_ltv_write(
+                            fn (): array => $webhooksRepo->revive($userId, $reviveId, true, time()),
+                            $pick,
+                            'Webhook #' . $reviveId . ' was not revived: webhook deliveries are being sent right'
+                                . ' now. Nothing was changed; Revive it again in a minute.'
+                        );
                         $notice = $revival['revived']
                             ? 'Webhook #' . $reviveId . ' is active again; ' . $revival['requeued']
                                 . ' delivery(ies) it missed in the last 7 days will be sent on the next cron run.'
@@ -203,20 +199,14 @@ try {
                         break;
 
                     case 'rotate_webhook':
-                        $rotateId = p202_ltv_posted_id(
-                            $_POST['webhook_id'] ?? null,
-                            'Pick the webhook whose secret to rotate from the list.'
-                        );
-                        try {
-                            $rotated = $webhooksRepo->rotateSecret(
-                                $userId,
-                                $rotateId,
-                                \Prosper202\Ltv\MysqlWebhookRepository::ROTATION_OVERLAP_DEFAULT_SECONDS,
-                                time()
-                            );
-                        } catch (\Prosper202\Ltv\RecordNotFoundException) {
-                            throw new \RuntimeException('That webhook is not one of this account\'s.');
-                        }
+                        $pick = 'Pick the webhook whose secret to rotate from the list.';
+                        $rotateId = p202_ltv_posted_id($_POST['webhook_id'] ?? null, $pick);
+                        $rotated = p202_ltv_write(fn (): array => $webhooksRepo->rotateSecret(
+                            $userId,
+                            $rotateId,
+                            \Prosper202\Ltv\MysqlWebhookRepository::ROTATION_OVERLAP_DEFAULT_SECONDS,
+                            time()
+                        ), $pick);
                         $newWebhookSecret = $rotated['secret'];
                         $notice = 'Webhook #' . $rotateId . ' has a new secret. For the next '
                             . intdiv(\Prosper202\Ltv\MysqlWebhookRepository::ROTATION_OVERLAP_DEFAULT_SECONDS, 3600)
@@ -234,10 +224,9 @@ try {
                         break;
 
                     case 'delete_integration':
-                        $integrationsRepo->delete(
-                            $userId,
-                            p202_ltv_posted_id($_POST['integration_id'] ?? null, 'Pick the integration to delete from the list.')
-                        );
+                        $pick = 'Pick the integration to delete from the list.';
+                        $integrationId = p202_ltv_posted_id($_POST['integration_id'] ?? null, $pick);
+                        p202_ltv_write(fn () => $integrationsRepo->delete($userId, $integrationId), $pick);
                         $notice = 'Integration deleted.';
                         break;
 
