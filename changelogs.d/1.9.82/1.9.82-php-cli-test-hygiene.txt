@@ -1,0 +1,2 @@
+-- Fixed: The PHP CLI's text-ad:create asks for every field the API requires. Only --text-ad-name was marked required, so a create without --text-ad-headline, --text-ad-description or --text-ad-display-url went to the API and came back as its 422. The command now names the missing option before any request and --help marks all four as required, as the Go CLI does; a test holds every generated create command to what its endpoint requires.
+app: Fixed: The PHP command-line tool's text-ad:create names a missing headline, description or display URL itself, before any request.
