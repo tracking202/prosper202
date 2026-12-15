@@ -691,6 +691,7 @@ final class GoogleAdsIntegrationTest extends TestCase
         $this->click(155, 32, time: $now - 7 * 3600);
         self::fixture("INSERT INTO 202_google SET click_id=155, gclid='Cj0KCQ-test', utm_source_id=0, utm_medium_id=0, utm_campaign_id=0, utm_term_id=0, utm_content_id=0");
         $this->record(155, 'ORD-155', 'shopify');
+        $now = time(); // Sample after enqueue so a second boundary cannot leave the delivery in the future.
         self::assertSame(1, $this->worker()->sendDue(10, 15, $now)['sent']);
         $this->requests = [];
         (new MysqlConversionRepository(new Connection(self::$db)))->record(1, ['click_id' => 155, 'payout' => '25.00', 'transaction_id' => 'ORD-155B', 'source' => 'shopify'], MatchMethod::CLICK_ID);
@@ -931,6 +932,7 @@ final class GoogleAdsIntegrationTest extends TestCase
         $this->adsClick(154, $now - 7 * 3600, '');
         $this->record(154, 'ORD-154', 'shopify');
         $this->refund(154, 'ORD-154', '-4.90');
+        $now = time(); // Sample after enqueue so a second boundary cannot leave the delivery in the future.
         $this->worker()->sendDue(10, 15, $now);
         self::assertSame('withheld', self::deliveries($id)[0]['status'], 'no Google click id');
         $this->worker()->sendDue(10, 15, $now + GoogleAdsDestination::ADJUSTMENT_HOLD + 60);
