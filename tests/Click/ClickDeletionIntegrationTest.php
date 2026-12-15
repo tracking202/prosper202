@@ -547,6 +547,8 @@ final class ClickDeletionIntegrationTest extends TestCase
 
     public static function overtakingRetryCases(): iterable
     {
+        yield 'clock rollback after correction' => ['rollback correction', 'sent', 'original'];
+        yield 'clock rollback after retraction' => ['rollback zero', 'sent', 'original'];
         yield 'skewed correction before retry' => ['fast correction', 'sent', 'original'];
         yield 'skewed zero before retry' => ['fast zero', 'sent', 'original'];
         yield 'skewed zero after retry' => ['slow zero', 'sent', null];
@@ -580,7 +582,10 @@ final class ClickDeletionIntegrationTest extends TestCase
         $retractionSucceeds = true;
         $worker = new NotificationOutbox($conn, static function () use (&$clock): int {
             return $clock;
-        }, static function (string $url) use (&$calls, &$originalAttempts, &$retractionSucceeds, $retryStatus): bool|PostbackResult {
+        }, static function (string $url) use (&$calls, &$originalAttempts, &$retractionSucceeds, $retryStatus, $whenRetracted, &$clock): bool|PostbackResult {
+            if ($url === 'https://network.test/reached?tx=original' && str_starts_with($whenRetracted, 'rollback')) {
+                $clock += $originalAttempts === 0 ? 2 : -61;
+            }
             $calls[] = $url;
 
             if ($url === 'https://network.test/update?kind=retraction&tx=replacement') {
@@ -644,6 +649,11 @@ final class ClickDeletionIntegrationTest extends TestCase
         if ($whenRetracted === 'before' || $whenRetracted === 'same second') {
             $clock = $whenRetracted === 'before' ? $retryAt - 1 : $retryAt;
             $retractReplacement();
+        }
+        if ($whenRetracted === 'rollback zero') {
+            $clock++;
+            $retractReplacement();
+            self::fixture('UPDATE 202_notification_ack_counters SET last_sequence=0 WHERE user_id=1');
         }
         $clock = $retryAt;
         if ($retryStatus === 'failed') {

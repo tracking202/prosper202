@@ -9,6 +9,7 @@ use Prosper202\Click\ClickDeletion;
 use Prosper202\Click\ClickRetention;
 use Prosper202\Click\LandingPageVisitorClick;
 use Prosper202\Conversion\MysqlConversionRepository;
+use Prosper202\Database\Connection;
 use Prosper202\Goals\GoalDefinition;
 use Prosper202\Goals\GoalEngine;
 use Prosper202\Goals\GoalEngineException;
@@ -23,6 +24,7 @@ use Prosper202\Identity\IdentitySignal;
 use Prosper202\Identity\SignalType;
 use Prosper202\Notifications\CorrectionUrls;
 use Prosper202\Notifications\NotificationOutbox;
+use Prosper202\Notifications\PostbackResult;
 
 /**
  * Web events against a real database (plan §2.2, §5.5): what the engine
@@ -510,6 +512,76 @@ final class WebEventsIntegrationTest extends TestCase
         ], self::outboxRows(), 'A v1 retracted (unsent); B\'s retraction cancelled by its revival; A v3 a correction');
         self::assertSame(0, $this->deliver()['sent']);
         self::assertCount(2, $this->fetched, 'nothing was announced a second time');
+    }
+
+    public static function versionedGoalSettlements(): iterable
+    {
+        yield 'correction before deletion' => ['sent'];
+        yield 'legacy correction before deletion' => ['legacy'];
+        yield 'correction accepted during deletion' => ['late'];
+        yield 'correction rejected during deletion' => ['rejected'];
+    }
+
+    /** @dataProvider versionedGoalSettlements */
+    public function testClickDeletionSettlesVersionedGoalOnce(string $mode): void
+    {
+        $this->campaign(7, 'accumulate');
+        $this->click(100, 7);
+        $this->pixels();
+        $any = ['name' => 'Buy', 'trigger' => ['event' => 'buy'], 'value' => ['type' => 'fixed', 'amount' => 5]];
+        $big = $any;
+        $big['trigger']['where'] = [['prop' => 'amount', 'op' => 'gte', 'value' => 100]];
+        $goal = $this->goal(7, $any);
+        $engine = $this->engineWith($this->notifier());
+        $this->send($engine, 100, [$this->event('p1', 'buy', self::T, ['amount' => 10], null, false, 'store-42')]);
+        self::assertSame(1, $this->deliver()['sent']);
+        $this->clock += 100;
+        $this->goals->addVersion(1, $goal, GoalDefinition::parse($big, $goal), $this->clock);
+        self::assertSame(1, $engine->reevaluate(1, $goal, null, true)['totals']['retire']);
+        self::assertSame(['reached:sent', 'retraction:suppressed'], self::outboxRows());
+        $pixel = (int) self::$db->query("SELECT pixel_id FROM 202_ppc_account_pixels WHERE pixel_type_id=4")->fetch_row()[0];
+        (new CorrectionUrls($this->conn))->saveForAccount(1, self::PPC, [
+            $pixel => 'https://s2s.test/fix?k=[[p202_notification]]&id=[[p202_conv_id]]&tx=[[transactionid]]',
+        ], $this->clock);
+        $this->clock += 100;
+        $this->goals->addVersion(1, $goal, GoalDefinition::parse($any, $goal), $this->clock);
+        self::assertSame(1, $engine->reevaluate(1, $goal, null, true)['totals']['write']);
+        [$old, $new] = array_column(self::$db->query(
+            "SELECT DISTINCT conv_id FROM 202_notification_pending ORDER BY conv_id"
+        )->fetch_all(MYSQLI_ASSOC), 'conv_id');
+        $other = new \mysqli((string) getenv('P202_TEST_DB_HOST'), (string) (getenv('P202_TEST_DB_USER') ?: 'root'),
+            (string) getenv('P202_TEST_DB_PASS'), (string) getenv('P202_TEST_DB_NAME'), (int) (getenv('P202_TEST_DB_PORT') ?: 3306));
+        try {
+            $conn = new Connection($other);
+            $deletion = new ClickDeletion($conn, new MysqlConversionRepository($conn), new ClickRetention($conn));
+            $during = in_array($mode, ['late', 'rejected'], true);
+            $worker = new NotificationOutbox($this->conn, fn (): int => $this->clock,
+                static function (string $url) use ($deletion, $during, $mode, $new): bool|PostbackResult {
+                    self::assertSame("https://s2s.test/fix?k=correction&id=$new&tx=store-42", $url);
+                    if ($during) {
+                        self::assertSame(1, $deletion->delete(1, [100])['clicks_deleted']);
+                    }
+
+                    return $mode === 'rejected' ? PostbackResult::failed('invalid', 422) : true;
+                });
+            $worker->sendDue(1);
+            if (!$during) {
+                if ($mode === 'legacy') {
+                    // These are the fields the upgrade leaves null on existing deliveries.
+                    self::fixture('UPDATE 202_notification_pending SET attempt_evidence=NULL, acknowledgement_sequence=NULL');
+                }
+                self::assertSame(1, $deletion->preview(1, [100])['totals']['postbacks_may_have_been_sent']);
+                self::assertSame(1, $deletion->delete(1, [100])['clicks_deleted']);
+            }
+            $this->fetched = [];
+            $this->clock = max($this->clock, time()) + 3600;
+            self::assertSame(1, $this->deliver()['sent'], json_encode($this->fetched));
+            $target = $mode === 'rejected' ? $old : $new;
+            self::assertSame(["https://s2s.test/fix?k=retraction&id=$target&tx=store-42"], $this->fetched);
+            self::assertSame(0, $this->deliver()['sent']);
+        } finally {
+            $other->close();
+        }
     }
 
     public function testANotifierThatThrowsDoesNotUndoTheCommittedWrite(): void

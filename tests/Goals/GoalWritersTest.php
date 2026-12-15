@@ -57,6 +57,9 @@ final class GoalWritersTest extends TestCase
         // A click deletion's preview and its DELETE: it removes retired rows
         // too, so it counts them, and reports the live ones apart.
         '202-config/Click/ClickDeletion.php' => 2,
+        // Identify the version a pre-upgrade correction replaced so deletion
+        // retracts it once. The receiver can have heard a now-retired version.
+        '202-config/Notifications/NotificationOutbox.php' => 1,
         // The app report's aggregates (GROUP BY over outcomes joined to
         // their installs), which liveOutcomes()' paged rows cannot answer;
         // each carries the live filter itself, which
@@ -223,6 +226,20 @@ final class GoalWritersTest extends TestCase
                 'a report read of 202_goal_outcomes without the live filter counts a replaced outcome twice');
         }
         self::assertSame(self::OUTCOME_READERS['api/v3/Apps/Android/InstallReport.php'], $reads, 'every read was split out and checked');
+    }
+
+    /** Only the historical lookup for acknowledged legacy corrections needs retired rows. */
+    public function testOutboxHistoryIsLimitedToTheUsersPayableGoalConversions(): void
+    {
+        $source = (string) file_get_contents(dirname(__DIR__, 2) . '/202-config/Notifications/NotificationOutbox.php');
+        $method = explode('private function legacyGoalLinks(', $source, 2)[1] ?? '';
+        $sql = explode("\n    }", $method, 2)[0];
+        self::assertSame(1, self::outcomeReads($sql));
+        self::assertStringContainsString('c.conv_id = o.conversion_id AND c.user_id = o.user_id', $sql);
+        self::assertStringContainsString(
+            "o.user_id = ? AND o.payable = 1 AND c.source = 'goal' AND o.conversion_id IN (",
+            $sql
+        );
     }
 
     /** GoalFunnel's one read of the table, by the same test. */

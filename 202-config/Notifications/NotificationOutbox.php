@@ -298,7 +298,6 @@ final class NotificationOutbox implements OutcomeNotificationSink
     {
         $ids = array_keys($replacements);
         $parents = self::replacementParents($replacements);
-        $links = [];
         $rows = [];
         $evidence = $ids !== [] && $this->hasNotificationColumn('attempt_evidence') ? 'attempt_evidence' : 'NULL';
         $lease = $ids !== [] && $this->hasNotificationColumn('transport_lease_until') ? 'transport_lease_until' : 'NULL';
@@ -322,23 +321,10 @@ final class NotificationOutbox implements OutcomeNotificationSink
             $this->conn->bind($stmt, 'i' . str_repeat('i', count($chunk)), [$userId, ...$chunk]);
             foreach ($this->conn->fetchAll($stmt) as $row) {
                 $rows[] = $row;
-                if ($row['kind'] !== self::KIND_CORRECTION || empty($row['sent_at'])) {
-                    continue;
-                }
-                // onAnnouncedBefore can replace a retired goal without a
-                // ledger pointer. Link only the destination that accepted it.
-                $original = json_decode((string) $row['attempt_evidence'], true)['corrects'] ?? null;
-                if ($original !== null && isset($parents[$original])) {
-                    $key = $row['pixel_id'] . ':' . $row['destination'];
-                    $from = self::replacementRoot($parents, (int) $original);
-                    $to = self::replacementRoot($parents, (int) $row['conv_id']);
-                    $links[$key][$from] ??= $from;
-                    $links[$key][$to] ??= $to;
-                    $links[$key][self::replacementRoot($links[$key], $from)] = self::replacementRoot($links[$key], $to);
-                }
             }
         }
 
+        $links = self::correctionLinks($parents, $rows, $this->legacyGoalLinks($userId, $rows));
         $byOutcome = [];
         foreach ($rows as $row) {
             $root = self::replacementRoot($parents, (int) $row['conv_id']);
@@ -350,6 +336,103 @@ final class NotificationOutbox implements OutcomeNotificationSink
         }
 
         return $this->planRetirementOutcomes($byOutcome);
+    }
+
+    /**
+     * GoalEngine::rowsForN can link two versions without a ledger pointer.
+     * Before the upgrade, recover only unambiguous, acknowledged predecessors
+     * for the same click, subject, goal, ordinal and destination. Outcome IDs
+     * identify versions here, never the order in which messages arrived.
+     *
+     * @param list<array<string, mixed>> $rows
+     * @return array<string, array<int, int>>
+     */
+    private function legacyGoalLinks(int $userId, array $rows): array
+    {
+        $legacy = [];
+        $heard = [];
+        foreach ($rows as $row) {
+            if (empty($row['sent_at']) || $row['kind'] === self::KIND_RETRACTION) {
+                continue;
+            }
+            $id = (int) $row['conv_id'];
+            $key = $row['pixel_id'] . ':' . $row['destination'];
+            $heard[$id][$key] = true;
+            if ($row['kind'] === self::KIND_CORRECTION && $row['attempt_evidence'] === null) {
+                $legacy[$id][$key] = true;
+            }
+        }
+        if ($legacy === []) {
+            return [];
+        }
+
+        $history = [];
+        $subjects = [];
+        foreach (array_chunk(array_keys($heard), 500) as $ids) {
+            $placeholders = implode(',', array_fill(0, count($ids), '?'));
+            $stmt = $this->conn->prepareWrite(
+                "SELECT c.click_id, o.outcome_id, o.conversion_id, o.subject_type, o.subject_id, o.goal_id, o.n
+                 FROM 202_goal_outcomes o JOIN 202_conversion_logs c ON c.conv_id = o.conversion_id AND c.user_id = o.user_id
+                 WHERE o.user_id = ? AND o.payable = 1 AND c.source = 'goal' AND o.conversion_id IN ($placeholders)"
+            );
+            $this->conn->bind($stmt, 'i' . str_repeat('i', count($ids)), [$userId, ...$ids]);
+            foreach ($this->conn->fetchAll($stmt) as $outcome) {
+                $id = (int) $outcome['conversion_id'];
+                $group = implode(':', [$outcome['click_id'], $outcome['subject_type'], $outcome['subject_id'], $outcome['goal_id'], $outcome['n']]);
+                $subjects[$id][$group] = true;
+                $history[(int) $outcome['outcome_id']] = [$id, $group];
+            }
+        }
+
+        ksort($history);
+        $links = [];
+        $prior = [];
+        foreach ($history as [$id, $group]) {
+            if (count($subjects[$id]) !== 1) {
+                continue;
+            }
+            foreach ($heard[$id] as $key => $_) {
+                $previous = $prior[$group][$key] ?? null;
+                if ($previous !== null && $previous !== $id && isset($legacy[$id][$key])) {
+                    $links[$key][$id] = $previous;
+                }
+                $prior[$group][$key] = $id;
+            }
+        }
+
+        return $links;
+    }
+
+    /**
+     * A correction joins the two versions only where it was acknowledged.
+     * The same rule applies when the receipt arrives during click deletion.
+     *
+     * @param array<int, int> $parents
+     * @param array<int, array<string, mixed>> $rows
+     * @param array<string, array<int, int>> $legacy
+     * @return array<string, array<int, int>>
+     */
+    private static function correctionLinks(array &$parents, array $rows, array $legacy = []): array
+    {
+        $links = [];
+        foreach ($rows as $row) {
+            if ($row['kind'] !== self::KIND_CORRECTION || empty($row['sent_at'])) {
+                continue;
+            }
+            $key = $row['pixel_id'] . ':' . $row['destination'];
+            $id = (int) $row['conv_id'];
+            $original = json_decode((string) $row['attempt_evidence'], true)['corrects'] ?? $legacy[$key][$id] ?? null;
+            if ((!is_int($original) && !is_string($original)) || !isset($parents[$original])) {
+                continue;
+            }
+            $from = self::replacementRoot($parents, (int) $original);
+            $to = self::replacementRoot($parents, $id);
+            $links[$key][$from] ??= $from;
+            $links[$key][$to] ??= $to;
+            $links[$key][self::replacementRoot($links[$key], $from)] = self::replacementRoot($links[$key], $to);
+        }
+
+        return $links;
     }
 
     /**
@@ -1034,11 +1117,32 @@ final class NotificationOutbox implements OutcomeNotificationSink
             if ($this->conn->executeUpdate($done) !== 1) {
                 return 0;
             }
+            if ($evidenceSet !== '' && $attempts > 1) {
+                $this->coverEarlierTimeouts($id, $userId);
+            }
             $this->stampAcknowledgement($id, $userId);
             return 1;
         };
 
         return $this->conn->inTransaction() ? $this->conn->joinTransaction($record) : $this->conn->transaction($record);
+    }
+
+    /** A confirmed retry follows already completed timeouts, even across a clock rollback. */
+    private function coverEarlierTimeouts(int $id, int $userId): void
+    {
+        $stmt = $this->conn->prepareWrite(
+            'SELECT attempt_evidence FROM 202_notification_pending WHERE notification_id = ? AND user_id = ?'
+        );
+        $this->conn->bind($stmt, 'ii', [$id, $userId]);
+        $raw = $this->conn->fetchOne($stmt)['attempt_evidence'] ?? null;
+        $covered = $raw === null ? null : NotificationAttemptEvidence::coverUncertainties($raw);
+        if ($covered !== null) {
+            $update = $this->conn->prepareWrite(
+                'UPDATE 202_notification_pending SET attempt_evidence = ? WHERE notification_id = ? AND user_id = ?'
+            );
+            $this->conn->bind($update, 'sii', [$covered, $id, $userId]);
+            $this->conn->executeUpdate($update);
+        }
     }
 
     /** The caller holds the notification row and commits the receipt with its order. */
@@ -1111,8 +1215,8 @@ final class NotificationOutbox implements OutcomeNotificationSink
                 return;
             }
             $deleted = (int) $conversions[$convId]['deleted'] === 1;
-            $chain = $deleted ? self::retiredReplacementChain($conversions, $convId) : [$convId];
-            $notifications = $this->lockOutcomeNotifications($userId, $chain, $pixel, $destination);
+            $ids = $deleted ? array_keys($conversions) : [$convId];
+            $notifications = $this->lockOutcomeNotifications($userId, $ids, $pixel, $destination, $deleted);
             if (!isset($notifications[$id]) || (int) $notifications[$id]['attempts'] < $attempts) {
                 return;
             }
@@ -1126,6 +1230,9 @@ final class NotificationOutbox implements OutcomeNotificationSink
             );
             $this->conn->bind($receipt, 'ii' . ($recordsAttempt ? 'ssi' : '') . 'ii', [$now, $attempts, ...$evidenceValues, $id, $userId]);
             $this->conn->executeUpdate($receipt);
+            if ($recordsAttempt && (int) $notifications[$id]['attempts'] > 1) {
+                $this->coverEarlierTimeouts($id, $userId);
+            }
             $this->stampAcknowledgement($id, $userId);
             if ($notifications[$id]['kind'] === self::KIND_RETRACTION) {
                 // A slow zero can arrive after revival, even after a second
@@ -1146,6 +1253,8 @@ final class NotificationOutbox implements OutcomeNotificationSink
                 return;
             }
 
+            $notifications[$id]['sent_at'] = $now;
+            $notifications = self::retiredOutcome($conversions, $convId, $notifications);
             $waiting = false;
             foreach ($notifications as $notificationId => $notification) {
                 if ($notification['kind'] !== self::KIND_RETRACTION || $notification['status'] !== 'pending') {
@@ -1186,8 +1295,8 @@ final class NotificationOutbox implements OutcomeNotificationSink
                 return;
             }
             $replan = (int) $conversions[$convId]['deleted'] === 1;
-            $chain = $replan ? self::retiredReplacementChain($conversions, $convId) : [$convId];
-            $notifications = $this->lockOutcomeNotifications($userId, $chain, $pixel, $destination, $replan);
+            $ids = $replan ? array_keys($conversions) : [$convId];
+            $notifications = $this->lockOutcomeNotifications($userId, $ids, $pixel, $destination, $replan);
             if (!isset($notifications[$id]) || (int) $notifications[$id]['attempts'] < $attempts) {
                 return;
             }
@@ -1207,6 +1316,7 @@ final class NotificationOutbox implements OutcomeNotificationSink
             $read = $this->conn->prepareWrite('SELECT attempt_evidence FROM 202_notification_pending WHERE notification_id = ?');
             $this->conn->bind($read, 'i', [$id]);
             $notifications[$id]['attempt_evidence'] = $this->conn->fetchOne($read)['attempt_evidence'] ?? null;
+            $notifications = self::retiredOutcome($conversions, $convId, $notifications);
             [$cancel, $retractions] = $this->planRetirementOutcomes([$notifications]);
             foreach ($cancel as $notificationId) {
                 if ($notifications[$notificationId]['kind'] === self::KIND_RETRACTION) {
@@ -1226,7 +1336,8 @@ final class NotificationOutbox implements OutcomeNotificationSink
     }
 
     /**
-     * Lock only this replacement chain's deliveries to a single destination.
+     * Lock this click's rows at a single destination before following
+     * correction links. An active conversion needs only its own rows.
      *
      * @param list<int> $chain
      * @return array<int, array<string, mixed>>
@@ -1235,7 +1346,8 @@ final class NotificationOutbox implements OutcomeNotificationSink
     {
         $notifications = [];
         $sequence = $withEvidence && $this->hasNotificationColumn('acknowledgement_sequence') ? 'acknowledgement_sequence' : 'NULL';
-        $evidence = $withEvidence ? ", pixel_id, destination, created_at, next_attempt_at, sent_at, attempt_evidence,
+        $attempts = $withEvidence && $this->hasNotificationColumn('attempt_evidence') ? 'attempt_evidence' : 'NULL';
+        $evidence = $withEvidence ? ", pixel_id, destination, created_at, next_attempt_at, sent_at, $attempts AS attempt_evidence,
             $sequence AS acknowledgement_sequence" : '';
         foreach (array_chunk($chain, 500) as $ids) {
             $placeholders = implode(',', array_fill(0, count($ids), '?'));
@@ -1259,15 +1371,19 @@ final class NotificationOutbox implements OutcomeNotificationSink
      * conversion deletion must leave its still-live siblings alone.
      *
      * @param array<int, array<string, mixed>> $conversions
-     * @return list<int>
+     * @param array<int, array<string, mixed>> $notifications locked rows for one destination
+     * @return array<int, array<string, mixed>>
      */
-    private static function retiredReplacementChain(array $conversions, int $convId): array
+    private static function retiredOutcome(array $conversions, int $convId, array $notifications): array
     {
         $replacements = [];
         foreach ($conversions as $id => $conversion) {
             $replacements[$id] = $conversion['replacement'] !== null ? (int) $conversion['replacement'] : null;
         }
         $parents = self::replacementParents($replacements);
+        foreach (self::correctionLinks($parents, $notifications) as $links) {
+            $parents = $links + $parents;
+        }
         $root = self::replacementRoot($parents, $convId);
         $chain = [];
         foreach ($conversions as $id => $conversion) {
@@ -1275,12 +1391,13 @@ final class NotificationOutbox implements OutcomeNotificationSink
                 continue;
             }
             if ((int) $conversion['deleted'] === 0) {
-                return [$convId];
+                $chain = [$convId => true];
+                break;
             }
-            $chain[] = $id;
+            $chain[$id] = true;
         }
 
-        return $chain;
+        return array_filter($notifications, static fn (array $row): bool => isset($chain[(int) $row['conv_id']]));
     }
 
     /** Seconds to wait after attempt $n fails: 1 min doubling, at most 6 h. */
