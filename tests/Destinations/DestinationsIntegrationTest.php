@@ -17,6 +17,7 @@ use Prosper202\Destinations\Ga4Destination;
 use Prosper202\Destinations\Ga4RefundJournal;
 use Prosper202\Destinations\OpenAiAdsDestination;
 use Tests\Apps\Android\AndroidDatabase;
+use Tests\Support\ScratchDir;
 
 /**
  * Destinations against a real server: a conversion recorded through the
@@ -2791,10 +2792,13 @@ final class DestinationsIntegrationTest extends TestCase
         self::fixture('INSERT INTO 202_destination_deliveries SELECT * FROM pre_second');
         self::fixture('DROP TEMPORARY TABLE pre_second');
         if ($damage === 'missing purchase and lock') {
-            unlink($path);
-            unlink($locks[0]);
+            ScratchDir::clear($root . '/ga4-refunds', basename($path) . '{,.lock}');
+            self::assertFileDoesNotExist($path);
+            self::assertFileDoesNotExist($locks[0]);
         } elseif ($damage === 'missing proof') {
-            unlink($root . '/ga4-refund-proofs/' . basename($path));
+            self::assertFileExists($root . '/ga4-refund-proofs/' . basename($path));
+            ScratchDir::clear($root . '/ga4-refund-proofs', basename($path));
+            self::assertFileDoesNotExist($root . '/ga4-refund-proofs/' . basename($path));
         } else {
             file_put_contents($path, $first);
             if ($damage === 'stale directory') {
