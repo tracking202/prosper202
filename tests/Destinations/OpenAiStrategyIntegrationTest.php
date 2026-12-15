@@ -721,6 +721,132 @@ final class OpenAiStrategyIntegrationTest extends TestCase
         self::assertSame($this->bodies[0], $this->bodies[1]);
     }
 
+    public static function deliveryChanges(): array
+    {
+        return [
+            'privacy' => ["UPDATE 202_users_pref SET user_pref_privacy='all' WHERE user_id=1"],
+            'inactive' => ['UPDATE 202_users SET user_active=0 WHERE user_id=1'],
+            'deleted' => ['UPDATE 202_users SET user_deleted=1 WHERE user_id=1'],
+            'source' => ['UPDATE 202_clicks SET ppc_account_id=71 WHERE click_id=100'],
+        ];
+    }
+
+    /** @dataProvider deliveryChanges */
+    public function testDeliveryRechecksOwnerAndSourceAfterLookup(string $change): void
+    {
+        self::fixture('DELETE FROM 202_ppc_accounts WHERE ppc_account_id=71');
+        self::fixture("INSERT INTO 202_ppc_accounts SET ppc_account_id=71,user_id=1,ppc_network_id=1,
+            ppc_account_name='Second',ppc_account_deleted=0");
+        $store = $this->store();
+        foreach ([70 => 0, 71 => 3] as $source => $days) {
+            $this->destination($store, ['enabled' => true, 'hold_days' => $days],
+                ['scope' => 'source', 'ppc_account_id' => $source, 'send_user_data' => true]);
+        }
+        $this->sale(100, 'OWNER-CHECK', '60', 9);
+        $this->duringLookup = static function () use ($change): void {
+            $db = new \mysqli(
+                (string) getenv('P202_TEST_DB_HOST'),
+                (string) (getenv('P202_TEST_DB_USER') ?: 'root'),
+                (string) (getenv('P202_TEST_DB_PASS') ?: ''),
+                (string) (getenv('P202_TEST_DB_NAME') ?: 'prosper202'),
+                (int) (getenv('P202_TEST_DB_PORT') ?: 3306)
+            );
+            try {
+                $db->query($change);
+                self::assertSame(1, $db->affected_rows);
+            } finally {
+                $db->close();
+            }
+        };
+        $queue = $this->queue($store);
+        $now = time() + 60;
+        $queue->sendDue(20, 5, $now);
+        self::assertNull($this->duringLookup);
+        $queue->sendDue(20, 5, $now + 600);
+        self::assertSame([], $this->bodies);
+        if (str_contains($change, 'ppc_account_id')) {
+            self::assertSame(1, $queue->sendDue(20, 5, $now + 3 * 86400)['sent']);
+            self::assertCount(1, $this->bodies);
+        }
+    }
+
+    public static function firstResponses(): array
+    {
+        return ['accepted' => [200, false], 'unknown' => [0, false], 'refused' => [400, true]];
+    }
+
+    /** @dataProvider firstResponses */
+    public function testReplacementCannotSwitchAnExistingPixelEvent(int $status, bool $allow): void
+    {
+        $store = $this->store();
+        $this->campaign(32, null, 'replace');
+        $this->destination($store, ['enabled' => true, 'hold_days' => 0, 'min_value' => '50']);
+        $this->responseStatuses = [$status];
+        $this->sale(100, 'ORIGINAL', '40', null, 32);
+        $queue = $this->queue($store);
+        $now = time() + 60;
+        $queue->sendDue(20, 5, $now);
+        self::assertSame('custom', $this->bodies[0]['events'][0]['type']);
+        (new MysqlConversionRepository(new Connection(self::$db)))->record(1, [
+            'click_id' => 100, 'payout' => '80', 'transaction_id' => 'CHANGED', 'source' => 'api',
+        ], MatchMethod::CLICK_ID);
+        $queue->sendDue(20, 5, $now + 600);
+        self::assertCount($allow ? 2 : 1, $this->bodies);
+        if ($allow) {
+            self::assertSame('order_created', $this->bodies[1]['events'][0]['type']);
+        }
+        $this->sale(101, 'UNRELATED', '80', null, 32);
+        self::assertSame(1, $queue->sendDue(20, 5, $now + 601)['sent']);
+    }
+
+    public static function retryResponses(): array
+    {
+        return ['rejected' => [429, true], 'timeout' => [408, false], 'no response' => [0, false]];
+    }
+
+    /** @dataProvider retryResponses */
+    public function testRefundAfterRateLimitRequalifiesOnlyRejectedEvents(int $status, bool $allow): void
+    {
+        $store = $this->store();
+        $this->destination($store, ['enabled' => true, 'hold_days' => 0, 'min_value' => '50']);
+        $this->sale(100, 'RETRY', '60', null);
+        $this->responseStatuses = [$status];
+        $queue = $this->queue($store);
+        $now = time() + 60;
+        self::assertSame(1, $queue->sendDue(20, 5, $now)['retrying']);
+        (new MysqlConversionRepository(new Connection(self::$db)))->record(1, [
+            'click_id' => 100, 'payout' => '-20', 'transaction_id' => 'RETRY', 'source' => 'api',
+        ], MatchMethod::CLICK_ID);
+        $queue->sendDue(20, 5, $now + 600);
+        self::assertCount($allow ? 2 : 1, $this->bodies);
+        if ($allow) {
+            $event = $this->bodies[1]['events'][0];
+            self::assertSame('custom', $event['type']);
+            self::assertSame(4000, $event['data']['amount']);
+        }
+    }
+
+    public function testOnlyFirstFreeAndFirstPaidOrdersAreNew(): void
+    {
+        foreach (['custom', 'withhold'] as $others) {
+            $store = $this->store();
+            $dest = $this->destination($store, ['enabled' => true, 'hold_days' => 0, 'others' => $others,
+                'new_customers_only' => true], ['pixel_id' => 'px_' . $others]);
+            $ids[$others] = $dest;
+        }
+        foreach ([0, 0, 100, 90] as $index => $amount) {
+            $this->sale(100 + $index, 'ORDER-' . $index, (string) $amount, 9);
+        }
+        $queue = $this->queue($store);
+        $now = time() + 60;
+        foreach ($ids as $id) {
+            $read = (new StrategyRead(new Connection(self::$db), $store, $queue))->read(1, $id, ['preview'], null, null, 30, $now);
+            self::assertSame(2, $read['preview']['goal']['n']);
+        }
+        self::assertSame(6, $queue->sendDue(20, 5, $now)['sent']);
+        self::assertSame(['sent', 'withheld', 'sent', 'withheld'], array_column(self::deliveries($ids['withhold']), 'status'));
+    }
+
     public function testFreeOrderDoesNotPassMinimumsOrConsumeTheFirstPaidOrder(): void
     {
         $store = $this->store();
@@ -1119,7 +1245,7 @@ final class OpenAiStrategyIntegrationTest extends TestCase
                 spend=100, impressions=900, platform_clicks=30, currency='USD', created_at=1, updated_at=1");
             $convId = 2000 + $i;
             self::fixture("INSERT INTO 202_destination_deliveries SET user_id=1, destination_id=$destination, conv_id=$convId,
-                kind='conversion', status='sent', summary='{}', next_attempt_at=$hour, sent_at=$hour, created_at=$hour");
+                kind='conversion', status='sent', summary=JSON_OBJECT('event', 'order_created'), next_attempt_at=$hour, sent_at=$hour, created_at=$hour");
         }
         self::fixture("INSERT INTO 202_ad_platform_conversions SET user_id=1, platform='openai_ads', account_ref='acct_1',
             ad_ref='ad_a', day='$day', timezone='$zone', conversions=20, updated_at=$now");
@@ -1138,6 +1264,92 @@ final class OpenAiStrategyIntegrationTest extends TestCase
         self::assertNull($mixed['ad_groups']['ad_groups'][0]['cost_per_goal']);
         self::assertStringContainsString('reporting time zone', implode(' ', $mixed['goal_counts']['notes']));
         self::assertStringNotContainsString('fewer goal conversions', implode(' ', $mixed['goal_counts']['notes']));
+    }
+
+    public function testOldOrdersCannotBecomeStepsValuedAtExcludedRepeatPurchases(): void
+    {
+        $store = $this->store();
+        $dest = $this->destination($store, ['enabled' => true, 'hold_days' => 0, 'margin_pct' => 50,
+            'new_customers_only' => true]);
+        for ($i = 0; $i < 30; $i++) {
+            $customer = 200 + $i;
+            self::fixture("INSERT INTO 202_customers SET customer_id=$customer, user_id=1, primary_ref='c-$customer',
+                first_seen_time=1, last_activity_time=1, created_at=1, updated_at=1");
+            $this->sale(300 + $i, 'FIRST-' . $i, '100', $customer);
+            $this->sale(400 + $i, 'NEXT-' . $i, '400', $customer);
+        }
+        $read = new StrategyRead(new Connection(self::$db), $store, $this->queue($store));
+        $recent = $read->read(1, $dest, ['target'], null, null, 30, time() + 86400)['target'][0];
+        self::assertSame(['sale', '50.00', '35.00'], [$recent['kind'], $recent['breakeven'], $recent['suggested']]);
+        $old = $read->read(1, $dest, ['target'], null, null, 30, time() + 100 * 86400)['target'][0];
+        self::assertSame(['sale', 0, 30, null, null],
+            [$old['kind'], $old['events'], $old['needed'], $old['breakeven'], $old['suggested']]);
+    }
+
+    public function testMissingPageIsNotAReportedGoalOrTargetSample(): void
+    {
+        $store = $this->store();
+        $dest = $this->destination($store, ['enabled' => true, 'hold_days' => 0, 'margin_pct' => 50]);
+        $this->sale(100, 'MISSING', '80', null);
+        $this->sale(101, 'READY', '40', null);
+        self::fixture('DELETE FROM 202_clicks_site WHERE click_id=100');
+        $queue = $this->queue($store);
+        $now = time() + 60;
+        $read = (new StrategyRead(new Connection(self::$db), $store, $queue))->read(1, $dest, ['preview', 'target'], null, null, 30, $now);
+        self::assertSame([1, 1, 1], [$read['preview']['goal']['n'], $read['preview']['not_sent']['n'], $read['target'][0]['events']]);
+        self::assertSame([], $this->bodies);
+        self::assertSame(1, $queue->sendDue(10, 5, $now)['sent']);
+        self::assertSame('READY', $this->bodies[0]['events'][0]['id']);
+    }
+
+    public function testGoalHistoryDistinguishesLegacyCustomAndIndeterminateSends(): void
+    {
+        $store = $this->store();
+        $dest = $this->destination($store, null);
+        $hour = intdiv(time() - 2 * 86400, 3600) * 3600;
+        foreach ([['event' => 'custom'], ['event' => 'order_created'], ['event' => 'custom', 'goal' => true],
+            ['event' => 'order_created', 'goal' => false], [], ['goal' => 'maybe']] as $i => $summary) {
+            $id = 2000 + $i;
+            $json = json_encode($summary, JSON_THROW_ON_ERROR);
+            self::fixture("INSERT INTO 202_destination_deliveries SET user_id=1, destination_id=$dest, conv_id=$id,
+                kind='conversion', status='sent', summary='$json', next_attempt_at=$hour, sent_at=$hour, created_at=$hour");
+        }
+        $read = new StrategyRead(new Connection(self::$db), $store, $this->queue($store));
+        $counts = $read->read(1, $dest, ['goal_counts'], null, null, 30, time())['goal_counts'];
+        self::assertSame([6, 2], [$counts['sent'], $counts['goal_sent']]);
+        self::assertStringContainsString('2 sends', implode(' ', $counts['notes']));
+    }
+
+    public function testEarlierClickAndPartialLedgerHoursDoNotProduceFalseAlarms(): void
+    {
+        $store = $this->store();
+        $dest = $this->destination($store, ['enabled' => true, 'hold_days' => 0]);
+        $this->sale(100, 'EARLIER-CLICK', '40', null);
+        $queue = $this->queue($store);
+        $sent = time() + 60;
+        self::assertSame(1, $queue->sendDue(10, 5, $sent)['sent']);
+        $day = gmdate('Y-m-d', $sent);
+        $hour = (int) strtotime($day . ' 12:00 UTC');
+        self::fixture("INSERT INTO 202_spend_ledger SET user_id=1, platform='openai_ads', account_ref='acct_1',
+            campaign_ref='cmpn_a', ad_group_ref='adgrp_a', ad_ref='ad_a', hour_start=$hour,
+            spend=10, impressions=90, platform_clicks=3, currency='USD', created_at=1, updated_at=1");
+        self::fixture("INSERT INTO 202_ad_platform_conversions SET user_id=1, platform='openai_ads', account_ref='acct_1',
+            ad_ref='ad_a', day='$day', timezone='UTC', conversions=0, updated_at=$sent");
+        $strategy = new StrategyRead(new Connection(self::$db), $store, $queue);
+        $counts = $strategy->read(1, $dest, ['goal_counts'], null, null, 1, $hour + 86400)['goal_counts'];
+        self::assertSame(1, $counts['goal_sent']);
+        self::assertStringNotContainsString('fewer goal conversions', implode(' ', $counts['notes']));
+        self::fixture("UPDATE 202_ad_platform_conversions SET timezone='Asia/Kolkata', conversions=2 WHERE user_id=1");
+        $edge = $hour + 6 * 3600;
+        self::fixture("INSERT INTO 202_spend_ledger SET user_id=1, platform='openai_ads', account_ref='acct_1',
+            campaign_ref='cmpn_a', ad_group_ref='adgrp_a', ad_ref='ad_a', hour_start=$edge,
+            spend=990, impressions=900, platform_clicks=30, currency='USD', created_at=1, updated_at=1");
+        $read = $strategy->read(1, $dest, ['ad_groups'], '40', null, 1, $hour + 86400)['ad_groups'];
+        self::assertSame(2, $read['totals']['goal_events']);
+        $row = $read['ad_groups'][0];
+        self::assertNull($row['cost_per_goal']);
+        self::assertNull($row['verdict']);
+        self::assertStringContainsString('hour', implode(' ', $read['notes']));
     }
 
     public function testDelayedGoalIsCountedAtSendWithoutAFalseDeliveryGap(): void
@@ -1174,7 +1386,7 @@ final class OpenAiStrategyIntegrationTest extends TestCase
         }
         for ($convId = 1000; $convId < 1010; $convId++) {
             self::fixture("INSERT INTO 202_destination_deliveries SET user_id=1, destination_id=$destination, conv_id=$convId,
-                kind='conversion', status='sent', summary='{}', next_attempt_at=$hour, sent_at=$hour, created_at=$hour");
+                kind='conversion', status='sent', summary=JSON_OBJECT('event', 'order_created'), next_attempt_at=$hour, sent_at=$hour, created_at=$hour");
         }
 
         $strategy = new StrategyRead(new Connection(self::$db), $store, $this->queue($store));

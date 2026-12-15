@@ -7,6 +7,7 @@ namespace Prosper202\Destinations\OpenAiStrategy;
 use Prosper202\Database\Connection;
 use Prosper202\Destinations\DestinationQueue;
 use Prosper202\Destinations\DestinationStore;
+use Prosper202\Destinations\OpenAiAdsDestination;
 
 /**
  * Everything the optimization strategy reads for one ChatGPT Ads
@@ -110,7 +111,12 @@ final class StrategyRead
         $zone = new \DateTimeZone((string) $zones[0]['timezone']);
         $today = (new \DateTimeImmutable('@' . $now))->setTimezone($zone)->setTime(0, 0);
 
-        return [$today->modify("-$days days")->getTimestamp(), $today->getTimestamp() - 1, true];
+        $start = $today->modify("-$days days")->getTimestamp();
+        $end = $today->getTimestamp();
+
+        // The ledger has whole UTC hours. Either boundary can split an
+        // hour, including across a half-hour daylight saving transition.
+        return [$start, $end - 1, $start % 3600 === 0 && $end % 3600 === 0];
     }
 
     /**
@@ -140,7 +146,7 @@ final class StrategyRead
      */
     private function goalCounts(int $userId, int $destinationId, int $from, int $to, int $openAi, bool $campaignFiltered, bool $aligned): array
     {
-        $stmt = $this->conn->prepareRead("SELECT d.summary, COALESCE(cl.conv_time, d.created_at) AS event_time
+        $stmt = $this->conn->prepareRead("SELECT d.summary, cl.click_time, COALESCE(cl.conv_time, d.created_at) AS event_time
             FROM 202_destination_deliveries d
             LEFT JOIN 202_conversion_logs cl ON cl.conv_id = d.conv_id AND cl.user_id = d.user_id
             WHERE d.user_id = ? AND d.destination_id = ? AND d.kind = ?
@@ -160,10 +166,21 @@ final class StrategyRead
                 $unread++;
                 continue;
             }
-            // Before the strategy, every sent event was the goal.
-            if (!is_array($summary) || ($summary['goal'] ?? true) === true) {
+            // Older summaries name the event but omit the strategy flag.
+            $event = $summary['event'] ?? null;
+            if (is_array($summary) && array_key_exists('goal', $summary)) {
+                $isGoal = $summary['goal'];
+            } elseif (is_string($event) && isset(OpenAiAdsDestination::EVENT_TYPES[$event])) {
+                $isGoal = $event !== 'custom';
+            } else {
+                $isGoal = null;
+            }
+            if (!is_bool($isGoal)) {
+                $unread++;
+            } elseif ($isGoal) {
                 $goal++;
-                $delayed = $delayed || (int) $r['event_time'] < $from;
+                $clickTime = (int) ($r['click_time'] ?? 0);
+                $delayed = $delayed || (int) $r['event_time'] < $from || ($clickTime > 0 && $clickTime < $from);
             }
         }
         $notes = [];
@@ -173,8 +190,8 @@ final class StrategyRead
         if (!$aligned) {
             $notes[] = AdGroupThemes::UNALIGNED;
         } elseif (!$campaignFiltered && $delayed) {
-            $notes[] = 'Some goal events were sent after their reporting period. The send count includes earlier sales, so it cannot measure a delivery gap for these dates.';
-        } elseif (!$campaignFiltered) {
+            $notes[] = 'The send count includes earlier sales or clicks outside the reporting period, so it cannot measure a delivery gap for these dates.';
+        } elseif (!$campaignFiltered && $unread === 0 && !$capped) {
             if ($openAi > 0 || $goal > 0) {
                 $notes[] = 'OpenAI counts a conversion on the day of the ad\'s click and within its own attribution window, so its count and Prosper202\'s rarely match exactly; a gap of more than about a quarter is worth a look.';
             }
@@ -186,7 +203,7 @@ final class StrategyRead
             $notes[] = 'Only the newest ' . self::DELIVERY_CAP . ' sends were read.';
         }
         if ($unread > 0) {
-            $notes[] = $unread . ' sends have a summary that does not read and are counted as sent but not as goal events.';
+            $notes[] = $unread . ' sends have no reliable goal classification. They count as sent and are excluded from the goal count.';
         }
 
         return ['from' => $from, 'to' => $to, 'sent' => $sent, 'goal_sent' => $goal, 'openai_goal_conversions' => $openAi, 'capped' => $capped, 'notes' => $notes];
