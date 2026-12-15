@@ -1,0 +1,1 @@
+-- Fixed: On an install with a read replica, an LTV event queued in the same write as a webhook change now goes to the webhooks that write leaves: a webhook created in it receives the event and one deleted in it receives none. The subscribed webhooks were read from the replica, which lags the write and sees none of its own transaction.
