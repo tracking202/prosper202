@@ -1321,18 +1321,32 @@ function authDniNetworks($hash, $network, $key, $affId)
     ] + \Prosper202\Http\OutboundTimeouts::options());
     $httpcode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
     curl_close($ch);
-    if ($httpcode !== 200) {
+
+    return dniAuthAnswer($httpcode, $result);
+}
+
+/** What Account › API integrations says when a 200 from the DNI service is not an authorization's answer. */
+const P202_DNI_AUTH_UNANSWERED = 'The DNI service answered without the result of the authorization, so the network was not saved. Try again in a minute.';
+
+/**
+ * The DNI service's answer to an authorization: ['auth' => true, 'processed'
+ * => 0|1], or ['auth' => false] with 'error' when a 200 is not that answer
+ * (CLAUDE.md #4). The service sends no currency, and nothing read one.
+ */
+function dniAuthAnswer(int $status, string|bool $body): array
+{
+    if ($status !== 200) {
+        return ['auth' => false];
+    }
+    $json = is_string($body) ? json_decode($body, true) : null;
+    if (!is_array($json) || !array_key_exists('processed', $json) || !in_array($json['processed'], [0, 1], true)) {
         return [
-            'auth' => false
-        ];
-    } else {
-        $json = json_decode($result, true);
-        return [
-            'auth' => true,
-            'processed' => $json['processed'],
-            'currency' => $json['currency']
+            'auth' => false,
+            'error' => P202_DNI_AUTH_UNANSWERED,
         ];
     }
+
+    return ['auth' => true, 'processed' => $json['processed']];
 }
 
 function getDniOffers($hash, $network, $key, $affId, $offset, $limit, $sort_by, $filter_by, $currency = '')

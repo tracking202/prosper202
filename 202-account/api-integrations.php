@@ -808,8 +808,12 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 			$mysql['dniApikey'] = $db->real_escape_string($dniApiKey);
 			$dniAuth = authDniNetworks($user_row['install_hash'], $_POST['dni_network'], $dniApiKey, $_POST['dni_network_affiliate_id']);
 
-			if (empty($dniAuth['auth'])) {
+			if ($dniAuth['auth'] !== true) {
 				$error['dni_network_auth'] = 'Can\'t authenticate with provided credentials. Try again!';
+				// A constant, not the answer's text: the answer came back from a call handed the key.
+				if (isset($dniAuth['error'])) {
+					$error['dni_network_auth'] = P202_DNI_AUTH_UNANSWERED;
+				}
 			} else {
 				if (!$dniEditing) {
 					$dniShortDescription = '';
