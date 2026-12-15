@@ -33,6 +33,7 @@ if ($p202Nav2 === 'setup' && isset($userObj) && !$userObj->hasPermission('access
         ['Traffic Sources', 'tracking202/setup/ppc_accounts.php', ['ppc_accounts.php', '']],
         ['Categories', 'tracking202/setup/aff_networks.php', ['aff_networks.php']],
         ['Campaigns', 'tracking202/setup/aff_campaigns.php', ['aff_campaigns.php']],
+        ['Offer Pools', 'tracking202/setup/offer_pools.php', ['offer_pools.php']],
         ['Landing Pages', 'tracking202/setup/landing_pages.php', ['landing_pages.php']],
         ['Text Ads', 'tracking202/setup/text_ads.php', ['text_ads.php']],
         ['Check Ad Copy', 'tracking202/setup/check_ad_copy.php', ['check_ad_copy.php']],

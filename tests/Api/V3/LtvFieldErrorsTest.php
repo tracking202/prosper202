@@ -88,6 +88,9 @@ final class LtvFieldErrorsTest extends TestCase
             'config could not be encoded as JSON' =>
                 'the body decoded from JSON; encoding it back failing is the server\'s',
         ],
+        '202-config/Ltv/MysqlOfferPoolRepository.php' => [
+            'Invalid stored offer pool settings.' => 'Stored settings are malformed after publication',
+        ],
         '202-config/Ltv/MysqlSubscriptionRepository.php' => [
             'Subscription upsert did not yield a subscription_id' => 'a write the database did not keep',
         ],

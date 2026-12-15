@@ -775,9 +775,10 @@ func (c *Client) requireFeature(flag, flagName, remedy string) error {
 // input. There is no proposal to record for them, so --staged never stamps
 // them (the server would answer "staged is not supported").
 var readOnlyPost = map[string]bool{
-	"apps/verify":    true, // a postback's signature
-	"goals/validate": true, // a goal definition
-	"goals/evaluate": true, // definitions against events
+	"ltv/offer-pools/preview": true,
+	"apps/verify":             true, // a postback's signature
+	"goals/validate":          true, // a goal definition
+	"goals/evaluate":          true, // definitions against events
 	// What the AI agent limits decide for a call: logged with its decision, no setup changed.
 	"agent-guard/check":      true,
 	"reports/account-health": true, // a Google Ads account export
