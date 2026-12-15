@@ -337,11 +337,13 @@ final class NotificationOutbox implements OutcomeNotificationSink
                 }
                 $save = $this->conn->prepareWrite(
                     "UPDATE 202_notification_pending SET attempt_evidence = JSON_SET(
-                         COALESCE(attempt_evidence, JSON_OBJECT('legacy_through', attempts, 'legacy_at', ?)), '$.corrects', ?)
-                     WHERE user_id = ? AND notification_id = ? AND JSON_EXTRACT(attempt_evidence, '$.corrects') IS NULL"
+                         COALESCE(attempt_evidence, JSON_OBJECT('legacy_through', attempts, 'legacy_at', ?)), ?, ?)
+                     WHERE user_id = ? AND notification_id = ? AND JSON_EXTRACT(attempt_evidence, ?) IS NULL"
                 );
-                $this->conn->bind($save, 'iiii', [
-                    NotificationAttemptEvidence::legacyClaimTime($row), $original, $userId, (int) $row['notification_id'],
+                $path = '$' . '.corrects';
+                $this->conn->bind($save, 'isiiis', [
+                    NotificationAttemptEvidence::legacyClaimTime($row), $path, $original, $userId,
+                    (int) $row['notification_id'], $path,
                 ]);
                 $this->conn->executeUpdate($save);
             }

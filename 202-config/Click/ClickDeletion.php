@@ -217,12 +217,18 @@ final class ClickDeletion
         }
 
         // All conversions can have queued deliveries. Only live conversions
-        // contribute to the deletion count. Voiding revenue also requires a customer and an event.
+        // contribute to the deletion count. Voiding revenue also requires a customer and an event,
+        // and no void yet under this generation's key (MysqlConversionRepository::voidRevenueEvent()):
+        // a sale's deletion already voided its live reversal's event.
         $stmt = $this->conn->prepareWrite(
             "SELECT cl.conv_id, cl.click_id, cl.deleted,
                     CASE WHEN cl.source = 'goal' AND cl.superseded_reason IN ('replay', 'reevaluation') THEN cl.superseded_by ELSE NULL END AS replacement,
                     (cl.customer_id IS NOT NULL AND cl.customer_id > 0
-                     AND EXISTS (SELECT 1 FROM 202_revenue_events re WHERE re.conv_id = cl.conv_id AND re.user_id = cl.user_id)) AS voids
+                     AND EXISTS (SELECT 1 FROM 202_revenue_events re WHERE re.conv_id = cl.conv_id AND re.user_id = cl.user_id)
+                     AND NOT EXISTS (SELECT 1 FROM 202_revenue_events rv WHERE rv.user_id = cl.user_id
+                         AND rv.idempotency_key = CONCAT('void:conv:', cl.conv_id,
+                             (SELECT IF(COUNT(*) = 0, '', CONCAT(':', COUNT(*))) FROM 202_revenue_events ri
+                              WHERE ri.user_id = cl.user_id AND ri.idempotency_key LIKE CONCAT('reinstate:conv:', cl.conv_id, ':%'))))) AS voids
              FROM 202_conversion_logs cl
              WHERE cl.user_id = ? AND cl.click_id " . $in
         );

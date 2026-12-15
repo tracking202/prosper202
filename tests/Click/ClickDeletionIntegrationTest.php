@@ -281,6 +281,25 @@ final class ClickDeletionIntegrationTest extends TestCase
         self::assertSame(['clicks_deleted' => 0, 'already_gone' => 1], array_intersect_key($again, ['clicks_deleted' => 1, 'already_gone' => 1]));
     }
 
+    public function testThePreviewCountsOnlyRevenueEventsTheDeletionWouldVoid(): void
+    {
+        self::click(100, 7);
+        $repo = new MysqlConversionRepository(new Connection(self::$db));
+        $sale = (int) self::record(100, 'S', 'cust-1')['convId'];
+        $reversal = (int) $repo->record(1, ['click_id' => 100, 'source' => 'postback', 'payout' => '-5', 'transaction_id' => 'S',
+            'customer_ref' => 'cust-1', 'customer_ref_type' => 'custom'], MatchMethod::CLICK_ID)['convId'];
+        self::assertSame($sale, self::n("SELECT reverses_conv_id FROM 202_conversion_logs WHERE conv_id = $reversal"));
+        self::assertSame(2, self::deletion()->preview(1, [100])['totals']['revenue_events_voided'], 'both events would be voided');
+
+        $repo->softDelete($sale, 1);
+        self::assertSame(1, self::n("SELECT COUNT(*) FROM 202_revenue_events WHERE idempotency_key = 'void:conv:$reversal'"), 'the sale took its reversal\'s event with it');
+        $events = self::n('SELECT COUNT(*) FROM 202_revenue_events WHERE user_id = 1');
+
+        self::assertSame(0, self::deletion()->preview(1, [100])['totals']['revenue_events_voided'], 'the live reversal\'s event is already voided');
+        self::deletion()->delete(1, [100]);
+        self::assertSame($events, self::n('SELECT COUNT(*) FROM 202_revenue_events WHERE user_id = 1'), 'and the deletion voided nothing more');
+    }
+
     public function testPreviewCountsTheCarriedLeadAndNotificationsThatDeletionWouldChange(): void
     {
         self::click(100, 7);
