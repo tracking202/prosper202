@@ -7,6 +7,9 @@ namespace Prosper202\Ltv;
 /** Resolve membership first. Ranking can never bring a candidate into scope. */
 final class OfferPoolEngine
 {
+    /** A source-scoped preview returns the complete ranking for that business. */
+    private const OVERVIEW_ROWS = 10;
+
     private array $pools;
     private array $offers;
     private array $members = [];
@@ -183,9 +186,16 @@ final class OfferPoolEngine
             }
             usort($eligible, static fn ($a, $b) => $b['why']['score'] <=> $a['why']['score']
                 ?: $a['campaign_id'] <=> $b['campaign_id']);
+            $winner = array_shift($eligible);
+            // Keep the full field in contention, then retain details only for
+            // the overview rows. The same catalog can match a hundred pools.
+            $limit = count($sources) > 1 ? self::OVERVIEW_ROWS : null;
             $decisions[$source] = [
                 'pool' => $source, 'name' => $pool['name'], 'mode' => $pool['mode'], 'paused' => $pool['paused'],
-                'offer' => array_shift($eligible), 'alternatives' => $eligible, 'excluded' => array_values($rejected),
+                'offer' => $winner,
+                'alternatives_total' => count($eligible), 'excluded_total' => count($rejected),
+                'alternatives' => array_slice($eligible, 0, $limit),
+                'excluded' => array_values(array_slice($rejected, 0, $limit)),
             ];
         }
 

@@ -41,9 +41,14 @@ function p202_offer_decisions(array $decisions): void
                 if (!$decision[$key]) {
                     continue;
                 }
+                $shown = count($decision[$key]);
+                $total = $decision[$key . '_total'] ?? $shown;
                 ?>
                 <details class="mb-1">
-                    <summary><?= $label ?> (<?= count($decision[$key]) ?>)</summary>
+                    <summary><?= $label ?> (<?= $shown ?><?= $total > $shown ? ' of ' . (int) $total : '' ?>)</summary>
+                    <?php if ($total > $shown) { ?>
+                        <p>Preview this pool on its own in Setup &rarr; Offer Pools to see all entries.</p>
+                    <?php } ?>
                     <ul class="mt-1 mb-2 ps-3">
                     <?php foreach ($decision[$key] as $row) { ?>
                         <li><?= $escape($row['name']) ?> #<?= (int) $row['campaign_id'] ?> &middot;

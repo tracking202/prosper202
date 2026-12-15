@@ -2552,6 +2552,59 @@ CHILD;
         self::assertSame(0, (int) $this->scalar('SELECT COUNT(*) FROM 202_offer_exposures'));
     }
 
+    public function testOfferPoolOverlappingCatalogIsBoundedAndCanBeInspectedOnePoolAtATime(): void
+    {
+        [$api, $cid] = $this->offerPoolFixture();
+        $policy = ['pools' => [], 'offers' => []];
+        foreach (range(1, 80) as $n) {
+            $policy['pools'][] = ['id' => "brand$n", 'name' => "Brand $n", 'domains' => ['catalog.example'], 'mode' => 'manual'];
+        }
+        $rows = [];
+        foreach (range(1000, 2499) as $id) {
+            $rows[] = "($id, 1, 'Plan $id', 'https://catalog.example/$id')";
+            $policy['offers'][] = ['campaign' => $id, 'priority' => 10];
+        }
+        self::$db->query('INSERT INTO 202_aff_campaigns (aff_campaign_id, user_id, aff_campaign_name, aff_campaign_url) VALUES '
+            . implode(',', $rows));
+        $this->insertClick(150, 0, 0, 1000);
+        self::$db->query('UPDATE 202_clicks SET click_time=UNIX_TIMESTAMP() WHERE click_id=150');
+        self::$db->query("INSERT INTO 202_clicks_tracking SET click_id=150, customer_id=$cid");
+        $api->saveOfferPools(['revision' => 0, 'policy' => $policy]);
+        self::assertNull($api->customerNextOffer($cid)['data']);
+        $preview = $api->previewOfferPools(['customer_id' => $cid])['data'];
+        self::assertCount(80, $preview['decisions']);
+        self::assertLessThan(2000000, strlen(json_encode($preview, JSON_THROW_ON_ERROR)));
+        $first = $preview['decisions'][0];
+        self::assertSame(1499, $first['alternatives_total']);
+        self::assertSame(10, count($first['alternatives']));
+        $scoped = $api->previewOfferPools(['customer_id' => $cid, 'pool' => 'brand1'])['data']['decisions'][0];
+        self::assertSame($first['offer'], $scoped['offer']);
+        self::assertCount(1499, $scoped['alternatives']);
+        self::assertSame(0, (int) $this->scalar('SELECT COUNT(*) FROM 202_offer_exposures'));
+    }
+
+    public function testOfferPoolMergeCombinesTheSameCampaignAndSurfaceWithoutLosingDeliveries(): void
+    {
+        [, $target] = $this->offerPoolFixture();
+        $customers = new MysqlCustomerRepository(self::$conn);
+        $source = $customers->resolveOrCreateByAlias(1, 'custom', 'another-buyer', [], null, time());
+        $recs = new \Prosper202\Ltv\MysqlRecommendationRepository(self::$conn);
+        self::$conn->transaction(static function () use ($recs, $target, $source): void {
+            $recs->recordImpression(1, $target, 8, 'api', 'prior', 200, 'studio');
+            $recs->recordImpression(1, $source, 8, 'api', 'older', 100, 'studio');
+            $recs->recordImpression(1, $source, 8, 'api', 'latest', 300, 'studio');
+            $recs->recordImpression(1, $source, 8, 'lp', 'site', 400, 'studio');
+        });
+        self::$db->query("UPDATE 202_offer_recommendations SET converted_at=350 WHERE customer_id=$source AND surface='api'");
+        $crm = new MysqlCustomerCrmRepository(self::$conn, $customers, new MysqlCustomerFieldRepository(self::$conn));
+        $crm->merge(1, $source, $target);
+        self::assertSame(4, (int) $this->scalar("SELECT COUNT(*) FROM 202_offer_exposures WHERE customer_id=$target"));
+        self::assertSame(4, (int) $this->scalar("SELECT SUM(times_shown) FROM 202_offer_recommendations WHERE customer_id=$target"));
+        $row = self::$db->query("SELECT times_shown, first_shown_at, last_shown_at, converted_at, basis
+            FROM 202_offer_recommendations WHERE customer_id=$target AND surface='api'")->fetch_row();
+        self::assertSame(['3', '100', '300', '350', 'latest'], array_map('strval', $row));
+    }
+
     public function testOfferPoolDraftPublishImpressionAndExpiry(): void
     {
         [$api, $cid, $policy] = $this->offerPoolFixture();
