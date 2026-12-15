@@ -94,6 +94,7 @@ func TestDestinationGeoBidsRefusesBeforeTheServer(t *testing.T) {
 		{[]string{"destination", "geo-bids", "seven", "--campaign", "9001", "--dry-run"}, "destination list"},
 		{[]string{"destination", "geo-bids", "7", "--dry-run", "--ppc-account-id", "3"}, "p202 destination campaigns 7"},
 		{[]string{"destination", "geo-bids", "7", "--campaign", "Search US", "--dry-run", "--ppc-account-id", "3"}, "p202 destination campaigns 7"},
+		{[]string{"destination", "geo-bids", "7", "--campaign", "12345678901234567890", "--dry-run", "--ppc-account-id", "3"}, "p202 destination campaigns 7"},
 		{[]string{"destination", "geo-bids", "7", "--campaign", "9001", "--ppc-account-id", "3"}, "--dry-run first"},
 		{[]string{"destination", "geo-bids", "7", "--campaign", "9001", "--ppc-account-id", "3", "--plan", "1F0C9A2B7D3E4F50"}, "copy its plan"},
 		{[]string{"destination", "geo-bids", "7", "--campaign", "9001", "--ppc-account-id", "3", "--plan", ""}, "Omit --plan"},

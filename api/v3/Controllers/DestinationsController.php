@@ -415,7 +415,7 @@ final class DestinationsController
         }
         $campaignId = trim((string) $campaignId);
 
-        return ['data' => $this->answeringGoogle(function () use ($id, $campaignId, $report, $plan, $dryRun, $allSources): ?array {
+        return ['data' => $this->answeringGoogle(function () use ($id, $campaignId, $report, $plan, $dryRun, $allSources, $sources): ?array {
             $destination = $this->picker()->connected($this->userId, $id, true);
             if ($destination === null) {
                 return null;
@@ -432,6 +432,8 @@ final class DestinationsController
                 throw new ValidationException('Pooled figures', ['report' => $pooled
                     . ' Name one traffic source account (ppc_account_id), or remove the source filters and send all_traffic_sources: true to judge on every source\'s clicks.']);
             }
+            $sourceScope = [$allSources, $sources['accounts'], $sources['networks'], $sources['includes_no_source'],
+                $geo['cost_basis']['traffic_source_accounts'], $pooled !== null];
             $rows = [];
             $level = (string) $geo['level'];
             foreach ($geo['data'] as $row) {
@@ -456,7 +458,7 @@ final class DestinationsController
             // observations stop a fresh preview from picking its other name instead.
             $reportEvidence = hash('sha256', json_encode([$level, $observations], JSON_THROW_ON_ERROR));
             $receipts = new GoogleAdsGeoReceipts($this->conn, $this->userId, $customerId, $campaignId);
-            $locked = $receipts->locked(function () use ($receipts, $destination, $customerId, $loginCustomerId, $campaignId, $level, $rows, $reportEvidence, $geo, $allSources, $pooled, $plan, $dryRun, $id): array {
+            $locked = $receipts->locked(function () use ($receipts, $destination, $customerId, $loginCustomerId, $campaignId, $level, $rows, $reportEvidence, $geo, $allSources, $pooled, $sourceScope, $plan, $dryRun, $id): array {
                 $bids = $this->geoBids();
                 $evidence = array_values(array_unique(array_merge([], ...array_column($rows, 'observations'))));
                 $planned = $bids->plan($destination['credentials'], $customerId, $loginCustomerId, $campaignId, $level, $rows,
@@ -465,7 +467,7 @@ final class DestinationsController
 
                 $key = InstallTokenKey::load($this->db) ?? throw new \RuntimeException('The installation approval key is unavailable.');
                 $approval = json_encode([
-                    $this->userId, $planned['plan'], $reportEvidence, $geo['model']['metric'] ?? null, $geo['model']['target'] ?? null,
+                    $this->userId, $planned['plan'], $reportEvidence, $geo['model']['metric'] ?? null, $geo['model']['target'] ?? null, $sourceScope,
                 ], JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION);
                 $freshPlan = substr(hash_hmac('sha256', "google-ads-geo-approval\0" . $approval, $key), 0, 16);
                 $answer = [

@@ -17,7 +17,7 @@ import (
 // answered, so what is written is what was shown.
 
 var (
-	googleAdsCampaignIDPattern = regexp.MustCompile(`^[1-9][0-9]{0,19}$`)
+	googleAdsCampaignIDPattern = regexp.MustCompile(`^[1-9][0-9]{0,18}$`)
 	geoBidPlanPattern          = regexp.MustCompile(`^[0-9a-f]{16}$`)
 )
 

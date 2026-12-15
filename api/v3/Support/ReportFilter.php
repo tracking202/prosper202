@@ -185,20 +185,25 @@ final class ReportFilter
     }
 
     /**
-     * Whether the effective report filters name a source or include clicks
-     * without one. Zero and empty filters do not select a source.
+     * The effective source filters, ordered independently of request spelling.
+     * Zero and empty filters do not select a source.
      *
      * @param array<string, mixed> $params
-     * @return array{named: bool, includes_no_source: bool}
+     * @return array{named: bool, includes_no_source: bool, accounts: list<int>, networks: list<int>}
      */
     public static function trafficSourceSelection(array $params): array
     {
-        $accounts = self::ids($params, 'ppc_account_id');
-        $networks = self::ids($params, 'ppc_network_id');
+        $accounts = self::ids($params, 'ppc_account_id')['ids'] ?? [];
+        $networkFilter = self::ids($params, 'ppc_network_id');
+        $networks = $networkFilter['ids'] ?? [];
+        sort($accounts, SORT_NUMERIC);
+        sort($networks, SORT_NUMERIC);
 
         return [
-            'named' => ($accounts['ids'] ?? []) !== [] || ($networks['ids'] ?? []) !== [],
-            'includes_no_source' => $networks['none'] ?? false,
+            'named' => $accounts !== [] || $networks !== [],
+            'includes_no_source' => $networkFilter['none'] ?? false,
+            'accounts' => $accounts,
+            'networks' => $networks,
         ];
     }
 

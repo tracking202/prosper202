@@ -425,6 +425,7 @@ final class GoogleAdsGeoBidsTest extends TestCase
         self::assertSame([], $plan['claims']);
 
         // The path alone does not make a neighborhood a city’s ancestor.
+        $this->g->places['9061234']['name'] = 'Illinois';
         $this->g->places['9061234']['canonical'] = 'Illinois,United States';
         $plan = $this->plan('city', [$row]);
         self::assertSame(['Springfield, Illinois, US' => 'outside'], self::why($plan));
