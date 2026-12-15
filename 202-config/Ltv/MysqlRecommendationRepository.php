@@ -113,7 +113,7 @@ final class MysqlRecommendationRepository
         ?string $pool = null,
         ?array $landing = null
     ): ?array {
-        $view = $this->customerView($userId, $customerId, $now, $pool, $landing);
+        $view = $this->customerView($userId, $customerId, $now, $pool, $landing, single: true);
         if ($view['pools'] === null) {
             return $view['offer'];
         }
@@ -127,7 +127,8 @@ final class MysqlRecommendationRepository
         int $customerId,
         ?int $now = null,
         ?string $pool = null,
-        ?array $landing = null
+        ?array $landing = null,
+        bool $single = false
     ): array {
         $now ??= time();
         $repo = new MysqlOfferPoolRepository($this->conn);
@@ -135,7 +136,7 @@ final class MysqlRecommendationRepository
         if ($current !== null) {
             return [
                 'offer' => null,
-                'pools' => $repo->decisions($userId, $customerId, $current['policy'], $now, $pool, $landing),
+                'pools' => $repo->decisions($userId, $customerId, $current['policy'], $now, $pool, $landing, $single),
             ];
         }
 

@@ -105,7 +105,8 @@ final class MysqlOfferPoolRepository
         array $policy,
         int $now,
         ?string $source = null,
-        ?array $landing = null
+        ?array $landing = null,
+        bool $single = false
     ): array {
         if (!$policy['pools']) {
             return [];
@@ -152,7 +153,7 @@ final class MysqlOfferPoolRepository
         ?array $stats = null
     ): array {
         $sources = $engine->sources($facts, $source);
-        if (!$sources) {
+        if (!$sources || ($single && count($sources) !== 1)) {
             return [];
         }
         $pools = array_column($policy['pools'], null, 'id');

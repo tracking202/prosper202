@@ -47,6 +47,41 @@ final class OfferPoolEngineTest extends TestCase
         return new OfferPoolEngine(OfferPoolPolicy::validate($draft, self::CATALOG), self::CAMPAIGNS);
     }
 
+    /**
+     * @runInSeparateProcess
+     * @preserveGlobalState disabled
+     */
+    public function testCatalogGrowthAfterSavingSharedDomainsFitsTheWebWorker(): void
+    {
+        ini_set('memory_limit', '128M');
+        $pools = [];
+        foreach (range(1, 100) as $n) {
+            $pools[] = ['id' => "brand$n", 'name' => "Brand $n", 'mode' => 'automatic', 'domains' => ['catalog.example']];
+        }
+        $saved = OfferPoolPolicy::validate(['pools' => $pools, 'offers' => []], self::CATALOG);
+        $db = new \Tests\Support\FakeMysqliConnection();
+        $db->whenQueryContainsReturnRows('SELECT customer_id FROM 202_customers', [['customer_id' => 42]]);
+        $db->whenQueryContainsReturnRows('SELECT first_click_id FROM 202_customers', [['first_click_id' => 1]]);
+        $db->whenQueryContainsReturnRows('SELECT revision, policy FROM 202_offer_pools', [
+            ['revision' => 1, 'policy' => json_encode($saved, JSON_THROW_ON_ERROR)],
+        ]);
+        $catalog = [];
+        foreach (range(1000, 9499) as $id) {
+            $catalog[] = ['id' => $id, 'category' => 1, 'name' => "Plan $id", 'url' => "https://catalog.example/$id"];
+        }
+        $db->whenQueryContainsReturnRows('SELECT aff_campaign_id AS id', $catalog);
+        $db->whenQueryContainsReturnRows('MAX(ck.click_time) AS last_at', [['id' => 1000, 'last_at' => time()]]);
+        $api = new \Api\V3\Controllers\LtvController($db, 1);
+        self::assertNull($api->customerNextOffer(42)['data']);
+        self::assertSame(1000, $api->customerNextOffer(42, ['pool' => 'brand1'])['data']['campaign_id']);
+        $preview = $api->previewOfferPools(['customer_id' => 42])['data'];
+        self::assertCount(100, $preview['decisions']);
+        self::assertSame(8499, $preview['decisions'][99]['excluded_total']);
+        self::assertSame(1000, $preview['decisions'][99]['offer']['campaign_id']);
+        self::assertLessThan(2000000, strlen(json_encode($preview, JSON_THROW_ON_ERROR)));
+        self::assertDoesNotMatchRegularExpression('/\b(INSERT|UPDATE|DELETE)\b/i', implode("\n", $db->preparedSql));
+    }
+
     public function testCrossSellsAreOneHopAndOneWayEvenWithAutomaticMembership(): void
     {
         $policy = self::DRAFT;
