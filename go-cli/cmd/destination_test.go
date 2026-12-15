@@ -718,3 +718,58 @@ func TestDestinationStrategyMarginValidation(t *testing.T) {
 		t.Fatalf("expected one read and one preview, got %d calls: %v", calls, err)
 	}
 }
+
+// A leading zero is decimal: pflag's Int would store --max-refund-pct 050 as 40.
+func TestDestinationStrategyPercentsAreDecimal(t *testing.T) {
+	tmp := t.TempDir()
+	setTestHome(t, tmp)
+	t.Cleanup(resetCommandState)
+	var bodies []string
+	srv := httptest.NewServer(withCapabilities(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v3/destinations/3":
+			_, _ = io.WriteString(w, `{"data":{"type":"openai_ads","settings":{}}}`)
+		case "/api/v3/destinations/3/strategy":
+			body, _ := io.ReadAll(r.Body)
+			bodies = append(bodies, string(body))
+			_, _ = io.WriteString(w, `{"data":{"dry_run":true}}`)
+		default:
+			t.Errorf("unexpected request %s", r.URL)
+		}
+	}))
+	defer srv.Close()
+	writeTestConfig(t, tmp, srv.URL, "fixture-key")
+	for in, want := range map[string]string{"050": `"max_refund_pct":50`, "50": `"max_refund_pct":50`, "010": `"max_refund_pct":10`} {
+		bodies = nil
+		if _, _, err := executeCommand("destination", "set-strategy", "3", "--max-refund-pct", in, "--dry-run", "--json"); err != nil {
+			t.Fatalf("--max-refund-pct %s: %v", in, err)
+		}
+		if len(bodies) != 1 || !strings.Contains(bodies[0], want) {
+			t.Fatalf("--max-refund-pct %s sent %v, want %s", in, bodies, want)
+		}
+		resetCommandState()
+	}
+	bodies = nil
+	if _, _, err := executeCommand("destination", "set-strategy", "3", "--hold-days", "0x3", "--dry-run", "--json"); err == nil || len(bodies) != 0 {
+		t.Fatalf("--hold-days 0x3 must be refused before any write, got %v %v", err, bodies)
+	}
+}
+
+func TestMCPDestinationStrategyFiltersByChatGptAdsCampaign(t *testing.T) {
+	tools, err := buildMCPDeferredTools(rootCmd, false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range tools {
+		if tool.Name == "destination_strategy" {
+			if got := tool.InputSchema.Properties["campaign_id"].Pattern; got != adObjectIDPattern.String() {
+				t.Fatalf("destination_strategy campaign_id pattern %q, want %q", got, adObjectIDPattern.String())
+			}
+			if got := tool.InputSchema.Properties["id"].Pattern; got != mcpNumericID.String() {
+				t.Fatalf("destination_strategy id pattern %q, want numeric", got)
+			}
+			return
+		}
+	}
+	t.Fatal("no destination_strategy tool")
+}
