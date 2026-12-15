@@ -6032,6 +6032,9 @@ class UPGRADE
                 \Prosper202\Database\Tables\LtvTables::paybackLearning(),
                 \Prosper202\Database\Tables\LtvTables::offerPools(),
                 \Prosper202\Database\Tables\LtvTables::offerExposures(),
+                // The company-linking probe's index (user_company_string), so an
+                // account with nothing to link does not read every customer.
+                \Prosper202\Database\Tables\LtvTables::customers(),
                 \Prosper202\Database\Tables\ClickTables::reClickBackfill(),
                 // The egress proxy set on Account › Settings (Prosper202\Http\EgressProxyStore).
                 \Prosper202\Database\Tables\SecretTables::egressProxy(),

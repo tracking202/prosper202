@@ -107,6 +107,14 @@ final class LtvMaintenance
     /** Customers linked to a company per call. */
     public const COMPANY_BATCH = 2000;
 
+    /** Whether an account has a customer to link. On user_company_string, an account with
+     *  nothing to link reads only its detached ('') customers, not every one. */
+    public const COMPANY_PROBE = "SELECT 1 AS pending FROM 202_customers
+         WHERE user_id = ? AND company_id IS NULL
+           AND company IS NOT NULL AND company <> ''
+           AND merged_into_customer_id IS NULL
+         LIMIT 1";
+
     /** Expired personalization tokens deleted per statement. */
     public const PURGE_BATCH = 5000;
 
@@ -618,15 +626,8 @@ final class LtvMaintenance
         );
         foreach ($users as $row) {
             $userId = (int) $row['user_id'];
-            // One probe per account on the (user_id, company_id) index: a
-            // DISTINCT over every account's customers would read them all.
-            $probe = $this->conn->prepareWrite(
-                "SELECT 1 AS pending FROM 202_customers
-                 WHERE user_id = ? AND company_id IS NULL
-                   AND company IS NOT NULL AND company <> ''
-                   AND merged_into_customer_id IS NULL
-                 LIMIT 1"
-            );
+            // One probe per account: a DISTINCT over every account's customers would read them all.
+            $probe = $this->conn->prepareWrite(self::COMPANY_PROBE);
             $this->conn->bind($probe, 'i', [$userId]);
             if ($this->conn->fetchOne($probe) === null) {
                 continue;
