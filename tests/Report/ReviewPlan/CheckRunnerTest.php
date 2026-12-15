@@ -48,20 +48,25 @@ final class CheckRunnerTest extends TestCase
     {
         $reports = new FakeReports();
         $reports->pages = [[
-            self::row(1, 500.0, 2),   // $250 a conversion: cut
-            self::row(2, 300.0, 0),   // spent with nothing: cut
+            self::row(1, 500.0, 2),   // $250 a conversion, 12.5 expected on target: cut
+            self::row(2, 300.0, 0),   // spent with nothing, 7.5 expected: cut
             self::row(3, 100.0, 4),   // $25: scale, but wasted_spend only cuts
-            self::row(4, 80.0, 1),    // $80: cut
+            self::row(4, 80.0, 1),    // $80, but 1 of 2 expected happens 41% of the time on target: watch
             self::row(5, 59.0, 0),    // under the $60 it takes to judge
         ]];
         $run = self::runner($reports)->run(self::plan(), self::check('wasted_spend'), self::NOW, new \DateTimeZone('UTC'));
 
         self::assertSame('flagged', $run['status']);
-        self::assertSame(3, $run['flagged_rows']);
+        self::assertSame(2, $run['flagged_rows']);
         self::assertSame([1, 2, 4], array_column($run['result']['rows'], 'id'));
-        self::assertSame(['cut', 'cut', 'cut'], array_column($run['result']['rows'], 'action'));
+        self::assertSame(['cut', 'cut', 'watch'], array_column($run['result']['rows'], 'action'));
+        self::assertSame([2, 0, 1], [$run['result']['cut'], $run['result']['scale'], $run['result']['watch']]);
+        self::assertSame(4, $run['result']['rows_judged']);
         self::assertSame(250.0, $run['result']['rows'][0]['cpa']);
+        self::assertSame(0.0003, $run['result']['rows'][0]['chance_if_on_target'], 'P(X ≤ 2) for Poisson(12.5)');
+        self::assertSame(0.406, $run['result']['rows'][2]['chance_if_on_target'], 'P(X ≤ 1) for Poisson(2)');
         self::assertNull($run['result']['rows'][1]['cpa']);
+        self::assertSame(1.0, $run['result']['share_arrived']);
         self::assertSame(60.0, $run['result']['action_points']['cut_at']);
         self::assertNull($run['result']['action_points']['scale_at']);
         self::assertSame(5, $run['result']['rows_read']);
@@ -79,10 +84,12 @@ final class CheckRunnerTest extends TestCase
     public function testACheckThatScalesFlagsBothWays(): void
     {
         $reports = new FakeReports();
-        $reports->pages = [[self::row(1, 500.0, 2), self::row(3, 100.0, 4), self::row(6, 90.0, 2)]];
+        // Row 3: $20 a conversion, 20 where 10 are expected on target.
+        $reports->pages = [[self::row(1, 500.0, 2), self::row(3, 400.0, 20), self::row(6, 90.0, 2), self::row(7, 100.0, 4)]];
         $run = self::runner($reports)->run(self::plan(), self::check('budget_moves', ['skip_recent_days' => 3]), self::NOW, new \DateTimeZone('UTC'));
 
-        self::assertSame(['cut', 'scale'], array_column($run['result']['rows'], 'action'));
+        self::assertSame(['cut', 'scale'], array_column($run['result']['rows'], 'action'), 'row 7, 4 where 2.5 are expected, is not past chance');
+        self::assertSame([1, 3], array_column($run['result']['rows'], 'id'));
         self::assertSame(1, $run['result']['cut']);
         self::assertSame(1, $run['result']['scale']);
         self::assertSame('campaign', $reports->asked[0]['breakdown']);
@@ -132,10 +139,150 @@ final class CheckRunnerTest extends TestCase
             static fn (int $h): array => ['hour_of_day' => $h, 'total_clicks' => 5, 'total_cost' => $h === 3 ? 400.0 : 50.0, 'total_leads' => $h === 3 ? 1 : 2, 'total_income' => 0.0],
             range(0, 23)
         );
+        $reports->summary = ['total_cost' => 0.0];
         $run = self::runner($reports)->run(self::plan(), self::check('hours_of_day', ['cadence' => 'quarterly']), self::NOW, new \DateTimeZone('UTC'));
         self::assertSame([3], array_column($run['result']['rows'], 'id'));
         self::assertSame('03:00', $run['result']['rows'][0]['name']);
         self::assertSame('2026-09-03', $reports->asked[0]['time_from'], 'a quarter back');
+    }
+
+    /**
+     * 200 checks of 30 rows, every row on target ($40 a conversion), spends
+     * from $20 to $3,000: the old judging cut about one judged row in six
+     * (any row that spent 1.5 × the target with no conversion, or one
+     * conversion short) and scaled as many. Seeded, so the count is fixed.
+     */
+    public function testRowsOnTargetAreAlmostNeverCalled(): void
+    {
+        mt_srand(614);
+        $calls = 0;
+        $judged = 0;
+        $checksWithACall = 0;
+        for ($check = 0; $check < 200; $check++) {
+            $rows = [];
+            for ($i = 0; $i < 30; $i++) {
+                $cost = round(exp(log(20) + (log(3000) - log(20)) * mt_rand() / mt_getrandmax()), 2);
+                $rows[] = self::row($i + 1, $cost, self::poisson($cost / 40.0));
+            }
+            $reports = new FakeReports();
+            $reports->pages = [$rows];
+            $run = self::runner($reports)->run(self::plan(), self::check('budget_moves'), self::NOW, new \DateTimeZone('UTC'));
+            $calls += $run['flagged_rows'];
+            $judged += $run['result']['rows_judged'];
+            $checksWithACall += $run['flagged_rows'] > 0 ? 1 : 0;
+        }
+        self::assertGreaterThan(4000, $judged);
+        self::assertLessThan(0.01, $calls / $judged, "$calls of $judged rows on target were cut or scaled");
+        self::assertLessThanOrEqual(20, $checksWithACall, 'at most one check in ten makes any call on rows that are all on target');
+    }
+
+    /**
+     * Rows at twice the target are still found: a call where the spend is
+     * enough to tell, a row to watch where it is not.
+     */
+    public function testRowsAtTwiceTheTargetAreCutOnceTheSpendTells(): void
+    {
+        mt_srand(6141);
+        $cut = 0;
+        $watched = 0;
+        $big = 0;
+        for ($check = 0; $check < 100; $check++) {
+            $rows = [];
+            foreach ([800.0, 1500.0, 3000.0, 100.0] as $i => $cost) {
+                $rows[] = self::row($i + 1, $cost, self::poisson($cost / 80.0));
+            }
+            $reports = new FakeReports();
+            $reports->pages = [$rows];
+            $run = self::runner($reports)->run(self::plan(), self::check('wasted_spend'), self::NOW, new \DateTimeZone('UTC'));
+            foreach ($run['result']['rows'] as $row) {
+                $big += $row['cost'] >= 800 && $row['action'] === 'cut' ? 1 : 0;
+                $cut += $row['action'] === 'cut' ? 1 : 0;
+                $watched += $row['action'] === 'watch' ? 1 : 0;
+            }
+        }
+        self::assertGreaterThan(240, $big, 'of 300 rows at twice the target that spent 20 or more targets\' worth');
+        self::assertGreaterThan(0, $watched);
+    }
+
+    public function testSalesStillToComeAreAllowedFor(): void
+    {
+        $reports = new FakeReports();
+        // Half of the window's eventual sales are in: 3 seen are 6 to come in all, $50 each.
+        $reports->arrived = static fn (string $date): float => 0.5;
+        $reports->pages = [[self::row(1, 300.0, 3), self::row(2, 300.0, 0)]];
+        $run = self::runner($reports)->run(self::plan(), self::check('wasted_spend'), self::NOW, new \DateTimeZone('UTC'));
+
+        self::assertSame(0.5, $run['result']['share_arrived']);
+        self::assertSame([2], array_column($run['result']['rows'], 'id'), 'row 1 is $50 a sale once its sales are in, inside the $60 cut point');
+        self::assertSame('cut', $run['result']['rows'][0]['action'], '0 where 3.75 of 7.5 are in by now');
+        self::assertSame([['days' => 15]], $reports->lateAsked, 'from Nov 18 to today, Dec 2');
+    }
+
+    public function testTheShareArrivedIsWeightedBySpend(): void
+    {
+        $reports = new FakeReports();
+        // Dec 1 is half in and holds three quarters of the spend; the rest is whole.
+        $reports->arrived = static fn (string $date): float => $date === '2026-12-01' ? 0.5 : 1.0;
+        $reports->dayCost = static fn (string $date): float => $date === '2026-12-01' ? 390.0 : 10.0;
+        $reports->pages = [[self::row(1, 120.0, 3)]];
+        $run = self::runner($reports)->run(self::plan(), self::check('wasted_spend'), self::NOW, new \DateTimeZone('UTC'));
+        // 13 days × $10 + $390 × 0.5, over $520.
+        self::assertSame(round((130 + 195) / 520, 4), $run['result']['share_arrived']);
+    }
+
+    public function testAWindowPastTheHorizonReadsNoLateSales(): void
+    {
+        $reports = new FakeReports();
+        $reports->pages = [[self::row(1, 300.0, 0)]];
+        $run = self::runner($reports)->run(self::plan(), self::check('wasted_spend', ['skip_recent_days' => 31]), self::NOW, new \DateTimeZone('UTC'));
+        self::assertSame([], $reports->lateAsked);
+        self::assertSame(1.0, $run['result']['share_arrived']);
+    }
+
+    public function testALateSalesAnswerWithoutTheCurveIsAFailure(): void
+    {
+        $reports = new FakeReports();
+        $reports->pages = [[self::row(1, 300.0, 0)]];
+        $reports->withoutCurve = true;
+        $this->expectException(\UnexpectedValueException::class);
+        self::runner($reports)->run(self::plan(), self::check('wasted_spend'), self::NOW, new \DateTimeZone('UTC'));
+    }
+
+    public function testAReturnIsTestedInTheChecksOwnOrderValue(): void
+    {
+        $plan = self::plan(['target_mode' => 'roas', 'target' => 3.0]);
+        $reports = new FakeReports();
+        // $100 orders. Row 1: 0.67x on $3,000 (90 orders' worth expected, 20 in); row 2: 2.5x on $200.
+        $reports->pages = [[self::row(1, 3000.0, 20, 2000.0), self::row(2, 200.0, 5, 500.0), self::row(3, 1000.0, 50, 5000.0)]];
+        $run = self::runner($reports)->run($plan, self::check('budget_moves', ['min_cost' => 50.0]), self::NOW, new \DateTimeZone('UTC'));
+        self::assertSame([[1, 'cut'], [3, 'scale']], array_map(static fn (array $r): array => [$r['id'], $r['action']], $run['result']['rows']));
+    }
+
+    public function testAReturnWithNoOrderValueToReadIsOnlyWatched(): void
+    {
+        $plan = self::plan(['target_mode' => 'roas', 'target' => 3.0]);
+        $reports = new FakeReports();
+        $reports->pages = [[self::row(1, 5000.0, 0), self::row(2, 400.0, 0)]];
+        $run = self::runner($reports)->run($plan, self::check('wasted_spend', ['min_cost' => 50.0]), self::NOW, new \DateTimeZone('UTC'));
+        self::assertSame('clear', $run['status'], 'with no sale in the check, a sale\'s value is unknown');
+        self::assertSame(['watch', 'watch'], array_column($run['result']['rows'], 'action'));
+        self::assertNull($run['result']['rows'][0]['chance_if_on_target']);
+    }
+
+    private static function poisson(float $mu): int
+    {
+        $limit = exp(-$mu);
+        if ($limit === 0.0) {
+            return max(0, (int) round($mu + sqrt($mu) * sqrt(-2 * log(max(1e-12, mt_rand() / mt_getrandmax()))) * cos(2 * M_PI * mt_rand() / mt_getrandmax())));
+        }
+        $k = 0;
+        $p = 1.0;
+        do {
+            $k++;
+            $p *= mt_rand() / mt_getrandmax();
+        } while ($p > $limit);
+
+        return $k - 1;
     }
 
     public function testPacingProjectsTheMonth(): void
@@ -203,6 +350,13 @@ final class FakeReports implements ReportReader
     public array $summary = [];
     /** @var list<array<string, mixed>> */
     public array $asked = [];
+    /** @var list<array<string, mixed>> */
+    public array $lateAsked = [];
+    /** @var (callable(string): float)|null the curve's share arrived by date; whole by default */
+    public $arrived = null;
+    /** @var (callable(string): float)|null each day's cost; $10 by default */
+    public $dayCost = null;
+    public bool $withoutCurve = false;
 
     public function breakdown(array $params): array
     {
@@ -224,5 +378,22 @@ final class FakeReports implements ReportReader
         $this->asked[] = $params;
 
         return ['data' => $this->summary, 'currency' => 'USD'];
+    }
+
+    public function lateSales(array $params): array
+    {
+        $this->lateAsked[] = $params;
+        $days = [];
+        $today = new \DateTimeImmutable('2026-12-02');
+        for ($i = $params['days'] - 1; $i >= 0; $i--) {
+            $date = $today->modify("-$i days")->format('Y-m-d');
+            $day = ['date' => $date, 'total_cost' => $this->dayCost === null ? 10.0 : ($this->dayCost)($date)];
+            if (!$this->withoutCurve) {
+                $day['curve_share_arrived'] = $this->arrived === null ? 1.0 : ($this->arrived)($date);
+            }
+            $days[] = $day;
+        }
+
+        return ['data' => ['days' => $days]];
     }
 }

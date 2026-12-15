@@ -13,6 +13,9 @@ namespace Prosper202\Report\Daypart;
  */
 final class GammaRate
 {
+    /** The median spread (1/a) the strengths' prior expects. */
+    public const float SPREAD_PRIOR = 0.25;
+
     private const array LANCZOS = [
         0.99999999999980993, 676.5203681218851, -1259.1392167224028, 771.32342877765313,
         -176.61502916214059, 12.507343278686905, -0.13857109526572012, 9.9843695780195716e-6,
@@ -101,33 +104,122 @@ final class GammaRate
         return ($lo + $hi) / 2;
     }
 
-    /**
-     * Empirical Bayes prior strength for counts C against expected E
-     * (Var C = E + E²/a), by moments less one standard error, so noise alone
-     * does not read as a real difference; between $lo and $hi.
-     *
-     * @param list<array{C: float, E: float}> $items
-     */
-    public static function priorStrength(array $items, float $lo, float $hi): float
+    /** ψ(x), the digamma function, for x > 0. */
+    public static function digamma(float $x): float
     {
-        $num = 0.0;
-        $den = 0.0;
-        $v = 0.0;
-        foreach ($items as $it) {
-            if ($it['E'] > 0) {
-                $num += $it['E'] * $it['E'];
-                $den += ($it['C'] - $it['E']) * ($it['C'] - $it['E']) - $it['E'];
-                $v += 2 * $it['E'] * $it['E'] + $it['E'];
-            }
+        $r = 0.0;
+        while ($x < 6) {
+            $r -= 1 / $x;
+            $x += 1;
         }
-        if (!($num > 0)) {
-            return $hi;
+        $f = 1 / ($x * $x);
+
+        return $r + log($x) - 0.5 / $x - $f * (1 / 12 - $f * (1 / 120 - $f * (1 / 252 - $f * (1 / 240 - $f / 132))));
+    }
+
+    /** ψ'(x), the trigamma function, for x > 0: the variance of log of a Gamma(x, 1) draw. */
+    public static function trigamma(float $x): float
+    {
+        $r = 0.0;
+        while ($x < 6) {
+            $r += 1 / ($x * $x);
+            $x += 1;
         }
-        $den -= sqrt($v);
-        if ($den <= 0) {
-            return $hi;
+        $f = 1 / ($x * $x);
+
+        return $r + 1 / $x + $f / 2 + ($f / $x) * (1 / 6 - $f * (1 / 30 - $f * (1 / 42 - $f / 30)));
+    }
+
+    /**
+     * log P(C) for a negative binomial count with mean $mean and shape $w
+     * (a Poisson count whose rate is gamma with shape $w), less log C!,
+     * which no strength changes.
+     */
+    public static function lnNegBin(float $c, float $mean, float $w): float
+    {
+        return self::lnGamma($c + $w) - self::lnGamma($w) + $w * log($w / ($w + $mean))
+            + ($c > 0 ? $c * log($mean / ($w + $mean)) : 0.0);
+    }
+
+    /**
+     * The prior strengths an effect's spread is weighed over: a, where a
+     * group's rate is its pattern's times a Gamma(a, a) draw (squared
+     * coefficient of variation 1/a), from 1/a = 4 down to 1/a = 4e-6.
+     *
+     * @return list<float>
+     */
+    public static function strengths(): array
+    {
+        $grid = [];
+        for ($j = 0; $j <= 30; $j++) {
+            $grid[] = 0.25 * 10 ** ($j * 0.2);
         }
 
-        return min($hi, max($lo, $num / $den));
+        return $grid;
+    }
+
+    /**
+     * How likely each of strengths() is, given groups' counts C against
+     * their expected E: the negative binomial likelihood of every group,
+     * times a weakly informative prior on the spread v = 1/a (log-logistic,
+     * median SPREAD_PRIOR, so a coefficient of variation of about 0.5, with
+     * no hard floor or cap). A group may carry V, a log-variance its
+     * expected count has on top of its own spread, and S, which scales its
+     * spread (1 + S)/a. Weighing every strength rather than taking the best
+     * one is what keeps a thin grid's ranges honest: a handful of sales
+     * cannot tell a uniform week from an uneven one, so both stay in.
+     *
+     * @param list<array{C: float, E: float, V?: float, S?: float}> $items
+     * @return list<float> weights summing to 1, one per strengths()
+     */
+    public static function strengthWeights(array $items): array
+    {
+        $log = [];
+        foreach (self::strengths() as $j => $a) {
+            $v = 1 / $a;
+            $ll = log($v) - 2 * log(1 + $v / self::SPREAD_PRIOR);
+            foreach ($items as $it) {
+                if ($it['E'] > 0) {
+                    $w = 1 / ((1 + ($it['S'] ?? 0.0)) * $v + ($it['V'] ?? 0.0));
+                    $ll += self::lnNegBin($it['C'], $it['E'], $w);
+                }
+            }
+            $log[$j] = $ll;
+        }
+        $top = max($log);
+        $weights = array_map(static fn (float $l): float => exp($l - $top), $log);
+        $sum = array_sum($weights);
+
+        return array_map(static fn (float $w): float => $w / $sum, $weights);
+    }
+
+    /**
+     * The mean and variance of log of a group's effect, its rate over the
+     * expected, after C counts against E expected: Gamma(C + a, E + a) for
+     * each strength a, mixed by $weights.
+     *
+     * @param list<float> $weights from strengthWeights()
+     * @return array{0: float, 1: float}
+     */
+    public static function logEffect(float $c, float $e, array $weights): array
+    {
+        $e = max(0.0, $e);
+        $c = max(0.0, $c);
+        $means = [];
+        $mean = 0.0;
+        $var = 0.0;
+        foreach (self::strengths() as $j => $a) {
+            if ($weights[$j] < 1e-9) {
+                continue;
+            }
+            $means[$j] = self::digamma($c + $a) - log($e + $a);
+            $mean += $weights[$j] * $means[$j];
+            $var += $weights[$j] * self::trigamma($c + $a);
+        }
+        foreach ($means as $j => $m) {
+            $var += $weights[$j] * ($m - $mean) ** 2;
+        }
+
+        return [$mean, $var];
     }
 }

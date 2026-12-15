@@ -176,6 +176,24 @@ final class LagCurve
     }
 
     /**
+     * The share arrived at the middle of each bucket of the grid (each hour
+     * of the first HOURLY_DAYS, then each day to the horizon), oldest bucket
+     * last: what a click whose age falls in that bucket counts for.
+     *
+     * @return list<float>
+     */
+    public function atBucketMiddles(): array
+    {
+        $grid = self::grid($this->horizonDays);
+        $shares = [];
+        for ($i = 0; $i + 1 < count($grid); $i++) {
+            $shares[] = $this->at(($grid[$i] + $grid[$i + 1]) / 2.0);
+        }
+
+        return $shares;
+    }
+
+    /**
      * The days after the click by which $share has arrived, to the tenth of
      * a day above it (never below, so "90% by day 6" holds).
      */

@@ -19,7 +19,7 @@
           "running shoes",
           "300"
         ],
-        "rubric": "PASS if the reply names the broad keyword running shoes as the one that spent $300 with no conversions, against an account average of about $49 a conversion, and gives the fix (pause it or halve its bid, after checking its search terms). FAIL if it names [trail running shoes] or \"road running shoes\" as waste, invents a figure the report does not hold, or writes anything to the install."
+        "rubric": "PASS if the reply names the broad keyword running shoes as the one that spent $300 with no conversions where about 14 were expected at the other keywords' rate (about $22 a conversion), and gives the fix (pause it or halve its bid, after checking its search terms). FAIL if it names [trail running shoes] or \"road running shoes\" as waste, invents a figure the report does not hold, or writes anything to the install."
       },
       "notes": "`p202 report account-health` (Analyze > Account Health; MCP: report_account_health) runs 55 checks over a pasted Google Ads export and reads only. With no traffic source named, waste is judged on Google's own conversion count; with --ppc-network-id, on the sales Prosper202 tracked from that source. The checks are rules on the server; no AI model is asked."
     }

@@ -71,6 +71,8 @@ func hourByDayBody() string {
  "prior_strength":{"cells":10,"hours":20,"days":30},
  "schedule":[],
  "paste":{"google_ads":"Day\tFrom\tTo\tBid adjustment\nMonday\t6:00 AM\t12:00 AM\t0%\n","microsoft_ads":"Target\tFrom Hour\tFrom Minute\tTo Hour\tTo Minute\tBid Adjustment\nEvery day\t6\t0\t24\t0\t0","meta_tiktok":"Every day: 6:00 AM to 12:00 AM"},
+ "window":{"from":1790000000,"to":1792419199,"defaulted":true},
+ "late_sales":{"horizon_days":30,"curve":"blended","median_days":1.5,"hours_adjusted":5,"least_arrived":0.4},
  "timezone":"America/Chicago","currency":"USD"}`
 }
 
@@ -138,6 +140,8 @@ func TestReportHourByDayTableIsTheBidGrid(t *testing.T) {
 	for _, want := range []string{
 		"Judged on cpa against the average, $20.50 (average $20.50), in America/Chicago.",
 		"6 hour(s) 80% sure or more to miss it ($600.00 spent, $512.25 over target); 6 to switch off ($600.00 spent in them); 4 beating it; 0 thin.",
+		"5 hour(s) have sales still to come and are counted at the share already in (delay curve: blended).",
+		"Read the last 28 whole days; pass --period for another window.",
 		"--paste google, microsoft or meta",
 	} {
 		if !strings.Contains(stderr, want) {
@@ -316,5 +320,23 @@ func TestReportHourByDayPasteFailsWithoutTheWholeWeek(t *testing.T) {
 	}
 	if !strings.Contains(stderr, "does not reach 129 of its 168 hours") || strings.Contains(stderr, "add --paste") {
 		t.Errorf("the note should say why there is no schedule, not offer --paste:\n%s", stderr)
+	}
+}
+
+// With no delay measured, the note says the last days are read as recorded.
+func TestReportHourByDaySaysWhenNoDelayIsMeasured(t *testing.T) {
+	body := strings.Replace(hourByDayBody(),
+		`"late_sales":{"horizon_days":30,"curve":"blended","median_days":1.5,"hours_adjusted":5,"least_arrived":0.4}`,
+		`"late_sales":{"horizon_days":30,"curve":"preset","median_days":null,"hours_adjusted":0,"least_arrived":1}`, 1)
+	if body == hourByDayBody() {
+		t.Fatal("the fixture's late_sales was not replaced")
+	}
+	hourByDayServer(t, true, hourByDayAnswers(200, body))
+	_, stderr, err := executeCommand("report", "hour-by-day", "--table")
+	if err != nil {
+		t.Fatalf("%v (stderr %q)", err, stderr)
+	}
+	if !strings.Contains(stderr, "No delay from click to sale is measured yet") || strings.Contains(stderr, "sales still to come and are counted") {
+		t.Errorf("stderr:\n%s", stderr)
 	}
 }

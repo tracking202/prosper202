@@ -46,7 +46,7 @@ Since 2007, Prosper202 has helped marketers take control of their tracking with 
 - MySQL 8.0+ or MariaDB 10.6+ (the installer and the upgrade page refuse older versions)
 - Web server: **Nginx with PHP-FPM (recommended for manual installs)** or **Apache** (as used in the official Docker image)
 - Composer (installs from source only; the release zip bundles `vendor/`)
-- Go 1.27.4+ (optional, to build the Go CLI from source; the release zip bundles its binaries)
+- Go 1.27.5+ (optional, to build the Go CLI from source; the release zip bundles its binaries)
 
 ### Supported versions
 
@@ -446,6 +446,7 @@ Housekeeping that used to take a script:
                                                     # record an exported conversion file against its clicks, re-runnable
 ./p202 analytics --group-by country --split-at "$(($(date -u +%s) - 30 * 86400))"
                                                     # compare countries before vs. after 30 days ago
+                                                    # (recent sales still arriving: compare clicks)
 ./p202 system health                                # API reachability and the TLS certificate's expiry
 ```
 

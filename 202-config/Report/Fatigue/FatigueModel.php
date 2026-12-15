@@ -117,11 +117,24 @@ final class FatigueModel
             throw new \LogicException('The input was read for other settled days than the ones asked');
         }
         ['tot' => $tot, 'hasConv' => $hasConv, 'hasSpend' => $hasSpend, 'pooledCvr' => $pooledCvr, 'avgCpa' => $avgCpa,
-            'userTarget' => $userTarget, 'revenuePerSale' => $revenuePerSale, 'target' => $target,
+            'pooledRate' => $pooledRate, 'userTarget' => $userTarget, 'revenuePerSale' => $revenuePerSale, 'target' => $target,
             'targetBasis' => $targetBasis] = self::frame($data, $opts['target'] ?? null, $salesSettled);
 
         $events = $opts['events'] ?? 'clicks';
-        $now = self::judge($data, $hasSpend, $hasConv, $pooledCvr, $target, $events, $settled, $salesSettled, $prior);
+        // When the events are the sales, the rate is the sale rate, and it is what is pulled toward the account's.
+        $pooledRate = $events === 'sales' ? $pooledRate : null;
+        $now = self::judge(
+            $data,
+            $hasSpend,
+            $hasConv,
+            $pooledCvr,
+            $pooledRate,
+            $target,
+            $events,
+            $settled,
+            $salesSettled,
+            $prior
+        );
         // Yesterday's read: the same model on the days up to the day before
         // the ad's newest one. An ad is wearing out only when both reads
         // find it falling on its own, so one uneven day does not flag it;
@@ -148,6 +161,7 @@ final class FatigueModel
                     $hasSpend,
                     $hasConv,
                     $pooledCvr,
+                    $pooledRate,
                     $target,
                     $events,
                     $settled === null ? null : $settled - $back,
@@ -259,7 +273,8 @@ final class FatigueModel
      * The account's sums, sale rate and target, as analyze() reads them.
      *
      * @param array<string, mixed> $data
-     * @return array{tot: array<string, float>, hasConv: bool, hasSpend: bool, pooledCvr: ?float, avgCpa: ?float,
+     * @return array{tot: array<string, float>, hasConv: bool, hasSpend: bool, pooledCvr: ?float, pooledRate: ?float,
+     *   avgCpa: ?float,
      *   userTarget: bool, revenuePerSale: ?float, target: ?float, targetBasis: ?string}
      */
     private static function frame(array $data, mixed $targetIn, ?int $salesSettled): array
@@ -276,6 +291,7 @@ final class FatigueModel
         $hasConv = $data['has_conv'];
         $hasSpend = $data['has_spend'];
         $pooledCvr = $hasConv && $sold['clicks'] > 0 ? $sold['conv'] / $sold['clicks'] : null;
+        $pooledRate = $hasConv && $sold['impr'] > 0 && $sold['clicks'] > 0 ? $sold['clicks'] / $sold['impr'] : null;
         // No cost at all is no cost per sale, not one of 0.
         $avgCpa = $hasConv && $hasSpend && $sold['conv'] > 0 && $sold['spend'] > 0
             ? $sold['spend'] / $sold['conv']
@@ -305,6 +321,7 @@ final class FatigueModel
         }
         return [
             'tot' => $tot, 'hasConv' => $hasConv, 'hasSpend' => $hasSpend, 'pooledCvr' => $pooledCvr,
+            'pooledRate' => $pooledRate,
             'avgCpa' => $avgCpa, 'userTarget' => $userTarget, 'revenuePerSale' => $revenuePerSale,
             'target' => $target, 'targetBasis' => $targetBasis,
         ];
@@ -385,6 +402,7 @@ final class FatigueModel
             $frame['hasSpend'],
             $frame['hasConv'],
             $frame['pooledCvr'],
+            null,
             $frame['target'],
             'clicks',
             null,
@@ -411,6 +429,7 @@ final class FatigueModel
         bool $hasSpend,
         bool $hasConv,
         ?float $pooledCvr,
+        ?float $pooledRate,
         ?float $target,
         string $events,
         ?int $settled,
@@ -425,6 +444,7 @@ final class FatigueModel
             $hasSpend,
             $hasConv,
             $pooledCvr,
+            $pooledRate,
             $target,
             $events,
             $settled,
@@ -440,6 +460,7 @@ final class FatigueModel
                     $hasSpend,
                     $counted,
                     $counted ? $pooledCvr : null,
+                    $pooledRate,
                     $target,
                     $events,
                     $settled,
@@ -611,6 +632,7 @@ final class FatigueModel
         bool $hasSpend,
         bool $hasConv,
         ?float $pooledCvr,
+        ?float $pooledRate,
         ?float $target,
         string $events,
         ?int $settled,
@@ -648,7 +670,9 @@ final class FatigueModel
             : array_values(array_filter($act, static fn (array $r): bool => $r['d'] <= $settled));
         $readLast = $read !== [] ? $read[count($read) - 1]['d'] : $last;
         $win = array_values(array_filter($read, static fn (array $r): bool => $r['d'] > $readLast - self::WINDOW));
-        $r7 = array_values(array_filter($read, static fn (array $r): bool => $r['d'] > $readLast - 7));
+        // The report's last 7 days, not the ad's: a stopped ad's last week is not this one.
+        $end7 = $settled === null ? $data['last'] : min($settled, $data['last']);
+        $r7 = array_values(array_filter($read, static fn (array $r): bool => $r['d'] > $end7 - 7));
         // The hours it showed at: a day's mix is the rate its hours predict
         // (the account's rate by hour, over its impressions by hour). The trend
         // reads each day against the mix of its last week, so a move to hours
@@ -671,8 +695,8 @@ final class FatigueModel
                 $act,
                 static fn (array $r): bool => $salesSettled === null || $r['d'] <= $salesSettled
             ));
-        $soldLast = $sold !== [] ? $sold[count($sold) - 1]['d'] : $readLast;
-        $s7 = array_values(array_filter($sold, static fn (array $r): bool => $r['d'] > $soldLast - 7));
+        $soldEnd7 = $salesSettled === null ? $data['last'] : min($salesSettled, $data['last']);
+        $s7 = array_values(array_filter($sold, static fn (array $r): bool => $r['d'] > $soldEnd7 - 7));
         $spendS7 = self::sum($s7, 'spend');
         $convS7 = self::sum($s7, 'conv');
         $o = [
@@ -763,6 +787,13 @@ final class FatigueModel
             ? (self::sum($after($sold), 'conv', $before['conv']) + 5)
                 / (self::sum($after($sold), 'clicks', $before['clicks']) + 5 / $pooledCvr)
             : null;
+        if ($o['cvr'] !== null && $pooledRate !== null) {
+            // The events are the sales: a sale per event pulls toward nothing, so the rate is pulled toward the
+            // account's sales per exposure instead, as the ratio of its level so pulled to its own.
+            $e = self::sum($after($sold), 'clicks', $before['clicks']);
+            $x = self::sum($after($sold), 'impr', $before['impr']);
+            $o['cvr'] = $e > 0 && $x > 0 ? (($e + 5) / ($x + 5 / $pooledRate)) / ($e / $x) : 1.0;
+        }
         $o['cpaNow'] = $o['cpm7'] !== null && $o['cvr'] ? fdiv($o['cpm7'], 1000 * $o['ctrNow'] * $o['cvr']) : null;
         if ($o['cpaNow'] !== null && $target) {
             if ($o['cpaNow'] >= $target) {

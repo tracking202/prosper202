@@ -159,7 +159,9 @@ func TestCommandsSubtreeAndPlainForms(t *testing.T) {
 // Price Tests brings it to 38,565.
 // Raised to 38,900 when both merged, bringing it to 38,819.
 // Maxx experiment results bring the merged catalog to 38,909 bytes.
-const briefCatalogBudget = 38950
+// Raised to 39,150 for `p202 mcp install` and `uninstall`, which bring it to
+// 39,099.
+const briefCatalogBudget = 39150
 
 func TestCommandsBriefIsTheCatalogAnAgentReads(t *testing.T) {
 	setTestHome(t, t.TempDir())

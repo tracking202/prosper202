@@ -23,11 +23,12 @@ final class PostbackAuthHomeNoticeTest extends TestCase
         require_once dirname(__DIR__, 3) . '/202-config/functions-postback-auth-ui.php';
     }
 
-    /** @return array{requests: int, unread: int, without_credentials: int, since: int, covers_since: int} */
-    private static function ready(int $requests, int $without, int $unread = 0, ?int $coversSince = null): array
+    /** @return array{requests: int, unread: int, without_credentials: int, since: int, covers_since: int, safe_to_require_token: bool|null} */
+    private static function ready(int $requests, int $without, int $unread = 0, ?int $coversSince = null, bool $complete = true): array
     {
         return ['requests' => $requests, 'unread' => $unread, 'without_credentials' => $without,
-            'since' => self::SINCE, 'covers_since' => $coversSince ?? self::SINCE];
+            'since' => self::SINCE, 'covers_since' => $coversSince ?? self::SINCE,
+            'safe_to_require_token' => $without > 0 ? false : ($complete && $unread === 0 && $requests > 0 ? true : null)];
     }
 
     public function testAStricterModeShowsNothingWhateverArrived(): void
@@ -75,6 +76,7 @@ final class PostbackAuthHomeNoticeTest extends TestCase
         $cases = [
             'nothing arrived' => [self::ready(0, 0), 'No postback or pixel has arrived in the last 7 days'],
             'some unread' => [self::ready(9, 0, 2), 'for 2 of 9 what they carried was not read'],
+            'known incomplete coverage' => [self::ready(9, 0, complete: false), 'cannot confirm what every sender carried'],
             'readiness unreadable' => [null, 'could not be counted just now'],
         ];
         foreach ($cases as $case => [$ready, $says]) {
@@ -115,13 +117,63 @@ final class PostbackAuthHomeNoticeTest extends TestCase
         self::assertSame('', p202_postback_auth_home_notice($unconnected, 0, true, self::BASE), 'no account');
     }
 
+    /** 6MNT: with the switch the 1.9.81 upgrade dated, the warning names the day and how to keep Not required. */
+    public function testOffWithASwitchAheadNamesTheDate(): void
+    {
+        $at = self::SINCE + 30 * 86400;
+        $notice = $this->notice(self::ready(1250, 37), $at);
+        self::assertSame('no', $notice['state']);
+        self::assertStringContainsString('From ' . date('M j, Y', $at) . ' they will need it', $notice['text']);
+        self::assertStringContainsString('the Inbound Log will say why', $notice['text']);
+        self::assertStringContainsString('choose Not required', $notice['text']);
+        self::assertStringContainsString('37 of the 1,250', $notice['text']);
+        self::assertSame('Require it now in Account › API integrations', $this->notice(self::ready(10, 0), $at)['link']);
+    }
+
+    public function testAHeldSwitchSaysWhyWithTheCountAndTheFix(): void
+    {
+        $at = self::SINCE - 86400;
+        $html = p202_postback_auth_off_notice(PostbackAuthMode::OFF, self::ready(1250, 37), self::BASE, $at, true);
+        $text = (string) preg_replace('/\s+/', ' ', html_entity_decode(strip_tags($html)));
+        self::assertStringContainsString('data-postback-switch-held="1"', $html);
+        self::assertStringContainsString('Requiring it was due on ' . date('M j, Y', $at) . ' and is on hold, because some of your senders may still post without it', $text);
+        self::assertStringContainsString('37 of the 1,250 that arrived in the last 7 days came without it', $text);
+        self::assertStringContainsString('give each sender its URL from Setup › Postback / Pixel.', $text);
+        self::assertStringContainsString('once the Inbound Log covers 7 full days and confirms every postback and pixel carried a valid token or signature', $text);
+        self::assertStringNotContainsString('they will need it', $text, 'no date ahead is promised');
+    }
+
+    public function testASwitchHeldByAShortLogSaysSoAndPromisesNoDate(): void
+    {
+        $at = self::SINCE - 86400;
+        $covers = self::SINCE + 5 * 86400;
+        $html = p202_postback_auth_off_notice(PostbackAuthMode::OFF, self::ready(5000, 0, 0, $covers), self::BASE, $at, true);
+        $text = (string) preg_replace('/\s+/', ' ', html_entity_decode(strip_tags($html)));
+        self::assertStringContainsString('which reach back to ' . date('M j', $covers), $text);
+        self::assertStringContainsString('it will not be required by itself', $text);
+        self::assertStringNotContainsString('senders may still post without it', $text);
+    }
+
+    public function testAfterTheSwitchHomeSaysWhatWasRefusedAndNothingOnceNoneWas(): void
+    {
+        $at = self::SINCE - 86400;
+        $html = p202_postback_auth_switched_notice($at, 12, $at, self::BASE);
+        $text = (string) preg_replace('/\s+/', ' ', html_entity_decode(strip_tags($html)));
+        self::assertStringContainsString('Since ' . date('M j, Y', $at) . ' your postbacks and pixels need your postback token.', $text);
+        self::assertStringContainsString('12 postbacks and pixels since ' . date('M j, g:i a', $at) . ' came without it and were refused', $text);
+        self::assertStringContainsString('recorded from the Inbound Log', $text);
+        self::assertStringContainsString('Not required accepts them without the token again', $text);
+        self::assertStringContainsString('1 postback or pixel since', html_entity_decode(strip_tags(p202_postback_auth_switched_notice($at, 1, $at, self::BASE))));
+        self::assertSame('', p202_postback_auth_switched_notice($at, 0, $at, self::BASE), 'none refused');
+    }
+
     /**
-     * @param array{requests: int, unread: int, without_credentials: int, since: int, covers_since: int}|null $ready
+     * @param array{requests: int, unread: int, without_credentials: int, since: int, covers_since: int, safe_to_require_token: bool|null}|null $ready
      * @return array{state: string, text: string, href: string, link: string}
      */
-    private function notice(?array $ready): array
+    private function notice(?array $ready, ?int $switchAt = null): array
     {
-        $html = p202_postback_auth_off_notice(PostbackAuthMode::OFF, $ready, self::BASE);
+        $html = p202_postback_auth_off_notice(PostbackAuthMode::OFF, $ready, self::BASE, $switchAt);
         self::assertNotSame('', $html);
         $dom = new \DOMDocument();
         self::assertTrue(@$dom->loadHTML('<?xml encoding="utf-8"?><body>' . $html . '</body>'));
