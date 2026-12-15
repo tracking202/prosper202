@@ -52,6 +52,9 @@ var execCmd = &cobra.Command{
 		if len(subArgs) == 0 {
 			return validationError("exec requires a subcommand after --").WithHint("Put the command to run after a literal `--`, e.g. `p202 exec --profiles prod,staging -- report summary --period today`.")
 		}
+		if strings.TrimSpace(os.Getenv(execProfileEnv)) != "" {
+			return &api.RequestError{Kind: "validation", Op: "task_target_profile", Err: errors.New("exec cannot run inside an exec child, which keeps the one profile it was given; nothing was sent. Run the inner command directly")}
+		}
 		if subArgs[0] == "exec" {
 			return validationError("recursive exec invocation is not allowed").WithHint("Run the inner command directly after `--`; do not nest `exec` inside `exec`.")
 		}
