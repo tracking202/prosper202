@@ -1308,7 +1308,7 @@ final class ClickBankInsIntegrationTest extends TestCase
             $refund = ['transactionType' => 'RFND', 'totalAccountAmount' => '-37.62'];
             if ($refundFirst) {
                 self::assertOutcome(OutcomeKind::REVERSED, 200, $this->post($refund, self::FIRST_KEY));
-                self::assertOutcome(OutcomeKind::CONFLICT, 200, $this->post([], self::FIRST_KEY));
+                self::assertOutcome(OutcomeKind::CONFLICT, 409, $this->post([], self::FIRST_KEY));
             } else {
                 self::assertOutcome(OutcomeKind::DUPLICATE, 200, $this->post([], self::FIRST_KEY));
                 $paid = $db->query("SELECT payload FROM 202_ltv_webhook_deliveries WHERE webhook_id=$hook
