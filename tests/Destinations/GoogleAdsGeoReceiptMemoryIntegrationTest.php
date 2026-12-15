@@ -134,10 +134,18 @@ final class GoogleAdsGeoReceiptMemoryIntegrationTest extends TestCase
             self::assertSame('scale', $judged['data'][0]['class']);
             unset($judged);
             $digest = hash('sha256', 'a previous report');
-            $signature = hash('sha256', json_encode([
-                'resource' => 'geoTargetConstants/' . $geoId, 'id' => $geoId, 'name' => 'California',
-                'canonical' => 'California,United States', 'country_code' => 'US', 'type' => 'State',
-            ], JSON_THROW_ON_ERROR));
+            $credentials = [
+                'developer_token' => 'devTOKEN_abc123XYZ',
+                'oauth_client_id' => '1234-abcd.apps.googleusercontent.com',
+                'oauth_client_secret' => 'GOCSPX-clientSecret99',
+            ];
+            $refresh = '1//0refreshTokenValue-xyz';
+            $google = new FakeGoogleAds();
+            $sample = $google->bids()->plan($credentials + ['refresh_token' => $refresh], $customer, null, $campaign, 'region', [[
+                'location' => 'California, United States', 'name' => 'California', 'country_code' => 'US', 'region_name' => null,
+                'class' => 'scale', 'bid_adjustment' => 0.5, 'evidence' => hash('sha256', 'sample'),
+            ]]);
+            $signature = $sample['claims'][0]['signature'];
             foreach (array_chunk($observations, 500) as $chunk) {
                 $values = array_map(static fn (string $evidence): string => "($user,'$customer','$campaign',
                     '$geoId'," . self::str($evidence) . ",'$digest','applied',1.5,'$signature',1)", $chunk);
@@ -152,13 +160,8 @@ final class GoogleAdsGeoReceiptMemoryIntegrationTest extends TestCase
 
             $store = new DestinationStore(new Connection($db));
             $destination = (int) $store->create($user, GoogleAdsDestination::TYPE, 'Search',
-                ['customer_id' => $customer, 'conversion_action' => '987654'], [
-                    'developer_token' => 'devTOKEN_abc123XYZ',
-                    'oauth_client_id' => '1234-abcd.apps.googleusercontent.com',
-                    'oauth_client_secret' => 'GOCSPX-clientSecret99',
-                ], $now)['destination_id'];
-            self::assertTrue($store->authorise($user, $destination, '1//0refreshTokenValue-xyz', $now));
-            $google = new FakeGoogleAds();
+                ['customer_id' => $customer, 'conversion_action' => '987654'], $credentials, $now)['destination_id'];
+            self::assertTrue($store->authorise($user, $destination, $refresh, $now));
             $controller = new DestinationsController($db, $user, null, $google->bids());
             $request = ['campaign_id' => $campaign, 'report' => $report];
             $held = $controller->googleAdsGeoBids($destination, $request, true)['data'];
