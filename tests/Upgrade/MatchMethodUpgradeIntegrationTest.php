@@ -189,6 +189,9 @@ final class MatchMethodUpgradeIntegrationTest extends TestCase
         self::assertSame(['user_id', 'provider', 'payment_hash'], array_column($identityIndex, 'Column_name'));
 
         // Early builds already stamped 1.9.81 kept their original claims.
+        self::assertFalse(\Prosper202\PaymentNotification\ProviderReceiptSchema::needsRepair(self::$db));
+        self::q('ALTER TABLE 202_conversion_logs DROP INDEX provider_receipt, DROP COLUMN maxx_paid_confirmed');
+        self::assertTrue(\Prosper202\PaymentNotification\ProviderReceiptSchema::needsRepair(self::$db));
         self::q("DROP TABLE $aliases");
         self::q("ALTER TABLE $held DROP COLUMN uniquely_verified");
         self::q("INSERT INTO $held SET user_id = 891280, source = 'zaxaa', kind = 'sale', currency = 'EUR',
@@ -199,6 +202,10 @@ final class MatchMethodUpgradeIntegrationTest extends TestCase
         [$out, $err] = self::upgrade();
         self::assertSame('RETURNED true', $out, $err);
         self::assertFalse(\Prosper202\PaymentNotification\ProviderReceiptSchema::needsRepair(self::$db));
+        self::assertSame(self::$installed['202_conversion_logs'], self::columns('202_conversion_logs'));
+        self::assertSame('0', (string) self::$db->query('SELECT maxx_paid_confirmed FROM 202_conversion_logs')->fetch_row()[0]);
+        $receiptIndex = self::$db->query("SHOW INDEX FROM 202_conversion_logs WHERE Key_name = 'provider_receipt'")->fetch_all(MYSQLI_ASSOC);
+        self::assertSame(['user_id', 'source', 'transaction_id'], array_column($receiptIndex, 'Column_name'));
         self::assertSame(self::$installed[$aliases], self::columns($aliases));
         self::assertSame(self::$installed[$held], self::columns($held));
         self::assertSame('0', (string) self::$db->query("SELECT uniquely_verified FROM $held WHERE user_id = 891280")->fetch_row()[0]);
