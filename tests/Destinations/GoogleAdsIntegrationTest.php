@@ -267,6 +267,8 @@ final class GoogleAdsIntegrationTest extends TestCase
 
         $this->adsClick(100, time() - 7 * 3600);
         $this->record(100, 'ORD-1');
+        // The queue row is created after authorization and can become due later.
+        $now = max($now, (int) self::deliveries($id)[0]['next_attempt_at']);
         $out = $this->worker()->sendDue(10, 5, $now);
         self::assertSame(1, $out['retrying']);
         self::assertSame([], $this->requests, 'nothing is asked of Google without an account');
