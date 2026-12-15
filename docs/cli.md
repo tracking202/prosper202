@@ -747,7 +747,7 @@ p202 --json click conversions 12345
 Every conversion recorded on the click — counted, unpaid, superseded, deleted
 and reversals alike — with its amount, whether it counts toward the click's
 value (and the reason when it does not: `deleted`, `unpaid`, `superseded
-(replace|batch|pre_ledger|replay|reevaluation)`, `not_netted`), its source,
+(replace|batch|pre_ledger|legacy_non_lead|replay|reevaluation)`, `not_netted`), its source,
 what that is (a goal and version, an upload, the sale a reversal nets, the API
 key that wrote it), how its click was found (`matched_by`: `click_id`,
 `ad_click_id`, `cookie`, `visitor_id`, `same_ip`, `unknown`), its transaction id and event. The table ends with the
