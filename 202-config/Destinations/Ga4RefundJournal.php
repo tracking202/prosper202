@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Prosper202\Destinations;
 
+use Api\V3\Support\ServerStateStore;
 use Prosper202\Database\Connection;
 use Prosper202\Database\InstallId;
 
@@ -23,7 +24,7 @@ final class Ga4RefundJournal
 
     private function directory(): string
     {
-        $root = rtrim(trim((string) getenv('P202_SERVER_STATE_DIR')), '/');
+        $root = rtrim(ServerStateStore::operatorDirectory() ?? '', '/');
         $dir = $root . '/ga4-refunds';
         if (!str_starts_with($root, '/') || !is_dir($dir) || !is_readable($dir) || !is_writable($dir)) {
             throw new \RuntimeException('Shared GA4 refund journal unavailable');
