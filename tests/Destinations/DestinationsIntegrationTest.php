@@ -2641,12 +2641,14 @@ final class DestinationsIntegrationTest extends TestCase
         if ($response === 0) {
             $receipt = json_decode(self::$db->query($query)->fetch_assoc()['summary'], true)['ga4_refund']['receipt'];
             $journal = new Ga4RefundJournal(new Connection(self::$db));
+            $refusal = null;
             try {
                 $journal->reconcile(2, $delivery, $receipt, false);
-                self::fail('another account cannot release the hold');
             } catch (\RuntimeException $e) {
-                self::assertStringContainsString('unconfirmed receipt', $e->getMessage());
+                $refusal = $e;
             }
+            self::assertNotNull($refusal, 'another account cannot release the hold');
+            self::assertStringContainsString('unconfirmed receipt', $refusal->getMessage());
             $journal->reconcile(1, $delivery, $receipt, $confirmSent);
             self::assertSame($confirmSent ? 0 : 1, $worker->sendDue(10, 5, $now + 180)['sent']);
             self::assertSame(0, $worker->sendDue(10, 5, $now + 181)['sent']);
@@ -2690,12 +2692,14 @@ final class DestinationsIntegrationTest extends TestCase
         self::fixture('DROP TEMPORARY TABLE old_failure');
         $journal = new Ga4RefundJournal(new Connection(self::$db));
         self::assertSame($second, $journal->inspect(1, $delivery)['refund']['receipt']);
+        $refusal = null;
         try {
             $journal->reconcile(1, $delivery, $first, false);
-            self::fail('old attempt released a later handoff');
         } catch (\RuntimeException $e) {
-            self::assertStringContainsString('receipt changed', $e->getMessage());
+            $refusal = $e;
         }
+        self::assertNotNull($refusal, 'old attempt released a later handoff');
+        self::assertStringContainsString('receipt changed', $refusal->getMessage());
         $journal->reconcile(1, $delivery, $second, true);
         self::assertSame('sent', self::deliveries($id)[1]['status']);
         self::assertSame(0, $worker->sendDue(10, 5, $now + 120)['sent']);
