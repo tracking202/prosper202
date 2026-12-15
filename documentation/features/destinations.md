@@ -103,6 +103,10 @@ the platform can take it.
 On every platform, a sale refunded in full before it goes is not sent
 (`withheld`, "refunded in full").
 
+A Google Ads conversion that still counts at zero can be uploaded at zero.
+A replacement that reduces the counted value to zero is withheld for
+reconciliation, because a zero restatement prevents later adjustments.
+
 **Expected kept value.** ChatGPT Ads, Meta, TikTok and LinkedIn keep the
 value a sale was sent at, so it goes at what it is expected to be worth: its
 value net of the refunds so far, times one minus the share of a sale the

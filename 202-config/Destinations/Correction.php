@@ -36,6 +36,7 @@ final class Correction
         public readonly int $refundTime,
         public readonly ?int $customerId = null,
         public readonly ?\Closure $beforeTransport = null,
+        public readonly ?string $googleRevision = null,
     ) {
         foreach (['value' => $value, 'refund' => $refund] as $name => $amount) {
             if ($amount !== null && preg_match('/\A[0-9]+(\.[0-9]+)?\z/D', $amount) !== 1) {

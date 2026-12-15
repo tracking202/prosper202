@@ -37,6 +37,7 @@ final class GoogleAdsDestination implements CorrectingDestination, AuthorisedDes
 {
     public const TYPE = 'google_ads';
     public const API_VERSION = 'v26';
+    public const ADJUSTMENT_SUPERSEDED = 'Google Ads holds a later restatement of this conversion:';
     public const HOST = 'googleads.googleapis.com';
     /** Google takes a click's conversion 6 hours after the click (TOO_RECENT_EVENT). */
     public const CLICK_HOLD = 6 * 3600;
@@ -386,6 +387,11 @@ final class GoogleAdsDestination implements CorrectingDestination, AuthorisedDes
         if (!$this->configured($settings)) {
             return new SendResult(false, true, null, SendResult::FOR_OPERATOR . 'pick the Google Ads account and conversion action on Setup › Destinations', waitUntil: $now + self::AUTH_WAIT, destinationWaits: true);
         }
+        // Google treats a zero restatement as terminal. Keep counted zero
+        // available for a later correction and surface the difference locally.
+        if ($correction->value !== null && Amount::toUnits($correction->value) === 0) {
+            return new SendResult(false, false, null, 'withheld: the conversion still counts at zero; reconcile its value in Google Ads because a zero restatement prevents later adjustments', withheld: true);
+        }
         $adjustment = self::adjustment($settings, $correction, $now);
         $summary = self::adjustmentSummary($adjustment);
         $retract = $adjustment['adjustmentType'] === 'RETRACTION';
@@ -473,7 +479,7 @@ final class GoogleAdsDestination implements CorrectingDestination, AuthorisedDes
                 : new SendResult(false, false, $status, 'not sent: Google Ads already retracted this conversion, and a retracted conversion cannot be given a value again: ' . $text);
         }
         if (in_array('MORE_RECENT_RESTATEMENT_FOUND', $codes, true)) {
-            return new SendResult(true, false, $status, 'Google Ads holds a later restatement of this conversion: ' . $text);
+            return new SendResult(true, false, $status, self::ADJUSTMENT_SUPERSEDED . ' ' . $text);
         }
         if (in_array('RESTATEMENT_ALREADY_EXISTS', $codes, true)) {
             // Two restatements in one second: the next try is dated later.
@@ -514,7 +520,7 @@ final class GoogleAdsDestination implements CorrectingDestination, AuthorisedDes
      */
     public static function adjustment(array $settings, Correction $correction, int $now): array
     {
-        $retract = $correction->value === null || Amount::toUnits($correction->value) <= 0;
+        $retract = $correction->value === null;
         $adjustment = [
             'adjustmentType' => $retract ? 'RETRACTION' : 'RESTATEMENT',
             'conversionAction' => self::actionResource($settings, $correction->campaignId),
