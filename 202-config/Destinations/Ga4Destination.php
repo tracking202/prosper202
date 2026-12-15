@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Prosper202\Destinations;
 
 use Prosper202\Attribution\WebhookSender;
+use Prosper202\Conversion\Ledger\Amount;
 
 /**
  * Google Analytics 4 through the Measurement Protocol: one event per
@@ -203,7 +204,7 @@ final class Ga4Destination implements CorrectingDestination
 
         $summary = self::summary($body);
         $refund = $body['events'][0]['params'];
-        $summary['ga4_refund'] = ['units' => self::eventValueUnits((string) $refund['value']), 'currency' => $refund['currency']];
+        $summary['ga4_refund'] = ['units' => self::eventValueUnits($correction->refund, $correction->currency), 'currency' => $refund['currency']];
 
         return $this->post($settings, (string) ($credentials['api_secret'] ?? ''), $body, false, $correction->beforeTransport, $summary, refund: true);
     }
@@ -232,7 +233,7 @@ final class Ga4Destination implements CorrectingDestination
         }
         $body['events'] = [['name' => 'refund', 'params' => [
             'currency' => $correction->currency,
-            'value' => round((float) $correction->refund, 2),
+            'value' => self::eventValue($correction->refund, $correction->currency),
             'transaction_id' => $correction->eventId,
         ]]];
 
@@ -324,7 +325,7 @@ final class Ga4Destination implements CorrectingDestination
         $clientId = self::clientId($settings, $facts->clickId, $facts->click, $facts->convId !== null);
         $params = [
             'currency' => $facts->currency,
-            'value' => round((float) $facts->value, 2),
+            'value' => self::eventValue($facts->value, $facts->currency),
             'transaction_id' => $facts->transactionId,
         ];
         $fields = ['keyword' => $facts->click['t202kw'] ?? '', 'campaign_id' => (string) $facts->campaignId, 'click_id' => (string) $facts->clickId] + $facts->click;
@@ -379,10 +380,16 @@ final class Ga4Destination implements CorrectingDestination
         ];
     }
 
-    /** The amount GA4 receives after rounding, expressed in ledger units. */
-    public static function eventValueUnits(string $value): int
+    /** Convert once at the currency's precision and keep the journal in ledger units. */
+    public static function eventValueUnits(string $value, string $currency): int
     {
-        return \Prosper202\Conversion\Ledger\Amount::toUnits(round((float) $value, 2));
+        return MinorUnits::of($value, $currency) * (10 ** (Amount::SCALE - MinorUnits::exponent($currency)));
+    }
+
+    /** Only the Measurement Protocol JSON boundary needs a numeric value. */
+    private static function eventValue(string $value, string $currency): float
+    {
+        return (float) Amount::fromUnits(self::eventValueUnits($value, $currency));
     }
 
     /** @param array<string, mixed> $settings */

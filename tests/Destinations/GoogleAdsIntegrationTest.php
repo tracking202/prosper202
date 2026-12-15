@@ -137,6 +137,26 @@ final class GoogleAdsIntegrationTest extends TestCase
         return $out;
     }
 
+    public function testPrivacyChangeDuringGoogleAuthorizationPreventsClickUpload(): void
+    {
+        $id = $this->destination();
+        $this->store()->authorise(1, $id, self::REFRESH, time());
+        self::fixture("UPDATE 202_users_pref SET user_pref_privacy='eu' WHERE user_id=1");
+        self::fixture("INSERT INTO 202_ips SET ip_id=71301, ip_address='198.51.100.7'");
+        self::fixture('INSERT INTO 202_clicks_advance SET click_id=71301, ip_id=71301');
+        $this->adsClick(71301, time() - 7 * 3600);
+        $this->record(71301, 'REGION-PREFLIGHT');
+        $this->beforeOAuth = static function (): void {
+            self::fixture("UPDATE 202_ips SET ip_address='198.51.100.8' WHERE ip_id=71301");
+        };
+        $queue = new DestinationQueue(new Connection(self::$db), $this->store(),
+            static fn (string $ip): bool => $ip === '198.51.100.8');
+        self::assertSame(1, $queue->sendDue(10, 5, time() + 2)['withheld']);
+        self::assertNull($this->beforeOAuth);
+        self::assertSame([], $this->uploads());
+        self::assertStringContainsString('privacy setting', self::deliveries($id)[0]['last_error']);
+    }
+
     public function testAnUnconnectedDestinationsConversionsWaitThenGoOutOnceItIsConnected(): void
     {
         $id = $this->destination();

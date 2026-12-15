@@ -155,6 +155,12 @@ the total above the purchase amount or the currently recorded refunds.
 When a backfill includes an older purchase, its existing refunds are queued
 before the purchase is sent.
 
+GA4 purchases and refunds use the reported currency's minor unit. For
+example, a 1.005 KWD refund keeps all three fractional digits. Refunds
+with more precision than the currency permits are held for reconciliation.
+The worker compares previous deductions with the exact ledger total and
+the purchase value originally sent.
+
 If GA4 may have received a refund but its delivery cannot be confirmed, the
 log marks that refund failed with an unconfirmed-delivery reason. Prosper202
 will not resend it, including when the worker stops after recording the

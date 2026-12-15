@@ -2916,6 +2916,115 @@ final class DestinationsIntegrationTest extends TestCase
         self::assertArrayNotHasKey('user_id', $this->bodies[1]);
     }
 
+    public function testSubCentRefundCannotIncreaseTheReportedDeduction(): void
+    {
+        $id = $this->destination();
+        $this->click(100);
+        $this->record(100, 'FRACTION');
+        self::assertSame(1, $this->worker()->sendDue(10, 5, time() + 5)['sent']);
+        (new MysqlConversionRepository(new Connection(self::$db)))->record(1, [
+            'click_id' => 100, 'source' => 'api', 'transaction_id' => 'FRACTION', 'reversal' => true,
+            'payout' => '-1.005', 'reverses_partially' => true, 'reversal_ref' => 'fractional',
+        ], MatchMethod::CLICK_ID);
+        self::assertSame(1, $this->worker()->sendDue(10, 5, time() + 5)['withheld']);
+        self::assertStringContainsString('precision', self::deliveries($id)[1]['last_error']);
+        self::assertCount(1, $this->bodies);
+    }
+
+    public static function partialRefundAmounts(): iterable
+    {
+        yield 'KWD partial' => ['KWD', '19.900', '1.005', '2.005'];
+        yield 'KWD exact total' => ['KWD', '19.900', '9.945', '9.955'];
+        yield 'KWD reverse order' => ['KWD', '19.900', '9.955', '9.945'];
+        yield 'KWD purchase' => ['KWD', '19.901', '9.945', '9.956'];
+        yield 'JPY' => ['JPY', '19', '9', '10'];
+        yield 'USD' => ['USD', '19.90', '9.94', '9.96'];
+    }
+
+    /** @dataProvider partialRefundAmounts */
+    public function testRefundsPreserveCurrencyPrecisionAcrossRestore(
+        string $currency,
+        string $purchase,
+        string $first,
+        string $second
+    ): void
+    {
+        self::fixture("UPDATE 202_users_pref SET user_account_currency='$currency' WHERE user_id=1");
+        $id = $this->destination();
+        $this->click(100);
+        $repo = new MysqlConversionRepository(new Connection(self::$db));
+        $order = ['click_id' => 100, 'source' => 'shopify', 'transaction_id' => 'DIGITS', 'currency' => $currency];
+        $repo->record(1, $order + ['payout' => $purchase], MatchMethod::CLICK_ID);
+        self::assertSame(1, $this->worker()->sendDue(10, 5, time() + 5)['sent']);
+        foreach ([$first, $second] as $key => $amount) {
+            $repo->record(1, $order + [
+                'reversal' => true, 'reverses_partially' => true, 'reversal_ref' => 'part-' . $key,
+                'payout' => '-' . $amount,
+            ], MatchMethod::CLICK_ID);
+            if ($key === 0) {
+                self::fixture('CREATE TEMPORARY TABLE pre_digits AS SELECT * FROM 202_destination_deliveries');
+            }
+            self::assertSame(1, $this->worker()->sendDue(10, 5, time() + 5)['sent']);
+            if ($key === 0) {
+                self::fixture('DELETE FROM 202_destination_deliveries');
+                self::fixture('INSERT INTO 202_destination_deliveries SELECT * FROM pre_digits');
+                self::fixture('DROP TEMPORARY TABLE pre_digits');
+                $this->worker()->sendDue(10, 5, time() + 60);
+                self::assertCount(2, $this->bodies);
+            }
+        }
+
+        self::assertCount(3, $this->bodies);
+        foreach ([$purchase, $first, $second] as $offset => $amount) {
+            $params = $this->bodies[$offset]['events'][0]['params'];
+            self::assertSame($currency, $params['currency']);
+            self::assertSame((float) $amount, (float) $params['value']);
+        }
+        $rows = self::$db->query("SELECT summary FROM 202_destination_deliveries WHERE destination_id=$id
+            AND kind='correction' ORDER BY delivery_id")->fetch_all(MYSQLI_ASSOC);
+        foreach ([$first, $second] as $offset => $amount) {
+            $receipt = json_decode($rows[$offset]['summary'], true, 8, JSON_THROW_ON_ERROR)['ga4_refund'];
+            self::assertSame(\Prosper202\Conversion\Ledger\Amount::toUnits($amount), $receipt['units']);
+        }
+    }
+
+    public function testChangedVisitorAddressRebuildsAnOtherwiseAllowedPurchase(): void
+    {
+        $id = $this->destination();
+        $this->click(100);
+        $this->record(100, 'LATE-ADDRESS');
+        $queue = $this->worker(resolver: static function (string $host): array {
+            self::fixture("INSERT INTO 202_ips SET ip_id=50, ip_address='198.51.100.7'");
+            self::fixture('INSERT INTO 202_clicks_advance SET click_id=100, ip_id=50');
+            return ['203.0.113.10'];
+        });
+        $now = time() + 5;
+        self::assertSame(1, $queue->sendDue(10, 5, $now)['retrying']);
+        self::assertSame([], $this->bodies);
+        self::assertSame(0, (int) self::deliveries($id)[0]['attempts']);
+        self::assertSame(1, $this->worker()->sendDue(10, 5, $now + 5)['sent']);
+        self::assertCount(1, $this->bodies);
+    }
+
+    public function testRegionalPrivacyUsesLatestAddressWhenHandingOffPurchase(): void
+    {
+        self::fixture("UPDATE 202_users_pref SET user_pref_privacy='eu' WHERE user_id=1");
+        self::fixture("INSERT INTO 202_ips SET ip_id=50, ip_address='198.51.100.7'");
+        self::fixture('INSERT INTO 202_clicks_advance SET click_id=100, ip_id=50');
+        $id = $this->destination();
+        $this->click(100);
+        $this->record(100, 'LATE-REGION');
+        $resolver = static function (string $host): array {
+            self::fixture("UPDATE 202_ips SET ip_address='198.51.100.8' WHERE ip_id=50");
+            return ['203.0.113.10'];
+        };
+        $worker = new DestinationQueue(new Connection(self::$db), $this->store($resolver),
+            static fn (string $ip): bool => $ip === '198.51.100.8');
+        self::assertSame(1, $worker->sendDue(10, 5, time() + 2)['withheld']);
+        self::assertStringContainsString('privacy setting', self::deliveries($id)[0]['last_error']);
+        self::assertSame([], $this->bodies);
+    }
+
     public function testChangedMeasurementIdRebuildsThePurchaseBeforeDispatch(): void
     {
         $id = $this->destination();

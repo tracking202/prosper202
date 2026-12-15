@@ -1226,10 +1226,14 @@ final class DestinationQueue
                     throw new DestinationSaleChanged();
                 }
                 $key = Ga4RefundJournal::key((string) $row['dedupe_key']);
-                $thisRefund = Ga4Destination::eventValueUnits(Amount::fromUnits($amount));
+                $thisRefund = Ga4Destination::eventValueUnits(Amount::fromUnits($amount), $currency);
+                if ($thisRefund !== $amount) {
+                    throw new DestinationConsentWithdrawn('withheld: reconcile this refund because it has more precision than ' . $currency . ' permits');
+                }
             }
             if ($live && $rowCurrency === $currency) {
-                $payable += Ga4Destination::eventValueUnits(Amount::fromUnits($amount));
+                // Never sum rounded partials to increase the available refund.
+                $payable += $amount;
             }
             if ($row['status'] === 'sent' || $row['last_error'] === Ga4Destination::REFUND_HANDOFF) {
                 $summary = json_decode((string) $row['summary'], true);
@@ -1419,20 +1423,9 @@ final class DestinationQueue
         }, $result];
     }
 
-    /**
-     * What one conversion would be sent as, or the row's next status and why
-     * it is not sent: every check a send makes before it reaches the
-     * platform, reading only.
-     *
-     * A conversion sent under an event id the platform already holds a
-     * value for is a restatement (Correction) where the platform takes one.
-     *
-     * @param array<string, mixed> $destination
-     * @return ConversionFacts|Correction|array{0: string, 1: SendResult}
-     */
-    private function prepare(array $destination, int $convId): ConversionFacts|Correction|array
+    /** @return array<string, mixed>|null */
+    private function dispatchRow(int $userId, int $convId): ?array
     {
-        $userId = $destination['user_id'];
         // The primary, not a replica: a row a lagging replica lacks is not a deleted one.
         // 202_clicks_advance and 202_clicks_site are one row per click, written by its latest visit.
         $stmt = $this->conn->prepareWrite('SELECT cl.conv_id, cl.click_id, cl.campaign_id, cl.conv_time, cl.click_payout, cl.payable, cl.reverses_conv_id, cl.superseded_reason, cl.transaction_id, cl.deleted, cl.superseded_by, cl.customer_id, cl.match_method, cl.currency, cl.user_agent, cl.source, cl.pixel_type, '
@@ -1447,7 +1440,24 @@ final class DestinationQueue
             LEFT JOIN 202_site_urls outbound ON outbound.site_url_id = cs.click_outbound_site_url_id AND cs.click_outbound_site_url_id > 0
             WHERE cl.conv_id = ? AND cl.user_id = ? LIMIT 1');
         $this->conn->bind($stmt, 'ii', [$convId, $userId]);
-        $conv = $this->conn->fetchOne($stmt);
+        return $this->conn->fetchOne($stmt);
+    }
+
+    /**
+     * What one conversion would be sent as, or the row's next status and why
+     * it is not sent: every check a send makes before it reaches the
+     * platform, reading only.
+     *
+     * A conversion sent under an event id the platform already holds a
+     * value for is a restatement (Correction) where the platform takes one.
+     *
+     * @param array<string, mixed> $destination
+     * @return ConversionFacts|Correction|array{0: string, 1: SendResult}
+     */
+    private function prepare(array $destination, int $convId): ConversionFacts|Correction|array
+    {
+        $userId = $destination['user_id'];
+        $conv = $this->dispatchRow($userId, $convId);
         if ($conv === null || (int) $conv['deleted'] === 1) {
             return ['cancelled', new SendResult(false, false, null, 'the conversion was deleted before this was sent')];
         }
@@ -1593,7 +1603,9 @@ final class DestinationQueue
                 $checked,
                 $currency,
                 $destination,
-                $ip,
+                $conv,
+                $click,
+                $identified,
                 $style === CorrectingDestination::REFUND,
             ),
         );
@@ -1604,6 +1616,8 @@ final class DestinationQueue
      * Hold both only for the final decision, before handing off to transport.
      *
      * @param array<string, mixed> $destination
+     * @param array<string, mixed> $prepared
+     * @param array<string, mixed> $preparedClick
      */
     private function assertReadyForDispatch(
         int $userId,
@@ -1612,12 +1626,14 @@ final class DestinationQueue
         string $saleValue,
         string $currency,
         array $destination,
-        string $ip,
+        array $prepared,
+        array $preparedClick,
+        bool $identified,
         bool $queueRefunds,
     ): void {
         $ledger = new MysqlConversionLedger($this->conn);
         $ledger->clickTransaction($clickId, $userId, function (?array $click) use (
-            $userId, $clickId, $convId, $saleValue, $currency, $destination, $ip, $queueRefunds,
+            $userId, $clickId, $convId, $saleValue, $currency, $destination, $prepared, $preparedClick, $identified, $queueRefunds,
         ): void {
             $current = $click !== null && $this->saleMatches($userId, $clickId, $convId, $saleValue, $currency);
             ConsentRefusal::whileLocked($this->conn, $clickId, function () use ($clickId): void {
@@ -1639,11 +1655,29 @@ final class DestinationQueue
                 || json_decode($row['settings'], true) !== $destination['settings']) {
                 throw new DestinationSaleChanged();
             }
+            $fresh = $this->dispatchRow($userId, $convId);
+            if ($fresh === null) {
+                throw new DestinationSaleChanged();
+            }
             $privacy = $this->privacyRefusal(
-                $userId, $ip, $destination['adapter']->takesConsent(), $destination['settings'], current: true
+                $userId,
+                (string) ($fresh['ip_address'] ?? ''),
+                $destination['adapter']->takesConsent(),
+                $destination['settings'],
+                current: true
             );
             if ($privacy !== null) {
                 throw new DestinationConsentWithdrawn($privacy);
+            }
+            // An allowed address change still invalidates the old visitor payload.
+            $freshClick = TrafficSourcePixels::clickTokens($this->conn, $userId, $clickId, true);
+            // Macros generated per call do not identify the visitor.
+            foreach (['timestamp', 'random'] as $macro) {
+                unset($preparedClick['tokens'][$macro], $freshClick['tokens'][$macro]);
+            }
+            if ($fresh !== $prepared || $freshClick !== $preparedClick
+                || ($identified && !$this->latestVisitSignalled($clickId, $userId))) {
+                throw new DestinationSaleChanged();
             }
             // Backfills can have refunds already on file. Commit their queue
             // rows before handing the purchase off. Any later refund can see
