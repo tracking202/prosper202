@@ -1,0 +1,390 @@
+package cmd
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"p202/internal/api"
+)
+
+func taskBatchReply(w http.ResponseWriter, account int) {
+	fmt.Fprintf(w, `{"data":{"principal":{"user_id":%d,"target_id":"%s"},"features":{"staged_writes":true}}}`, account, fixtureTargetID)
+}
+
+func refuseTaskBatch(w http.ResponseWriter) {
+	w.WriteHeader(http.StatusConflict)
+	fmt.Fprint(w, `{"error":true,"status":409,"code":"task_target_mismatch","message":"Task target changed"}`)
+}
+
+func checkTaskBatchStop(t *testing.T, err error) {
+	t.Helper()
+	hint := hintFor(err)
+	if !api.IsTargetRefusal(err) || exitCodeForError(err) != ExitValidation || !strings.Contains(hint, "whoami") {
+		t.Fatalf("expected the typed refusal and recovery hint, got err=%v hint=%q", err, hint)
+	}
+}
+
+func TestTaskTargetStopsBulkDeleteInCLIAndMCP(t *testing.T) {
+	for _, mode := range []struct {
+		name     string
+		staged   bool
+		mcp      bool
+		atWrite  bool
+		redirect bool
+	}{
+		{name: "CLI preflight"},
+		{name: "CLI staged write", staged: true, atWrite: true},
+		{name: "MCP write", mcp: true, atWrite: true},
+		{name: "MCP staged preflight", staged: true, mcp: true},
+		{name: "CLI first reply recorded then write redirect", atWrite: true, redirect: true},
+		{name: "MCP staged write redirect", staged: true, mcp: true, atWrite: true, redirect: true},
+	} {
+		t.Run(mode.name, func(t *testing.T) {
+			tmp := t.TempDir()
+			setTestHome(t, tmp)
+			t.Cleanup(resetCommandState)
+			var checks, deletes atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/api/versions":
+					fmt.Fprint(w, `{"data":{"preferred":"v3","supported":["v3"]}}`)
+				case "/api/v3/capabilities":
+					account := 1
+					if r.Header.Get("Cache-Control") == "no-cache" && checks.Add(1) == 2 && !mode.atWrite {
+						account = 2
+					}
+					taskBatchReply(w, account)
+				case "/api/v3/campaigns/1", "/api/v3/campaigns/2", "/api/v3/campaigns/3":
+					if r.Method != http.MethodDelete || (r.URL.Query().Get("staged") == "1") != mode.staged ||
+						r.Header.Get("X-P202-Task-Target") != fixtureTargetID {
+						t.Errorf("unexpected delete request %s %s", r.Method, r.URL)
+					}
+					if deletes.Add(1) == 2 && mode.atWrite {
+						if mode.redirect {
+							http.Redirect(w, r, "/unserved", http.StatusTemporaryRedirect)
+						} else {
+							refuseTaskBatch(w)
+						}
+						return
+					}
+					if mode.staged {
+						w.WriteHeader(http.StatusAccepted)
+						fmt.Fprint(w, `{"data":{"change_id":"chg_first","status":"pending"}}`)
+					} else {
+						w.WriteHeader(http.StatusNoContent)
+					}
+				default:
+					t.Errorf("unexpected path %s", r.URL.Path)
+				}
+			}))
+			defer srv.Close()
+			writeTestConfig(t, tmp, srv.URL, "test-key-123456")
+			pinFixture(t, srv.URL)
+
+			args := []string{"campaign", "delete", "--ids", "1,2,3", "--force"}
+			if mode.mcp {
+				args = []string{"mcp", "call", "campaign_delete", "--input", `{"ids":"1,2,3"}`}
+			}
+			if mode.staged {
+				args = append([]string{"--staged"}, args...)
+			}
+			_, _, err := executeCommand(args...)
+			checkTaskBatchStop(t, err)
+			if api.IsTargetWriteUnconfirmed(err) != mode.redirect {
+				t.Fatalf("unexpected write certainty: %v", err)
+			}
+			wantDeletes := int32(1)
+			if mode.atWrite {
+				wantDeletes = 2
+			}
+			if checks.Load() != 2 || deletes.Load() != wantDeletes {
+				t.Fatalf("checks=%d, deletes=%d", checks.Load(), deletes.Load())
+			}
+			done := "deleted before it (1)"
+			if mode.staged {
+				done = "chg_first"
+			}
+			if !strings.Contains(err.Error(), done) || !strings.Contains(err.Error(), "rest not attempted") {
+				t.Fatalf("missing completed work in %v", err)
+			}
+		})
+	}
+}
+
+func TestTaskTargetStopsTrackerItemsInCLIAndMCP(t *testing.T) {
+	for _, mode := range []string{"CLI preflight", "MCP conflict", "MCP redirect"} {
+		mcp := strings.HasPrefix(mode, "MCP")
+		redirect := mode == "MCP redirect"
+		t.Run(mode, func(t *testing.T) {
+			tmp := t.TempDir()
+			setTestHome(t, tmp)
+			t.Cleanup(resetCommandState)
+			var checks, writes atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/api/v3/capabilities":
+					account := 1
+					if checks.Add(1) == 2 && !mcp {
+						account = 2
+					}
+					taskBatchReply(w, account)
+				case "/api/v3/trackers/1", "/api/v3/trackers/2", "/api/v3/trackers/3":
+					if r.Method != http.MethodPut || r.Header.Get("X-P202-Task-Target") != fixtureTargetID {
+						t.Errorf("unexpected update %s %s", r.Method, r.URL)
+					}
+					if writes.Add(1) == 2 && mcp {
+						if redirect {
+							http.Redirect(w, r, "/unserved", http.StatusTemporaryRedirect)
+						} else {
+							refuseTaskBatch(w)
+						}
+						return
+					}
+					fmt.Fprint(w, `{"data":{"tracker_id":1}}`)
+				default:
+					t.Errorf("unexpected path %s", r.URL.Path)
+				}
+			}))
+			defer srv.Close()
+			writeTestConfig(t, tmp, srv.URL, "test-key-123456")
+			pinFixture(t, srv.URL)
+
+			items := `[{"id":1,"text_ad_id":4},{"id":2,"text_ad_id":5},{"id":3,"text_ad_id":6}]`
+			args := []string{"tracker", "update", "--json", "--items", items}
+			if mcp {
+				args = []string{"mcp", "call", "tracker_update", "--input", `{"items":` + items + `}`}
+			}
+			_, _, err := executeCommand(args...)
+			checkTaskBatchStop(t, err)
+			wantWrites := int32(1)
+			if mcp {
+				wantWrites = 2
+			}
+			status := "item 1 refused"
+			if redirect {
+				status = "item 1 unconfirmed"
+				if !api.IsTargetWriteUnconfirmed(err) || !strings.Contains(hintFor(err), "outcome is unknown") {
+					t.Fatalf("lost uncertainty after the write redirect: %v", err)
+				}
+			}
+			if checks.Load() != 2 || writes.Load() != wantWrites || !strings.Contains(err.Error(), status) ||
+				!strings.Contains(err.Error(), "item 2 not_attempted") || !strings.Contains(err.Error(), "Done: item 0 (tracker 1)") {
+				t.Fatalf("checks=%d writes=%d err=%v", checks.Load(), writes.Load(), err)
+			}
+		})
+	}
+}
+
+func TestTaskTargetConversionImportKeepsTheRefusalAndProgress(t *testing.T) {
+	for _, atWrite := range []bool{false, true} {
+		t.Run(fmt.Sprintf("write refusal=%t", atWrite), func(t *testing.T) {
+			tmp := t.TempDir()
+			setTestHome(t, tmp)
+			t.Cleanup(resetCommandState)
+			var checks, posts atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/api/v3/capabilities":
+					account := 1
+					// The first check binds the input reads, then every write checks again.
+					if checks.Add(1) == 3 && !atWrite {
+						account = 2
+					}
+					taskBatchReply(w, account)
+				case "/api/v3/clicks/1/conversions", "/api/v3/clicks/2/conversions", "/api/v3/clicks/3/conversions":
+					if r.Header.Get("X-P202-Task-Target") != fixtureTargetID {
+						t.Error("input read omitted the verified target")
+					}
+					fmt.Fprint(w, `{"data":[]}`)
+				case "/api/v3/conversions":
+					if r.Method != http.MethodPost || r.Header.Get("X-P202-Task-Target") != fixtureTargetID {
+						t.Errorf("unexpected import request %s %s", r.Method, r.URL)
+					}
+					if posts.Add(1) == 2 && atWrite {
+						refuseTaskBatch(w)
+						return
+					}
+					fmt.Fprint(w, `{"data":{"conv_id":10}}`)
+				default:
+					t.Errorf("unexpected path %s", r.URL.Path)
+				}
+			}))
+			defer srv.Close()
+			writeTestConfig(t, tmp, srv.URL, "test-key-123456")
+			pinFixture(t, srv.URL)
+			file := filepath.Join(tmp, "conversions.csv")
+			if err := os.WriteFile(file, []byte("subid,payout,transaction_id\n1,2,s1\n2,2,s2\n3,2,s3\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			out, _, err := executeCommand("conversion", "import", file, "--force", "--json")
+			checkTaskBatchStop(t, err)
+			wantPosts := int32(1)
+			if atWrite {
+				wantPosts = 2
+			}
+			if checks.Load() != 3 || posts.Load() != wantPosts || !strings.Contains(err.Error(), "stopped at row 3") ||
+				!strings.Contains(out, "import stopped at row 3") || !strings.Contains(out, `"conv_id": 10`) {
+				t.Fatalf("checks=%d posts=%d err=%v output=%s", checks.Load(), posts.Load(), err, out)
+			}
+		})
+	}
+}
+
+func TestTaskBoundCampaignInputReadsRefuseRedirectsAndChangedTarget(t *testing.T) {
+	for _, mode := range []string{"redirect", "target refused", "matched", "clone redirect", "clone matched"} {
+		t.Run(mode, func(t *testing.T) {
+			tmp := t.TempDir()
+			setTestHome(t, tmp)
+			t.Cleanup(resetCommandState)
+			var reads, writes atomic.Int32
+			var seenWrite map[string]interface{}
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/api/v3/capabilities":
+					taskBatchReply(w, 1)
+				case "/api/v3/campaigns", "/api/v3/campaigns/1":
+					if r.Header.Get("X-P202-Task-Target") != fixtureTargetID {
+						t.Error("campaign request omitted the verified target")
+					}
+					if r.Method == http.MethodGet {
+						page := reads.Add(1)
+						if strings.HasSuffix(mode, "redirect") {
+							http.Redirect(w, r, "/unserved", http.StatusTemporaryRedirect)
+							return
+						}
+						row := `{"aff_campaign_id":1,"aff_campaign_name":"Campaign","aff_campaign_url":"https://example.test/spring"}`
+						if mode == "target refused" {
+							if page == 1 {
+								fmt.Fprintf(w, `{"data":[%s],"pagination":{"total":2,"limit":1,"offset":0}}`, row)
+							} else {
+								refuseTaskBatch(w)
+							}
+							return
+						}
+						if strings.HasPrefix(mode, "clone") {
+							fmt.Fprintf(w, `{"data":%s}`, row)
+						} else {
+							fmt.Fprintf(w, `{"data":[%s]}`, row)
+						}
+						return
+					}
+					writes.Add(1)
+					if err := json.NewDecoder(r.Body).Decode(&seenWrite); err != nil {
+						t.Error(err)
+					}
+					fmt.Fprint(w, `{"data":{"aff_campaign_id":1}}`)
+				default:
+					t.Errorf("unexpected path %s", r.URL.Path)
+				}
+			}))
+			defer srv.Close()
+			writeTestConfig(t, tmp, srv.URL, "test-key-123456")
+			pinFixture(t, srv.URL)
+			args := []string{"campaign", "replace-url", "--match", "spring", "--with", "summer", "--force"}
+			if strings.HasPrefix(mode, "clone") {
+				args = []string{"campaign", "clone", "1"}
+			}
+			_, _, err := executeCommand(args...)
+			if strings.HasSuffix(mode, "matched") {
+				wantURL := "https://example.test/summer"
+				if strings.HasPrefix(mode, "clone") {
+					wantURL = "https://example.test/spring"
+				}
+				if err != nil || reads.Load() != 1 || writes.Load() != 1 || seenWrite["aff_campaign_url"] != wantURL {
+					t.Fatalf("reads=%d writes=%d body=%v err=%v", reads.Load(), writes.Load(), seenWrite, err)
+				}
+				return
+			}
+			checkTaskBatchStop(t, err)
+			wantReads := int32(1)
+			if mode == "target refused" {
+				wantReads = 2
+			}
+			if reads.Load() != wantReads || writes.Load() != 0 {
+				t.Fatalf("reads=%d writes=%d", reads.Load(), writes.Load())
+			}
+		})
+	}
+}
+
+func TestTaskTargetStopsURLReplacementAndKeepsUndo(t *testing.T) {
+	for _, refusal := range []string{"preflight", "conflict", "redirect"} {
+		atWrite := refusal != "preflight"
+		t.Run(refusal, func(t *testing.T) {
+			tmp := t.TempDir()
+			setTestHome(t, tmp)
+			t.Cleanup(resetCommandState)
+			var checks, writes atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/api/v3/capabilities":
+					account := 1
+					if checks.Add(1) == 3 && !atWrite {
+						account = 2
+					}
+					taskBatchReply(w, account)
+				case "/api/v3/campaigns":
+					if r.Header.Get("X-P202-Task-Target") != fixtureTargetID {
+						t.Error("the planning read omitted the target")
+					}
+					fmt.Fprint(w, `{"data":[
+						{"aff_campaign_id":1,"aff_campaign_name":"First","aff_campaign_url":"https://example.test/spring"},
+						{"aff_campaign_id":2,"aff_campaign_name":"Second","aff_campaign_url":"https://example.test/spring"},
+						{"aff_campaign_id":3,"aff_campaign_name":"Third","aff_campaign_url":"https://example.test/spring"}
+					]}`)
+				case "/api/v3/campaigns/1", "/api/v3/campaigns/2", "/api/v3/campaigns/3":
+					if r.Method != http.MethodPut || r.Header.Get("X-P202-Task-Target") != fixtureTargetID {
+						t.Errorf("unexpected replacement %s %s", r.Method, r.URL)
+					}
+					if writes.Add(1) == 2 && atWrite {
+						if refusal == "redirect" {
+							http.Redirect(w, r, "/unserved", http.StatusTemporaryRedirect)
+						} else {
+							refuseTaskBatch(w)
+						}
+						return
+					}
+					fmt.Fprint(w, `{"data":{"aff_campaign_id":1}}`)
+				default:
+					t.Errorf("unexpected path %s", r.URL.Path)
+				}
+			}))
+			defer srv.Close()
+			writeTestConfig(t, tmp, srv.URL, "test-key-123456")
+			pinFixture(t, srv.URL)
+
+			out, _, err := executeCommand("campaign", "replace-url", "--match", "spring", "--with", "summer", "--force", "--json")
+			checkTaskBatchStop(t, err)
+			wantWrites := int32(1)
+			if atWrite {
+				wantWrites = 2
+			}
+			status := `"status": "refused"`
+			if refusal == "redirect" {
+				status = `"status": "unconfirmed"`
+				if !api.IsTargetWriteUnconfirmed(err) || !strings.Contains(hintFor(err), "outcome is unknown") {
+					t.Fatalf("lost uncertainty after the write redirect: %v", err)
+				}
+			}
+			if checks.Load() != 3 || writes.Load() != wantWrites || !strings.Contains(out, status) ||
+				!strings.Contains(out, `"status": "not_attempted"`) {
+				t.Fatalf("checks=%d writes=%d err=%v output=%s", checks.Load(), writes.Load(), err, out)
+			}
+			manifests := undoFiles(t, tmp)
+			if len(manifests) != 1 {
+				t.Fatalf("undo files: %v", manifests)
+			}
+			undo, err := loadUndoManifest(manifests[0])
+			if err != nil || len(undo.Changes) != 1 || undo.Changes[0].CampaignID != "1" {
+				t.Fatalf("undo=%+v err=%v", undo, err)
+			}
+		})
+	}
+}

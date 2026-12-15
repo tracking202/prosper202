@@ -27,6 +27,13 @@ func IsTargetRefusal(err error) bool {
 			(server.Code == "task_target_mismatch" || strings.Contains(server.Message, "Task target changed")))
 }
 
+// IsTargetWriteUnconfirmed reports a target-bound write whose response did
+// not verify its outcome. It stops the batch without calling the item refused.
+func IsTargetWriteUnconfirmed(err error) bool {
+	var req *RequestError
+	return errors.As(err, &req) && req.Op == "task_target_write_redirect"
+}
+
 func SetTaskTarget(target string, required bool) {
 	taskTarget, targetRequired = target, required || target != ""
 }
@@ -53,20 +60,42 @@ func (c *Client) verifyTarget(h *http.Client) (string, error) {
 	return id, err
 }
 
+func rejectTaskRedirect(*http.Request, []*http.Request) error {
+	return targetError("task_target_redirect", "the approved installation did not serve this request directly. Check the configured installation URL, restore the approved profile and compare whoami before retrying")
+}
+
+func rejectTaskWriteRedirect(*http.Request, []*http.Request) error {
+	return targetError("task_target_write_redirect", "the approved installation redirected a write after it was sent. Its outcome is unknown. Restore the approved profile, compare whoami and check the record or proposal before retrying")
+}
+
 func (c *Client) ProfileAddress() (string, string) { return c.profileName, c.rootURL }
 
 // BindSyncEndpoint runs once on each new client, before list reads or
 // manifest lookup. Both ends must support account identity. Only the
 // destination is approved for writes, and each write still checks afresh.
 func (c *Client) BindSyncEndpoint(destination bool) (string, error) {
-	c.http.CheckRedirect = func(*http.Request, []*http.Request) error {
-		return errors.New("task-bound sync cannot follow redirects")
+	return c.bindEndpoint(destination)
+}
+
+// BindTaskReads verifies the selected destination before using its reads to
+// plan writes. Ordinary discovery uses an unbound client.
+func (c *Client) BindTaskReads() error {
+	if !targetRequired || c.readIdentity != "" {
+		return nil
 	}
-	pin, id, err := c.endpoint(c.http, destination)
+	_, err := c.bindEndpoint(true)
+	return err
+}
+
+func (c *Client) bindEndpoint(destination bool) (string, error) {
+	bounded := *c.http
+	bounded.CheckRedirect = rejectTaskRedirect
+	pin, id, err := c.endpoint(&bounded, destination)
 	if err != nil {
 		return "", err
 	}
-	c.syncIdentity = id
+	c.http = &bounded
+	c.readIdentity = id
 	return pin, nil
 }
 

@@ -264,9 +264,8 @@ func stageDeletes(c *api.Client, endpoint string, ids []string) error {
 	for _, id := range ids {
 		data, err := c.DeleteReturning(endpoint + "/" + id)
 		if err != nil {
-			if refused := licenceRefusal(err); refused != nil {
-				// Every remaining id would meet the same 402: stop with the
-				// licence refusal, naming the proposals already staged.
+			if refused := batchRefusal(err); refused != nil {
+				// Preserve the refusal and the proposals already staged.
 				staged := ""
 				if len(changeIDs) > 0 {
 					staged = " as " + strings.Join(changeIDs, ", ")
@@ -416,14 +415,17 @@ func runBulkOrSingleDelete(cmd *cobra.Command, args []string, spec deleteSpec) e
 				return nil
 			}
 		}
-		deleted, failed := 0, 0
+		var deleted []string
+		failed := 0
 		for _, id := range ids {
 			if err := c.Delete(spec.endpoint + "/" + id); err != nil {
-				if refused := licenceRefusal(err); refused != nil {
-					// Every remaining id would meet the same 402: stop, and
-					// report it as the licence refusal (exit 6, the licence hint).
-					return fmt.Errorf("deleting %s %s%s (%d of %d deleted before it; the rest not attempted): %w",
-						spec.noun, id, spec.context, deleted, len(ids), refused)
+				if refused := batchRefusal(err); refused != nil {
+					completed := ""
+					if len(deleted) > 0 {
+						completed = " (" + strings.Join(deleted, ", ") + ")"
+					}
+					return fmt.Errorf("deleting %s %s%s (%d of %d deleted before it%s; the rest not attempted): %w",
+						spec.noun, id, spec.context, len(deleted), len(ids), completed, refused)
 				}
 				failed++
 				fmt.Fprintf(os.Stderr, "Failed to %s %s %s%s: %v\n", verb, spec.noun, id, spec.context, err)
@@ -434,9 +436,9 @@ func runBulkOrSingleDelete(cmd *cobra.Command, args []string, spec deleteSpec) e
 				}
 				continue
 			}
-			deleted++
+			deleted = append(deleted, id)
 		}
-		output.Success("%s %d of %d %s%s.", capitalize(past), deleted, len(ids), spec.plural, spec.context)
+		output.Success("%s %d of %d %s%s.", capitalize(past), len(deleted), len(ids), spec.plural, spec.context)
 		if failed > 0 {
 			return partialFailureError("failed to %s %d %s", verb, failed, spec.plural)
 		}
@@ -1244,6 +1246,9 @@ func registerCRUD(entity crudEntity) *cobra.Command {
 						if err != nil {
 							return "", err
 						}
+						if err := cl.BindTaskReads(); err != nil {
+							return "", err
+						}
 						data, err := cl.Get(entity.Endpoint+"/"+id, nil)
 						if err != nil {
 							return "", err
@@ -1520,6 +1525,9 @@ func init() {
 					return err
 				}
 
+				if err := c.BindTaskReads(); err != nil {
+					return err
+				}
 				sourceData, err := c.Get("campaigns/"+args[0], nil)
 				if err != nil {
 					return err

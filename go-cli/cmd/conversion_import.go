@@ -1075,6 +1075,9 @@ func runConversionImport(cmd *cobra.Command, args []string) (retErr error) {
 	if err != nil {
 		return err
 	}
+	if err := c.BindTaskReads(); err != nil {
+		return err
+	}
 	before, err := checkImportClicks(c, rows)
 	if err != nil {
 		return err
@@ -1125,6 +1128,9 @@ func runConversionImport(cmd *cobra.Command, args []string) (retErr error) {
 	}
 	if counts[importFailed] == 0 && counts[importConflict] == 0 {
 		return nil
+	}
+	if api.IsTargetRefusal(stopErr) {
+		return fmt.Errorf("conversion import stopped at row %d (%s across %d data rows): %w", stoppedAt, describeImportCounts(counts), len(rows), stopErr)
 	}
 	if refused := licenceRefusal(stopErr); refused != nil {
 		// `p202 config test` answers "Connection successful!" on an install that

@@ -65,7 +65,7 @@ func StagedMode() bool {
 type Client struct {
 	rootURL      string
 	profileName  string
-	syncIdentity string
+	readIdentity string
 	apiKey       string
 	http         *http.Client
 
@@ -917,8 +917,8 @@ func (c *Client) doWith(httpClient *http.Client, method, path string, params map
 		req.Header.Set(name, value)
 	}
 
-	if !changes && c.syncIdentity != "" {
-		req.Header.Set("X-P202-Task-Target", c.syncIdentity)
+	if !changes && c.readIdentity != "" {
+		req.Header.Set("X-P202-Task-Target", c.readIdentity)
 	}
 	if changes && targetRequired {
 		if appRoute {
@@ -926,14 +926,16 @@ func (c *Client) doWith(httpClient *http.Client, method, path string, params map
 		}
 		// A redirect could take the body to a second installation.
 		bounded := *httpClient
-		bounded.CheckRedirect = func(*http.Request, []*http.Request) error {
-			return errors.New("a task-bound request cannot follow redirects. Check the configured installation URL")
-		}
+		bounded.CheckRedirect = rejectTaskRedirect
 		httpClient = &bounded
 		id, verifyErr := c.verifyTarget(httpClient)
 		if verifyErr != nil {
 			return nil, verifyErr
 		}
+		if c.readIdentity != "" && id != c.readIdentity {
+			return nil, targetError("task_target_mismatch", "the approved account differs from the account used to prepare this write. Restore the approved profile and compare whoami before retrying")
+		}
+		bounded.CheckRedirect = rejectTaskWriteRedirect
 		req.Header.Set("X-P202-Task-Target", id)
 	}
 	if changes {
@@ -942,6 +944,9 @@ func (c *Client) doWith(httpClient *http.Client, method, path string, params map
 	}
 	resp, err := httpClient.Do(req)
 	if err != nil {
+		if IsTargetRefusal(err) {
+			return nil, err
+		}
 		return nil, &RequestError{Kind: "network", Op: "send_request", Err: err}
 	}
 	defer resp.Body.Close()

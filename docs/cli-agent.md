@@ -157,6 +157,15 @@ An argument cannot override a pinned server or environment value.
 p202 --profile shop --task-target "$TASK_TARGET" --staged category create --aff-network-name "Spring"
 ```
 
+Campaign clone, URL replacement and its undo, and conversion import verify the
+approved connection before reading records they use to plan writes. These reads
+carry the verified identity and refuse redirects. If the target is refused
+during a batch, later writes and proposals are left unattempted. The result
+records the items already applied or staged. A write that returns a redirect
+also stops the batch and leaves that item's outcome unknown. Use `whoami` to
+check the approved profile and verify the affected record or proposal before
+deciding which items to send again.
+
 With `sync` or `re-sync`, approve the destination. Task-bound sync writes
 directly to that destination and keeps its manifest locally. Rotators and
 trackers cannot be copied completely by direct sync. A bound run that selects

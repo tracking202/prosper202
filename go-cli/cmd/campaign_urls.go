@@ -207,23 +207,33 @@ func applyURLChanges(cmd *cobra.Command, c *api.Client, rows []urlChange, force 
 	// One PUT per campaign, so every slot of a campaign shares its outcome.
 	outcome := map[string]urlChange{}
 	updated, staged, failed, otherFailed := 0, 0, 0, 0
-	// A licence refusal is met by every later request too: the rest are not
-	// sent, and the refusal is what the command ends with (exit 6), after the
-	// rows and the undo record for what was already applied.
+	// A target or licence refusal stops the batch. Keep the rows and undo
+	// record for work that finished before the refusal.
 	var refused error
 	for _, id := range order {
 		if refused != nil {
-			outcome[id] = urlChange{Status: "failed", Error: "not attempted: the licence was refused"}
+			o := urlChange{Status: "failed", Error: "not attempted: the licence was refused"}
+			if api.IsTargetRefusal(refused) {
+				o = urlChange{Status: "not_attempted", Error: "the preceding request stopped the task"}
+			}
+			outcome[id] = o
 			failed++
 			continue
 		}
 		data, perr := c.Put("campaigns/"+id, bodies[id])
 		if perr != nil {
-			refused = licenceRefusal(perr)
+			refused = batchRefusal(perr)
 			if refused == nil {
 				otherFailed++
 			}
-			outcome[id] = urlChange{Status: "failed", Error: perr.Error()}
+			status := "failed"
+			switch {
+			case api.IsTargetWriteUnconfirmed(perr):
+				status = "unconfirmed"
+			case api.IsTargetRefusal(perr):
+				status = "refused"
+			}
+			outcome[id] = urlChange{Status: status, Error: perr.Error()}
 			failed++
 			fmt.Fprintf(os.Stderr, "Failed to update campaign %s: %v\n", id, perr)
 			continue
@@ -279,7 +289,7 @@ func applyURLChanges(cmd *cobra.Command, c *api.Client, rows []urlChange, force 
 		}
 		manifestHint = fmt.Sprintf("The rows with status applied were written. Save the JSON after `Undo manifest:` on stderr to a file to undo them with --undo <file>, and fix %s (permissions, free space) so later runs can save theirs.", undoDir())
 	}
-	if refused != nil && otherFailed > 0 {
+	if refused != nil && otherFailed > 0 && !api.IsTargetRefusal(refused) {
 		// The refusal is not every failure's cause (licenceRefusal's rule):
 		// a partial failure that names both.
 		err := partialFailureError("failed to update %d of %d campaigns (%d before a licence refusal, the rest not attempted): %v",
@@ -400,6 +410,9 @@ func newCampaignReplaceURLCmd() *cobra.Command {
 			params := map[string]string{}
 			if v, _ := cmd.Flags().GetString("aff-network-id"); v != "" {
 				params["filter[aff_network_id]"] = v
+			}
+			if err := c.BindTaskReads(); err != nil {
+				return err
 			}
 			rows, err := fetchAllRowsWithParams(c, "campaigns", params)
 			if err != nil {

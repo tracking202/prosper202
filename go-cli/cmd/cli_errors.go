@@ -152,6 +152,14 @@ func licenceRefusal(errs ...error) error {
 	return refused
 }
 
+// batchRefusal stops the rest of a batch on an installation-wide refusal.
+func batchRefusal(err error) error {
+	if api.IsTargetRefusal(err) {
+		return err
+	}
+	return licenceRefusal(err)
+}
+
 // rateLimited returns the first of errs when every non-nil one is a 429
 // (category rate_limited), and nil otherwise, as licenceRefusal does.
 func rateLimited(errs ...error) error {

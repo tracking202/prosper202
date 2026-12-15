@@ -218,6 +218,12 @@ func createTrackerLink(c *api.Client, body, tokens map[string]string, idemKey st
 // refusal. Any other failure (no answer, a 5xx, a bare 402 from something in
 // front of the install) leaves the write unknown (CLAUDE.md #13).
 func itemRefusal(err error) (refused, stopsTheRest bool) {
+	if api.IsTargetWriteUnconfirmed(err) {
+		return false, true
+	}
+	if api.IsTargetRefusal(err) {
+		return true, true
+	}
 	var apiErr *api.APIError
 	if !errors.As(err, &apiErr) || apiErr.Status < 400 || apiErr.Status >= 500 {
 		return false, true
@@ -238,7 +244,7 @@ func itemError(err error, hint string) map[string]interface{} {
 	if e["category"] == "" {
 		e["category"] = "server"
 	}
-	if hint == "" {
+	if hint == "" || api.IsTargetWriteUnconfirmed(err) {
 		hint = api.HintFor(err)
 	}
 	if hint != "" {
@@ -254,6 +260,7 @@ type itemsRun struct {
 	answers []map[string]interface{}
 	counts  map[string]int
 	stopped string // why the rest were not sent; "" while running
+	stopErr error  // preserve a typed target refusal
 	done    []string
 	notDone []string
 }
@@ -288,7 +295,7 @@ func (r *itemsRun) add(answer map[string]interface{}) {
 // and rankCorpus.finish returns no error.)
 func (r *itemsRun) renderAnswers() error {
 	summary := map[string]int{}
-	for _, s := range []string{r.verb, "staged", "error", "unconfirmed", "not_attempted"} {
+	for _, s := range []string{r.verb, "staged", "error", "refused", "unconfirmed", "not_attempted"} {
 		summary[s] = r.counts[s]
 	}
 	encoded, err := json.Marshal(map[string]interface{}{"data": r.answers, "summary": summary})
@@ -308,6 +315,9 @@ func (r *itemsRun) renderAnswers() error {
 	msg := fmt.Sprintf("%d of %d items were not done (%s). Done: %s.", len(r.notDone), r.total, strings.Join(r.notDone, ", "), done)
 	if r.stopped != "" {
 		msg += " " + r.stopped
+	}
+	if r.stopErr != nil {
+		return fmt.Errorf("%s %w", msg, r.stopErr)
 	}
 	e := partialFailureError("%s", msg)
 	e.Hint = "Send again only the items that were not done; an unconfirmed item's answer says how to check it first."
@@ -378,6 +388,13 @@ func runTrackerItemsCreate(cmd *cobra.Command, entity crudEntity, raw string) er
 				run.stopped = fmt.Sprintf("The items after item %d were not sent, because item %d's failure would meet them too, or left what was stored unknown.", item.index, item.index)
 			}
 		}
+		if api.IsTargetRefusal(err) {
+			if answer["status"] == "error" {
+				answer["status"] = "refused"
+			}
+			run.stopErr = err
+			run.stopped = fmt.Sprintf("The items after item %d were not attempted after the task-target check stopped the batch.", item.index)
+		}
 		run.add(answer)
 	}
 	return run.renderAnswers()
@@ -434,6 +451,13 @@ func runTrackerItemsUpdate(cmd *cobra.Command, entity crudEntity, raw string) er
 			}
 			if stops {
 				run.stopped = fmt.Sprintf("The items after item %d were not sent, because item %d's failure would meet them too, or left what was stored unknown.", item.index, item.index)
+			}
+			if api.IsTargetRefusal(err) {
+				if answer["status"] == "error" {
+					answer["status"] = "refused"
+				}
+				run.stopErr = err
+				run.stopped = fmt.Sprintf("The items after item %d were not attempted after the task-target check stopped the batch.", item.index)
 			}
 			run.add(answer)
 			continue
