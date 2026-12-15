@@ -77,6 +77,11 @@ final class NotificationAcknowledgementUpgradeIntegrationTest extends TestCase
             self::row('202_version', ['version' => '1.9.81']);
             self::assertFalse(NotificationSchema::needsRepair($db));
 
+            self::q('ALTER TABLE 202_notification_pending DROP INDEX user_receipt');
+            self::assertTrue(NotificationSchema::needsRepair($db));
+            self::upgrade();
+            self::assertFalse(NotificationSchema::needsRepair($db));
+
             foreach (['acknowledgement_sequence', 'transport_lease_until', 'attempt_evidence'] as $column) {
                 self::q('ALTER TABLE 202_notification_pending DROP COLUMN ' . $column);
                 self::assertTrue(NotificationSchema::needsRepair($db));
@@ -97,7 +102,7 @@ final class NotificationAcknowledgementUpgradeIntegrationTest extends TestCase
     }
 
     /** @dataProvider missingCounterPaths */
-    public function testAMissingCounterResumesAbovePersistedReceipts(bool $upgradeFirst): void
+    public function testAMissingCounterResumesAbovePersistedReceipts(bool $upgradeFirst, bool $stale = false): void
     {
         $db = self::requireScratch();
         $user = self::USER + 1;
@@ -122,6 +127,9 @@ final class NotificationAcknowledgementUpgradeIntegrationTest extends TestCase
             } else {
                 // The sender runs after CREATE TABLE, before the upgrade has seeded it.
                 self::q(ConversionTables::notificationAckCounters()->createStatement);
+                if ($stale) {
+                    self::q("INSERT INTO 202_notification_ack_counters SET user_id=$user,last_sequence=1");
+                }
                 self::assertTrue(NotificationSchema::needsRepair($db));
             }
 
@@ -160,10 +168,11 @@ final class NotificationAcknowledgementUpgradeIntegrationTest extends TestCase
         }
     }
 
-    /** @return array<string, array{bool}> */
+    /** @return array<string, array{bool, 1?: bool}> */
     public static function missingCounterPaths(): array
     {
         return [
+            'sender encounters a nonzero restored counter before repair' => [false, true],
             'upgrade recreates and seeds the counter' => [true],
             'sender uses a newly recreated counter before seeding' => [false],
         ];

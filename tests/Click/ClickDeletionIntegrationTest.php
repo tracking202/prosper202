@@ -547,6 +547,9 @@ final class ClickDeletionIntegrationTest extends TestCase
 
     public static function overtakingRetryCases(): iterable
     {
+        yield 'skewed correction before retry' => ['fast correction', 'sent', 'original'];
+        yield 'skewed zero before retry' => ['fast zero', 'sent', 'original'];
+        yield 'skewed zero after retry' => ['slow zero', 'sent', null];
         yield 'retry after correction' => ['none', 'sent', 'original'];
         yield 'same-second correction then retry' => ['tied correction first', 'sent', 'original'];
         yield 'same-second retry then correction' => ['tied retry first', 'sent', 'replacement'];
@@ -609,6 +612,9 @@ final class ClickDeletionIntegrationTest extends TestCase
             self::assertSame('https://network.test/update?kind=correction&tx=replacement', end($calls));
         };
         $clock = $whenRetracted === 'tied correction first' ? $retryAt : $clock + 1;
+        if ($whenRetracted === 'fast correction') {
+            $clock = $retryAt + 1;
+        }
         if ($whenRetracted !== 'tied retry first') {
             $sendCorrection();
         }
@@ -631,6 +637,10 @@ final class ClickDeletionIntegrationTest extends TestCase
             $retractionSucceeds = true;
             self::assertSame('https://network.test/update?kind=retraction&tx=replacement', end($calls));
         };
+        if ($whenRetracted === 'fast zero') {
+            $clock = $retryAt + 1;
+            $retractReplacement();
+        }
         if ($whenRetracted === 'before' || $whenRetracted === 'same second') {
             $clock = $whenRetracted === 'before' ? $retryAt - 1 : $retryAt;
             $retractReplacement();
@@ -642,6 +652,10 @@ final class ClickDeletionIntegrationTest extends TestCase
         }
         self::assertSame(1, $worker->sendDue(10, [$original])[$retryStatus === 'pending' ? 'retrying' : $retryStatus]);
         self::assertSame('https://network.test/reached?tx=original', end($calls));
+        if ($whenRetracted === 'slow zero') {
+            $clock--;
+            $retractReplacement();
+        }
         if ($whenRetracted === 'tied retry first') {
             $sendCorrection();
         }
@@ -670,6 +684,130 @@ final class ClickDeletionIntegrationTest extends TestCase
         self::assertSame(1, self::deletion()->delete(1, [100])['clicks_deleted']);
         self::assertSame(count($expected), $worker->sendDue(10)['sent']);
         self::assertSame($expected, $calls);
+    }
+
+    /** @return array{int, string} */
+    private static function queuedGoal(Connection $conn, int $clock): array
+    {
+        self::click(100, 7);
+        $goal = (new MysqlConversionRepository($conn))->record(1, [
+            'click_id' => 100, 'source' => 'goal', 'payout' => '5', 'transaction_id' => 'order',
+        ], MatchMethod::CLICK_ID);
+        $convId = (int) $goal['convId'];
+        self::fixture("INSERT IGNORE INTO 202_ppc_accounts SET ppc_account_id=88110,user_id=1");
+        self::fixture("INSERT IGNORE INTO 202_ppc_account_pixels SET pixel_id=88110,ppc_account_id=88110,
+            pixel_type_id=4,pixel_code='https://network.test/reached?tx=order'");
+        self::fixture("INSERT INTO 202_notification_pending SET user_id=1,conv_id=$convId,pixel_id=88110,
+            kind='reached',status='pending',url='https://network.test/reached?tx=order',
+            next_attempt_at=$clock,created_at=$clock");
+
+        return [$convId, (string) $goal['dedupeKey']];
+    }
+
+    private static function enableCorrections(Connection $conn, int $clock): void
+    {
+        (new CorrectionUrls($conn))->saveForAccount(1, 88110, [
+            88110 => 'https://network.test/update?kind=[[p202_notification]]&value=[[payout]]',
+        ], $clock);
+    }
+
+    public static function correctionAvailability(): iterable
+    {
+        yield 'already retracted' => [true, false];
+        yield 'suppressed and now available' => [false, true];
+        yield 'still suppressed' => [false, false];
+    }
+
+    /** @dataProvider correctionAvailability */
+    public function testUpgradedAnnouncementRespectsDeliveredAndSuppressedRetractions(bool $before, bool $after): void
+    {
+        $clock = time() + 300;
+        $conn = new Connection(self::$db);
+        [$convId] = self::queuedGoal($conn, $clock);
+        self::fixture("UPDATE 202_notification_pending SET attempts=1,created_at=created_at-60 WHERE conv_id=$convId");
+        $urls = [];
+        $worker = new NotificationOutbox($conn, static fn (): int => $clock, static function (string $url) use (&$urls): bool {
+            $urls[] = $url;
+            return true;
+        });
+        self::assertSame(1, $worker->sendDue(10)['sent']);
+        if ($before) {
+            self::enableCorrections($conn, $clock);
+        }
+        (new MysqlConversionLedger($conn))->clickTransaction(100, 1, static function () use ($worker, $convId, $conn): void {
+            $worker->onReplaced(1, $convId, null);
+            (new MysqlConversionRepository($conn))->retireGoalRowInTransaction($convId, 1, SupersededReason::REEVALUATION);
+        });
+        self::assertSame((int) $before, $worker->sendDue(10)['sent']);
+        if ($after) {
+            self::enableCorrections($conn, $clock);
+        }
+        self::assertSame((int) $after, self::deletion()->preview(1, [100])['totals']['postbacks_may_have_been_sent']);
+        self::assertSame(1, self::deletion()->delete(1, [100])['clicks_deleted']);
+        self::assertSame((int) $after, $worker->sendDue(10)['sent']);
+        self::assertSame(1 + (int) $after, self::n("SELECT COUNT(*) FROM 202_notification_pending WHERE kind='retraction'"));
+        self::assertSame($before || $after ? [
+            'https://network.test/reached?tx=order',
+            'https://network.test/update?kind=retraction&value=0.00',
+        ] : ['https://network.test/reached?tx=order'], $urls);
+    }
+
+    /** @dataProvider outstandingAnnouncementCases */
+    public function testRestorationWaitsForAnOutstandingRetraction(bool $expireLease): void
+    {
+        $clock = time() + 300;
+        $conn = new Connection(self::$db);
+        [$convId, $key] = self::queuedGoal($conn, $clock);
+        self::enableCorrections($conn, $clock);
+        $times = static function () use (&$clock): int {
+            return $clock;
+        };
+        $values = [];
+        $other = new \mysqli((string) getenv('P202_TEST_DB_HOST'), (string) (getenv('P202_TEST_DB_USER') ?: 'root'),
+            (string) getenv('P202_TEST_DB_PASS'), (string) getenv('P202_TEST_DB_NAME'), (int) (getenv('P202_TEST_DB_PORT') ?: 3306));
+        try {
+            $second = new Connection($other);
+            $restorer = new NotificationOutbox($second, $times, static function (string $url) use ($second, &$values): bool {
+                self::assertFalse($second->inTransaction());
+                self::assertSame('https://network.test/update?kind=correction&value=5.00', $url);
+                $values[] = 5;
+                return true;
+            });
+            $worker = new NotificationOutbox($conn, $times, static function (string $url) use (
+                $conn, $convId, $key, $second, $restorer, $expireLease, &$clock, &$values
+            ): bool {
+                self::assertFalse($conn->inTransaction());
+                if ($url === 'https://network.test/reached?tx=order') {
+                    $values[] = 5;
+                    return true;
+                }
+                self::assertSame('https://network.test/update?kind=retraction&value=0.00', $url);
+                (new MysqlConversionLedger($second))->clickTransaction(100, 1, static function () use ($second, $convId, $key, $restorer): void {
+                    (new MysqlConversionRepository($second))->reviveGoalRowInTransaction($convId, 1, 100, $key);
+                    $restorer->onRevived(1, $convId);
+                });
+                if ($expireLease) {
+                    $clock = self::n("SELECT transport_lease_until FROM 202_notification_pending WHERE conv_id=$convId AND kind='retraction'");
+                }
+                self::assertSame((int) $expireLease, $restorer->sendDue(10)['sent']);
+                $values[] = 0;
+                return true;
+            });
+            self::assertSame(1, $worker->sendDue(10)['sent']);
+            (new MysqlConversionLedger($conn))->clickTransaction(100, 1, static function () use ($conn, $convId, $worker): void {
+                $worker->onReplaced(1, $convId, null);
+                (new MysqlConversionRepository($conn))->retireGoalRowInTransaction($convId, 1, SupersededReason::REEVALUATION);
+            });
+            $worker->sendDue(1);
+            self::assertSame(1, $restorer->sendDue(10)['sent']);
+            self::assertSame($expireLease ? [5, 5, 0, 5] : [5, 0, 5], $values);
+            self::assertSame(0, $restorer->sendDue(10)['sent']);
+            self::assertSame(1, self::n("SELECT COUNT(*) FROM 202_notification_pending WHERE conv_id=$convId AND kind='retraction'
+                AND acknowledgement_sequence IS NOT NULL AND transport_lease_until IS NULL"));
+            self::assertSame(1, self::deletion()->preview(1, [100])['totals']['postbacks_may_have_been_sent']);
+        } finally {
+            $other->close();
+        }
     }
 
     public function testNotificationSuccessIsDatedWhenItsTransportReturns(): void
@@ -709,7 +847,7 @@ final class ClickDeletionIntegrationTest extends TestCase
             kind='reached',status='pending',url='https://network.test/reached',next_attempt_at=1,created_at=1");
         self::fixture('ALTER TABLE 202_notification_pending DROP COLUMN attempt_evidence');
         if (!$hasAcknowledgementOrder) {
-            self::fixture('ALTER TABLE 202_notification_pending DROP COLUMN transport_lease_until, DROP COLUMN acknowledgement_sequence');
+            self::fixture('ALTER TABLE 202_notification_pending DROP INDEX user_receipt, DROP COLUMN transport_lease_until, DROP COLUMN acknowledgement_sequence');
             self::fixture('DROP TABLE 202_notification_ack_counters');
         }
         try {
@@ -720,7 +858,7 @@ final class ClickDeletionIntegrationTest extends TestCase
         } finally {
             if (!$hasAcknowledgementOrder) {
                 self::fixture('ALTER TABLE 202_notification_pending ADD acknowledgement_sequence bigint(20) unsigned DEFAULT NULL AFTER sent_at,'
-                    . ' ADD transport_lease_until int(10) unsigned DEFAULT NULL AFTER acknowledgement_sequence');
+                    . ' ADD transport_lease_until int(10) unsigned DEFAULT NULL AFTER acknowledgement_sequence, ADD INDEX user_receipt (user_id, acknowledgement_sequence)');
                 self::fixture(\Prosper202\Database\Tables\ConversionTables::notificationAckCounters()->createStatement);
             }
             self::fixture('ALTER TABLE 202_notification_pending ADD attempt_evidence TEXT DEFAULT NULL AFTER transport_lease_until');

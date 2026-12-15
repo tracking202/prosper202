@@ -51,10 +51,12 @@ final class NotificationAttemptEvidence
         }
 
         $legacyThrough = (int) ($evidence['legacy_through'] ?? 0);
-        $unknown = $legacyThrough > 0;
+        // A completed retry establishes a new receipt after the bounded
+        // pre-upgrade history. Never discard an explicit outstanding claim.
+        $unknown = $legacyThrough > 0 && ($sentAt === null || $sequence === null || $attempts <= $legacyThrough);
         $possible = $sentAt !== null || $unknown;
         $at = $sentAt;
-        $unconfirmedAt = isset($evidence['legacy_at']) ? (int) $evidence['legacy_at'] : null;
+        $unconfirmedAt = $unknown && isset($evidence['legacy_at']) ? (int) $evidence['legacy_at'] : null;
         for ($attempt = max(1, $legacyThrough + 1); $attempt <= $attempts; $attempt++) {
             [$state, $time] = $evidence[$attempt] ?? [null, null];
             if ($state === self::REJECTED || ($state === self::ACKNOWLEDGED && $sentAt !== null)) {

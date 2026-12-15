@@ -29,12 +29,25 @@ final class NotificationSchema
             }
         }
 
+        if (!self::hasReceiptIndex($conn)) {
+            return true;
+        }
+
         $behind = $conn->prepareWrite(
             'SELECT 1 FROM 202_notification_pending AS n
              LEFT JOIN 202_notification_ack_counters AS c ON c.user_id = n.user_id
              WHERE n.acknowledgement_sequence > COALESCE(c.last_sequence, 0) LIMIT 1'
         );
         return $conn->fetchOne($behind) !== null;
+    }
+
+    /** Keep the per-account maximum lookup bounded on each delivery. */
+    private static function hasReceiptIndex(Connection $conn): bool
+    {
+        $indexes = $conn->prepareWrite("SHOW INDEX FROM 202_notification_pending WHERE Key_name = 'user_receipt'");
+        $columns = array_column($conn->fetchAll($indexes), 'Column_name', 'Seq_in_index');
+
+        return ($columns[1] ?? null) === 'user_id' && ($columns[2] ?? null) === 'acknowledgement_sequence';
     }
 
     /** Add missing outbox metadata while the caller holds the upgrade lock. */
@@ -50,6 +63,15 @@ final class NotificationSchema
                 \_upgrade_note('Could not repair the traffic-source outbox table ' . $definition->tableName);
                 return false;
             }
+        }
+
+        // Dropping just the sequence column leaves a one-column index
+        // under the same name. The schema reconciler checks names only.
+        if (!self::hasReceiptIndex(new Connection($db))
+            && \_upgrade_query('ALTER TABLE 202_notification_pending DROP INDEX user_receipt,
+                ADD INDEX user_receipt (user_id, acknowledgement_sequence)') === false) {
+            \_upgrade_note('Could not restore the traffic-source receipt index');
+            return false;
         }
 
         // A restored or recreated counter must never reuse a persisted sequence.

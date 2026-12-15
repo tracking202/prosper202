@@ -298,7 +298,8 @@ final class NotificationOutbox implements OutcomeNotificationSink
     {
         $ids = array_keys($replacements);
         $parents = self::replacementParents($replacements);
-        $byOutcome = [];
+        $links = [];
+        $rows = [];
         $evidence = $ids !== [] && $this->hasNotificationColumn('attempt_evidence') ? 'attempt_evidence' : 'NULL';
         $lease = $ids !== [] && $this->hasNotificationColumn('transport_lease_until') ? 'transport_lease_until' : 'NULL';
         foreach (array_chunk($ids, 500) as $chunk) {
@@ -320,21 +321,46 @@ final class NotificationOutbox implements OutcomeNotificationSink
             }
             $this->conn->bind($stmt, 'i' . str_repeat('i', count($chunk)), [$userId, ...$chunk]);
             foreach ($this->conn->fetchAll($stmt) as $row) {
-                $byOutcome[self::replacementRoot($parents, (int) $row['conv_id'])][] = $row;
+                $rows[] = $row;
+                if ($row['kind'] !== self::KIND_CORRECTION || empty($row['sent_at'])) {
+                    continue;
+                }
+                // onAnnouncedBefore can replace a retired goal without a
+                // ledger pointer. Link only the destination that accepted it.
+                $original = json_decode((string) $row['attempt_evidence'], true)['corrects'] ?? null;
+                if ($original !== null && isset($parents[$original])) {
+                    $key = $row['pixel_id'] . ':' . $row['destination'];
+                    $from = self::replacementRoot($parents, (int) $original);
+                    $to = self::replacementRoot($parents, (int) $row['conv_id']);
+                    $links[$key][$from] ??= $from;
+                    $links[$key][$to] ??= $to;
+                    $links[$key][self::replacementRoot($links[$key], $from)] = self::replacementRoot($links[$key], $to);
+                }
             }
         }
 
-        return self::planRetirementOutcomes($byOutcome);
+        $byOutcome = [];
+        foreach ($rows as $row) {
+            $root = self::replacementRoot($parents, (int) $row['conv_id']);
+            $key = $row['pixel_id'] . ':' . $row['destination'];
+            if (isset($links[$key][$root])) {
+                $root = self::replacementRoot($links[$key], $root);
+            }
+            $byOutcome[$root][] = $row;
+        }
+
+        return $this->planRetirementOutcomes($byOutcome);
     }
 
     /**
      * @param array<int, array<int, array<string, mixed>>> $byOutcome
      * @return array{list<int>, list<array{int, int, int}>}
      */
-    private static function planRetirementOutcomes(array $byOutcome): array
+    private function planRetirementOutcomes(array $byOutcome): array
     {
         $pending = [];
         $retractions = [];
+        $canCorrect = [];
         foreach ($byOutcome as $rows) {
             foreach ($rows as &$row) {
                 $row['delivery'] = $row['kind'] === self::KIND_RETRACTION
@@ -350,6 +376,20 @@ final class NotificationOutbox implements OutcomeNotificationSink
                     $a['delivery']['at'] ?? (int) $a['created_at'], (int) $a['delivery']['sequence'], (int) $a['notification_id'],
                 ]
             );
+            // Clock skew cannot reverse confirmed receipts. Keep unsequenced
+            // evidence in its time slots rather than mixing two incompatible
+            // orderings in one comparator.
+            $confirmed = [];
+            foreach ($rows as $slot => $row) {
+                if ($row['delivery']['sequence'] !== null && ($row['delivery']['ordered'] ?? true)) {
+                    $confirmed[$slot] = $row;
+                }
+            }
+            $slots = array_keys($confirmed);
+            usort($confirmed, static fn (array $a, array $b): int => $b['delivery']['sequence'] <=> $a['delivery']['sequence']);
+            foreach ($slots as $index => $slot) {
+                $rows[$slot] = $confirmed[$index];
+            }
             $announcements = [];
             $acknowledgedConversions = [];
             $standing = [];
@@ -368,8 +408,13 @@ final class NotificationOutbox implements OutcomeNotificationSink
                         $liveIds[] = $id;
                         $first = $liveRetractions[$key][$convId] ?? $id;
                         $liveRetractions[$key][$convId] = min($id, $first);
-                    } elseif ($status === 'sent' || $status === 'suppressed') {
+                    } elseif ($row['delivery']['at'] !== null || $status === 'sent') {
                         $standing[$key][] = $row;
+                    } elseif ($status === 'suppressed') {
+                        $canCorrect[$key] ??= trim((string) ($this->correctionUrl)($pixel, $destination)) !== '';
+                        if (!$canCorrect[$key]) {
+                            $standing[$key][] = $row;
+                        }
                     }
                     continue;
                 }
@@ -437,10 +482,12 @@ final class NotificationOutbox implements OutcomeNotificationSink
         $retractedAt = $retraction['delivery']['at'];
         if ($retractedAt !== null) {
             $bothSequenced = $retraction['delivery']['sequence'] !== null && $announcement['delivery']['sequence'] !== null;
-            $later = $announcedAt !== null && ($retractedAt > $announcedAt || ($retractedAt === $announcedAt
-                && $bothSequenced && (int) $retraction['delivery']['sequence'] > (int) $announcement['delivery']['sequence']));
+            if ($bothSequenced) {
+                return $announcement['delivery']['ordered']
+                    && (int) $retraction['delivery']['sequence'] > (int) $announcement['delivery']['sequence'];
+            }
 
-            return $later && $announcement['delivery']['ordered'];
+            return $announcement['delivery']['ordered'] && $announcedAt !== null && $retractedAt > $announcedAt;
         }
         if ($retraction['status'] !== 'suppressed'
             || (int) $retraction['conv_id'] !== (int) $announcement['conv_id']) {
@@ -716,6 +763,17 @@ final class NotificationOutbox implements OutcomeNotificationSink
             [$lastConv, $retracted] = $d['last'] ?? [$priorConvIds[0], false];
             $this->amend($userId, $newConvId, $d['pixel'], $d['destination'], self::KIND_CORRECTION, $lastConv,
                 $retracted ? '0' : null, 'this goal and n were announced by conversion ' . $lastConv, $now);
+            // Preserve the predecessor even after a successful retry clears
+            // last_error. The worker appends attempt results to this object.
+            if ($this->hasNotificationColumn('attempt_evidence')) {
+                $link = $this->conn->prepareWrite(
+                    "UPDATE 202_notification_pending SET attempt_evidence = JSON_OBJECT('corrects', ?)
+                     WHERE user_id = ? AND conv_id = ? AND pixel_id = ? AND destination = ?
+                       AND kind = 'correction' AND attempts = 0 AND attempt_evidence IS NULL"
+                );
+                $this->conn->bind($link, 'iiiii', [$lastConv, $userId, $newConvId, $d['pixel'], $d['destination']]);
+                $this->conn->executeUpdate($link);
+            }
         }
 
         return true;
@@ -756,6 +814,12 @@ final class NotificationOutbox implements OutcomeNotificationSink
             // conversion. Wait for claims already committed at this click
             // and destination, even if the planner cancelled their rows.
             $sql = " AND (n.transport_lease_until IS NULL OR n.transport_lease_until <= ?)
+                     AND (n.kind = 'retraction' OR NOT EXISTS (
+                        SELECT 1 FROM 202_notification_pending zeroing
+                        WHERE zeroing.conv_id = n.conv_id AND zeroing.user_id = n.user_id
+                          AND zeroing.pixel_id = n.pixel_id AND zeroing.destination = n.destination
+                          AND zeroing.kind = 'retraction' AND zeroing.transport_lease_until > ?
+                     ))
                      AND (n.kind <> 'retraction' OR NOT EXISTS (
                         SELECT 1 FROM 202_conversion_logs sibling
                         JOIN 202_notification_pending flight ON flight.conv_id = sibling.conv_id
@@ -764,8 +828,8 @@ final class NotificationOutbox implements OutcomeNotificationSink
                           AND flight.pixel_id = n.pixel_id AND flight.destination = n.destination
                           AND flight.kind IN ('reached', 'correction') AND flight.transport_lease_until > ?
                      ))";
-            $types .= 'ii';
-            array_push($binds, $now, $now);
+            $types .= 'iii';
+            array_push($binds, $now, $now, $now);
         }
         if ($convIds !== null) {
             if ($convIds === []) {
@@ -828,21 +892,32 @@ final class NotificationOutbox implements OutcomeNotificationSink
                 $recordsAttempt = $tracksEvidence && $row['kind'] !== self::KIND_RETRACTION && $attempts <= self::MAX_ATTEMPTS;
                 // Claim: only the worker that moves the attempt count sends.
                 $claimedAt = $this->now();
-                $leaseSet = $tracksTransport ? ', transport_lease_until = ?' : '';
-                $evidenceSet = $recordsAttempt ? ", attempt_evidence = JSON_SET(
-                    IF(JSON_VALID(attempt_evidence), attempt_evidence, JSON_OBJECT('legacy_through', ?, 'legacy_at', ?)),
+                $leaseSet = $tracksTransport ? ', n.transport_lease_until = ?' : '';
+                $evidenceSet = $recordsAttempt ? ", n.attempt_evidence = JSON_SET(
+                    IF(JSON_VALID(n.attempt_evidence), n.attempt_evidence, JSON_OBJECT('legacy_through', ?, 'legacy_at', ?)),
                     ?, JSON_ARRAY('open', ?))" : '';
-                $available = $tracksTransport ? ' AND (transport_lease_until IS NULL OR transport_lease_until <= ?)' : '';
+                $available = $tracksTransport ? ' AND (n.transport_lease_until IS NULL OR n.transport_lease_until <= ?)' : '';
+                // A revival can cancel a zero already in transport. Recheck its
+                // lease in the claim itself, including on a stale worker page.
+                $waitForZero = $tracksTransport && $row['kind'] !== self::KIND_RETRACTION;
+                $join = '';
+                if ($waitForZero) {
+                    $join = " LEFT JOIN 202_notification_pending zeroing
+                        ON zeroing.conv_id = n.conv_id AND zeroing.user_id = n.user_id
+                        AND zeroing.pixel_id = n.pixel_id AND zeroing.destination = n.destination
+                        AND zeroing.kind = 'retraction' AND zeroing.transport_lease_until > ?";
+                    $available .= ' AND zeroing.notification_id IS NULL';
+                }
                 $claim = $this->conn->prepareWrite(
-                    "UPDATE 202_notification_pending n SET attempts = ?, next_attempt_at = ?$leaseSet$evidenceSet
-                     WHERE notification_id = ? AND user_id = ? AND status = 'pending' AND attempts = ?$available
-                       AND (kind = 'retraction' OR EXISTS (
+                    "UPDATE 202_notification_pending n$join SET n.attempts = ?, n.next_attempt_at = ?$leaseSet$evidenceSet
+                     WHERE n.notification_id = ? AND n.user_id = ? AND n.status = 'pending' AND n.attempts = ?$available
+                       AND (n.kind = 'retraction' OR EXISTS (
                            SELECT 1 FROM 202_conversion_logs cl WHERE cl.conv_id = n.conv_id
                              AND cl.user_id = n.user_id AND cl.deleted = 0
                        ))"
                 );
                 $next = $claimedAt + self::backoff($attempts);
-                $claimValues = [$attempts, $next];
+                $claimValues = $waitForZero ? [$claimedAt, $attempts, $next] : [$attempts, $next];
                 if ($tracksTransport) {
                     $claimValues[] = $claimedAt + self::TRANSPORT_LEASE_SECONDS;
                 }
@@ -854,7 +929,7 @@ final class NotificationOutbox implements OutcomeNotificationSink
                 if ($tracksTransport) {
                     $claimValues[] = $claimedAt;
                 }
-                $this->conn->bind($claim, ($tracksTransport ? 'iii' : 'ii') . ($recordsAttempt ? 'iisi' : '')
+                $this->conn->bind($claim, ($waitForZero ? 'i' : '') . ($tracksTransport ? 'iii' : 'ii') . ($recordsAttempt ? 'iisi' : '')
                     . ($tracksTransport ? 'iiii' : 'iii'), $claimValues);
                 if ($this->conn->executeUpdate($claim) !== 1) {
                     continue;
@@ -867,7 +942,7 @@ final class NotificationOutbox implements OutcomeNotificationSink
                 $result = PostbackResult::of(($this->fetch)($url));
                 if ($result->isDelivered()) {
                     $sent = $this->recordAcknowledgement($id, $userId, $attempts, $tracksTransport, $recordsAttempt);
-                    if ($sent === 0 && $tracksTransport && $row['kind'] !== self::KIND_RETRACTION) {
+                    if ($sent === 0 && $tracksTransport) {
                         $this->recordLateAcknowledgement($row, $attempts, $recordsAttempt);
                     }
                     $out['sent'] += $sent;
@@ -987,31 +1062,26 @@ final class NotificationOutbox implements OutcomeNotificationSink
         }
         $this->conn->bind($advance, 'i', [$userId]);
         $this->conn->executeUpdate($advance);
-        $read = $this->conn->prepareWrite('SELECT last_sequence FROM 202_notification_ack_counters WHERE user_id = ?');
-        $this->conn->bind($read, 'i', [$userId]);
-        $sequence = $this->conn->fetchOne($read)['last_sequence'] ?? null;
+        // A restore may leave even a nonempty counter behind its receipts.
+        // The upsert holds this account's counter until we commit the stamp.
+        $read = $this->conn->prepareWrite(
+            'SELECT last_sequence, GREATEST(last_sequence, (
+                SELECT COALESCE(MAX(acknowledgement_sequence), 0) + 1
+                FROM 202_notification_pending WHERE user_id = ?
+             )) AS next_sequence FROM 202_notification_ack_counters WHERE user_id = ?'
+        );
+        $this->conn->bind($read, 'ii', [$userId, $userId]);
+        $counter = $this->conn->fetchOne($read);
+        $sequence = $counter['next_sequence'] ?? null;
         if ($sequence === null) {
             throw new \RuntimeException('The notification acknowledgement sequence could not be read');
         }
-        if ((string) $sequence === '1') {
-            // A worker may allocate the first value while a recreated counter
-            // table is still being seeded. The upsert holds this account's row.
-            $prior = $this->conn->prepareWrite(
-                'SELECT COALESCE(MAX(acknowledgement_sequence), 0) + 1 AS next_sequence
-                 FROM 202_notification_pending WHERE user_id = ?'
+        if ((string) $sequence !== (string) $counter['last_sequence']) {
+            $resume = $this->conn->prepareWrite(
+                'UPDATE 202_notification_ack_counters SET last_sequence = ? WHERE user_id = ?'
             );
-            $this->conn->bind($prior, 'i', [$userId]);
-            $sequence = $this->conn->fetchOne($prior)['next_sequence'] ?? null;
-            if ($sequence === null) {
-                throw new \RuntimeException('The prior notification acknowledgement sequence could not be read');
-            }
-            if ((string) $sequence !== '1') {
-                $resume = $this->conn->prepareWrite(
-                    'UPDATE 202_notification_ack_counters SET last_sequence = ? WHERE user_id = ?'
-                );
-                $this->conn->bind($resume, 'si', [(string) $sequence, $userId]);
-                $this->conn->executeUpdate($resume);
-            }
+            $this->conn->bind($resume, 'si', [(string) $sequence, $userId]);
+            $this->conn->executeUpdate($resume);
         }
         $this->conn->bind($stamp, 'sii', [(string) $sequence, $id, $userId]);
         $this->conn->executeUpdate($stamp);
@@ -1057,6 +1127,21 @@ final class NotificationOutbox implements OutcomeNotificationSink
             $this->conn->bind($receipt, 'ii' . ($recordsAttempt ? 'ssi' : '') . 'ii', [$now, $attempts, ...$evidenceValues, $id, $userId]);
             $this->conn->executeUpdate($receipt);
             $this->stampAcknowledgement($id, $userId);
+            if ($notifications[$id]['kind'] === self::KIND_RETRACTION) {
+                // A slow zero can arrive after revival, even after a second
+                // worker delivered the restoration on expiry of the lease.
+                if (!$deleted && $conversions[$convId]['replacement'] === null) {
+                    foreach ($notifications as $notification) {
+                        if ($notification['kind'] === self::KIND_CORRECTION && $notification['status'] === 'pending'
+                            && $notification['transport_lease_until'] === null) {
+                            return;
+                        }
+                    }
+                    $this->amend($userId, $convId, $pixel, $destination, self::KIND_CORRECTION,
+                        $convId, '0', 'the retraction reached its destination after revival', $now);
+                }
+                return;
+            }
             if (!$deleted) {
                 return;
             }
@@ -1122,7 +1207,7 @@ final class NotificationOutbox implements OutcomeNotificationSink
             $read = $this->conn->prepareWrite('SELECT attempt_evidence FROM 202_notification_pending WHERE notification_id = ?');
             $this->conn->bind($read, 'i', [$id]);
             $notifications[$id]['attempt_evidence'] = $this->conn->fetchOne($read)['attempt_evidence'] ?? null;
-            [$cancel, $retractions] = self::planRetirementOutcomes([$notifications]);
+            [$cancel, $retractions] = $this->planRetirementOutcomes([$notifications]);
             foreach ($cancel as $notificationId) {
                 if ($notifications[$notificationId]['kind'] === self::KIND_RETRACTION) {
                     $this->setStatus($notificationId, 'cancelled', 'a completed announcement attempt changed the required retraction');
