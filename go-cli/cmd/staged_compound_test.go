@@ -100,6 +100,8 @@ func TestSyncStillRunsWhenStagedModeIsOff(t *testing.T) {
 	// The guard must not block an ordinary sync: without staged mode this
 	// gets past the check and fails later, on configuration, not on staging.
 	api.SetStagedMode(false)
+	// Its own HOME: the sync takes ~/.p202/sync/from-to.lock and reads the config's profiles.
+	setTestHome(t, t.TempDir())
 
 	err := executeSync("all", "from", "to", syncOptions{})
 	if err != nil && strings.Contains(err.Error(), "cannot be staged") {
