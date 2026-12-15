@@ -14812,7 +14812,10 @@ paths:
         events and Prosper202's clicks, leads and income by ad group (each
         ad group read as one theme), with a verdict only when the data is
         90% sure. `goal_counts` shows the goal events Prosper202 sent for
-        the destination and the conversions OpenAI reports. When filtered
+        the destination and the conversions OpenAI reports. Both parts use
+        completed days in the synced reporting time zone. If there is no
+        single zone, the response flags the different periods and omits
+        cost per goal, verdicts and gap warnings. When filtered
         to an OpenAI campaign, only OpenAI's count is narrowed and the
         answer gives no delivery-gap warning. `attribution` shows last-click
         beside multi-touch for ChatGPT traffic sources. When the strategy is off, every part

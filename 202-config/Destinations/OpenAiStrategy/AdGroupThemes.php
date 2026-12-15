@@ -33,6 +33,7 @@ use Prosper202\Statistics\RatePrior;
  */
 final class AdGroupThemes
 {
+    public const string UNALIGNED = 'The synced goals have no single reporting time zone. Spend and sends cover rolling hours, but goals cover only complete days. Cost per goal, verdicts and delivery-gap warnings are unavailable.';
     public const string PLATFORM = 'openai_ads';
     public const int LIMIT = 50;
     public const float SURE = 0.9;
@@ -47,7 +48,7 @@ final class AdGroupThemes
      *        (GoalValue's), or null for figures without verdicts
      * @return array<string, mixed>
      */
-    public function read(int $userId, int $from, int $to, ?string $campaignRef, ?string $breakeven): array
+    public function read(int $userId, int $from, int $to, ?string $campaignRef, ?string $breakeven, bool $aligned = true): array
     {
         $currency = RowCurrency::knownOf($this->conn, $userId);
         $ads = $this->ledger($userId, $from, $to, $currency, $campaignRef);
@@ -85,14 +86,22 @@ final class AdGroupThemes
             $campaignCost[$ref] = self::pooled($c['goal'], $c['spend'], $accountCost);
         }
         $b = $breakeven === null ? null : (float) $breakeven;
-        $priors = $b !== null && $b > 0 ? self::priors($groups, $account, $b) : null;
+        $priors = $aligned && $b !== null && $b > 0 ? self::priors($groups, $account, $b) : null;
         $rows = [];
         foreach ($groups as $g) {
             $prior = $priors === null ? null : $priors[self::fold($g)];
-            $rows[] = $this->judged($g, $campaignCost[$g['campaign_ref']] ?? $accountCost, $b, $prior);
+            $row = $this->judged($g, $campaignCost[$g['campaign_ref']] ?? $accountCost, $b, $prior);
+            if (!$aligned) {
+                $row['cost_per_goal'] = $row['cost_per_goal_range'] = $row['pooled_cost_per_goal'] = null;
+            }
+            $rows[] = $row;
         }
         usort($rows, static fn (array $x, array $y): int => [$y['spend'], $x['ad_group_ref']] <=> [$x['spend'], $y['ad_group_ref']]);
         $shown = array_slice($rows, 0, self::LIMIT);
+        $notes = self::notes($rows, $groups, $b, $other, $currency);
+        if (!$aligned) {
+            $notes[] = self::UNALIGNED;
+        }
 
         return [
             'currency' => $currency,
@@ -103,7 +112,7 @@ final class AdGroupThemes
             'more' => count($rows) - count($shown),
             'totals' => $this->totals($groups, $account),
             'other_currency_rows' => $other,
-            'notes' => self::notes($rows, $groups, $b, $other, $currency),
+            'notes' => $notes,
         ];
     }
 
