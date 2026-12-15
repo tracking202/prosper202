@@ -15,7 +15,7 @@ if (PHP_SAPI !== 'cli') {
 $initialize = $argc === 2 && $account === 'initialize';
 if (!$initialize && (!ctype_digit($account) || !ctype_digit($delivery) || min((int) $account, (int) $delivery) < 1
     || !(($action === 'show' && $argc === 4) || (in_array($action, ['confirmed', 'unsent'], true) && $argc === 5)))) {
-    fwrite(STDERR, "Usage: php scripts/reconcile-ga4-refund.php initialize | ACCOUNT DELIVERY (show|confirmed RECEIPT|unsent RECEIPT)\n");
+    fwrite(STDERR, "Usage: php bin/reconcile-ga4-refund.php initialize | ACCOUNT DELIVERY (show|confirmed RECEIPT|unsent RECEIPT)\n");
     exit(2);
 }
 

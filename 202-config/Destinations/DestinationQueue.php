@@ -386,6 +386,7 @@ final class DestinationQueue
                     continue;
                 }
                 $tried++;
+                $uploaded = null;
                 $threw = is_string($destination);
                 $ga4Refund = $row['kind'] === self::KIND_CORRECTION && is_array($destination)
                     && $destination['adapter'] instanceof Ga4Destination;
@@ -409,7 +410,7 @@ final class DestinationQueue
                         $row['kind'] === self::KIND_CORRECTION => $this->deliverCorrection(
                             $destination, $after, (int) $row['conv_id'], $now, $reserve
                         ),
-                        default => $this->deliver($destination, (int) $row['conv_id'], $now),
+                        default => $this->deliver($destination, (int) $row['conv_id'], $now, $uploaded),
                     };
                     if ($journal !== null && $result->handedOff) {
                         $proof = $result->summary['ga4_refund'];
@@ -452,8 +453,12 @@ final class DestinationQueue
                 if ($status === 'pending' && $attempts >= NotificationOutbox::MAX_ATTEMPTS) {
                     $status = 'failed';
                 }
-                $finished = $this->finish($after, $status, $result?->status, $result?->reason ?? '', $result?->summary, $now,
-                    $ga4Refund ? $attempts : null, $result?->handedOff ?? false);
+                if ($status === 'sent' && $uploaded instanceof ConversionFacts && $result !== null) {
+                    $finished = $this->finishGoogleUpload($after, (int) $row['user_id'], (int) $row['destination_id'], $uploaded, $result, $now);
+                } else {
+                    $finished = $this->finish($after, $status, $result?->status, $result?->reason ?? '', $result?->summary, $now,
+                        $ga4Refund ? $attempts : null, $result?->handedOff ?? false);
+                }
                 if ($ga4Refund && !$finished) {
                     continue;
                 }
@@ -726,13 +731,13 @@ final class DestinationQueue
     /**
      * A page of a destination's log, newest first, each conversion with its
      * click; $limit + 1 rows when there are more. With a status, conversions
-     * only (a test is listed in the unfiltered log).
+     * and corrections only (a test is listed in the unfiltered log).
      *
      * @return list<array<string, mixed>>
      */
     public function log(int $userId, int $destinationId, ?string $status, int $limit, int $offset): array
     {
-        $select = 'SELECT q.delivery_id, q.conv_id, q.kind, q.status, q.attempts, q.last_status_code, q.last_error, q.created_at, cl.click_id
+        $select = 'SELECT q.user_id, q.delivery_id, q.conv_id, q.kind, q.status, q.attempts, q.last_status_code, q.last_error, q.created_at, cl.click_id
             FROM `' . TableRegistry::DESTINATION_DELIVERIES . '` q LEFT JOIN 202_conversion_logs cl ON cl.conv_id = q.conv_id AND cl.user_id = q.user_id
             WHERE q.user_id = ? AND q.destination_id = ?';
         if ($status === null) {
@@ -740,7 +745,7 @@ final class DestinationQueue
             $this->conn->bind($stmt, 'iiii', [$userId, $destinationId, $limit + 1, $offset]);
         } else {
             // In the order of user_destination_status, so a long log is not sorted to show a page.
-            $stmt = $this->conn->prepareRead($select . " AND q.kind = 'conversion' AND q.status = ? ORDER BY q.created_at DESC, q.delivery_id DESC LIMIT ? OFFSET ?");
+            $stmt = $this->conn->prepareRead($select . " AND q.kind IN ('conversion', 'correction') AND q.status = ? ORDER BY q.created_at DESC, q.delivery_id DESC LIMIT ? OFFSET ?");
             $this->conn->bind($stmt, 'iisii', [$userId, $destinationId, $status, $limit + 1, $offset]);
         }
 
@@ -754,7 +759,7 @@ final class DestinationQueue
      * @param array<string, mixed> $destination
      * @return array{0: string, 1: SendResult|null}
      */
-    private function deliver(array $destination, int $convId, int $now): array
+    private function deliver(array $destination, int $convId, int $now, ?ConversionFacts &$uploaded = null): array
     {
         $facts = $this->prepare($destination, $convId);
         if ($facts instanceof Correction) {
@@ -764,7 +769,37 @@ final class DestinationQueue
             return $facts;
         }
 
+        if ($destination['adapter'] instanceof GoogleAdsDestination) {
+            $uploaded = $facts;
+        }
         return $this->dispatch($destination, $facts, $now);
+    }
+
+    /**
+     * Transport has returned. Serialize publication of the receipt with ledger
+     * changes so a deletion either sees the upload or is caught by this check.
+     */
+    private function finishGoogleUpload(
+        int $deliveryId,
+        int $userId,
+        int $destinationId,
+        ConversionFacts $facts,
+        SendResult $result,
+        int $now
+    ): bool {
+        return (new MysqlConversionLedger($this->conn))->clickTransaction(
+            $facts->clickId,
+            $userId,
+            function (?array $click) use ($deliveryId, $userId, $destinationId, $facts, $result, $now): bool {
+                $saved = $this->finish($deliveryId, 'sent', $result->status, $result->reason, $result->summary, $now);
+                if ($saved && $click !== null && $facts->convId !== null && empty($result->summary['already_in_google_ads'])
+                    && !$this->saleMatches($userId, $facts->clickId, $facts->convId, $facts->value, $facts->currency)) {
+                    $this->queueCorrectionRow($userId, $destinationId, $facts->convId, true, $now);
+                }
+
+                return $saved;
+            }
+        );
     }
 
     /**
@@ -1012,7 +1047,9 @@ final class DestinationQueue
         $units = null;
         $currency = null;
         foreach ($this->conn->fetchAll($stmt) as $row) {
-            if (!$this->sameGoogleOrder($userId, $clickId, $sale, $row, $order['event_id'])) {
+            $owner = $this->sentGoogleOrder($destinationId, $userId, $clickId, ['sale_id' => (int) $row['conv_id']] + $row);
+            if (($owner['conv_id'] ?? null) !== $order['conv_id']
+                && !$this->sameGoogleOrder($userId, $clickId, $sale, $row, $order['event_id'])) {
                 continue;
             }
             $refusal = self::unnamedClickReason($row['match_method']);
@@ -1021,7 +1058,6 @@ final class DestinationQueue
             }
             // A shared replacement can revise only one original upload. Use
             // the same original chosen for the replacement's own delivery.
-            $owner = $this->sentGoogleOrder($destinationId, $userId, $clickId, ['sale_id' => (int) $row['conv_id']] + $row);
             if ($owner === null || $order['correction_target'] !== $owner['correction_target']) {
                 return [null, RowCurrency::UNKNOWN, self::UNVERIFIED_CORRECTION_TARGET];
             }
@@ -1509,6 +1545,14 @@ final class DestinationQueue
             }
         }
         $earlier = $this->sentUnderEventId($destinationId, $userId, $clickId, $convId, $eventId);
+        // REPLACE can derive an older provider's order ID. A different
+        // provider with a distinct receipt needs its own upload and key.
+        if ($style === CorrectingDestination::RESTATE && $earlier !== null
+            && $ownTransactionId !== null && trim($ownTransactionId) !== '' && trim($ownTransactionId) !== $eventId
+            && self::differentPaymentProviders($this->googleOrderSale($userId, $clickId, $earlier['conv_id']), $conv)) {
+            $eventId = DestinationEventId::from($ownTransactionId, $convId);
+            $earlier = $this->sentUnderEventId($destinationId, $userId, $clickId, $convId, $eventId);
+        }
         if ($earlier !== null) {
             return ['withheld', new SendResult(false, false, null, 'withheld: conversion ' . $earlier['conv_id'] . ' of the same click was already sent to '
                 . self::platformOf($adapter) . ' under event id ' . $eventId . '; a second event under that id would be counted again once its duplicate window has passed')];
@@ -1658,6 +1702,16 @@ final class DestinationQueue
         return ['conv_id' => (int) $row['conv_id'], 'source' => (string) $row['source'], 'superseded_by' => $row['superseded_by']];
     }
 
+    /** @param array<string, mixed> $left
+     *  @param array<string, mixed> $right */
+    private static function differentPaymentProviders(array $left, array $right): bool
+    {
+        $a = ConversionSource::tryFrom((string) $left['source']);
+        $b = ConversionSource::tryFrom((string) $right['source']);
+
+        return $a !== $b && $a?->isPaymentProvider() && $b?->isPaymentProvider();
+    }
+
     /**
      * Local revisions of an uploaded order can still belong to it after its
      * derived ID changes. Another named payment provider is a separate
@@ -1668,19 +1722,31 @@ final class DestinationQueue
      */
     private function sameGoogleOrder(int $userId, int $clickId, array $sale, array $candidate, string $eventId): bool
     {
-        $saleSource = ConversionSource::tryFrom((string) $sale['source']);
-        $candidateSource = ConversionSource::tryFrom((string) $candidate['source']);
-        if ($saleSource !== $candidateSource && $saleSource?->isPaymentProvider() && $candidateSource?->isPaymentProvider()) {
+        if (self::differentPaymentProviders($sale, $candidate)) {
             return false;
         }
         $saleId = (int) $sale['conv_id'];
         $candidateId = (int) $candidate['conv_id'];
-        $saleWinner = (int) ($sale['superseded_by'] ?? $saleId);
-        $candidateWinner = (int) ($candidate['superseded_by'] ?? $candidateId);
-
-        return $saleId === $candidateId || $saleWinner === $candidateWinner
+        return $saleId === $candidateId
+            || $this->replacementWinner($userId, $clickId, $sale) === $this->replacementWinner($userId, $clickId, $candidate)
             || DestinationEventId::of($this->conn, $userId, $clickId, $candidateId,
                 isset($candidate['transaction_id']) ? (string) $candidate['transaction_id'] : null) === $eventId;
+    }
+
+    /** An import followed by a campaign replacement can leave two successive links. */
+    private function replacementWinner(int $userId, int $clickId, array $row): int
+    {
+        $seen = [];
+        while ($row['superseded_by'] !== null) {
+            $id = (int) $row['superseded_by'];
+            if (isset($seen[$id])) {
+                throw new DestinationSaleChanged();
+            }
+            $seen[$id] = true;
+            $row = $this->googleOrderSale($userId, $clickId, $id);
+        }
+
+        return (int) $row['conv_id'];
     }
 
     /**
@@ -1699,17 +1765,32 @@ final class DestinationQueue
         $this->conn->bind($stmt, 'iiiii', [$destinationId, $clickId, $userId, $exclude, $saleId]);
         $candidate = ['conv_id' => $saleId] + $changed;
         $unverifiedAdjustment = null;
-        foreach ($this->conn->fetchAll($stmt) as $row) {
+        $uploads = $this->conn->fetchAll($stmt);
+        // Removing an older sale can clear the ledger's replacement link.
+        // A completed adjustment still names the original order. Accept its
+        // link only with the corresponding upload to the same target.
+        $receipts = [];
+        foreach ($uploads as $row) {
+            $proof = json_decode((string) $row['summary'], true);
+            if (($proof['adjustment_type'] ?? null) === 'RESTATEMENT' && isset($proof['order_id'], $proof['correction_target'], $proof['currency'])
+                && $this->sameGoogleOrder($userId, $clickId, $row, $candidate, (string) $proof['order_id'])) {
+                $receipts[] = [$proof['order_id'], $proof['correction_target'], $proof['currency']];
+            }
+        }
+        foreach ($uploads as $row) {
             $summary = json_decode((string) $row['summary'], true);
             $orderId = $summary['order_id'] ?? null;
             $recordedId = is_string($orderId) && $orderId !== '';
             $comparedId = $recordedId ? $orderId
                 : DestinationEventId::of($this->conn, $userId, $clickId, (int) $row['conv_id'],
                     isset($row['transaction_id']) ? (string) $row['transaction_id'] : null);
-            if (!$this->sameGoogleOrder($userId, $clickId, $row, $candidate, $comparedId)) {
-                continue;
-            }
             $target = $summary['correction_target'] ?? null;
+            if (!$this->sameGoogleOrder($userId, $clickId, $row, $candidate, $comparedId)) {
+                if (self::differentPaymentProviders($row, $candidate)
+                    || !in_array([$orderId, $target, $summary['currency'] ?? null], $receipts, true)) {
+                    continue;
+                }
+            }
             $isAdjustment = isset($summary['adjustment_type']);
             $sent = [
                 'conv_id' => (int) $row['conv_id'],

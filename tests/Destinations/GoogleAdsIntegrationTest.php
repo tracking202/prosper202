@@ -43,6 +43,7 @@ final class GoogleAdsIntegrationTest extends TestCase
     /** @var list<array{status: int, body: string}> the upload endpoint's answers, in order (then 200) */
     private array $answers = [];
     private ?\Closure $beforeOAuth = null;
+    private ?\Closure $duringUpload = null;
 
     protected function setUp(): void
     {
@@ -75,6 +76,11 @@ final class GoogleAdsIntegrationTest extends TestCase
                 $before = $this->beforeOAuth;
                 $this->beforeOAuth = null;
                 $before();
+            }
+            if (!$oauth && $this->duringUpload !== null) {
+                $during = $this->duringUpload;
+                $this->duringUpload = null;
+                $during();
             }
             $answer = $oauth ? null : array_shift($this->answers);
 
@@ -788,6 +794,102 @@ final class GoogleAdsIntegrationTest extends TestCase
         self::assertSame($adjustable ? ['ORDER-A' => 40, 'ORDER-B' => 0] : ['ORDER-A' => 10, 'ORDER-B' => 20], $balances);
         self::assertCount($adjustable ? 2 : 0, $adjustments);
         $this->worker()->sendDue(20, 30, $sendAt + 3600);
+        self::assertSame([], $this->adjustments());
+    }
+
+    /** @return array{int, int, int, MysqlConversionRepository} */
+    private function uploadedReplacementFixture(): array
+    {
+        $now = time();
+        $this->campaign(32, null, 'replace');
+        $id = $this->destination();
+        $this->store()->authorise(1, $id, self::REFRESH, $now);
+        $this->click(161, 32, time: $now - 7 * 3600);
+        self::fixture("INSERT INTO 202_google SET click_id=161, gclid='Cj0KCQ-test', utm_source_id=0, utm_medium_id=0, utm_campaign_id=0, utm_content_id=0");
+        $original = $this->record(161, 'ORIGINAL', 'shopify');
+        $at = time() + 2;
+        self::assertSame(1, $this->worker()->sendDue(10, 15, $at)['sent']);
+        self::assertSame('ORIGINAL', $this->uploads()[0]['orderId']);
+        $this->requests = [];
+        return [$id, $original, $at + GoogleAdsDestination::ADJUSTMENT_HOLD + 60, new MysqlConversionRepository(new Connection(self::$db))];
+    }
+
+    private function assertUpdatedOrder(int $id, int $at, int $expected): void
+    {
+        self::fixture("UPDATE 202_destination_deliveries SET created_at=$at-1 WHERE destination_id=$id AND status='pending'");
+        $this->worker()->sendDue(10, 15, $at);
+        self::assertSame([], $this->uploads());
+        $changes = $this->adjustments();
+        self::assertCount(1, $changes, json_encode(self::corrections($id), JSON_THROW_ON_ERROR));
+        self::assertSame('ORIGINAL', $changes[0]['orderId']);
+        self::assertSame('RESTATEMENT', $changes[0]['adjustmentType']);
+        self::assertSame($expected, $changes[0]['restatementValue']['adjustedValue']);
+    }
+
+    public function testGoogleLateReplacementAfterRevenueImportUsesOriginalOrder(): void
+    {
+        [$id, , $at, $repo] = $this->uploadedReplacementFixture();
+        $csv = fopen('php://memory', 'r+');
+        self::assertIsResource($csv);
+        try {
+            fwrite($csv, "subid,amount\n161,40\n");
+            rewind($csv);
+            $report = (new RevenueUploadImporter(new Connection(self::$db), $repo))->import(1, 'revenue.csv', $csv, 0, 1);
+        } finally {
+            fclose($csv);
+        }
+        self::assertSame(1, $report['recorded']);
+        $this->assertUpdatedOrder($id, $at, 40);
+        $repo->record(1, ['click_id' => 161, 'transaction_id' => 'LATEST', 'source' => 'shopify', 'payout' => '65'], MatchMethod::CLICK_ID);
+        $this->assertUpdatedOrder($id, $at + 120, 65);
+    }
+
+    public function testGoogleAdjustedSaleKeepsOrderAfterTheOriginalIsDeleted(): void
+    {
+        [$id, $original, $at, $repo] = $this->uploadedReplacementFixture();
+        $repo->record(1, ['click_id' => 161, 'transaction_id' => 'NEW', 'source' => 'shopify', 'payout' => '40'], MatchMethod::CLICK_ID);
+        $this->assertUpdatedOrder($id, $at, 40);
+        $repo->softDelete($original, 1);
+        self::fixture("UPDATE 202_destination_deliveries SET created_at=" . ($at + 1) . " WHERE destination_id=$id AND status='pending'");
+        $this->worker()->sendDue(10, 15, $at + 60);
+        foreach ($this->adjustments() as $adjustment) {
+            self::assertSame(40, $adjustment['restatementValue']['adjustedValue'] ?? null);
+        }
+        $this->refund(161, 'NEW', '-5');
+        $this->assertUpdatedOrder($id, $at + 120, 35);
+    }
+
+    public function testGoogleNewProviderReplacesUnderItsOwnReceipt(): void
+    {
+        [$id, , $at, $repo] = $this->uploadedReplacementFixture();
+        $repo->record(1, ['click_id' => 161, 'transaction_id' => 'SECOND-PROVIDER', 'source' => 'zaxaa', 'payout' => '40'], MatchMethod::CLICK_ID);
+        self::fixture("UPDATE 202_destination_deliveries SET created_at=$at-1 WHERE destination_id=$id AND status='pending'");
+        $this->worker()->sendDue(10, 15, $at);
+        self::assertSame(['SECOND-PROVIDER' => 40], array_column($this->uploads(), 'conversionValue', 'orderId'));
+        self::assertSame(['ORIGINAL' => 'RETRACTION'], array_column($this->adjustments(), 'adjustmentType', 'orderId'));
+    }
+
+    public function testGoogleDeletionDuringUploadSchedulesOneRetraction(): void
+    {
+        $this->duringUpload = static function (): void {
+            $other = new \mysqli((string) getenv('P202_TEST_DB_HOST'), (string) (getenv('P202_TEST_DB_USER') ?: 'root'),
+                (string) (getenv('P202_TEST_DB_PASS') ?: ''), (string) (getenv('P202_TEST_DB_NAME') ?: 'prosper202'),
+                (int) (getenv('P202_TEST_DB_PORT') ?: 3306));
+            try {
+                $sale = (int) $other->query('SELECT conv_id FROM 202_conversion_logs WHERE click_id=161 AND user_id=1')->fetch_row()[0];
+                (new MysqlConversionRepository(new Connection($other)))->softDelete($sale, 1);
+            } finally {
+                $other->close();
+            }
+        };
+        [, , $at] = $this->uploadedReplacementFixture();
+        self::assertNull($this->duringUpload);
+        $this->worker()->sendDue(10, 15, $at);
+        $changes = $this->adjustments();
+        self::assertCount(1, $changes);
+        self::assertSame('RETRACTION', $changes[0]['adjustmentType']);
+        self::assertSame('ORIGINAL', $changes[0]['orderId']);
+        $this->worker()->sendDue(10, 15, $at + 3600);
         self::assertSame([], $this->adjustments());
     }
 

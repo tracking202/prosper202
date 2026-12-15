@@ -139,6 +139,12 @@ retracted counts as done for a retraction and fails a restatement (Google
 restates no retracted order), a newer restatement already there counts as
 done, and `CONVERSION_EXPIRED` fails.
 
+If a sale changes while Google is accepting its upload, Prosper202 checks
+the ledger again when it saves the receipt and queues the correction then.
+A replacement keeps the original order through an import or the deletion
+of an earlier sale when the adjustment receipt verifies that link. A new
+payment provider with a separate receipt uses its own order ID.
+
 GA4 refunds use the transaction ID of the exact `purchase` event Prosper202
 sent. Custom events such as `generate_lead` do not qualify for a refund.
 The original currency and client ID must still match. Older deliveries
@@ -162,7 +168,7 @@ manual correction. GA4 can count multiple refunds with the same transaction ID.
 Before enabling automatic GA4 refunds, configure the same absolute
 `P202_SERVER_STATE_DIR` on every worker and create a private `ga4-refunds`
 subdirectory there. On the first installation only, run
-`php scripts/reconcile-ga4-refund.php initialize` to bind the empty directory
+`php bin/reconcile-ga4-refund.php initialize` to bind the empty directory
 to this installation. Leave the marker with the receipts. Workers refuse a
 missing or different marker, including an empty mount point after a restore.
 Use persistent storage outside the web root that supports
@@ -181,15 +187,15 @@ them as long as the purchase or any backup could be replayed.
 
 To reconcile a specific unconfirmed delivery, stop all delivery workers first.
 Use its account and delivery IDs from the destination log. On the server run
-`php scripts/reconcile-ga4-refund.php ACCOUNT DELIVERY show`. Check this
+`php bin/reconcile-ga4-refund.php ACCOUNT DELIVERY show`. Check this
 specific reversal against the original GA4 stream, including other partial
 refunds on the same transaction. If delivery is uncertain, leave it held.
 The command reads the latest attempt from shared storage, even when the
 restored database references an older failure. Use the current receipt only
 after verifying the outcome. A stale receipt cannot release a later attempt.
 
-- For a confirmed delivery run `php scripts/reconcile-ga4-refund.php ACCOUNT DELIVERY confirmed RECEIPT`.
-- For a proven unsent refund run `php scripts/reconcile-ga4-refund.php ACCOUNT DELIVERY unsent RECEIPT`.
+- For a confirmed delivery run `php bin/reconcile-ga4-refund.php ACCOUNT DELIVERY confirmed RECEIPT`.
+- For a proven unsent refund run `php bin/reconcile-ga4-refund.php ACCOUNT DELIVERY unsent RECEIPT`.
 
 Resume the workers. A released refund goes through normal consent, purchase,
 currency, identifier and amount checks again before dispatch.

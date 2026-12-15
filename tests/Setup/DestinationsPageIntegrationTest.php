@@ -824,6 +824,11 @@ final class DestinationsPageIntegrationTest extends TestCase
         self::assertStringNotContainsString('name="delivery_id" value="' . $failed . '"', $html);
         self::assertStringNotContainsString('name="delivery_id" value="' . $restored . '"', $html);
         self::assertStringContainsString('name="delivery_id" value="' . $retryable . '"', $html);
+        $failedLog = self::page(['log' => (string) $this->ga4, 'status' => 'failed']);
+        self::assertStringContainsString('php bin/reconcile-ga4-refund.php ' . self::USER . ' ' . $failed . ' show', $failedLog);
+        self::assertStringNotContainsString('name="delivery_id" value="' . $failed . '"', $failedLog);
+        self::assertStringNotContainsString('Restored delivery.', $failedLog);
+        self::assertStringContainsString('name="delivery_id" value="' . $retryable . '"', $failedLog);
     }
 
     public function testEarlierConversionsAreQueuedFromThePage(): void

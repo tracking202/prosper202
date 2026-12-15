@@ -771,6 +771,7 @@ function p202_destination_log(array $d, array $rows, ?string $status, int $page,
                             <td>
                                 <?php if ($unconfirmedRefund) { ?>
                                 <span class="text-body-secondary">Check the original GA4 stream before making a manual correction.</span>
+                                <code>php bin/reconcile-ga4-refund.php <?php echo (int) $row['user_id']; ?> <?php echo (int) $row['delivery_id']; ?> show</code>
                                 <?php } elseif (in_array($row['kind'], DestinationQueue::SENT_KINDS, true) && in_array($row['status'], DestinationQueue::RESENDABLE, true)) { ?>
                                 <form method="post" action="<?php echo $link($status, $page); ?>">
                                     <?php echo p202_setup_token_field($token); ?>
