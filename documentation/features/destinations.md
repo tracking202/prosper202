@@ -154,6 +154,37 @@ handoff can still retry. Check the original GA4 stream before making a
 manual correction. GA4 can count multiple refunds with the same transaction ID.
 [Google Analytics refund deduplication](https://support.google.com/analytics/answer/16391665)
 
+### GA4 refunds after a database restore
+
+Before enabling automatic GA4 refunds, configure the same absolute
+`P202_SERVER_STATE_DIR` on every worker and create a private `ga4-refunds`
+subdirectory there. Use persistent storage outside the web root that supports
+file locking and atomic renames. Keep it separate from the database backup
+and preserve it when moving a worker or restoring the database. Do not
+recreate an empty journal for a previously active installation. If the
+journal is unavailable, leave refunds withheld until it is recovered.
+Purchases and Google Ads adjustments do not require this directory.
+
+The worker records a handoff before sending. A restored queue entry for an
+already confirmed refund is marked sent without another request. An uncertain
+handoff appears as a failed, unconfirmed delivery in the destination log.
+Neither backfill nor Send again can repeat it. The records use hashed purchase
+and reversal references, amount, currency and a unique attempt token. Retain
+them as long as the purchase or any backup could be replayed.
+
+To reconcile a specific unconfirmed delivery, stop all delivery workers first.
+Use its account and delivery IDs from the destination log. On the server run
+`php scripts/reconcile-ga4-refund.php ACCOUNT DELIVERY show`. Check this
+specific reversal against the original GA4 stream, including other partial
+refunds on the same transaction. If delivery is uncertain, leave it held.
+Use the receipt returned by the command only after verifying the outcome.
+
+- For a confirmed delivery run `php scripts/reconcile-ga4-refund.php ACCOUNT DELIVERY confirmed RECEIPT`.
+- For a proven unsent refund run `php scripts/reconcile-ga4-refund.php ACCOUNT DELIVERY unsent RECEIPT`.
+
+Resume the workers. A released refund goes through normal consent, purchase,
+currency, identifier and amount checks again before dispatch.
+
 Not corrected: GA4 has no way to take back a purchase, so a sale deleted or
 replaced after it went, or a refund deleted after it went, stays as GA4
 counted it; and a conversion that replaces a sale already sent to GA4,

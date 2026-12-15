@@ -14,6 +14,7 @@ use Prosper202\Database\Connection;
 use Prosper202\Destinations\DestinationQueue;
 use Prosper202\Destinations\DestinationStore;
 use Prosper202\Destinations\Ga4Destination;
+use Prosper202\Destinations\Ga4RefundJournal;
 use Prosper202\Destinations\OpenAiAdsDestination;
 use Tests\Apps\Android\AndroidDatabase;
 
@@ -45,6 +46,8 @@ final class DestinationsIntegrationTest extends TestCase
     protected function setUp(): void
     {
         $this->databaseSetUp();
+        mkdir(getenv('P202_SERVER_STATE_DIR') . '/ga4-refunds', 0700, true);
+        \Prosper202\Database\InstallId::ensure(self::$db);
         foreach (['202_destinations', '202_destination_deliveries', '202_customers', '202_clicks_advance', '202_clicks_site', '202_site_urls', '202_ips', '202_ips_v6'] as $t) {
             self::$db->query('TRUNCATE TABLE ' . $t);
         }
@@ -2601,6 +2604,79 @@ final class DestinationsIntegrationTest extends TestCase
         self::assertCount(1, $this->bodies);
         self::assertSame(1, $this->worker()->sendDue(10, 5, $now + 2)['withheld']);
         self::assertStringContainsString('reported currency', self::deliveries($id)[1]['last_error']);
+        self::assertCount(1, $this->bodies);
+    }
+
+    /** @dataProvider restoredRefundOutcomes */
+    public function testWorkerFirstAfterRestoringThePendingRefund(int $response, bool $confirmSent): void
+    {
+        $id = $this->destination();
+        $this->click(100);
+        $this->record(100, 'RESTORED');
+        $now = time() + 5;
+        self::assertSame(1, $this->worker()->sendDue(10, 5, $now)['sent']);
+        $repo = new MysqlConversionRepository(new Connection(self::$db));
+        $refund = ['click_id' => 100, 'source' => 'api', 'transaction_id' => 'RESTORED',
+            'payout' => '-4.90', 'reversal' => true, 'reverses_partially' => true];
+        $repo->record(1, $refund + ['reversal_ref' => 'first'], MatchMethod::CLICK_ID);
+        $query = "SELECT delivery_id, summary FROM 202_destination_deliveries WHERE destination_id=$id AND kind='correction' ORDER BY delivery_id LIMIT 1";
+        $delivery = (int) self::$db->query($query)->fetch_assoc()['delivery_id'];
+        self::fixture('CREATE TEMPORARY TABLE before_send AS SELECT * FROM 202_destination_deliveries');
+        $this->answers[] = ['status' => $response];
+        $this->worker()->sendDue(10, 5, $now);
+        self::assertCount(2, $this->bodies);
+        self::fixture('DELETE FROM 202_destination_deliveries');
+        self::fixture('INSERT INTO 202_destination_deliveries SELECT * FROM before_send');
+        self::fixture('DROP TEMPORARY TABLE before_send');
+
+        $worker = $this->worker();
+        $worker->sendDue(10, 5, $now + 60);
+        self::assertCount($response === 400 ? 3 : 2, $this->bodies, 'only the known rejection is safe to retry');
+        self::assertSame($response === 0 ? 'failed' : 'sent', self::deliveries($id)[1]['status']);
+        self::assertSame(0, $worker->resend(1, $id, $delivery, 'failed', $now)['queued']);
+        self::assertSame(0, $worker->resend(1, $id, null, 'failed', $now)['queued']);
+        $worker->backfill(1, $id, 1, $now);
+        self::assertSame(0, $worker->sendDue(10, 5, $now + 120)['sent']);
+        if ($response === 0) {
+            $receipt = json_decode(self::$db->query($query)->fetch_assoc()['summary'], true)['ga4_refund']['receipt'];
+            $journal = new Ga4RefundJournal(new Connection(self::$db));
+            try {
+                $journal->reconcile(2, $delivery, $receipt, false);
+                self::fail('another account cannot release the hold');
+            } catch (\RuntimeException $e) {
+                self::assertStringContainsString('unconfirmed receipt', $e->getMessage());
+            }
+            $journal->reconcile(1, $delivery, $receipt, $confirmSent);
+            self::assertSame($confirmSent ? 0 : 1, $worker->sendDue(10, 5, $now + 180)['sent']);
+            self::assertSame(0, $worker->sendDue(10, 5, $now + 181)['sent']);
+        }
+        $repo->record(1, $refund + ['reversal_ref' => 'second'], MatchMethod::CLICK_ID);
+        self::assertSame(1, $this->worker()->sendDue(10, 5, $now + 240)['sent']);
+        self::assertCount($response === 400 || ($response === 0 && !$confirmSent) ? 4 : 3, $this->bodies);
+    }
+
+    public static function restoredRefundOutcomes(): iterable
+    {
+        yield 'receipt confirmed' => [204, true];
+        yield 'uncertain then confirmed' => [0, true];
+        yield 'uncertain then verified unsent' => [0, false];
+        yield 'definite rejection' => [400, false];
+    }
+
+    public function testMissingSharedJournalWithholdsOnlyTheGa4Refund(): void
+    {
+        $id = $this->destination();
+        $this->click(100);
+        $this->record(100, 'NO-JOURNAL');
+        $worker = $this->worker();
+        $now = time() + 5;
+        self::assertSame(1, $worker->sendDue(10, 5, $now)['sent']);
+        (new MysqlConversionRepository(new Connection(self::$db)))->record(1, [
+            'click_id' => 100, 'transaction_id' => 'NO-JOURNAL', 'reversal' => true, 'payout' => '-4.90', 'source' => 'api',
+        ], MatchMethod::CLICK_ID);
+        rmdir(getenv('P202_SERVER_STATE_DIR') . '/ga4-refunds');
+        self::assertSame(1, $worker->sendDue(10, 5, $now)['withheld']);
+        self::assertStringContainsString('journal', self::deliveries($id)[1]['last_error']);
         self::assertCount(1, $this->bodies);
     }
 

@@ -388,14 +388,40 @@ final class DestinationQueue
                 $threw = is_string($destination);
                 $ga4Refund = $row['kind'] === self::KIND_CORRECTION && is_array($destination)
                     && $destination['adapter'] instanceof Ga4Destination;
+                $journal = $ga4Refund ? new Ga4RefundJournal($this->conn) : null;
+                $reserve = $journal === null ? null : function (
+                    int $units,
+                    string $currency,
+                    string $target,
+                    string $eventId,
+                    string $key,
+                    array $counted
+                ) use ($journal, $row, $after, $attempts): void {
+                    $userId = (int) $row['user_id'];
+                    $journal->reserve($userId, $target, $eventId, $key, $units, $currency, $counted);
+                    $this->reserveGa4Refund($userId, $after, $attempts, $journal->summary($units, $currency));
+                };
                 try {
                     // A destination that cannot be read says why on each of its rows, which end failed after their tries.
                     [$status, $result] = match (true) {
                         is_string($destination) => ['pending', new SendResult(false, true, null, 'not sent: ' . $destination)],
-                        $row['kind'] === self::KIND_CORRECTION => $this->deliverCorrection($destination, $after, (int) $row['conv_id'], $now,
-                            $ga4Refund ? fn (int $units, string $currency) => $this->reserveGa4Refund((int) $row['user_id'], $after, $attempts, $units, $currency) : null),
+                        $row['kind'] === self::KIND_CORRECTION => $this->deliverCorrection(
+                            $destination, $after, (int) $row['conv_id'], $now, $reserve
+                        ),
                         default => $this->deliver($destination, (int) $row['conv_id'], $now),
                     };
+                    if ($journal !== null && $result->handedOff) {
+                        $proof = $result->summary['ga4_refund'];
+                        $summary = ['ga4_refund' => $journal->summary($proof['units'], $proof['currency'])] + $result->summary;
+                        if ($result->reason !== Ga4Destination::REFUND_HANDOFF) {
+                            $journal->finish($result->delivered);
+                        }
+                        $result = new SendResult($result->delivered, false, $result->status, $result->reason, $summary, handedOff: true);
+                    }
+                } catch (Ga4RefundRecorded $previous) {
+                    $status = $previous->sent ? 'sent' : 'failed';
+                    $result = new SendResult($previous->sent, false, null, $previous->sent ? '' : Ga4Destination::REFUND_HANDOFF,
+                        ['ga4_refund' => $previous->proof]);
                 } catch (\JsonException | DestinationInputException $e) {
                     // This row's data, not the run's: it fails alone (CLAUDE.md #24).
                     [$status, $result] = ['failed', new SendResult(false, false, null, 'not sent: ' . $e->getMessage())];
@@ -987,7 +1013,7 @@ final class DestinationQueue
      *
      * @param array<string, mixed> $consent
      * @param array{sale_id: int, sale_units: int, refund_units: int, client_source: string, client_fingerprint: string, customer_id: ?int}|null $ga4
-     * @param (\Closure(int, string): void)|null $reserveHandoff
+     * @param (\Closure(int, string, string, string, string, array): void)|null $reserveHandoff
      */
     private function assertCorrectionReady(
         int $userId,
@@ -1057,8 +1083,8 @@ final class DestinationQueue
                 if ($currentClient === null || !hash_equals($ga4['client_fingerprint'], $currentClient)) {
                     throw new DestinationSaleChanged();
                 }
-                $refundUnits = $this->ga4RefundBudget($destinationId, $userId, $convId, $currency, $ga4);
-                $reserveHandoff?->__invoke($refundUnits, $currency);
+                [$refundUnits, $key, $counted] = $this->ga4RefundBudget($destinationId, $userId, $convId, $currency, $ga4);
+                $reserveHandoff?->__invoke($refundUnits, $currency, $target, $eventId, $key, $counted);
             });
         });
     }
@@ -1097,10 +1123,11 @@ final class DestinationQueue
      * total even after a historical refund is deleted or replaced locally.
      *
      * @param array{sale_id: int, sale_units: int, refund_units: int, client_source: string, client_fingerprint: string, customer_id: ?int} $ga4
+     * @return array{int, string, array<string, array{units: int, currency: string}>}
      */
-    private function ga4RefundBudget(int $destinationId, int $userId, int $refundId, string $currency, array $ga4): int
+    private function ga4RefundBudget(int $destinationId, int $userId, int $refundId, string $currency, array $ga4): array
     {
-        $stmt = $this->conn->prepareWrite("SELECT r.conv_id, r.click_payout, r.currency, r.deleted, r.payable,
+        $stmt = $this->conn->prepareWrite("SELECT r.conv_id, r.dedupe_key, r.click_payout, r.currency, r.deleted, r.payable,
                 q.status, q.last_error, q.summary
             FROM 202_conversion_logs r LEFT JOIN 202_destination_deliveries q
                 ON q.conv_id = r.conv_id AND q.user_id = r.user_id AND q.destination_id = ? AND q.kind = 'correction'
@@ -1109,6 +1136,8 @@ final class DestinationQueue
         $remote = 0;
         $payable = 0;
         $thisRefund = null;
+        $key = '';
+        $counted = [];
         foreach ($this->conn->fetchAll($stmt) as $row) {
             $rowCurrency = RowCurrency::read($row['currency'] ?? null);
             $amount = -Amount::toUnits((string) $row['click_payout']);
@@ -1117,6 +1146,7 @@ final class DestinationQueue
                 if (!$live || $rowCurrency !== $currency || $amount !== $ga4['refund_units']) {
                     throw new DestinationSaleChanged();
                 }
+                $key = Ga4RefundJournal::key((string) $row['dedupe_key']);
                 $thisRefund = Ga4Destination::eventValueUnits(Amount::fromUnits($amount));
             }
             if ($live && $rowCurrency === $currency) {
@@ -1130,6 +1160,7 @@ final class DestinationQueue
                     throw new DestinationConsentWithdrawn('withheld: a previous GA4 refund requires reconciliation before another can be sent');
                 }
                 $remote += $deduction['units'];
+                $counted[Ga4RefundJournal::key((string) $row['dedupe_key'])] = ['units' => $deduction['units'], 'currency' => $currency];
             }
         }
 
@@ -1140,15 +1171,15 @@ final class DestinationQueue
             throw new DestinationConsentWithdrawn('withheld: this refund exceeds the remaining GA4 deduction after sent or unconfirmed refunds; reconcile the original purchase first');
         }
 
-        return $thisRefund;
+        return [$thisRefund, $key, $counted];
     }
 
     /** Put a potentially sent refund out of circulation before transport starts. */
-    private function reserveGa4Refund(int $userId, int $deliveryId, int $attempts, int $units, string $currency): void
+    private function reserveGa4Refund(int $userId, int $deliveryId, int $attempts, array $proof): void
     {
         $stmt = $this->conn->prepareWrite('UPDATE `' . TableRegistry::DESTINATION_DELIVERIES
             . "` SET status = 'failed', last_status_code = NULL, last_error = ?, summary = ? WHERE delivery_id = ? AND user_id = ? AND attempts = ? AND status = 'pending'");
-        $receipt = json_encode(['ga4_refund' => ['units' => $units, 'currency' => $currency]], JSON_THROW_ON_ERROR);
+        $receipt = json_encode(['ga4_refund' => $proof], JSON_THROW_ON_ERROR);
         $this->conn->bind($stmt, 'ssiii', [Ga4Destination::REFUND_HANDOFF, $receipt, $deliveryId, $userId, $attempts]);
         if ($this->conn->executeUpdate($stmt) !== 1) {
             throw new DestinationSaleChanged();
