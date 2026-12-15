@@ -2101,9 +2101,9 @@ final class DestinationsIntegrationTest extends TestCase
         $store = $this->capiStore();
         $fixed = $this->meta($store, '100000000031', ['refund_rate' => 0.1]);
         $learned = $this->meta($store, '100000000032');
-        self::fixture("INSERT INTO 202_learned_settings SET user_id=1, setting_key='refund_rate', subject_kind='account', subject_id=0, learner_version=1,
+        self::fixture("INSERT INTO 202_learned_settings SET user_id=1, setting_key='refund_rate', subject_kind='account', subject_id=0, learner_version=2,
             status='learned', value_json='{\"rate\":0.2}', default_json='{\"rate\":0}', fitted_at=" . time() . ', checked_at=' . time());
-        self::fixture("INSERT INTO 202_learned_settings SET user_id=2, setting_key='refund_rate', subject_kind='account', subject_id=0, learner_version=1,
+        self::fixture("INSERT INTO 202_learned_settings SET user_id=2, setting_key='refund_rate', subject_kind='account', subject_id=0, learner_version=2,
             status='learned', value_json='{\"rate\":0.5}', default_json='{\"rate\":0}', fitted_at=" . time() . ', checked_at=' . time());
         $queue = new DestinationQueue(new Connection(self::$db), $store, static fn (string $ip): bool => false);
         try {
