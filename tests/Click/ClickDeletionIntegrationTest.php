@@ -1064,6 +1064,77 @@ final class ClickDeletionIntegrationTest extends TestCase
         }
     }
 
+    public static function expiredLeaseResults(): iterable
+    {
+        yield 'timeout after zero with slow clock' => ['timeout', -1];
+        yield 'timeout after zero with fast clock' => ['timeout', 1];
+        yield 'timeout after success and zero' => ['retry', -1];
+        yield 'receipt arrives before overlapping zero' => ['overlap', -1];
+        yield 'receipt arrives before zero with fast clock' => ['overlap', 1];
+        yield 'accepted after zero' => ['success', -1];
+    }
+
+    /** @dataProvider expiredLeaseResults */
+    public function testLateResultUsesReceiptOrderAcrossWorkers(string $mode, int $skew): void
+    {
+        $clock = time() + 300;
+        $conn = new Connection(self::$db);
+        [$conv] = self::queuedGoal($conn, $clock);
+        self::enableCorrections($conn, $clock);
+        $other = new \mysqli((string) getenv('P202_TEST_DB_HOST'), (string) (getenv('P202_TEST_DB_USER') ?: 'root'),
+            (string) getenv('P202_TEST_DB_PASS'), (string) getenv('P202_TEST_DB_NAME'), (int) (getenv('P202_TEST_DB_PORT') ?: 3306));
+        $time = static function () use (&$clock): int {
+            return $clock;
+        };
+        $values = [];
+        $announcement = new NotificationOutbox($conn, $time, static function () use (&$values, $mode): PostbackResult|bool {
+            \Fiber::suspend();
+            $values[] = 5;
+
+            return in_array($mode, ['retry', 'timeout'], true) ? PostbackResult::failed('lost reply') : true;
+        });
+        $pause = $mode === 'overlap';
+        $worker = new NotificationOutbox(new Connection($other), $time, static function (string $url) use (&$values, &$pause): bool {
+            if ($pause) {
+                $pause = false;
+                \Fiber::suspend();
+            }
+            $values[] = str_contains($url, 'reached') ? 5 : 0;
+
+            return true;
+        });
+        try {
+            $first = new \Fiber(static fn () => $announcement->sendDue(1));
+            $first->start();
+            self::assertTrue($first->isSuspended());
+            $clock = self::n("SELECT GREATEST(next_attempt_at, transport_lease_until) FROM 202_notification_pending WHERE conv_id=$conv AND kind='reached'");
+            if ($mode === 'retry') {
+                self::assertSame(1, $worker->sendDue(1)['sent']);
+            }
+            self::assertSame(1, self::deletion()->delete(1, [100])['clicks_deleted']);
+            $zero = new \Fiber(static fn () => $worker->sendDue(1));
+            $zero->start();
+            self::assertSame($mode === 'overlap', $zero->isSuspended());
+            $clock += $skew;
+            $first->resume();
+            if ($zero->isSuspended()) {
+                $clock -= $skew;
+                $zero->resume();
+            }
+            $clock += 1000;
+            $worker->sendDue(10);
+            $expected = match ($mode) {
+                'overlap' => [5, 0],
+                'retry' => [5, 0, 5, 0],
+                default => [0, 5, 0],
+            };
+            self::assertSame($expected, $values);
+            self::assertSame(0, $worker->sendDue(10)['sent']);
+        } finally {
+            $other->close();
+        }
+    }
+
     public function testLateAcknowledgementReplacesOnlyItsOwnChainsQueuedRetraction(): void
     {
         self::click(100, 7);

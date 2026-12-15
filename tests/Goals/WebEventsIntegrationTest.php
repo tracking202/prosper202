@@ -518,6 +518,9 @@ final class WebEventsIntegrationTest extends TestCase
     {
         yield 'correction before deletion' => ['sent'];
         yield 'legacy correction before deletion' => ['legacy'];
+        yield 'upgrade with a queued correction' => ['upgrade'];
+        yield 'upgrade with a queued correction acknowledged after deletion' => ['upgrade-late'];
+        yield 'upgrade with a queued correction rejected after deletion' => ['upgrade-rejected'];
         yield 'correction accepted during deletion' => ['late'];
         yield 'correction rejected during deletion' => ['rejected'];
     }
@@ -554,7 +557,11 @@ final class WebEventsIntegrationTest extends TestCase
         try {
             $conn = new Connection($other);
             $deletion = new ClickDeletion($conn, new MysqlConversionRepository($conn), new ClickRetention($conn));
-            $during = in_array($mode, ['late', 'rejected'], true);
+            if (str_starts_with($mode, 'upgrade')) {
+                // The upgrade adds nullable receipt columns to the existing queue.
+                self::fixture('UPDATE 202_notification_pending SET attempt_evidence=NULL, acknowledgement_sequence=NULL');
+            }
+            $during = in_array($mode, ['late', 'rejected', 'upgrade-late', 'upgrade-rejected'], true);
             $worker = new NotificationOutbox($this->conn, fn (): int => $this->clock,
                 static function (string $url) use ($deletion, $during, $mode, $new): bool|PostbackResult {
                     self::assertSame("https://s2s.test/fix?k=correction&id=$new&tx=store-42", $url);
@@ -562,7 +569,7 @@ final class WebEventsIntegrationTest extends TestCase
                         self::assertSame(1, $deletion->delete(1, [100])['clicks_deleted']);
                     }
 
-                    return $mode === 'rejected' ? PostbackResult::failed('invalid', 422) : true;
+                    return str_ends_with($mode, 'rejected') ? PostbackResult::failed('invalid', 422) : true;
                 });
             $worker->sendDue(1);
             if (!$during) {
@@ -576,7 +583,7 @@ final class WebEventsIntegrationTest extends TestCase
             $this->fetched = [];
             $this->clock = max($this->clock, time()) + 3600;
             self::assertSame(1, $this->deliver()['sent'], json_encode($this->fetched));
-            $target = $mode === 'rejected' ? $old : $new;
+            $target = str_ends_with($mode, 'rejected') ? $old : $new;
             self::assertSame(["https://s2s.test/fix?k=retraction&id=$target&tx=store-42"], $this->fetched);
             self::assertSame(0, $this->deliver()['sent']);
         } finally {

@@ -52,7 +52,7 @@ final class NotificationAttemptEvidence
      * A rejected attempt adds no possible delivery and leaves older evidence intact.
      *
      * @param array<string, mixed> $row
-     * @return array{possible: bool, at: ?int, ordered: bool, sequence: ?int}
+     * @return array{possible: bool, at: ?int, ordered: bool, sequence: ?int, after_sequence?: int}
      */
     public static function announcement(array $row): array
     {
@@ -76,6 +76,7 @@ final class NotificationAttemptEvidence
         $unknown = $legacyThrough > 0 && ($sentAt === null || $sequence === null || $attempts <= $legacyThrough);
         $possible = $sentAt !== null || $unknown;
         $at = $sentAt;
+        $after = null;
         $unconfirmedAt = $unknown && isset($evidence['legacy_at']) ? (int) $evidence['legacy_at'] : null;
         for ($attempt = max(1, $legacyThrough + 1); $attempt <= $attempts; $attempt++) {
             [$state, $time] = $evidence[$attempt] ?? [null, null];
@@ -85,6 +86,8 @@ final class NotificationAttemptEvidence
             $possible = true;
             if ($state !== self::UNCERTAIN) {
                 $unknown = true;
+            } elseif (isset($evidence[$attempt][2])) {
+                $after = max($after ?? 0, (int) $evidence[$attempt][2]);
             }
             $unconfirmedAt = max($unconfirmedAt, $time ?? ($attempt === $attempts ? self::legacyClaimTime($row) : null));
         }
@@ -93,6 +96,11 @@ final class NotificationAttemptEvidence
             $sequence = null;
         }
 
-        return ['possible' => $possible, 'at' => $at, 'ordered' => !$unknown, 'sequence' => $sequence];
+        $delivery = ['possible' => $possible, 'at' => $at, 'ordered' => !$unknown, 'sequence' => $sequence];
+        if ($after !== null) {
+            $delivery['after_sequence'] = $after;
+        }
+
+        return $delivery;
     }
 }
