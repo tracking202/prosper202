@@ -679,6 +679,8 @@ final class OpenAiStrategyIntegrationTest extends TestCase
         try {
             $this->queue($store)->sendDue(1, 5, $now);
             self::fail('the fixture must interrupt the finish after a successful request');
+        } catch (\PHPUnit\Framework\AssertionFailedError $e) {
+            throw $e;
         } catch (\Exception $e) {
             self::assertStringContainsString('interrupted finish', $e->getMessage());
         } finally {
@@ -1284,6 +1286,35 @@ final class OpenAiStrategyIntegrationTest extends TestCase
         $old = $read->read(1, $dest, ['target'], null, null, 30, time() + 100 * 86400)['target'][0];
         self::assertSame(['sale', 0, 30, null, null],
             [$old['kind'], $old['events'], $old['needed'], $old['breakeven'], $old['suggested']]);
+    }
+
+    /** @dataProvider followOnScopes */
+    public function testDestinationMarginPricesItsOwnFollowOnSales(array $scope, ?string $breakeven): void
+    {
+        $store = $this->store();
+        $this->campaign(32, null, 'replace');
+        $dest = $this->destination($store, ['enabled' => true, 'hold_days' => 0, 'margin_pct' => 25],
+            $scope + ['event_types' => [31 => 'lead_created']]);
+        $now = time();
+        for ($i = 0; $i < 30; $i++) {
+            $customer = 200 + $i;
+            self::fixture("INSERT INTO 202_customers SET customer_id=$customer, user_id=1, primary_ref='c-$customer',
+                first_seen_time=1, last_activity_time=1, created_at=1, updated_at=1");
+            $lead = $this->sale(300 + $i, 'LEAD-' . $i, '0', $customer);
+            $order = $this->sale(400 + $i, 'ORDER-' . $i, '100', $customer, 32);
+            self::fixture('UPDATE 202_conversion_logs SET conv_time=' . ($now - 95 * 86400) . " WHERE conv_id=$lead");
+            self::fixture('UPDATE 202_conversion_logs SET conv_time=' . ($now - 85 * 86400) . " WHERE conv_id=$order");
+        }
+        $read = new StrategyRead(new Connection(self::$db), $store, $this->queue($store));
+        $targets = array_column($read->read(1, $dest, ['target'], null, null, 30, $now)['target'], null, 'event_type');
+        self::assertSame(['step', $breakeven], [$targets['lead_created']['kind'], $targets['lead_created']['breakeven']]);
+    }
+
+    /** @return iterable<string, array{0: array<string, mixed>, 1: ?string}> */
+    public static function followOnScopes(): iterable
+    {
+        yield 'a later sale the destination sends' => [[], '25.00'];
+        yield 'a later sale of a campaign it does not send' => [['campaign_ids' => [31]], null];
     }
 
     public function testMissingPageIsNotAReportedGoalOrTargetSample(): void

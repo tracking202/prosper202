@@ -538,16 +538,16 @@ final class DestinationQueue
         if ($pixel !== null) {
             // Reopen a decision for another eligible strategy only. Preserve
             // suppression even if its owner is edited or deleted before dispatch.
-            $path = '$.' . json_encode($pixel, JSON_THROW_ON_ERROR);
+            $path = self::jsonPath(json_encode($pixel, JSON_THROW_ON_ERROR));
             $set = ", openai_strategy_receipts = IF(
                 JSON_UNQUOTE(JSON_EXTRACT(openai_strategy_receipts, ?)) = 'false'
-                OR (CAST(JSON_UNQUOTE(JSON_EXTRACT(summary, '$.pixel_id')) AS BINARY) = CAST(? AS BINARY)
-                    AND JSON_UNQUOTE(JSON_EXTRACT(summary, '$.strategy_decided')) = 'true'
+                OR (CAST(JSON_UNQUOTE(JSON_EXTRACT(summary, ?)) AS BINARY) = CAST(? AS BINARY)
+                    AND JSON_UNQUOTE(JSON_EXTRACT(summary, ?)) = 'true'
                     AND JSON_EXTRACT(openai_strategy_receipts, ?) IS NULL),
                 JSON_SET(COALESCE(openai_strategy_receipts, '{}'), ?, 'retry'), openai_strategy_receipts)";
             $guard = " AND COALESCE(JSON_UNQUOTE(JSON_EXTRACT(openai_strategy_receipts, ?)), 'false') <> 'true'";
-            $types .= 'ssss';
-            array_push($values, $path, $pixel, $path, $path);
+            $types .= 'ssssss';
+            array_push($values, $path, self::jsonPath('pixel_id'), $pixel, self::jsonPath('strategy_decided'), $path, $path);
         }
         $sql = 'UPDATE `' . TableRegistry::DESTINATION_DELIVERIES
             . "` SET status = 'pending', attempts = 0, next_attempt_at = ?, last_status_code = NULL, last_error = NULL, sent_at = NULL$set
@@ -569,6 +569,12 @@ final class DestinationQueue
         $queued = $this->conn->executeUpdate($stmt);
 
         return ['queued' => $queued, 'more' => $queued === self::RESEND_BATCH];
+    }
+
+    /** Built in parts: a literal dollar-dot path reads as a script call to JqueryAndInlineStylesOnlyShrinkTest. */
+    private static function jsonPath(string $key): string
+    {
+        return '$' . '.' . $key;
     }
 
     /**

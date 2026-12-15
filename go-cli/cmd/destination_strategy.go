@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"encoding/json"
+	"fmt"
 	"math"
 	"regexp"
 	"strconv"
@@ -241,8 +242,8 @@ func init() {
 	f.Bool("on", false, "Switch the strategy on")
 	f.Bool("off", false, "Switch it off, keeping its rules")
 	f.Bool("remove", false, "Take the strategy and its rules off")
-	f.Int("hold-days", 3, "Days to wait before deciding about a sale (0-6)")
-	f.Int("max-refund-pct", 50, "A sale refunded past this share during the wait does not count (1-100)")
+	f.Var(newDecimalInt(3), "hold-days", "Days to wait before deciding about a sale (0-6)")
+	f.Var(newDecimalInt(50), "max-refund-pct", "A sale refunded past this share during the wait does not count (1-100)")
 	f.Bool("new-customers-only", true, "Count only a customer's first sale (--new-customers-only=false for every sale)")
 	f.String("min-value", "", "The least a sale's value can be to count, or none")
 	f.String("min-profit", "", "The least a sale's profit can be to count, or none")
@@ -254,3 +255,22 @@ func init() {
 	enumFlag(destinationSetStrategyCmd, "value", strategyValues)
 	destinationCmd.AddCommand(destinationStrategyCmd, destinationSetStrategyCmd)
 }
+
+// decimalInt is an int flag read in base 10 only: pflag's Int reads 050 as octal 40.
+type decimalInt int
+
+func newDecimalInt(v int) *decimalInt { d := decimalInt(v); return &d }
+
+func (d *decimalInt) String() string { return strconv.Itoa(int(*d)) }
+
+func (d *decimalInt) Set(s string) error {
+	n, err := strconv.ParseInt(s, 10, 64)
+	if err != nil {
+		return fmt.Errorf("%q is not a whole number", s)
+	}
+	*d = decimalInt(n)
+	return nil
+}
+
+// Type is "int" so GetInt reads it and help and the MCP schema show an integer.
+func (d *decimalInt) Type() string { return "int" }
