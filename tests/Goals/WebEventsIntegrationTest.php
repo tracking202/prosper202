@@ -591,6 +591,108 @@ final class WebEventsIntegrationTest extends TestCase
         }
     }
 
+    public static function threeGoalVersions(): iterable
+    {
+        yield 'middle rejected' => [false, false, false, false];
+        yield 'middle rejected and last accepted during delete' => [false, true, false, false];
+        yield 'upgraded pending middle' => [true, false, false, false];
+        yield 'upgraded pending middle and last accepted during delete' => [true, true, false, false];
+        yield 'accepted middle' => [false, false, true, false];
+        yield 'old zeros waiting' => [false, false, false, true];
+        yield 'legacy receipts and old zeros waiting' => [true, false, false, true];
+    }
+
+    /** @dataProvider threeGoalVersions */
+    public function testOnlyFinalAcknowledgedVersionIsRetracted(bool $upgrade, bool $late, bool $accept, bool $waiting): void
+    {
+        $this->campaign(7, 'accumulate');
+        $this->click(100, 7);
+        $this->pixels();
+        $any = ['name' => 'Buy', 'trigger' => ['event' => 'buy'], 'value' => ['type' => 'fixed', 'amount' => 5]];
+        $big = $any;
+        $big['trigger']['where'] = [['prop' => 'amount', 'op' => 'gte', 'value' => 100]];
+        $goal = $this->goal(7, $any);
+        $engine = $this->engineWith($this->notifier());
+        $this->send($engine, 100, [$this->event('p1', 'buy', self::T, ['amount' => 10], null, false, 'store-42')]);
+        self::assertSame(1, $this->deliver()['sent']);
+        $pixel = (int) self::$db->query("SELECT pixel_id FROM 202_ppc_account_pixels WHERE pixel_type_id=4")->fetch_row()[0];
+        $enable = function () use ($pixel): void {
+            (new CorrectionUrls($this->conn))->saveForAccount(1, self::PPC, [
+                $pixel => 'https://s2s.test/fix?k=[[p202_notification]]&id=[[p202_conv_id]]&tx=[[transactionid]]',
+            ], $this->clock);
+        };
+        $change = function (array $rule, string $action) use ($engine, $goal): void {
+            $this->clock += 100;
+            $this->goals->addVersion(1, $goal, GoalDefinition::parse($rule, $goal), $this->clock);
+            self::assertSame(1, $engine->reevaluate(1, $goal, null, true)['totals'][$action]);
+        };
+        if ($waiting) {
+            $enable();
+        }
+        $change($big, 'retire');
+        if (!$waiting) {
+            $enable();
+        }
+        $change($any, 'write');
+        $latest = static fn (): int => (int) self::$db->query('SELECT MAX(conv_id) FROM 202_notification_pending')->fetch_row()[0];
+        $middle = $latest();
+        if ($upgrade && !$waiting) {
+            self::fixture('UPDATE 202_notification_pending SET attempt_evidence=NULL, acknowledgement_sequence=NULL');
+        }
+        $requests = [];
+        $worker = new NotificationOutbox($this->conn, fn (): int => $this->clock,
+            static function (string $url) use ($accept, &$requests): bool|PostbackResult {
+                $requests[] = $url;
+                return $accept ? true : PostbackResult::failed('invalid', 422);
+            });
+        $worker->sendDue(1, [$middle]);
+        if (!$accept && !$waiting) {
+            $this->clock += 61;
+            $worker->sendDue(1, [$middle]);
+        }
+        self::assertSame(array_fill(0, $accept || $waiting ? 1 : 2,
+            "https://s2s.test/fix?k=correction&id=$middle&tx=store-42"), $requests);
+        $change($big, 'retire');
+        $change($any, 'write');
+        $final = $latest();
+        self::assertGreaterThan($middle, $final);
+        if (!$waiting) {
+            $worker->sendDue(1, [$middle]);
+        }
+        $other = new \mysqli((string) getenv('P202_TEST_DB_HOST'), (string) (getenv('P202_TEST_DB_USER') ?: 'root'),
+            (string) getenv('P202_TEST_DB_PASS'), (string) getenv('P202_TEST_DB_NAME'), (int) (getenv('P202_TEST_DB_PORT') ?: 3306));
+        try {
+            $conn = new Connection($other);
+            $deletion = new ClickDeletion($conn, new MysqlConversionRepository($conn), new ClickRetention($conn));
+            $last = new NotificationOutbox($this->conn, fn (): int => $this->clock,
+                static function (string $url) use ($deletion, $late, $final): bool {
+                    self::assertSame("https://s2s.test/fix?k=correction&id=$final&tx=store-42", $url);
+                    if ($late) {
+                        self::assertSame(1, $deletion->delete(1, [100])['clicks_deleted']);
+                    }
+                    return true;
+                });
+            $last->sendDue(1, [$final]);
+            if (!$late) {
+                if ($upgrade && $waiting) {
+                    self::fixture('UPDATE 202_notification_pending SET attempt_evidence=NULL, acknowledgement_sequence=NULL');
+                }
+                $preview = $deletion->preview(1, [100])['totals']['postbacks_may_have_been_sent'];
+                self::assertSame(1, $deletion->delete(1, [100])['clicks_deleted']);
+            }
+            $this->fetched = [];
+            $this->clock = max($this->clock, time()) + 3600;
+            $this->deliver();
+            self::assertSame(["https://s2s.test/fix?k=retraction&id=$final&tx=store-42"], $this->fetched);
+            self::assertSame(0, $this->deliver()['sent']);
+            if (!$late) {
+                self::assertSame(1, $preview);
+            }
+        } finally {
+            $other->close();
+        }
+    }
+
     public function testANotifierThatThrowsDoesNotUndoTheCommittedWrite(): void
     {
         $this->campaign(7, 'accumulate');

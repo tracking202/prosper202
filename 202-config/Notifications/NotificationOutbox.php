@@ -336,10 +336,13 @@ final class NotificationOutbox implements OutcomeNotificationSink
                     continue;
                 }
                 $save = $this->conn->prepareWrite(
-                    "UPDATE 202_notification_pending SET attempt_evidence = JSON_SET(attempt_evidence, '$.corrects', ?)
+                    "UPDATE 202_notification_pending SET attempt_evidence = JSON_SET(
+                         COALESCE(attempt_evidence, JSON_OBJECT('legacy_through', attempts, 'legacy_at', ?)), '$.corrects', ?)
                      WHERE user_id = ? AND notification_id = ? AND JSON_EXTRACT(attempt_evidence, '$.corrects') IS NULL"
                 );
-                $this->conn->bind($save, 'iii', [$original, $userId, (int) $row['notification_id']]);
+                $this->conn->bind($save, 'iiii', [
+                    NotificationAttemptEvidence::legacyClaimTime($row), $original, $userId, (int) $row['notification_id'],
+                ]);
                 $this->conn->executeUpdate($save);
             }
         }
@@ -420,7 +423,10 @@ final class NotificationOutbox implements OutcomeNotificationSink
                 if ($previous !== null && $previous !== $id && isset($legacy[$id][$key])) {
                     $links[$key][$id] = $previous;
                 }
-                if (isset($heard[$id][$key])) {
+                // A pre-upgrade attempted correction belongs to this same
+                // lineage. It does not prove delivery. Only a subsequent
+                // acknowledgement can join it to the earlier receipt.
+                if (isset($heard[$id][$key]) || isset($links[$key][$id])) {
                     $prior[$group][$key] = $id;
                 }
             }
@@ -440,22 +446,46 @@ final class NotificationOutbox implements OutcomeNotificationSink
      */
     private static function correctionLinks(array &$parents, array $rows, array $legacy = []): array
     {
-        $links = [];
+        $edges = [];
+        $confirmed = [];
         foreach ($rows as $row) {
-            if ($row['kind'] !== self::KIND_CORRECTION || empty($row['sent_at'])) {
+            if ($row['kind'] !== self::KIND_CORRECTION) {
                 continue;
             }
             $key = $row['pixel_id'] . ':' . $row['destination'];
             $id = (int) $row['conv_id'];
-            $original = json_decode((string) $row['attempt_evidence'], true)['corrects'] ?? $legacy[$key][$id] ?? null;
+            $attempt = json_decode((string) $row['attempt_evidence'], true);
+            $original = $attempt['corrects'] ?? $legacy[$key][$id] ?? null;
             if ((!is_int($original) && !is_string($original)) || !isset($parents[$original])) {
                 continue;
             }
-            $from = self::replacementRoot($parents, (int) $original);
-            $to = self::replacementRoot($parents, $id);
-            $links[$key][$from] ??= $from;
-            $links[$key][$to] ??= $to;
-            $links[$key][self::replacementRoot($links[$key], $from)] = self::replacementRoot($links[$key], $to);
+            if (!empty($row['sent_at'])) {
+                $confirmed[$key][$id] = true;
+            } elseif (is_array($attempt) && empty($attempt['legacy_through'])
+                && NotificationAttemptEvidence::announcement($row)['possible']) {
+                // An unresolved modern send has its own live claim.
+                continue;
+            }
+            $edges[$key][$id] = (int) $original;
+        }
+
+        // Follow the lineage backwards only from a confirmed correction.
+        // Rejected versions bridge receipts without becoming receipts
+        // themselves. Each edge is visited at most once per destination.
+        $links = [];
+        foreach ($confirmed as $key => $ids) {
+            foreach (array_keys($ids) as $id) {
+                $to = self::replacementRoot($parents, $id);
+                $links[$key][$to] ??= $to;
+                while (isset($edges[$key][$id])) {
+                    $previous = $edges[$key][$id];
+                    unset($edges[$key][$id]);
+                    $from = self::replacementRoot($parents, $previous);
+                    $links[$key][$from] ??= $from;
+                    $links[$key][self::replacementRoot($links[$key], $from)] = self::replacementRoot($links[$key], $to);
+                    $id = $previous;
+                }
+            }
         }
 
         return $links;
@@ -829,17 +859,25 @@ final class NotificationOutbox implements OutcomeNotificationSink
         if ($priorConvIds === []) {
             return false;
         }
+        $evidence = $this->hasNotificationColumn('attempt_evidence') ? 'attempt_evidence' : 'NULL';
         $stmt = $this->conn->prepareWrite(
-            'SELECT conv_id, pixel_id, destination, kind, status, attempts FROM 202_notification_pending
-             WHERE conv_id IN (' . implode(',', array_fill(0, count($priorConvIds), '?')) . ') ORDER BY notification_id'
+            "SELECT conv_id, pixel_id, destination, kind, status, attempts, sent_at, created_at, next_attempt_at,
+                    $evidence AS attempt_evidence FROM 202_notification_pending
+             WHERE user_id = ? AND conv_id IN (" . implode(',', array_fill(0, count($priorConvIds), '?')) . ') ORDER BY notification_id'
         );
-        $this->conn->bind($stmt, str_repeat('i', count($priorConvIds)), $priorConvIds);
+        $this->conn->bind($stmt, 'i' . str_repeat('i', count($priorConvIds)), [$userId, ...$priorConvIds]);
         /** @var array<string, array{pixel: int, destination: int, last: array{0: int, 1: bool}|null}> $announced last: [conversion, retracted] */
         $announced = [];
         foreach ($this->conn->fetchAll($stmt) as $row) {
             $kind = (string) $row['kind'];
             $status = (string) $row['status'];
             $delivered = $status === 'sent' || $status === 'failed' || (int) $row['attempts'] > 0;
+            if ($kind === self::KIND_CORRECTION && $delivered
+                && !NotificationAttemptEvidence::announcement($row)['possible']) {
+                // A definitive refusal did not replace the earlier value.
+                // A timeout, an open claim or a legacy attempt still might have.
+                continue;
+            }
             if ($kind === self::KIND_REACHED && !$delivered) {
                 continue;
             }
