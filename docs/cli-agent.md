@@ -1000,7 +1000,8 @@ p202 destination resend <id> (--delivery-id N | --status failed|withheld) [--jso
 p202 destination backfill <id> --days N [--json]        # queue the last N days' conversions it has no delivery for (GA4 1-3, Google Ads 1-90)
 p202 destination delete <id> [--force] [--dry-run] [--json]                # unsent rows cancelled; the log stays
 p202 destination strategy <id> [--parts preview,target,ad_groups,goal_counts,attribution] [--days 30] [--breakeven N] [--campaign-id cmpn_…]
-                       # ChatGPT Ads: what the optimization strategy would send, a target cost (none under 30 goal events), ad groups by verdict; changes nothing
+                       # ChatGPT Ads preview, target cost (from 30 goal events) and ad group results. Read only.
+                       # ad_groups and goal_counts use completed reporting days. Without a single reporting time zone, see notes for limits on comparisons.
 p202 destination set-strategy <id> (--on|--off|--remove) [--hold-days 0-6] [--max-refund-pct 1-100] [--new-customers-only=false]
                        [--min-value N|none] [--min-profit N|none] [--others custom|withhold] [--value revenue|profit] [--margin-pct N|none] [--dry-run]
                        # settings left out keep what they are; --staged works here

@@ -66,25 +66,51 @@ final class StrategyRead
                 $out['target'] = $targets;
             }
         }
-        $themes = null;
         if (in_array('ad_groups', $parts, true) || in_array('goal_counts', $parts, true)) {
+            [$start, $end, $aligned] = $this->reportingWindow($userId, $now, $days);
             $judgeBy = $breakeven ?? self::breakeven($targets ?? [], $destination['settings']);
-            $themes = (new AdGroupThemes($this->conn))->read($userId, $from, $now, $campaignRef, $judgeBy);
+            $themes = (new AdGroupThemes($this->conn))->read($userId, $start, $end, $campaignRef, $judgeBy, $aligned);
             if (in_array('ad_groups', $parts, true)) {
                 $themes['breakeven_source'] = $breakeven !== null ? 'given' : ($judgeBy !== null ? 'measured' : null);
                 $out['ad_groups'] = $themes;
             }
-        }
-        if (in_array('goal_counts', $parts, true)) {
-            $out['goal_counts'] = $this->goalCounts(
-                $userId, $destinationId, $from, $now, (int) $themes['totals']['goal_events'], $campaignRef !== null
-            );
+            if (in_array('goal_counts', $parts, true)) {
+                $out['goal_counts'] = $this->goalCounts(
+                    $userId, $destinationId, $start, $end, (int) $themes['totals']['goal_events'], $campaignRef !== null, $aligned
+                );
+            }
         }
         if (in_array('attribution', $parts, true)) {
             $out['attribution'] = (new SideBySide($this->conn))->read($userId, $from, $now);
         }
 
         return $out;
+    }
+
+    /**
+     * OpenAI reports conversions by local calendar day. Match hourly spend
+     * and delivery timestamps to those same completed days, including DST.
+     *
+     * @return array{int, int, bool} inclusive start, inclusive end, aligned
+     */
+    private function reportingWindow(int $userId, int $now, int $days): array
+    {
+        $from = $now - $days * 86400;
+        $stmt = $this->conn->prepareRead(
+            'SELECT DISTINCT timezone FROM 202_ad_platform_conversions
+             WHERE user_id = ? AND platform = ? AND day BETWEEN ? AND ? LIMIT 2'
+        );
+        $this->conn->bind($stmt, 'isss', [
+            $userId, AdGroupThemes::PLATFORM, gmdate('Y-m-d', $from - 86400), gmdate('Y-m-d', $now + 86400),
+        ]);
+        $zones = $this->conn->fetchAll($stmt);
+        if (count($zones) !== 1 || $zones[0]['timezone'] === '') {
+            return [$from, $now, false];
+        }
+        $zone = new \DateTimeZone((string) $zones[0]['timezone']);
+        $today = (new \DateTimeImmutable('@' . $now))->setTimezone($zone)->setTime(0, 0);
+
+        return [$today->modify("-$days days")->getTimestamp(), $today->getTimestamp() - 1, true];
     }
 
     /**
@@ -112,7 +138,7 @@ final class StrategyRead
      *
      * @return array<string, mixed>
      */
-    private function goalCounts(int $userId, int $destinationId, int $from, int $to, int $openAi, bool $campaignFiltered): array
+    private function goalCounts(int $userId, int $destinationId, int $from, int $to, int $openAi, bool $campaignFiltered, bool $aligned): array
     {
         $stmt = $this->conn->prepareRead("SELECT summary FROM 202_destination_deliveries WHERE user_id = ? AND destination_id = ? AND kind = ?"
             . " AND status = 'sent' AND sent_at >= ? AND sent_at <= ? ORDER BY delivery_id DESC LIMIT " . (self::DELIVERY_CAP + 1));
@@ -138,7 +164,10 @@ final class StrategyRead
         $notes = [];
         if ($campaignFiltered) {
             $notes[] = 'OpenAI reports goal conversions for the selected campaign. Prosper202 counts sends for the whole destination, so these counts cannot be used to check for a delivery gap.';
-        } else {
+        }
+        if (!$aligned) {
+            $notes[] = AdGroupThemes::UNALIGNED;
+        } elseif (!$campaignFiltered) {
             if ($openAi > 0 || $goal > 0) {
                 $notes[] = 'OpenAI counts a conversion on the day of the ad\'s click and within its own attribution window, so its count and Prosper202\'s rarely match exactly; a gap of more than about a quarter is worth a look.';
             }
@@ -153,6 +182,6 @@ final class StrategyRead
             $notes[] = $unread . ' sends have a summary that does not read and are counted as sent but not as goal events.';
         }
 
-        return ['sent' => $sent, 'goal_sent' => $goal, 'openai_goal_conversions' => $openAi, 'capped' => $capped, 'notes' => $notes];
+        return ['from' => $from, 'to' => $to, 'sent' => $sent, 'goal_sent' => $goal, 'openai_goal_conversions' => $openAi, 'capped' => $capped, 'notes' => $notes];
     }
 }
