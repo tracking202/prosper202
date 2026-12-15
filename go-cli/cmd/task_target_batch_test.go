@@ -183,8 +183,9 @@ func TestTaskTargetStopsTrackerItemsInCLIAndMCP(t *testing.T) {
 }
 
 func TestTaskTargetConversionImportKeepsTheRefusalAndProgress(t *testing.T) {
-	for _, atWrite := range []bool{false, true} {
-		t.Run(fmt.Sprintf("write refusal=%t", atWrite), func(t *testing.T) {
+	for _, mode := range []string{"preflight", "write refusal", "redirect"} {
+		t.Run(mode, func(t *testing.T) {
+			atWrite := mode != "preflight"
 			tmp := t.TempDir()
 			setTestHome(t, tmp)
 			t.Cleanup(resetCommandState)
@@ -208,6 +209,10 @@ func TestTaskTargetConversionImportKeepsTheRefusalAndProgress(t *testing.T) {
 						t.Errorf("unexpected import request %s %s", r.Method, r.URL)
 					}
 					if posts.Add(1) == 2 && atWrite {
+						if mode == "redirect" {
+							w.WriteHeader(307)
+							return
+						}
 						refuseTaskBatch(w)
 						return
 					}
@@ -225,6 +230,10 @@ func TestTaskTargetConversionImportKeepsTheRefusalAndProgress(t *testing.T) {
 			}
 			out, _, err := executeCommand("conversion", "import", file, "--force", "--json")
 			checkTaskBatchStop(t, err)
+			var answer struct{ Data []struct{ Status string } }
+			if json.Unmarshal([]byte(out), &answer) != nil || len(answer.Data) != 3 || answer.Data[2].Status != importNotAttempted || (mode == "redirect") != (answer.Data[1].Status == importUnconfirmed) {
+				t.Fatalf("unknown and unsent rows must be distinct: %s", out)
+			}
 			wantPosts := int32(1)
 			if atWrite {
 				wantPosts = 2
@@ -384,6 +393,218 @@ func TestTaskTargetStopsURLReplacementAndKeepsUndo(t *testing.T) {
 			undo, err := loadUndoManifest(manifests[0])
 			if err != nil || len(undo.Changes) != 1 || undo.Changes[0].CampaignID != "1" {
 				t.Fatalf("undo=%+v err=%v", undo, err)
+			}
+		})
+	}
+}
+
+func TestTaskTargetShellStopsOnFirstUnverifiedCommand(t *testing.T) {
+	for _, mode := range []string{"preflight", "assignment", "401", "staged", "307 without location", "300 with location", "inner target"} {
+		t.Run(mode, func(t *testing.T) {
+			tmp := t.TempDir()
+			setTestHome(t, tmp)
+			t.Cleanup(resetCommandState)
+			var checks, writes atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/api/versions":
+					fmt.Fprint(w, `{"data":{"preferred":"v3","supported":["v3"]}}`)
+				case "/api/v3/capabilities":
+					if r.Header.Get("Cache-Control") == "no-cache" && checks.Add(1) == 2 {
+						if mode == "401" {
+							w.WriteHeader(http.StatusUnauthorized)
+							return
+						}
+						if mode == "preflight" {
+							taskBatchReply(w, 2)
+							return
+						}
+					}
+					taskBatchReply(w, 1)
+				case "/api/v3/campaigns/1", "/api/v3/campaigns/2", "/api/v3/campaigns/3":
+					if writes.Add(1) == 2 {
+						switch mode {
+						case "307 without location":
+							w.WriteHeader(307)
+						case "300 with location":
+							w.Header().Set("Location", "/unserved")
+							w.WriteHeader(300)
+						default:
+							refuseTaskBatch(w)
+						}
+						return
+					}
+					if mode == "staged" {
+						w.WriteHeader(202)
+						fmt.Fprint(w, `{"data":{"change_id":"chg_first","status":"pending"}}`)
+					} else {
+						w.WriteHeader(204)
+					}
+				default:
+					t.Errorf("unexpected request %v", r.URL)
+				}
+			}))
+			defer srv.Close()
+			writeTestConfig(t, tmp, srv.URL, "test-key-123456")
+			pinFixture(t, srv.URL)
+			second := "campaign delete 2 --force"
+			if mode == "inner target" {
+				second += " --task-target changed"
+			}
+			if mode == "assignment" {
+				second = "$out = " + second
+			}
+			args := []string{"shell", "-c", "campaign delete 1 --force; " + second + "; campaign delete 3 --force"}
+			if mode == "staged" {
+				args = append([]string{"--staged"}, args...)
+			}
+			_, _, err := executeCommand(args...)
+			if mode == "401" {
+				if api.ErrorCategory(err) != "auth" {
+					t.Fatalf("lost authentication error: %v", err)
+				}
+			} else {
+				checkTaskBatchStop(t, err)
+			}
+			if api.IsTargetWriteUnconfirmed(err) != strings.Contains(mode, "location") {
+				t.Fatalf("wrong certainty: %v", err)
+			}
+			want := int32(2)
+			if mode == "preflight" || mode == "401" {
+				want = 1
+			}
+			if mode == "inner target" {
+				if writes.Load() != 1 || checks.Load() != 1 {
+					t.Fatalf("continued past a changed --task-target: %d writes", writes.Load())
+				}
+				return
+			}
+			if writes.Load() != want || checks.Load() != 2 {
+				t.Fatalf("checks %d writes %d error %v", checks.Load(), writes.Load(), err)
+			}
+		})
+	}
+}
+
+func TestTaskTargetGoalUpdateBindsDefinitionRead(t *testing.T) {
+	for _, mode := range []string{"redirect", "missing location", "changed", "matched", "staged refusal"} {
+		t.Run(mode, func(t *testing.T) {
+			tmp := t.TempDir()
+			setTestHome(t, tmp)
+			t.Cleanup(resetCommandState)
+			var writes, reads atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/api/v3/capabilities":
+					taskBatchReply(w, 1)
+				case "/api/v3/goals/5":
+					if r.Header.Get("X-P202-Task-Target") != fixtureTargetID {
+						t.Error("unbound goal request")
+					}
+					if r.Method == http.MethodGet {
+						reads.Add(1)
+						switch mode {
+						case "redirect":
+							http.Redirect(w, r, "/unserved", 307)
+						case "missing location":
+							w.WriteHeader(307)
+						case "changed", "staged refusal":
+							refuseTaskBatch(w)
+						default:
+							fmt.Fprint(w, `{"data":{"definition":{"name":"Original","trigger":{"event":"buy"}}}}`)
+						}
+						return
+					}
+					writes.Add(1)
+					fmt.Fprint(w, `{"data":{"goal_id":5}}`)
+				default:
+					t.Errorf("unexpected request %v", r.URL)
+				}
+			}))
+			defer srv.Close()
+			writeTestConfig(t, tmp, srv.URL, "test-key-123456")
+			pinFixture(t, srv.URL)
+			args := []string{"goal", "update", "5", "--value", "2.50"}
+			if mode == "staged refusal" {
+				args = append([]string{"--staged"}, args...)
+			}
+			_, _, err := executeCommand(args...)
+			if mode == "matched" {
+				if err != nil || writes.Load() != 1 {
+					t.Fatalf("matched write %v: %v", writes.Load(), err)
+				}
+			} else {
+				checkTaskBatchStop(t, err)
+				if writes.Load() != 0 || api.IsTargetWriteUnconfirmed(err) {
+					t.Fatalf("writes %d error %v", writes.Load(), err)
+				}
+			}
+			if reads.Load() != 1 {
+				t.Fatalf("reads=%d", reads.Load())
+			}
+		})
+	}
+}
+
+func TestTaskTargetTrafficSourceRepairBindsReportAndKeepsProgress(t *testing.T) {
+	for _, mode := range []string{"report redirect", "report refused", "second refused", "matched"} {
+		t.Run(mode, func(t *testing.T) {
+			tmp := t.TempDir()
+			setTestHome(t, tmp)
+			t.Cleanup(resetCommandState)
+			var writes atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/api/v3/capabilities" {
+					taskBatchReply(w, 1)
+					return
+				}
+				if r.Header.Get("X-P202-Task-Target") != fixtureTargetID {
+					t.Error("unverified traffic source request")
+				}
+				switch r.URL.Path {
+				case "/api/v3/system/traffic-source-owners":
+					if mode == "report redirect" {
+						http.Redirect(w, r, "/unserved", 307)
+						return
+					}
+					if mode == "report refused" {
+						refuseTaskBatch(w)
+						return
+					}
+					fmt.Fprint(w, tsoReportAllBody)
+				case "/api/v3/system/traffic-source-owners/repair":
+					if writes.Add(1) == 2 && mode == "second refused" {
+						refuseTaskBatch(w)
+						return
+					}
+					var data struct {
+						ID int `json:"ppc_network_id"`
+					}
+					if err := json.NewDecoder(r.Body).Decode(&data); err != nil {
+						t.Error(err)
+					}
+					fmt.Fprint(w, tsoRepairedAs(data.ID, "fixture", 2))
+				default:
+					t.Errorf("unexpected %s", r.URL)
+				}
+			}))
+			defer srv.Close()
+			writeTestConfig(t, tmp, srv.URL, "test-key-123456")
+			pinFixture(t, srv.URL)
+			_, _, err := executeCommand("system", "traffic-source-owners", "repair", "--all", "--force", "--json")
+			if mode == "matched" {
+				if err != nil || writes.Load() != 3 {
+					t.Fatalf("expected 3 repairs got %d: %v", writes.Load(), err)
+				}
+				return
+			}
+			checkTaskBatchStop(t, err)
+			if mode == "second refused" {
+				if writes.Load() != 2 || !strings.Contains(err.Error(), "sources 7 before stopping at 12") {
+					t.Fatalf("writes=%d, progress=%v", writes.Load(), err)
+				}
+			} else if writes.Load() != 0 {
+				t.Errorf("wrote %d times on refused report", writes.Load())
 			}
 		})
 	}

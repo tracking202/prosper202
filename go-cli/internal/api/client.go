@@ -952,6 +952,17 @@ func (c *Client) doWith(httpClient *http.Client, method, path string, params map
 	}
 	defer resp.Body.Close()
 
+	// CheckRedirect only runs if net/http intends to follow the response.
+	// A 300 or a 307 without Location cannot confirm a bound operation.
+	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+		if changes && targetRequired {
+			return nil, rejectTaskWriteRedirect(req, nil)
+		}
+		if c.readIdentity != "" || (targetRequired && path == "capabilities" && headers["Cache-Control"] == "no-cache") {
+			return nil, rejectTaskRedirect(req, nil)
+		}
+	}
+
 	readLimit := limit
 	if strict {
 		readLimit = limit + 1

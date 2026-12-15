@@ -87,6 +87,9 @@ var dataImportCmd = &cobra.Command{
 					if len(failures) > 0 {
 						refused = fmt.Sprintf(", %d refused before it (%s)", len(failures), describeImportFailures(failures))
 					}
+					if len(changeIDs) > 0 {
+						refused += ", confirmed proposals: " + strings.Join(changeIDs, ", ")
+					}
 					stopped := fmt.Errorf("import failed at record %d of %d (%d imported and %d staged before it%s, the rest not attempted): %w",
 						i+1, len(records), imported, staged, refused, err)
 					return importStoppedHint(stopped, err, entity, i+1, len(records), imported+staged, failures)

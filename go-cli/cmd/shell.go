@@ -182,7 +182,7 @@ func runBatch(commands []string, state *shell.State, stopOnError bool) error {
 				if !jsonOutput {
 					fmt.Fprintf(os.Stderr, "Error [%s]: %v\n", cmdStr, builtinErr)
 				}
-				if stopOnError {
+				if stopOnError || api.IsTargetRefusal(builtinErr) {
 					return batchStopped(fmt.Errorf("stopped on error: %w", builtinErr), builtinErr, commands[i:], ran)
 				}
 			}
@@ -205,7 +205,7 @@ func runBatch(commands []string, state *shell.State, stopOnError bool) error {
 				printOutput(output) // partial output produced before the error
 				fmt.Fprintf(os.Stderr, "Error [%s]: %v\n", cmdStr, err)
 			}
-			if stopOnError {
+			if stopOnError || api.IsTargetRefusal(err) {
 				return batchStopped(fmt.Errorf("stopped on error: %w", err), err, commands[i:], ran)
 			}
 			continue
@@ -656,6 +656,9 @@ func init() {
 // same command again" for a 429) is right for the command and wrong for the
 // batch, whose earlier commands would run a second time (CLAUDE.md #13).
 func batchStopped(stopped, err error, rest []string, ran int) error {
+	if api.IsTargetRefusal(err) {
+		return fmt.Errorf("%d earlier command(s) completed, later commands not attempted: %w", ran, stopped)
+	}
 	if ran == 0 {
 		return stopped
 	}

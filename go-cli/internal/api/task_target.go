@@ -106,6 +106,11 @@ func (c *Client) endpoint(h *http.Client, destination bool) (string, string, err
 	b, err := c.doWith(h, http.MethodGet, "capabilities", nil, nil, map[string]string{"Cache-Control": "no-cache"}, maxResponseSize, true)
 	var apiErr *APIError
 	if err != nil && (!errors.As(err, &apiErr) || apiErr.Status != http.StatusNotFound) {
+		if !IsTargetRefusal(err) {
+			// A failed verification also stops a batch. Keep the original
+			// category and cause for authentication and transport errors.
+			err = &RequestError{Kind: ErrorCategory(err), Op: "task_target_verification", Err: fmt.Errorf("cannot verify the approved account: %w. Restore access and compare whoami before retrying", err)}
+		}
 		return "", "", err
 	}
 	var r struct {

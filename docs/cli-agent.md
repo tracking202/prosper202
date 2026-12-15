@@ -157,14 +157,19 @@ An argument cannot override a pinned server or environment value.
 p202 --profile shop --task-target "$TASK_TARGET" --staged category create --aff-network-name "Spring"
 ```
 
-Campaign clone, URL replacement and its undo, and conversion import verify the
-approved connection before reading records they use to plan writes. These reads
+Commands that use existing records to plan or confirm writes verify the
+approved connection before reading them. This includes partial goal updates,
+campaign cloning, URL replacement and undo, conversion import, traffic source
+repairs, and confirmation of staged changes. These reads
 carry the verified identity and refuse redirects. If the target is refused
 during a batch, later writes and proposals are left unattempted. The result
 records the items already applied or staged. A write that returns a redirect
 also stops the batch and leaves that item's outcome unknown. Use `whoami` to
 check the approved profile and verify the affected record or proposal before
-deciding which items to send again.
+deciding which items to send again. A shell batch stops even without
+`--stop-on-error` when verification fails, including inside an assignment.
+Conversion imports label redirected writes `unconfirmed` and untouched
+rows `not_attempted`. Keep the IDs of previously confirmed proposals.
 
 With `sync` or `re-sync`, approve the destination. Task-bound sync writes
 directly to that destination and keeps its manifest locally. Rotators and

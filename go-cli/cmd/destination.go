@@ -737,6 +737,9 @@ var destinationUpdateCmd = &cobra.Command{
 		}
 		storedType := ""
 		if changed || destinationTypeFlagChanged(cmd) {
+			if err := c.BindTaskReads(); err != nil {
+				return err
+			}
 			raw, err := c.Get("destinations/"+args[0], nil)
 			if err != nil {
 				return withHint(err, "%s", destinationListHint)

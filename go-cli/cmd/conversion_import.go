@@ -37,11 +37,13 @@ const (
 	importCreated         = "created"
 	importStaged          = "staged"
 	importFailed          = "failed"
+	importUnconfirmed     = "unconfirmed"
+	importNotAttempted    = "not_attempted"
 )
 
 // importStatusOrder is the order statuses are counted and summarised in.
 var importStatusOrder = []string{importCreated, importStaged, importReady, importDuplicate,
-	importConflict, importClickNotFound, importDuplicateInFile, importInvalid, importFailed}
+	importConflict, importClickNotFound, importDuplicateInFile, importInvalid, importFailed, importUnconfirmed, importNotAttempted}
 
 // conversionImportColumns keeps the key fields first in tables; --fields overrides.
 var conversionImportColumns = []string{"row", "subid", "click_id", "transaction_id", "payout", "conv_time",
@@ -864,9 +866,15 @@ func sendConversionImport(c *api.Client, rows []conversionImportRow, before map[
 			}
 			r.Status, r.Reason = importFailed, oneLine(err)
 			if abortsImport(err) {
+				if api.IsTargetWriteUnconfirmed(err) {
+					r.Status = importUnconfirmed
+				}
 				for j := range rows {
 					if rows[j].Status == importReady {
 						rows[j].Status = importFailed
+						if api.IsTargetRefusal(err) {
+							rows[j].Status = importNotAttempted
+						}
 						rows[j].Reason = fmt.Sprintf("not sent: the import stopped at row %d (%s error)", r.Row, api.ErrorCategory(err))
 					}
 				}
@@ -1126,11 +1134,11 @@ func runConversionImport(cmd *cobra.Command, args []string) (retErr error) {
 		total, _ := importPayoutTotal(rows, importCreated)
 		output.Success("Imported %d of %d row(s) (%s); %s recorded in payouts.", counts[importCreated], len(rows), describeImportCounts(counts), total)
 	}
-	if counts[importFailed] == 0 && counts[importConflict] == 0 {
-		return nil
-	}
 	if api.IsTargetRefusal(stopErr) {
 		return fmt.Errorf("conversion import stopped at row %d (%s across %d data rows): %w", stoppedAt, describeImportCounts(counts), len(rows), stopErr)
+	}
+	if counts[importFailed] == 0 && counts[importConflict] == 0 {
+		return nil
 	}
 	if refused := licenceRefusal(stopErr); refused != nil {
 		// `p202 config test` answers "Connection successful!" on an install that

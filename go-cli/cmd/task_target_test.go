@@ -339,6 +339,7 @@ func TestTaskTargetForceSyncUsesDiscoveredDestinationVersion(t *testing.T) {
 	for _, tc := range []struct {
 		name, etag      string
 		incremental     bool
+		redirect        int
 		destinationEdit bool
 		missingRow      bool
 		unbound         bool
@@ -347,6 +348,8 @@ func TestTaskTargetForceSyncUsesDiscoveredDestinationVersion(t *testing.T) {
 		wantError       string
 	}{
 		{name: "natural key succeeds", etag: `"listed"`},
+		{name: "307 without Location", etag: `"listed"`, redirect: 307, wantError: "outcome is unknown"},
+		{name: "300 on existing mapping", etag: `"listed"`, incremental: true, redirect: 300, wantError: "outcome is unknown"},
 		{name: "manifest id succeeds", etag: `"listed"`, incremental: true},
 		{name: "natural key conflict", etag: `"listed"`, destinationEdit: true, wantCode: "version_conflict", wantError: "Version mismatch"},
 		{name: "manifest id conflict", etag: `"listed"`, incremental: true, destinationEdit: true, wantCode: "version_conflict", wantError: "Version mismatch"},
@@ -407,6 +410,13 @@ func TestTaskTargetForceSyncUsesDiscoveredDestinationVersion(t *testing.T) {
 						if tag != wantTag || r.Header.Get("X-P202-Task-Target") != wantTarget {
 							t.Errorf("PUT sent If-Match %q and task target %q, wanted %q and %q", tag,
 								r.Header.Get("X-P202-Task-Target"), wantTag, wantTarget)
+						}
+						if tc.redirect != 0 {
+							if tc.redirect == 300 {
+								w.Header().Set("Location", "/unserved")
+							}
+							w.WriteHeader(tc.redirect)
+							return
 						}
 						// The fake destination checks the version it has at update time.
 						if tc.destinationEdit && tag != "" {
@@ -496,7 +506,10 @@ func TestTaskTargetForceSyncUsesDiscoveredDestinationVersion(t *testing.T) {
 				if puts.Load() != 1 || updates.Load() != 1 || !recorded || after.TargetID != "9" || after.SourceHash == before.SourceHash {
 					t.Fatalf("wanted one confirmed update and refreshed mapping: %+v, PUTs %d, updates %d", after, puts.Load(), updates.Load())
 				}
-			case tc.destinationEdit:
+			case tc.destinationEdit || tc.redirect != 0:
+				if tc.redirect != 0 && !api.IsTargetWriteUnconfirmed(err) {
+					t.Fatal(err)
+				}
 				if puts.Load() != 1 || updates.Load() != 0 || after != before || recorded != existed {
 					t.Fatalf("version conflict changed the destination or manifest: %+v, PUTs %d, updates %d", after, puts.Load(), updates.Load())
 				}
@@ -949,7 +962,7 @@ func TestTaskTargetSyncRefusesACampaignWithInstallLocalLinks(t *testing.T) {
 }
 
 func TestTaskTargetImportStopsOnRefusalEvenWithSkipErrors(t *testing.T) {
-	for _, mode := range []string{"server", "account changed"} {
+	for _, mode := range []string{"server", "account changed", "staged refusal"} {
 		t.Run(mode, func(t *testing.T) {
 			tmp := t.TempDir()
 			setTestHome(t, tmp)
@@ -961,17 +974,22 @@ func TestTaskTargetImportStopsOnRefusalEvenWithSkipErrors(t *testing.T) {
 					fmt.Fprint(w, `{"data":{"preferred":"v3","supported":["v3"]}}`)
 				case "/api/v3/capabilities":
 					account := 1
-					if checks.Add(1) == 2 && mode == "account changed" {
+					if r.Header.Get("Cache-Control") == "no-cache" && checks.Add(1) == 2 && mode == "account changed" {
 						account = 2
 					}
-					fmt.Fprintf(w, `{"data":{"principal":{"user_id":%d,"target_id":"%s"}}}`, account, fixtureTargetID)
+					taskBatchReply(w, account)
 				case "/api/v3/aff-networks":
 					if r.Method != "POST" || r.Header.Get("X-P202-Task-Target") != fixtureTargetID {
 						t.Errorf("unexpected import request %s", r.Method)
 					}
-					if posts.Add(1) == 2 && mode == "server" {
+					if posts.Add(1) == 2 && mode != "account changed" {
 						w.WriteHeader(http.StatusConflict)
 						fmt.Fprint(w, `{"status":409,"error":true,"code":"task_target_mismatch","message":"Task target changed"}`)
+						return
+					}
+					if mode == "staged refusal" {
+						w.WriteHeader(202)
+						fmt.Fprint(w, `{"data":{"change_id":"chg_confirmed","status":"pending"}}`)
 						return
 					}
 					fmt.Fprint(w, `{"data":{"aff_network_id":11}}`)
@@ -986,7 +1004,14 @@ func TestTaskTargetImportStopsOnRefusalEvenWithSkipErrors(t *testing.T) {
 			if err := os.WriteFile(file, []byte(`[{"aff_network_name":"First"},{"aff_network_name":"Second"},{"aff_network_name":"Third"}]`), 0600); err != nil {
 				t.Fatal(err)
 			}
-			_, _, err := executeCommand("import", "aff-networks", file, "--skip-errors", "--json")
+			args := []string{"import", "aff-networks", file, "--skip-errors", "--json"}
+			if mode == "staged refusal" {
+				args = append([]string{"--staged"}, args...)
+			}
+			_, _, err := executeCommand(args...)
+			if mode == "staged refusal" && (err == nil || !strings.Contains(err.Error(), "chg_confirmed")) {
+				t.Fatalf("missing proposal: %v", err)
+			}
 			wantPosts := int32(2)
 			if mode == "account changed" {
 				wantPosts = 1
