@@ -77,12 +77,14 @@ final class Qualifier
         // fits in a signed 64-bit integer. Keep all twelve fractional places
         // until the adapter rounds once at the currency's minor unit.
         $profit = $margin === null ? null : $net * (int) round($margin * 100_000);
-        // An event that carries no amount (a booking, a lead) is not judged by the money rules.
+        // A free order is still judged against monetary minimums. Amountless
+        // steps such as leads and bookings are judged by their own event history.
+        $monetary = $gross > 0 || OpenAiAdsDestination::eventType($settings, $campaignId) === 'order_created';
         $thresholds = is_string($strategy['min_value'] ?? null) || is_string($strategy['min_profit'] ?? null);
-        if ($gross > 0 && $thresholds && !$this->inAccountCurrency($userId, $conv)) {
+        if ($monetary && $thresholds && !$this->inAccountCurrency($userId, $conv)) {
             // The minimums are in the account's currency; a sale recorded in another is not compared with them.
             $reasons[] = 'other_currency';
-        } elseif ($gross > 0) {
+        } elseif ($monetary) {
             if (is_string($strategy['min_value'] ?? null) && $net < Amount::toUnits($strategy['min_value'])) {
                 $reasons[] = 'below_min_value';
             }
@@ -176,7 +178,7 @@ final class Qualifier
         $campaigns = is_array($settings['campaign_ids'] ?? null) ? array_values(array_filter($settings['campaign_ids'], 'is_int')) : [];
         $stmt = $read('SELECT DISTINCT cl.campaign_id FROM 202_conversion_logs cl
             WHERE cl.user_id = ? AND cl.customer_id IN (' . implode(',', array_fill(0, count($ids), '?')) . ')
-              AND cl.deleted = 0 AND cl.payable = 1 AND cl.click_payout >= 0
+              AND cl.deleted = 0 AND cl.payable = 1 AND cl.click_payout ' . ($type === 'order_created' ? '>' : '>=') . ' 0
               AND cl.superseded_by IS NULL AND cl.superseded_reason IS NULL AND cl.reverses_conv_id IS NULL AND cl.conv_id <> ?
               AND (cl.conv_time < ? OR (cl.conv_time = ? AND cl.conv_id < ?))
             LIMIT 1000');

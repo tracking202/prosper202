@@ -487,7 +487,12 @@ Destinations with equal waits use the oldest destination's strategy.
 While that destination is waiting, deliveries can follow a change to the
 applicable strategy. Once it decides the sale, another destination using
 the same pixel won't send it as a separate goal. The delivery log shows
-which destination made the decision.
+which destination made the decision. Retrying a withheld or failed sale
+allows an eligible strategy to reconsider it. Other destinations still
+respect the original pixel's decision if the retry moves or stops. If a
+send was interrupted, only the same event on the original pixel can
+retry. Check the delivery log and restore the original settings before
+retrying an unconfirmed event. Consent is checked again before every send.
 
 What OpenAI does not take, and what that means here:
 
@@ -521,6 +526,12 @@ that qualifies goes as the destination's event type, with its value as
 revenue or profit; one that does not goes as the custom event `p202_sale`,
 which OpenAI can report but does not bid on, or is withheld. What was left
 out, and why, is counted under the destination. Off until you switch it on, per destination.
+
+An order worth zero must meet the same minimums as any other order and
+does not use up the customer's first paid purchase. Amountless steps such
+as leads still count as steps. The preview totals the individual amounts
+rounded for delivery in each currency. The target uses unrounded profit
+until it displays the final estimate.
 The full guide is [Choose what OpenAI learns from](chatgpt-ads.md#7-choose-what-openai-learns-from-optimization-strategy);
 the same from a script: `p202 destination set-strategy` and
 `p202 destination strategy`.

@@ -140,14 +140,18 @@ final class StrategyRead
      */
     private function goalCounts(int $userId, int $destinationId, int $from, int $to, int $openAi, bool $campaignFiltered, bool $aligned): array
     {
-        $stmt = $this->conn->prepareRead("SELECT summary FROM 202_destination_deliveries WHERE user_id = ? AND destination_id = ? AND kind = ?"
-            . " AND status = 'sent' AND sent_at >= ? AND sent_at <= ? ORDER BY delivery_id DESC LIMIT " . (self::DELIVERY_CAP + 1));
+        $stmt = $this->conn->prepareRead("SELECT d.summary, COALESCE(cl.conv_time, d.created_at) AS event_time
+            FROM 202_destination_deliveries d
+            LEFT JOIN 202_conversion_logs cl ON cl.conv_id = d.conv_id AND cl.user_id = d.user_id
+            WHERE d.user_id = ? AND d.destination_id = ? AND d.kind = ?
+              AND d.status = 'sent' AND d.sent_at >= ? AND d.sent_at <= ? ORDER BY d.delivery_id DESC LIMIT " . (self::DELIVERY_CAP + 1));
         $this->conn->bind($stmt, 'iisii', [$userId, $destinationId, DestinationQueue::KIND_CONVERSION, $from, $to]);
         $rows = $this->conn->fetchAll($stmt);
         $capped = count($rows) > self::DELIVERY_CAP;
         $sent = 0;
         $goal = 0;
         $unread = 0;
+        $delayed = false;
         foreach (array_slice($rows, 0, self::DELIVERY_CAP) as $r) {
             $sent++;
             try {
@@ -159,6 +163,7 @@ final class StrategyRead
             // Before the strategy, every sent event was the goal.
             if (!is_array($summary) || ($summary['goal'] ?? true) === true) {
                 $goal++;
+                $delayed = $delayed || (int) $r['event_time'] < $from;
             }
         }
         $notes = [];
@@ -167,6 +172,8 @@ final class StrategyRead
         }
         if (!$aligned) {
             $notes[] = AdGroupThemes::UNALIGNED;
+        } elseif (!$campaignFiltered && $delayed) {
+            $notes[] = 'Some goal events were sent after their reporting period. The send count includes earlier sales, so it cannot measure a delivery gap for these dates.';
         } elseif (!$campaignFiltered) {
             if ($openAi > 0 || $goal > 0) {
                 $notes[] = 'OpenAI counts a conversion on the day of the ad\'s click and within its own attribution window, so its count and Prosper202\'s rarely match exactly; a gap of more than about a quarter is worth a look.';

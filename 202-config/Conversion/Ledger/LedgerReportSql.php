@@ -48,10 +48,12 @@ final class LedgerReportSql
         return '(' . $live($row) . ' AND ('
             . "($row.reverses_conv_id IS NULL AND " . $unsuperseded($row) . ')'
             . " OR ($row.reverses_conv_id IS NOT NULL AND EXISTS (SELECT 1 FROM 202_conversion_logs $t"
-            . " WHERE $t.conv_id = $row.reverses_conv_id AND $t.click_id = $row.click_id AND $t.reverses_conv_id IS NULL AND " . $live($t)
+            . " WHERE $t.user_id = $row.user_id AND $t.conv_id = $row.reverses_conv_id"
+            . " AND $t.click_id = $row.click_id AND $t.reverses_conv_id IS NULL AND " . $live($t)
             . ' AND (' . $unsuperseded($t)
             . " OR ($t.superseded_reason = 'pre_ledger' AND EXISTS (SELECT 1 FROM 202_conversion_logs $b"
-            . " WHERE $b.click_id = $row.click_id AND $b.source = '" . ConversionSource::LEGACY_BASELINE->value . "'"
+            . " WHERE $b.user_id = $row.user_id AND $b.click_id = $row.click_id"
+            . " AND $b.source = '" . ConversionSource::LEGACY_BASELINE->value . "'"
             . " AND $b.reverses_conv_id IS NULL AND " . $live($b) . ' AND ' . $unsuperseded($b) . '))'
             . ')))'
             . '))';

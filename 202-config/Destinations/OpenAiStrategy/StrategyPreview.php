@@ -7,6 +7,7 @@ namespace Prosper202\Destinations\OpenAiStrategy;
 use Prosper202\Conversion\Ledger\Amount;
 use Prosper202\Database\Connection;
 use Prosper202\Destinations\DestinationQueue;
+use Prosper202\Destinations\MinorUnits;
 use Prosper202\Destinations\OpenAiAdsDestination;
 
 /**
@@ -100,7 +101,10 @@ final class StrategyPreview
                 $out['goal']['n']++;
                 $byType[$type]++;
                 if ($decision->amount !== null) {
-                    self::add($out['goal']['amount'], $currency, Amount::toUnits($decision->amount));
+                    // Sum the per-event amounts the adapter would actually send.
+                    $minor = MinorUnits::of($decision->amount, $currency);
+                    $scale = 10 ** (Amount::SCALE - MinorUnits::exponent($currency));
+                    self::add($out['goal']['amount'], $currency, $minor * $scale);
                 }
                 if ($decision->customerUnknown) {
                     $out['customer_unknown']++;

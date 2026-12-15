@@ -203,7 +203,13 @@ try {
         $engagementRepo = new \Prosper202\Ltv\MysqlEngagementRepository($conn);
         $engagement = $engagementRepo->customerEngagement($userId, $customerId, 90);
         $engagementEvents = $engagementRepo->customerEvents($userId, $customerId, 90, 25);
-        $nextOffer = (new \Prosper202\Ltv\MysqlRecommendationRepository($conn))->nextOffer($userId, $customerId);
+        try {
+            $offerView = (new \Prosper202\Ltv\MysqlRecommendationRepository($conn))->customerView($userId, $customerId);
+        } catch (\Prosper202\Ltv\RecordNotFoundException) {
+            // A merged customer still has a profile, but cannot receive an offer.
+            $offerView = ['offer' => null, 'pools' => null];
+        }
+        $nextOffer = $offerView['offer'];
         $nextOfferShown = null;
         if ($nextOffer !== null) {
             // Exposure so far, from the recommendation decision log.
@@ -541,7 +547,10 @@ $customerStatus = (string) ($customer['status'] ?? 'active');
 <div class="d-grid gap-3 mb-3" style="grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr));">
     <?php echo p202_ltv_card_open('Suggested Next Offer'); ?>
         <div class="p202-panel__body">
-        <?php if ($nextOffer === null) { ?>
+        <?php if ($offerView['pools'] !== null) {
+            require_once dirname(__DIR__) . '/setup/_includes/offer_decisions.php';
+            p202_offer_decisions($offerView['pools']);
+        } elseif ($nextOffer === null) { ?>
             <?php echo p202_ltv_empty('bi-lightbulb', 'Not enough data yet to suggest an offer',
                 'No usable purchase history, tracked browsing, or recent account conversions.'); ?>
         <?php } else { ?>
@@ -566,7 +575,7 @@ $customerStatus = (string) ($customer['status'] ?? 'active');
                         <?php echo $esc(date('M j, Y', (int) ($why['last_engaged_at'] ?? 0))); ?>.
                     </span>
                 <?php } else { ?>
-                    <span class="form-text">No purchase or browsing signal for this customer yet &mdash; showing the account's top-converting live campaign of the last <?php echo (int) (is_array($why) ? ($why['window_days'] ?? 180) : 180); ?> days they haven't bought.</span>
+                    <span class="form-text">No purchase or browsing signal for this customer yet &mdash; showing the account's top-selling live campaign of the last <?php echo (int) (is_array($why) ? ($why['window_days'] ?? 180) : 180); ?> days they haven't bought.</span>
                 <?php } ?>
                 <?php if ($nextOfferShown !== null) { ?>
                     <br><span class="form-text">Shown to this customer <?php echo (int) $nextOfferShown['shown']; ?> time(s)
@@ -577,6 +586,9 @@ $customerStatus = (string) ($customer['status'] ?? 'active');
                     campaign #<?php echo $esc(implode(', #', array_map(strval(...), (array) $why['suppressed_campaigns']))); ?>.</span>
                 <?php } ?>
             </p>
+        <?php } ?>
+        <?php if ($userObj->hasPermission('access_to_setup_section')) { ?>
+            <a class="d-inline-block mt-2" href="/tracking202/setup/offer_pools.php?customer=<?= $customerId ?>">Preview offer pools</a>
         <?php } ?>
         </div>
     <?php echo p202_ltv_card_close(); ?>

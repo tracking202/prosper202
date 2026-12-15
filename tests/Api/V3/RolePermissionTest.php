@@ -231,7 +231,11 @@ final class RolePermissionTest extends TestCase
         $seen = array_fill_keys(array_keys(LtvAccess::PARTS), 0);
         foreach ($ltv as $route) {
             $key = $route['method'] . ' ' . $route['path'];
-            if (preg_match('#^GET /ltv/(integrations|webhooks)(/|$)#', $key) === 1) {
+            if (in_array($key, ['GET /ltv/offer-pools', 'POST /ltv/offer-pools/preview'], true)) {
+                $kind = 'offer_pools_read';
+            } elseif ($key === 'PUT /ltv/offer-pools') {
+                $kind = 'offer_pools_write';
+            } elseif (preg_match('#^GET /ltv/(integrations|webhooks)(/|$)#', $key) === 1) {
                 $kind = 'settings_read';
             } elseif ($route['method'] === 'GET') {
                 $kind = 'read';

@@ -130,7 +130,7 @@ final class LtvAccessServedIntegrationTest extends TestCase
     private static function cleanUp(): void
     {
         $ids = implode(', ', array_keys(self::USERS));
-        foreach (['202_api_keys', '202_user_role', '202_users_pref', '202_users'] as $table) {
+        foreach (['202_offer_pools', '202_api_keys', '202_user_role', '202_users_pref', '202_users'] as $table) {
             self::q("DELETE FROM $table WHERE user_id IN ($ids)");
         }
         self::q("DELETE FROM 202_role_permission WHERE role_id IN ($ids)");
@@ -184,6 +184,8 @@ final class LtvAccessServedIntegrationTest extends TestCase
                 'settings_write' => false],
         ];
         foreach ($expected as $name => $parts) {
+            $parts['offer_pools_read'] = in_array((string) $name, ['990583', '990584', 'read'], true);
+            $parts['offer_pools_write'] = in_array((string) $name, ['990583', '990584'], true);
             [$status, $body, $context] = self::call('GET', '/capabilities', self::$keys[$name]);
             self::assertSame(200, $status, $context);
             self::assertSame(array_keys(LtvAccess::PARTS), array_keys($parts), 'the cases name every part');
@@ -195,7 +197,9 @@ final class LtvAccessServedIntegrationTest extends TestCase
     {
         self::requireScratch();
         // One read route of each kind: a part said to be refused is refused.
-        $routes = ['read' => '/ltv/customers', 'settings_read' => '/ltv/webhooks'];
+        $routes = [
+            'read' => '/ltv/customers', 'settings_read' => '/ltv/webhooks', 'offer_pools_read' => '/ltv/offer-pools',
+        ];
         foreach (array_keys(self::USERS) as $user) {
             [, $body] = self::call('GET', '/capabilities', self::$keys[(string) $user]);
             foreach ($routes as $part => $path) {
@@ -203,6 +207,58 @@ final class LtvAccessServedIntegrationTest extends TestCase
                 $may = $body['data']['principal']['ltv'][$part] ?? null;
                 self::assertSame($may ? 200 : 403, $status, "user $user, $part: $context");
             }
+        }
+    }
+
+    public function testOfferPoolDraftUsesReadScopeAndPublishingRequiresSetupAndWrite(): void
+    {
+        self::requireScratch();
+        $policy = ['pools' => [['id' => 'studio', 'name' => 'Studio']], 'offers' => []];
+        $body = ['revision' => 0, 'policy' => $policy];
+        foreach (['read', '990582'] as $key) {
+            [$status, , $context] = self::call('PUT', '/ltv/offer-pools', self::$keys[$key], $body);
+            self::assertSame(403, $status, $context);
+        }
+        [$status, $result, $context] = self::call(
+            'POST', '/ltv/offer-pools/preview', self::$keys['read'], ['policy' => $policy]
+        );
+        self::assertSame(200, $status, $context);
+        self::assertSame(0, $result['data']['revision']);
+        [$status, , $context] = self::call('PUT', '/ltv/offer-pools', self::$keys[self::ALL], $body);
+        self::assertSame(200, $status, $context);
+        [$status, , $context] = self::call('PUT', '/ltv/offer-pools', self::$keys[self::ALL], $body);
+        self::assertSame(409, $status, $context);
+        [, $get] = self::call('GET', '/ltv/offer-pools', self::$keys['read']);
+        self::assertSame(1, $get['data']['revision']);
+        self::assertSame($result['data']['policy'], $get['data']['policy']);
+        $user = self::ALL;
+        self::q("INSERT INTO 202_aff_campaigns SET user_id=$user, aff_network_id=1, aff_campaign_payout=0, aff_campaign_foreign_payout=0, aff_campaign_time=1, aff_campaign_name='Studio test', aff_campaign_url='https://studio.example/'");
+        $campaign = (int) self::$db->insert_id;
+        try {
+            $key = self::$keys[$user];
+            $policy['pools'][0] += ['paused' => true, 'exclude' => [$campaign]];
+            $policy['offers'][] = ['campaign' => $campaign];
+            [$status, , $context] = self::call('PUT', '/ltv/offer-pools', $key, ['revision' => 1, 'policy' => $policy]);
+            self::assertSame(200, $status, $context);
+            [, $before] = self::call('GET', '/ltv/offer-pools', $key);
+            foreach ([['pools', 'paused'], ['pools', 'exclude'], ['offers', 'kind'], ['offers', 'requires']] as [$section, $field]) {
+                $bad = $policy;
+                $bad[$section][0][$field] = null;
+                foreach (['POST' => '/ltv/offer-pools/preview', 'PUT' => '/ltv/offer-pools'] as $method => $path) {
+                    $input = ['policy' => $bad] + ($method === 'PUT' ? ['revision' => 2] : []);
+                    [$status, , $context] = self::call($method, $path, $key, $input);
+                    self::assertSame(422, $status, $context);
+                }
+            }
+            [, $after] = self::call('GET', '/ltv/offer-pools', $key);
+            self::assertSame($before['data'], $after['data']);
+            self::assertSame(0, (int) self::$db->query("SELECT COUNT(*) FROM 202_offer_exposures WHERE user_id=$user")->fetch_row()[0]);
+            $policy['pools'][0]['paused'] = false;
+            $policy['pools'][0]['exclude'] = [];
+            [$status, , $context] = self::call('PUT', '/ltv/offer-pools', $key, ['revision' => 2, 'policy' => $policy]);
+            self::assertSame(200, $status, $context);
+        } finally {
+            self::q("DELETE FROM 202_aff_campaigns WHERE user_id=$user AND aff_campaign_id=$campaign");
         }
     }
 

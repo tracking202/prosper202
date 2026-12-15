@@ -226,7 +226,9 @@ final class GoalValue
                 $noMargin++;
                 continue;
             }
-            $value = Amount::toUnits($amount) / self::UNIT;
+            // A margin product has twelve decimals. Let the final estimate
+            // round to money after grouping, without a ledger-scale rounding.
+            $value = (float) $amount;
             foreach ($extra($e) as $later) {
                 if ($later === null) {
                     $noMargin++;
