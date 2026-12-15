@@ -396,3 +396,12 @@ func siblingCommandHint(hint string) string {
 	}
 	return hint
 }
+
+// Preserve the next safe step alongside the original task refusal.
+type targetBatchStop struct {
+	error
+	resume string
+}
+
+func (e targetBatchStop) Unwrap() error            { return e.error }
+func (e targetBatchStop) TargetResumeHint() string { return e.resume }

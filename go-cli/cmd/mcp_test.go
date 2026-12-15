@@ -569,7 +569,7 @@ func TestMCPToolsTakeNoRootFlag(t *testing.T) {
 	}
 	for _, tool := range append(append([]mcpTool{}, cat.Tools...), deferred...) {
 		for name := range tool.InputSchema.Properties {
-			if name == "task_target" && !tool.Annotations.ReadOnlyHint {
+			if name == "task_target" && (!tool.Annotations.ReadOnlyHint || tool.Name == "change_list" || tool.Name == "change_show" || tool.Name == "offer_pools_preview" || tool.Name == "offer_pools_get" || tool.Name == "tracker_get_url") {
 				// A precondition only. An argument cannot override the server pin.
 				continue
 			}

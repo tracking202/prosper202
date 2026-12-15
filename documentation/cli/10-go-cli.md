@@ -8,7 +8,12 @@ Before a write, confirm the URL and account with `p202 whoami --json`.
 Keep its `data.task_target` in the approved plan and pass it unchanged
 as `--task-target`, `P202_TASK_TARGET` or the MCP `task_target` argument.
 Use that same value for the preview. A dry run refuses redirects so it
-cannot lose the preview flag. A bound `exec` runs one profile at a time.
+cannot lose the preview flag. Supply the same target when inspecting offer
+pools, staged changes and tracker URLs. If a tracker was created before
+the URL lookup stopped, restore the approved account and retrieve the link
+with `p202 tracker get-url <id> --json`. Creating it again would duplicate it.
+A bound `exec` runs one profile at a time. Use `exec --profiles` to select
+profiles. A subcommand with `--profile` is refused before any profile runs.
 On a target stop, `error.task_target_stop` reports `refused` or `unconfirmed`
 and the results mark later profiles `not_attempted`.
 A reconnect to another installation or user stops the write, including

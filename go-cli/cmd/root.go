@@ -72,7 +72,7 @@ func configureTaskTarget() error {
 	for _, pin := range []string{sessionTarget, os.Getenv("P202_TASK_TARGET")} {
 		if pin != "" {
 			if chosen != "" && chosen != pin {
-				return &api.RequestError{Kind: "validation", Op: "task_target_mismatch", Err: fmt.Errorf("task_target differs from the installation and account pinned for this session. Use whoami to check the intended connection. Restore the original plan.")}
+				return &api.RequestError{Kind: "validation", Op: "task_target_mismatch", Err: fmt.Errorf("task_target differs from the installation and account pinned for this session. Use whoami to check the intended connection. Restore the original plan")}
 			}
 			chosen = pin
 		}

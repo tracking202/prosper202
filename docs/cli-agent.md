@@ -162,8 +162,12 @@ p202 --profile shop --task-target "$TASK_TARGET" --staged category create --aff-
 Commands that use existing records to plan or confirm writes verify the
 approved connection before reading them. This includes partial goal updates,
 campaign cloning, URL replacement and undo, conversion import, traffic source
-repairs, and confirmation of staged changes. These reads
-carry the verified identity and refuse redirects. If the target is refused
+repairs, and confirmation of staged changes. Pass the same task_target to
+`offer_pools_get`, `offer_pools_preview`, `change_list`, `change_show` and
+`tracker_get_url` when planning or reviewing work. These pinned reads carry
+the verified identity and refuse redirects. If a tracker was created before
+its link lookup stopped, keep the ID, restore the approved connection and
+run only `p202 tracker get-url <id> --json`. If the target is refused
 during a batch, later writes and proposals are left unattempted. The result
 records the items already applied or staged. A write that returns a redirect
 also stops the batch and leaves that item's outcome unknown. Use `whoami` to
@@ -181,7 +185,9 @@ the destination's campaign attribution model and app registration. A source
 campaign with either link must be copied manually. A task target refusal
 stops imports and sync even with `--skip-errors`. On a target stop, the JSON
 error field `task_target_stop` is `refused` or `unconfirmed`. A bound `exec`
-runs profiles one at a time. Each child inherits the approved target. If
+runs profiles one at a time. Select profiles with the outer `--profiles` flag.
+An inner `--profile` stops the entire run before it starts. Each child
+inherits the approved target. If
 a child reports a target stop, check each profile's `status` in `results`.
 Keep completed work, verify any unconfirmed outcome, and resume only
 the missing work. Later profiles are marked `not_attempted`. Use a separate

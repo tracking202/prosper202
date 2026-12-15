@@ -368,3 +368,65 @@ func TestHostedTaskTargetAfterReconnect(t *testing.T) {
 		t.Fatalf("writes = %d, previews = %d", writes, previews)
 	}
 }
+
+// A connection may change after the create and before its URL is read.
+func TestHostedTaskTargetAfterReconnectTracker(t *testing.T) {
+	saved := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = saved; resetHostedOutput(); resetAllFlags(rootCmd) })
+	t.Setenv("P202_HOSTED_API_KEY", "probe-key-0123456789abcdef")
+	t.Setenv("P202_HOSTED_URL", "https://selected.example")
+	client, err := api.NewFromConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := client.TaskTarget(fixtureTargetID, 1)
+	for _, mode := range []string{"single", "batch", "approved"} {
+		t.Run(mode, func(t *testing.T) {
+			resetHostedOutput()
+			resetAllFlags(rootCmd)
+			writes, reads := 0, 0
+			http.DefaultTransport = fetchFunc(func(r *http.Request) (*http.Response, error) {
+				status, body := http.StatusOK, ""
+				switch r.URL.Path {
+				case "/api/versions":
+					body = `{"data":{"preferred":"v3","supported":["v3"]}}`
+				case "/api/v3/capabilities":
+					body = fmt.Sprintf(`{"data":{"principal":{"user_id":1,"target_id":"%s"}}}`, fixtureTargetID)
+				case "/api/v3/trackers", "/api/v3/trackers/7/url":
+					if r.Header.Get("X-P202-Task-Target") != fixtureTargetID {
+						t.Errorf("missing account check on %s", r.URL)
+					}
+					if r.Method == http.MethodPost {
+						writes++
+						body = `{"data":{"tracker_id":7,"tracker_id_public":101}}`
+					} else {
+						reads++
+						body = `{"data":{"direct_url":"https://shop.example/101"}}`
+						if mode != "approved" {
+							status = http.StatusConflict
+							body = `{"error":true,"status":409,"code":"task_target_mismatch","message":"Task target changed"}`
+						}
+					}
+				default:
+					t.Errorf("unexpected %s", r.URL)
+				}
+				return &http.Response{StatusCode: status, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
+			})
+			item := map[string]string{"aff_campaign_id": "1", "ppc_account_id": "1"}
+			input := map[string]any{"task_target": target}
+			if mode == "batch" {
+				input["items"] = []map[string]string{item, item}
+			} else {
+				for k, v := range item {
+					input[k] = v
+				}
+			}
+			b, _ := json.Marshal(input)
+			var stderr bytes.Buffer
+			code := run([]string{"mcp", "call", "tracker_create_with_url", "--input", string(b)}, &stderr)
+			if writes != 1 || reads != 1 || (code == 0) != (mode == "approved") || (code != 0 && !strings.Contains(stderr.String(), "tracker get-url 7")) {
+				t.Fatalf("writes=%d reads=%d code=%d err=%s", writes, reads, code, stderr.String())
+			}
+		})
+	}
+}

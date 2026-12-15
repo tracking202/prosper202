@@ -55,6 +55,16 @@ var execCmd = &cobra.Command{
 			return validationError("recursive exec invocation is not allowed").WithHint("Run the inner command directly after `--`; do not nest `exec` inside `exec`.")
 		}
 
+		// Each child must use the profile named in its result.
+		for _, arg := range subArgs {
+			if arg == "--" {
+				break
+			}
+			if name, _, _ := strings.Cut(arg, "="); name == "--profile" {
+				return &api.RequestError{Kind: "validation", Op: "task_target_profile", Err: errors.New("remove --profile from the subcommand and choose profiles with exec --profiles. Compare whoami before retrying")}
+			}
+		}
+
 		concurrency, _ := cmd.Flags().GetInt("concurrency")
 		if concurrency < 1 {
 			return validationError("--concurrency must be at least 1")
@@ -307,16 +317,14 @@ func defaultExecProfileRunner(call execCall) execResult {
 	var exitErr *osexec.ExitError
 	if errors.As(err, &exitErr) {
 		result.ExitCode = exitErr.ExitCode()
-		if stop := execTargetStop(result.Stderr); stop != nil {
-			result.Err = stop
-		}
+		result.Err = execChildError(result.Stderr, err)
 	}
 	return result
 }
 
 // Children emit a typed error envelope for a target stop even when
 // stdout is a table. Ignore warnings printed before that final line.
-func execTargetStop(stderr string) error {
+func execChildError(stderr string, fallback error) error {
 	var envelope struct {
 		Error struct {
 			Stop                    string `json:"task_target_stop"`
@@ -325,7 +333,7 @@ func execTargetStop(stderr string) error {
 	}
 	line := strings.TrimSpace(stderr)
 	if json.Unmarshal([]byte(line[strings.LastIndexByte(line, '\n')+1:]), &envelope) != nil {
-		return nil
+		return fallback
 	}
 	e := envelope.Error
 	op := "task_target_child"
@@ -334,7 +342,7 @@ func execTargetStop(stderr string) error {
 		op = "task_target_write_redirect"
 	case "refused":
 	default:
-		return nil
+		return fallback
 	}
 	return &api.RequestError{Kind: e.Category, Op: op, Err: errors.New(strings.TrimSpace(e.Message + " " + e.Hint))}
 }

@@ -254,8 +254,8 @@ var rotatorTestCmd = &cobra.Command{
 
 func refuseTaskBoundTrackingProbe(cmd *cobra.Command) error {
 	if _, bound := api.TaskBinding(); bound {
-		return validationError("%s records traffic through an endpoint that cannot verify the approved task target", cmd.CommandPath()).
-			WithHint("Use tracker get or conversion postback-url to inspect the setup without recording traffic.")
+		return &api.RequestError{Kind: "validation", Op: "task_target_unavailable",
+			Err: fmt.Errorf("%s records traffic through an endpoint that cannot verify the approved task target. Use tracker get or conversion postback-url to inspect the setup without recording traffic", cmd.CommandPath())}
 	}
 	return nil
 }

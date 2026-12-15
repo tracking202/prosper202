@@ -203,6 +203,10 @@ func createTrackerLink(c *api.Client, body, tokens map[string]string, idemKey st
 	if err != nil {
 		// The tracker exists now: running create-with-url again
 		// would make a second one.
+		if api.IsTargetRefusal(err) {
+			return link, targetBatchStop{fmt.Errorf("tracker %d was created but its link could not be verified: %w", trackerID, err),
+				fmt.Sprintf("Do not create it again. On the approved installation run only `p202 tracker get-url %d` for its link.", trackerID)}
+		}
 		return link, withHint(err, "The tracker was created (tracker_id %d); do not re-run create-with-url. Run `p202 tracker get-url %d` for its link.", trackerID, trackerID)
 	}
 	urlObj, err := parseDataObject(urlData)
@@ -306,7 +310,7 @@ func (r *itemsRun) renderAnswers() error {
 		return err
 	}
 	if len(r.notDone) == 0 {
-		return nil
+		return r.stopErr
 	}
 	done := "none"
 	if len(r.done) > 0 {

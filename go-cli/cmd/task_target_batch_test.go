@@ -523,7 +523,7 @@ func TestTaskTargetGoalUpdateBindsDefinitionRead(t *testing.T) {
 						reads.Add(1)
 						switch mode {
 						case "redirect":
-							http.Redirect(w, r, "/unserved", 307)
+							http.Redirect(w, r, "/unserved", http.StatusTemporaryRedirect)
 						case "missing location":
 							w.WriteHeader(307)
 						case "changed", "staged refusal":
@@ -582,7 +582,7 @@ func TestTaskTargetTrafficSourceRepairBindsReportAndKeepsProgress(t *testing.T) 
 				switch r.URL.Path {
 				case "/api/v3/system/traffic-source-owners":
 					if mode == "report redirect" {
-						http.Redirect(w, r, "/unserved", 307)
+						http.Redirect(w, r, "/unserved", http.StatusTemporaryRedirect)
 						return
 					}
 					if mode == "report refused" {
@@ -793,5 +793,197 @@ func TestTaskTargetShellStopsInvalidMCPArgument(t *testing.T) {
 				t.Fatal("continued after a refused task target")
 			}
 		})
+	}
+}
+
+func TestTaskTargetTrackerLinkAfterCreate(t *testing.T) {
+	for _, mode := range []string{"CLI", "MCP", "one item", "two items", "redirect", "stable"} {
+		t.Run(mode, func(t *testing.T) {
+			tmp := t.TempDir()
+			setTestHome(t, tmp)
+			t.Cleanup(resetCommandState)
+			var writes, reads atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/api/versions":
+					fmt.Fprint(w, `{"data":{"preferred":"v3","supported":["v3"]}}`)
+				case "/api/v3/capabilities":
+					taskBatchReply(w, 1)
+				case "/api/v3/trackers":
+					writes.Add(1)
+					fmt.Fprint(w, `{"data":{"tracker_id":7,"tracker_id_public":101}}`)
+				case "/api/v3/trackers/7/url":
+					reads.Add(1)
+					if r.Header.Get("X-P202-Task-Target") != fixtureTargetID {
+						fmt.Fprint(w, `{"data":{"direct_url":"https://other.example/102"}}`)
+					} else if mode == "redirect" {
+						http.Redirect(w, r, "/unserved", http.StatusTemporaryRedirect)
+					} else if mode == "stable" {
+						fmt.Fprint(w, `{"data":{"direct_url":"https://shop.example/101"}}`)
+					} else {
+						refuseTaskBatch(w)
+					}
+				default:
+					t.Errorf("unexpected %s", r.URL)
+				}
+			}))
+			defer srv.Close()
+			writeTestConfig(t, tmp, srv.URL, "test-key-123456")
+			pinFixture(t, srv.URL)
+			input := `{"aff_campaign_id":"1","ppc_account_id":"1"}`
+			if mode == "one item" {
+				input = `{"items":[` + input + `]}`
+			}
+			if mode == "two items" {
+				input = `{"items":[` + input + `,` + input + `]}`
+			}
+			args := []string{"mcp", "call", "tracker_create_with_url", "--input", input}
+			if mode == "CLI" {
+				args = []string{"tracker", "create-with-url", "--aff-campaign-id", "1", "--ppc-account-id", "1", "--json"}
+			}
+			out, _, err := executeCommand(args...)
+			if reads.Load() != 1 || writes.Load() != 1 || strings.Contains(out, "other.example") {
+				t.Fatalf("reads=%d writes=%d answer=%s err=%v", reads.Load(), writes.Load(), out, err)
+			}
+			if mode == "stable" {
+				if err != nil || !strings.Contains(out, "shop.example") {
+					t.Fatalf("%s %v", out, err)
+				}
+				return
+			}
+			checkTaskBatchStop(t, err)
+			if !strings.Contains(hintFor(err), "tracker get-url 7") || (mode == "two items" && !strings.Contains(out, "not_attempted")) {
+				t.Fatalf("lost tracker receipt %s %v %s", out, err, hintFor(err))
+			}
+		})
+	}
+}
+
+func TestTaskTargetPlanningReads(t *testing.T) {
+	for _, tc := range []struct {
+		name, input string
+		cli         []string
+	}{
+		{"offer_pools_preview", `"customer_id":"42"`, []string{"ltv", "offer-pools", "preview", "--customer-id", "42"}},
+		{"offer_pools_get", "", []string{"ltv", "offer-pools", "show"}},
+		{"change_show", `"change_id":"chg_123"`, []string{"change", "show", "chg_123"}},
+		{"change_list", "", []string{"change", "list"}},
+		{"tracker_get_url", `"id":"7"`, []string{"tracker", "get-url", "7"}},
+	} {
+		for _, via := range []string{"CLI", "MCP"} {
+			t.Run(via+"/"+tc.name, func(t *testing.T) {
+				tmp := t.TempDir()
+				setTestHome(t, tmp)
+				t.Cleanup(resetCommandState)
+				var user, calls atomic.Int32
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					switch r.URL.Path {
+					case "/api/versions":
+						fmt.Fprint(w, `{"data":{"preferred":"v3","supported":["v3"]}}`)
+					case "/api/v3/capabilities":
+						taskBatchReply(w, int(user.Load()))
+					default:
+						if r.Header.Get("X-P202-Task-Target") != fixtureTargetID || user.Load() != 1 {
+							t.Errorf("unapproved planning read %s", r.URL)
+						}
+						calls.Add(1)
+						fmt.Fprint(w, `{"data":{"id":7}}`)
+					}
+				}))
+				defer srv.Close()
+				writeTestConfig(t, tmp, srv.URL, "test-key-123456")
+				pinFixture(t, srv.URL)
+				args := tc.cli
+				if via == "MCP" {
+					input := `{"task_target":"` + os.Getenv("P202_TASK_TARGET") + `"`
+					if tc.input != "" {
+						input += "," + tc.input
+					}
+					args = []string{"mcp", "call", tc.name, "--input", input + "}"}
+					t.Setenv("P202_TASK_TARGET", "")
+				}
+				user.Store(2)
+				_, _, err := executeCommand(args...)
+				checkTaskBatchStop(t, err)
+				if calls.Load() != 0 {
+					t.Fatal("sent to wrong user")
+				}
+				user.Store(1)
+				if _, _, err = executeCommand(args...); err != nil || calls.Load() != 1 {
+					t.Fatalf("approved calls=%d err=%v", calls.Load(), err)
+				}
+			})
+		}
+	}
+}
+
+func TestTaskTargetStopsUnavailableProbes(t *testing.T) {
+	for _, tc := range []struct {
+		probe  string
+		staged bool
+	}{
+		{"tracker check 12", false},
+		{"tracker test 12", false},
+		{"$out = conversion simulate --tracker 12", false},
+		{"tracker test 12", true},
+		{"campaign delete 1 --force", true},
+	} {
+		t.Run(fmt.Sprintf("%s/staged=%t", tc.probe, tc.staged), func(t *testing.T) {
+			tmp := t.TempDir()
+			setTestHome(t, tmp)
+			t.Cleanup(resetCommandState)
+			var writes, requests atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/api/versions":
+					fmt.Fprint(w, `{"data":{"preferred":"v3","supported":["v3"]}}`)
+				case "/api/v3/capabilities":
+					if requests.Add(1) == 1 {
+						w.WriteHeader(http.StatusUnauthorized)
+						return
+					}
+					taskBatchReply(w, 1)
+				default:
+					writes.Add(1)
+					w.WriteHeader(http.StatusNoContent)
+				}
+			}))
+			defer srv.Close()
+			writeTestConfig(t, tmp, srv.URL, "test-key-123456")
+			pinFixture(t, srv.URL)
+			args := []string{"shell", "-c", tc.probe + "; campaign delete 2 --force"}
+			if tc.staged {
+				args = append([]string{"--staged"}, args...)
+			}
+			_, _, err := executeCommand(args...)
+			if !api.IsTargetRefusal(err) || writes.Load() != 0 {
+				t.Fatalf("writes=%d err=%v", writes.Load(), err)
+			}
+			if strings.HasPrefix(tc.probe, "campaign") {
+				if api.ErrorCategory(err) != "auth" || !strings.Contains(hintFor(err), "whoami") {
+					t.Fatalf("lost auth error: %v", err)
+				}
+			} else if requests.Load() != 0 || !strings.Contains(hintFor(err), "tracker get") {
+				t.Fatalf("lost traffic refusal %v", err)
+			}
+		})
+	}
+}
+
+func TestTaskTargetExecRefusesInnerProfile(t *testing.T) {
+	tmp := t.TempDir()
+	setTestHome(t, tmp)
+	t.Cleanup(resetCommandState)
+	writeTestConfigWithProfiles(t, tmp, "a", map[string]map[string]interface{}{"a": {"url": "https://a.example", "api_key": "key-123456"}, "b": {"url": "https://b.example", "api_key": "key-123456"}})
+	pinFixture(t, "https://a.example")
+	previous := execProfileRunner
+	t.Cleanup(func() { execProfileRunner = previous })
+	var count atomic.Int32
+	execProfileRunner = func(call execCall) execResult { count.Add(1); return execResult{Profile: call.Profile} }
+	for _, flag := range [][]string{{"--profile=a"}, {"--profile", "a"}} {
+		_, _, err := executeCommand(append([]string{"exec", "--profiles", "a,b", "--", "category", "create", "--aff-network-name", "Spring"}, flag...)...)
+		if !api.IsTargetRefusal(err) || count.Load() != 0 {
+			t.Fatalf("flag=%v count=%d err=%v", flag, count.Load(), err)
+		}
 	}
 }

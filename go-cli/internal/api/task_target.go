@@ -109,6 +109,19 @@ func (c *Client) bindEndpoint(destination bool) (string, error) {
 	return pin, nil
 }
 
+// A failed verification also stops a batch. Keep the original category
+// and cause for authentication and transport errors.
+func targetVerificationError(err error) error {
+	if IsTargetRefusal(err) {
+		return err
+	}
+	kind := ErrorCategory(err)
+	if kind == "" {
+		kind = "network"
+	}
+	return &RequestError{Kind: kind, Op: "task_target_verification", Err: fmt.Errorf("cannot verify the approved account: %w. Restore access and compare whoami before retrying", err)}
+}
+
 func (c *Client) endpoint(h *http.Client, destination bool) (string, string, error) {
 	if taskTarget == "" {
 		return "", "", targetError("task_target_required", "no approved installation and account. Compare whoami across connections, choose the intended URL and user_id and keep that task_target for every write (--task-target or MCP task_target). Resolve the site separately")
@@ -116,12 +129,7 @@ func (c *Client) endpoint(h *http.Client, destination bool) (string, string, err
 	b, err := c.doWith(h, http.MethodGet, "capabilities", nil, nil, map[string]string{"Cache-Control": "no-cache"}, maxResponseSize, true)
 	var apiErr *APIError
 	if err != nil && (!errors.As(err, &apiErr) || apiErr.Status != http.StatusNotFound) {
-		if !IsTargetRefusal(err) {
-			// A failed verification also stops a batch. Keep the original
-			// category and cause for authentication and transport errors.
-			err = &RequestError{Kind: ErrorCategory(err), Op: "task_target_verification", Err: fmt.Errorf("cannot verify the approved account: %w. Restore access and compare whoami before retrying", err)}
-		}
-		return "", "", err
+		return "", "", targetVerificationError(err)
 	}
 	var r struct {
 		Data struct {

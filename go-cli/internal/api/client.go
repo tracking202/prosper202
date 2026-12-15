@@ -541,14 +541,24 @@ func (c *Client) ensureCapabilities() {
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", "p202-cli/2.0 (Go)")
 
-	resp, err := c.http.Do(req)
+	client := c.http
+	if targetRequired {
+		bounded := *client
+		bounded.Transport = taskTransport{base: client.Transport}
+		client = &bounded
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		c.capabilitiesErr = err
 		return
 	}
 	defer resp.Body.Close()
+	if targetRequired && resp.StatusCode >= 300 && resp.StatusCode < 400 {
+		c.capabilitiesErr = targetError("task_target_redirect", "capabilities redirected. Check the installation URL and compare whoami before retrying")
+		return
+	}
 	if resp.StatusCode >= 400 {
-		c.capabilitiesErr = fmt.Errorf("capabilities request returned HTTP %d", resp.StatusCode)
+		c.capabilitiesErr = &APIError{Status: resp.StatusCode, Message: fmt.Sprintf("capabilities request returned HTTP %d", resp.StatusCode)}
 		return
 	}
 
@@ -767,6 +777,9 @@ func (c *Client) requireFeature(flag, flagName, remedy string) error {
 		return nil
 	}
 	if err := c.CapabilitiesError(); err != nil {
+		if targetRequired {
+			return targetVerificationError(err)
+		}
 		return &RequestError{
 			Kind: "network",
 			Op:   "verify_" + flag + "_support",
@@ -782,6 +795,17 @@ func (c *Client) requireFeature(flag, flagName, remedy string) error {
 			flagName, flag),
 		FieldErrors: map[string]string{flag: remedy},
 	}
+}
+
+// Bind reads used to approve a change or recover the result of a write.
+// Ordinary discovery and unpinned previews remain available.
+func planningRead(method, path string) bool {
+	if method == http.MethodPost {
+		return path == "ltv/offer-pools/preview"
+	}
+	return method == http.MethodGet && (path == "ltv/offer-pools" ||
+		path == "staged-changes" || strings.HasPrefix(path, "staged-changes/") ||
+		(strings.HasPrefix(path, "trackers/") && strings.HasSuffix(path, "/url")))
 }
 
 // readOnlyPost lists the POST endpoints that compute over their body and
@@ -850,7 +874,7 @@ func (c *Client) doWith(httpClient *http.Client, method, path string, params map
 	writeMethod := method != http.MethodGet && method != http.MethodHead && !readsAsPost
 	preview := writeMethod && params["dry_run"] == "1"
 	changes := writeMethod && !preview
-	verify := (changes && targetRequired) || (preview && taskTarget != "")
+	verify := (changes && targetRequired) || (taskTarget != "" && (preview || (c.readIdentity == "" && planningRead(method, path))))
 	if readOnlyMode && method != http.MethodGet && method != http.MethodHead && !readsAsPost {
 		return nil, &RequestError{Kind: "validation", Op: "read_only", Err: fmt.Errorf(
 			"%s %s would change data, and this connection is read-only; nothing was sent", method, path)}

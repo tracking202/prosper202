@@ -585,6 +585,15 @@ func findMCPSpec(name string) (mcpToolSpec, bool) {
 
 func (s mcpToolSpec) readOnly() bool { return s.Kind == mcpRead }
 
+// Corresponds to the reads bound by planningRead in the API client.
+func (s mcpToolSpec) acceptsTaskTarget() bool {
+	switch s.Name {
+	case "offer_pools_preview", "offer_pools_get", "change_list", "change_show", "tracker_get_url":
+		return true
+	}
+	return !s.readOnly()
+}
+
 // offered reports whether a server with these policies lists the tool.
 func (s mcpToolSpec) offered(readOnly, staged bool) bool {
 	return (!readOnly || s.readOnly()) && (!staged || !s.NotStaged)
@@ -739,7 +748,7 @@ func (s mcpToolSpec) tool(root *cobra.Command) (mcpTool, error) {
 		return mcpTool{}, err
 	}
 	schema := mcpSchema{Type: "object", Properties: map[string]mcpProperty{}}
-	if !s.readOnly() {
+	if s.acceptsTaskTarget() {
 		schema.Properties["task_target"] = mcpProperty{Type: "string", Description: "From whoami."}
 	}
 	for _, p := range params {
@@ -947,7 +956,7 @@ func mcpToolArgv(root *cobra.Command, s mcpToolSpec, input []byte) ([]string, er
 		}
 	}
 	var selected string
-	if raw, ok := args["task_target"]; ok && !s.readOnly() {
+	if raw, ok := args["task_target"]; ok && s.acceptsTaskTarget() {
 		if json.Unmarshal(raw, &selected) != nil || strings.TrimSpace(selected) == "" || strings.ContainsRune(selected, 0) {
 			return nil, &api.RequestError{Kind: "validation", Op: "task_target_invalid", Err: errors.New("task_target must be the approved whoami task_target")}
 		}
