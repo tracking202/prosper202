@@ -11,7 +11,10 @@
 # succeeded" is not "refused" (CLAUDE.md, Verify your assumptions).
 #
 # --- environment -------------------------------------------------------
-# P202_DB must be a SCRATCH database: this pass TRUNCATEs every setup table.
+# P202_DB must be a SCRATCH database: this pass TRUNCATEs every setup table,
+# and 202_clicks_rotator, whose rows name the redirector ids it starts again
+# (rotator-breakdown.sh counted earlier runs' clicks under them).
+# Artifacts go under P202_OUT_DIR, or the instance's P202_EVAL_RUNTIME_DIR.
 # The guard below refuses a name that does not read as disposable.
 BASE=${P202_BASE:-http://127.0.0.1:8097}
 DB=${P202_DB:-p202_test}
@@ -33,8 +36,10 @@ MYSQL_ARGS=(-u "$DB_USER")
 mysql_q() { mysql "${MYSQL_ARGS[@]}" "$@"; }
 # -----------------------------------------------------------------------
 
-JAR=$(mktemp)
-OUT=$(mktemp -d)
+# shellcheck source=tests/live/out-dir.sh
+. "$(dirname "${BASH_SOURCE[0]}")/out-dir.sh"
+p202_out_dir setup-pages || exit 2
+JAR="$OUT/jar"
 PASS=0; FAIL=0
 Q() { mysql_q -N "$DB" -e "$1"; }
 
@@ -117,7 +122,8 @@ ajax() { # url out args...
 mysql_q "$DB" -e "TRUNCATE 202_aff_networks; TRUNCATE 202_aff_campaigns; TRUNCATE 202_ppc_networks;
   TRUNCATE 202_ppc_accounts; TRUNCATE 202_ppc_account_pixels; TRUNCATE 202_ppc_network_variables;
   TRUNCATE 202_landing_pages; TRUNCATE 202_text_ads; TRUNCATE 202_rotators; TRUNCATE 202_rotator_rules;
-  TRUNCATE 202_rotator_rules_criteria; TRUNCATE 202_rotator_rules_redirects; TRUNCATE 202_trackers;"
+  TRUNCATE 202_rotator_rules_criteria; TRUNCATE 202_rotator_rules_redirects; TRUNCATE 202_trackers;
+  TRUNCATE 202_clicks_rotator;"
 OWNER=$(Q "SELECT user_id FROM 202_users WHERE user_name='$P202_USER'")
 
 say "login"
