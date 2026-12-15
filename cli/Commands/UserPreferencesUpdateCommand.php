@@ -29,7 +29,8 @@ class UserPreferencesUpdateCommand extends BaseCommand
                 'user-daily-email',
                 null,
                 InputOption::VALUE_REQUIRED,
-                'No effect since 1.9.79: the hosted daily email report was switched off. Still accepted: 00-23, or ""'
+                'No effect since 1.9.79: the hosted daily email report was switched off.'
+                . ' Still accepted: an hour 00-23 (e.g. 07), or ""'
             )
             ->addOption('ipqs-api-key', null, InputOption::VALUE_REQUIRED, 'IPQS fraud detection API key')
             ->addOption(
