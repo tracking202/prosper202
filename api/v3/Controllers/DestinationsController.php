@@ -462,8 +462,9 @@ final class DestinationsController
                 $bids = $this->geoBids();
                 $evidence = array_values(array_unique(array_merge([], ...array_column($rows, 'observations'))));
                 $planned = $bids->plan($destination['credentials'], $customerId, $loginCustomerId, $campaignId, $level, $rows,
-                    $receipts->forPlan($evidence), $reportEvidence);
-                $receipts->resolve($planned['confirmed'], 'applied');
+                    $receipts->pendingTargets(), $reportEvidence,
+                    static fn (array $confirmed): array => $receipts->forPlan($evidence, $reportEvidence, $confirmed));
+                $receipts->resolveTargets($planned['confirmed']);
 
                 $key = InstallTokenKey::load($this->db) ?? throw new \RuntimeException('The installation approval key is unavailable.');
                 $approval = json_encode([

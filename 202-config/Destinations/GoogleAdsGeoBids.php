@@ -43,6 +43,8 @@ use Prosper202\AdPlatforms\AdPlatformUnavailable;
  *
  * @phpstan-import-type Claim from GoogleAdsGeoReceipts
  * @phpstan-import-type Receipt from GoogleAdsGeoReceipts
+ * @phpstan-import-type PendingTarget from GoogleAdsGeoReceipts
+ * @phpstan-import-type EvidenceSet from GoogleAdsGeoReceipts
  * @phpstan-type Judged array{location: string, name: string, country_code: ?string, region_name: ?string, class: string, bid_adjustment: float, ambiguous?: bool, evidence?: string, observations?: list<string>}
  * @phpstan-type Place Found
  * @phpstan-type Found array{resource: string, id: string, name: string, canonical: string, country_code: string, type: string}
@@ -115,8 +117,9 @@ final class GoogleAdsGeoBids
      *
      * @param array<string, mixed> $credentials
      * @param list<Judged> $rows the judged, placed locations of one level
-     * @param list<Receipt> $receipts
-     * @return array{claims: list<Claim>, confirmed: list<Receipt>, verification_pending: bool, campaign: array<string, mixed>, changes: list<Change>, left_alone: list<LeftAlone>, warnings: list<string>, operations: list<array<string, mixed>>, plan: string}
+     * @param list<Receipt|PendingTarget> $receipts
+     * @param (callable(list<PendingTarget>): EvidenceSet)|null $readEvidence
+     * @return array{claims: list<Claim>, confirmed: list<PendingTarget>, verification_pending: bool, campaign: array<string, mixed>, changes: list<Change>, left_alone: list<LeftAlone>, warnings: list<string>, operations: list<array<string, mixed>>, plan: string}
      * @throws DestinationInputException when the campaign cannot take the changes, or Google refused
      * @throws AdPlatformUnavailable when Google could not be asked
      */
@@ -128,7 +131,8 @@ final class GoogleAdsGeoBids
         string $level,
         array $rows,
         array $receipts = [],
-        string $reportEvidence = ''
+        string $reportEvidence = '',
+        ?callable $readEvidence = null,
     ): array {
         if (!in_array($level, self::LEVELS, true)) {
             throw new \InvalidArgumentException('level is country, region or city');
@@ -148,19 +152,31 @@ final class GoogleAdsGeoBids
         $confirmed = [];
         $pending = false;
         foreach ($receipts as $receipt) {
-            if ($receipt['status'] === 'pending') {
+            if (($receipt['status'] ?? 'pending') === 'pending') {
                 $own = $targets['by_resource']['geoTargetConstants/' . $receipt['geo_id']] ?? null;
                 if (!self::isShown($own, $receipt['target'], $receipt['criterion'], $receipt['signature'])) {
                     $pending = true;
                     continue;
                 }
-                $confirmed[] = $receipt;
+                $confirmed[] = [
+                    'geo_id' => $receipt['geo_id'],
+                    'target' => $receipt['target'],
+                    'criterion' => $receipt['criterion'],
+                    'signature' => $receipt['signature'],
+                ];
             }
-            $consumed[$receipt['geo_id']][$receipt['evidence']] = true;
-            $consumedObservations[$receipt['evidence']] = true;
-            if ($receipt['report_evidence'] === $reportEvidence) {
-                $consumedFromReport[$receipt['geo_id']] = true;
+            if (isset($receipt['evidence'], $receipt['report_evidence'])) {
+                $consumed[$receipt['geo_id']][$receipt['evidence']] = true;
+                $consumedObservations[$receipt['evidence']] = true;
+                if ($receipt['report_evidence'] === $reportEvidence) {
+                    $consumedFromReport[$receipt['geo_id']] = true;
+                }
             }
+        }
+        if ($readEvidence !== null) {
+            $evidence = $readEvidence($confirmed);
+            $consumedObservations = $evidence['observations'];
+            $consumedFromReport = $evidence['report_locations'];
         }
 
         $acting = array_filter($rows, static fn (array $r): bool => $r['class'] === 'exclude'

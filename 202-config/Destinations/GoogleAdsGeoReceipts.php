@@ -13,6 +13,8 @@ use Prosper202\Database\Connection;
  *
  * @phpstan-type Claim array{geo_id: string, evidence: string, report_evidence: string, start: ?float, target: ?float, criterion: ?string, signature: string}
  * @phpstan-type Receipt array{geo_id: string, evidence: string, report_evidence: string, target: ?float, criterion: ?string, signature: ?string, status: 'applied'|'pending'}
+ * @phpstan-type PendingTarget array{geo_id: string, target: ?float, criterion: ?string, signature: ?string}
+ * @phpstan-type EvidenceSet array{observations: array<string, true>, report_locations: array<int|string, true>}
  */
 final class GoogleAdsGeoReceipts
 {
@@ -61,30 +63,121 @@ final class GoogleAdsGeoReceipts
         }
     }
 
-    /** @param list<string> $evidence @return list<Receipt> */
-    public function forPlan(array $evidence): array
+    /** @return list<PendingTarget> one entry for each distinct change awaiting readback */
+    public function pendingTargets(): array
     {
+        $targets = [];
+        $stmt = $this->statement("SELECT DISTINCT geo_id, target_modifier, expected_criterion, location_signature
+            FROM 202_google_ads_geo_receipts WHERE user_id = ? AND customer_id = ? AND campaign_id = ?
+              AND status = 'pending'", 'iss', $this->scope());
+        $this->conn->eachRow($stmt, static function (array $row) use (&$targets): void {
+            $targets[] = self::target($row);
+        });
+
+        return $targets;
+    }
+
+    /**
+     * Select only the current report's applied observations, plus matching
+     * observations from pending targets the provider has just confirmed.
+     *
+     * @param list<string> $evidence
+     * @param list<PendingTarget> $confirmed
+     * @return EvidenceSet
+     */
+    public function forPlan(array $evidence, string $reportEvidence = '', array $confirmed = []): array
+    {
+        $confirmedKeys = [];
+        foreach ($confirmed as $target) {
+            $confirmedKeys[self::targetKey($target)] = true;
+        }
+        $observations = [];
+        $locations = [];
         $sql = 'SELECT geo_id, evidence, report_evidence, target_modifier, expected_criterion, location_signature, status
-             FROM 202_google_ads_geo_receipts WHERE user_id = ? AND customer_id = ? AND campaign_id = ?';
-        $scope = [$this->userId, $this->customerId, $this->campaignId];
-        $rows = $this->conn->fetchAll($this->statement($sql . " AND status = 'pending'", 'iss', $scope));
+            FROM 202_google_ads_geo_receipts WHERE user_id = ? AND customer_id = ? AND campaign_id = ?';
+        $statuses = $confirmedKeys === [] ? "status = 'applied'" : "status IN ('applied', 'pending')";
         foreach (array_chunk($evidence, 500) as $chunk) {
             $filter = implode(',', array_fill(0, count($chunk), '?'));
-            foreach ($this->conn->fetchAll($this->statement($sql . " AND status = 'applied' AND evidence IN ($filter)",
-                'iss' . str_repeat('s', count($chunk)), [...$scope, ...$chunk])) as $row) {
-                $rows[] = $row;
-            }
+            $stmt = $this->statement($sql . " AND $statuses AND evidence IN ($filter)",
+                'iss' . str_repeat('s', count($chunk)), [...$this->scope(), ...$chunk]);
+            $this->conn->eachRow($stmt, static function (array $row) use ($confirmedKeys, $reportEvidence, &$observations, &$locations): void {
+                if ($row['status'] === 'pending' && !isset($confirmedKeys[self::targetKey(self::target($row))])) {
+                    return;
+                }
+                $observations[$row['evidence']] = true;
+                if ($row['report_evidence'] === $reportEvidence) {
+                    $locations[$row['geo_id']] = true;
+                }
+            });
         }
 
-        return array_map(static fn (array $row): array => [
+        if ($confirmedKeys !== []) {
+            // The prior plan also consumed a confirmed change's entire report.
+            // Keep that marker even when its individual keys are out of scope.
+            $stmt = $this->statement("SELECT DISTINCT geo_id, target_modifier, expected_criterion, location_signature
+                FROM 202_google_ads_geo_receipts WHERE user_id = ? AND customer_id = ? AND campaign_id = ?
+                  AND status = 'pending' AND report_evidence = ?", 'isss', [...$this->scope(), $reportEvidence]);
+            $this->conn->eachRow($stmt, static function (array $row) use ($confirmedKeys, &$locations): void {
+                if (isset($confirmedKeys[self::targetKey(self::target($row))])) {
+                    $locations[$row['geo_id']] = true;
+                }
+            });
+        }
+
+        return ['observations' => $observations, 'report_locations' => $locations];
+    }
+
+    /**
+     * Advance only the still-pending keys for the targets that were read back.
+     * The campaign lock held by the caller covers the readback and this write.
+     *
+     * @param list<PendingTarget> $targets
+     */
+    public function resolveTargets(array $targets): void
+    {
+        if ($targets === []) {
+            return;
+        }
+        $this->conn->transaction(function () use ($targets): void {
+            foreach ($targets as $target) {
+                do {
+                    // The exact readback identity selects only this change's
+                    // keys. Each statement advances a bounded set of rows.
+                    $updated = $this->conn->executeUpdate($this->statement(
+                        "UPDATE 202_google_ads_geo_receipts SET status = 'applied', resolved_at = UNIX_TIMESTAMP()
+                         WHERE user_id = ? AND customer_id = ? AND campaign_id = ? AND status = 'pending'
+                           AND geo_id = ? AND target_modifier <=> ? AND expected_criterion <=> ?
+                           AND location_signature <=> ?
+                         ORDER BY evidence LIMIT 500",
+                        'isssdss',
+                        [...$this->scope(), $target['geo_id'], $target['target'], $target['criterion'], $target['signature']]
+                    ));
+                } while ($updated === 500);
+            }
+        });
+    }
+
+    /** @return array{int, string, string} */
+    private function scope(): array
+    {
+        return [$this->userId, $this->customerId, $this->campaignId];
+    }
+
+    /** @return PendingTarget */
+    private static function target(array $row): array
+    {
+        return [
             'geo_id' => (string) $row['geo_id'],
-            'evidence' => (string) $row['evidence'],
-            'report_evidence' => (string) $row['report_evidence'],
             'target' => $row['target_modifier'] === null ? null : (float) $row['target_modifier'],
             'criterion' => $row['expected_criterion'] === null ? null : (string) $row['expected_criterion'],
             'signature' => $row['location_signature'] === null ? null : (string) $row['location_signature'],
-            'status' => $row['status'] === 'pending' ? 'pending' : 'applied',
-        ], $rows);
+        ];
+    }
+
+    /** @param PendingTarget $target */
+    private static function targetKey(array $target): string
+    {
+        return json_encode([$target['geo_id'], $target['target'], $target['criterion'], $target['signature']], JSON_THROW_ON_ERROR);
     }
 
     /** @param list<Claim> $claims */
@@ -138,15 +231,21 @@ final class GoogleAdsGeoReceipts
         }
         $this->conn->transaction(function () use ($claims, $status): void {
             foreach (array_chunk($claims, 250) as $chunk) {
-                $keys = self::claimKeys($chunk);
-                $this->conn->executeUpdate($this->statement(
-                    "UPDATE 202_google_ads_geo_receipts SET status = ?, resolved_at = UNIX_TIMESTAMP()
-                     WHERE user_id = ? AND customer_id = ? AND campaign_id = ? AND status = 'pending' AND " . $keys['where'],
-                    'siss' . $keys['types'],
-                    [$status, $this->userId, $this->customerId, $this->campaignId, ...$keys['values']]
-                ));
+                $this->resolveBatch($chunk, $status);
             }
         });
+    }
+
+    /** @param list<array{geo_id: string, evidence: string}> $claims @param 'applied'|'retryable' $status */
+    private function resolveBatch(array $claims, string $status): void
+    {
+        $keys = self::claimKeys($claims);
+        $this->conn->executeUpdate($this->statement(
+            "UPDATE 202_google_ads_geo_receipts SET status = ?, resolved_at = UNIX_TIMESTAMP()
+             WHERE user_id = ? AND customer_id = ? AND campaign_id = ? AND status = 'pending' AND " . $keys['where'],
+            'siss' . $keys['types'],
+            [$status, ...$this->scope(), ...$keys['values']]
+        ));
     }
 
     /**
