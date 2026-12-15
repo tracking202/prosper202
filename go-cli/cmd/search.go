@@ -34,6 +34,11 @@ const (
 	// with a neighbour that also matches every word.
 	confidentCoverage  = 0.75
 	defaultSearchLimit = 5
+	// quietLead is how far ahead of the next command the first must score, in
+	// either ranker, for --quiet to print it. Of the 25 eval asks with a
+	// confident first result 4 were wrong, each with a lead under 1.04 or a
+	// word no command has; any lead from 1.15 to 1.4 keeps the same 18 right.
+	quietLead = 1.25
 )
 
 // weakMatchHint is what a search with no confident answer says to do next.
@@ -238,6 +243,11 @@ type searchAnswer struct {
 	// notInCLI is the UI page (or task) no command does, when the query
 	// names it.
 	notInCLI *taskInfo
+	// lead is the first result's score over the next command's, in the
+	// ranker that separates them most; named, that the query is one of its
+	// pages or phrases word for word. --quiet reads both (quietRefusal).
+	lead  float64
+	named bool
 }
 
 func runSearch(tree commandTree, words []string, limit int) searchAnswer {
@@ -249,7 +259,8 @@ func runSearch(tree commandTree, words []string, limit int) searchAnswer {
 	summed, bm25f := buildSummedCorpus(tree), buildBM25FCorpus(tree)
 	terms, answer.UnknownTerms = foldTerms(bm25f, terms)
 	answer.Terms = terms
-	fused := fuseRankings(rankSummed(summed, terms, grouping), rankBM25F(bm25f, terms, grouping), terms)
+	bySummed, byBM25F := rankSummed(summed, terms, grouping), rankBM25F(bm25f, terms, grouping)
+	fused := fuseRankings(bySummed, byBM25F, terms)
 	docs := map[string]*rankDoc{}
 	for i := range bm25f.docs {
 		docs[bm25f.docs[i].key] = &bm25f.docs[i]
@@ -283,7 +294,49 @@ func runSearch(tree commandTree, words []string, limit int) searchAnswer {
 	if !answer.GoodMatch {
 		answer.Hint = weakMatchHint
 	}
+	if len(answer.Results) > 0 {
+		first := answer.Results[0].Command
+		answer.lead = math.Max(leadOver(bySummed, first), leadOver(byBM25F, first))
+		answer.named = namesAGroupExactly(docs[first], termSetOf(terms))
+	}
 	return answer
+}
+
+// leadOver is key's score in one ranking over the best other command's:
+// under 1 where the ranking puts another command first.
+func leadOver(ranked []rankedCommand, key string) float64 {
+	own, next := 0.0, 0.0
+	for _, r := range ranked {
+		switch {
+		case r.key == key:
+			own = r.score
+		case r.cmd != nil && r.score > next:
+			next = r.score
+		}
+	}
+	if next == 0 {
+		return math.Inf(1)
+	}
+	return own / next
+}
+
+// quietRefusal is why --quiet does not print the first result, or "" when
+// it does. good_match counts matched words, and a wrong first result matches
+// them too: `ppc-account pixel create` matched all of "add a new traffic
+// source". So --quiet also wants every word known and a clear lead, unless
+// the query is the task's own page or phrase.
+func quietRefusal(a searchAnswer) string {
+	switch {
+	case len(a.Results) == 0:
+		return "nothing matched"
+	case !a.GoodMatch:
+		return fmt.Sprintf("the first result matches %.0f%% of its words", a.Results[0].Coverage*100)
+	case len(a.UnknownTerms) > 0:
+		return "no command mentions " + strings.Join(a.UnknownTerms, ", ")
+	case !a.named && a.lead < quietLead:
+		return "the first two results are too close to call"
+	}
+	return ""
 }
 
 // foldTerms puts an inflected word the index does not know into the form it
@@ -343,12 +396,12 @@ func searchError(a searchAnswer) error {
 // quietWeakError is --quiet's answer when the first result is not a
 // confident one: --quiet prints command paths alone, so a script that takes
 // its first line would run a guess.
-func quietWeakError(a searchAnswer) error {
+func quietWeakError(a searchAnswer, why string) error {
 	var names []string
 	for _, r := range a.Results {
 		names = append(names, fmt.Sprintf("`%s` (%s)", r.Command, r.Short))
 	}
-	return validationError("No confident match for %q; --quiet prints a command only for one.", a.Query).
+	return validationError("No confident match for %q (%s); --quiet prints a command only for one.", a.Query, why).
 		WithHint("The candidates: %s. Run it without --quiet (or with --json) to see what each matched, or read `p202 commands --brief` and choose.", strings.Join(names, "; "))
 }
 
@@ -366,11 +419,14 @@ var searchCmd = &cobra.Command{
 		"results (unknown_terms in JSON); the commands lack it or call it something else.\n" +
 		"No server is contacted.\n\n" +
 		"good_match says whether the first is a confident answer (it matched at least three\n" +
-		"quarters of your words); a table says so above the list when it is not, and\n" +
-		"--quiet prints that first command alone, and only for a confident answer, so a\n" +
-		"script never runs a guess. It fails (exit 1) only when nothing matches, or when\n" +
-		"the words name a web UI page no command does, and then it says where that is\n" +
-		"done instead.\n\n" +
+		"quarters of your words); a table says so above the list when it is not. --quiet\n" +
+		"prints that first command alone, and asks more before it does, so a script never\n" +
+		"runs a guess: a confident answer, every word one a command has, and a first\n" +
+		"result scoring at least 1.25 times the next command (unless your words are a\n" +
+		"page's or a task's own name). Otherwise it exits 1 with the candidates in its\n" +
+		"hint. Without --quiet it fails (exit 1) only when nothing matches, or when the\n" +
+		"words name a web UI page no command does, and then it says where that is done\n" +
+		"instead.\n\n" +
 		"Search matches words, not meaning: on 36 tasks as an agent phrased them, written\n" +
 		"before this version was measured, the first result was right for 27 and the first\n" +
 		"five held the right command for 34. A model reading `p202 commands --brief` chose\n" +
@@ -395,8 +451,10 @@ var searchCmd = &cobra.Command{
 		if answer.notInCLI != nil || len(answer.Results) == 0 {
 			return searchError(answer)
 		}
-		if quietOutput && !jsonOutput && !ndjsonOutput && !answer.GoodMatch {
-			return quietWeakError(answer)
+		if quietOutput && !jsonOutput && !ndjsonOutput {
+			if why := quietRefusal(answer); why != "" {
+				return quietWeakError(answer, why)
+			}
 		}
 		return writeSearchAnswer(os.Stdout, answer)
 	},

@@ -158,6 +158,62 @@ func TestSearchQuietPrintsOnlyAConfidentAnswer(t *testing.T) {
 	}
 }
 
+// good_match counts the query's words the first result matched, and a wrong
+// first result matches them as well. --quiet prints one path for a script to
+// run, so it also refuses an ask with a word no command has, and a first
+// result the next command all but ties.
+func TestSearchQuietWantsKnownWordsAndAClearLead(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	for query, why := range map[string]string{
+		// The command is `change apply`: no command says "approve".
+		"approve staged url change":    "no command mentions approve",
+		"show conversions for a click": "too close to call",
+	} {
+		words := strings.Fields(query)
+		if a := searchJSON(t, words...); !a.GoodMatch || len(a.Results) < 2 {
+			t.Errorf("%s: want good_match and candidates in JSON, which --quiet alone withholds; got %+v", query, a)
+		}
+		stdout, _, err := executeCommand(append([]string{"search", "--quiet"}, words...)...)
+		if err == nil || exitCodeForError(err) != ExitValidation || stdout != "" {
+			t.Errorf("%s --quiet: want exit 1 and nothing on stdout, got %v %q", query, err, stdout)
+			continue
+		}
+		if !strings.Contains(err.Error(), why) || !strings.Contains(hintFor(err), "The candidates") {
+			t.Errorf("%s --quiet: want %q in the message and the candidates in the hint, got %q / %q", query, why, err.Error(), hintFor(err))
+		}
+	}
+	for query, want := range map[string]string{
+		"update click cost": "p202 click update-cpc",
+		"delete a tracker":  "p202 tracker delete",
+		// A page's own name is its command, however close the next one scores.
+		"traffic sources": "p202 ppc-network list",
+	} {
+		stdout, _, err := executeCommand(append([]string{"search", "--quiet"}, strings.Fields(query)...)...)
+		if err != nil || stdout != want+"\n" {
+			t.Errorf("%s --quiet: want %s, got %v %q", query, want, err, stdout)
+		}
+	}
+
+	clear := searchAnswer{GoodMatch: true, Results: []searchResult{{Command: "p202 a", Coverage: 1}, {Command: "p202 b", Coverage: 1}}, lead: quietLead}
+	if why := quietRefusal(clear); why != "" {
+		t.Errorf("a lead of %v: want it printed, got %q", quietLead, why)
+	}
+	close := clear
+	close.lead = quietLead - 0.01
+	if why := quietRefusal(close); !strings.Contains(why, "too close") {
+		t.Errorf("a lead of %v: want it withheld as too close, got %q", close.lead, why)
+	}
+	close.named = true
+	if why := quietRefusal(close); why != "" {
+		t.Errorf("a query that is the task's own name: want it printed, got %q", why)
+	}
+	unknown := clear
+	unknown.UnknownTerms = []string{"approve"}
+	if why := quietRefusal(unknown); !strings.Contains(why, "approve") {
+		t.Errorf("an unknown word: want it withheld and the word named, got %q", why)
+	}
+}
+
 // Reports break down by referer now (the Analyze › Referers page's dimension),
 // and "referrer", the dictionary spelling, is an alias for it.
 func TestSearchFindsTheRefererBreakdown(t *testing.T) {
