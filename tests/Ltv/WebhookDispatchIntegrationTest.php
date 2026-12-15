@@ -598,6 +598,35 @@ final class WebhookDispatchIntegrationTest extends TestCase
     }
 
     /**
+     * The run's first statement (expireUnsent()) takes delivery 1 and waits
+     * for 2, which another session holds and then asks for 1: InnoDB rolls
+     * the run's statement back (1213), and the run tries it again and goes on.
+     */
+    public function testARunWhoseStatementIsADeadlockVictimGoesOn(): void
+    {
+        self::hook(LocalWebhookReceiver::url(200));
+        self::queue(22);
+        self::q("UPDATE 202_ltv_webhook_deliveries SET status = 'delivered', attempts = 1 WHERE delivery_id > 2");
+
+        $proc = proc_open(
+            [PHP_BINARY, '-d', 'display_errors=stderr', __DIR__ . '/fixtures/deadlock-holder.php', '22'],
+            [1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
+            $pipes
+        );
+        self::assertIsResource($proc);
+        self::assertSame("holding\n", fgets($pipes[1]));
+        $report = self::dispatch();
+        $held = trim((string) stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]));
+        fclose($pipes[1]);
+        fclose($pipes[2]);
+        self::assertSame(0, proc_close($proc), $held);
+
+        self::assertSame('committed', $held);
+        self::assertSame(2, $report['delivered'], json_encode($report) . ' ' . (string) @file_get_contents($this->log));
+        self::assertCount(2, self::receiver()->requests());
+    }
+
+    /**
      * A delivery still waiting a week after it was queued is not sent: it is
      * failed with the reason in its log, its webhook left active. The rest are
      * sent, oldest first; one a run has claimed is left to that run.
