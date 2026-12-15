@@ -1829,11 +1829,20 @@ p202 ltv breakdown --by product --cf plan=pro
 p202 ltv predict --by campaign
 p202 ltv cohorts --months 12
 p202 ltv products --limit 100
+p202 ltv engagement 42 --days 30                           # what one customer did, and the next offer
 ```
 
 `--cf key=value` matches a custom field; `--cf key.min=N` and `--cf
 key.max=N` bound a number or date field (at most 3 filters, on summary,
 customers, breakdown and predict). `p202 ltv fields list` shows the keys.
+
+`p202 ltv engagement <customer-id> --json` prints one document:
+`data.engagement` (`browsing`, `events`), `data.next_offer` (`null` when no
+offer is eligible), `data.next_offer_error` and `window_days`. When the
+engagement was read and the next offer was not, the exit code is 5: the
+document is still printed, with `next_offer: null` and the reason in
+`next_offer_error`; `p202 ltv next-offer get <customer-id>` reads the offer
+alone.
 
 Customer records. A record flag (`--first-name`, `--last-name`, `--email`,
 `--phone`, `--company`, `--address-line1`, `--address-line2`, `--city`,

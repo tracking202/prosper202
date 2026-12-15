@@ -408,7 +408,17 @@ var ltvAbmCmd = &cobra.Command{
 var ltvEngagementCmd = &cobra.Command{
 	Use:   "engagement <customer-id>",
 	Short: "One customer's engagement — browsing, instrumented events, and the suggested next offer",
-	Args:  cobra.ExactArgs(1),
+	Long: "One customer's engagement over the window (campaigns and landing pages browsed, instrumented events)\n" +
+		"and the offer to make next. It reads two endpoints: the engagement, then the next offer.\n\n" +
+		"Under --json the answer is one document:\n" +
+		"  {\"data\": {\"engagement\": {\"browsing\": [...], \"events\": [...]}, \"next_offer\": {...},\n" +
+		"            \"next_offer_error\": null}, \"window_days\": 90}\n" +
+		"`next_offer` is null when no offer is eligible. --ndjson prints the `data` object on one line.\n\n" +
+		"When the engagement cannot be read the command fails with that error and prints nothing. When only\n" +
+		"the next offer cannot be read, the engagement is still printed, `next_offer` is null,\n" +
+		"`next_offer_error` says why (category, message, hint, http_status), and the exit code is 5\n" +
+		"(partial_failure). `p202 ltv next-offer get <customer-id>` reads the offer alone.",
+	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		c, err := api.NewFromConfig()
 		if err != nil {
@@ -422,15 +432,76 @@ var ltvEngagementCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		if err := render(engagement); err != nil {
-			return err
+		offerPath := fmt.Sprintf("ltv/customers/%s/next-offer", args[0])
+		if !jsonOutput && !ndjsonOutput {
+			// A table per answer, as people read them.
+			if err := render(engagement); err != nil {
+				return err
+			}
+			nextOffer, err := c.Get(offerPath, offerPoolParams(cmd))
+			if err != nil {
+				return ltvNextOfferFailure(err, args[0])
+			}
+			return render(nextOffer)
 		}
-		nextOffer, err := c.Get(fmt.Sprintf("ltv/customers/%s/next-offer", args[0]), offerPoolParams(cmd))
+		// Read before the next request, so a refusal names this one.
+		var answer map[string]json.RawMessage
+		if json.Unmarshal(engagement, &answer) != nil || answer["data"] == nil {
+			return emptyAnswerError()
+		}
+		nextOffer, offerErr := c.Get(offerPath, offerPoolParams(cmd))
+		var offer struct {
+			Data json.RawMessage `json:"data"`
+		}
+		if offerErr == nil && json.Unmarshal(nextOffer, &offer) != nil {
+			offerErr = emptyAnswerError()
+		}
+		data := map[string]interface{}{"engagement": answer["data"], "next_offer": nil, "next_offer_error": nil}
+		if offerErr != nil {
+			data["next_offer_error"] = ltvNextOfferErrorFields(offerErr)
+		} else if offer.Data != nil {
+			data["next_offer"] = offer.Data
+		}
+		// The engagement answer's other keys (window_days) stay beside data.
+		document := map[string]interface{}{"data": data}
+		for k, v := range answer {
+			if k != "data" {
+				document[k] = v
+			}
+		}
+		encoded, err := json.Marshal(document)
 		if err != nil {
+			return fmt.Errorf("encoding the engagement: %w", err)
+		}
+		if err := render(encoded); err != nil {
 			return err
 		}
-		return render(nextOffer)
+		return ltvNextOfferFailure(offerErr, args[0])
 	},
+}
+
+// ltvNextOfferErrorFields is the failed next-offer read as the error envelope
+// words it, without the two fields that are the process's.
+func ltvNextOfferErrorFields(err error) map[string]interface{} {
+	fields, _ := errorEnvelope(err)["error"].(map[string]interface{})
+	delete(fields, "exit_code")
+	delete(fields, "command")
+	return fields
+}
+
+// ltvNextOfferFailure is the exit-5 finding of `ltv engagement` when the
+// engagement was read and the next offer was not; nil when both were.
+func ltvNextOfferFailure(err error, customerID string) error {
+	if err == nil {
+		return nil
+	}
+	failure := partialFailureError("the engagement was read, but the next offer was not: %v", err)
+	failure.Cause = err
+	next := fmt.Sprintf("The engagement on stdout is complete; only the next offer is missing. `p202 ltv next-offer get %s` reads the offer alone.", customerID)
+	if hint := hintFor(err); hint != "" {
+		next = hint + " " + next
+	}
+	return failure.WithHint("%s", next)
 }
 
 var ltvSubscriptionsCmd = &cobra.Command{
