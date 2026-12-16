@@ -310,7 +310,7 @@ func refuseExecScriptProfileChange(commands []string) error {
 		endpoints := scriptCommandNamesEndpoints(tokens)
 		for j, tok := range tokens {
 			name, value, inline := strings.Cut(tok, "=")
-			if name != "--profile" && name != "--group" && !(endpoints && syncEndpointFlags[name]) {
+			if name != "--profile" && name != "--group" && (!endpoints || !syncEndpointFlags[name]) {
 				continue
 			}
 			if !inline {
