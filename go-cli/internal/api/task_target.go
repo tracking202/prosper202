@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+
+	"p202/internal/config"
 )
 
 // A task travels between profiles and MCP calls. Never infer its intended
@@ -19,10 +21,22 @@ var targetRequired bool
 // process or would delegate writes to a second installation.
 func TaskBinding() (string, bool) { return taskTarget, targetRequired }
 
+// WrapExecProfile types an exec child's refusal of another profile as a
+// target refusal, so a batch stops on it as on any other.
+func WrapExecProfile(err error) error {
+	var execErr *config.ExecProfileError
+	if errors.As(err, &execErr) {
+		return &RequestError{Kind: "validation", Op: "task_target_profile", Err: err}
+	}
+	return err
+}
+
 func IsTargetRefusal(err error) bool {
 	var req *RequestError
 	var server *APIError
+	var execErr *config.ExecProfileError
 	return (errors.As(err, &req) && strings.HasPrefix(req.Op, "task_target_")) ||
+		errors.As(err, &execErr) ||
 		(errors.As(err, &server) && server.Status == http.StatusConflict &&
 			(server.Code == "task_target_mismatch" || strings.Contains(server.Message, "Task target changed")))
 }

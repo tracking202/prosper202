@@ -419,7 +419,7 @@ func HintFor(err error) string {
 func NewFromConfig() (*Client, error) {
 	profile, name, err := config.LoadProfileWithName("")
 	if err != nil {
-		return nil, err
+		return nil, WrapExecProfile(err)
 	}
 	if err := profile.Validate(); err != nil {
 		return nil, err
@@ -432,7 +432,7 @@ func NewFromConfig() (*Client, error) {
 func NewFromProfile(name string) (*Client, error) {
 	profile, _, err := config.LoadProfileWithName(name)
 	if err != nil {
-		return nil, err
+		return nil, WrapExecProfile(err)
 	}
 	if err := profile.Validate(); err != nil {
 		return nil, err
@@ -445,7 +445,7 @@ func NewFromProfile(name string) (*Client, error) {
 func NewURLOnly() (*Client, error) {
 	profile, _, err := config.LoadProfileWithName("")
 	if err != nil {
-		return nil, err
+		return nil, WrapExecProfile(err)
 	}
 	if profile.URL == "" {
 		return nil, fmt.Errorf("%w. Run: p202 config set-url <url>", config.ErrNoURL)

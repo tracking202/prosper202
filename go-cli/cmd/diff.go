@@ -717,7 +717,7 @@ func toInt(v interface{}) int {
 func loadProfileConnection(profileName string) (map[string]interface{}, error) {
 	profile, resolvedName, err := configpkg.LoadProfileWithName(profileName)
 	if err != nil {
-		return nil, err
+		return nil, api.WrapExecProfile(err)
 	}
 	if err := profile.Validate(); err != nil {
 		return nil, err

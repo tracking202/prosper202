@@ -1524,6 +1524,7 @@ Notes for agents:
 - `sync` and `re-sync` store state in `~/.p202/sync/<source>-<target>.json`.
 - `exec` returns non-zero if any profile execution fails.
 - `exec --concurrency` controls fan-out parallelism (default `5`, minimum `1`).
+- Each `exec` child keeps the one profile it was given (`P202_EXEC_PROFILE` in its environment). Inside it, a command that names another profile (`--profile`, `--group`, `sync`/`diff` `--from`/`--to`/`--source`/`--target`, `report --profiles`, a shell `use`) is refused with `task_target_profile` before anything is sent. A shell script is read whole first. Setting `P202_EXEC_PROFILE` by hand refuses every other profile the same way.
 - With a task target, both profiles are verified before direct sync. Forced updates compare the current destination even if the source is unchanged and require its ETag. Preview again on a version conflict.
 - Without a task target, the CLI routes to server-side `/sync/*` endpoints when the API reports `sync_plan` and `async_jobs` capabilities.
 - If server capabilities are unavailable, CLI falls back to local diff/sync behavior.

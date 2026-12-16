@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 
 	"p202/internal/api"
+	configpkg "p202/internal/config"
 	"p202/internal/shell"
 
 	"github.com/spf13/cobra"
@@ -273,7 +274,7 @@ func execFailure(results map[string]execResult) error {
 
 // execProfileEnv names the profile a child's result is labelled with. A
 // flag, a shell body or `use` inside the child cannot replace it.
-const execProfileEnv = "P202_EXEC_PROFILE"
+const execProfileEnv = configpkg.ExecProfileEnv
 
 func refuseExecProfileChange(profile, group string) error {
 	assigned := strings.TrimSpace(os.Getenv(execProfileEnv))
@@ -306,9 +307,10 @@ func refuseExecScriptProfileChange(commands []string) error {
 				return err
 			}
 		}
+		endpoints := scriptCommandNamesEndpoints(tokens)
 		for j, tok := range tokens {
 			name, value, inline := strings.Cut(tok, "=")
-			if name != "--profile" && name != "--group" {
+			if name != "--profile" && name != "--group" && !(endpoints && syncEndpointFlags[name]) {
 				continue
 			}
 			if !inline {
@@ -327,6 +329,30 @@ func refuseExecScriptProfileChange(commands []string) error {
 		}
 	}
 	return nil
+}
+
+// syncEndpointFlags name profiles only on sync and diff; elsewhere --to can
+// be a date (update), so they are read only on those two commands.
+var syncEndpointFlags = map[string]bool{"--from": true, "--to": true, "--source": true, "--target": true}
+
+// scriptCommandNamesEndpoints reports whether a script line runs sync or
+// diff, skipping an assignment, a leading p202 and global flags.
+func scriptCommandNamesEndpoints(tokens []string) bool {
+	i := 0
+	if len(tokens) >= 2 && strings.HasPrefix(tokens[0], "$") && tokens[1] == "=" {
+		i = 2
+	}
+	if i < len(tokens) && tokens[i] == "p202" {
+		i++
+	}
+	for i < len(tokens) && strings.HasPrefix(tokens[i], "-") {
+		switch tokens[i] {
+		case "--profile", "--group", "--fields", "--task-target":
+			i++
+		}
+		i++
+	}
+	return i < len(tokens) && (tokens[i] == "sync" || tokens[i] == "diff")
 }
 
 // execChildArgs builds the argv for one profile's child process. Split out
