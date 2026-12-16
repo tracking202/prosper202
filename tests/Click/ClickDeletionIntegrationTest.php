@@ -972,12 +972,16 @@ final class ClickDeletionIntegrationTest extends TestCase
                 'https://network.test/reached?tx=independent',
                 $originalUrl,
             ], $deliveries);
-            $retryState = $retryRejected ? 'pending' : 'sent';
+            // The late receipt settles the row even after the retry's refusal.
             self::assertSame(1, self::n("SELECT COUNT(*) FROM 202_notification_pending
-                WHERE conv_id=$original AND kind='reached' AND status='$retryState' AND attempts=2 AND sent_at IS NOT NULL"));
+                WHERE conv_id=$original AND kind='reached' AND status='sent' AND last_error IS NULL
+                AND attempts=2 AND sent_at IS NOT NULL"));
+            $clock += 3600;
+            self::assertSame(0, $other->sendDue(1, [$original])['sent']);
+            self::assertCount(4, $deliveries);
             if ($retryRejected) {
                 // A confirmed zero in the same clock second follows the actual
-                // late receipt, even though the newer attempt's status is pending.
+                // late receipt of the reached event.
                 (new MysqlConversionRepository($otherConn))->softDelete($original, 1);
                 self::assertSame(1, $other->sendDue(1, [$original])['sent']);
                 self::assertSame('https://network.test/update?kind=retraction&tx=original', end($deliveries));
@@ -1014,6 +1018,66 @@ final class ClickDeletionIntegrationTest extends TestCase
         self::assertSame(1, self::n("SELECT COUNT(*) FROM 202_notification_pending
             WHERE conv_id = $convId AND kind = 'reached' AND status = 'cancelled' AND attempts = 1"));
         self::assertSame(0, $worker->sendDue(10)['retrying']);
+    }
+
+    public static function lateReceiptKinds(): iterable
+    {
+        yield 'reached' => [false];
+        yield 'retraction of a deleted conversion' => [true];
+    }
+
+    /** @dataProvider lateReceiptKinds */
+    public function testARefusedRetryFinishingAfterALateReceiptDoesNotSendAgain(bool $retraction): void
+    {
+        self::click(100, 7);
+        $convId = (int) self::record(100, 'order')['convId'];
+        $clock = time() + 300;
+        $kind = $retraction ? 'retraction' : 'reached';
+        $evidence = $retraction ? 'NULL' : "JSON_OBJECT('1', JSON_ARRAY('open', $clock - 60))";
+        if ($retraction) {
+            (new MysqlConversionRepository(new Connection(self::$db)))->softDelete($convId, 1);
+        }
+        // An earlier worker claimed attempt 1 and is still in transport past its lease.
+        self::fixture("INSERT INTO 202_notification_pending SET user_id=1,conv_id=$convId,pixel_id=88112,
+            kind='$kind',status='pending',url='https://network.test/$kind?tx=order',attempts=1,
+            attempt_evidence=$evidence,
+            transport_lease_until=$clock - 1,next_attempt_at=$clock - 1,created_at=$clock - 60");
+        $id = self::n("SELECT notification_id FROM 202_notification_pending WHERE conv_id=$convId AND kind='$kind'");
+        $times = static function () use (&$clock): int {
+            return $clock;
+        };
+        $otherDb = new \mysqli();
+        $this->connectRequestDb($otherDb);
+        $sent = [];
+        try {
+            $earlier = new NotificationOutbox(new Connection($otherDb), $times, static fn (): bool => true);
+            $finish = static function (string $method, mixed ...$args) use ($earlier): mixed {
+                return (new \ReflectionMethod($earlier, $method))->invoke($earlier, ...$args);
+            };
+            $retry = new NotificationOutbox(new Connection(self::$db), $times, static function (string $url) use (
+                $finish, $id, $convId, $retraction, &$sent
+            ): PostbackResult {
+                $sent[] = $url;
+                // The earlier attempt returns success while this retry is in flight.
+                self::assertSame(0, $finish('recordAcknowledgement', $id, 1, 1, true, !$retraction));
+                $row = self::$db->query("SELECT n.*, cl.click_id FROM 202_notification_pending n
+                    JOIN 202_conversion_logs cl ON cl.conv_id = n.conv_id WHERE n.notification_id = $id")->fetch_assoc();
+                $finish('recordLateAcknowledgement', $row, 1, !$retraction);
+                self::assertSame(1, self::n("SELECT COUNT(*) FROM 202_notification_pending
+                    WHERE notification_id=$id AND status='pending' AND sent_at IS NOT NULL"));
+
+                return PostbackResult::failed('the retry payload was rejected', 422);
+            });
+            $retry->sendDue(1, [$convId]);
+            self::assertCount(1, $sent);
+            self::assertSame(1, self::n("SELECT COUNT(*) FROM 202_notification_pending
+                WHERE notification_id=$id AND status='sent' AND last_error IS NULL AND attempts=2"));
+            $clock += 3600;
+            $retry->sendDue(10);
+            self::assertCount(1, $sent);
+        } finally {
+            $otherDb->close();
+        }
     }
 
     public static function outstandingAnnouncementCases(): iterable

@@ -600,10 +600,13 @@ final class WebEventsIntegrationTest extends TestCase
         yield 'accepted middle' => [false, false, true, false];
         yield 'old zeros waiting' => [false, false, false, true];
         yield 'legacy receipts and old zeros waiting' => [true, false, false, true];
+        yield 'middle timed out then rejected' => [false, false, false, false, true];
+        yield 'middle timed out and old zeros waiting' => [false, false, false, true, true];
+        yield 'middle timed out and last accepted during delete' => [false, true, false, false, true];
     }
 
     /** @dataProvider threeGoalVersions */
-    public function testOnlyFinalAcknowledgedVersionIsRetracted(bool $upgrade, bool $late, bool $accept, bool $waiting): void
+    public function testOnlyFinalAcknowledgedVersionIsRetracted(bool $upgrade, bool $late, bool $accept, bool $waiting, bool $timeout = false): void
     {
         $this->campaign(7, 'accumulate');
         $this->click(100, 7);
@@ -641,8 +644,12 @@ final class WebEventsIntegrationTest extends TestCase
         }
         $requests = [];
         $worker = new NotificationOutbox($this->conn, fn (): int => $this->clock,
-            static function (string $url) use ($accept, &$requests): bool|PostbackResult {
+            static function (string $url) use ($accept, $timeout, &$requests): bool|PostbackResult {
                 $requests[] = $url;
+                if ($timeout && count($requests) === 1) {
+                    // Finished, but nobody knows whether it arrived.
+                    return PostbackResult::failed('timeout');
+                }
                 return $accept ? true : PostbackResult::failed('invalid', 422);
             });
         $worker->sendDue(1, [$middle]);

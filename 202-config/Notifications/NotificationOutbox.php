@@ -463,10 +463,13 @@ final class NotificationOutbox implements OutcomeNotificationSink
             }
             if (!empty($row['sent_at'])) {
                 $confirmed[$key][$id] = true;
-            } elseif (is_array($attempt) && empty($attempt['legacy_through'])
-                && NotificationAttemptEvidence::announcement($row)['possible']) {
-                // An unresolved modern send has its own live claim.
-                continue;
+            } elseif (is_array($attempt) && empty($attempt['legacy_through'])) {
+                // A send still in flight has its own live claim. A finished
+                // uncertain one is bridged once a later version is acknowledged.
+                $delivery = NotificationAttemptEvidence::announcement($row);
+                if ($delivery['possible'] && !$delivery['ordered']) {
+                    continue;
+                }
             }
             $edges[$key][$id] = (int) $original;
         }
@@ -1121,7 +1124,9 @@ final class NotificationOutbox implements OutcomeNotificationSink
                 $finishedAt = $recordsAttempt ? $this->now() : null;
                 $evidenceSet = $recordsAttempt ? self::ATTEMPT_RESULT_SQL : '';
                 $mark = $this->conn->prepareWrite(
-                    "UPDATE 202_notification_pending SET status = ?, last_error = ?$release$evidenceSet
+                    // An older attempt's receipt can land while this one runs.
+                    "UPDATE 202_notification_pending SET status = IF(sent_at IS NULL, ?, 'sent'),
+                        last_error = IF(sent_at IS NULL, ?, NULL)$release$evidenceSet
                      WHERE notification_id = ? AND user_id = ? AND status = 'pending' AND attempts = ?"
                 );
                 $evidenceValues = $recordsAttempt ? [NotificationAttemptEvidence::path($attempts), $outcome, $finishedAt] : [];
@@ -1296,12 +1301,19 @@ final class NotificationOutbox implements OutcomeNotificationSink
 
             $evidenceSet = $recordsAttempt ? self::ATTEMPT_RESULT_SQL : '';
             $evidenceValues = $recordsAttempt ? [NotificationAttemptEvidence::path($attempts), NotificationAttemptEvidence::ACKNOWLEDGED, $now] : [];
+            $settles = "status IN ('pending', 'failed') AND (transport_lease_until IS NULL OR transport_lease_until <= ?)";
             $receipt = $this->conn->prepareWrite(
-                "UPDATE 202_notification_pending SET sent_at = ?,
+                // A newer attempt that already finished, even with a refusal,
+                // leaves nothing to retry. One still holding its lease settles
+                // the row itself when it finishes. Assignments run in order.
+                "UPDATE 202_notification_pending SET
+                    last_error = IF($settles, NULL, last_error),
+                    status = IF($settles, 'sent', status),
+                    sent_at = ?,
                     transport_lease_until = IF(attempts = ?, NULL, transport_lease_until)$evidenceSet
                  WHERE notification_id = ? AND user_id = ?"
             );
-            $this->conn->bind($receipt, 'ii' . ($recordsAttempt ? 'ssi' : '') . 'ii', [$now, $attempts, ...$evidenceValues, $id, $userId]);
+            $this->conn->bind($receipt, 'iiii' . ($recordsAttempt ? 'ssi' : '') . 'ii', [$now, $now, $now, $attempts, ...$evidenceValues, $id, $userId]);
             $this->conn->executeUpdate($receipt);
             if ($recordsAttempt && (int) $notifications[$id]['attempts'] > 1) {
                 $this->coverEarlierTimeouts($id, $userId);
