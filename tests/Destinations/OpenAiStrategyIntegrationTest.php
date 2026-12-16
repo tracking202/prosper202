@@ -1562,6 +1562,33 @@ final class OpenAiStrategyIntegrationTest extends TestCase
         }
     }
 
+    public function testTheStrategyComesOffWhenASettingNamesADeletedCampaignAndAPreviewRefusesWhatTheSaveRefuses(): void
+    {
+        $this->campaign(32, null);
+        $store = $this->store();
+        $dest = $this->destination($store, ['enabled' => true], ['campaign_ids' => [31, 32], 'event_types' => [32 => 'lead_created']]);
+        self::fixture('UPDATE 202_aff_campaigns SET aff_campaign_deleted = 1 WHERE aff_campaign_id = 32');
+        $controller = new DestinationsController(self::$db, 1);
+        foreach ([true, false] as $dryRun) {
+            try {
+                $controller->setStrategy($dest, ['optimize' => ['enabled' => true, 'hold_days' => 2]], $dryRun);
+                self::fail('a strategy that stays on is checked with the other settings, in a preview as in the save');
+            } catch (ValidationException $e) {
+                self::assertArrayHasKey('settings.campaign_ids', $e->getFieldErrors());
+            }
+        }
+        $dry = $controller->setStrategy($dest, ['optimize' => ['enabled' => false]], true)['data'];
+        self::assertFalse($dry['change']['optimize']['to']['enabled']);
+        self::assertTrue($store->get(1, $dest)['settings']['optimize']['enabled']);
+
+        $controller->setStrategy($dest, ['optimize' => ['enabled' => false]], false);
+        $settings = $store->get(1, $dest)['settings'];
+        self::assertSame([false, [31, 32], [32 => 'lead_created']], [$settings['optimize']['enabled'], $settings['campaign_ids'], $settings['event_types']]);
+        $controller->setStrategy($dest, ['optimize' => null], false);
+        self::assertArrayNotHasKey('optimize', $store->get(1, $dest)['settings']);
+        self::assertSame([31, 32], $store->get(1, $dest)['settings']['campaign_ids']);
+    }
+
     public function testThePageEditSetsTheStrategyAndAnEditWithoutItsFieldsKeepsIt(): void
     {
         $store = $this->store();
