@@ -8,6 +8,7 @@ use Prosper202\Click\AdClickIdColumns;
 use Prosper202\Click\FirstVisit;
 use Prosper202\Database\Connection;
 use Prosper202\Destinations\DestinationEventId;
+use Prosper202\Destinations\DestinationQueue;
 use Prosper202\Destinations\MinorUnits;
 use Prosper202\Destinations\OpenAiAdsDestination;
 use Prosper202\Destinations\OpenAiStrategy\StrategySettings;
@@ -58,6 +59,9 @@ final class TrafficSourcePixels
 
     /** The ledger conversion's time, used to apply the same strategy as the delivery queue. */
     private const EVENT_CONVERSION_TIME = 'p202_event_conversion_time';
+
+    /** The ledger conversion, whose recorded queue decision a ChatGPT Ads event follows. */
+    private const EVENT_CONVERSION = 'p202_event_conversion';
 
     /**
      * Every token replaceTokens() fills, in the order it fills them, as
@@ -398,7 +402,10 @@ final class TrafficSourcePixels
      * the account's enabled destination for the pixel that takes the
      * campaign, else order_created), with the click's oppref and the payout
      * in minor units. When that destination's optimization strategy applies,
-     * the server queue alone reports the sale. Null in that case, without a
+     * the server queue alone reports the sale, and so does a sale the queue
+     * has already decided under a strategy for this pixel (sent, withheld or
+     * handed off), even after the strategy is switched off or the
+     * destination disabled or deleted. Null in those cases, without a
      * pixel id, or without an event id to deduplicate the sale. A destination
      * that cannot be read throws: under a guessed type the event would be
      * counted twice too.
@@ -410,6 +417,10 @@ final class TrafficSourcePixels
         $pixelId = OpenAiPixelId::fromCode($code);
         $eventId = (string) ($tokens[self::EVENT_ID] ?? '');
         if ($pixelId === null || $eventId === '') {
+            return null;
+        }
+        $convId = $tokens[self::EVENT_CONVERSION] ?? null;
+        if (is_int($convId) && $convId > 0 && DestinationQueue::openAiStrategyDecided($conn, $ppcAccountId, $convId, $pixelId)) {
             return null;
         }
         $campaignId = is_numeric($tokens[self::EVENT_CAMPAIGN] ?? null) ? (int) $tokens[self::EVENT_CAMPAIGN] : 0;
@@ -522,6 +533,7 @@ final class TrafficSourcePixels
     {
         try {
             $tokens[self::EVENT_ID] = DestinationEventId::of($conn, $userId, $clickId, $convId, $transactionId);
+            $tokens[self::EVENT_CONVERSION] = $convId;
             $conversion = $conn->prepareWrite('SELECT campaign_id, conv_time FROM 202_conversion_logs WHERE conv_id = ? AND user_id = ? LIMIT 1');
             $conn->bind($conversion, 'ii', [$convId, $userId]);
             $row = $conn->fetchOne($conversion);
@@ -534,7 +546,7 @@ final class TrafficSourcePixels
             if ($conn->inTransaction() && Connection::isRetryableLockError($e)) {
                 throw $e;
             }
-            unset($tokens[self::EVENT_ID], $tokens[self::EVENT_CAMPAIGN], $tokens[self::EVENT_CONVERSION_TIME]);
+            unset($tokens[self::EVENT_ID], $tokens[self::EVENT_CAMPAIGN], $tokens[self::EVENT_CONVERSION_TIME], $tokens[self::EVENT_CONVERSION]);
             error_log('traffic source pixels: conversion ' . $convId . '\'s event id could not be read; its pixels go without one: ' . $e->getMessage());
         }
 

@@ -1263,6 +1263,42 @@ final class DestinationQueue
         return $this->canRecordOpenAiReceipts = true;
     }
 
+    /**
+     * Whether a ChatGPT Ads delivery of conversion $convId, in the account
+     * owning source $ppcAccountId, holds a strategy decision for $pixel: sent,
+     * withheld, reopened or handed off. Read from the receipt, keyed on the
+     * pixel it was made for, whatever the destination's state or pixel is
+     * now. Before the upgrade adds the receipts column, from the summary.
+     */
+    public static function openAiStrategyDecided(Connection $conn, int $ppcAccountId, int $convId, string $pixel): bool
+    {
+        $sql = static fn (string $receipts): string => "SELECT q.status, q.summary, $receipts AS receipts
+            FROM 202_destination_deliveries q
+            JOIN 202_destinations d ON d.destination_id = q.destination_id AND d.user_id = q.user_id AND d.type = ?
+            JOIN 202_ppc_accounts a ON a.user_id = q.user_id AND a.ppc_account_id = ?
+            WHERE q.conv_id = ? AND q.kind = 'conversion'";
+        try {
+            $stmt = $conn->prepareWrite($sql('q.openai_strategy_receipts'));
+        } catch (\Throwable $error) {
+            if (!Connection::isMysqlError($error, 1054, 'Unknown column')) {
+                throw $error;
+            }
+            $stmt = $conn->prepareWrite($sql('NULL'));
+        }
+        $conn->bind($stmt, 'sii', [OpenAiAdsDestination::TYPE, $ppcAccountId, $convId]);
+        foreach ($conn->fetchAll($stmt) as $row) {
+            if (array_key_exists($pixel, self::openAiReceipts($row['receipts']))) {
+                return true;
+            }
+            $summary = json_decode((string) $row['summary'], true);
+            if (is_array($summary) && ($summary['pixel_id'] ?? null) === $pixel && self::isOpenAiStrategyReceipt($summary, $row['status'])) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /** @return array<string, bool|string> Sent, withheld, reopened, or a pending event fingerprint by pixel. */
     private static function openAiReceipts(?string $json): array
     {
