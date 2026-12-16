@@ -1196,6 +1196,31 @@ final class OpenAiStrategyIntegrationTest extends TestCase
         self::assertStringContainsString('optimize.others is withhold', (string) $held[0]['last_error']);
     }
 
+    public function testABrowserPixelFollowsTheQueuesDecisionAfterTheStrategyIsOffOrTheDestinationDisabledOrDeleted(): void
+    {
+        $store = $this->store();
+        $dest = $this->destination($store, ['enabled' => true, 'hold_days' => 0, 'others' => 'withhold']);
+        $this->sale(100, 'ORD-1', '40.00', 9);
+        $held = $this->sale(101, 'ORD-2', '40.00', 9);
+        $this->queue($store)->sendDue(20, 5, time() + 5);
+        self::assertSame(['withheld'], array_column(array_filter(self::deliveries($dest), static fn (array $d): bool => (int) $d['conv_id'] === $held), 'status'));
+
+        $store->setStrategy(1, $dest, ['enabled' => false], time());
+        $plain = $this->sale(102, 'ORD-3', '40.00', 10);
+        self::assertStringContainsString('event=order_created&amp;event_id=ORD-3', (string) $this->pixel($plain, 102, 'ORD-3', '40.00'),
+            'a sale the queue has not decided goes to the browser once the strategy is off');
+        self::assertNull($this->pixel($held, 101, 'ORD-2', '40.00'), 'strategy off: the withheld sale stays withheld');
+
+        self::fixture("UPDATE 202_destinations SET enabled = 0 WHERE destination_id = $dest");
+        self::assertNull($this->pixel($held, 101, 'ORD-2', '40.00'), 'destination disabled');
+
+        self::fixture('UPDATE 202_destinations SET enabled = 1, deleted_at = ' . time() . " WHERE destination_id = $dest");
+        self::assertNull($this->pixel($held, 101, 'ORD-2', '40.00'), 'destination deleted');
+
+        self::fixture('UPDATE 202_destination_deliveries SET openai_strategy_receipts = NULL WHERE conv_id = ' . $held);
+        self::assertNull($this->pixel($held, 101, 'ORD-2', '40.00'), 'a decision recorded only in the summary, as before the upgrade');
+    }
+
     public function testTheReadReplaysTheRulesOverStoredSalesWithEveryPart(): void
     {
         $store = $this->store();
