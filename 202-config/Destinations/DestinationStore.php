@@ -153,16 +153,11 @@ final class DestinationStore
             $credentials = null;
             if (array_key_exists('optimize', $patch)) {
                 // The strategy alone (setStrategy()): the stored settings, read under this lock, keep the rest.
-                if (array_key_exists('settings', $patch) || ($patch['optimize'] !== null && !is_array($patch['optimize']))) {
-                    throw new DestinationInputException('optimize', 'optimize is an object, set apart from settings.');
+                if (array_key_exists('settings', $patch) || array_key_exists('credentials', $patch) || ($patch['optimize'] !== null && !is_array($patch['optimize']))) {
+                    throw new DestinationInputException('optimize', 'optimize is an object, set apart from settings and credentials.');
                 }
-                unset($settings['optimize']);
-                if ($patch['optimize'] !== null) {
-                    $settings['optimize'] = $patch['optimize'];
-                }
-                $patch['settings'] = $settings;
-            }
-            if (array_key_exists('settings', $patch) || array_key_exists('credentials', $patch)) {
+                $settings = $this->withStrategy($userId, $row, $patch['optimize'], $now);
+            } elseif (array_key_exists('settings', $patch) || array_key_exists('credentials', $patch)) {
                 // A null is refused below, never read as "keep" (CLAUDE.md #4).
                 $settings = array_key_exists('settings', $patch) ? $patch['settings'] : $settings;
                 if (array_key_exists('credentials', $patch) && !is_array($patch['credentials'])) {
@@ -195,7 +190,7 @@ final class DestinationStore
             if ($credentials !== null) {
                 $this->writeCredentials($userId, $destinationId, $credentials);
             }
-            if (array_key_exists('settings', $patch) || array_key_exists('credentials', $patch)) {
+            if (array_key_exists('settings', $patch) || array_key_exists('credentials', $patch) || array_key_exists('optimize', $patch)) {
                 // Conversions waiting for the operator to mend the destination go out with the next run.
                 $this->releaseWaiting($userId, $destinationId, $now);
             }
@@ -218,6 +213,59 @@ final class DestinationStore
     public function setStrategy(int $userId, int $destinationId, ?array $optimize, int $now): ?array
     {
         return $this->update($userId, $destinationId, ['optimize' => $optimize], $now);
+    }
+
+    /**
+     * The strategy setStrategy() would store, checked as it checks it,
+     * without writing: the dry run's answer. Null when the account has no
+     * such destination.
+     *
+     * @param array<string, mixed>|null $optimize
+     * @return array{optimize: array<string, mixed>|null}|null
+     */
+    public function strategyPreview(int $userId, int $destinationId, ?array $optimize, int $now): ?array
+    {
+        $row = $this->row($userId, $destinationId);
+        if ($row === null) {
+            return null;
+        }
+        $settings = $this->withStrategy($userId, $row, $optimize, $now);
+
+        return ['optimize' => is_array($settings['optimize'] ?? null) ? $settings['optimize'] : null];
+    }
+
+    /**
+     * The row's stored settings with $optimize in place of its strategy. A
+     * strategy that ends off keeps the rest as stored, unchecked: turning it
+     * off must not fail on a campaign deleted since the settings were saved.
+     * One that ends on is checked with every other setting, as a save is.
+     *
+     * @param array<string, mixed> $row
+     * @param array<string, mixed>|null $optimize
+     * @return array<string, mixed>
+     */
+    private function withStrategy(int $userId, array $row, ?array $optimize, int $now): array
+    {
+        $adapter = $this->type((string) $row['type']);
+        if (!$adapter instanceof OpenAiAdsDestination) {
+            throw new DestinationInputException('optimize', 'The optimization strategy is for a ChatGPT Ads destination; this one sends to ' . (string) $row['type'] . '.');
+        }
+        $stored = self::decode((string) $row['settings']);
+        $settings = $stored;
+        unset($settings['optimize']);
+        if ($optimize !== null) {
+            $settings['optimize'] = $optimize;
+        }
+        $overrides = is_array($stored['event_types'] ?? null) ? array_values($stored['event_types']) : [];
+        $types = array_values(array_unique(array_filter([$stored['event_type'] ?? null, ...$overrides], 'is_string')));
+        $next = OpenAiStrategy\StrategySettings::validate($optimize, $types);
+        if ($next !== null && $next['enabled'] === true) {
+            [$settings] = $this->settings($userId, $adapter, $settings, null);
+        } elseif ($next !== null) {
+            $settings['optimize'] = $next;
+        }
+
+        return self::strategySince($adapter, $stored, $settings, $now);
     }
 
     /** Soft delete; what it had queued and not sent is cancelled. Whether there was one. */

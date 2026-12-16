@@ -183,7 +183,8 @@ final class DestinationsController
         $next = $this->refusing(fn (): ?array => StrategySettings::validate($payload['optimize'], $types));
         $was = is_array($settings['optimize'] ?? null) ? $settings['optimize'] : null;
         if ($dryRun) {
-            $to = $next === null ? null : $this->refusing(fn (): ?array => StrategySettings::withSince($was, $next, time()));
+            // The write's own check, so a preview never promises what the save refuses.
+            $to = ($this->refusing(fn (): ?array => $this->store->strategyPreview($this->userId, $id, $next, time())) ?? throw self::notFound($id))['optimize'];
             $preview = null;
             if ($to !== null && ($to['enabled'] ?? false) === true) {
                 $preview = (new StrategyPreview($this->conn, $queue))->read($destination, $to, time());
