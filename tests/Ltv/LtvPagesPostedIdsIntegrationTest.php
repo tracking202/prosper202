@@ -600,6 +600,7 @@ final class LtvPagesPostedIdsIntegrationTest extends TestCase
                 . " AND first_name = 'Bob')") === 2
             && self::rows('202_customer_aliases', '1') === 1
             && self::rows('202_customers', "first_name = 'Cy' AND merged_into_customer_id IS NULL", self::NEIGHBOUR) === 1
+            && self::rows('202_customer_aliases', '1', self::NEIGHBOUR) === 1
             && self::rows('202_customer_aliases', 'alias_id = ' . self::NEIGHBOURS_ALIAS, self::NEIGHBOUR) === 1;
 
         foreach ($refusals as [$sentence, $post]) {
