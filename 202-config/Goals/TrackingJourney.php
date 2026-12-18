@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Prosper202\Goals;
 
+use Prosper202\Conversion\Ledger\Amount;
+use Prosper202\Conversion\Ledger\AmountOutOfRange;
 use Prosper202\Conversion\Ledger\PayoutMode;
 
 /** Offline visits. Deliberately has no repository, click allocator or delivery transport. */
@@ -207,35 +209,38 @@ final class TrackingJourney
      * earlier outcomes (GoalEngine::plan with retireUnmatched false). Evaluate a
      * prefix only at those replay boundaries, plus the final visit.
      */
-    private static function replay(array $requests, array $specs, GoalSubject $subject): EvaluationResult
-    {
-        $history = $live = [];
+    private static function replay(
+        array $requests,
+        array $specs,
+        GoalSubject $subject,
+        array $goals,
+        TrackingJourneyLedger $ledger
+    ): array {
+        $history = [];
         $last = null;
         foreach ($requests as $batch) {
             usort($batch, [GoalEvent::class, 'compare']);
-            if ($last !== null && GoalEvent::compare($batch[0], $last) < 0) {
-                $prior = GoalEvaluator::evaluateAll($specs, $subject, $history, 250);
-                self::mergeOutcomes($live, $prior->outcomes);
+            $late = $last !== null && GoalEvent::compare($batch[0], $last) < 0;
+            if ($late) {
+                $prior = GoalEvaluator::evaluateAll($specs, $subject, array_values($history), 250);
+                $ledger->reconcile($prior->outcomes, $goals, $history);
             }
-            array_push($history, ...$batch);
+            foreach ($batch as $event) {
+                $history[$event->eventId] = $event;
+            }
+            if ($late) {
+                // Retire any replaced rows before the next request's writes.
+                $replayed = GoalEvaluator::evaluateAll($specs, $subject, array_values($history), 250);
+                $ledger->reconcile($replayed->outcomes, $goals, $history);
+            }
             $newest = $batch[count($batch) - 1];
             if ($last === null || GoalEvent::compare($newest, $last) > 0) {
                 $last = $newest;
             }
         }
-        $final = GoalEvaluator::evaluateAll($specs, $subject, $history, 250);
-        self::mergeOutcomes($live, $final->outcomes);
-        return new EvaluationResult(array_values($live), $final->disabled, $final->state);
-    }
-
-    private static function mergeOutcomes(array &$live, array $outcomes): void
-    {
-        foreach ($outcomes as $outcome) {
-            $live[$outcome->goalId . ':' . $outcome->version . ':' . $outcome->n] = $outcome;
-            if (count($live) > 250) {
-                throw new EvaluationTooLarge(250);
-            }
-        }
+        $final = GoalEvaluator::evaluateAll($specs, $subject, array_values($history), 250);
+        $ledger->reconcile($final->outcomes, $goals, $history);
+        return $final->disabled;
     }
 
     private static function trace(array $visit, array $specs, array $byId, bool $capture, PayoutMode $mode): array
@@ -376,35 +381,42 @@ final class TrackingJourney
             }
             return [
                 'visit_id' => $visit['visit_id'], 'test_only' => true, 'events' => $log, 'conversions' => 0, 'counted_conversions' => 0,
-                'passed' => false, 'disabled' => [],
+                'click_payout' => null, 'passed' => false, 'disabled' => [],
             ];
         }
         $paid = 0;
         try {
-            $result = self::replay($requests, $specs, $subject);
+            $ledger = new TrackingJourneyLedger($mode);
+            $disabled = self::replay($requests, $specs, $subject, $byId, $ledger);
+            $value = $ledger->value();
+        } catch (AmountOutOfRange $e) {
+            return [
+                'visit_id' => $visit['visit_id'], 'test_only' => true, 'events' => $log, 'conversions' => 0,
+                'counted_conversions' => 0, 'click_payout' => null, 'passed' => false, 'disabled' => [],
+                'error' => $e->getMessage(),
+            ];
         } catch (EvaluationTooLarge $e) {
             throw new InvalidGoalDefinition(['journeys' => 'reduce the visit to 250 or fewer outcomes']);
         }
-        foreach ($result->outcomes as $outcome) {
+        foreach ($ledger->outcomes() as [$outcome, $row]) {
             $goal = $byId[$outcome->goalId];
             $i = $indices[$outcome->eventId];
-            $term = $goal['term'] ?? ($goal['conversion'] ? ['payout' => null] : null);
-            [$payable] = GoalEngine::payability($outcome, $term, $events[$i]);
             $log[$i]['status'] = isset($log[$i]['delayed_seconds']) ? 'delayed' : 'reached';
             $log[$i]['reason'] = isset($log[$i]['delayed_seconds'])
                 ? ($events[$i]->viaApi ? 'arrived late, evaluated in event time' : 'browser action evaluated at receipt')
                 : 'goal reached';
             $log[$i]['outcomes'][] = [
                 'step' => $goal['name'], 'goal_id' => $goal['goal_id'], 'version' => $outcome->version,
-                'n' => $outcome->n, 'conversion' => $payable ? 'test-' . $visit['visit_id'] . '-' . (++$paid) : null,
+                'n' => $outcome->n, 'counted' => isset($value->counted[$row->convId]),
+                'amount' => $row->payable ? Amount::fromUnits($row->amountUnits) : null,
+                'conversion' => $row->payable ? 'test-' . $visit['visit_id'] . '-' . (++$paid) : null,
             ];
         }
         return [
             'visit_id' => $visit['visit_id'], 'test_only' => true, 'events' => $log, 'conversions' => $paid,
-            // A fresh visit has only goal rows. Replace counts the latest
-            // payable conversion even if more than one goal was reached.
-            'counted_conversions' => $mode === PayoutMode::REPLACE ? min(1, $paid) : $paid,
-            'passed' => !$result->disabled && $paid === ($visit['expect'] ?? $paid), 'disabled' => $result->disabled,
+            'counted_conversions' => count($value->counted),
+            'click_payout' => $value->valueUnits === null ? null : Amount::fromUnits($value->valueUnits),
+            'passed' => !$disabled && $paid === ($visit['expect'] ?? $paid), 'disabled' => $disabled,
         ];
     }
 

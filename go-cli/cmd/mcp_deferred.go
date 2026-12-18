@@ -473,7 +473,7 @@ var mcpDeferredToolSpecs = []mcpToolSpec{
 		Words: []string{"website goals", "tracking plan", "test visit", "funnel steps"}},
 	{Name: "goal_plan_apply", Command: []string{"goal", "plan", "apply"}, Title: "Apply website goals", Kind: mcpUpdate, NotStaged: true,
 		Omit: []string{"file"}, Required: []string{"plan", "approval"}, JSON: map[string]mcpProperty{"plan": trackingPlanSchema()},
-		Note:  "Use the exact plan and approval returned by preview. Requires direct write access. Review term changes first.",
+		Note:  "Keep your original plan. Apply it unchanged with the preview approval. Review terms. Direct write required.",
 		Words: []string{"apply tracking plan", "resume website goals"}},
 	{Name: "goal_outcomes", Command: []string{"goal", "outcomes"}, Title: "A goal's outcomes", Kind: mcpRead,
 		Args:  []mcpArg{idArg("id", "Goal id (from goal_list).", true)},

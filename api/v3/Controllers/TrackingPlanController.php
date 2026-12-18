@@ -91,7 +91,7 @@ final class TrackingPlanController
                 }
                 $test = TrackingJourney::evaluate($draft['goals'], $plan['journeys'] ?? [], $retained, $capture, $mode);
                 if ($apply && !$test['passed']) {
-                    throw new ConflictException('A test journey failed. Check conflicting event IDs and expected conversion counts in the preview.');
+                    throw new ConflictException('A test journey failed. Check event IDs, payout limits and expected conversion counts in the preview.');
                 }
                 if ($apply && $draft['changes']) {
                     $this->save($campaign, $steps, $draft['goals']);
@@ -303,6 +303,9 @@ final class TrackingPlanController
             $step['value'] ??= ['type' => 'fixed', 'amount' => 0];
         }
         $def = GoalDefinition::parse($step);
+        if ($def->withinFrom === 'install') {
+            throw new InvalidGoalDefinition([$def->name . '.within.from' => 'use click for a website goal, which has no install time']);
+        }
         if (strlen($def->toJson()) > GoalDefinition::MAX_JSON_BYTES || ($conversion && $def->valueType === 'none')) {
             throw new ValidationException('Check the definition size and conversion value for ' . $def->name);
         }

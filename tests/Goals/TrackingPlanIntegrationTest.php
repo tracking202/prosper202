@@ -41,6 +41,77 @@ final class TrackingPlanIntegrationTest extends TestCase
         ]];
     }
 
+    public function testWebsitePlanRefusesInstallWindowEvenWithoutJourneys(): void
+    {
+        $this->campaign(7);
+        $api = new TrackingPlanController(self::$db, 1);
+        $body = ['plan' => ['version' => 1, 'campaign_id' => 7, 'steps' => [[
+            'name' => 'Paid', 'trigger' => ['event' => 'order'], 'conversion' => true,
+            'within' => ['days' => 7, 'from' => 'install'],
+        ]]]];
+        foreach ([false, true] as $apply) {
+            try {
+                $api->run($body + ($apply ? ['approval' => str_repeat('0', 64)] : []), $apply);
+                self::fail('accepted a website goal requiring an install timestamp');
+            } catch (ValidationException $e) {
+                self::assertStringContainsString('click', $e->getMessage());
+                self::assertSame(0, $this->goals->list(1, [], 0, 50)['total']);
+            }
+        }
+        $body['plan']['steps'][0]['within']['from'] = 'click';
+        $body['plan']['journeys'] = [['visit_id' => 'order', 'expect' => 1, 'events' => [
+            ['event_id' => 'order', 'name' => 'order', 'saved' => true, 'source' => 'server'],
+        ]]];
+        $draft = $api->run($body, false)['data'];
+        self::assertTrue($draft['passed']);
+        self::assertTrue($api->run($body + ['approval' => $draft['approval']], true)['data']['applied']);
+    }
+
+    public function testPreviewRejectsUnstorableClickPayoutsAndShowsTheCountedAmount(): void
+    {
+        $this->campaign(7);
+        $api = new TrackingPlanController(self::$db, 1);
+        $body = ['plan' => ['version' => 1, 'campaign_id' => 7, 'steps' => [[
+            'name' => 'Paid invoice', 'trigger' => ['event' => 'invoice'], 'conversion' => true,
+            'repeat' => ['mode' => 'each', 'max' => 2], 'value' => ['type' => 'fixed', 'amount' => '500000.00000'],
+        ]], 'journeys' => [['visit_id' => 'paid', 'expect' => 2, 'events' => [
+            ['event_id' => 'a', 'name' => 'invoice', 'saved' => true, 'source' => 'server'],
+            ['event_id' => 'b', 'name' => 'invoice', 'saved' => true, 'source' => 'server'],
+        ]]]]];
+        $overflow = $api->run($body, false)['data'];
+        self::assertFalse($overflow['passed']);
+        self::assertStringContainsString('click value', $overflow['test_visits'][0]['error']);
+        try {
+            $api->run($body + ['approval' => $overflow['approval']], true);
+            self::fail('allowed approval with a total beyond the ledger limit');
+        } catch (ConflictException) {
+            self::assertSame(0, $this->goals->list(1, [], 0, 50)['total']);
+        }
+        $this->setMode(7, 'replace');
+        $replace = $api->run($body, false)['data']['test_visits'][0];
+        self::assertTrue($replace['passed']);
+        self::assertSame('500000.00000', $replace['click_payout']);
+        self::assertFalse($replace['events'][0]['outcomes'][0]['counted']);
+        self::assertTrue($replace['events'][1]['outcomes'][0]['counted']);
+        $this->setMode(7, 'accumulate');
+        // The click ledger holds five places but the spy row rounds to cents.
+        $body['plan']['steps'][0]['value']['amount'] = '499999.99999';
+        self::assertFalse($api->run($body, false)['data']['passed']);
+        $body['plan']['steps'][0]['value']['amount'] = '499999.99749';
+        $draft = $api->run($body, false)['data'];
+        $saved = $api->run($body + ['approval' => $draft['approval']], true)['data'];
+        $visit = $saved['test_visits'][0];
+        self::assertSame('999999.99498', $visit['click_payout']);
+        self::assertSame('499999.99749', $visit['events'][0]['outcomes'][0]['amount']);
+        $now = time() + 10;
+        $this->click(763, 7, $now);
+        $api = new EventsController(self::$db, 1, static fn(): int => $now);
+        $api->create(['click_id' => 763, 'events' => [
+            ['event_id' => 'a', 'name' => 'invoice'], ['event_id' => 'b', 'name' => 'invoice'],
+        ]]);
+        self::assertSame($visit['click_payout'], $this->clickState(763)['payout']);
+    }
+
     public function testNonFinitePlanNumbersFailValidationBeforePreviewOrApply(): void
     {
         $this->campaign(7);
