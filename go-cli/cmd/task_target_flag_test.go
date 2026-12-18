@@ -4,11 +4,22 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"sync/atomic"
 	"testing"
 
 	"p202/internal/api"
 )
+
+// unsetTaskTargetEnv removes P202_TASK_TARGET for the test: set but empty is
+// refused, so an empty value no longer means "none".
+func unsetTaskTargetEnv(t *testing.T) {
+	t.Helper()
+	t.Setenv("P202_TASK_TARGET", "")
+	if err := os.Unsetenv("P202_TASK_TARGET"); err != nil {
+		t.Fatal(err)
+	}
+}
 
 func taskTargetOp(err error) string {
 	var re *api.RequestError

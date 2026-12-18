@@ -754,7 +754,7 @@ func TestTaskTargetExecStop(t *testing.T) {
 			}
 			if mode == "inner flag" {
 				args = append(args, "--task-target", os.Getenv("P202_TASK_TARGET"))
-				t.Setenv("P202_TASK_TARGET", "")
+				unsetTaskTargetEnv(t)
 			}
 			out, _, err := executeCommand(append([]string{"--json"}, args...)...)
 			if mode == "all approved" {
@@ -900,7 +900,7 @@ func TestTaskTargetPlanningReads(t *testing.T) {
 						input += "," + tc.input
 					}
 					args = []string{"mcp", "call", tc.name, "--input", input + "}"}
-					t.Setenv("P202_TASK_TARGET", "")
+					unsetTaskTargetEnv(t)
 				}
 				user.Store(2)
 				_, _, err := executeCommand(args...)

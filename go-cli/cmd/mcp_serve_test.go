@@ -337,7 +337,7 @@ func TestMCPServerPolicyKeepsResolvedOuterTaskTarget(t *testing.T) {
 	savedSession := sessionTarget
 	t.Cleanup(func() { sessionTarget = savedSession; resetCommandState() })
 	syncProfiles(t, "https://source.example", "https://target.example")
-	t.Setenv("P202_TASK_TARGET", "")
+	unsetTaskTargetEnv(t)
 	taskTarget = ""
 	sessionTarget = "v1.1.approved-shell-target"
 	if err := configureTaskTarget(); err != nil {
