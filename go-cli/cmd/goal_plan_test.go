@@ -53,3 +53,18 @@ func TestWebsitePlanCLIAndMCP(t *testing.T) {
 		t.Fatal("applied without approval")
 	}
 }
+
+func TestWebsitePlanRejectsDuplicateConversionBeforeSending(t *testing.T) {
+	_, seen := goalServer(t, 200, `{"data":{"passed":true}}`)
+	plan := strings.Replace(websiteFixture(), `"conversion":true`, `"conversion":false,"conversion":true`, 1)
+	for _, action := range []string{"preview", "apply"} {
+		args := []string{"goal", "plan", action, "--plan", plan}
+		if action == "apply" {
+			args = append(args, "--approval", strings.Repeat("a", 64))
+		}
+		_, _, err := executeCommand(args...)
+		if err == nil || !strings.Contains(err.Error(), "plan.steps.0.conversion") || len(*seen) != 0 {
+			t.Fatalf("%s: err=%v, sent %d requests", action, err, len(*seen))
+		}
+	}
+}

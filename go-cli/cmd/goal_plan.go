@@ -31,6 +31,9 @@ func runGoalPlan(cmd *cobra.Command, args []string) error {
 	if err := decodeOneJSON(data, &plan); err != nil || plan == nil {
 		return validationError("expected one JSON plan object")
 	}
+	if dup, err := jsonDuplicateKey(data, "plan"); err == nil && dup != "" {
+		return validationError("%s is given twice", dup).WithHint("Keep one value for each plan field, then preview again.")
+	}
 	body := map[string]interface{}{"plan": plan}
 	if cmd.Name() == "apply" {
 		if api.StagedMode() {

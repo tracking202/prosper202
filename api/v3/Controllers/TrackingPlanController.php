@@ -330,7 +330,8 @@ final class TrackingPlanController
                 // Payout terms are keyed by goal, not version. A late event
                 // can still unlock a browser outcome from any earlier version.
                 $name = $named[$id];
-                if (!isset($terms[$id]) && ($steps[$name]['conversion'] ?? false)) {
+                $changesPayout = !isset($terms[$id]) || $terms[$id]['payout'] !== null;
+                if ($changesPayout && ($steps[$name]['conversion'] ?? false)) {
                     foreach ($spec->versions as $version) {
                         if (($version['definition']['trigger']['server_only'] ?? false) !== true) {
                             throw new ConflictException(

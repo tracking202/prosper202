@@ -180,11 +180,21 @@ final class TrackingPlanIntegrationTest extends TestCase
 
     public function testPromotingTrackingOnlyHistoryCannotPayAnOldBrowserEventOnReplay(): void
     {
+        $this->assertBrowserPayoutPreserved(false);
+    }
+
+    public function testReplacingZeroOverrideCannotPayAnOldBrowserEventOnReplay(): void
+    {
+        $this->assertBrowserPayoutPreserved('0');
+    }
+
+    private function assertBrowserPayoutPreserved(string|false $override): void
+    {
         $this->campaign(7);
         $before = $this->clock = time() - 100;
         $signup = $this->goal(7, ['name' => 'Signup', 'trigger' => ['event' => 'signup']], false);
         $quote = $this->goal(7, ['name' => 'Quote', 'trigger' => ['event' => 'quote'],
-            'after' => [$signup], 'value' => ['type' => 'fixed', 'amount' => 35]], false);
+            'after' => [$signup], 'value' => ['type' => 'fixed', 'amount' => 35]], $override);
         $this->click(705, 7, $before);
         $this->ingest(705, [$this->event('web-quote', 'quote', $before + 10)]);
         self::assertSame([], $this->ledger(705));
@@ -202,6 +212,7 @@ final class TrackingPlanIntegrationTest extends TestCase
             self::assertStringContainsString('new goal name', $e->getMessage());
             $refused = true;
             $body['plan']['steps'][0]['name'] = 'Saved quote';
+            $body['plan']['steps'][0]['trigger']['event'] = 'saved_quote';
             $fresh = $plans->run($body, false)['data'];
             $plans->run($body + ['approval' => $fresh['approval']], true);
         }
@@ -211,11 +222,17 @@ final class TrackingPlanIntegrationTest extends TestCase
             ['event_id' => 'late-signup', 'name' => 'signup', 'occurred_at' => $before + 5],
         ]]);
         self::assertTrue($late['data']['replayed']);
-        self::assertSame([], $this->counted(705), 'the old browser quote must remain unpaid');
+        $expected = $override === false ? [] : ['0.00000'];
+        self::assertSame($expected, array_column($this->counted(705), 'click_payout'), 'browser payout changed');
         self::assertTrue($refused);
-        self::assertArrayNotHasKey($quote, $this->goals->campaignTerms(7, 1));
-        $events->create(['click_id' => 705, 'events' => [['event_id' => 'saved-quote', 'name' => 'quote']]]);
-        self::assertCount(1, $this->counted(705));
+        $terms = $this->goals->campaignTerms(7, 1);
+        if ($override === false) {
+            self::assertArrayNotHasKey($quote, $terms);
+        } else {
+            self::assertSame('0.00000', $terms[$quote]['payout']);
+        }
+        $events->create(['click_id' => 705, 'events' => [['event_id' => 'saved-quote', 'name' => 'saved_quote']]]);
+        self::assertCount(count($expected) + 1, $this->counted(705));
         self::assertSame('35.00000', $this->clickState(705)['payout']);
     }
 
