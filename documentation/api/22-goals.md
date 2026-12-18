@@ -294,7 +294,9 @@ p202 goal reevaluate 12 --apply
 
 ## Website tracking plans
 
-A website plan describes one campaign. Keep the JSON in version control. Use the exact names of existing goals to update them. Steps can appear in any order. Omitted goals are left alone. A renamed step creates another goal.
+A website plan describes one campaign. Keep the JSON in version control. Use the exact names of existing goals to update them.
+If a goal is attached to another campaign, choose a new name before changing it. Preview and apply both check for shared goals.
+Supply a `sample` with properties that satisfy the trigger. Repeating an event ID with different content fails the entire test visit and prevents apply, even if you expect zero conversions. Keep JSON number types unchanged between preview and apply. Steps can appear in any order. Omitted goals are left alone. A renamed step creates another goal.
 
 ```json
 {

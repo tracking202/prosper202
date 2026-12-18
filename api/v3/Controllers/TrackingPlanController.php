@@ -54,14 +54,19 @@ final class TrackingPlanController
                 }
                 $this->assertDistinctNames(array_keys($steps));
                 $current = $this->current($campaign, $steps, $lock);
-                $digest = hash('sha256', json_encode([$this->userId, self::canonical($plan), $current], JSON_THROW_ON_ERROR));
+                // Match event fingerprints, which distinguish 3 from 3.0.
+                $digest = hash('sha256', json_encode(
+                    [$this->userId, self::canonical($plan), $current],
+                    JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION
+                ));
                 $draft = $this->compile($steps, $current);
+                $this->checkAttachments($campaign, $draft['goals'], $lock);
                 if ($apply && $draft['changes'] && !hash_equals($digest, $approval)) {
                     throw new ConflictException('The plan or saved goals changed. Review a fresh preview.');
                 }
                 $test = TrackingJourney::evaluate($draft['goals'], $plan['journeys'] ?? []);
                 if ($apply && !$test['passed']) {
-                    throw new ConflictException('A test journey missed its expected conversion count. Preview the trace first.');
+                    throw new ConflictException('A test journey failed. Check conflicting event IDs and expected conversion counts in the preview.');
                 }
                 if ($apply && $draft['changes']) {
                     $this->save($campaign, $steps, $draft['goals']);
@@ -173,6 +178,30 @@ final class TrackingPlanController
             }
         }
         return $rows;
+    }
+
+    /**
+     * A new version also applies to every other campaign using this goal.
+     * Only the owning campaign is covered by the plan. On apply the goal
+     * rows are already locked, and we must read the latest attachments.
+     */
+    private function checkAttachments(int $campaign, array $goals, string $lock): void
+    {
+        foreach ($goals as $goal) {
+            if ($goal['action'] !== 'update') {
+                continue;
+            }
+            $stmt = $this->conn->prepareWrite(
+                'SELECT campaign_id FROM 202_campaign_goals
+                 WHERE user_id = ? AND goal_id = ? AND campaign_id <> ? LIMIT 1' . $lock
+            );
+            $this->conn->bind($stmt, 'iii', [$this->userId, $goal['goal_id'], $campaign]);
+            if ($this->conn->fetchOne($stmt) !== null) {
+                throw new ConflictException(
+                    $goal['name'] . ' is shared with another campaign. Use a new goal name for this plan.'
+                );
+            }
+        }
     }
 
     private static function definition(array $step, array $ids): GoalDefinition

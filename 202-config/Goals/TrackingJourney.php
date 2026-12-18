@@ -25,7 +25,13 @@ final class TrackingJourney
             if ($def->serverOnly && $def->valueProp === GoalDefinition::REVENUE_PROP) {
                 $sample['revenue'] = 1;
             }
-            GoalEvent::fromArray($sample + ['event_id' => 'example', 'occurred_at' => 1, 'received_at' => 1], $name);
+            $example = GoalEvent::fromArray(
+                $sample + ['event_id' => 'example', 'occurred_at' => 1, 'received_at' => 1],
+                $name
+            );
+            if (!GoalEvaluator::triggers($def, $def->serverOnly ? $example->viaEventsApi() : $example)) {
+                throw new InvalidGoalDefinition([$name => 'provide a sample matching the trigger conditions']);
+            }
             $examples[$name] = $def->serverOnly
                 ? ['after_commit' => 'POST /api/v3/events', 'body' => ['click_id' => 123,
                     'events' => [['event_id' => 'saved-' . $id . '-record-42'] + $sample]]]
@@ -53,6 +59,7 @@ final class TrackingJourney
     {
         $subject = new GoalSubject(GoalSubject::CLICK, 1, $visit['click_at'] ?? 1, null);
         $events = $log = $indices = [];
+        $conflict = false;
         foreach ($visit['events'] as $i => $raw) {
             if (!is_array($raw)) {
                 throw new InvalidGoalDefinition(['events' => 'each test event must be an object']);
@@ -90,6 +97,7 @@ final class TrackingJourney
                 $first = $indices[$id];
                 $retry = $clocked ? $event->withOccurredAt($events[$first]->occurredAt) : $event;
                 $same = $events[$first]->fingerprint() === $retry->fingerprint();
+                $conflict = $conflict || !$same;
                 $log[$i] += $same ? ['status' => 'duplicate', 'reason' => 'same event already received']
                     : ['status' => 'rejected', 'reason' => 'event ID reused with different content'];
                 continue;
@@ -111,6 +119,18 @@ final class TrackingJourney
             if ($event->receivedAt > $event->occurredAt) {
                 $log[$i]['delayed_seconds'] = $event->receivedAt - $event->occurredAt;
             }
+        }
+        // A changed retry would roll back the intake batch. No outcome
+        // in that test visit can stand as evidence for approving the plan.
+        if ($conflict) {
+            foreach ($events as $i => $_) {
+                $log[$i]['status'] = 'rejected';
+                $log[$i]['reason'] = 'visit rejected because an event ID has conflicting content';
+            }
+            return [
+                'visit_id' => $visit['visit_id'], 'test_only' => true, 'events' => $log, 'conversions' => 0,
+                'passed' => false, 'disabled' => [],
+            ];
         }
         $paid = 0;
         try {

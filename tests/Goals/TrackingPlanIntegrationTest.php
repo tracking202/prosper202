@@ -150,6 +150,77 @@ final class TrackingPlanIntegrationTest extends TestCase
         self::assertSame(0, $api->run($body, false)['data']['changes']);
     }
 
+    public function testSharedGoalCannotBeRewrittenEvenIfAttachedAfterPreview(): void
+    {
+        $this->campaign(7);
+        $this->campaign(8);
+        $api = new TrackingPlanController(self::$db, 1);
+        $id = $this->goal(7, ['name' => 'Lead', 'trigger' => ['event' => 'inquiry']]);
+        $body = ['plan' => self::plan()];
+        $preview = $api->run($body, false)['data'];
+        $this->goals->attach(1, 8, $id, null, false, time());
+        foreach ([true, false] as $apply) {
+            try {
+                $api->run($body + ($apply ? ['approval' => $preview['approval']] : []), $apply);
+                self::fail('shared goal edit allowed');
+            } catch (ConflictException $e) {
+                self::assertStringContainsString('another campaign', $e->getMessage());
+                self::assertSame(1, $this->goals->list(1, [], 0, 50)['total']);
+                self::assertSame(1, (int) self::$db->query("SELECT current_version FROM 202_goals WHERE goal_id=$id")
+                    ->fetch_row()[0]);
+            }
+        }
+        $this->goals->detach(1, 8, $id);
+        self::assertTrue($api->run($body + ['approval' => $preview['approval']], true)['data']['applied']);
+    }
+
+    public function testAConflictingSavedRetryInvalidatesTheJourneyAndApproval(): void
+    {
+        $this->campaign(7);
+        $api = new TrackingPlanController(self::$db, 1);
+        $body = ['plan' => self::plan()];
+        $visit = &$body['plan']['journeys'][1];
+        foreach ([1, 2] as $i) {
+            $visit['events'][$i]['properties'] = ['quantity' => 3];
+        }
+        $original = $api->run($body, false)['data'];
+        self::assertTrue($original['passed']);
+        $visit['events'][2]['properties']['quantity'] = 3.0;
+        $conflict = $api->run($body, false)['data'];
+        self::assertNotSame($original['approval'], $conflict['approval']);
+        self::assertFalse($conflict['passed']);
+        self::assertSame(0, $conflict['test_visits'][1]['conversions']);
+        self::assertSame('rejected', $conflict['test_visits'][1]['events'][2]['status']);
+        foreach ([$original, $conflict] as $preview) {
+            try {
+                $api->run($body + ['approval' => $preview['approval']], true);
+                self::fail('accepted a conflicting retry');
+            } catch (ConflictException) {
+                self::assertSame(0, $this->goals->list(1, [], 0, 50)['total']);
+            }
+        }
+        $visit['expect'] = 0;
+        self::assertFalse($api->run($body, false)['data']['passed']);
+    }
+
+    public function testGeneratedExampleMustMatchTheTrigger(): void
+    {
+        $this->campaign(7);
+        $api = new TrackingPlanController(self::$db, 1);
+        $body = ['plan' => self::plan()];
+        $step = &$body['plan']['steps'][0];
+        $step['trigger']['where'] = [['prop' => 'amount', 'op' => 'gte', 'value' => 3]];
+        try {
+            $api->run($body, false);
+            self::fail('nonmatching example provided');
+        } catch (ValidationException $e) {
+            self::assertStringContainsString('sample', $e->getMessage());
+        }
+        $step['sample'] = ['amount' => 4];
+        $example = $api->run($body, false)['data']['integration']['Lead']['body']['events'][0];
+        self::assertSame(4, $example['properties']['amount']);
+    }
+
     public function testNoApplyOnFailedAssertionsOrInvalidDependencies(): void
     {
         $this->campaign(7);
