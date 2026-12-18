@@ -858,15 +858,12 @@ class AUTH
         }
         self::$rememberMeTried = true;
 
-        $cookie = $_COOKIE['remember_me'];
-        $parts = is_string($cookie) ? explode('-', $cookie) : [];
-        if (count($parts) !== 3) {
+        // Any other shape can never sign in, and asks the database nothing.
+        $parts = self::parseRememberMeCookie($_COOKIE['remember_me']);
+        if ($parts === null) {
             return self::refuseRememberMeCookie();
         }
         [$user_id, $auth_key, $hash] = $parts;
-        if ($user_id === '' || $auth_key === '' || $hash === '') {
-            return self::refuseRememberMeCookie();
-        }
         try {
             $secret = self::get_user_secret_key($user_id, false);
         } catch (\RuntimeException $e) {
@@ -936,6 +933,23 @@ class AUTH
         self::forgetRememberMeCookie();
 
         return false;
+    }
+
+    /**
+     * The cookie's user id, key and signature, or null for one this install
+     * never wrote (remember_me_on_auth(): a user id, a 48-character key from
+     * generate_random_string(), a SHA-256 HMAC in hex). Checked before any of
+     * it reaches a query, since the cookie is anyone's to send.
+     *
+     * @return array{0: string, 1: string, 2: string}|null
+     */
+    public static function parseRememberMeCookie(mixed $cookie): ?array
+    {
+        if (!is_string($cookie) || preg_match('/^([1-9][0-9]{0,9})-([0-9A-Za-z]{48})-([0-9a-f]{64})$/D', $cookie, $m) !== 1) {
+            return null;
+        }
+
+        return [$m[1], $m[2], $m[3]];
     }
 
     public static function generate_random_string($length)

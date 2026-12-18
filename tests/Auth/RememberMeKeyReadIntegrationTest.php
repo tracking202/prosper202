@@ -223,7 +223,7 @@ final class RememberMeKeyReadIntegrationTest extends TestCase
         self::assertSame(self::STORED, self::storedKey());
     }
 
-    private const AUTH_KEY = 'authkeyauthkeyauthkeyauthkeyauthkeyauthkeyauthk';
+    private const AUTH_KEY = 'authkeyauthkeyauthkeyauthkeyauthkeyauthkeyauthke';
 
     /** A stored remember-me key for the user, expiring $expiresIn seconds from now; none for null. */
     private static function storedAuthKey(?int $expiresIn): void

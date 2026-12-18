@@ -70,8 +70,8 @@ final readonly class RequestHeaderFlags
         'HTTP/1.0' => 10, 'HTTP/1.1' => 11, 'HTTP/2' => 20, 'HTTP/2.0' => 20, 'HTTP/3' => 30, 'HTTP/3.0' => 30,
     ];
 
-    /** A Java-style package name, as Android webviews send their app's. */
-    private const PACKAGE = '/\A[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)+\z/';
+    /** Each segment of an Android application ID starts with a letter. */
+    private const PACKAGE = '/\A[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+\z/';
     public const PACKAGE_CHARS = 128;
 
     private function __construct(
@@ -108,7 +108,8 @@ final readonly class RequestHeaderFlags
         $chUa = $header('HTTP_SEC_CH_UA');
         if ($chUa !== null) {
             $flags |= self::CH_UA;
-            if (preg_match('/"Chromium"/i', $chUa) === 1) {
+            // A brand starts a list item. Quoted parameter values follow an equals sign.
+            if (preg_match('/(?:\A|,)[ \t]*"Chromium"[ \t]*(?=;|,|\z)/i', $chUa) === 1) {
                 $flags |= self::CH_UA_CHROMIUM;
             }
         }

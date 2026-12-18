@@ -343,7 +343,11 @@ eq "$(mysql_q -N "$DB_FRESH" -e "SELECT COUNT(*) FROM 202_attribution_backfill")
 eq "$(mysql_q -N "$DB_UP" -e "SELECT CONCAT_WS('/', backfill_id, next_click_id, through_click_id = (SELECT COALESCE(MAX(click_id), 0) FROM 202_clicks), finished_at IS NULL) FROM 202_reclick_backfill")" "1/0/1/1" \
     "the upgrade marks every click it found for the re-click backfill, and walks none of them in the request"
 eq "$(mysql_q -N "$DB_FRESH" -e "SELECT COUNT(*) FROM 202_reclick_backfill")" "0" "a fresh install has no re-click to bring to one visit"
-SECRETS="SELECT GROUP_CONCAT(CONCAT_WS('=', secret_name, secret_value REGEXP '^[0-9a-f]{64}\$') ORDER BY secret_name) FROM 202_deployment_secrets"
+# autocron_proof and autocron_deregister are the AutoCron service's exchange
+# with this install, written only where a registration call was made: a fresh
+# install always calls, the upgrade only in the 1.9.5 step this origin skips
+# (the same network-decided state as auto_cron above). They are not minted.
+SECRETS="SELECT GROUP_CONCAT(CONCAT_WS('=', secret_name, secret_value REGEXP '^[0-9a-f]{64}\$') ORDER BY secret_name) FROM 202_deployment_secrets WHERE secret_name NOT IN ('autocron_proof', 'autocron_deregister')"
 eq "$(mysql_q -N "$DB_UP" -e "$SECRETS")" "$(mysql_q -N "$DB_FRESH" -e "$SECRETS")" \
     "the upgrade mints the install secrets a fresh install has (the install id among them), each 64 hex characters"
 eq "$(mysql_q -N "$DB_FRESH" -e "SELECT COUNT(*) FROM 202_deployment_secrets WHERE secret_name = 'install_id'")" "1" \
