@@ -171,6 +171,24 @@ final class WebhookDispatchIntegrationTest extends TestCase
         self::assertTrue(self::$db->query($sql), self::$db->error . ' in ' . $sql);
     }
 
+    /** InnoDB's deadlock count: MariaDB's Innodb_deadlocks, or MySQL's lock_deadlocks metric (on by default). */
+    private static function deadlocks(): int
+    {
+        $status = self::$db->query("SHOW GLOBAL STATUS LIKE 'Innodb_deadlocks'");
+        self::assertInstanceOf(\mysqli_result::class, $status, self::$db->error);
+        $row = $status->fetch_row();
+        if (is_array($row)) {
+            return (int) $row[1];
+        }
+        $metric = self::$db->query("SELECT `COUNT` FROM information_schema.INNODB_METRICS
+            WHERE NAME = 'lock_deadlocks' AND STATUS = 'enabled'");
+        self::assertInstanceOf(\mysqli_result::class, $metric, self::$db->error);
+        $row = $metric->fetch_row();
+        self::assertIsArray($row, 'the server counts no deadlocks (no Innodb_deadlocks, no enabled lock_deadlocks)');
+
+        return (int) $row[0];
+    }
+
     public function testAQueuedEventIsDeliveredOnceSignedAndRecorded(): void
     {
         $hook = self::hook(LocalWebhookReceiver::url(200));
@@ -614,6 +632,7 @@ final class WebhookDispatchIntegrationTest extends TestCase
             $pipes
         );
         self::assertIsResource($proc);
+        $deadlocksBefore = self::deadlocks();
         self::assertSame("holding\n", fgets($pipes[1]));
         $report = self::dispatch();
         $held = trim((string) stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]));
@@ -622,6 +641,8 @@ final class WebhookDispatchIntegrationTest extends TestCase
         self::assertSame(0, proc_close($proc), $held);
 
         self::assertSame('committed', $held);
+        // The holder committed, so the deadlock's victim was the run's statement.
+        self::assertGreaterThan($deadlocksBefore, self::deadlocks(), 'no deadlock happened, so no retry was exercised');
         self::assertSame(2, $report['delivered'], json_encode($report) . ' ' . (string) @file_get_contents($this->log));
         self::assertCount(2, self::receiver()->requests());
     }

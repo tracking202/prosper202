@@ -120,6 +120,17 @@ final class FileLockTest extends TestCase
         self::assertSame('0644', sprintf('%04o', fileperms($this->lockPath()) & 0777), 'made under umask 077');
     }
 
+    public function testAFileAnEarlierVersionMadeUnreadableIsRepairedByItsOwner(): void
+    {
+        self::assertTrue(touch($this->lockPath()));
+        self::assertTrue(chmod($this->lockPath(), 0600));
+        $lock = FileLock::take($this->lockPath());
+        self::assertInstanceOf(FileLock::class, $lock);
+        clearstatcache();
+        self::assertSame('0644', sprintf('%04o', fileperms($this->lockPath()) & 0777), 'a 0600 file from an upgrade');
+        self::assertSame('busy', self::said($this->start()), 'repaired in place, so the held lock still holds');
+    }
+
     public function testAFileThisUserMayNotWriteIsLockedReadOnly(): void
     {
         self::assertTrue(touch($this->lockPath()));

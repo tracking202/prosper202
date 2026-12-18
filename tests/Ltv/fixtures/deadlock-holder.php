@@ -3,8 +3,9 @@
 /**
  * The other side of a deadlock, for WebhookDispatchIntegrationTest: in one
  * transaction, updates deliveries 2 to <last>, prints `holding`, waits until
- * another session waits for a lock, then updates delivery 1, waits a third
- * of a second and commits. Prints `committed`, or the failure.
+ * another session waits for a delivery row (failing after 20 seconds without
+ * one), then updates delivery 1, waits a third of a second and commits.
+ * Prints `committed`, or the failure.
  *
  * argv: <last delivery id>
  * env: P202_TEST_DB_HOST/PORT/USER/PASS/NAME
@@ -39,9 +40,16 @@ try {
     $waitUntil = microtime(true) + 20;
     do {
         usleep(20000);
-        $waiting = $db->query("SELECT COUNT(*) FROM information_schema.INNODB_TRX WHERE trx_state = 'LOCK WAIT'");
+        $waiting = $db->query("SELECT COUNT(*) FROM information_schema.INNODB_TRX
+            WHERE trx_state = 'LOCK WAIT' AND trx_mysql_thread_id <> CONNECTION_ID()
+            AND trx_query LIKE '%202_ltv_webhook_deliveries%'");
         $row = $waiting instanceof mysqli_result ? $waiting->fetch_row() : null;
-    } while ((int) ($row[0] ?? 0) === 0 && microtime(true) < $waitUntil);
+        $waited = (int) ($row[0] ?? 0) > 0;
+    } while (!$waited && microtime(true) < $waitUntil);
+    // Without the other side waiting, the update below makes no deadlock.
+    if (!$waited) {
+        throw new RuntimeException('no other session waited for a delivery row within 20 seconds');
+    }
     $db->query('UPDATE 202_ltv_webhook_deliveries SET updated_at = updated_at + 1 WHERE delivery_id = 1');
     usleep(330000);
     if (!$db->commit()) {

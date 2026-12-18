@@ -51,6 +51,11 @@ final class FakeMysqliConnection extends mysqli
      */
     private array $resultFailsByNeedle = [];
 
+    /**
+     * @var array<string, list<\Throwable>>
+     */
+    private array $executeThrowsByNeedle = [];
+
     public function __construct()
     {
         // Skip parent constructor to avoid real DB usage.
@@ -88,6 +93,30 @@ final class FakeMysqliConnection extends mysqli
     public function whenQueryContainsExecuteReturns(string $needle, bool $ok): void
     {
         $this->executeReturnByNeedle[$needle] = $ok;
+    }
+
+    /**
+     * The next executes of statements matching $needle throw these, in
+     * order (a deadlock under STRICT|ERROR reporting is mysqli's own
+     * exception); after them, execute() answers as configured.
+     */
+    public function whenQueryContainsExecuteThrows(string $needle, \Throwable ...$throws): void
+    {
+        $this->executeThrowsByNeedle[$needle] = $throws;
+    }
+
+    public function takeExecuteThrow(string $sql): ?\Throwable
+    {
+        foreach ($this->executeThrowsByNeedle as $needle => $throws) {
+            if (str_contains($sql, $needle) && $throws !== []) {
+                $next = array_shift($throws);
+                $this->executeThrowsByNeedle[$needle] = $throws;
+
+                return $next;
+            }
+        }
+
+        return null;
     }
 
     #[\ReturnTypeWillChange]
@@ -268,6 +297,10 @@ final class FakeMysqliStatement extends mysqli_stmt
     public function execute(?array $params = null): bool
     {
         $this->executeCount++;
+        $throw = $this->connection->takeExecuteThrow($this->sql);
+        if ($throw !== null) {
+            throw $throw;
+        }
         if (!$this->executeReturn) {
             // mysqli_stmt::$error is read-only even on subclasses (PHP 8.4),
             // so it cannot be set here; Connection guards the read with a

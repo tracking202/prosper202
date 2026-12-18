@@ -16,7 +16,8 @@ namespace Prosper202\Lock;
  * starts inherits the descriptor and keeps the lock after the holder exits.
  * Holders can be different users (a crontab's `php` as root, the web
  * server), so the one that makes the file leaves it readable by every user
- * (0644, whatever the umask), and one that may not write it locks it
+ * (0644, whatever the umask), one that can write a file not readable by
+ * every user adds the read bits, and one that may not write it locks it
  * read-only, which flock() allows.
  *
  * Every flock() in the served tree is here, or listed with why it is not
@@ -98,6 +99,15 @@ final class FileLock
         }
     }
 
+    private static function chmod(string $path, int $mode): void
+    {
+        if (!@chmod($path, $mode)) {
+            error_log('Prosper202: the lock file ' . $path . ' could not be made readable by every user; a holder'
+                . ' running as another user may not be able to lock it: '
+                . (error_get_last()['message'] ?? 'chmod failed'));
+        }
+    }
+
     /**
      * @return resource
      * @throws FileLockFailed
@@ -106,16 +116,19 @@ final class FileLock
     {
         $handle = @fopen($path, 'xe');
         if ($handle !== false) {
-            if (!@chmod($path, 0644)) {
-                error_log('Prosper202: the lock file ' . $path . ' could not be made readable by every user; a holder'
-                    . ' running as another user may not be able to lock it: '
-                    . (error_get_last()['message'] ?? 'chmod failed'));
-            }
+            self::chmod($path, 0644);
 
             return $handle;
         }
         $handle = @fopen($path, 'ce');
         if ($handle !== false) {
+            // A file an earlier version made under a tight umask (0600) is
+            // repaired in place: replacing it would split a held lock.
+            $mode = fstat($handle)['mode'] ?? null;
+            if (is_int($mode) && ($mode & 0044) !== 0044) {
+                self::chmod($path, ($mode & 0777) | 0044);
+            }
+
             return $handle;
         }
         if (!is_file($path)) {

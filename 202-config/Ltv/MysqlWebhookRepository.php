@@ -728,7 +728,8 @@ final class MysqlWebhookRepository
             $this->conn->bind($stmt, $types, $values);
             try {
                 return $this->conn->executeUpdate($stmt);
-            } catch (QueryException $e) {
+            } catch (QueryException | \mysqli_sql_exception $e) {
+                // STRICT|ERROR reporting throws mysqli's own exception (isMysqlError() reads both).
                 if (
                     $try >= self::DEADLOCK_TRIES || $this->conn->inTransaction()
                     || !Connection::isMysqlError($e, 1213, 'Deadlock found')
