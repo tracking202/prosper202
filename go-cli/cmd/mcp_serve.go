@@ -255,21 +255,27 @@ func (l *mcpDeferredLoader) getMoreTools(ctx context.Context, req *mcp.CallToolR
 		}
 		return mcpErrorResult(message, "validation", `Send {"task": "<what the user asked>"}.`), nil
 	}
-	matched := mcpMatchDeferred(*args.Task, mcpDeferredToolSpecs, l.tools)
+	ask := askOf(*args.Task, intentUnstated)
+	matched := mcpOrderByEffect(mcpMatchDeferred(*args.Task, mcpDeferredToolSpecs, l.tools), ask)
 	// The arguments too: a client that ignores list_changed never sees the
 	// tool's listing, and would learn what it needs only from a refusal.
 	type found struct {
-		Name        string    `json:"name"`
-		Description string    `json:"description"`
-		InputSchema mcpSchema `json:"input_schema"`
+		Name        string        `json:"name"`
+		Description string        `json:"description"`
+		Effect      commandEffect `json:"effect"`
+		InputSchema mcpSchema     `json:"input_schema"`
 	}
 	out := struct {
-		Tools []found `json:"tools"`
-		Note  string  `json:"note"`
-	}{Tools: []found{}}
+		Intent searchIntent `json:"intent"`
+		Tools  []found      `json:"tools"`
+		// CLI are the commands no tool runs that `p202 search` puts first
+		// for the task.
+		CLI  []mcpCLICommand `json:"cli,omitempty"`
+		Note string          `json:"note"`
+	}{Intent: ask.intent, Tools: []found{}, CLI: mcpCLIOnly(*args.Task)}
 	for _, t := range matched {
 		l.load(t.Name)
-		out.Tools = append(out.Tools, found{t.Name, mcpOneLine(t), t.InputSchema})
+		out.Tools = append(out.Tools, found{t.Name, mcpOneLine(t), mcpToolEffect(t.Name), t.InputSchema})
 	}
 	if len(matched) == 0 {
 		names := make([]string, 0, len(l.tools))
@@ -279,7 +285,10 @@ func (l *mcpDeferredLoader) getMoreTools(ctx context.Context, req *mcp.CallToolR
 		out.Note = "No more tools match that task. The ones that can be added are: " + strings.Join(names, "; ") +
 			". Ask again with words of one of them, or use the listed tools."
 	} else {
-		out.Note = "These tools are now in the list; call them by name."
+		out.Note = "These tools are now in the list; call them by name. effect says whether one only reads, writes, or is destructive."
+	}
+	if len(out.CLI) > 0 {
+		out.Note += " No tool runs the commands under cli, which `p202 search` ranks first for this task: they run in a terminal."
 	}
 	body, err := json.Marshal(out)
 	if err != nil {

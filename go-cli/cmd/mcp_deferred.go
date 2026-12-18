@@ -671,6 +671,68 @@ func mcpMatchDeferred(task string, specs []mcpToolSpec, tools []mcpTool) []mcpTo
 	return out
 }
 
+// mcpToolEffect is the effect of the command a tool runs. A tool that
+// leaves out the flag a read writes with (report_fatigue has no learn) is
+// that read.
+func mcpToolEffect(name string) commandEffect {
+	for _, s := range mcpAllToolSpecs() {
+		if s.Name == name {
+			return effectOf("p202 " + strings.Join(s.Command, " "))
+		}
+	}
+	return ""
+}
+
+// mcpOrderByEffect keeps the match order within what the task asks for: a
+// read task's read tools first, then the writes, then the destructive; any
+// other task's destructive tools last unless it names their act.
+func mcpOrderByEffect(tools []mcpTool, ask searchAsk) []mcpTool {
+	tier := func(t mcpTool) int {
+		effect := mcpToolEffect(t.Name)
+		path := ""
+		if s, ok := findMCPDeferredSpec(t.Name); ok {
+			path = "p202 " + strings.Join(s.Command, " ")
+		}
+		switch {
+		case ask.intent == intentRead:
+			return map[commandEffect]int{effectRead: 0, effectWrite: 1, effectDestructive: 2}[effect]
+		case effect == effectDestructive && !namesItsAct(path, ask.acts):
+			return 2
+		}
+		return 0
+	}
+	out := append([]mcpTool{}, tools...)
+	sort.SliceStable(out, func(a, b int) bool { return tier(out[a]) < tier(out[b]) })
+	return out
+}
+
+// mcpCLICommand is a command no tool runs.
+type mcpCLICommand struct {
+	Command string        `json:"command"`
+	Short   string        `json:"short"`
+	Effect  commandEffect `json:"effect"`
+	Try     string        `json:"try,omitempty"`
+}
+
+const mcpCLIOnlyMost = 3
+
+// mcpCLIOnly are the commands `p202 search` ranks for the task ahead of any
+// command a tool runs: what the server cannot do and a terminal can.
+func mcpCLIOnly(task string) []mcpCLICommand {
+	hasTool := map[string]bool{}
+	for _, s := range mcpAllToolSpecs() {
+		hasTool["p202 "+strings.Join(s.Command, " ")] = true
+	}
+	var out []mcpCLICommand
+	for _, r := range runSearch(buildCommandTree(rootCmd), []string{task}, mcpCLIOnlyMost).Results {
+		if hasTool[r.Command] {
+			break
+		}
+		out = append(out, mcpCLICommand{r.Command, r.Short, r.Effect, r.Try})
+	}
+	return out
+}
+
 // mcpOneLine is a tool's description cut to its first sentence.
 func mcpOneLine(t mcpTool) string {
 	d := t.Description

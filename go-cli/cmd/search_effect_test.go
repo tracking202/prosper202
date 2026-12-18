@@ -1,0 +1,393 @@
+package cmd
+
+import (
+	"strings"
+	"testing"
+
+	"p202/internal/eval"
+)
+
+// The two requests of SR6K. Before, the read ranked `ltv customer merge`
+// (irreversible) first, then `ltv engagement-event record` and `ltv
+// customer erase`, with neither read in the list; the set-up request got
+// five loose candidates and good_match false.
+const (
+	sr6kReadRequest     = "Read one LTV customer profile and its engagement record to identify which missing CRM fields have verified source data."
+	sr6kCompoundRequest = "Set up first-party website event tracking with a universal analytics tag, named funnel events, goals, and server-confirmed leads."
+)
+
+func TestSearchRanksReadsFirstForAReadRequest(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	a := searchJSON(t, sr6kReadRequest, "--limit", "10")
+	if a.Intent != intentRead {
+		t.Fatalf("intent = %q, want read", a.Intent)
+	}
+	if got := a.Results[0].Command; got != "p202 ltv customers" && got != "p202 ltv engagement" {
+		t.Errorf("first is %s, want the customer or the engagement read: %+v", got, a.Results)
+	}
+	for _, want := range []string{"p202 ltv customers", "p202 ltv engagement"} {
+		if r := rankOf(a, want); r == 0 || r > 5 {
+			t.Errorf("%s is at %d, want it in the first five", want, r)
+		}
+	}
+	changed := ""
+	for _, r := range a.Results {
+		switch {
+		case r.Effect == "":
+			t.Errorf("%s has no effect", r.Command)
+		case r.Effect != effectRead:
+			changed = r.Command
+		case changed != "":
+			t.Errorf("%s (read) is below %s, which changes data", r.Command, changed)
+		}
+	}
+	for _, r := range a.Results[:5] {
+		if r.Effect != effectRead {
+			t.Errorf("%s (%s) is in the first five of a read request with ten reads to offer", r.Command, r.Effect)
+		}
+	}
+}
+
+func TestSearchAnswersACompoundRequestByItsSteps(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	a := searchJSON(t, sr6kCompoundRequest)
+	if a.Intent != intentChange {
+		t.Errorf("intent = %q, want change", a.Intent)
+	}
+	if !strings.HasPrefix(a.Hint, "This reads as 4 tasks: `steps` has the commands for each part.") {
+		t.Errorf("hint = %q", a.Hint)
+	}
+	type want struct{ part, first, try string }
+	wants := []want{
+		{"Set up first-party website event tracking with a universal analytics tag", "p202 conversion pixel", "p202 conversion pixel --type universal"},
+		{"named funnel events", "p202 event send", ""},
+		{"goals", "", ""},
+		{"server-confirmed leads", "p202 conversion postback-url", ""},
+	}
+	if len(a.Steps) != len(wants) {
+		t.Fatalf("%d steps, want %d: %+v", len(a.Steps), len(wants), a.Steps)
+	}
+	for i, w := range wants {
+		step := a.Steps[i]
+		if step.Part != w.part || len(step.Results) == 0 || len(step.Results) > stepResults {
+			t.Errorf("step %d: part %q with %d results, want %q with 1 to %d", i, step.Part, len(step.Results), w.part, stepResults)
+			continue
+		}
+		if step.Intent != intentChange {
+			t.Errorf("step %q: intent %q, want the request's, change", step.Part, step.Intent)
+		}
+		first := step.Results[0]
+		if w.first != "" && (first.Command != w.first || first.Try != w.try) {
+			t.Errorf("step %q: first is %s (try %q), want %s (try %q)", step.Part, first.Command, first.Try, w.first, w.try)
+		}
+		if first.Effect == effectDestructive {
+			t.Errorf("step %q: first is %s, which is destructive", step.Part, first.Command)
+		}
+	}
+	if goals := a.Steps[2]; !goals.GoodMatch || !strings.HasPrefix(goals.Results[0].Command, "p202 goal ") {
+		t.Errorf("the goals step: %+v", goals)
+	}
+	// It was first for "server-confirmed leads" alone, with every word matched.
+	for _, r := range a.Steps[3].Results {
+		if r.Command == "p202 conversion undo-upload" {
+			t.Errorf("the leads step offers `conversion undo-upload` among its first %d", stepResults)
+		}
+	}
+
+	// A table shows the parts too.
+	out, _, err := executeCommand("search", sr6kCompoundRequest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"\"named funnel events\":\n    p202 event send — ", "    effect: write\n", "        effect: read\n"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the table lacks %q:\n%s", want, out)
+		}
+	}
+}
+
+// One request with one confident command has no steps; two parts that each
+// open with a verb do, each read by its own verb.
+func TestSearchStepsAreForSeveralTasks(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	if a := searchJSON(t, "clicks and conversions per campaign"); !a.GoodMatch || len(a.Steps) != 0 {
+		t.Errorf("clicks and conversions per campaign: good_match %v, %d steps", a.GoodMatch, len(a.Steps))
+	}
+	a := searchJSON(t, "List the staged changes, show the first one, then apply it.")
+	type want struct {
+		part, first string
+		intent      searchIntent
+		effect      commandEffect
+	}
+	wants := []want{
+		{"List the staged changes", "p202 change list", intentRead, effectRead},
+		{"show the first one", "p202 change show", intentRead, effectRead}, // "one" points back at the changes
+		{"apply it", "p202 change apply", intentChange, effectDestructive},
+	}
+	if len(a.Steps) != len(wants) {
+		t.Fatalf("%d steps, want %d: %+v", len(a.Steps), len(wants), a.Steps)
+	}
+	for i, w := range wants {
+		step := a.Steps[i]
+		if step.Part != w.part || step.Intent != w.intent || len(step.Results) == 0 || step.Results[0].Command != w.first || step.Results[0].Effect != w.effect {
+			t.Errorf("step %d: %+v, want %+v", i, step, w)
+		}
+	}
+}
+
+func TestSearchReadsWhatARequestAsksFor(t *testing.T) {
+	for query, want := range map[string]searchIntent{
+		"Show the customer list":                     intentRead,
+		"Which campaigns lost money last week?":      intentRead,
+		"Is the kill switch on?":                     intentRead,
+		"how many clicks did campaign 3 get":         intentRead,
+		"I want to see my clicks":                    intentRead,
+		"Can you list the trackers":                  intentRead,
+		"customer record to identify missing fields": intentRead,
+		"We track customers in LTV. Show me one.":    intentRead, // the first sentence states, the second asks
+
+		"merge these two customers":                 intentChange,
+		"Record a purchase for a customer":          intentChange,
+		"How do I delete an API key?":               intentChange,
+		"What command merges two customers?":        intentChange,
+		"Can you show me how to merge customers":    intentChange,
+		"Where do I add a campaign?":                intentChange,
+		"Is there a way to erase a customer?":       intentChange,
+		"Get rid of campaign 9":                     intentChange,
+		"I need to wipe a customer's personal data": intentChange,
+		// Only a sentence's opening verb counts: these are imports that end
+		// by asking what happened.
+		"Our network sent its export again. Import it, and tell me what was new.": intentChange,
+		"The report is /tmp/r.csv. Load it and tell me what did not match.":       intentChange,
+
+		"customer profile engagement record":    intentUnstated,
+		"the customer list":                     intentUnstated, // a noun here
+		"Get Links":                             intentUnstated, // the page that makes one
+		"Give me its tracking link":             intentUnstated, // it may need making
+		"Export the attribution breakdown":      intentUnstated,
+		"Report a purchase event on the click":  intentUnstated,
+		"I deleted a campaign yesterday":        intentUnstated,
+		"The file is ready, and tell me a joke": intentUnstated,
+	} {
+		if got, _ := requestIntent(query, intentUnstated); got != want {
+			t.Errorf("%q: intent %q, want %q", query, got, want)
+		}
+	}
+}
+
+// A request that names a destructive act finds the command first; one that
+// does not never has a destructive command above one that destroys nothing.
+func TestSearchKeepsADestructiveCommandForARequestThatNamesIt(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	for query, want := range map[string]string{
+		"merge these two customers":                 "p202 ltv customer merge",
+		"Erase everything we hold about a customer": "p202 ltv customer erase",
+		"delete campaign 12":                        "p202 campaign delete",
+		"undo the revenue upload":                   "p202 conversion undo-upload",
+		"rotate the webhook signing secret":         "p202 ltv webhooks rotate-secret",
+		"apply the staged change":                   "p202 change apply",
+		"How do I delete an API key?":               "p202 user apikey delete",
+		"Clear Subids":                              "p202 conversion reset-subids",
+		"archive a goal":                            "p202 goal delete",
+		"delete the conversions of an upload":       "p202 conversion undo-upload",
+	} {
+		a := searchJSON(t, query)
+		if a.Results[0].Command != want || a.Results[0].Effect != effectDestructive {
+			t.Errorf("%q: first is %s (%s), want %s", query, a.Results[0].Command, a.Results[0].Effect, want)
+		}
+	}
+	// "server-confirmed leads" put `conversion undo-upload` first as a good
+	// match: every word is in its text, and none asks to undo anything.
+	a := searchJSON(t, "server-confirmed leads", "--limit", "20")
+	if first := a.Results[0]; first.Effect == effectDestructive {
+		t.Errorf("server-confirmed leads: first is %s, destructive", first.Command)
+	}
+	destructive := ""
+	for _, r := range a.Results {
+		if r.Effect == effectDestructive {
+			destructive = r.Command
+		} else if destructive != "" {
+			t.Errorf("server-confirmed leads: %s is below %s, which the request does not name", r.Command, destructive)
+		}
+	}
+	if destructive == "" {
+		t.Error("server-confirmed leads: no destructive candidate in the list, so the order was not tested")
+	}
+}
+
+// A read whose verb is a write's own name finds that write with the reads,
+// marked as what it is; another write waits behind the reads and is named
+// when it matched more.
+func TestSearchReadRequestAndTheWritesItMayMean(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	a := searchJSON(t, "Check the ad connection")
+	if first := a.Results[0]; a.Intent != intentRead || first.Command != "p202 ad-connection check" || first.Effect != effectWrite || !a.GoodMatch {
+		t.Errorf("check the ad connection: intent %s, good_match %v, first %+v", a.Intent, a.GoodMatch, first)
+	}
+	a = searchJSON(t, "Check that the postback works by simulating a conversion.", "--limit", "10")
+	if a.Results[0].Effect != effectRead || !strings.HasPrefix(a.Hint, "Read as a request to read, so commands that only read come first; `p202 conversion simulate` (write) matched more of its words.") {
+		t.Errorf("simulating a conversion: first %s (%s), hint %q", a.Results[0].Command, a.Results[0].Effect, a.Hint)
+	}
+	// A read request that only a write matches is no confident answer.
+	a = searchJSON(t, "is backfill")
+	if first := a.Results[0]; first.Effect != effectWrite || first.Coverage != 1 || a.GoodMatch || !strings.HasPrefix(a.Hint, "No command that only reads matches") {
+		t.Errorf("is backfill: good_match %v, hint %q, first %s (%s) matching %v", a.GoodMatch, a.Hint, first.Command, first.Effect, first.Coverage)
+	}
+	// A write that matched as many words, 5 of 6 each, is not named.
+	a = searchJSON(t, "show split test a landing page section", "--limit", "20")
+	for _, r := range a.Results {
+		if r.Effect == effectRead {
+			continue
+		}
+		if r.Coverage != a.Results[0].Coverage || r.Coverage != 0.83 {
+			t.Fatalf("split test: %s matched %v and the first %v, so a tie is not tested", r.Command, r.Coverage, a.Results[0].Coverage)
+		}
+		break
+	}
+	if strings.Contains(a.Hint, "matched more") {
+		t.Errorf("split test: a write that matched no more is named: %q", a.Hint)
+	}
+	// The UI page that makes a link is named word for word.
+	if a = searchJSON(t, "Get Links"); a.Results[0].Command != "p202 tracker create-with-url" {
+		t.Errorf("Get Links: first is %s", a.Results[0].Command)
+	}
+}
+
+// A task's own phrase finds its command whatever it does: a destructive one
+// for a phrase that names no act, and for a read request only as a preview.
+func TestSearchTakesATasksOwnPhraseAtItsWord(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	a := searchJSON(t, "webhook secret leaked")
+	if first := a.Results[0]; first.Command != "p202 ltv webhooks rotate-secret" || first.Effect != effectDestructive || !a.GoodMatch {
+		t.Errorf("webhook secret leaked: good_match %v, first %+v", a.GoodMatch, first)
+	}
+	// The phrase with words added is a request again, and names no act.
+	a = searchJSON(t, "our webhook secret leaked on a call", "--limit", "20")
+	if first := a.Results[0]; first.Effect == effectDestructive || rankOf(a, "p202 ltv webhooks rotate-secret") == 0 {
+		t.Errorf("a longer request: first is %s (%s), rotate-secret at %d", first.Command, first.Effect, rankOf(a, "p202 ltv webhooks rotate-secret"))
+	}
+	// A phrase that reads as a question keeps the write that answers it.
+	a = searchJSON(t, "is my chatgpt ads key still working")
+	if first := a.Results[0]; a.Intent != intentRead || first.Command != "p202 ad-connection check" || first.Effect != effectWrite || !a.GoodMatch {
+		t.Errorf("is my chatgpt ads key still working: intent %s, good_match %v, first %+v", a.Intent, a.GoodMatch, first)
+	}
+	a = searchJSON(t, "preview a click deletion")
+	if first := a.Results[0]; a.Intent != intentRead || first.Command != "p202 system retention delete-before" ||
+		first.Try != "p202 system retention delete-before --dry-run" || first.Effect != effectDestructive {
+		t.Errorf("preview a click deletion: intent %s, first %+v", a.Intent, first)
+	}
+	// Without the preview it waits behind the reads.
+	a = searchJSON(t, "show click deletion", "--limit", "20")
+	if first, at := a.Results[0], rankOf(a, "p202 system retention delete-before"); first.Effect != effectRead || at == 0 || a.Results[at-1].Try != "" {
+		t.Errorf("show click deletion: first %s (%s), delete-before at %d", first.Command, first.Effect, at)
+	}
+	for _, r := range a.Results[rankOf(a, "p202 system retention delete-before"):] {
+		if r.Effect != effectDestructive {
+			t.Errorf("show click deletion: %s (%s) is below `system retention delete-before`", r.Command, r.Effect)
+		}
+	}
+}
+
+// What holds for every request, asked of every page, phrase and eval ask and
+// of each with a verb put before it. Every result says its effect. A read
+// request lists nothing destructive above a command that is not, unless the
+// line offered is its preview, and no write above a read unless its verb or
+// its words name that write. Any other request lists no destructive command
+// above one that is not unless it names the act, is the command's page or
+// phrase word for word, or is offered its preview.
+func TestSearchOrdersEveryRequestByEffect(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	tree := buildCommandTree(rootCmd)
+	summed, bm25f := buildSummedCorpus(tree), buildBM25FCorpus(tree)
+	docs := map[string]*rankDoc{}
+	for i := range bm25f.docs {
+		docs[bm25f.docs[i].key] = &bm25f.docs[i]
+	}
+	var queries []string
+	for _, task := range searchTasks {
+		queries = append(queries, task.Phrases...)
+		for _, page := range task.Pages {
+			_, label := splitPage(page)
+			queries = append(queries, label)
+		}
+	}
+	cases, err := eval.LoadCases(repoPath("tests", "fixtures", "agent-eval", "cases"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range cases {
+		queries = append(queries, c.Ask)
+	}
+	for _, verb := range []string{"show", "delete"} {
+		for _, task := range searchTasks {
+			if len(task.Phrases) > 0 {
+				queries = append(queries, verb+" "+task.Phrases[0])
+			}
+		}
+	}
+	if len(queries) < 800 {
+		t.Fatalf("%d requests: the tasks or the eval cases are not being read", len(queries))
+	}
+	var readLists, heldBack, namedFirst, stepLists int
+	check := func(query string, results []searchResult) {
+		ask := askOf(query, intentUnstated)
+		terms, _ := foldTerms(bm25f, searchQueryTerms([]string{query}))
+		termSet := termSetOf(terms)
+		if ask.intent == intentRead {
+			readLists++
+		}
+		var aboveDestructive, aboveWrite string
+		for _, r := range results {
+			switch r.Effect {
+			case effectRead:
+			case effectWrite:
+				verb := ask.readsFor(r.Command, r.Try)
+				words := namesAGroupExactly(docs[r.Command], termSet)
+				if ask.intent == intentRead && !verb && !words && aboveWrite == "" {
+					aboveWrite = r.Command
+				}
+			case effectDestructive:
+				words := namesAGroupExactly(docs[r.Command], termSet)
+				if !previews(r.Try) && (ask.intent == intentRead || (!words && !namesItsAct(r.Command, ask.acts))) {
+					if aboveDestructive == "" {
+						aboveDestructive = r.Command
+						heldBack++
+					}
+					continue
+				}
+				namedFirst++
+			default:
+				t.Fatalf("%q: %s has effect %q", query, r.Command, r.Effect)
+			}
+			if aboveDestructive != "" {
+				t.Errorf("%q (%s): %s is below %s, a destructive command the request does not name: %v", query, ask.intent, r.Command, aboveDestructive, commandsOf(results))
+			}
+			if aboveWrite != "" && r.Effect == effectRead {
+				t.Errorf("%q (read): %s is below %s, which writes: %v", query, r.Command, aboveWrite, commandsOf(results))
+			}
+		}
+	}
+	for _, q := range queries {
+		a := searchCorpora(summed, bm25f, q, 20)
+		check(q, a.Results)
+		for _, step := range a.Steps {
+			// A step keeps the request's intent when it has no verb.
+			if intent, _ := requestIntent(step.Part, intentUnstated); intent == step.Intent {
+				stepLists++
+				check(step.Part, step.Results)
+			}
+		}
+	}
+	if readLists < 300 || heldBack < 200 || namedFirst < 50 || stepLists < 50 {
+		t.Errorf("%d read requests, %d lists with a destructive command held back, %d destructive commands named, %d steps: the order was hardly tested",
+			readLists, heldBack, namedFirst, stepLists)
+	}
+}
+
+func commandsOf(results []searchResult) []string {
+	var out []string
+	for _, r := range results {
+		out = append(out, r.Command+" ("+string(r.Effect)+")")
+	}
+	return out
+}
