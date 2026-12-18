@@ -316,7 +316,7 @@ func refuseExecScriptProfileChange(commands []string) error {
 				name = "--" + strings.ReplaceAll(name[2:], "_", "-")
 			}
 			list := lists && name == "--profiles"
-			if lists && name == "--all-profiles" && !(inline && value == "false") {
+			if lists && name == "--all-profiles" && (!inline || value != "false") {
 				return refuseExecProfileChange("", "--all-profiles")
 			}
 			if name != "--profile" && name != "--group" && !list && (!endpoints || !syncEndpointFlags[name]) {
