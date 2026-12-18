@@ -519,6 +519,44 @@ final class TrackingPlanIntegrationTest extends TestCase
         self::assertTrue($web->campaignEvaluatesEvent(1, 7, time() + 10, ['event' => 'pricing']));
     }
 
+    public function testBrowserExampleAndRetriesUseTheValuesSentByJavaScript(): void
+    {
+        $this->campaign(7);
+        $api = new TrackingPlanController(self::$db, 1);
+        $body = ['plan' => self::plan()];
+        $body['plan']['steps'][1]['sample'] = ['__proto__' => 'hall'];
+        $events = &$body['plan']['journeys'][1]['events'];
+        $events[0]['properties'] = ['quantity' => 3];
+        $events[] = $events[0];
+        $events[3]['properties']['quantity'] = 3.0;
+        $draft = $api->run($body, false)['data'];
+        self::assertTrue($draft['passed']);
+        self::assertSame('duplicate', $draft['test_visits'][1]['events'][3]['status']);
+        self::assertStringContainsString('JSON.parse(', $draft['integration']['Visit']['browser']);
+        self::assertStringContainsString('same second', $draft['timing_warning']);
+        $events[3]['properties']['quantity'] = 4;
+        self::assertFalse($api->run($body, false)['data']['passed']);
+    }
+
+    public function testBrowserBodyAccountsForNumbersExpandedByStringify(): void
+    {
+        $this->campaign(7);
+        $api = new TrackingPlanController(self::$db, 1);
+        $body = ['plan' => self::plan()];
+        $sample = [];
+        foreach (range(0, 18) as $i) {
+            $sample['field' . $i] = str_repeat('&', 255);
+        }
+        foreach (range(0, 11) as $i) {
+            $sample['numericid' . $i] = 1e20;
+        }
+        $body['plan']['steps'][1]['sample'] = $sample + ['extra' => str_repeat('&', 240)];
+        self::assertTrue($api->run($body, false)['data']['passed']);
+        $body['plan']['steps'][1]['sample']['extra'] = str_repeat('&', 245);
+        $this->expectException(ValidationException::class);
+        $api->run($body, false);
+    }
+
     public function testNoApplyOnFailedAssertionsOrInvalidDependencies(): void
     {
         $this->campaign(7);

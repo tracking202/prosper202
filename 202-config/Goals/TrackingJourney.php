@@ -14,10 +14,14 @@ final class TrackingJourney
         }
         $specs = $byId = $examples = $traces = $seen = [];
         $passed = true;
+        $dependent = false;
+        $hasBrowser = false;
         foreach ($goals as $name => $goal) {
             $id = $goal['evaluation_id'];
             $byId[$id] = $goal;
             $def = $goal['definition'];
+            $dependent = $dependent || $def->after !== [];
+            $hasBrowser = $hasBrowser || !$def->serverOnly;
             $specs[] = new GoalSpec($id, [[
                 'version' => $goal['version'], 'effective_at' => 0, 'definition' => $def->toArray(),
             ]]);
@@ -29,12 +33,13 @@ final class TrackingJourney
             } elseif ($def->serverOnly && $def->valueProp === GoalDefinition::REVENUE_PROP) {
                 $sample['revenue'] = 1;
             }
-            $example = GoalEvent::fromArray(
-                $sample + ['event_id' => 'js-' . str_repeat('0', 32), 'occurred_at' => 1, 'received_at' => 1],
-                $name
-            );
+            $exampleInput = $sample + ['event_id' => 'js-' . str_repeat('0', 32), 'occurred_at' => 1, 'received_at' => 1];
+            $example = GoalEvent::fromArray($exampleInput, $name);
             if (!$def->serverOnly) {
-                self::checkBrowserSize($example);
+                $properties = self::browserProperties($example);
+                self::checkBrowserSize($example, $properties);
+                $exampleInput['properties'] = json_decode($properties, true, 4, JSON_THROW_ON_ERROR);
+                $example = GoalEvent::fromArray($exampleInput, $name);
             }
             if (!GoalEvaluator::triggers($def, $def->serverOnly ? $example->viaEventsApi() : $example)) {
                 throw new InvalidGoalDefinition([$name => 'provide a sample matching the trigger conditions']);
@@ -45,7 +50,7 @@ final class TrackingJourney
                     'events' => [['event_id' => 'saved-' . $id . '-record-42'] + $sample]]]
                 : ['browser' => 'if (consent && !admin && !preview) p202.track('
                     . json_encode($def->triggerEvent, JSON_THROW_ON_ERROR) . ', '
-                    . json_encode((object) $goal['sample'], JSON_THROW_ON_ERROR | JSON_HEX_TAG)
+                    . 'JSON.parse(' . json_encode($properties, JSON_THROW_ON_ERROR | JSON_HEX_TAG) . ')'
                     . (isset($sample['revenue']) ? ', ' . json_encode(['revenue' => $sample['revenue']], JSON_THROW_ON_ERROR) : '')
                     . ');'];
         }
@@ -62,7 +67,14 @@ final class TrackingJourney
             $passed = $passed && $trace['passed'];
             $traces[] = $trace;
         }
-        return ['passed' => $passed, 'test_visits' => $traces, 'integration' => $examples];
+        return [
+            'passed' => $passed, 'test_visits' => $traces, 'integration' => $examples,
+            'timing_warning' => $hasBrowser && $dependent
+                ? 'Browser prerequisite order is unverified for actions in the same second. The preview spaces untimed '
+                    . 'browser actions apart. Live ties sort by event ID, which the browser generates randomly. '
+                    . 'Test equal timestamps and reversed IDs, or send explicit ordered times from the server.'
+                : null,
+        ];
     }
 
     /** Landing pages send decimal text. Do not silently round an invalid amount into an accepted one. */
@@ -78,14 +90,55 @@ final class TrackingJourney
         throw new InvalidGoalDefinition(['revenue' => 'use a browser amount with at most five decimal places']);
     }
 
+    /** JSON.stringify writes plain decimal notation for magnitudes from 1e-6 through values below 1e21. */
+    private static function browserNumber(int|float $value): string
+    {
+        if ((float) $value === 0.0) {
+            return '0';
+        }
+        $number = json_encode((float) $value, JSON_THROW_ON_ERROR);
+        if (!str_contains($number, 'e')) {
+            return $number;
+        }
+        [$base, $power] = explode('e', $number);
+        $base = str_ends_with($base, '.0') ? substr($base, 0, -2) : $base;
+        $exponent = (int) $power;
+        if ($exponent < -6 || $exponent >= 21) {
+            return $base . 'e' . $power;
+        }
+        $sign = $base[0] === '-' ? '-' : '';
+        $digits = str_replace(['-', '.'], '', $base);
+        $point = $exponent + 1;
+        if ($point <= 0) {
+            return $sign . '0.' . str_repeat('0', -$point) . $digits;
+        }
+        if ($point >= strlen($digits)) {
+            return $sign . str_pad($digits, $point, '0');
+        }
+
+        return $sign . substr($digits, 0, $point) . '.' . substr($digits, $point);
+    }
+
+    /** Only scalar properties reach this point. Use the same bytes for sizing, snippets and retry comparisons. */
+    private static function browserProperties(GoalEvent $event): string
+    {
+        $pairs = [];
+        $flags = JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_LINE_TERMINATORS;
+        foreach ($event->properties as $key => $value) {
+            $pairs[] = json_encode($key, $flags) . ':' . (is_int($value) || is_float($value)
+                ? self::browserNumber($value) : json_encode($value, $flags));
+        }
+
+        return '{' . implode(',', $pairs) . '}';
+    }
+
     /** Match p202.track's encoded form with space for a ten-digit page ID and the visitor ID. */
-    private static function checkBrowserSize(GoalEvent $event): void
+    private static function checkBrowserSize(GoalEvent $event, string $properties): void
     {
         $fields = [
             'lpip' => '4294967295', 'p202lpid' => str_repeat('0', 32),
             'event_id' => $event->eventId, 'name' => $event->name,
-            'props' => json_encode((object) $event->properties,
-                JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_LINE_TERMINATORS),
+            'props' => $properties,
         ];
         if ($event->revenue !== null) {
             $fields['revenue'] = rtrim(rtrim(sprintf('%.5F', $event->revenue), '0'), '.');
@@ -180,7 +233,10 @@ final class TrackingJourney
                 }
                 $event = GoalEvent::fromArray($raw);
                 if (!$server) {
-                    self::checkBrowserSize($event);
+                    $properties = self::browserProperties($event);
+                    self::checkBrowserSize($event, $properties);
+                    $raw['properties'] = json_decode($properties, true, 4, JSON_THROW_ON_ERROR);
+                    $event = GoalEvent::fromArray($raw);
                 }
             } catch (InvalidGoalDefinition $e) {
                 // Like EventsController, reject the entire submitted server batch.
@@ -190,6 +246,8 @@ final class TrackingJourney
                 $log[$i] += ['status' => 'rejected', 'reason' => $e->getMessage()];
                 continue;
             }
+            $log[$i]['occurred_at'] = $event->occurredAt;
+            $log[$i]['received_at'] = $event->receivedAt;
             $nextTime = max($nextTime, $event->receivedAt + 1, $event->occurredAt + 1);
             if ($server) {
                 $event = $event->viaEventsApi();
