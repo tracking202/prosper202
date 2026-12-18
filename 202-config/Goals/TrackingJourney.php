@@ -7,7 +7,7 @@ namespace Prosper202\Goals;
 /** Offline visits. Deliberately has no repository, click allocator or delivery transport. */
 final class TrackingJourney
 {
-    public static function evaluate(array $goals, mixed $journeys): array
+    public static function evaluate(array $goals, mixed $journeys, array $retained = []): array
     {
         if (!is_array($journeys) || !array_is_list($journeys) || count($journeys) > 12) {
             throw new InvalidGoalDefinition(['journeys' => 'use a list of up to 12 test visits']);
@@ -53,6 +53,19 @@ final class TrackingJourney
                     . 'JSON.parse(' . json_encode($properties, JSON_THROW_ON_ERROR | JSON_HEX_TAG) . ')'
                     . (isset($sample['revenue']) ? ', ' . json_encode(['revenue' => $sample['revenue']], JSON_THROW_ON_ERROR) : '')
                     . ');'];
+        }
+        foreach ($retained as $id => $row) {
+            $specs[] = new GoalSpec($id, $row['versions']);
+            if ($row['versions'] === []) {
+                continue;
+            }
+            $def = GoalDefinition::parse($row['versions'][0]['definition'], $id);
+            $dependent = $dependent || $def->after !== [];
+            $hasBrowser = $hasBrowser || !$def->serverOnly;
+            $byId[$id] = [
+                'name' => $def->name, 'goal_id' => $id, 'definition' => $def,
+                'conversion' => $row['term'] !== null, 'term' => $row['term'],
+            ];
         }
         foreach ($journeys as $journey) {
             if (!is_array($journey) || !is_string($journey['visit_id'] ?? null)
@@ -312,7 +325,8 @@ final class TrackingJourney
         foreach ($result->outcomes as $outcome) {
             $goal = $byId[$outcome->goalId];
             $i = $indices[$outcome->eventId];
-            [$payable] = GoalEngine::payability($outcome, $goal['conversion'] ? ['payout' => null] : null, $events[$i]);
+            $term = $goal['term'] ?? ($goal['conversion'] ? ['payout' => null] : null);
+            [$payable] = GoalEngine::payability($outcome, $term, $events[$i]);
             $log[$i]['status'] = isset($log[$i]['delayed_seconds']) ? 'delayed' : 'reached';
             $log[$i]['reason'] = isset($log[$i]['delayed_seconds']) ? 'arrived late, evaluated in event time' : 'goal reached';
             $log[$i]['outcomes'][] = [

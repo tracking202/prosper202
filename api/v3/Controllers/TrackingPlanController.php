@@ -56,7 +56,8 @@ final class TrackingPlanController
                 }
                 $this->assertDistinctNames(array_keys($steps));
                 $current = $this->current($campaign, $steps, $lock);
-                $draft = $this->compile($steps, $current);
+                $retained = $this->retained($campaign, $current, $apply);
+                $draft = $this->compile($steps, $current, $retained);
                 $installs = $this->installPayout(
                     $campaign, (string) $campaignRow['aff_campaign_payout'], $draft['goals'], $lock
                 );
@@ -70,20 +71,20 @@ final class TrackingPlanController
                 ];
                 // Match event fingerprints, which distinguish 3 from 3.0.
                 $digest = hash('sha256', json_encode(
-                    [$this->userId, self::canonical($plan), $current, $installs, $routing],
+                    [$this->userId, self::canonical($plan), $current, $retained, $installs, $routing],
                     JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION
                 ));
                 $this->checkAttachments($campaign, $draft['goals'], $lock);
                 if ($apply && $draft['changes'] && !hash_equals($digest, $approval)) {
                     throw new ConflictException('The plan or saved goals changed. Review a fresh preview.');
                 }
-                $test = TrackingJourney::evaluate($draft['goals'], $plan['journeys'] ?? []);
+                $test = TrackingJourney::evaluate($draft['goals'], $plan['journeys'] ?? [], $retained);
                 if ($apply && !$test['passed']) {
                     throw new ConflictException('A test journey failed. Check conflicting event IDs and expected conversion counts in the preview.');
                 }
                 if ($apply && $draft['changes']) {
                     $this->save($campaign, $steps, $draft['goals']);
-                    $resolved = $this->compile($steps, $this->current($campaign, $steps, $lock));
+                    $resolved = $this->compile($steps, $this->current($campaign, $steps, $lock), $retained);
                     if ($resolved['changes']) {
                         throw new ConflictException('Could not verify all applied goals.');
                     }
@@ -91,7 +92,10 @@ final class TrackingPlanController
                         $goal['goal_id'] = $resolved['goals'][$name]['goal_id'];
                     }
                     unset($goal);
-                    $test = TrackingJourney::evaluate($resolved['goals'], $plan['journeys'] ?? []);
+                    $test = TrackingJourney::evaluate($resolved['goals'], $plan['journeys'] ?? [], $retained);
+                    if (!$test['passed']) {
+                        throw new ConflictException('The saved goals failed the journey. Review a fresh preview.');
+                    }
                 }
                 return [
                     'version' => 1, 'campaign_id' => $campaign, 'applied' => $apply, 'changes' => $draft['changes'],
@@ -293,11 +297,42 @@ final class TrackingPlanController
         return $def;
     }
 
-    private function compile(array $steps, array $current): array
+    /**
+     * Model a new visit after publication. Pin the effective definitions and terms of
+     * all untouched goals, including shared goals and their transitive prerequisites.
+     * The journey clock is relative, so the active version starts at simulated time zero.
+     */
+    private function retained(int $campaign, array $current, bool $apply): array
+    {
+        $named = array_fill_keys(array_column($current, 'goal_id'), true);
+        $specs = $this->repo->specsForCampaign($this->userId, $campaign, false, $apply);
+        $terms = $this->repo->campaignTerms($campaign, $this->userId, $apply);
+        $now = time();
+        $retained = [];
+        foreach ($specs as $spec) {
+            $id = $spec->goalId;
+            if (isset($named[$id])) {
+                continue;
+            }
+            $active = $spec->startsAt <= $now && ($spec->endsAt === null || $spec->endsAt > $now);
+            $versions = [];
+            foreach ($spec->versions as $version) {
+                if ($active && $version['effective_at'] <= $now) {
+                    $version['effective_at'] = 0;
+                    $versions = [$version];
+                }
+            }
+            // Keep inactive prerequisites present but unable to produce outcomes.
+            $retained[$id] = ['versions' => $versions, 'term' => $terms[$id] ?? null];
+        }
+        return $retained;
+    }
+
+    private function compile(array $steps, array $current, array $retained): array
     {
         $ids = $goals = [];
         $changes = 0;
-        $next = max([0, ...array_map('intval', array_values(array_column($current, 'goal_id')))]);
+        $next = max([0, ...array_keys($retained), ...array_map('intval', array_values(array_column($current, 'goal_id')))]);
         foreach ($steps as $name => $step) {
             $row = $current[$name] ?? null;
             $id = $row === null ? null : (int) $row['goal_id'];

@@ -41,6 +41,47 @@ final class TrackingPlanIntegrationTest extends TestCase
         ]];
     }
 
+    public function testJourneyIncludesRetainedSharedPayoutsAndApprovalBindsTheirTerms(): void
+    {
+        $this->campaign(7);
+        $this->campaign(8);
+        $api = new TrackingPlanController(self::$db, 1);
+        $existing = $this->goal(8, ['name' => 'Existing deposit', 'trigger' => ['event' => 'deposit']]);
+        $this->goals->attach(1, 7, $existing, 1200000, false, $this->clock);
+        $body = ['plan' => [
+            'version' => 1, 'campaign_id' => 7, 'steps' => [[
+                'name' => 'Checkout', 'conversion' => true, 'trigger' => ['event' => 'deposit'],
+            ]], 'journeys' => [['visit_id' => 'paid', 'expect' => 1, 'events' => [[
+                'event_id' => 'saved', 'name' => 'deposit', 'source' => 'server', 'saved' => true,
+            ]]]],
+        ]];
+        $draft = $api->run($body, false)['data'];
+        self::assertSame(2, $draft['test_visits'][0]['conversions']);
+        self::assertFalse($draft['passed']);
+        self::assertSame(['Checkout'], array_keys($draft['integration']));
+        try {
+            $api->run($body + ['approval' => $draft['approval']], true);
+            self::fail('published overlapping payouts despite a single-conversion assertion');
+        } catch (ConflictException) {
+            self::assertSame([$existing], array_keys($this->goals->campaignTerms(7, 1)));
+        }
+        $body['plan']['steps'][0]['trigger']['event'] = 'other';
+        $draft = $api->run($body, false)['data'];
+        self::assertTrue($draft['passed']);
+        $this->goals->attach(1, 7, $existing, 1300000, false, $this->clock + 1);
+        try {
+            $api->run($body + ['approval' => $draft['approval']], true);
+            self::fail('accepted a changed retained payout');
+        } catch (ConflictException) {
+            self::assertCount(1, $this->goals->campaignTerms(7, 1));
+        }
+        $fresh = $api->run($body, false)['data'];
+        $saved = $api->run($body + ['approval' => $fresh['approval']], true)['data'];
+        self::assertSame(1, $saved['test_visits'][0]['conversions']);
+        self::assertSame($existing, $saved['test_visits'][0]['events'][0]['outcomes'][0]['goal_id']);
+        self::assertNotSame($existing, $saved['steps'][0]['goal_id']);
+    }
+
     public function testThirtyGoalsTwiceWithAnIsolatedTraceAndARealSavedInquiry(): void
     {
         $this->campaign(7);
