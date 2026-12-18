@@ -299,6 +299,38 @@ final class TrackingPlanIntegrationTest extends TestCase
         self::assertCount(1, $events->create($example)['data']['outcomes']);
     }
 
+    public function testUntimedServerBatchFollowsTheBrowserAndKeepsItsOwnTies(): void
+    {
+        $this->campaign(7);
+        $api = new TrackingPlanController(self::$db, 1);
+        $body = ['plan' => [
+            'version' => 1, 'campaign_id' => 7,
+            'steps' => [
+                ['name' => 'Tour', 'trigger' => ['event' => 'tour']],
+                ['name' => 'Form', 'trigger' => ['event' => 'form'], 'after' => ['Tour']],
+                ['name' => 'Saved', 'trigger' => ['event' => 'save'], 'after' => ['Form'], 'conversion' => true],
+            ],
+            'journeys' => [['visit_id' => 'checkout', 'click_at' => 12, 'expect' => 1, 'events' => [
+                ['event_id' => 'z-tour', 'name' => 'tour'],
+                ['event_id' => 'y-form', 'name' => 'form'],
+                ['event_id' => 'a-save', 'name' => 'save', 'source' => 'server', 'saved' => true],
+                ['event_id' => 'a-save', 'name' => 'save', 'source' => 'server', 'saved' => true],
+            ]]],
+        ]];
+        $preview = $api->run($body, false)['data'];
+        self::assertTrue($preview['passed']);
+        self::assertSame(['reached', 'reached', 'reached', 'duplicate'],
+            array_column($preview['test_visits'][0]['events'], 'status'));
+        $events = &$body['plan']['journeys'][0]['events'];
+        $events[1] += ['occurred_at' => 40, 'received_at' => 45];
+        $preview = $api->run($body, false)['data'];
+        self::assertTrue($preview['passed']);
+        $saved = $api->run($body + ['approval' => $preview['approval']], true)['data'];
+        self::assertSame(1, $saved['test_visits'][0]['conversions']);
+        $events[2]['received_at'] = $events[3]['received_at'] = 20;
+        self::assertFalse($api->run($body, false)['data']['passed']);
+    }
+
     public function testNoApplyOnFailedAssertionsOrInvalidDependencies(): void
     {
         $this->campaign(7);

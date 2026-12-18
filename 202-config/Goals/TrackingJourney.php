@@ -65,6 +65,8 @@ final class TrackingJourney
         $subject = new GoalSubject(GoalSubject::CLICK, 1, $visit['click_at'] ?? 1, null);
         $events = $log = $indices = [];
         $conflict = false;
+        $nextTime = $visit['click_at'] ?? 1;
+        $batchTime = null;
         foreach ($visit['events'] as $i => $raw) {
             if (!is_array($raw)) {
                 throw new InvalidGoalDefinition(['events' => 'each test event must be an object']);
@@ -92,11 +94,16 @@ final class TrackingJourney
             if (!$clocked && !is_int($raw['occurred_at'])) {
                 throw new InvalidGoalDefinition(['occurred_at' => 'omit the time or use Unix seconds']);
             }
-            // EventsController timestamps a server batch once. The evaluator
-            // breaks ties by event ID, regardless of the order in the request.
-            $raw['occurred_at'] ??= $server
-                ? ($raw['received_at'] ?? $visit['click_at'] ?? 1)
-                : ($visit['click_at'] ?? 1) + $i;
+            // One clock reading per run of untimed server events, after
+            // prior browser actions. Explicit times model a delayed event
+            // or a different batch. Equal timestamps still sort by event ID.
+            if ($server && $clocked) {
+                $batchTime = $raw['received_at'] ?? $batchTime ?? $nextTime;
+                $raw['occurred_at'] = $batchTime;
+            } else {
+                $batchTime = null;
+                $raw['occurred_at'] ??= $raw['received_at'] ?? $nextTime;
+            }
             $raw['received_at'] ??= $raw['occurred_at'];
             $raw['revenue_trusted'] = $server;
             try {
@@ -109,6 +116,7 @@ final class TrackingJourney
                 $log[$i] += ['status' => 'rejected', 'reason' => $e->getMessage()];
                 continue;
             }
+            $nextTime = max($nextTime, $event->receivedAt + 1, $event->occurredAt + 1);
             if ($server) {
                 $event = $event->viaEventsApi();
                 if ($clocked) {
