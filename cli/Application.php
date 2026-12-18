@@ -261,7 +261,7 @@ class Application extends ConsoleApplication
                     'landing_page_id' => 'Landing page ID',
                     'text_ad_type' => 'Ad type (0|1)',
                 ],
-                'required' => ['text_ad_name'],
+                'required' => ['text_ad_name', 'text_ad_headline', 'text_ad_description', 'text_ad_display_url'],
                 'listParams' => ['filter[aff_campaign_id]' => 'Filter by campaign'],
             ],
         ];

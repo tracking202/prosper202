@@ -31,8 +31,11 @@ var mcpCmd = &cobra.Command{
 	Long: "Runs an MCP (Model Context Protocol) server on stdin/stdout. An AI app starts it\n" +
 		"and calls its tools, each of which runs one p202 command against your install with\n" +
 		"the profile that is active when the server starts (or --profile).\n\n" +
-		"  claude mcp add prosper202 -- p202 mcp --read-only    (recommended to start)\n" +
+		"`p202 mcp install --client <app>` writes the setup into the app for you\n" +
+		"(claude-desktop, claude-code, cursor, codex), staged unless --access says\n" +
+		"otherwise, and `p202 mcp uninstall --client <app>` takes it out. By hand:\n\n" +
 		"  claude mcp add prosper202 -- p202 --staged mcp       (writes become proposals)\n" +
+		"  claude mcp add prosper202 -- p202 mcp --read-only    (reads only)\n" +
 		"  claude mcp add prosper202 -- p202 mcp\n\n" +
 		"Without --read-only or --staged, a write tool (deletes included) runs as soon as\n" +
 		"the AI app's approval prompt is answered: the app's prompt replaces the CLI's own\n" +
