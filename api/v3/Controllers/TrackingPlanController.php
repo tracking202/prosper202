@@ -7,6 +7,7 @@ namespace Api\V3\Controllers;
 use Api\V3\Exception\ConflictException;
 use Api\V3\Exception\ValidationException;
 use Api\V3\Support\PayloadKeys;
+use Prosper202\Conversion\Ledger\PayoutMode;
 use Prosper202\Database\Connection;
 use Prosper202\Goals\GoalDefinition;
 use Prosper202\Goals\GoalEngineException;
@@ -48,13 +49,14 @@ final class TrackingPlanController
             return ['data' => $this->conn->transaction(function () use ($plan, $steps, $approval, $apply): array {
                 $campaign = $plan['campaign_id'];
                 $lock = $apply ? ' FOR UPDATE' : '';
-                $stmt = $this->conn->prepareWrite('SELECT aff_campaign_id, aff_campaign_payout, identity_signals FROM 202_aff_campaigns
+                $stmt = $this->conn->prepareWrite('SELECT aff_campaign_id, aff_campaign_payout, identity_signals, payout_mode FROM 202_aff_campaigns
                     WHERE user_id = ? AND aff_campaign_id = ? AND aff_campaign_deleted = 0' . $lock);
                 $this->conn->bind($stmt, 'ii', [$this->userId, $campaign]);
                 $campaignRow = $this->conn->fetchOne($stmt);
                 if ($campaignRow === null) {
                     throw new ValidationException('Choose a campaign in this account.');
                 }
+                $mode = PayoutMode::fromStored($campaignRow['payout_mode']);
                 $capture = RequestSignals::campaignAllows($campaignRow['identity_signals'] ?? '0');
                 $this->assertDistinctNames(array_keys($steps));
                 $current = $this->current($campaign, $steps, $lock);
@@ -73,14 +75,14 @@ final class TrackingPlanController
                 ];
                 // Match event fingerprints, which distinguish 3 from 3.0.
                 $digest = hash('sha256', json_encode(
-                    [$this->userId, self::canonical($plan), $current, $retained, $installs, $routing, $capture],
+                    [$this->userId, self::canonical($plan), $current, $retained, $installs, $routing, $capture, $mode->value],
                     JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION
                 ));
                 $this->checkAttachments($campaign, $draft['goals'], $lock);
                 if ($apply && $draft['changes'] && !hash_equals($digest, $approval)) {
                     throw new ConflictException('The plan or saved goals changed. Review a fresh preview.');
                 }
-                $test = TrackingJourney::evaluate($draft['goals'], $plan['journeys'] ?? [], $retained, $capture);
+                $test = TrackingJourney::evaluate($draft['goals'], $plan['journeys'] ?? [], $retained, $capture, $mode);
                 if ($apply && !$test['passed']) {
                     throw new ConflictException('A test journey failed. Check conflicting event IDs and expected conversion counts in the preview.');
                 }
@@ -94,13 +96,14 @@ final class TrackingPlanController
                         $goal['goal_id'] = $resolved['goals'][$name]['goal_id'];
                     }
                     unset($goal);
-                    $test = TrackingJourney::evaluate($resolved['goals'], $plan['journeys'] ?? [], $retained, $capture);
+                    $test = TrackingJourney::evaluate($resolved['goals'], $plan['journeys'] ?? [], $retained, $capture, $mode);
                     if (!$test['passed']) {
                         throw new ConflictException('The saved goals failed the journey. Review a fresh preview.');
                     }
                 }
                 return [
                     'version' => 1, 'campaign_id' => $campaign, 'applied' => $apply, 'changes' => $draft['changes'],
+                    'payout_mode' => $mode->value,
                     'legacy_event_routing' => $routing,
                     'unlisted_install_payout' => $installs,
                     'approval' => $apply ? null : $digest, 'steps' => array_values(array_map(

@@ -4,11 +4,18 @@ declare(strict_types=1);
 
 namespace Prosper202\Goals;
 
+use Prosper202\Conversion\Ledger\PayoutMode;
+
 /** Offline visits. Deliberately has no repository, click allocator or delivery transport. */
 final class TrackingJourney
 {
-    public static function evaluate(array $goals, mixed $journeys, array $retained = [], bool $capture = true): array
-    {
+    public static function evaluate(
+        array $goals,
+        mixed $journeys,
+        array $retained = [],
+        bool $capture = true,
+        PayoutMode $mode = PayoutMode::ACCUMULATE
+    ): array {
         if (!is_array($journeys) || !array_is_list($journeys) || count($journeys) > 12) {
             throw new InvalidGoalDefinition(['journeys' => 'use a list of up to 12 test visits']);
         }
@@ -77,7 +84,7 @@ final class TrackingJourney
                 throw new InvalidGoalDefinition(['journeys' => 'use distinct visit_id values and up to 100 events per visit']);
             }
             $seen[$journey['visit_id']] = true;
-            $trace = self::trace($journey, $specs, $byId, $capture);
+            $trace = self::trace($journey, $specs, $byId, $capture, $mode);
             $passed = $passed && $trace['passed'];
             $traces[] = $trace;
         }
@@ -194,7 +201,7 @@ final class TrackingJourney
         return $nextTime;
     }
 
-    private static function trace(array $visit, array $specs, array $byId, bool $capture): array
+    private static function trace(array $visit, array $specs, array $byId, bool $capture, PayoutMode $mode): array
     {
         $subject = new GoalSubject(GoalSubject::CLICK, 1, $visit['click_at'] ?? 1, null);
         $events = $log = $indices = [];
@@ -298,7 +305,7 @@ final class TrackingJourney
                 }
                 $conflict = $conflict || !$same;
                 $log[$i] += $same ? ['status' => 'duplicate', 'reason' => 'same event already received']
-                    : ['status' => 'rejected', 'reason' => 'event ID reused with different content'];
+                    : ['status' => 'rejected', 'reason' => 'event ID reused with different content or source'];
                 continue;
             }
             $batchEvents[$id] = $event->fingerprint();
@@ -328,7 +335,7 @@ final class TrackingJourney
                 $log[$i]['reason'] = 'visit rejected because an event ID has conflicting content';
             }
             return [
-                'visit_id' => $visit['visit_id'], 'test_only' => true, 'events' => $log, 'conversions' => 0,
+                'visit_id' => $visit['visit_id'], 'test_only' => true, 'events' => $log, 'conversions' => 0, 'counted_conversions' => 0,
                 'passed' => false, 'disabled' => [],
             ];
         }
@@ -354,6 +361,9 @@ final class TrackingJourney
         }
         return [
             'visit_id' => $visit['visit_id'], 'test_only' => true, 'events' => $log, 'conversions' => $paid,
+            // A fresh visit has only goal rows. Replace counts the latest
+            // payable conversion even if more than one goal was reached.
+            'counted_conversions' => $mode === PayoutMode::REPLACE ? min(1, $paid) : $paid,
             'passed' => !$result->disabled && $paid === ($visit['expect'] ?? $paid), 'disabled' => $result->disabled,
         ];
     }

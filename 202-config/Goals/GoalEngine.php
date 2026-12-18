@@ -579,7 +579,12 @@ final class GoalEngine
                 // reporter said: a retry a second later is the same event,
                 // so it is compared at the stored time.
                 $compared = $event->clockedByServer ? $event->withOccurredAt($stored[$id]['occurred_at']) : $event;
-                if ($stored[$id]['fingerprint'] !== $compared->fingerprint()) {
+                // Before server-only triggers, receipt hashes carried no API
+                // marker. Preserve historical retries without upgrading their
+                // eligibility. Browser events never carried trusted revenue.
+                if ($stored[$id]['fingerprint'] !== $compared->fingerprint()
+                    && (($compared->viaApi && !$stored[$id]['trusted'])
+                        || $stored[$id]['fingerprint'] !== $compared->fingerprint(legacy: true))) {
                     throw new GoalEngineException(
                         'Event id "' . $id . '" was already recorded for this ' . $subject->type . ' with different content; '
                         . 'an event id names one event. Send a new event id for a different event.',
@@ -2110,7 +2115,7 @@ final class GoalEngine
 
     /**
      * @param list<string> $eventIds
-     * @return array<string, array{fingerprint: string, occurred_at: int}> event id => its stored identity
+     * @return array<string, array{fingerprint: string, occurred_at: int, trusted: bool}> event id => its stored identity
      */
     private function storedFingerprints(GoalSubject $subject, array $eventIds): array
     {
@@ -2121,11 +2126,14 @@ final class GoalEngine
         foreach (array_chunk($eventIds, 500) as $chunk) {
             $marks = implode(',', array_fill(0, count($chunk), '?'));
             $stmt = $this->conn->prepareWrite(
-                "SELECT event_id, fingerprint, occurred_at FROM 202_goal_events WHERE subject_type = ? AND subject_id = ? AND event_id IN ($marks)"
+                "SELECT event_id, fingerprint, occurred_at, revenue_trusted FROM 202_goal_events WHERE subject_type = ? AND subject_id = ? AND event_id IN ($marks)"
             );
             $this->conn->bind($stmt, 'si' . str_repeat('s', count($chunk)), [$subject->type, $subject->id, ...$chunk]);
             foreach ($this->conn->fetchAll($stmt) as $row) {
-                $out[(string) $row['event_id']] = ['fingerprint' => (string) $row['fingerprint'], 'occurred_at' => (int) $row['occurred_at']];
+                $out[(string) $row['event_id']] = [
+                    'fingerprint' => (string) $row['fingerprint'], 'occurred_at' => (int) $row['occurred_at'],
+                    'trusted' => (bool) $row['revenue_trusted'],
+                ];
             }
         }
 

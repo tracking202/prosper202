@@ -560,6 +560,98 @@ final class TrackingPlanIntegrationTest extends TestCase
         self::assertTrue($web->campaignEvaluatesEvent(1, 7, time() + 10, ['event' => 'pricing']));
     }
 
+    public function testPayoutModeChangesInvalidateApprovalAndDistinguishCountedRows(): void
+    {
+        $this->campaign(7, 'accumulate');
+        $this->goal(7, ['name' => 'Existing', 'trigger' => ['event' => 'purchase']], '33');
+        $api = new TrackingPlanController(self::$db, 1);
+        $body = ['plan' => ['version' => 1, 'campaign_id' => 7, 'steps' => [[
+            'name' => 'New', 'trigger' => ['event' => 'purchase'], 'conversion' => true,
+            'value' => ['type' => 'fixed', 'amount' => 48],
+        ]], 'journeys' => [['visit_id' => 'purchase', 'expect' => 2, 'events' => [
+            ['event_id' => 'sale', 'name' => 'purchase', 'source' => 'server', 'saved' => true],
+        ]]]]];
+        $both = $api->run($body, false)['data'];
+        $this->setMode(7, 'replace');
+        $latest = $api->run($body, false)['data'];
+        self::assertNotSame($both['approval'], $latest['approval']);
+        self::assertSame('accumulate', $both['payout_mode']);
+        self::assertSame(2, $both['test_visits'][0]['counted_conversions']);
+        self::assertSame('replace', $latest['payout_mode']);
+        self::assertSame(2, $latest['test_visits'][0]['conversions']);
+        self::assertSame(1, $latest['test_visits'][0]['counted_conversions']);
+        try {
+            $api->run($body + ['approval' => $both['approval']], true);
+            self::fail('approved an intervening change to replace mode');
+        } catch (ConflictException) {
+            self::assertSame(1, $this->goals->list(1, [], 0, 50)['total']);
+        }
+        $saved = $api->run($body + ['approval' => $latest['approval']], true)['data'];
+        self::assertSame(1, $saved['test_visits'][0]['counted_conversions']);
+        $now = time() + 10;
+        $this->click(764, 7, $now);
+        $events = new EventsController(self::$db, 1, static fn(): int => $now);
+        $events->create(['click_id' => 764, 'events' => [['event_id' => 'sale', 'name' => 'purchase']]]);
+        self::assertCount(2, $this->ledger(764));
+        self::assertCount($saved['test_visits'][0]['counted_conversions'], $this->counted(764));
+        self::assertSame('48.00000', $this->clickState(764)['payout']);
+    }
+
+    public function testSharedEventIdBetweenBrowserAndApiIsNotAnIdempotentRetry(): void
+    {
+        $this->campaign(7);
+        $api = new TrackingPlanController(self::$db, 1);
+        $event = ['event_id' => 'same-id', 'name' => 'booking'];
+        $body = ['plan' => ['version' => 1, 'campaign_id' => 7, 'steps' => [[
+            'name' => 'Saved', 'trigger' => ['event' => 'booking'], 'conversion' => true,
+        ]], 'journeys' => [['visit_id' => 'booking', 'expect' => 0, 'events' => [
+            $event, $event + ['source' => 'server', 'saved' => true],
+        ]]]]];
+        $preview = $api->run($body, false)['data'];
+        self::assertFalse($preview['passed']);
+        self::assertSame('rejected', $preview['test_visits'][0]['events'][1]['status']);
+        $body['plan']['journeys'][0]['events'][1]['event_id'] = 'unique-id';
+        $body['plan']['journeys'][0]['expect'] = 1;
+        $fresh = $api->run($body, false)['data'];
+        $api->run($body + ['approval' => $fresh['approval']], true);
+        $now = $this->clock = time() + 10;
+        $this->click(765, 7, $now);
+        $this->ingest(765, [$this->event('same-id', 'booking', $now)]);
+        $events = new EventsController(self::$db, 1, static fn(): int => $now);
+        try {
+            $events->create(['click_id' => 765, 'events' => [$event]]);
+            self::fail('silently discarded authenticated evidence');
+        } catch (ConflictException) {
+            self::assertSame([], $this->ledger(765));
+        }
+        $saved = ['click_id' => 765, 'events' => [['event_id' => 'unique-id'] + $event]];
+        self::assertTrue($events->create($saved)['data']['outcomes'][0]['payable']);
+        self::assertSame(['unique-id'], $events->create($saved)['data']['duplicates']);
+        self::assertCount(1, $this->ledger(765));
+    }
+
+    public function testHistoricalEventRetriesDoNotAcquireNewServerEvidence(): void
+    {
+        $this->campaign(7);
+        $now = $this->clock = time() + 10;
+        $this->click(767, 7, $now);
+        $this->goal(7, ['name' => 'Saved', 'trigger' => ['event' => 'booking', 'server_only' => true]]);
+        foreach (['legacy-api' => true, 'legacy-page' => false] as $id => $trusted) {
+            $event = $this->event($id, 'booking', $now, [], null, $trusted);
+            $this->ingest(767, [$event]);
+            $old = $event->fingerprint(legacy: true);
+            self::fixture("UPDATE 202_goal_events SET fingerprint='$old' WHERE subject_id=767 AND event_id='$id'");
+        }
+        $api = new EventsController(self::$db, 1, static fn(): int => $now + 40);
+        $body = ['click_id' => 767, 'events' => [['event_id' => 'legacy-api', 'name' => 'booking']]];
+        self::assertSame(['legacy-api'], $api->create($body)['data']['duplicates']);
+        self::assertSame(['legacy-page'], $this->ingest(767, [$event])['duplicates']);
+        self::assertSame([], $this->ledger(767));
+        $body['events'][0]['event_id'] = 'legacy-page';
+        $this->expectException(ConflictException::class);
+        $api->create($body);
+    }
+
     public function testCampaignCaptureSettingControlsBrowserDeliveryAndBindsApproval(): void
     {
         $this->campaign(7);

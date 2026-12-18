@@ -9,6 +9,7 @@ use Prosper202\Database\Connection;
 use Prosper202\Identity\IdentityGraph;
 use Prosper202\Identity\IdentityKeys;
 use Prosper202\Identity\IdentitySignal;
+use Prosper202\Identity\RequestSignals;
 use Prosper202\Identity\SignalType;
 
 /**
@@ -411,6 +412,23 @@ final class WebEvents
             $row = $this->conn->fetchOne($stmt);
         }
 
-        return $row === null ? null : ['user_id' => $userId, 'click_id' => (int) $row['click_id'], 'campaign_id' => (int) $row['aff_campaign_id']];
+        if ($row === null) {
+            return null;
+        }
+        // A page loaded before capture was disabled can still send a beacon.
+        // Check the selected click on the writer. Filtering before LIMIT would
+        // silently reassign an advanced-page event to a different campaign.
+        $matched = (int) $row['aff_campaign_id'];
+        if ($matched > 0) {
+            $setting = $this->conn->prepareWrite(
+                'SELECT identity_signals FROM 202_aff_campaigns WHERE user_id = ? AND aff_campaign_id = ?'
+            );
+            $this->conn->bind($setting, 'ii', [$userId, $matched]);
+            if (!RequestSignals::campaignAllows($this->conn->fetchOne($setting)['identity_signals'] ?? '0')) {
+                return null;
+            }
+        }
+
+        return ['user_id' => $userId, 'click_id' => (int) $row['click_id'], 'campaign_id' => $matched];
     }
 }

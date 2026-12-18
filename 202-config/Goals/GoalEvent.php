@@ -115,7 +115,7 @@ final class GoalEvent
 
     public const API_MARKER = '@p202:events-api';
 
-    /** The marker is stored alongside, never exposed to predicates or included in the caller's retry key. */
+    /** The marker is stored alongside, never exposed to predicates. Source is fingerprinted separately. */
     public function storedProperties(): array
     {
         $props = $this->properties;
@@ -250,7 +250,7 @@ final class GoalEvent
      * Every field is length-prefixed, so no two events share a digest by
      * moving a delimiter (#17).
      */
-    public function fingerprint(): string
+    public function fingerprint(bool $legacy = false): string
     {
         $props = $this->properties;
         ksort($props, SORT_STRING);
@@ -262,6 +262,12 @@ final class GoalEvent
             $this->revenue === null ? '' : json_encode($this->revenue, JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION),
             $this->transactionId ?? '',
         ];
+        // The same payload delivered through the authenticated Events API
+        // is different evidence for a server-only trigger. Tag both sources
+        // so a new browser event can never match the legacy fallback.
+        if (!$legacy) {
+            $parts[] = $this->viaApi ? 'events-api' : 'other';
+        }
         $buf = '';
         foreach ($parts as $p) {
             $buf .= strlen($p) . ':' . $p;
