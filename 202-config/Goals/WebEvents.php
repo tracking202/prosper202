@@ -124,7 +124,7 @@ final class WebEvents
 
         $revenue = null;
         if (array_key_exists('amount', $get) && $get['amount'] !== '') {
-            $revenue = self::number($get['amount']);
+            $revenue = self::parseRevenue($get['amount']);
             if ($revenue === null) {
                 $errors['amount'] = 'must be a decimal number with at most 5 decimal places';
             }
@@ -193,8 +193,8 @@ final class WebEvents
         return '@txh:' . hash('sha256', $tx);
     }
 
-    /** A decimal amount from a query string as a JSON-like number, or null. */
-    private static function number(mixed $raw): int|float|null
+    /** Parse a decimal revenue field from a web event or query string. */
+    public static function parseRevenue(mixed $raw): int|float|null
     {
         if (!is_string($raw) || preg_match(self::AMOUNT, $raw) !== 1) {
             return null;

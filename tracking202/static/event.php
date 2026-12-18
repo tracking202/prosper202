@@ -99,11 +99,9 @@ if (($p202Field('props') ?? '') !== '') {
 }
 $p202Revenue = null;
 if (($p202Field('revenue') ?? '') !== '') {
-    $p202Rev = (string) $p202Field('revenue');
-    if (preg_match('/^-?(?:0|[1-9]\d{0,11})(?:\.\d{1,5})?$/D', $p202Rev) !== 1) {
+    $p202Revenue = \Prosper202\Goals\WebEvents::parseRevenue($p202Field('revenue'));
+    if ($p202Revenue === null) {
         $p202EventErrors['revenue'] = 'must be a decimal number with at most 5 decimal places';
-    } else {
-        $p202Revenue = str_contains($p202Rev, '.') ? (float) $p202Rev : (int) $p202Rev;
     }
 }
 $p202Now = time();

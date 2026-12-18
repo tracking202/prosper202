@@ -331,6 +331,45 @@ final class TrackingPlanIntegrationTest extends TestCase
         self::assertFalse($api->run($body, false)['data']['passed']);
     }
 
+    public function testLaterServerRetryUsesStoredTimeButMustMatchContent(): void
+    {
+        $this->campaign(7);
+        $api = new TrackingPlanController(self::$db, 1);
+        $body = ['plan' => self::plan()];
+        $events = &$body['plan']['journeys'][1]['events'];
+        unset($events[1]['occurred_at'], $events[2]['occurred_at']);
+        $events[1]['received_at'] = 20;
+        $events[2]['received_at'] = 30;
+        $preview = $api->run($body, false)['data'];
+        self::assertTrue($preview['passed']);
+        self::assertSame('duplicate', $preview['test_visits'][1]['events'][2]['status']);
+        self::assertTrue($api->run($body + ['approval' => $preview['approval']], true)['data']['applied']);
+        $events[2]['revenue'] = 25;
+        self::assertFalse($api->run($body, false)['data']['passed']);
+        unset($events[2]['revenue']);
+        $events[2]['occurred_at'] = 30;
+        self::assertFalse($api->run($body, false)['data']['passed']);
+    }
+
+    public function testBrowserPrerequisiteUsesTheLandingPageRevenueFormat(): void
+    {
+        $this->campaign(7);
+        $api = new TrackingPlanController(self::$db, 1);
+        $body = ['plan' => self::plan()];
+        $view = &$body['plan']['journeys'][1]['events'][0];
+        foreach ([1.234567, 1.23456, 0.00001, 0.000001] as $amount) {
+            $view['revenue'] = $amount;
+            $preview = $api->run($body, false)['data'];
+            $accepted = in_array($amount, [1.23456, 0.00001], true);
+            self::assertSame($accepted, $preview['passed']);
+            self::assertSame((int) $accepted, $preview['test_visits'][1]['conversions']);
+        }
+        $body['plan']['steps'][1]['sample_revenue'] = 25;
+        $body['plan']['steps'][1]['trigger']['where'] = [['prop' => '$revenue', 'op' => 'gte', 'value' => 20]];
+        $preview = $api->run($body, false)['data'];
+        self::assertStringContainsString('{"revenue":25}', $preview['integration']['Visit']['browser']);
+    }
+
     public function testNoApplyOnFailedAssertionsOrInvalidDependencies(): void
     {
         $this->campaign(7);

@@ -23,10 +23,9 @@ final class TrackingJourney
             ]]);
             $sample = ['name' => $def->triggerEvent, 'properties' => $goal['sample']];
             if ($goal['sample_revenue'] !== null) {
-                if (!$def->serverOnly) {
-                    throw new InvalidGoalDefinition([$name => 'sample_revenue requires a server event']);
-                }
-                $sample['revenue'] = $goal['sample_revenue'];
+                $sample['revenue'] = $def->serverOnly
+                    ? $goal['sample_revenue']
+                    : self::browserRevenue($goal['sample_revenue']);
             } elseif ($def->serverOnly && $def->valueProp === GoalDefinition::REVENUE_PROP) {
                 $sample['revenue'] = 1;
             }
@@ -42,7 +41,9 @@ final class TrackingJourney
                     'events' => [['event_id' => 'saved-' . $id . '-record-42'] + $sample]]]
                 : ['browser' => 'if (consent && !admin && !preview) p202.track('
                     . json_encode($def->triggerEvent, JSON_THROW_ON_ERROR) . ', '
-                    . json_encode((object) $goal['sample'], JSON_THROW_ON_ERROR | JSON_HEX_TAG) . ');'];
+                    . json_encode((object) $goal['sample'], JSON_THROW_ON_ERROR | JSON_HEX_TAG)
+                    . (isset($sample['revenue']) ? ', ' . json_encode(['revenue' => $sample['revenue']], JSON_THROW_ON_ERROR) : '')
+                    . ');'];
         }
         foreach ($journeys as $journey) {
             if (!is_array($journey) || !is_string($journey['visit_id'] ?? null)
@@ -60,6 +61,19 @@ final class TrackingJourney
         return ['passed' => $passed, 'test_visits' => $traces, 'integration' => $examples];
     }
 
+    /** Landing pages send decimal text. Do not silently round an invalid amount into an accepted one. */
+    private static function browserRevenue(mixed $value): int|float
+    {
+        if (is_int($value) || is_float($value)) {
+            $text = rtrim(rtrim(sprintf('%.5F', $value), '0'), '.');
+            $amount = WebEvents::parseRevenue($text);
+            if ($amount !== null && (float) $amount === (float) $value) {
+                return $amount;
+            }
+        }
+        throw new InvalidGoalDefinition(['revenue' => 'use a browser amount with at most five decimal places']);
+    }
+
     private static function trace(array $visit, array $specs, array $byId): array
     {
         $subject = new GoalSubject(GoalSubject::CLICK, 1, $visit['click_at'] ?? 1, null);
@@ -67,6 +81,9 @@ final class TrackingJourney
         $conflict = false;
         $nextTime = $visit['click_at'] ?? 1;
         $batchTime = null;
+        $inServerBatch = false;
+        $batchReceived = null;
+        $batchEvents = [];
         foreach ($visit['events'] as $i => $raw) {
             if (!is_array($raw)) {
                 throw new InvalidGoalDefinition(['events' => 'each test event must be an object']);
@@ -89,6 +106,15 @@ final class TrackingJourney
                 $log[$i] += ['status' => 'rejected', 'reason' => 'require a committed server record'];
                 continue;
             }
+            // A new received_at models a later API request. Within a request
+            // compare literal fingerprints before consulting stored events.
+            if (!$server || !$inServerBatch
+                || (isset($raw['received_at']) && $raw['received_at'] !== $batchReceived)) {
+                $batchEvents = [];
+                $batchTime = null;
+                $batchReceived = $raw['received_at'] ?? null;
+            }
+            $inServerBatch = $server;
             unset($raw['source'], $raw['saved'], $raw['consent'], $raw['admin'], $raw['preview']);
             $clocked = !array_key_exists('occurred_at', $raw);
             if (!$clocked && !is_int($raw['occurred_at'])) {
@@ -107,6 +133,12 @@ final class TrackingJourney
             $raw['received_at'] ??= $raw['occurred_at'];
             $raw['revenue_trusted'] = $server;
             try {
+                if (!$server && isset($raw['revenue'])) {
+                    $raw['revenue'] = self::browserRevenue($raw['revenue']);
+                }
+                if (!$server && array_key_exists('transaction_id', $raw)) {
+                    throw new InvalidGoalDefinition(['transaction_id' => 'only server events carry transaction IDs']);
+                }
                 $event = GoalEvent::fromArray($raw);
             } catch (InvalidGoalDefinition $e) {
                 // Like EventsController, reject the entire submitted server batch.
@@ -124,14 +156,17 @@ final class TrackingJourney
                 }
             }
             if (isset($indices[$id])) {
-                $first = $indices[$id];
-                $retry = $clocked && !$server ? $event->withOccurredAt($events[$first]->occurredAt) : $event;
-                $same = $events[$first]->fingerprint() === $retry->fingerprint();
+                $first = $events[$indices[$id]];
+                $retry = $clocked ? $event->withOccurredAt($first->occurredAt) : $event;
+                $same = $first->fingerprint() === $retry->fingerprint()
+                    && (!isset($batchEvents[$id]) || $batchEvents[$id] === $event->fingerprint());
+                $batchEvents[$id] = $event->fingerprint();
                 $conflict = $conflict || !$same;
                 $log[$i] += $same ? ['status' => 'duplicate', 'reason' => 'same event already received']
                     : ['status' => 'rejected', 'reason' => 'event ID reused with different content'];
                 continue;
             }
+            $batchEvents[$id] = $event->fingerprint();
             $indices[$id] = $i;
             $events[$i] = $event;
             $reason = 'no step listens to this event';
