@@ -182,6 +182,86 @@ final class ImageInstallsTheLockedSetTest extends TestCase
         ];
     }
 
+    /**
+     * The composer binary that writes the image's autoloader comes from a
+     * composer image pinned by digest, on a FROM line, where Dependabot reads
+     * and bumps it (it does not read COPY --from); a --from naming no stage
+     * would pull its image's moving tag.
+     */
+    public function testComposerComesFromAStagePinnedByDigest(): void
+    {
+        self::assertSame([], self::pinProblems(self::file('Dockerfile')));
+    }
+
+    /** @dataProvider unpinnedShapes */
+    public function testAnUnpinnedComposerIsRefused(string $from, string $to, string $expected): void
+    {
+        $problems = self::pinProblems(self::planted(self::file('Dockerfile'), $from, $to));
+
+        self::assertStringContainsString($expected, implode("\n", $problems));
+    }
+
+    /** @return iterable<string, array{string, string, string}> */
+    public static function unpinnedShapes(): iterable
+    {
+        preg_match('/^FROM composer:\S+ AS composer-bin$/m', self::file('Dockerfile'), $m);
+        $line = $m[0] ?? 'FROM composer:<the pinned stage> AS composer-bin';
+        yield 'the moving tag (1.9.81)' => [$line, 'FROM composer:2 AS composer-bin', 'by digest'];
+        yield 'a digest that is not one' => [$line, 'FROM composer:2@sha256:abc AS composer-bin', 'by digest'];
+        yield 'COPY --from an image' => [
+            'COPY --from=composer-bin /usr/bin', 'COPY --from=composer:2 /usr/bin', 'composer:2',
+        ];
+        yield 'the stage gone' => [$line, '', 'no stage'];
+        yield 'the stage named as its image' => [
+            'COPY --from=composer-bin /usr/bin', 'COPY --from=composer /usr/bin', 'no stage',
+        ];
+    }
+
+    /** @return list<string> */
+    private static function pinProblems(string $dockerfile): array
+    {
+        $problems = [];
+        $stages = [];
+        $copies = 0;
+        foreach (self::instructions($dockerfile, $problems) as [$line, $name, $args]) {
+            $words = preg_split('/\s+/', $args, -1, PREG_SPLIT_NO_EMPTY) ?: [];
+            if ($name === 'FROM') {
+                $image = array_values(array_filter($words, static fn (string $w): bool => $w[0] !== '-'));
+                if (count($image) === 3 && strtolower($image[1]) === 'as') {
+                    $stages[strtolower($image[2])] = $image[0];
+                }
+                $pinned = preg_match('/^composer:[\w.-]+@sha256:[0-9a-f]{64}$/D', $image[0] ?? '') === 1;
+                if (str_starts_with(strtolower($image[0] ?? ''), 'composer') && !$pinned) {
+                    $problems[] = "Dockerfile:{$line}: the composer image is not pinned by digest"
+                        . ' (composer:<version>@sha256:<64 hex>)';
+                }
+                continue;
+            }
+            if ($name !== 'COPY' || preg_match('#(^|\s)/usr/bin/composer(\s|$)#', $args) !== 1) {
+                continue;
+            }
+            $copies++;
+            $from = null;
+            foreach ($words as $word) {
+                if (str_starts_with($word, '--from=')) {
+                    $from = substr($word, 7);
+                }
+            }
+            if ($from === null || !isset($stages[strtolower($from)])) {
+                $problems[] = "Dockerfile:{$line}: COPY --from=" . ($from ?? '') . ' names no stage, so it pulls'
+                    . ' that image\'s moving tag; copy composer from a stage pinned by digest';
+            } elseif (!str_starts_with($stages[strtolower($from)], 'composer:')) {
+                $problems[] = "Dockerfile:{$line}: composer is copied from {$stages[strtolower($from)]}, not a"
+                    . ' composer image';
+            }
+        }
+        if ($copies === 0) {
+            $problems[] = 'the reading found no COPY of /usr/bin/composer';
+        }
+
+        return $problems;
+    }
+
     public function testTheEntrypointInstallsFromAFreshLock(): void
     {
         $run = $this->runEntrypoint(self::file('composer.json'), self::file('composer.lock'));

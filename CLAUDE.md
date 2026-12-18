@@ -101,6 +101,8 @@ dropped, defaulted or coerced.
   `p202_ltv_posted_*()`). (`ForbidNumericCastOfRequestParamRule`; the pages
   still casting are counted in `phpstan-baseline.neon`;
   `StrictIntegerBodyFieldsTest` for hand-read body fields)
+- `(string)` makes a posted list "Array". Check `is_string()` and refuse the
+  rest. (`ForbidStringCastOfRequestParamRule`; counted the same way)
 - A handler that reads only the keys it knows drops the rest. Every body goes
   through `PayloadKeys::refuseUnknown()` or the base's `validatePayload()`
   first (`PayloadHandlersRefuseUnknownKeysTest`,
