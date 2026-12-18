@@ -801,6 +801,48 @@ final class OpenAiStrategyIntegrationTest extends TestCase
         self::assertSame(1, $queue->sendDue(20, 5, $now + 601)['sent']);
     }
 
+    /**
+     * A replacement's browser pixel follows the queue's chain check: once the
+     * original went (or may have gone) to the pixel under the chain's event id,
+     * switching the strategy off must not let the browser send a goal under it.
+     *
+     * @dataProvider firstResponses
+     */
+    public function testABrowserPixelCannotSwitchAReplacedSalesEvent(int $status, bool $allow): void
+    {
+        $store = $this->store();
+        $this->campaign(32, null, 'replace');
+        $dest = $this->destination($store, ['enabled' => true, 'hold_days' => 0, 'min_value' => '60']);
+        $this->responseStatuses = [$status];
+        $this->sale(100, 'FIRST', '30', null, 32);
+        $queue = $this->queue($store);
+        $now = time() + 60;
+        $queue->sendDue(20, 5, $now);
+        self::assertSame('custom', $this->bodies[0]['events'][0]['type']);
+        $store->setStrategy(1, $dest, ['enabled' => false], time() + 1);
+        $revised = (int) (new MysqlConversionRepository(new Connection(self::$db)))->record(1, [
+            'click_id' => 100, 'payout' => '89', 'transaction_id' => 'REVISED', 'source' => 'api',
+        ], MatchMethod::CLICK_ID)['convId'];
+        self::fixture('UPDATE 202_conversion_logs SET conv_time = conv_time + 120 WHERE conv_id = ' . $revised);
+        $image = $this->pixel($revised, 100, 'REVISED', '89');
+        if ($allow) {
+            self::assertStringContainsString('event=order_created', (string) $image, 'a definite refusal of the original handed nothing off');
+        } else {
+            self::assertNull($image, 'the original was handed to this pixel under the same event id');
+            self::assertStringContainsString('pid=px_other&amp;event=order_created', (string) $this->pixel($revised, 100, 'REVISED', '89', 'px_other'));
+            $queue->sendDue(20, 5, $now + 600);
+            self::assertCount(1, $this->bodies, 'the queue cancels the replacement too');
+            self::assertNull($this->pixel($revised, 100, 'REVISED', '89'));
+            if ($status === 200) {
+                self::fixture('UPDATE 202_destination_deliveries SET openai_strategy_receipts = NULL');
+                self::assertNull($this->pixel($revised, 100, 'REVISED', '89'), 'before the upgrade, from the sent row');
+            }
+        }
+        $independent = $this->sale(101, 'UNRELATED', '89', null, 32);
+        self::fixture('UPDATE 202_conversion_logs SET conv_time = conv_time + 120 WHERE conv_id = ' . $independent);
+        self::assertStringContainsString('event=order_created', (string) $this->pixel($independent, 101, 'UNRELATED', '89'));
+    }
+
     public static function retryResponses(): array
     {
         return ['rejected' => [429, true], 'timeout' => [408, false], 'no response' => [0, false]];

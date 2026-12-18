@@ -755,6 +755,39 @@ func TestDestinationStrategyPercentsAreDecimal(t *testing.T) {
 	}
 }
 
+// A padded day count is decimal: pflag's Int would ask for --days 030 as 24.
+func TestDestinationStrategyDaysAreDecimal(t *testing.T) {
+	tmp := t.TempDir()
+	setTestHome(t, tmp)
+	t.Cleanup(resetCommandState)
+	var days []string
+	srv := httptest.NewServer(withCapabilities(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v3/destinations/3/strategy":
+			days = append(days, r.URL.Query().Get("days"))
+			_, _ = io.WriteString(w, `{"data":{}}`)
+		default:
+			t.Errorf("unexpected request %s", r.URL)
+		}
+	}))
+	defer srv.Close()
+	writeTestConfig(t, tmp, srv.URL, "fixture-key")
+	for in, want := range map[string]string{"030": "30", "30": "30", "010": "10", "090": "90"} {
+		days = nil
+		if _, _, err := executeCommand("destination", "strategy", "3", "--days", in, "--json"); err != nil {
+			t.Fatalf("--days %s: %v", in, err)
+		}
+		if len(days) != 1 || days[0] != want {
+			t.Fatalf("--days %s asked for %v, want %s", in, days, want)
+		}
+		resetCommandState()
+	}
+	days = nil
+	if _, _, err := executeCommand("destination", "strategy", "3", "--days", "0x1e", "--json"); err == nil || len(days) != 0 {
+		t.Fatalf("--days 0x1e must be refused before any read, got %v %v", err, days)
+	}
+}
+
 func TestMCPDestinationStrategyFiltersByChatGptAdsCampaign(t *testing.T) {
 	tools, err := buildMCPDeferredTools(rootCmd, false, false)
 	if err != nil {

@@ -1229,16 +1229,31 @@ final class DestinationQueue
               AND cl.superseded_reason IN ('replace', 'batch')" . ($lock ? ' LOCK IN SHARE MODE' : ''));
         $this->conn->bind($stmt, 'siii', [OpenAiAdsDestination::TYPE, $userId, $clickId, $convId]);
         foreach ($this->conn->fetchAll($stmt) as $row) {
-            $state = self::openAiReceipts($row['openai_strategy_receipts'])[$pixel] ?? null;
-            if ($state === true || (is_string($state) && $state !== 'retry')) {
+            if (self::isOpenAiHandoff($row, $row['openai_strategy_receipts'], $pixel)) {
                 return true;
             }
-            if ($row['status'] === 'sent') {
-                $summary = json_decode((string) $row['summary'], true);
-                $settings = json_decode((string) $row['settings'], true);
-                if (($summary['pixel_id'] ?? $settings['pixel_id'] ?? null) === $pixel) {
-                    return true;
-                }
+        }
+
+        return false;
+    }
+
+    /**
+     * A predecessor's delivery that sent, or may have sent, the chain's event
+     * to $pixel. A definite refusal ('retry') and a withheld sale did not.
+     *
+     * @param array<string, mixed> $row status, summary and the destination's settings
+     */
+    private static function isOpenAiHandoff(array $row, ?string $receipts, string $pixel): bool
+    {
+        $state = self::openAiReceipts($receipts)[$pixel] ?? null;
+        if ($state === true || (is_string($state) && $state !== 'retry')) {
+            return true;
+        }
+        if ($row['status'] === 'sent') {
+            $summary = json_decode((string) $row['summary'], true);
+            $settings = json_decode((string) $row['settings'], true);
+            if (($summary['pixel_id'] ?? $settings['pixel_id'] ?? null) === $pixel) {
+                return true;
             }
         }
 
@@ -1269,6 +1284,9 @@ final class DestinationQueue
      * withheld, reopened or handed off. Read from the receipt, keyed on the
      * pixel it was made for, whatever the destination's state or pixel is
      * now. Before the upgrade adds the receipts column, from the summary.
+     * A replacement also answers true when a predecessor in its chain (same
+     * account and click, superseded by replace or batch) handed the chain's
+     * event to $pixel, as priorOpenAiHandoff() does for the queue.
      */
     public static function openAiStrategyDecided(Connection $conn, int $ppcAccountId, int $convId, string $pixel): bool
     {
@@ -1277,13 +1295,23 @@ final class DestinationQueue
             JOIN 202_destinations d ON d.destination_id = q.destination_id AND d.user_id = q.user_id AND d.type = ?
             JOIN 202_ppc_accounts a ON a.user_id = q.user_id AND a.ppc_account_id = ?
             WHERE q.conv_id = ? AND q.kind = 'conversion'";
+        $priorSql = static fn (string $receipts): string => "SELECT q.status, q.summary, d.settings, $receipts AS receipts
+            FROM 202_conversion_logs cur
+            JOIN 202_ppc_accounts a ON a.user_id = cur.user_id AND a.ppc_account_id = ?
+            JOIN 202_conversion_logs cl ON cl.user_id = cur.user_id AND cl.click_id = cur.click_id
+              AND cl.superseded_by = cur.conv_id AND cl.superseded_reason IN ('replace', 'batch')
+            JOIN 202_destination_deliveries q ON q.conv_id = cl.conv_id AND q.user_id = cl.user_id AND q.kind = 'conversion'
+            JOIN 202_destinations d ON d.destination_id = q.destination_id AND d.user_id = q.user_id AND d.type = ?
+            WHERE cur.conv_id = ?";
+        $receipts = 'q.openai_strategy_receipts';
         try {
-            $stmt = $conn->prepareWrite($sql('q.openai_strategy_receipts'));
+            $stmt = $conn->prepareWrite($sql($receipts));
         } catch (\Throwable $error) {
             if (!Connection::isMysqlError($error, 1054, 'Unknown column')) {
                 throw $error;
             }
-            $stmt = $conn->prepareWrite($sql('NULL'));
+            $receipts = 'NULL';
+            $stmt = $conn->prepareWrite($sql($receipts));
         }
         $conn->bind($stmt, 'sii', [OpenAiAdsDestination::TYPE, $ppcAccountId, $convId]);
         foreach ($conn->fetchAll($stmt) as $row) {
@@ -1292,6 +1320,13 @@ final class DestinationQueue
             }
             $summary = json_decode((string) $row['summary'], true);
             if (is_array($summary) && ($summary['pixel_id'] ?? null) === $pixel && self::isOpenAiStrategyReceipt($summary, $row['status'])) {
+                return true;
+            }
+        }
+        $stmt = $conn->prepareWrite($priorSql($receipts));
+        $conn->bind($stmt, 'isi', [$ppcAccountId, OpenAiAdsDestination::TYPE, $convId]);
+        foreach ($conn->fetchAll($stmt) as $row) {
+            if (self::isOpenAiHandoff($row, $row['receipts'], $pixel)) {
                 return true;
             }
         }
