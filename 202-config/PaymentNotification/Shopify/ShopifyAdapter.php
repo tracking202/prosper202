@@ -8,6 +8,7 @@ use Prosper202\Click\ClickRef;
 use Prosper202\Conversion\Ledger\Amount;
 use Prosper202\Conversion\Ledger\ConversionSource;
 use Prosper202\Database\Connection;
+use Prosper202\PaymentNotification\ProviderSaleLookup;
 use Prosper202\PaymentNotification\AnswersWithItsOwnStatus;
 use Prosper202\PaymentNotification\ClickField;
 use Prosper202\PaymentNotification\InboundRequest;
@@ -45,6 +46,17 @@ final class ShopifyAdapter implements ProviderAdapter, AnswersWithItsOwnStatus
 
     /** The financial_status of an order that has been paid, refunds included. */
     private const PAID = ['paid', 'partially_refunded', 'refunded'];
+    private const REFUNDED_ORDER_SUFFIX = ' (refunded)';
+
+    /** The event name retains this status when a held order is replayed. */
+    public static function isRefundedOrder(Notification $notification): bool
+    {
+        return $notification->kind === NotificationKind::SALE
+            && in_array($notification->event, [
+                'orders/create' . self::REFUNDED_ORDER_SUFFIX,
+                'orders/paid' . self::REFUNDED_ORDER_SUFFIX,
+            ], true);
+    }
 
     /** decimal(11,5): at most six whole digits and five decimals, read exactly. */
     private const AMOUNT = '/^\d{1,6}(?:\.\d{1,5})?$/D';
@@ -336,7 +348,7 @@ final class ShopifyAdapter implements ProviderAdapter, AnswersWithItsOwnStatus
 
         return new Notification(
             NotificationKind::SALE,
-            $topic,
+            $status === 'refunded' ? $topic . self::REFUNDED_ORDER_SUFFIX : $topic,
             $orderId,
             null,
             $amount,
@@ -485,15 +497,8 @@ final class ShopifyAdapter implements ProviderAdapter, AnswersWithItsOwnStatus
             return $named;
         }
         $conn = new Connection($this->db);
-        $in = implode(', ', array_fill(0, count($this->accounts), '?'));
-        $stmt = $conn->prepareRead(
-            'SELECT DISTINCT click_id FROM 202_conversion_logs WHERE transaction_id = ? AND source = ?'
-            . ' AND reverses_conv_id IS NULL AND deleted = 0 AND user_id IN (' . $in . ')'
-        );
-        $conn->bind($stmt, 'ss' . str_repeat('i', count($this->accounts)), [
-            $orderId, ConversionSource::SHOPIFY->value, ...$this->accounts,
-        ]);
-        $clicks = array_map(static fn (array $row): int => (int) $row['click_id'], $conn->fetchAll($stmt));
+        $sales = ProviderSaleLookup::find($conn, ConversionSource::SHOPIFY, $this->accounts, [$orderId]);
+        $clicks = array_values(array_unique(array_map('intval', array_column($sales, 'click_id'))));
         if (count($clicks) === 1) {
             return ClickRef::click($clicks[0]);
         }

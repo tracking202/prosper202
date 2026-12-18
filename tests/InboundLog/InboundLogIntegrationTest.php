@@ -83,6 +83,8 @@ final class InboundLogIntegrationTest extends TestCase
         self::q('DELETE FROM 202_attribution_pending WHERE conv_id IN (SELECT conv_id FROM 202_conversion_logs WHERE click_id = '
             . self::CLICK . ')');
         self::q('DELETE FROM 202_conversion_logs WHERE click_id = ' . self::CLICK);
+        self::q('DELETE FROM 202_provider_receipt_claims WHERE click_id = ' . self::CLICK);
+        self::q('DELETE FROM 202_provider_payment_aliases WHERE user_id = ' . self::ACCOUNT);
         (new MysqlClickRepository(new Connection($db)))->recordClick(new ClickRecord(
             clickId: self::CLICK,
             userId: self::ACCOUNT,
@@ -112,6 +114,8 @@ final class InboundLogIntegrationTest extends TestCase
             . self::CLICK . ')');
         self::q('DELETE FROM 202_conversion_logs WHERE click_id = ' . self::CLICK);
         $users = self::ACCOUNT . ', ' . self::OTHER;
+        self::q("DELETE FROM 202_provider_receipt_claims WHERE user_id IN ($users)");
+        self::q("DELETE FROM 202_provider_payment_aliases WHERE user_id IN ($users)");
         self::q("DELETE FROM 202_aff_campaigns WHERE user_id IN ($users)");
         self::q("DELETE FROM 202_users_pref WHERE user_id IN ($users)");
         self::q("DELETE FROM 202_users WHERE user_id IN ($users)");
