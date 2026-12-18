@@ -47,11 +47,9 @@ $crmColumns = ['first_name', 'last_name', 'phone', 'company',
 $customerId = 0;
 $mode = '';
 $action = '';
+$noCustomer = 'Pick the customer from the Customer LTV list.';
 try {
-    $customerId = p202_ltv_posted_id(
-        $_POST['customer_id'] ?? $_GET['customer_id'] ?? null,
-        'Pick the customer from the Customer LTV list.'
-    );
+    $customerId = p202_ltv_posted_id($_POST['customer_id'] ?? $_GET['customer_id'] ?? null, $noCustomer);
     $mode = p202_ltv_posted_text($_POST['mode'] ?? null, 'mode');
     $action = p202_ltv_posted_choice(
         $_POST['action'] ?? null,
@@ -68,6 +66,12 @@ try {
     $customersRepo = new \Prosper202\Ltv\MysqlCustomerRepository($conn);
     $fieldsRepo = new \Prosper202\Ltv\MysqlCustomerFieldRepository($conn);
     $crm = new \Prosper202\Ltv\MysqlCustomerCrmRepository($conn, $customersRepo, $fieldsRepo);
+
+    // Every action acts only on one of the account's own customers.
+    if ($action !== '' && $customerId > 0 && !$customersRepo->customerBelongsToUser($customerId, $userId)) {
+        $saveError = $noCustomer;
+        $action = '';
+    }
 
     // ---- Erase (CSRF-gated, destructive: PII removed, ledger kept) ----
     if ($action === 'erase' && $customerId > 0) {
@@ -94,11 +98,15 @@ try {
             $saveError = 'Your session token was invalid — please try again.';
         } else {
             try {
-                $sourceId = p202_ltv_posted_id(
-                    $_POST['source_customer_id'] ?? null,
-                    'Pick the customer to merge away from the list.'
+                $pickSource = 'Pick the customer to merge away from the list.';
+                $sourceId = p202_ltv_posted_id($_POST['source_customer_id'] ?? null, $pickSource);
+                p202_ltv_write(
+                    fn () => $crm->merge($userId, $sourceId, $customerId),
+                    $noCustomer,
+                    'One of the two customers was changed by another request while this merge ran, and nothing'
+                        . ' was merged. Refresh the list and select both customers again.',
+                    $pickSource
                 );
-                $crm->merge($userId, $sourceId, $customerId);
                 $saved = true; // fall through to render the refreshed detail
             } catch (\RuntimeException $mergeError) {
                 $saveError = $mergeError->getMessage();
@@ -137,11 +145,9 @@ try {
             $saveError = 'Your session token was invalid — please try again.';
         } else {
             try {
-                $customersRepo->deleteAlias(
-                    $userId,
-                    $customerId,
-                    p202_ltv_posted_id($_POST['alias_id'] ?? null, 'Pick the identity to unlink from the list.')
-                );
+                $pick = 'Pick the identity to unlink from the list.';
+                $aliasId = p202_ltv_posted_id($_POST['alias_id'] ?? null, $pick);
+                p202_ltv_write(fn () => $customersRepo->deleteAlias($userId, $customerId, $aliasId), $pick);
                 $saved = true;
             } catch (\RuntimeException $aliasError) {
                 $saveError = $aliasError->getMessage();
@@ -247,7 +253,7 @@ try {
 <a href="#" class="btn btn-link btn-sm px-0 mb-2" onclick="ltvNav('report'); return false;"><i class="bi bi-chevron-left"></i> Back to Customer LTV</a>
 
 <?php if ($customer === null) { ?>
-    <?php echo $customerId === 0 && $saveError !== null
+    <?php echo $saveError !== null
         ? p202_ltv_flash('error', $esc($saveError))
         : p202_ltv_flash('warn', 'Customer not found.'); ?>
     <?php return; ?>

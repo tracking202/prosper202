@@ -67,38 +67,39 @@ try {
                         break;
 
                     case 'update_company':
-                        $companyId = p202_ltv_posted_id(
-                            $_POST['company_id'] ?? null,
-                            'Pick the company to edit from the list.'
-                        );
+                        $pick = 'Pick the company to edit from the list.';
+                        $companyId = p202_ltv_posted_id($_POST['company_id'] ?? null, $pick);
+                        $changes = [
+                            'name' => p202_ltv_posted_text($_POST['company_name'] ?? null, 'company_name'),
+                            'domain' => p202_ltv_posted_text($_POST['company_domain'] ?? null, 'company_domain'),
+                        ];
                         // One atomic update: name and domain are validated
                         // together before anything commits, so a rejected
                         // domain can never leave a half-applied rename.
-                        $companiesRepo->update($userId, $companyId, [
-                            'name' => p202_ltv_posted_text($_POST['company_name'] ?? null, 'company_name'),
-                            'domain' => p202_ltv_posted_text($_POST['company_domain'] ?? null, 'company_domain'),
-                        ]);
+                        p202_ltv_write(fn () => $companiesRepo->update($userId, $companyId, $changes), $pick);
                         $notice = 'Company updated. Customers with matching email domains will auto-attach.';
                         break;
 
                     case 'merge_company':
-                        $keptId = p202_ltv_posted_id(
-                            $_POST['company_id'] ?? null,
-                            'Pick the company to keep from the list.'
+                        $pickKept = 'Pick the company to keep from the list.';
+                        $pickGone = 'Pick the company to merge away from the list.';
+                        $keptId = p202_ltv_posted_id($_POST['company_id'] ?? null, $pickKept);
+                        $goneId = p202_ltv_posted_id($_POST['source_company_id'] ?? null, $pickGone);
+                        p202_ltv_write(
+                            fn () => $companiesRepo->merge($userId, $goneId, $keptId),
+                            $pickKept,
+                            'One of the two companies was merged or deleted while this merge ran, and nothing was'
+                                . ' merged. Refresh the list and select both companies again.',
+                            $pickGone
                         );
-                        $goneId = p202_ltv_posted_id(
-                            $_POST['source_company_id'] ?? null,
-                            'Pick the company to merge away from the list.'
-                        );
-                        $companiesRepo->merge($userId, $goneId, $keptId);
                         $notice = 'Companies merged.';
                         break;
 
                     case 'delete_company':
-                        $companiesRepo->delete(
-                            $userId,
-                            p202_ltv_posted_id($_POST['company_id'] ?? null, 'Pick the company to delete from the list.')
-                        );
+                        $pick = 'Pick the company to delete from the list.';
+                        $companyId = p202_ltv_posted_id($_POST['company_id'] ?? null, $pick);
+                        // A conflict here is what the company still holds, said by the repository.
+                        p202_ltv_write(fn () => $companiesRepo->delete($userId, $companyId), $pick);
                         $notice = 'Company deleted.';
                         break;
 

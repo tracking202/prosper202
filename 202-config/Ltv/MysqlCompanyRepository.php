@@ -542,7 +542,8 @@ final class MysqlCompanyRepository
             throw new LtvInputException(
                 'source_company_id',
                 'source_company_id ' . $sourceCompanyId . ' not found for this account',
-                'No such company in this account (see `p202 ltv companies`)'
+                'No such company in this account (see `p202 ltv companies`)',
+                missingRecord: true
             );
         }
 

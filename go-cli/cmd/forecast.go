@@ -89,9 +89,12 @@ requires --interval day.
 
 Derived metrics (leads, income, cost, net) requested without --seasonal or
 --events are composed from driver forecasts (clicks and the linking rates),
-so leads = clicks x conv_rate, income = leads x avg_payout, and net =
-income - cost hold exactly; --all-metrics forecasts all core metrics
-together this way.
+so leads = clicks x click_conv_rate / 100, income = leads x avg_payout, and
+net = income - cost hold exactly; --all-metrics forecasts all core metrics
+together this way. click_conv_rate is conversions / clicks x 100, as in
+p202 report breakeven; it is not the reports' conv_rate (conversions /
+click-throughs, which differs on landing-page traffic), and --metric
+conv_rate forecasts the reports' conv_rate.
 
 Bounds are empirical quantiles from a rolling backtest (meta "bounds" names
 the pair, e.g. p05-p95 (90%)); short histories fall back to Gaussian bounds
@@ -712,9 +715,9 @@ func buildAllMetricsOutput(results map[string]*forecast.Result, rejected int, co
 				continue
 			}
 			p := res.Predictions[i]
-			row[m] = roundTo(p.Value, 2)
-			row[m+"_lower"] = roundTo(p.LowerBound, 2)
-			row[m+"_upper"] = roundTo(p.UpperBound, 2)
+			row[m] = forecastFigure(p.Value)
+			row[m+"_lower"] = forecastFigure(p.LowerBound)
+			row[m+"_upper"] = forecastFigure(p.UpperBound)
 		}
 		rows[i] = row
 	}
@@ -743,8 +746,8 @@ func buildAllMetricsOutput(results map[string]*forecast.Result, rejected int, co
 		// A measured zero is reported as zero; only "never measured" is
 		// omitted.
 		if res.Backtested() {
-			maes[m] = roundTo(res.MAE, 2)
-			rmses[m] = roundTo(res.RMSE, 2)
+			maes[m] = forecastFigure(res.MAE)
+			rmses[m] = forecastFigure(res.RMSE)
 		}
 		if res.BoundsSource != "" {
 			boundsSources[m] = res.BoundsSource
@@ -826,9 +829,9 @@ func buildForecastOutput(result *forecast.Result, metric string, opts forecastOu
 	for i, p := range result.Predictions {
 		row := map[string]interface{}{
 			"date":        formatPredictionTime(p.T, result.Interval),
-			metric:        roundTo(p.Value, 2),
-			"lower_bound": roundTo(p.LowerBound, 2),
-			"upper_bound": roundTo(p.UpperBound, 2),
+			metric:        forecastFigure(p.Value),
+			"lower_bound": forecastFigure(p.LowerBound),
+			"upper_bound": forecastFigure(p.UpperBound),
 		}
 
 		// Conformal runs carry the full quantile set; expose every quantile
@@ -840,7 +843,7 @@ func buildForecastOutput(result *forecast.Result, metric string, opts forecastOu
 					continue
 				}
 				if v, ok := p.Quantiles[q]; ok {
-					row[q] = roundTo(v, 2)
+					row[q] = forecastFigure(v)
 				}
 			}
 		}
@@ -899,8 +902,8 @@ func buildForecastOutput(result *forecast.Result, metric string, opts forecastOu
 		meta["buckets_rejected"] = opts.rejected
 	}
 	if result.Backtested() {
-		meta["mae"] = roundTo(result.MAE, 2)
-		meta["rmse"] = roundTo(result.RMSE, 2)
+		meta["mae"] = forecastFigure(result.MAE)
+		meta["rmse"] = forecastFigure(result.RMSE)
 	}
 	if len(result.Weights) > 0 {
 		meta["weights"] = roundWeights(result.Weights)
@@ -957,6 +960,12 @@ func formatPredictionTime(t time.Time, interval forecast.Interval) string {
 	default:
 		return t.Format("2006-01-02")
 	}
+}
+
+// forecastFigure is a prediction, bound, quantile or rolling error as --json and --csv carry it: to the 5 decimals
+// money is stored at. Rounded to 2, a $0.004 CPC forecast read 0; the table view rounds for display.
+func forecastFigure(v float64) float64 {
+	return roundTo(v, 5)
 }
 
 // roundTo rounds a float to n decimal places.

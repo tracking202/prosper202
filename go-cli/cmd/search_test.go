@@ -158,6 +158,60 @@ func TestSearchQuietPrintsOnlyAConfidentAnswer(t *testing.T) {
 	}
 }
 
+// good_match counts matched words, and a wrong first result matches them too:
+// --quiet also refuses an unknown word and a first result the next all but ties.
+func TestSearchQuietWantsKnownWordsAndAClearLead(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	for query, why := range map[string]string{
+		// The command is `change apply`: no command says "approve".
+		"approve staged url change":    "no command mentions approve",
+		"show conversions for a click": "too close to call",
+	} {
+		words := strings.Fields(query)
+		if a := searchJSON(t, words...); !a.GoodMatch || len(a.Results) < 2 {
+			t.Errorf("%s: want good_match and candidates in JSON, which --quiet alone withholds; got %+v", query, a)
+		}
+		stdout, _, err := executeCommand(append([]string{"search", "--quiet"}, words...)...)
+		if err == nil || exitCodeForError(err) != ExitValidation || stdout != "" {
+			t.Errorf("%s --quiet: want exit 1 and nothing on stdout, got %v %q", query, err, stdout)
+			continue
+		}
+		if !strings.Contains(err.Error(), why) || !strings.Contains(hintFor(err), "The candidates") {
+			t.Errorf("%s --quiet: want %q in the message and the candidates in the hint, got %q / %q", query, why, err.Error(), hintFor(err))
+		}
+	}
+	for query, want := range map[string]string{
+		"update click cost": "p202 click update-cpc",
+		"delete a tracker":  "p202 tracker delete",
+		// A page's own name is its command, however close the next one scores.
+		"traffic sources": "p202 ppc-network list",
+	} {
+		stdout, _, err := executeCommand(append([]string{"search", "--quiet"}, strings.Fields(query)...)...)
+		if err != nil || stdout != want+"\n" {
+			t.Errorf("%s --quiet: want %s, got %v %q", query, want, err, stdout)
+		}
+	}
+
+	clear := searchAnswer{GoodMatch: true, Results: []searchResult{{Command: "p202 a", Coverage: 1}, {Command: "p202 b", Coverage: 1}}, lead: quietLead}
+	if why := quietRefusal(clear); why != "" {
+		t.Errorf("a lead of %v: want it printed, got %q", quietLead, why)
+	}
+	close := clear
+	close.lead = quietLead - 0.01
+	if why := quietRefusal(close); !strings.Contains(why, "too close") {
+		t.Errorf("a lead of %v: want it withheld as too close, got %q", close.lead, why)
+	}
+	close.named = true
+	if why := quietRefusal(close); why != "" {
+		t.Errorf("a query that is the task's own name: want it printed, got %q", why)
+	}
+	unknown := clear
+	unknown.UnknownTerms = []string{"approve"}
+	if why := quietRefusal(unknown); !strings.Contains(why, "approve") {
+		t.Errorf("an unknown word: want it withheld and the word named, got %q", why)
+	}
+}
+
 // Reports break down by referer now (the Analyze › Referers page's dimension),
 // and "referrer", the dictionary spelling, is an alias for it.
 func TestSearchFindsTheRefererBreakdown(t *testing.T) {
@@ -403,5 +457,69 @@ func TestStemWordFoldsPlurals(t *testing.T) {
 		if got := stemWord(in); got != want {
 			t.Errorf("stemWord(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+// searchHeldOutTasks are 20 asks written outside this repo, each with the
+// commands its author accepts, kept as written and never used for a phrase.
+var searchHeldOutTasks = []struct {
+	query    string
+	accepted []string
+}{
+	{"get the tracking link for a campaign", []string{"tracker get-url", "tracker create-with-url", "tracker bulk-urls"}},
+	{"which countries lost money yesterday", []string{"report losers", "report breakdown", "analytics"}},
+	{"set up a new offer with a payout", []string{"campaign create"}},
+	{"find my worst performing traffic sources", []string{"report losers", "report breakdown", "analytics"}},
+	{"give an agent a read only api key", []string{"user apikey create"}},
+	{"record a conversion manually", []string{"conversion create"}},
+	{"change the payout for campaign 42", []string{"campaign update", "goal campaign set"}},
+	{"split traffic by country to different offers", []string{"rotator create", "rotator rule-create"}},
+	{"how many clicks did I get today", []string{"report summary", "dashboard"}},
+	{"what postback url do I give my affiliate network", []string{"conversion postback-url"}},
+	{"are my tracking links working", []string{"tracker check", "tracker test", "conversion simulate"}},
+	{"best hours of the day to run ads", []string{"report daypart"}},
+	{"import conversions from a network csv", []string{"conversion import"}},
+	{"approve a staged change", []string{"change apply"}},
+	{"rotate my api key", []string{"user apikey rotate"}},
+	// The UI's "Add a traffic source" makes a ppc-network; the label stays.
+	{"add a new traffic source", []string{"ppc-account create"}},
+	{"add a category for affiliate networks", []string{"aff-network create"}},
+	{"is cron running", []string{"system cron"}},
+	{"forecast revenue for the next two weeks", []string{"forecast"}},
+	{"swap the offer url on every campaign from an old network", []string{"campaign replace-url"}},
+}
+
+// A floor, not a target: a phrase written to pass a held-out ask teaches
+// that ask alone, and the set stops measuring anything.
+func TestSearchHeldOutTasks(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	tree := buildCommandTree(rootCmd)
+	const floor = 11
+	first, topThree := 0, 0
+	for _, c := range searchHeldOutTasks {
+		a := runSearch(tree, strings.Fields(c.query), 3)
+		rank := 0
+		var got []string
+		for i, r := range a.Results {
+			path := strings.TrimPrefix(r.Command, "p202 ")
+			got = append(got, path)
+			if rank == 0 && containsString(c.accepted, path) {
+				rank = i + 1
+			}
+		}
+		if rank == 1 {
+			first++
+		}
+		if rank > 0 {
+			topThree++
+		}
+		t.Logf("rank %d: %q -> %v (accepted %v)", rank, c.query, got, c.accepted)
+	}
+	if len(searchHeldOutTasks) != 20 {
+		t.Fatalf("%d held-out asks, want the 20 as written", len(searchHeldOutTasks))
+	}
+	t.Logf("%d of 20 first, %d in the top three", first, topThree)
+	if first < floor {
+		t.Errorf("%d of 20 held-out asks find their command first, under the floor of %d", first, floor)
 	}
 }

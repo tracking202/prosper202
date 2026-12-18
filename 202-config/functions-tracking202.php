@@ -1240,26 +1240,50 @@ function changelogPremium(): array
     return $flat;
 }
 
+/**
+ * Registers or deregisters this install with the AutoCron service: the
+ * decoded answer, or null. A deregister token the service issues is stored
+ * (Prosper202\Cron\AutoCronClient); Account › Settings calls
+ * autoCronClient() itself to say what a token problem means.
+ */
 function callAutoCron($endpoint)
+{
+    return autoCronClient()->call((string) $endpoint, autoCronUrl((string) $endpoint), time())->answer;
+}
+
+function autoCronUrl(string $endpoint): string
 {
     $domain = base64_encode(p202TrackingBaseUrl());
 
-    // Initiate curl
-    $ch = curl_init();
-    $result = \Prosper202\Http\FixedHostRoute::exec($ch, [
-        CURLOPT_URL => 'https://my.tracking202.com/api/v2/autocron/' . $endpoint . '/' . $domain,
-        CURLOPT_SSL_VERIFYPEER => true,
-        CURLOPT_SSL_VERIFYHOST => 2,
-        CURLOPT_RETURNTRANSFER => true,
-        // Bound the wait so a slow/unreachable service can't hang the caller (e.g. install)
-        CURLOPT_CONNECTTIMEOUT => 5,
-        CURLOPT_TIMEOUT => 10,
-    ]);
+    return 'https://my.tracking202.com/api/v2/autocron/' . $endpoint . '/' . $domain;
+}
 
-    // close connection
-    curl_close($ch);
+function autoCronClient(): \Prosper202\Cron\AutoCronClient
+{
+    try {
+        $keys = new \Prosper202\Cron\MysqlAutoCronKeyStore(DB::getInstance()->getConnection());
+    } catch (\Throwable $e) {
+        error_log('AutoCron: no database for its keys: ' . $e->getMessage());
+        $keys = null;
+    }
 
-    return json_decode($result, true);
+    return new \Prosper202\Cron\AutoCronClient($keys, static function (string $url, array $headers) {
+        $ch = curl_init();
+        $result = \Prosper202\Http\FixedHostRoute::exec($ch, [
+            CURLOPT_URL => $url,
+            // The token and nonce go in headers, out of URL logs.
+            CURLOPT_HTTPHEADER => $headers,
+            CURLOPT_SSL_VERIFYPEER => true,
+            CURLOPT_SSL_VERIFYHOST => 2,
+            CURLOPT_RETURNTRANSFER => true,
+            // Bound the wait so a slow/unreachable service can't hang the caller (e.g. install)
+            CURLOPT_CONNECTTIMEOUT => 5,
+            CURLOPT_TIMEOUT => 10,
+        ]);
+        curl_close($ch);
+
+        return $result;
+    });
 }
 
 function getDNIHost(): string
@@ -1523,93 +1547,6 @@ function getForeignPayout($currency, $payout_currency, $payout)
         CURLOPT_RETURNTRANSFER => true,
         CURLOPT_POST => true,
         CURLOPT_POSTFIELDS => $fields,
-    ] + \Prosper202\Http\OutboundTimeouts::options(60));
-    curl_close($ch);
-    $result = json_decode($result, true);
-    return $result;
-}
-
-function validateRevContentCredentials($id, $secret)
-{
-    $fields = [
-        'id' => $id,
-        'secret' => $secret
-    ];
-
-    $fields = http_build_query($fields);
-
-    $ch = curl_init();
-    $result = \Prosper202\Http\FixedHostRoute::exec($ch, [
-        CURLOPT_URL => 'https://my.tracking202.com/api/v2/premium-p202/validate-revcontent-credentials',
-        CURLOPT_SSL_VERIFYPEER => true,
-        CURLOPT_SSL_VERIFYHOST => 2,
-        CURLOPT_RETURNTRANSFER => true,
-        CURLOPT_POST => true,
-        CURLOPT_POSTFIELDS => $fields,
-    ] + \Prosper202\Http\OutboundTimeouts::options(60));
-    curl_close($ch);
-    $result = json_decode($result, true);
-    return $result;
-}
-
-function pushToRevContent($id, $secret, $boost, $boost_id, array $ads)
-{
-    $fields = [
-        'id' => $id,
-        'secret' => $secret,
-        'boost' => $boost,
-        'boost_id' => $boost_id,
-        'ads' => $ads
-    ];
-
-    $fields = http_build_query($fields);
-
-    $ch = curl_init();
-    $result = \Prosper202\Http\FixedHostRoute::exec($ch, [
-        CURLOPT_URL => 'https://my.tracking202.com/api/v2/premium-p202/push-revcontent',
-        CURLOPT_SSL_VERIFYPEER => true,
-        CURLOPT_SSL_VERIFYHOST => 2,
-        CURLOPT_RETURNTRANSFER => true,
-        CURLOPT_POST => true,
-        CURLOPT_POSTFIELDS => $fields,
-    ] + \Prosper202\Http\OutboundTimeouts::options(60));
-    curl_close($ch);
-    $result = json_decode($result, true);
-    return $result;
-}
-
-function pushToFacebook($api_key, $group, $ad_set_id, array $ads)
-{
-    $fields = [
-        'campaign_name' => $group,
-        'ad_set_id' => $ad_set_id,
-        'ads' => $ads
-    ];
-
-    $fields = http_build_query($fields);
-
-    $ch = curl_init();
-    $result = \Prosper202\Http\FixedHostRoute::exec($ch, [
-        CURLOPT_URL => 'https://my.tracking202.com/api/v2/premium-p202/facebook-ads/push-facebook/' . $api_key,
-        CURLOPT_SSL_VERIFYPEER => true,
-        CURLOPT_SSL_VERIFYHOST => 2,
-        CURLOPT_RETURNTRANSFER => true,
-        CURLOPT_POST => true,
-        CURLOPT_POSTFIELDS => $fields,
-    ] + \Prosper202\Http\OutboundTimeouts::options(60));
-    curl_close($ch);
-    $result = json_decode($result, true);
-    return $result;
-}
-
-function getFacebookCampaignsAndAdSets($api_key)
-{
-    $ch = curl_init();
-    $result = \Prosper202\Http\FixedHostRoute::exec($ch, [
-        CURLOPT_URL => 'https://my.tracking202.com/api/v2/premium-p202/facebook-ads/get-ad-sets/' . $api_key,
-        CURLOPT_SSL_VERIFYPEER => true,
-        CURLOPT_SSL_VERIFYHOST => 2,
-        CURLOPT_RETURNTRANSFER => true,
     ] + \Prosper202\Http\OutboundTimeouts::options(60));
     curl_close($ch);
     $result = json_decode($result, true);
