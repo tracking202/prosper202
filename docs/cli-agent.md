@@ -1271,7 +1271,7 @@ p202 ltv curves        [-b cohort|ppc_network|ppc_account|campaign] [--months 2-
                        [--discount-rate-pct N] [-l N] [-o N] [--json]   # retention and LTV with ranges (revenue unless a margin is given); reports:read
 p202 ltv products      [-l 1-500] [-o N] [--json]
 p202 ltv mrr | subscriptions [--status S] | companies | abm [--company NAME] [--json]
-p202 ltv engagement    <customer-id> [--days N] [--json]
+p202 ltv engagement    <customer-id> [--days N] [--json]   # --json: one object {engagement, next_offer}, each the API's answer whole
 
 p202 ltv customer upsert   (--customer-ref S [--customer-ref-type T] | --customer-id N) [record flags] [--json]
 p202 ltv customer update   <customer-id> [record flags] [--json]
