@@ -226,7 +226,7 @@ In table mode (including `--table`, `--csv` and `-q`) the same information is tw
 | 2 | auth | Authentication or authorization failure (401/403) | Check the key with `p202 config show` / `p202 config set-key`. A 403 for a scope the key lacks names the scope and what grants it: a new key with that scope (`p202 user apikey create <user_id> --scope ...`; a key's scope cannot be changed), or for an AI app's connection, connecting the app again with the access the install names |
 | 3 | network | Connection timeout, DNS failure, unreachable server | Check the URL; `p202 config test` |
 | 4 | server | API returned a 5xx error, or a 402 that is not the install's licence refusal (a proxy, WAF or host in front of the install answered it) | Retry after a wait; `p202 system health` (for that 402, check what serves the URL in `p202 config show`) |
-| 5 | partial_failure | Bulk operation completed with some failures, or a check found a problem (`system health`, `system cron`, `rotator check`, `campaign check-urls`) | stderr lists the failed items; a check still prints its rows on stdout |
+| 5 | partial_failure | Bulk operation completed with some failures, a check found a problem (`system health`, `system cron`, `rotator check`, `campaign check-urls`), or a command that reads two things read only the first (`ltv engagement` without its next offer) | stderr lists the failed items; a check still prints its rows on stdout, and `ltv engagement` its document with `next_offer_error` |
 | 6 | licence | The install's ClickServer API key is not an active free ClickServer licence, so the install refuses the Go CLI (HTTP 402). The CLI is free: a key Tracking202 confirms (valid, with an answer that says whether it is paid) is enough, paid or not; a "Key valid" that does not say is no answer, as an outage is (installs before 1.9.80 asked for a paid subscription). The install recognises the Go CLI by its User-Agent; the API itself stays open to other clients with the same key, and `GET /capabilities` reports the verdict as `cli`. When the install cannot get an answer from Tracking202, it allows the Go CLI only if Tracking202 accepted the key within the last 30 days; otherwise the message says the licence could not be checked. An install with no ClickServer API key is also refused. A key the install cannot read (a missing row or failed read) is the install's own error, and the Go CLI is allowed. A run that aggregates several requests (a shell batch, a multi-profile report, `exec`) exits 6 only when every failure in it was the refusal; with any other failure among them it is a generic failure (exit 1), and each item's own error says what it needs | If no ClickServer key is stored, set the account owner's ClickServer API key on the install (its api-key-required.php page). If the message says the licence could not be checked, the server running Prosper202 must reach my.tracking202.com over HTTPS; retry once it can (support@tracking202.com or the support chat for help). Otherwise the key's account needs its free licence active again, at https://my.tracking202.com/api/customers/subscriptions/support (for accounts made since October 2026, an active CPM* newsletter subscription); then retry (the install re-checks a refusal within five minutes). Keep the CLI's REST API key and URL unchanged |
 | 7 | rate_limited | The server answered 429: a limit's window is spent (sync or bulk-upsert per minute, Google Ads reads, landing page checks per key). Nothing in the request is wrong | Wait `retry_after_seconds` (the envelope's field; the error text and the hint name it too). A single request: run the same command again, unchanged. A run that stopped part-way: only what the hint names. `sync --skip-errors`, `conversion import` and `import` stop at a 429; `import`'s hint names the records still to send (the first ones were imported, and the whole file again would send them twice). A shell batch or `exec` whose every failure was a 429 exits 7 too, naming the commands or profiles to run again, and so does a `shell --stop-on-error` batch a 429 stopped, naming the command it stopped at and the ones after it |
 
@@ -1259,6 +1259,38 @@ Reads take `--cf key=value`, `--cf key.min=N`, `--cf key.max=N` (custom-field
 filters, at most 3; `.min`/`.max` on number and date fields) on summary,
 customers, breakdown and predict.
 
+`ltv engagement` reads two endpoints, the customer's engagement and then the
+next offer, and under `--json` prints them as one document (from 1.9.81;
+before that it printed two documents one after the other, which a JSON parser
+refuses at the second):
+
+```json
+{"data": {"engagement": {"browsing": [], "events": []},
+          "next_offer": {"campaign_id": 8, "name": "Annual plan", "url": "https://shop.example.com/annual", "why": {}},
+          "next_offer_error": null},
+ "window_days": 90}
+```
+
+- `data.engagement` is the `data` of `GET /ltv/customers/{id}/engagement`, and
+  that answer's other keys (`window_days`) stay beside `data`.
+  `data.next_offer` is the `data` of `GET /ltv/customers/{id}/next-offer`:
+  `null` when no offer is eligible. `--ndjson` prints the `data` object on one
+  line. A table shows the two answers one under the other.
+- **The engagement cannot be read**: the command fails with that error (its
+  own exit code), stdout is empty, and the next offer is not asked for.
+- **Only the next offer cannot be read** (a `--pool` the server refuses, a
+  5xx, a 429):
+  exit 5 (`partial_failure`) in every output format. The document is still on
+  stdout with `next_offer: null` and `next_offer_error` holding that read's
+  `category`, `message`, `hint` and, for an API error, `http_status` (plus
+  `api_code`, `field_errors`, `retry_after_seconds` when the server sent
+  them); the envelope on stderr carries the same cause and a hint. Use the
+  engagement as it is, and read the offer alone with
+  `p202 ltv next-offer get <customer-id> [--pool KEY]` once the hint is
+  followed. `next_offer_error` is `null` whenever the offer was read, so
+  `next_offer: null` with `next_offer_error: null` means "no offer", never
+  "not read".
+
 ```
 p202 ltv summary       [-p period | --time-from T --time-to T] [--cf F]... [--json]
 p202 ltv customers     [--search S] [--segment repeat|subscribers|at_risk] [--cf F]...
@@ -1271,7 +1303,7 @@ p202 ltv curves        [-b cohort|ppc_network|ppc_account|campaign] [--months 2-
                        [--discount-rate-pct N] [-l N] [-o N] [--json]   # retention and LTV with ranges (revenue unless a margin is given); reports:read
 p202 ltv products      [-l 1-500] [-o N] [--json]
 p202 ltv mrr | subscriptions [--status S] | companies | abm [--company NAME] [--json]
-p202 ltv engagement    <customer-id> [--days N] [--json]
+p202 ltv engagement    <customer-id> [--days N] [--pool KEY] [--json]   # one document: engagement + next offer
 
 p202 ltv customer upsert   (--customer-ref S [--customer-ref-type T] | --customer-id N) [record flags] [--json]
 p202 ltv customer update   <customer-id> [record flags] [--json]
