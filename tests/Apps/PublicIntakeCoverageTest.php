@@ -127,9 +127,9 @@ final class PublicIntakeCoverageTest extends TestCase
      * DB::getInstance() at file scope and so costs two MySQL connections on
      * every request that reaches it. The rate limiter cannot join them —
      * ServerStateStore scopes its state directory by the $dbname/$dbhost
-     * globals that require defines, and without them it falls back to the
-     * unscoped path and counts the limit in a bucket the web tier never
-     * reads.
+     * globals that require defines, and without them it refuses (it used to
+     * fall back to an unscoped directory and count the limit in a bucket the
+     * web tier never reads).
      */
     public function testTheDatabaseFreeChecksRunBeforeConfigurationIsLoaded(): void
     {
@@ -148,7 +148,7 @@ final class PublicIntakeCoverageTest extends TestCase
         $this->assertStringNotContainsString(
             'softIpRateLimit',
             $source,
-            self::PRELUDE_PATH . ' must not hoist the rate limiter above the configuration require: ServerStateStore would resolve the unscoped state directory and count the limit where the web tier never looks'
+            self::PRELUDE_PATH . ' must not hoist the rate limiter above the configuration require: ServerStateStore has no database name there and refuses'
         );
     }
 

@@ -326,45 +326,44 @@ final class ServerStateStoreDefaultDirTest extends TestCase
     }
 
     /**
-     * A process with no database identity (a test run, a script that loads
-     * the configuration inside a function) wrote the legacy directory — the
-     * one a new instance with no directory of its own used to adopt. So the
-     * next instance installed on the host took that process's state as its
-     * own: measured, its users were replayed the identity-less process's
-     * idempotent create and listed its staged DELETE to apply. The fallback
-     * has its own directory now, and a new instance finds nothing there
-     * (nor adopts the legacy directory: the test above).
+     * A process with no database name in scope (a test run, a script that
+     * loads the configuration inside a function) refuses, and writes
+     * nothing. It used p202-api-v3-state-unscoped, one directory every such
+     * process on the host shared, so separate installs and test runs read
+     * each other's idempotency records and staged changes there.
      *
      * Run in a child PHP with its own TMPDIR: sys_get_temp_dir() is fixed
-     * for a process, and this host's real temp dir may hold a legacy
-     * directory the test must not adopt or delete.
+     * for a process, and this host's real temp dir may hold directories the
+     * test must not touch.
      */
-    public function testAProcessWithNoIdentityDoesNotWriteWhatTheNextNewInstanceAdopts(): void
+    public function testAProcessWithNoDatabaseNameRefusesAndWritesNothing(): void
     {
         $tmp = $this->childTempDir();
         $code = self::CHILD_PRELUDE . <<<'PHP'
-            $scope = ServerStateStore::idempotencyScopeForUser(1);
-            $unscoped = new ServerStateStore();
-            $unscoped->putIdempotent($scope, 'k-1', ['data' => ['id' => 999]], 'fp');
-            $unscoped->stageWriteChange(1, ['change_id' => 'chg-1', 'method' => 'DELETE', 'path' => '/campaigns/1',
-                'status' => 'staged', 'created_at_epoch' => time()]);
-            $GLOBALS['dbhost'] = 'db.example:3306';
-            $GLOBALS['dbname'] = 'brand_new';
-            $fresh = new ServerStateStore(null, $install('brand-new-install'));
+            $refusals = [];
+            $builds = [
+                'without the install' => static fn () => new ServerStateStore(),
+                'for an install' => static fn () => new ServerStateStore(null, $install('an-install')),
+            ];
+            foreach ($builds as $name => $build) {
+                try {
+                    $refusals[$name] = 'used ' . $build()->baseDir();
+                } catch (\Api\V3\Exception\DatabaseException $e) {
+                    $refusals[$name] = $e->getPrevious()?->getMessage() ?? $e->getMessage();
+                }
+            }
             echo json_encode([
-                'unscoped' => $unscoped->baseDir(),
-                'fresh' => $fresh->baseDir(),
-                'replay' => $fresh->lookupIdempotent($scope, 'k-1', 'fp')['state'],
-                'staged' => array_column($fresh->listStagedChangesForUser(1), 'change_id'),
+                'refusals' => $refusals,
+                'made' => array_values(array_diff(scandir(sys_get_temp_dir()), ['.', '..', 'php.log'])),
             ]);
             PHP;
         $seen = $this->runChild($code, $tmp);
 
-        self::assertSame('miss', $seen['replay'], 'the new instance replays nothing it did not record');
-        self::assertSame([], $seen['staged'], 'and lists no staged change it was not given');
-        self::assertSame($tmp . '/p202-api-v3-state-unscoped', $seen['unscoped'], 'the fallback is not adopted');
-        self::assertDirectoryDoesNotExist($tmp . '/p202-api-v3-state', 'nothing wrote the legacy directory');
-        self::assertSame(self::dirFor($tmp, 'db.example:3306', 'brand_new', 'brand-new-install'), $seen['fresh']);
+        self::assertCount(2, $seen['refusals']);
+        foreach ($seen['refusals'] as $name => $refusal) {
+            self::assertStringContainsString('no database name ($dbname) is in scope', $refusal, $name);
+        }
+        self::assertSame([], $seen['made'], 'no directory was made, under any name');
     }
 
     /**
