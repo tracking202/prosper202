@@ -47,12 +47,13 @@ final class WebhookDispatchWriteRetryTest extends TestCase
         [$write, $repo] = self::repo();
         $write->whenQueryContainsExecuteThrows(self::SQL, ...array_fill(0, MysqlWebhookRepository::DEADLOCK_TRIES, $deadlock));
 
+        $passedOn = null;
         try {
             $repo->holdDelivery(5, 1000);
-            self::fail('the last deadlock is passed on');
-        } catch (\Throwable $e) {
-            self::assertSame($deadlock, $e);
+        } catch (\mysqli_sql_exception|QueryException $e) {
+            $passedOn = $e;
         }
+        self::assertSame($deadlock, $passedOn, 'the last deadlock is passed on');
         self::assertCount(MysqlWebhookRepository::DEADLOCK_TRIES, $write->statementsContaining(self::SQL));
     }
 
