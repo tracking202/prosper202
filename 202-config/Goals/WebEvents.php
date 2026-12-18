@@ -43,6 +43,7 @@ final class WebEvents
     public const MAX_TX_IN_ID = 124;
 
     private const EVENT_ID = '/^[\x21-\x3F\x41-\x7E][\x21-\x7E]{0,127}$/D';
+    public const MAX_BROWSER_BODY = 16384;
     private const AMOUNT = '/^-?(?:0|[1-9]\d{0,11})(?:\.\d{1,5})?$/D';
     private const LPID = '/^[0-9a-f]{32}$/D';
     /** How far back a page's visitor id names a click: the pixel IP fallback's window. */

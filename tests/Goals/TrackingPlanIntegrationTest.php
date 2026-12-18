@@ -271,6 +271,8 @@ final class TrackingPlanIntegrationTest extends TestCase
         $api = new TrackingPlanController(self::$db, 1);
         $body = ['plan' => self::plan()];
         $visit = &$body['plan']['journeys'][1];
+        // Both arrive at 19. The first request entry explicitly says 18.
+        $visit['events'][1]['received_at'] = $visit['events'][2]['received_at'] = 19;
         unset($visit['events'][2]['occurred_at']);
         self::assertFalse($api->run($body, false)['data']['passed']);
         $visit['events'][2]['event_id'] = 'different';
@@ -368,6 +370,79 @@ final class TrackingPlanIntegrationTest extends TestCase
         $body['plan']['steps'][1]['trigger']['where'] = [['prop' => '$revenue', 'op' => 'gte', 'value' => 20]];
         $preview = $api->run($body, false)['data'];
         self::assertStringContainsString('{"revenue":25}', $preview['integration']['Visit']['browser']);
+    }
+
+    public function testMixedTimesShareOneReceiptAndMatchAuthenticatedIntake(): void
+    {
+        $this->campaign(7);
+        $api = new TrackingPlanController(self::$db, 1);
+        $body = ['plan' => self::plan()];
+        $now = time() + 30;
+        $body['plan']['journeys'] = [['visit_id' => 'mixed', 'click_at' => $now - 1, 'expect' => 0, 'events' => [
+            ['event_id' => 'z-cart', 'name' => 'tour', 'source' => 'server', 'saved' => true, 'occurred_at' => $now],
+            ['event_id' => 'a-order', 'name' => 'inquiry', 'source' => 'server', 'saved' => true],
+        ]]];
+        $draft = $api->run($body, false)['data'];
+        self::assertTrue($draft['passed']);
+        $saved = $api->run($body + ['approval' => $draft['approval']], true)['data'];
+        self::assertSame(0, $saved['test_visits'][0]['conversions']);
+        $this->click(776, 7, $now - 1);
+        $events = new EventsController(self::$db, 1, static fn(): int => $now);
+        $input = array_map(static fn(array $event): array => array_diff_key($event, ['source' => 1, 'saved' => 1]),
+            $body['plan']['journeys'][0]['events']);
+        $live = $events->create(['click_id' => 776, 'events' => $input])['data']['outcomes'];
+        self::assertCount(1, $live);
+        self::assertFalse($live[0]['payable']);
+        $body['plan']['journeys'][0]['events'][0]['event_id'] = '0-cart';
+        self::assertSame(1, $api->run($body, false)['data']['test_visits'][0]['conversions']);
+    }
+
+    public function testCampaignDefaultInstallPayoutIsPartOfApproval(): void
+    {
+        $this->campaign(7, 'accumulate', '5.00');
+        $api = new TrackingPlanController(self::$db, 1);
+        $body = ['plan' => self::plan()];
+        $draft = $api->run($body, false)['data'];
+        self::assertTrue($draft['unlisted_install_payout']['before']);
+        self::assertFalse($draft['unlisted_install_payout']['after']);
+        self::assertSame(5.0, (float) $draft['unlisted_install_payout']['campaign_default']);
+        self::fixture('UPDATE 202_aff_campaigns SET aff_campaign_payout=7 WHERE aff_campaign_id=7');
+        try {
+            $api->run($body + ['approval' => $draft['approval']], true);
+            self::fail('accepted a changed default payout');
+        } catch (ConflictException) {
+            self::assertSame([], $this->goals->campaignTerms(7, 1));
+        }
+        $fresh = $api->run($body, false)['data'];
+        $api->run($body + ['approval' => $fresh['approval']], true);
+        self::assertCount(1, $this->goals->campaignTerms(7, 1));
+        $body['plan']['steps'][0]['conversion'] = false;
+        $body['plan']['journeys'] = [];
+        $restored = $api->run($body, false)['data'];
+        self::assertFalse($restored['unlisted_install_payout']['before']);
+        self::assertTrue($restored['unlisted_install_payout']['after']);
+        $this->goal(7, ['name' => 'Separate', 'trigger' => ['event' => 'other']]);
+        self::assertFalse($api->run($body, false)['data']['unlisted_install_payout']['after']);
+    }
+
+    public function testEncodedBrowserBodyFitsTheLandingEndpoint(): void
+    {
+        $this->campaign(7);
+        $api = new TrackingPlanController(self::$db, 1);
+        $body = ['plan' => self::plan()];
+        $properties = [];
+        foreach (range(1, 32) as $i) {
+            $properties['room' . $i] = str_repeat('&', 220);
+        }
+        $body['plan']['journeys'][1]['events'][0]['properties'] = $properties;
+        self::assertFalse($api->run($body, false)['data']['passed']);
+        $smaller = array_slice($properties, 0, 16);
+        $body['plan']['journeys'][1]['events'][0]['properties'] = $smaller;
+        $body['plan']['steps'][1]['sample'] = $smaller;
+        self::assertTrue($api->run($body, false)['data']['passed']);
+        $body['plan']['steps'][1]['sample'] = $properties;
+        $this->expectException(ValidationException::class);
+        $api->run($body, false);
     }
 
     public function testNoApplyOnFailedAssertionsOrInvalidDependencies(): void

@@ -56,7 +56,7 @@ if (!file_exists($p202EventRoot . '/202-config.php') || !file_exists($p202EventR
 }
 require_once $p202EventRoot . '/vendor/autoload.php';
 
-const P202_EVENT_MAX_BODY = 16384;
+const P202_EVENT_MAX_BODY = \Prosper202\Goals\WebEvents::MAX_BROWSER_BODY;
 \Api\V3\Apps\PublicIntake::preflight(P202_EVENT_MAX_BODY, ['POST']);
 // At file scope: the DB constructor reads its settings through `global`
 // (see .well-known/postback-prelude.php), and the rate limiter's store is

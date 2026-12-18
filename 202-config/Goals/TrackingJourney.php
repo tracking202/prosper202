@@ -30,9 +30,12 @@ final class TrackingJourney
                 $sample['revenue'] = 1;
             }
             $example = GoalEvent::fromArray(
-                $sample + ['event_id' => 'example', 'occurred_at' => 1, 'received_at' => 1],
+                $sample + ['event_id' => 'js-' . str_repeat('0', 32), 'occurred_at' => 1, 'received_at' => 1],
                 $name
             );
+            if (!$def->serverOnly) {
+                self::checkBrowserSize($example);
+            }
             if (!GoalEvaluator::triggers($def, $def->serverOnly ? $example->viaEventsApi() : $example)) {
                 throw new InvalidGoalDefinition([$name => 'provide a sample matching the trigger conditions']);
             }
@@ -74,6 +77,47 @@ final class TrackingJourney
         throw new InvalidGoalDefinition(['revenue' => 'use a browser amount with at most five decimal places']);
     }
 
+    /** Match p202.track's encoded form with space for a ten-digit page ID and the visitor ID. */
+    private static function checkBrowserSize(GoalEvent $event): void
+    {
+        $fields = [
+            'lpip' => '4294967295', 'p202lpid' => str_repeat('0', 32),
+            'event_id' => $event->eventId, 'name' => $event->name,
+            'props' => json_encode((object) $event->properties,
+                JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_LINE_TERMINATORS),
+        ];
+        if ($event->revenue !== null) {
+            $fields['revenue'] = rtrim(rtrim(sprintf('%.5F', $event->revenue), '0'), '.');
+        }
+        // encodeURIComponent leaves these five characters literal.
+        $body = strtr(http_build_query($fields, '', '&', PHP_QUERY_RFC3986), [
+            '%21' => '!', '%27' => "'", '%28' => '(', '%29' => ')', '%2A' => '*',
+        ]);
+        if (strlen($body) > WebEvents::MAX_BROWSER_BODY) {
+            throw new InvalidGoalDefinition(['properties' => 'reduce the encoded browser event to 16 KiB']);
+        }
+    }
+
+    /** One receipt time per contiguous group of saved events. A new received_at starts another request. */
+    private static function receiptTime(array $visit, int $start, int $nextTime): int
+    {
+        $at = $visit['events'][$start]['received_at'] ?? null;
+        if (is_int($at)) {
+            return $at;
+        }
+        for ($i = $start; $i < count($visit['events']); ++$i) {
+            $row = $visit['events'][$i];
+            if (!is_array($row) || ($row['source'] ?? null) !== 'server' || isset($row['received_at'])) {
+                break;
+            }
+            if (($row['saved'] ?? false) === true && self::suppression($visit, $row) === null
+                && is_int($row['occurred_at'] ?? null)) {
+                $nextTime = max($nextTime, $row['occurred_at']);
+            }
+        }
+        return $nextTime;
+    }
+
     private static function trace(array $visit, array $specs, array $byId): array
     {
         $subject = new GoalSubject(GoalSubject::CLICK, 1, $visit['click_at'] ?? 1, null);
@@ -106,12 +150,15 @@ final class TrackingJourney
                 $log[$i] += ['status' => 'rejected', 'reason' => 'require a committed server record'];
                 continue;
             }
+            if (array_key_exists('received_at', $raw) && !is_int($raw['received_at'])) {
+                throw new InvalidGoalDefinition(['received_at' => 'omit the time or use Unix seconds']);
+            }
             // A new received_at models a later API request. Within a request
             // compare literal fingerprints before consulting stored events.
             if (!$server || !$inServerBatch
                 || (isset($raw['received_at']) && $raw['received_at'] !== $batchReceived)) {
                 $batchEvents = [];
-                $batchTime = null;
+                $batchTime = $server ? self::receiptTime($visit, $i, $nextTime) : null;
                 $batchReceived = $raw['received_at'] ?? null;
             }
             $inServerBatch = $server;
@@ -120,17 +167,8 @@ final class TrackingJourney
             if (!$clocked && !is_int($raw['occurred_at'])) {
                 throw new InvalidGoalDefinition(['occurred_at' => 'omit the time or use Unix seconds']);
             }
-            // One clock reading per run of untimed server events, after
-            // prior browser actions. Explicit times model a delayed event
-            // or a different batch. Equal timestamps still sort by event ID.
-            if ($server && $clocked) {
-                $batchTime = $raw['received_at'] ?? $batchTime ?? $nextTime;
-                $raw['occurred_at'] = $batchTime;
-            } else {
-                $batchTime = null;
-                $raw['occurred_at'] ??= $raw['received_at'] ?? $nextTime;
-            }
-            $raw['received_at'] ??= $raw['occurred_at'];
+            $raw['occurred_at'] ??= $batchTime ?? $raw['received_at'] ?? $nextTime;
+            $raw['received_at'] = $batchTime ?? $raw['received_at'] ?? $raw['occurred_at'];
             $raw['revenue_trusted'] = $server;
             try {
                 if (!$server && isset($raw['revenue'])) {
@@ -140,6 +178,9 @@ final class TrackingJourney
                     throw new InvalidGoalDefinition(['transaction_id' => 'only server events carry transaction IDs']);
                 }
                 $event = GoalEvent::fromArray($raw);
+                if (!$server) {
+                    self::checkBrowserSize($event);
+                }
             } catch (InvalidGoalDefinition $e) {
                 // Like EventsController, reject the entire submitted server batch.
                 if ($server) {

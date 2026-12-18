@@ -46,20 +46,24 @@ final class TrackingPlanController
             return ['data' => $this->conn->transaction(function () use ($plan, $steps, $approval, $apply): array {
                 $campaign = $plan['campaign_id'];
                 $lock = $apply ? ' FOR UPDATE' : '';
-                $stmt = $this->conn->prepareWrite('SELECT aff_campaign_id FROM 202_aff_campaigns
+                $stmt = $this->conn->prepareWrite('SELECT aff_campaign_id, aff_campaign_payout FROM 202_aff_campaigns
                     WHERE user_id = ? AND aff_campaign_id = ? AND aff_campaign_deleted = 0' . $lock);
                 $this->conn->bind($stmt, 'ii', [$this->userId, $campaign]);
-                if ($this->conn->fetchOne($stmt) === null) {
+                $campaignRow = $this->conn->fetchOne($stmt);
+                if ($campaignRow === null) {
                     throw new ValidationException('Choose a campaign in this account.');
                 }
                 $this->assertDistinctNames(array_keys($steps));
                 $current = $this->current($campaign, $steps, $lock);
+                $draft = $this->compile($steps, $current);
+                $installs = $this->installPayout(
+                    $campaign, (string) $campaignRow['aff_campaign_payout'], $draft['goals'], $lock
+                );
                 // Match event fingerprints, which distinguish 3 from 3.0.
                 $digest = hash('sha256', json_encode(
-                    [$this->userId, self::canonical($plan), $current],
+                    [$this->userId, self::canonical($plan), $current, $installs],
                     JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION
                 ));
-                $draft = $this->compile($steps, $current);
                 $this->checkAttachments($campaign, $draft['goals'], $lock);
                 if ($apply && $draft['changes'] && !hash_equals($digest, $approval)) {
                     throw new ConflictException('The plan or saved goals changed. Review a fresh preview.');
@@ -82,6 +86,7 @@ final class TrackingPlanController
                 }
                 return [
                     'version' => 1, 'campaign_id' => $campaign, 'applied' => $apply, 'changes' => $draft['changes'],
+                    'unlisted_install_payout' => $installs,
                     'approval' => $apply ? null : $digest, 'steps' => array_values(array_map(
                         static function (array $row): array {
                             unset($row['definition'], $row['sample'], $row['sample_revenue'], $row['evaluation_id']);
@@ -235,6 +240,31 @@ final class TrackingPlanController
                 }
             }
         }
+    }
+
+    /** Unlisted built-in install goals receive the default only while the campaign has no payable goals. */
+    private function installPayout(int $campaign, string $default, array $goals, string $lock): array
+    {
+        $stmt = $this->conn->prepareWrite(
+            'SELECT goal_id FROM 202_campaign_goals WHERE user_id = ? AND campaign_id = ? AND payable = 1' . $lock
+        );
+        $this->conn->bind($stmt, 'ii', [$this->userId, $campaign]);
+        $paying = array_fill_keys(array_column($this->conn->fetchAll($stmt), 'goal_id'), true);
+        $before = $paying === [];
+        foreach ($goals as $goal) {
+            if ($goal['conversion']) {
+                $paying[$goal['goal_id'] ?? 'new'] = true;
+            } elseif ($goal['goal_id'] !== null) {
+                unset($paying[$goal['goal_id']]);
+            }
+        }
+        $after = $paying === [];
+        return [
+            'before' => $before, 'after' => $after, 'campaign_default' => $default,
+            'warning' => $before === $after ? null : ($before
+                ? 'App installs without their own payable goal will stop earning the campaign default.'
+                : 'App installs without their own payable goal will start earning the campaign default.'),
+        ];
     }
 
     private static function definition(array $step, array $ids): GoalDefinition
