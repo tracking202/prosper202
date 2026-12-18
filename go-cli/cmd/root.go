@@ -70,7 +70,34 @@ var rootCmd = &cobra.Command{
 	},
 }
 
+// taskTargetFlag remembers whether --task-target was given and whether two
+// occurrences disagreed: a plain string flag keeps only the last value.
+type taskTargetFlag struct {
+	p             *string
+	given, differ bool
+}
+
+func (f *taskTargetFlag) String() string { return *f.p }
+func (f *taskTargetFlag) Type() string   { return "string" }
+func (f *taskTargetFlag) Set(v string) error {
+	if f.given && v != *f.p {
+		f.differ = true
+	}
+	*f.p, f.given = v, true
+	return nil
+}
+func (f *taskTargetFlag) reset() { *f.p, f.given, f.differ = "", false, false }
+
+var taskTargetValue = &taskTargetFlag{p: &taskTarget}
+
 func configureTaskTarget() error {
+	if taskTargetValue.differ {
+		return &api.RequestError{Kind: "validation", Op: "task_target_mismatch", Err: fmt.Errorf("--task-target was given twice with different values; nothing was sent. Pass the approved whoami task_target once")}
+	}
+	envTarget, envSet := os.LookupEnv("P202_TASK_TARGET")
+	if (taskTargetValue.given && strings.TrimSpace(taskTarget) == "") || (envSet && strings.TrimSpace(envTarget) == "") {
+		return &api.RequestError{Kind: "validation", Op: "task_target_invalid", Err: fmt.Errorf("--task-target or P202_TASK_TARGET is set but empty; nothing was sent. Pass the approved whoami task_target, or leave both out for an unbound manual run")}
+	}
 	chosen := taskTarget
 	for _, pin := range []string{sessionTarget, os.Getenv("P202_TASK_TARGET")} {
 		if pin != "" {
@@ -254,7 +281,7 @@ func init() {
 	rootCmd.PersistentFlags().BoolVar(&wideOutput, "wide", false, "Show all columns at full width (no truncation)")
 	rootCmd.PersistentFlags().BoolVar(&rawHeaders, "raw-headers", false, "Use raw API field names as table headers")
 	rootCmd.PersistentFlags().StringVar(&fieldsFlag, "fields", "", "Comma-separated columns to show, in order")
-	rootCmd.PersistentFlags().StringVar(&taskTarget, "task-target", "", "Bind writes to the approved whoami task_target (or P202_TASK_TARGET)")
+	rootCmd.PersistentFlags().Var(taskTargetValue, "task-target", "Bind writes to the approved whoami task_target (or P202_TASK_TARGET)")
 	rootCmd.PersistentFlags().StringVar(&profileName, "profile", "", "Use a named configuration profile")
 	rootCmd.PersistentFlags().StringVar(&groupName, "group", "", "Use a tag group of profiles for multi-profile commands")
 	rootCmd.PersistentFlags().BoolVar(&stagedWrites, "staged", false, "Stage writes for approval instead of executing them (server records a change id; see `p202 change`)")
@@ -271,7 +298,9 @@ func resetAllFlags(cmd *cobra.Command) {
 			// through Set: Set appends once the flag has been parsed, and
 			// even the first Set stores its default's text "[]" as a value.
 			// The next command then read a value nobody gave it.
-			if sv, ok := f.Value.(pflag.SliceValue); ok && f.DefValue == "[]" {
+			if tv, ok := f.Value.(*taskTargetFlag); ok {
+				tv.reset()
+			} else if sv, ok := f.Value.(pflag.SliceValue); ok && f.DefValue == "[]" {
 				_ = sv.Replace(nil)
 			} else {
 				_ = fs.Set(f.Name, f.DefValue)

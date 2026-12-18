@@ -307,10 +307,19 @@ func refuseExecScriptProfileChange(commands []string) error {
 				return err
 			}
 		}
-		endpoints := scriptCommandNamesEndpoints(tokens)
+		command := scriptCommand(tokens)
+		endpoints := command == syncCmd || command == diffCmd || command == reSyncCmd
+		lists := command != nil && command.Flags().Lookup("profiles") != nil
 		for j, tok := range tokens {
 			name, value, inline := strings.Cut(tok, "=")
-			if name != "--profile" && name != "--group" && (!endpoints || !syncEndpointFlags[name]) {
+			if strings.HasPrefix(name, "--") {
+				name = "--" + strings.ReplaceAll(name[2:], "_", "-")
+			}
+			list := lists && name == "--profiles"
+			if lists && name == "--all-profiles" && !(inline && value == "false") {
+				return refuseExecProfileChange("", "--all-profiles")
+			}
+			if name != "--profile" && name != "--group" && !list && (!endpoints || !syncEndpointFlags[name]) {
 				continue
 			}
 			if !inline {
@@ -322,6 +331,14 @@ func refuseExecScriptProfileChange(commands []string) error {
 			group := ""
 			if name == "--group" {
 				value, group = "", "--group"
+			}
+			if list {
+				for _, p := range strings.Split(value, ",") {
+					if err := refuseExecProfileChange(strings.TrimSpace(p), ""); err != nil {
+						return err
+					}
+				}
+				continue
 			}
 			if err := refuseExecProfileChange(value, group); err != nil {
 				return err
@@ -335,9 +352,9 @@ func refuseExecScriptProfileChange(commands []string) error {
 // be a date (update), so they are read only on those two commands.
 var syncEndpointFlags = map[string]bool{"--from": true, "--to": true, "--source": true, "--target": true}
 
-// scriptCommandNamesEndpoints reports whether a script line runs sync or
-// diff, skipping an assignment, a leading p202 and global flags.
-func scriptCommandNamesEndpoints(tokens []string) bool {
+// scriptCommand resolves the command a script line runs the way Execute
+// does (aliases included), skipping an assignment and a leading p202.
+func scriptCommand(tokens []string) *cobra.Command {
 	i := 0
 	if len(tokens) >= 2 && strings.HasPrefix(tokens[0], "$") && tokens[1] == "=" {
 		i = 2
@@ -345,14 +362,11 @@ func scriptCommandNamesEndpoints(tokens []string) bool {
 	if i < len(tokens) && tokens[i] == "p202" {
 		i++
 	}
-	for i < len(tokens) && strings.HasPrefix(tokens[i], "-") {
-		switch tokens[i] {
-		case "--profile", "--group", "--fields", "--task-target":
-			i++
-		}
-		i++
+	command, _, err := flagRoot.Find(tokens[i:])
+	if err != nil {
+		return nil
 	}
-	return i < len(tokens) && (tokens[i] == "sync" || tokens[i] == "diff")
+	return command
 }
 
 // execChildArgs builds the argv for one profile's child process. Split out
