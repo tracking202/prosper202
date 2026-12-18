@@ -144,6 +144,92 @@ final class SyncJobRetentionTest extends TestCase
         }
     }
 
+    /**
+     * A run saves its end before its audit, still holding the job's lock, and
+     * a failed audit write requeues the job. A second worker run in between
+     * leaves the job alone: settled, it would hide the retry and prune it.
+     */
+    public function testAJobARunStillHoldsIsNotSettledUnderIt(): void
+    {
+        $second = $this->controller();
+        $failOnce = true;
+        $settledUnderIt = null;
+        $store = new class ($this->dir, $second, $failOnce, $settledUnderIt) extends ServerStateStore {
+            public function __construct(
+                private string $at,
+                private SyncController $second,
+                private bool &$failOnce,
+                private ?bool &$settledUnderIt
+            ) {
+                parent::__construct($at);
+            }
+
+            public function appendAudit(array $record): void
+            {
+                if ($this->failOnce) {
+                    $this->failOnce = false;
+                    $this->second->runWorker(['limit' => 10]);
+                    $this->settledUnderIt = (@scandir($this->at . '/jobs/settled') ?: ['.', '..']) !== ['.', '..'];
+                    throw new \Api\V3\Exception\DatabaseException('audit write failed');
+                }
+                parent::appendAudit($record);
+            }
+        };
+        $first = new SyncController(
+            $this->createMysqliMock(),
+            42,
+            $store,
+            new KeyCapturingSyncEngine($store),
+            SyncProfileKeys::withKey(str_repeat('k', 32))
+        );
+        $id = (string) $first->createJob(self::request())['data']['job_id'];
+
+        self::assertSame(1, $first->runWorker(['limit' => 10])['data']['requeued'], 'the failed audit requeued it');
+        self::assertFalse($failOnce, 'the second run ran inside the first');
+        self::assertFalse($settledUnderIt, 'the second run left the job the first still held');
+        self::assertSame('queued', $this->store->getJob($id)['status'] ?? null);
+        self::assertFileDoesNotExist($this->dir . '/jobs/settled/' . $id, 'not settled while the run held it');
+
+        $job = (array) $this->store->getJob($id);
+        $job['next_run_at'] = time() - 1;
+        $this->store->saveJob($job);
+        self::assertSame(1, $this->controller()->runWorker(['limit' => 10])['data']['processed'], 'the retry runs');
+    }
+
+    public function testAMarkerOnAJobThatIsNotEndedDoesNotPruneIt(): void
+    {
+        $id = (string) $this->controller()->createJob(self::request())['data']['job_id'];
+        $finished = $this->finishedJob();
+        $this->controller()->runWorker(['limit' => 1]);
+        self::assertFileExists($this->dir . '/jobs/settled/' . $finished, 'the control is settled');
+        // A marker no writer would leave now: planted beside a queued record.
+        self::assertNotFalse(file_put_contents($this->dir . '/jobs/settled/' . $id, ''));
+        $job = (array) json_decode((string) file_get_contents($this->jobFile($id)), true);
+        $job['status'] = 'queued';
+        self::assertNotFalse(file_put_contents($this->jobFile($id), json_encode($job)));
+        $longAgo = time() - ServerStateStore::SETTLED_JOB_KEPT_SECONDS - 60;
+        self::assertTrue(touch($this->dir . '/jobs/settled/' . $id, $longAgo));
+        self::assertTrue(touch($this->dir . '/jobs/settled/' . $finished, $longAgo));
+
+        self::assertSame(1, $this->store->pruneSettledJobs(), 'only the job that ended');
+        self::assertNull($this->store->getJob($finished), 'the control is removed');
+        self::assertSame('queued', $this->store->getJob($id)['status'] ?? null, 'the queued job is kept');
+        self::assertFileDoesNotExist($this->dir . '/jobs/settled/' . $id, 'and is visible again');
+        self::assertContains($id, array_column($this->store->listUnsettledJobs(), 'job_id'));
+    }
+
+    public function testAJobSavedBackBeforeItsEndIsNoLongerSettled(): void
+    {
+        $id = $this->finishedJob();
+        $this->store->settleJob($id);
+        $job = (array) $this->store->getJob($id);
+        $job['status'] = 'queued';
+        $this->store->saveJob($job);
+
+        self::assertFileDoesNotExist($this->dir . '/jobs/settled/' . $id);
+        self::assertContains($id, array_column($this->store->listJobs(['queued'], 10), 'job_id'));
+    }
+
     public function testOnlyAJobThatHasEndedIsSettled(): void
     {
         $id = (string) $this->controller()->createJob(self::request())['data']['job_id'];

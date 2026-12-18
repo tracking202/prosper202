@@ -243,10 +243,7 @@ class SyncController
         // finished job needs none. Settled, later runs skip it unopened.
         foreach ($all as $job) {
             if (in_array((string)($job['status'] ?? ''), self::FINISHED, true)) {
-                if (self::holdsKey($job)) {
-                    $this->store->saveJob(self::withoutKeys($job));
-                }
-                $this->store->settleJob((string)$job['job_id']);
+                $this->settleEnded((string)$job['job_id']);
             }
         }
         $this->store->pruneSettledJobs();
@@ -389,6 +386,31 @@ class SyncController
         }
 
         return ['data' => $record];
+    }
+
+    /**
+     * Settle a job read as ended, under its run's lock: a run saves its end
+     * before its audit and can still requeue it, so a job a run holds is
+     * left to a later worker run, and the status is read again inside.
+     */
+    private function settleEnded(string $jobId): void
+    {
+        $release = $this->store->tryJobLock($jobId);
+        if ($release === null) {
+            return;
+        }
+        try {
+            $job = $this->store->getJob($jobId);
+            if ($job === null || !in_array((string)($job['status'] ?? ''), self::FINISHED, true)) {
+                return;
+            }
+            if (self::holdsKey($job)) {
+                $this->store->saveJob(self::withoutKeys($job));
+            }
+            $this->store->settleJob($jobId);
+        } finally {
+            $release();
+        }
     }
 
     private function runJobInternal(string $jobId): array

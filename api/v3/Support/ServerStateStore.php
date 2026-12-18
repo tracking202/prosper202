@@ -905,6 +905,14 @@ class ServerStateStore implements QuotaStore
         if (!isset($job['job_id'])) {
             throw new DatabaseException('Job payload missing job_id');
         }
+        // A job written back to a status before its end is not settled: a
+        // marker left on it would hide it from the worker and prune it.
+        if (!in_array((string)($job['status'] ?? ''), self::FINISHED_JOB_STATUSES, true)) {
+            $marker = $this->settledJobsDir() . '/' . $this->slug((string)$job['job_id']);
+            if (is_file($marker) && !@unlink($marker)) {
+                throw new DatabaseException('Could not unsettle sync job ' . (string)$job['job_id']);
+            }
+        }
         $job = self::stamped($job, $this->noteRestoreSensitiveWrite());
         $this->mutateJsonFile($this->jobPath((string)$job['job_id']), [], static function (array $current) use ($job): array {
             // The worker saves its whole in-memory copy after long-running
@@ -1389,15 +1397,32 @@ class ServerStateStore implements QuotaStore
             }
             $record = $this->dir('jobs') . '/' . $name . '.json';
             $events = $this->dir('jobs') . '/' . $name . '.events.json';
-            foreach ([$record, $events] as $file) {
-                if (is_file($file) && !@unlink($file)) {
-                    continue 2; // kept, and tried again by the next run
+            // Under the run's lock, and only a job still ended: a run that
+            // holds it can yet requeue it.
+            $release = $this->tryJobLock($name);
+            if ($release === null) {
+                continue; // tried again by the next run
+            }
+            try {
+                $job = is_file($record) ? $this->readJsonFile($record, []) : null;
+                if ($job !== null && !in_array((string)($job['status'] ?? ''), self::FINISHED_JOB_STATUSES, true)) {
+                    if (!@unlink($marker)) {
+                        throw new DatabaseException('Could not unsettle sync job ' . $name);
+                    }
+                    continue;
                 }
+                foreach ([$record, $events] as $file) {
+                    if (is_file($file) && !@unlink($file)) {
+                        continue 2; // kept, and tried again by the next run
+                    }
+                }
+                @unlink($marker);
+            } finally {
+                $release();
             }
             $this->unlinkUnheldLock($record . '.lock');
             $this->unlinkUnheldLock($events . '.lock');
             $this->unlinkUnheldLock($this->dir('locks') . '/job-' . $name . '.lock');
-            @unlink($marker);
             $removed++;
         }
 
@@ -1449,6 +1474,12 @@ class ServerStateStore implements QuotaStore
      */
     public function acquireJobLock(string $jobId): callable
     {
+        return $this->tryJobLock($jobId) ?? throw new DatabaseException('Job is already being processed');
+    }
+
+    /** The job's run lock, or null when another process holds it. */
+    public function tryJobLock(string $jobId): ?callable
+    {
         $path = $this->dir('locks') . '/job-' . $this->slug($jobId) . '.lock';
         $fh = fopen($path, 'c+');
         if ($fh === false) {
@@ -1456,7 +1487,7 @@ class ServerStateStore implements QuotaStore
         }
         if (!flock($fh, LOCK_EX | LOCK_NB)) {
             fclose($fh);
-            throw new DatabaseException('Job is already being processed');
+            return null;
         }
 
         return static function () use ($fh): void {
