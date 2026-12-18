@@ -294,7 +294,10 @@ a.p202-pill:focus-visible {
 
 /* ---------- Table ---------- */
 
+/* Positioned, so a .visually-hidden header is laid out inside the scrolling
+   frame, not against the page, which it widened on a phone. */
 .p202-table-wrap {
+    position: relative;
     overflow-x: auto;
     border: 1px solid var(--bs-border-color);
     border-radius: 10px;

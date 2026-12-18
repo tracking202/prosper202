@@ -38,11 +38,14 @@ final class LtvPagesPostedIdsIntegrationTest extends TestCase
 
     /** Another account, whose rows are well-formed ids this account does not own. */
     private const NEIGHBOUR = 990963;
+    private const NEIGHBOURS_COMPANY = 97013;
     private const NEIGHBOURS_CUSTOMER = 97023;
     private const NEIGHBOURS_ALIAS = 97032;
 
-    /** The repository's API words, which the pages answer in their own. */
-    private const API_WORDS = ['not found for this account', 'Customer not found', 'Alias not found'];
+    /** The repository's API words, which the pages answer in their own (the merge dialog posts source_*_id). */
+    private const API_WORDS = [
+        'not found for this account', 'Company not found', 'Customer not found', 'Alias not found', 'concurrent',
+    ];
 
     private const COMPANIES = 'tracking202/ajax/ltv_companies.php';
     private const PRODUCTS = 'tracking202/ajax/ltv_products.php';
@@ -154,6 +157,10 @@ final class LtvPagesPostedIdsIntegrationTest extends TestCase
             ]);
         }
         $n = self::NEIGHBOUR;
+        self::row('202_companies', [
+            'company_id' => self::NEIGHBOURS_COMPANY, 'user_id' => $n, 'name' => 'Gamma',
+            'normalized_name' => 'gamma', 'created_at' => $t, 'updated_at' => $t,
+        ]);
         self::row('202_customers', [
             'customer_id' => self::NEIGHBOURS_CUSTOMER, 'user_id' => $n, 'primary_ref' => 'ref-n', 'first_name' => 'Cy',
             'email' => 'cy@example.com', 'first_seen_time' => $t, 'last_activity_time' => $t, 'created_at' => $t,
@@ -538,36 +545,148 @@ final class LtvPagesPostedIdsIntegrationTest extends TestCase
     }
 
     /**
+     * A well-formed id of another account's company is refused as one nobody
+     * can name is, in the page's words, where the repository's showed
+     * ("source_company_id 97013 not found for this account", "Company not found").
+     */
+    public function testAnotherAccountsCompanyIsRefusedInThePagesWords(): void
+    {
+        $theirs = (string) self::NEIGHBOURS_COMPANY;
+        $refusals = [
+            ['Pick the company to edit from the list.', [
+                'action' => 'update_company', 'company_id' => $theirs, 'company_name' => 'Renamed', 'company_domain' => '',
+            ]],
+            ['Pick the company to keep from the list.', [
+                'action' => 'merge_company', 'company_id' => $theirs, 'source_company_id' => (string) self::GONE_COMPANY,
+            ]],
+            ['Pick the company to merge away from the list.', [
+                'action' => 'merge_company', 'company_id' => (string) self::KEPT_COMPANY, 'source_company_id' => $theirs,
+            ]],
+            ['Pick the company to delete from the list.', ['action' => 'delete_company', 'company_id' => $theirs]],
+        ];
+        $untouched = fn (): bool => self::rows('202_companies', "company_id IN (" . self::KEPT_COMPANY . ', '
+                . self::GONE_COMPANY . ") AND name IN ('Acme', 'Beta')") === 2
+            && self::rows('202_customers', 'company_id = ' . self::KEPT_COMPANY) === 1
+            && self::rows('202_companies', "name = 'Gamma' AND domain IS NULL", self::NEIGHBOUR) === 1;
+
+        foreach ($refusals as [$sentence, $post]) {
+            $this->assertRefusedInThePagesWords(self::COMPANIES, $post, $sentence, $untouched);
+        }
+    }
+
+    /**
      * Every customer action names one of the account's own customers; another
      * account's is refused in the page's words and nothing changes on either.
      */
     public function testAnotherAccountsCustomerIsRefusedInThePagesWords(): void
     {
         $theirs = ['customer_id' => (string) self::NEIGHBOURS_CUSTOMER];
+        $kept = ['customer_id' => (string) self::KEPT_CUSTOMER];
         $refusals = [
-            ['action' => 'erase'] + $theirs,
-            ['action' => 'add_alias', 'alias_type' => 'custom', 'alias_value' => 'crm-2'] + $theirs,
-            ['action' => 'delete_alias', 'alias_id' => (string) self::NEIGHBOURS_ALIAS] + $theirs,
-            ['action' => 'save', 'crm' => self::CRM, 'email' => 'eve@example.com'] + $theirs,
-            ['action' => 'merge', 'source_customer_id' => (string) self::GONE_CUSTOMER] + $theirs,
+            [self::NO_CUSTOMER, ['action' => 'erase'] + $theirs],
+            [self::NO_CUSTOMER, ['action' => 'add_alias', 'alias_type' => 'custom', 'alias_value' => 'crm-2'] + $theirs],
+            [self::NO_CUSTOMER, ['action' => 'delete_alias', 'alias_id' => (string) self::NEIGHBOURS_ALIAS] + $theirs],
+            [self::NO_CUSTOMER, ['action' => 'save', 'crm' => self::CRM, 'email' => 'eve@example.com'] + $theirs],
+            [self::NO_CUSTOMER, ['action' => 'merge', 'source_customer_id' => (string) self::GONE_CUSTOMER] + $theirs],
+            ['Pick the customer to merge away from the list.', ['action' => 'merge',
+                'source_customer_id' => (string) self::NEIGHBOURS_CUSTOMER] + $kept],
+            ['Pick the identity to unlink from the list.', ['action' => 'delete_alias',
+                'alias_id' => (string) self::NEIGHBOURS_ALIAS] + $kept],
+            ['Pick the identity to unlink from the list.', ['action' => 'delete_alias',
+                'alias_id' => (string) self::ALIAS, 'customer_id' => (string) self::GONE_CUSTOMER]],
         ];
         $untouched = fn (): bool => self::rows('202_customers', "merged_into_customer_id IS NULL AND (customer_id = "
                 . self::KEPT_CUSTOMER . " AND first_name = 'Ada' OR customer_id = " . self::GONE_CUSTOMER
                 . " AND first_name = 'Bob')") === 2
             && self::rows('202_customer_aliases', '1') === 1
             && self::rows('202_customers', "first_name = 'Cy' AND merged_into_customer_id IS NULL", self::NEIGHBOUR) === 1
-            && self::rows('202_customer_aliases', '1', self::NEIGHBOUR) === 1;
+            && self::rows('202_customer_aliases', '1', self::NEIGHBOUR) === 1
+            && self::rows('202_customer_aliases', 'alias_id = ' . self::NEIGHBOURS_ALIAS, self::NEIGHBOUR) === 1;
 
-        foreach ($refusals as $post) {
-            self::assertTrue($untouched(), 'the records were not as seeded');
-            $what = json_encode($post);
-            $shown = self::post(self::CUSTOMER, $post);
-            self::assertStringContainsString(self::NO_CUSTOMER, $shown, $what);
-            foreach (self::API_WORDS as $words) {
-                self::assertStringNotContainsString($words, $shown, $what);
-            }
-            self::assertTrue($untouched(), $what . ' changed the records');
+        foreach ($refusals as [$sentence, $post]) {
+            $this->assertRefusedInThePagesWords(self::CUSTOMER, $post, $sentence, $untouched);
         }
+    }
+
+    /**
+     * A conflict whose repository sentence already says what to do is shown as
+     * it is: a company with customers attached, a name another company uses.
+     * (These pass on the code before too: they pin the choice not to map them.)
+     */
+    public function testAConflictTheRepositorySaysWhatToDoAboutIsShownAsItIs(): void
+    {
+        $untouched = fn (): bool => self::rows('202_companies', 'company_id = ' . self::KEPT_COMPANY
+                . " AND name = 'Acme'") === 1
+            && self::rows('202_companies', 'company_id = ' . self::GONE_COMPANY . " AND name = 'Beta'") === 1
+            && self::rows('202_customers', 'company_id = ' . self::KEPT_COMPANY) === 1;
+        $refusals = [
+            ['Company still has 1 attached customer(s); merge it into another company instead',
+                ['action' => 'delete_company', 'company_id' => (string) self::KEPT_COMPANY]],
+            ['Another company already uses that name (#' . self::KEPT_COMPANY . '); merge the two companies'
+                . ' instead of renaming', ['action' => 'update_company', 'company_id' => (string) self::GONE_COMPANY,
+                'company_name' => 'Acme', 'company_domain' => '']],
+        ];
+        foreach ($refusals as [$sentence, $post]) {
+            $this->assertRefusedInThePagesWords(self::COMPANIES, $post, $sentence, $untouched);
+        }
+    }
+
+    /**
+     * A merge that loses to a change made while it waited for the rows'
+     * locks merges nothing and says so in the page's words, where the
+     * repository's showed ("Company was merged or deleted concurrently").
+     * The other transaction changes the source before the merge can lock it.
+     */
+    public function testAMergeThatLosesToAnotherChangeSaysWhatToPick(): void
+    {
+        $page = self::postWhileChanging(
+            'DELETE FROM 202_companies WHERE company_id = ' . self::GONE_COMPANY,
+            self::COMPANIES,
+            ['action' => 'merge_company', 'company_id' => (string) self::KEPT_COMPANY,
+                'source_company_id' => (string) self::GONE_COMPANY]
+        );
+        self::assertStringContainsString('One of the two companies was merged or deleted while this merge ran, and'
+            . ' nothing was merged. Refresh the list and select both companies again.', $page);
+        self::assertStringNotContainsString('Companies merged.', $page);
+        self::assertSame(1, self::rows('202_customers', 'company_id = ' . self::KEPT_COMPANY), 'nothing moved');
+
+        $page = self::postWhileChanging(
+            'UPDATE 202_customers SET merged_into_customer_id = ' . self::KEPT_CUSTOMER
+                . ' WHERE customer_id = ' . self::GONE_CUSTOMER,
+            self::CUSTOMER,
+            ['action' => 'merge', 'customer_id' => (string) self::KEPT_CUSTOMER,
+                'source_customer_id' => (string) self::GONE_CUSTOMER]
+        );
+        self::assertStringContainsString('One of the two customers was changed by another request while this merge'
+            . ' ran, and nothing was merged. Refresh the list and select both customers again.', $page);
+        self::assertStringNotContainsString('Customer updated.', $page);
+        foreach (self::API_WORDS as $words) {
+            self::assertStringNotContainsString($words, $page);
+        }
+    }
+
+    public function testMergeLosingItsDestinationDoesNotBlameTheSource(): void
+    {
+        $page = self::postWhileChanging(
+            'DELETE FROM 202_companies WHERE company_id = ' . self::KEPT_COMPANY,
+            self::COMPANIES,
+            ['action' => 'merge_company', 'company_id' => (string) self::KEPT_COMPANY,
+                'source_company_id' => (string) self::GONE_COMPANY]
+        );
+        self::assertStringContainsString('nothing was merged. Refresh the list and select both companies again.', $page);
+        self::assertStringNotContainsString('Companies merged.', $page);
+        self::assertSame(1, self::rows('202_companies', 'company_id = ' . self::GONE_COMPANY));
+
+        $page = self::postWhileChanging(
+            'DELETE FROM 202_customers WHERE customer_id = ' . self::KEPT_CUSTOMER,
+            self::CUSTOMER,
+            ['action' => 'merge', 'customer_id' => (string) self::KEPT_CUSTOMER,
+                'source_customer_id' => (string) self::GONE_CUSTOMER]
+        );
+        self::assertStringContainsString('nothing was merged. Refresh the list and select both customers again.', $page);
+        self::assertStringNotContainsString('Customer updated.', $page);
+        self::assertSame(1, self::rows('202_customers', 'merged_into_customer_id IS NULL AND customer_id = '
+            . self::GONE_CUSTOMER));
     }
 
     /**
@@ -598,6 +717,57 @@ final class LtvPagesPostedIdsIntegrationTest extends TestCase
         }
     }
 
+    /**
+     * $post, every id in it well-formed, is refused with $sentence and none
+     * of the repository's API words, and changes nothing ($untouched).
+     *
+     * @param array<string, mixed> $post
+     */
+    private function assertRefusedInThePagesWords(string $page, array $post, string $sentence, callable $untouched): void
+    {
+        self::assertTrue($untouched(), 'the records were not as seeded');
+        $what = basename($page) . ' ' . json_encode($post);
+        $shown = self::post($page, $post);
+        self::assertStringContainsString($sentence, $shown, $what);
+        foreach (self::API_WORDS as $words) {
+            self::assertStringNotContainsString($words, $shown, $what);
+        }
+        self::assertTrue($untouched(), $what . ' changed the records');
+    }
+
+    /**
+     * Stage the entire change before the page starts. Its plain reads still see
+     * the committed row. Once the locking read waits, only COMMIT is left, so
+     * the test cannot deadlock by requesting another index lock from the page.
+     *
+     * @param array<string, mixed> $fields
+     */
+    private static function postWhileChanging(string $change, string $page, array $fields): string
+    {
+        $waiting = static function (): bool {
+            $found = self::$db->query('SELECT COUNT(*) FROM information_schema.PROCESSLIST'
+                . " WHERE ID <> CONNECTION_ID() AND DB = DATABASE() AND INFO LIKE '%FOR UPDATE%'");
+            self::assertInstanceOf(\mysqli_result::class, $found, (string) self::$db->error);
+
+            return (int) $found->fetch_row()[0] > 0;
+        };
+        self::q('START TRANSACTION');
+        try {
+            self::q($change);
+            $run = self::startPage($page, [], $fields + ['token' => 'SESSION']);
+            for ($tries = 0; !$waiting() && $tries < 1200; $tries++) {
+                usleep(50000);
+            }
+            self::assertTrue($waiting(), 'the page never waited for the lock');
+            self::q('COMMIT');
+        } catch (\Throwable $e) {
+            self::q('ROLLBACK');
+            throw $e;
+        }
+
+        return self::finishPage($page, $run);
+    }
+
     /** @param array<string, mixed> $fields the page's own token is added */
     private static function post(string $page, array $fields): string
     {
@@ -615,6 +785,16 @@ final class LtvPagesPostedIdsIntegrationTest extends TestCase
      * @param array<string, mixed> $post
      */
     private static function runPage(string $page, array $get, array $post): string
+    {
+        return self::finishPage($page, self::startPage($page, $get, $post));
+    }
+
+    /**
+     * @param array<string, mixed> $get
+     * @param array<string, mixed> $post
+     * @return array{mixed, array<int, resource>}
+     */
+    private static function startPage(string $page, array $get, array $post): array
     {
         self::requireScratch();
         $env = [
@@ -635,6 +815,14 @@ final class LtvPagesPostedIdsIntegrationTest extends TestCase
             $env
         );
         self::assertIsResource($proc);
+
+        return [$proc, $pipes];
+    }
+
+    /** @param array{mixed, array<int, resource>} $run */
+    private static function finishPage(string $page, array $run): string
+    {
+        [$proc, $pipes] = $run;
         $out = (string) stream_get_contents($pipes[1]);
         $err = (string) stream_get_contents($pipes[2]);
         fclose($pipes[1]);

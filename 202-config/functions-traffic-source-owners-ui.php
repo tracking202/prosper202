@@ -435,10 +435,6 @@ function p202_ts_owners_panel(array $report, TrafficSourceOwnersController $cont
             . '<div>Every traffic source account names a source of its own user\'s.</div>'
             . '</div>';
     } else {
-        // The move sits under "Goes to", not in a column of its own: a
-        // visually-hidden header has no positioned ancestor inside the
-        // scrolling frame, so it sits at the table's right edge and widens
-        // the page on a phone (measured: 599px at 390).
         $panel .= '<p class="text-secondary">Each source below is in one user\'s account while traffic source'
             . ' accounts of another user name it. Moving one back changes only whose account it is in. Where'
             . ' accounts of more than one user name a source, no move clears it, and splitting it gives each other'
