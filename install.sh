@@ -1029,11 +1029,11 @@ start_docker_containers() {
     local composer_result=$?
 
     if [ $composer_result -ne 0 ]; then
-        print_warning "Dependency installation had issues:"
+        print_error "Dependency installation in the container failed:"
         cat "$TMP_DIR/docker_output.log"
-    else
-        print_success "Dependencies installed"
+        return 1
     fi
+    print_success "Dependencies installed"
 
     # Set Docker-specific database config
     DB_HOST="db"
@@ -1385,14 +1385,11 @@ main() {
     print_header "Installing Dependencies"
 
     if ! install_dependencies; then
-        if [ "$CI_MODE" = true ]; then
+        # Configuring an install that has no dependencies would report success over it.
+        if [ "$CI_MODE" = true ] || [ "$INTERACTIVE" != true ] \
+            || ! confirm "Retry installation?" "y" || ! install_dependencies; then
+            show_error_summary
             exit 1
-        fi
-
-        if [ "$INTERACTIVE" = true ]; then
-            if confirm "Retry installation?" "y"; then
-                install_dependencies
-            fi
         fi
     fi
 

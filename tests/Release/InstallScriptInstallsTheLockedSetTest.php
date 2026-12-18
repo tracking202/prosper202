@@ -53,6 +53,18 @@ final class InstallScriptInstallsTheLockedSetTest extends TestCase
         self::assertSame(['validate'], self::subcommands($run['calls']), 'nothing is installed from the old lock');
     }
 
+    public function testAQuickInstallStopsOnALockThatHasDriftedBeforeConfiguring(): void
+    {
+        $run = $this->install(['--quick'], self::drifted());
+
+        self::assertSame(1, $run['exit'], $run['output']);
+        self::assertStringContainsString('lock file is not up to date', $run['output']);
+        self::assertStringContainsString('Installation Failed', $run['output']);
+        self::assertStringNotContainsString('Installation Complete', $run['output']);
+        self::assertFileDoesNotExist("{$run['app']}/202-config.php", 'no config is written over a refused lock');
+        self::assertSame(['validate'], self::subcommands($run['calls']));
+    }
+
     public function testTheDockerStackInstallsTheSetItsAppEnvNames(): void
     {
         $development = $this->install(['--docker', '--ci'], self::file('composer.json'), 'development');
@@ -66,12 +78,18 @@ final class InstallScriptInstallsTheLockedSetTest extends TestCase
         self::assertContains('--no-dev', $production['calls'][1]);
     }
 
-    public function testTheDockerStackShowsALockThatHasDrifted(): void
+    public function testTheDockerStackStopsOnALockThatHasDrifted(): void
     {
-        $run = $this->install(['--docker', '--ci'], self::drifted(), 'development');
+        foreach (['development', 'production'] as $appEnv) {
+            $run = $this->install(['--docker', '--ci'], self::drifted(), $appEnv);
 
-        self::assertStringContainsString('lock file is not up to date', $run['output']);
-        self::assertSame(['validate'], self::subcommands($run['calls']));
+            self::assertSame(1, $run['exit'], $run['output']);
+            self::assertStringContainsString('lock file is not up to date', $run['output']);
+            self::assertStringContainsString('Installation Failed', $run['output']);
+            self::assertStringNotContainsString('Installation Complete', $run['output']);
+            self::assertFileDoesNotExist("{$run['app']}/202-config.php", 'no config is written over a refused lock');
+            self::assertSame(['validate'], self::subcommands($run['calls']));
+        }
     }
 
     /**
@@ -90,7 +108,7 @@ final class InstallScriptInstallsTheLockedSetTest extends TestCase
 
     /**
      * @param list<string> $args
-     * @return array{exit: int, output: string, calls: list<list<string>>}
+     * @return array{exit: int, output: string, calls: list<list<string>>, app: string}
      */
     private function install(array $args, string $composerJson, ?string $appEnv = null): array
     {
@@ -156,7 +174,7 @@ final class InstallScriptInstallsTheLockedSetTest extends TestCase
             $calls[] = preg_split('/\s+/', $line, -1, PREG_SPLIT_NO_EMPTY) ?: [];
         }
 
-        return ['exit' => $exit, 'output' => $output, 'calls' => $calls];
+        return ['exit' => $exit, 'output' => $output, 'calls' => $calls, 'app' => "{$root}/app"];
     }
 
     /**
