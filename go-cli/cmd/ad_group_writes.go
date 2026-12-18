@@ -15,7 +15,7 @@ import (
 
 // ChatGPT Ads ad group writes (/api/v3/ad-connections/{id}/ad-groups/{id}/hints,
 // …/target, …/campaigns/{id}/ad-groups): each takes --dry-run, and --staged
-// records it as a proposal a person approves.
+// records it as a proposal for `p202 change apply`.
 
 var (
 	adThemePattern  = regexp.MustCompile(`^[a-z0-9_-]{1,40}$`)
@@ -135,7 +135,7 @@ var adCampaignSetHintsCmd = &cobra.Command{
 	Long: "OpenAI replaces an ad group's context hints whole. This reads the list it has now, makes the new one\n" +
 		"(--hint/--hints-file for the whole list, or --add/--remove on the current one) and sends it with the list it\n" +
 		"was made against: if someone changed the hints at OpenAI in between, it is refused and nothing is sent. The\n" +
-		"answer keeps the previous list. With --staged the check runs again when the change is approved.\n\n" +
+		"answer keeps the previous list. With --staged the check runs again when the change is applied with `p202 change apply`.\n\n" +
 		"  p202 ad-campaign set-hints 1 adgrp_12 --add \"budget weekend trips\" --dry-run\n" +
 		"  p202 ad-campaign set-hints 1 adgrp_12 --hints-file hints.txt --staged",
 	Args: cobra.ExactArgs(2),
