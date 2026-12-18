@@ -100,15 +100,12 @@ try {
             try {
                 $pickSource = 'Pick the customer to merge away from the list.';
                 $sourceId = p202_ltv_posted_id($_POST['source_customer_id'] ?? null, $pickSource);
-                // merge() refuses another account's source as API input ("source_customer_id N not found").
-                if (!$customersRepo->customerBelongsToUser($sourceId, $userId)) {
-                    throw new \RuntimeException($pickSource);
-                }
                 p202_ltv_write(
                     fn () => $crm->merge($userId, $sourceId, $customerId),
                     $noCustomer,
                     'One of the two customers was changed by another request while this merge ran, and nothing'
-                        . ' was merged. ' . $pickSource
+                        . ' was merged. Refresh the list and select both customers again.',
+                    $pickSource
                 );
                 $saved = true; // fall through to render the refreshed detail
             } catch (\RuntimeException $mergeError) {

@@ -85,15 +85,12 @@ try {
                         $pickGone = 'Pick the company to merge away from the list.';
                         $keptId = p202_ltv_posted_id($_POST['company_id'] ?? null, $pickKept);
                         $goneId = p202_ltv_posted_id($_POST['source_company_id'] ?? null, $pickGone);
-                        // merge() refuses another account's source as API input ("source_company_id N not found").
-                        if ($companiesRepo->get($userId, $goneId) === null) {
-                            throw new \RuntimeException($pickGone);
-                        }
                         p202_ltv_write(
                             fn () => $companiesRepo->merge($userId, $goneId, $keptId),
                             $pickKept,
                             'One of the two companies was merged or deleted while this merge ran, and nothing was'
-                                . ' merged. ' . $pickGone
+                                . ' merged. Refresh the list and select both companies again.',
+                            $pickGone
                         );
                         $notice = 'Companies merged.';
                         break;

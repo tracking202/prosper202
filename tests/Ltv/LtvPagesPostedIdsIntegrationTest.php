@@ -648,7 +648,7 @@ final class LtvPagesPostedIdsIntegrationTest extends TestCase
                 'source_company_id' => (string) self::GONE_COMPANY]
         );
         self::assertStringContainsString('One of the two companies was merged or deleted while this merge ran, and'
-            . ' nothing was merged. Pick the company to merge away from the list.', $page);
+            . ' nothing was merged. Refresh the list and select both companies again.', $page);
         self::assertStringNotContainsString('Companies merged.', $page);
         self::assertSame(1, self::rows('202_customers', 'company_id = ' . self::KEPT_COMPANY), 'nothing moved');
 
@@ -661,11 +661,37 @@ final class LtvPagesPostedIdsIntegrationTest extends TestCase
                 'source_customer_id' => (string) self::GONE_CUSTOMER]
         );
         self::assertStringContainsString('One of the two customers was changed by another request while this merge'
-            . ' ran, and nothing was merged. Pick the customer to merge away from the list.', $page);
+            . ' ran, and nothing was merged. Refresh the list and select both customers again.', $page);
         self::assertStringNotContainsString('Customer updated.', $page);
         foreach (self::API_WORDS as $words) {
             self::assertStringNotContainsString($words, $page);
         }
+    }
+
+    public function testMergeLosingItsDestinationDoesNotBlameTheSource(): void
+    {
+        $page = self::postWhileChanging(
+            'SELECT company_id FROM 202_companies WHERE company_id = ' . self::KEPT_COMPANY . ' FOR UPDATE',
+            'DELETE FROM 202_companies WHERE company_id = ' . self::KEPT_COMPANY,
+            self::COMPANIES,
+            ['action' => 'merge_company', 'company_id' => (string) self::KEPT_COMPANY,
+                'source_company_id' => (string) self::GONE_COMPANY]
+        );
+        self::assertStringContainsString('nothing was merged. Refresh the list and select both companies again.', $page);
+        self::assertStringNotContainsString('Companies merged.', $page);
+        self::assertSame(1, self::rows('202_companies', 'company_id = ' . self::GONE_COMPANY));
+
+        $page = self::postWhileChanging(
+            'SELECT customer_id FROM 202_customers WHERE customer_id = ' . self::KEPT_CUSTOMER . ' FOR UPDATE',
+            'DELETE FROM 202_customers WHERE customer_id = ' . self::KEPT_CUSTOMER,
+            self::CUSTOMER,
+            ['action' => 'merge', 'customer_id' => (string) self::KEPT_CUSTOMER,
+                'source_customer_id' => (string) self::GONE_CUSTOMER]
+        );
+        self::assertStringContainsString('nothing was merged. Refresh the list and select both customers again.', $page);
+        self::assertStringNotContainsString('Customer updated.', $page);
+        self::assertSame(1, self::rows('202_customers', 'merged_into_customer_id IS NULL AND customer_id = '
+            . self::GONE_CUSTOMER));
     }
 
     /**

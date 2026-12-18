@@ -115,6 +115,18 @@ final class LtvPostedValueReadersTest extends TestCase
     /** The pages' runs show it: LtvPagesPostedIdsIntegrationTest, LtvSettingsPostedValuesIntegrationTest. */
     public function testWhatTheRepositoryRefusesIsSaidInThePagesWords(): void
     {
+        $missing = fn () => throw new \Prosper202\Ltv\LtvInputException(
+            'source_customer_id',
+            'source_customer_id 2 not found for this account',
+            missingRecord: true
+        );
+        $self = fn () => throw new \Prosper202\Ltv\LtvInputException('source_customer_id', 'Cannot merge into itself');
+        self::assertSame('Choose the source.', self::refusalOf(
+            fn () => p202_ltv_write($missing, self::REFUSAL, null, 'Choose the source.')
+        ));
+        self::assertSame('Cannot merge into itself', self::refusalOf(
+            fn () => p202_ltv_write($self, self::REFUSAL, null, 'Choose the source.')
+        ));
         self::assertSame(7, p202_ltv_write(fn (): int => 7, self::REFUSAL));
         $notTheirs = fn () => throw new \Prosper202\Ltv\RecordNotFoundException('Company not found');
         $lost = fn () => throw new \Prosper202\Ltv\LtvConflictException('retry the merge');

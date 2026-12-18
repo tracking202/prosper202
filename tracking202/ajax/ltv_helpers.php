@@ -126,15 +126,26 @@ function p202_ltv_posted_choice(mixed $posted, array $choices, string $default, 
 /**
  * What $write returns; a record not the account's is refused with $pick, and a
  * concurrent change it lost with $conflict (none: the repository's sentence).
+ * A missing merge source is an input error. Let the repository check it once
+ * and keep self-merge and cycle diagnostics intact.
  *
  * @template T
  * @param callable(): T $write
  * @return T
  */
-function p202_ltv_write(callable $write, string $pick, ?string $conflict = null): mixed
-{
+function p202_ltv_write(
+    callable $write,
+    string $pick,
+    ?string $conflict = null,
+    ?string $pickSource = null
+): mixed {
     try {
         return $write();
+    } catch (\Prosper202\Ltv\LtvInputException $input) {
+        if ($pickSource !== null && $input->missingRecord) {
+            throw new \RuntimeException($pickSource, 0, $input);
+        }
+        throw $input;
     } catch (\Prosper202\Ltv\RecordNotFoundException $notFound) {
         throw new \RuntimeException($pick, 0, $notFound);
     } catch (\Prosper202\Ltv\LtvConflictException $lost) {
