@@ -245,6 +245,29 @@ final class RotatorRuleWritesAreCheckedTest extends TestCase
             $body("$check\nextract(\$payload);\n$write"),
             'has extract(): a variable can change there without being named',
         ];
+        yield 'the plan decides what is assigned' => [
+            $body("\$rule = \$this->planRule(1, \$payload, null, 1) ? \$payload : [];\n$write"),
+            'createRule assigns $rule more than what planRule() returned',
+        ];
+        yield 'an index of the plan assigned' => [
+            $body("\$rule = \$this->planRule(1, \$payload, null, 1)['rule'];\n$write"),
+            'createRule assigns $rule more than what planRule() returned',
+        ];
+        $restore = 'private function restoreName(array &$target, array $input): void'
+            . ' { $target["rule_name"] = $input["rule_name"]; }';
+        yield 'a method that takes the plan by reference' => [
+            $body("$check\n\$this->restoreName(\$rule, \$payload);\n$write", $restore),
+            'restoreName takes $target by reference',
+        ];
+        yield 'a variadic by-reference parameter' => [
+            $body("$check\n$write", 'private function touch(array &...$targets): void {}'),
+            'touch takes $targets by reference',
+        ];
+        yield 'a method handed a copy of the payload' => [
+            $body("$check\n\$this->note(\$rule, \$payload);\n$write",
+                'private function note(array $target, array $input): void { $target["rule_name"] = $input["rule_name"]; }'),
+            '',
+        ];
         yield 'a write whose values are not bound' => [
             $body("$check\n\$this->db->query(\"INSERT INTO 202_rotator_rules"
                 . " SET rule_name = '{\$rule['rule_name']}'\");"),
@@ -541,12 +564,19 @@ final class RotatorRuleWritesAreCheckedTest extends TestCase
                         continue;
                     }
                     $assigned = ($tokens[$at - 1] ?? null) === '=' ? $tokens[$at - 2][1] : null;
+                    // The whole statement is the call: `$rule = $this->planRule(…) ? $payload : [];` assigns the payload.
+                    $end = self::expressionEnd($tokens, $at);
+                    $whole = ($tokens[$end] ?? null) === ';' && self::isPlan($tokens, $at, $end, $m, $producers, false);
                     if (!isset($producers[$callee])) {
                         $problems[] = "$name checks with $callee(), which does not hand back what planRule()"
                             . ' returned on every path';
                         $refused = true;
                     } elseif ($assigned === null) {
                         $problems[] = "$name drops the plan $callee() returned";
+                        $refused = true;
+                    } elseif (!$whole) {
+                        $problems[] = "$name assigns $assigned more than what $callee() returned:"
+                            . ' assign the call alone';
                         $refused = true;
                     } else {
                         $check = min($check ?? $at, $at);
@@ -561,6 +591,14 @@ final class RotatorRuleWritesAreCheckedTest extends TestCase
                 continue;
             }
             array_push($problems, ...self::planProblems($tokens, $name, $m, $closure, $plans, $acts($name, $closure)));
+        }
+        // occurrence() reads an argument of the class's own method as read, which holds only while none
+        // takes one by reference.
+        foreach ($methods as $name => $m) {
+            foreach (self::byReference($tokens, $m['open']) as $param) {
+                $problems[] = "$name takes $param by reference: a plan handed to it can change without being"
+                    . ' named, and this test cannot follow it';
+            }
         }
         foreach (self::opaque($tokens) as $o) {
             if ($o['name'] === null) {
@@ -729,6 +767,31 @@ final class RotatorRuleWritesAreCheckedTest extends TestCase
         for ($i = $open - 1; $i >= 0 && !(is_array($tokens[$i]) && $tokens[$i][0] === T_FUNCTION); $i--) {
             if (is_array($tokens[$i]) && $tokens[$i][0] === T_VARIABLE) {
                 $out[$tokens[$i][1]] = true;
+            }
+        }
+
+        return $out;
+    }
+
+    /**
+     * The by-reference parameters of the method whose body opens at $open.
+     *
+     * @param list<mixed> $tokens
+     * @return list<string>
+     */
+    private static function byReference(array $tokens, int $open): array
+    {
+        $out = [];
+        for ($i = $open - 1; $i >= 0 && !(is_array($tokens[$i]) && $tokens[$i][0] === T_FUNCTION); $i--) {
+            if (!is_array($tokens[$i]) || $tokens[$i][0] !== T_VARIABLE) {
+                continue;
+            }
+            $before = $tokens[$i - 1] ?? null;
+            if (is_array($before) && $before[0] === T_ELLIPSIS) {
+                $before = $tokens[$i - 2] ?? null;
+            }
+            if (self::isAmpersand($before)) {
+                $out[] = $tokens[$i][1];
             }
         }
 
