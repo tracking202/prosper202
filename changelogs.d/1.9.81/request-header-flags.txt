@@ -1,0 +1,1 @@
+-- Fixed: Click records identify Chromium from the browser brand list and keep Android app IDs only when every segment is valid.
