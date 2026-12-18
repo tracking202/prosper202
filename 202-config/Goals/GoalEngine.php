@@ -463,11 +463,13 @@ final class GoalEngine
         ?callable $onStored = null,
         ?int $expectedCampaignId = null,
     ): array {
-        if ($expectedCampaignId !== null && ($subject->type !== GoalSubject::CLICK || $expectedCampaignId < 1)) {
-            throw new \InvalidArgumentException('Expected campaign requires a click subject and a positive campaign ID');
+        $visitor = $matchedBy === MatchMethod::VISITOR_ID;
+        if ($expectedCampaignId !== null
+            && ($subject->type !== GoalSubject::CLICK || $expectedCampaignId < ($visitor ? 0 : 1))) {
+            throw new \InvalidArgumentException('Expected campaign requires a click subject and a valid campaign ID');
         }
         $events = array_map(static fn (GoalEvent $event): GoalEvent => $event->matchedBy($matchedBy), $events);
-        $work = fn (): array => $this->ingestLocked($userId, $subject, $events, $onStored, $expectedCampaignId);
+        $work = fn (): array => $this->ingestLocked($userId, $subject, $events, $onStored, $expectedCampaignId, $visitor);
         try {
             try {
                 $done = $this->conn->transaction($work);
@@ -538,6 +540,7 @@ final class GoalEngine
         array $events,
         ?callable $onStored = null,
         ?int $expectedCampaignId = null,
+        bool $visitor = false,
     ): array {
         $now = $this->now();
         $post = ['ledger' => [], 'clicks' => [], 'notices' => []];
@@ -546,6 +549,9 @@ final class GoalEngine
         // unsigned historical PurLink may only credit its current campaign.
         if ($expectedCampaignId !== null && $subject->campaignId !== $expectedCampaignId) {
             throw new GoalEngineException('Click campaign no longer matches', GoalEngineException::NOT_FOUND);
+        }
+        if ($visitor && !(new WebEvents($this->conn))->allowsVisitorCapture($userId, (int) $subject->campaignId, true)) {
+            throw new GoalEngineException('Visitor capture is disabled', GoalEngineException::NOT_FOUND);
         }
         $row = $this->lockSubject($userId, $subject, $now);
         $subject = $subject->withRebases(self::decodeRebases($row));

@@ -41,6 +41,44 @@ final class TrackingPlanIntegrationTest extends TestCase
         ]];
     }
 
+    public function testLateDiscountRetainsAnEarlierPaymentOnlyAcrossSeparateRequests(): void
+    {
+        $this->campaign(7);
+        $api = new TrackingPlanController(self::$db, 1);
+        $sale = ['event_id' => 'sale', 'name' => 'adjustment', 'source' => 'server', 'saved' => true,
+            'properties' => ['delta' => 120], 'occurred_at' => 20, 'received_at' => 20];
+        $discount = ['event_id' => 'discount', 'name' => 'adjustment', 'source' => 'server', 'saved' => true,
+            'properties' => ['delta' => -40], 'occurred_at' => 10, 'received_at' => 30];
+        $body = ['plan' => ['version' => 1, 'campaign_id' => 7, 'steps' => [[
+            'name' => 'Net checkout', 'trigger' => ['event' => 'adjustment'], 'conversion' => true,
+            'threshold' => ['sum' => ['prop' => 'delta', 'gte' => 100]], 'sample' => ['delta' => 120],
+            'value' => ['type' => 'fixed', 'amount' => 25],
+        ]], 'journeys' => [
+            ['visit_id' => 'late', 'expect' => 1, 'events' => [$sale, $discount]],
+            ['visit_id' => 'together', 'expect' => 0, 'events' => [['received_at' => 30] + $sale, $discount]],
+        ]]];
+        $preview = $api->run($body, false)['data'];
+        self::assertTrue($preview['passed']);
+        self::assertSame([1, 0], array_column($preview['test_visits'], 'counted_conversions'));
+        $saved = $api->run($body + ['approval' => $preview['approval']], true)['data'];
+        self::assertSame([1, 0], array_column($saved['test_visits'], 'conversions'));
+        $now = time() + 10;
+        $this->click(790, 7, $now);
+        $this->click(791, 7, $now);
+        foreach ([&$sale, &$discount] as &$event) {
+            unset($event['source'], $event['saved'], $event['received_at']);
+            $event['occurred_at'] += $now;
+        }
+        unset($event);
+        (new EventsController(self::$db, 1, static fn(): int => $now + 20))->create(['click_id' => 790, 'events' => [$sale]]);
+        $later = new EventsController(self::$db, 1, static fn(): int => $now + 30);
+        self::assertTrue($later->create(['click_id' => 790, 'events' => [$discount]])['data']['replayed']);
+        $later->create(['click_id' => 791, 'events' => [$sale, $discount]]);
+        self::assertCount(1, $this->counted(790));
+        self::assertSame('25.00000', $this->clickState(790)['payout']);
+        self::assertSame([], $this->counted(791));
+    }
+
     public function testJourneyIncludesRetainedSharedPayoutsAndApprovalBindsTheirTerms(): void
     {
         $this->campaign(7);

@@ -141,9 +141,15 @@ try {
         $p202Click['user_id'],
         $p202Engine->clickSubject($p202Click['user_id'], $p202Click['click_id']),
         [$p202Event],
-        \Prosper202\Conversion\Ledger\MatchMethod::VISITOR_ID
+        \Prosper202\Conversion\Ledger\MatchMethod::VISITOR_ID,
+        expectedCampaignId: $p202Click['campaign_id']
     );
 } catch (\Prosper202\Goals\GoalEngineException $p202Refused) {
+    if ($p202Refused->reason === \Prosper202\Goals\GoalEngineException::NOT_FOUND) {
+        // A moved click or disabled campaign is no longer a permitted match.
+        http_response_code(204);
+        exit;
+    }
     match ($p202Refused->reason) {
         \Prosper202\Goals\GoalEngineException::EVENT_CONFLICT => $p202EventRefuse(409, $p202Refused->getMessage()),
         \Prosper202\Goals\GoalEngineException::EVENT_CAP => $p202EventRefuse(422, $p202Refused->getMessage()),

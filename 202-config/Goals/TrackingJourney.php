@@ -201,6 +201,43 @@ final class TrackingJourney
         return $nextTime;
     }
 
+    /**
+     * Each request commits before the next. An out-of-order request replays
+     * the history, replacing matching goal/version/n slots but keeping unmatched
+     * earlier outcomes (GoalEngine::plan with retireUnmatched false). Evaluate a
+     * prefix only at those replay boundaries, plus the final visit.
+     */
+    private static function replay(array $requests, array $specs, GoalSubject $subject): EvaluationResult
+    {
+        $history = $live = [];
+        $last = null;
+        foreach ($requests as $batch) {
+            usort($batch, [GoalEvent::class, 'compare']);
+            if ($last !== null && GoalEvent::compare($batch[0], $last) < 0) {
+                $prior = GoalEvaluator::evaluateAll($specs, $subject, $history, 250);
+                self::mergeOutcomes($live, $prior->outcomes);
+            }
+            array_push($history, ...$batch);
+            $newest = $batch[count($batch) - 1];
+            if ($last === null || GoalEvent::compare($newest, $last) > 0) {
+                $last = $newest;
+            }
+        }
+        $final = GoalEvaluator::evaluateAll($specs, $subject, $history, 250);
+        self::mergeOutcomes($live, $final->outcomes);
+        return new EvaluationResult(array_values($live), $final->disabled, $final->state);
+    }
+
+    private static function mergeOutcomes(array &$live, array $outcomes): void
+    {
+        foreach ($outcomes as $outcome) {
+            $live[$outcome->goalId . ':' . $outcome->version . ':' . $outcome->n] = $outcome;
+            if (count($live) > 250) {
+                throw new EvaluationTooLarge(250);
+            }
+        }
+    }
+
     private static function trace(array $visit, array $specs, array $byId, bool $capture, PayoutMode $mode): array
     {
         $subject = new GoalSubject(GoalSubject::CLICK, 1, $visit['click_at'] ?? 1, null);
@@ -210,7 +247,8 @@ final class TrackingJourney
         $batchTime = null;
         $inServerBatch = false;
         $batchReceived = null;
-        $batchEvents = [];
+        $batchEvents = $requests = [];
+        $request = 0;
         foreach ($visit['events'] as $i => $raw) {
             if (!is_array($raw)) {
                 throw new InvalidGoalDefinition(['events' => 'each test event must be an object']);
@@ -244,6 +282,7 @@ final class TrackingJourney
             // compare literal fingerprints before consulting stored events.
             if (!$server || !$inServerBatch
                 || (isset($raw['received_at']) && $raw['received_at'] !== $batchReceived)) {
+                ++$request;
                 $batchEvents = [];
                 $batchTime = $server ? self::receiptTime($visit, $i, $nextTime) : null;
                 $batchReceived = $raw['received_at'] ?? null;
@@ -311,6 +350,7 @@ final class TrackingJourney
             $batchEvents[$id] = $event->fingerprint();
             $indices[$id] = $i;
             $events[$i] = $event;
+            $requests[$request][] = $event;
             $reason = 'no step listens to this event';
             foreach ($byId as $candidate) {
                 $def = $candidate['definition'];
@@ -341,7 +381,7 @@ final class TrackingJourney
         }
         $paid = 0;
         try {
-            $result = GoalEvaluator::evaluateAll($specs, $subject, array_values($events), 250);
+            $result = self::replay($requests, $specs, $subject);
         } catch (EvaluationTooLarge $e) {
             throw new InvalidGoalDefinition(['journeys' => 'reduce the visit to 250 or fewer outcomes']);
         }

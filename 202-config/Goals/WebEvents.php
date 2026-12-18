@@ -419,16 +419,24 @@ final class WebEvents
         // Check the selected click on the writer. Filtering before LIMIT would
         // silently reassign an advanced-page event to a different campaign.
         $matched = (int) $row['aff_campaign_id'];
-        if ($matched > 0) {
-            $setting = $this->conn->prepareWrite(
-                'SELECT identity_signals FROM 202_aff_campaigns WHERE user_id = ? AND aff_campaign_id = ?'
-            );
-            $this->conn->bind($setting, 'ii', [$userId, $matched]);
-            if (!RequestSignals::campaignAllows($this->conn->fetchOne($setting)['identity_signals'] ?? '0')) {
-                return null;
-            }
+        if (!$this->allowsVisitorCapture($userId, $matched)) {
+            return null;
         }
 
         return ['user_id' => $userId, 'click_id' => (int) $row['click_id'], 'campaign_id' => $matched];
+    }
+
+    /** Check the current campaign, retaining a shared lock during browser ingestion. */
+    public function allowsVisitorCapture(int $userId, int $campaign, bool $lock = false): bool
+    {
+        if ($campaign === 0) {
+            return true; // No campaign setting for a bare URL.
+        }
+        $setting = $this->conn->prepareWrite(
+            'SELECT identity_signals FROM 202_aff_campaigns WHERE user_id = ? AND aff_campaign_id = ?'
+            . ($lock ? ' LOCK IN SHARE MODE' : '')
+        );
+        $this->conn->bind($setting, 'ii', [$userId, $campaign]);
+        return RequestSignals::campaignAllows($this->conn->fetchOne($setting)['identity_signals'] ?? '0');
     }
 }
