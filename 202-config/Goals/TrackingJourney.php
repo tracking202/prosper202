@@ -183,24 +183,27 @@ final class TrackingJourney
         }
     }
 
-    /** One receipt time per contiguous group of saved events. A new received_at starts another request. */
-    private static function receiptTime(array $visit, int $start, int $nextTime): int
+    /**
+     * Partition once for both receipt inference and retry comparison. Even
+     * an ignored page action separates two requests. The end is exclusive.
+     *
+     * @return array{int, int}
+     */
+    private static function serverBatch(array $visit, int $start, int $nextTime): array
     {
         $at = $visit['events'][$start]['received_at'] ?? null;
-        if (is_int($at)) {
-            return $at;
-        }
         for ($i = $start; $i < count($visit['events']); ++$i) {
             $row = $visit['events'][$i];
-            if (!is_array($row) || ($row['source'] ?? null) !== 'server' || isset($row['received_at'])) {
+            if (!is_array($row) || ($row['source'] ?? null) !== 'server' || ($row['saved'] ?? false) !== true
+                || self::suppression($visit, $row) !== null
+                || (isset($row['received_at']) && $row['received_at'] !== $at)) {
                 break;
             }
-            if (($row['saved'] ?? false) === true && self::suppression($visit, $row) === null
-                && is_int($row['occurred_at'] ?? null)) {
+            if (is_int($row['occurred_at'] ?? null)) {
                 $nextTime = max($nextTime, $row['occurred_at']);
             }
         }
-        return $nextTime;
+        return [$at ?? $nextTime, $i];
     }
 
     /**
@@ -250,8 +253,7 @@ final class TrackingJourney
         $conflict = false;
         $nextTime = $visit['click_at'] ?? 1;
         $batchTime = null;
-        $inServerBatch = false;
-        $batchReceived = null;
+        $batchEnd = 0;
         $batchEvents = $requests = [];
         $request = 0;
         foreach ($visit['events'] as $i => $raw) {
@@ -283,16 +285,11 @@ final class TrackingJourney
             if (array_key_exists('received_at', $raw) && !is_int($raw['received_at'])) {
                 throw new InvalidGoalDefinition(['received_at' => 'omit the time or use Unix seconds']);
             }
-            // A new received_at models a later API request. Within a request
-            // compare literal fingerprints before consulting stored events.
-            if (!$server || !$inServerBatch
-                || (isset($raw['received_at']) && $raw['received_at'] !== $batchReceived)) {
+            if ($i >= $batchEnd) {
                 ++$request;
                 $batchEvents = [];
-                $batchTime = $server ? self::receiptTime($visit, $i, $nextTime) : null;
-                $batchReceived = $raw['received_at'] ?? null;
+                [$batchTime, $batchEnd] = $server ? self::serverBatch($visit, $i, $nextTime) : [null, $i + 1];
             }
-            $inServerBatch = $server;
             unset($raw['source'], $raw['saved'], $raw['consent'], $raw['admin'], $raw['preview']);
             $clocked = !array_key_exists('occurred_at', $raw);
             if (!$clocked && !is_int($raw['occurred_at'])) {

@@ -41,6 +41,42 @@ final class TrackingPlanIntegrationTest extends TestCase
         ]];
     }
 
+    public function testIgnoredRowsCannotCarryAnEarlierBatchTimeIntoTheNextRequest(): void
+    {
+        $this->campaign(7);
+        $api = new TrackingPlanController(self::$db, 1);
+        $first = ['event_id' => 'earlier', 'name' => 'view', 'source' => 'server', 'saved' => true, 'occurred_at' => 10];
+        $sale = ['event_id' => 'sale', 'name' => 'purchase', 'source' => 'server', 'saved' => true, 'occurred_at' => 86401];
+        $body = ['plan' => ['version' => 1, 'campaign_id' => 7, 'steps' => [[
+            'name' => 'Order', 'trigger' => ['event' => 'purchase'], 'conversion' => true,
+            'within' => ['days' => 1, 'from' => 'click'], 'value' => ['type' => 'fixed', 'amount' => 29],
+        ]]]];
+        foreach ([
+            ['preview' => true], ['consent' => false], ['admin' => true],
+            ['source' => 'server', 'saved' => false], ['source' => 'server', 'saved' => true, 'admin' => true],
+        ] as $flags) {
+            $events = [$first, $flags + ['event_id' => 'ignored', 'name' => 'view'], $sale];
+            $body['plan']['journeys'] = [['visit_id' => 'boundary', 'click_at' => 1, 'expect' => 0, 'events' => $events]];
+            $late = $api->run($body, false)['data']['test_visits'][0];
+            self::assertSame(86401, $late['events'][2]['received_at']);
+            self::assertSame(0, $late['conversions']);
+            self::assertTrue($late['passed']);
+        }
+        $body['plan']['journeys'][0]['events'][2]['occurred_at'] = 86400;
+        $body['plan']['journeys'][0]['expect'] = 1;
+        $draft = $api->run($body, false)['data'];
+        self::assertTrue($draft['passed']);
+        $published = $api->run($body + ['approval' => $draft['approval']], true)['data'];
+        self::assertSame('29.00000', $published['test_visits'][0]['click_payout']);
+        $now = time() + 10;
+        foreach ([86400 => 721, 86401 => 722] as $at => $click) {
+            $this->click($click, 7, $now - $at + 1);
+            $events = new EventsController(self::$db, 1, static fn(): int => $now);
+            $events->create(['click_id' => $click, 'events' => [['event_id' => 'sale', 'name' => 'purchase']]]);
+            self::assertCount($at === 86400 ? 1 : 0, $this->counted($click));
+        }
+    }
+
     public function testWebsitePlanRefusesInstallWindowEvenWithoutJourneys(): void
     {
         $this->campaign(7);
@@ -199,6 +235,15 @@ final class TrackingPlanIntegrationTest extends TestCase
             ['visit_id' => 'late', 'expect' => 1, 'events' => [$sale, $discount]],
             ['visit_id' => 'together', 'expect' => 0, 'events' => [['received_at' => 30] + $sale, $discount]],
         ]]];
+        $separate = $body;
+        $separate['plan']['journeys'] = [['visit_id' => 'ignored', 'expect' => 1, 'events' => [
+            array_diff_key($sale, ['received_at' => true]),
+            ['event_id' => 'ignored', 'name' => 'view', 'consent' => false],
+            array_diff_key($discount, ['received_at' => true]),
+        ]]];
+        $late = $api->run($separate, false)['data']['test_visits'][0];
+        self::assertTrue($late['passed']);
+        self::assertSame('25.00000', $late['click_payout']);
         $preview = $api->run($body, false)['data'];
         self::assertTrue($preview['passed']);
         self::assertSame([1, 0], array_column($preview['test_visits'], 'counted_conversions'));
