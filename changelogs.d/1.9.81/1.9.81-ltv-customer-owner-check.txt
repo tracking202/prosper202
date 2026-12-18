@@ -1,0 +1,2 @@
+-- Fixed: The Customer LTV customer page acts only on the account's own customers: every action on it first checks that the customer belongs to the account, and refuses any other with "Pick the customer from the Customer LTV list."
+app: Fixed: A Customer LTV customer page acts only on your own customers.
