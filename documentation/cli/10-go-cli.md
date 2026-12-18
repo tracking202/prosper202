@@ -406,11 +406,18 @@ Key behaviors, each detailed in the guide:
   rolling-origin conformal prediction; `--confidence` snaps to a 50%, 80%,
   or 90% band and the meta's `bounds` names the one in use. Histories under
   ~12 points fall back to Gaussian bands (`bounds_source`).
+- **Precision**: `--json`, `--csv` and `--ndjson` carry predictions, bounds,
+  quantiles, `mae` and `rmse` to 5 decimals, the precision money is stored
+  at, so a sub-cent `avg_cpc` or `epc` forecast is not rounded to 0; only
+  the table rounds for display.
 - **`--method auto`** is an ensemble weighted by recent rolling accuracy;
   the meta's `weights` shows each member's share.
 - **Derived metrics** (leads, income, cost, net, or `--all-metrics`) are
   composed from driver forecasts so `net = income − cost` and
-  `leads = clicks × conv_rate` hold exactly (`composition` in meta).
+  `leads = clicks × click_conv_rate ÷ 100` hold exactly (`composition` in
+  meta). `click_conv_rate` is leads ÷ clicks × 100, as in `report breakeven`;
+  the reports' `conv_rate` is leads ÷ click-throughs, and `--metric conv_rate`
+  forecasts that one.
 - **`--seasonal`** applies shrunk weekday (and hourly) profiles only when
   the series repeats at that lag (`seasonal_applied`); `--seasonal-monthly`
   adds a day-of-month profile for non-negative metrics.

@@ -529,7 +529,7 @@ point forecast; the band is the empirical 90% range from rolling backtests
 (not a normal-distribution guess); two days were recognised as a tracking
 outage and excluded from fitting; and the model's typical error on this
 series has been about 96 clicks. Beyond that, the engine keeps
-`leads = clicks × conv_rate` and `net = income − cost` exact across
+`leads = clicks × click_conv_rate ÷ 100` and `net = income − cost` exact across
 `--all-metrics`, applies weekday/hourly profiles only when the data really
 repeats, and fits the new level after a detected shift. Each of these is
 walked through with real output in the

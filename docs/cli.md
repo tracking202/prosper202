@@ -1561,7 +1561,7 @@ p202 forecast --metric profit --seasonal --events
 | Flag | Default | Meaning |
 |------|---------|---------|
 | `--metric`, `-m` | required unless `--all-metrics` | clicks, leads/conversions, revenue/income, cost, profit/net, epc, avg_cpc, conv_rate, roi, cpa |
-| `--all-metrics` | off | Clicks, leads, income, cost, net together, kept consistent (`net = income − cost`, `leads = clicks × conv_rate`) |
+| `--all-metrics` | off | Clicks, leads, income, cost, net together, kept consistent (`net = income − cost`, `leads = clicks × click_conv_rate ÷ 100`; `click_conv_rate` is leads ÷ clicks × 100, as in `report breakeven`, not the reports' `conv_rate`, leads ÷ click-throughs, which `--metric conv_rate` forecasts) |
 | `--horizon`, `-n` | 7 | Periods to forecast (max 365) |
 | `--interval`, `-i` | day | hour, day, week, month |
 | `--history` | last90 (last30 hourly) | Training window |
@@ -1573,7 +1573,7 @@ p202 forecast --metric profit --seasonal --events
 | `--no-level-shift` | off | Do not fit only the newest regime after a detected level shift |
 | `--no-anomaly-mask`, `--anomaly-sigma`, `--anomaly-cycles` | off / 5 / 4 | Transient (outage/spike) masking controls |
 
-Each row carries the point forecast, `lower_bound`/`upper_bound`, and quantile columns; the meta reports the method and ensemble `weights`, `bounds`/`bounds_source`, rolling `mae`/`rmse`, `data_points_used`, `anomalies_masked`, `level_shift_at`, `composition`, and `seasonal_applied`. Forecasts are read-only and deterministic for the same history.
+Each row carries the point forecast, `lower_bound`/`upper_bound`, and quantile columns; the meta reports the method and ensemble `weights`, `bounds`/`bounds_source`, rolling `mae`/`rmse`, `data_points_used`, `anomalies_masked`, `level_shift_at`, `composition`, and `seasonal_applied`. In `--json`, `--csv` and `--ndjson` predictions, bounds, quantiles, `mae` and `rmse` carry 5 decimals, the precision money is stored at (a $0.004 CPC forecast is 0.00422, not 0); only the table rounds for display, as it does for every report. Forecasts are read-only and deterministic for the same history.
 
 ## Rotators
 
