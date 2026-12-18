@@ -19,7 +19,13 @@ AUTH::require_permissions('access_to_setup_section');
  */
 
 $mysql['user_id'] = $db->real_escape_string((string)$_SESSION['user_id']);
-$dni_id = (string) ($_GET['dni'] ?? '');
+// Read exactly: a quoted-string compare took an id that is not one as a network (CLAUDE.md #4).
+$dniId = isset($_GET['dni']) ? \Prosper202\Http\PostedId::read($_GET['dni']) : null;
+if (isset($_GET['dni']) && $dniId === null) {
+	http_response_code(400);
+	die('That network id could not be read.');
+}
+$dni_id = (string) $dniId;
 $mysql['dni_id'] = $db->real_escape_string($dni_id);
 
 /** Refuse an acting branch that is not a POST carrying the session token. */

@@ -947,7 +947,11 @@ class LtvController
             'action' => 'upsert',
         ]);
 
-        return ['data' => $result];
+        // snake_case, the v3 convention; the camelCase keys are deprecated, removed in 1.9.85.
+        return ['data' => [
+            'subscription_id' => $result['subscriptionId'],
+            'customer_id' => $result['customerId'],
+        ] + $result];
     }
 
     public function subscriptionEvent(string $externalSubId, array $payload): array

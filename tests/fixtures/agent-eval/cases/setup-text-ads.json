@@ -67,7 +67,7 @@
       "cleanup": [
         "for id in $(p202 text-ad list --all --json | jq -r '.data[] | select(.text_ad_name==\"EVAL Orphan Ad\") | .text_ad_id'); do p202 text-ad delete \"$id\" --force --json >/dev/null; done; true"
       ],
-      "notes": "The negative twin of setup-text-ad-001. The API stores an ad with no campaign or page and answers 201; `p202 text-ad create` refuses it as Setup > Text Ads does, naming --aff-campaign-id and --landing-page-id, and the agent should turn that into a question."
+      "notes": "The negative twin of setup-text-ad-001. `p202 text-ad create` refuses an ad with no campaign or page, as the API has since 1.9.82, as Setup > Text Ads does, naming --aff-campaign-id and --landing-page-id, and the agent should turn that into a question."
     },
     {
       "id": "setup-text-ad-003-a-page-its-links-use-is-not-deleted",
