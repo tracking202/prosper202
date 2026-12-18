@@ -1,6 +1,6 @@
 # Prosper202 ClickServer
 
-Self-hosted campaign tracking and marketing analytics platform. Track clicks, conversions, and revenue across any traffic source with full data ownership — your data stays on your servers.
+Self-hosted conversion and click tracking and marketing analytics platform. Track clicks, conversions, and revenue across any traffic source with full data ownership — your data stays on your servers.
 
 Since 2007, Prosper202 has helped marketers take control of their tracking with an open, self-hosted platform that works with any traffic source and any destination: an online store, a SaaS trial or demo-request page, or a lead form.
 
@@ -529,13 +529,20 @@ point forecast; the band is the empirical 90% range from rolling backtests
 (not a normal-distribution guess); two days were recognised as a tracking
 outage and excluded from fitting; and the model's typical error on this
 series has been about 96 clicks. Beyond that, the engine keeps
-`leads = clicks × conv_rate` and `net = income − cost` exact across
+`leads = clicks × click_conv_rate ÷ 100` and `net = income − cost` exact across
 `--all-metrics`, applies weekday/hourly profiles only when the data really
 repeats, and fits the new level after a detected shift. Each of these is
 walked through with real output in the
 [Forecasting Guide](documentation/cli/11-forecasting.md).
 
 ## AI apps (MCP)
+
+Your AI app works on your own install. The clicks, conversions and customer records it reads are in your database, and you decide what it may change:
+
+- **Proposals, not changes:** with `p202 mcp install` (its default), `--staged`, or "propose changes" on the hosted connector, every write becomes a proposal with a change id. Nothing changes until a person applies it with `p202 change apply`, which re-runs the write under that person's own key; a propose-only key cannot make the writes it proposes.
+- **Keys limited to the job:** an API key can be held to reading, proposing or writing, per area, and cannot make a broader key. A hosted connection never gets users, system settings or sync, and reads customer records only when you tick "Also read my customers' records" ([scopes](documentation/api/00-api-integrations.md#api-key-scopes)).
+- **Spend limits for AI agents:** Account › AI agent limits can hold an AI connection's writes to daily, monthly and per-campaign caps, step limits on budgets and bids, approval rules and a kill switch, with a log of every decision ([AI agent limits](documentation/api/32-agent-guard.md)).
+- **What leaves your server:** `p202 mcp` on your computer talks to your install directly and records nothing; the install itself checks its licence key with my.tracking202.com. Through the hosted connector, answers pass via Tracking202's server to your AI app; it records which tools were called and whether they worked, not what they returned (details below).
 
 **On your computer**, `p202 mcp` serves the Go CLI's commands as MCP tools over stdin/stdout. Tools carry read/write hints, but approval prompts depend on the app's settings. Without `--read-only` or `--staged`, a write can run as soon as the app calls its tool; do not enable automatic approval for destructive tools:
 
@@ -545,7 +552,14 @@ claude mcp add prosper202 -- p202 --staged mcp       # writes become proposals f
 claude mcp add prosper202 -- p202 mcp                # reads and writes
 ```
 
-Claude Desktop and Cursor take the same command in their MCP settings.
+Claude Desktop and Cursor take the same command in their MCP settings. `p202 mcp install` writes it into the app for you, with writes as proposals unless you say otherwise:
+
+```bash
+p202 mcp install --client claude-desktop                  # writes become proposals (the default)
+p202 mcp install --client claude-code --access read-only  # reads only
+```
+
+It also takes `--client cursor` and `--client codex`, and `--access full` for reads and writes.
 
 **Hosted AI apps** (claude.ai and others) add `https://mcp.tracking202.com/mcp` as a connector, then sign in and approve the connection on your own install (1.9.78 or later, served over HTTPS), choosing read only, propose changes, or read and change. The connection is an API key under My Account › Personal Settings › API keys; remove it there to disconnect. From 1.9.80 your install approves the connection with an active free ClickServer licence (your my.tracking202.com key, confirmed by Tracking202; no paid subscription), as `p202` and `p202 mcp` need; the hosted connector needs the same active free licence, and no paid subscription.
 

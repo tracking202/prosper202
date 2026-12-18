@@ -240,7 +240,8 @@ final class MysqlCustomerCrmRepository
             throw new LtvInputException(
                 'source_customer_id',
                 'source_customer_id ' . $sourceId . ' not found for this account',
-                'No such customer in this account (see `p202 ltv customers`)'
+                'No such customer in this account (see `p202 ltv customers`)',
+                missingRecord: true
             );
         }
         $terminalTarget = $this->customers->followMergePointer($targetId);

@@ -160,6 +160,23 @@ final class RequestFlagsWriteIntegrationTest extends TestCase
         ], self::flagsRow($clickId));
     }
 
+    public function testClickKeepsTheHintWithoutAnUnlistedBrandOrInvalidAppId(): void
+    {
+        $flags = RequestHeaderFlags::fromServer([
+            'HTTP_SEC_CH_UA' => '"Example";v="1";note="Chromium"',
+            'HTTP_X_REQUESTED_WITH' => 'client.12345',
+        ], RequestHeaderFlags::ENTRY_DIRECT_LINK, false);
+        $clickId = self::FIRST_CLICK;
+        self::repo()->recordClick(self::click($clickId, $flags));
+
+        self::assertSame(1, self::clicks($clickId));
+        $row = self::flagsRow($clickId);
+        self::assertNotNull($row);
+        self::assertNull($row['requested_with']);
+        $expected = RequestHeaderFlags::CH_UA | RequestHeaderFlags::REQUESTED_WITH_OTHER;
+        self::assertSame((string) $expected, $row['flags']);
+    }
+
     public function testTheWidestValuesFitTheirColumns(): void
     {
         $package = 'a.' . str_repeat('b', RequestHeaderFlags::PACKAGE_CHARS - 2);
