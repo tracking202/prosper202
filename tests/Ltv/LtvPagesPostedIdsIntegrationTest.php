@@ -635,13 +635,11 @@ final class LtvPagesPostedIdsIntegrationTest extends TestCase
      * A merge that loses to a change made while it waited for the rows'
      * locks merges nothing and says so in the page's words, where the
      * repository's showed ("Company was merged or deleted concurrently").
-     * The change is this test's, made while it holds the lock the merge takes
-     * first (the lower id: the kept row here).
+     * The other transaction changes the source before the merge can lock it.
      */
     public function testAMergeThatLosesToAnotherChangeSaysWhatToPick(): void
     {
         $page = self::postWhileChanging(
-            'SELECT company_id FROM 202_companies WHERE company_id = ' . self::KEPT_COMPANY . ' FOR UPDATE',
             'DELETE FROM 202_companies WHERE company_id = ' . self::GONE_COMPANY,
             self::COMPANIES,
             ['action' => 'merge_company', 'company_id' => (string) self::KEPT_COMPANY,
@@ -653,7 +651,6 @@ final class LtvPagesPostedIdsIntegrationTest extends TestCase
         self::assertSame(1, self::rows('202_customers', 'company_id = ' . self::KEPT_COMPANY), 'nothing moved');
 
         $page = self::postWhileChanging(
-            'SELECT customer_id FROM 202_customers WHERE customer_id = ' . self::KEPT_CUSTOMER . ' FOR UPDATE',
             'UPDATE 202_customers SET merged_into_customer_id = ' . self::KEPT_CUSTOMER
                 . ' WHERE customer_id = ' . self::GONE_CUSTOMER,
             self::CUSTOMER,
@@ -671,7 +668,6 @@ final class LtvPagesPostedIdsIntegrationTest extends TestCase
     public function testMergeLosingItsDestinationDoesNotBlameTheSource(): void
     {
         $page = self::postWhileChanging(
-            'SELECT company_id FROM 202_companies WHERE company_id = ' . self::KEPT_COMPANY . ' FOR UPDATE',
             'DELETE FROM 202_companies WHERE company_id = ' . self::KEPT_COMPANY,
             self::COMPANIES,
             ['action' => 'merge_company', 'company_id' => (string) self::KEPT_COMPANY,
@@ -682,7 +678,6 @@ final class LtvPagesPostedIdsIntegrationTest extends TestCase
         self::assertSame(1, self::rows('202_companies', 'company_id = ' . self::GONE_COMPANY));
 
         $page = self::postWhileChanging(
-            'SELECT customer_id FROM 202_customers WHERE customer_id = ' . self::KEPT_CUSTOMER . ' FOR UPDATE',
             'DELETE FROM 202_customers WHERE customer_id = ' . self::KEPT_CUSTOMER,
             self::CUSTOMER,
             ['action' => 'merge', 'customer_id' => (string) self::KEPT_CUSTOMER,
@@ -741,29 +736,29 @@ final class LtvPagesPostedIdsIntegrationTest extends TestCase
     }
 
     /**
-     * Posts $fields to $page while this test holds the row $lock locks, and
-     * makes $change, to a row the page has not locked, once it waits.
+     * Stage the entire change before the page starts. Its plain reads still see
+     * the committed row. Once the locking read waits, only COMMIT is left, so
+     * the test cannot deadlock by requesting another index lock from the page.
      *
      * @param array<string, mixed> $fields
      */
-    private static function postWhileChanging(string $lock, string $change, string $page, array $fields): string
+    private static function postWhileChanging(string $change, string $page, array $fields): string
     {
         $waiting = static function (): bool {
             $found = self::$db->query('SELECT COUNT(*) FROM information_schema.PROCESSLIST'
-                . " WHERE ID <> CONNECTION_ID() AND INFO LIKE '%FOR UPDATE%'");
+                . " WHERE ID <> CONNECTION_ID() AND DB = DATABASE() AND INFO LIKE '%FOR UPDATE%'");
             self::assertInstanceOf(\mysqli_result::class, $found, (string) self::$db->error);
 
             return (int) $found->fetch_row()[0] > 0;
         };
         self::q('START TRANSACTION');
         try {
-            self::q($lock);
+            self::q($change);
             $run = self::startPage($page, [], $fields + ['token' => 'SESSION']);
             for ($tries = 0; !$waiting() && $tries < 1200; $tries++) {
                 usleep(50000);
             }
             self::assertTrue($waiting(), 'the page never waited for the lock');
-            self::q($change);
             self::q('COMMIT');
         } catch (\Throwable $e) {
             self::q('ROLLBACK');
