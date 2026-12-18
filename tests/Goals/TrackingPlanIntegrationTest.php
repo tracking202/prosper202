@@ -41,6 +41,77 @@ final class TrackingPlanIntegrationTest extends TestCase
         ]];
     }
 
+    public function testNonFinitePlanNumbersFailValidationBeforePreviewOrApply(): void
+    {
+        $this->campaign(7);
+        $api = new TrackingPlanController(self::$db, 1);
+        $body = ['plan' => self::plan()];
+        $body['plan']['journeys'][1]['events'][0]['properties'] = ['size' => 12.5];
+        $draft = $api->run($body, false)['data'];
+        self::assertTrue($draft['passed']);
+        $approval = ['approval' => $draft['approval']];
+        foreach ([false, true] as $apply) {
+            foreach (['sample', 'event'] as $location) {
+                $invalid = $body;
+                $bad = json_decode('{"size":1e999}', true, 4, JSON_THROW_ON_ERROR);
+                if ($location === 'sample') {
+                    $invalid['plan']['steps'][1]['sample'] = $bad;
+                } else {
+                    $invalid['plan']['journeys'][1]['events'][0]['properties'] = $bad;
+                }
+                try {
+                    $api->run($invalid + ($apply ? $approval : []), $apply);
+                    self::fail('accepted an unrepresentable number');
+                } catch (ValidationException $e) {
+                    self::assertStringContainsString('finite', $e->getMessage());
+                    self::assertSame(0, $this->goals->list(1, [], 0, 50)['total']);
+                }
+            }
+        }
+        self::assertTrue($api->run($body + $approval, true)['data']['applied']);
+    }
+
+    public function testPromotingTrackingOnlyHistoryCannotPayAnOldBrowserEventOnReplay(): void
+    {
+        $this->campaign(7);
+        $before = $this->clock = time() - 100;
+        $signup = $this->goal(7, ['name' => 'Signup', 'trigger' => ['event' => 'signup']], false);
+        $quote = $this->goal(7, ['name' => 'Quote', 'trigger' => ['event' => 'quote'],
+            'after' => [$signup], 'value' => ['type' => 'fixed', 'amount' => 35]], false);
+        $this->click(705, 7, $before);
+        $this->ingest(705, [$this->event('web-quote', 'quote', $before + 10)]);
+        self::assertSame([], $this->ledger(705));
+
+        $plans = new TrackingPlanController(self::$db, 1);
+        $body = ['plan' => ['version' => 1, 'campaign_id' => 7, 'steps' => [
+            ['name' => 'Quote', 'trigger' => ['event' => 'quote'], 'conversion' => true,
+                'value' => ['type' => 'fixed', 'amount' => 35]],
+        ]]];
+        $refused = false;
+        try {
+            $draft = $plans->run($body, false)['data'];
+            $plans->run($body + ['approval' => $draft['approval']], true);
+        } catch (ConflictException $e) {
+            self::assertStringContainsString('new goal name', $e->getMessage());
+            $refused = true;
+            $body['plan']['steps'][0]['name'] = 'Saved quote';
+            $fresh = $plans->run($body, false)['data'];
+            $plans->run($body + ['approval' => $fresh['approval']], true);
+        }
+        $now = time() + 10;
+        $events = new EventsController(self::$db, 1, static fn(): int => $now);
+        $late = $events->create(['click_id' => 705, 'events' => [
+            ['event_id' => 'late-signup', 'name' => 'signup', 'occurred_at' => $before + 5],
+        ]]);
+        self::assertTrue($late['data']['replayed']);
+        self::assertSame([], $this->counted(705), 'the old browser quote must remain unpaid');
+        self::assertTrue($refused);
+        self::assertArrayNotHasKey($quote, $this->goals->campaignTerms(7, 1));
+        $events->create(['click_id' => 705, 'events' => [['event_id' => 'saved-quote', 'name' => 'quote']]]);
+        self::assertCount(1, $this->counted(705));
+        self::assertSame('35.00000', $this->clickState(705)['payout']);
+    }
+
     public function testLateDiscountRetainsAnEarlierPaymentOnlyAcrossSeparateRequests(): void
     {
         $this->campaign(7);

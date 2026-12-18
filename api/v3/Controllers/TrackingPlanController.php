@@ -40,6 +40,13 @@ final class TrackingPlanController
             throw new ValidationException('Give version 1, a campaign_id and a list of 1 to 50 named steps.');
         }
         PayloadKeys::refuseUnknown($plan, ['version', 'campaign_id', 'steps', 'journeys'], 'a website plan');
+        // json_decode accepts exponents outside PHP's floating-point range.
+        // Refuse those before compiling definitions or hashing an approval.
+        array_walk_recursive($plan, static function (mixed $value): void {
+            if (is_float($value) && !is_finite($value)) {
+                throw new ValidationException('Use finite numbers in the tracking plan, including samples and test events.');
+            }
+        });
         $approval = $body['approval'] ?? null;
         if ($apply && (!is_string($approval) || !preg_match('/^[a-f0-9]{64}$/D', $approval))) {
             throw new ValidationException('Apply needs the approval from a preview of the same plan.');
@@ -60,7 +67,7 @@ final class TrackingPlanController
                 $capture = RequestSignals::campaignAllows($campaignRow['identity_signals'] ?? '0');
                 $this->assertDistinctNames(array_keys($steps));
                 $current = $this->current($campaign, $steps, $lock);
-                $retained = $this->retained($campaign, $current, $apply);
+                $retained = $this->retained($campaign, $current, $steps, $apply);
                 $draft = $this->compile($steps, $current, $retained);
                 $installs = $this->installPayout(
                     $campaign, (string) $campaignRow['aff_campaign_payout'], $draft['goals'], $lock
@@ -307,9 +314,9 @@ final class TrackingPlanController
      * all untouched goals, including shared goals and their transitive prerequisites.
      * The journey clock is relative, so the active version starts at simulated time zero.
      */
-    private function retained(int $campaign, array $current, bool $apply): array
+    private function retained(int $campaign, array $current, array $steps, bool $apply): array
     {
-        $named = array_fill_keys(array_column($current, 'goal_id'), true);
+        $named = array_column($current, 'name', 'goal_id');
         $specs = $this->repo->specsForCampaign($this->userId, $campaign, false, $apply);
         $terms = $this->repo->campaignTerms($campaign, $this->userId, $apply);
         $now = time();
@@ -317,6 +324,19 @@ final class TrackingPlanController
         foreach ($specs as $spec) {
             $id = $spec->goalId;
             if (isset($named[$id])) {
+                // Payout terms are keyed by goal, not version. A late event
+                // can still unlock a browser outcome from any earlier version.
+                $name = $named[$id];
+                if (!isset($terms[$id]) && ($steps[$name]['conversion'] ?? false)) {
+                    foreach ($spec->versions as $version) {
+                        if (($version['definition']['trigger']['server_only'] ?? false) !== true) {
+                            throw new ConflictException(
+                                $name . ' has a browser-capable version. Use a new goal name for the paid step '
+                                . 'so a late event cannot make an old browser action payable.'
+                            );
+                        }
+                    }
+                }
                 continue;
             }
             $active = $spec->startsAt <= $now && ($spec->endsAt === null || $spec->endsAt > $now);
