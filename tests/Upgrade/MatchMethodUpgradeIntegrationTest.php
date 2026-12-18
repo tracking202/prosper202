@@ -92,6 +92,9 @@ final class MatchMethodUpgradeIntegrationTest extends TestCase
         if (in_array('reversal_requested', array_column(self::columns('202_conversion_logs'), 'COLUMN_NAME'), true)) {
             self::q('ALTER TABLE 202_conversion_logs DROP COLUMN reversal_requested');
         }
+        if (in_array('ingested_at', array_column(self::columns('202_conversion_logs'), 'COLUMN_NAME'), true)) {
+            self::q('ALTER TABLE 202_conversion_logs DROP COLUMN ingested_at');
+        }
         self::q('DELETE FROM 202_version');
         self::row('202_version', ['version' => '1.9.78']);
     }

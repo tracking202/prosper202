@@ -8,6 +8,7 @@ use Prosper202\Bridge\EventBridge;
 use Prosper202\Conversion\Ledger\Amount;
 use Prosper202\Conversion\Ledger\ConsentWithheld;
 use Prosper202\Conversion\Ledger\ExplicitZeroPayout;
+use Prosper202\Conversion\Ledger\IngestionTime;
 use Prosper202\Conversion\Ledger\ConversionSource;
 use Prosper202\Conversion\Ledger\DedupeKey;
 use Prosper202\Conversion\Ledger\ExchangeRateCache;
@@ -789,6 +790,11 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
             $types .= 'i';
             $values[] = 1;
         }
+        if (IngestionTime::columnPresent($this->conn, true)) {
+            $columns[] = IngestionTime::COLUMN;
+            $types .= 'i';
+            $values[] = time();
+        }
         // Last: prepareInsert() drops it while the 1.9.79 upgrade has not added it.
         $columns[] = 'match_method';
         $types .= 's';
@@ -888,6 +894,16 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
                     throw $e;
                 }
                 error_log('Conversion ' . $convId . ' of user ' . $userId . ' was recorded but not queued for its destinations: ' . $e->getMessage());
+            }
+        } elseif ($reverses !== null && $payable) {
+            // A refund goes back as a correction to the destinations that take one and had the sale.
+            try {
+                $this->conn->withSavepoint(fn (): int => (new DestinationQueue($this->conn))->queueCorrections($userId, $convId, (int) $reverses['conv_id'], time()));
+            } catch (Throwable $e) {
+                if (Connection::isRetryableLockError($e) || $this->conn->isRollbackOnly()) {
+                    throw $e;
+                }
+                error_log('Refund ' . $convId . ' of user ' . $userId . ' was recorded but not queued as a correction for its destinations: ' . $e->getMessage());
             }
         }
 
