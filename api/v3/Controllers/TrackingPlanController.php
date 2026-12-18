@@ -14,6 +14,7 @@ use Prosper202\Goals\GoalScope;
 use Prosper202\Goals\InvalidGoalDefinition;
 use Prosper202\Goals\MysqlGoalRepository;
 use Prosper202\Goals\TrackingJourney;
+use Prosper202\Goals\WebEvents;
 
 /** A campaign's web goals, in dependency order. Preview never allocates a real ID. */
 final class TrackingPlanController
@@ -59,9 +60,17 @@ final class TrackingPlanController
                 $installs = $this->installPayout(
                     $campaign, (string) $campaignRow['aff_campaign_payout'], $draft['goals'], $lock
                 );
+                // Adding even a tracked goal switches event-bearing pixels
+                // and postbacks from the legacy conversion path to goals.
+                $chosen = (new WebEvents($this->conn))->campaignChoseGoals($this->userId, $campaign, time());
+                $routing = [
+                    'changes' => !$chosen,
+                    'warning' => $chosen ? null : 'After the first goal, unmatched pixel and postback events '
+                        . 'stop recording plain conversions. Include goals for every event that should still pay.',
+                ];
                 // Match event fingerprints, which distinguish 3 from 3.0.
                 $digest = hash('sha256', json_encode(
-                    [$this->userId, self::canonical($plan), $current, $installs],
+                    [$this->userId, self::canonical($plan), $current, $installs, $routing],
                     JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION
                 ));
                 $this->checkAttachments($campaign, $draft['goals'], $lock);
@@ -86,6 +95,7 @@ final class TrackingPlanController
                 }
                 return [
                     'version' => 1, 'campaign_id' => $campaign, 'applied' => $apply, 'changes' => $draft['changes'],
+                    'legacy_event_routing' => $routing,
                     'unlisted_install_payout' => $installs,
                     'approval' => $apply ? null : $digest, 'steps' => array_values(array_map(
                         static function (array $row): array {

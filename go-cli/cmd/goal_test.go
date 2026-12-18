@@ -336,3 +336,22 @@ func TestGoalPurLinkSubjectCanBeListedAndReevaluated(t *testing.T) {
 		t.Errorf("apply request = %+v", got)
 	}
 }
+
+func TestGoalUpdatePreservesServerOnlyOnTriggerEdits(t *testing.T) {
+	for _, change := range [][]string{{"--event", "paid"}, {"--where", "sku eq B"}, {"--name", "Renewal"}} {
+		t.Run(change[0]+change[1], func(t *testing.T) {
+			_, seen := goalServer(t, 200, `{"data":{"goal_id":5,"definition":{"name":"Sale","trigger":{"event":"buy","server_only":true,"where":[]},"value":{"type":"fixed","amount":5}}}}`)
+			if _, _, err := executeCommand(append([]string{"goal", "update", "5"}, change...)...); err != nil {
+				t.Fatal(err)
+			}
+			if len(*seen) != 2 || (*seen)[1].Method != "PUT" {
+				t.Fatalf("expected one read and update, got %+v", *seen)
+			}
+			def := (*seen)[1].Body["definition"].(map[string]interface{})
+			trigger := def["trigger"].(map[string]interface{})
+			if trigger["server_only"] != true {
+				t.Errorf("removed server_only from %v", trigger)
+			}
+		})
+	}
+}

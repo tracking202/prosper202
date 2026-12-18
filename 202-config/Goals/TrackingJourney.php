@@ -39,6 +39,7 @@ final class TrackingJourney
             if (!GoalEvaluator::triggers($def, $def->serverOnly ? $example->viaEventsApi() : $example)) {
                 throw new InvalidGoalDefinition([$name => 'provide a sample matching the trigger conditions']);
             }
+            GoalEvaluator::checkExample($def, $example, $goal['conversion']);
             $examples[$name] = $def->serverOnly
                 ? ['after_commit' => 'POST /api/v3/events', 'body' => ['click_id' => 123,
                     'events' => [['event_id' => 'saved-' . $id . '-record-42'] + $sample]]]
@@ -197,11 +198,17 @@ final class TrackingJourney
                 }
             }
             if (isset($indices[$id])) {
-                $first = $events[$indices[$id]];
-                $retry = $clocked ? $event->withOccurredAt($first->occurredAt) : $event;
-                $same = $first->fingerprint() === $retry->fingerprint()
-                    && (!isset($batchEvents[$id]) || $batchEvents[$id] === $event->fingerprint());
-                $batchEvents[$id] = $event->fingerprint();
+                // Like GoalEngine::ingest, compare each ID to storage only
+                // once per request. Further copies must match that request's
+                // first literal fingerprint, even on a later retry.
+                if (isset($batchEvents[$id])) {
+                    $same = $batchEvents[$id] === $event->fingerprint();
+                } else {
+                    $first = $events[$indices[$id]];
+                    $retry = $clocked ? $event->withOccurredAt($first->occurredAt) : $event;
+                    $same = $first->fingerprint() === $retry->fingerprint();
+                    $batchEvents[$id] = $event->fingerprint();
+                }
                 $conflict = $conflict || !$same;
                 $log[$i] += $same ? ['status' => 'duplicate', 'reason' => 'same event already received']
                     : ['status' => 'rejected', 'reason' => 'event ID reused with different content'];

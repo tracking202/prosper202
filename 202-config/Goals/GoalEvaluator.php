@@ -444,6 +444,17 @@ final class GoalEvaluator
         return abs($units) <= GoalDefinition::MAX_SUMMAND_UNITS ? $units : null;
     }
 
+    /** Check the operands the live evaluator would use before publishing an example. */
+    public static function checkExample(GoalDefinition $def, GoalEvent $example, bool $conversion): void
+    {
+        if ($def->thresholdKind === 'sum' && self::units($example->property((string) $def->sumProp)) === null) {
+            throw new InvalidGoalDefinition([$def->name => 'supply a numeric sample for ' . $def->sumProp]);
+        }
+        if ($conversion && self::value($def, $example)[0] === null) {
+            throw new InvalidGoalDefinition([$def->name => 'supply a payable sample for ' . $def->valueProp]);
+        }
+    }
+
     /**
      * The goal's own value for an outcome reached by this event.
      *

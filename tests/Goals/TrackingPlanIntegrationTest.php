@@ -445,6 +445,80 @@ final class TrackingPlanIntegrationTest extends TestCase
         $api->run($body, false);
     }
 
+    public function testRetryBatchChecksTheFirstOccurrenceAgainstTheStoreOnlyOnce(): void
+    {
+        $this->campaign(7);
+        $api = new TrackingPlanController(self::$db, 1);
+        $body = ['plan' => self::plan()];
+        $events = &$body['plan']['journeys'][1]['events'];
+        $events[1]['received_at'] = 18;
+        unset($events[2]['occurred_at']);
+        $events[2]['received_at'] = 25;
+        $events[] = $events[2] + ['occurred_at' => 25];
+        $preview = $api->run($body, false)['data'];
+        self::assertTrue($preview['passed']);
+        self::assertSame(['delayed', 'reached', 'duplicate', 'duplicate'],
+            array_column($preview['test_visits'][1]['events'], 'status'));
+        $events[3]['occurred_at'] = 24;
+        self::assertFalse($api->run($body, false)['data']['passed']);
+    }
+
+    public function testSampleForAPropertyValuedConversionMustActuallyPay(): void
+    {
+        $this->campaign(7);
+        $api = new TrackingPlanController(self::$db, 1);
+        $body = ['plan' => ['version' => 1, 'campaign_id' => 7, 'steps' => [[
+            'name' => 'Paid', 'trigger' => ['event' => 'order'], 'conversion' => true,
+            'value' => ['type' => 'from_property', 'prop' => 'order_total'],
+        ]]]];
+        foreach ([[], ['order_total' => -1], ['order_total' => '40']] as $sample) {
+            $body['plan']['steps'][0]['sample'] = $sample;
+            try {
+                $api->run($body, false);
+                self::fail('generated an unpaid conversion example');
+            } catch (ValidationException $e) {
+                self::assertStringContainsString('order_total', $e->getMessage());
+            }
+        }
+        $body['plan']['steps'][0]['sample'] = ['order_total' => 42.5];
+        $draft = $api->run($body, false)['data'];
+        $saved = $api->run($body + ['approval' => $draft['approval']], true)['data'];
+        $now = time() + 10;
+        $this->click(776, 7, $now);
+        $example = $saved['integration']['Paid']['body'];
+        $example['click_id'] = 776;
+        $events = new EventsController(self::$db, 1, static fn(): int => $now + 1);
+        self::assertTrue($events->create($example)['data']['outcomes'][0]['payable']);
+        self::assertSame('42.50000', $this->clickState(776)['payout']);
+    }
+
+    public function testFirstTrackingOnlyStepDisclosesLegacyConversionCutover(): void
+    {
+        $this->campaign(7);
+        $api = new TrackingPlanController(self::$db, 1);
+        $web = new \Prosper202\Goals\WebEvents($this->conn);
+        $body = ['plan' => ['version' => 1, 'campaign_id' => 7, 'steps' => [[
+            'name' => 'Pricing', 'trigger' => ['event' => 'pricing'],
+        ]]]];
+        $query = ['event' => 'purchase'];
+        self::assertFalse($web->campaignEvaluatesEvent(1, 7, time(), $query));
+        $draft = $api->run($body, false)['data'];
+        self::assertTrue($draft['legacy_event_routing']['changes']);
+        self::assertStringContainsString('postback', $draft['legacy_event_routing']['warning']);
+        $other = $this->goal(7, ['name' => 'Unpaid', 'trigger' => ['event' => 'view']], false);
+        try {
+            $api->run($body + ['approval' => $draft['approval']], true);
+            self::fail('accepted stale routing');
+        } catch (ConflictException) {
+            self::assertGreaterThan(0, $other);
+        }
+        $fresh = $api->run($body, false)['data'];
+        self::assertFalse($fresh['legacy_event_routing']['changes']);
+        $api->run($body + ['approval' => $fresh['approval']], true);
+        self::assertTrue($web->campaignEvaluatesEvent(1, 7, time() + 10, $query));
+        self::assertTrue($web->campaignEvaluatesEvent(1, 7, time() + 10, ['event' => 'pricing']));
+    }
+
     public function testNoApplyOnFailedAssertionsOrInvalidDependencies(): void
     {
         $this->campaign(7);
