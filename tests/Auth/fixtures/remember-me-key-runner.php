@@ -115,7 +115,7 @@ if (in_array($scenario, ['cookie_check', 'cookie_no_account', 'cookie_no_key', '
     $_SESSION = [];
     $_COOKIE['remember_me'] = $scenario === 'cookie'
         ? (string) getenv('P202_RMK_COOKIE')
-        : $userId . '-somekey-somehash';
+        : $userId . '-' . str_repeat('k', 48) . '-' . str_repeat('0', 64);
     try {
         $answer = AUTH::remember_me_on_logged_out();
         echo 'ANSWERED ', var_export($answer, true), "\n";
