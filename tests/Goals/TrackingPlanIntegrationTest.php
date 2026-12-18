@@ -560,6 +560,67 @@ final class TrackingPlanIntegrationTest extends TestCase
         self::assertTrue($web->campaignEvaluatesEvent(1, 7, time() + 10, ['event' => 'pricing']));
     }
 
+    public function testCampaignCaptureSettingControlsBrowserDeliveryAndBindsApproval(): void
+    {
+        $this->campaign(7);
+        $api = new TrackingPlanController(self::$db, 1);
+        $body = ['plan' => self::plan()];
+        $body['plan']['journeys'] = [$body['plan']['journeys'][1]];
+        $active = $api->run($body, false)['data'];
+        self::assertTrue($active['passed']);
+        self::assertArrayHasKey('browser', $active['integration']['Visit']);
+        self::fixture('UPDATE 202_aff_campaigns SET identity_signals=0 WHERE aff_campaign_id=7');
+        $off = $api->run($body, false)['data'];
+        self::assertFalse($off['passed']);
+        self::assertNotSame($active['approval'], $off['approval']);
+        self::assertFalse($off['browser_delivery']['identity_signals']);
+        self::assertSame(0, $off['test_visits'][0]['conversions']);
+        self::assertSame('ignored', $off['test_visits'][0]['events'][0]['status']);
+        self::assertArrayNotHasKey('browser', $off['integration']['Visit']);
+        self::assertSame('tour', $off['integration']['Visit']['body']['events'][0]['name']);
+        foreach ([$active, $off] as $draft) {
+            try {
+                $api->run($body + ['approval' => $draft['approval']], true);
+                self::fail('published a campaign with an undeliverable browser prerequisite');
+            } catch (ConflictException) {
+                self::assertSame(0, $this->goals->list(1, [], 0, 50)['total']);
+            }
+        }
+        $body['plan']['journeys'][0]['events'][0] += ['source' => 'server', 'saved' => true];
+        $server = $api->run($body, false)['data'];
+        self::assertTrue($server['passed']);
+        $saved = $api->run($body + ['approval' => $server['approval']], true)['data'];
+        self::assertSame(1, $saved['test_visits'][0]['conversions']);
+        self::assertSame(0, (int) self::$db->query('SELECT identity_signals FROM 202_aff_campaigns WHERE aff_campaign_id=7')->fetch_row()[0]);
+    }
+
+    public function testDelayedBrowserPrerequisiteUsesReceiptClockAndRetriesKeepTheFirstReceipt(): void
+    {
+        $this->campaign(7);
+        $api = new TrackingPlanController(self::$db, 1);
+        $body = ['plan' => self::plan()];
+        $events = &$body['plan']['journeys'][1]['events'];
+        $events[0]['received_at'] = 40;
+        $preview = $api->run($body, false)['data'];
+        self::assertFalse($preview['passed']);
+        self::assertSame(0, $preview['test_visits'][1]['conversions']);
+        self::assertSame(40, $preview['test_visits'][1]['events'][0]['occurred_at']);
+        self::assertSame(30, $preview['test_visits'][1]['events'][0]['delayed_seconds']);
+        try {
+            $api->run($body + ['approval' => $preview['approval']], true);
+            self::fail('accepted a prerequisite that arrived too late');
+        } catch (ConflictException) {
+            self::assertSame(0, $this->goals->list(1, [], 0, 50)['total']);
+        }
+        $events[0]['received_at'] = 15;
+        $events[] = ['occurred_at' => 35, 'received_at' => 40] + $events[0];
+        $preview = $api->run($body, false)['data'];
+        self::assertTrue($preview['passed']);
+        self::assertSame('duplicate', $preview['test_visits'][1]['events'][3]['status']);
+        $saved = $api->run($body + ['approval' => $preview['approval']], true)['data'];
+        self::assertSame(1, $saved['test_visits'][1]['conversions']);
+    }
+
     public function testBrowserExampleAndRetriesUseTheValuesSentByJavaScript(): void
     {
         $this->campaign(7);

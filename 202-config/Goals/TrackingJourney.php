@@ -7,7 +7,7 @@ namespace Prosper202\Goals;
 /** Offline visits. Deliberately has no repository, click allocator or delivery transport. */
 final class TrackingJourney
 {
-    public static function evaluate(array $goals, mixed $journeys, array $retained = []): array
+    public static function evaluate(array $goals, mixed $journeys, array $retained = [], bool $capture = true): array
     {
         if (!is_array($journeys) || !array_is_list($journeys) || count($journeys) > 12) {
             throw new InvalidGoalDefinition(['journeys' => 'use a list of up to 12 test visits']);
@@ -25,27 +25,28 @@ final class TrackingJourney
             $specs[] = new GoalSpec($id, [[
                 'version' => $goal['version'], 'effective_at' => 0, 'definition' => $def->toArray(),
             ]]);
+            $viaServer = $def->serverOnly || !$capture;
             $sample = ['name' => $def->triggerEvent, 'properties' => $goal['sample']];
             if ($goal['sample_revenue'] !== null) {
-                $sample['revenue'] = $def->serverOnly
+                $sample['revenue'] = $viaServer
                     ? $goal['sample_revenue']
                     : self::browserRevenue($goal['sample_revenue']);
-            } elseif ($def->serverOnly && $def->valueProp === GoalDefinition::REVENUE_PROP) {
+            } elseif ($viaServer && $def->valueProp === GoalDefinition::REVENUE_PROP) {
                 $sample['revenue'] = 1;
             }
             $exampleInput = $sample + ['event_id' => 'js-' . str_repeat('0', 32), 'occurred_at' => 1, 'received_at' => 1];
             $example = GoalEvent::fromArray($exampleInput, $name);
-            if (!$def->serverOnly) {
+            if (!$viaServer) {
                 $properties = self::browserProperties($example);
                 self::checkBrowserSize($example, $properties);
                 $exampleInput['properties'] = json_decode($properties, true, 4, JSON_THROW_ON_ERROR);
                 $example = GoalEvent::fromArray($exampleInput, $name);
             }
-            if (!GoalEvaluator::triggers($def, $def->serverOnly ? $example->viaEventsApi() : $example)) {
+            if (!GoalEvaluator::triggers($def, $viaServer ? $example->viaEventsApi() : $example)) {
                 throw new InvalidGoalDefinition([$name => 'provide a sample matching the trigger conditions']);
             }
             GoalEvaluator::checkExample($def, $example, $goal['conversion']);
-            $examples[$name] = $def->serverOnly
+            $examples[$name] = $viaServer
                 ? ['after_commit' => 'POST /api/v3/events', 'body' => ['click_id' => 123,
                     'events' => [['event_id' => 'saved-' . $id . '-record-42'] + $sample]]]
                 : ['browser' => 'if (consent && !admin && !preview) p202.track('
@@ -76,13 +77,21 @@ final class TrackingJourney
                 throw new InvalidGoalDefinition(['journeys' => 'use distinct visit_id values and up to 100 events per visit']);
             }
             $seen[$journey['visit_id']] = true;
-            $trace = self::trace($journey, $specs, $byId);
+            $trace = self::trace($journey, $specs, $byId, $capture);
             $passed = $passed && $trace['passed'];
             $traces[] = $trace;
         }
         return [
             'passed' => $passed, 'test_visits' => $traces, 'integration' => $examples,
-            'timing_warning' => $hasBrowser && $dependent
+            'browser_delivery' => [
+                'identity_signals' => $capture,
+                'requirements' => $capture
+                    ? 'Use a tracked landing page and a consenting visitor linked to a recent campaign click. '
+                        . 'Check the page and tracker setup before launch. This simulation cannot verify a live visitor.'
+                    : 'Campaign identity capture is off. Browser events cannot reach this campaign. '
+                        . 'Use saved server events with the authenticated Events API and a permitted click ID.',
+            ],
+            'timing_warning' => $capture && $hasBrowser && $dependent
                 ? 'Browser prerequisite order is unverified for actions in the same second. The preview spaces untimed '
                     . 'browser actions apart. Live ties sort by event ID, which the browser generates randomly. '
                     . 'Test equal timestamps and reversed IDs, or send explicit ordered times from the server.'
@@ -185,7 +194,7 @@ final class TrackingJourney
         return $nextTime;
     }
 
-    private static function trace(array $visit, array $specs, array $byId): array
+    private static function trace(array $visit, array $specs, array $byId, bool $capture): array
     {
         $subject = new GoalSubject(GoalSubject::CLICK, 1, $visit['click_at'] ?? 1, null);
         $events = $log = $indices = [];
@@ -215,6 +224,10 @@ final class TrackingJourney
                 || ($server && $saved !== true) || (!$server && $saved !== false)
                 || array_key_exists('revenue_trusted', $raw)) {
                 $log[$i] += ['status' => 'rejected', 'reason' => 'require a committed server record'];
+                continue;
+            }
+            if (!$server && !$capture) {
+                $log[$i] += ['status' => 'ignored', 'reason' => 'campaign identity capture is off'];
                 continue;
             }
             if (array_key_exists('received_at', $raw) && !is_int($raw['received_at'])) {
@@ -249,7 +262,10 @@ final class TrackingJourney
                     $properties = self::browserProperties($event);
                     self::checkBrowserSize($event, $properties);
                     $raw['properties'] = json_decode($properties, true, 4, JSON_THROW_ON_ERROR);
-                    $event = GoalEvent::fromArray($raw);
+                    // The page beacon has no client timestamp field. Preserve
+                    // simulated transit delay only for the trace. Like event.php,
+                    // use receipt time for ordering and the stored time on retries.
+                    $event = GoalEvent::fromArray($raw)->withOccurredAt($event->receivedAt)->clockedByServer();
                 }
             } catch (InvalidGoalDefinition $e) {
                 // Like EventsController, reject the entire submitted server batch.
@@ -276,7 +292,7 @@ final class TrackingJourney
                     $same = $batchEvents[$id] === $event->fingerprint();
                 } else {
                     $first = $events[$indices[$id]];
-                    $retry = $clocked ? $event->withOccurredAt($first->occurredAt) : $event;
+                    $retry = $event->clockedByServer ? $event->withOccurredAt($first->occurredAt) : $event;
                     $same = $first->fingerprint() === $retry->fingerprint();
                     $batchEvents[$id] = $event->fingerprint();
                 }
@@ -300,8 +316,8 @@ final class TrackingJourney
                 }
             }
             $log[$i] += ['status' => 'ignored', 'reason' => $reason];
-            if ($event->receivedAt > $event->occurredAt) {
-                $log[$i]['delayed_seconds'] = $event->receivedAt - $event->occurredAt;
+            if ($event->receivedAt > $raw['occurred_at']) {
+                $log[$i]['delayed_seconds'] = $event->receivedAt - $raw['occurred_at'];
             }
         }
         // A changed retry would roll back the intake batch. No outcome
@@ -328,7 +344,9 @@ final class TrackingJourney
             $term = $goal['term'] ?? ($goal['conversion'] ? ['payout' => null] : null);
             [$payable] = GoalEngine::payability($outcome, $term, $events[$i]);
             $log[$i]['status'] = isset($log[$i]['delayed_seconds']) ? 'delayed' : 'reached';
-            $log[$i]['reason'] = isset($log[$i]['delayed_seconds']) ? 'arrived late, evaluated in event time' : 'goal reached';
+            $log[$i]['reason'] = isset($log[$i]['delayed_seconds'])
+                ? ($events[$i]->viaApi ? 'arrived late, evaluated in event time' : 'browser action evaluated at receipt')
+                : 'goal reached';
             $log[$i]['outcomes'][] = [
                 'step' => $goal['name'], 'goal_id' => $goal['goal_id'], 'version' => $outcome->version,
                 'n' => $outcome->n, 'conversion' => $payable ? 'test-' . $visit['visit_id'] . '-' . (++$paid) : null,
