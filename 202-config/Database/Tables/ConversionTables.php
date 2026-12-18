@@ -82,6 +82,7 @@ final class ConversionTables
             self::legacyGoogleFeedFetches(),
             self::postbackAuth(),
             self::destinations(),
+            self::googleAdsGeoReceipts(),
             self::destinationDeliveries(),
             self::adConnections(),
             self::inboundLog(),
@@ -512,6 +513,32 @@ final class ConversionTables
                 PRIMARY KEY (`destination_id`),
                 KEY `user_enabled` (`user_id`,`enabled`,`deleted_at`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='Ad platforms conversions are sent to'"
+        );
+    }
+
+    /** Durable geographic recommendation attempts, independent of a destination alias. */
+    public static function googleAdsGeoReceipts(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::GOOGLE_ADS_GEO_RECEIPTS,
+            "CREATE TABLE IF NOT EXISTS `" . TableRegistry::GOOGLE_ADS_GEO_RECEIPTS . "` (
+                `user_id` mediumint(8) unsigned NOT NULL,
+                `ads_account_id` char(10) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                `campaign_id` varchar(19) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                `geo_id` varchar(19) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                `evidence` char(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                `report_evidence` char(64) NOT NULL,
+                `status` enum('pending','applied','retryable') NOT NULL,
+                `start_modifier` double DEFAULT NULL,
+                `target_modifier` double DEFAULT NULL,
+                `expected_criterion` varchar(96) DEFAULT NULL,
+                `location_signature` char(64) DEFAULT NULL,
+                `attempted_at` int(10) unsigned NOT NULL,
+                `resolved_at` int(10) unsigned DEFAULT NULL,
+                PRIMARY KEY (`user_id`,`ads_account_id`,`campaign_id`,`evidence`,`geo_id`),
+                KEY `campaign_status` (`user_id`,`ads_account_id`,`campaign_id`,`status`),
+                KEY `campaign_report` (`user_id`,`ads_account_id`,`campaign_id`,`report_evidence`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=ascii COLLATE=ascii_bin"
         );
     }
 
