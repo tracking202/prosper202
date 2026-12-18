@@ -221,6 +221,84 @@ final class TrackingPlanIntegrationTest extends TestCase
         self::assertSame(4, $example['properties']['amount']);
     }
 
+    public function testAnIndirectlySharedPrerequisiteIsProtectedOnApply(): void
+    {
+        $this->campaign(7);
+        $this->campaign(8);
+        $api = new TrackingPlanController(self::$db, 1);
+        $visit = $this->goal(7, ['name' => 'Visit', 'trigger' => ['event' => 'visit']]);
+        $view = $this->goal(7, ['name' => 'View', 'trigger' => ['event' => 'view'], 'after' => [$visit]]);
+        $lead = $this->goal(7, ['name' => 'Shared', 'trigger' => ['event' => 'lead'], 'after' => [$view]]);
+        $body = ['plan' => self::plan()];
+        $preview = $api->run($body, false)['data'];
+        $this->goals->attach(1, 8, $lead, null, false, time(), false);
+        try {
+            $api->run($body + ['approval' => $preview['approval']], true);
+            self::fail('changed a prerequisite of a shared goal');
+        } catch (ConflictException $e) {
+            self::assertStringContainsString('another campaign', $e->getMessage());
+            self::assertSame(3, $this->goals->list(1, [], 0, 50)['total']);
+        }
+        $body['plan']['steps'][1]['name'] = 'Unrelated';
+        $body['plan']['steps'][0]['after'] = ['Unrelated'];
+        $preview = $api->run($body, false)['data'];
+        self::assertTrue($api->run($body + ['approval' => $preview['approval']], true)['data']['applied']);
+    }
+
+    public function testServerBatchUsesOneClockAndRefusesExplicitNullTime(): void
+    {
+        $this->campaign(7);
+        $api = new TrackingPlanController(self::$db, 1);
+        $body = ['plan' => self::plan()];
+        $body['plan']['journeys'] = [['visit_id' => 'inquiry', 'expect' => 1, 'events' => [
+            ['event_id' => 'z-tour', 'name' => 'tour', 'source' => 'server', 'saved' => true],
+            ['event_id' => 'b-save', 'name' => 'inquiry', 'source' => 'server', 'saved' => true],
+        ]]];
+        $events = &$body['plan']['journeys'][0]['events'];
+        $preview = $api->run($body, false)['data'];
+        self::assertFalse($preview['passed']);
+        self::assertSame(0, $preview['test_visits'][0]['conversions']);
+        $events[0]['event_id'] = 'a-tour';
+        self::assertTrue($api->run($body, false)['data']['passed']);
+        $events[1]['occurred_at'] = null;
+        $this->expectException(ValidationException::class);
+        $api->run($body, false);
+    }
+
+    public function testMalformedSiblingCannotLeaveAPassingServerBatch(): void
+    {
+        $this->campaign(7);
+        $api = new TrackingPlanController(self::$db, 1);
+        $body = ['plan' => self::plan()];
+        $visit = &$body['plan']['journeys'][1];
+        unset($visit['events'][2]['occurred_at']);
+        self::assertFalse($api->run($body, false)['data']['passed']);
+        $visit['events'][2]['event_id'] = 'different';
+        $visit['events'][2]['properties'] = ['invalid' => ['nested']];
+        $this->expectException(ValidationException::class);
+        $api->run($body, false);
+    }
+
+    public function testRevenueSampleProducesAUsableServerExample(): void
+    {
+        $this->campaign(7);
+        $api = new TrackingPlanController(self::$db, 1);
+        $body = ['plan' => ['version' => 1, 'campaign_id' => 7, 'steps' => [[
+            'name' => 'Reservation', 'conversion' => true, 'sample_revenue' => 25,
+            'value' => ['type' => 'from_property'],
+            'trigger' => ['event' => 'reserved', 'where' => [['prop' => '$revenue', 'op' => 'gte', 'value' => 20]]],
+        ]]]];
+        $draft = $api->run($body, false)['data'];
+        $saved = $api->run($body + ['approval' => $draft['approval']], true)['data'];
+        $example = $saved['integration']['Reservation']['body'];
+        self::assertSame(25, $example['events'][0]['revenue']);
+        $now = time() + 10;
+        $this->click(766, 7, $now);
+        $example['click_id'] = 766;
+        $events = new EventsController(self::$db, 1, static fn(): int => $now + 1);
+        self::assertCount(1, $events->create($example)['data']['outcomes']);
+    }
+
     public function testNoApplyOnFailedAssertionsOrInvalidDependencies(): void
     {
         $this->campaign(7);

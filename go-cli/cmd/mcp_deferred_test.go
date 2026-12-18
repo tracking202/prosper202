@@ -122,8 +122,8 @@ func TestMCPDeferredToolsStayInBudget(t *testing.T) {
 	// The merged catalogue with maxx_experiment_results uses 120,914.
 	// Offer pools and Maxx experiment results bring the deferred list to 123,669 bytes.
 	// Raised to 125,550 when 1.9.81 merged into offer pools, bringing it to 125,456.
-	// Goal planning and Offer Pools together measure 127,091 bytes.
-	const budget = 127100
+	// Goal planning and Offer Pools together measure 127,285 bytes.
+	const budget = 127300
 	if len(body) > budget {
 		t.Fatalf("the deferred tools are %d characters, over their %d budget", len(body), budget)
 	}

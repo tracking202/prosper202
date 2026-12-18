@@ -84,7 +84,7 @@ final class TrackingPlanController
                     'version' => 1, 'campaign_id' => $campaign, 'applied' => $apply, 'changes' => $draft['changes'],
                     'approval' => $apply ? null : $digest, 'steps' => array_values(array_map(
                         static function (array $row): array {
-                            unset($row['definition'], $row['sample'], $row['evaluation_id']);
+                            unset($row['definition'], $row['sample'], $row['sample_revenue'], $row['evaluation_id']);
                             return $row;
                         },
                         $draft['goals']
@@ -116,7 +116,7 @@ final class TrackingPlanController
     {
         $pending = $ordered = [];
         foreach ($steps as $step) {
-            if (!is_array($step) || in_array(null, array_intersect_key($step, array_flip(['conversion', 'after', 'sample'])), true)
+            if (!is_array($step) || in_array(null, array_intersect_key($step, array_flip(['conversion', 'after', 'sample', 'sample_revenue'])), true)
                 || !is_string($step['name'] ?? null) || !is_array($step['trigger'] ?? null)
                 || !isset($step['trigger']['event']) || !is_bool($step['conversion'] ?? false)
                 || !is_array($step['after'] ?? []) || !array_is_list($step['after'] ?? [])) {
@@ -187,19 +187,52 @@ final class TrackingPlanController
      */
     private function checkAttachments(int $campaign, array $goals, string $lock): void
     {
+        $edits = [];
         foreach ($goals as $goal) {
-            if ($goal['action'] !== 'update') {
-                continue;
+            if ($goal['action'] === 'update') {
+                $edits[$goal['goal_id']] = $goal['name'];
             }
+        }
+        if ($edits === []) {
+            return;
+        }
+
+        // Prerequisites have the same owner. Start at every attached goal
+        // owned by this campaign, including tracking-only attachments.
+        $stmt = $this->conn->prepareWrite(
+            "SELECT g.goal_id FROM 202_goals g
+             JOIN 202_campaign_goals t ON t.user_id = g.user_id AND t.goal_id = g.goal_id
+             WHERE g.user_id = ? AND g.scope = 'campaign' AND g.scope_id = ? AND t.campaign_id <> ?" . $lock
+        );
+        $this->conn->bind($stmt, 'iii', [$this->userId, $campaign, $campaign]);
+        $pending = array_column($this->conn->fetchAll($stmt), 'goal_id');
+        $seen = [];
+        while ($pending !== []) {
+            $ids = array_values(array_unique(array_diff($pending, array_keys($seen))));
+            if ($ids === []) {
+                break;
+            }
+            foreach ($ids as $id) {
+                if (isset($edits[$id])) {
+                    throw new ConflictException(
+                        $edits[$id] . ' is used by another campaign. Use a new goal name for this plan.'
+                    );
+                }
+                $seen[$id] = true;
+            }
+            // Follow all versions like specsWithPrerequisites(), with current
+            // locking reads on apply, even if an earlier preview saw no link.
+            $pending = [];
+            $marks = implode(',', array_fill(0, count($ids), '?'));
             $stmt = $this->conn->prepareWrite(
-                'SELECT campaign_id FROM 202_campaign_goals
-                 WHERE user_id = ? AND goal_id = ? AND campaign_id <> ? LIMIT 1' . $lock
+                "SELECT v.definition FROM 202_goals g JOIN 202_goal_versions v ON v.goal_id = g.goal_id
+                 WHERE g.user_id = ? AND g.goal_id IN ($marks)" . $lock
             );
-            $this->conn->bind($stmt, 'iii', [$this->userId, $goal['goal_id'], $campaign]);
-            if ($this->conn->fetchOne($stmt) !== null) {
-                throw new ConflictException(
-                    $goal['name'] . ' is shared with another campaign. Use a new goal name for this plan.'
-                );
+            $this->conn->bind($stmt, 'i' . str_repeat('i', count($ids)), [$this->userId, ...$ids]);
+            foreach ($this->conn->fetchAll($stmt) as $row) {
+                foreach (MysqlGoalRepository::afterOf($row['definition']) as $parent) {
+                    $pending[$parent] = $parent;
+                }
             }
         }
     }
@@ -207,7 +240,7 @@ final class TrackingPlanController
     private static function definition(array $step, array $ids): GoalDefinition
     {
         $conversion = $step['conversion'] ?? false;
-        unset($step['conversion'], $step['sample']);
+        unset($step['conversion'], $step['sample'], $step['sample_revenue']);
         $step['after'] = array_map(static fn(string $name): int => $ids[$name], $step['after'] ?? []);
         if ($conversion) {
             $step['trigger']['server_only'] = true;
@@ -240,7 +273,8 @@ final class TrackingPlanController
             $goals[$name] = [
                 'name' => $name, 'goal_id' => $id, 'action' => $action, 'version' => $version + (int) $changed,
                 'conversion' => $conversion, 'after' => $step['after'] ?? [], 'definition' => $def,
-                'sample' => $step['sample'] ?? [], 'evaluation_id' => $ids[$name],
+                'sample' => $step['sample'] ?? [], 'sample_revenue' => $step['sample_revenue'] ?? null,
+                'evaluation_id' => $ids[$name],
                 'changes_terms' => $terms, 'previous' => $action === 'update' ? [
                     'definition' => json_decode($row['definition'], true, 512, JSON_THROW_ON_ERROR),
                     'conversion' => (bool) $row['payable'], 'payout' => $row['payout'], 'notify' => (bool) $row['notify_traffic_source'],

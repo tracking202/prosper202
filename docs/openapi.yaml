@@ -31918,6 +31918,7 @@ components:
               after: {type: array, items: {type: string}}
               conversion: {type: boolean}
               sample: {type: object}
+              sample_revenue: {type: number, minimum: -999999.99999, maximum: 999999.99999, description: Top-level revenue for the server event example.}
         journeys:
           type: array
           maxItems: 12

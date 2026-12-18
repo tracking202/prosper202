@@ -295,8 +295,11 @@ p202 goal reevaluate 12 --apply
 ## Website tracking plans
 
 A website plan describes one campaign. Keep the JSON in version control. Use the exact names of existing goals to update them.
-If a goal is attached to another campaign, choose a new name before changing it. Preview and apply both check for shared goals.
-Supply a `sample` with properties that satisfy the trigger. Repeating an event ID with different content fails the entire test visit and prevents apply, even if you expect zero conversions. Keep JSON number types unchanged between preview and apply. Steps can appear in any order. Omitted goals are left alone. A renamed step creates another goal.
+If a goal or a goal that depends on it is attached to another campaign, choose a new name before changing it. Preview and apply both check for shared goals.
+Supply a `sample` with properties that satisfy the trigger. Use `sample_revenue` on a server step for top-level event revenue, for example `"sample_revenue":25` for a `$revenue >= 20` condition.
+Within one visit, server events without explicit times share a timestamp and ties follow event ID order. Set `occurred_at` to Unix seconds to order events or omit it. A null time is invalid.
+Hosted MCP accepts up to 5,000 JSON values per document. Use `p202 goal plan preview --file plan.json --json` and the corresponding apply command for larger plans.
+Repeating an event ID with different content fails the entire test visit and prevents apply, even if you expect zero conversions. Keep JSON number types unchanged between preview and apply. Steps can appear in any order. Omitted goals are left alone. A renamed step creates another goal.
 
 ```json
 {

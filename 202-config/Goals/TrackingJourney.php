@@ -22,7 +22,12 @@ final class TrackingJourney
                 'version' => $goal['version'], 'effective_at' => 0, 'definition' => $def->toArray(),
             ]]);
             $sample = ['name' => $def->triggerEvent, 'properties' => $goal['sample']];
-            if ($def->serverOnly && $def->valueProp === GoalDefinition::REVENUE_PROP) {
+            if ($goal['sample_revenue'] !== null) {
+                if (!$def->serverOnly) {
+                    throw new InvalidGoalDefinition([$name => 'sample_revenue requires a server event']);
+                }
+                $sample['revenue'] = $goal['sample_revenue'];
+            } elseif ($def->serverOnly && $def->valueProp === GoalDefinition::REVENUE_PROP) {
                 $sample['revenue'] = 1;
             }
             $example = GoalEvent::fromArray(
@@ -73,6 +78,9 @@ final class TrackingJourney
             }
             $server = ($raw['source'] ?? 'browser') === 'server';
             $saved = $raw['saved'] ?? false;
+            if ($server && $saved === true && array_key_exists('revenue_trusted', $raw)) {
+                throw new InvalidGoalDefinition(['revenue_trusted' => 'the events API sets this field']);
+            }
             if (!in_array($raw['source'] ?? 'browser', ['browser', 'server'], true)
                 || ($server && $saved !== true) || (!$server && $saved !== false)
                 || array_key_exists('revenue_trusted', $raw)) {
@@ -81,21 +89,35 @@ final class TrackingJourney
             }
             unset($raw['source'], $raw['saved'], $raw['consent'], $raw['admin'], $raw['preview']);
             $clocked = !array_key_exists('occurred_at', $raw);
-            $raw['occurred_at'] ??= ($visit['click_at'] ?? 1) + $i;
+            if (!$clocked && !is_int($raw['occurred_at'])) {
+                throw new InvalidGoalDefinition(['occurred_at' => 'omit the time or use Unix seconds']);
+            }
+            // EventsController timestamps a server batch once. The evaluator
+            // breaks ties by event ID, regardless of the order in the request.
+            $raw['occurred_at'] ??= $server
+                ? ($raw['received_at'] ?? $visit['click_at'] ?? 1)
+                : ($visit['click_at'] ?? 1) + $i;
             $raw['received_at'] ??= $raw['occurred_at'];
             $raw['revenue_trusted'] = $server;
             try {
                 $event = GoalEvent::fromArray($raw);
             } catch (InvalidGoalDefinition $e) {
+                // Like EventsController, reject the entire submitted server batch.
+                if ($server) {
+                    throw $e;
+                }
                 $log[$i] += ['status' => 'rejected', 'reason' => $e->getMessage()];
                 continue;
             }
             if ($server) {
                 $event = $event->viaEventsApi();
+                if ($clocked) {
+                    $event = $event->clockedByServer();
+                }
             }
             if (isset($indices[$id])) {
                 $first = $indices[$id];
-                $retry = $clocked ? $event->withOccurredAt($events[$first]->occurredAt) : $event;
+                $retry = $clocked && !$server ? $event->withOccurredAt($events[$first]->occurredAt) : $event;
                 $same = $events[$first]->fingerprint() === $retry->fingerprint();
                 $conflict = $conflict || !$same;
                 $log[$i] += $same ? ['status' => 'duplicate', 'reason' => 'same event already received']

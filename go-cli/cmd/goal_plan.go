@@ -8,7 +8,7 @@ import (
 )
 
 func trackingPlanSchema() mcpProperty {
-	return mcpProperty{Type: "object", Description: "Version 1 object with version, campaign_id, steps (name, trigger.event, after by name, optional sample and conversion), and optional journeys (visit_id, events, expect). Use source server and saved true after commit."}
+	return mcpProperty{Type: "object", Description: "Version 1 object with version, campaign_id, steps (name, trigger.event, after by name, optional sample, sample_revenue and conversion), and optional journeys (visit_id, events, expect). Use source server and saved true after commit. Hosted limit 5,000 JSON values. For larger plans use p202 goal plan with a file."}
 }
 
 func runGoalPlan(cmd *cobra.Command, args []string) error {
