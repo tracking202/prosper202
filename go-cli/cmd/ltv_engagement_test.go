@@ -88,6 +88,42 @@ func TestLtvEngagementJSONWithNoOffer(t *testing.T) {
 	}
 }
 
+// A next-offer answer without the data key is not "no offer": it was not read.
+func TestLtvEngagementNextOfferWithoutDataIsPartial(t *testing.T) {
+	for _, body := range []string{`{"rows":[]}`, `{}`, `null`} {
+		for _, mode := range []string{"--json", "--ndjson"} {
+			srv := ltvEngagementServer(t, 200, body)
+			stdout, stderr, code := runAsMain("ltv", "engagement", "42", mode)
+			if code != ExitPartialFailure {
+				t.Fatalf("%s %s: exit %d, want %d\nstdout: %s\nstderr: %s", body, mode, code, ExitPartialFailure, stdout, stderr)
+			}
+			data := oneJSONDocument(t, stdout)
+			if mode == "--json" {
+				data, _ = data["data"].(map[string]interface{})
+			}
+			engagement, _ := data["engagement"].(map[string]interface{})
+			if _, ok := engagement["browsing"].([]interface{}); !ok {
+				t.Fatalf("%s %s: the engagement that was read is not printed:\n%s", body, mode, stdout)
+			}
+			if offer, present := data["next_offer"]; !present || offer != nil {
+				t.Fatalf("%s %s: next_offer = %v (present %v), want null", body, mode, offer, present)
+			}
+			offerErr, _ := data["next_offer_error"].(map[string]interface{})
+			message, _ := offerErr["message"].(string)
+			if !strings.Contains(message, "GET /ltv/customers/42/next-offer") {
+				t.Fatalf("%s %s: next_offer_error = %v, want it to name the next-offer request", body, mode, data["next_offer_error"])
+			}
+			envelope, _ := oneJSONDocument(t, stderr)["error"].(map[string]interface{})
+			if envelope["category"] != "partial_failure" {
+				t.Fatalf("%s %s: stderr envelope = %v", body, mode, envelope)
+			}
+			if len(srv.seen()) != 2 {
+				t.Fatalf("%s %s: requests %+v", body, mode, srv.seen())
+			}
+		}
+	}
+}
+
 func TestLtvEngagementNextOfferFailureIsPartial(t *testing.T) {
 	cases := []struct {
 		status   int

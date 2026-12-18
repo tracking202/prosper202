@@ -453,13 +453,14 @@ var ltvEngagementCmd = &cobra.Command{
 		var offer struct {
 			Data json.RawMessage `json:"data"`
 		}
-		if offerErr == nil && json.Unmarshal(nextOffer, &offer) != nil {
+		// {"data": null} is "no offer"; a body without the key was not read.
+		if offerErr == nil && (json.Unmarshal(nextOffer, &offer) != nil || offer.Data == nil) {
 			offerErr = emptyAnswerError()
 		}
 		data := map[string]interface{}{"engagement": answer["data"], "next_offer": nil, "next_offer_error": nil}
 		if offerErr != nil {
 			data["next_offer_error"] = ltvNextOfferErrorFields(offerErr)
-		} else if offer.Data != nil {
+		} else {
 			data["next_offer"] = offer.Data
 		}
 		// The engagement answer's other keys (window_days) stay beside data.
