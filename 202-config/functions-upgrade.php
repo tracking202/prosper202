@@ -6032,9 +6032,6 @@ class UPGRADE
                 \Prosper202\Database\Tables\LtvTables::paybackLearning(),
                 \Prosper202\Database\Tables\LtvTables::offerPools(),
                 \Prosper202\Database\Tables\LtvTables::offerExposures(),
-                // The company-linking probe's index (user_company_string), so an
-                // account with nothing to link does not read every customer.
-                \Prosper202\Database\Tables\LtvTables::customers(),
                 \Prosper202\Database\Tables\ClickTables::reClickBackfill(),
                 // The egress proxy set on Account › Settings (Prosper202\Http\EgressProxyStore).
                 \Prosper202\Database\Tables\SecretTables::egressProxy(),
@@ -6117,11 +6114,22 @@ class UPGRADE
         }
 
         if ($prosper202_version == '1.9.81') {
-            // Reconcile schema changes for 1.9.82 here before recording the new version.
-            if (_upgrade_query("UPDATE 202_version SET version='1.9.82'") !== false) {
-                $prosper202_version = '1.9.82';
+            // A schema change for 1.9.82 belongs in this block, reconciled
+            // before the version is written.
+            $step_ok = _upgrade_measurement_tables([
+                // The company-linking probe's index (user_company_string), so an
+                // account with nothing to link does not read every customer.
+                \Prosper202\Database\Tables\LtvTables::customers(),
+            ]);
+            if ($step_ok) {
+                if (_upgrade_query("UPDATE 202_version SET version='1.9.82'") !== false) {
+                    $prosper202_version = '1.9.82';
+                } else {
+                    _upgrade_note('failed to persist version 1.9.82; leaving version at 1.9.81 so the next run retries.');
+                }
             } else {
-                _upgrade_note('failed to persist version 1.9.82; leaving version at 1.9.81 so the next run retries.');
+                _upgrade_note('a table of the 1.9.82 step could not be reconciled (the list above);'
+                    . ' leaving version at 1.9.81 so the next run retries.');
             }
         }
 
