@@ -39,7 +39,7 @@ final class SkillBundleTest extends TestCase
     {
         $bundle = SkillBundle::load();
         $settings = SkillSettings::read($input, 'USD');
-        self::assertSame(['ad-account-audit', 'weekly-performance-review', 'search-terms-cleanup', 'creative-fatigue-check'], $bundle->ids());
+        self::assertSame(['ad-account-audit', 'weekly-performance-review', 'search-terms-cleanup', 'creative-fatigue-check', 'chatgpt-ads'], $bundle->ids());
         foreach ($bundle->files($bundle->ids(), $settings) as $path => $markdown) {
             [$folder, $file] = explode('/', $path);
             self::assertSame(SkillBundle::FILE, $file);

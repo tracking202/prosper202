@@ -414,12 +414,12 @@ var mcpDeferredToolSpecs = []mcpToolSpec{
 
 	// Media buyer skills (My Account › AI Skills): instructions written for the
 	// account's settings, holding none of its figures (reports/skills).
-	{Name: "skill_list", Command: []string{"skill", "list"}, Title: "Media buyer skills", Kind: mcpRead,
-		Note:  "Audit, weekly review, search terms, creative fatigue: what each does and the report tools it uses.",
+	{Name: "skill_list", Command: []string{"skill", "list"}, Title: "Media buyer skills", Kind: mcpRead, Omit: []string{"bundled"},
+		Note:  "Audit, weekly review, search terms, creative fatigue, ChatGPT Ads: what each does, the tools it reads and proposes.",
 		Words: skillWords("media buyer skills", "what skills can i install", "skills for claude")},
 	{Name: "skill_show", Command: []string{"skill", "show"}, Title: "A media buyer skill's SKILL.md", Kind: mcpRead,
 		Args:  []mcpArg{skillArg()},
-		Omit:  []string{"markdown"},
+		Omit:  []string{"markdown", "bundled"},
 		Note:  "Written for the settings given; save skill_md as <skill>/SKILL.md, or follow it now.",
 		Words: skillWords("skill text", "ad account audit", "weekly performance review", "search terms cleanup", "creative fatigue check")},
 

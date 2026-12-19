@@ -6098,6 +6098,8 @@ class UPGRADE
                 // 1.9.80 step also makes: here for a database an early 1.9.80 build stamped.
                 \Prosper202\Database\Tables\GoalTables::goals(),
                 \Prosper202\Database\Tables\GoalTables::campaignGoals(),
+                // Signed updates of the bundled media buyer skills (Prosper202\Skills).
+                \Prosper202\Database\Tables\MiscTables::skillUpdates(),
             ]) && $moved_ok;
             if ($step_ok) {
                 // Redirector criterion values the API stored untrimmed before

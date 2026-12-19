@@ -53,7 +53,7 @@ final class SkillsControllerIntegrationTest extends TestCase
     {
         $answer = (new SkillsController(self::requireScratch(), self::USER))->list([]);
         self::assertSame('EUR', $answer['data']['settings']['currency']);
-        self::assertCount(4, $answer['data']['skills']);
+        self::assertCount(5, $answer['data']['skills']);
         self::assertSame('ad-account-audit/SKILL.md', $answer['data']['skills'][0]['file']);
     }
 

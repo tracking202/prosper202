@@ -364,7 +364,7 @@ func TestSkillCallsAreCatalogueCalls(t *testing.T) {
 		}
 	}
 	if calls < 10 {
-		t.Fatalf("read %d calls from skills.json; the four skills make more", calls)
+		t.Fatalf("read %d calls from skills.json; the skills make more", calls)
 	}
 }
 
@@ -442,4 +442,149 @@ func skillArgNames(m map[string]interface{}) []string {
 	}
 	sort.Strings(keys)
 	return keys
+}
+
+// Each tool a skill may propose is a connector tool that writes and takes
+// dry_run, which the skill tells the assistant to preview with first.
+func TestSkillProposalsAreWritesThatPreview(t *testing.T) {
+	src, err := os.ReadFile(repoPath("202-config", "Skills", "skills.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var bundle struct {
+		Skills []struct {
+			ID       string   `json:"id"`
+			Proposes []string `json:"proposes"`
+		} `json:"skills"`
+	}
+	if err := json.Unmarshal(src, &bundle); err != nil {
+		t.Fatal(err)
+	}
+	cat, err := buildMCPCatalog(rootCmd, false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	deferred, err := buildMCPDeferredTools(rootCmd, false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tools := map[string]mcpTool{}
+	for _, tool := range append(cat.Tools, deferred...) {
+		tools[tool.Name] = tool
+	}
+	proposals := 0
+	for _, s := range bundle.Skills {
+		for _, name := range s.Proposes {
+			proposals++
+			tool, ok := tools[name]
+			switch {
+			case !ok:
+				t.Errorf("%s proposes %s, which the connector does not have", s.ID, name)
+			case tool.Annotations.ReadOnlyHint:
+				t.Errorf("%s lists %s under proposes, but it is a read: put it in calls", s.ID, name)
+			default:
+				if _, ok := tool.InputSchema.Properties["dry_run"]; !ok {
+					t.Errorf("%s proposes %s, which takes no dry_run to preview with", s.ID, name)
+				}
+			}
+		}
+	}
+	if proposals == 0 {
+		t.Fatal("read no proposals from skills.json; chatgpt-ads proposes changes")
+	}
+}
+
+type fakeSkillGetter struct {
+	answers map[string]string
+	asked   []string
+}
+
+func (f *fakeSkillGetter) Get(path string, params map[string]string) ([]byte, error) {
+	f.asked = append(f.asked, path+"?source="+params["source"]+"&target="+params["target"])
+	return []byte(f.answers[params["source"]]), nil
+}
+
+// An update that names a tool this CLI lacks is set aside for the skill as
+// shipped, keeping the settings asked for; one whose tools are all here is used.
+func TestSkillUpdateNamingAnUnknownToolFallsBackToTheShippedSkill(t *testing.T) {
+	update := `{"data":{"id":"chatgpt-ads","skill_md":"updated","source":"update","version":"1.1.0","tools":["destination_list"],"proposes":["ad_campaign_set_hints","ad_campaign_split_hints"]}}`
+	shipped := `{"data":{"id":"chatgpt-ads","skill_md":"shipped","source":"bundled","version":"1.0.0","tools":["destination_list"],"proposes":["ad_campaign_set_hints"]}}`
+	f := &fakeSkillGetter{answers: map[string]string{"": update, "bundled": shipped}}
+	_, skill, err := fetchSkill(f, "chatgpt-ads", map[string]string{"target": "40"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if skill.Markdown != "shipped" || len(f.asked) != 2 || f.asked[1] != "reports/skills/chatgpt-ads?source=bundled&target=40" {
+		t.Errorf("got %q after %v", skill.Markdown, f.asked)
+	}
+
+	known := strings.Replace(update, `,"ad_campaign_split_hints"`, "", 1)
+	f = &fakeSkillGetter{answers: map[string]string{"": known, "bundled": shipped}}
+	_, skill, err = fetchSkill(f, "chatgpt-ads", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if skill.Markdown != "updated" || len(f.asked) != 1 {
+		t.Errorf("an update whose tools are all here was not used: %q after %v", skill.Markdown, f.asked)
+	}
+}
+
+func TestSkillUpdatesSendsWhatWasAskedAndRefusesMixedRequests(t *testing.T) {
+	var seen []string
+	srv := httptest.NewServer(withCapabilities(func(w http.ResponseWriter, r *http.Request) {
+		body := make([]byte, 256)
+		n, _ := r.Body.Read(body)
+		seen = append(seen, r.Method+" "+strings.TrimPrefix(r.URL.Path, "/api/v3/")+" "+string(body[:n]))
+		_, _ = w.Write([]byte(`{"data":{"ready":false,"not_ready":"no key","skills":[]}}`))
+	}))
+	t.Cleanup(srv.Close)
+	home := t.TempDir()
+	setTestHome(t, home)
+	writeTestConfig(t, home, srv.URL, "test-key")
+
+	for _, args := range [][]string{
+		{"skill", "updates", "--json"},
+		{"skill", "updates", "--check", "--json"},
+		{"skill", "updates", "chatgpt-ads", "--check", "--json"},
+		{"skill", "updates", "chatgpt-ads", "--mode", "Pinned", "--json"},
+	} {
+		if _, stderr, err := executeCommand(args...); err != nil {
+			t.Fatalf("%v: %v %s", args, err, stderr)
+		}
+	}
+	want := []string{
+		"GET reports/skills/updates ",
+		`POST reports/skills/updates/check {}`,
+		`POST reports/skills/updates/check {"skill":"chatgpt-ads"}`,
+		`PATCH reports/skills/updates/chatgpt-ads {"mode":"pinned"}`,
+	}
+	var got []string
+	for _, s := range seen {
+		if strings.Contains(s, "skills/updates") {
+			got = append(got, strings.TrimSpace(s))
+		}
+	}
+	for i := range want {
+		want[i] = strings.TrimSpace(want[i])
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("sent\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+
+	before := len(seen)
+	for _, args := range [][]string{
+		{"skill", "updates", "--mode", "off"},
+		{"skill", "updates", "chatgpt-ads"},
+		{"skill", "updates", "chatgpt-ads", "--check", "--mode", "off"},
+		{"skill", "updates", "chatgpt-ads", "--mode", "sometimes"},
+		{"skill", "updates", "../x", "--check"},
+	} {
+		_, _, err := executeCommand(args...)
+		if err == nil || exitCodeForError(err) != ExitValidation || hintFor(err) == "" && !strings.Contains(err.Error(), "auto") {
+			t.Errorf("%v: err %v, exit %d, hint %q", args, err, exitCodeForError(err), hintFor(err))
+		}
+	}
+	if len(seen) != before {
+		t.Errorf("a refused request reached the server: %v", seen[before:])
+	}
 }

@@ -124,6 +124,7 @@ func TestMCPDeferredToolsStayInBudget(t *testing.T) {
 	// Raised to 125,550 when 1.9.81 merged into offer pools, bringing it to 125,456.
 	// With ChatGPT Ads strategy the deferred tools use 128,657 characters.
 	// Raised to 133,150 for the three ad group writes, bringing it to 133,066.
+	// The skill tools' bundled option brings it to 133,083.
 	const budget = 133150
 	if len(body) > budget {
 		t.Fatalf("the deferred tools are %d characters, over their %d budget", len(body), budget)
