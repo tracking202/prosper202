@@ -53,8 +53,10 @@ final class AdGroupThemes
         $currency = RowCurrency::knownOf($this->conn, $userId);
         $ads = $this->ledger($userId, $from, $to, $currency, $campaignRef);
         $other = $this->otherCurrencyRows($userId, $from, $to, $currency);
-        $goals = $this->goals($userId, $from, $to, array_keys($ads));
-        $ours = $this->ours($userId, $from, $to, array_keys($ads));
+        // PHP turns a decimal-string key ("5571") into an int.
+        $adRefs = array_map('strval', array_keys($ads));
+        $goals = $this->goals($userId, $from, $to, $adRefs);
+        $ours = $this->ours($userId, $from, $to, $adRefs);
         $groups = [];
         $campaigns = [];
         $account = ['spend' => 0.0, 'goal' => 0];

@@ -1335,6 +1335,27 @@ final class OpenAiStrategyIntegrationTest extends TestCase
         self::assertStringNotContainsString('fewer goal conversions', implode(' ', $mixed['goal_counts']['notes']));
     }
 
+    public function testDecimalAdRefsReadAsTheirOwnAds(): void
+    {
+        $store = $this->store();
+        $destination = $this->destination($store, null);
+        $start = (new \DateTimeImmutable('2026-11-10', new \DateTimeZone('UTC')))->getTimestamp();
+        $now = $start + 30 * 3600;
+        foreach (['5571' => ['plain', '22.25', 3], '005571' => ['padded', '10', 1]] as $ad => [$group, $spend, $goals]) {
+            self::fixture("INSERT INTO 202_spend_ledger SET user_id=1, platform='openai_ads', account_ref='acct_1',
+                campaign_ref='cmpn_a', ad_group_ref='adgrp_$group', ad_ref='$ad', hour_start=$start,
+                spend=$spend, impressions=900, platform_clicks=30, currency='USD', created_at=1, updated_at=1");
+            self::fixture("INSERT INTO 202_ad_platform_conversions SET user_id=1, platform='openai_ads', account_ref='acct_1',
+                ad_ref='$ad', day='2026-11-10', timezone='UTC', conversions=$goals, updated_at=$now");
+        }
+        $strategy = new StrategyRead(new Connection(self::$db), $store, $this->queue($store));
+        $read = $strategy->read(1, $destination, ['ad_groups', 'goal_counts'], '40.00', null, 1, $now);
+        $rows = array_map(static fn (array $r): array => [$r['ad_group_ref'], $r['spend'], $r['goal_events']],
+            $read['ad_groups']['ad_groups']);
+        self::assertSame([['adgrp_plain', '22.25', 3], ['adgrp_padded', '10.00', 1]], $rows);
+        self::assertSame(4, $read['goal_counts']['openai_goal_conversions']);
+    }
+
     public function testOldOrdersCannotBecomeStepsValuedAtExcludedRepeatPurchases(): void
     {
         $store = $this->store();
