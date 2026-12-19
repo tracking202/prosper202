@@ -405,7 +405,7 @@ func newClickDeleteCmd() *cobra.Command {
 			"It lists the clicks first (POST /clicks/delete?dry_run=1) with what goes with them,\n" +
 			"then asks (--force skips the question; --dry-run stops after the list). By filter, the\n" +
 			"server deletes only the click IDs shown in that preview. To act on a list you\n" +
-			"approved earlier, use --ids and the profile you used for the preview. A filter\n" +
+			"were shown earlier, use --ids and the profile you used for the preview. A filter\n" +
 			"invocation makes a fresh selection.\n\n" +
 			"Conversion rows stay, marked deleted, as `conversion delete-subids` leaves them; a\n" +
 			"customer's revenue from them is voided. Pending deliveries stop. Postbacks that\n" +
