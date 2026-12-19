@@ -174,6 +174,20 @@ var mcpDeferredToolSpecs = []mcpToolSpec{
 		Args: []mcpArg{idArg("connection_id", "Ad connection id.", true)},
 		// Live per-campaign figures; "what did ChatGPT Ads cost" is ad_spend, the ledger reports cost from.
 		Words: []string{"chatgpt ads spend by campaign", "campaign spend at openai", "live campaign spend", "chatgpt ads"}},
+	// Ad group writes: each is previewed with dry_run and, on a proposal-only connection, proposed for the user to apply.
+	{Name: "ad_campaign_set_hints", Command: []string{"ad-campaign", "set-hints"}, Title: "Change an ad group's context hints", Kind: mcpUpdate, OpenWorld: true,
+		Args: []mcpArg{idArg("connection_id", "Ad connection id.", true), adGroupArg()}, Omit: []string{"hints-file"},
+		Note:  "hint is the whole new list; or add and remove change the current one. Refused if the hints changed at OpenAI since. " + adWriteNote,
+		Words: []string{"context hints", "change chatgpt ads keywords", "add context hints", "remove context hints", "ad group hints", "chatgpt ads"}},
+	{Name: "ad_campaign_set_target", Command: []string{"ad-campaign", "set-target"}, Title: "Set an ad group's target cost", Kind: mcpUpdate, OpenWorld: true,
+		Args: []mcpArg{idArg("connection_id", "Ad connection id.", true), adGroupArg()}, Required: []string{"target"},
+		Note:  "destination_strategy's target part suggests one, with how sure it is. " + adWriteNote,
+		Words: []string{"target cpa", "target cost per conversion", "set chatgpt ads bid", "chatgpt ads"}},
+	{Name: "ad_campaign_create_ad_group", Command: []string{"ad-campaign", "create-ad-group"}, Title: "Create an ad group for one theme", Kind: mcpCreate, OpenWorld: true,
+		Args: []mcpArg{idArg("connection_id", "Ad connection id.", true), adObjectArg()}, Omit: []string{"hints-file"},
+		Required: []string{"name", "theme", "like", "hint"},
+		Note:     "Bidding copied from like; p202_theme added to its template; starts paused. " + adWriteNote,
+		Words:    []string{"new ad group", "split context hints by theme", "one theme per ad group", "chatgpt ads"}},
 
 	// The spend ledger: what ad platforms billed (ChatGPT Ads' hourly pull).
 	{Name: "ad_spend", Command: []string{"spend", "list"}, Title: "What ad platforms billed, per ad", Kind: mcpRead, NotHosted: true, Keep: []string{"interval"},
@@ -480,6 +494,22 @@ var mcpDeferredToolSpecs = []mcpToolSpec{
 		Args:  []mcpArg{idArg("id", "Goal id (from goal_list).", true)},
 		Words: []string{"goal outcomes", "who reached a goal", "goal conversions", "goals"}},
 
+	// Account policy and customer recommendations require local LTV scopes.
+	{Name: "offer_pools_get", Command: []string{"ltv", "offer-pools", "show"}, Title: "Get offer pools and catalog", Kind: mcpRead, NotHosted: true,
+		Words: []string{"offer pools", "offer catalog", "recommendation settings", "cross sell"}},
+	{Name: "offer_pools_preview", Command: []string{"ltv", "offer-pools", "preview"}, Title: "Preview a customer's offer pools", Kind: mcpRead, NotHosted: true,
+		Omit: []string{"file"}, JSON: offerPoolSchema(), Note: "Omit policy for saved rules. Give customer_id to see eligible offers and exclusions.",
+		Words: []string{"preview offer pools", "why this offer", "offer exclusions", "test cross sell"}},
+	{Name: "offer_pools_apply", Command: []string{"ltv", "offer-pools", "apply"}, Title: "Publish offer pools", Kind: mcpUpdate, NotHosted: true, NotStaged: true,
+		Omit: []string{"file"}, JSON: offerPoolSchema(), Required: []string{"revision", "policy"},
+		Note:  "Replaces all pools and rules. Read offer_pools_get first and test with offer_pools_preview. Empty pools disable recommendations.",
+		Words: []string{"set offer pools", "configure cross sell", "publish offer rules", "assign offers"}},
+	{Name: "next_offer_get", Command: []string{"ltv", "next-offer", "get"}, Title: "Get one next offer", Kind: mcpRead, NotHosted: true,
+		Args: []mcpArg{idArg("customer_id", "Customer id.", true)}, Words: []string{"next offer", "what should I sell next"}},
+	{Name: "next_offer_impression", Command: []string{"ltv", "next-offer", "impression"}, Title: "Record a delivered offer", Kind: mcpCreate, NotHosted: true, NotStaged: true,
+		Args: []mcpArg{idArg("customer_id", "Customer id.", true)}, Note: "Only after actual delivery. Counts toward the frequency limit.",
+		Words: []string{"log next offer impression", "record delivered offer"}},
+
 	// Keys a site's own server holds. Local only: AiConnect keeps an AI connection's key out of users,
 	// so a hosted model never mints a credential or reads a signing secret.
 	{Name: "api_key_create", Command: []string{"user", "apikey", "create"}, Title: "Create an API key", Kind: mcpCreate, NotHosted: true, NotStaged: true,
@@ -505,6 +535,14 @@ func skillWords(words ...string) []string {
 
 func pixelAccountArg() mcpArg {
 	return idArg("ppc_account_id", "Traffic source account id (from ppc_account_list).", true)
+}
+
+func offerPoolSchema() map[string]mcpProperty {
+	pool := mcpProperty{Type: "object", Description: "Required id (lowercase key) and name. Optional mode (manual, automatic, hybrid), campaigns/products/categories/exclude (id arrays), plans/skus/domains/allow (string arrays, allow names destination keys), paused (boolean), limit and days (integers)."}
+	offer := mcpProperty{Type: "object", Description: "Required campaign id. Optional product id, sku, plan, priority or margin (0–100), kind (standard, context, upgrade, downgrade), requires and excludes (arrays of campaign:ID, product:ID, plan:NAME or sku:SKU)."}
+	return map[string]mcpProperty{"policy": {Type: "object", Required: []string{"pools", "offers"}, Properties: map[string]mcpProperty{
+		"pools": {Type: "array", Items: &pool}, "offers": {Type: "array", Items: &offer},
+	}}}
 }
 
 // goalDefinitionSchema is the definition GoalDefinition::fromArray reads

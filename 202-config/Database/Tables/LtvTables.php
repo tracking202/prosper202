@@ -38,12 +38,48 @@ final class LtvTables
             self::ltvWebhooks(),
             self::ltvWebhookDeliveries(),
             self::personalizationTokens(),
+            self::offerPools(),
+            self::offerExposures(),
             self::offerTransitions(),
             self::offerRecommendations(),
             self::engagementEvents(),
             self::companies(),
             self::paybackLearning(),
         ];
+    }
+
+    /** An account publishes its entire cross-sell graph in a single atomic write. */
+    public static function offerPools(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::OFFER_POOLS,
+            "CREATE TABLE IF NOT EXISTS `202_offer_pools` (
+                `user_id` mediumint(8) unsigned NOT NULL,
+                `revision` int(10) unsigned NOT NULL,
+                `policy` mediumtext NOT NULL,
+                `updated_at` int(10) unsigned NOT NULL,
+                PRIMARY KEY (`user_id`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
+        );
+    }
+
+    /** Individual deliveries for rolling windows. The lifetime totals cannot answer a window query. */
+    public static function offerExposures(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::OFFER_EXPOSURES,
+            "CREATE TABLE IF NOT EXISTS `202_offer_exposures` (
+                `exposure_id` bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+                `user_id` mediumint(8) unsigned NOT NULL,
+                `customer_id` bigint(20) unsigned NOT NULL,
+                `pool` varchar(40) NOT NULL,
+                `campaign_id` mediumint(8) unsigned NOT NULL,
+                `shown_at` int(10) unsigned NOT NULL,
+                PRIMARY KEY (`exposure_id`),
+                KEY `recent` (`user_id`,`customer_id`,`shown_at`),
+                KEY `retention` (`shown_at`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
+        );
     }
 
     /**

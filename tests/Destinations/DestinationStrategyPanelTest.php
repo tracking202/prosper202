@@ -30,6 +30,10 @@ final class DestinationStrategyPanelTest extends TestCase
         self::assertStringContainsString('name="opt_max_refund_pct" value="50"', $blank);
         self::assertStringContainsString('<option value="custom" selected', $blank);
 
+        self::assertStringContainsString('this percentage or more', $blank);
+        self::assertStringContainsString('Both minimums use the account currency', $blank);
+        self::assertStringContainsString('sales in other currencies do not qualify', $blank);
+
         $stored = p202_destination_strategy_fields(4, ['optimize' => ['enabled' => true, 'hold_days' => 1, 'new_customers_only' => false, 'min_value' => '25.00000', 'others' => 'withhold', 'value' => 'profit', 'margin_pct' => 35]], null, []);
         self::assertMatchesRegularExpression('/name="opt_enabled" value="1" checked/', $stored);
         self::assertDoesNotMatchRegularExpression('/name="opt_new_customers_only" value="1" checked/', $stored);

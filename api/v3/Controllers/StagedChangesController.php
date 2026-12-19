@@ -326,8 +326,8 @@ final class StagedChangesController
      * returns the change to staged with the error recorded, so it can be
      * corrected or discarded rather than silently lost.
      *
-     * @param callable(string, string, array, int): mixed $dispatch
-     *        Receives (method, path, recorded payload, proposer user id).
+     * @param callable(string, string, array, int, array{change_id: string, preview: array<string, mixed>|null}): mixed $dispatch
+     *        Receives the method, path, recorded payload, proposer user ID and recorded approval.
      *        The write is performed as the proposer so it lands in the
      *        account that proposed it; authorization still runs against the
      *        applier inside the dispatched route.
@@ -400,7 +400,8 @@ final class StagedChangesController
                 (string)$change['method'],
                 (string)$change['path'],
                 $storedPayload,
-                $ownerId
+                $ownerId,
+                ['change_id' => $changeId, 'preview' => is_array($change['preview'] ?? null) ? $change['preview'] : null]
             );
         } catch (WriteCommittedException $e) {
             // The handler's write landed and a later step failed. Returning

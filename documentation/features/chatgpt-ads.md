@@ -319,10 +319,35 @@ changes nothing:
   whole destination, and the report gives no delivery-gap warning.
 - **attribution**: last click beside a multi-touch model for each traffic source.
 
-To theme an ad group, add `p202_theme=<theme>` to its template with
+### Change ad groups from here
+
+Each change can be previewed with `--dry-run` and, with `--staged`, proposed for
+a person to approve before it reaches OpenAI:
+
+```bash
+p202 ad-campaign set-hints 1 adgrp_12 --add "budget weekend trips" --dry-run
+p202 ad-campaign set-target 1 adgrp_12 --target 42.50 --dry-run
+p202 ad-campaign create-ad-group 1 cmpn_101 --name "Budget trips" --theme budget \
+    --like adgrp_12 --hints-file budget.txt --dry-run
+```
+
+- **Context hints**: OpenAI replaces an ad group's list whole. The change is sent
+  with the list it was made from; if the hints changed at OpenAI since (someone
+  edited them in Ads Manager, or a proposal waited), it is refused and nothing is
+  sent. The answer keeps the previous list.
+- **Target cost**: an exact amount in the ad account's currency. The billing event
+  and audience bid multipliers are kept. An ad group on another bidding strategy
+  moves to Target CPA only with `--switch-strategy`.
+- **New ad group for one theme**: its bidding is copied from another ad group of
+  the same campaign, it starts paused, and `p202_theme=<theme>` is added to its
+  tracking template. The landing page can read `p202_theme` to match its
+  headline and wording to the theme of the ad that brought the visitor.
+  A staged creation applies the settings shown in its saved preview. If
+  OpenAI creates the group but its saved settings differ from the request,
+  Prosper202 returns the group ID and the fields to inspect before activation.
+
+To theme an existing ad group, add `p202_theme=<theme>` to its template with
 `p202 ad-campaign set-template <connection> <adgrp_…> --level ad-groups`.
-The landing page can read `p202_theme` to match its headline and wording to
-the theme of the ad that brought the visitor.
 
 ## Without an Advertiser API key
 
@@ -347,8 +372,9 @@ and on a money-loss alert), and the template push.
 
 An AI assistant connected through `p202 mcp` can check the connected ad
 account, read the destination's delivery log and send it a test event, list,
-pause and activate campaigns, read spend and the spend sync's status, and read and
-change the optimization strategy. Ask for each change as a dry run first: a pause or an activate changes the
+pause and activate campaigns, read spend and the spend sync's status, read and
+change the optimization strategy, and change an ad group's hints or target or
+make a themed one. Ask for each change as a dry run first: it changes the
 campaign at OpenAI at once. Connecting the ad account, running setup and sending a real
 test event are done on the page or with the CLI commands above. Of the ad account tools, the
 hosted Prosper202 connector offers the campaign tools and the connection list

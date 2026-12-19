@@ -2,6 +2,8 @@ package cmd
 
 import (
 	"encoding/json"
+	"fmt"
+	"math"
 	"regexp"
 	"strconv"
 	"strings"
@@ -28,7 +30,7 @@ const strategyHint = "`p202 destination strategy <id>` shows what the strategy w
 var destinationStrategyCmd = &cobra.Command{
 	Use:   "strategy <id>",
 	Short: "ChatGPT Ads optimization strategy: sales it would send, a target cost, ad groups by theme",
-	Long: "Reads the strategy (on or off) against your own data: which of the last --days of sales would go as the\n" +
+	Long: "Reads the strategy (on or off) against your own data: which of the last 30 days of sales would go as the\n" +
 		"goal and why the others would not (preview), a target cost per goal from breakeven and customer value with\n" +
 		"how sure it is (target; it says when there are too few sales), clicks, sales and spend by ad group and by\n" +
 		"p202_theme (ad_groups), goal events sent beside those OpenAI counted (goal_counts), and last click beside multi-touch\n" +
@@ -169,8 +171,8 @@ var destinationSetStrategyCmd = &cobra.Command{
 				patch["margin_pct"] = nil
 			} else {
 				f, err := strconv.ParseFloat(v, 64)
-				if err != nil || f <= 0 || f > 100 {
-					return validationError("--margin-pct must be a number above 0 and at most 100, or none: %s", v).
+				if err != nil || math.IsNaN(f) || f < 0.01 || f > 100 {
+					return validationError("--margin-pct must be between 0.01 and 100, or none: %s", v).
 						WithHint("The gross margin profit is worked out with; none uses the campaign's, then the account's.")
 				}
 				patch["margin_pct"] = f
@@ -233,15 +235,15 @@ var destinationSetStrategyCmd = &cobra.Command{
 
 func init() {
 	destinationStrategyCmd.Flags().StringSlice("parts", nil, "Only these parts, comma-separated: preview, target, ad_groups, goal_counts, attribution")
-	destinationStrategyCmd.Flags().Int("days", 30, "The window in days (1-90)")
+	destinationStrategyCmd.Flags().Var(newDecimalInt(30), "days", "Days for ad groups, goal counts and attribution (1-90)")
 	destinationStrategyCmd.Flags().String("breakeven", "", "Your breakeven cost per goal event, if you know it; default worked out from the sales' profit")
 	destinationStrategyCmd.Flags().String("campaign-id", "", "Only this ChatGPT Ads campaign's ad groups (cmpn_…)")
 	f := destinationSetStrategyCmd.Flags()
 	f.Bool("on", false, "Switch the strategy on")
 	f.Bool("off", false, "Switch it off, keeping its rules")
 	f.Bool("remove", false, "Take the strategy and its rules off")
-	f.Int("hold-days", 3, "Days to wait before deciding about a sale (0-6)")
-	f.Int("max-refund-pct", 50, "A sale refunded past this share during the wait does not count (1-100)")
+	f.Var(newDecimalInt(3), "hold-days", "Days to wait before deciding about a sale (0-6)")
+	f.Var(newDecimalInt(50), "max-refund-pct", "A sale refunded past this share during the wait does not count (1-100)")
 	f.Bool("new-customers-only", true, "Count only a customer's first sale (--new-customers-only=false for every sale)")
 	f.String("min-value", "", "The least a sale's value can be to count, or none")
 	f.String("min-profit", "", "The least a sale's profit can be to count, or none")
@@ -253,3 +255,22 @@ func init() {
 	enumFlag(destinationSetStrategyCmd, "value", strategyValues)
 	destinationCmd.AddCommand(destinationStrategyCmd, destinationSetStrategyCmd)
 }
+
+// decimalInt is an int flag read in base 10 only: pflag's Int reads 050 as octal 40.
+type decimalInt int
+
+func newDecimalInt(v int) *decimalInt { d := decimalInt(v); return &d }
+
+func (d *decimalInt) String() string { return strconv.Itoa(int(*d)) }
+
+func (d *decimalInt) Set(s string) error {
+	n, err := strconv.ParseInt(s, 10, 64)
+	if err != nil {
+		return fmt.Errorf("%q is not a whole number", s)
+	}
+	*d = decimalInt(n)
+	return nil
+}
+
+// Type is "int" so GetInt reads it and help and the MCP schema show an integer.
+func (d *decimalInt) Type() string { return "int" }

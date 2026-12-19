@@ -12399,6 +12399,187 @@ paths:
         "503":
           $ref: "#/components/responses/UpstreamUnavailable"
 
+  /ad-connections/{id}/ad-groups/{objectId}/hints:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: integer}}
+      - {name: objectId, in: path, required: true, schema: {type: string}, description: "The ad group's id, adgrp_…"}
+    post:
+      tags: [Ad Connections]
+      summary: Replace a ChatGPT Ads ad group's context hints
+      description: >-
+        OpenAI replaces the list whole (at most 2000 hints). `?dry_run=1`
+        answers the hints added, removed and kept, and `expected`: the list
+        the ad group has now. The write sends that list back as `expected`
+        and is refused with a 409 (details.reason stale) when the ad group's
+        hints changed since, so a list someone else edited is not
+        overwritten. The answer carries `previous`, the list before, to put
+        back. Each hint is trimmed, given once, and at most 500 characters.
+      operationId: setAdConnectionAdGroupHints
+      parameters:
+        - {name: dry_run, in: query, required: false, schema: {type: string, enum: ["1"]}, description: "Read the object and answer what would change; nothing is sent"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [hints]
+              additionalProperties: false
+              properties:
+                hints: {type: array, maxItems: 2000, items: {type: string, maxLength: 500}}
+                expected: {type: array, maxItems: 2000, items: {type: string}}
+      responses:
+        "200":
+          description: What was done (or, with dry_run, would be)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/AdPlatformChange"
+        "202":
+          description: Staged for a person to approve, with the dry run's answer attached
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        "409":
+          description: OpenAI refused the request itself (details.reason refused), or the hints changed at OpenAI since the change was made (details.reason stale)
+        "429":
+          $ref: "#/components/responses/UpstreamRateLimited"
+        "502":
+          $ref: "#/components/responses/UpstreamUnreadable"
+        "503":
+          $ref: "#/components/responses/UpstreamUnavailable"
+
+  /ad-connections/{id}/ad-groups/{objectId}/target:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: integer}}
+      - {name: objectId, in: path, required: true, schema: {type: string}, description: "The ad group's id, adgrp_…"}
+    post:
+      tags: [Ad Connections]
+      summary: Set a ChatGPT Ads ad group's target cost per conversion
+      description: >-
+        Sets Target CPA (`bidding_config.target_micros`), from `target` in
+        the ad account's currency as text with up to 6 decimals, converted
+        exactly. An ad group on another bid strategy is moved to Target CPA
+        only with `switch_strategy` true. The billing event and audience
+        bid multipliers are kept. OpenAI documents no way to remove a
+        target; change the strategy in ChatGPT Ads Manager for that.
+      operationId: setAdConnectionAdGroupTarget
+      parameters:
+        - {name: dry_run, in: query, required: false, schema: {type: string, enum: ["1"]}, description: "Read the object and answer what would change; nothing is sent"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [target]
+              additionalProperties: false
+              properties:
+                target: {type: string, pattern: '^\d{1,7}(\.\d{1,6})?$'}
+                switch_strategy: {type: boolean, default: false}
+      responses:
+        "200":
+          description: What was done (or, with dry_run, would be)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/AdPlatformChange"
+        "202":
+          description: Staged for a person to approve, with the dry run's answer attached
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        "409":
+          description: OpenAI refused the request itself (details.reason refused)
+        "429":
+          $ref: "#/components/responses/UpstreamRateLimited"
+        "502":
+          $ref: "#/components/responses/UpstreamUnreadable"
+        "503":
+          $ref: "#/components/responses/UpstreamUnavailable"
+
+  /ad-connections/{id}/campaigns/{objectId}/ad-groups:
+    parameters:
+      - {name: id, in: path, required: true, schema: {type: integer}}
+      - {name: objectId, in: path, required: true, schema: {type: string}, description: "The campaign's id, cmpn_…"}
+    post:
+      tags: [Ad Connections]
+      summary: Create a ChatGPT Ads ad group for one theme
+      description: >-
+        Creates an ad group in the campaign with the theme's context hints,
+        paused unless `status` is active. Its bidding is copied from
+        `like_ad_group`, an ad group of the same campaign (OpenAI requires
+        the billing event to match the campaign's), or set to Target CPA at
+        `target`. Its tracking template is `template`, else the like ad
+        group's, else the generic ChatGPT Ads template, with
+        `p202_theme=<theme>` set so the landing page can tell the themes
+        apart. A staged create requires a readable preview and applies its
+        saved settings. Reapplying that proposal uses the same body and
+        idempotency key. A direct create reuses its key for the same input
+        while OpenAI retains it. If a response is uncertain, reconcile
+        against the campaign's ad groups before another create. An answer
+        with a created ID also reports whether the returned settings could
+        be verified. `verified: false` includes `unverified_fields` and the
+        created ID to inspect.
+      operationId: createAdConnectionAdGroup
+      parameters:
+        - {name: dry_run, in: query, required: false, schema: {type: string, enum: ["1"]}, description: "Read the object and answer what would change; nothing is sent"}
+        - {name: staged, in: query, required: false, schema: {type: string, enum: ["1"]}, description: "Save a preview and propose it for approval"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, hints, theme, like_ad_group]
+              additionalProperties: false
+              properties:
+                name: {type: string, minLength: 3, maxLength: 1000}
+                hints: {type: array, minItems: 1, maxItems: 2000, items: {type: string, maxLength: 500}}
+                theme: {type: string, pattern: '^[a-z0-9_-]{1,40}$'}
+                like_ad_group: {type: string}
+                template: {type: string, maxLength: 2048}
+                target: {type: string, pattern: '^\d{1,7}(\.\d{1,6})?$'}
+                status: {type: string, enum: [paused, active], default: paused}
+      responses:
+        "200":
+          description: What was done (or, with dry_run, would be)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/AdPlatformChange"
+        "202":
+          description: Staged for a person to approve, with the dry run's answer attached
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        "409":
+          description: OpenAI refused the request itself (details.reason refused)
+        "429":
+          $ref: "#/components/responses/UpstreamRateLimited"
+        "502":
+          $ref: "#/components/responses/UpstreamUnreadable"
+        "503":
+          $ref: "#/components/responses/UpstreamUnavailable"
+
   /ad-connections/{id}/ads:
     parameters:
       - {name: id, in: path, required: true, schema: {type: integer}}
@@ -14482,18 +14663,21 @@ paths:
       description: >-
         What the per-destination optimization strategy would do and is
         doing, from this install's own data. `preview` replays the last
-        `days` of sales through the rules (new customers only, minimum
+        30 days of sales through the rules (new customers only, minimum
         value or profit, no refund during the wait) and counts what each
         rule excluded. `target` suggests a target cost per goal event from
         the profit each goal event brings within 90 days (a sale's own
         profit, or for a step such as a booking the profit of the sales its
-        customer made after it), shown as a mean with a 90% range; the
+        customer made after it), shown as a mean with an 80% range. The
         suggestion is the low end less 30%, and below 30 events it says
         how many more are needed instead. `ad_groups` reads cost, goal
         events and Prosper202's clicks, leads and income by ad group (each
         ad group read as one theme), with a verdict only when the data is
         90% sure. `goal_counts` shows the goal events Prosper202 sent for
-        the destination and the conversions OpenAI reports. When filtered
+        the destination and the conversions OpenAI reports. Both parts use
+        completed days in the synced reporting time zone. If there is no
+        single zone, the response flags the different periods and omits
+        cost per goal, verdicts and gap warnings. When filtered
         to an OpenAI campaign, only OpenAI's count is narrowed and the
         answer gives no delivery-gap warning. `attribution` shows last-click
         beside multi-touch for ChatGPT traffic sources. When the strategy is off, every part
@@ -14504,7 +14688,7 @@ paths:
       parameters:
         - {name: id, in: path, required: true, schema: {type: integer}}
         - {name: parts, in: query, description: "Comma-separated: preview, target, ad_groups, goal_counts, attribution. All when left out.", schema: {type: string}}
-        - {name: days, in: query, schema: {type: integer, minimum: 1, maximum: 90, default: 30}}
+        - {name: days, in: query, description: "Window for ad_groups, goal_counts and attribution. Preview uses 30 days and targets use 90-day windows.", schema: {type: integer, minimum: 1, maximum: 90, default: 30}}
         - {name: breakeven, in: query, description: "A cost per goal event to judge ad groups against, in the account currency; the measured one when left out.", schema: {type: string, pattern: '^\d{1,9}(\.\d{1,2})?$'}}
         - {name: campaign_ref, in: query, description: "One ChatGPT Ads campaign id for ad groups and reported conversions. The Prosper202 sent count still covers the destination.", schema: {type: string, maxLength: 128}}
       responses:
@@ -14524,7 +14708,7 @@ paths:
                       strategy:
                         $ref: "#/components/schemas/DestinationStrategy"
                       preview: {type: object, nullable: true, additionalProperties: true}
-                      target: {type: object, nullable: true, additionalProperties: true}
+                      target: {type: array, description: "One target per goal event type.", items: {type: object, additionalProperties: true}}
                       ad_groups: {type: object, nullable: true, additionalProperties: true}
                       goal_counts: {type: object, nullable: true, additionalProperties: true}
                       attribution: {type: object, nullable: true, additionalProperties: true}
@@ -17877,6 +18061,10 @@ paths:
                                 type: boolean
                               settings_write:
                                 type: boolean
+                              offer_pools_read:
+                                type: boolean
+                              offer_pools_write:
+                                type: boolean
                       server:
                         type: object
                         additionalProperties: true
@@ -19321,6 +19509,74 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
 
+  /ltv/offer-pools:
+    get:
+      tags: [LTV]
+      summary: Read the offer policy and account catalog
+      description: Requires ltv:read, campaign data and Setup. Revision zero means no policy has been published.
+      operationId: ltvOfferPools
+      responses:
+        '200':
+          description: Current revision, policy and available memberships
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: {$ref: '#/components/schemas/LtvOfferPools'}
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    put:
+      tags: [LTV]
+      summary: Replace the complete offer policy
+      description: Requires ltv:write, campaign data and Setup. Empty pools disable recommendations.
+      operationId: ltvSaveOfferPools
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [revision, policy]
+              properties:
+                revision: {type: integer, minimum: 0}
+                policy: {$ref: '#/components/schemas/LtvOfferPolicy'}
+      responses:
+        '200':
+          description: Published policy and incremented revision
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          description: Stale revision
+        '422':
+          description: Invalid policy
+  /ltv/offer-pools/preview:
+    post:
+      tags: [LTV]
+      summary: Validate a draft and optionally simulate a customer
+      description: Requires ltv:read, campaign data and Setup. No policy writes or impressions.
+      operationId: ltvPreviewOfferPools
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                customer_id: {type: integer, minimum: 1}
+                pool: {type: string}
+                policy: {$ref: '#/components/schemas/LtvOfferPolicy'}
+      responses:
+        '200':
+          description: Revision, normalized policy and decisions with offer, alternatives and exclusions
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          description: Invalid draft or source pool
   /ltv/customers/{id}/next-offer:
     get:
       tags:
@@ -19329,6 +19585,10 @@ paths:
       description: Needs the `ltv:read` scope.
       operationId: ltvCustomerNextOffer
       parameters:
+      - name: pool
+        in: query
+        description: Source pool key. Without it a configured account needs exactly one matching customer pool.
+        schema: {type: string}
       - name: id
         in: path
         required: true
@@ -19375,6 +19635,7 @@ paths:
             schema:
               type: object
               properties:
+                pool: {type: string, description: Source pool key used for the delivery}
                 campaign_id:
                   type: integer
               additionalProperties: true
@@ -27356,7 +27617,7 @@ components:
         superseded_reason:
           type: string
           nullable: true
-          enum: [replace, batch, pre_ledger, replay, reevaluation, null]
+          enum: [replace, batch, pre_ledger, legacy_non_lead, replay, reevaluation, null]
         goal_id:
           type: integer
           nullable: true
@@ -27647,7 +27908,7 @@ components:
         superseded_reason:
           type: string
           nullable: true
-          enum: [replace, batch, pre_ledger, replay, reevaluation, null]
+          enum: [replace, batch, pre_ledger, legacy_non_lead, replay, reevaluation, null]
         superseded_by:
           type: integer
           nullable: true
@@ -28294,6 +28555,52 @@ components:
         occurred_at: {type: integer, description: "Unix seconds"}
         click_id: {type: integer, nullable: true}
 
+    LtvOfferPools:
+      type: object
+      properties:
+        revision: {type: integer}
+        policy: {$ref: '#/components/schemas/LtvOfferPolicy'}
+        catalog: {type: object, description: Campaigns and categories and products with ids plus exact plan names}
+    LtvOfferPolicy:
+      type: object
+      additionalProperties: false
+      required: [pools, offers]
+      properties:
+        pools: {type: array, maxItems: 100, items: {$ref: '#/components/schemas/LtvOfferPool'}}
+        offers: {type: array, maxItems: 2000, items: {$ref: '#/components/schemas/LtvOfferRule'}}
+    LtvOfferPool:
+      type: object
+      additionalProperties: false
+      required: [id, name]
+      properties:
+        id: {type: string, pattern: '^[a-z][a-z0-9_-]{0,39}$'}
+        name: {type: string}
+        mode: {type: string, enum: [automatic, manual, hybrid], default: hybrid}
+        paused: {type: boolean, default: false}
+        campaigns: {type: array, items: {type: integer}}
+        products: {type: array, items: {type: integer}}
+        categories: {type: array, items: {type: integer}}
+        plans: {type: array, items: {type: string}}
+        skus: {type: array, items: {type: string}}
+        domains: {type: array, items: {type: string}}
+        allow: {type: array, items: {type: string}}
+        exclude: {type: array, items: {type: integer}}
+        limit: {type: integer, minimum: 0, maximum: 100, default: 3}
+        days: {type: integer, minimum: 1, maximum: 365, default: 21}
+    LtvOfferRule:
+      type: object
+      additionalProperties: false
+      required: [campaign]
+      properties:
+        campaign: {type: integer}
+        kind: {type: string, enum: [standard, upgrade, downgrade, context]}
+        product: {type: integer}
+        plan: {type: string}
+        sku: {type: string}
+        priority: {type: integer, minimum: 0, maximum: 100}
+        margin: {type: integer, minimum: 0, maximum: 100}
+        requires: {type: array, items: {type: string}}
+        excludes: {type: array, items: {type: string}}
     LtvNextOffer:
       type: object
       description: The campaign to offer a customer next, and why; GET /ltv/customers/{id}/next-offer answers null when there is none.
@@ -28301,7 +28608,7 @@ components:
         campaign_id: {type: integer}
         name: {type: string}
         url: {type: string, description: "The campaign's URL, or empty when it is not http(s)"}
-        why: {type: object, additionalProperties: true, description: "basis (transition, engagement or account_top_recent) and the figures the pick was made from"}
+        why: {type: object, additionalProperties: true, description: "Decision basis and ranking inputs. Pooled decisions include source pool, destination, confidence, kind, score, reason and exposure counts."}
 
     LtvSummary:
       type: object
@@ -32966,10 +33273,22 @@ components:
       properties:
         dry_run: {type: boolean}
         unchanged: {type: boolean, description: Nothing needed changing, so nothing was sent}
-        action: {type: string, enum: [pause, activate, set-template, attach-event-settings]}
+        action: {type: string, enum: [pause, activate, set-template, attach-event-settings, set-hints, set-target, create-ad-group]}
         level: {type: string, enum: [campaigns, ad-groups, ads]}
         record:
           $ref: "#/components/schemas/AdPlatformObject"
+        id: {type: string, description: OpenAI's ID for a created ad group}
+        created: {type: boolean, description: OpenAI returned an ID for the new ad group}
+        verified: {type: boolean, description: The returned settings match the create request}
+        unverified_fields:
+          type: array
+          items: {type: string}
+          description: The created ad group's settings that differed or could not be verified
+        warning: {type: string, description: What to check before activating an unverified ad group}
+        create:
+          type: object
+          additionalProperties: true
+          description: The concrete create request shown in an ad group preview
         change:
           type: object
           description: With dry_run, each field that would change, from and to
@@ -33278,7 +33597,7 @@ components:
         min_profit: {type: string, nullable: true, description: "A minimum profit per sale in the account currency."}
         others: {type: string, enum: [custom, withhold], default: custom}
         value: {type: string, enum: [revenue, profit], default: revenue}
-        margin_pct: {type: number, nullable: true, minimum: 0, maximum: 100, description: "Gross margin used for profit; the campaign's, then the account's, when left out."}
+        margin_pct: {type: number, nullable: true, minimum: 0.01, maximum: 100, description: "Gross margin used for profit, defaulting to the campaign margin and then the account margin."}
         since: {type: integer, readOnly: true, description: "When the strategy was switched on, kept by Prosper202."}
     DestinationDelivery:
       type: object

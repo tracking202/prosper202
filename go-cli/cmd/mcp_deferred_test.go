@@ -120,9 +120,11 @@ func TestMCPDeferredToolsStayInBudget(t *testing.T) {
 	// Raised to 119,800 when 1.9.81 merged into the accuracy fixes, bringing
 	// it to 119,723.
 	// The merged catalogue with maxx_experiment_results uses 120,914.
-	// Raised to 124,200 for the ChatGPT Ads strategy read and change when
-	// 1.9.81 merged in, bringing it to 124,086.
-	const budget = 124200
+	// Offer pools and Maxx experiment results bring the deferred list to 123,669 bytes.
+	// Raised to 125,550 when 1.9.81 merged into offer pools, bringing it to 125,456.
+	// With ChatGPT Ads strategy the deferred tools use 128,657 characters.
+	// Raised to 133,150 for the three ad group writes, bringing it to 133,066.
+	const budget = 133150
 	if len(body) > budget {
 		t.Fatalf("the deferred tools are %d characters, over their %d budget", len(body), budget)
 	}
@@ -459,7 +461,7 @@ var mcpDeferredAnswerSources = map[string][]string{
 	"landing-page price-test": {"PriceTestsController.php"},
 	"rotator price-test":      {"PriceTestsController.php"},
 	"report account-health":   {"AccountHealthController.php"},
-	"ltv":                     {"PaybackController.php"},
+	"ltv":                     {"PaybackController.php", "LtvController.php"},
 	"learning":                {"LearningController.php"},
 	"goal":                    {"GoalsController.php"},
 	"user":                    {"UsersController.php"},
@@ -545,29 +547,29 @@ func TestMCPToolsListsTheDeferredOnes(t *testing.T) {
 		return out
 	}
 	if got := strings.Join(names("mcp", "tools", "--deferred"), ","); got != "landing_page_split_test,rotator_split_test,landing_page_test_plan,rotator_test_plan,report_test_plan,landing_page_price_test,rotator_price_test,destination_list,destination_deliveries,destination_test,destination_strategy,destination_set_strategy,destination_check_payload,destination_hash_match,ad_connection_list,ad_connection_check,"+
-		"ad_campaign_list,ad_campaign_pause,ad_campaign_activate,ad_campaign_spend,ad_spend,ltv_payback,ad_spend_sync_status,ltv_cohort_curves,tracker_check_links,"+
+		"ad_campaign_list,ad_campaign_pause,ad_campaign_activate,ad_campaign_spend,ad_campaign_set_hints,ad_campaign_set_target,ad_campaign_create_ad_group,ad_spend,ltv_payback,ad_spend_sync_status,ltv_cohort_curves,tracker_check_links,"+
 		"ppc_account_pixel_list,ppc_account_pixel_create,ppc_account_pixel_update,ppc_account_pixel_delete,"+
 		"report_bids,campaign_economics_get,campaign_economics_set,"+
 		"maxx_site_list,maxx_site_create,maxx_site_seen,maxx_site_rotate_ingest,maxx_site_revoke,maxx_site_connect,maxx_experiment_list,maxx_experiment_get,maxx_experiment_create,maxx_experiment_update,maxx_experiment_set_sections,maxx_experiment_set_goal,maxx_experiment_publish,maxx_experiment_pause,maxx_experiment_archive,maxx_experiment_delete,maxx_experiment_changes,maxx_experiment_stats,maxx_experiment_results,maxx_experiment_sources,maxx_experiment_test_plan,maxx_experiment_insights,maxx_experiment_live,maxx_experiment_edit_link,agent_guard_show,agent_guard_check,report_pacing,report_geo,report_waste,report_client,report_fatigue,report_account_health,report_late_sales,text_ad_check_copy,report_bot_clicks,report_claims,report_hour_by_day,skill_list,skill_show,"+
 		"review_plan_suggest,review_plan_list,review_plan_get,review_plan_runs,review_plan_create,review_plan_update,review_plan_run,review_plan_delete,report_channel_mix,"+
 		"learning_list,learning_refresh,learning_hold,learning_release,"+
-		"goal_list,goal_get,goal_create,goal_update,goal_outcomes,api_key_create,identity_key_get" {
+		"goal_list,goal_get,goal_create,goal_update,goal_outcomes,offer_pools_get,offer_pools_preview,offer_pools_apply,next_offer_get,next_offer_impression,api_key_create,identity_key_get" {
 		t.Errorf("--deferred lists %s", got)
 	}
 	if got := strings.Join(names("mcp", "tools", "--deferred", "--read-only"), ","); got != "landing_page_split_test,rotator_split_test,landing_page_test_plan,rotator_test_plan,report_test_plan,landing_page_price_test,rotator_price_test,destination_list,destination_deliveries,destination_strategy,destination_check_payload,destination_hash_match,ad_connection_list,ad_campaign_list,ad_campaign_spend,ad_spend,ltv_payback,ad_spend_sync_status,ltv_cohort_curves,tracker_check_links,ppc_account_pixel_list,"+
 		"report_bids,campaign_economics_get,"+
 		"maxx_site_list,maxx_site_seen,maxx_experiment_list,maxx_experiment_get,maxx_experiment_changes,maxx_experiment_stats,maxx_experiment_results,maxx_experiment_sources,maxx_experiment_test_plan,maxx_experiment_insights,maxx_experiment_live,agent_guard_show,agent_guard_check,report_pacing,report_geo,report_waste,report_client,report_fatigue,report_account_health,report_late_sales,text_ad_check_copy,report_bot_clicks,report_claims,report_hour_by_day,skill_list,skill_show,"+
 		"review_plan_suggest,review_plan_list,review_plan_get,review_plan_runs,report_channel_mix,learning_list,"+
-		"goal_list,goal_get,goal_outcomes" {
+		"goal_list,goal_get,goal_outcomes,offer_pools_get,offer_pools_preview,next_offer_get" {
 		t.Errorf("--deferred --read-only lists %s", got)
 	}
 	if got := strings.Join(names("--staged", "mcp", "tools", "--deferred"), ","); got != "landing_page_split_test,rotator_split_test,landing_page_test_plan,rotator_test_plan,report_test_plan,landing_page_price_test,rotator_price_test,destination_list,destination_deliveries,destination_strategy,destination_set_strategy,destination_check_payload,destination_hash_match,ad_connection_list,"+
-		"ad_campaign_list,ad_campaign_pause,ad_campaign_activate,ad_campaign_spend,ad_spend,ltv_payback,ad_spend_sync_status,ltv_cohort_curves,tracker_check_links,"+
+		"ad_campaign_list,ad_campaign_pause,ad_campaign_activate,ad_campaign_spend,ad_campaign_set_hints,ad_campaign_set_target,ad_campaign_create_ad_group,ad_spend,ltv_payback,ad_spend_sync_status,ltv_cohort_curves,tracker_check_links,"+
 		"ppc_account_pixel_list,ppc_account_pixel_create,ppc_account_pixel_update,ppc_account_pixel_delete,"+
 		"report_bids,campaign_economics_get,"+
 		"maxx_site_list,maxx_site_create,maxx_site_seen,maxx_site_rotate_ingest,maxx_site_revoke,maxx_site_connect,maxx_experiment_list,maxx_experiment_get,maxx_experiment_create,maxx_experiment_update,maxx_experiment_set_sections,maxx_experiment_set_goal,maxx_experiment_publish,maxx_experiment_pause,maxx_experiment_archive,maxx_experiment_delete,maxx_experiment_changes,maxx_experiment_stats,maxx_experiment_results,maxx_experiment_sources,maxx_experiment_test_plan,maxx_experiment_insights,maxx_experiment_live,agent_guard_show,agent_guard_check,report_pacing,report_geo,report_waste,report_client,report_fatigue,report_account_health,report_late_sales,text_ad_check_copy,report_bot_clicks,report_claims,report_hour_by_day,skill_list,skill_show,"+
 		"review_plan_suggest,review_plan_list,review_plan_get,review_plan_runs,report_channel_mix,learning_list,"+
-		"goal_list,goal_get,goal_create,goal_update,goal_outcomes" {
+		"goal_list,goal_get,goal_create,goal_update,goal_outcomes,offer_pools_get,offer_pools_preview,next_offer_get" {
 		t.Errorf("--staged --deferred lists %s", got)
 	}
 	for _, name := range names("mcp", "tools") {
@@ -622,9 +624,10 @@ func TestMCPDeferredToolsDoNothingAPersonWasNotAsked(t *testing.T) {
 		// A refresh, hold or release changes which value the account's settings use.
 		destructive["learning_refresh"], destructive["learning_hold"], destructive["learning_release"] = true, true, true
 		// A goal edit replaces its definition for the events still to come.
+		destructive["offer_pools_apply"] = true
 		destructive["goal_update"] = true
-		// A strategy change changes what OpenAI is told about sales.
-		destructive["destination_set_strategy"] = true
+		// New hints or a new target change what OpenAI serves and bids at once; a strategy change changes what it is told about sales.
+		destructive["ad_campaign_set_hints"], destructive["ad_campaign_set_target"], destructive["destination_set_strategy"] = true, true, true
 		if want := destructive[tool.Name]; tool.Annotations.DestructiveHint != want {
 			t.Errorf("%s destructiveHint %v, want %v", tool.Name, tool.Annotations.DestructiveHint, want)
 		}

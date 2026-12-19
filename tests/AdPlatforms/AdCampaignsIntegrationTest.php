@@ -48,6 +48,10 @@ final class AdCampaignsIntegrationTest extends TestCase
     private array $routes = [];
     /** @var array<string, mixed> cmpn_101 as the stand-in holds it: a write changes it, a read answers it */
     private array $campaign = [];
+    /** @var array<string, array<string, mixed>> ad groups by id, each with the campaign it is in under _campaign */
+    private array $adGroups = [];
+    /** @var list<list<string>> the headers of each request */
+    private array $headers = [];
 
     protected function setUp(): void
     {
@@ -56,6 +60,13 @@ final class AdCampaignsIntegrationTest extends TestCase
         self::fixture('DELETE FROM 202_users_pref WHERE user_id IN (1, 2)');
         self::fixture("INSERT INTO 202_users_pref SET user_id=1, user_account_currency='USD'");
         $this->requests = [];
+        $this->headers = [];
+        $this->adGroups = [
+            'adgrp_1' => self::adGroup('adgrp_1', 'cmpn_101', ['billing_event_type' => 'click', 'target_strategy' => 'target_cpa', 'target_micros' => 30_000_000,
+                'custom_audience_bid_multipliers' => [['custom_audience_id' => 'aud_9', 'bid_multiplier_micros' => 1_500_000]]], ['budget trips', 'cheap flights']),
+            'adgrp_2' => self::adGroup('adgrp_2', 'cmpn_101', ['billing_event_type' => 'click', 'strategy' => 'fixed_bid', 'max_bid_micros' => 900_000], ['family travel']),
+            'adgrp_9' => self::adGroup('adgrp_9', 'cmpn_999', ['billing_event_type' => 'impression', 'strategy' => 'automated_bid'], ['other']),
+        ];
         $this->campaign = (array) json_decode(self::answer('campaign.json'), true);
         $this->campaign['end_time'] = null;
         $this->routes = [
@@ -79,6 +90,13 @@ final class AdCampaignsIntegrationTest extends TestCase
             $method = isset($options[CURLOPT_POSTFIELDS]) && !($options[CURLOPT_HTTPGET] ?? false) ? 'POST' : 'GET';
             $route = $method . ' ' . ltrim((string) parse_url(substr($url, strlen(AdvertiserApi::BASE) - 1), PHP_URL_PATH), '/');
             $this->requests[] = ['method' => $method, 'url' => $url, 'route' => $route, 'body' => $method === 'POST' ? json_decode((string) $options[CURLOPT_POSTFIELDS], true) : null];
+            $this->headers[] = (array) ($options[CURLOPT_HTTPHEADER] ?? []);
+            if (str_starts_with($route, 'GET ad_groups') || str_starts_with($route, 'POST ad_groups')) {
+                parse_str((string) parse_url($url, PHP_URL_QUERY), $query);
+                $answer = $this->routes[$route] ?? $this->adGroupModel($route, $this->requests[array_key_last($this->requests)]['body'], $query);
+
+                return (is_callable($answer) ? $answer() : $answer) + ['status' => 200, 'error' => null, 'primary_ip' => '203.0.113.20', 'location' => null, 'body' => '{}'];
+            }
             $answer = $this->routes[$route] ?? $this->model($route, $this->requests[array_key_last($this->requests)]['body']);
             if (is_callable($answer)) {
                 $answer = $answer();
@@ -111,6 +129,60 @@ final class AdCampaignsIntegrationTest extends TestCase
         }
 
         return ['body' => (string) json_encode($this->campaign)];
+    }
+
+    /**
+     * @param array<string, mixed> $bidding
+     * @param list<string> $hints
+     * @return array<string, mixed>
+     */
+    private static function adGroup(string $id, string $campaign, array $bidding, array $hints): array
+    {
+        return ['id' => $id, '_campaign' => $campaign, 'name' => 'Group ' . $id, 'status' => 'active', 'context_hints' => $hints, 'bidding_config' => $bidding,
+            'landing_page_configuration' => ['query_string_template' => 'utm_source=chatgpt&utm_content={ad_id}'], 'serving_issues' => []];
+    }
+
+    /**
+     * Ad groups as OpenAI keeps them: an update takes the fields sent (bidding_config whole, as target_strategy
+     * once a target strategy is sent), a list filters by campaign, a create makes adgrp_new.
+     *
+     * @param array<string, mixed> $query
+     * @return array<string, mixed>
+     */
+    private function adGroupModel(string $route, mixed $body, array $query): array
+    {
+        $public = static fn (array $g): array => array_diff_key($g, ['_campaign' => true]);
+        if ($route === 'GET ad_groups') {
+            $rows = array_values(array_filter($this->adGroups, static fn (array $g): bool => $g['_campaign'] === ($query['campaign_id'] ?? null)));
+
+            return ['body' => (string) json_encode(['data' => array_map($public, $rows), 'has_more' => false, 'last_id' => null])];
+        }
+        if ($route === 'POST ad_groups' && is_array($body)) {
+            $bidding = $body['bidding_config'];
+            if (in_array($bidding['strategy'] ?? null, ['target_cpa', 'target_cpc'], true)) {
+                $bidding['target_strategy'] = $bidding['strategy'];
+                unset($bidding['strategy']);
+            }
+            $this->adGroups['adgrp_new'] = ['id' => 'adgrp_new', '_campaign' => $body['campaign_id'], 'serving_issues' => []] + array_diff_key($body, ['campaign_id' => true]);
+            $this->adGroups['adgrp_new']['bidding_config'] = $bidding;
+
+            return ['body' => (string) json_encode($public($this->adGroups['adgrp_new']))];
+        }
+        $id = explode('/', $route)[1] ?? '';
+        if (!isset($this->adGroups[$id])) {
+            return ['status' => 404, 'body' => '{"error":{"message":"Not found"}}'];
+        }
+        if (str_starts_with($route, 'POST') && is_array($body)) {
+            if (isset($body['bidding_config'])) {
+                $bidding = $body['bidding_config'];
+                $bidding['target_strategy'] = $bidding['strategy'];
+                unset($bidding['strategy']);
+                $body['bidding_config'] = $bidding;
+            }
+            $this->adGroups[$id] = array_replace($this->adGroups[$id], $body);
+        }
+
+        return ['body' => (string) json_encode($public($this->adGroups[$id]))];
     }
 
     private function campaigns(): OpenAiAdsCampaigns
@@ -527,6 +599,268 @@ final class AdCampaignsIntegrationTest extends TestCase
             } catch (AdConnectionInputException $e) {
                 self::assertSame($field, $e->field, "$since..$until");
             }
+        }
+    }
+    public function testHintsAreReplacedOnlyOverTheListTheChangeWasMadeAgainst(): void
+    {
+        $id = $this->connect();
+        $preview = $this->campaigns()->setHints(1, $id, 'adgrp_1', [' budget trips ', 'weekend getaways'], null, true);
+        self::assertSame([], $this->writes(), 'a dry run writes nothing');
+        self::assertSame([['weekend getaways'], ['cheap flights'], 1], [$preview['change']['context_hints']['added'], $preview['change']['context_hints']['removed'], $preview['change']['context_hints']['kept']]);
+        self::assertSame(['budget trips', 'cheap flights'], $preview['expected']);
+
+        foreach ([
+            'no expected' => [null, 'expected is required'],
+            'stale' => [['budget trips'], 'changed at OpenAI since'],
+        ] as $what => [$expected, $words]) {
+            try {
+                $this->campaigns()->setHints(1, $id, 'adgrp_1', ['budget trips', 'weekend getaways'], $expected, false);
+                self::fail($what);
+            } catch (AdConnectionInputException $e) {
+                self::assertSame('expected', $e->field, $what);
+                self::assertStringContainsString($words, $e->getMessage(), $what);
+            }
+        }
+        self::assertSame([], $this->writes(), 'a refused change sends nothing');
+        try {
+            (new AdCampaignsController(self::$db, 1, $this->api()))->setHints($id, 'adgrp_1', ['hints' => ['a b'], 'expected' => ['budget trips']], false);
+            self::fail('stale through the API');
+        } catch (ConflictException $e) {
+            self::assertSame(['field' => 'expected', 'reason' => 'stale'], $e->getDetails());
+        }
+
+        $done = $this->campaigns()->setHints(1, $id, 'adgrp_1', ['budget trips', 'weekend getaways'], $preview['expected'], false);
+        self::assertSame(['POST ad_groups/adgrp_1'], array_column($this->writes(), 'route'));
+        self::assertSame(['context_hints' => ['budget trips', 'weekend getaways']], $this->writes()[0]['body'], 'only the hints are sent');
+        self::assertSame(['budget trips', 'weekend getaways'], $done['record']['context_hints']);
+        self::assertSame(['context_hints' => ['budget trips', 'cheap flights']], $done['previous'], 'the list before, to put back');
+
+        foreach ([['a', 'a'], [''], ["tab\there"], [str_repeat('x', 501)], array_fill(0, 2001, 'x'), [3]] as $bad) {
+            try {
+                $this->campaigns()->setHints(1, $id, 'adgrp_1', $bad, null, true);
+                self::fail('refused: ' . json_encode(array_slice($bad, 0, 2)));
+            } catch (AdConnectionInputException $e) {
+                self::assertSame('hints', $e->field);
+            }
+        }
+    }
+
+    public function testATargetIsSentInExactMicrosAndKeepsTheBillingEventAndMultipliers(): void
+    {
+        $id = $this->connect();
+        $preview = $this->campaigns()->setTarget(1, $id, 'adgrp_1', '42.50', false, true);
+        self::assertSame(['from' => 30_000_000, 'to' => 42_500_000], $preview['change']['target_micros']);
+        self::assertSame([], $this->writes());
+
+        $done = $this->campaigns()->setTarget(1, $id, 'adgrp_1', '42.50', false, false);
+        self::assertSame(['bidding_config' => ['billing_event_type' => 'click', 'strategy' => 'target_cpa', 'target_micros' => 42_500_000,
+            'custom_audience_bid_multipliers' => [['custom_audience_id' => 'aud_9', 'bid_multiplier_micros' => 1_500_000]]]], $this->writes()[0]['body']);
+        self::assertSame(42_500_000, $done['record']['bidding_config']['target_micros']);
+        self::assertSame(30_000_000, $done['previous']['bidding_config']['target_micros']);
+
+        try {
+            $this->campaigns()->setTarget(1, $id, 'adgrp_2', '12', false, false);
+            self::fail('a fixed bid is not moved to Target CPA unasked');
+        } catch (AdConnectionInputException $e) {
+            self::assertSame('switch_strategy', $e->field);
+            self::assertStringContainsString('fixed_bid', $e->getMessage());
+        }
+        self::assertCount(1, $this->writes());
+        $switched = $this->campaigns()->setTarget(1, $id, 'adgrp_2', '12.000001', true, false);
+        self::assertSame(12_000_001, $switched['record']['bidding_config']['target_micros']);
+        self::assertArrayNotHasKey('max_bid_micros', $this->writes()[1]['body']['bidding_config'], 'a target goes without a bid');
+
+        foreach (['0', '0.0000001', '42.5x', '-1', '1e3', '10000001', ' 5'] as $bad) {
+            try {
+                $this->campaigns()->setTarget(1, $id, 'adgrp_1', $bad, false, true);
+                self::fail('refused: ' . $bad);
+            } catch (AdConnectionInputException $e) {
+                self::assertSame('target', $e->field, $bad);
+            }
+        }
+    }
+
+    public function testATargetThatChangedAfterTheGuardCheckIsNotWritten(): void
+    {
+        $id = $this->connect();
+        $controller = new AdCampaignsController(self::$db, 1, $this->api());
+        $this->adGroups['adgrp_1']['bidding_config']['target_micros'] = 25_000_000;
+        try {
+            $controller->setTarget($id, 'adgrp_1', ['target' => '31'], false, 30_000_000);
+            self::fail('the guard checked a different starting target');
+        } catch (ConflictException $e) {
+            self::assertSame(['field' => 'target', 'reason' => 'stale'], $e->getDetails());
+        }
+        self::assertSame([], $this->writes());
+        self::assertSame(31_000_000, $controller->setTarget($id, 'adgrp_1', ['target' => '31'], false, 25_000_000)['data']['record']['bidding_config']['target_micros']);
+        self::assertCount(1, $this->writes());
+    }
+
+    public function testANewAdGroupCopiesTheBiddingOfOneOfItsCampaignsAndCarriesTheTheme(): void
+    {
+        $id = $this->connect();
+        $spec = ['name' => 'Budget trips', 'hints' => ['budget trips', 'cheap weekend flights'], 'theme' => 'budget', 'like' => 'adgrp_1'];
+        $preview = $this->campaigns()->createAdGroup(1, $id, 'cmpn_101', $spec, true);
+        self::assertSame([], $this->writes());
+        self::assertSame('utm_source=chatgpt&utm_content={ad_id}&p202_theme=budget', $preview['create']['landing_page_configuration']['query_string_template']);
+        self::assertSame(['billing_event_type' => 'click', 'strategy' => 'target_cpa', 'target_micros' => 30_000_000,
+            'custom_audience_bid_multipliers' => [['custom_audience_id' => 'aud_9', 'bid_multiplier_micros' => 1_500_000]]], $preview['create']['bidding_config']);
+        self::assertSame('paused', $preview['create']['status']);
+
+        $done = $this->campaigns()->createAdGroup(1, $id, 'cmpn_101', $spec + ['target' => '25', 'template' => 'utm_source=x&p202_theme=old'], false);
+        self::assertSame(['POST ad_groups'], array_column($this->writes(), 'route'));
+        $body = $this->writes()[0]['body'];
+        self::assertSame(['cmpn_101', 25_000_000, 'utm_source=x&p202_theme=budget'], [$body['campaign_id'], $body['bidding_config']['target_micros'], $body['landing_page_configuration']['query_string_template']]);
+        $header = array_values(array_filter($this->headers[array_key_last($this->headers)], static fn (string $h): bool => str_starts_with($h, 'Idempotency-Key: ')));
+        self::assertCount(1, $header, 'a create carries an idempotency key');
+        self::assertSame(['adgrp_new', true], [$done['record']['id'], $done['created']]);
+
+        try {
+            $this->campaigns()->createAdGroup(1, $id, 'cmpn_101', ['like' => 'adgrp_9'] + $spec, true);
+            self::fail('bidding is copied only from the same campaign');
+        } catch (AdConnectionInputException $e) {
+            self::assertSame('like_ad_group', $e->field);
+        }
+        foreach (['theme' => 'Budget Trips', 'name' => 'ab', 'hints' => []] as $field => $bad) {
+            try {
+                $this->campaigns()->createAdGroup(1, $id, 'cmpn_101', [$field => $bad] + $spec, true);
+                self::fail('refused: ' . $field);
+            } catch (AdConnectionInputException $e) {
+                self::assertSame($field, $e->field);
+            }
+        }
+        self::assertCount(1, $this->writes());
+    }
+
+    public function testAStagedCreateKeepsItsPreviewAndKeyOnRetry(): void
+    {
+        $id = $this->connect();
+        $controller = new AdCampaignsController(self::$db, 1, $this->api());
+        $payload = ['name' => 'Budget trips', 'hints' => ['weekend trips', 'budget trips'], 'theme' => 'budget', 'like_ad_group' => 'adgrp_1'];
+        $preview = $controller->createAdGroup($id, 'cmpn_101', $payload, true)['data'];
+        self::assertSame(30_000_000, $preview['create']['bidding_config']['target_micros']);
+        self::assertSame(['budget trips', 'weekend trips'], $preview['create']['context_hints']);
+        self::assertSame([], $this->writes());
+
+        $approval = ['preview' => $preview, 'change_id' => 'chg_a'];
+        $this->adGroups['adgrp_1']['bidding_config']['target_micros'] = 65_000_000;
+        $this->adGroups['adgrp_1']['landing_page_configuration']['query_string_template'] = 'utm_source=changed';
+        $this->routes['POST ad_groups'] = ['status' => 502, 'error' => 'HTTP 502', 'body' => ''];
+        try {
+            $controller->applyAdGroupPreview($id, 'cmpn_101', $approval);
+            self::fail('the uncertain write must be reported');
+        } catch (UpstreamUnavailableException $e) {
+            self::assertSame(AdPlatformUnavailable::UNCONFIRMED, $e->getDetails()['reason']);
+        }
+        $first = $this->createIdempotencyHeader();
+        unset($this->routes['POST ad_groups'], $this->adGroups['adgrp_1']);
+
+        $done = $controller->applyAdGroupPreview($id, 'cmpn_101', $approval)['data'];
+        self::assertTrue($done['created']);
+        self::assertTrue($done['verified']);
+        self::assertSame('adgrp_new', $done['id']);
+        self::assertSame($first, $this->createIdempotencyHeader());
+        self::assertSame([$preview['create'], $preview['create']], array_column($this->writes(), 'body'));
+        self::assertSame(['GET ad_groups', 'POST ad_groups', 'POST ad_groups'], array_column($this->requests, 'route'));
+    }
+
+    public function testAStagedCreateCannotSendAnAbsentOrDifferentlyScopedPreview(): void
+    {
+        $id = $this->connect();
+        $controller = new AdCampaignsController(self::$db, 1, $this->api());
+        $spec = ['name' => 'Budget trips', 'hints' => ['budget trips'], 'theme' => 'budget', 'like_ad_group' => 'adgrp_1'];
+        $preview = $controller->createAdGroup($id, 'cmpn_101', $spec, true)['data'];
+        foreach ([null, ['connection_id' => $id + 1] + $preview, ['account_ref' => 'another-account'] + $preview] as $candidate) {
+            try {
+                $controller->applyAdGroupPreview($id, 'cmpn_101', ['preview' => $candidate, 'change_id' => 'chg_a']);
+                self::fail('a missing or wrongly scoped approval was sent');
+            } catch (ConflictException $e) {
+                self::assertSame(['field' => 'preview', 'reason' => 'stale'], $e->getDetails());
+            }
+        }
+        self::assertSame([], $this->writes());
+    }
+
+    public function testDirectRetryKeepsTheSameKeyWhenItsModelChanges(): void
+    {
+        $id = $this->connect();
+        $byKey = [];
+        $this->routes['POST ad_groups'] = function () use (&$byKey): array {
+            $header = $this->createIdempotencyHeader();
+            $body = end($this->requests)['body'];
+            if (isset($byKey[$header])) {
+                self::assertNotSame($byKey[$header], $body);
+                return ['status' => 409, 'body' => '{"error":{"message":"the key was used with a different body"}}'];
+            }
+            $byKey[$header] = $body;
+            $this->adGroupModel('POST ad_groups', $body, []);
+            return ['status' => 502, 'error' => 'HTTP 502', 'body' => ''];
+        };
+        $spec = ['name' => 'Budget trips', 'hints' => ['budget trips'], 'theme' => 'budget', 'like' => 'adgrp_1'];
+        try {
+            $this->campaigns()->createAdGroup(1, $id, 'cmpn_101', $spec, false);
+            self::fail('fake upstream applied the first write but did not return its response');
+        } catch (AdPlatformUnavailable $e) {
+            self::assertSame(AdPlatformUnavailable::UNCONFIRMED, $e->reason);
+        }
+        $this->adGroups['adgrp_1']['bidding_config']['target_micros'] = 65_000_000;
+        try {
+            $this->campaigns()->createAdGroup(1, $id, 'cmpn_101', $spec, false);
+            self::fail('the fake upstream must refuse a different body under the original key');
+        } catch (AdConnectionInputException $e) {
+            self::assertStringContainsString('different body', $e->getMessage());
+        }
+        self::assertCount(1, $byKey);
+    }
+
+    public function testTheCreatedIdIsKeptWhenOpenAiChangesTheBidOrStatus(): void
+    {
+        $id = $this->connect();
+        $this->routes['POST ad_groups'] = function (): array {
+            $body = end($this->requests)['body'];
+            $body['status'] = 'active';
+            $body['bidding_config']['target_micros'] = 65_000_000;
+            return $this->adGroupModel('POST ad_groups', $body, []);
+        };
+        $spec = ['name' => 'Budget trips', 'hints' => ['budget trips'], 'theme' => 'budget', 'like' => 'adgrp_1'];
+        $done = $this->campaigns()->createAdGroup(1, $id, 'cmpn_101', $spec, false);
+        self::assertTrue($done['created']);
+        self::assertFalse($done['verified']);
+        self::assertSame('adgrp_new', $done['id']);
+        self::assertSame(['status', 'bidding_config'], $done['unverified_fields']);
+        self::assertStringContainsString('adgrp_new', $done['warning']);
+        self::assertCount(1, $this->writes());
+    }
+
+    public function testReorderingHintsKeepsTheExactBodyAndKey(): void
+    {
+        $id = $this->connect();
+        $spec = ['name' => 'Budget trips', 'theme' => 'budget', 'like' => 'adgrp_1'];
+        $this->campaigns()->createAdGroup(1, $id, 'cmpn_101', $spec + ['hints' => ['budget trips', 'cheap trips']], false);
+        $first = $this->createIdempotencyHeader();
+        $this->campaigns()->createAdGroup(1, $id, 'cmpn_101', $spec + ['hints' => ['cheap trips', 'budget trips']], false);
+        self::assertSame($first, $this->createIdempotencyHeader());
+        self::assertSame($this->writes()[0]['body'], $this->writes()[1]['body']);
+    }
+
+    private function createIdempotencyHeader(): string
+    {
+        $matches = array_values(array_filter(end($this->headers), static fn (string $header): bool => str_starts_with($header, 'Idempotency-Key: ')));
+        self::assertCount(1, $matches);
+
+        return $matches[0];
+    }
+
+    public function testACreateWhoseAnswerIsLostIsNeverAnsweredTryAgain(): void
+    {
+        $id = $this->connect();
+        $this->routes['POST ad_groups'] = ['status' => 502, 'error' => 'HTTP 502', 'body' => ''];
+        try {
+            $this->campaigns()->createAdGroup(1, $id, 'cmpn_101', ['name' => 'Budget trips', 'hints' => ['budget trips'], 'theme' => 'budget', 'like' => 'adgrp_2'], false);
+            self::fail('a lost answer is not a failure to retry');
+        } catch (AdPlatformUnavailable $e) {
+            self::assertSame(AdPlatformUnavailable::UNCONFIRMED, $e->reason);
+            self::assertStringContainsString('may have been created', $e->getMessage());
         }
     }
 }

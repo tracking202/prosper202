@@ -100,6 +100,10 @@ func mcpIDFlagPattern(property string, s mcpToolSpec) (*regexp.Regexp, string) {
 	if len(s.Command) > 0 && s.Command[0] == "ad-campaign" {
 		return adObjectIDPattern, "a ChatGPT Ads id such as cmpn_101"
 	}
+	// destination strategy's --campaign-id filters ad groups by OpenAI's campaign id.
+	if property == "campaign_id" && len(s.Command) == 2 && s.Command[0] == "destination" && s.Command[1] == "strategy" {
+		return adObjectIDPattern, "a ChatGPT Ads id such as cmpn_101"
+	}
 	if (property == "ppc_network_id" || property == "publisher_id") && s.Kind == mcpRead {
 		return mcpNumericOrNone, "a numeric id, or none"
 	}
@@ -125,6 +129,11 @@ func idArg(name, description string, required bool) mcpArg {
 // adObjectArg is a ChatGPT Ads id, which goes into the request's path.
 func adObjectArg() mcpArg {
 	return mcpArg{Name: "id", Description: "Campaign id (cmpn_…, from ad_campaign_list).", Required: true, Pattern: adObjectIDPattern, Form: "a ChatGPT Ads id such as cmpn_101"}
+}
+
+// adGroupArg is a ChatGPT Ads ad group id, which goes into the request's path.
+func adGroupArg() mcpArg {
+	return mcpArg{Name: "id", Description: "Ad group id (adgrp_…, from ad_campaign_list with level ad-groups).", Required: true, Pattern: adObjectIDPattern, Form: "a ChatGPT Ads id such as adgrp_201"}
 }
 
 // adWriteNote: the change is made at OpenAI at once.

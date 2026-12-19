@@ -62,7 +62,7 @@ try {
 try {
     $conn = new \Prosper202\Database\Connection($db);
     $repo = new \Prosper202\Ltv\MysqlPersonalizationRepository($conn);
-    $payload = $repo->redeem($token, time());
+    $payload = $repo->redeem($token, time(), (string) ($_SERVER['HTTP_ORIGIN'] ?? ''));
 } catch (\Throwable $e) {
     error_log('p13n: redeem failed: ' . $e->getMessage());
     $emptyResponse();

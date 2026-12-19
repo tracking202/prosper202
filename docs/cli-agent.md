@@ -69,7 +69,7 @@ p202 report breakdown — Get stats broken down by a dimension (campaign, traffi
 
 The whole catalog is about 25,000 characters (about 6,000 tokens); `commands --json` is twenty times that. It prints as text even for an agent that gets JSON by default, because it is for reading; `--json` (or `--ndjson`, or `P202_OUTPUT=json`) gives it as `{commands: [{command, summary, ui: [{page, run}]}], not_in_cli: [{page, instead, hint}]}`. Name a command to list only its subtree (`p202 commands report --brief`). Then run `p202 <command> --help` for the flags. Reading the catalog is the reliable way: on 30 task phrasings written before search was tuned, a model given only this catalog chose the right command first for all 30, where search put it first for 16; on 36 tasks another agent phrased, 34 against 27, and it said "no command does this" for 3 of the 4 tasks the CLI cannot do, where search was confident about 2 of them.
 
-**`p202 search <words...>`** ranks commands by the words of the task: every command's name, aliases, description, examples, flag names, flag help, the values its flags accept, and the tasks it runs -- the web UI page that does the same ("Spy", "Update CPC", "Analyze › IPs") and the words people use for the task ("realtime traffic", "live clicks"). Plurals fold (`links` = `link`, `IPs` = `ip`), split words join (`real time` and `real-time` = `realtime`), and common synonyms match (referrer/referer, traffic/clicks, offer/campaign, dead/broken/retired, undo/revert/rollback, link/url). An inflected word matches its base when the base is a word the commands use (`imported` = `import`, `charged` = `charge`). There is no typo correction: an agent spells, and guessing a near word turned correct words into wrong ones (`came` into `name`, `tmp` into `tcp`). A word no command's text has is listed under `unknown_terms` instead: the commands either lack the thing or call it something else. `p202 search clicks by language` lists `language`, and no report groups by language; but `approve` is listed too, where the commands say `apply`. On 40 tasks an agent phrased, it named a word in 6 the CLI does under another name and in none of the 4 it cannot do, so read it as "rephrase, or check the catalog", not as "does not exist". "per" and "by" ask for a breakdown. Two rankings are combined: one in the style of Cloudflare's `cf cli search` (each field scored on its own and summed, prefix matches included) and one that weighs a word's evidence across all of a command's fields at once (BM25F). Each result says why it matched, the share of the query's words it matched (`coverage`), and, when a flag value or a task matched, the command line to try (`p202 search spy` offers `p202 click list --follow`):
+**`p202 search <words...>`** ranks commands by the words of the task: every command's name, aliases, description, examples, flag names, flag help, the values its flags accept, and the tasks it runs -- the web UI page that does the same ("Spy", "Update CPC", "Analyze › IPs") and the words people use for the task ("realtime traffic", "live clicks"). Plurals fold (`links` = `link`, `IPs` = `ip`), split words join (`real time` and `real-time` = `realtime`), and common synonyms match (referrer/referer, traffic/clicks, offer/campaign, dead/broken/retired, undo/revert/rollback, link/url, create/add/new/set up). An inflected word matches its base when the base is a word the commands use (`imported` = `import`, `charged` = `charge`). There is no typo correction: an agent spells, and guessing a near word turned correct words into wrong ones (`came` into `name`, `tmp` into `tcp`). A word no command's text has is listed under `unknown_terms` instead: the commands either lack the thing or call it something else. `p202 search clicks by language` lists `language`, and no report groups by language; but `approve` is listed too, where the commands say `apply`. On 40 tasks an agent phrased, it named a word in 6 the CLI does under another name and in none of the 4 it cannot do, so read it as "rephrase, or check the catalog", not as "does not exist". "per" and "by" ask for a breakdown. Two rankings are combined: one in the style of Cloudflare's `cf cli search` (each field scored on its own and summed, prefix matches included) and one that weighs a word's evidence across all of a command's fields at once (BM25F). Each result says why it matched, the share of the query's words it matched (`coverage`), and, when a flag value or a task matched, the command line to try (`p202 search spy` offers `p202 click list --follow`):
 
 ```json
 {"query":"breakdown by browser","terms":["breakdown","browser"],"unknown_terms":[],"good_match":true,"results":[
@@ -81,7 +81,7 @@ The whole catalog is about 25,000 characters (about 6,000 tokens); `commands --j
    "try":"p202 report groups --by browser"}]}
 ```
 
-Search returns candidates, best first (5 by default; `--limit N` changes it), like `cf cli search`: check the one you take with `--help` or `--dry-run`. `good_match` is `true` when the first result matched at least three quarters of the query's words. It is a signal, not a verdict: when it was calibrated, 92 of the 97 confident first results were right, but on 30 phrasings sealed before it was tuned only 13 of the 19 confident ones were, and many right answers sit below it. When `good_match` is `false` (a table says "No confident match" above the list, and the JSON carries a `hint` naming `p202 commands --brief`), read the candidates, and the catalog, before choosing; `p202 search breakdown by currency` is weak because no report has a currency dimension. `--quiet` prints a command path alone, so it prints the first one, the one `good_match` vouches for, and only for a confident answer; otherwise it exits 1 with the candidates in its hint.
+Search returns candidates, best first (5 by default; `--limit N` changes it), like `cf cli search`: check the one you take with `--help` or `--dry-run`. `good_match` is `true` when the first result matched at least three quarters of the query's words. It is a signal, not a verdict: when it was calibrated, 92 of the 97 confident first results were right, but on 30 phrasings sealed before it was tuned only 13 of the 19 confident ones were, and many right answers sit below it. When `good_match` is `false` (a table says "No confident match" above the list, and the JSON carries a `hint` naming `p202 commands --brief`), read the candidates, and the catalog, before choosing; `p202 search breakdown by currency` is weak because no report has a currency dimension. `--quiet` prints a command path alone, for a script to run, so it prints the first one only and asks more of it than `good_match` does: every word must be one a command has (no `unknown_terms`), and the first result must score at least 1.25 times the next command in one of the two rankings, unless the words are a page's or a task's own name (`p202 search traffic sources --quiet`). A wrong first result matches the words too: of the 23 agent-eval asks with a confident first result 3 were wrong, and these checks withhold all 3 and 3 of the 20 right ones; on 30 tasks written from the catalog alone and not read while the checks were tuned, `--quiet` printed 12 commands and 9 were right, where it had printed 18 with 6 right. Otherwise it exits 1 with the reason in its message and the candidates in its hint.
 
 Search fails (exit 1, nothing on stdout) in two cases only: nothing matches any word, or the query names a web UI page or task no command does (Watch TV202, Hot Deals, the 1-click upgrade) -- then the error says where it is done instead. That second answer needs the page or phrase named in full: a word that merely resembles one ("up" for "upgrade") gets candidates instead.
 
@@ -1000,7 +1000,8 @@ p202 destination resend <id> (--delivery-id N | --status failed|withheld) [--jso
 p202 destination backfill <id> --days N [--json]        # queue the last N days' conversions it has no delivery for (GA4 1-3, Google Ads 1-90)
 p202 destination delete <id> [--force] [--dry-run] [--json]                # unsent rows cancelled; the log stays
 p202 destination strategy <id> [--parts preview,target,ad_groups,goal_counts,attribution] [--days 30] [--breakeven N] [--campaign-id cmpn_…]
-                       # ChatGPT Ads: what the optimization strategy would send, a target cost (none under 30 goal events), ad groups by verdict; changes nothing
+                       # ChatGPT Ads preview, target cost (from 30 goal events) and ad group results. Read only.
+                       # ad_groups and goal_counts use completed reporting days. Without a single reporting time zone, see notes for limits on comparisons.
 p202 destination set-strategy <id> (--on|--off|--remove) [--hold-days 0-6] [--max-refund-pct 1-100] [--new-customers-only=false]
                        [--min-value N|none] [--min-profit N|none] [--others custom|withhold] [--value revenue|profit] [--margin-pct N|none] [--dry-run]
                        # settings left out keep what they are; --staged works here
@@ -1066,6 +1067,10 @@ p202 ad-campaign pause|activate <conn> <id> [--level …] [--dry-run]
 p202 ad-campaign set-template <conn> <id> [--level …] [--template QS] [--dry-run]   # default: the generic ChatGPT Ads template, not the tracker's; a --template setting oppref is refused (OpenAI adds it itself)
 p202 ad-campaign attach-events <conn> <cmpn_…> [--event-setting-id ces_…]... [--dry-run]   # default: the ones setup made
 p202 ad-campaign spend <conn> [--since YYYY-MM-DD --until YYYY-MM-DD]   # by campaign; default yesterday in the ad account's zone
+p202 ad-campaign set-hints <conn> <adgrp_…> (--hint H ... | --hints-file F | --add H ... --remove H ...) [--dry-run]   # sent with the list read just before: 409 reason stale if it changed at OpenAI; previous kept
+p202 ad-campaign set-target <conn> <adgrp_…> --target 42.50 [--switch-strategy] [--dry-run]   # Target CPA; billing event and multipliers kept
+p202 ad-campaign create-ad-group <conn> <cmpn_…> --name N --theme KEY --like <adgrp_…> (--hint H ... | --hints-file F) [--target N] [--template QS] [--status paused|active] [--dry-run]
+                       # bidding copied from --like (same campaign); p202_theme=KEY added to the template; starts paused
 ```
 
 Every write changes the campaign at OpenAI at once: run it with `--dry-run` first, which answers `change` (from, to)
@@ -1240,6 +1245,26 @@ the counted conversion value in the range under every model.
 
 ### Customer lifetime value (LTV)
 
+#### Offer pools and next offers
+
+Read the revision and catalog, edit the full policy, preview a customer and publish. Preserve every pool and rule that should stay active. The first save turns on pool-only recommendations for the whole account. Empty pools turn recommendations off.
+
+```sh
+p202 --json ltv offer-pools show > current.json
+jq '.data.policy' current.json > policy.json
+# Edit policy.json using the IDs in current.json.
+p202 --json ltv offer-pools preview --file policy.json --customer-id 42 --pool studio
+p202 --json ltv offer-pools apply --file policy.json --revision "$(jq '.data.revision' current.json)"
+p202 --json ltv offer-pools show
+p202 --json ltv next-offer get 42 --pool studio
+# Only after delivering campaign 8 to the customer.
+p202 --json ltv next-offer impression 42 --pool studio --campaign-id 8
+```
+
+Use `--file -` for stdin or `--policy` for inline JSON. Omit the draft from preview to explain saved decisions. Omit `--pool` to infer context. Customers with multiple businesses need a source for a single recommendation. On a revision conflict, reread, merge and preview again. These writes cannot be staged.
+
+The local MCP offers the deferred tools `offer_pools_get`, `offer_pools_preview`, `offer_pools_apply`, `next_offer_get` and `next_offer_impression`. Pass `policy` as an object. Hosted connections without LTV access do not expose these tools. See the offer pools section of the LTV API guide for fields and examples.
+
 Reads take `--cf key=value`, `--cf key.min=N`, `--cf key.max=N` (custom-field
 filters, at most 3; `.min`/`.max` on number and date fields) on summary,
 customers, breakdown and predict.
@@ -1256,7 +1281,7 @@ p202 ltv curves        [-b cohort|ppc_network|ppc_account|campaign] [--months 2-
                        [--discount-rate-pct N] [-l N] [-o N] [--json]   # retention and LTV with ranges (revenue unless a margin is given); reports:read
 p202 ltv products      [-l 1-500] [-o N] [--json]
 p202 ltv mrr | subscriptions [--status S] | companies | abm [--company NAME] [--json]
-p202 ltv engagement    <customer-id> [--days N] [--json]
+p202 ltv engagement    <customer-id> [--days N] [--json]   # --json: one object {engagement, next_offer}, each the API's answer whole
 
 p202 ltv customer upsert   (--customer-ref S [--customer-ref-type T] | --customer-id N) [record flags] [--json]
 p202 ltv customer update   <customer-id> [record flags] [--json]

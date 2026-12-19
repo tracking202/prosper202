@@ -5,15 +5,19 @@ declare(strict_types=1);
 namespace Api\V3\Support;
 
 use Api\V3\Auth;
+use Api\V3\Controllers\AdCampaignsController;
 use Api\V3\ErrorCode;
 use Api\V3\Exception\ConflictException;
 use Api\V3\Exception\GuardRefusedException;
 use Api\V3\Exception\UpstreamUnavailableException;
 use Api\V3\Exception\WriteCommittedException;
 use Api\V3\HttpException;
+use Prosper202\AdPlatforms\AdConnectionStore;
+use Prosper202\AdPlatforms\OpenAiAds\OpenAiAdsConnections;
 use Prosper202\AgentGuard\GuardEngine;
 use Prosper202\AgentGuard\GuardState;
 use Prosper202\AgentGuard\GuardStore;
+use Prosper202\AgentGuard\Policy;
 use Prosper202\AgentGuard\RouteTool;
 use Prosper202\Database\Connection;
 use Prosper202\User\ApiKeyStore;
@@ -49,12 +53,15 @@ final class AgentGuardGate
     private array $guards = [];
     /** @var array<int, int> account id => how many holds of its lock this request has taken */
     private array $locks = [];
+    /** @var array<int, array{connection_id: int, object_id: string, target_micros: int}> */
+    private array $checkedTargets = [];
 
     /**
      * @param \Closure(int, string, array<string, string|int>): array{0: ?array, 1: ?string} $budgets reads the
      *     account's daily budgets for a policy currency and the turned-on object (AgentGuardBudgets)
      * @param \Closure(): int $clock milliseconds
      * @param int $lockWaitSeconds how long a held write waits for another held write to the same account to finish
+     * @param (\Closure(int, string, array<string, mixed>): ?int)|null $targetBid reads a group's comparable Target CPA in micros
      */
     public function __construct(
         private readonly \mysqli $db,
@@ -64,6 +71,7 @@ final class AgentGuardGate
         private readonly \Closure $budgets,
         private readonly \Closure $clock,
         private readonly int $lockWaitSeconds = 15,
+        private readonly ?\Closure $targetBid = null,
     ) {
     }
 
@@ -102,11 +110,20 @@ final class AgentGuardGate
      * let through (a log id answered) keeps the account's lock: the caller
      * calls release() once the write has run or failed.
      *
-     * @param array<string, mixed> $body the request's body, which decides whether some writes remove (RouteTool::removes())
+     * @param array<string, mixed> $body the request's body
+     * @param array<string, mixed>|null $preview the saved preview on a staged write
      * @throws GuardRefusedException when the write may not run
      */
-    public function check(int $accountId, string $method, string $path, string $area, string $source, bool $stageable, array $body = []): ?int
-    {
+    public function check(
+        int $accountId,
+        string $method,
+        string $path,
+        string $area,
+        string $source,
+        bool $stageable,
+        array $body = [],
+        ?array $preview = null,
+    ): ?int {
         if (!$this->holds($accountId)) {
             return null;
         }
@@ -121,7 +138,7 @@ final class AgentGuardGate
         }
         try {
             // Read again under the lock: a person may have just switched them off or on the kill switch.
-            unset($this->guards[$accountId]);
+            unset($this->guards[$accountId], $this->checkedTargets[$accountId]);
             if (!$this->holds($accountId)) {
                 if ($source !== self::STAGED) {
                     $this->release($accountId);
@@ -130,9 +147,19 @@ final class AgentGuardGate
                 return null;
             }
             $guard = $this->guard($accountId);
-            $call = RouteTool::of($method, $path, $area, $guard['policy'], $body);
+            $call = RouteTool::of($method, $path, $area, $guard['policy'], $body, $preview);
+            $tool = $call['tool'];
+            if (($tool === Policy::AD_GROUP_TARGET_TOOL || RouteTool::isActiveAdGroupCreate($call))
+                && !isset($guard['policy']['tools'][$tool])
+            ) {
+                // Saved policies from before these routes must still check
+                // their bid or activation. Keep any policy's explicit rule.
+                $guard['policy']['tools'][$tool] = Policy::starting((string) $guard['policy']['currency'])['tools'][$tool];
+            }
 
-            return $this->decideAndRecord($accountId, $guard, $call, $method, $path, $source, $stageable);
+            $bids = $source === self::STAGED ? null : $this->checkedBidsForCall($accountId, $guard['policy'], $call);
+
+            return $this->decideAndRecord($accountId, $guard, $call, $method, $path, $source, $stageable, $bids);
         } catch (\Throwable $e) {
             if ($source !== self::STAGED) {
                 $this->release($accountId);
@@ -177,7 +204,7 @@ final class AgentGuardGate
         if (--$this->locks[$accountId] > 0) {
             return;
         }
-        unset($this->locks[$accountId]);
+        unset($this->locks[$accountId], $this->checkedTargets[$accountId]);
         try {
             $conn = new Connection($this->db);
             $stmt = $conn->prepareWrite('SELECT RELEASE_LOCK(?) AS released');
@@ -207,12 +234,21 @@ final class AgentGuardGate
     /**
      * @param array<string, mixed> $guard
      * @param array{tool: string, args: array<string, mixed>} $call
+     * @param array<string, float>|null $bids
      */
-    private function decideAndRecord(int $accountId, array $guard, array $call, string $method, string $path, string $source, bool $stageable): ?int
-    {
+    private function decideAndRecord(
+        int $accountId,
+        array $guard,
+        array $call,
+        string $method,
+        string $path,
+        string $source,
+        bool $stageable,
+        ?array $bids,
+    ): ?int {
         $policy = $guard['policy'];
         $nowMs = ($this->clock)();
-        $res = $this->decide($accountId, $guard, $call, $nowMs);
+        $res = $this->decide($accountId, $guard, $call, $nowMs, bids: $bids);
         $store = new GuardStore(new Connection($this->db));
         $agent = $this->caller()['label'];
         $enforce = $res['mode'] === 'enforce';
@@ -293,6 +329,11 @@ final class AgentGuardGate
         if ($bids !== null) {
             $read['state']['bids'] = $bids;
         }
+        if (RouteTool::isActiveAdGroupCreate($call)) {
+            // Creating an active ad group uses its campaign's existing spend
+            // limit. It never activates a paused parent.
+            unset($read['state']['paused_budgets'][(string) $call['args']['object_id']]);
+        }
         $judged = GuardState::killPolicy($policy, $read['unknown']);
         $res = GuardEngine::evaluate($judged, $call, $read['state']);
         // The engine adds a turned-on or new campaign's budget to the caps
@@ -343,6 +384,73 @@ final class AgentGuardGate
         }
 
         return $res;
+    }
+
+    /** The bid used by this request's check, while it holds the account lock. */
+    public function checkedTargetBid(int $accountId, int $connectionId, string $groupId): ?int
+    {
+        $checked = $this->checkedTargets[$accountId] ?? null;
+
+        return ($this->locks[$accountId] ?? 0) > 0 && $checked !== null
+            && $checked['connection_id'] === $connectionId && $checked['object_id'] === $groupId
+            ? $checked['target_micros'] : null;
+    }
+
+    /**
+     * Read live bids only for a routed write. Standalone policy checks and
+     * unapproved proposals use only state supplied to the check.
+     *
+     * @param array<string, mixed> $policy
+     * @param array{tool: string, args: array<string, mixed>} $call
+     * @return array<string, float>|null
+     */
+    private function checkedBidsForCall(int $accountId, array $policy, array $call): ?array
+    {
+        $rule = $policy['tools'][$call['tool']] ?? null;
+        $args = $call['args'];
+        if ($call['tool'] !== Policy::AD_GROUP_TARGET_TOOL || ($rule['kind'] ?? null) !== 'bid'
+            || ($rule['action'] ?? null) !== 'check' || !isset($args['target_micros'])
+        ) {
+            return null;
+        }
+        $targetBid = $this->targetBid ?? $this->readTargetBid(...);
+        $current = $targetBid($accountId, (string) $policy['currency'], $args);
+        if ($current === null) {
+            return null;
+        }
+        $objectId = (string) $args['object_id'];
+        $this->checkedTargets[$accountId] = [
+            'connection_id' => (int) $args['connection_id'],
+            'object_id' => $objectId,
+            'target_micros' => $current,
+        ];
+
+        return [$objectId => $current / 1_000_000];
+    }
+
+    /** @param array<string, mixed> $args The scoped connection and ad group. */
+    private function readTargetBid(int $accountId, string $currency, array $args): ?int
+    {
+        $connectionId = (int) $args['connection_id'];
+        $groupId = (string) $args['object_id'];
+        try {
+            $connection = (new AdConnectionStore(new Connection($this->db)))->get($accountId, $connectionId);
+            if (($connection['platform'] ?? null) !== OpenAiAdsConnections::PLATFORM
+                || ($connection['account']['currency'] ?? null) !== $currency
+            ) {
+                return null;
+            }
+            $record = (new AdCampaignsController($this->db, $accountId))->get($connectionId, 'ad-groups', $groupId)['data'];
+            $config = $record['bidding_config'] ?? null;
+            $micros = $config['target_micros'] ?? null;
+
+            return ($record['id'] ?? null) === $groupId && ($config['target_strategy'] ?? null) === 'target_cpa'
+                && is_int($micros) && $micros > 0 ? $micros : null;
+        } catch (\Throwable $e) {
+            error_log('p202: spend guard: the current Target CPA could not be read: ' . $e->getMessage());
+
+            return null;
+        }
     }
 
     /** The key's label, which the log keeps as the agent: an AI connection's names its assistant. */

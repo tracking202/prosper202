@@ -272,6 +272,36 @@ final class StagedChangesControllerTest extends TestCase
         $this->assertSame(42, $out['data']['result']['aff_campaign_id']);
     }
 
+    public function testApplySuppliesTheStoredApprovalOnEveryAttempt(): void
+    {
+        $ctl = $this->controller($this->authFor(5));
+        $path = '/ad-connections/7/campaigns/cmpn_a/ad-groups';
+        $payload = ['name' => 'Budget trips', 'like_ad_group' => 'adgrp_a'];
+        $preview = ['create' => ['name' => 'Budget trips', 'bidding_config' => ['target_micros' => 30_000_000]]];
+        $id = $ctl->stage('POST', $path, $payload, $preview)['data']['change_id'];
+        $expected = ['change_id' => $id, 'preview' => $preview];
+        $calls = 0;
+        $dispatch = function (string $method, string $requestPath, array $body, int $owner, array $approval) use ($path, $payload, $expected, &$calls): array {
+            self::assertSame(['POST', $path, $payload, 5, $expected], [$method, $requestPath, $body, $owner, $approval]);
+            if (++$calls === 1) {
+                throw new \RuntimeException('test transport failed on the first attempt');
+            }
+
+            return ['data' => ['id' => 'adgrp_new']];
+        };
+        try {
+            $ctl->apply($id, $dispatch);
+            self::fail('the first attempt should have failed');
+        } catch (\PHPUnit\Framework\AssertionFailedError $f) {
+            throw $f;
+        } catch (\RuntimeException $e) {
+            self::assertSame('test transport failed on the first attempt', $e->getMessage());
+        }
+        $done = $ctl->apply($id, $dispatch);
+        self::assertSame('applied', $done['data']['change']['status']);
+        self::assertSame('adgrp_new', $done['data']['result']['id']);
+    }
+
     public function testApplyRequiresTheUnderlyingWriteScope(): void
     {
         $proposer = $this->controller($this->authFor(5, 'read,stage'));
