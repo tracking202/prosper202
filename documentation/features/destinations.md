@@ -480,6 +480,20 @@ so it can credit people who saw an ad without clicking it. The others are
 withheld, and say why in the log. A campaign can be sent as its own event
 type (`event_types`).
 
+When several destinations in your account use the same pixel, an active
+optimization strategy takes over deliveries for sales in its campaign and
+click scope. If more than one strategy applies, the longest wait wins.
+Destinations with equal waits use the oldest destination's strategy.
+While that destination is waiting, deliveries can follow a change to the
+applicable strategy. Once it decides the sale, another destination using
+the same pixel won't send it as a separate goal. The delivery log shows
+which destination made the decision. Retrying a withheld or failed sale
+allows an eligible strategy to reconsider it. Other destinations still
+respect the original pixel's decision if the retry moves or stops. If a
+send was interrupted, only the same event on the original pixel can
+retry. Check the delivery log and restore the original settings before
+retrying an unconfirmed event. Consent is checked again before every send.
+
 What OpenAI does not take, and what that means here:
 
 - **Only the first event counts.** OpenAI keeps the first event it gets
@@ -504,6 +518,23 @@ account's recent events and says whether it arrived from this server. Over the
 API that is `{"real": true, "confirm_counted": true}`: `real` alone is refused,
 because the event is counted. After a
 test, confirm the first real conversions in Ads Manager › Conversions.
+
+**Optimization strategy (opt-in).** A ChatGPT Ads destination can choose
+which sales OpenAI learns from: new customers only, a minimum value or
+profit, and no refund within a holding window (3 days by default). A sale
+that qualifies goes as the destination's event type, with its value as
+revenue or profit; one that does not goes as the custom event `p202_sale`,
+which OpenAI can report but does not bid on, or is withheld. What was left
+out, and why, is counted under the destination. Off until you switch it on, per destination.
+
+An order worth zero must meet the same minimums as any other order and
+does not use up the customer's first paid purchase. Amountless steps such
+as leads still count as steps. The preview totals the individual amounts
+rounded for delivery in each currency. The target uses unrounded profit
+until it displays the final estimate.
+The full guide is [Choose what OpenAI learns from](chatgpt-ads.md#7-choose-what-openai-learns-from-optimization-strategy);
+the same from a script: `p202 destination set-strategy` and
+`p202 destination strategy`.
 
 ## Meta, TikTok and LinkedIn
 
@@ -665,7 +696,9 @@ printf %s "$EMAIL" | p202 destination hash-match --value-file - --hash 5e88…
 | `GET` | `/destinations` | List (credentials never served; `credentials_set`) |
 | `POST` | `/destinations` | Add: `type`, `name`, `settings`, `credentials` |
 | `GET` | `/destinations/{id}` | One |
-| `PATCH` | `/destinations/{id}` | `name`, `enabled`, `settings` (replaced whole), `credentials` (replaced whole) |
+| `PATCH` | `/destinations/{id}` | `name`, `enabled`, `settings` (replaced whole: a ChatGPT Ads destination's `optimize` is part of it, so leaving it out turns the strategy off), `credentials` (replaced whole) |
+| `GET` | `/destinations/{id}/strategy` | ChatGPT Ads: the optimization strategy's reads (`parts`: `preview`, `target`, `ad_groups`, `goal_counts`, `attribution`; `days` up to 90; `breakeven`; `campaign_ref`). Reads only |
+| `POST` | `/destinations/{id}/strategy` | ChatGPT Ads: `optimize`, the strategy's settings, or `null` to remove it; every other setting is kept (`?dry_run=1` previews) |
 | `DELETE` | `/destinations/{id}` | Delete (`?dry_run=1` previews) |
 | `POST` | `/destinations/{id}/test` | Test fire |
 | `POST` | `/destinations/{id}/oauth/start` | Google Ads: the consent screen's `authorisation_url` and the `redirect_uri` to register |

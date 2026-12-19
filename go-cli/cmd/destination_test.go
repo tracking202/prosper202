@@ -679,3 +679,130 @@ func TestPayloadCheckAndHashMatchAskTheInstall(t *testing.T) {
 		}
 	}
 }
+
+func TestDestinationStrategyMarginValidation(t *testing.T) {
+	tmp := t.TempDir()
+	setTestHome(t, tmp)
+	t.Cleanup(resetCommandState)
+	calls := 0
+	srv := httptest.NewServer(withCapabilities(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		switch r.URL.Path {
+		case "/api/v3/destinations/3":
+			_, _ = io.WriteString(w, `{"data":{"type":"openai_ads","settings":{}}}`)
+		case "/api/v3/destinations/3/strategy":
+			body, err := io.ReadAll(r.Body)
+			if err != nil || r.URL.Query().Get("dry_run") != "1" || !strings.Contains(string(body), `"margin_pct":0.01`) {
+				t.Errorf("bad preview: %s %s %v", r.URL, body, err)
+			}
+			_, _ = io.WriteString(w, `{"data":{"dry_run":true}}`)
+		default:
+			t.Errorf("unexpected request %s", r.URL)
+		}
+	}))
+	defer srv.Close()
+	writeTestConfig(t, tmp, srv.URL, "fixture-key")
+	run := func(margin string) error {
+		_, _, err := executeCommand("destination", "set-strategy", "3", "--on", "--margin-pct", margin, "--dry-run", "--json")
+		return err
+	}
+	for _, bad := range []string{"0.001", "NaN", "100.01"} {
+		if err := run(bad); err == nil || exitCodeForError(err) != ExitValidation || !strings.Contains(err.Error(), "0.01") || hintFor(err) == "" {
+			t.Fatalf("margin %s: expected an actionable validation error, got %v", bad, err)
+		}
+	}
+	if calls != 0 {
+		t.Fatalf("invalid margin reached the server %d times", calls)
+	}
+	if err := run("0.01"); err != nil || calls != 2 {
+		t.Fatalf("expected one read and one preview, got %d calls: %v", calls, err)
+	}
+}
+
+// A leading zero is decimal: pflag's Int would store --max-refund-pct 050 as 40.
+func TestDestinationStrategyPercentsAreDecimal(t *testing.T) {
+	tmp := t.TempDir()
+	setTestHome(t, tmp)
+	t.Cleanup(resetCommandState)
+	var bodies []string
+	srv := httptest.NewServer(withCapabilities(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v3/destinations/3":
+			_, _ = io.WriteString(w, `{"data":{"type":"openai_ads","settings":{}}}`)
+		case "/api/v3/destinations/3/strategy":
+			body, _ := io.ReadAll(r.Body)
+			bodies = append(bodies, string(body))
+			_, _ = io.WriteString(w, `{"data":{"dry_run":true}}`)
+		default:
+			t.Errorf("unexpected request %s", r.URL)
+		}
+	}))
+	defer srv.Close()
+	writeTestConfig(t, tmp, srv.URL, "fixture-key")
+	for in, want := range map[string]string{"050": `"max_refund_pct":50`, "50": `"max_refund_pct":50`, "010": `"max_refund_pct":10`} {
+		bodies = nil
+		if _, _, err := executeCommand("destination", "set-strategy", "3", "--max-refund-pct", in, "--dry-run", "--json"); err != nil {
+			t.Fatalf("--max-refund-pct %s: %v", in, err)
+		}
+		if len(bodies) != 1 || !strings.Contains(bodies[0], want) {
+			t.Fatalf("--max-refund-pct %s sent %v, want %s", in, bodies, want)
+		}
+		resetCommandState()
+	}
+	bodies = nil
+	if _, _, err := executeCommand("destination", "set-strategy", "3", "--hold-days", "0x3", "--dry-run", "--json"); err == nil || len(bodies) != 0 {
+		t.Fatalf("--hold-days 0x3 must be refused before any write, got %v %v", err, bodies)
+	}
+}
+
+// A padded day count is decimal: pflag's Int would ask for --days 030 as 24.
+func TestDestinationStrategyDaysAreDecimal(t *testing.T) {
+	tmp := t.TempDir()
+	setTestHome(t, tmp)
+	t.Cleanup(resetCommandState)
+	var days []string
+	srv := httptest.NewServer(withCapabilities(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v3/destinations/3/strategy":
+			days = append(days, r.URL.Query().Get("days"))
+			_, _ = io.WriteString(w, `{"data":{}}`)
+		default:
+			t.Errorf("unexpected request %s", r.URL)
+		}
+	}))
+	defer srv.Close()
+	writeTestConfig(t, tmp, srv.URL, "fixture-key")
+	for in, want := range map[string]string{"030": "30", "30": "30", "010": "10", "090": "90"} {
+		days = nil
+		if _, _, err := executeCommand("destination", "strategy", "3", "--days", in, "--json"); err != nil {
+			t.Fatalf("--days %s: %v", in, err)
+		}
+		if len(days) != 1 || days[0] != want {
+			t.Fatalf("--days %s asked for %v, want %s", in, days, want)
+		}
+		resetCommandState()
+	}
+	days = nil
+	if _, _, err := executeCommand("destination", "strategy", "3", "--days", "0x1e", "--json"); err == nil || len(days) != 0 {
+		t.Fatalf("--days 0x1e must be refused before any read, got %v %v", err, days)
+	}
+}
+
+func TestMCPDestinationStrategyFiltersByChatGptAdsCampaign(t *testing.T) {
+	tools, err := buildMCPDeferredTools(rootCmd, false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range tools {
+		if tool.Name == "destination_strategy" {
+			if got := tool.InputSchema.Properties["campaign_id"].Pattern; got != adObjectIDPattern.String() {
+				t.Fatalf("destination_strategy campaign_id pattern %q, want %q", got, adObjectIDPattern.String())
+			}
+			if got := tool.InputSchema.Properties["id"].Pattern; got != mcpNumericID.String() {
+				t.Fatalf("destination_strategy id pattern %q, want numeric", got)
+			}
+			return
+		}
+	}
+	t.Fatal("no destination_strategy tool")
+}

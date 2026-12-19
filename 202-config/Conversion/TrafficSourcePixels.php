@@ -8,8 +8,10 @@ use Prosper202\Click\AdClickIdColumns;
 use Prosper202\Click\FirstVisit;
 use Prosper202\Database\Connection;
 use Prosper202\Destinations\DestinationEventId;
+use Prosper202\Destinations\DestinationQueue;
 use Prosper202\Destinations\MinorUnits;
 use Prosper202\Destinations\OpenAiAdsDestination;
+use Prosper202\Destinations\OpenAiStrategy\StrategySettings;
 use Prosper202\Notifications\PostbackResult;
 use Prosper202\Notifications\PostbackSender;
 
@@ -54,6 +56,12 @@ final class TrafficSourcePixels
 
     /** The conversion's campaign, which picks a ChatGPT Ads event's type (withConversionEventId()). */
     public const EVENT_CAMPAIGN = 'p202_event_campaign';
+
+    /** The ledger conversion's time, used to apply the same strategy as the delivery queue. */
+    private const EVENT_CONVERSION_TIME = 'p202_event_conversion_time';
+
+    /** The ledger conversion, whose recorded queue decision a ChatGPT Ads event follows. */
+    private const EVENT_CONVERSION = 'p202_event_conversion';
 
     /**
      * Every token replaceTokens() fills, in the order it fills them, as
@@ -309,12 +317,7 @@ final class TrafficSourcePixels
                         . ': the ChatGPT Ads destinations could not be read; its event is not fired: ' . $e->getMessage());
                     continue;
                 }
-                if ($markup === null) {
-                    error_log('traffic source pixel ' . (int) ($pixel['pixel_id'] ?? 0) . ' of ppc account ' . $ppcAccountId
-                        . ' is a ChatGPT Ads Pixel without a pixel id, or its conversion has no event id; not fired');
-                    continue;
-                }
-                $out['markup'] .= $markup;
+                $out['markup'] .= $markup ?? '';
                 continue;
             }
 
@@ -398,8 +401,12 @@ final class TrafficSourcePixels
      * sends the conversion's campaign as (OpenAiAdsDestination::eventType():
      * the account's enabled destination for the pixel that takes the
      * campaign, else order_created), with the click's oppref and the payout
-     * in minor units. Null for a code that holds no pixel id, or without an
-     * event id, which would let the event be counted twice. A destination
+     * in minor units. When that destination's optimization strategy applies,
+     * the server queue alone reports the sale, and so does a sale the queue
+     * has already decided under a strategy for this pixel (sent, withheld or
+     * handed off), even after the strategy is switched off or the
+     * destination disabled or deleted. Null in those cases, without a
+     * pixel id, or without an event id to deduplicate the sale. A destination
      * that cannot be read throws: under a guessed type the event would be
      * counted twice too.
      *
@@ -412,21 +419,26 @@ final class TrafficSourcePixels
         if ($pixelId === null || $eventId === '') {
             return null;
         }
+        $convId = $tokens[self::EVENT_CONVERSION] ?? null;
+        if (is_int($convId) && $convId > 0 && DestinationQueue::openAiStrategyDecided($conn, $ppcAccountId, $convId, $pixelId)) {
+            return null;
+        }
         $campaignId = is_numeric($tokens[self::EVENT_CAMPAIGN] ?? null) ? (int) $tokens[self::EVENT_CAMPAIGN] : 0;
-        $settings = self::chatGptAdsDestination($conn, $ppcAccountId, $pixelId, $campaignId);
-        $type = OpenAiAdsDestination::eventType($settings, $campaignId);
-        if (!isset(OpenAiAdsDestination::EVENT_TYPES[$type])) {
-            $type = 'order_created';
-        }
-        $query = ['pid' => $pixelId, 'event' => $type, 'event_id' => $eventId];
-        $custom = is_string($settings['custom_event_name'] ?? null) ? $settings['custom_event_name'] : '';
-        if ($type === 'custom') {
-            if ($custom === '') {
-                return null;
-            }
-            $query['custom_event_name'] = $custom;
-        }
         $oppref = is_string($tokens['oppref'] ?? null) ? trim($tokens['oppref']) : '';
+        $convTime = $tokens[self::EVENT_CONVERSION_TIME] ?? null;
+        $settings = self::chatGptAdsDestination($conn, $ppcAccountId, $oppref, $pixelId, $campaignId, is_int($convTime) ? $convTime : null);
+        if ($settings === null) {
+            return null;
+        }
+        $event = OpenAiAdsDestination::pixelEvent($settings, $campaignId, null);
+        if ($event === null) {
+            return null;
+        }
+        $type = $event['type'];
+        $query = ['pid' => $pixelId, 'event' => $type, 'event_id' => $eventId];
+        if ($type === 'custom') {
+            $query['custom_event_name'] = (string) ($event['custom_event_name'] ?? '');
+        }
         if ($oppref !== '') {
             $query['oppref'] = $oppref;
         }
@@ -460,15 +472,20 @@ final class TrafficSourcePixels
     }
 
     /**
-     * The settings of the source's account's first enabled ChatGPT Ads
-     * destination for $pixelId that takes conversions of $campaignId; [] when
-     * there is none. A row whose settings are not JSON is skipped, logged.
+     * The settings whose event type the browser's image for $pixelId and
+     * $campaignId carries: the source's account's first enabled ChatGPT Ads
+     * destination for them whose scope takes this click, else the first of
+     * them at all; [] when there is none. Null when a destination whose scope
+     * takes the click has its strategy in force at $convTime: that sale is
+     * the queue's alone to report, whichever destination comes first. A row
+     * whose settings are not JSON is skipped, logged.
      *
-     * @return array<string, mixed>
+     * @return array<string, mixed>|null
      */
-    private static function chatGptAdsDestination(Connection $conn, int $ppcAccountId, string $pixelId, int $campaignId): array
+    private static function chatGptAdsDestination(Connection $conn, int $ppcAccountId, string $oppref, string $pixelId, int $campaignId, ?int $convTime): ?array
     {
-        $stmt = $conn->prepareRead(
+        // Strategy changes must be visible before the browser can emit an event.
+        $stmt = $conn->prepareWrite(
             'SELECT d.destination_id, d.settings
                FROM `' . \Prosper202\Database\Schema\TableRegistry::DESTINATIONS . '` AS d
                JOIN 202_ppc_accounts AS a ON a.user_id = d.user_id AND a.ppc_account_id = ?
@@ -476,6 +493,8 @@ final class TrafficSourcePixels
               ORDER BY d.destination_id'
         );
         $conn->bind($stmt, 'is', [$ppcAccountId, OpenAiAdsDestination::TYPE]);
+        $first = null;
+        $firstInScope = null;
         foreach ($conn->fetchAll($stmt) as $row) {
             $settings = json_decode((string) ($row['settings'] ?? ''), true);
             if (!is_array($settings)) {
@@ -486,12 +505,20 @@ final class TrafficSourcePixels
             if (($settings['pixel_id'] ?? null) !== $pixelId || !is_array($campaigns)) {
                 continue;
             }
-            if ($campaigns === [] || in_array($campaignId, array_map('intval', $campaigns), true)) {
-                return $settings;
+            if ($campaigns !== [] && !in_array($campaignId, array_map('intval', $campaigns), true)) {
+                continue;
             }
+            $first ??= $settings;
+            if (OpenAiAdsDestination::scopeRefusal($settings, $ppcAccountId, $oppref) !== null) {
+                continue;
+            }
+            if ($convTime !== null && StrategySettings::inForce($settings, $convTime) !== null) {
+                return null;
+            }
+            $firstInScope ??= $settings;
         }
 
-        return [];
+        return $firstInScope ?? $first ?? [];
     }
 
     /**
@@ -506,18 +533,20 @@ final class TrafficSourcePixels
     {
         try {
             $tokens[self::EVENT_ID] = DestinationEventId::of($conn, $userId, $clickId, $convId, $transactionId);
-            $campaign = $conn->prepareWrite('SELECT campaign_id FROM 202_conversion_logs WHERE conv_id = ? AND user_id = ? LIMIT 1');
-            $conn->bind($campaign, 'ii', [$convId, $userId]);
-            $campaignId = $conn->fetchOne($campaign)['campaign_id'] ?? null;
-            if (is_numeric($campaignId)) {
-                $tokens[self::EVENT_CAMPAIGN] = (int) $campaignId;
+            $tokens[self::EVENT_CONVERSION] = $convId;
+            $conversion = $conn->prepareWrite('SELECT campaign_id, conv_time FROM 202_conversion_logs WHERE conv_id = ? AND user_id = ? LIMIT 1');
+            $conn->bind($conversion, 'ii', [$convId, $userId]);
+            $row = $conn->fetchOne($conversion);
+            if ($row !== null) {
+                $tokens[self::EVENT_CAMPAIGN] = (int) $row['campaign_id'];
+                $tokens[self::EVENT_CONVERSION_TIME] = (int) $row['conv_time'];
             }
         } catch (\Throwable $e) {
             // Inside a transaction a lock error ended it, and its owner must hear (CLAUDE.md #34); after one, the visitor goes on.
             if ($conn->inTransaction() && Connection::isRetryableLockError($e)) {
                 throw $e;
             }
-            unset($tokens[self::EVENT_ID], $tokens[self::EVENT_CAMPAIGN]);
+            unset($tokens[self::EVENT_ID], $tokens[self::EVENT_CAMPAIGN], $tokens[self::EVENT_CONVERSION_TIME], $tokens[self::EVENT_CONVERSION]);
             error_log('traffic source pixels: conversion ' . $convId . '\'s event id could not be read; its pixels go without one: ' . $e->getMessage());
         }
 

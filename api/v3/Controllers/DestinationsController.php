@@ -25,6 +25,10 @@ use Prosper202\Destinations\GoogleAdsAccounts;
 use Prosper202\Destinations\GoogleAdsPicker;
 use Prosper202\Destinations\GoogleAdsOAuth;
 use Prosper202\Destinations\OpenAiAdsDestination;
+use Prosper202\Destinations\OpenAiStrategy\StrategyPreview;
+use Prosper202\Destinations\OpenAiStrategy\StrategyRead;
+use Prosper202\Destinations\OpenAiStrategy\StrategySettings;
+use Api\V3\Support\QueryInt;
 
 /**
  * /destinations: the ad platforms the account sends conversions to
@@ -112,6 +116,91 @@ final class DestinationsController
             'record' => $destination,
             'cascade' => [['resource' => 'pending-deliveries-cancelled', 'count' => (int) ($pending[0]['n'] ?? 0)]],
         ]];
+    }
+
+    /**
+     * The optimization strategy's reads for a ChatGPT Ads destination
+     * (StrategyRead): `parts` (comma separated, default all), `days` for the
+     * ad group, goal count and attribution window (default 30, at most 90),
+     * `breakeven` to judge ad groups by in place of the measured one, and
+     * `campaign_ref` for one ChatGPT campaign's ad groups.
+     *
+     * @param array<string, mixed> $params
+     */
+    public function strategy(int $id, array $params): array
+    {
+        $unknown = array_diff(array_keys($params), ['parts', 'days', 'breakeven', 'campaign_ref']);
+        if ($unknown !== []) {
+            throw new ValidationException('Unknown parameter', [(string) reset($unknown) => 'Not a parameter of the strategy read. Valid: parts, days, breakeven, campaign_ref']);
+        }
+        $parts = StrategyRead::PARTS;
+        if (array_key_exists('parts', $params)) {
+            $given = is_string($params['parts']) ? array_map('trim', explode(',', $params['parts'])) : [];
+            $bad = array_diff($given, StrategyRead::PARTS);
+            if ($given === [] || $given === [''] || $bad !== []) {
+                throw new ValidationException('Validation failed', ['parts' => 'Comma-separated, from: ' . implode(', ', StrategyRead::PARTS) . '.']);
+            }
+            $parts = array_values(array_unique($given));
+        }
+        $days = QueryInt::param($params, 'days', StrategyRead::DEFAULT_DAYS, 1, StrategyRead::MAX_DAYS, 'the window in days');
+        $breakeven = null;
+        if (array_key_exists('breakeven', $params)) {
+            $raw = $params['breakeven'];
+            if (!is_string($raw) || preg_match('/^\d{1,9}(\.\d{1,2})?$/', $raw) !== 1 || (float) $raw <= 0) {
+                throw new ValidationException('Validation failed', ['breakeven' => 'A cost per goal event above 0 in the account currency, such as 42.50.']);
+            }
+            $breakeven = $raw;
+        }
+        $campaignRef = null;
+        if (array_key_exists('campaign_ref', $params)) {
+            if (!is_string($params['campaign_ref']) || $params['campaign_ref'] === '' || strlen($params['campaign_ref']) > 128) {
+                throw new ValidationException('Validation failed', ['campaign_ref' => 'A ChatGPT Ads campaign id, such as cmpn_123 (p202 ad-campaign list).']);
+            }
+            $campaignRef = $params['campaign_ref'];
+        }
+
+        return ['data' => $this->refusing(fn (): ?array => (new StrategyRead($this->conn, $this->store))->read($this->userId, $id, $parts, $breakeven, $campaignRef, $days, time())) ?? throw self::notFound($id)];
+    }
+
+    /**
+     * Set a ChatGPT Ads destination's optimization strategy, `{"optimize":
+     * {...}}` (null takes it off), keeping the other settings. A dry run
+     * changes nothing and shows the change and, when it switches the
+     * strategy on, what the rules would have done with the last 30 days.
+     *
+     * @param array<string, mixed> $payload
+     */
+    public function setStrategy(int $id, array $payload, bool $dryRun): array
+    {
+        PayloadKeys::refuseUnknown($payload, ['optimize'], 'a strategy change');
+        if (!array_key_exists('optimize', $payload)) {
+            throw new ValidationException('Validation failed', ['optimize' => 'Required: the strategy as an object, or null to take it off.']);
+        }
+        $queue = new DestinationQueue($this->conn, $this->store);
+        $destination = $this->refusing(fn (): ?array => $queue->forStrategy($this->userId, $id)) ?? throw self::notFound($id);
+        $settings = $destination['settings'];
+        $types = array_values(array_unique(array_filter([$settings['event_type'] ?? null, ...array_values(is_array($settings['event_types'] ?? null) ? $settings['event_types'] : [])], 'is_string')));
+        $next = $this->refusing(fn (): ?array => StrategySettings::validate($payload['optimize'], $types));
+        $was = is_array($settings['optimize'] ?? null) ? $settings['optimize'] : null;
+        if ($dryRun) {
+            // The write's own check, so a preview never promises what the save refuses.
+            $to = ($this->refusing(fn (): ?array => $this->store->strategyPreview($this->userId, $id, $next, time())) ?? throw self::notFound($id))['optimize'];
+            $preview = null;
+            if ($to !== null && ($to['enabled'] ?? false) === true) {
+                $preview = (new StrategyPreview($this->conn, $queue))->read($destination, $to, time());
+            }
+
+            return ['data' => [
+                'dry_run' => true,
+                'action' => 'set_strategy',
+                'resource' => 'destinations',
+                'record' => $this->store->get($this->userId, $id) ?? throw self::notFound($id),
+                'change' => ['optimize' => ['from' => $was, 'to' => $to]],
+                'preview' => $preview,
+            ]];
+        }
+
+        return ['data' => $this->refusing(fn (): ?array => $this->store->setStrategy($this->userId, $id, $next, time())) ?? throw self::notFound($id)];
     }
 
     /**
