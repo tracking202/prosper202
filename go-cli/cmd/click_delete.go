@@ -407,12 +407,12 @@ func newClickDeleteCmd() *cobra.Command {
 			"server deletes only the click IDs shown in that preview. To act on a list you\n" +
 			"were shown earlier, use --ids and the profile you used for the preview. A filter\n" +
 			"invocation makes a fresh selection.\n\n" +
-			"Conversion rows stay, marked deleted, as `conversion delete-subids` leaves them; a\n" +
+			"Conversion rows stay, marked deleted; a\n" +
 			"customer's revenue from them is voided. Pending deliveries stop. Postbacks that\n" +
 			"may have reached their destination get a retraction record.\n" +
 			"Delivery requires a configured correction URL. A click\n" +
 			"an app install is attributed to is refused. It cannot be undone.\n\n" +
-			"Needs a role that may delete subids, and a key with conversions:write. Cannot be staged.",
+			"Needs a role that may delete in the Update section, and a key with conversions:write. Cannot be staged.",
 		Example: "  p202 click delete --ids 940001,940002 --dry-run\n" +
 			"  p202 click delete --period today --ip 203.0.113.9 --dry-run\n" +
 			"  p202 click delete --time-from 2026-12-01 --time-to 2026-12-02 --aff-campaign-id 12 --keyword test --force",
