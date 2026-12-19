@@ -279,6 +279,7 @@ final class ReportFilter
      * @param list<string> $where
      * @param list<int|string> $binds
      * @param array<string, ?string> $columns logical column => SQL expression (see COLUMNS)
+     * @param string|null $publisherCreditColumn Nullable publisher ID from a keyed left join, when present.
      */
     public static function apply(
         array $params,
@@ -286,7 +287,8 @@ final class ReportFilter
         array &$where,
         array &$binds,
         string &$types,
-        array $columns = []
+        array $columns = [],
+        ?string $publisherCreditColumn = null
     ): void {
         foreach (array_keys($columns) as $column) {
             if (!isset(self::COLUMNS[$column])) {
@@ -407,10 +409,17 @@ final class ReportFilter
         $publishers = self::ids($params, 'publisher_id');
         if ($publishers !== null) {
             $credited = \Prosper202\Click\PublisherCredit::CREDITED_CLICKS_SQL;
-            $terms = $publishers['none'] ? [$col('click_id') . " NOT IN ($credited)"] : [];
+            $terms = [];
+            if ($publishers['none']) {
+                $terms[] = $publisherCreditColumn === null
+                    ? $col('click_id') . " NOT IN ($credited)"
+                    : $publisherCreditColumn . ' IS NULL';
+            }
             if ($publishers['ids'] !== []) {
-                $terms[] = $col('click_id') . " IN ($credited WHERE pc.publisher_user_id "
-                    . self::oneOf(count($publishers['ids'])) . ')';
+                $oneOf = self::oneOf(count($publishers['ids']));
+                $terms[] = $publisherCreditColumn === null
+                    ? $col('click_id') . " IN ($credited WHERE pc.publisher_user_id $oneOf)"
+                    : "$publisherCreditColumn $oneOf";
                 self::bindAll($binds, $types, $publishers['ids'], 'i');
             }
             $where[] = self::any($terms);

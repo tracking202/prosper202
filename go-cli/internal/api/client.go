@@ -401,14 +401,21 @@ func HintFor(err error) string {
 }
 
 func NewFromConfig() (*Client, error) {
-	profile, _, err := config.LoadProfileWithName("")
+	client, _, err := NewFromConfigWithProfileName()
+	return client, err
+}
+
+// NewFromConfigWithProfileName opens the configured connection and returns the name
+// resolved from the same profile snapshot.
+func NewFromConfigWithProfileName() (*Client, string, error) {
+	profile, name, err := config.LoadProfileWithName("")
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	if err := profile.Validate(); err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	return newClient(profile.URL, profile.APIKey), nil
+	return newClient(profile.URL, profile.APIKey), name, nil
 }
 
 func NewFromProfile(name string) (*Client, error) {
