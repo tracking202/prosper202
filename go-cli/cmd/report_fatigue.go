@@ -120,7 +120,9 @@ var reportFatigueCmd = &cobra.Command{
 		if len(opts.Fields) == 0 && !opts.NDJSON {
 			opts.Fields = reportFatigueColumns
 		}
-		output.RenderWith(rows, opts)
+		if err := output.RenderWith(rows, opts); err != nil {
+			return err
+		}
 		note := fatigueNote(resp.Summary.Worn, resp.Summary.Statuses.Wearing, resp.Summary.Statuses.OverTarget, resp.Summary.WearCost7d, resp.Currency, resp.Truncated, resp.TodayLeftOut, strings.TrimSpace(resp.SalesNote+" "+resp.UntiedNote+" "+resp.SettledNote))
 		if l := fatigueLearningNote(resp.Learning); l != "" {
 			note += " " + l

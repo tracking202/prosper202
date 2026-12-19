@@ -978,8 +978,7 @@ func renderConversionImport(rows []conversionImportRow, meta map[string]interfac
 	if len(opts.Fields) == 0 {
 		opts.Fields = conversionImportColumns
 	}
-	output.RenderWith(data, opts)
-	return nil
+	return output.RenderWith(data, opts)
 }
 
 func describeImportColumns(cols importColumns) (string, map[string]interface{}) {
