@@ -6115,7 +6115,15 @@ class UPGRADE
 
         if ($prosper202_version == '1.9.81') {
             // Reconcile schema changes for 1.9.82 here before recording the new version.
-            if (_upgrade_query("UPDATE 202_version SET version='1.9.82'") !== false) {
+            $step_ok = _upgrade_measurement_tables([
+                // The revenue ledger as reconciliation reads it, and its receipts.
+                \Prosper202\Database\Tables\LtvTables::revenueEvents(),
+                \Prosper202\Database\Tables\LtvTables::revenueReceipts(),
+            ]);
+            if (!$step_ok) {
+                _upgrade_note('a table of the 1.9.82 step could not be reconciled (202_revenue_events,'
+                    . ' 202_revenue_receipts); leaving version at 1.9.81 so the next run retries.');
+            } elseif (_upgrade_query("UPDATE 202_version SET version='1.9.82'") !== false) {
                 $prosper202_version = '1.9.82';
             } else {
                 _upgrade_note('failed to persist version 1.9.82; leaving version at 1.9.81 so the next run retries.');

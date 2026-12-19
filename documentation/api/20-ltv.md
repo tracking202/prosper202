@@ -1103,3 +1103,45 @@ For example, edit the IDs using the account catalog and submit this draft to the
 ```
 
 Use `campaign:7`, `product:21`, `sku:ABC` or `plan:Starter` in `requires` and `excludes`. The preview returns the normalized policy, revision and a list of decisions with `offer`, `alternatives` and `excluded`. When several pools match, each decision includes the first ten alternatives and exclusions with full counts in `alternatives_total` and `excluded_total`. Preview again with the named `pool` to see its complete lists. The winner always comes from the full set. Publish only the policy and revision. Revision zero means no pool policy has been saved. The first save switches the entire account to pool-based recommendations. Publishing empty `pools` and `offers` arrays disables suggestions. Accounts without a saved policy retain their existing recommendation flow with only positive payable conversions contributing to sales.
+
+## Review a billing export and recover after a timeout
+
+Use `GET /ltv/customers/{id}/ledger?limit=50` for the entire history. Pass
+`next_after` as `after` until it is null. An exact, case-sensitive
+`transaction_id` filter works across pages. The customer summary keeps its
+short recent activity list. The ledger includes individual line items.
+
+Use the same installation and account throughout. Preview, receipts and
+ledger reads require campaign data access and `ltv:read`. Applying an approved
+batch requires campaign data access and `ltv:write`. Writes are immediate.
+
+Save this example as `billing.json` after replacing the references with your own.
+
+```json
+{
+  "version": 1,
+  "profiles": [{
+    "customer_ref": "buyer-71",
+    "account_email": "owner@example.com",
+    "billing_email": "billing@example.com",
+    "signup_at": 1699913600,
+    "events": [
+      {"event_type":"one_time","transaction_id":"order-71","amount":"50.00","currency":"USD","occurred_at":1700000000},
+      {"event_type":"refund","transaction_id":"refund-2","refund_of":"order-71","amount":"12.50","currency":"USD","occurred_at":1700086400}
+    ]
+  }]
+}
+```
+
+1. Send `{"export": …}` to `POST /ltv/revenue/reconcile/preview`. Supply an existing customer ID or custom alias. If you give both, they must agree. Contact differences are informational. Signup, earliest payment including proposed payments, and first tracked visit are separate fields. No customer or ad click is created.
+2. Check every row before approving `batch_id`. A match already exists. A conflict or hold requires review. Only missing payments and refunds can be recorded. A refund needs its own reference and its original purchase. Enter positive amounts in the account currency with up to five decimal places, and times in Unix seconds. Split large exports at 100 profiles or 500 events, including the payment before its refund across batches.
+3. Send `batch_id` and the same `export` to `POST /ltv/revenue/reconcile/apply`. The server rechecks the approval, records payments before refunds and saves a receipt with the rows in the same transaction. A changed first preview returns 409. Preview again before authorizing. Each request processes up to `limit` entries, 1–100, default 50.
+4. After a timeout, read `GET /ltv/revenue/receipts/{batch}`. If no receipt exists on the approved account, retry with the same export and ID. Otherwise continue with only `batch_id` until `complete`. Even a complete receipt may have holds. Review these separately. Preview the export again to check outstanding work.
+
+`purchase`, `one_time` and `renewal` are historical payments. They never open or
+change a subscription. A refund reduces realized revenue once. For subsequent
+deliveries through `/ltv/revenue`, keep the original transaction ID and
+payment facts. For a reconciled import, a changed or missing delivery key still
+returns the existing event. A conflicting amount, owner or refund reference
+is refused. A changed transaction ID cannot identify a retry reliably.
+Reconciliation sends no outbound events.

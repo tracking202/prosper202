@@ -91,7 +91,7 @@ final class LtvDatabaseIntegrationTest extends TestCase
         foreach ([
             '202_conversion_logs', '202_clicks', '202_clicks_spy', '202_clicks_tracking',
             '202_customers', '202_customer_aliases', '202_customer_fields', '202_customer_field_values',
-            '202_revenue_events', '202_revenue_line_items', '202_products', '202_subscriptions',
+            '202_revenue_receipts', '202_revenue_events', '202_revenue_line_items', '202_products', '202_subscriptions',
             '202_companies', '202_personalization_tokens', '202_engagement_events',
             '202_offer_transitions', '202_offer_recommendations', '202_aff_campaigns',
             '202_offer_pools', '202_offer_exposures',
@@ -1161,6 +1161,106 @@ final class LtvDatabaseIntegrationTest extends TestCase
         self::assertSame(1, $events);
     }
 
+    public function testConcurrentOrdinaryPurchasesRetryAfterCheckingForAnImportedEvent(): void
+    {
+        $customers = new MysqlCustomerRepository(self::$conn);
+        $customerIds = [
+            $customers->resolveOrCreateByAlias(1, 'custom', 'concurrent-buyer-a', [], null, 1700000000),
+            $customers->resolveOrCreateByAlias(1, 'custom', 'concurrent-buyer-b', [], null, 1700000000),
+        ];
+        $script = tempnam(sys_get_temp_dir(), 'p202-revenue-retry');
+        self::assertNotFalse($script);
+        $child = <<<'CHILD'
+<?php
+require $argv[1];
+mysqli_report(MYSQLI_REPORT_STRICT);
+$db = new class extends mysqli {
+    public string $marker;
+    public string $peerMarker;
+    private bool $atInsert = false;
+
+    public function prepare(string $query): mysqli_stmt|false
+    {
+        if (!$this->atInsert && str_starts_with($query, 'INSERT INTO 202_revenue_events')) {
+            $this->atInsert = true;
+            // Both ordinary purchases have passed the lookup. Synchronize
+            // before either INSERT so a retry does not require flaky timing.
+            touch($this->marker);
+            $deadline = microtime(true) + 5;
+            while (!is_file($this->peerMarker)) {
+                if (microtime(true) >= $deadline) {
+                    throw new RuntimeException('The other purchase did not reach its ledger insert.');
+                }
+                usleep(10000);
+            }
+        }
+        return parent::prepare($query);
+    }
+};
+$db->marker = $argv[0] . '.' . $argv[2];
+$db->peerMarker = $argv[0] . '.' . $argv[3];
+$db->real_connect(
+    (string) getenv('P202_TEST_DB_HOST'),
+    (string) (getenv('P202_TEST_DB_USER') ?: 'root'),
+    (string) (getenv('P202_TEST_DB_PASS') ?: ''),
+    (string) (getenv('P202_TEST_DB_NAME') ?: 'prosper202'),
+    (int) (getenv('P202_TEST_DB_PORT') ?: 3306)
+);
+$db->query('SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+$db->query('SET SESSION innodb_lock_wait_timeout=5');
+$id = (int) $argv[2];
+$result = (new \Api\V3\Controllers\LtvController($db, 1))->recordRevenue([
+    'customer_id' => $id,
+    'transaction_id' => 'order-' . $id,
+    'idempotency_key' => 'delivery-' . $id,
+    'event_type' => 'purchase',
+    'amount' => 12,
+    'currency' => 'USD',
+    'occurred_at' => 1700000000,
+]);
+echo json_encode($result, JSON_THROW_ON_ERROR);
+CHILD;
+        file_put_contents($script, $child);
+        $workers = [];
+        try {
+            foreach ($customerIds as $index => $customerId) {
+                $process = proc_open(
+                    [PHP_BINARY, $script, dirname(__DIR__, 2) . '/vendor/autoload.php',
+                        (string) $customerId, (string) $customerIds[1 - $index]],
+                    [1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
+                    $pipes
+                );
+                self::assertIsResource($process);
+                $workers[] = [$process, $pipes];
+            }
+            foreach ($workers as $index => [$process, $pipes]) {
+                $body = stream_get_contents($pipes[1]);
+                $diagnostic = stream_get_contents($pipes[2]);
+                fclose($pipes[1]);
+                fclose($pipes[2]);
+                $status = proc_close($process);
+                unset($workers[$index]);
+                self::assertSame(0, $status, $diagnostic);
+                $purchase = json_decode($body, true, 8, JSON_THROW_ON_ERROR);
+                self::assertSame(201, $purchase['_status']);
+                self::assertSame($customerIds[$index], $purchase['data']['customer_id']);
+            }
+            self::assertSame(2, (int) $this->scalar("SELECT COUNT(*) FROM 202_revenue_events WHERE user_id = 1 AND source = 'api'"));
+            self::assertSame(24.0, (float) $this->scalar('SELECT SUM(total_revenue) FROM 202_customers WHERE user_id = 1'));
+        } finally {
+            foreach ($workers as [$process, $pipes]) {
+                proc_terminate($process);
+                fclose($pipes[1]);
+                fclose($pipes[2]);
+                proc_close($process);
+            }
+            foreach ($customerIds as $customerId) {
+                @unlink($script . '.' . $customerId);
+            }
+            @unlink($script);
+        }
+    }
+
     /**
      * Run $loser while a second PROCESS plays the concurrent winner: it
      * inserts a 20.00 purchase under $key for $winnerId and holds its
@@ -1642,7 +1742,7 @@ CHILD;
     private const LTV_TEXT_FIELDS = [
         'primary_ref', 'first_name', 'last_name', 'email', 'phone', 'company', 'address_line1', 'address_line2',
         'city', 'region', 'postal_code', 'country', 'status', 'alias_type', 'alias_value', 'external_sub_id',
-        'plan_name', 'currency', 'billing_interval', 'event_type', 'source', 'external_ref', 'transaction_id',
+        'plan_name', 'currency', 'billing_interval', 'event_type', 'source', 'external_ref', 'transaction_id', 'refund_of',
         'sku', 'product_name', 'event_name', 'campaign_name', 'landing_page', 'name', 'url', 'basis',
         'dry_run', 'action', 'resource', 'mode', 'effect',
         'top_campaign_name', 'top_event_name', 'external_product_id', 'domain', 'normalized_name', 'webhook_url',
@@ -1968,6 +2068,10 @@ CHILD;
             'GET /ltv/summary' => [fn () => $ltv->summary([]), 'LtvSummary', 'object'],
             'GET /ltv/customers' => [fn () => $ltv->customers([]), 'LtvCustomer', 'list'],
             'GET /ltv/customers/{id}' => [fn () => $ltv->customerDetail($id), 'LtvCustomerDetail', 'object'],
+            'GET /ltv/customers/{id}/ledger' => [fn () => $ltv->ledger($id, []), 'LtvLedgerPage', 'object'],
+            'GET /ltv/revenue/receipts/{batch}' => [
+                fn () => $ltv->reconciliationReceipt($seed['batch']), 'LtvRevenueReviewData', 'object',
+            ],
             'GET /ltv/customers/{id}/engagement' => [fn () => $ltv->customerEngagement($id, []), 'LtvCustomerEngagement', 'object'],
             'GET /ltv/customers/{id}/next-offer' => [fn () => $ltv->customerNextOffer($id), 'LtvNextOffer', 'object'],
             'GET /ltv/abm' => [fn () => $ltv->abm([]), 'LtvAbmAccount', 'list'],
@@ -2096,7 +2200,19 @@ CHILD;
             created_at=1, updated_at=1");
         $ltv->createIntegration(['provider' => 'stripe', 'name' => '123', 'config' => ['plan' => '7']]);
 
-        return ['ltv' => $ltv, 'customer' => $id, 'product' => $product, 'company' => $company, 'webhook' => 5];
+        // Match the saved order so reading a receipt leaves the other totals unchanged.
+        $order = $ltv->ledger($id, ['transaction_id' => '1001'])['data']['events'][0];
+        $input = ['export' => ['version' => 1, 'profiles' => [[
+            'customer_id' => $id, 'customer_ref' => '0042',
+            'events' => [array_intersect_key($order, array_flip([
+                'transaction_id', 'event_type', 'amount', 'currency', 'occurred_at',
+            ]))],
+        ]]]];
+        $review = $ltv->previewReconciliation($input)['data'];
+        self::assertSame('matched', $review['rows'][0]['status']);
+        $ltv->applyReconciliation(['batch_id' => $review['batch_id']] + $input);
+
+        return ['batch' => $review['batch_id'], 'ltv' => $ltv, 'customer' => $id, 'product' => $product, 'company' => $company, 'webhook' => 5];
     }
 
     /**
@@ -3212,5 +3328,205 @@ CHILD;
         $offer = $api->customerNextOffer($cid)['data'];
         self::assertSame(8, $offer['campaign_id']);
         self::assertSame('pool_sales', $offer['why']['basis']);
+    }
+
+    public function testReconciliationNineProfilesResumeAfterCommitAndLateDelivery(): void
+    {
+        $repo = new MysqlCustomerRepository(self::$conn);
+        $api = new \Api\V3\Controllers\LtvController(self::$db, 1);
+        $profiles = [];
+        foreach ([97, 8, 8, 8, 8, 8, 8, 5, 1] as $i => $count) {
+            $ref = "buyer-$i";
+            $id = $repo->resolveOrCreateByAlias(1, 'custom', $ref, ['email' => "edited$i@example.org"], null, time());
+            $events = [];
+            for ($j = 0; $j < $count; ++$j) {
+                $events[] = ['transaction_id' => "sale-$i-$j", 'amount' => '10.00', 'currency' => 'USD',
+                    'occurred_at' => 1700000000 + 100 * $i + $j, 'event_type' => $j ? 'one_time' : 'purchase'];
+            }
+            if ($i < 8) {
+                array_unshift($events, ['transaction_id' => "refund-$i", 'event_type' => 'refund',
+                    'amount' => '3.25', 'currency' => 'USD', 'occurred_at' => 1700010000, 'refund_of' => "sale-$i-0"]);
+            }
+            $profiles[] = ['customer_id' => $id, 'customer_ref' => $i === 8 ? 'buyer-0' : $ref,
+                'account_email' => "account$i@example.org", 'billing_email' => "billing$i@example.org",
+                'signup_at' => 1600000000, 'events' => $events];
+        }
+        $first = $profiles[0]['customer_id'];
+        self::$db->query("UPDATE 202_customers SET mrr=30 WHERE customer_id=$first");
+        $payment = fn(int $index) => ['customer_id' => $first, 'idempotency_key' => "sale-0-$index"]
+            + $profiles[0]['events'][$index + 1];
+        $api->recordRevenue($payment(0));
+        $body = ['export' => ['version' => 1, 'profiles' => $profiles]];
+        $preview = $api->previewReconciliation($body)['data'];
+        $counts = array_count_values(array_column($preview['rows'], 'status'));
+        self::assertSame(149, $counts['missing_payment']);
+        self::assertSame(8, $counts['missing_refund']);
+        self::assertSame(1, $counts['matched']);
+        self::assertSame(1, $counts['hold']);
+        $profile = $preview['profiles'][0];
+        self::assertSame(1600000000, $profile['signup_at']);
+        self::assertSame(1700000000, $profile['first_payment_at']);
+        self::assertNull($profile['first_tracked_visit_at']);
+        self::assertSame('edited0@example.org', $profile['contacts']['saved']);
+        self::assertCount(1, $api->ledger($first, [])['data']['events']);
+        $batch = ['batch_id' => $preview['batch_id']];
+        $api->applyReconciliation($batch + $body + ['limit' => 2]);
+        unset($api); // lose the first response
+        $other = new \Api\V3\Controllers\LtvController(self::$db, 1);
+        $receipt = $other->reconciliationReceipt($batch['batch_id'])['data'];
+        self::assertSame(155, $receipt['outstanding']);
+        self::assertArrayNotHasKey('contacts', $receipt['profiles'][0]);
+        $other->recordRevenue($payment(42));
+        for ($step = 0; $step < 4 && !$receipt['complete']; ++$step) {
+            $receipt = $other->applyReconciliation($batch)['data'];
+        }
+        self::assertTrue($receipt['complete']);
+        self::assertSame(156, array_count_values(array_column($receipt['rows'], 'status'))['recorded']);
+        self::assertEquals($receipt, $other->applyReconciliation($batch + $body)['data']);
+        $event = $other->recordRevenue($payment(4))['data'];
+        $delivery = ['idempotency_key' => 'provider-delivery-99'] + $payment(4);
+        self::assertSame($event, $other->recordRevenue($delivery)['data']);
+        unset($delivery['idempotency_key']);
+        self::assertSame($event, $other->recordRevenue($delivery)['data']);
+        $lateRefund = ['customer_id' => $first, 'transaction_id' => 'refund-0', 'external_ref' => 'sale-0-0',
+            'event_type' => 'refund', 'amount' => 3.25, 'currency' => 'USD', 'occurred_at' => 1700010000];
+        self::assertTrue($other->recordRevenue(['idempotency_key' => 'return-delivery'] + $lateRefund)['data']['duplicate']);
+        foreach ([['amount' => '20'], ['customer_ref' => 'never-create'], ['currency' => 'CAD']] as $diff) {
+            $changed = $diff + $delivery;
+            if (isset($diff['customer_ref'])) {
+                unset($changed['customer_id']);
+            }
+            try {
+                $other->recordRevenue(['idempotency_key' => 'provider-retry'] + $changed);
+                self::fail('A new delivery ID cannot overwrite or duplicate a reconciled payment');
+            } catch (\Api\V3\Exception\ValidationException $error) {
+                self::assertStringContainsString(isset($diff['currency']) ? 'currency CAD' : 'imported event', $error->getMessage());
+            }
+        }
+        self::assertSame(0, $other->previewReconciliation($body)['data']['outstanding']);
+        $ids = [];
+        $cursor = 0;
+        do {
+            $page = $other->ledger($first, ['limit' => '20', 'after' => $cursor])['data'];
+            array_push($ids, ...array_column($page['events'], 'event_id'));
+            $cursor = $page['next_after'];
+        } while ($cursor !== null && count($ids) < 110);
+        self::assertCount(98, $ids);
+        self::assertCount(98, array_unique($ids));
+        $refund = $other->ledger($first, ['transaction_id' => 'refund-0'])['data']['events'];
+        self::assertCount(1, $refund);
+        self::assertSame('sale-0-0', $refund[0]['external_ref']);
+        self::assertSame(-3.25, (float) $refund[0]['amount']);
+        self::assertNull($refund[0]['click_id']);
+        self::assertNull($refund[0]['conv_id']);
+        self::assertSame([], $other->ledger($first, ['transaction_id' => 'REFUND-0'])['data']['events']);
+        $row = self::$db->query("SELECT total_revenue,mrr,email FROM 202_customers WHERE customer_id=$first")->fetch_assoc();
+        self::assertSame(966.75, (float) $row['total_revenue']);
+        self::assertSame(30.0, (float) $row['mrr']);
+        self::assertSame('edited0@example.org', $row['email']);
+    }
+
+    public function testReconciliationDoesNotRefundConflictingPaymentAfterResume(): void
+    {
+        $repo = new MysqlCustomerRepository(self::$conn);
+        $api = new \Api\V3\Controllers\LtvController(self::$db, 1);
+        $customer = $repo->resolveOrCreateByAlias(1, 'custom', 'resume-disputed-payment', [], null, time());
+        $first = [
+            'event_type' => 'purchase', 'transaction_id' => 'independent-first-purchase',
+            'amount' => 20, 'currency' => 'USD', 'occurred_at' => 1700000000,
+        ];
+        $disputed = [
+            'transaction_id' => 'reported-second-purchase', 'amount' => 100, 'occurred_at' => 1700000001,
+        ] + $first;
+        $refund = [
+            'event_type' => 'refund', 'transaction_id' => 'reported-second-purchase-refund',
+            'refund_of' => $disputed['transaction_id'], 'amount' => 10, 'occurred_at' => 1700000002,
+        ] + $first;
+        $body = ['export' => ['version' => 1, 'profiles' => [['customer_id' => $customer,
+            'events' => [$first, $disputed, $refund],
+        ]]]];
+        $preview = $api->previewReconciliation($body)['data'];
+        self::assertSame(['missing_payment', 'missing_payment', 'missing_refund'], array_column($preview['rows'], 'status'));
+        self::assertArrayNotHasKey('approved_payment', $preview['rows'][2]);
+        $batch = ['batch_id' => $preview['batch_id']];
+        $firstReceipt = $api->applyReconciliation($batch + $body + ['limit' => 1])['data'];
+        self::assertSame(2, $firstReceipt['outstanding']);
+        $api->recordRevenue([
+            'customer_id' => $customer, 'idempotency_key' => $disputed['transaction_id'], 'amount' => 200,
+        ] + $disputed);
+        $newPreview = $api->previewReconciliation($body)['data'];
+        self::assertSame(['matched', 'conflict', 'hold'], array_column($newPreview['rows'], 'status'));
+        $paymentReceipt = $api->applyReconciliation($batch + ['limit' => 1])['data'];
+        self::assertSame(1, $paymentReceipt['outstanding']);
+        self::assertSame('conflict', $paymentReceipt['rows'][1]['status']);
+        $finalReceipt = $api->applyReconciliation($batch)['data'];
+        self::assertSame(['recorded', 'conflict', 'hold'], array_column($finalReceipt['rows'], 'status'));
+        self::assertSame([], $api->ledger($customer, ['transaction_id' => $refund['transaction_id']])['data']['events']);
+    }
+
+    public function testReconciliationKeepsRefundBoundToExistingApprovedPayment(): void
+    {
+        $repo = new MysqlCustomerRepository(self::$conn);
+        $api = new \Api\V3\Controllers\LtvController(self::$db, 1);
+        $customer = $repo->resolveOrCreateByAlias(1, 'custom', 'resume-listed-refund', [], null, time());
+        $sale = [
+            'customer_id' => $customer, 'event_type' => 'purchase', 'transaction_id' => 'existing-purchase',
+            'idempotency_key' => 'existing-purchase', 'amount' => 100, 'currency' => 'USD', 'occurred_at' => 1700000000,
+        ];
+        $api->recordRevenue($sale);
+        $previewEvents = [
+            [
+                'event_type' => 'one_time', 'transaction_id' => 'unrelated-payment',
+                'amount' => 20, 'currency' => 'USD', 'occurred_at' => 1700000001,
+            ],
+            [
+                'event_type' => 'refund', 'transaction_id' => 'existing-purchase-return', 'refund_of' => $sale['transaction_id'],
+                'amount' => 10, 'currency' => 'USD', 'occurred_at' => 1700000002,
+            ],
+        ];
+        $body = ['export' => ['version' => 1, 'profiles' => [['customer_id' => $customer, 'events' => $previewEvents]]]];
+        $preview = $api->previewReconciliation($body)['data'];
+        self::assertSame(['missing_payment', 'missing_refund'], array_column($preview['rows'], 'status'));
+        $batch = ['batch_id' => $preview['batch_id']];
+        $api->applyReconciliation($batch + $body + ['limit' => 1]);
+        // Simulate a ledger correction after approval while retaining the ordinary billing reference.
+        self::$db->query("UPDATE 202_revenue_events SET amount = 200 WHERE transaction_id = 'existing-purchase'");
+        $finalReceipt = $api->applyReconciliation($batch)['data'];
+        self::assertSame(['recorded', 'hold'], array_column($finalReceipt['rows'], 'status'));
+        self::assertSame([], $api->ledger($customer, ['transaction_id' => 'existing-purchase-return'])['data']['events']);
+    }
+
+    public function testReconciliationConflictsAndRefusesChangedApprovals(): void
+    {
+        $repo = new MysqlCustomerRepository(self::$conn);
+        $api = new \Api\V3\Controllers\LtvController(self::$db, 1);
+        $id = $repo->resolveOrCreateByAlias(1, 'custom', 'review', [], null, time());
+        $event = ['event_type' => 'purchase', 'transaction_id' => 'paid-1',
+            'amount' => 10, 'currency' => 'USD', 'occurred_at' => 1700000000];
+        $refund = ['event_type' => 'refund', 'refund_of' => 'paid-1', 'amount' => 6,
+            'transaction_id' => 'return-1', 'occurred_at' => 1700000001] + $event;
+        $input = static fn(array $events) => ['export' => ['version' => 1, 'profiles' => [[
+            'customer_id' => $id, 'customer_ref' => 'review', 'events' => $events,
+        ]]]];
+        $body = $input([$event, $refund, ['transaction_id' => 'return-2'] + $refund]);
+        $plan = $api->previewReconciliation($body)['data'];
+        self::assertSame(['missing_payment', 'missing_refund', 'hold'], array_column($plan['rows'], 'status'));
+        $batch = ['batch_id' => $plan['batch_id']];
+        try {
+            $api->applyReconciliation($batch + $input([$event]));
+            self::fail('Changed batch accepted');
+        } catch (\Api\V3\Exception\ConflictException) {
+            self::assertSame([], $api->ledger($id, [])['data']['events']);
+        }
+        $api->applyReconciliation($batch + $body + ['limit' => 1]);
+        $change = ['amount' => '11'] + $event;
+        $test = $api->previewReconciliation($input([$change, $refund]))['data'];
+        self::assertSame(['conflict', 'hold'], array_column($test['rows'], 'status'));
+        $test = $api->previewReconciliation($input([$event, $event]))['data'];
+        self::assertSame(['conflict', 'conflict'], array_column($test['rows'], 'status'));
+        self::$db->query("DELETE FROM 202_customer_aliases WHERE customer_id=$id");
+        $result = $api->applyReconciliation($batch)['data'];
+        self::assertSame('hold', $result['rows'][1]['status']);
+        self::assertCount(1, $api->ledger($id, [])['data']['events']);
     }
 }

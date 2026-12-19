@@ -691,6 +691,45 @@ class LtvController
         return $this->customerDetail($customerId);
     }
 
+    private function reconciliation(): \Prosper202\Ltv\RevenueReconciliation
+    {
+        return new \Prosper202\Ltv\RevenueReconciliation($this->conn, $this->userId);
+    }
+
+    public function ledger(int $id, array $params): array
+    {
+        PayloadKeys::refuseUnknown($params, ['after', 'limit', 'transaction_id'], 'a ledger query');
+        $after = QueryInt::param($params, 'after', 0, 0, PHP_INT_MAX, 'last event ID');
+        $limit = QueryInt::param($params, 'limit', 50, 1, 200, 'events per page');
+        $this->requireCustomer($id);
+        return $this->wrap(fn() => ['data' => $this->reconciliation()->ledger($id, $after, $limit, $params['transaction_id'] ?? null)]);
+    }
+
+    public function previewReconciliation(array $payload): array
+    {
+        PayloadKeys::refuseUnknown($payload, ['export'], 'a reconciliation preview');
+        return $this->wrap(fn() => ['data' => $this->reconciliation()->preview($payload['export'] ?? null)]);
+    }
+
+    public function reconciliationReceipt(string $batch): array
+    {
+        return $this->wrap(fn() => ['data' => $this->reconciliation()->receipt($batch)]);
+    }
+
+    public function applyReconciliation(array $payload): array
+    {
+        PayloadKeys::refuseUnknown($payload, ['batch_id', 'export', 'limit'], 'an approved reconciliation');
+        if (in_array(null, $payload, true) || (array_key_exists('limit', $payload) && !is_int($payload['limit']))) {
+            throw new ValidationException('Omit missing fields and use an integer limit.', [
+                'limit' => 'Use a whole number of rows and omit unset fields.',
+            ]);
+        }
+        $limit = QueryInt::param($payload, 'limit', 50, 1, 100, 'rows per commit');
+        return $this->wrap(fn() => ['data' => $this->reconciliation()->apply(
+            $payload['batch_id'] ?? null, $payload['export'] ?? null, $limit
+        )]);
+    }
+
     // ── Inbound integration writes ───────────────────────────────────
 
     /**
@@ -801,7 +840,7 @@ class LtvController
             }
 
             try {
-                $result = $this->conn->transaction(function () use (
+                $write = function () use (
                     $eventType,
                     $amount,
                     $currency,
@@ -820,6 +859,25 @@ class LtvController
                         if ($existing !== null) {
                             $this->refuseADifferentRequest($idempotencyKey, $existing, $stated);
                             return ['eventId' => $existing['event_id'], 'inserted' => false, 'customerId' => $existing['customer_id']];
+                        }
+                    }
+
+                    // A provider's delivery ID can differ from the stable payment ID.
+                    // Check the import's reserved transaction key on the primary under
+                    // lock before resolving an alias or incrementing any rollups.
+                    $tx = $stated['transaction_id'];
+                    if ($tx !== null && $tx !== '' && $tx !== $idempotencyKey) {
+                        $import = $this->customers->findEventByIdempotencyKey($this->userId, $tx, true);
+                        if ($import !== null && $import['transaction_id'] === $tx) {
+                            $differences = (new RevenueReplay($this->customers))->differences($this->userId, $import, $stated);
+                            if ($differences !== []) {
+                                throw new ValidationException(
+                                    'This transaction differs from the imported event. Review the original payment in the ledger.',
+                                    ['transaction_id' => 'Conflicting fields: ' . implode(', ', array_keys($differences))]
+                                );
+                            }
+
+                            return ['eventId' => $import['event_id'], 'inserted' => false, 'customerId' => $import['customer_id']];
                         }
                     }
 
@@ -856,7 +914,19 @@ class LtvController
                     }
 
                     return $event + ['customerId' => $customerId];
-                });
+                };
+
+                // The import lookup can lock a gap and conflict with another
+                // delivery's insert. Retry the whole transaction so both
+                // idempotency checks run again before writing.
+                try {
+                    $result = $this->conn->transaction($write);
+                } catch (\Throwable $e) {
+                    if (!Connection::isRetryableLockError($e)) {
+                        throw $e;
+                    }
+                    $result = $this->conn->transaction($write);
+                }
             } catch (LostIdempotencyRaceException) {
                 // The rolled-back transaction's snapshot may predate the
                 // winner's commit; this fresh autocommit read sees it.

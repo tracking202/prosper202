@@ -238,12 +238,13 @@ final class MysqlCustomerRepository
      * @return array{event_id: int, customer_id: int, event_type: string, amount: string, currency: string,
      *               occurred_at: int, external_ref: ?string, transaction_id: ?string}|null
      */
-    public function findEventByIdempotencyKey(int $userId, string $idempotencyKey): ?array
+    public function findEventByIdempotencyKey(int $userId, string $idempotencyKey, bool $importOnly = false): ?array
     {
         $stmt = $this->conn->prepareWrite(
             'SELECT event_id, customer_id, event_type, amount, currency, occurred_at, external_ref, transaction_id
              FROM 202_revenue_events
-             WHERE user_id = ? AND idempotency_key = ? LIMIT 1'
+             WHERE user_id = ? AND idempotency_key = ?'
+            . ($importOnly ? " AND source = 'import' AND BINARY transaction_id = BINARY idempotency_key LIMIT 1 FOR UPDATE" : ' LIMIT 1')
         );
         $this->conn->bind($stmt, 'is', [$userId, $idempotencyKey]);
         $row = $this->conn->fetchOne($stmt);

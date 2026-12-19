@@ -1738,3 +1738,23 @@ goal outcomes, and `p202 goal reevaluate ID --subject-type purlink --json`
 to preview them. Add `--apply` to apply and pass each `next_after` as
 `--after` until it is null. Ordinary click and PurLink subjects are separate
 streams; re-evaluate each type independently when both need updating.
+
+## Reconcile historical payments
+
+```sh
+p202 ltv ledger 42 --transaction-id order-71
+p202 ltv reconcile preview --file billing.json
+# Review the customer matches, amounts, holds and conflicts before approving.
+p202 ltv reconcile apply --file billing.json --batch "$APPROVED_BATCH" --limit 25
+p202 ltv reconcile receipt --batch "$APPROVED_BATCH"
+# Only if outstanding work remains
+p202 ltv reconcile apply --batch "$APPROVED_BATCH"
+```
+
+The [LTV guide](../documentation/api/20-ltv.md) describes the version 1 export. Prefer a
+private file or `--file -` for billing data. Local MCP provides `ltv_ledger`,
+`ltv_reconcile_preview`, `ltv_reconcile_apply` and `ltv_reconcile_receipt`.
+Pass the export as the `export` object and the approved `batch_id` as `batch`.
+Use `customer_id`, `after` and `limit` to page the ledger. Never apply on a
+different account or assume an interrupted request failed. The server keeps
+the receipt. Hosted MCP does not expose these four tools.

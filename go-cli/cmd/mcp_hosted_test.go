@@ -65,6 +65,7 @@ var mcpWriteToolInput = map[string]map[string]interface{}{
 	"offer_pools_apply":        {"revision": 0, "policy": map[string]any{"pools": []any{}, "offers": []any{}}},
 	"goal_create":              {"campaign_id": "1", "definition": map[string]interface{}{"name": "G", "trigger": map[string]interface{}{"event": "signup"}}},
 	"goal_update":              {"definition": map[string]interface{}{"name": "G", "trigger": map[string]interface{}{"event": "signup"}}},
+	"ltv_reconcile_apply":      {"batch": "1111111111111111111111111111111111111111111111111111111111111111"},
 	"api_key_create":           {"scope": "events:write"},
 	"rotator_set_rules": {"rules": []interface{}{map[string]interface{}{
 		"rule_name": "Mobile",
@@ -699,6 +700,8 @@ func TestHostedRunRefusesWhatItDoesNotList(t *testing.T) {
 // mcpNotHostedInput: the arguments a NotHosted tool needs before it sends.
 var mcpNotHostedInput = map[string]string{
 	"offer_pools_apply":         `{"revision":0,"policy":{"pools":[],"offers":[]}}`,
+	"ltv_reconcile_preview":     `{"export":{"version":1,"profiles":[{"customer_id":1,"events":[]}]}}`,
+	"ltv_reconcile_receipt":     `{"batch":"1111111111111111111111111111111111111111111111111111111111111111"}`,
 	"click_filter_update":       `{"repeat_visits":"1"}`,
 	"click_filter_test":         `{"ip":"203.0.113.7"}`,
 	"click_filter_list_add":     `{"action":"count","address":"203.0.113.7"}`,
@@ -708,6 +711,7 @@ var mcpNotHostedInput = map[string]string{
 	"review_plan_update":        `{"id":"4","target":"35"}`,
 	"learning_hold":             `{"key":"test.threshold"}`,
 	"learning_release":          `{"key":"test.threshold"}`,
+	"ltv_reconcile_apply":       `{"batch":"1111111111111111111111111111111111111111111111111111111111111111"}`,
 	"api_key_create":            `{"user_id":"4","scope":"events:write"}`,
 }
 

@@ -130,7 +130,7 @@ final class LtvAccessServedIntegrationTest extends TestCase
     private static function cleanUp(): void
     {
         $ids = implode(', ', array_keys(self::USERS));
-        foreach (['202_offer_pools', '202_api_keys', '202_user_role', '202_users_pref', '202_users'] as $table) {
+        foreach (['202_offer_pools', '202_revenue_receipts', '202_revenue_events', '202_customers', '202_api_keys', '202_user_role', '202_users_pref', '202_users'] as $table) {
             self::q("DELETE FROM $table WHERE user_id IN ($ids)");
         }
         self::q("DELETE FROM 202_role_permission WHERE role_id IN ($ids)");
@@ -191,6 +191,36 @@ final class LtvAccessServedIntegrationTest extends TestCase
             self::assertSame(array_keys(LtvAccess::PARTS), array_keys($parts), 'the cases name every part');
             self::assertSame($parts, $body['data']['principal']['ltv'] ?? null, "key $name: $context");
         }
+    }
+
+    public function testReconciliationIsScopedAndReceiptIsPrivate(): void
+    {
+        self::requireScratch();
+        $id = self::insert('INSERT INTO 202_customers SET user_id=' . self::ALL
+            . ", primary_ref='receipt',first_seen_time=1,last_activity_time=1,created_at=1,updated_at=1");
+        $export = ['export' => ['version' => 1, 'profiles' => [['customer_id' => $id, 'events' => [
+            ['transaction_id' => 'receipt-sample', 'amount' => '10.00', 'currency' => 'USD',
+                'event_type' => 'purchase', 'occurred_at' => 1700000000],
+        ]]]]];
+        $path = '/ltv/revenue/reconcile/';
+        $reader = self::$keys['read'];
+        $writer = self::$keys[(string) self::ALL];
+        self::assertSame(403, self::call('POST', $path . 'preview', self::$keys[(string) self::NONE], $export)[0]);
+        [$status, $preview, $context] = self::call('POST', $path . 'preview', $reader, $export);
+        self::assertSame(200, $status, $context);
+        $batch = $preview['data']['batch_id'];
+        $request = ['batch_id' => $batch] + $export;
+        self::assertSame(403, self::call('POST', $path . 'apply', $reader, $request)[0]);
+        $get = "/ltv/revenue/receipts/$batch";
+        self::assertSame(404, self::call('GET', $get, $reader)[0]);
+        [$status, $out, $context] = self::call('POST', $path . 'apply', $writer, $request);
+        self::assertSame(200, $status, $context);
+        self::assertTrue($out['data']['complete']);
+        self::assertEquals($out['data'], self::call('GET', $get, $reader)[1]['data']);
+        self::assertSame(404, self::call('GET', $get, self::$keys['990583'])[0]);
+        $ledger = "/ltv/customers/$id/ledger?transaction_id=receipt-sample";
+        self::assertSame(404, self::call('GET', $ledger, self::$keys['990583'])[0]);
+        self::assertCount(1, self::call('GET', $ledger, $reader)[1]['data']['events']);
     }
 
     public function testWhatCapabilitiesSaysIsWhatTheRoutesAnswer(): void
