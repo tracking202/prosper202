@@ -503,6 +503,8 @@ func TestAllProfilesFailingDifferentlyNameEachCategory(t *testing.T) {
 			wantExit: ExitAuth, wantCat: "auth", decides: 1},
 		"unreachable and 500": {pair: [2]side{{status: 500, body: `{"message":"boom"}`}, {dead: true}},
 			wantExit: ExitNetwork, wantCat: "network", decides: 1},
+		"licence and 401": {pair: [2]side{{status: 402, body: `{"error":true,"status":402,"category":"licence","message":"The Prosper202 CLI needs an active free ClickServer licence on this install's ClickServer API key."}`},
+			{status: 401, body: `{"message":"Invalid API key"}`}}, wantExit: ExitAuth, wantCat: "auth", decides: 1},
 		"licence and 429": {pair: [2]side{{status: 402, body: `{"error":true,"status":402,"category":"licence","message":"The Prosper202 CLI needs an active free ClickServer licence on this install's ClickServer API key."}`},
 			{status: 429, body: `{"message":"Too many requests","retry_after_seconds":30}`}}, wantExit: ExitValidation, wantCat: "validation", decides: -1},
 	} {
