@@ -2561,6 +2561,59 @@ CHILD;
         self::assertSame(0, (int) $this->scalar('SELECT COUNT(*) FROM 202_offer_exposures'));
     }
 
+    public function testOfferPoolOverlappingCatalogIsBoundedAndCanBeInspectedOnePoolAtATime(): void
+    {
+        [$api, $cid] = $this->offerPoolFixture();
+        $policy = ['pools' => [], 'offers' => []];
+        foreach (range(1, 80) as $n) {
+            $policy['pools'][] = ['id' => "brand$n", 'name' => "Brand $n", 'domains' => ['catalog.example'], 'mode' => 'manual'];
+        }
+        $rows = [];
+        foreach (range(1000, 2499) as $id) {
+            $rows[] = "($id, 1, 'Plan $id', 'https://catalog.example/$id')";
+            $policy['offers'][] = ['campaign' => $id, 'priority' => 10];
+        }
+        self::$db->query('INSERT INTO 202_aff_campaigns (aff_campaign_id, user_id, aff_campaign_name, aff_campaign_url) VALUES '
+            . implode(',', $rows));
+        $this->insertClick(150, 0, 0, 1000);
+        self::$db->query('UPDATE 202_clicks SET click_time=UNIX_TIMESTAMP() WHERE click_id=150');
+        self::$db->query("INSERT INTO 202_clicks_tracking SET click_id=150, customer_id=$cid");
+        $api->saveOfferPools(['revision' => 0, 'policy' => $policy]);
+        self::assertNull($api->customerNextOffer($cid)['data']);
+        $preview = $api->previewOfferPools(['customer_id' => $cid])['data'];
+        self::assertCount(80, $preview['decisions']);
+        self::assertLessThan(2000000, strlen(json_encode($preview, JSON_THROW_ON_ERROR)));
+        $first = $preview['decisions'][0];
+        self::assertSame(1499, $first['alternatives_total']);
+        self::assertSame(10, count($first['alternatives']));
+        $scoped = $api->previewOfferPools(['customer_id' => $cid, 'pool' => 'brand1'])['data']['decisions'][0];
+        self::assertSame($first['offer'], $scoped['offer']);
+        self::assertCount(1499, $scoped['alternatives']);
+        self::assertSame(0, (int) $this->scalar('SELECT COUNT(*) FROM 202_offer_exposures'));
+    }
+
+    public function testOfferPoolMergeCombinesTheSameCampaignAndSurfaceWithoutLosingDeliveries(): void
+    {
+        [, $target] = $this->offerPoolFixture();
+        $customers = new MysqlCustomerRepository(self::$conn);
+        $source = $customers->resolveOrCreateByAlias(1, 'custom', 'another-buyer', [], null, time());
+        $recs = new \Prosper202\Ltv\MysqlRecommendationRepository(self::$conn);
+        self::$conn->transaction(static function () use ($recs, $target, $source): void {
+            $recs->recordImpression(1, $target, 8, 'api', 'prior', 200, 'studio');
+            $recs->recordImpression(1, $source, 8, 'api', 'older', 100, 'studio');
+            $recs->recordImpression(1, $source, 8, 'api', 'latest', 300, 'studio');
+            $recs->recordImpression(1, $source, 8, 'lp', 'site', 400, 'studio');
+        });
+        self::$db->query("UPDATE 202_offer_recommendations SET converted_at=350 WHERE customer_id=$source AND surface='api'");
+        $crm = new MysqlCustomerCrmRepository(self::$conn, $customers, new MysqlCustomerFieldRepository(self::$conn));
+        $crm->merge(1, $source, $target);
+        self::assertSame(4, (int) $this->scalar("SELECT COUNT(*) FROM 202_offer_exposures WHERE customer_id=$target"));
+        self::assertSame(4, (int) $this->scalar("SELECT SUM(times_shown) FROM 202_offer_recommendations WHERE customer_id=$target"));
+        $row = self::$db->query("SELECT times_shown, first_shown_at, last_shown_at, converted_at, basis
+            FROM 202_offer_recommendations WHERE customer_id=$target AND surface='api'")->fetch_row();
+        self::assertSame(['3', '100', '300', '350', 'latest'], array_map('strval', $row));
+    }
+
     public function testOfferPoolDraftPublishImpressionAndExpiry(): void
     {
         [$api, $cid, $policy] = $this->offerPoolFixture();
@@ -2761,6 +2814,86 @@ CHILD;
         // have no cache to consult, but still have purchase evidence.
         $existingOrder(3293, $unrelated, 30);
         self::assertNull($api->customerNextOffer($unrelated, ['pool' => 'studio'])['data']);
+    }
+
+    public static function legacyRevenueImportOrders(): iterable
+    {
+        yield 'import before retention' => [true];
+        yield 'import after retention' => [false];
+    }
+
+    /** @dataProvider legacyRevenueImportOrders */
+    public function testLateRevenueImportDoesNotRestoreAnExpiredNonLead(bool $importFirst): void
+    {
+        [$api, $customer, $policy] = $this->offerPoolFixture();
+        $customers = new MysqlCustomerRepository(self::$conn);
+        $control = $customers->resolveOrCreateByAlias(1, 'custom', 'historic-buyer', [], null, time());
+        $now = time();
+        $oldOrderAt = $now - 120;
+        $this->insertClick(3294, 50, 0, 8);
+        $legacy = static function (int $click, int $buyer) use ($oldOrderAt): int {
+            self::$db->query("INSERT INTO 202_conversion_logs SET user_id=1, campaign_id=8, click_id=$click,
+                customer_id=$buyer, payable=1, click_payout=50, source='postback', currency='USD',
+                superseded_reason='pre_ledger', conv_time=$oldOrderAt");
+
+            return self::$db->insert_id;
+        };
+        $nonLead = $legacy(3294, $customer);
+        // The installation already had a purchase whose original lead had expired.
+        $genuine = $legacy(3295, $control);
+        $import = static function (int $conversion, int $click, int $buyer) use ($customers, $oldOrderAt, $now): void {
+            // The resumed LTV backfill starts with the conversion already
+            // linked to its customer and appends this missing purchase event.
+            $event = $customers->insertRevenueEvent(1, $buyer, [
+                'event_type' => 'purchase', 'amount' => 50, 'currency' => 'USD', 'source' => 'import',
+                'conv_id' => $conversion, 'click_id' => $click, 'occurred_at' => $oldOrderAt,
+                'idempotency_key' => 'backfill:conv:' . $conversion,
+            ], $now);
+            self::assertTrue($event['inserted']);
+            $customers->applyEventToRollups(1, $buyer, 'purchase', 50, $oldOrderAt, $now);
+        };
+        $import($genuine, 3295, $control);
+        if ($importFirst) {
+            $import($nonLead, 3294, $customer);
+        }
+        $retention = new \Prosper202\Click\ClickRetention(self::$conn);
+        self::assertSame(1, $retention->deleteClicks([3294])['202_clicks']);
+        if (!$importFirst) {
+            $import($nonLead, 3294, $customer);
+        }
+        self::assertSame(8, $api->customerNextOffer($customer)['data']['campaign_id'] ?? null);
+
+        $writer = new \Prosper202\Conversion\MysqlConversionRepository(self::$conn);
+        $method = \Prosper202\Conversion\Ledger\MatchMethod::CLICK_ID;
+        foreach ([3296 => 'pool-test', 3297 => 'historic-buyer'] as $click => $ref) {
+            $this->insertClick($click, 0, 0, 10);
+            $sale = $writer->record(1, [
+                'click_id' => $click, 'transaction_id' => 'later-order-' . $click, 'customer_ref' => $ref,
+                'conv_time' => $now - 30, 'payout' => '25.00',
+            ], $method);
+            self::assertSame($ref === 'pool-test' ? $customer : $control, $sale['customerId']);
+        }
+        self::assertSame(8, $api->customerNextOffer($customer)['data']['campaign_id'] ?? null);
+        $recommender = new \Prosper202\Ltv\MysqlRecommendationRepository(self::$conn);
+        self::assertSame(1, $recommender->rebuildTransitions(1, $now));
+        self::assertSame([
+            'from_campaign_id' => 8, 'to_campaign_id' => 10, 'transition_count' => 1,
+        ], array_map('intval', $this->row('SELECT from_campaign_id, to_campaign_id, transition_count FROM 202_offer_transitions')));
+
+        $policy['pools'][0]['mode'] = 'manual';
+        $policy['offers'] = [
+            $policy['offers'][1],
+            ['campaign' => 11, 'kind' => 'upgrade', 'requires' => ['campaign:8'], 'priority' => 10],
+        ];
+        $preview = static fn (int $buyer): array => $api->previewOfferPools([
+            'customer_id' => $buyer, 'policy' => $policy, 'pool' => 'studio',
+        ])['data']['decisions'][0];
+        self::assertSame('Missing active prerequisite campaign:8',
+            array_column($preview($customer)['excluded'], 'reason', 'campaign_id')[11] ?? null);
+        self::assertSame(11, $preview($control)['offer']['campaign_id'] ?? null);
+        $api->saveOfferPools(['revision' => 0, 'policy' => $policy]);
+        self::assertSame(8, $api->customerNextOffer($customer, ['pool' => 'studio'])['data']['campaign_id'] ?? null);
+        self::assertSame(11, $api->customerNextOffer($control, ['pool' => 'studio'])['data']['campaign_id'] ?? null);
     }
 
     public function testOfferPoolUpgradedBuyerKeepsOriginalOrderAndRefunds(): void

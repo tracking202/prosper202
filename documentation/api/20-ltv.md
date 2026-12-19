@@ -1102,7 +1102,7 @@ For example, edit the IDs using the account catalog and submit this draft to the
 }
 ```
 
-Use `campaign:7`, `product:21`, `sku:ABC` or `plan:Starter` in `requires` and `excludes`. The preview returns the normalized policy, revision and a list of decisions with `offer`, `alternatives` and `excluded`. Publish only the policy and revision. Revision zero means no pool policy has been saved. The first save switches the entire account to pool-based recommendations. Publishing empty `pools` and `offers` arrays disables suggestions. Accounts without a saved policy retain their existing recommendation flow with only positive payable conversions contributing to sales.
+Use `campaign:7`, `product:21`, `sku:ABC` or `plan:Starter` in `requires` and `excludes`. The preview returns the normalized policy, revision and a list of decisions with `offer`, `alternatives` and `excluded`. When several pools match, each decision includes the first ten alternatives and exclusions with full counts in `alternatives_total` and `excluded_total`. Preview again with the named `pool` to see its complete lists. The winner always comes from the full set. Publish only the policy and revision. Revision zero means no pool policy has been saved. The first save switches the entire account to pool-based recommendations. Publishing empty `pools` and `offers` arrays disables suggestions. Accounts without a saved policy retain their existing recommendation flow with only positive payable conversions contributing to sales.
 
 ## Offer tests
 

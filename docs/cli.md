@@ -23,7 +23,7 @@ The binary is always named `p202` on every platform.
 
 ### Build from source
 
-Requires Go 1.27.4+ (the release with the latest security fixes).
+Requires Go 1.27.5+ (the release with the latest security fixes).
 
 ```bash
 cd go-cli
@@ -69,14 +69,16 @@ description, examples, flags, the values its flags accept, and the tasks it runs
 web UI page that does the same ("Spy") and the words people use for it ("realtime
 traffic"). Plural forms, inflected forms (imported, charged), split words (real time,
 real-time) and common synonyms match (referrer/referer, offer/campaign, dead/broken,
-undo/revert, link/url), and "per"/"by" ask for a breakdown. Misspellings are not
+undo/revert, link/url, create/add/new/set up), and "per"/"by" ask for a breakdown. Misspellings are not
 corrected: a word no command mentions is listed first ("No command mentions:
 language."; `unknown_terms` in JSON) -- the commands lack it or call it something
 else. Each result says why it matched and, when a flag value or a task
 matched, prints the command line to try. It lists candidates, best first (`--limit N`,
 default 5), and says when the first is not a confident match (`good_match: false` in
 JSON: it matched under three quarters of your words); `--quiet` prints the first path
-alone, and only for a confident match. It fails (exit 1, nothing on stdout) only when nothing matches, or
+alone, and only for a confident match with no unknown word whose first result scores at
+least 1.25 times the next (or whose words are a page's or a task's own name); otherwise it
+exits 1 with the candidates in its hint. Without `--quiet` it fails (exit 1, nothing on stdout) only when nothing matches, or
 when the words name a UI page no command does, which it answers with where that page's
 work is done instead.
 
@@ -1559,7 +1561,7 @@ p202 forecast --metric profit --seasonal --events
 | Flag | Default | Meaning |
 |------|---------|---------|
 | `--metric`, `-m` | required unless `--all-metrics` | clicks, leads/conversions, revenue/income, cost, profit/net, epc, avg_cpc, conv_rate, roi, cpa |
-| `--all-metrics` | off | Clicks, leads, income, cost, net together, kept consistent (`net = income − cost`, `leads = clicks × conv_rate`) |
+| `--all-metrics` | off | Clicks, leads, income, cost, net together, kept consistent (`net = income − cost`, `leads = clicks × click_conv_rate ÷ 100`; `click_conv_rate` is leads ÷ clicks × 100, as in `report breakeven`, not the reports' `conv_rate`, leads ÷ click-throughs, which `--metric conv_rate` forecasts) |
 | `--horizon`, `-n` | 7 | Periods to forecast (max 365) |
 | `--interval`, `-i` | day | hour, day, week, month |
 | `--history` | last90 (last30 hourly) | Training window |
@@ -1571,7 +1573,7 @@ p202 forecast --metric profit --seasonal --events
 | `--no-level-shift` | off | Do not fit only the newest regime after a detected level shift |
 | `--no-anomaly-mask`, `--anomaly-sigma`, `--anomaly-cycles` | off / 5 / 4 | Transient (outage/spike) masking controls |
 
-Each row carries the point forecast, `lower_bound`/`upper_bound`, and quantile columns; the meta reports the method and ensemble `weights`, `bounds`/`bounds_source`, rolling `mae`/`rmse`, `data_points_used`, `anomalies_masked`, `level_shift_at`, `composition`, and `seasonal_applied`. Forecasts are read-only and deterministic for the same history.
+Each row carries the point forecast, `lower_bound`/`upper_bound`, and quantile columns; the meta reports the method and ensemble `weights`, `bounds`/`bounds_source`, rolling `mae`/`rmse`, `data_points_used`, `anomalies_masked`, `level_shift_at`, `composition`, and `seasonal_applied`. In `--json`, `--csv` and `--ndjson` predictions, bounds, quantiles, `mae` and `rmse` carry 5 decimals, the precision money is stored at (a $0.004 CPC forecast is 0.00422, not 0); only the table rounds for display, as it does for every report. Forecasts are read-only and deterministic for the same history.
 
 ## Rotators
 

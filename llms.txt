@@ -1,0 +1,35 @@
+# Prosper202
+
+> Self-hosted conversion and click tracking and marketing analytics. Prosper202 runs on your own server, so the clicks, conversions, revenue and customer records it keeps are in your own database. AI apps connect to it over MCP to read reports and, with the access you choose, propose or make changes to campaigns.
+
+Prosper202 tracks paid traffic to any destination: an online store, a SaaS trial or demo-request page, or a lead form. It records each click with its source, keyword and sub-IDs, records conversions from server-to-server postbacks, pixels and its API, and reports profit and loss by campaign, source, keyword, landing page, country and device. It also does multi-touch attribution, customer lifetime value, split tests and redirect rules, and sends conversions server-side to Meta's Conversions API, TikTok's Events API, LinkedIn's Conversions API, GA4 and Google Ads.
+
+It is source-available under the Business Source License 1.1 (see LICENSE). The Go CLI and the MCP server need an active free ClickServer licence key from my.tracking202.com (from 1.9.80; no paid subscription), which the install checks with Tracking202.
+
+## Connecting an AI app
+
+- On your own computer, `p202 mcp` serves the CLI's commands as MCP tools over stdin/stdout. `p202 mcp install --client claude-desktop|claude-code|cursor|codex` writes the setup into the app; its default `--access staged` makes every write a proposal. `--access read-only` reads only, and `--access full` reads and writes. `p202 mcp` itself records nothing.
+- Hosted AI apps (claude.ai and others) add `https://mcp.tracking202.com/mcp` as a connector. You sign in and approve the connection on your own install (1.9.78 or later, served over HTTPS) and choose read only (preselected), propose changes, or read and change. The approval makes an API key labelled `AI: <app> via mcp.tracking202.com` under My Account › Personal Settings › API keys; remove it there to disconnect. Answers pass from your install through Tracking202's server to the app. That server records the tools called, argument names (not values), whether each call worked and a one-line description of each request, kept up to two years; it does not record what the tools return.
+
+## What an AI app can and cannot do
+
+- Proposals: under `--staged`, `p202 mcp install`'s default, or the hosted connector's "propose changes", a write is recorded as a proposal with a change id instead of running. A person reviews it with `p202 change list` and `p202 change show` and applies it with `p202 change apply`, which re-runs the write under the applier's own key. A propose-only key cannot make the writes it proposes.
+- Scoped keys: an API key can be limited to reading, proposing or writing, per area (campaigns, trackers, reports, conversions and others). A scoped key cannot make a broader key. A hosted connection never gets access to users, system settings or sync, and reads customer records only when you tick "Also read my customers' records".
+- AI agent limits (from 1.9.81): Account › AI agent limits can hold an AI connection's writes to daily, monthly and per-campaign spend caps, limits on how far one change moves a budget or bid, approval rules, a kill switch and a spend-spike check, with a log of every decision.
+
+## Docs
+
+- [README](https://raw.githubusercontent.com/tracking202/prosper202/master/README.md): features, installing and upgrading
+- [MCP server and Go CLI](https://raw.githubusercontent.com/tracking202/prosper202/master/documentation/cli/10-go-cli.md): `p202 mcp`, `p202 mcp install`, the hosted connector, its limits and what it records
+- [Building agents on Prosper202](https://raw.githubusercontent.com/tracking202/prosper202/master/documentation/tutorials-and-guides/17-building-agents-on-prosper202.md): staged writes, propose-only keys and least-privilege access
+- [API keys and scopes](https://raw.githubusercontent.com/tracking202/prosper202/master/documentation/api/00-api-integrations.md): REST API v3 authentication, scopes and staged writes
+- [AI agent limits](https://raw.githubusercontent.com/tracking202/prosper202/master/documentation/api/32-agent-guard.md): spend caps, approvals and the kill switch
+- [CLI reference for agents](https://raw.githubusercontent.com/tracking202/prosper202/master/docs/cli-agent.md): every command, its flags and its errors
+- [OpenAPI specification](https://raw.githubusercontent.com/tracking202/prosper202/master/docs/openapi.yaml): REST API v3
+
+## Optional
+
+- [Prosper202 for AI assistants](https://prosper.tracking202.com/ai/): connecting Claude and ChatGPT
+- [Conversion destinations](https://raw.githubusercontent.com/tracking202/prosper202/master/documentation/features/destinations.md): sending conversions to ad platforms server-side
+- [Multi-touch attribution](https://raw.githubusercontent.com/tracking202/prosper202/master/documentation/tutorials-and-guides/14-advanced-attribution-engine.md)
+- [License](https://raw.githubusercontent.com/tracking202/prosper202/master/LICENSE): Business Source License 1.1

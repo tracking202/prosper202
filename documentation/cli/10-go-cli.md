@@ -77,7 +77,8 @@ flags accept, and the tasks it runs: the web UI page that does the same ("Spy",
 "Update CPC", "Analyze › IPs") and the words people use for it ("realtime traffic",
 "live clicks"). Plurals fold (`IPs` = `ip`), split words join (`real time` and
 `real-time` = `realtime`), synonyms such as referrer/referer, offer/campaign,
-dead/broken, undo/revert and link/url match, and "per"/"by" ask for a breakdown. A
+dead/broken, undo/revert, link/url and create/add/new/set up match, and "per"/"by"
+ask for a breakdown. A
 page or phrase counts in full only when the query names all of it. Each result says
 why it matched and, when a flag value or a task matched, gives the command line to
 try (`p202 search spy` offers `p202 click list --follow`); `--json` returns
@@ -96,8 +97,11 @@ field on its own, summed), and one that combines a word's evidence across a
 command's fields before saturating it (BM25F). Search lists candidates, best
 first (`--limit`, default 5); `good_match` is true when the first matched at least
 three quarters of the query's words, and a table says "No confident match" above
-the list when it did not. `--quiet` prints the first path alone, and only for a
-confident match; otherwise it exits 1 with the candidates in its hint. Search fails (exit 1, nothing
+the list when it did not. `--quiet` prints the first path alone, for a script to
+run, and asks more than `good_match` before it does: no word in `unknown_terms`,
+and a first result scoring at least 1.25 times the next command in one of the two
+rankings, unless the words are a page's or a task's own name. Otherwise it exits 1
+with the reason and, in its hint, the candidates. Without `--quiet`, search fails (exit 1, nothing
 on stdout) only when nothing matches, or when the query names, in full, a UI page
 no command does (Watch TV202, Hot Deals & Discounts, VIP Perks Profile, Help,
 Home, the 1-click upgrade); it then says where that is done instead.
@@ -220,7 +224,7 @@ PurLink goal events are separate per-offer subjects. Use `p202 goal outcomes ID 
 | `p202 app verify` | Verify a postback's Apple signature — SKAdNetwork, or AdAttributionKit when the body carries a `jws-string` (stores nothing). Reads the postback from `--file <path>`, or from piped stdin when `--file` is omitted or given as `-`; with neither (stdin still a terminal) it fails naming both forms instead of blocking on a read that never returns |
 | `p202 ltv offer-tests discover --campaign 8` | [Review an offer experiment](../api/20-ltv.md#offer-tests), link a running Maxx version, verify signed delivery, trace paid orders and pause. CLI and local MCP only. |
 | `p202 ltv offer-pools show` | Read the policy and catalog, preview an unsaved policy for a customer, then apply it with the revision you read. Use the same pool key for next-offer reads and delivery. |
-| `p202 ltv summary` | Customer lifetime value reads: `summary`, `customers [id]` (`--search`, `--segment repeat\|subscribers\|at_risk`, `--all` pages at 500), `breakdown`, `predict`, `payback` (payback months and LTV:CAC per traffic source with likely ranges and a verdict; `--gross-margin-pct N`, else the margin saved on Analyze › Payback, `--by ppc_network\|ppc_account\|campaign`, `--other-spend`, `--horizon-months`), `cohorts --months 1-24`, `curves` (retention and lifetime value by first-payment month, with ranges; `--by cohort\|ppc_network\|ppc_account\|campaign`, `--months 2-60`, `--gross-margin-pct`, `--discount-rate-pct`), `products`, `mrr`, `subscriptions`, `companies`, `abm`, `engagement <customer-id>`. `--cf key=value`, `--cf key.min=N`, `--cf key.max=N` (at most 3) filter summary, customers, breakdown and predict by custom field |
+| `p202 ltv summary` | Customer lifetime value reads: `summary`, `customers [id]` (`--search`, `--segment repeat\|subscribers\|at_risk`, `--all` pages at 500), `breakdown`, `predict`, `payback` (payback months and LTV:CAC per traffic source with likely ranges and a verdict; `--gross-margin-pct N`, else the margin saved on Analyze › Payback, `--by ppc_network\|ppc_account\|campaign`, `--other-spend`, `--horizon-months`), `cohorts --months 1-24`, `curves` (retention and lifetime value by first-payment month, with ranges; `--by cohort\|ppc_network\|ppc_account\|campaign`, `--months 2-60`, `--gross-margin-pct`, `--discount-rate-pct`), `products`, `mrr`, `subscriptions`, `companies`, `abm`, `engagement <customer-id>` (under `--json` one object, `{"engagement": …, "next_offer": …}`, each the API's answer whole; if either read fails nothing is printed and the exit code is that failure's). `--cf key=value`, `--cf key.min=N`, `--cf key.max=N` (at most 3) filter summary, customers, breakdown and predict by custom field |
 | `p202 ltv customer upsert` | Customer records: `upsert` (`--customer-ref` creates or finds, `--customer-id` updates), `update <id>`, `merge <target> --from <source>` (asks; `--force`), `erase <id>` (GDPR erasure: personal data, aliases and field values go, revenue stays; `--dry-run` lists both, asks otherwise), `alias add <id> --type --value`, `alias remove <id> <alias-id>`. Record flags `--first-name … --country`, `--field key=value`, `--alias type=value`; a flag given `""` clears that field, one not given is left alone |
 | `p202 ltv company create` | Company (ABM account) writes: `create --name [--domain]` (409 names the one that exists), `update <id> [--name] [--domain ""]`, `merge <target> --from <source>`, `delete <id>` (refused while customers are attached; `--dry-run` says why under `refused`) |
 | `p202 ltv revenue record` | Ingest from other systems: `revenue record` (`--amount`, `--event-type purchase\|one_time\|refund\|chargeback\|adjustment`, `--item`/`--items-file`, `--idempotency-key`), `engagement-event record --event` (ABM events, not `p202 event send`), `subscription upsert --external-sub-id --amount` and `subscription event <external-sub-id> --type renewal\|cancel\|refund`, `product upsert`, `next-offer impression <customer-id> [--campaign-id]`. Each names its customer with `--customer-id` or `--customer-ref`. An `--idempotency-key` (a subscription event's `--transaction-id`) replays only the request it recorded: a different one under it is exit 1 naming the key and what differs |
@@ -403,11 +407,18 @@ Key behaviors, each detailed in the guide:
   rolling-origin conformal prediction; `--confidence` snaps to a 50%, 80%,
   or 90% band and the meta's `bounds` names the one in use. Histories under
   ~12 points fall back to Gaussian bands (`bounds_source`).
+- **Precision**: `--json`, `--csv` and `--ndjson` carry predictions, bounds,
+  quantiles, `mae` and `rmse` to 5 decimals, the precision money is stored
+  at, so a sub-cent `avg_cpc` or `epc` forecast is not rounded to 0; only
+  the table rounds for display.
 - **`--method auto`** is an ensemble weighted by recent rolling accuracy;
   the meta's `weights` shows each member's share.
 - **Derived metrics** (leads, income, cost, net, or `--all-metrics`) are
   composed from driver forecasts so `net = income − cost` and
-  `leads = clicks × conv_rate` hold exactly (`composition` in meta).
+  `leads = clicks × click_conv_rate ÷ 100` hold exactly (`composition` in
+  meta). `click_conv_rate` is leads ÷ clicks × 100, as in `report breakeven`;
+  the reports' `conv_rate` is leads ÷ click-throughs, and `--metric conv_rate`
+  forecasts that one.
 - **`--seasonal`** applies shrunk weekday (and hourly) profiles only when
   the series repeats at that lag (`seasonal_applied`); `--seasonal-monthly`
   adds a day-of-month profile for non-negative metrics.
@@ -852,6 +863,69 @@ p202 config set-default output.format table   # json, table, ndjson or csv
 stdin/stdout. The app starts it and calls its tools; each tool is one CLI
 command, with an input schema made from the command's flags and a read-only or
 destructive hint, so the app runs reads and asks before writes.
+
+`p202 mcp install` writes that setup into the app for you:
+
+```bash
+p202 mcp install --client claude-desktop                  # writes become proposals (the default)
+p202 mcp install --client claude-code --access read-only  # reads only
+p202 mcp install --client cursor --access full            # reads and writes
+p202 mcp uninstall --client claude-desktop                # takes it out again
+```
+
+- `--client` is `claude-desktop`, `claude-code`, `cursor` or `codex`.
+  Claude Code and Codex are set up through their own `claude mcp add` and
+  `codex mcp add`, which must be on PATH. Claude Desktop and Cursor keep their
+  servers in a JSON file (`claude_desktop_config.json` in the app's settings
+  folder, `~/.cursor/mcp.json`; `--config` names another): the file is copied
+  beside itself (`.before-p202-<time>`) before it changes, and only the
+  named server's entry changes. Existing links point to the file being
+  edited. If the link target is missing or the settings change during
+  preparation, check the path and retry. The command requires a JSON object.
+- The server is pinned to the profile in use by name (`--profile=<name>` is
+  its first argument), so switching profiles later does not move the app to
+  another install; `--name` sets the server's name, for a second install
+  beside the first. The profile is checked first: the install has to answer
+  and accept the key (`--skip-check` writes the setup anyway). The API key is
+  not written into the app's settings; the server reads it from the profile.
+- With the default `--access staged`, every write the app makes is recorded
+  as a proposal and changes nothing until you run `p202 change apply`; the
+  app cannot apply its own proposals. `--access read-only` offers only the
+  reading tools, and `--access full` runs writes once the app's own approval
+  prompt is answered.
+- On Codex and with JSON configurations, `--force` replaces an existing
+  same-name registration. In Claude Code, choose another name or manage the
+  existing registration in Claude Code before installing again. Repeating an
+  identical setup changes nothing. Before an add, each app is asked what it has
+  under the name (`claude mcp get`, `codex mcp get --json`), and a failure
+  to answer stops the command rather than reading as "nothing there".
+  `--dry-run` says what would change. Reports and errors
+  keep prior server arguments and native client diagnostics private.
+- For Codex, inspect the named server in `$CODEX_HOME/config.toml` (by
+  default `~/.codex/config.toml`) before using `--force`. Install and uninstall
+  affect only the global user registration. For a name found only in a
+  project or profile, choose another name to install or manage it in Codex.
+- `p202 mcp uninstall` verifies that the registration points to the running
+  `p202` executable, uses one of the argument lists written by install, and
+  holds no settings install does not write (an environment, a working
+  folder, headers). Inspect the registration before using `--force` to remove
+  any other. A Claude Code registration outside its user scope is never
+  removed, `--force` or not: manage it in Claude Code. `--staged` is refused;
+  `--dry-run` previews.
+- The undo line is shown only after a change, and includes `--name` and
+  `--config` where they were given. After a replacement there is no undo
+  line: the restore line names the copy of the file to put back, or says no
+  copy of the app's own registration was kept.
+- The profile check names the install by its scheme, host and path only;
+  a user name, password, query or fragment in the saved address is not shown.
+- The app starts the `p202` it is given, so the setup names an absolute path:
+  the `p202` on PATH when it is this one, otherwise this program's own path
+  (`--command` names another, which must be an executable file). A build `go run` made is refused, since it is
+  gone once it exits.
+- Restart Claude Desktop or Cursor afterwards; Claude Code and Codex pick it
+  up in a new session.
+
+By hand:
 
 ```bash
 claude mcp add prosper202 -- p202 mcp --read-only    # reads only (start here)

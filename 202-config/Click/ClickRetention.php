@@ -374,8 +374,8 @@ final class ClickRetention
     }
 
     /**
-     * A linked pre-ledger purchase survives retention, but a known non-lead
-     * must still be excluded after its visits have gone.
+     * Keep the standing of a pre-ledger non-lead before deleting its
+     * visits. Its LTV revenue event may only be imported after retention.
      *
      * @param list<int> $ids
      */
@@ -383,41 +383,32 @@ final class ClickRetention
     {
         // Take the same click row locks as ledger writers before changing
         // conversion rows, so their final lead state settles first.
-        $lock = $this->conn->prepareWrite("SELECT c.user_id, c.click_id, c.click_lead FROM 202_clicks c
-            LEFT JOIN 202_clicks_rotator r ON r.click_id = c.click_id
-            WHERE c.click_id IN ($in) " . LatestVisit::orderBy('c', 'r') . ' FOR UPDATE');
+        $lock = $this->conn->prepareWrite("SELECT user_id, click_id, click_lead FROM 202_clicks WHERE click_id IN ($in)
+            ORDER BY click_id FOR UPDATE");
         $this->conn->bind($lock, $types, $ids);
         $clicksByAccount = [];
         foreach ($this->conn->fetchAll($lock) as $visit) {
             $userId = (int) $visit['user_id'];
             $clickId = (int) $visit['click_id'];
-            // Start with the latest visit. Before 1.9.79 a re-click could
-            // have lead=0 even when an older visit still proves purchase.
-            if ((int) $visit['click_lead'] === 1) {
-                $clicksByAccount[$userId][$clickId] = false;
-            } else {
-                $clicksByAccount[$userId][$clickId] ??= $clickId;
-            }
+            $clicksByAccount[$userId][$clickId] =
+                ($clicksByAccount[$userId][$clickId] ?? false) || (int) $visit['click_lead'] === 1;
         }
 
-        foreach ($clicksByAccount as $userId => $visits) {
-            $clicks = array_filter($visits);
-            if (!$clicks) {
+        foreach ($clicksByAccount as $userId => $clicks) {
+            $nonLeads = array_keys(array_filter($clicks, static fn (bool $hasLead): bool => !$hasLead));
+            if ($nonLeads === []) {
                 continue;
             }
-            $placeholders = implode(',', array_fill(0, count($clicks), '?'));
+
+            $placeholders = implode(',', array_fill(0, count($nonLeads), '?'));
             $stmt = $this->conn->prepareWrite(
-                "UPDATE 202_conversion_logs purchase
-                 JOIN 202_revenue_events revenue ON revenue.user_id = purchase.user_id
-                     AND revenue.conv_id = purchase.conv_id
-                 SET purchase.superseded_reason = ?
-                 WHERE purchase.user_id = ? AND purchase.click_id IN ($placeholders)
-                   AND purchase.superseded_reason = 'pre_ledger' AND purchase.superseded_by IS NULL
-                   AND purchase.deleted = 0 AND purchase.payable = 1 AND purchase.reverses_conv_id IS NULL
-                   AND revenue.amount > 0 AND revenue.event_type IN ('purchase','one_time','renewal')"
+                "UPDATE 202_conversion_logs SET superseded_reason = ?
+                 WHERE user_id = ? AND click_id IN ($placeholders)
+                   AND superseded_reason = 'pre_ledger' AND superseded_by IS NULL
+                   AND deleted = 0 AND payable = 1 AND reverses_conv_id IS NULL"
             );
-            $this->conn->bind($stmt, 'si' . str_repeat('i', count($clicks)), [
-                SupersededReason::LEGACY_NON_LEAD->value, $userId, ...array_values($clicks),
+            $this->conn->bind($stmt, 'si' . str_repeat('i', count($nonLeads)), [
+                SupersededReason::LEGACY_NON_LEAD->value, $userId, ...$nonLeads,
             ]);
             $this->conn->executeUpdate($stmt);
         }
