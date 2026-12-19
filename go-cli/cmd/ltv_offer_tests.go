@@ -94,7 +94,7 @@ func init() {
 	}{
 		{"discover", "List the paired site, pools, tests and current campaign goals", false},
 		{"preview", "Review eligibility, page variants and the approval without showing an offer", false},
-		{"publish", "Activate the approved measurement plan for a running Maxx experiment", true},
+		{"publish", "Activate the previewed measurement plan for a running Maxx experiment", true},
 		{"shown", "Record a consented delivery using a signed Maxx receipt", true},
 		{"report", "Read a page of results or trace a decision and its refunds", false},
 		{"pause", "Stop new decisions locally and check whether to pause the Maxx experiment", true},
