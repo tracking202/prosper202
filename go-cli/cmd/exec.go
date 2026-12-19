@@ -297,7 +297,7 @@ func refuseExecScriptProfileChange(commands []string) error {
 		return nil
 	}
 	for _, line := range commands {
-		tokens, err := shell.TokenizeLine(strings.TrimSpace(line))
+		tokens, err := shell.TokenizeLine(scriptAssignedCommand(line))
 		if err != nil {
 			return &api.RequestError{Kind: "validation", Op: "task_target_profile", Err: fmt.Errorf(
 				"cannot read %q to confirm it keeps the profile exec assigned (%w); nothing was sent", line, err)}
@@ -308,7 +308,7 @@ func refuseExecScriptProfileChange(commands []string) error {
 			}
 		}
 		command := scriptCommand(tokens)
-		endpoints := command == syncCmd || command == diffCmd || command == reSyncCmd
+		endpoints := command != nil && syncEndpointCommands[command]
 		lists := command != nil && command.Flags().Lookup("profiles") != nil
 		for j, tok := range tokens {
 			name, value, inline := strings.Cut(tok, "=")
@@ -348,17 +348,35 @@ func refuseExecScriptProfileChange(commands []string) error {
 	return nil
 }
 
-// syncEndpointFlags name profiles only on sync and diff; elsewhere --to can
-// be a date (update), so they are read only on those two commands.
+// syncEndpointFlags name profiles only on the commands below; elsewhere --to
+// can be a date (update), so they are read only on those.
 var syncEndpointFlags = map[string]bool{"--from": true, "--to": true, "--source": true, "--target": true}
 
+// syncEndpointCommands are every command addSyncFlags or diff gives the
+// endpoint flags to. Filled in init, after those commands exist.
+var syncEndpointCommands map[*cobra.Command]bool
+
+func init() {
+	syncEndpointCommands = map[*cobra.Command]bool{syncCmd: true, syncStatusCmd: true, syncHistoryCmd: true, reSyncCmd: true, diffCmd: true}
+}
+
+// scriptAssignedCommand is the command a shell line runs: for `$name=cmd`
+// and `$name = cmd` alike, the text after the first =, as the shell splits it.
+func scriptAssignedCommand(line string) string {
+	line = strings.TrimSpace(line)
+	if strings.HasPrefix(line, "$") {
+		if _, cmdStr, ok := strings.Cut(line, "="); ok {
+			return strings.TrimSpace(cmdStr)
+		}
+	}
+	return line
+}
+
 // scriptCommand resolves the command a script line runs the way Execute
-// does (aliases included), skipping an assignment and a leading p202.
+// does (aliases included), skipping a leading p202. Assignments are split
+// off first, by scriptAssignedCommand.
 func scriptCommand(tokens []string) *cobra.Command {
 	i := 0
-	if len(tokens) >= 2 && strings.HasPrefix(tokens[0], "$") && tokens[1] == "=" {
-		i = 2
-	}
 	if i < len(tokens) && tokens[i] == "p202" {
 		i++
 	}

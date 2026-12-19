@@ -103,6 +103,11 @@ func TestExecScriptPreflightReadsResyncAndProfileLists(t *testing.T) {
 		{"re-sync --to=alpha --from bravo"},
 		{"report summary --all-profiles"},
 		{"dashboard --all-profiles=true"},
+		{"category create --aff-network-name Winter", "sync status --from alpha --to bravo"},
+		{"category create --aff-network-name Winter", "sync history --from alpha --to bravo"},
+		{"category create --aff-network-name Winter", "$a=report summary --profiles alpha"},
+		{"category create --aff-network-name Winter", "$a=sync campaigns --from alpha --to bravo"},
+		{"$a=use alpha"},
 	}
 	for _, script := range refused {
 		if op := taskTargetOp(refuseExecScriptProfileChange(script)); op != "task_target_profile" {
@@ -114,6 +119,8 @@ func TestExecScriptPreflightReadsResyncAndProfileLists(t *testing.T) {
 		{"re-sync --from bravo --to bravo"},
 		{"campaign update 5 --to alpha"},
 		{"report summary --all-profiles=false"},
+		{"$a=report summary --profiles bravo"},
+		{"$a = report summary --to=x --profiles=bravo"},
 	}
 	for _, script := range allowed {
 		if err := refuseExecScriptProfileChange(script); err != nil {

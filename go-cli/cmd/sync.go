@@ -185,20 +185,19 @@ var syncHistoryCmd = &cobra.Command{
 		if fromProfile == "" || toProfile == "" {
 			return validationError("--from and --to are required").WithHint("Pass profile names, e.g. --from prod --to staging; `p202 config list-profiles` shows them.")
 		}
+		// Resolve both profiles before anything else: the local manifest is
+		// read by name, and resolution is where an exec child refuses a
+		// profile other than its own (the server read swallows that).
+		_, _, fromKey, toKey, err := syncEndpoints(fromProfile, toProfile)
+		if err != nil {
+			return err
+		}
 		if handled, err := tryServerSyncRead("sync/history", fromProfile, toProfile); err != nil {
 			return err
 		} else if handled {
 			return nil
 		}
 
-		fromKey, toKey := fromProfile, toProfile
-		if _, bound := api.TaskBinding(); bound {
-			_, _, a, b, err := syncEndpoints(fromProfile, toProfile)
-			if err != nil {
-				return err
-			}
-			fromKey, toKey = a, b
-		}
 		manifest, err := syncstate.LoadManifest(fromKey, toKey)
 		if err != nil {
 			return err

@@ -55,15 +55,26 @@ var diffCmd = &cobra.Command{
 			return validationError("--from and --to are required").WithHint("Pass profile names, e.g. --from prod --to staging; `p202 config list-profiles` shows them.")
 		}
 
-		// Bound as sync binds them, so a pinned diff reads only the
-		// installations and accounts a pinned sync would write between.
-		fromClient, toClient, _, _, err := syncEndpoints(fromProfile, toProfile)
+		// A pinned diff is bound as sync binds them, so it reads only the
+		// installations and accounts a pinned sync would write between. A
+		// diff only reads, so without a pin it discovers as whoami does,
+		// agent mode included.
+		pin, _ := api.TaskBinding()
+		var fromClient, toClient *api.Client
+		var err error
+		if pin != "" {
+			fromClient, toClient, _, _, err = syncEndpoints(fromProfile, toProfile)
+		} else {
+			fromClient, toClient, err = discoveryClients(fromProfile, toProfile)
+		}
 		if err != nil {
 			return err
 		}
 
 		// The source's plan names neither end's account, so a pinned diff
-		// compares on this machine through the bound clients.
+		// compares on this machine through the bound clients. The plan is a
+		// POST, which an agent without a pin may not send: it compares here
+		// too, by reads alone.
 		if _, bound := api.TaskBinding(); !bound {
 			if handled, err := tryServerPlan(fromClient, target, fromProfile, toProfile); err != nil {
 				return err
@@ -187,6 +198,18 @@ func fetchPortableEntityData(c *api.Client) (map[string][]map[string]interface{}
 		out[entity] = rows
 	}
 	return out, nil
+}
+
+func discoveryClients(from, to string) (*api.Client, *api.Client, error) {
+	src, err := api.NewFromProfile(from)
+	if err != nil {
+		return nil, nil, err
+	}
+	dst, err := api.NewFromProfile(to)
+	if err != nil {
+		return nil, nil, err
+	}
+	return src, dst, nil
 }
 
 func enrichRotatorsWithRules(c *api.Client, rows []map[string]interface{}) ([]map[string]interface{}, error) {

@@ -78,7 +78,11 @@ var whoamiCmd = &cobra.Command{
 			"roles":   p.Roles,
 			"scopes":  p.Scopes,
 		}
-		if target := c.TaskTarget(p.TargetID, p.UserID); target != "" {
+		// fetchPrincipal follows redirects; a bound write does not, so a
+		// target is issued only for a URL that answers directly.
+		if api.IsRedirected(c.CapabilitiesError()) {
+			out["task_target_unavailable"] = "This profile's URL redirects, and agent writes are never sent through a redirect. Set the profile URL to the installation's final address (`p202 config set-url`), then run whoami again."
+		} else if target := c.TaskTarget(p.TargetID, p.UserID); target != "" {
 			out["task_target"] = target
 		} else {
 			out["task_target_unavailable"] = "Upgrade this installation before using agent writes."

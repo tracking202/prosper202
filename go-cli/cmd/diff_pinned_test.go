@@ -62,4 +62,14 @@ func TestPinnedDiffBindsBothEndsAndSkipsTheServerPlan(t *testing.T) {
 	if n := plans.Load(); n != 1 {
 		t.Fatalf("unpinned diff asked sync/plan %d times, want 1", n)
 	}
+
+	// A diff only reads: an agent without a pin compares as discovery does
+	// instead of being asked for an approval no write needs.
+	t.Setenv(agentEnvVars[0], "1")
+	if out, _, err := executeCommand(diffArgs...); err != nil {
+		t.Fatalf("unpinned diff in agent mode: %s %v", out, err)
+	}
+	if n := plans.Load(); n != 1 {
+		t.Fatalf("agent-mode diff asked sync/plan %d times, want 1: the plan is a POST", n)
+	}
 }

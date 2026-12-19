@@ -41,6 +41,16 @@ func IsTargetRefusal(err error) bool {
 			(server.Code == "task_target_mismatch" || strings.Contains(server.Message, "Task target changed")))
 }
 
+// IsRedirected reports a capabilities answer that came as a redirect
+// (CapabilitiesError). Bound verification never follows one, so a target
+// read through it could not be used by any write.
+func IsRedirected(err error) bool {
+	var req *RequestError
+	var server *APIError
+	return (errors.As(err, &req) && req.Op == "task_target_redirect") ||
+		(errors.As(err, &server) && server.Status >= 300 && server.Status < 400)
+}
+
 // IsTargetWriteUnconfirmed reports a target-bound write whose response did
 // not verify its outcome. It stops the batch without calling the item refused.
 func IsTargetWriteUnconfirmed(err error) bool {

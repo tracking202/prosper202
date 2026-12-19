@@ -39,6 +39,10 @@ func TestExecChildKeepsItsAssignedProfile(t *testing.T) {
 		"sync to flag":    "category create --aff-network-name Spring; sync aff-networks --from target --to source",
 		"sync target=":    "category create --aff-network-name Spring; sync aff-networks --target=source",
 		"diff source":     "category create --aff-network-name Spring; --json diff campaigns --source source --to target",
+		"sync status":     "category create --aff-network-name Spring; sync status --from source --to target",
+		"sync history":    "category create --aff-network-name Spring; sync history --from source --to target",
+		"glued assign":    "category create --aff-network-name Spring; $c=report summary --profiles source",
+		"glued sync":      "category create --aff-network-name Spring; $c=sync campaigns --from source --to target",
 	}
 	for name, script := range scripts {
 		t.Run(name, func(t *testing.T) {
@@ -86,6 +90,8 @@ func TestExecChildKeepsItsAssignedProfile(t *testing.T) {
 		"sync --source":     {"--profile", "target", "sync", "aff-networks", "--source", "source", "--target", "target"},
 		"diff --from":       {"--profile", "target", "diff", "campaigns", "--from", "source", "--to", "target"},
 		"report --profiles": {"--profile", "target", "report", "summary", "--profiles", "source,target"},
+		"sync history":      {"--profile", "target", "sync", "history", "--from", "source", "--to", "target"},
+		"sync status":       {"--profile", "target", "sync", "status", "--from", "source", "--to", "target"},
 	}
 	for name, argv := range endpointCalls {
 		t.Run(name, func(t *testing.T) {
