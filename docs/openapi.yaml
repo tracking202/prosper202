@@ -14552,7 +14552,7 @@ paths:
               properties:
                 plan: {$ref: '#/components/schemas/TrackingPlan'}
       responses:
-        '200': {description: Diff by name, test visits, integration examples and approval digest}
+        '200': {description: 'Diff by name, test visits, integration examples and approval digest'}
         '422': {description: Invalid plan}
   /goals/plan/apply:
     post:
