@@ -19219,6 +19219,188 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
 
+  /ltv/offer-tests:
+    get:
+      tags: [LTV]
+      summary: Discover offer tests, goal versions and paired site
+      description: Requires campaign data, Setup, ltv:read, goals:read and maxx:read.
+      operationId: ltvOfferTestDiscover
+      parameters:
+        - name: campaign
+          in: query
+          required: false
+          schema: {type: integer, minimum: 1}
+      responses:
+        '200':
+          description: Current pool policy, goal catalog for the selected campaign and up to 100 recent approvals
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: {$ref: '#/components/schemas/OfferTestDiscovery'}
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: Stale review, unavailable offer or conflicting assignment
+        '422':
+          description: Invalid request
+  /ltv/offer-tests/preview:
+    post:
+      tags: [LTV]
+      summary: Review the exact offer and Maxx variants without recording delivery
+      description: Requires campaign data, Setup, ltv:read, goals:read and maxx:read.
+      operationId: ltvOfferTestPreview
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [plan]
+              properties:
+                plan: {$ref: '#/components/schemas/OfferTestPlan'}
+                customer_id: {type: integer, minimum: 1}
+      responses:
+        '200':
+          description: Reviewed snapshot, approval digest, publishability and optional eligibility example
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: Stale review, unavailable offer or conflicting assignment
+        '422':
+          description: Invalid request
+  /ltv/offer-tests/publish:
+    post:
+      tags: [LTV]
+      summary: Link an approved plan to the running Maxx version
+      description: Requires campaign data, Setup, ltv:read, goals:read and maxx:read plus ltv:write.
+      operationId: ltvOfferTestPublish
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [plan, approval]
+              properties:
+                plan: {$ref: '#/components/schemas/OfferTestPlan'}
+                approval: {type: string, pattern: '^[0-9a-f]{64}$'}
+      responses:
+        '200':
+          description: Published snapshot and active state. The page experiment is managed separately
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: Stale review, unavailable offer or conflicting assignment
+        '422':
+          description: Invalid request
+  /ltv/offer-tests/shown:
+    post:
+      tags: [LTV]
+      summary: Verify a signed delivery and record a decision once
+      description: Requires campaign data, Setup, ltv:read, goals:read and maxx:read plus ltv:write.
+      operationId: ltvOfferTestShown
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [approval, customer_id, receipt, consent, rendered]
+              properties:
+                approval: {type: string, pattern: '^[0-9a-f]{64}$'}
+                customer_id: {type: integer, minimum: 1}
+                receipt: {type: string}
+                consent: {type: boolean}
+                rendered: {type: boolean}
+      responses:
+        '200':
+          description: Decision, variant and recorded flag or an unattributed reason
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: Stale review, unavailable offer or conflicting assignment
+        '422':
+          description: Invalid request
+  /ltv/offer-tests/report:
+    get:
+      tags: [LTV]
+      summary: Trace offer outcomes, payments and refunds by variant
+      description: Requires campaign data, Setup, ltv:read, goals:read and maxx:read.
+      operationId: ltvOfferTestReport
+      parameters:
+        - name: approval
+          in: query
+          required: true
+          schema: {type: string, pattern: '^[0-9a-f]{64}$'}
+        - name: decision
+          in: query
+          required: false
+          schema: {type: string, pattern: '^[0-9a-f]{32}$'}
+        - name: after
+          in: query
+          required: false
+          schema: {type: integer, minimum: 0}
+        - name: limit
+          in: query
+          required: false
+          schema: {type: integer, minimum: 1, maximum: 100, default: 50}
+      responses:
+        '200':
+          description: Snapshot, page totals, decision traces and next_after cursor
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: {$ref: '#/components/schemas/OfferTestReport'}
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: Stale review, unavailable offer or conflicting assignment
+        '422':
+          description: Invalid request
+  /ltv/offer-tests/pause:
+    post:
+      tags: [LTV]
+      summary: Stop new decisions without deleting evidence
+      description: Requires campaign data, Setup, ltv:read, goals:read and maxx:read plus ltv:write.
+      operationId: ltvOfferTestPause
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [approval]
+              properties:
+                approval: {type: string, pattern: '^[0-9a-f]{64}$'}
+      responses:
+        '200':
+          description: Inactive mapping and maxx_action. Pause page traffic only if no active mapping uses the experiment.
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: Stale review, unavailable offer or conflicting assignment
+        '422':
+          description: Invalid request
   /ltv/offer-pools:
     get:
       tags: [LTV]
@@ -28271,6 +28453,62 @@ components:
         revision: {type: integer}
         policy: {$ref: '#/components/schemas/LtvOfferPolicy'}
         catalog: {type: object, description: Campaigns and categories and products with ids plus exact plan names}
+    OfferTestDiscovery:
+      type: object
+      properties:
+        account: {type: string}
+        user_id: {type: integer}
+        site: {type: string}
+        paired: {type: boolean}
+        roles: {type: array, items: {type: string}}
+        primary: {type: array, items: {type: string}}
+        offer_pools: {type: object, nullable: true}
+        goals: {type: array, items: {type: object}}
+        tests: {type: array, items: {type: object}}
+    OfferTestReport:
+      type: object
+      properties:
+        approval: {type: string}
+        active: {type: boolean}
+        published_at: {type: integer}
+        paused_at: {type: integer, nullable: true}
+        revision: {type: integer}
+        snapshot: {type: object}
+        groups: {type: array, items: {type: object}}
+        traces: {type: array, items: {type: object}}
+        next_after: {type: integer, nullable: true}
+        preliminary: {type: boolean}
+        descriptive_leader: {type: string, nullable: true}
+        totals: {type: string}
+    OfferTestPlan:
+      type: object
+      additionalProperties: false
+      required: [account, pool, pool_revision, campaign, site, experiment, version, section, primary, attribution_hours, observation_days, goals]
+      properties:
+        account: {type: string, description: Installation and account identifier returned by discovery}
+        pool: {type: string}
+        pool_revision: {type: integer, minimum: 1}
+        campaign: {type: integer, minimum: 1}
+        site: {type: string}
+        experiment: {type: string}
+        version: {type: integer, minimum: 1}
+        section: {type: string}
+        primary: {type: string, enum: [paid_orders, net_revenue]}
+        attribution_hours: {type: integer, minimum: 1}
+        observation_days: {type: integer, minimum: 1, maximum: 365}
+        goals:
+          type: array
+          minItems: 1
+          maxItems: 64
+          description: Include a conversion mapping. Use goal IDs and versions returned by discovery.
+          items:
+            type: object
+            required: [id, version, role]
+            additionalProperties: false
+            properties:
+              id: {type: integer, minimum: 1}
+              version: {type: integer, minimum: 1}
+              role: {type: string, enum: [interest, qualification, progress, conversion, retention, negative, exclusion]}
     LtvOfferPolicy:
       type: object
       additionalProperties: false

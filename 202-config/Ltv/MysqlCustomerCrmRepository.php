@@ -32,6 +32,7 @@ final class MysqlCustomerCrmRepository
      * them too.
      */
     private const ERASED_TABLES = [
+        'offer-decisions' => '202_offer_decisions',
         'customer-aliases' => '202_customer_aliases',
         'personalization-tokens' => '202_personalization_tokens',
         'customer-field-values' => '202_customer_field_values',
@@ -306,6 +307,7 @@ final class MysqlCustomerCrmRepository
                 ['202_subscriptions', 'customer_id', true],
                 ['202_engagement_events', 'customer_id', true],
                 ['202_offer_exposures', 'customer_id', true],
+                ['202_offer_decisions', 'customer_id', true],
                 ['202_personalization_tokens', 'customer_id', true],
                 ['202_clicks_tracking', 'customer_id', false],
             ] as [$table, $column, $hasUserId]) {

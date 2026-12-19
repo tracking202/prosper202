@@ -6115,10 +6115,22 @@ class UPGRADE
 
         if ($prosper202_version == '1.9.81') {
             // Reconcile schema changes for 1.9.82 here before recording the new version.
-            if (_upgrade_query("UPDATE 202_version SET version='1.9.82'") !== false) {
-                $prosper202_version = '1.9.82';
+            $step_ok = _upgrade_measurement_tables([
+                // Offer tests and the decisions they record.
+                \Prosper202\Database\Tables\LtvTables::offerTests(),
+                \Prosper202\Database\Tables\LtvTables::offerDecisions(),
+                // 202_offer_exposures.pool compares case exactly, as the pool keys do.
+                \Prosper202\Database\Tables\LtvTables::offerExposures(),
+            ]);
+            if ($step_ok) {
+                if (_upgrade_query("UPDATE 202_version SET version='1.9.82'") !== false) {
+                    $prosper202_version = '1.9.82';
+                } else {
+                    _upgrade_note('failed to persist version 1.9.82; leaving version at 1.9.81 so the next run retries.');
+                }
             } else {
-                _upgrade_note('failed to persist version 1.9.82; leaving version at 1.9.81 so the next run retries.');
+                _upgrade_note('a table of the 1.9.82 step could not be reconciled (the list above);'
+                    . ' leaving version at 1.9.81 so the next run retries.');
             }
         }
 

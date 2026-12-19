@@ -282,6 +282,8 @@ func mcpExecute(t *testing.T, args ...string) (string, string, error) {
 // mcpReadToolRequired are the arguments a read tool needs before it sends a
 // request, beyond its ids.
 var mcpReadToolRequired = map[string]map[string]interface{}{
+	"offer_test_preview":        {"plan": map[string]any{}},
+	"offer_test_report":         {"approval": "example"},
 	"report_groups":             {"by": "campaign"},
 	"report_crosstab":           {"rows": "country", "cols": "ppc_account"},
 	"report_breakeven":          {"aff_campaign_id": "1"},
@@ -312,6 +314,7 @@ var mcpReadToolRequired = map[string]map[string]interface{}{
 
 // A read tool's POST that changes no setup (api.isReadOnlyPost), with why.
 var mcpReadToolPosts = map[string]string{
+	"POST /api/v3/ltv/offer-tests/preview": "offer_test_preview",
 	"POST /api/v3/ltv/offer-pools/preview": "offer_pools_preview",
 	// The server fetches the page's own saved URL and keeps what it found
 	// beside the page; it asks a read scope.

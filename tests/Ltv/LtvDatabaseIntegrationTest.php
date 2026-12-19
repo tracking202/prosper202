@@ -94,7 +94,7 @@ final class LtvDatabaseIntegrationTest extends TestCase
             '202_revenue_events', '202_revenue_line_items', '202_products', '202_subscriptions',
             '202_companies', '202_personalization_tokens', '202_engagement_events',
             '202_offer_transitions', '202_offer_recommendations', '202_aff_campaigns',
-            '202_offer_pools', '202_offer_exposures',
+            '202_offer_pools', '202_offer_exposures', '202_offer_tests', '202_offer_decisions',
         ] as $table) {
             self::$db->query('TRUNCATE TABLE ' . $table);
         }
@@ -839,6 +839,7 @@ final class LtvDatabaseIntegrationTest extends TestCase
             $preview[$row['resource']] = [$row['action'], $row['count']];
         }
         self::assertSame([
+            'offer-decisions' => ['delete', 0],
             'customer-aliases' => ['delete', 2],
             'personalization-tokens' => ['delete', 1],
             'customer-field-values' => ['delete', 1],
@@ -1963,7 +1964,15 @@ CHILD;
     private static function everyLtvRead(array $seed): array
     {
         ['ltv' => $ltv, 'customer' => $id, 'product' => $product, 'company' => $company, 'webhook' => $webhook] = $seed;
+        $tests = new \Api\V3\Controllers\OfferTestsController(self::$db, 1);
+        $approval = str_repeat('a', 64);
+        $snapshot = json_encode(['account' => $tests->discover([])['data']['account'], 'primary' => 'net_revenue',
+            'page' => ['variants' => ['control', 'team'], 'control' => 'control']], JSON_THROW_ON_ERROR);
+        self::$db->query("INSERT INTO 202_offer_tests SET user_id=1,approval='$approval',pool='studio',campaign_id=8,
+            experiment='example',revision=1,active=1,snapshot='$snapshot',published_at=UNIX_TIMESTAMP()");
         $reads = [
+            'GET /ltv/offer-tests' => [fn () => $tests->discover([]), 'OfferTestDiscovery', 'object'],
+            'GET /ltv/offer-tests/report' => [fn () => $tests->report(['approval' => $approval]), 'OfferTestReport', 'object'],
             'GET /ltv/offer-pools' => [fn () => $ltv->offerPools(), 'LtvOfferPools', 'object'],
             'GET /ltv/summary' => [fn () => $ltv->summary([]), 'LtvSummary', 'object'],
             'GET /ltv/customers' => [fn () => $ltv->customers([]), 'LtvCustomer', 'list'],
@@ -2760,8 +2769,9 @@ CHILD;
             $this->insertClick($click, 50, 0, 8);
         }
         self::$db->query('UPDATE 202_clicks SET click_lead=1 WHERE click_id IN (3290,3291)');
-        self::$db->query('INSERT INTO 202_clicks SET user_id=1, click_id=3290, aff_campaign_id=8,
-            click_payout=50, click_lead=0, click_time=1699999999');
+        // An old re-click may lack the first visit's lead flag.
+        self::$db->query("INSERT INTO 202_clicks SET click_id=3290, user_id=1, aff_campaign_id=8,
+            click_payout=50, click_cpc=0, click_lead=0, click_time=1700000001");
         $existingOrder(3290, $buyer, 40);
         $existingOrder(3291, $buyer, 60);
         $existingOrder(3292, $nonLead, 100);

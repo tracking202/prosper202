@@ -1,0 +1,330 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Goals;
+
+use Api\V3\Controllers\EventsController;
+use Api\V3\Controllers\LtvController;
+use Api\V3\Controllers\MaxxController;
+use Api\V3\Controllers\OfferTestsController;
+use Api\V3\Exception\ConflictException;
+use Api\V3\Exception\ValidationException;
+use PHPUnit\Framework\TestCase;
+use Prosper202\Conversion\Ledger\MatchMethod;
+use Prosper202\Conversion\MysqlConversionRepository;
+use Prosper202\Lpo\MaxxClient;
+use Prosper202\Ltv\MysqlCustomerRepository;
+
+/** @group integration */
+final class OfferExperimentIntegrationTest extends TestCase
+{
+    use GoalDatabase;
+
+    private const KEY = '0123456789abcdef0123456789abcdef';
+    private const SITE = 'p202_abcdefgh1234';
+    private const EXP = 'exp_abcdefgh1234';
+
+    public static function pageConfig(): array
+    {
+        return ['site_key' => self::SITE, 'key' => self::EXP, 'status' => 'running', 'version' => 4,
+            'url_rules' => [['type' => 'exact', 'pattern' => 'https://studio.example/team']],
+            'sections' => [['id' => 'hero', 'variants' => [
+                ['id' => 'sharing', 'value' => 'Share with your team'],
+                ['id' => 'original', 'control' => true, 'value' => null],
+                ['id' => 'permissions', 'value' => 'Control access'],
+            ]]],
+            'goal' => ['type' => 'p202_conversion', 'params' => ['purchase_campaign_id' => 8]],
+            'attribution_window_hours' => 168];
+    }
+
+    public static function signed(int $click, string $assignment, string $variant = 'sharing', ?int $at = null): string
+    {
+        $encode = static fn(string $bytes) => rtrim(strtr(base64_encode($bytes), '+/', '-_'), '=');
+        $data = $encode(json_encode(['site' => self::SITE, 'experiment' => self::EXP, 'version' => 4,
+            'campaign' => 8, 'aid' => $assignment, 'click' => (string) $click,
+            'sections' => ['hero'], 'variants' => [$variant], 'at' => $at ?? time()], JSON_THROW_ON_ERROR));
+        return $data . '.' . $encode(hash_hmac('sha256', 'offer-assignment-v1.' . $data, self::KEY, true));
+    }
+
+    private function setupOffer(): array
+    {
+        foreach (['202_customers', '202_customer_aliases', '202_clicks_tracking', '202_subscriptions', '202_revenue_events',
+            '202_revenue_line_items', '202_products',
+            '202_offer_decisions', '202_offer_tests', '202_offer_pools', '202_offer_recommendations', '202_offer_exposures'] as $table) {
+            self::fixture("TRUNCATE TABLE $table");
+        }
+        $cfg = json_encode(['ctx_key' => bin2hex(self::KEY)]);
+        self::fixture("INSERT INTO 202_users_pref SET user_id=1, lpo_status='active', lpo_site_key='p202_abcdefgh1234',
+            lpo_bridge_config='$cfg', user_account_currency='USD' ON DUPLICATE KEY UPDATE lpo_status='active',
+            lpo_site_key='p202_abcdefgh1234', lpo_bridge_config='$cfg', user_account_currency='USD'");
+        $this->campaign(8);
+        $this->campaign(9);
+        self::fixture("UPDATE 202_aff_campaigns SET aff_campaign_url='https://studio.example/team' WHERE aff_campaign_id=8");
+        self::fixture("UPDATE 202_aff_campaigns SET aff_campaign_url='https://homes.example/tour' WHERE aff_campaign_id=9");
+        $repo = new MysqlCustomerRepository($this->conn);
+        $id = $repo->resolveOrCreateByAlias(1, 'custom', 'test-buyer', [], null, time());
+        self::fixture("INSERT INTO 202_subscriptions SET user_id=1, customer_id=$id, external_sub_id='sub-test',
+            plan_name='Solo', status='active', mrr=30");
+        foreach ([101 => 8, 102 => 9] as $click => $campaign) {
+            $this->click($click, $campaign, time() - 60);
+            $repo->stampClickCustomer($click, $id);
+        }
+        $this->clock = time() - 30;
+        $goals = [];
+        foreach (['Team sale', 'New order'] as $name) {
+            $goal = $this->goal(8, ['name' => $name, 'trigger' => ['event' => 'purchase'], 'value' => ['type' => 'from_property']]);
+            $goals[] = ['id' => $goal, 'version' => 1, 'role' => 'conversion'];
+        }
+        $this->goal(9, ['name' => 'Tour', 'trigger' => ['event' => 'tour']]);
+        $policy = ['pools' => [
+            ['id' => 'studio', 'name' => 'Studio', 'domains' => ['studio.example'], 'plans' => ['Solo'], 'mode' => 'manual'],
+            ['id' => 'homes', 'name' => 'Property', 'campaigns' => [9], 'mode' => 'manual'],
+        ], 'offers' => [
+            ['campaign' => 8, 'priority' => 90, 'kind' => 'upgrade', 'requires' => ['plan:Solo']],
+            ['campaign' => 9, 'priority' => 100],
+        ]];
+        $api = new LtvController(self::$db, 1);
+        $api->saveOfferPools(['revision' => 0, 'policy' => $policy]);
+        $client = new MaxxClient('fixture', 'https://maxx.example.test', static function (string $method, string $url): array {
+            self::assertSame('GET', $method);
+            self::assertStringEndsWith('/experiments/' . self::EXP . '/config', $url);
+            return [200, json_encode(['valid' => true, 'data' => ['experiment' => self::pageConfig()]])];
+        });
+        $tests = new OfferTestsController(self::$db, 1, new MaxxController(self::$db, 1, $client));
+        $discover = $tests->discover(['campaign' => 8])['data'];
+        self::assertCount(2, $discover['goals']);
+        $plan = ['account' => $discover['account'], 'pool' => 'studio', 'pool_revision' => 1,
+            'campaign' => 8, 'goals' => $goals, 'site' => self::SITE, 'experiment' => self::EXP, 'version' => 4,
+            'section' => 'hero', 'primary' => 'net_revenue', 'attribution_hours' => 168, 'observation_days' => 90];
+        return [$tests, $id, $plan, $api];
+    }
+
+    public function testOfferExperimentDeliveryPurchaseRefundAndPause(): void
+    {
+        [$tests, $id, $plan, $api] = $this->setupOffer();
+        $preview = $tests->preview(['plan' => $plan, 'customer_id' => $id])['data'];
+        self::assertTrue($preview['example']['eligible']);
+        self::assertSame('original', $preview['snapshot']['page']['control']);
+        self::assertSame('0', self::$db->query('SELECT COUNT(*) FROM 202_offer_exposures')->fetch_row()[0]);
+        $key = ['approval' => $preview['approval']];
+        $pub = $tests->publish($key + ['plan' => $plan]);
+        self::assertEquals($pub, $tests->publish($key + ['plan' => $plan]));
+        $payload = $key + ['customer_id' => $id, 'receipt' => self::signed(101, 'a1'), 'consent' => true, 'rendered' => true];
+        self::assertFalse($tests->shown(['consent' => false] + $payload)['data']['attributed']);
+        self::assertFalse($tests->shown(['receipt' => ''] + $payload)['data']['attributed']);
+        $shown = $tests->shown($payload)['data'];
+        self::assertTrue($shown['recorded']);
+        self::assertSame('sharing', $shown['variant']);
+        self::assertFalse($tests->shown($payload)['data']['recorded']);
+        $events = new EventsController(self::$db, 1);
+        $events->create(['click_id' => 102, 'events' => [['event_id' => 'tour', 'name' => 'tour']]]);
+        self::assertSame([], $tests->report($key)['data']['traces'][0]['outcomes']);
+        $payment = ['click_id' => 101, 'events' => [['event_id' => 'p1', 'name' => 'purchase',
+            'transaction_id' => 'team-1', 'revenue' => 40]]];
+        $events->create($payment);
+        $events->create($payment);
+        $trace = fn() => $tests->report($key + ['decision' => $shown['decision']])['data']['traces'][0];
+        self::assertCount(2, $trace()['outcomes']);
+        self::assertCount(1, $trace()['orders']);
+        self::assertSame('40.00000', $trace()['orders'][0]['net']);
+        self::assertNull($api->customerNextOffer($id, ['pool' => 'studio'])['data']);
+        $refund = ['customer_id' => $id, 'event_type' => 'refund', 'amount' => '10',
+            'transaction_id' => 'return-1', 'external_ref' => 'team-1', 'idempotency_key' => 'return-1'];
+        $api->recordRevenue($refund);
+        $api->recordRevenue($refund);
+        self::assertSame('30.00000', $trace()['orders'][0]['net']);
+        self::assertSame('1', self::$db->query('SELECT COUNT(*) FROM 202_offer_exposures')->fetch_row()[0]);
+        self::assertFalse($tests->pause($key)['data']['active']);
+        self::assertFalse($tests->pause($key)['data']['active']);
+        $api->recordRevenue(['amount' => 30, 'transaction_id' => 'return-2', 'idempotency_key' => 'return-2'] + $refund);
+        self::assertSame('0.00000', $trace()['orders'][0]['net']);
+        self::assertNull($tests->report($key)['data']['descriptive_leader']);
+    }
+
+    public function testRetryingAnOldPauseKeepsItsMaxxExperimentRunningForTheNewRevision(): void
+    {
+        [$tests, , $plan] = $this->setupOffer();
+        $first = ['approval' => $tests->preview(['plan' => $plan])['data']['approval']];
+        $tests->publish($first + ['plan' => $plan]);
+        $paused = $tests->pause($first)['data'];
+        self::assertFalse($paused['active']);
+        self::assertSame('Pause page traffic with maxx experiment pause.', $paused['maxx_action']);
+        self::assertSame($paused, $tests->pause($first)['data']);
+
+        // The mapping is revised while the same experiment and page version keep running.
+        $second = ['approval' => $tests->preview(['plan' => $plan])['data']['approval']];
+        self::assertNotSame($first, $second);
+        $replacement = $tests->publish($second + ['plan' => $plan])['data'];
+        self::assertTrue($replacement['active']);
+        self::assertSame($paused['snapshot']['experiment'], $replacement['snapshot']['experiment']);
+        self::assertSame($paused['snapshot']['version'], $replacement['snapshot']['version']);
+
+        $retried = $tests->pause($first)['data'];
+        self::assertFalse($retried['active']);
+        self::assertSame($paused['paused_at'], $retried['paused_at']);
+        self::assertSame(
+            'Another active offer test uses this Maxx experiment. Leave page traffic unchanged.',
+            $retried['maxx_action']
+        );
+        self::assertTrue($tests->report($second)['data']['active']);
+    }
+
+    public function testOfferExperimentNetsLinkedReversalFromAnotherContact(): void
+    {
+        [$tests, $buyer, $plan, $api] = $this->setupOffer();
+        $key = ['approval' => $tests->preview(['plan' => $plan])['data']['approval']];
+        $tests->publish($key + ['plan' => $plan]);
+        $decision = $tests->shown($key + ['customer_id' => $buyer, 'receipt' => self::signed(101, 'a1'),
+            'rendered' => true, 'consent' => true])['data']['decision'];
+
+        $writer = new MysqlConversionRepository($this->conn);
+        $purchase = ['click_id' => 101, 'customer_id' => $buyer, 'source' => 'shopify', 'transaction_id' => 'team-1'];
+        $record = fn (array $data): array => $this->conn->transaction(
+            fn (): array => $writer->recordInTransaction(1, $data + $purchase, MatchMethod::CLICK_ID)
+        );
+        $sale = $record(['payout' => '40']);
+        (new EventsController(self::$db, 1))->create(['click_id' => 101, 'events' => [[
+            'event_id' => 'paid', 'name' => 'purchase', 'transaction_id' => 'team-1', 'revenue' => 40,
+        ]]]);
+        $orders = fn (): array => $tests->report($key + ['decision' => $decision])['data']['traces'][0]['orders'];
+        $before = $orders();
+        self::assertCount(1, $before);
+        self::assertSame('40.00000', $before[0]['net']);
+
+        $refundContact = (new MysqlCustomerRepository($this->conn))
+            ->resolveOrCreateByAlias(1, 'custom', 'refund-contact', [], null, time());
+        $api->recordRevenue(['customer_id' => $refundContact, 'event_type' => 'refund', 'amount' => 10,
+            'transaction_id' => 'standalone-return', 'external_ref' => 'team-1', 'idempotency_key' => 'standalone-return']);
+        self::assertSame($before, $orders(), 'A reference alone cannot refund another customer’s order.');
+
+        $refund = $record(['customer_id' => $refundContact, 'reversal' => true]);
+        self::assertSame($sale['convId'], $refund['reversesConvId']);
+        $after = $orders();
+        self::assertCount(1, $after);
+        self::assertSame('0.00000', $after[0]['net']);
+        self::assertSame('0.00000', $after[0]['observation_net']);
+        self::assertSame(['-40.00000'], array_column($after[0]['refunds'], 'amount'));
+    }
+
+    public function testOfferExperimentKeepsFailedRendersAndRejectsAmbiguousPayments(): void
+    {
+        [$tests, $id, $plan] = $this->setupOffer();
+        $key = ['approval' => $tests->preview(['plan' => $plan])['data']['approval']];
+        $tests->publish($key + ['plan' => $plan]);
+        $body = $key + ['customer_id' => $id, 'consent' => true, 'rendered' => false];
+        self::assertFalse($tests->shown($body + ['receipt' => self::signed(102, 'other')])['data']['attributed']);
+        $tests->shown($body + ['receipt' => self::signed(101, 'actual', 'original')]);
+        try {
+            $tests->shown($body + ['receipt' => self::signed(101, 'another')]);
+            self::fail('An assignment cannot be replaced on a reload');
+        } catch (ConflictException) {
+            self::assertSame('1', self::$db->query('SELECT COUNT(*) FROM 202_offer_exposures')->fetch_row()[0]);
+        }
+        $events = new EventsController(self::$db, 1);
+        $events->create(['click_id' => 101, 'events' => [['event_id' => 'sale', 'name' => 'purchase',
+            'transaction_id' => 'ambiguous', 'revenue' => 40]]]);
+        $report = fn () => $tests->report($key)['data'];
+        $original = array_column($report()['groups'], null, 'variant')['original'];
+        self::assertSame(1, $original['assigned']);
+        self::assertSame(1, $original['failed_render']);
+        self::assertSame(1, $original['paid_orders']);
+        self::fixture("INSERT INTO 202_revenue_events SET user_id=1,customer_id=777,transaction_id='ambiguous',
+            amount=40,event_type='purchase',source='api',occurred_at=UNIX_TIMESTAMP()");
+        self::assertSame([], $report()['traces'][0]['orders']);
+        self::assertCount(1, $report()['traces'][0]['unattributed']);
+        self::fixture('UPDATE 202_offer_decisions SET shown_at=shown_at-8*86400');
+        self::assertCount(2, $report()['traces'][0]['outcomes']);
+        self::assertSame([], $report()['traces'][0]['unattributed']);
+        self::fixture('UPDATE 202_offer_decisions SET shown_at=shown_at-90*86400');
+        self::assertSame([], $report()['traces'][0]['outcomes']);
+    }
+
+    public function testDelayedReceiptKeepsOutcomesAfterTheSignedAssignment(): void
+    {
+        [$tests, $id, $plan] = $this->setupOffer();
+        $prior = $this->goal(8, ['name' => 'Trial viewed', 'trigger' => ['event' => 'trial-viewed']]);
+        $progress = $this->goal(8, ['name' => 'Trial started', 'trigger' => ['event' => 'trial-started']]);
+        $plan['goals'][] = ['id' => $prior, 'version' => 1, 'role' => 'progress'];
+        $plan['goals'][] = ['id' => $progress, 'version' => 1, 'role' => 'progress'];
+        $key = ['approval' => $tests->preview(['plan' => $plan])['data']['approval']];
+        $tests->publish($key + ['plan' => $plan]);
+        // Set the publication fixture in the past so both events can be
+        // delivered before the receipt without depending on a real wait.
+        self::fixture('UPDATE 202_offer_tests SET published_at=published_at-50');
+        $at = time() - 20;
+        $events = new EventsController(self::$db, 1);
+        $events->create(['click_id' => 101, 'events' => [
+            ['event_id' => 'before-assignment', 'name' => 'trial-viewed', 'occurred_at' => $at - 1],
+            ['event_id' => 'before-collection', 'name' => 'trial-started', 'occurred_at' => $at + 1],
+        ]]);
+
+        $shown = $tests->shown($key + ['customer_id' => $id, 'consent' => true, 'rendered' => true,
+            'receipt' => self::signed(101, 'delivery-late', 'sharing', $at),
+        ])['data'];
+        self::assertTrue($shown['recorded']);
+        $trace = $tests->report($key + ['decision' => $shown['decision']])['data']['traces'][0];
+        self::assertCount(1, $trace['outcomes']);
+        self::assertSame($progress . '/1', $trace['outcomes'][0]['goal']);
+        self::assertSame($at, $trace['shown_at']);
+        self::assertSame($at, (int) self::$db->query('SELECT shown_at FROM 202_offer_exposures')->fetch_row()[0]);
+    }
+
+    public function testOfferExperimentQualificationExclusionAndLateReturns(): void
+    {
+        [$tests, $id, $plan, $api] = $this->setupOffer();
+        $qualified = $this->goal(8, ['name' => 'Invited', 'trigger' => ['event' => 'invited']]);
+        $plan['goals'][] = ['id' => $qualified, 'version' => 1, 'role' => 'qualification'];
+        $preview = fn (array $p) => $tests->preview(['plan' => $p, 'customer_id' => $id])['data'];
+        self::assertFalse($preview($plan)['example']['eligible']);
+        $events = new EventsController(self::$db, 1);
+        $events->create(['click_id' => 101, 'events' => [['event_id' => 'i', 'name' => 'invited']]]);
+        self::assertTrue($preview($plan)['example']['eligible']);
+        $excluded = $plan;
+        $excluded['goals'][] = ['id' => $qualified, 'version' => 1, 'role' => 'exclusion'];
+        self::assertFalse($preview($excluded)['example']['eligible']);
+        $key = ['approval' => $preview($plan)['approval']];
+        $tests->publish($key + ['plan' => $plan]);
+        $tests->shown($key + ['customer_id' => $id, 'receipt' => self::signed(101, 'a1'),
+            'rendered' => true, 'consent' => true]);
+        $events->create(['click_id' => 101, 'events' => [['event_id' => 'sale', 'name' => 'purchase',
+            'transaction_id' => 'sale', 'revenue' => 40]]]);
+        self::fixture('UPDATE 202_offer_decisions SET shown_at=shown_at-91*86400');
+        self::fixture('UPDATE 202_goal_outcomes SET reached_at=reached_at-91*86400');
+        self::fixture('UPDATE 202_revenue_events SET occurred_at=occurred_at-91*86400');
+        $api->recordRevenue(['customer_id' => $id, 'event_type' => 'refund', 'amount' => 10,
+            'transaction_id' => 'return', 'external_ref' => 'sale', 'idempotency_key' => 'late']);
+        $order = $tests->report($key)['data']['traces'][0]['orders'][0];
+        self::assertTrue($order['refunds'][0]['late']);
+        self::assertSame('40.00000', $order['observation_net']);
+        self::assertSame('30.00000', $order['net']);
+    }
+
+    public function testOfferExperimentRefusesForeignStaleAndUnverifiedInputs(): void
+    {
+        [$tests, $id, $plan] = $this->setupOffer();
+        $preview = $tests->preview(['plan' => $plan])['data'];
+        $approved = ['approval' => $preview['approval']];
+        foreach (['site' => 'p202_different', 'account' => 'other', 'pool_revision' => 3, 'campaign' => 9,
+            'primary' => 'paid_orders', 'version' => 2, 'goals' => [['id' => 3, 'version' => 1, 'role' => 'conversion']]] as $key => $value) {
+            try {
+                $tests->publish($approved + ['plan' => [$key => $value] + $plan]);
+                self::fail('Accepted changed ' . $key);
+            } catch (ValidationException | ConflictException) {
+                self::assertSame([], $tests->discover([])['data']['tests']);
+            }
+        }
+        $tests->publish($approved + ['plan' => $plan]);
+        foreach ([self::signed(101, 'receipt') . 'x', self::signed(101, 'receipt', 'unreviewed')] as $receipt) {
+            try {
+                $tests->shown($approved + ['customer_id' => $id, 'receipt' => $receipt, 'consent' => true, 'rendered' => true]);
+                self::fail('Accepted changed receipt');
+            } catch (ValidationException) {
+                self::assertSame([], $tests->report($approved)['data']['traces']);
+            }
+        }
+        $tests->pause($approved);
+        $this->expectException(ConflictException::class);
+        $tests->shown($approved + ['customer_id' => $id, 'receipt' => self::signed(101, 'receipt'), 'consent' => true, 'rendered' => true]);
+    }
+}
