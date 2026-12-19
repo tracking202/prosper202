@@ -12,16 +12,19 @@ import (
 // Forecasting totals independently can produce internally inconsistent
 // results (an income path and a cost path implying an ROI nothing supports).
 // RunCoherent instead forecasts drivers — clicks and the rates that link the
-// totals (conversion rate, average CPC, average payout), which are far more
+// totals (leads per click, average CPC, average payout), which are far more
 // stationary than the totals themselves — and composes the derived metrics
 // per timestep:
 //
-//	leads  = clicks × conv_rate
+//	leads  = clicks × click_conv_rate
 //	cost   = clicks × avg_cpc
 //	income = leads × avg_payout
 //	net    = income − cost
 //
 // so the reported forecasts satisfy those identities exactly.
+//
+// click_conv_rate is leads ÷ clicks, `p202 report breakeven`'s name for it (there × 100; a fraction here). The
+// reports' conv_rate is leads ÷ click-throughs, another figure on landing-page traffic.
 
 // Metric keys accepted and returned by RunCoherent, matching the
 // reports/timeseries API field names.
@@ -53,7 +56,7 @@ const coherentSparseThreshold = 0.7
 //
 // The returned map holds results for the four totals plus MetricNet. Each
 // result's Composition field reports "derived" (composed from drivers) or
-// "direct" (fallback when a driver rate is too sparse — e.g. conv_rate
+// "direct" (fallback when a driver rate is too sparse — e.g. click_conv_rate
 // undefined on many days). Derived results are backtested as compositions:
 // their bands, quantiles, and MAE/RMSE come from the composed forecast's
 // own rolling residuals against the observed derived series (see
@@ -93,7 +96,7 @@ func RunCoherent(series map[string]Series, cfg Config) (map[string]*Result, erro
 	}
 	cfg.Anchor = anchor
 
-	convRate, rateOK := deriveRate(series[MetricLeads], clicks)
+	clickConvRate, rateOK := deriveRate(series[MetricLeads], clicks)
 	avgCPC, cpcOK := deriveRate(series[MetricCost], clicks)
 	avgPayout, payoutOK := deriveRate(series[MetricIncome], series[MetricLeads])
 
@@ -106,10 +109,10 @@ func RunCoherent(series map[string]Series, cfg Config) (map[string]*Result, erro
 	clicksRes.Composition = CompositionDirect
 	out[MetricClicks] = clicksRes
 
-	// Leads: clicks × conv_rate, or direct when the rate is too sparse.
+	// Leads: clicks × click_conv_rate, or direct when the rate is too sparse.
 	leadsRes, err := composeOrDirect(series[MetricLeads], cfg, MetricLeads, anchor, rateOK,
 		func() (*Result, error) {
-			rateRes, err := runCoherentPart(convRate, cfg, "conv_rate", anchor)
+			rateRes, err := runCoherentPart(clickConvRate, cfg, "click_conv_rate", anchor)
 			if err != nil {
 				return nil, err
 			}

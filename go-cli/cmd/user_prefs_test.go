@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"fmt"
 	"os"
 	"regexp"
 	"sort"
@@ -102,6 +103,39 @@ func TestPrefFlagsMatchThePreferenceRules(t *testing.T) {
 	}
 	if got, want := strings.Join(accountCurrencies, ","), strings.Join(phpStringList(string(m[1])), ","); got != want {
 		t.Errorf("--user-account-currency offers %s, the server supports %s", got, want)
+	}
+}
+
+// --user-daily-email offers, and its help lists, "never" (sent as "") and
+// the hours PreferenceRules::DAILY_EMAIL_PATTERN takes.
+func TestDailyEmailHoursAreTheHoursTheServerTakes(t *testing.T) {
+	src, err := os.ReadFile(repoPath("202-config", "User", "PreferenceRules.php"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := regexp.MustCompile(`const DAILY_EMAIL_PATTERN = '/(.+)/D';`).FindSubmatch(src)
+	if m == nil {
+		t.Fatal("PreferenceRules has no DAILY_EMAIL_PATTERN this test can read")
+	}
+	hour, err := regexp.Compile(string(m[1]))
+	if err != nil {
+		t.Fatalf("DAILY_EMAIL_PATTERN %q is not a pattern Go reads: %v", m[1], err)
+	}
+	want := []string{"never"}
+	for h := 0; h < 100; h++ {
+		if s := fmt.Sprintf("%02d", h); hour.MatchString(s) {
+			want = append(want, s)
+		}
+	}
+	if len(want) == 1 {
+		t.Fatalf("DAILY_EMAIL_PATTERN %q takes no two-digit hour: the scan is blind", m[1])
+	}
+	if got := strings.Join(dailyEmailHours, ", "); got != strings.Join(want, ", ") {
+		t.Errorf("--user-daily-email offers %s, the server takes %s", got, strings.Join(want, ", "))
+	}
+	flag := userPrefsUpdateCmd.Flags().Lookup("user-daily-email")
+	if flag == nil || !strings.HasSuffix(flag.Usage, ": "+strings.Join(want, ", ")) {
+		t.Errorf("--user-daily-email's help does not end with the values the server takes: %+v", flag)
 	}
 }
 

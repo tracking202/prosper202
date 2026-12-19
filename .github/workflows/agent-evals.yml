@@ -100,7 +100,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
-          go-version: '1.27.4'   # matches go-cli/go.mod
+          go-version: '1.27.5'   # matches go-cli/go.mod
           cache-dependency-path: go-cli/go.sum
 
       - name: Cache Composer downloads
@@ -260,6 +260,11 @@ jobs:
         env:
           AGENT_CMD: ${{ github.event.inputs.agent_cmd }}
           JUDGE_CMD: ${{ github.event.inputs.judge_cmd }}
+          # Triage's synthetic clicks need historical report timestamps.
+          P202_EVAL_TRIAGE_BASE_URL: http://127.0.0.1:8000
+          P202_EVAL_TRIAGE_DB_NAME: prosper202
+          P202_EVAL_TRIAGE_DB_USER: root
+          P202_EVAL_TRIAGE_DB_PASS: root
         run: |
           set -o pipefail
           if [ -z "$AGENT_CMD" ]; then

@@ -763,6 +763,7 @@ func (c *Client) requireFeature(flag, flagName, remedy string) error {
 // input. There is no proposal to record for them, so --staged never stamps
 // them (the server would answer "staged is not supported").
 var readOnlyPost = map[string]bool{
+	"ltv/offer-pools/preview":       true,
 	"apps/verify":                   true, // a postback's signature
 	"goals/validate":                true, // a goal definition
 	"ltv/revenue/reconcile/preview": true,

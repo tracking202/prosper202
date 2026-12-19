@@ -314,6 +314,7 @@ var mcpReadToolRequired = map[string]map[string]interface{}{
 
 // A read tool's POST that changes no setup (api.isReadOnlyPost), with why.
 var mcpReadToolPosts = map[string]string{
+	"POST /api/v3/ltv/offer-pools/preview":       "offer_pools_preview",
 	"POST /api/v3/ltv/revenue/reconcile/preview": "ltv_reconcile_preview",
 	// The server fetches the page's own saved URL and keeps what it found
 	// beside the page; it asks a read scope.

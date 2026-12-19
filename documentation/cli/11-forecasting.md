@@ -181,17 +181,23 @@ implied ROI nothing supports. Derived metrics are therefore forecast by
 totals from them, so these identities hold exactly in every output row:
 
 ```
-leads  = clicks × conv_rate
+leads  = clicks × click_conv_rate ÷ 100
 cost   = clicks × avg_cpc
 income = leads  × avg_payout
 net    = income − cost
 ```
 
-The rates are derived per bucket from the totals in the same response
-(`conv_rate` here means leads ÷ clicks, not the API's click-through-based
-rate), which is what makes the identities hold against the data you supplied.
-Rates are far more stationary than totals, which is where the accuracy comes
-from.
+The rates are derived per bucket from the totals in the same response, which
+is what makes the identities hold against the data you supplied. Rates are
+far more stationary than totals, which is where the accuracy comes from.
+
+`click_conv_rate` is leads ÷ clicks × 100, the rate `p202 report breakeven`
+lists under that name. It is not the reports' `conv_rate`, which is leads ÷
+click-throughs: on landing-page traffic, where only some clicks go on to the
+offer, the two differ (1 lead from 4 clicks and 2 click-throughs is a
+`click_conv_rate` of 25 and a `conv_rate` of 50). The forecast composes
+leads from the per-click rate and does not list it; `--metric conv_rate`
+forecasts the reports' `conv_rate`, as `p202 report timeseries` shows it.
 
 ### `--all-metrics`
 
@@ -240,7 +246,7 @@ p202 forecast --all-metrics --horizon 3 --json
 ```
 
 Check the identities yourself: 382.93 − 212.28 = 170.65 = `total_net`, and
-39.72 ÷ 497.94 = 0.0798, the forecast conversion rate.
+39.72 ÷ 497.94 × 100 = 7.98, the forecast `click_conv_rate`.
 
 ### Bands on derived metrics are backtested too
 
@@ -249,7 +255,7 @@ of known coverage (two 90% bands jointly cover as little as 80%, and pairing
 their worst corners over-covers instead). So the engine backtests the
 composition itself: at every rolling cut where both drivers made a
 prediction for the same date, it composes those predictions the same way
-(`clicks × conv_rate`, `income − cost`), takes the error against the
+(`clicks × click_conv_rate ÷ 100`, `income − cost`), takes the error against the
 observed derived value, and turns those residuals into the derived metric's
 own empirical quantiles, band, `mae`, and `rmse`. `total_net_lower` above is
 therefore a calibrated 90% floor for net in its own right (the worst-corner
@@ -286,12 +292,12 @@ composition automatically and returns just that metric:
 ```
 
 `mae`/`rmse` are the composed forecast's own rolling errors (leads here,
-not clicks or the conversion rate), and `anomalies_masked` carries the
+not clicks or `click_conv_rate`), and `anomalies_masked` carries the
 drivers' masked dates, as described above.
 
 ### When composition is not possible
 
-If a driver is defined on too few buckets (conversion rate needs clicks > 0
+If a driver is defined on too few buckets (`click_conv_rate` needs clicks > 0
 on at least 70% of days) the affected metric is forecast directly and
 labeled `"composition": "direct"`. If the response lacks the companion
 metrics altogether, the direct path serves the forecast and says why:
@@ -508,6 +514,14 @@ mask catch what you did not.
 | `p05` … `p95` | Remaining quantiles (conformal runs only); `p50` is the bias-corrected median |
 | `trend` | First row only: per-period trend as a percent of the history's mean |
 | `<metric>_lower`, `<metric>_upper` | `--all-metrics` only, per metric |
+
+In `--json`, `--csv` and `--ndjson` every prediction, bound and quantile, and
+the meta's `mae` and `rmse`, carry 5 decimals, the precision money is stored
+at: a `--metric avg_cpc` forecast of a $0.004 click is 0.00422 with a band of
+0.00389 to 0.00442, where it used to be rounded to 0. Only the table rounds
+for display, as it does for the reports (4 decimals at most, and a figure
+smaller than that as it is). The examples in this guide are shortened to 2
+decimals.
 
 ### Meta keys
 

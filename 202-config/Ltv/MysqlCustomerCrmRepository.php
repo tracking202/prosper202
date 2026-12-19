@@ -240,7 +240,8 @@ final class MysqlCustomerCrmRepository
             throw new LtvInputException(
                 'source_customer_id',
                 'source_customer_id ' . $sourceId . ' not found for this account',
-                'No such customer in this account (see `p202 ltv customers`)'
+                'No such customer in this account (see `p202 ltv customers`)',
+                missingRecord: true
             );
         }
         $terminalTarget = $this->customers->followMergePointer($targetId);
@@ -304,6 +305,7 @@ final class MysqlCustomerCrmRepository
                 ['202_conversion_logs', 'customer_id', true],
                 ['202_subscriptions', 'customer_id', true],
                 ['202_engagement_events', 'customer_id', true],
+                ['202_offer_exposures', 'customer_id', true],
                 ['202_personalization_tokens', 'customer_id', true],
                 ['202_clicks_tracking', 'customer_id', false],
             ] as [$table, $column, $hasUserId]) {
@@ -317,13 +319,23 @@ final class MysqlCustomerCrmRepository
                 $this->conn->executeUpdate($stmt);
             }
 
-            // 202_offer_recommendations also carries customer_id but cannot use
-            // the plain repoint above: it has UNIQUE (user_id, customer_id,
-            // campaign_id, surface), so source and target can both hold a row
-            // for the same campaign+surface. Move what fits, then drop the
-            // leftovers — without this the source's rows were orphaned beyond
-            // the reach of stampRecommendationConversions() and the target's
-            // fatigue budget silently reset.
+            // Combine colliding delivery totals before moving the remaining
+            // rows. Keep the earliest conversion and the latest attribution.
+            $stmt = $this->conn->prepareWrite(
+                'UPDATE 202_offer_recommendations t
+                 JOIN 202_offer_recommendations s ON s.user_id = t.user_id
+                    AND s.campaign_id = t.campaign_id AND s.surface = t.surface
+                 SET t.times_shown = t.times_shown + s.times_shown,
+                     t.basis = IF(s.last_shown_at > t.last_shown_at, s.basis, t.basis),
+                     t.policy = IF(s.last_shown_at > t.last_shown_at, s.policy, t.policy),
+                     t.first_shown_at = LEAST(t.first_shown_at, s.first_shown_at),
+                     t.last_shown_at = GREATEST(t.last_shown_at, s.last_shown_at),
+                     t.converted_at = COALESCE(LEAST(t.converted_at, s.converted_at), t.converted_at, s.converted_at)
+                 WHERE t.user_id = ? AND t.customer_id = ? AND s.customer_id = ?'
+            );
+            $this->conn->bind($stmt, 'iii', [$userId, $terminalTarget, $sourceId]);
+            $this->conn->executeUpdate($stmt);
+
             $stmt = $this->conn->prepareWrite(
                 'UPDATE IGNORE 202_offer_recommendations SET customer_id = ? WHERE customer_id = ? AND user_id = ?'
             );

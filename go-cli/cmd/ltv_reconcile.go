@@ -95,14 +95,14 @@ func init() {
 	ledger.Flags().String("transaction-id", "", "Exact source transaction ID")
 	group := &cobra.Command{Use: "reconcile", Short: "Review and resume historical revenue imports"}
 	preview := &cobra.Command{Use: "preview", Short: "Check an export without writing", Args: cobra.NoArgs, RunE: reconcileRun}
-	apply := &cobra.Command{Use: "apply", Short: "Commit or resume an approved batch", Args: cobra.NoArgs, RunE: ltvWrite(reconcileRun)}
+	apply := &cobra.Command{Use: "apply", Short: "Commit or resume a reviewed batch", Args: cobra.NoArgs, RunE: ltvWrite(reconcileRun)}
 	receipt := &cobra.Command{Use: "receipt", Short: "Recover a committed batch receipt", Args: cobra.NoArgs, RunE: reconcileRun}
 	for _, c := range []*cobra.Command{preview, apply} {
 		c.Flags().String("export", "", "Version 1 billing export JSON, required until first acceptance")
 		c.Flags().String("file", "", "Read export JSON from a file or - for stdin")
 	}
 	for _, c := range []*cobra.Command{apply, receipt} {
-		c.Flags().String("batch", "", "Approved preview batch ID")
+		c.Flags().String("batch", "", "Batch ID from the preview")
 	}
 	apply.Flags().Int("limit", 50, "Rows per commit (1 to 100)")
 	group.AddCommand(preview, apply, receipt)

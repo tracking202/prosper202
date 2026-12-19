@@ -62,6 +62,7 @@ var mcpWriteToolInput = map[string]map[string]interface{}{
 	"rotator_update":           {"name": "S"},
 	"click_filter_update":      {"repeat_window": "6h"},
 	"click_filter_list_add":    {"address": "203.0.113.0/24", "action": "filter"},
+	"offer_pools_apply":        {"revision": 0, "policy": map[string]any{"pools": []any{}, "offers": []any{}}},
 	"goal_create":              {"campaign_id": "1", "definition": map[string]interface{}{"name": "G", "trigger": map[string]interface{}{"event": "signup"}}},
 	"goal_update":              {"definition": map[string]interface{}{"name": "G", "trigger": map[string]interface{}{"event": "signup"}}},
 	"ltv_reconcile_apply":      {"batch": "1111111111111111111111111111111111111111111111111111111111111111"},
@@ -698,6 +699,7 @@ func TestHostedRunRefusesWhatItDoesNotList(t *testing.T) {
 
 // mcpNotHostedInput: the arguments a NotHosted tool needs before it sends.
 var mcpNotHostedInput = map[string]string{
+	"offer_pools_apply":         `{"revision":0,"policy":{"pools":[],"offers":[]}}`,
 	"ltv_reconcile_preview":     `{"export":{"version":1,"profiles":[{"customer_id":1,"events":[]}]}}`,
 	"ltv_reconcile_receipt":     `{"batch":"1111111111111111111111111111111111111111111111111111111111111111"}`,
 	"click_filter_update":       `{"repeat_visits":"1"}`,
