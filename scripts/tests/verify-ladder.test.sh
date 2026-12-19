@@ -35,6 +35,11 @@ if [ ! -f "$SCRIPT" ]; then
     exit 1
 fi
 
+# Every case runs git in a throwaway repository; with none made, it would run
+# (commit, tag, set user.email) in this checkout instead.
+scratch=$(mktemp -d) || { echo "cannot make a temporary directory; set TMPDIR to a writable one" >&2; exit 1; }
+rmdir "$scratch"
+
 pass=0
 fail=0
 
@@ -221,6 +226,100 @@ fi
 
 out=$( cd "$repo" && "$SCRIPT" --since 2>&1 ); rc=$?
 check "--since with no value exits 2" "2" "$rc"
+
+echo
+echo "--plan composes with --changed and --since in any order"
+
+# --plan lists the tiers and exits 0, in any order with --changed and
+# --since; before, a --changed after --plan ran the tiers instead.
+want=$(plan_of --since HEAD~1)
+for args in "--plan --changed --since HEAD~1" "--changed --plan --since HEAD~1" \
+            "--since HEAD~1 --plan --changed" "--plan --since HEAD~1 --changed"; do
+    # shellcheck disable=SC2086
+    out=$( cd "$repo" && "$SCRIPT" $args 2>/dev/null ); rc=$?
+    check "$args exits 0" "0" "$rc"
+    check "$args prints only the tiers --since HEAD~1 selects" "$want" "$(printf '%s' "$out" | tr '\n' ' ' | sed 's/ *$//')"
+done
+out=$( cd "$repo" && "$SCRIPT" --plan --changed 2>/dev/null ); rc=$?
+check "--plan --changed exits 0" "0" "$rc"
+check "--plan --changed lists the working tree's tiers" "$(plan_of)" "$(printf '%s' "$out" | tr '\n' ' ' | sed 's/ *$//')"
+
+# --probe and --tier choose tiers another way: combined with a mode that
+# selects from the diff, either order is refused rather than one ignored.
+for args in "--probe --changed" "--changed --probe" "--probe --plan" "--plan --probe" \
+            "--tier go --plan" "--plan --tier go" "--tier go --changed" "--changed --tier go"; do
+    # shellcheck disable=SC2086
+    out=$( cd "$repo" && "$SCRIPT" $args 2>&1 ); rc=$?
+    check "$args exits 2" "2" "$rc"
+done
+rm -rf "$repo"
+
+echo
+
+# ---------------------------------------------------------------------
+echo "the phpcs ratchet compares against the --since base"
+# ---------------------------------------------------------------------
+
+# A stand-in phpcs: one error per line holding BAD, from the file named last
+# or from stdin ("-"), in the --report=json shape the tier reads.
+repo=$(make_repo full)
+mkdir -p "$repo/vendor/bin"
+cat > "$repo/vendor/bin/phpcs" <<'STUB'
+#!/usr/bin/env bash
+f=${!#}
+if [ "$f" = - ]; then n=$(grep -c BAD); else n=$(grep -c BAD "$f"); fi
+printf '{"totals":{"errors":%d,"warnings":0,"fixable":0},"files":{}}\n' "$n"
+STUB
+chmod +x "$repo/vendor/bin/phpcs"
+(
+    cd "$repo" || exit 1
+    printf '<?php\n// BAD\n' > Legacy.php
+    printf '<?php\n// BAD\n' > Old.php
+    git add -A && git commit -q -m "legacy files" && git tag base
+    # Committed after the base: a new file with a finding, a legacy file
+    # edited without one, and a legacy file moved.
+    printf '<?php\n// BAD\n' > New.php
+    printf '// clean\n' >> Legacy.php
+    git mv Old.php Moved.php
+    git add -A && git commit -q -m "change"
+) >/dev/null 2>&1
+
+phpcs_run() { ( cd "$repo" && "$SCRIPT" --tier phpcs "$@" 2>&1 ); }
+
+out=$(phpcs_run --since base); rc=$?
+check "a committed new file's finding fails the tier with --since" "1" "$rc"
+if printf '%s' "$out" | grep -q 'phpcs: New.php: 1 errors / 0 warnings, was 0 / 0 at base'; then
+    ok "the new file is measured against the base, where it did not exist"
+else
+    no "the new file is measured against the base" "got '$out'"
+fi
+if printf '%s' "$out" | grep -q 'phpcs: Legacy.php: 1 pre-existing errors' \
+    && printf '%s' "$out" | grep -q 'phpcs: Moved.php: 1 pre-existing errors'; then
+    ok "a legacy file edited without findings, and one moved, keep their base findings"
+else
+    no "a legacy file edited without findings, and one moved, keep their base findings" "got '$out'"
+fi
+
+( cd "$repo" && printf '// BAD\n' >> Legacy.php && git commit -q -am "worse" ) >/dev/null 2>&1
+out=$(phpcs_run --since HEAD~1); rc=$?
+check "a finding added to a legacy file in a commit fails the tier" "1" "$rc"
+if printf '%s' "$out" | grep -q 'phpcs: Legacy.php: 2 errors / 0 warnings, was 1 / 0 at HEAD~1'; then
+    ok "the message names the base it compared against"
+else
+    no "the message names the base it compared against" "got '$out'"
+fi
+
+# Without --since the working tree is compared with HEAD, as before.
+out=$(phpcs_run); rc=$?
+check "a clean working tree leaves the tier nothing to examine" "0" "$rc"
+( cd "$repo" && printf '<?php\n// BAD\n' > Fresh.php ) >/dev/null 2>&1
+out=$(phpcs_run); rc=$?
+check "an uncommitted new file's finding fails the tier without --since" "1" "$rc"
+if printf '%s' "$out" | grep -q 'phpcs: 1 file(s) examined, 1 made worse'; then
+    ok "without --since only the working tree's change is examined"
+else
+    no "without --since only the working tree's change is examined" "got '$out'"
+fi
 rm -rf "$repo"
 
 echo

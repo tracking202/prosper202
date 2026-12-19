@@ -3,6 +3,7 @@ package cmd
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -173,13 +174,61 @@ func fetchMultiProfileObjects(endpoint string, params map[string]string, profile
 			// profile was refused for it, instead of a generic failure.
 			return nil, errorsOut, fmt.Errorf("all profile requests failed: %w", refused)
 		}
-		failed := &allProfilesFailed{msg: "all profile requests failed: " + strings.Join(errorsOut, "; ")}
-		if oneKindOfFailure(rawErrors) {
-			failed.cause = rawErrors[0]
+		cause := rawErrors[0]
+		if rateLimited(rawErrors...) != nil {
+			// Every profile rate limited, for waits that may differ: the longest covers each.
+			for _, e := range rawErrors[1:] {
+				if retryAfterOf(e) > retryAfterOf(cause) {
+					cause = e
+				}
+			}
+		} else if !oneKindOfFailure(rawErrors) {
+			return nil, errorsOut, mixedProfileFailure(failures)
 		}
-		return nil, errorsOut, failed
+		return nil, errorsOut, &allProfilesFailed{msg: "all profile requests failed: " + strings.Join(errorsOut, "; "), cause: cause}
 	}
 	return results, errorsOut, nil
+}
+
+// mixedProfileFailure names each profile's category and takes the first of validation, auth, network and
+// server among them, by name on a tie; it unwraps to none (the rule: 10-go-cli.md, "Errors").
+func mixedProfileFailure(failures []multiProfileFetch) *CLIError {
+	parts := make([]string, 0, len(failures))
+	decided := -1
+	for i, f := range failures {
+		parts = append(parts, fmt.Sprintf("%s: [%s] %v", f.profile, profileFailureCategory(f.err), f.err))
+		code := exitCodeForError(f.err)
+		if code >= ExitValidation && code <= ExitServer && (decided < 0 || code < exitCodeForError(failures[decided].err)) {
+			decided = i
+		}
+	}
+	out := &CLIError{Category: "validation", ExitCode: ExitValidation, Message: "all profile requests failed: " + strings.Join(parts, "; ")}
+	next := "Run the command with --profile <name> in place of --profiles, --group or --all-profiles for one profile's own error and its hint."
+	if decided < 0 {
+		out.Hint = "The profiles failed in different ways, none of them validation, auth, network or server, so the exit code is 1. " + next
+		return out
+	}
+	f := failures[decided]
+	out.Category, out.ExitCode = profileFailureCategory(f.err), exitCodeForError(f.err)
+	out.Hint = fmt.Sprintf("The profiles failed in different ways; the exit code is %s's (%s), the first of validation, auth, network and server among them. %s", f.profile, out.Category, next)
+	return out
+}
+
+// retryAfterOf is the seconds a 429 asks to wait, 0 for any other error.
+func retryAfterOf(err error) int {
+	var apiErr *api.APIError
+	if errors.As(err, &apiErr) {
+		return apiErr.RetryAfter
+	}
+	return 0
+}
+
+// profileFailureCategory is the category the --json envelope gives err.
+func profileFailureCategory(err error) string {
+	if c := api.ErrorCategory(err); c != "" {
+		return c
+	}
+	return "validation"
 }
 
 // oneKindOfFailure reports whether every error would be answered alike: the
@@ -209,8 +258,8 @@ func notASummary(profile string, err error) *CLIError {
 	}
 }
 
-// allProfilesFailed names every profile's failure and, when they are all of
-// one kind, unwraps to the first so its category and hint stand.
+// allProfilesFailed names every profile's failure, all of one kind, and
+// unwraps to the first so its category and hint stand.
 type allProfilesFailed struct {
 	msg   string
 	cause error

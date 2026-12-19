@@ -303,6 +303,19 @@ why, is in `meta.not_totalled` and `meta.warnings` under `--json` and on stderr
 as `Warning:` lines otherwise; a profile that failed is in `errors` and on
 stderr, and is not in the TOTAL.
 
+When every profile fails, the run fails. If they all failed the same way
+(every server unreachable), the error keeps that failure's category, exit
+code and hint. If they failed in different ways, the message names each
+profile with its category (`all profile requests failed: prod: [network] …;
+staging: [auth] …`), and the category and exit code are those of the first of
+`validation` (1), `auth` (2), `network` (3) and `server` (4) among them, by
+profile name on a tie: an unreachable profile beside a refused key exits 2.
+`licence` (6) and `rate_limited` (7) are kept for a run in which every
+profile failed that way (every profile rate limited takes the longest wait,
+in the hint and `retry_after_seconds`), so a mix of only those two exits 1. The hint names
+the profile that set the exit code; run the command with `--profile <name>`
+for that profile's own error and hint.
+
 ## Parallel Command Execution
 
 Run any command across multiple profiles simultaneously.
@@ -1108,6 +1121,11 @@ envelope, so an agent reads structured fields instead of parsing prose:
 | `field_errors` | 422 responses | Per-field messages from the server |
 | `retry_after_seconds` | 429 responses that say | Seconds to wait before running the same command again: the server's `retry_after_seconds`, else its `Retry-After` header |
 
+A multi-profile report whose profiles all fail, in different ways, names
+each profile's category in `message`; its `category` and `exit_code` are
+those of the first of `validation`, `auth`, `network` and `server` among them
+([Multi-Profile Report Aggregation](#multi-profile-report-aggregation)).
+
 A 429 (`rate_limited`, exit 7) means nothing in the request is wrong: a
 limit's window is spent (sync and bulk-upsert per minute, Google Ads reads,
 landing page checks per key). Wait `retry_after_seconds` (the `--json`
@@ -1242,7 +1260,7 @@ those fields out of the bodies they build from another record.
 | 3 | Network error (connection timeout, DNS failure) |
 | 4 | Server error (5xx response, or a 402 that is not the install's licence refusal: a proxy, WAF or host in front of the install answered it, or a success with nothing to print: `no output produced`, naming the request whose answer was empty) |
 | 5 | Partial failure (some items in bulk operation failed, or a check such as `system health` or `rotator check` found a problem; its rows stay on stdout) |
-| 6 | Licence: the install's ClickServer API key is not an active free ClickServer licence, so the install refuses the Go CLI (HTTP 402, category `licence`). The CLI is free: a key Tracking202 confirms (valid, with an answer that says whether it is paid) is enough, paid or not; a "Key valid" that does not say is no answer, as an outage is (from 1.9.80; older installs asked for a paid subscription). Tracking202 refuses a key it does not know and, for accounts made since October 2026, a key whose account has no CPM* newsletter subscription; the hint says what to do for both. The install tells the Go CLI apart by its User-Agent, so this is a licensing prompt for the product, not an access control on the API: the same key keeps answering the PHP CLI, curl and the web app. The install remembers an allow for an hour and a refusal for five minutes (`GET /capabilities` reports the verdict as `cli`). When it cannot get an answer from Tracking202, it allows the CLI only if Tracking202 accepted the key within the last 30 days; otherwise the refusal says the licence could not be checked, and its hint asks you to make sure the server can reach my.tracking202.com over HTTPS and names support. A user with no ClickServer API key on the install is refused. A key the install cannot read (its row missing, or the read failing) is the install's own error, not a missing answer from Tracking202, and the CLI is allowed. A run that aggregates several requests (a shell batch, a multi-profile report, `exec`) exits 6 only when every failure in it was the refusal; otherwise it is a generic failure (exit 1) and each item's own error says what it needs |
+| 6 | Licence: the install's ClickServer API key is not an active free ClickServer licence, so the install refuses the Go CLI (HTTP 402, category `licence`). The CLI is free: a key Tracking202 confirms (valid, with an answer that says whether it is paid) is enough, paid or not; a "Key valid" that does not say is no answer, as an outage is (from 1.9.80; older installs asked for a paid subscription). Tracking202 refuses a key it does not know and, for accounts made since October 2026, a key whose account has no CPM* newsletter subscription; the hint says what to do for both. The install tells the Go CLI apart by its User-Agent, so this is a licensing prompt for the product, not an access control on the API: the same key keeps answering the PHP CLI, curl and the web app. The install remembers an allow for an hour and a refusal for five minutes (`GET /capabilities` reports the verdict as `cli`). When it cannot get an answer from Tracking202, it allows the CLI only if Tracking202 accepted the key within the last 30 days; otherwise the refusal says the licence could not be checked, and its hint asks you to make sure the server can reach my.tracking202.com over HTTPS and names support. A user with no ClickServer API key on the install is refused. A key the install cannot read (its row missing, or the read failing) is the install's own error, not a missing answer from Tracking202, and the CLI is allowed. A run that aggregates several requests (a shell batch, a multi-profile report, `exec`) exits 6 only when every failure in it was the refusal; otherwise a shell batch or `exec` is a generic failure (exit 1) and each item's own error says what it needs, and a multi-profile report follows the rule in [Multi-Profile Report Aggregation](#multi-profile-report-aggregation) |
 | 7 | Rate limited: the server answered 429 (category `rate_limited`). Nothing in the request is wrong; wait `retry_after_seconds` (in the `--json` envelope, the error text and the hint). A single request: run the same command again. A run that stopped part-way (`p202 import`, a shell batch, `exec`): run only what the hint names, since the rest already ran |
 
 ## Telemetry
