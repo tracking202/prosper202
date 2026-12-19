@@ -147,6 +147,26 @@ func TestEvalRunOnlyIsRepeatable(t *testing.T) {
 			t.Errorf("--only %q: hint %q, want it to say what --only takes", empty, hint)
 		}
 	}
+
+	// Alone, an empty value used to serialize to no values and run every case.
+	marker := filepath.Join(t.TempDir(), "agent-ran")
+	agent := "touch '" + marker + "'"
+	for _, only := range [][]string{{"--only", ""}, {"--only="}, {"--only", " "}, {"--only", ","}} {
+		args := append([]string{"eval", "run", "--cases", casesFile, "--agent-cmd", agent, "--p202-bin", stubBin, "--json"}, only...)
+		stdout, _, err := executeCommand(args...)
+		if err == nil || exitCodeForError(err) != ExitValidation || !strings.Contains(err.Error(), "--only was given an empty value") {
+			t.Errorf("%q alone: %v, want it refused as an empty value", only, err)
+		}
+		if hint := hintFor(err); !strings.Contains(hint, "Omit --only") {
+			t.Errorf("%q alone: hint %q, want it to say what --only takes", only, hint)
+		}
+		if stdout != "" {
+			t.Errorf("%q alone: stdout %q, want none on failure", only, stdout)
+		}
+		if _, statErr := os.Stat(marker); statErr == nil {
+			t.Fatalf("%q alone: the agent ran", only)
+		}
+	}
 }
 
 // The incident: a stale p202 answered every command with an unknown-flag

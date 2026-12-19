@@ -10,6 +10,7 @@ import (
 	"p202/internal/eval"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 )
 
 var evalCmd = &cobra.Command{
@@ -117,7 +118,15 @@ var evalRunCmd = &cobra.Command{
 // filterCases applies --only and --priority. Selecting nothing is an error —
 // a silently empty run would read as a pass.
 func filterCases(cmd *cobra.Command, cases []eval.Case) ([]eval.Case, error) {
-	only, _ := cmd.Flags().GetStringArray("only")
+	// GetStringArray round-trips through CSV, which turns a sole `--only ""`
+	// into no values at all; read the values as given.
+	var only []string
+	if f := cmd.Flags().Lookup("only"); f != nil && f.Changed {
+		only = f.Value.(pflag.SliceValue).GetSlice()
+		if len(only) == 0 {
+			only = []string{""}
+		}
+	}
 	priorities, _ := cmd.Flags().GetString("priority")
 
 	if len(only) > 0 {
