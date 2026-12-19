@@ -728,6 +728,9 @@ final class GoalsController
      */
     private function assertPrerequisites(GoalScope $scope, int $scopeId, GoalDefinition $definition, ?int $selfId): void
     {
+        if ($scope !== GoalScope::CAMPAIGN && $definition->serverOnly) {
+            throw new ValidationException('Only a campaign goal may require server events.');
+        }
         foreach ($definition->after as $i => $prereqId) {
             $prereq = $this->goals->find($this->userId, $prereqId);
             if ($prereq === null || $prereq['archived_at'] !== null) {

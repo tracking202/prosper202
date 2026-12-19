@@ -463,11 +463,13 @@ final class GoalEngine
         ?callable $onStored = null,
         ?int $expectedCampaignId = null,
     ): array {
-        if ($expectedCampaignId !== null && ($subject->type !== GoalSubject::CLICK || $expectedCampaignId < 1)) {
-            throw new \InvalidArgumentException('Expected campaign requires a click subject and a positive campaign ID');
+        $visitor = $matchedBy === MatchMethod::VISITOR_ID;
+        if ($expectedCampaignId !== null
+            && ($subject->type !== GoalSubject::CLICK || $expectedCampaignId < ($visitor ? 0 : 1))) {
+            throw new \InvalidArgumentException('Expected campaign requires a click subject and a valid campaign ID');
         }
         $events = array_map(static fn (GoalEvent $event): GoalEvent => $event->matchedBy($matchedBy), $events);
-        $work = fn (): array => $this->ingestLocked($userId, $subject, $events, $onStored, $expectedCampaignId);
+        $work = fn (): array => $this->ingestLocked($userId, $subject, $events, $onStored, $expectedCampaignId, $visitor);
         try {
             try {
                 $done = $this->conn->transaction($work);
@@ -538,6 +540,7 @@ final class GoalEngine
         array $events,
         ?callable $onStored = null,
         ?int $expectedCampaignId = null,
+        bool $visitor = false,
     ): array {
         $now = $this->now();
         $post = ['ledger' => [], 'clicks' => [], 'notices' => []];
@@ -546,6 +549,9 @@ final class GoalEngine
         // unsigned historical PurLink may only credit its current campaign.
         if ($expectedCampaignId !== null && $subject->campaignId !== $expectedCampaignId) {
             throw new GoalEngineException('Click campaign no longer matches', GoalEngineException::NOT_FOUND);
+        }
+        if ($visitor && !(new WebEvents($this->conn))->allowsVisitorCapture($userId, (int) $subject->campaignId, true)) {
+            throw new GoalEngineException('Visitor capture is disabled', GoalEngineException::NOT_FOUND);
         }
         $row = $this->lockSubject($userId, $subject, $now);
         $subject = $subject->withRebases(self::decodeRebases($row));
@@ -579,7 +585,12 @@ final class GoalEngine
                 // reporter said: a retry a second later is the same event,
                 // so it is compared at the stored time.
                 $compared = $event->clockedByServer ? $event->withOccurredAt($stored[$id]['occurred_at']) : $event;
-                if ($stored[$id]['fingerprint'] !== $compared->fingerprint()) {
+                // Before server-only triggers, receipt hashes carried no API
+                // marker. Preserve historical retries without upgrading their
+                // eligibility. Browser events never carried trusted revenue.
+                if ($stored[$id]['fingerprint'] !== $compared->fingerprint()
+                    && (($compared->viaApi && !$stored[$id]['trusted'])
+                        || $stored[$id]['fingerprint'] !== $compared->fingerprint(legacy: true))) {
                     throw new GoalEngineException(
                         'Event id "' . $id . '" was already recorded for this ' . $subject->type . ' with different content; '
                         . 'an event id names one event. Send a new event id for a different event.',
@@ -2110,7 +2121,7 @@ final class GoalEngine
 
     /**
      * @param list<string> $eventIds
-     * @return array<string, array{fingerprint: string, occurred_at: int}> event id => its stored identity
+     * @return array<string, array{fingerprint: string, occurred_at: int, trusted: bool}> event id => its stored identity
      */
     private function storedFingerprints(GoalSubject $subject, array $eventIds): array
     {
@@ -2121,11 +2132,14 @@ final class GoalEngine
         foreach (array_chunk($eventIds, 500) as $chunk) {
             $marks = implode(',', array_fill(0, count($chunk), '?'));
             $stmt = $this->conn->prepareWrite(
-                "SELECT event_id, fingerprint, occurred_at FROM 202_goal_events WHERE subject_type = ? AND subject_id = ? AND event_id IN ($marks)"
+                "SELECT event_id, fingerprint, occurred_at, revenue_trusted FROM 202_goal_events WHERE subject_type = ? AND subject_id = ? AND event_id IN ($marks)"
             );
             $this->conn->bind($stmt, 'si' . str_repeat('s', count($chunk)), [$subject->type, $subject->id, ...$chunk]);
             foreach ($this->conn->fetchAll($stmt) as $row) {
-                $out[(string) $row['event_id']] = ['fingerprint' => (string) $row['fingerprint'], 'occurred_at' => (int) $row['occurred_at']];
+                $out[(string) $row['event_id']] = [
+                    'fingerprint' => (string) $row['fingerprint'], 'occurred_at' => (int) $row['occurred_at'],
+                    'trusted' => (bool) $row['revenue_trusted'],
+                ];
             }
         }
 
@@ -2147,7 +2161,7 @@ final class GoalEngine
         );
         $row = [
             $subject->type, $subject->id, $userId, $event->eventId, (string) $event->name,
-            json_encode((object) $event->properties, JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+            json_encode((object) $event->storedProperties(), JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
             $event->revenue === null ? null : json_encode($event->revenue, JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION),
             $event->revenueTrusted ? 1 : 0, $event->transactionId,
             $event->occurredAt, $event->receivedAt, $event->fingerprint(),
@@ -2282,6 +2296,8 @@ final class GoalEngine
             throw new GoalEngineException($e->getMessage(), GoalEngineException::INTEGRITY, [], $e);
         }
 
+        $api = ($props[GoalEvent::API_MARKER] ?? false) === true;
+        unset($props[GoalEvent::API_MARKER]);
         /** @var array<string, string|int|float|bool> $props */
         return new GoalEvent(
             (string) $row['event_id'],
@@ -2297,6 +2313,7 @@ final class GoalEngine
             $matchMethod,
             // A refusal stored with it; no column (before the 1.9.80 upgrade) is none.
             consentWithheld: (string) ($row['consent_withheld'] ?? '0') !== '0',
+            viaApi: $api,
         );
     }
 
