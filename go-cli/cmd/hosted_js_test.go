@@ -242,6 +242,7 @@ func TestHostedEngineBoundsWhatACallDecodes(t *testing.T) {
 // to approve the connection again, whatever the install says of the key
 // (an install older than 1.9.79 says nothing); never one that makes a key.
 func TestHostedScopeRefusalSaysConnectAgain(t *testing.T) {
+	pinFixture(t, "https://install.example")
 	t.Setenv("P202_HOSTED_URL", "https://install.example")
 	t.Setenv("P202_HOSTED_API_KEY", "probe-key-0123456789abcdef")
 	t.Cleanup(resetHostedOutput)
@@ -259,7 +260,7 @@ func TestHostedScopeRefusalSaysConnectAgain(t *testing.T) {
 			case r.URL.Path == "/api/versions":
 				body = `{"data":{"preferred":"v3","supported":["v3"]}}`
 			case r.URL.Path == "/api/v3/capabilities":
-				body = `{"data":{"features":{}}}`
+				body = `{"data":{"features":{},"principal":{"target_id":"` + fixtureTargetID + `","user_id":1}}}`
 			case r.Method != http.MethodGet:
 				status, body = 403, tc.refusal
 			}
@@ -284,5 +285,148 @@ func TestHostedScopeRefusalSaysConnectAgain(t *testing.T) {
 			t.Fatalf("envelope %+v", e.Error)
 		}
 		resetHostedOutput()
+	}
+}
+
+// The relay instantiates the engine anew on reconnect. Carry only the
+// original plan's argument across that boundary.
+func TestHostedTaskTargetAfterReconnect(t *testing.T) {
+	saved := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = saved; resetHostedOutput(); resetAllFlags(rootCmd) })
+	t.Setenv("P202_HOSTED_API_KEY", "probe-key-0123456789abcdef")
+	writes, previews, user := 0, 0, 1
+	http.DefaultTransport = fetchFunc(func(r *http.Request) (*http.Response, error) {
+		body := `{"data":{"ppc_network_id":1,"ppc_network_name":"Main"}}`
+		switch r.URL.Path {
+		case "/api/versions":
+			body = `{"data":{"preferred":"v3","supported":["v3"]}}`
+		case "/api/v3/capabilities":
+			body = fmt.Sprintf(`{"data":{"principal":{"user_id":%d,"target_id":"%s"},"features":{"delete_dry_run":true}}}`, user, fixtureTargetID)
+		default:
+			if r.Method != "GET" {
+				if r.Header.Get("X-P202-Task-Target") != fixtureTargetID || r.URL.Host != "selected.example" || user != 1 {
+					t.Error("unexpected write destination")
+				}
+				if r.URL.Query().Get("dry_run") == "1" {
+					previews++
+				} else {
+					writes++
+				}
+			}
+		}
+		return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
+	})
+	t.Setenv("P202_HOSTED_URL", "https://selected.example")
+	client, err := api.NewFromConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := client.TaskTarget(fixtureTargetID, 1)
+	for _, tc := range []struct{ host, target, want string }{
+		{"selected", "", "task_target_required"},
+		{"selected", target, ""},
+		{"elsewhere", target, "task_target_mismatch"},
+	} {
+		resetHostedOutput()
+		resetAllFlags(rootCmd)
+		t.Setenv("P202_HOSTED_URL", "https://"+tc.host+".example")
+		input := map[string]string{"id": "1", "ppc_network_name": "Main"}
+		if tc.target != "" {
+			input["task_target"] = tc.target
+		}
+		b, _ := json.Marshal(input)
+		var stderr bytes.Buffer
+		code := run([]string{"mcp", "call", "ppc_network_update", "--input", string(b)}, &stderr)
+		if (code == 0) != (tc.want == "") || !strings.Contains(stderr.String(), tc.want) {
+			t.Fatalf("host %s unexpected result %d %s", tc.host, code, stderr.String())
+		}
+	}
+	for _, tool := range []string{"campaign_delete", "ad_campaign_pause"} {
+		for _, tc := range []struct {
+			host string
+			user int
+		}{{"selected", 1}, {"selected", 2}, {"elsewhere", 1}} {
+			resetHostedOutput()
+			resetAllFlags(rootCmd)
+			user = tc.user
+			t.Setenv("P202_HOSTED_URL", "https://"+tc.host+".example")
+			input := map[string]any{"id": "1", "dry_run": true, "task_target": target}
+			if tool == "ad_campaign_pause" {
+				input["id"] = "cmpn_1"
+				input["connection_id"] = "1"
+			}
+			b, _ := json.Marshal(input)
+			var stderr bytes.Buffer
+			code := run([]string{"mcp", "call", tool, "--input", string(b)}, &stderr)
+			approved := tc.host == "selected" && user == 1
+			if (code == 0) != approved || (!approved && !strings.Contains(stderr.String(), "task_target_mismatch")) || api.ChangeSent() {
+				t.Fatalf("preview %s host %s user %d got %d %s", tool, tc.host, user, code, stderr.String())
+			}
+		}
+	}
+	if writes != 1 || previews != 2 {
+		t.Fatalf("writes = %d, previews = %d", writes, previews)
+	}
+}
+
+// A connection may change after the create and before its URL is read.
+func TestHostedTaskTargetAfterReconnectTracker(t *testing.T) {
+	saved := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = saved; resetHostedOutput(); resetAllFlags(rootCmd) })
+	t.Setenv("P202_HOSTED_API_KEY", "probe-key-0123456789abcdef")
+	t.Setenv("P202_HOSTED_URL", "https://selected.example")
+	client, err := api.NewFromConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := client.TaskTarget(fixtureTargetID, 1)
+	for _, mode := range []string{"single", "batch", "approved"} {
+		t.Run(mode, func(t *testing.T) {
+			resetHostedOutput()
+			resetAllFlags(rootCmd)
+			writes, reads := 0, 0
+			http.DefaultTransport = fetchFunc(func(r *http.Request) (*http.Response, error) {
+				status, body := http.StatusOK, ""
+				switch r.URL.Path {
+				case "/api/versions":
+					body = `{"data":{"preferred":"v3","supported":["v3"]}}`
+				case "/api/v3/capabilities":
+					body = fmt.Sprintf(`{"data":{"principal":{"user_id":1,"target_id":"%s"}}}`, fixtureTargetID)
+				case "/api/v3/trackers", "/api/v3/trackers/7/url":
+					if r.Header.Get("X-P202-Task-Target") != fixtureTargetID {
+						t.Errorf("missing account check on %s", r.URL)
+					}
+					if r.Method == http.MethodPost {
+						writes++
+						body = `{"data":{"tracker_id":7,"tracker_id_public":101}}`
+					} else {
+						reads++
+						body = `{"data":{"direct_url":"https://shop.example/101"}}`
+						if mode != "approved" {
+							status = http.StatusConflict
+							body = `{"error":true,"status":409,"code":"task_target_mismatch","message":"Task target changed"}`
+						}
+					}
+				default:
+					t.Errorf("unexpected %s", r.URL)
+				}
+				return &http.Response{StatusCode: status, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
+			})
+			item := map[string]string{"aff_campaign_id": "1", "ppc_account_id": "1"}
+			input := map[string]any{"task_target": target}
+			if mode == "batch" {
+				input["items"] = []map[string]string{item, item}
+			} else {
+				for k, v := range item {
+					input[k] = v
+				}
+			}
+			b, _ := json.Marshal(input)
+			var stderr bytes.Buffer
+			code := run([]string{"mcp", "call", "tracker_create_with_url", "--input", string(b)}, &stderr)
+			if writes != 1 || reads != 1 || (code == 0) != (mode == "approved") || (code != 0 && !strings.Contains(stderr.String(), "tracker get-url 7")) {
+				t.Fatalf("writes=%d reads=%d code=%d err=%s", writes, reads, code, stderr.String())
+			}
+		})
 	}
 }

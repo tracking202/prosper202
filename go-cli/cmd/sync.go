@@ -2,10 +2,12 @@ package cmd
 
 import (
 	"crypto/sha1"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -110,16 +112,11 @@ var syncStatusCmd = &cobra.Command{
 			return nil
 		}
 
-		manifest, err := syncstate.LoadManifest(fromProfile, toProfile)
+		sourceClient, targetClient, fromKey, toKey, err := syncEndpoints(fromProfile, toProfile)
 		if err != nil {
 			return err
 		}
-
-		sourceClient, err := api.NewFromProfile(fromProfile)
-		if err != nil {
-			return err
-		}
-		targetClient, err := api.NewFromProfile(toProfile)
+		manifest, err := syncstate.LoadManifest(fromKey, toKey)
 		if err != nil {
 			return err
 		}
@@ -188,13 +185,20 @@ var syncHistoryCmd = &cobra.Command{
 		if fromProfile == "" || toProfile == "" {
 			return validationError("--from and --to are required").WithHint("Pass profile names, e.g. --from prod --to staging; `p202 config list-profiles` shows them.")
 		}
+		// Resolve both profiles before anything else: the local manifest is
+		// read by name, and resolution is where an exec child refuses a
+		// profile other than its own (the server read swallows that).
+		_, _, fromKey, toKey, err := syncEndpoints(fromProfile, toProfile)
+		if err != nil {
+			return err
+		}
 		if handled, err := tryServerSyncRead("sync/history", fromProfile, toProfile); err != nil {
 			return err
 		} else if handled {
 			return nil
 		}
 
-		manifest, err := syncstate.LoadManifest(fromProfile, toProfile)
+		manifest, err := syncstate.LoadManifest(fromKey, toKey)
 		if err != nil {
 			return err
 		}
@@ -254,6 +258,10 @@ func executeSync(entityArg, fromProfile, toProfile string, opts syncOptions) err
 		return err
 	}
 
+	sourceClient, targetClient, fromKey, toKey, err := syncEndpoints(fromProfile, toProfile)
+	if err != nil {
+		return err
+	}
 	var releaseLock func()
 	if !opts.DryRun {
 		releaseLock, err = syncstate.AcquireLock(fromProfile, toProfile)
@@ -265,15 +273,16 @@ func executeSync(entityArg, fromProfile, toProfile string, opts syncOptions) err
 	}
 
 	var manifest *syncstate.Manifest
-	if opts.Incremental || !opts.DryRun {
-		manifest, err = syncstate.LoadManifest(fromProfile, toProfile)
+	_, bound := api.TaskBinding()
+	if bound || opts.Incremental || !opts.DryRun {
+		manifest, err = syncstate.LoadManifest(fromKey, toKey)
 		if err != nil {
 			done(false, err.Error())
 			return err
 		}
 	}
 
-	runOutput, err := runSyncProfiles(entities, fromProfile, toProfile, opts, manifest)
+	runOutput, err := runSyncProfiles(entities, sourceClient, targetClient, opts, manifest)
 	if err != nil {
 		done(false, err.Error())
 		return err
@@ -324,32 +333,297 @@ func executeSync(entityArg, fromProfile, toProfile string, opts syncOptions) err
 	return nil
 }
 
-func runSyncProfiles(entities []string, fromProfile, toProfile string, opts syncOptions, manifest *syncstate.Manifest) (*syncRunOutput, error) {
-	sourceClient, err := api.NewFromProfile(fromProfile)
+// A profile name is mutable. Use one client snapshot for discovery and
+// transfer, and isolate incremental IDs from legacy or repointed profiles.
+func syncEndpoints(from, to string) (*api.Client, *api.Client, string, string, error) {
+	src, err := api.NewFromProfile(from)
 	if err != nil {
-		return nil, err
+		return nil, nil, "", "", err
 	}
-	targetClient, err := api.NewFromProfile(toProfile)
+	dst, err := api.NewFromProfile(to)
 	if err != nil {
-		return nil, err
+		return nil, nil, "", "", err
+	}
+	if _, bound := api.TaskBinding(); !bound {
+		return src, dst, from, to, nil
+	}
+	target, err := dst.BindSyncEndpoint(true)
+	if err != nil {
+		return nil, nil, "", "", err
+	}
+	source, err := src.BindSyncEndpoint(false)
+	if err != nil {
+		return nil, nil, "", "", err
+	}
+	key := func(profile, id string) string {
+		return fmt.Sprintf("pinned_%x", sha256.Sum256([]byte(profile+"\x00"+id)))
+	}
+	return src, dst, key(from, source), key(to, target), nil
+}
+
+// Check the complete mapping before a name match can take another row's ID.
+// Restore mapped names first so even an alphabetically earlier new name is free.
+func prepareBoundSync(entity string, sources, targets []map[string]interface{}, src, dst entityLookups, manifest *syncstate.Manifest) (map[string]int, error) {
+	idOf := func(row map[string]interface{}) string {
+		return firstStringFromRow(row, syncEntityIDFields[entity]...)
+	}
+	sourceNames, sourceIDs := map[string]string{}, map[string]bool{}
+	for _, row := range sources {
+		id, key := idOf(row), naturalKeyForEntity(entity, row, src)
+		if id == "" || sourceIDs[id] || sourceNames[key] != "" {
+			return nil, validationError("ambiguous source %s[%s]", entity, key)
+		}
+		sourceIDs[id], sourceNames[key] = true, id
 	}
 
+	index := make(map[string]int, len(targets))
+	targetNames := map[string]string{}
+	for i, row := range targets {
+		id, key := idOf(row), naturalKeyForEntity(entity, row, dst)
+		if _, exists := index[id]; exists || id == "" {
+			return nil, validationError("ambiguous destination %s[%s]", entity, key)
+		}
+		index[id] = i
+		if sourceNames[key] != "" {
+			if targetNames[key] != "" {
+				return nil, validationError("ambiguous destination %s[%s]", entity, key)
+			}
+			targetNames[key] = id
+		}
+	}
+	reserved := map[string]string{}
+	for id, entry := range manifest.Mappings[entity] {
+		if reserved[entry.TargetID] != "" || entry.TargetID == "" {
+			return nil, validationError("ambiguous mapped destination %s[%s]", entity, entry.TargetID)
+		}
+		reserved[entry.TargetID] = id
+	}
+	for _, row := range sources {
+		id, key := idOf(row), naturalKeyForEntity(entity, row, src)
+		if entry, mapped := manifest.GetMapping(entity, id); mapped {
+			if _, exists := index[entry.TargetID]; !exists {
+				return nil, validationError("mapped destination %s[%s] is missing", entity, entry.TargetID)
+			}
+			if other := targetNames[key]; other != "" && other != entry.TargetID {
+				return nil, validationError("another destination already uses %s[%s]", entity, key)
+			}
+		}
+	}
+	for key := range sourceNames {
+		if owner := reserved[targetNames[key]]; owner != "" && !sourceIDs[owner] {
+			return nil, validationError("destination %s[%s] belongs to an absent source", entity, key)
+		}
+	}
+	sort.SliceStable(sources, func(i, j int) bool {
+		_, left := manifest.GetMapping(entity, idOf(sources[i]))
+		_, right := manifest.GetMapping(entity, idOf(sources[j]))
+		return left && !right
+	})
+	return index, nil
+}
+
+// boundSyncKeys collects the natural keys of selected source records and the
+// source records they reference, including their ancestors.
+func boundSyncKeys(entities []string, sourceData map[string][]map[string]interface{}, lookups entityLookups) map[string]map[string]bool {
+	selected := map[string]bool{}
+	for _, entity := range entities {
+		selected[entity] = true
+	}
+	referencedIDs := map[string]map[string]bool{}
+	keys := map[string]map[string]bool{}
+	// Walk dependents first so all their references are known when a parent
+	// type is visited.
+	for index := len(syncDependencyOrder) - 1; index >= 0; index-- {
+		entity := syncDependencyOrder[index]
+		ids := referencedIDs[entity]
+		if !selected[entity] && len(ids) == 0 {
+			continue
+		}
+		entityKeys := map[string]bool{}
+		for _, row := range sourceData[entity] {
+			if !selected[entity] && !ids[firstStringFromRow(row, syncEntityIDFields[entity]...)] {
+				continue
+			}
+			if key := naturalKeyForEntity(entity, row, lookups); key != "" {
+				entityKeys[key] = true
+			}
+			for fkField, parent := range syncFKDependencies[entity] {
+				id := scalarString(row[fkField])
+				if id == "" || id == "0" {
+					continue
+				}
+				if referencedIDs[parent] == nil {
+					referencedIDs[parent] = map[string]bool{}
+				}
+				referencedIDs[parent][id] = true
+			}
+		}
+		keys[entity] = entityKeys
+	}
+	return keys
+}
+
+// Refuse a shared name before writing when sync can match that name. Any row
+// on either install with the same key is relevant, even if another row with
+// that key is the one the selected records reference.
+func refuseAmbiguousBoundKeys(entities []string, sourceData, targetData map[string][]map[string]interface{}, src, dst entityLookups) error {
+	selectedKeys := boundSyncKeys(entities, sourceData, src)
+	for _, entity := range syncDependencyOrder {
+		entityKeys := selectedKeys[entity]
+		if len(entityKeys) == 0 {
+			continue
+		}
+		count := func(rows []map[string]interface{}, lookups entityLookups) map[string]int {
+			seen := map[string]int{}
+			for _, row := range rows {
+				if key := naturalKeyForEntity(entity, row, lookups); entityKeys[key] {
+					seen[key]++
+				}
+			}
+			return seen
+		}
+		sourceKeys, targetKeys := count(sourceData[entity], src), count(targetData[entity], dst)
+		keys := make([]string, 0, len(entityKeys))
+		for key := range entityKeys {
+			keys = append(keys, key)
+		}
+		sort.Strings(keys)
+		for _, key := range keys {
+			side := ""
+			if sourceKeys[key] > 1 {
+				side = "source"
+			} else if targetKeys[key] > 1 {
+				side = "destination"
+			}
+			if side != "" {
+				return validationError("task-bound sync cannot match %s[%s]: %d records on the %s share that name", entity, key, max(sourceKeys[key], targetKeys[key]), side).
+					WithHint("Rename all but one of them so each name is unique on both installs, then run the sync again; nothing was written.")
+			}
+		}
+	}
+	return nil
+}
+
+// otherBoundOwner names a source other than sourceID that targetID is, or is
+// now being, mapped to, or "" when targetID is free for sourceID.
+func otherBoundOwner(entity, sourceID, targetID string, manifest *syncstate.Manifest, idMap *syncdata.IDMapping) string {
+	if entry, ok := manifest.GetMapping(entity, sourceID); ok && entry.TargetID != targetID {
+		return sourceID + " (mapped to " + entry.TargetID + ")"
+	}
+	if current, ok := idMap.Get(entity, sourceID); ok && current != targetID {
+		return sourceID + " (mapped to " + current + ")"
+	}
+	for id, entry := range manifest.Mappings[entity] {
+		if entry.TargetID == targetID && id != sourceID {
+			return id
+		}
+	}
+	for id, current := range idMap.All()[entity] {
+		if current == targetID && id != sourceID {
+			return id
+		}
+	}
+	return ""
+}
+
+// A parent resolved by name must be the one this source's parent is mapped to.
+func verifyBoundReferences(entity string, sourceRow, payload map[string]interface{}, manifest *syncstate.Manifest, idMap *syncdata.IDMapping) error {
+	for fkField, refEntity := range syncFKDependencies[entity] {
+		rawSourceID := scalarString(sourceRow[fkField])
+		if rawSourceID == "" || rawSourceID == "0" {
+			continue
+		}
+		targetID := scalarString(payload[fkField])
+		if owner := otherBoundOwner(refEntity, rawSourceID, targetID, manifest, idMap); owner != "" {
+			return validationError("%s %s would point at destination %s[%s], which is mapped to source %s, not %s", entity, fkField, refEntity, targetID, owner, rawSourceID).
+				WithHint("Run `p202 re-sync --force-update` so the mapped parent is restored first; nothing was written for this record.")
+		}
+	}
+	return nil
+}
+
+func runSyncProfiles(entities []string, sourceClient, targetClient *api.Client, opts syncOptions, manifest *syncstate.Manifest) (*syncRunOutput, error) {
 	sourceData, err := fetchPortableEntityData(sourceClient)
 	if err != nil {
 		return nil, fmt.Errorf("fetch source profile data: %w", err)
 	}
+	_, bound := api.TaskBinding()
+	if bound && slices.Contains(entities, "aff-networks") {
+		for _, row := range sourceData["aff-networks"] {
+			if dni := scalarString(row["dni_network_id"]); dni != "" && dni != "0" {
+				return nil, validationError("task-bound sync cannot copy category %s's dni_network_id", firstStringFromRow(row, syncEntityIDFields["aff-networks"]...)).
+					WithHint("Copy the category and link the integration explicitly on the destination, or sync an entity that does not carry this local ID. Nothing was written.")
+			}
+		}
+	}
+	if bound {
+		for _, entity := range entities {
+			if (entity == "rotators" || entity == "trackers") && len(sourceData[entity]) > 0 {
+				return nil, validationError("task-bound sync cannot copy %s completely", entity).
+					WithHint("Select a supported entity. Direct sync cannot preserve all redirector rules or public tracker identifiers.")
+			}
+			if entity != "campaigns" {
+				continue
+			}
+			for _, row := range sourceData[entity] {
+				for _, field := range []string{"app_registration_id", "attribution_model_id"} {
+					if v := scalarString(row[field]); v != "" && v != "0" {
+						return nil, validationError("task-bound sync cannot copy campaign %s's %s", firstStringFromRow(row, syncEntityIDFields[entity]...), field).
+							WithHint("Unlink the app registration and attribution model on the source campaign, or copy that campaign by hand: their IDs name different records on another install.")
+					}
+				}
+			}
+		}
+	}
+
 	targetData, err := fetchPortableEntityData(targetClient)
 	if err != nil {
 		return nil, fmt.Errorf("fetch target profile data: %w", err)
 	}
 
+	if bound {
+		if err := refuseAmbiguousBoundKeys(entities, sourceData, targetData, buildEntityLookups(sourceData), buildEntityLookups(targetData)); err != nil {
+			return nil, err
+		}
+		if !opts.DryRun {
+			// Match the execution order and simulate known creates and renames
+			// before dispatch. A late mapping conflict must not strand an
+			// earlier write without its manifest entry.
+			preview := opts
+			preview.DryRun = true
+			plannedTarget := make(map[string][]map[string]interface{}, len(targetData))
+			for entity, rows := range targetData {
+				plannedTarget[entity] = slices.Clone(rows)
+			}
+			if _, err := syncProfileRows(entities, nil, preview, manifest, sourceData, plannedTarget, bound); err != nil {
+				return nil, err
+			}
+		}
+	}
+
+	return syncProfileRows(entities, targetClient, opts, manifest, sourceData, targetData, bound)
+}
+
+// Omit installation-specific links from bound comparisons and writes. Even
+// a null source link would explicitly unlink a destination override on PUT.
+func omitLocalSyncLinks(entity string, record map[string]any) {
+	switch entity {
+	case "aff-networks":
+		delete(record, "dni_network_id")
+	case "campaigns":
+		delete(record, "app_registration_id")
+		delete(record, "attribution_model_id")
+	}
+}
+
+func syncProfileRows(entities []string, targetClient *api.Client, opts syncOptions, manifest *syncstate.Manifest, sourceData, targetData map[string][]map[string]interface{}, bound bool) (*syncRunOutput, error) {
 	sourceLookups := buildEntityLookups(sourceData)
 	targetLookups := buildEntityLookups(targetData)
-
 	idMap := syncdata.NewIDMapping()
 	sourceNames := map[string]map[string]string{}
 	sourceHashes := map[string]map[string]string{}
 	results := map[string]syncdata.EntityResult{}
+	completed := 0
 
 	for _, currentEntity := range entities {
 		result := syncdata.EntityResult{}
@@ -358,6 +632,15 @@ func runSyncProfiles(entities []string, fromProfile, toProfile string, opts sync
 		sort.SliceStable(sourceRows, func(i, j int) bool {
 			return naturalKeyForEntity(currentEntity, sourceRows[i], sourceLookups) < naturalKeyForEntity(currentEntity, sourceRows[j], sourceLookups)
 		})
+
+		var targetByID map[string]int
+		if bound && opts.Incremental && manifest != nil {
+			var err error
+			targetByID, err = prepareBoundSync(currentEntity, sourceRows, targetData[currentEntity], sourceLookups, targetLookups, manifest)
+			if err != nil {
+				return nil, err
+			}
+		}
 
 		sourceNames[currentEntity] = map[string]string{}
 		sourceHashes[currentEntity] = map[string]string{}
@@ -377,54 +660,37 @@ func runSyncProfiles(entities []string, fromProfile, toProfile string, opts sync
 			}
 
 			sourceComparable := normalizeComparableRecord(currentEntity, sourceRow, sourceLookups)
+			if bound {
+				omitLocalSyncLinks(currentEntity, sourceComparable)
+			}
 			sourceHash := comparableHash(sourceComparable)
 			if sourceID != "" {
 				sourceHashes[currentEntity][sourceID] = sourceHash
 			}
 
+			targetRow, exists := targetIndex[key]
+			legacyMapped, boundMapped := false, false
 			if opts.Incremental && manifest != nil && sourceID != "" {
-				if entry, exists := manifest.GetMapping(currentEntity, sourceID); exists {
-					// "" means no fingerprint (see comparableHash); it must never
-					// satisfy the unchanged-skip, else unencodable rows are
-					// silently dropped from every incremental sync.
-					if entry.SourceHash != "" && entry.SourceHash == sourceHash {
+				if entry, mapped := manifest.GetMapping(currentEntity, sourceID); mapped {
+					sourceUnchanged := entry.SourceHash != "" && entry.SourceHash == sourceHash
+					if !opts.ForceUpdate || (!bound && sourceUnchanged) {
 						result.Skipped++
-						idMap.Set(currentEntity, sourceID, entry.TargetID)
-						continue
-					}
-					if !opts.ForceUpdate {
-						result.Skipped++
-						continue
-					}
-
-					payload, payloadErr := buildSyncPayload(currentEntity, sourceRow, sourceLookups, targetLookups)
-					if payloadErr != nil {
-						if !handleSyncRecordError(currentEntity, key, payloadErr, opts.SkipErrors, &result) {
-							return nil, payloadErr
+						if sourceUnchanged {
+							idMap.Set(currentEntity, sourceID, entry.TargetID)
 						}
 						continue
 					}
-
-					if !opts.DryRun {
-						if _, err := targetClient.Put(portableEntities[currentEntity]+"/"+entry.TargetID, payload); err != nil {
-							if !handleSyncRecordError(currentEntity, key, err, opts.SkipErrors, &result) {
-								return nil, err
-							}
-							continue
-						}
-						updated := cloneMap(payload)
-						updated[syncEntityIDFields[currentEntity][0]] = parseNumericOrString(entry.TargetID)
-						targetData[currentEntity] = append(targetData[currentEntity], updated)
-						targetLookups = buildEntityLookups(targetData)
+					if !bound {
+						// Legacy incremental sync writes to the saved ID without a discovery check.
+						targetRow = map[string]interface{}{syncEntityIDFields[currentEntity][0]: entry.TargetID}
+						exists, legacyMapped = true, true
+					} else {
+						// The source hash does not capture changes to the mapped destination.
+						targetRow = targetData[currentEntity][targetByID[entry.TargetID]]
+						exists, boundMapped = true, true
 					}
-
-					idMap.Set(currentEntity, sourceID, entry.TargetID)
-					result.Synced++
-					continue
 				}
 			}
-
-			targetRow, exists := targetIndex[key]
 			payload, payloadErr := buildSyncPayload(currentEntity, sourceRow, sourceLookups, targetLookups)
 			if payloadErr != nil {
 				if !handleSyncRecordError(currentEntity, key, payloadErr, opts.SkipErrors, &result) {
@@ -432,10 +698,28 @@ func runSyncProfiles(entities []string, fromProfile, toProfile string, opts sync
 				}
 				continue
 			}
+			if bound {
+				omitLocalSyncLinks(currentEntity, payload)
+			}
+			if bound && manifest != nil {
+				if err := verifyBoundReferences(currentEntity, sourceRow, payload, manifest, idMap); err != nil {
+					return nil, err
+				}
+			}
 
 			if exists {
+				if bound && manifest != nil && !boundMapped {
+					targetID := firstStringFromRow(targetRow, syncEntityIDFields[currentEntity]...)
+					if owner := otherBoundOwner(currentEntity, sourceID, targetID, manifest, idMap); owner != "" {
+						return nil, validationError("destination %s[%s] named %q is mapped to source %s, not %s", currentEntity, targetID, key, owner, sourceID).
+							WithHint("Run `p202 re-sync --force-update` to restore the mapped record's name first; nothing was written for this record.")
+					}
+				}
 				targetComparable := normalizeComparableRecord(currentEntity, targetRow, targetLookups)
-				if comparableEqual(sourceComparable, targetComparable) {
+				if bound {
+					omitLocalSyncLinks(currentEntity, targetComparable)
+				}
+				if !legacyMapped && comparableEqual(sourceComparable, targetComparable) {
 					result.Skipped++
 					recordEntityMapping(currentEntity, sourceRow, targetRow, idMap)
 					continue
@@ -454,17 +738,47 @@ func runSyncProfiles(entities []string, fromProfile, toProfile string, opts sync
 					continue
 				}
 
+				// Creates omit the default for older servers. An update must
+				// explicitly clear a platform that drifted on the destination.
+				if bound && currentEntity == "ppc-networks" && sourceRow["ppc_network_platform"] == "" && scalarString(targetRow["ppc_network_platform"]) != "" {
+					payload["ppc_network_platform"] = ""
+				}
+				var etag string
+				if bound {
+					etag, _ = targetRow["etag"].(string)
+					if etag == "" || etag == "*" || etag != strings.TrimSpace(etag) || strings.ContainsAny(etag, "\r\n,") {
+						return nil, validationError("destination %s[%s] did not supply a usable version", currentEntity, targetID).
+							WithHint("Refresh the destination and check its API version before forcing a write.")
+					}
+				}
 				if !opts.DryRun {
-					if _, err := targetClient.Put(portableEntities[currentEntity]+"/"+targetID, payload); err != nil {
+					if _, err := targetClient.PutIfMatch(portableEntities[currentEntity]+"/"+targetID, payload, etag); err != nil {
+						var remote *api.APIError
+						if bound && errors.As(err, &remote) && (remote.Status == 409 || remote.Status == 412) {
+							return nil, fmt.Errorf("destination changed at %s[%s] after %d confirmed writes, no new manifest saved: %w", currentEntity, key, completed+result.Synced, err)
+						}
+						if targetByID != nil && naturalKeyForEntity(currentEntity, targetRow, targetLookups) != key {
+							return nil, fmt.Errorf("cannot release the old name of %s[%s]: %w", currentEntity, targetID, err)
+						}
 						if !handleSyncRecordError(currentEntity, key, err, opts.SkipErrors, &result) {
-							return nil, err
+							return nil, syncWriteFailure(err, currentEntity, key, completed+result.Synced)
 						}
 						continue
 					}
+				}
+				if !opts.DryRun || bound {
 					updated := cloneMap(payload)
 					updated[syncEntityIDFields[currentEntity][0]] = parseNumericOrString(targetID)
-					targetIndex[key] = updated
-					replaceEntityRecord(targetData, currentEntity, key, updated, targetLookups)
+					if targetByID != nil {
+						delete(targetIndex, naturalKeyForEntity(currentEntity, targetRow, targetLookups))
+						targetData[currentEntity][targetByID[targetID]] = updated
+						targetIndex[key] = updated
+					} else if legacyMapped {
+						targetData[currentEntity] = append(targetData[currentEntity], updated)
+					} else {
+						targetIndex[key] = updated
+						replaceEntityRecord(targetData, currentEntity, key, updated, targetLookups)
+					}
 					targetLookups = buildEntityLookups(targetData)
 				}
 
@@ -473,7 +787,27 @@ func runSyncProfiles(entities []string, fromProfile, toProfile string, opts sync
 				continue
 			}
 
+			if bound && manifest != nil && sourceID != "" {
+				if entry, mapped := manifest.GetMapping(currentEntity, sourceID); mapped {
+					for _, row := range targetData[currentEntity] {
+						if firstStringFromRow(row, syncEntityIDFields[currentEntity]...) == entry.TargetID {
+							return nil, validationError("source %s[%s] is mapped to destination %s, which now has another name", currentEntity, key, entry.TargetID).
+								WithHint("Run `p202 re-sync --force-update` to restore the mapped record instead of creating a second one; nothing was written for this record.")
+						}
+					}
+				}
+			}
 			if opts.DryRun {
+				if bound {
+					// Let dependents in the preview resolve a parent it would create.
+					planned := cloneMap(payload)
+					plannedID := "planned:" + currentEntity + ":" + sourceID
+					planned[syncEntityIDFields[currentEntity][0]] = plannedID
+					targetData[currentEntity] = append(targetData[currentEntity], planned)
+					targetLookups = buildEntityLookups(targetData)
+					targetIndex[key] = planned
+					recordEntityMappingByID(currentEntity, sourceRow, plannedID, idMap)
+				}
 				result.Synced++
 				continue
 			}
@@ -481,7 +815,7 @@ func runSyncProfiles(entities []string, fromProfile, toProfile string, opts sync
 			resp, err := targetClient.Post(portableEntities[currentEntity], payload)
 			if err != nil {
 				if !handleSyncRecordError(currentEntity, key, err, opts.SkipErrors, &result) {
-					return nil, err
+					return nil, syncWriteFailure(err, currentEntity, key, completed+result.Synced)
 				}
 				continue
 			}
@@ -500,6 +834,7 @@ func runSyncProfiles(entities []string, fromProfile, toProfile string, opts sync
 		}
 
 		results[currentEntity] = result
+		completed += result.Synced
 	}
 
 	return &syncRunOutput{
@@ -663,6 +998,13 @@ func replaceEntityRecord(targetData map[string][]map[string]interface{}, entity,
 	targetData[entity] = append(targetData[entity], updated)
 }
 
+func syncWriteFailure(err error, entity, key string, completed int) error {
+	if !api.IsTargetRefusal(err) {
+		return err
+	}
+	return fmt.Errorf("sync stopped at %s[%s] after %d confirmed writes; no new manifest was saved: %w", entity, key, completed, err)
+}
+
 // handleSyncRecordError records a record's failure and says whether to go on.
 // --skip-errors goes past a record's own failure, never past the key's: a 401
 // or 403 fails every later record the same way, and so does a 429 until its
@@ -672,7 +1014,7 @@ func handleSyncRecordError(entity, key string, err error, skipErrors bool, resul
 	msg := fmt.Sprintf("%s[%s]: %v", entity, key, err)
 	result.Errors = append(result.Errors, msg)
 	cat := api.ErrorCategory(err)
-	return skipErrors && cat != "auth" && cat != "rate_limited"
+	return skipErrors && !api.IsTargetRefusal(err) && cat != "auth" && cat != "rate_limited"
 }
 
 // comparableHash fingerprints a record for incremental-sync change detection.
@@ -726,6 +1068,11 @@ func firstFlag(cmd *cobra.Command, names ...string) string {
 var syncPollInterval = 250 * time.Millisecond
 
 func tryServerSideSync(entityArg, fromProfile, toProfile string, opts syncOptions) (bool, error) {
+	// A queue submission authenticates to the source. Only direct sync
+	// can recheck the destination on every write, including on re-sync.
+	if _, bound := api.TaskBinding(); bound {
+		return false, nil
+	}
 	orchestrator, err := api.NewFromProfile(fromProfile)
 	if err != nil {
 
@@ -916,6 +1263,9 @@ func syncJobErrorHint(code string) string {
 }
 
 func tryServerSyncRead(path, fromProfile, toProfile string) (bool, error) {
+	if _, bound := api.TaskBinding(); bound {
+		return false, nil // task-bound sync keeps its history and status locally
+	}
 	orchestrator, err := api.NewFromProfile(fromProfile)
 	if err != nil {
 

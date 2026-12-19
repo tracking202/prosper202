@@ -42,7 +42,7 @@ func (f *valuesInstall) server(t *testing.T) *httptest.Server {
 				_, _ = w.Write(f.capabilities)
 				return
 			}
-			_, _ = w.Write([]byte(`{"data":{"features":{"staged_writes":true,"delete_dry_run":true},"cli":true,"principal":{"user_id":1,"roles":["Super user"],"scopes":["*"]}}}`))
+			_, _ = w.Write([]byte(`{"data":{"features":{"staged_writes":true,"delete_dry_run":true},"cli":true,"principal":{"target_id":"` + fixtureTargetID + `","user_id":1,"roles":["Super user"],"scopes":["*"]}}}`))
 			return
 		}
 		f.mu.Lock()
@@ -56,6 +56,7 @@ func (f *valuesInstall) server(t *testing.T) *httptest.Server {
 	t.Cleanup(func() { resetAllFlags(rootCmd) })
 	tmp := t.TempDir()
 	setTestHome(t, tmp)
+	pinFixture(t, srv.URL)
 	writeTestConfig(t, tmp, srv.URL, "test-key-123456")
 	return srv
 }
@@ -396,8 +397,8 @@ func TestHostedRefusalWrappedByTheCommandIsStillTheRefusal(t *testing.T) {
 	if code, category := exitCodeForError(err), api.ErrorCategory(err); code != ExitValidation || category != "validation" {
 		t.Fatalf("staged campaign_create: exit %d, category %q; want the refusal's validation, not the wrapper's", code, category)
 	}
-	if !strings.Contains(hintFor(err), "Nothing that changes data was sent") {
-		t.Fatalf("hint %q does not say the write was not sent", hintFor(err))
+	if !api.IsTargetRefusal(err) || !strings.Contains(hintFor(err), "whoami") || !strings.Contains(hintFor(err), "Nothing that changes data was sent") {
+		t.Fatalf("expected a target stop with both recovery steps, got %v and hint %q", err, hintFor(err))
 	}
 	if hits := f.requests(); len(hits) != 0 {
 		t.Fatalf("sent %q after the capabilities answer was refused", hits)

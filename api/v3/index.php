@@ -51,7 +51,8 @@ $allowedOrigin = defined('API_CORS_ORIGIN') ? API_CORS_ORIGIN : '';
 if ($allowedOrigin !== '') {
     header('Access-Control-Allow-Origin: ' . $allowedOrigin);
     header('Access-Control-Allow-Methods: GET, POST, PUT, PATCH, DELETE, OPTIONS');
-    header('Access-Control-Allow-Headers: Authorization, Content-Type, X-P202-API-Version, Idempotency-Key, If-Match, If-None-Match, X-P202-App-Token');
+    header('Access-Control-Allow-Headers: Authorization, Cache-Control, Content-Type, X-P202-API-Version, '
+        . 'Idempotency-Key, If-Match, If-None-Match, X-P202-App-Token, X-P202-Task-Target');
 }
 
 // Upper-cased once, here: Apache hands PHP a method as the client spelled it,
@@ -343,6 +344,17 @@ try {
     $userId = $auth->userId();
     RequestContext::setActorUserId($userId);
     RequestContext::setApiKeyRef($auth->apiKeyRef());
+
+    // Enforce the precondition on the authenticated request itself, before
+    // proposals, idempotent replays, batch dispatch or an immediate write.
+    if (!\Api\V3\Support\TaskTarget::accepts($db, $userId, RequestContext::headers())) {
+        Bootstrap::errorResponse(
+            'Task target changed. Restore the intended installation and account, then verify with whoami.',
+            409,
+            ['code' => \Api\V3\ErrorCode::TASK_TARGET_MISMATCH]
+        );
+        exit;
+    }
 
     // The key that authenticated removes itself, and only itself, whatever
     // its scope: so before the limits, the CLI licence gate and the scopes.
@@ -1328,6 +1340,7 @@ try {
         $router->get('/capabilities', function () use ($db, $actorUserId, $auth) {
             $answer = (new \Api\V3\Controllers\CapabilitiesController($db, $actorUserId))->capabilities();
             $answer['data']['principal'] = [
+                'target_id' => \Api\V3\Support\TaskTarget::forAccount($db, $auth->userId()),
                 'user_id' => $auth->userId(),
                 'roles' => $auth->roles(),
                 'scopes' => $auth->scopes(),
