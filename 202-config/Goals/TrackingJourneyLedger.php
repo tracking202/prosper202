@@ -68,15 +68,20 @@ final class TrackingJourneyLedger
     {
         $value = ClickValueCalculator::calculate(array_values($this->rows), $this->mode);
         if ($value->valueUnits !== null) {
-            Amount::checkedForColumn($value->valueUnits, 'click value');
-            // The same update writes 202_clicks_spy DECIMAL(8,2). Rounding
-            // either sign to a million fails even when the five-place row fits.
-            $max = Amount::toUnits('999999.99499');
-            if (abs($value->valueUnits) > $max) {
-                throw new AmountOutOfRange('click value after rounding to cents', Amount::fromUnits($value->valueUnits), $max);
-            }
+            self::checkClickValue($value->valueUnits);
         }
         return $value;
+    }
+
+    public static function checkClickValue(int $units): void
+    {
+        Amount::checkedForColumn($units, 'click value');
+        // The same update writes 202_clicks_spy DECIMAL(8,2). Rounding
+        // either sign to a million fails even when the five-place row fits.
+        $max = Amount::toUnits('999999.99499');
+        if (abs($units) > $max) {
+            throw new AmountOutOfRange('click value after rounding to cents', Amount::fromUnits($units), $max);
+        }
     }
 
     /** @return iterable<array{Outcome, LedgerRow}> */

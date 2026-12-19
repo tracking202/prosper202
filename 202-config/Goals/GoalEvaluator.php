@@ -455,6 +455,11 @@ final class GoalEvaluator
         }
     }
 
+    public static function exampleValue(GoalDefinition $def, GoalEvent $example): ?int
+    {
+        return self::value($def, $example)[0];
+    }
+
     /**
      * The goal's own value for an outcome reached by this event.
      *

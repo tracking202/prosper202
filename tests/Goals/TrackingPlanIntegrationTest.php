@@ -148,6 +148,37 @@ final class TrackingPlanIntegrationTest extends TestCase
         self::assertSame($visit['click_payout'], $this->clickState(763)['payout']);
     }
 
+    public function testPlanWithoutJourneysRefusesAPayoutTheClickCannotStore(): void
+    {
+        $this->campaign(7);
+        $api = new TrackingPlanController(self::$db, 1);
+        $fixed = ['type' => 'fixed', 'amount' => '999999.99500'];
+        $property = ['type' => 'from_property', 'prop' => 'order_total'];
+        foreach ([[$fixed, []], [$property, ['order_total' => 999999.995]]] as [$value, $sample]) {
+            $body = ['plan' => ['version' => 1, 'campaign_id' => 7, 'steps' => [[
+                'name' => 'Paid invoice', 'trigger' => ['event' => 'invoice'], 'conversion' => true,
+                'value' => $value, 'sample' => $sample,
+            ]]]];
+            try {
+                $api->run($body, false);
+                self::fail('previewed a payout that rounds to a million cents');
+            } catch (ValidationException $e) {
+                self::assertStringContainsString('999999.99', $e->getMessage());
+                self::assertSame(0, $this->goals->list(1, [], 0, 50)['total']);
+            }
+        }
+        $body['plan']['steps'][0]['value'] = ['type' => 'fixed', 'amount' => '999999.99499'];
+        $body['plan']['steps'][0]['sample'] = [];
+        $draft = $api->run($body, false)['data'];
+        self::assertTrue($draft['passed']);
+        self::assertTrue($api->run($body + ['approval' => $draft['approval']], true)['data']['applied']);
+        $now = time() + 10;
+        $this->click(764, 7, $now);
+        $events = new EventsController(self::$db, 1, static fn(): int => $now + 1);
+        $events->create(['click_id' => 764, 'events' => [['event_id' => 'a', 'name' => 'invoice']]]);
+        self::assertSame('999999.99499', $this->clickState(764)['payout']);
+    }
+
     public function testNonFinitePlanNumbersFailValidationBeforePreviewOrApply(): void
     {
         $this->campaign(7);

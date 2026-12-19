@@ -55,6 +55,14 @@ final class TrackingJourney
                 throw new InvalidGoalDefinition([$name => 'provide a sample matching the trigger conditions']);
             }
             GoalEvaluator::checkExample($def, $example, $goal['conversion']);
+            if ($goal['conversion']) {
+                // One paid outcome is the whole click value, and a plan may omit journeys.
+                try {
+                    TrackingJourneyLedger::checkClickValue(GoalEvaluator::exampleValue($def, $example) ?? 0);
+                } catch (AmountOutOfRange) {
+                    throw new InvalidGoalDefinition([$name => 'use a payout of at most 999999.99 so one conversion fits the click payout']);
+                }
+            }
             $examples[$name] = $viaServer
                 ? ['after_commit' => 'POST /api/v3/events', 'body' => ['click_id' => 123,
                     'events' => [['event_id' => 'saved-' . $id . '-record-42'] + $sample]]]
