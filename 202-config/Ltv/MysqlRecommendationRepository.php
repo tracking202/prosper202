@@ -152,8 +152,9 @@ final class MysqlRecommendationRepository
     {
         return $this->conn->transaction(function () use ($userId, $customerId, $send): array {
             $customer = $this->conn->prepareWrite(
-                'SELECT customer_id FROM 202_customers
-                 WHERE user_id = ? AND customer_id = ? AND merged_into_customer_id IS NULL FOR UPDATE'
+                "SELECT customer_id FROM 202_customers
+                 WHERE user_id = ? AND customer_id = ? AND merged_into_customer_id IS NULL
+                   AND status <> 'anonymized' FOR UPDATE"
             );
             $this->conn->bind($customer, 'ii', [$userId, $customerId]);
             if ($this->conn->fetchOne($customer) === null) {

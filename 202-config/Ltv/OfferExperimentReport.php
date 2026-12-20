@@ -248,21 +248,37 @@ final class OfferExperimentReport
             unset($group);
         }
         $preliminary = $preliminary || count($currencies) > 1;
-        $values = [];
+        $best = null;
+        $leader = null;
         foreach ($groups as $variant => &$group) {
             $n = $group['assigned'];
             $preliminary = $preliminary || !$n || $group['mature'] < $n || $group['unattributed'] > 0;
-            $value = $plan['primary'] === 'paid_orders' ? $group['paid_orders']
-                : (count($currencies) > 1 ? null : (float) ($group['observed_net_revenue'][array_key_first($currencies)] ?? 0));
-            $group['primary_per_assigned'] = $n && $value !== null ? $value / $n : null;
-            if ($group['primary_per_assigned'] !== null) {
-                $values[$variant] = $group['primary_per_assigned'];
+            $orders = $plan['primary'] === 'paid_orders';
+            $units = $orders ? $group['paid_orders']
+                : (count($currencies) > 1 ? null : Amount::toUnits($group['observed_net_revenue'][array_key_first($currencies)] ?? 0));
+            $group['primary_per_assigned'] = null;
+            if (!$n || $units === null) {
+                continue;
+            }
+            $group['primary_per_assigned'] = ($orders ? $units : (float) Amount::fromUnits($units)) / $n;
+            // Compare per-assignment rates in exact ledger units. Divide
+            // first so only remainders (page size at most 100) multiply.
+            $whole = intdiv($units, $n);
+            $remainder = $units % $n;
+            $comparison = $best === null ? 1 : ($whole <=> $best['whole']);
+            if ($comparison === 0) {
+                $comparison = ($remainder * $best['count']) <=> ($best['remainder'] * $n);
+            }
+            if ($comparison > 0) {
+                $best = ['whole' => $whole, 'remainder' => $remainder, 'count' => $n];
+                $leader = (string) $variant;
+            } elseif ($comparison === 0) {
+                $leader = null;
             }
         }
         unset($group);
-        $top = !$preliminary && $values ? array_keys($values, max($values), true) : [];
         return ['groups' => array_values($groups), 'traces' => $traces, 'next_after' => $next,
-            'preliminary' => $preliminary, 'descriptive_leader' => count($top) === 1 ? (string) $top[0] : null,
+            'preliminary' => $preliminary, 'descriptive_leader' => $preliminary ? null : $leader,
             'totals' => 'This page only. No automatic promotion.'];
     }
 }

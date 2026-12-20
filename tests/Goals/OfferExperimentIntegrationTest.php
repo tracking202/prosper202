@@ -47,7 +47,7 @@ final class OfferExperimentIntegrationTest extends TestCase
         return $data . '.' . $encode(hash_hmac('sha256', 'offer-assignment-v1.' . $data, self::KEY, true));
     }
 
-    private function setupOffer(): array
+    private function setupOffer(bool $unrestricted = false): array
     {
         foreach (['202_customers', '202_customer_aliases', '202_clicks_tracking', '202_subscriptions', '202_revenue_events',
             '202_revenue_line_items', '202_products',
@@ -84,6 +84,10 @@ final class OfferExperimentIntegrationTest extends TestCase
             ['campaign' => 8, 'priority' => 90, 'kind' => 'upgrade', 'requires' => ['plan:Solo']],
             ['campaign' => 9, 'priority' => 100],
         ]];
+        if ($unrestricted) {
+            unset($policy['pools'][0]['plans']);
+            $policy['offers'][0] = ['campaign' => 8, 'priority' => 90];
+        }
         $api = new LtvController(self::$db, 1);
         $api->saveOfferPools(['revision' => 0, 'policy' => $policy]);
         $client = new MaxxClient('fixture', 'https://maxx.example.test', static function (string $method, string $url): array {
@@ -284,6 +288,74 @@ final class OfferExperimentIntegrationTest extends TestCase
         self::assertSame([], $tests->report($key)['data']['traces']);
         self::assertSame(0, (int) self::$db->query('SELECT COUNT(*) FROM 202_offer_decisions')->fetch_row()[0]);
         self::assertGreaterThan(0, (int) self::$db->query('SELECT COUNT(*) FROM 202_revenue_events')->fetch_row()[0]);
+    }
+
+    public static function revenueComparisons(): array
+    {
+        return [['0.10000', null], ['0.09999', 'sharing'], ['0.10001', 'original']];
+    }
+
+    /** @dataProvider revenueComparisons */
+    public function testRevenueLeaderUsesExactPerAssignmentUnits(string $other, ?string $expected): void
+    {
+        [$tests, $first, $plan] = $this->setupOffer();
+        $key = ['approval' => $tests->preview(['plan' => $plan])['data']['approval']];
+        $tests->publish($key + ['plan' => $plan]);
+        $events = new EventsController(self::$db, 1);
+        $customers = new MysqlCustomerRepository($this->conn);
+        foreach ([101 => 'sharing', 103 => 'sharing', 104 => 'sharing', 105 => 'original', 106 => 'permissions'] as $click => $variant) {
+            $id = $first;
+            if ($click !== 101) {
+                $id = $customers->resolveOrCreateByAlias(1, 'custom', 'tie-' . $click, [], null, time());
+                self::fixture("INSERT INTO 202_subscriptions SET user_id=1, customer_id=$id, external_sub_id='sub-$click',
+                    plan_name='Solo', status='active', mrr=30");
+                $this->click($click, 8, time() - 60);
+                $customers->stampClickCustomer($click, $id);
+            }
+            $shown = $tests->shown($key + ['customer_id' => $id, 'consent' => true, 'rendered' => true,
+                'receipt' => self::signed($click, 'assigned-' . $click, $variant)])['data'];
+            self::assertTrue($shown['recorded']);
+            if ($variant !== 'permissions') {
+                $events->create(['click_id' => $click, 'events' => [['event_id' => 'order-' . $click,
+                    'name' => 'purchase', 'transaction_id' => 'sale-' . $click,
+                    'revenue' => $variant === 'sharing' ? 0.1 : (float) $other]]]);
+            }
+        }
+        self::fixture('UPDATE 202_offer_decisions SET shown_at=shown_at-91*86400');
+        self::fixture('UPDATE 202_goal_outcomes SET reached_at=reached_at-91*86400');
+        self::fixture('UPDATE 202_revenue_events SET occurred_at=occurred_at-91*86400');
+        $report = $tests->report($key)['data'];
+        self::assertFalse($report['preliminary']);
+        self::assertSame(4, array_sum(array_column($report['groups'], 'paid_orders')));
+        self::assertSame($expected, $report['descriptive_leader']);
+    }
+
+    public function testErasureBeforeFirstReceiptDoesNotRestoreAnAssignment(): void
+    {
+        [$tests, $first, $plan] = $this->setupOffer(true);
+        $key = ['approval' => $tests->preview(['plan' => $plan])['data']['approval']];
+        $tests->publish($key + ['plan' => $plan]);
+        $customers = new MysqlCustomerRepository($this->conn);
+        $neighbor = $customers->resolveOrCreateByAlias(1, 'custom', 'neighbor', [], null, time());
+        $this->click(103, 8, time() - 60);
+        $customers->stampClickCustomer(103, $neighbor);
+        $input = $key + ['consent' => true, 'rendered' => true];
+        $delayed = $input + ['customer_id' => $first, 'receipt' => self::signed(101, 'before-erase')];
+        $crm = new \Prosper202\Ltv\MysqlCustomerCrmRepository(
+            $this->conn, $customers, new \Prosper202\Ltv\MysqlCustomerFieldRepository($this->conn)
+        );
+        $crm->erase(1, $first);
+        try {
+            $tests->shown($delayed);
+            self::fail('An erased customer cannot receive another assignment');
+        } catch (\Api\V3\Exception\NotFoundException $e) {
+            self::assertSame('Customer not found', $e->getMessage());
+        }
+        foreach (['202_offer_decisions', '202_offer_exposures'] as $table) {
+            self::assertSame(0, (int) self::$db->query("SELECT COUNT(*) FROM $table WHERE customer_id=$first")->fetch_row()[0]);
+        }
+        $result = $tests->shown($input + ['customer_id' => $neighbor, 'receipt' => self::signed(103, 'still-active')]);
+        self::assertTrue($result['data']['recorded']);
     }
 
     public function testPaidOrderLeaderRequiresOneCurrencyAcrossAllMatureGroups(): void

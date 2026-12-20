@@ -420,6 +420,16 @@ final class MysqlCustomerCrmRepository
 
         $now = time();
         $this->conn->transaction(function () use ($userId, $customerId, $now): void {
+            // Take the same customer lock as delivery before clearing the
+            // decisions, so an in-flight assignment cannot survive erasure.
+            $customer = $this->conn->prepareWrite(
+                'SELECT customer_id FROM 202_customers WHERE user_id = ? AND customer_id = ? FOR UPDATE'
+            );
+            $this->conn->bind($customer, 'ii', [$userId, $customerId]);
+            if ($this->conn->fetchOne($customer) === null) {
+                throw new RecordNotFoundException('Customer not found for this account');
+            }
+
             // The identity graph links clicks by a keyed hash of the same
             // aliases, so it is reached before they go.
             $this->eraseIdentitySignals($userId, $customerId);
