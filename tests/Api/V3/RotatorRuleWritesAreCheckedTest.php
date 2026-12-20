@@ -292,6 +292,15 @@ final class RotatorRuleWritesAreCheckedTest extends TestCase
                 . '$this->bind($stmt, "si", $payload["a"], $payload["b"]);'),
             'createRule drops the plan planRule() returned',
         ];
+        yield 'rebind through a second statement variable' => [
+            $body($check . ' ' . $write . ' $retry = $stmt; if ($fallback) {'
+                . ' $this->bind($retry, "si", $payload["rule_name"], $payload["status"]); } $this->execute($stmt);'),
+            'createRule writes a rule this test cannot follow the values of',
+        ];
+        yield 'read the new id before closing the statement' => [
+            $body($check . ' ' . $write . ' $this->execute($stmt); $id = $stmt->insert_id; $stmt->close();'),
+            '',
+        ];
         yield 'a second bind of the payload' => [
             $body("$check\n$write\n" . '$this->bind($stmt, "s", $payload["rule_name"]);'),
             'createRule writes a rule from $payload["rule_name"], not from the plan planRule() returned',
@@ -526,7 +535,7 @@ final class RotatorRuleWritesAreCheckedTest extends TestCase
         // PHP method calls ignore case. Resolve the spelling once for
         // both the call graph and the later plan and bind checks.
         $names = [];
-        foreach (array_merge(array_keys($methods), ['prepare', 'bind', 'transaction']) as $name) {
+        foreach (array_merge(array_keys($methods), ['prepare', 'bind', 'execute', 'transaction']) as $name) {
             $names[strtolower($name)] = $name;
         }
         foreach ($tokens as $i => $token) {
@@ -1166,13 +1175,25 @@ final class RotatorRuleWritesAreCheckedTest extends TestCase
         $stmt = $tokens[$at - 6][1];
         $values = [];
         for ($i = $at; $i < $end; $i++) {
-            if ($is($i, T_VARIABLE, $stmt) && ($tokens[$i + 1] ?? null) === '=') {
+            if (!$is($i, T_VARIABLE, $stmt)) {
+                continue;
+            }
+            if (($tokens[$i + 1] ?? null) === '=') {
                 break;
             }
-            $bind = $is($i, T_VARIABLE, '$this') && $is($i + 1, T_OBJECT_OPERATOR) && $is($i + 2, T_STRING, 'bind')
-                && ($tokens[$i + 3] ?? null) === '(' && $is($i + 4, T_VARIABLE, $stmt);
-            if ($bind) {
-                $args = self::args($tokens, $i + 3);
+            // An alias could rebind the same statement. Follow only the
+            // known statement operations and refuse an untracked handoff.
+            if ($is($i + 1, T_OBJECT_OPERATOR) && ($is($i + 2, T_STRING, 'insert_id')
+                || $is($i + 2, T_STRING, 'affected_rows') || $is($i + 2, T_STRING, 'close'))) {
+                continue;
+            }
+            $argument = $is($i - 4, T_VARIABLE, '$this') && $is($i - 3, T_OBJECT_OPERATOR)
+                && ($tokens[$i - 1] ?? null) === '(' && in_array($tokens[$i + 1] ?? null, [',', ')'], true);
+            if (!$argument || (!$is($i - 2, T_STRING, 'bind') && !$is($i - 2, T_STRING, 'execute'))) {
+                return null;
+            }
+            if ($is($i - 2, T_STRING, 'bind')) {
+                $args = self::args($tokens, $i - 1);
                 if (count($args) < 3) {
                     return null;
                 }
