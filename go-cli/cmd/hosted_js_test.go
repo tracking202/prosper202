@@ -320,3 +320,50 @@ func TestHostedWriteRunsAfterAReadOnlyCall(t *testing.T) {
 		t.Fatalf("the write after it: exit %d after %d writes, %s", code, writes, stderr.String())
 	}
 }
+
+func TestHostedWebsitePlan(t *testing.T) {
+	t.Setenv("P202_HOSTED_URL", "https://install.example")
+	t.Setenv("P202_HOSTED_API_KEY", "test-write-key-123456")
+	saved := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = saved; resetHostedOutput(); resetAllFlags(rootCmd) })
+	var paths []string
+	http.DefaultTransport = fetchFunc(func(r *http.Request) (*http.Response, error) {
+		if r.Method != "GET" {
+			var data struct {
+				Plan struct {
+					Steps    []any
+					Journeys []any
+				}
+				Approval string
+			}
+			if json.NewDecoder(r.Body).Decode(&data) != nil || len(data.Plan.Steps) != 30 || len(data.Plan.Journeys) != 1 {
+				t.Fatal("missing plan")
+			}
+			if strings.HasSuffix(r.URL.Path, "/apply") && len(data.Approval) != 64 {
+				t.Fatal("approval missing")
+			}
+			paths = append(paths, r.URL.Path)
+		}
+		return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(`{"data":{"passed":true}}`)), Request: r}, nil
+	})
+	for i, action := range []string{"preview", "apply", "apply", "apply"} {
+		resetHostedOutput()
+		resetAllFlags(rootCmd)
+		input := `{"plan":` + websiteFixture()
+		if action == "apply" {
+			input += `,"approval":"` + strings.Repeat("a", 64) + `"`
+		}
+		args := []string{"mcp", "call", "goal_plan_" + action, "--input", input + "}"}
+		if i == 3 {
+			args = append(args, "--read-only")
+		}
+		var stderr bytes.Buffer
+		code := run(args, &stderr)
+		if (code == 0) != (i != 3) {
+			t.Fatalf("%s %d %s", action, code, stderr.String())
+		}
+	}
+	if strings.Join(paths, ",") != "/api/v3/goals/plan/preview,/api/v3/goals/plan/apply,/api/v3/goals/plan/apply" {
+		t.Fatal(paths)
+	}
+}

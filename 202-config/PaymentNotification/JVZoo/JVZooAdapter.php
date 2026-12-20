@@ -360,6 +360,17 @@ final class JVZooAdapter implements ProviderAdapter, NotesHowItReadTheRequest
         );
     }
 
+    public function refusedReading(InboundRequest $request): array
+    {
+        $type = $request->fields['ctransaction'] ?? null;
+        $receipt = $request->fields['ctransreceipt'] ?? null;
+
+        return [
+            'type' => is_string($type) && $type !== '' ? self::shown($type) : null,
+            'receipt' => is_string($receipt) && preg_match(self::RECEIPT, $receipt) === 1 ? $receipt : null,
+        ];
+    }
+
     /**
      * The click this role's field names, or null when it is empty, which the
      * processor answers as no_click (200) in this role's names

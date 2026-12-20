@@ -845,6 +845,9 @@ final class MysqlLookupRepositoriesIntegrationTest extends TestCase
      */
     public function testTheFactoryCachesThroughTheBootstrapHelpers(): void
     {
+        if (!class_exists(\Memcached::class)) {
+            self::markTestSkipped('Needs the memcached extension: getCache() reads only a Memcache or a Memcached.');
+        }
         $root = dirname(__DIR__, 2);
         require_once $root . '/tests/Config/fixtures/lift-function.php';
         define('P202_CLICK_PATH', true);

@@ -765,6 +765,7 @@ func (c *Client) requireFeature(flag, flagName, remedy string) error {
 var readOnlyPost = map[string]bool{
 	"ltv/offer-pools/preview": true,
 	"apps/verify":             true, // a postback's signature
+	"goals/plan/preview":      true,
 	"goals/validate":          true, // a goal definition
 	"goals/evaluate":          true, // definitions against events
 	// What the AI agent limits decide for a call: logged with its decision, no setup changed.

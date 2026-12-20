@@ -23,7 +23,9 @@ use Tests\Support\SourceScan;
  * updated_at in it or what names its tables (CLAUDE.md #20); in a
  * multi-table UPDATE an assignment that names no table is refused, since the
  * scan cannot tell whose column it is. Not seen: a statement split across
- * separate strings.
+ * separate strings. A write of another table the customer's answer reads
+ * (ANSWER_TABLES) is listed with what stamps the customer
+ * (CustomerAnswerWritesStampUpdatedAtIntegrationTest runs them).
  */
 final class CustomerWritesStampUpdatedAtTest extends TestCase
 {
@@ -43,6 +45,62 @@ final class CustomerWritesStampUpdatedAtTest extends TestCase
             . ' lists by name, which 202_customers is not one of'],
         'api/v3/Controller.php' => [3, 'each CRUD controller\'s tableName() (testTheGenericWritersWriteNoCustomerRow)'],
     ];
+
+    /** The other tables GET /ltv/customers/{id} reads (MysqlCustomerCrmRepository::get()). */
+    private const ANSWER_TABLES = [
+        '202_customer_aliases', '202_customer_field_values', '202_subscriptions', '202_revenue_events',
+        '202_revenue_line_items',
+    ];
+
+    /** file => [statements writing an ANSWER_TABLES table by name, what stamps the customer for them] */
+    private const ANSWER_WRITES = [
+        '202-config/Conversion/MysqlConversionRepository.php' => [2, 'a void\'s and a reinstatement\'s line items,'
+            . ' written after adjustRollups() or applyEventToRollups() stamped the customer'],
+        '202-config/Ltv/LtvMaintenance.php' => [1, 'the sweep stamps the customers of the subscriptions it moves'],
+        '202-config/Ltv/MysqlCustomerCrmRepository.php' => [2, 'merge() moves field values to the target and'
+            . ' stamps both customers'],
+        '202-config/Ltv/MysqlCustomerFieldRepository.php' => [3, 'setValue() stamps a value that changed; delete()'
+            . ' stamps every customer holding one before it deletes them'],
+        '202-config/Ltv/MysqlCustomerRepository.php' => [5, 'resolveOrCreateByAlias() claims an alias for the'
+            . ' customer it just inserted; addAlias() stamps a new alias and deleteAlias() its delete; the callers of'
+            . ' insertRevenueEvent() and insertLineItems() stamp through applyEventToRollups() or adjustRollups(),'
+            . ' except run_ltv_backfill.php\'s soft-deleted conversion, a sale and its void that net to nothing'],
+        '202-config/Ltv/MysqlSubscriptionRepository.php' => [3, 'upsert() and recordEvent() end in'
+            . ' refreshCustomerSubscriptionRollups(), which stamps'],
+        '202-config/User/UserDataPurge.php' => [10, 'the account\'s customers are deleted with them'],
+    ];
+
+    /**
+     * A customer's answer reads more tables than 202_customers, so a write of
+     * one is a change to the customer: each statement naming one is listed
+     * per file with what stamps the customer. Not seen: a statement whose
+     * table is built at run time (merge()'s repoints and erase()'s deletes,
+     * both of which stamp).
+     */
+    public function testEveryWriteOfACustomersAnswerIsListedWithItsStamp(): void
+    {
+        $found = [];
+        $pattern = '/\b(?:(?:INSERT|REPLACE)(?:\s+(?:LOW_PRIORITY|DELAYED|HIGH_PRIORITY|IGNORE))*\s+(?:INTO\s+)?'
+            . '|UPDATE(?:\s+(?:LOW_PRIORITY|IGNORE))*\s+|DELETE(?:\s+(?:LOW_PRIORITY|QUICK|IGNORE))*(?:\s+\w+)?\s+FROM\s+)`?(?:'
+            . implode('|', self::ANSWER_TABLES) . ')`?(?![\w\x00])/i';
+        foreach (SourceScan::phpFiles() as $path => $source) {
+            foreach (AssembledStrings::of($source) as ['text' => $text]) {
+                $count = preg_match_all($pattern, self::blankLiterals($text));
+                if ($count === false) {
+                    throw new \RuntimeException('Scanning a string failed: ' . preg_last_error_msg());
+                }
+                if ($count > 0) {
+                    $found[$path] = ($found[$path] ?? 0) + $count;
+                }
+            }
+        }
+        $listed = array_map(static fn (array $entry): int => $entry[0], self::ANSWER_WRITES);
+        ksort($listed);
+        ksort($found);
+
+        self::assertSame($listed, $found, 'A write of a table a customer\'s answer reads, unlisted or gone: make it'
+            . ' stamp the customer\'s updated_at when it changes something, then list it with what does');
+    }
 
     public function testEveryCustomerWriteStampsUpdatedAt(): void
     {

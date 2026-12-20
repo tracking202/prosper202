@@ -35,9 +35,13 @@ final class Receiver
     /** @var list<int> the accounts whose stored secret verified the request, for the log line */
     private array $verifiedFor = [];
 
+    /** @var array{type: ?string, receipt: ?string} what the adapter read of a verified request it refused */
+    private array $refused = ['type' => null, 'receipt' => null];
+
     public function receive(InboundRequest $request): Outcome
     {
         $this->verifiedFor = [];
+        $this->refused = ['type' => null, 'receipt' => null];
         [$outcome, $notification] = $this->decide($request);
         $logFields = [];
         if ($this->provider instanceof NotesHowItReadTheRequest) {
@@ -73,7 +77,7 @@ final class Receiver
                 $outcome->accountId ?? 0,
                 $notification?->clickId,
                 $outcome->conversionId,
-                $notification?->transactionId,
+                $notification?->transactionId ?? $this->refused['receipt'],
                 ($this->provider instanceof ShopifyAdapter ? ShopifyAdapter::logged($request) : [])
                     + $logFields + Redactor::fields($request->fields, $endpoint),
             ));
@@ -126,6 +130,9 @@ final class Receiver
             $this->verifiedFor = $verification->accounts();
             $notification = $this->provider->parse($request);
         } catch (Refusal $refusal) {
+            if ($verification !== null) {
+                $this->refused = $this->provider->refusedReading($request);
+            }
             // A verified request is its account's, so the inbound log can show it there.
             $accounts = $verification?->accounts() ?? [];
             $refused = $refusal->outcome;
@@ -210,7 +217,8 @@ final class Receiver
     /**
      * What the log keeps of a notification: the outcome and the values the
      * adapter read, never a secret or the buyer's details. A request that
-     * did not verify is named by the address it came from. One that more
+     * did not verify is named by the address it came from; one the adapter
+     * refused, by that and the type and receipt it could read. One that more
      * than one account's stored secret verifies names them all: the
      * click's owner among them is the one credited (K4SH), and the
      * operator sees which accounts store the key.
@@ -224,6 +232,12 @@ final class Receiver
         $line .= ': ' . $outcome->kind->value . ' (' . $this->status($outcome) . ')';
         if (count($this->verifiedFor) > 1) {
             $line .= ', verified by the stored secret of accounts ' . implode(', ', $this->verifiedFor);
+        }
+        if ($this->refused['type'] !== null) {
+            $line .= ', ' . $this->refused['type'];
+        }
+        if ($this->refused['receipt'] !== null) {
+            $line .= ', transaction ' . $this->refused['receipt'];
         }
         if ($notification !== null) {
             $parts = [$notification->event . ' (' . $notification->kind->value . ')'];

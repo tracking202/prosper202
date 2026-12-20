@@ -30,6 +30,12 @@ final class LtvSettingsPostedValuesIntegrationTest extends TestCase
     private const FIELD = 96021;
     private const INTEGRATION = 96031;
 
+    /** Another account, whose rows are well-formed ids this account does not own. */
+    private const NEIGHBOUR = 990961;
+    private const NEIGHBOURS_HOOK = 96015;
+    private const NEIGHBOURS_FIELD = 96022;
+    private const NEIGHBOURS_INTEGRATION = 96032;
+
     /** What an id posted by a row's button must never be read as. */
     private const NOT_IDS = ['abc', '0', '-1', '', ' %d', '%d ', '%d.0', '0%d', '+%d', '%dabc', ['%d']];
 
@@ -93,7 +99,7 @@ final class LtvSettingsPostedValuesIntegrationTest extends TestCase
         self::requireScratch();
         $u = self::USER;
         foreach (self::LTV_TABLES as $table) {
-            self::q("DELETE FROM $table WHERE user_id = $u");
+            self::q("DELETE FROM $table WHERE user_id IN ($u, " . self::NEIGHBOUR . ')');
         }
         self::q("UPDATE 202_users_pref SET user_ltv_customer_cparam = 0, lpo_bridge_config = NULL WHERE user_id = $u");
         $t = time();
@@ -111,6 +117,19 @@ final class LtvSettingsPostedValuesIntegrationTest extends TestCase
         self::row('202_ltv_integrations', [
             'integration_id' => self::INTEGRATION, 'user_id' => $u, 'provider' => 'shopify', 'name' => 'Shop',
             'created_at' => $t, 'updated_at' => $t,
+        ]);
+        $n = self::NEIGHBOUR;
+        self::row('202_ltv_webhooks', [
+            'webhook_id' => self::NEIGHBOURS_HOOK, 'user_id' => $n, 'webhook_url' => 'https://hooks.example/n',
+            'webhook_secret' => 'sn', 'subscribed_events' => '', 'status' => 'dead', 'created_at' => $t, 'updated_at' => $t,
+        ]);
+        self::row('202_customer_fields', [
+            'field_id' => self::NEIGHBOURS_FIELD, 'user_id' => $n, 'field_key' => 'tier', 'label' => 'Tier',
+            'field_type' => 'text', 'created_at' => $t, 'updated_at' => $t,
+        ]);
+        self::row('202_ltv_integrations', [
+            'integration_id' => self::NEIGHBOURS_INTEGRATION, 'user_id' => $n, 'provider' => 'shopify',
+            'name' => 'Shop', 'created_at' => $t, 'updated_at' => $t,
         ]);
     }
 
@@ -242,6 +261,41 @@ final class LtvSettingsPostedValuesIntegrationTest extends TestCase
             self::post(['action' => 'delete_integration', 'integration_id' => (string) self::INTEGRATION])
         );
         self::assertSame(0, self::rows('202_ltv_integrations', 'integration_id = ' . self::INTEGRATION));
+    }
+
+    /**
+     * A well-formed id of another account's record is refused as one nobody
+     * can name is, in the page's words, where the repository's showed
+     * ("Field not found", "Webhook not found"), and nothing of theirs changes.
+     */
+    public function testAnotherAccountsRecordIsRefusedInThePagesWords(): void
+    {
+        $refusals = [
+            ['delete_field', 'field_id', self::NEIGHBOURS_FIELD, 'Pick the field to delete from the list.'],
+            ['delete_webhook', 'webhook_id', self::NEIGHBOURS_HOOK, 'Pick the webhook to delete from the list.'],
+            ['revive_webhook', 'webhook_id', self::NEIGHBOURS_HOOK, 'Pick the webhook to revive from the list.'],
+            ['rotate_webhook', 'webhook_id', self::NEIGHBOURS_HOOK,
+                'Pick the webhook whose secret to rotate from the list.'],
+            ['delete_integration', 'integration_id', self::NEIGHBOURS_INTEGRATION,
+                'Pick the integration to delete from the list.'],
+        ];
+        $n = self::NEIGHBOUR;
+        $untouched = fn (): bool => self::rows('202_ltv_webhooks', 'webhook_id = ' . self::NEIGHBOURS_HOOK
+                . " AND status = 'dead' AND webhook_secret = 'sn' AND previous_secret IS NULL", $n) === 1
+            && self::rows('202_customer_fields', 'field_id = ' . self::NEIGHBOURS_FIELD, $n) === 1
+            && self::rows('202_ltv_integrations', 'integration_id = ' . self::NEIGHBOURS_INTEGRATION, $n) === 1
+            && self::rows('202_ltv_webhooks', '1') === 2
+            && self::rows('202_customer_fields', '1') === 1
+            && self::rows('202_ltv_integrations', '1') === 1;
+
+        self::assertTrue($untouched(), 'the records were not as seeded');
+        foreach ($refusals as [$action, $field, $id, $sentence]) {
+            $page = self::post(['action' => $action, $field => (string) $id]);
+            self::assertStringContainsString($sentence, $page, $action);
+            self::assertStringNotContainsString('not found', $page, $action);
+            self::assertStringNotContainsString('not one of this account', $page, $action);
+            self::assertTrue($untouched(), $action . ' changed a record');
+        }
     }
 
     public function testTheDeliveryLogIsShownOnlyForTheWebhookNamed(): void
@@ -430,9 +484,9 @@ final class LtvSettingsPostedValuesIntegrationTest extends TestCase
         return $asSent ? $out : html_entity_decode($out, ENT_QUOTES | ENT_HTML5, 'UTF-8');
     }
 
-    private static function rows(string $table, string $where): int
+    private static function rows(string $table, string $where, int $user = self::USER): int
     {
-        $found = self::$db->query("SELECT COUNT(*) FROM $table WHERE user_id = " . self::USER . " AND ($where)");
+        $found = self::$db->query("SELECT COUNT(*) FROM $table WHERE user_id = " . $user . " AND ($where)");
         self::assertInstanceOf(\mysqli_result::class, $found, (string) self::$db->error);
 
         return (int) $found->fetch_row()[0];
@@ -451,7 +505,7 @@ final class LtvSettingsPostedValuesIntegrationTest extends TestCase
         self::revokeLtvRole(self::USER, self::USER);
         $u = self::USER;
         foreach ([...self::LTV_TABLES, '202_users_pref', '202_users'] as $table) {
-            self::q("DELETE FROM $table WHERE user_id = $u");
+            self::q("DELETE FROM $table WHERE user_id IN ($u, " . self::NEIGHBOUR . ')');
         }
     }
 }

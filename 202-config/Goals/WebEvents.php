@@ -9,6 +9,7 @@ use Prosper202\Database\Connection;
 use Prosper202\Identity\IdentityGraph;
 use Prosper202\Identity\IdentityKeys;
 use Prosper202\Identity\IdentitySignal;
+use Prosper202\Identity\RequestSignals;
 use Prosper202\Identity\SignalType;
 
 /**
@@ -43,6 +44,7 @@ final class WebEvents
     public const MAX_TX_IN_ID = 124;
 
     private const EVENT_ID = '/^[\x21-\x3F\x41-\x7E][\x21-\x7E]{0,127}$/D';
+    public const MAX_BROWSER_BODY = 16384;
     private const AMOUNT = '/^-?(?:0|[1-9]\d{0,11})(?:\.\d{1,5})?$/D';
     private const LPID = '/^[0-9a-f]{32}$/D';
     /** How far back a page's visitor id names a click: the pixel IP fallback's window. */
@@ -124,7 +126,7 @@ final class WebEvents
 
         $revenue = null;
         if (array_key_exists('amount', $get) && $get['amount'] !== '') {
-            $revenue = self::number($get['amount']);
+            $revenue = self::parseRevenue($get['amount']);
             if ($revenue === null) {
                 $errors['amount'] = 'must be a decimal number with at most 5 decimal places';
             }
@@ -193,8 +195,8 @@ final class WebEvents
         return '@txh:' . hash('sha256', $tx);
     }
 
-    /** A decimal amount from a query string as a JSON-like number, or null. */
-    private static function number(mixed $raw): int|float|null
+    /** Parse a decimal revenue field from a web event or query string. */
+    public static function parseRevenue(mixed $raw): int|float|null
     {
         if (!is_string($raw) || preg_match(self::AMOUNT, $raw) !== 1) {
             return null;
@@ -410,6 +412,31 @@ final class WebEvents
             $row = $this->conn->fetchOne($stmt);
         }
 
-        return $row === null ? null : ['user_id' => $userId, 'click_id' => (int) $row['click_id'], 'campaign_id' => (int) $row['aff_campaign_id']];
+        if ($row === null) {
+            return null;
+        }
+        // A page loaded before capture was disabled can still send a beacon.
+        // Check the selected click on the writer. Filtering before LIMIT would
+        // silently reassign an advanced-page event to a different campaign.
+        $matched = (int) $row['aff_campaign_id'];
+        if (!$this->allowsVisitorCapture($userId, $matched)) {
+            return null;
+        }
+
+        return ['user_id' => $userId, 'click_id' => (int) $row['click_id'], 'campaign_id' => $matched];
+    }
+
+    /** Check the current campaign, retaining a shared lock during browser ingestion. */
+    public function allowsVisitorCapture(int $userId, int $campaign, bool $lock = false): bool
+    {
+        if ($campaign === 0) {
+            return true; // No campaign setting for a bare URL.
+        }
+        $setting = $this->conn->prepareWrite(
+            'SELECT identity_signals FROM 202_aff_campaigns WHERE user_id = ? AND aff_campaign_id = ?'
+            . ($lock ? ' LOCK IN SHARE MODE' : '')
+        );
+        $this->conn->bind($setting, 'ii', [$userId, $campaign]);
+        return RequestSignals::campaignAllows($this->conn->fetchOne($setting)['identity_signals'] ?? '0');
     }
 }

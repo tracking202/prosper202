@@ -229,6 +229,19 @@ final class PayKickstartAdapter implements ProviderAdapter, FingerprintsNotifica
         );
     }
 
+    public function refusedReading(InboundRequest $request): array
+    {
+        $event = $request->fields['event'] ?? null;
+        $event = is_string($event) ? trim($event) : '';
+        $receipt = $request->fields['transaction_id'] ?? null;
+        $receipt = is_string($receipt) ? trim($receipt) : '';
+
+        return [
+            'type' => $event !== '' ? self::shown($event) : null,
+            'receipt' => preg_match(self::TRANSACTION_ID, $receipt) === 1 ? $receipt : null,
+        ];
+    }
+
     /**
      * What one refund is: the sale it names and when it happened. The IPN
      * documents no field that changes from one delivery to the next (no

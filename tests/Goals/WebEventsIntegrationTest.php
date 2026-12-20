@@ -573,6 +573,14 @@ final class WebEventsIntegrationTest extends TestCase
         self::assertSame(['user_id' => 1, 'click_id' => 101, 'campaign_id' => 7], $events->clickForVisitor('555', $lpid, $now),
             'the newest click of the simple page\'s own campaign');
         self::assertSame(102, $events->clickForVisitor('666', $lpid, $now)['click_id'] ?? null, 'an advanced page: any campaign of the account');
+        // A previously loaded page can still post its visitor ID after capture is disabled.
+        self::fixture('UPDATE 202_aff_campaigns SET identity_signals=0 WHERE aff_campaign_id=8');
+        self::assertNull($events->clickForVisitor('666', $lpid, $now), 'never fall back to an older campaign');
+        self::assertSame(101, $events->clickForVisitor('555', $lpid, $now)['click_id'] ?? null);
+        self::fixture('UPDATE 202_aff_campaigns SET identity_signals=0 WHERE aff_campaign_id=7');
+        self::assertNull($events->clickForVisitor('555', $lpid, $now));
+        self::fixture('UPDATE 202_aff_campaigns SET identity_signals=1 WHERE aff_campaign_id=7');
+        self::assertSame(101, $events->clickForVisitor('555', $lpid, $now)['click_id'] ?? null);
         self::assertNull($events->clickForVisitor('555', $other, $now), 'an id never seen on a click');
         self::assertNull($events->clickForVisitor('555', 'not-hex', $now));
         self::assertNull($events->clickForVisitor('999', $lpid, $now), 'a page that does not exist');

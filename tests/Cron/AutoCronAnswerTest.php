@@ -36,6 +36,16 @@ final class AutoCronAnswerTest extends TestCase
         self::assertSame(AutoCronAnswer::REFUSED_ADDRESS, AutoCronAnswer::refusal($asInt));
     }
 
+    public function testASwitchOffWithoutTheTokenSaysWhatToDo(): void
+    {
+        $answer = '{"status":"fail","data":{"code":"403","message":"Deregister Token Required"}}';
+        $said = AutoCronAnswer::refusal(json_decode($answer, true));
+        self::assertSame(AutoCronAnswer::TOKEN_REFUSED, $said);
+        self::assertStringContainsString('the setting is unchanged', (string) $said);
+        self::assertStringContainsString('202-cronjobs/autocron-proof.php', (string) $said);
+        self::assertSame(AutoCronAnswer::TOKEN_REFUSED, AutoCronAnswer::refusal(['status' => 'fail', 'data' => ['code' => 403]]));
+    }
+
     public function testAnotherRefusalIsSaidAsTurnedAway(): void
     {
         $answers = [
@@ -64,8 +74,18 @@ final class AutoCronAnswerTest extends TestCase
         $start = strpos($page, "if (isset(\$_POST['autocron'])) {");
         self::assertIsInt($start);
         $handler = substr($page, $start, (int) strpos($page, "if (isset(\$_POST['maxmind']))") - $start);
-        self::assertSame(1, preg_match_all('/\\\\Prosper202\\\\Cron\\\\AutoCronAnswer::refusal\(\$cron\)/', $handler));
+        self::assertSame(1, preg_match_all('/\\\\Prosper202\\\\Cron\\\\AutoCronAnswer::refusal\(\$autoCronCall->answer\)/', $handler));
+        self::assertSame(1, preg_match_all("/catch \\(\\\\Prosper202\\\\Cron\\\\AutoCronKeyUnreadable \\\$e\\) \\{\\s*p202_account_flash\\('bad', \\\$e->getMessage\\(\\)\\);\\s*p202_account_redirect\\(/", $handler), 'a damaged or unreadable token is said, and nothing changes');
+        self::assertSame(1, preg_match_all("/p202_account_flash\\('bad', \\\$autoCronCall->warning\\)/", $handler), 'a token not kept is said');
         self::assertSame(1, preg_match_all("/p202_account_flash\('bad', \\\$refusal\)/", $handler));
         self::assertStringNotContainsString('could not be reached', $handler);
+
+        $accepted = strpos($handler, 'if ($refusal === null) {');
+        $refused = strpos($handler, "p202_account_flash('bad', \$refusal)");
+        self::assertIsInt($accepted, 'the setting is written only when the service accepted the change');
+        self::assertIsInt($refused);
+        self::assertSame(1, substr_count($handler, "\$mysql['auto_cron'] ="));
+        $write = (int) strpos($handler, "\$mysql['auto_cron'] =");
+        self::assertTrue($accepted < $write && $write < $refused, 'a refused change (a 403 included) leaves the setting as it was');
     }
 }

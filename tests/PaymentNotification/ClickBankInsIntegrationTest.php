@@ -209,6 +209,21 @@ final class ClickBankInsIntegrationTest extends TestCase
         self::assertSame($status, Response::status($outcome->kind));
     }
 
+    /** A refusal inside parse() logs the type and receipt it read, as the Processor's answers do. */
+    public function testARefusalLogsTheTypeAndReceiptItCouldRead(): void
+    {
+        self::q('DELETE FROM 202_inbound_log WHERE user_id = ' . self::FIRST);
+        $refused = $this->post(['receipt' => 'REFUSED1', 'trackingCodes' => ['not-a-click']], self::FIRST_KEY);
+        self::assertOutcome(OutcomeKind::MALFORMED, 400, $refused);
+
+        self::assertStringContainsString('ClickBank notification from 203.0.113.9: malformed (400), SALE, transaction'
+            . ' REFUSED1: The first tracking code is "not-a-click"', (string) file_get_contents($this->log));
+        $logged = self::requireScratch()->query('SELECT outcome, transaction_id FROM 202_inbound_log WHERE user_id = '
+            . self::FIRST . ' ORDER BY inbound_id');
+        self::assertInstanceOf(\mysqli_result::class, $logged);
+        self::assertSame([['malformed', 'REFUSED1']], $logged->fetch_all(MYSQLI_NUM));
+    }
+
     public function testEachAccountsSaleIsRecordedWithItsOwnKey(): void
     {
         $first = $this->post([], self::FIRST_KEY);

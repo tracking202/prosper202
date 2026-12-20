@@ -124,14 +124,15 @@ eq "$(dataengine)" "[true,$BAD,0,null]" "GET /system/dataengine names the click 
 eq "$(grep -c "p202 re-click backfill: click $BAD " "$OUT/cron.err")" 1 "the error log names it"
 
 say "an hour of runs later it is stepped over, and the walk finishes"
-Q "UPDATE 202_reclick_backfill SET failed_runs = 9, failing_since = UNIX_TIMESTAMP() - 3700"
+RUNS=10 # ReClickBackfill::STEP_OVER_RUNS
+Q "UPDATE 202_reclick_backfill SET failed_runs = $((RUNS - 1)), failing_since = UNIX_TIMESTAMP() - 3700"
 cron
 eq "$?" 0 "the cron job exits 0"
 eq "$(walk | cut -d/ -f2 | sed 's/^[0-9]*$/done/')" "done" "the walk is finished"
 eq "$(walk | cut -d/ -f3-)" "2/-/0/1/$BAD" "the third is brought over, the second counted as stepped over"
 eq "$(recorded $BAD)/$(recorded $LAST)" "0/1" "the stepped-over click keeps no record: it counts at each visit"
 eq "$(dataengine)" "[false,null,1,$BAD]" "GET /system/dataengine says it finished, stepping over that click"
-eq "$(grep -c "p202 re-click backfill: click $BAD .*stepped over after failing with its own error in 10 runs" "$OUT/cron.err")" 1 "the error log says so"
+eq "$(grep -c "p202 re-click backfill: click $BAD .*stepped over after failing with its own error in $RUNS runs" "$OUT/cron.err")" 1 "the error log says so"
 
 printf '\n\033[1m%d passed, %d failed\033[0m\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

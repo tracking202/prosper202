@@ -362,8 +362,14 @@ try {
         exit;
     }
 
+    // Built by the first route that uses it: building it reads the install's
+    // id from the database, which a route that keeps no API state need not.
+    $stateStoreBuilt = null;
+    $stateStore = static function () use ($db, &$stateStoreBuilt): ServerStateStore {
+        return $stateStoreBuilt ??= ServerStateStore::forInstall($db);
+    };
+
     // Lightweight fixed-window rate limits for high-impact operations.
-    $stateStore = ServerStateStore::forInstall($db);
     $bucketKey = 'user:' . $userId;
     $limit = null;
     $windowSeconds = 60;
@@ -379,7 +385,7 @@ try {
         $bucketKey .= ':google-ads';
     }
     if ($limit !== null) {
-        $rate = $stateStore->consumeRateLimit($bucketKey, $limit, $windowSeconds);
+        $rate = $stateStore()->consumeRateLimit($bucketKey, $limit, $windowSeconds);
         if (!$rate['allowed']) {
             $retryAfter = max(1, (int)$rate['reset_at'] - time());
             header('Retry-After: ' . $retryAfter);
@@ -599,7 +605,7 @@ try {
                 $queryParams,
                 $payload,
                 // A session is counted by its user: a key's ref is a hex digest, so the two never share a count.
-                new \Api\V3\Support\LandingPageCheckLimit($stateStore, $signedInBySession ? 'session:' . $auth->userId() : $auth->apiKeyRef())
+                new \Api\V3\Support\LandingPageCheckLimit($stateStore(), $signedInBySession ? 'session:' . $auth->userId() : $auth->apiKeyRef())
             ));
             // The postback token rides in the URLs only for a key that may write conversions.
             $r->get('/conversions/postback-code', fn() => $crud($code)->postbackCode($queryParams, null, $auth->hasScope('conversions:write')));
@@ -1738,6 +1744,16 @@ try {
         // ($campaignFigures), as the reports mask theirs.
         $goalFigures = \Api\V3\Support\CampaignFigures::GOAL;
         $outcomeFigures = \Api\V3\Support\CampaignFigures::GOAL_OUTCOME;
+        $router->group('/goals/plan', function (Router $r) use ($crud, $payload) {
+            $cls = \Api\V3\Controllers\TrackingPlanController::class;
+            $r->post('/preview', fn() => $crud($cls)->run($payload, false));
+            $r->post('/apply', fn() => $crud($cls)->run($payload, true));
+        }, [static function () use ($auth, $db): void {
+            $auth->requirePermission($db, 'access_to_setup_section');
+            $auth->requirePermission($db, 'access_to_campaign_data');
+            $auth->requireScope('goals:read');
+        }]);
+
         $router->group('/goals', function (Router $r) use ($crud, $idempotent, $queryParams, $payload, $campaignFigures, $goalFigures, $outcomeFigures, $appGoalWrite) {
             $cls = \Api\V3\Controllers\GoalsController::class;
 
@@ -2352,7 +2368,7 @@ try {
         $r->delete('/{id}/click-filter/entries/{entryId}', $stageable);
     });
 
-    $stagedChanges = fn() => new \Api\V3\Controllers\StagedChangesController($stateStore, $auth);
+    $stagedChanges = fn() => new \Api\V3\Controllers\StagedChangesController($stateStore(), $auth);
 
     // The account's AI agent limits (AgentGuardGate): every write a key it
     // holds sends is checked below, before it runs, and so is the apply of a
@@ -2522,7 +2538,7 @@ try {
             // After the staged override, as /apps/verify is.
             $scopeAction = 'read';
         }
-        if ($method === 'POST' && ($path === '/goals/validate' || $path === '/goals/evaluate')) {
+        if ($method === 'POST' && ($path === '/goals/validate' || $path === '/goals/evaluate' || $path === '/goals/plan/preview')) {
             // Validating a definition and evaluating definitions against
             // events compute over the body and store nothing: reads that
             // arrive as POST because the definitions are their input. After
