@@ -116,6 +116,9 @@ final class AdGroupThemes
         }
         usort($rows, static fn (array $x, array $y): int => [$y['spend'], $x['ad_group_ref']] <=> [$x['spend'], $y['ad_group_ref']]);
         $shown = array_slice($rows, 0, self::LIMIT);
+        foreach ($shown as $index => $row) {
+            $shown[$index]['spend'] = self::ledgerAmount($row['spend']);
+        }
         $notes = self::notes($rows, $groups, $b, $other, $currency);
         if ($missing !== []) {
             $notes[] = self::INCOMPLETE;
@@ -131,7 +134,7 @@ final class AdGroupThemes
             'breakeven' => $breakeven,
             'ad_groups' => $shown,
             'more' => count($rows) - count($shown),
-            'totals' => $this->totals($groups, $account, $missing === []),
+            'totals' => $this->totals($groups, $account, $ads !== [] && $missing === []),
             'other_currency_rows' => $other,
             'notes' => $notes,
         ];
@@ -397,7 +400,7 @@ final class AdGroupThemes
             'campaign_ref' => $g['campaign_ref'],
             'ad_group_ref' => $g['ad_group_ref'],
             'ads' => $g['ads'],
-            'spend' => self::money($spend),
+            'spend' => $spend,
             'impressions' => $g['impressions'],
             'platform_clicks' => $g['platform_clicks'],
             'clicks' => $g['clicks'],
@@ -446,7 +449,7 @@ final class AdGroupThemes
         $clicks = array_sum(array_column($groups, 'clicks'));
 
         return [
-            'spend' => self::money($account['spend']),
+            'spend' => self::ledgerAmount($account['spend']),
             'platform_clicks' => $platformClicks,
             'clicks' => $clicks,
             'clicks_seen_pct' => $platformClicks > 0 ? round($clicks * 100 / $platformClicks, 1) : null,
@@ -492,6 +495,14 @@ final class AdGroupThemes
         $notes[] = 'OpenAI does not say which hint an ad matched, so results are by ad group: keep one theme of hints, or one hint, to an ad group.';
 
         return $notes;
+    }
+
+    /** Keep the ledger's six decimals when needed and at least two for whole amounts. */
+    private static function ledgerAmount(float $amount): string
+    {
+        $text = number_format($amount, 6, '.', '');
+
+        return substr($text, 0, -4) . rtrim(substr($text, -4), '0');
     }
 
     private static function money(float $v): string

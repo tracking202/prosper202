@@ -1781,6 +1781,53 @@ final class OpenAiStrategyIntegrationTest extends TestCase
         }
     }
 
+    public function testGoalGapNeedsObservedAdsInTheWindow(): void
+    {
+        $store = $this->store();
+        $id = $this->destination($store, null);
+        $now = (int) strtotime('2026-12-19 12:00 UTC');
+        $hour = $now - 86400;
+        self::fixture("INSERT INTO 202_destination_deliveries SET user_id=1, destination_id=$id, conv_id=8000,
+            kind='conversion', status='sent', summary=JSON_OBJECT('event', 'order_created'),
+            next_attempt_at=$hour, sent_at=$hour, created_at=$hour");
+        self::fixture("INSERT INTO 202_ad_platform_conversions SET user_id=1, platform='openai_ads', account_ref='acct_1',
+            ad_ref='ad_a', day='2026-12-19', timezone='UTC', conversions=1, updated_at=$now");
+        $strategy = new StrategyRead(new Connection(self::$db), $store, $this->queue($store));
+        $read = static fn (): array => $strategy->read(1, $id, ['goal_counts'], null, null, 1, $now)['goal_counts'];
+        $absent = $read();
+        self::assertNull($absent['openai_goal_conversions']);
+        self::assertSame(1, $absent['goal_sent']);
+        self::assertStringContainsString('incomplete', implode(' ', $absent['notes']));
+        self::assertStringNotContainsString('reports fewer', implode(' ', $absent['notes']));
+        self::fixture("INSERT INTO 202_spend_ledger SET user_id=1, platform='openai_ads', account_ref='acct_1',
+            campaign_ref='cmpn_a', ad_group_ref='adgrp_a', ad_ref='ad_a', hour_start=$hour,
+            spend=0, impressions=3, platform_clicks=1, currency='USD', created_at=1, updated_at=1");
+        self::fixture("INSERT INTO 202_ad_platform_conversions SET user_id=1, platform='openai_ads', account_ref='acct_1',
+            ad_ref='ad_a', day='2026-12-18', timezone='UTC', conversions=0, updated_at=$now");
+        $observed = $read();
+        self::assertSame(0, $observed['openai_goal_conversions']);
+        self::assertStringContainsString('reports fewer', implode(' ', $observed['notes']));
+    }
+
+    public function testSpendOrderAndTotalsRetainLedgerPrecision(): void
+    {
+        $store = $this->store();
+        $id = $this->destination($store, null);
+        $now = (int) strtotime('2026-12-19 12:00 UTC');
+        $hour = $now - 86400;
+        foreach (['a' => '0.004', 'z' => '0.004001', 'c' => '1.006', 'd' => '0.00'] as $ad => $amount) {
+            self::fixture("INSERT INTO 202_spend_ledger SET user_id=1, platform='openai_ads', account_ref='acct_1',
+                campaign_ref='cmpn_a', ad_group_ref='adgrp_$ad', ad_ref='ad_$ad', hour_start=$hour,
+                spend=$amount, impressions=90, platform_clicks=3, currency='USD', created_at=1, updated_at=1");
+            self::fixture("INSERT INTO 202_ad_platform_conversions SET user_id=1, platform='openai_ads', account_ref='acct_1',
+                ad_ref='ad_$ad', day='2026-12-18', timezone='UTC', conversions=1, updated_at=$now");
+        }
+        $strategy = new StrategyRead(new Connection(self::$db), $store, $this->queue($store));
+        $groups = $strategy->read(1, $id, ['ad_groups'], '5', null, 1, $now)['ad_groups'];
+        self::assertSame(['1.006', '0.004001', '0.004', '0.00'], array_column($groups['ad_groups'], 'spend'));
+        self::assertSame('1.014001', $groups['totals']['spend']);
+    }
+
     public function testDelayedGoalIsCountedAtSendWithoutAFalseDeliveryGap(): void
     {
         $store = $this->store();
@@ -1792,6 +1839,10 @@ final class OpenAiStrategyIntegrationTest extends TestCase
         $day = gmdate('Y-m-d', $sent);
         self::fixture("INSERT INTO 202_ad_platform_conversions SET user_id=1, platform='openai_ads', account_ref='acct_1',
             ad_ref='ad_a', day='$day', timezone='UTC', conversions=0, updated_at=$sent");
+        $hour = intdiv($sent, 3600) * 3600;
+        self::fixture("INSERT INTO 202_spend_ledger SET user_id=1, platform='openai_ads', account_ref='acct_1',
+            campaign_ref='cmpn_a', ad_group_ref='adgrp_a', ad_ref='ad_a', hour_start=$hour,
+            spend=1, impressions=3, platform_clicks=1, currency='USD', created_at=1, updated_at=1");
         $strategy = new StrategyRead(new Connection(self::$db), $store, $queue);
         $read = $strategy->read(1, $dest, ['goal_counts'], null, null, 1, $sent + 86400)['goal_counts'];
         self::assertSame([1, 0], [$read['goal_sent'], $read['openai_goal_conversions']]);
