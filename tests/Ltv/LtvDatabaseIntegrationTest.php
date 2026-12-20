@@ -3773,6 +3773,36 @@ CHILD;
         self::assertSame(3, (int) $this->scalar("SELECT COUNT(*) FROM 202_revenue_events WHERE customer_id=$id"));
     }
 
+    public function testReconciliationFirstPaymentIsSharedByResolvedCustomer(): void
+    {
+        $api = new \Api\V3\Controllers\LtvController(self::$db, 1);
+        $repo = new MysqlCustomerRepository(self::$conn);
+        $id = $repo->resolveOrCreateByAlias(1, 'custom', 'shared', [], null, time());
+        $other = $repo->resolveOrCreateByAlias(1, 'custom', 'neighbor', [], null, time());
+        $payment = static fn(string $tx, int $time): array => ['event_type' => 'purchase',
+            'transaction_id' => $tx, 'amount' => 15, 'currency' => 'USD', 'occurred_at' => $time];
+        $api->recordRevenue(['customer_id' => $other, 'idempotency_key' => 'prior'] + $payment('prior', 1700000000));
+        $body = ['export' => ['version' => 1, 'profiles' => [
+            ['customer_id' => $id, 'events' => [$payment('later', 1700000200)]],
+            ['customer_ref' => 'shared', 'events' => [$payment('first', 1700000100)]],
+            ['customer_id' => $id, 'events' => []],
+            ['customer_id' => $other, 'events' => [$payment('neighbor-sale', 1700000300)]],
+            ['customer_ref' => 'unknown', 'events' => [$payment('held', 1600000000)]],
+        ]]];
+        $check = static function (array $result): void {
+            self::assertSame([1700000100, 1700000100, 1700000100, 1700000000],
+                array_column($result['profiles'], 'first_payment_at'));
+            self::assertSame('hold', $result['profiles'][4]['status']);
+        };
+        $preview = $api->previewReconciliation($body)['data'];
+        $check($preview);
+        $batch = ['batch_id' => $preview['batch_id']];
+        $check($api->applyReconciliation($batch + $body + ['limit' => 1])['data']);
+        $check($api->applyReconciliation($batch)['data']);
+        $check($api->reconciliationReceipt($preview['batch_id'])['data']);
+        $check($api->previewReconciliation($body)['data']);
+    }
+
     public function testReconciliationUnrelatedImportPreservesAnExistingSubscriptionReplay(): void
     {
         $repo = new MysqlCustomerRepository(self::$conn);

@@ -3,8 +3,8 @@ package cmd
 import (
 	"bytes"
 	"encoding/json"
-	"os"
 	"p202/internal/api"
+	"p202/internal/output"
 	"regexp"
 	"strconv"
 
@@ -106,10 +106,10 @@ func reconcileRun(cmd *cobra.Command, _ []string) error {
 }
 
 // Revenue responses carry BIGINT event IDs and continuation cursors.
-// Keep integer tokens intact in both CLI JSON and the compact MCP result.
+// Keep integer tokens intact in every format, including compact MCP results.
 // Each endpoint returns a single object under data, including for NDJSON.
 func renderRevenue(data []byte) error {
-	if quietOutput || (!jsonOutput && !ndjsonOutput) || len(bytes.TrimSpace(data)) == 0 {
+	if len(bytes.TrimSpace(data)) == 0 {
 		return render(data)
 	}
 	var doc map[string]any
@@ -118,16 +118,10 @@ func renderRevenue(data []byte) error {
 	if !json.Valid(data) || decoder.Decode(&doc) != nil || doc["data"] == nil {
 		return (&CLIError{Category: "server", ExitCode: ExitServer, Message: "invalid revenue response"}).WithHint("Check the server with `p202 system health` before retrying.")
 	}
-	enc := json.NewEncoder(os.Stdout)
-	if ndjsonOutput {
-		return enc.Encode(doc["data"])
+	if err := output.RenderExactObject(doc, renderOpts()); err != nil {
+		return (&CLIError{Category: "server", ExitCode: ExitServer, Message: "could not display the revenue response: " + err.Error(), Cause: err}).WithHint("Check the saved receipt before repeating a write. Verify the server response and output destination.")
 	}
-	if compactJSON {
-		enc.SetEscapeHTML(false)
-	} else {
-		enc.SetIndent("", "  ")
-	}
-	return enc.Encode(doc)
+	return nil
 }
 
 func init() {

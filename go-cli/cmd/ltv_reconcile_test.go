@@ -45,17 +45,20 @@ func TestLtvReconciliationFromCLIAndMCP(t *testing.T) {
 }
 
 func TestLtvLedgerFollowsExactBigintCursor(t *testing.T) {
-	for _, mode := range []string{"--json", "--ndjson", "mcp"} {
+	for _, mode := range []string{"--json", "--ndjson", "mcp", "table", "--csv"} {
 		t.Run(mode, func(t *testing.T) {
 			after := "9007199254740992"
-			for _, id := range []string{"9007199254740993", "9007199254740994"} {
+			for _, id := range []string{"9007199254740993", "9007199254740994", "9007199254740995", "9007199254740996"} {
 				next := id
-				if id == "9007199254740994" {
+				if id == "9007199254740996" {
 					next = "null"
 				}
 				page := `{"data":{"customer_id":7,"events":[{"event_id":` + id + `}],"next_after":` + next + `}}`
 				srv := newLtvServer(t, func(ltvRequest) (int, string) { return 200, page })
 				args := []string{"ltv", "ledger", "7", "--after", after, "--limit", "1", mode}
+				if mode == "table" {
+					args = args[:len(args)-1]
+				}
 				if mode == "mcp" {
 					args = []string{"mcp", "call", "ltv_ledger", "--input", `{"customer_id":"7","after":` + after + `,"limit":1}`}
 				}
@@ -65,6 +68,20 @@ func TestLtvLedgerFollowsExactBigintCursor(t *testing.T) {
 				}
 				if got := srv.only(t).RawQuery; got != "after="+after+"&limit=1" {
 					t.Fatal(got)
+				}
+				if mode == "table" || mode == "--csv" {
+					if !strings.Contains(out, id) {
+						t.Fatalf("missing event %s: %s", id, out)
+					}
+					_, cursor, ok := strings.Cut(out, "next_after:")
+					if mode == "--csv" {
+						_, cursor, ok = strings.Cut(out, "next_after,")
+					}
+					if !ok || next != "null" && strings.TrimSpace(cursor) != next {
+						t.Fatalf("lost cursor %s: %s", next, out)
+					}
+					after = strings.TrimSpace(cursor)
+					continue
 				}
 				var doc map[string]json.RawMessage
 				if err := json.Unmarshal([]byte(out), &doc); err != nil {

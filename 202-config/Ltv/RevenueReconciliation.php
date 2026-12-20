@@ -344,6 +344,21 @@ final class RevenueReconciliation
             }
             $rows[] = $event + $result;
         }
+        // Different billing profiles can resolve to the same customer.
+        // Share the earliest recorded or proposed payment before approval,
+        // including with matched profiles that have no events of their own.
+        $firstPayments = [];
+        foreach ($profiles as $profile) {
+            if (isset($profile['first_payment_at'])) {
+                $customer = $profile['customer_id'];
+                $firstPayments[$customer] = min($firstPayments[$customer] ?? PHP_INT_MAX, $profile['first_payment_at']);
+            }
+        }
+        foreach ($profiles as $i => $profile) {
+            if (isset($profile['customer_id'], $firstPayments[$profile['customer_id']])) {
+                $profiles[$i]['first_payment_at'] = $firstPayments[$profile['customer_id']];
+            }
+        }
         $batch = self::digest([$this->user, $export, $profiles, $rows]);
         return ['batch_id' => $batch, 'outstanding' => count($planned), 'profiles' => $profiles, 'rows' => $rows];
     }
