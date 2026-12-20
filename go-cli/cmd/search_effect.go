@@ -524,6 +524,44 @@ func positionWords(words []string) []string {
 	return out
 }
 
+var recordID = regexp.MustCompile("^[1-9][0-9]*$")
+
+// A trailing numeric ID names a record. A leading number is a quantity.
+func withoutRecordID(subject []string) []string {
+	if n := len(subject); n > 1 && recordID.MatchString(subject[n-1]) {
+		prev := subject[n-2]
+		if !ordinalWords[prev] && !relativePositions[prev] && !quantityWords[prev] && !backPointers[prev] && !intentFillers[prev] && !quantityDigits.MatchString(prev) {
+			return subject[:n-1]
+		}
+	}
+	return subject
+}
+
+func (a searchAsk) deletion() bool {
+	return a.intent == intentChange && (a.verb == "delete" || a.verb == "remove" || a.verb == "erase")
+}
+
+// For a standalone request, distinguish a known plural resource from a
+// longer task description that needs ranking ("undo an upload", etc.).
+func namedDeletion(clause string, ask searchAsk) (string, bool) {
+	if path := singleActionTarget("", clause, ask); path != "" {
+		return path, true
+	}
+	words := searchWords(clause)
+	for len(words) > 0 {
+		w := words[0]
+		if w != ask.verb && !intentFillers[w] && !intentAsking[w] && !quantityWords[w] && !quantityDigits.MatchString(w) {
+			break
+		}
+		words = words[1:]
+	}
+	if n := len(words); n > 0 {
+		words[n-1] = stemWord(words[n-1])
+		return "", singleActionTarget("", strings.Join(words, " "), ask) != ""
+	}
+	return "", false
+}
+
 // A deletion or a staged decision takes one ID. Keep noun number until the
 // request explicitly selects one member of a group ("one of the users").
 func singleActionTarget(resource, clause string, ask searchAsk) string {
@@ -534,6 +572,7 @@ func singleActionTarget(resource, clause string, ask searchAsk) string {
 		}
 		subject = append(subject, word)
 	}
+	subject = withoutRecordID(subject)
 	if len(subject) == 0 {
 		return ""
 	}
@@ -687,7 +726,7 @@ func scopedFollowUp(resource, clause string, ask searchAsk) (path string, scoped
 	// ("one of the users") can turn a named collection into one item.
 	singular, plural, member := false, false, false
 	var subject []string
-	for _, word := range positionWords(searchWords(clause)) {
+	for _, word := range positionWords(withoutRecordID(searchWords(clause))) {
 		switch {
 		case word == ask.verb || intentAsking[word]:
 		case word == "one" || word == "single" || word == "it" || ordinalWords[word] || ordinalDigits.MatchString(word) || relativePositions[stemWord(word)]:
@@ -784,11 +823,16 @@ func addSearchSteps(summed, bm25f *rankCorpus, a *searchAnswer, limit int) {
 		limit = stepResults
 	}
 	intent, group, resource := a.Intent, "", ""
+	hasNamedDeletion := false
 	for _, p := range parts {
 		ask := askOf(p, intent)
 		clause := p
 		if ask.intent == intentChange {
 			clause = actionClause(p)
+			if ask.deletion() {
+				_, known := namedDeletion(clause, ask)
+				hasNamedDeletion = hasNamedDeletion || known
+			}
 		}
 		if pointsBack(clause) {
 			ask.group = group
@@ -812,7 +856,9 @@ func addSearchSteps(summed, bm25f *rankCorpus, a *searchAnswer, limit int) {
 				break
 			}
 		}
-		scoped = scoped && len(a.Steps) > 0
+		// A named deletion has its own target even in the first clause.
+		// Generic ranking must never substitute a different record type.
+		scoped = scoped && (len(a.Steps) > 0 || ask.deletion())
 		if scoped {
 			part = directStep(bm25f, target, []string{resource, ask.verb})
 		} else {
@@ -851,10 +897,35 @@ func addSearchSteps(summed, bm25f *rankCorpus, a *searchAnswer, limit int) {
 		intent = ask.intent
 		a.Steps = append(a.Steps, step)
 	}
+	if hasNamedDeletion {
+		keepSelectedActions(a)
+	}
 	a.Hint = fmt.Sprintf(stepsHint, len(a.Steps))
 	if !a.GoodMatch {
 		a.Hint += " " + weakMatchHint
 	}
+}
+
+func keepSelectedActions(a *searchAnswer) {
+	// Combined terms can join one step's verb to another step's noun.
+	// Only keep destructive suggestions selected by a step of their own.
+	allowed := map[string]bool{}
+	for _, step := range a.Steps {
+		if step.GoodMatch && len(step.Results) > 0 {
+			allowed[step.Results[0].Command] = true
+		}
+	}
+	filtered := a.Results[:0]
+	for i, r := range a.Results {
+		if r.Effect == effectDestructive && !allowed[r.Command] {
+			if i == 0 {
+				a.GoodMatch, a.named, a.lead = false, false, 0
+			}
+			continue
+		}
+		filtered = append(filtered, r)
+	}
+	a.Results = filtered
 }
 
 // readFirst finishes the answer to a read request: a first result that is

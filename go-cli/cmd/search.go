@@ -363,6 +363,17 @@ func searchRequest(summed, bm25f *rankCorpus, query string, limit int, ask searc
 			break
 		}
 	}
+	// Resolve a literal target before returning alternatives. Still use
+	// the rankers' real scores and unknown words for the quiet-output gate.
+	if ask.single && ask.deletion() {
+		if path, known := namedDeletion(query, ask); known {
+			if len(answer.Results) > 0 && answer.Results[0].Command == path {
+				answer.Results = answer.Results[:1]
+			} else {
+				answer.Results = directStep(bm25f, path, terms).Results
+			}
+		}
+	}
 	answer.GoodMatch = len(answer.Results) > 0 && answer.Results[0].Coverage >= confidentCoverage
 	if !answer.GoodMatch {
 		answer.Hint = weakMatchHint

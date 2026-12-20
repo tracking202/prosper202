@@ -183,6 +183,7 @@ func TestSearchOrdinalAndIntermediateTargets(t *testing.T) {
 		"list customers then show one campaign then delete it":         {"p202 campaign get", "p202 campaign delete"},
 		"list users then show the first landing page then delete it":   {"p202 landing-page get", "p202 landing-page delete"},
 		"list campaigns then inspect a single customer then delete it": {"p202 ltv customers", "p202 ltv customer erase"},
+		"list campaigns then show user 7 then delete it":               {"p202 user get", "p202 user delete"},
 		"list campaigns then get one then delete it":                   {"p202 campaign get", "p202 campaign delete"},
 		"list campaigns then show one of them then delete it":          {"p202 campaign get", "p202 campaign delete"},
 		"list customers then view one then delete it":                  {"p202 ltv customers", "p202 ltv customer erase"},
@@ -906,7 +907,7 @@ func TestSearchIndependentCollectionReads(t *testing.T) {
 			t.Errorf("%s: expected %s with its actual effect", q, path)
 		}
 	}
-	for _, clause := range []string{"show all of them", "show those two", "view both", "show all their deliveries"} {
+	for _, clause := range []string{"show all of them", "show those two", "view both", "show the first 2", "show the last 3", "show all their deliveries"} {
 		q := "list users then " + clause + " then delete it"
 		a := runSearch(tree, []string{q}, 3)
 		if len(a.Steps) != 3 || len(a.Steps[1].Results) != 0 || len(a.Steps[2].Results) != 0 {
@@ -915,6 +916,36 @@ func TestSearchIndependentCollectionReads(t *testing.T) {
 		for _, r := range mcpCLIOnly(tree, q) {
 			if r.Effect == effectDestructive {
 				t.Errorf("%s: unexpected %s", q, r.Command)
+			}
+		}
+	}
+}
+
+func TestSearchExplicitDeletionOrders(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	tree := buildCommandTree(rootCmd)
+	for term, want := range map[string]string{
+		"a customer": "p202 ltv customer erase", "customer 7": "p202 ltv customer erase", "customers": "",
+		"a company": "p202 ltv company delete", "companies": "", "two companies": "",
+		"a customer alias": "p202 ltv customer alias remove",
+	} {
+		task := "delete " + term
+		for i, q := range []string{task + " then list webhooks", "list webhooks then " + task, task} {
+			a := runSearch(tree, []string{q}, 4)
+			results := a.Results
+			if i < 2 {
+				if len(a.Steps) != 2 {
+					t.Fatalf("%s: expected two steps", q)
+				}
+				results = a.Steps[i].Results
+			}
+			if want != "" && (len(results) == 0 || results[0].Command != want) {
+				t.Errorf("%s: missing %s", q, want)
+			}
+			for _, result := range append(results, a.Results...) {
+				if result.Effect == effectDestructive && result.Command != want {
+					t.Errorf("%s: unrelated %s", q, result.Command)
+				}
 			}
 		}
 	}

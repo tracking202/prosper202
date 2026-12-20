@@ -155,6 +155,14 @@ func TestMCPGetMoreToolsPutsReadsFirstForAReadTask(t *testing.T) {
 	}
 
 	for task, target := range map[string]string{
+		"delete a customer then list webhooks":                   "p202 ltv customer erase",
+		"list webhooks then delete a customer":                   "p202 ltv customer erase",
+		"delete customers then list webhooks":                    "",
+		"list webhooks then delete customers":                    "",
+		"delete a company then list webhooks":                    "p202 ltv company delete",
+		"delete companies then list webhooks":                    "",
+		"delete a customer":                                      "p202 ltv customer erase",
+		"delete customers":                                       "",
 		"list customers then show their aliases then delete one": "",
 		"list customers then show their fields then delete one":  "",
 		"list campaigns then delete the first 3":                 "",
@@ -193,6 +201,9 @@ func TestMCPGetMoreToolsPutsReadsFirstForAReadTask(t *testing.T) {
 				t.Errorf("%s: suggested %s", task, line.Command)
 			}
 			found = found || line.Command == target
+		}
+		if target != "" && strings.Contains(task, "webhooks") && !found {
+			t.Errorf("%s: missing %s from CLI alternatives", task, target)
 		}
 		if target == "p202 ltv product delete" && !found {
 			t.Errorf("%s: missing product deletion from CLI alternatives", task)
