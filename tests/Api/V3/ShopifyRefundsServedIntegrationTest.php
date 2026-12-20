@@ -128,6 +128,8 @@ final class ShopifyRefundsServedIntegrationTest extends TestCase
         }
         self::q("DELETE FROM 202_shopify_pending_refunds WHERE user_id IN ($users)");
         self::q("DELETE FROM 202_shopify_refund_transactions WHERE user_id IN ($users)");
+        self::q("DELETE FROM 202_provider_receipt_claims WHERE user_id IN ($users)");
+        self::q("DELETE FROM 202_provider_payment_aliases WHERE user_id IN ($users)");
         self::q("DELETE FROM 202_inbound_log WHERE endpoint = 'shopify' AND user_id IN (0, $users)");
     }
 
@@ -347,9 +349,17 @@ final class ShopifyRefundsServedIntegrationTest extends TestCase
 
     public function testAnOrderOnTwoClicksAsksWhichClick(): void
     {
+        // One order on two clicks is history from before a provider sale had
+        // one owner (a second click is refused now): copy the sale, no claim.
         self::order();
         self::recordClick(self::CLICK + 1);
-        self::order(self::CLICK + 1);
+        self::q('DELETE FROM 202_provider_receipt_claims WHERE user_id = ' . self::USER);
+        self::q('CREATE TEMPORARY TABLE uo_shopify_sale'
+            . ' SELECT * FROM 202_conversion_logs WHERE click_id = ' . self::CLICK);
+        self::q('UPDATE uo_shopify_sale SET conv_id = conv_id + 1000, click_id = ' . (self::CLICK + 1));
+        self::q('INSERT INTO 202_conversion_logs SELECT * FROM uo_shopify_sale');
+        self::q('DROP TEMPORARY TABLE uo_shopify_sale');
+        self::assertSame(['59.00000', '59.00000'], self::payouts());
         self::deliver('refunds/create', ShopifyAdapterTest::refund(['refund_line_items' => []]));
         $path = '/conversions/shopify-refunds/9100001/record';
 
