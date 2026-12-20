@@ -538,8 +538,47 @@ func positionWords(words []string) []string {
 	return out
 }
 
-// Keep the complete, server-issued change ID together before splitting on punctuation.
-var stagedLookupID = regexp.MustCompile(`(?i)\bchange\s+chg_[0-9a-f]{24}\b`)
+// Match an entire change ID before tokenization splits the underscore.
+var stagedLookupID = regexp.MustCompile(`(?i)\bchange(?:\s+(?:(?:with|by)\s+)?id)?\s+chg_[0-9a-f]{24}[.!?]*$`)
+
+// Drop only the suffix that selects one record. Keep quantities, nouns
+// and other identifiers so ambiguous requests still require a selection.
+func lookupWords(clause string) ([]string, bool) {
+	if loc := stagedLookupID.FindStringIndex(clause); loc != nil {
+		return subjectWords(clause[:loc[0]] + "change"), true
+	}
+	words := subjectWords(clause)
+	subject := withoutRecordID(words)
+	if len(subject) == len(words) {
+		return words, false
+	}
+	if n := len(subject); n > 1 && subject[n-1] == "id" {
+		subject = subject[:n-1]
+		if subject[n-2] == "with" || subject[n-2] == "by" {
+			subject = subject[:n-2]
+		}
+	}
+	return subject, true
+}
+
+// "Get Links" may create a link. Count an initial get as a lookup
+// only for a named resource with a single explicit identifier.
+func explicitGet(part string) bool {
+	words, identified := lookupWords(part)
+	if !identified {
+		return false
+	}
+	for len(words) > 0 && (intentAsking[words[0]] || intentFillers[words[0]]) {
+		words = words[1:]
+	}
+	if len(words) < 2 || words[0] != "get" {
+		return false
+	}
+	lookup := askOf(part, intentRead)
+	lookup.intent, lookup.verb = intentRead, "get"
+	path, ok := scopedFollowUp("", part, lookup)
+	return ok && path != ""
+}
 
 var recordID = regexp.MustCompile("^[1-9][0-9]*$")
 
@@ -815,8 +854,8 @@ func scopedFollowUp(resource, clause string, ask searchAsk) (path string, scoped
 	// ("one of the users") can turn a named collection into one item.
 	singular, plural, member := false, false, false
 	var subject []string
-	lookup := stagedLookupID.ReplaceAllString(clause, "change")
-	for _, word := range positionWords(withoutRecordID(subjectWords(lookup))) {
+	lookup, _ := lookupWords(clause)
+	for _, word := range positionWords(lookup) {
 		switch {
 		case word == ask.verb || intentAsking[word]:
 		case word == "one" || word == "single" || word == "it" || ordinalWords[word] || ordinalDigits.MatchString(word) || relativePositions[stemWord(word)]:
@@ -905,9 +944,10 @@ func addSearchSteps(summed, bm25f *rankCorpus, a *searchAnswer, limit int) {
 	if len(parts) < 2 || len(parts) > maxSteps {
 		return
 	}
+	initialGet := explicitGet(parts[0])
 	verbs := 0
-	for _, p := range parts {
-		if intent, _ := requestIntent(p, ""); intent != "" {
+	for i, p := range parts {
+		if intent, _ := requestIntent(p, ""); intent != "" || (i == 0 && initialGet) {
 			verbs++
 		}
 	}
@@ -923,6 +963,9 @@ func addSearchSteps(summed, bm25f *rankCorpus, a *searchAnswer, limit int) {
 	hasNamedDeletion := false
 	for _, p := range parts {
 		ask := askOf(p, intent)
+		if len(a.Steps) == 0 && initialGet {
+			ask.intent, ask.verb = intentRead, "get"
+		}
 		clause := p
 		if ask.intent == intentChange {
 			clause = actionClause(p)

@@ -1032,12 +1032,18 @@ func TestSearchInitialNamedLookup(t *testing.T) {
 	setTestHome(t, t.TempDir())
 	tree := buildCommandTree(rootCmd)
 	for task, want := range map[string][2]string{
-		"show user 7 then delete it":                                      {"p202 user get", "p202 user delete"},
-		"show user 7 please then delete it":                               {"p202 user get", "p202 user delete"},
-		"show staged change chg_0123456789abcdef01234567 then apply it":   {"p202 change show", "p202 change apply"},
-		"show staged change chg_0123456789abcdef01234567 then discard it": {"p202 change show", "p202 change discard"},
-		"show staged change 7 then apply it":                              {"p202 change show", "p202 change apply"},
-		"inspect campaign 7 then delete it":                               {"p202 campaign get", "p202 campaign delete"},
+		"show user with ID 7 then delete it":                                   {"p202 user get", "p202 user delete"},
+		"get user id 7 then delete it":                                         {"p202 user get", "p202 user delete"},
+		"show campaign with id 7 then delete it":                               {"p202 campaign get", "p202 campaign delete"},
+		"get campaign 42 then delete it":                                       {"p202 campaign get", "p202 campaign delete"},
+		"get the campaign with ID #42 please then delete it":                   {"p202 campaign get", "p202 campaign delete"},
+		"get staged change with ID chg_0123456789abcdef01234567 then apply it": {"p202 change show", "p202 change apply"},
+		"show user 7 then delete it":                                           {"p202 user get", "p202 user delete"},
+		"show user 7 please then delete it":                                    {"p202 user get", "p202 user delete"},
+		"show staged change chg_0123456789abcdef01234567 then apply it":        {"p202 change show", "p202 change apply"},
+		"show staged change chg_0123456789abcdef01234567 then discard it":      {"p202 change show", "p202 change discard"},
+		"show staged change 7 then apply it":                                   {"p202 change show", "p202 change apply"},
+		"inspect campaign 7 then delete it":                                    {"p202 campaign get", "p202 campaign delete"},
 	} {
 		for _, prefix := range []string{"", "list campaigns then "} {
 			q := prefix + task
