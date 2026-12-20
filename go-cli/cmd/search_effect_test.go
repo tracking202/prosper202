@@ -180,11 +180,14 @@ func TestSearchOrdinalAndIntermediateTargets(t *testing.T) {
 		}
 	}
 	for task, want := range map[string][2]string{
-		"list campaigns then get one then delete it":               {"p202 campaign get", "p202 campaign delete"},
-		"list campaigns then show one of them then delete it":      {"p202 campaign get", "p202 campaign delete"},
-		"list customers then view one then delete it":              {"p202 ltv customers", "p202 ltv customer erase"},
-		"list campaigns then please get the second then delete it": {"p202 campaign get", "p202 campaign delete"},
-		"list customers then inspect the 3rd one then delete it":   {"p202 ltv customers", "p202 ltv customer erase"},
+		"list customers then show one campaign then delete it":         {"p202 campaign get", "p202 campaign delete"},
+		"list users then show the first landing page then delete it":   {"p202 landing-page get", "p202 landing-page delete"},
+		"list campaigns then inspect a single customer then delete it": {"p202 ltv customers", "p202 ltv customer erase"},
+		"list campaigns then get one then delete it":                   {"p202 campaign get", "p202 campaign delete"},
+		"list campaigns then show one of them then delete it":          {"p202 campaign get", "p202 campaign delete"},
+		"list customers then view one then delete it":                  {"p202 ltv customers", "p202 ltv customer erase"},
+		"list campaigns then please get the second then delete it":     {"p202 campaign get", "p202 campaign delete"},
+		"list customers then inspect the 3rd one then delete it":       {"p202 ltv customers", "p202 ltv customer erase"},
 	} {
 		a := searchJSON(t, task)
 		if len(a.Steps) != 3 {
@@ -232,7 +235,7 @@ func TestSearchPositionalFollowUpsKeepTheirSubject(t *testing.T) {
 }
 
 func TestSearchFollowUpRequiresWholeSubject(t *testing.T) {
-	for _, clause := range []string{"show the first landing", "show the first page", "show the first landing campaign", "show the first ppc account"} {
+	for _, clause := range []string{"show the first landing", "show the first page", "show the first landing campaign", "show the first ppc page"} {
 		if path, _ := scopedFollowUp("p202 landing-page", clause, searchAsk{verb: "show"}); path != "" {
 			t.Errorf("%q incorrectly selected %s", clause, path)
 		}
@@ -247,6 +250,12 @@ func TestSearchScopedFollowUp(t *testing.T) {
 		"list customers then delete two":             "",
 		"list campaigns then delete the first two":   "",
 		"list campaigns then delete the last twelve": "",
+		"list campaigns then delete them all":        "",
+		"list campaigns then delete them":            "",
+		"list campaigns then delete each of them":    "",
+		"list campaigns then delete those":           "",
+		"list users then delete these":               "",
+		"list campaigns then delete it":              "p202 campaign delete",
 		"list campaigns then delete all":             "",
 		"list campaigns then delete all of them":     "",
 		"list users then delete":                     "",

@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"math"
 	"regexp"
-	"slices"
 	"sort"
 	"strings"
 )
@@ -522,6 +521,31 @@ func namedDeletion(words []string, verb string) string {
 	return match
 }
 
+// Resolve the complete named resource, including a change of subject.
+// Multiple matching lookups or a partial name cannot establish a target.
+func namedLookup(subject []string) string {
+	name := strings.Join(subject, " ")
+	if name == "customer" || name == "ltv customer" || name == "customer profile" {
+		return "p202 ltv customers"
+	}
+	var match string
+	for path := range commandEffects {
+		if (!strings.HasSuffix(path, " get") && !strings.HasSuffix(path, " show")) || !resourceLookup(path) {
+			continue
+		}
+		resource := strings.TrimPrefix(path[:strings.LastIndexByte(path, ' ')], "p202 ")
+		full := strings.Join(searchTokens(resource), " ")
+		if name != full && name != strings.TrimPrefix(full, "ltv ") {
+			continue
+		}
+		if match != "" {
+			return ""
+		}
+		match = path
+	}
+	return match
+}
+
 // scopedFollowUp resolves references before ranking. An empty path with
 // scoped=true means there is no matching operation on the previous resource.
 // Do not substitute an unrelated command from the same broad group.
@@ -548,30 +572,29 @@ func scopedFollowUp(resource, clause string, ask searchAsk) (path string, scoped
 	default:
 		return "", false
 	}
-	noun := searchTokens(resource[strings.LastIndexByte(resource, ' ')+1:])
-	// Never send a contextual reference to the global ranker. A
-	// position can select a single item but a count, an unsupported
-	// qualifier or an ambiguous reference cannot establish one target.
-	singular, plural, unknown := false, false, false
-	for i := 0; i < len(words); i++ {
-		// Consume a repeated subject only as a whole, including multi-word names.
-		if len(noun) > 0 && len(words)-i >= len(noun) && slices.Equal(words[i:i+len(noun)], noun) {
-			i += len(noun) - 1
-			continue
-		}
-		word := words[i]
+	// A position selects one item. Retain the entire explicit subject
+	// instead of dropping individual words that overlap the previous one.
+	singular, plural := false, false
+	var subject []string
+	for _, word := range words {
 		switch {
-		case word == "one" || word == "it" || ordinalWords[word] || ordinalDigits.MatchString(word) || relativePositions[word]:
+		case word == "one" || word == "single" || word == "it" || ordinalWords[word] || ordinalDigits.MatchString(word) || relativePositions[word]:
 			singular = true
 		case word == ask.verb || intentAsking[word] || word == "of":
 		case word == "all" || word == "each" || word == "every" || quantityWords[word] || quantityDigits.MatchString(word):
 			plural = true
 		case intentFillers[word] || word == "them":
 		default:
-			unknown = true
+			subject = append(subject, word)
 		}
 	}
-	if unknown {
+	if len(subject) > 0 {
+		if singular {
+			if plural {
+				return "", true
+			}
+			return namedLookup(subject), true
+		}
 		return "", pointsBack(clause)
 	}
 	if !singular || plural {
@@ -596,6 +619,13 @@ func referencedAction(resource, part string, ask searchAsk) string {
 		return ""
 	}
 	for _, word := range searchTokens(part) {
+		// Merge accepts multiple records. Single-ID deletions do not.
+		if ask.verb == "delete" || ask.verb == "remove" || ask.verb == "erase" {
+			switch word {
+			case "them", "these", "those", "they", "their", "all", "each", "every":
+				return ""
+			}
+		}
 		if word != ask.verb && !backPointers[word] && !intentFillers[word] && !intentAsking[word] {
 			return ""
 		}
@@ -686,7 +716,12 @@ func addSearchSteps(summed, bm25f *rankCorpus, a *searchAnswer, limit int) {
 		}
 		// A resolved singular lookup has already verified the subject.
 		// All other steps must establish their own subject from scratch.
-		if !scoped || ask.intent != intentRead || !part.GoodMatch {
+		if scoped && ask.intent == intentRead && part.GoodMatch {
+			resource = target[:strings.LastIndexByte(target, ' ')]
+			if noun := ltvListResources[target]; noun != "" {
+				resource += " " + noun
+			}
+		} else {
 			resource = stepResource(step)
 		}
 		group = ""
