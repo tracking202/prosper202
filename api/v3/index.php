@@ -795,8 +795,17 @@ try {
         // write confirms a count taken moments before.
         // UpdateRoutesPermissionTest holds all of this. ($updateSection is
         // defined above, with the conversions it also gates.)
-        $router->group('/clicks', function (Router $r) use ($crud, $payload, $queryParams) {
+        $router->group('/clicks', function (Router $r) use ($crud, $payload, $queryParams, $auth, $db) {
             $r->post('/cpc', fn() => $crud(\Api\V3\Controllers\UpdateController::class)->cpc($payload, writeDryRunRequested($queryParams)));
+            // Deleting clicks with their conversions and goal outcomes is
+            // Delete Subids' act on whole clicks, so it asks what that asks,
+            // and conversions:write besides clicks:write. `?dry_run=1`
+            // previews. Not stageable.
+            $r->post('/delete', function () use ($crud, $payload, $queryParams, $auth, $db) {
+                $auth->requirePermission($db, 'delete_individual_subids');
+                $auth->requireScope('conversions:write');
+                return $crud(\Api\V3\Controllers\ClicksController::class)->delete($payload, writeDryRunRequested($queryParams));
+            });
         }, [$updateSection]);
         // ── Spend ledger: what each ad platform billed per ad per hour ───
         // It replaces click CPCs in the reports, so writing it asks for the
@@ -2221,6 +2230,7 @@ try {
     $writePreviewRouter = new Router();
     $writePreview = static fn() => true;
     $writePreviewRouter->post('/clicks/cpc', $writePreview);
+    $writePreviewRouter->post('/clicks/delete', $writePreview);
     $writePreviewRouter->post('/spend-ledger', $writePreview);
     $writePreviewRouter->group('/conversions', function (Router $r) use ($writePreview) {
         $r->post('/subids', $writePreview);
@@ -2810,7 +2820,11 @@ try {
     );
 } catch (WriteCommittedException $e) {
     error_log(p202UncaughtLogLine('API v3 write committed, then failed', $e));
-    Bootstrap::errorResponse($e->getMessage(), $e->getHttpStatus(), ['code' => $e->errorCode()]);
+    Bootstrap::errorResponse(
+        $e->getMessage(),
+        $e->getHttpStatus(),
+        ['code' => $e->errorCode()] + ($e->getDetails() !== [] ? ['details' => $e->getDetails()] : [])
+    );
 } catch (TooManyRequestsException $e) {
     header('Retry-After: ' . $e->retryAfter);
     Bootstrap::errorResponse(
