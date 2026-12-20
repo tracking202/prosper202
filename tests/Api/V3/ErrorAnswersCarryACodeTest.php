@@ -112,6 +112,7 @@ final class ErrorAnswersCarryACodeTest extends TestCase
             new UpstreamUnavailableException('x', null),
             ErrorCode::UPSTREAM_UNAVAILABLE,
         ];
+        yield 'sync url refused' => [SyncException::urlRefused('x'), ErrorCode::SYNC_URL_REFUSED];
         yield 'sync limit' => [SyncException::limit('x'), ErrorCode::SYNC_LIMIT];
         yield 'sync remote' => [SyncException::remoteFailed('x'), ErrorCode::SYNC_REMOTE_FAILED];
         yield 'a status alone' => [new HttpException('x', 405), ErrorCode::METHOD_NOT_ALLOWED];

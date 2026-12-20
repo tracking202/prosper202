@@ -433,7 +433,7 @@ class CapabilitiesController
             // Written only by the SDK through the public intake.
             'app-installs' => ['list' => true, 'get' => true, 'create' => false, 'update' => false, 'delete' => false, 'bulk_upsert' => false],
             // DELETE archives: the goal keeps its versions and outcomes.
-            'goals' => ['bulk_upsert' => false] + $base,
+            'goals' => ['bulk_upsert' => false, 'tracking_plan' => 1] + $base,
         ];
     }
 

@@ -30,17 +30,17 @@ final class ClickBankInsIntegrationTest extends TestCase
 {
     use \Tests\Report\ScratchReportDatabase;
 
-    private const FIRST = 990501;
-    private const SECOND = 990502;
-    private const SHARING = 990503;
-    private const EUROS = 990504;
+    private const FIRST = 991001;
+    private const SECOND = 991002;
+    private const SHARING = 991003;
+    private const EUROS = 991004;
     /** An account deleted in Account › Users, whose preferences row still holds its key. */
-    private const DELETED = 990506;
-    private const CLICK = 99050101;
-    private const SECOND_CLICK = 99050111;
-    private const SHARING_CLICK = 99050121;
-    private const EUROS_CLICK = 99050131;
-    private const DELETED_CLICK = 99050151;
+    private const DELETED = 991006;
+    private const CLICK = 99100101;
+    private const SECOND_CLICK = 99100111;
+    private const SHARING_CLICK = 99100121;
+    private const EUROS_CLICK = 99100131;
+    private const DELETED_CLICK = 99100151;
 
     private const FIRST_KEY = 'FIRSTACCOUNT0001';
     private const SECOND_KEY = 'SECONDACCOUNT001';
@@ -207,6 +207,21 @@ final class ClickBankInsIntegrationTest extends TestCase
     {
         self::assertSame($kind, $outcome->kind, $outcome->message);
         self::assertSame($status, Response::status($outcome->kind));
+    }
+
+    /** A refusal inside parse() logs the type and receipt it read, as the Processor's answers do. */
+    public function testARefusalLogsTheTypeAndReceiptItCouldRead(): void
+    {
+        self::q('DELETE FROM 202_inbound_log WHERE user_id = ' . self::FIRST);
+        $refused = $this->post(['receipt' => 'REFUSED1', 'trackingCodes' => ['not-a-click']], self::FIRST_KEY);
+        self::assertOutcome(OutcomeKind::MALFORMED, 400, $refused);
+
+        self::assertStringContainsString('ClickBank notification from 203.0.113.9: malformed (400), SALE, transaction'
+            . ' REFUSED1: The first tracking code is "not-a-click"', (string) file_get_contents($this->log));
+        $logged = self::requireScratch()->query('SELECT outcome, transaction_id FROM 202_inbound_log WHERE user_id = '
+            . self::FIRST . ' ORDER BY inbound_id');
+        self::assertInstanceOf(\mysqli_result::class, $logged);
+        self::assertSame([['malformed', 'REFUSED1']], $logged->fetch_all(MYSQLI_NUM));
     }
 
     public function testEachAccountsSaleIsRecordedWithItsOwnKey(): void

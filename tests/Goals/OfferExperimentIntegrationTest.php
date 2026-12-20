@@ -29,10 +29,10 @@ final class OfferExperimentIntegrationTest extends TestCase
     {
         return ['site_key' => self::SITE, 'key' => self::EXP, 'status' => 'running', 'version' => 4,
             'url_rules' => [['type' => 'exact', 'pattern' => 'https://studio.example/team']],
-            'sections' => [['id' => 'hero', 'variants' => [
-                ['id' => 'sharing', 'value' => 'Share with your team'],
-                ['id' => 'original', 'control' => true, 'value' => null],
-                ['id' => 'permissions', 'value' => 'Control access'],
+            'sections' => [['key' => 'hero', 'variants' => [
+                ['key' => 'sharing', 'content' => 'Share with your team'],
+                ['key' => 'original', 'control' => true, 'content' => null],
+                ['key' => 'permissions', 'content' => 'Control access'],
             ]]],
             'goal' => ['type' => 'p202_conversion', 'params' => ['purchase_campaign_id' => 8]],
             'attribution_window_hours' => 168];
@@ -238,6 +238,91 @@ final class OfferExperimentIntegrationTest extends TestCase
         self::assertSame([], $report()['traces'][0]['unattributed']);
         self::fixture('UPDATE 202_offer_decisions SET shown_at=shown_at-90*86400');
         self::assertSame([], $report()['traces'][0]['outcomes']);
+    }
+
+    public function testSharedCampaignGoalCanQualifyButOnlyBeforeTheAssignment(): void
+    {
+        [$tests, $id, $plan] = $this->setupOffer();
+        $goal = $this->goal(9, ['name' => 'Shared eligibility', 'trigger' => ['event' => 'eligible']]);
+        self::assertNotContains($goal, array_map('intval', array_column($tests->discover(['campaign' => 8])['data']['goals'], 'goal_id')));
+        $this->goals->attach(1, 8, $goal, null, false, $this->clock, false);
+        self::assertContains($goal, array_map('intval', array_column($tests->discover(['campaign' => 8])['data']['goals'], 'goal_id')));
+        $plan['goals'][] = ['id' => $goal, 'version' => 1, 'role' => 'qualification'];
+        $key = ['approval' => $tests->preview(['plan' => $plan])['data']['approval']];
+        $tests->publish($key + ['plan' => $plan]);
+        self::fixture('UPDATE 202_offer_tests SET published_at=published_at-50');
+        $at = time() - 20;
+        (new EventsController(self::$db, 1))->create(['click_id' => 101, 'events' => [
+            ['event_id' => 'qualify', 'name' => 'eligible', 'occurred_at' => $at + 1],
+        ]]);
+        $payload = $key + ['customer_id' => $id, 'consent' => true, 'rendered' => true];
+        $early = $tests->shown($payload + ['receipt' => self::signed(101, 'early', 'sharing', $at)])['data'];
+        self::assertFalse($early['attributed'] ?? true);
+        self::assertSame('Qualification incomplete.', $early['reason']);
+        $valid = $tests->shown($payload + ['receipt' => self::signed(101, 'after', 'sharing', $at + 2)])['data'];
+        self::assertTrue($valid['recorded']);
+    }
+
+    public function testPurchaseBeforeReceiptDoesNotExcludeAnAssignedBuyer(): void
+    {
+        [$tests, $id, $plan] = $this->setupOffer();
+        $key = ['approval' => $tests->preview(['plan' => $plan])['data']['approval']];
+        $tests->publish($key + ['plan' => $plan]);
+        self::fixture('UPDATE 202_offer_tests SET published_at=published_at-50');
+        $at = time() - 20;
+        (new EventsController(self::$db, 1))->create(['click_id' => 101, 'events' => [
+            ['event_id' => 'checkout', 'name' => 'purchase', 'occurred_at' => $at + 1,
+                'transaction_id' => 'late-receipt', 'revenue' => 40],
+        ]]);
+        $shown = $tests->shown($key + ['customer_id' => $id, 'consent' => true, 'rendered' => true,
+            'receipt' => self::signed(101, 'delivery-late', 'sharing', $at),
+        ])['data'];
+        self::assertTrue($shown['recorded'] ?? false, json_encode($shown));
+        $trace = $tests->report($key + ['decision' => $shown['decision']])['data']['traces'][0];
+        self::assertSame('40.00000', $trace['orders'][0]['net']);
+        (new \Prosper202\Click\ClickRetention($this->conn))->deleteClicks([101]);
+        self::assertSame([], $tests->report($key)['data']['traces']);
+        self::assertSame(0, (int) self::$db->query('SELECT COUNT(*) FROM 202_offer_decisions')->fetch_row()[0]);
+        self::assertGreaterThan(0, (int) self::$db->query('SELECT COUNT(*) FROM 202_revenue_events')->fetch_row()[0]);
+    }
+
+    public function testPaidOrderLeaderRequiresOneCurrencyAcrossAllMatureGroups(): void
+    {
+        [$tests, $first, $plan] = $this->setupOffer();
+        $plan['primary'] = 'paid_orders';
+        $key = ['approval' => $tests->preview(['plan' => $plan])['data']['approval']];
+        $tests->publish($key + ['plan' => $plan]);
+        $customers = new MysqlCustomerRepository($this->conn);
+        $events = new EventsController(self::$db, 1);
+        foreach ([101 => 'sharing', 103 => 'original', 104 => 'permissions', 105 => 'original'] as $click => $variant) {
+            $id = $first;
+            if ($click !== 101) {
+                $id = $customers->resolveOrCreateByAlias(1, 'custom', 'buyer-' . $click, [], null, time());
+                self::fixture("INSERT INTO 202_subscriptions SET user_id=1, customer_id=$id, external_sub_id='sub-$click',
+                    plan_name='Solo', status='active', mrr=30");
+                $this->click($click, 8, time() - 60);
+                $customers->stampClickCustomer($click, $id);
+            }
+            $shown = $tests->shown($key + ['customer_id' => $id, 'consent' => true, 'rendered' => true,
+                'receipt' => self::signed($click, 'assigned-' . $click, $variant),
+            ])['data'];
+            self::assertTrue($shown['recorded']);
+            if ($click === 101 || $click === 103) {
+                $events->create(['click_id' => $click, 'events' => [['event_id' => 'order-' . $click,
+                    'name' => 'purchase', 'transaction_id' => 'sale-' . $click, 'revenue' => 40]]]);
+            }
+        }
+        self::fixture('UPDATE 202_offer_decisions SET shown_at=shown_at-91*86400');
+        self::fixture('UPDATE 202_goal_outcomes SET reached_at=reached_at-91*86400');
+        self::fixture('UPDATE 202_revenue_events SET occurred_at=occurred_at-91*86400');
+        $report = $tests->report($key)['data'];
+        self::assertFalse($report['preliminary']);
+        self::assertSame('sharing', $report['descriptive_leader']);
+        self::fixture("UPDATE 202_revenue_events SET currency='EUR' WHERE transaction_id='sale-103'");
+        $mixed = $tests->report($key)['data'];
+        self::assertSame(2, array_sum(array_column($mixed['groups'], 'paid_orders')));
+        self::assertTrue($mixed['preliminary']);
+        self::assertNull($mixed['descriptive_leader']);
     }
 
     public function testDelayedReceiptKeepsOutcomesAfterTheSignedAssignment(): void

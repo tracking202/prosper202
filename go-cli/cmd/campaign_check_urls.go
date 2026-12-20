@@ -458,8 +458,7 @@ func renderURLChecks(checks []urlCheck) error {
 	if len(opts.Fields) == 0 {
 		opts.Fields = checkURLsColumns
 	}
-	output.RenderWith(data, opts)
-	return nil
+	return output.RenderWith(data, opts)
 }
 
 func newCampaignCheckURLsCmd() *cobra.Command {

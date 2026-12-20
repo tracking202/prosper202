@@ -468,6 +468,13 @@ var mcpDeferredToolSpecs = []mcpToolSpec{
 		JSON:  map[string]mcpProperty{"definition": goalDefinitionSchema()},
 		Note:  "definition replaces the whole current one: read it with goal_get, change it, send all of it. The same definition again is no new version (version_created: false).",
 		Words: []string{"edit goal", "change a goal", "goal value", "goals"}},
+	{Name: "goal_plan_preview", Command: []string{"goal", "plan", "preview"}, Title: "Test website goals", Kind: mcpRead,
+		Omit: []string{"file"}, Required: []string{"plan"}, JSON: map[string]mcpProperty{"plan": trackingPlanSchema()},
+		Words: []string{"website goals", "tracking plan", "test visit", "funnel steps"}},
+	{Name: "goal_plan_apply", Command: []string{"goal", "plan", "apply"}, Title: "Apply website goals", Kind: mcpUpdate, NotStaged: true,
+		Omit: []string{"file"}, Required: []string{"plan", "approval"}, JSON: map[string]mcpProperty{"plan": trackingPlanSchema()},
+		Note:  "Keep your original plan. Apply it unchanged with the preview approval. Review terms. Direct write required.",
+		Words: []string{"apply tracking plan", "resume website goals"}},
 	{Name: "goal_outcomes", Command: []string{"goal", "outcomes"}, Title: "A goal's outcomes", Kind: mcpRead,
 		Args:  []mcpArg{idArg("id", "Goal id (from goal_list).", true)},
 		Words: []string{"goal outcomes", "who reached a goal", "goal conversions", "goals"}},
@@ -488,6 +495,14 @@ var mcpDeferredToolSpecs = []mcpToolSpec{
 		Args: []mcpArg{idArg("customer_id", "Customer id.", true)}, Note: "Only after actual delivery. Counts toward the frequency limit.",
 		Words: []string{"log next offer impression", "record delivered offer"}},
 
+	{Name: "ltv_ledger", Command: []string{"ltv", "ledger"}, Title: "Page a customer ledger", Kind: mcpRead, NotHosted: true,
+		Args: []mcpArg{idArg("customer_id", "Customer ID", true)}, Words: []string{"revenue history", "transaction lookup", "ledger"}},
+	{Name: "ltv_reconcile_preview", Command: []string{"ltv", "reconcile", "preview"}, Title: "Review a billing export", Kind: mcpRead, NotHosted: true,
+		Omit: []string{"file"}, JSON: reconcileInput(), Required: []string{"export"}, Words: []string{"reconcile payments", "missing refunds"}},
+	{Name: "ltv_reconcile_apply", Command: []string{"ltv", "reconcile", "apply"}, Title: "Record approved revenue", Kind: mcpCreate, NotHosted: true, NotStaged: true,
+		Omit: []string{"file"}, JSON: reconcileInput(), Required: []string{"batch"}, Note: "First send the reviewed export and its batch ID. Resume by ID until complete.", Words: []string{"reconcile payments", "resume revenue"}},
+	{Name: "ltv_reconcile_receipt", Command: []string{"ltv", "reconcile", "receipt"}, Title: "Get a reconciliation receipt", Kind: mcpRead, NotHosted: true,
+		Required: []string{"batch"}, Words: []string{"billing receipt", "reconcile after timeout"}},
 	{Name: "offer_test_discover", Command: []string{"ltv", "offer-tests", "discover"}, Title: "Discover offer tests and campaign goals", Kind: mcpRead, NotHosted: true,
 		Words: []string{"offer experiments", "offer tests", "map goals", "upgrade tests"}},
 	{Name: "offer_test_preview", Command: []string{"ltv", "offer-tests", "preview"}, Title: "Preview a Maxx offer test", Kind: mcpRead, NotHosted: true, OpenWorld: true,
@@ -568,9 +583,10 @@ func goalDefinitionSchema() mcpProperty {
 	return object("The goal (documentation/api/22-goals.md). Numbers are JSON numbers, ids integers.", map[string]mcpProperty{
 		"name": {Type: "string", Description: "1-100 characters, unique per owner."},
 		"trigger": object(`{"event": "<name>"} with optional where, or {"install": true}.`, map[string]mcpProperty{
-			"event":   {Type: "string"},
-			"where":   {Type: "array", Description: "Up to 20 conditions, all must hold.", Items: &predicate},
-			"install": {Type: "boolean"},
+			"event":       {Type: "string"},
+			"where":       {Type: "array", Description: "Up to 20 conditions, all must hold.", Items: &predicate},
+			"install":     {Type: "boolean"},
+			"server_only": {Type: "boolean", Description: "Campaign event from the authenticated events API only."},
 		}),
 		"threshold": object(`Default {"count": 1}: the Nth matching event, or {"sum": {"prop": "<prop>", "gte": <amount>}}.`, map[string]mcpProperty{
 			"count": {Type: "integer"},
@@ -706,4 +722,11 @@ func mcpOneLine(t mcpTool) string {
 		d = d[:i+1]
 	}
 	return d
+}
+
+func reconcileInput() map[string]mcpProperty {
+	profile := mcpProperty{Type: "object", Description: "customer_id or customer_ref, optional account_email, billing_email and signup_at. Each events entry requires transaction_id, event_type (purchase, one_time, renewal or refund), amount (positive), currency and occurred_at in Unix seconds. Include refund_of on refunds."}
+	return map[string]mcpProperty{"export": {Type: "object", Required: []string{"version", "profiles"}, Properties: map[string]mcpProperty{
+		"version": {Type: "integer", Description: "1"}, "profiles": {Type: "array", Items: &profile},
+	}}}
 }

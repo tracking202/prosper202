@@ -84,6 +84,8 @@ final class ClickRetention
         '202_clicks_record',
         '202_clicks_site',
         '202_clicks_spy',
+        // A decision must not outlive its customer link or refusal history.
+        '202_offer_decisions',
         '202_clicks_tracking',
         '202_clicks_variable',
         '202_clicks_rotator',
@@ -120,7 +122,6 @@ final class ClickRetention
     public const KEPT = [
         '202_clicks_counter' => 'the click id allocator: an emptied AUTO_INCREMENT table restarts at 1 on MySQL 5.7 and MariaDB before 10.2.4 after a restart, and new clicks would reuse the ids conversions still name',
         '202_conversion_logs' => 'conversions: the money, and the ledger that counts it, outlive the click they came through',
-        '202_offer_decisions' => 'the approved assignment and render history stay with the customer and the experiment after click expiry',
         '202_purlink_goal_subjects' => 'the per-offer goal subjects stay with their outcomes when the click is deleted',
         '202_attribution_journeys' => 'a conversion\'s journey, kept with the conversion; the rollup and the reports join the click and drop a touch whose click is gone',
         '202_attribution_credits' => 'a conversion\'s credits, kept with the conversion: its totals stay whole; breakdowns join the click',

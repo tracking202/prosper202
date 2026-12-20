@@ -56,7 +56,7 @@ if (!file_exists($p202EventRoot . '/202-config.php') || !file_exists($p202EventR
 }
 require_once $p202EventRoot . '/vendor/autoload.php';
 
-const P202_EVENT_MAX_BODY = 16384;
+const P202_EVENT_MAX_BODY = \Prosper202\Goals\WebEvents::MAX_BROWSER_BODY;
 \Api\V3\Apps\PublicIntake::preflight(P202_EVENT_MAX_BODY, ['POST']);
 // At file scope: the DB constructor reads its settings through `global`
 // (see .well-known/postback-prelude.php), and the rate limiter's store is
@@ -99,11 +99,9 @@ if (($p202Field('props') ?? '') !== '') {
 }
 $p202Revenue = null;
 if (($p202Field('revenue') ?? '') !== '') {
-    $p202Rev = (string) $p202Field('revenue');
-    if (preg_match('/^-?(?:0|[1-9]\d{0,11})(?:\.\d{1,5})?$/D', $p202Rev) !== 1) {
+    $p202Revenue = \Prosper202\Goals\WebEvents::parseRevenue($p202Field('revenue'));
+    if ($p202Revenue === null) {
         $p202EventErrors['revenue'] = 'must be a decimal number with at most 5 decimal places';
-    } else {
-        $p202Revenue = str_contains($p202Rev, '.') ? (float) $p202Rev : (int) $p202Rev;
     }
 }
 $p202Now = time();
@@ -143,9 +141,15 @@ try {
         $p202Click['user_id'],
         $p202Engine->clickSubject($p202Click['user_id'], $p202Click['click_id']),
         [$p202Event],
-        \Prosper202\Conversion\Ledger\MatchMethod::VISITOR_ID
+        \Prosper202\Conversion\Ledger\MatchMethod::VISITOR_ID,
+        expectedCampaignId: $p202Click['campaign_id']
     );
 } catch (\Prosper202\Goals\GoalEngineException $p202Refused) {
+    if ($p202Refused->reason === \Prosper202\Goals\GoalEngineException::NOT_FOUND) {
+        // A moved click or disabled campaign is no longer a permitted match.
+        http_response_code(204);
+        exit;
+    }
     match ($p202Refused->reason) {
         \Prosper202\Goals\GoalEngineException::EVENT_CONFLICT => $p202EventRefuse(409, $p202Refused->getMessage()),
         \Prosper202\Goals\GoalEngineException::EVENT_CAP => $p202EventRefuse(422, $p202Refused->getMessage()),

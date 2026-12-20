@@ -36,12 +36,12 @@ final class ShopifyWebhookIntegrationTest extends TestCase
 {
     use \Tests\Report\ScratchReportDatabase;
 
-    private const ACCOUNT = 990501;
-    private const OTHER = 990502;
-    private const CLICK = 99050101;
-    private const OTHER_CLICK = 99050111;
-    private const CAMPAIGN = 990561;
-    private const OTHER_CAMPAIGN = 990562;
+    private const ACCOUNT = 991101;
+    private const OTHER = 991102;
+    private const CLICK = 99110101;
+    private const OTHER_CLICK = 99110111;
+    private const CAMPAIGN = 991161;
+    private const OTHER_CAMPAIGN = 991162;
 
     private const SECRET = 'demo-store-webhook-secret-0001';
     private const OTHER_SECRET = 'other-store-webhook-secret-002';
@@ -206,6 +206,26 @@ final class ShopifyWebhookIntegrationTest extends TestCase
     {
         self::assertSame($kind, $outcome->kind, $outcome->message);
         self::assertSame($status, Response::status($outcome->kind));
+    }
+
+    /** A refusal inside parse() logs the type and receipt it read, as the Processor's answers do. */
+    public function testARefusalLogsTheTypeAndReceiptItCouldRead(): void
+    {
+        self::q('DELETE FROM 202_inbound_log WHERE user_id = ' . self::ACCOUNT);
+        $order = self::order();
+        $order['line_items'][0]['properties'][0]['value'] = 'not-a-click';
+        [$refused, $status] = $this->answer(ShopifyAdapterTest::webhook('orders/paid', $order));
+        self::assertSame([OutcomeKind::MALFORMED, 200], [$refused->kind, $status], $refused->message);
+
+        $id = (string) $order['id'];
+        $line = 'Shopify notification from 203.0.113.9: malformed (200), orders/paid,'
+            . ' transaction ' . $id . ': The t202subid line item property is "not-a-click"';
+        self::assertStringContainsString($line, (string) file_get_contents($this->log));
+        $sql = 'SELECT outcome, transaction_id FROM 202_inbound_log WHERE user_id = ' . self::ACCOUNT
+            . ' ORDER BY inbound_id';
+        $logged = self::requireScratch()->query($sql);
+        self::assertInstanceOf(\mysqli_result::class, $logged);
+        self::assertSame([['malformed', $id]], $logged->fetch_all(MYSQLI_NUM));
     }
 
     public function testAPaidOrderIsRecordedOnItsClickUnderItsOrderIdAtItsTotal(): void

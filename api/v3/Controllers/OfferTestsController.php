@@ -77,10 +77,10 @@ final class OfferTestsController
             "SELECT g.goal_id, g.name, g.current_version AS version
              FROM 202_goals g WHERE g.user_id = ? AND g.archived_at IS NULL
                AND ((g.scope = 'campaign' AND g.scope_id = ?) OR
-                    (g.scope = 'account' AND (g.every_campaign_since IS NOT NULL OR EXISTS (
+                    (g.scope = 'account' AND g.every_campaign_since IS NOT NULL) OR EXISTS (
                         SELECT 1 FROM 202_campaign_goals cg WHERE cg.user_id = g.user_id
                             AND cg.goal_id = g.goal_id AND cg.campaign_id = ?
-                    ))))
+                    ))
              ORDER BY g.goal_id" . ($lock ? ' LOCK IN SHARE MODE' : ''),
             'ii', [$campaign, $campaign]
         );
@@ -129,15 +129,20 @@ final class OfferTestsController
         foreach (['account', 'pool', 'site', 'experiment', 'section', 'primary'] as $field) {
             self::check(is_string($plan[$field]) && $plan[$field] !== '', "Give a nonempty $field.");
         }
+        // Lock before the first consistent read so a publisher waiting for
+        // another transaction cannot validate an older policy snapshot.
+        if ($lock) {
+            $row = $this->rows('SELECT revision FROM 202_offer_pools WHERE user_id = ? FOR UPDATE')[0] ?? null;
+            if ((int) ($row['revision'] ?? 0) !== $plan['pool_revision']) {
+                throw new ConflictException('Pool revision changed. Review the current rules.');
+            }
+        }
         [$site, $key] = $this->pairing();
         self::check($plan['account'] === $this->account() && $plan['site'] === $site && $key !== null,
             'Use this installation, account and active paired site.');
         self::check(in_array($plan['primary'], ['paid_orders', 'net_revenue'], true)
             && $plan['observation_days'] <= 365 && $plan['attribution_hours'] <= $plan['observation_days'] * 24,
             'Choose a primary measure and an observation period of up to 365 days covering the attribution period.');
-        if ($lock) {
-            $this->rows('SELECT revision FROM 202_offer_pools WHERE user_id = ? FOR UPDATE');
-        }
         $current = $this->pools->current($this->userId);
         if (!$current || $current['revision'] !== $plan['pool_revision']) {
             throw new ConflictException('Pool revision changed. Review the current rules.');
@@ -190,16 +195,16 @@ final class OfferTestsController
             }
         }
         self::check($matched, 'An exact or prefix rule must cover this offer URL.');
-        $sections = $exp['sections'] ?: ($exp['sections_draft'] ?? []);
-        $section = array_column($sections, null, 'id')[$plan['section']] ?? null;
+        $sections = ($exp['sections'] ?? null) ?: ($exp['sections_draft'] ?? []);
+        $section = array_column($sections, null, 'key')[$plan['section']] ?? null;
         $variants = $section['variants'] ?? [];
         self::check(is_array($variants) && array_is_list($variants) && count($variants) >= 2,
             'Select a section with a control and at least one alternative.');
         $ids = $controls = [];
         foreach ($variants as $v) {
-            $id = $v['id'] ?? null;
+            $id = $v['key'] ?? null;
             self::check(is_string($id) && $id !== '' && strlen($id) <= 191 && !in_array($id, $ids, true),
-                'Variant IDs must be unique names.');
+                'Variant keys must be unique names.');
             $ids[] = $id;
             if (($v['control'] ?? false) === true) {
                 $controls[] = $id;
@@ -220,14 +225,14 @@ final class OfferTestsController
             'publishable' => empty($prev['active']) && $page['status'] === 'running'];
     }
 
-    private function eligibility(array $plan, array $policy, int $customer): array
+    private function eligibility(array $plan, array $policy, int $customer, int $at): array
     {
-        $decisions = $this->pools->decisions($this->userId, $customer, $policy, time(), $plan['pool']);
+        $decisions = $this->pools->decisions($this->userId, $customer, $policy, $at, $plan['pool']);
         $decision = reset($decisions);
         if (($decision['offer']['campaign_id'] ?? null) !== $plan['campaign']) {
             return ['eligible' => false, 'reason' => 'The pool selected a different offer or none.', 'decision' => $decision];
         }
-        $signals = (new OfferExperimentReport($this->conn, $this->userId))->signals($plan, $customer);
+        $signals = (new OfferExperimentReport($this->conn, $this->userId))->signals($plan, $customer, $at);
         return $signals + ['decision' => $decision];
     }
 
@@ -241,7 +246,7 @@ final class OfferTestsController
         if (array_key_exists('customer_id', $payload)) {
             self::check(is_int($payload['customer_id']) && $payload['customer_id'] > 0, 'Supply a customer ID.');
             try {
-                $review['example'] = $this->eligibility($plan, $local['policy'], $payload['customer_id']);
+                $review['example'] = $this->eligibility($plan, $local['policy'], $payload['customer_id'], time());
             } catch (RecordNotFoundException $e) {
                 throw new NotFoundException($e->getMessage());
             }
@@ -386,12 +391,12 @@ final class OfferTestsController
             if ($current['url'] !== $plan['url']) {
                 throw new ConflictException('Campaign URL changed. Review the mapping.');
             }
-            $eligibility = $this->eligibility($plan, $current['policy'], $id);
+            $shownAt = min($a['at'], $now);
+            $eligibility = $this->eligibility($plan, $current['policy'], $id, $shownAt);
             if (!$eligibility['eligible']) {
                 return ['data' => ['attributed' => false, 'reason' => $eligibility['reason']]];
             }
             $decision = bin2hex(random_bytes(16));
-            $shownAt = min($a['at'], $now);
             $stmt = $this->conn->prepareWrite('INSERT INTO 202_offer_decisions
                 (user_id, decision, approval, assignment, customer_id, click_id, campaign_id, variant, rendered, shown_at)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');

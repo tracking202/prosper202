@@ -248,6 +248,46 @@ final class ApiIntegrationsAccountScopeIntegrationTest extends TestCase
         self::assertStringContainsString(self::NOT_YOURS, $typo, 'an id read exactly: `12abc` is not network 12');
     }
 
+    /**
+     * The offer browser reads the network id exactly: anything but the whole
+     * number is refused before a row is read. Setting up an offer
+     * on a network with no campaign category answers 409 before anything is
+     * sent to the service, so the answer says which row was read.
+     */
+    public function testTheOfferBrowserReadsTheNetworkIdExactly(): void
+    {
+        $page = 'tracking202/ajax/dni_get_offers.php';
+        $setup = static fn (string $dni): string => self::page($page, ['dni' => $dni, 'offer_id' => '5', 'setup_offer' => '1'], ['token' => 'SESSION']);
+        $noCategory = 'This network has no campaign category yet.';
+        $unread = 'That network id could not be read.';
+
+        // The offer browser is on Setup › Campaigns.
+        $grant = "permission_description = 'access_to_setup_section'";
+        $found = self::$db->query("SELECT permission_id FROM 202_permissions WHERE $grant");
+        $permission = $found instanceof \mysqli_result ? ($found->fetch_row()[0] ?? null) : null;
+        if ($permission === null) {
+            $permission = self::insert("INSERT INTO 202_permissions SET $grant");
+            self::$addedPermissions[] = $permission;
+        }
+        self::row('202_role_permission', ['role_id' => self::ROLE, 'permission_id' => (int) $permission]);
+        try {
+            $own = $setup((string) self::USER);
+            self::assertStringContainsString($noCategory, $own, 'the account\'s own network is read');
+            self::assertStringNotContainsString($unread, $own);
+
+            foreach ([self::USER . 'abc', ' ' . self::USER, '0' . self::USER, self::USER . '.0', '-' . self::USER] as $typo) {
+                $out = $setup($typo);
+                self::assertStringContainsString($unread, $out, "`$typo` is refused");
+                self::assertStringNotContainsString($noCategory, $out, "`$typo` is not network " . self::USER);
+            }
+            $offer = self::page($page, ['dni' => self::USER . 'abc', 'get_offer' => '1', 'offer_id' => '5']);
+            self::assertStringContainsString($unread, $offer, 'a read of an offer is refused the same');
+            self::assertNoKey($offer, 'the offer browser');
+        } finally {
+            self::q('DELETE FROM 202_role_permission WHERE role_id = ' . self::ROLE . ' AND permission_id = ' . (int) $permission);
+        }
+    }
+
     /** @return array<string, string> an edit's fields, the key left empty to keep the saved one */
     private static function edit(int $id, string $network): array
     {

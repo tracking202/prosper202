@@ -691,6 +691,60 @@ class LtvController
         return $this->customerDetail($customerId);
     }
 
+    private function reconciliation(): \Prosper202\Ltv\RevenueReconciliation
+    {
+        return new \Prosper202\Ltv\RevenueReconciliation($this->conn, $this->userId);
+    }
+
+    public function ledger(int $id, array $params): array
+    {
+        PayloadKeys::refuseUnknown($params, ['after', 'limit', 'transaction_id'], 'a ledger query');
+        $after = QueryInt::param($params, 'after', 0, 0, PHP_INT_MAX, 'last event ID');
+        $limit = QueryInt::param($params, 'limit', 50, 1, 200, 'events per page');
+        $this->requireCustomer($id);
+        return $this->wrap(fn() => ['data' => $this->reconciliation()->ledger($id, $after, $limit, $params['transaction_id'] ?? null)]);
+    }
+
+    /** Validate collection types before object keys can be mistaken for list positions. */
+    public static function validateReconciliationLists(mixed $export): void
+    {
+        if (!is_array($export->profiles ?? null)) {
+            throw new ValidationException('Invalid billing export', ['export.profiles' => 'Use a JSON array of profiles.']);
+        }
+        foreach ($export->profiles as $index => $profile) {
+            if (!is_array($profile->events ?? null)) {
+                throw new ValidationException('Invalid billing export', [
+                    "export.profiles.$index.events" => 'Use a JSON array of events.',
+                ]);
+            }
+        }
+    }
+
+    public function previewReconciliation(array $payload): array
+    {
+        PayloadKeys::refuseUnknown($payload, ['export'], 'a reconciliation preview');
+        return $this->wrap(fn() => ['data' => $this->reconciliation()->preview($payload['export'] ?? null)]);
+    }
+
+    public function reconciliationReceipt(string $batch): array
+    {
+        return $this->wrap(fn() => ['data' => $this->reconciliation()->receipt($batch)]);
+    }
+
+    public function applyReconciliation(array $payload): array
+    {
+        PayloadKeys::refuseUnknown($payload, ['batch_id', 'export', 'limit'], 'an approved reconciliation');
+        if (in_array(null, $payload, true) || (array_key_exists('limit', $payload) && !is_int($payload['limit']))) {
+            throw new ValidationException('Omit missing fields and use an integer limit.', [
+                'limit' => 'Use a whole number of rows and omit unset fields.',
+            ]);
+        }
+        $limit = QueryInt::param($payload, 'limit', 50, 1, 100, 'rows per commit');
+        return $this->wrap(fn() => ['data' => $this->reconciliation()->apply(
+            $payload['batch_id'] ?? null, $payload['export'] ?? null, $limit
+        )]);
+    }
+
     // ── Inbound integration writes ───────────────────────────────────
 
     /**
@@ -784,8 +838,10 @@ class LtvController
                         'ref' => trim((string) ($payload['customer_ref'] ?? '')),
                         'type' => isset($payload['customer_ref_type']) ? (string) $payload['customer_ref_type'] : null,
                     ],
-                'items' => $items,
             ];
+            if (array_key_exists('items', $payload)) {
+                $stated['items'] = $items;
+            }
             if (isset($payload['currency'])) {
                 $stated['currency'] = $currency;
             }
@@ -801,7 +857,7 @@ class LtvController
             }
 
             try {
-                $result = $this->conn->transaction(function () use (
+                $write = function () use (
                     $eventType,
                     $amount,
                     $currency,
@@ -820,6 +876,25 @@ class LtvController
                         if ($existing !== null) {
                             $this->refuseADifferentRequest($idempotencyKey, $existing, $stated);
                             return ['eventId' => $existing['event_id'], 'inserted' => false, 'customerId' => $existing['customer_id']];
+                        }
+                    }
+
+                    // A provider's delivery ID can differ from the stable payment ID.
+                    // Check the import's reserved transaction key on the primary under
+                    // lock before resolving an alias or incrementing any rollups.
+                    $tx = $stated['transaction_id'];
+                    if ($tx !== null && $tx !== '' && $tx !== $idempotencyKey) {
+                        $import = $this->customers->findEventByIdempotencyKey($this->userId, $tx, true);
+                        if ($import !== null && $import['transaction_id'] === $tx) {
+                            $differences = $this->replayDifferences($import, $stated);
+                            if ($differences !== []) {
+                                throw new ValidationException(
+                                    'This transaction differs from the imported event. Review the original payment in the ledger.',
+                                    ['transaction_id' => 'Conflicting fields: ' . implode(', ', array_keys($differences))]
+                                );
+                            }
+
+                            return ['eventId' => $import['event_id'], 'inserted' => false, 'customerId' => $import['customer_id']];
                         }
                     }
 
@@ -856,7 +931,20 @@ class LtvController
                     }
 
                     return $event + ['customerId' => $customerId];
-                });
+                };
+
+                // The import lookup can lock a gap and deadlock with another
+                // delivery's insert. Retry the whole transaction once so both
+                // idempotency checks run again; a lock wait timeout is not
+                // retried (#34).
+                try {
+                    $result = $this->conn->transaction($write);
+                } catch (\Throwable $e) {
+                    if (!Connection::isMysqlError($e, 1213, 'Deadlock found')) {
+                        throw $e;
+                    }
+                    $result = $this->conn->transaction($write);
+                }
             } catch (LostIdempotencyRaceException) {
                 // The rolled-back transaction's snapshot may predate the
                 // winner's commit; this fresh autocommit read sees it.
@@ -895,18 +983,36 @@ class LtvController
     }
 
     /**
+     * Imports have no items. A delayed conversion may attach them later, so
+     * only check explicitly supplied items on a replay of a linked import.
+     * For ordinary API events omission still means an empty list.
+     *
+     * @param array<string, mixed> $existing
+     * @param array<string, mixed> $stated
+     * @return array<string, string>
+     */
+    private function replayDifferences(array $existing, array $stated): array
+    {
+        if (!$existing['linked_import']) {
+            $stated += ['items' => []];
+        }
+
+        return (new RevenueReplay($this->customers))->differences($this->userId, $existing, $stated);
+    }
+
+    /**
      * Refuse a request whose idempotency_key recorded a different one,
      * naming what differs. Nothing is written: the event stands as it was
      * recorded, and the caller either resends that body to replay it or
      * sends a new key for a different event.
      *
      * @param array{event_id: int, customer_id: int, event_type: string, amount: string, currency: string,
-     *              occurred_at: int, external_ref: ?string, transaction_id: ?string} $existing
+     *              occurred_at: int, external_ref: ?string, transaction_id: ?string, linked_import: bool} $existing
      * @param array<string, mixed> $stated
      */
     private function refuseADifferentRequest(string $key, array $existing, array $stated): void
     {
-        $differences = (new RevenueReplay($this->customers))->differences($this->userId, $existing, $stated);
+        $differences = $this->replayDifferences($existing, $stated);
         if ($differences === []) {
             return;
         }
@@ -947,7 +1053,11 @@ class LtvController
             'action' => 'upsert',
         ]);
 
-        return ['data' => $result];
+        // snake_case, the v3 convention; the camelCase keys are deprecated, removed in 1.9.85.
+        return ['data' => [
+            'subscription_id' => $result['subscriptionId'],
+            'customer_id' => $result['customerId'],
+        ] + $result];
     }
 
     public function subscriptionEvent(string $externalSubId, array $payload): array

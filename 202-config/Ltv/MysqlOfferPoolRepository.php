@@ -334,10 +334,11 @@ final class MysqlOfferPoolRepository
         foreach (
             $this->rows(
                 'SELECT pool, campaign_id, shown_at FROM 202_offer_exposures
-             WHERE user_id = ? AND customer_id = ? AND shown_at > ?',
+             WHERE user_id = ? AND customer_id = ? AND shown_at > ? AND shown_at <= ?',
                 $userId,
                 $customerId,
-                $now - 365 * 86400
+                $now - 365 * 86400,
+                $now
             ) as $row
         ) {
             $facts['shown'][$row['pool']][$row['campaign_id']][] = (int) $row['shown_at'];

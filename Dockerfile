@@ -1,11 +1,16 @@
 # Stage layout:
+#   composer-bin — the Composer image, only for its binary.
 #   base — runtime (PHP extensions, Apache config, entrypoint) with no app
 #          code; the dev compose stack builds this target and bind-mounts the
 #          checkout over /var/www/html.
 #   app  — (default) base plus the application and its composer dependencies
 #          baked in, for deployments that build straight from git with no bind
 #          mount (Coolify, any production docker compose host).
-#
+
+# Composer writes the app stage's autoloader, so it is pinned by digest. Dependabot
+# reads only FROM lines, so the pin is a stage of its own rather than COPY --from.
+FROM composer:2.11.3@sha256:7300b1d7254fa3d1db0d6b30f006f7898fc768f28db6720607cb66e59566032f AS composer-bin
+
 # Pinned to a patch release, not php:8.3-apache: without --pull, a host with
 # the moving tag cached keeps building on the PHP it pulled first. Dependabot
 # proposes each 8.3 patch (.github/dependabot.yml).
@@ -74,7 +79,7 @@ RUN a2enmod rewrite \
     } > /etc/apache2/conf-available/prosper202.conf \
     && a2enconf prosper202
 
-COPY --from=composer:2 /usr/bin/composer /usr/local/bin/composer
+COPY --from=composer-bin /usr/bin/composer /usr/local/bin/composer
 
 # The entrypoint runs composer as root inside the container
 ENV COMPOSER_ALLOW_SUPERUSER=1

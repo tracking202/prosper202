@@ -166,7 +166,7 @@ final class MysqlCustomerRepository
      * ESP email hash onto a customer first seen via merchant id). Returns the
      * customer that ends up owning the alias — if the alias already belongs
      * to a different customer, that binding wins (first-writer-wins; no
-     * silent re-pointing).
+     * silent re-pointing). A new alias stamps the customer's updated_at.
      */
     public function addAlias(int $userId, int $customerId, string $aliasType, string $aliasValue, int $now): int
     {
@@ -184,7 +184,10 @@ final class MysqlCustomerRepository
              ON DUPLICATE KEY UPDATE customer_id = customer_id'
         );
         $this->conn->bind($stmt, 'iisssi', [$userId, $customerId, $aliasType, $aliasValue, $aliasHash, $now]);
-        $this->conn->executeUpdate($stmt);
+        // 1 inserted; 0 when the alias was there already, this customer's or another's.
+        if ($this->conn->executeUpdate($stmt) === 1) {
+            $this->stampCustomer($userId, $customerId, $now);
+        }
 
         $owner = $this->aliasCustomerId($userId, $aliasType, $aliasHash);
         return $owner !== null ? $this->followMergePointer($owner) : $customerId;
@@ -211,21 +214,38 @@ final class MysqlCustomerRepository
     /**
      * Remove one alias from a customer. Scoped to (user, customer) so a
      * stale/foreign alias_id cannot unlink someone else's identity. The
-     * customer record itself is untouched — only the resolution mapping goes.
+     * customer keeps its record; its updated_at is stamped with the delete.
      */
     public function deleteAlias(int $userId, int $customerId, int $aliasId): void
     {
-        $stmt = $this->conn->prepareWrite(
-            'DELETE FROM 202_customer_aliases
-             WHERE alias_id = ? AND customer_id = ? AND user_id = ?'
-        );
-        $this->conn->bind($stmt, 'iii', [$aliasId, $customerId, $userId]);
-        if ($this->conn->executeUpdate($stmt) === 0) {
-            // Typed so callers can map exactly this to a 404 — a DB failure
-            // above throws a plain RuntimeException and must NOT read as
-            // "already deleted".
-            throw new RecordNotFoundException('Alias not found on this customer');
+        $delete = function () use ($userId, $customerId, $aliasId): void {
+            $stmt = $this->conn->prepareWrite(
+                'DELETE FROM 202_customer_aliases
+                 WHERE alias_id = ? AND customer_id = ? AND user_id = ?'
+            );
+            $this->conn->bind($stmt, 'iii', [$aliasId, $customerId, $userId]);
+            if ($this->conn->executeUpdate($stmt) === 0) {
+                // Typed so callers can map exactly this to a 404 — a DB failure
+                // above throws a plain RuntimeException and must NOT read as
+                // "already deleted".
+                throw new RecordNotFoundException('Alias not found on this customer');
+            }
+            $this->stampCustomer($userId, $customerId, time());
+        };
+
+        if ($this->conn->inTransaction()) {
+            $this->conn->joinTransaction($delete);
+        } else {
+            $this->conn->transaction($delete);
         }
+    }
+
+    /** Stamp the customer when a related alias or ledger entry changes without changing the totals. */
+    public function stampCustomer(int $userId, int $customerId, int $now): void
+    {
+        $stmt = $this->conn->prepareWrite('UPDATE 202_customers SET updated_at = ? WHERE customer_id = ? AND user_id = ?');
+        $this->conn->bind($stmt, 'iii', [$now, $customerId, $userId]);
+        $this->conn->executeUpdate($stmt);
     }
 
     /**
@@ -236,14 +256,15 @@ final class MysqlCustomerRepository
      * same request only when what it states is what the event recorded.
      *
      * @return array{event_id: int, customer_id: int, event_type: string, amount: string, currency: string,
-     *               occurred_at: int, external_ref: ?string, transaction_id: ?string}|null
+     *               occurred_at: int, external_ref: ?string, transaction_id: ?string, linked_import: bool}|null
      */
-    public function findEventByIdempotencyKey(int $userId, string $idempotencyKey): ?array
+    public function findEventByIdempotencyKey(int $userId, string $idempotencyKey, bool $importOnly = false): ?array
     {
         $stmt = $this->conn->prepareWrite(
-            'SELECT event_id, customer_id, event_type, amount, currency, occurred_at, external_ref, transaction_id
+            'SELECT event_id, customer_id, event_type, amount, currency, occurred_at, external_ref, transaction_id, source, conv_id
              FROM 202_revenue_events
-             WHERE user_id = ? AND idempotency_key = ? LIMIT 1'
+             WHERE user_id = ? AND idempotency_key = ?'
+            . ($importOnly ? " AND source = 'import' AND BINARY transaction_id = BINARY idempotency_key LIMIT 1 FOR UPDATE" : ' LIMIT 1')
         );
         $this->conn->bind($stmt, 'is', [$userId, $idempotencyKey]);
         $row = $this->conn->fetchOne($stmt);
@@ -252,6 +273,7 @@ final class MysqlCustomerRepository
         }
 
         return [
+            'linked_import' => $row['source'] === 'import' && $row['conv_id'] !== null,
             'event_id' => (int) $row['event_id'],
             'customer_id' => (int) $row['customer_id'],
             'event_type' => (string) $row['event_type'],

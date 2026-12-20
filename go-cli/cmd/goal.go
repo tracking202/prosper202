@@ -198,6 +198,9 @@ func applyGoalQuickFlags(cmd *cobra.Command, def map[string]interface{}) error {
 		trigger, _ := def["trigger"].(map[string]interface{})
 		next := map[string]interface{}{}
 		if trigger != nil {
+			if serverOnly, ok := trigger["server_only"]; ok {
+				next["server_only"] = serverOnly
+			}
 			if ev, ok := trigger["event"]; ok {
 				next["event"] = ev
 			}

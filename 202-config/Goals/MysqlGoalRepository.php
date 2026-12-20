@@ -308,9 +308,10 @@ final class MysqlGoalRepository
      *
      * @return array<int, array<string, mixed>> goal id => the campaign_goals row
      */
-    public function campaignTerms(int $campaignId, int $userId): array
+    public function campaignTerms(int $campaignId, int $userId, bool $forUpdate = false): array
     {
-        $stmt = $this->conn->prepareWrite('SELECT * FROM 202_campaign_goals WHERE campaign_id = ? AND user_id = ? AND payable = 1');
+        $stmt = $this->conn->prepareWrite('SELECT * FROM 202_campaign_goals WHERE campaign_id = ? AND user_id = ? AND payable = 1'
+            . ($forUpdate ? ' FOR UPDATE' : ''));
         $this->conn->bind($stmt, 'ii', [$campaignId, $userId]);
         $out = [];
         foreach ($this->conn->fetchAll($stmt) as $row) {
@@ -424,16 +425,16 @@ final class MysqlGoalRepository
      *
      * @return list<GoalSpec>
      */
-    public function specsForCampaign(int $userId, int $campaignId, bool $optedInOnly = false): array
+    public function specsForCampaign(int $userId, int $campaignId, bool $optedInOnly = false, bool $forUpdate = false): array
     {
         $starts = [];
         $ends = [];
-        foreach ($this->campaignSet($userId, $campaignId, $optedInOnly) as $goalId => [$start, $end]) {
+        foreach ($this->campaignSet($userId, $campaignId, $optedInOnly, $forUpdate) as $goalId => [$start, $end]) {
             $starts[$goalId] = $start;
             $ends[$goalId] = $end;
         }
 
-        return $this->specsWithPrerequisites($userId, $starts, $ends);
+        return $this->specsWithPrerequisites($userId, $starts, $ends, $forUpdate);
     }
 
     /**
@@ -466,14 +467,14 @@ final class MysqlGoalRepository
      *
      * @return array<int, array{0: int, 1: int|null}>
      */
-    private function campaignSet(int $userId, int $campaignId, bool $optedInOnly = false): array
+    private function campaignSet(int $userId, int $campaignId, bool $optedInOnly = false, bool $forUpdate = false): array
     {
         $stmt = $this->conn->prepareWrite(
             "SELECT g.goal_id, g.scope, g.scope_id, g.archived_at, g.every_campaign_since, cg.created_at AS attached_at, cg.payable AS row_payable
              FROM 202_goals g
              LEFT JOIN 202_campaign_goals cg ON cg.goal_id = g.goal_id AND cg.campaign_id = ? AND cg.user_id = g.user_id
              WHERE g.user_id = ? AND ((g.scope = 'campaign' AND g.scope_id = ?) OR cg.campaign_id IS NOT NULL
-                OR (g.scope = 'account' AND g.every_campaign_since IS NOT NULL))"
+                OR (g.scope = 'account' AND g.every_campaign_since IS NOT NULL))" . ($forUpdate ? ' FOR UPDATE' : '')
         );
         $this->conn->bind($stmt, 'iii', [$campaignId, $userId, $campaignId]);
 
@@ -640,7 +641,7 @@ final class MysqlGoalRepository
      * @param array<int, int|null> $ends goal id => ends_at
      * @return list<GoalSpec>
      */
-    public function specsWithPrerequisites(int $userId, array $starts, array $ends): array
+    public function specsWithPrerequisites(int $userId, array $starts, array $ends, bool $forUpdate = false): array
     {
         // Load the goals and, breadth first, every goal their versions name.
         $versions = [];
@@ -651,7 +652,7 @@ final class MysqlGoalRepository
             if ($load === []) {
                 break;
             }
-            $loaded = $this->versionsOf($userId, $load);
+            $loaded = $this->versionsOf($userId, $load, $forUpdate);
             foreach ($load as $goalId) {
                 // A named prerequisite that does not exist (or is another
                 // user's) has no versions and stays out of the set; a goal
@@ -709,7 +710,7 @@ final class MysqlGoalRepository
      * @param list<int> $goalIds
      * @return array<int, list<array{version: int, effective_at: int, json: string, decoded: mixed, archived_at: int|null, builtin: string|null}>>
      */
-    private function versionsOf(int $userId, array $goalIds): array
+    private function versionsOf(int $userId, array $goalIds, bool $forUpdate = false): array
     {
         if ($goalIds === []) {
             return [];
@@ -719,6 +720,7 @@ final class MysqlGoalRepository
             'SELECT v.goal_id, v.version, v.definition, v.effective_at, g.archived_at, g.builtin
              FROM 202_goal_versions v JOIN 202_goals g ON g.goal_id = v.goal_id
              WHERE g.user_id = ? AND v.goal_id IN (' . $marks . ') ORDER BY v.goal_id, v.version'
+             . ($forUpdate ? ' FOR UPDATE' : '')
         );
         $this->conn->bind($stmt, 'i' . str_repeat('i', count($goalIds)), [$userId, ...$goalIds]);
         $out = [];

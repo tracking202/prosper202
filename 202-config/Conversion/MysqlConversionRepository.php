@@ -447,7 +447,10 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
             );
             $this->conn->bind($targetStmt, 'is', [$clickId, $transactionId]);
             $target = $this->conn->fetchOne($targetStmt);
-            if ($target !== null && (int) $target['deleted'] === 0) {
+            // A retry of a standalone negative correction has the original
+            // transaction key. It is not an implicit reversal of itself.
+            if ($target !== null && (int) $target['deleted'] === 0
+                && ($wantsReversal || Amount::toUnits((string) $target['click_payout']) >= 0)) {
                 $reverses = $target;
             } elseif ($target === null && $wantsReversal && !empty($data['reverses_carried_value'])) {
                 $reverses = $this->carriedValue($ledger, $clickId, $userId);
@@ -593,6 +596,17 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
         // A click converted before the ledger holds its value only in its
         // cache; carry it into the ledger before this row changes it.
         $ledger->ensureManaged($clickId, $userId);
+
+        // Shopify and other networks cannot distinguish a new refund from a
+        // replay of a debit imported for this sale. Exact retries returned above.
+        if ($reverses !== null && !$reversesCarried
+            && $this->linkedDebitUnits($userId, (int) $reverses['conv_id']) > 0
+        ) {
+            throw new ReversalException(
+                'Review the existing debit on this purchase before recording another reversal.',
+                ReversalException::CONFLICT
+            );
+        }
 
         $money = [];
         $reversalCap = null;
@@ -828,26 +842,59 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
             // adjustment: recording it as a "purchase" would bump
             // order_count while draining revenue, corrupting LTV/AOV.
             $eventType = $payout < 0 ? 'adjustment' : 'purchase';
-            $ledgerEvent = $this->customers->insertRevenueEvent($userId, $customerId, [
-                'event_type' => $eventType,
-                'amount' => $payout,
-                'currency' => $currency,
-                'occurred_at' => $convTime,
-                'source' => 'conversion',
-                'conv_id' => $convId,
-                'click_id' => $clickId,
-                'transaction_id' => $transactionId,
-            ], $convTime);
+            // A delayed sale may already be in the customer ledger. Link
+            // the locked receipt to this conversion so a void unwinds it once.
+            $import = $transactionId !== null && $reverses === null
+                ? $this->customers->findEventByIdempotencyKey($userId, $transactionId, true)
+                : null;
+            if ($import !== null) {
+                // An unlinked correction may name either the imported
+                // refund or its parent. Neither can be debited a second time.
+                if ($eventType !== 'purchase') {
+                    throw new LedgerIntegrityException('Review the existing imported transaction before applying a correction.');
+                }
+                if ($import['customer_id'] !== $customerId || $import['transaction_id'] !== $transactionId
+                    || $import['event_type'] !== 'purchase' || $import['currency'] !== $currency
+                    || Amount::toUnits($import['amount']) !== $amountUnits) {
+                    throw new LedgerIntegrityException('The sale differs from the imported payment. Review the customer ledger.');
+                }
+                $link = $this->conn->prepareWrite(
+                    'UPDATE 202_revenue_events SET conv_id = ?, click_id = ?
+                     WHERE user_id = ? AND event_id = ? AND conv_id IS NULL AND click_id IS NULL'
+                );
+                $this->conn->bind($link, 'iiii', [$convId, $clickId, $userId, $import['event_id']]);
+                if ($this->conn->executeUpdate($link) !== 1) {
+                    throw new LedgerIntegrityException('The imported payment already belongs to another conversion.');
+                }
+                // A customer sync must see the new click and conversion even
+                // when the purchase predates the last sync and totals stay put.
+                $this->customers->stampCustomer($userId, $customerId, time());
+                $eventId = $import['event_id'];
+            } else {
+                $ledgerEvent = $this->customers->insertRevenueEvent($userId, $customerId, [
+                    'event_type' => $eventType,
+                    'amount' => $payout,
+                    'currency' => $currency,
+                    'occurred_at' => $convTime,
+                    'source' => 'conversion',
+                    'conv_id' => $convId,
+                    'click_id' => $clickId,
+                    'transaction_id' => $transactionId,
+                ], $convTime);
 
-            if ($ledgerEvent['inserted']) {
-                $this->customers->applyEventToRollups($userId, $customerId, $eventType, $payout, $convTime, $convTime);
+                if ($ledgerEvent['inserted']) {
+                    $this->customers->applyEventToRollups($userId, $customerId, $eventType, $payout, $convTime, $convTime);
+                }
+                $eventId = $ledgerEvent['inserted'] ? $ledgerEvent['eventId'] : null;
+            }
+            if ($eventId !== null) {
                 $items = $data['items'] ?? [];
                 if (!is_array($items)) {
                     // Skipped, the sale was recorded without its items.
                     throw new RuntimeException('items must be a list of line items');
                 }
                 if ($items !== []) {
-                    $this->customers->insertLineItems($userId, $ledgerEvent['eventId'], $items, $currency, $convTime, $payout);
+                    $this->customers->insertLineItems($userId, $eventId, $items, $currency, $convTime, $payout);
                 }
             }
 
@@ -1578,6 +1625,47 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
     }
 
     /**
+     * Use the same debit types as reconciliation. API and import debits name the purchase by its
+     * exact transaction ID. They have no conversion to unwind on deletion.
+     * A later click can reuse an order ID and backdate its timestamp. Use the ledger
+     * insertion order to identify payments present when each debit was posted.
+     * If the debit arrived first, only the earliest matching payment owns it.
+     * An older payment excludes a later reuse of the same receipt. A revival
+     * of this conversion restores its value without adding a competing sale.
+     * Read current rows under lock, even if the transaction has an older snapshot.
+     */
+    private function linkedDebitUnits(int $userId, int $convId): int
+    {
+        $stmt = $this->conn->prepareWrite(
+            "SELECT r.amount, other.event_id AS ambiguous FROM 202_revenue_events s
+             JOIN 202_revenue_events r ON r.user_id = s.user_id AND r.customer_id = s.customer_id
+                AND r.currency = s.currency AND r.external_ref = BINARY s.transaction_id
+             LEFT JOIN 202_revenue_events other ON other.user_id = s.user_id
+                AND other.transaction_id = s.transaction_id AND other.transaction_id = BINARY s.transaction_id
+                AND other.customer_id = s.customer_id AND other.currency = s.currency
+                AND other.event_type IN ('purchase', 'one_time', 'renewal')
+                AND (other.source <> 'conversion'
+                     OR COALESCE(other.idempotency_key, '') NOT LIKE CONCAT('reinstate:conv:', s.conv_id, ':%'))
+                AND other.event_id <> s.event_id AND other.event_id < GREATEST(s.event_id, r.event_id)
+             WHERE s.conv_id = ? AND s.user_id = ? AND s.event_type = 'purchase'
+               AND (s.event_id < r.event_id OR other.event_id IS NULL)
+               AND r.source IN ('api', 'import') AND r.amount < 0
+               AND r.event_type IN ('refund', 'chargeback', 'adjustment')
+               AND s.transaction_id IS NOT NULL AND s.transaction_id <> ''
+             FOR UPDATE"
+        );
+        $this->conn->bind($stmt, 'ii', [$convId, $userId]);
+        $units = 0;
+        foreach ($this->conn->fetchAll($stmt) as $refund) {
+            if ($refund['ambiguous'] !== null) {
+                throw new LedgerIntegrityException('Several payments match the debit. Review the customer ledger.');
+            }
+            $units -= Amount::toUnits($refund['amount']);
+        }
+        return $units;
+    }
+
+    /**
      * Void a deleted conversion's revenue event: a compensating 'adjustment'
      * with a deterministic idempotency key ('void:conv:{id}'), so repeated
      * deletes compensate exactly once and the ledger stays append-only. Runs
@@ -1611,10 +1699,19 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
         // (void:conv:<id> first, then void:conv:<id>:<n> after the n-th
         // reinstatement), and within a generation a repeat is still one void.
         $voidedAnOrder = in_array((string) $event['event_type'], MysqlCustomerRepository::ORDER_EVENT_TYPES, true);
+        $units = Amount::toUnits($event['amount']);
+        if ($event['event_type'] === 'purchase') {
+            $units -= $this->linkedDebitUnits($userId, $id);
+            if ($units < 0) {
+                throw new LedgerIntegrityException('The linked debits exceed the purchase. Review the customer ledger.');
+            }
+        }
+        // Even a fully refunded purchase needs its one order removed.
+        $voidAmount = (float) Amount::fromUnits(-$units);
         $suffix = self::revenueGenerationSuffix($this->revenueGeneration($id, $userId));
         $void = $this->customers->insertRevenueEvent($userId, $customerId, [
             'event_type' => 'adjustment',
-            'amount' => -(float) $event['amount'],
+            'amount' => $voidAmount,
             'currency' => (string) $event['currency'],
             'occurred_at' => $now,
             'source' => 'conversion',
@@ -1623,7 +1720,7 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
         ], $now);
 
         if ($void['inserted']) {
-            $this->customers->adjustRollups($userId, $customerId, $voidedAnOrder ? -1 : 0, -(float) $event['amount'], 0.0, $now, $now);
+            $this->customers->adjustRollups($userId, $customerId, $voidedAnOrder ? -1 : 0, $voidAmount, 0.0, $now, $now);
 
             // Mirror the sale's line items negated (amount AND quantity)
             // onto the void event so product revenue/unit reports net the
@@ -1643,7 +1740,7 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
     /**
      * The revived half of voidRevenueEvent(): a goal row the engine had
      * deleted counts again, so the revenue its deletion voided is posted to
-     * the customer again — a new event of the original's type and amount
+     * the customer again — a new event of the original's type for the amount voided
      * (an order again when it was one, so the reconcile jobs' order count
      * and the cache agree), keyed reinstate:conv:<id>:<n>. The ledger stays
      * append-only: neither the purchase nor its void is touched. Nothing is
@@ -1665,17 +1762,18 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
         }
         $generation = $this->revenueGeneration($id, $userId);
         $voidStmt = $this->conn->prepareWrite(
-            'SELECT 1 FROM 202_revenue_events WHERE user_id = ? AND idempotency_key = ? LIMIT 1'
+            'SELECT amount FROM 202_revenue_events WHERE user_id = ? AND idempotency_key = ? LIMIT 1'
         );
         $this->conn->bind($voidStmt, 'is', [$userId, 'void:conv:' . $id . self::revenueGenerationSuffix($generation)]);
-        if ($this->conn->fetchOne($voidStmt) === null) {
+        $void = $this->conn->fetchOne($voidStmt);
+        if ($void === null) {
             return; // the deletion voided nothing, so there is nothing to post again
         }
 
         $now = time();
         $key = 'reinstate:conv:' . $id . ':' . ($generation + 1);
         $eventType = (string) $event['event_type'];
-        $amount = (float) $event['amount'];
+        $amount = -(float) $void['amount'];
         $posted = $this->customers->insertRevenueEvent($userId, $customerId, [
             'event_type' => $eventType,
             'amount' => $amount,

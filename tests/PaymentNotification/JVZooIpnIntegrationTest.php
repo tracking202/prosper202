@@ -32,20 +32,20 @@ final class JVZooIpnIntegrationTest extends TestCase
 {
     use \Tests\Report\ScratchReportDatabase;
 
-    private const ACCOUNT = 990501;
-    private const OTHER = 990502;
-    private const SHARING = 990503;
+    private const ACCOUNT = 991301;
+    private const OTHER = 991302;
+    private const SHARING = 991303;
     /** An account deleted in Account › Users, whose preferences row still holds its key. */
-    private const DELETED = 990505;
-    private const CLICK = 99050101;
-    private const SECOND_CLICK = 99050102;
-    private const OTHER_CLICK = 99050111;
-    private const SHARING_CLICK = 99050121;
-    private const DELETED_CLICK = 99050141;
-    private const CAMPAIGN = 990561;
-    private const OTHER_CAMPAIGN = 990562;
-    private const SHARING_CAMPAIGN = 990563;
-    private const DELETED_CAMPAIGN = 990565;
+    private const DELETED = 991305;
+    private const CLICK = 99130101;
+    private const SECOND_CLICK = 99130102;
+    private const OTHER_CLICK = 99130111;
+    private const SHARING_CLICK = 99130121;
+    private const DELETED_CLICK = 99130141;
+    private const CAMPAIGN = 991361;
+    private const OTHER_CAMPAIGN = 991362;
+    private const SHARING_CAMPAIGN = 991363;
+    private const DELETED_CAMPAIGN = 991365;
 
     private const KEY = 'jvzipn-ACCOUNT-key-1';
     private const OTHER_KEY = 'jvzipn-OTHER-key-77';
@@ -858,6 +858,37 @@ final class JVZooIpnIntegrationTest extends TestCase
         self::assertSame([], self::conversions());
         self::assertStringContainsString('JVZoo notification: no_click (200), SALE (sale), transaction '
             . self::RECEIPT . ': Verified.', (string) file_get_contents($this->log));
+    }
+
+    /** A refusal inside parse() logs the type and receipt it read, as the Processor's answers do. */
+    public function testARefusalLogsTheTypeAndReceiptItCouldRead(): void
+    {
+        self::q('DELETE FROM 202_inbound_log WHERE user_id = ' . self::ACCOUNT);
+        $refused = $this->post(self::fields(['caffitid' => 'not-a-click']), self::KEY);
+        self::assertOutcome(OutcomeKind::NO_CLICK, 200, $refused);
+
+        $line = 'JVZoo notification from 203.0.113.9: no_click (200), SALE, transaction '
+            . self::RECEIPT . ': Verified. The SALE of receipt ' . self::RECEIPT . ' carries tid "not-a-click"';
+        self::assertStringContainsString($line, (string) file_get_contents($this->log));
+        self::assertSame([['no_click', self::RECEIPT]], self::inboundLog());
+        self::assertStringNotContainsString(self::KEY, (string) file_get_contents($this->log));
+
+        // One verify() refuses is not the seller's to read: only its address is logged.
+        $unsigned = JVZooAdapterTest::signed(self::fields(), self::KEY);
+        unset($unsigned['cverify']);
+        self::assertOutcome(OutcomeKind::UNVERIFIED, 403, $this->deliver($unsigned));
+        self::assertStringContainsString('JVZoo notification from 203.0.113.9: unverified (403): The notification'
+            . ' carries no cverify', (string) file_get_contents($this->log));
+    }
+
+    /** @return list<array{string, ?string}> the account's inbound log rows: outcome, transaction id */
+    private static function inboundLog(): array
+    {
+        $result = self::requireScratch()->query('SELECT outcome, transaction_id FROM 202_inbound_log WHERE user_id = '
+            . self::ACCOUNT . ' ORDER BY inbound_id');
+        self::assertInstanceOf(\mysqli_result::class, $result);
+
+        return $result->fetch_all(MYSQLI_NUM);
     }
 
     public function testAStoredEntryThatIsNotAKeyVerifiesNothing(): void

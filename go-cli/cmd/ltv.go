@@ -178,6 +178,10 @@ func addLtvTimeFilters(cmd *cobra.Command) {
 // ltvGet is the shape of every plain LTV read: validated params, one GET,
 // the response rendered.
 func ltvGet(path string, params map[string]string) error {
+	return ltvGetWith(path, params, render)
+}
+
+func ltvGetWith(path string, params map[string]string, display func([]byte) error) error {
 	c, err := api.NewFromConfig()
 	if err != nil {
 		return err
@@ -186,7 +190,7 @@ func ltvGet(path string, params map[string]string) error {
 	if err != nil {
 		return ltvFilterError(err)
 	}
-	return render(data)
+	return display(data)
 }
 
 // ltvGetPage is ltvGet for a read that pages with --limit and --offset and answers no pagination: under a table it

@@ -227,7 +227,7 @@ In table mode (including `--table`, `--csv` and `-q`) the same information is tw
 | 3 | network | Connection timeout, DNS failure, unreachable server | Check the URL; `p202 config test` |
 | 4 | server | API returned a 5xx error, or a 402 that is not the install's licence refusal (a proxy, WAF or host in front of the install answered it) | Retry after a wait; `p202 system health` (for that 402, check what serves the URL in `p202 config show`) |
 | 5 | partial_failure | Bulk operation completed with some failures, or a check found a problem (`system health`, `system cron`, `rotator check`, `campaign check-urls`) | stderr lists the failed items; a check still prints its rows on stdout |
-| 6 | licence | The install's ClickServer API key is not an active free ClickServer licence, so the install refuses the Go CLI (HTTP 402). The CLI is free: a key Tracking202 confirms (valid, with an answer that says whether it is paid) is enough, paid or not; a "Key valid" that does not say is no answer, as an outage is (installs before 1.9.80 asked for a paid subscription). The install recognises the Go CLI by its User-Agent; the API itself stays open to other clients with the same key, and `GET /capabilities` reports the verdict as `cli`. When the install cannot get an answer from Tracking202, it allows the Go CLI only if Tracking202 accepted the key within the last 30 days; otherwise the message says the licence could not be checked. An install with no ClickServer API key is also refused. A key the install cannot read (a missing row or failed read) is the install's own error, and the Go CLI is allowed. A run that aggregates several requests (a shell batch, a multi-profile report, `exec`) exits 6 only when every failure in it was the refusal; with any other failure among them it is a generic failure (exit 1), and each item's own error says what it needs | If no ClickServer key is stored, set the account owner's ClickServer API key on the install (its api-key-required.php page). If the message says the licence could not be checked, the server running Prosper202 must reach my.tracking202.com over HTTPS; retry once it can (support@tracking202.com or the support chat for help). Otherwise the key's account needs its free licence active again, at https://my.tracking202.com/api/customers/subscriptions/support (for accounts made since October 2026, an active CPM* newsletter subscription); then retry (the install re-checks a refusal within five minutes). Keep the CLI's REST API key and URL unchanged |
+| 6 | licence | The install's ClickServer API key is not an active free ClickServer licence, so the install refuses the Go CLI (HTTP 402). The CLI is free: a key Tracking202 confirms (valid, with an answer that says whether it is paid) is enough, paid or not; a "Key valid" that does not say is no answer, as an outage is (installs before 1.9.80 asked for a paid subscription). The install recognises the Go CLI by its User-Agent; the API itself stays open to other clients with the same key, and `GET /capabilities` reports the verdict as `cli`. When the install cannot get an answer from Tracking202, it allows the Go CLI only if Tracking202 accepted the key within the last 30 days; otherwise the message says the licence could not be checked. An install with no ClickServer API key is also refused. A key the install cannot read (a missing row or failed read) is the install's own error, and the Go CLI is allowed. A run that aggregates several requests (a shell batch, a multi-profile report, `exec`) exits 6 only when every failure in it was the refusal. With any other failure among them, a shell batch or `exec` is a generic failure (exit 1) and each item's own error says what it needs; a multi-profile report whose every profile failed takes the category and exit code of the first of `validation` (1), `auth` (2), `network` (3) and `server` (4) among its failures, and exits 1 only when none of those is among them (a refusal beside a 401 or 403 exits 2, beside a 429 exits 1). Its message names each profile's category, and its hint names the profile that set the exit code | If no ClickServer key is stored, set the account owner's ClickServer API key on the install (its api-key-required.php page). If the message says the licence could not be checked, the server running Prosper202 must reach my.tracking202.com over HTTPS; retry once it can (support@tracking202.com or the support chat for help). Otherwise the key's account needs its free licence active again, at https://my.tracking202.com/api/customers/subscriptions/support (for accounts made since October 2026, an active CPM* newsletter subscription); then retry (the install re-checks a refusal within five minutes). Keep the CLI's REST API key and URL unchanged |
 | 7 | rate_limited | The server answered 429: a limit's window is spent (sync or bulk-upsert per minute, Google Ads reads, landing page checks per key). Nothing in the request is wrong | Wait `retry_after_seconds` (the envelope's field; the error text and the hint name it too). A single request: run the same command again, unchanged. A run that stopped part-way: only what the hint names. `sync --skip-errors`, `conversion import` and `import` stop at a 429; `import`'s hint names the records still to send (the first ones were imported, and the whole file again would send them twice). A shell batch or `exec` whose every failure was a 429 exits 7 too, naming the commands or profiles to run again, and so does a `shell --stop-on-error` batch a 429 stopped, naming the command it stopped at and the ones after it |
 
 Decision procedure for an agent:
@@ -240,6 +240,8 @@ Decision procedure for an agent:
 6. `field_errors`: change exactly those fields.
 
 Exit codes are stable across error wrapping: a 401 surfaced as "fetching historical data: API error (401)" still exits 2.
+
+A multi-profile report (`--profiles`, `--group`, `--all-profiles`) whose profiles all failed the same way keeps that failure's category, exit code and hint; every profile rate limited exits 7 with the longest wait. Profiles that failed in different ways follow the rule in the licence row above; run the command with `--profile <name>` for one profile's own error and hint (`documentation/cli/10-go-cli.md`, "Multi-Profile Report Aggregation").
 
 For bulk operations (`--ids`), exit code 5 indicates partial failure. The stdout summary shows `Deleted N of M <entity>.` and stderr lists individual failures.
 
@@ -1757,3 +1759,27 @@ goal outcomes, and `p202 goal reevaluate ID --subject-type purlink --json`
 to preview them. Add `--apply` to apply and pass each `next_after` as
 `--after` until it is null. Ordinary click and PurLink subjects are separate
 streams; re-evaluate each type independently when both need updating.
+
+## Reconcile historical payments
+
+```sh
+p202 ltv ledger 42 --transaction-id order-71
+p202 ltv reconcile preview --file billing.json
+# Review the customer matches, amounts, holds and conflicts before approving.
+p202 ltv reconcile apply --file billing.json --batch "$APPROVED_BATCH" --limit 25
+p202 ltv reconcile receipt --batch "$APPROVED_BATCH"
+# Only if outstanding work remains
+p202 ltv reconcile apply --batch "$APPROVED_BATCH"
+```
+
+The [LTV guide](../documentation/api/20-ltv.md) describes the version 1 export. Prefer a
+private file or `--file -` for billing data. Local MCP provides `ltv_ledger`,
+`ltv_reconcile_preview`, `ltv_reconcile_apply` and `ltv_reconcile_receipt`.
+Pass the export as the `export` object and the approved `batch_id` as `batch`.
+Use `customer_id`, `after` and `limit` to page the ledger. Never apply on a
+different account or assume an interrupted request failed. The server keeps
+the receipt. Hosted MCP does not expose these four tools.
+
+## Website goals
+
+Run `p202 goal plan preview --file plan.json --json` and review every goal, test visit and payout change. After approval, use `p202 goal plan apply --file plan.json --approval "$APPROVAL"`. Repeat the same plan to resume by name. Local and hosted MCP offer `goal_plan_preview` and `goal_plan_apply` with a `plan` object and, on direct apply, `approval`. A staged connection can preview. The plan format and example journeys are in [Website tracking plans](../documentation/api/22-goals.md#website-tracking-plans).

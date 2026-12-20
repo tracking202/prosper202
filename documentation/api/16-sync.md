@@ -127,7 +127,9 @@ tell without a DNS lookup with a `422` on `source.url` or `target.url`
 address). Every request a sync makes is checked again when it is sent: the
 name is resolved, every address checked, and the connection pinned to the
 address checked, with no proxy. A job whose URL is refused then fails at
-once (`error_code: sync_url_refused`) and is not retried.
+once (`error_code: sync_url_refused`) and is not retried; `POST /sync/plan`
+answers a `422` with `code: sync_url_refused` and no `field_errors`, its
+`message` naming the remote.
 
 On a Docker stack, `P202_URL_MAP` (`localhost:8000=web:80,…`) sends a URL
 to a service name; that name's one label is the operator's and is accepted,
@@ -238,6 +240,16 @@ sent: it still runs, its keys are encrypted when it does, and the next
 worker run removes the keys of every job that has ended. A job's stored
 key that does not open (its database key is gone, or the file was altered)
 fails it with `sync_key_unreadable`: queue the sync again.
+
+### How long a job is kept
+
+A job that has ended, and its event log, are kept for 30 days after the
+first worker run (`POST /sync/worker/run` or `202-cronjobs/sync-worker.php`)
+that finds it ended; that run marks it settled, and later runs and the
+queued lookups skip it without reading it. After the 30 days a worker run
+removes it, and `GET /sync/jobs/{id}` and its events answer `404`. Its audit
+record (`GET /audit/sync-jobs/{id}`) is kept apart, with the latest 5,000. A
+job that ends while no worker runs is kept until one does, and 30 days after.
 
 ## Example: Sync Campaigns Between Instances
 

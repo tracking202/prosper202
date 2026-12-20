@@ -113,7 +113,9 @@ var reportLateSalesCmd = &cobra.Command{
 		if len(opts.Fields) == 0 && !opts.NDJSON {
 			opts.Fields = columns
 		}
-		output.RenderWith(encoded, opts)
+		if err := output.RenderWith(encoded, opts); err != nil {
+			return err
+		}
 		if !opts.NDJSON && !opts.Quiet {
 			for _, note := range resp.notes() {
 				fmt.Fprintln(os.Stderr, "Note: "+note)

@@ -19,8 +19,9 @@ use PHPUnit\Framework\TestCase;
  * Read from tokens: a superglobal ($_POST, $_GET, $_REQUEST, $_COOKIE) whose
  * nearest token before it, past any `(`, is one of those casts, `empty`,
  * `strval` or `boolval`. A value copied out of the superglobal first and
- * converted after is not seen. The rest of the tree is not held: outside
- * these pages `(string)` of a superglobal is read at about 360 sites.
+ * converted after is not seen. Elsewhere `(string)` is held by
+ * ForbidStringCastOfRequestParamRule, the pages that predate it counted in
+ * phpstan-baseline.neon.
  */
 final class LtvPagesReadPostedValuesExactlyTest extends TestCase
 {

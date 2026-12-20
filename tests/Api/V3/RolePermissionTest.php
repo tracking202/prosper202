@@ -239,7 +239,7 @@ final class RolePermissionTest extends TestCase
                 $kind = 'offer_pools_write';
             } elseif (preg_match('#^GET /ltv/(integrations|webhooks)(/|$)#', $key) === 1) {
                 $kind = 'settings_read';
-            } elseif ($route['method'] === 'GET') {
+            } elseif ($route['method'] === 'GET' || $key === 'POST /ltv/revenue/reconcile/preview') {
                 $kind = 'read';
             } elseif (preg_match('#^/ltv/(fields|webhooks|integrations)(/|$)#', $route['path']) === 1) {
                 $kind = 'settings_write';
@@ -268,11 +268,18 @@ final class RolePermissionTest extends TestCase
     {
         $routes = $this->mainRoutes();
         $goals = array_values(array_filter($routes, static fn (array $r): bool => preg_match('#^/goals(/|$)#', $r['path']) === 1));
-        self::assertCount(17, $goals, 'the goal routes were read');
+        self::assertCount(19, $goals, 'the goal routes were read');
         $byOwner = ['POST /goals', 'PUT /goals/{id}', 'DELETE /goals/{id}', 'POST /goals/{id}/reevaluation',
             'PUT /goals/{id}/every-campaign', 'DELETE /goals/{id}/every-campaign'];
         foreach ($goals as $route) {
             $key = $route['method'] . ' ' . $route['path'];
+            if (str_starts_with($route['path'], '/goals/plan/')) {
+                $check = implode(' ', $route['middleware']);
+                foreach (['access_to_setup_section', 'access_to_campaign_data', 'goals:read'] as $grant) {
+                    self::assertStringContainsString($grant, $check);
+                }
+                continue;
+            }
             self::assertSame(['$setupSection'], $route['middleware'], "$key (line {$route['line']}) runs Setup's permission, and only it, as middleware");
             $first = $this->firstStatement($route['handler']);
             if (in_array($key, $byOwner, true)) {

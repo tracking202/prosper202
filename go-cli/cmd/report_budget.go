@@ -101,13 +101,17 @@ var reportBudgetCmd = &cobra.Command{
 				if err != nil {
 					return err
 				}
-				renderWithColumns(table, budgetCSVFields, budgetCSVFields)
+				if err := renderWithColumns(table, budgetCSVFields, budgetCSVFields); err != nil {
+					return err
+				}
 			} else {
 				table, columns, err := budgetDisplayRows(answer)
 				if err != nil {
 					return err
 				}
-				renderWithColumns(table, columns, columns)
+				if err := renderWithColumns(table, columns, columns); err != nil {
+					return err
+				}
 			}
 		} else if err := render(data); err != nil {
 			return err

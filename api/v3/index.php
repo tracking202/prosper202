@@ -209,6 +209,14 @@ try {
     $queryParams = \Api\V3\Support\CategoryAliases::query($queryParams);
     $payload = \Api\V3\Support\CategoryAliases::body($path, $payload);
 
+    // Associative decoding loses the distinction between a JSON list
+    // and an object with consecutive numeric keys. Check the wire shape
+    // before staging, approval, or a resume with a supplied export.
+    if ($method === 'POST' && isset($payload['export'])
+        && in_array($path, ['/ltv/revenue/reconcile/preview', '/ltv/revenue/reconcile/apply'], true)) {
+        \Api\V3\Controllers\LtvController::validateReconciliationLists(json_decode((string) $raw)->export ?? null);
+    }
+
     // Unauthenticated API version discovery
     if ($path === '/versions' && $method === 'GET') {
         $versions = new \Api\V3\Controllers\CapabilitiesController($db);
@@ -362,8 +370,14 @@ try {
         exit;
     }
 
+    // Built by the first route that uses it: building it reads the install's
+    // id from the database, which a route that keeps no API state need not.
+    $stateStoreBuilt = null;
+    $stateStore = static function () use ($db, &$stateStoreBuilt): ServerStateStore {
+        return $stateStoreBuilt ??= ServerStateStore::forInstall($db);
+    };
+
     // Lightweight fixed-window rate limits for high-impact operations.
-    $stateStore = ServerStateStore::forInstall($db);
     $bucketKey = 'user:' . $userId;
     $limit = null;
     $windowSeconds = 60;
@@ -379,7 +393,7 @@ try {
         $bucketKey .= ':google-ads';
     }
     if ($limit !== null) {
-        $rate = $stateStore->consumeRateLimit($bucketKey, $limit, $windowSeconds);
+        $rate = $stateStore()->consumeRateLimit($bucketKey, $limit, $windowSeconds);
         if (!$rate['allowed']) {
             $retryAfter = max(1, (int)$rate['reset_at'] - time());
             header('Retry-After: ' . $retryAfter);
@@ -599,7 +613,7 @@ try {
                 $queryParams,
                 $payload,
                 // A session is counted by its user: a key's ref is a hex digest, so the two never share a count.
-                new \Api\V3\Support\LandingPageCheckLimit($stateStore, $signedInBySession ? 'session:' . $auth->userId() : $auth->apiKeyRef())
+                new \Api\V3\Support\LandingPageCheckLimit($stateStore(), $signedInBySession ? 'session:' . $auth->userId() : $auth->apiKeyRef())
             ));
             // The postback token rides in the URLs only for a key that may write conversions.
             $r->get('/conversions/postback-code', fn() => $crud($code)->postbackCode($queryParams, null, $auth->hasScope('conversions:write')));
@@ -1062,8 +1076,11 @@ try {
         ]);
 
         // ── LTV: reads (ltv:read) ───────────────────────────────────────
-        $router->group('/ltv', function (Router $r) use ($crud, $queryParams) {
+        $router->group('/ltv', function (Router $r) use ($crud, $queryParams, $payload) {
             $cls = \Api\V3\Controllers\LtvController::class;
+            $r->get('/customers/{id}/ledger', fn($ctx) => $crud($cls)->ledger(PathId::of($ctx), $queryParams));
+            $r->get('/revenue/receipts/{batch}', fn($ctx) => $crud($cls)->reconciliationReceipt((string) $ctx['batch']));
+            $r->post('/revenue/reconcile/preview', fn() => $crud($cls)->previewReconciliation($payload));
             $r->get('/summary',        fn() => $crud($cls)->summary($queryParams));
             $r->get('/customers',      fn() => $crud($cls)->customers($queryParams));
             $r->get('/customers/{id}', fn($ctx) => $crud($cls)->customerDetail(PathId::of($ctx), $queryParams));
@@ -1138,6 +1155,7 @@ try {
         $router->group('/ltv', function (Router $r) use ($crud, $payload) {
             $cls = \Api\V3\Controllers\LtvController::class;
             $r->post('/customers/{id}/next-offer/impression', fn($ctx) => $crud($cls)->recordNextOfferImpression(PathId::of($ctx), $payload));
+            $r->post('/revenue/reconcile/apply', fn() => $crud($cls)->applyReconciliation($payload));
             $r->post('/revenue',                  fn() => $crud($cls)->recordRevenue($payload));
             $r->post('/events',                   fn() => $crud($cls)->recordEngagementEvent($payload));
             $r->post('/subscriptions',            fn() => ['_status' => 201] + $crud($cls)->upsertSubscription($payload));
@@ -1755,6 +1773,16 @@ try {
         // ($campaignFigures), as the reports mask theirs.
         $goalFigures = \Api\V3\Support\CampaignFigures::GOAL;
         $outcomeFigures = \Api\V3\Support\CampaignFigures::GOAL_OUTCOME;
+        $router->group('/goals/plan', function (Router $r) use ($crud, $payload) {
+            $cls = \Api\V3\Controllers\TrackingPlanController::class;
+            $r->post('/preview', fn() => $crud($cls)->run($payload, false));
+            $r->post('/apply', fn() => $crud($cls)->run($payload, true));
+        }, [static function () use ($auth, $db): void {
+            $auth->requirePermission($db, 'access_to_setup_section');
+            $auth->requirePermission($db, 'access_to_campaign_data');
+            $auth->requireScope('goals:read');
+        }]);
+
         $router->group('/goals', function (Router $r) use ($crud, $idempotent, $queryParams, $payload, $campaignFigures, $goalFigures, $outcomeFigures, $appGoalWrite) {
             $cls = \Api\V3\Controllers\GoalsController::class;
 
@@ -2369,7 +2397,7 @@ try {
         $r->delete('/{id}/click-filter/entries/{entryId}', $stageable);
     });
 
-    $stagedChanges = fn() => new \Api\V3\Controllers\StagedChangesController($stateStore, $auth);
+    $stagedChanges = fn() => new \Api\V3\Controllers\StagedChangesController($stateStore(), $auth);
 
     // The account's AI agent limits (AgentGuardGate): every write a key it
     // holds sends is checked below, before it runs, and so is the apply of a
@@ -2539,11 +2567,14 @@ try {
             // After the staged override, as /apps/verify is.
             $scopeAction = 'read';
         }
-        if ($method === 'POST' && ($path === '/goals/validate' || $path === '/goals/evaluate')) {
+        if ($method === 'POST' && ($path === '/goals/validate' || $path === '/goals/evaluate' || $path === '/goals/plan/preview')) {
             // Validating a definition and evaluating definitions against
             // events compute over the body and store nothing: reads that
             // arrive as POST because the definitions are their input. After
             // the staged override for the same reason as /apps/verify.
+            $scopeAction = 'read';
+        }
+        if ($method === 'POST' && $path === '/ltv/revenue/reconcile/preview') {
             $scopeAction = 'read';
         }
         if ($method === 'POST' && $path === '/reports/account-health') {

@@ -639,6 +639,12 @@ p202 ltv revenue record --customer-id 42 --amount 49 --event-type refund --idemp
 | `started_at`, `current_period_start`, `current_period_end` | Unix seconds; the period end must be after its start. A trial's period end is the trial's end, a pause's the date it ends ([Trials and pauses](#trials-and-pauses)) |
 | the customer keys | Required |
 
+It answers `201` with the subscription's and its customer's ids:
+`{"data": {"subscription_id": 7, "customer_id": 42, "subscriptionId": 7, "customerId": 42}}`.
+**Deprecated:** `subscriptionId` and `customerId` are answered beside the
+snake_case keys through 1.9.84 and removed in 1.9.85. Read `subscription_id`
+and `customer_id`.
+
 `POST /ltv/subscriptions/{external_sub_id}/events` records what happened to
 it: `event_type` `renewal` (adds a renewal to the ledger — `amount`, or the
 subscription's own — extends the paid-through period to
@@ -1104,6 +1110,62 @@ For example, edit the IDs using the account catalog and submit this draft to the
 
 Use `campaign:7`, `product:21`, `sku:ABC` or `plan:Starter` in `requires` and `excludes`. The preview returns the normalized policy, revision and a list of decisions with `offer`, `alternatives` and `excluded`. When several pools match, each decision includes the first ten alternatives and exclusions with full counts in `alternatives_total` and `excluded_total`. Preview again with the named `pool` to see its complete lists. The winner always comes from the full set. Publish only the policy and revision. Revision zero means no pool policy has been saved. The first save switches the entire account to pool-based recommendations. Publishing empty `pools` and `offers` arrays disables suggestions. Accounts without a saved policy retain their existing recommendation flow with only positive payable conversions contributing to sales.
 
+## Review a billing export and recover after a timeout
+
+Use `GET /ltv/customers/{id}/ledger?limit=50` for the entire history. Pass
+`next_after` as `after` until it is null. An exact, case-sensitive
+`transaction_id` filter works across pages. The customer summary keeps its
+short recent activity list. The ledger includes individual line items.
+
+Use the same installation and account throughout. Preview, receipts and
+ledger reads require campaign data access and `ltv:read`. Applying an approved
+batch requires campaign data access and `ltv:write`. Writes are immediate.
+
+Save this example as `billing.json` after replacing the references with your own.
+
+```json
+{
+  "version": 1,
+  "profiles": [{
+    "customer_ref": "buyer-71",
+    "account_email": "owner@example.com",
+    "billing_email": "billing@example.com",
+    "signup_at": 1699913600,
+    "events": [
+      {"event_type":"one_time","transaction_id":"order-71","amount":"50.00","currency":"USD","occurred_at":1700000000},
+      {"event_type":"refund","transaction_id":"refund-2","refund_of":"order-71","amount":"12.50","currency":"USD","occurred_at":1700086400}
+    ]
+  }]
+}
+```
+
+1. Send `{"export": …}` to `POST /ltv/revenue/reconcile/preview`. Supply an existing customer ID or custom alias. If you give both, they must agree. Contact differences are informational. Signup, earliest payment including proposed payments, and first tracked visit are separate fields. No customer or ad click is created.
+2. Check every row before approving `batch_id`. A match already exists. A conflict or hold requires review. Only missing payments and refunds can be recorded. A refund needs its own reference and its original purchase. Enter positive amounts in the account currency with up to five decimal places, and times in Unix seconds. Split large exports at 100 profiles or 500 events, including the payment before its refund across batches.
+3. Send `batch_id` and the same `export` to `POST /ltv/revenue/reconcile/apply`. The server rechecks the approval, records payments before refunds and saves a receipt with the rows in the same transaction. A changed first preview returns 409. Preview again before authorizing. Each request processes up to `limit` entries, 1–100, default 50.
+4. After a timeout, read `GET /ltv/revenue/receipts/{batch}`. If no receipt exists on the approved account, retry with the same export and ID. Otherwise continue with only `batch_id` until `complete`. Even a complete receipt may have holds. Review these separately. Preview the export again to check outstanding work.
+
+`purchase`, `one_time` and `renewal` are historical payments. They never open or
+change a subscription. A refund reduces realized revenue once. For subsequent
+deliveries through `/ltv/revenue`, keep the original transaction ID and
+payment facts. For a reconciled import, a changed or missing delivery key still
+returns the existing event. A conflicting amount, owner or refund reference
+is refused. A changed transaction ID cannot identify a retry reliably.
+Reconciliation sends no outbound events.
+
+A delayed conversion for an imported purchase links to the original ledger
+entry when the customer, transaction ID, amount and currency agree. The
+original payment date stays in place. A later void removes the order once and
+subtracts only the remaining amount after linked refunds, chargebacks and negative adjustments.
+A later sale that reuses the transaction ID cannot claim an earlier refund.
+If multiple payments already matched when a debit was recorded, review the
+ledger before voiding either payment. If a network
+reversal follows an imported refund, review it against the receipt before
+recording any additional refund. A standalone negative conversion that
+reuses an imported refund or payment ID also requires review.
+Review a conflicting payment before retrying. A subscription delivery for
+a newly imported renewal also requires review. Retrying a previously recorded
+subscription event still returns its own receipt.
+
 ## Offer tests
 
 Suppose a Solo customer can upgrade to Team. Offer pools decide which product the customer can see. Maxx assigns the page. An offer test connects that assignment to approved campaign goals and payments so you can trace a refund back to the page that led to the sale.
@@ -1137,7 +1199,7 @@ Example plan for a seven-day attribution window and a 90-day observation period,
 }
 ```
 
-All `qualification` goals must be met. An `exclusion` vetoes delivery. The eligibility lookback uses the observation period. Track `interest`, `progress`, `retention` and `negative` outcomes separately. At least one `conversion` goal is required. Choose `paid_orders` or `net_revenue` before launch. The observation period must cover attribution and can span up to 365 days.
+All `qualification` goals must be met. An `exclusion` vetoes delivery. The eligibility lookback ends at the signed assignment time and spans the observation period. Consent and subscription status are checked when the receipt arrives. Track `interest`, `progress`, `retention` and `negative` outcomes separately. At least one `conversion` goal is required. Choose `paid_orders` or `net_revenue` before launch. The observation period must cover attribution and can span up to 365 days.
 
 ### Connect the page
 
@@ -1162,4 +1224,4 @@ Use `GET /ltv/offer-tests/report?approval=…`. Supply `decision` to trace one e
 
 A tracked goal alone cannot prove payment. The report requires an eligible payment record or a trusted, authenticated purchase with a matching transaction, campaign, customer, visit and time. Multiple mapped goals for one order count once. Unresolved matches remain unattributed. Reference the original order when recording a refund and give the refund its own stable ID. A $40 order with a $10 return nets $30. Returns after day 90 change current net revenue while the example's observation total stays fixed.
 
-Send `POST /ltv/offer-tests/pause` with `approval` to stop new decisions. Check `maxx_action` before pausing the experiment in Maxx. Leave page traffic unchanged if another active mapping uses the same experiment. Read both states back. History stays available for refunds. Start a new reviewed revision to resume.
+Send `POST /ltv/offer-tests/pause` with `approval` to stop new decisions. Check `maxx_action` before pausing the experiment in Maxx. Leave page traffic unchanged if another active mapping uses the same experiment. Read both states back. History stays available for refunds until click retention deletes the visit and its decision. The revenue ledger remains intact. Set click retention longer than the observation period to keep complete cohorts. Start a new reviewed revision to resume.

@@ -10,6 +10,8 @@ use Api\V3\Exception\NothingToUpdateException;
 use Api\V3\Exception\NotFoundException;
 use Api\V3\Exception\ValidationException;
 use Api\V3\RequestContext;
+use Api\V3\Support\ServerStateStore;
+use Tests\Support\ScratchDir;
 use Tests\TestCase;
 
 /**
@@ -24,10 +26,19 @@ class StubController extends Controller
 
     private ?string $deletedCol;
 
-    public function __construct(\mysqli $db, int $userId, ?string $deletedCol = null)
+    /** Without one, the install's store (forInstall()), which needs the database's name in scope. */
+    private ?ServerStateStore $store;
+
+    public function __construct(\mysqli $db, int $userId, ?string $deletedCol = null, ?ServerStateStore $store = null)
     {
         parent::__construct($db, $userId);
         $this->deletedCol = $deletedCol;
+        $this->store = $store;
+    }
+
+    protected function stateStore(): ServerStateStore
+    {
+        return $this->store ?? parent::stateStore();
     }
 
     protected function tableName(): string
@@ -102,10 +113,28 @@ class StubController extends Controller
 
 final class ControllerTest extends TestCase
 {
+    /** This test's own API state directory, made by the first store() */
+    private string $stateDir = '';
+
+    protected function tearDown(): void
+    {
+        ScratchDir::remove($this->stateDir);
+        parent::tearDown();
+    }
+
+    private function store(): ServerStateStore
+    {
+        if ($this->stateDir === '') {
+            $this->stateDir = sys_get_temp_dir() . '/p202-controller-state-' . bin2hex(random_bytes(4));
+        }
+
+        return new ServerStateStore($this->stateDir);
+    }
+
     private function createControllerWithDb(array $queryResults = [], ?string $deletedCol = null): array
     {
         $db = $this->createMysqliMock($queryResults);
-        $controller = new StubController($db, 1, $deletedCol);
+        $controller = new StubController($db, 1, $deletedCol, $this->store());
         return [$controller, $db];
     }
 
@@ -304,7 +333,7 @@ final class ControllerTest extends TestCase
         putenv('P202_SERVER_STATE_DIR=' . $stateDir);
 
         // The install's id, which names its directory in the state dir.
-        [$ctrl] = $this->createControllerWithDb(['202_deployment_secrets' => ['secret_value' => str_repeat('1', 64)]]);
+        $ctrl = new StubController($this->createMysqliMock(['202_deployment_secrets' => ['secret_value' => str_repeat('1', 64)]]), 1);
         RequestContext::setHeaders(['Idempotency-Key' => 'bulk-request-hash-1']);
 
         try {
@@ -609,7 +638,7 @@ final class ControllerTest extends TestCase
         $db = $this->createMysqliMock([
             'SELECT' => ['item_id' => 1, 'name' => 'Now', 'user_id' => 1],
         ]);
-        $ctrl = new StubController($db, 1);
+        $ctrl = new StubController($db, 1, null, $this->store());
 
         foreach (['version' => 'stale0', 'etag' => '"stale0"'] as $key => $stale) {
             try {

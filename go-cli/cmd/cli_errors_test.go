@@ -108,6 +108,23 @@ func TestHintFor_GenericHelpFallback(t *testing.T) {
 	}
 }
 
+// hintFor(nil) panicked in unknownInputHint, which would hide the failure being reported.
+func TestHintForNilIsNoHint(t *testing.T) {
+	old := activeCommandPath
+	defer func() { activeCommandPath = old }()
+	// A known command, so the --help fallback is in reach.
+	activeCommandPath = "p202 rotator create"
+	for name, fn := range map[string]func(error) string{
+		"hintFor":          hintFor,
+		"rawHintFor":       rawHintFor,
+		"unknownInputHint": unknownInputHint,
+	} {
+		if got := fn(nil); got != "" {
+			t.Errorf("%s(nil) = %q, want no hint", name, got)
+		}
+	}
+}
+
 func TestErrorEnvelope(t *testing.T) {
 	old := activeCommandPath
 	defer func() { activeCommandPath = old }()

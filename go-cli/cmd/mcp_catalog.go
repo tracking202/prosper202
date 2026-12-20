@@ -96,6 +96,9 @@ var (
 // send nothing else there. none is a read's filter only: a write stores the
 // id, and the API refuses none there.
 func mcpIDFlagPattern(property string, s mcpToolSpec) (*regexp.Regexp, string) {
+	if s.Name == "ltv_ledger" && property == "transaction_id" {
+		return ledgerTransactionID, "the exact payment reference, up to 255 characters"
+	}
 	// `p202 ad-campaign` names objects by OpenAI's own ids (cmpn_101, adgrp_201), never Prosper202's numbers.
 	if len(s.Command) > 0 && s.Command[0] == "ad-campaign" {
 		return adObjectIDPattern, "a ChatGPT Ads id such as cmpn_101"
@@ -237,7 +240,8 @@ const reportFilterNote = "Filter with the *_id arguments (ids from the list tool
 var mcpToolSpecs = []mcpToolSpec{
 	// Reports
 	{Name: "report_summary", Command: []string{"report", "summary"}, Title: "Performance totals", Kind: mcpRead, Note: reportFilterNote},
-	{Name: "report_breakdown", Command: []string{"report", "breakdown"}, Title: "Performance by dimension", Kind: mcpRead, Note: "The Overview and Analyze pages: choose the dimension with breakdown (campaign, ppc_account, country, keyword, landing_page, device, ...). " + reportFilterNote},
+	{Name: "report_breakdown", Command: []string{"report", "breakdown"}, Title: "Performance by dimension", Kind: mcpRead, Note: "The Overview and Analyze pages: choose the dimension with breakdown. " + reportFilterNote +
+		" Row filters see only the rows read; truncated: true means unfiltered rows remain."},
 	{Name: "report_timeseries", Command: []string{"report", "timeseries"}, Title: "Performance over time", Kind: mcpRead, Note: reportFilterNote, Omit: rareFilters},
 	{Name: "report_daypart", Command: []string{"report", "daypart"}, Title: "Performance by hour of day", Kind: mcpRead, Omit: rareFilters},
 	{Name: "report_weekpart", Command: []string{"report", "weekpart"}, Title: "Performance by day of week", Kind: mcpRead, Omit: rareFilters},

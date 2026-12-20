@@ -38,6 +38,8 @@ final class ClickRetentionIntegrationTest extends TestCase
         '202_clicks_advance' => '',
         '202_clicks_record' => 'click_id_public = {id}',
         '202_clicks_site' => '',
+        '202_offer_decisions' => "user_id = {u}, decision = 'd{id}', approval = 'a', assignment = 's{id}',"
+            . " customer_id = {id}, campaign_id = 8, variant = 'hero', rendered = 1, shown_at = {t}",
         '202_clicks_tracking' => '',
         '202_clicks_variable' => 'variable_set_id = 1',
         '202_clicks_rotator' => '',

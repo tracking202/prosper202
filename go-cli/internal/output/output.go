@@ -66,41 +66,40 @@ const maxColWidth = 42 // cap wide columns unless --wide
 
 // Render outputs API response data as either raw JSON or a formatted table.
 // Retained for the many existing call sites; delegates to RenderWith.
-func Render(data []byte, jsonMode bool) {
-	RenderWith(data, Opts{JSON: jsonMode})
+func Render(data []byte, jsonMode bool) error {
+	return RenderWith(data, Opts{JSON: jsonMode})
 }
 
 // RenderCSV outputs API response data as CSV. Retained for call sites.
-func RenderCSV(data []byte) {
-	RenderWith(data, Opts{CSV: true})
+func RenderCSV(data []byte) error {
+	return RenderWith(data, Opts{CSV: true})
 }
 
-// RenderWith renders data according to opts.
-func RenderWith(data []byte, opts Opts) {
+// RenderWith renders data according to opts. Its error is a row --ndjson could not encode, with nothing printed.
+func RenderWith(data []byte, opts Opts) error {
 	if opts.Quiet {
 		renderQuiet(data)
-		return
+		return nil
 	}
 	if opts.NDJSON {
-		renderNDJSON(data)
-		return
+		return renderNDJSON(data)
 	}
 	if opts.JSON {
 		renderJSON(data, opts.Compact)
-		return
+		return nil
 	}
 	if opts.CSV {
 		renderCSVData(data, opts)
 		noteMasked(data)
 		noteSpendLedger(data)
-		return
+		return nil
 	}
 
 	var parsed interface{}
 	if err := json.Unmarshal(data, &parsed); err != nil {
 		_, _ = os.Stdout.Write(data)
 		fmt.Println()
-		return
+		return nil
 	}
 	defer noteSpendLedger(data)
 	defer noteMasked(data)
@@ -122,6 +121,7 @@ func RenderWith(data []byte, opts Opts) {
 	default:
 		fmt.Println(string(data))
 	}
+	return nil
 }
 
 // MaskedNote is what a human view prints, on stderr, under an answer the
@@ -216,8 +216,8 @@ func renderQuiet(data []byte) {
 	}
 }
 
-// renderNDJSON prints one compact JSON object per row.
-func renderNDJSON(data []byte) {
+// renderNDJSON prints one compact JSON object per row, or nothing and the error when a row cannot be encoded.
+func renderNDJSON(data []byte) error {
 	// A masked answer's flag sits beside its rows; each line carries it, so
 	// a reader of one line knows its blanks are hidden, not zero. So does a
 	// truncated one's: a reader summing the lines knows rows remain.
@@ -229,17 +229,52 @@ func renderNDJSON(data []byte) {
 	parsed := json.Unmarshal(data, &top) == nil
 	masked := parsed && top.Masked
 	truncated := parsed && string(top.Truncated) == "true"
-	for _, obj := range rowsOf(data) {
+	lines, err := ndjsonLines(rowsOf(data), masked, truncated)
+	if err != nil {
+		return err
+	}
+	// A closed stdout (piping to `head`) is not actionable here.
+	_, _ = os.Stdout.Write(lines)
+	return nil
+}
+
+// ndjsonLines encodes each row as one line, stamped with its answer's masked and truncated flags.
+func ndjsonLines(rows []map[string]interface{}, masked, truncated bool) ([]byte, error) {
+	var lines bytes.Buffer
+	for i, obj := range rows {
 		if masked {
 			obj["masked"] = true
 		}
 		if truncated {
 			obj["truncated"] = true
 		}
-		if b, err := json.Marshal(obj); err == nil {
-			fmt.Println(string(b))
+		b, err := json.Marshal(obj)
+		if err != nil {
+			return nil, &encodeError{row: i + 1, err: err}
 		}
+		lines.Write(b)
+		lines.WriteByte('\n')
 	}
+	return lines.Bytes(), nil
+}
+
+// encodeError is a row that could not be encoded as JSON: the server's failure (exit 4), with its next step.
+type encodeError struct {
+	row int
+	err error
+}
+
+func (e *encodeError) Error() string {
+	return fmt.Sprintf("row %d could not be encoded as JSON (%v)", e.row, e.err)
+}
+
+func (e *encodeError) Unwrap() error { return e.err }
+
+// CategoryName and HintText are what the CLI reads an error's category and hint through (api.ErrorCategory, api.HintFor).
+func (e *encodeError) CategoryName() string { return "server" }
+
+func (e *encodeError) HintText() string {
+	return "JSON carries only finite numbers, and a figure in that row is out of range. Run the same command with --json to read the answer as the server sent it, and check the server with `p202 system health`."
 }
 
 // rowsOf extracts the list of row objects from any of the response shapes.
@@ -521,6 +556,37 @@ func truncate(s string, wide bool) string {
 		return s
 	}
 	return string(r[:maxColWidth-1]) + "…"
+}
+
+// RenderExactObject displays a single API object decoded with UseNumber.
+// Do not canonicalize it through float64: even a single rounded cursor
+// can skip the next row or keep returning the current one.
+func RenderExactObject(doc map[string]any, opts Opts) error {
+	inner, ok := doc["data"].(map[string]any)
+	if !ok {
+		return fmt.Errorf("expected an API data object")
+	}
+	switch {
+	case opts.Quiet:
+		if id := idOf(inner); id != "" {
+			fmt.Println(id)
+		}
+	case opts.NDJSON:
+		return json.NewEncoder(os.Stdout).Encode(inner)
+	case opts.JSON:
+		enc := json.NewEncoder(os.Stdout)
+		if opts.Compact {
+			enc.SetEscapeHTML(false)
+		} else {
+			enc.SetIndent("", "  ")
+		}
+		return enc.Encode(doc)
+	case opts.CSV:
+		renderObjectCSV(inner)
+	default:
+		renderObject(inner)
+	}
+	return nil
 }
 
 func renderObject(obj map[string]interface{}) {
