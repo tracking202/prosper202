@@ -224,6 +224,20 @@ final class RotatorRuleWritesAreCheckedTest extends TestCase
             $body("$check\n\$rule = \$payload;\n$write"),
             'createRule changes $rule after planRule() returned it',
         ];
+        foreach (['[$rule]', '["rule" => $rule]', '$key => [[$rule]]', 'list([$rule])'] as $target) {
+            yield 'foreach assignment ' . $target => [
+                $body($check . ' foreach ($payload as ' . $target . ') { $this->insert($rule); }'),
+                'createRule changes $rule after planRule() returned it',
+            ];
+        }
+        yield 'foreach assigns only another variable' => [
+            $body($check . ' foreach ($payload as ["rule" => $other]) { $this->insert($rule); }'),
+            '',
+        ];
+        yield 'foreach reads the plan in an iterable' => [
+            $body($check . ' foreach ([["rule" => $rule]] as $other) { $this->insert($rule); }'),
+            '',
+        ];
         yield 'the plan dropped' => [
             $body("\$this->planRule(1, \$payload, null, 1);\n$prepare\n"
                 . '$this->bind($stmt, "si", $payload["a"], $payload["b"]);'),
@@ -984,10 +998,41 @@ final class RotatorRuleWritesAreCheckedTest extends TestCase
             $index = $prior === ']' || $prior === ')' || (is_array($prior) && $prior[0] === T_VARIABLE);
             $assigned = ($tokens[self::closing($tokens, $k) + 1] ?? null) === '=';
 
-            return !$index && !$assigned ? 'read' : 'other';
+            return !$index && !$assigned && !self::inForeachTarget($tokens, $k) ? 'read' : 'other';
         }
 
         return 'other';
+    }
+
+    /**
+     * A nested array on the target side of foreach assigns its elements.
+     *
+     * @param list<mixed> $tokens
+     */
+    private static function inForeachTarget(array $tokens, int $at): bool
+    {
+        $depth = 0;
+        for ($i = $at - 1; $i >= 0; --$i) {
+            $token = $tokens[$i];
+            if (in_array($token, [')', ']', '}'], true)) {
+                ++$depth;
+            } elseif (self::opens($token)) {
+                if ($depth > 0) {
+                    --$depth;
+                } elseif ($token === '{') {
+                    break;
+                }
+            } elseif ($depth === 0) {
+                if ($token === ';') {
+                    break;
+                }
+                if (is_array($token) && $token[0] === T_AS) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     /**
