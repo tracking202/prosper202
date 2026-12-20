@@ -867,3 +867,48 @@ func TestSearchPageCheckIntent(t *testing.T) {
 		}
 	}
 }
+
+func TestSearchIndependentCollectionReads(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	tree := buildCommandTree(rootCmd)
+	const want = "p202 ltv webhooks deliveries"
+	for _, clause := range []string{"show webhook deliveries", "show all webhook deliveries", "view all webhook deliveries"} {
+		q := "list campaigns then " + clause + " then list landing pages"
+		a := runSearch(tree, []string{q}, 3)
+		standalone := runSearch(tree, []string{clause}, 3)
+		if len(a.Steps) != 3 || a.Steps[1].GoodMatch != standalone.GoodMatch || len(a.Steps[1].Results) == 0 || a.Steps[1].Results[0].Command != want {
+			t.Errorf("%s: missing %s in middle step", q, want)
+		}
+		found := false
+		for _, r := range mcpCLIOnly(tree, q) {
+			if r.Command == want {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("%s: MCP missing %s", q, want)
+		}
+	}
+	for q, path := range map[string]string{
+		"show landing pages then list campaigns":     "p202 landing-page list",
+		"view all users then list campaigns":         "p202 user list",
+		"show all campaigns then list landing pages": "p202 campaign list",
+	} {
+		a := runSearch(tree, []string{q}, 3)
+		if len(a.Steps) != 2 || !a.Steps[0].GoodMatch || len(a.Steps[0].Results) == 0 || a.Steps[0].Results[0].Command != path || a.Steps[0].Results[0].Effect != effectOf(path) {
+			t.Errorf("%s: expected %s with its actual effect", q, path)
+		}
+	}
+	for _, clause := range []string{"show all of them", "show those two", "view both", "show all their deliveries"} {
+		q := "list users then " + clause + " then delete it"
+		a := runSearch(tree, []string{q}, 3)
+		if len(a.Steps) != 3 || len(a.Steps[1].Results) != 0 || len(a.Steps[2].Results) != 0 {
+			t.Errorf("%s: plural reference resolved as one ID", q)
+		}
+		for _, r := range mcpCLIOnly(tree, q) {
+			if r.Effect == effectDestructive {
+				t.Errorf("%s: unexpected %s", q, r.Command)
+			}
+		}
+	}
+}

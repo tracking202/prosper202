@@ -289,6 +289,24 @@ func searchCorpora(summed, bm25f *rankCorpus, query string, limit int) searchAns
 // searchRequest ranks the commands for one request, or one part of one.
 func searchRequest(summed, bm25f *rankCorpus, query string, limit int, ask searchAsk) searchAnswer {
 	words := []string{query}
+	// "Show landing pages" names the list, even when a different group
+	// has a literal show subcommand. Only normalize exact plural resources.
+	if ask.intent == intentRead && (ask.verb == "show" || ask.verb == "view") {
+		fields := searchWords(query)
+		if len(fields) >= 2 && fields[0] == ask.verb {
+			nouns := fields[1:]
+			if nouns[0] == "all" {
+				nouns = nouns[1:]
+			}
+			last := fields[len(fields)-1]
+			if len(nouns) != 0 && last != stemWord(last) {
+				nouns[len(nouns)-1] = stemWord(last)
+				if resourceLookup("p202 " + strings.Join(nouns, "-") + " list") {
+					words = []string{"list " + strings.Join(nouns, " ")}
+				}
+			}
+		}
+	}
 	// "Create one tracker" names the same target as "create a tracker".
 	// Keep the original query for display, and preserve "one of" references.
 	if fields := strings.Fields(query); len(fields) >= 3 && ask.intent == intentChange &&

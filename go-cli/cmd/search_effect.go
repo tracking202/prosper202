@@ -672,7 +672,10 @@ func scopedFollowUp(resource, clause string, ask searchAsk) (path string, scoped
 		}
 	}
 	if plural {
-		return "", true
+		// A separately named collection ("all webhook deliveries") can
+		// rank on its own. Never turn a reference or selection over a
+		// plural set ("both of them", "the first two") into a get by ID.
+		return "", len(subject) == 0 || singular || pointsBack(clause)
 	}
 	if len(subject) > 0 {
 		if member {
