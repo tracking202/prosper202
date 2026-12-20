@@ -190,6 +190,22 @@ final class RotatorRuleWritesAreCheckedTest extends TestCase
         yield 'no check' => [$body($write), $before];
         yield 'the check below the write' => [$body("$write\n$check"), $before];
         yield 'the check in an if' => [$body("if (\$payload !== []) {\n$check\n}\n$write"), $before];
+        yield 'conditional check with alternative syntax' => [
+            $body('if (!empty($payload)): $entered = true; ' . $check . ' endif; ' . $write),
+            $before,
+        ];
+        yield 'after alternative syntax' => [
+            $body('if (!empty($payload)): $entered = true; endif; ' . $check . ' ' . $write),
+            '',
+        ];
+        yield 'nullsafe writer receives the original' => [
+            $body($check . ' ' . $write . ' $this?->insert($payload);'),
+            'createRule writes a rule from $payload, not from the plan planRule() returned',
+        ];
+        yield 'nullsafe writer receives the plan' => [
+            $body($check . ' ' . $write . ' $this?->insert($rule);'),
+            '',
+        ];
         yield 'the check in a try' => [$body("try {\n$check\n} catch (\\Throwable) {}\n$write"), $before];
         $opening = 'return $this->transaction(function () use ($payload): array {';
         yield 'the write outside the transaction' => [
@@ -208,6 +224,17 @@ final class RotatorRuleWritesAreCheckedTest extends TestCase
 
         // The write uses what planRule() returned.
         yield 'a writer handed the plan' => [$body("$check\n\$this->insert(\$rule);"), ''];
+        foreach (['insert', 'INSERT', 'InSeRt'] as $writer) {
+            $call = '$this->' . $writer;
+            yield "planned argument to $writer" => [
+                $body($check . ' ' . $write . ' ' . $call . '($rule);'),
+                '',
+            ];
+            yield "unplanned argument to $writer" => [
+                $body($check . ' ' . $write . ' ' . $call . '($payload);'),
+                'createRule writes a rule from $payload, not from the plan planRule() returned',
+            ];
+        }
         yield 'the write binds the payload' => [
             $body("$check\n$prepare\n" . '$this->bind($stmt, "si", $payload["rule_name"], $rule["status"]);'),
             'createRule writes a rule from $payload["rule_name"], not from the plan planRule() returned',
@@ -496,6 +523,19 @@ final class RotatorRuleWritesAreCheckedTest extends TestCase
     {
         $tokens = self::tokens($source);
         $methods = self::methods($tokens);
+        // PHP method calls ignore case. Resolve the spelling once for
+        // both the call graph and the later plan and bind checks.
+        $names = [];
+        foreach (array_merge(array_keys($methods), ['prepare', 'bind', 'transaction']) as $name) {
+            $names[strtolower($name)] = $name;
+        }
+        foreach ($tokens as $i => $token) {
+            $operator = $tokens[$i - 1] ?? null;
+            if (is_array($token) && $token[0] === T_STRING && ($tokens[$i + 1] ?? null) === '('
+                && is_array($operator) && in_array($operator[0], [T_OBJECT_OPERATOR, T_NULLSAFE_OBJECT_OPERATOR, T_DOUBLE_COLON], true)) {
+                $tokens[$i][1] = $names[strtolower($token[1])] ?? $token[1];
+            }
+        }
         $writes = self::writes($source);
 
         // Each method's own writes and the class's methods it calls.
@@ -780,7 +820,7 @@ final class RotatorRuleWritesAreCheckedTest extends TestCase
         $receiver = $tokens[$from] ?? null;
         $operator = $tokens[$from + 1] ?? null;
         $callee = $tokens[$from + 2] ?? null;
-        $called = is_array($operator) && in_array($operator[0], [T_OBJECT_OPERATOR, T_DOUBLE_COLON], true)
+        $called = is_array($operator) && in_array($operator[0], [T_OBJECT_OPERATOR, T_NULLSAFE_OBJECT_OPERATOR, T_DOUBLE_COLON], true)
             && is_array($receiver) && in_array(strtolower($receiver[1]), ['$this', 'self', 'static'], true)
             && is_array($callee) && $callee[0] === T_STRING && isset($producers[$callee[1]])
             && ($tokens[$from + 3] ?? null) === '(' && self::closing($tokens, $from + 3) === $to - 1;
@@ -1042,7 +1082,7 @@ final class RotatorRuleWritesAreCheckedTest extends TestCase
                 return 'read';
             }
             $own = is_array($prior) && $prior[0] === T_STRING
-                && is_array($operator) && in_array($operator[0], [T_OBJECT_OPERATOR, T_DOUBLE_COLON], true)
+                && is_array($operator) && in_array($operator[0], [T_OBJECT_OPERATOR, T_NULLSAFE_OBJECT_OPERATOR, T_DOUBLE_COLON], true)
                 && is_array($receiver) && in_array(strtolower($receiver[1]), ['$this', 'self', 'static'], true);
 
             return $own ? 'read' : 'other';
@@ -1314,7 +1354,7 @@ final class RotatorRuleWritesAreCheckedTest extends TestCase
             }
             $before = $tokens[$i - 1] ?? null;
             $receiver = $tokens[$i - 2] ?? null;
-            $member = is_array($before) && $before[0] === T_OBJECT_OPERATOR
+            $member = is_array($before) && in_array($before[0], [T_OBJECT_OPERATOR, T_NULLSAFE_OBJECT_OPERATOR], true)
                 && is_array($receiver) && $receiver[0] === T_VARIABLE && $receiver[1] === '$this';
             $static = is_array($before) && $before[0] === T_DOUBLE_COLON && is_array($receiver)
                 && ($receiver[0] === T_STATIC || ($receiver[0] === T_STRING && strtolower($receiver[1]) === 'self'));
@@ -1359,7 +1399,7 @@ final class RotatorRuleWritesAreCheckedTest extends TestCase
     }
 
     /**
-     * How many braces deep $at is inside the block opened at $open: 1 is a
+     * How many blocks deep $at is, counting alternative PHP syntax. One is a
      * statement of the block itself.
      *
      * @param list<mixed> $tokens
@@ -1369,6 +1409,14 @@ final class RotatorRuleWritesAreCheckedTest extends TestCase
         $depth = 0;
         for ($i = $open; $i < $at; $i++) {
             $t = $tokens[$i];
+            // The colon after the complete condition starts a block.
+            // Else and elseif stay in the original if block until endif.
+            if (is_array($t) && in_array($t[0], [T_IF, T_FOR, T_FOREACH, T_WHILE, T_SWITCH, T_DECLARE], true)
+                && ($tokens[$i + 1] ?? null) === '(' && ($tokens[self::closing($tokens, $i + 1) + 1] ?? null) === ':') {
+                $depth++;
+            } elseif (is_array($t) && in_array($t[0], [T_ENDIF, T_ENDFOR, T_ENDFOREACH, T_ENDWHILE, T_ENDSWITCH, T_ENDDECLARE], true)) {
+                $depth--;
+            }
             if ($t === '{' || (is_array($t) && in_array($t[0], [T_CURLY_OPEN, T_DOLLAR_OPEN_CURLY_BRACES], true))) {
                 $depth++;
             } elseif ($t === '}') {
