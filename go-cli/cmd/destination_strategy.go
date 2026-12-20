@@ -191,13 +191,6 @@ var destinationSetStrategyCmd = &cobra.Command{
 		if dry, _ := cmd.Flags().GetBool("dry-run"); dry {
 			params = map[string]string{"dry_run": "1"}
 		}
-		if remove {
-			data, err := c.PostUpdate("destinations/"+args[0]+"/strategy", params, map[string]interface{}{"optimize": nil})
-			if err != nil {
-				return withHint(err, "%s", strategyHint)
-			}
-			return render(data)
-		}
 		data, err := c.Get("destinations/"+args[0], nil)
 		if err != nil {
 			return withHint(err, "%s", destinationListHint)
@@ -214,16 +207,20 @@ var destinationSetStrategyCmd = &cobra.Command{
 		if env.Data.Type != "" && env.Data.Type != "openai_ads" {
 			return validationError("destination %s is %s; the optimization strategy is for ChatGPT Ads destinations", args[0], env.Data.Type).WithHint("%s", destinationListHint)
 		}
-		optimize := map[string]interface{}{"enabled": false}
-		if was, ok := env.Data.Settings["optimize"].(map[string]interface{}); ok {
-			for k, v := range was {
-				if k != "since" {
-					optimize[k] = v
+		// A nil map requests removal, with the same snapshot check as an edit.
+		var optimize map[string]interface{}
+		if !remove {
+			optimize = map[string]interface{}{"enabled": false}
+			if was, ok := env.Data.Settings["optimize"].(map[string]interface{}); ok {
+				for k, v := range was {
+					if k != "since" {
+						optimize[k] = v
+					}
 				}
 			}
-		}
-		for k, v := range patch {
-			optimize[k] = v
+			for k, v := range patch {
+				optimize[k] = v
+			}
 		}
 		data, err = c.PostUpdate("destinations/"+args[0]+"/strategy", params, map[string]interface{}{
 			"optimize": optimize,

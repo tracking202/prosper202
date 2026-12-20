@@ -14648,7 +14648,7 @@ paths:
               additionalProperties: false
               properties:
                 expected_optimize:
-                  description: Supply the strategy as read to refuse a stale replacement, or null to require no saved strategy. Checked again when a proposal is applied.
+                  description: Supply the current strategy to guard an edit or removal, or null to require no saved strategy. Staging uses the preview if omitted and requires this field when a preview is unavailable. Apply checks the saved settings again.
                   allOf:
                     - $ref: "#/components/schemas/DestinationStrategy"
                   nullable: true

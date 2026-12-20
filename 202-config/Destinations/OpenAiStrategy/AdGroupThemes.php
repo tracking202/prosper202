@@ -206,8 +206,9 @@ final class AdGroupThemes
                 if ($start === false) {
                     throw new \UnexpectedValueException('an OpenAI insights row has a day that does not read: ' . (string) $r['day']);
                 }
-                // A day counts when it lies within the window.
-                if ($start->getTimestamp() < $from || $start->modify('+1 day')->getTimestamp() - 1 > $to) {
+                // Resolve the next midnight independently, even if this day began at 01:00.
+                $end = $start->setTime(12, 0)->modify('+1 day')->setTime(0, 0)->getTimestamp();
+                if ($start->getTimestamp() < $from || $end - 1 > $to) {
                     continue;
                 }
                 $ref = (string) $r['ad_ref'];
@@ -215,7 +216,7 @@ final class AdGroupThemes
                     continue;
                 }
                 $out[$ref] = ($out[$ref] ?? 0) + (int) $r['conversions'];
-                $days[$ref][$start->getTimestamp()] = $start->modify('+1 day')->getTimestamp();
+                $days[$ref][$start->getTimestamp()] = $end;
             }
         }
 

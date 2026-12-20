@@ -115,10 +115,11 @@ final class StrategyRead
             return [$from, $now, false];
         }
         $zone = new \DateTimeZone((string) $zones[0]['timezone']);
-        $today = (new \DateTimeImmutable('@' . $now))->setTimezone($zone)->setTime(0, 0);
+        // A skipped midnight can normalize to 01:00. Resolve each date independently.
+        $today = (new \DateTimeImmutable('@' . $now))->setTimezone($zone)->setTime(12, 0);
 
-        $start = $today->modify("-$days days")->getTimestamp();
-        $end = $today->getTimestamp();
+        $start = $today->modify("-$days days")->setTime(0, 0)->getTimestamp();
+        $end = $today->setTime(0, 0)->getTimestamp();
 
         // The ledger has whole UTC hours. Either boundary can split an
         // hour, including across a half-hour daylight saving transition.

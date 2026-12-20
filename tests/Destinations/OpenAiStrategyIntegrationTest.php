@@ -1692,6 +1692,40 @@ final class OpenAiStrategyIntegrationTest extends TestCase
         self::assertStringContainsString('hour', implode(' ', $read['notes']));
     }
 
+    public static function reportingDayBoundaries(): array
+    {
+        return [
+            ['America/Santiago', '2026-09-05', '2026-09-06'],
+            ['America/Santiago', '2026-09-06', '2026-09-07'],
+            ['Africa/Cairo', '2026-04-23', '2026-04-24'],
+            ['Africa/Cairo', '2026-04-24', '2026-04-25'],
+            ['America/New_York', '2026-11-01', '2026-11-02'],
+            ['UTC', '2026-09-06', '2026-09-07'],
+        ];
+    }
+
+    /** @dataProvider reportingDayBoundaries */
+    public function testCompleteReportingDayAcrossClockChanges(string $zone, string $day, string $today): void
+    {
+        $store = $this->store();
+        $destination = $this->destination($store, null);
+        $now = (int) strtotime("$today 12:00 $zone");
+        $start = (int) strtotime("$day 00:00 $zone");
+        $end = (int) strtotime("$today 00:00 $zone");
+        foreach ([$start, $end - 3600, $end] as $hour) {
+            self::fixture("INSERT INTO 202_spend_ledger SET user_id=1, platform='openai_ads', account_ref='acct_1',
+                campaign_ref='cmpn_a', ad_group_ref='adgrp_a', ad_ref='ad_a', hour_start=$hour,
+                spend=15, impressions=90, platform_clicks=3, currency='USD', created_at=1, updated_at=1");
+        }
+        self::fixture("INSERT INTO 202_ad_platform_conversions SET user_id=1, platform='openai_ads', account_ref='acct_1',
+            ad_ref='ad_a', day='$day', timezone='$zone', conversions=7, updated_at=$now");
+        $read = new StrategyRead(new Connection(self::$db), $store, $this->queue($store));
+        $data = $read->read(1, $destination, ['ad_groups', 'goal_counts'], '20', null, 1, $now);
+        self::assertSame(7, $data['goal_counts']['openai_goal_conversions']);
+        self::assertSame(7, $data['ad_groups']['totals']['goal_events']);
+        self::assertSame(30.0, (float) $data['ad_groups']['totals']['spend']);
+    }
+
     public function testHalfHourZoneDistinguishesMissingDaysFromReportedZero(): void
     {
         $store = $this->store();
@@ -1897,7 +1931,9 @@ final class OpenAiStrategyIntegrationTest extends TestCase
         $controller->setStrategy($dest, $edit, false);
         $saved = $store->get(1, $dest)['settings']['optimize'];
         self::assertSame(['hold_days' => 5] + $current, ['hold_days' => $saved['hold_days']] + $saved);
-        foreach ([$staged, $edit, ['expected_optimize' => false, 'optimize' => null]] as $old) {
+        $removeAbsent = ['expected_optimize' => null, 'optimize' => null];
+        $removeBeforeEdit = ['expected_optimize' => $current, 'optimize' => null];
+        foreach ([$staged, $edit, $removeAbsent, $removeBeforeEdit, ['expected_optimize' => false, 'optimize' => null]] as $old) {
             foreach ([true, false] as $preview) {
                 try {
                     $controller->setStrategy($dest, $old, $preview);
@@ -1908,6 +1944,11 @@ final class OpenAiStrategyIntegrationTest extends TestCase
                 }
             }
         }
+        $remove = ['expected_optimize' => $saved, 'optimize' => null];
+        $dry = $controller->setStrategy($dest, $remove, true)['data'];
+        self::assertSame(['from' => $saved, 'to' => null], $dry['change']['optimize']);
+        $controller->setStrategy($dest, $remove, false);
+        self::assertArrayNotHasKey('optimize', $store->get(1, $dest)['settings']);
     }
 
     public function testTheApiChangeKeepsTheOtherSettingsAndADryRunChangesNothing(): void
