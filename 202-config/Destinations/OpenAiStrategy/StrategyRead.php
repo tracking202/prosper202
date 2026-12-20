@@ -56,12 +56,21 @@ final class StrategyRead
             'on' => $on,
             'read_as' => $on ? 'stored' : 'switched_on',
         ];
+        $settings = $destination['settings'];
+        $custom = ($settings['event_type'] ?? null) === 'custom' || in_array('custom', $settings['event_types'] ?? [], true);
+        if ($custom) {
+            $out['read_as'] = 'unavailable';
+            $out['strategy_unavailable'] = 'Choose a standard event for this destination before previewing a strategy or estimating targets. OpenAI cannot bid on custom events.';
+        }
         $from = $now - $days * 86400;
         if (in_array('preview', $parts, true)) {
-            $out['preview'] = (new StrategyPreview($this->conn, $this->queue))->read($destination, $strategy, $now);
+            $out['preview'] = $custom ? null : (new StrategyPreview($this->conn, $this->queue))->read($destination, $strategy, $now);
         }
         $targets = null;
-        if (in_array('target', $parts, true) || (in_array('ad_groups', $parts, true) && $breakeven === null)) {
+        if ($custom && in_array('target', $parts, true)) {
+            $out['target'] = [];
+        }
+        if (!$custom && (in_array('target', $parts, true) || (in_array('ad_groups', $parts, true) && $breakeven === null))) {
             $targets = (new GoalValue($this->conn, $this->queue))->read($destination, $strategy, $now);
             if (in_array('target', $parts, true)) {
                 $out['target'] = array_map(static function (array $target): array {
@@ -83,7 +92,8 @@ final class StrategyRead
             }
             if (in_array('goal_counts', $parts, true)) {
                 $out['goal_counts'] = $this->goalCounts(
-                    $userId, $destinationId, $start, $end, (int) $themes['totals']['goal_events'], $campaignRef !== null, $aligned
+                    $userId, $destinationId, $start, $end, $themes['totals']['goal_events'], $campaignRef !== null, $aligned,
+                    $themes['other_currency_rows'] > 0
                 );
             }
         }
@@ -115,10 +125,12 @@ final class StrategyRead
             return [$from, $now, false];
         }
         $zone = new \DateTimeZone((string) $zones[0]['timezone']);
-        $today = (new \DateTimeImmutable('@' . $now))->setTimezone($zone)->setTime(0, 0);
+        // A skipped midnight can normalize to 01:00. Resolve each date independently.
+        $today = (new \DateTimeImmutable('@' . $now))->setTimezone($zone)->setTime(12, 0);
 
-        $start = $today->modify("-$days days")->getTimestamp();
-        $end = $today->getTimestamp();
+        // Parse the date itself so a repeated midnight starts at its first occurrence.
+        $start = (new \DateTimeImmutable($today->modify("-$days days")->format('Y-m-d'), $zone))->getTimestamp();
+        $end = (new \DateTimeImmutable($today->format('Y-m-d'), $zone))->getTimestamp();
 
         // The ledger has whole UTC hours. Either boundary can split an
         // hour, including across a half-hour daylight saving transition.
@@ -152,7 +164,7 @@ final class StrategyRead
      *
      * @return array<string, mixed>
      */
-    private function goalCounts(int $userId, int $destinationId, int $from, int $to, int $openAi, bool $campaignFiltered, bool $aligned): array
+    private function goalCounts(int $userId, int $destinationId, int $from, int $to, ?int $openAi, bool $campaignFiltered, bool $aligned, bool $currencyExcluded): array
     {
         $stmt = $this->conn->prepareRead("SELECT d.summary, cl.click_time, COALESCE(cl.conv_time, d.created_at) AS event_time
             FROM 202_destination_deliveries d
@@ -195,11 +207,18 @@ final class StrategyRead
         if ($campaignFiltered) {
             $notes[] = 'OpenAI reports goal conversions for the selected campaign. Prosper202 counts sends for the whole destination, so these counts cannot be used to check for a delivery gap.';
         }
+        if ($openAi === null) {
+            $notes[] = AdGroupThemes::INCOMPLETE;
+        }
+        if ($currencyExcluded) {
+            $openAi = null;
+            $notes[] = 'The goal count is incomplete because the spend report excludes ads billed in another currency. Compare campaigns in the account currency.';
+        }
         if (!$aligned) {
             $notes[] = AdGroupThemes::UNALIGNED;
         } elseif (!$campaignFiltered && $delayed) {
             $notes[] = 'The send count includes earlier sales or clicks outside the reporting period, so it cannot measure a delivery gap for these dates.';
-        } elseif (!$campaignFiltered && $unread === 0 && !$capped) {
+        } elseif ($openAi !== null && !$campaignFiltered && $unread === 0 && !$capped) {
             if ($openAi > 0 || $goal > 0) {
                 $notes[] = 'OpenAI counts a conversion on the day of the ad\'s click and within its own attribution window, so its count and Prosper202\'s rarely match exactly; a gap of more than about a quarter is worth a look.';
             }

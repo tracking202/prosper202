@@ -14767,6 +14767,9 @@ paths:
         answer gives no delivery-gap warning. `attribution` shows last-click
         beside multi-touch for ChatGPT traffic sources. When the strategy is off, every part
         is read as if it were switched on with its defaults (`read_as`).
+        Custom events cannot be bidding goals. In that case the preview is null,
+        targets are empty and `strategy_unavailable` explains how to proceed.
+        The OpenAI goal count is null when the spend currency filter excludes ads.
         Role permissions `access_to_setup_section` and
         `access_to_campaign_data`.
       operationId: getDestinationStrategy
@@ -14789,7 +14792,8 @@ paths:
                     properties:
                       destination_id: {type: integer}
                       on: {type: boolean}
-                      read_as: {type: string, enum: [stored, switched_on]}
+                      read_as: {type: string, enum: [stored, switched_on, unavailable]}
+                      strategy_unavailable: {type: string}
                       strategy:
                         $ref: "#/components/schemas/DestinationStrategy"
                       preview: {type: object, nullable: true, additionalProperties: true}
@@ -14829,7 +14833,7 @@ paths:
               additionalProperties: false
               properties:
                 expected_optimize:
-                  description: Supply the strategy as read to refuse a stale replacement, or null to require no saved strategy. Checked again when a proposal is applied.
+                  description: Supply the current strategy to guard an edit or removal, or null to require no saved strategy. Staging uses the preview if omitted and requires this field when a preview is unavailable. Apply checks the saved settings again.
                   allOf:
                     - $ref: "#/components/schemas/DestinationStrategy"
                   nullable: true

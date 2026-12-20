@@ -154,6 +154,20 @@ final class StagedChangesController
      */
     public function stage(string $method, string $path, array $payload, ?array $preview): array
     {
+        // Apply replays the payload, so preserve the settings shown in the proposal.
+        if (strtoupper($method) === 'POST'
+            && preg_match('#^/destinations/[1-9][0-9]*/strategy$#', $path) === 1
+            && !array_key_exists('expected_optimize', $payload)
+        ) {
+            $change = $preview['change']['optimize'] ?? null;
+            if (!is_array($change) || !array_key_exists('from', $change)) {
+                throw new ValidationException('A staged strategy change needs the previous settings', [
+                    'expected_optimize' => 'Read the destination and supply its current strategy, or null if it has none.',
+                ]);
+            }
+            $payload['expected_optimize'] = $change['from'];
+        }
+
         $secrets = self::secretKeysIn($payload);
         if ($secrets !== []) {
             throw new ValidationException('This write cannot be staged because it carries a secret', [
