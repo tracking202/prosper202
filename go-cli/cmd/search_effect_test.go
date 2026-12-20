@@ -819,7 +819,7 @@ func TestSearchSelectionBeforeAction(t *testing.T) {
 		}
 	}
 	for _, action := range []string{"apply", "discard"} {
-		for _, ref := range []string{"them", "them all", "both", "all of them", "these", "every change", "recent changes", "all changes"} {
+		for _, ref := range []string{"it", "them", "them all", "both", "all of them", "these", "every change", "recent changes", "all changes"} {
 			q := "list staged changes then " + action + " " + ref
 			a := runSearch(tree, []string{q}, 3)
 			if len(a.Steps) != 2 || a.Steps[1].GoodMatch || len(a.Steps[1].Results) > 0 {
@@ -1010,14 +1010,34 @@ func TestSearchPostbackStatusPrefersReadiness(t *testing.T) {
 	}
 }
 
+func TestSearchNamedSubgroupAndCollection(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	tree := buildCommandTree(rootCmd)
+	for query, want := range map[string]string{
+		"create a user api key":           "p202 user apikey create",
+		"create a user apikey":            "p202 user apikey create",
+		"create a user":                   "p202 user create",
+		"show me a list of landing pages": "p202 landing-page list",
+		"show a list of landing pages":    "p202 landing-page list",
+		"show my landing pages":           "p202 landing-page list",
+	} {
+		a := runSearch(tree, []string{query}, 1)
+		if !a.GoodMatch || len(a.Results) != 1 || a.Results[0].Command != want {
+			t.Errorf("%s: want %s, got %+v", query, want, a.Results)
+		}
+	}
+}
+
 func TestSearchInitialNamedLookup(t *testing.T) {
 	setTestHome(t, t.TempDir())
 	tree := buildCommandTree(rootCmd)
 	for task, want := range map[string][2]string{
-		"show user 7 then delete it":         {"p202 user get", "p202 user delete"},
-		"show user 7 please then delete it":  {"p202 user get", "p202 user delete"},
-		"show staged change 7 then apply it": {"p202 change show", "p202 change apply"},
-		"inspect campaign 7 then delete it":  {"p202 campaign get", "p202 campaign delete"},
+		"show user 7 then delete it":                                      {"p202 user get", "p202 user delete"},
+		"show user 7 please then delete it":                               {"p202 user get", "p202 user delete"},
+		"show staged change chg_0123456789abcdef01234567 then apply it":   {"p202 change show", "p202 change apply"},
+		"show staged change chg_0123456789abcdef01234567 then discard it": {"p202 change show", "p202 change discard"},
+		"show staged change 7 then apply it":                              {"p202 change show", "p202 change apply"},
+		"inspect campaign 7 then delete it":                               {"p202 campaign get", "p202 campaign delete"},
 	} {
 		for _, prefix := range []string{"", "list campaigns then "} {
 			q := prefix + task

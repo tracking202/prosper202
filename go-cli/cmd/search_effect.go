@@ -347,7 +347,10 @@ func orderByEffect(fused []fusedCommand, summed, bm25f []rankedCommand, terms []
 	// over a related operation whose help happens to mention the verb.
 	if len(out) > 1 && ask.single && ask.intent == intentChange && termSet[ask.verb] && !namesAGroupExactly(out[0].doc, termSet) {
 		group := commandGroup(out[0].key)
-		if termSet[group] {
+		// Do not turn an already matched subgroup operation (for example
+		// user apikey create) into an operation on its parent.
+		specific := strings.HasSuffix(out[0].key, " "+ask.verb) && strings.Count(out[0].key, " ") > 2
+		if termSet[group] && !specific {
 			for i, candidate := range out {
 				if candidate.key == "p202 "+group+" "+ask.verb && effectOf(candidate.key) == effectWrite {
 					copy(out[1:i+1], out[:i])
@@ -534,6 +537,9 @@ func positionWords(words []string) []string {
 	}
 	return out
 }
+
+// Keep the complete, server-issued change ID together before splitting on punctuation.
+var stagedLookupID = regexp.MustCompile(`(?i)\bchange\s+chg_[0-9a-f]{24}\b`)
 
 var recordID = regexp.MustCompile("^[1-9][0-9]*$")
 
@@ -750,8 +756,13 @@ func collectionSubject(clause string, ask searchAsk) []string {
 		return nil
 	}
 	var nouns []string
-	for _, w := range positionWords(subjectWords(clause)) {
+	words := positionWords(subjectWords(clause))
+	for i, w := range words {
 		switch {
+		case w == "list" && len(nouns) == 0 && i+1 < len(words) && words[i+1] == "of":
+			continue
+		case w == "of" && i > 0 && words[i-1] == "list" && len(nouns) == 0:
+			continue
 		case w == "of" || w == "single":
 			return nil
 		case w == ask.verb || intentAsking[w] || intentFillers[w] || quantityWords[w] || quantityDigits.MatchString(w) || relativePositions[w] || ordinalWords[w]:
@@ -804,7 +815,8 @@ func scopedFollowUp(resource, clause string, ask searchAsk) (path string, scoped
 	// ("one of the users") can turn a named collection into one item.
 	singular, plural, member := false, false, false
 	var subject []string
-	for _, word := range positionWords(withoutRecordID(subjectWords(clause))) {
+	lookup := stagedLookupID.ReplaceAllString(clause, "change")
+	for _, word := range positionWords(withoutRecordID(subjectWords(lookup))) {
 		switch {
 		case word == ask.verb || intentAsking[word]:
 		case word == "one" || word == "single" || word == "it" || ordinalWords[word] || ordinalDigits.MatchString(word) || relativePositions[stemWord(word)]:
@@ -920,7 +932,8 @@ func addSearchSteps(summed, bm25f *rankCorpus, a *searchAnswer, limit int) {
 		}
 		// A named collection supplies the type for an explicit selection,
 		// but not an implicit ID for "delete it".
-		if collectionOnly || (ask.deletion() && previousList) {
+		decision := resource == "p202 change" && (ask.verb == "apply" || ask.verb == "discard")
+		if collectionOnly || ((ask.deletion() || decision) && previousList) {
 			selected := false
 			for _, w := range searchTokens(clause) {
 				if w == "one" || ordinalWords[w] || ordinalDigits.MatchString(w) || relativePositions[w] {
