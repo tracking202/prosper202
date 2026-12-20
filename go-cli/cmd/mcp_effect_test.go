@@ -137,16 +137,23 @@ func TestMCPGetMoreToolsPutsReadsFirstForAReadTask(t *testing.T) {
 	}
 
 	for task, target := range map[string]string{
-		"list customers and delete one":     "p202 ltv customer erase",
-		"list products and delete one":      "p202 ltv product delete",
-		"list campaigns then delete one":    "p202 campaign delete",
-		"list users then delete it":         "p202 user delete",
-		"show account health and delete it": "",
+		"list users then reset one":             "",
+		"list campaigns then reset it":          "",
+		"list customers then reset one":         "",
+		"list customer aliases then delete one": "",
+		"list products then create one":         "p202 ltv product upsert",
+		"list products then update one":         "p202 ltv product update",
+		"list campaigns then update it":         "p202 campaign update",
+		"list customers and delete one":         "p202 ltv customer erase",
+		"list products and delete one":          "p202 ltv product delete",
+		"list campaigns then delete one":        "p202 campaign delete",
+		"list users then delete it":             "p202 user delete",
+		"show account health and delete it":     "",
 	} {
 		got := ask(task)
 		found := false
 		for _, line := range got.CLI {
-			if line.Effect == effectDestructive && line.Command != target {
+			if line.Effect != effectRead && line.Command != target {
 				t.Errorf("%s: suggested %s", task, line.Command)
 			}
 			found = found || line.Command == target

@@ -739,12 +739,12 @@ func mcpCLIOnly(tree commandTree, task string) []mcpCLICommand {
 	// A tool that handles one step cannot answer the others. Take each
 	// step's first choice before considering the combined ranking.
 	for _, step := range answer.Steps {
-		if len(step.Results) != 0 && (step.GoodMatch || step.Results[0].Effect != effectDestructive) {
+		if len(step.Results) != 0 && (step.GoodMatch || step.Results[0].Effect == effectRead) {
 			add(step.Results[0])
 		}
 	}
 	for _, r := range answer.Results {
-		if len(answer.Steps) > 0 && r.Effect == effectDestructive {
+		if len(answer.Steps) > 0 && r.Effect != effectRead {
 			continue
 		}
 		if hasTool[r.Command] {

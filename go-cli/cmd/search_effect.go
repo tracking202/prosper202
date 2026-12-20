@@ -390,12 +390,21 @@ func stepResource(step searchStep, prior string) string {
 	if !step.GoodMatch {
 		return ""
 	}
-	// Do not turn a merely related first result into a definite target.
-	words := searchTokens(step.Part)
-	for _, word := range searchTokens(resource[strings.LastIndexByte(resource, ' ')+1:]) {
-		if !containsString(words, word) {
-			return ""
+	// A customer alias or field is not the customer. Only carry an
+	// unambiguous resource name into the next step.
+	noun := resource[strings.LastIndexByte(resource, ' ')+1:]
+	var subject []string
+	for _, word := range searchTokens(step.Part) {
+		if intentFillers[word] || intentAsking[word] || word == "list" || word == "get" || word == "show" || word == "read" {
+			continue
 		}
+		subject = append(subject, word)
+	}
+	name := strings.Join(subject, " ")
+	if name != strings.Join(searchTokens(noun), " ") &&
+		!(resource == "p202 ltv customer" && name == "customer profile") &&
+		!(resource == "p202 change" && name == "staged change") {
+		return ""
 	}
 	return resource
 }
@@ -412,18 +421,20 @@ func referencedAction(resource, part string, ask searchAsk) string {
 			return ""
 		}
 	}
-	target := ""
-	for leaf, act := range destructiveActs {
-		path := resource + " " + leaf
-		if effectOf(path) != effectDestructive || !ask.acts[act] || !actWords[act][ask.verb] {
-			continue
-		}
-		if target != "" {
-			return ""
-		}
-		target = path
+	// Ranking synonyms such as reset and delete are not equivalent actions.
+	// Use the verbatim leaf, with only explicit resource-specific aliases.
+	leaf := ask.verb
+	switch {
+	case resource == "p202 ltv customer" && leaf == "delete":
+		leaf = "erase"
+	case resource == "p202 ltv product" && leaf == "create":
+		leaf = "upsert"
 	}
-	return target
+	path := resource + " " + leaf
+	if effect := effectOf(path); effect == effectWrite || effect == effectDestructive {
+		return path
+	}
+	return ""
 }
 
 // addSearchSteps answers a request of several tasks part by part: when no
@@ -453,7 +464,7 @@ func addSearchSteps(summed, bm25f *rankCorpus, a *searchAnswer, limit int) {
 			ask.group = group
 		}
 		var part searchAnswer
-		if pointsBack(p) && ask.intent == intentChange && len(ask.acts) != 0 {
+		if pointsBack(p) && ask.intent == intentChange {
 			target := referencedAction(resource, p, ask)
 			part = directStep(bm25f, target, []string{resource, ask.verb})
 		} else {

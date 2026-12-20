@@ -109,6 +109,13 @@ func TestSearchAnswersACompoundRequestByItsSteps(t *testing.T) {
 func TestSearchResolvesActionTarget(t *testing.T) {
 	setTestHome(t, t.TempDir())
 	for request, want := range map[string]string{
+		"list users then reset one":                      "",
+		"list campaigns then reset it":                   "",
+		"list customers then reset one":                  "",
+		"list customer aliases then delete one":          "",
+		"list products then create one":                  "p202 ltv product upsert",
+		"list products then update one":                  "p202 ltv product update",
+		"list campaigns then update it":                  "p202 campaign update",
 		"list customers and delete one":                  "p202 ltv customer erase",
 		"show customer profile and delete it":            "p202 ltv customer erase",
 		"list customers then merge them":                 "p202 ltv customer merge",
