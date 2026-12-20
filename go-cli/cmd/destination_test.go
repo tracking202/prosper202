@@ -710,7 +710,7 @@ func TestDestinationStrategyMarginValidation(t *testing.T) {
 		_, _, err := executeCommand("destination", "set-strategy", "3", "--on", "--margin-pct", margin, "--dry-run", "--json")
 		return err
 	}
-	for _, bad := range []string{"0.001", "NaN", "100.01"} {
+	for _, bad := range []string{"0.001", "0.015", "99.999", "NaN", "100.01"} {
 		if err := run(bad); err == nil || exitCodeForError(err) != ExitValidation || !strings.Contains(err.Error(), "0.01") || hintFor(err) == "" {
 			t.Fatalf("margin %s: expected an actionable validation error, got %v", bad, err)
 		}

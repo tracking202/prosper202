@@ -33634,7 +33634,7 @@ components:
         min_profit: {type: string, nullable: true, description: "A minimum profit per sale in the account currency."}
         others: {type: string, enum: [custom, withhold], default: custom}
         value: {type: string, enum: [revenue, profit], default: revenue}
-        margin_pct: {type: number, nullable: true, minimum: 0.01, maximum: 100, description: "Gross margin used for profit, defaulting to the campaign margin and then the account margin."}
+        margin_pct: {type: number, nullable: true, minimum: 0.01, maximum: 100, multipleOf: 0.01, description: "Gross margin used for profit, defaulting to the campaign margin and then the account margin."}
         since: {type: integer, readOnly: true, description: "When the strategy was switched on, kept by Prosper202."}
     DestinationDelivery:
       type: object

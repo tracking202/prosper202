@@ -171,8 +171,8 @@ var destinationSetStrategyCmd = &cobra.Command{
 				patch["margin_pct"] = nil
 			} else {
 				f, err := strconv.ParseFloat(v, 64)
-				if err != nil || math.IsNaN(f) || f < 0.01 || f > 100 {
-					return validationError("--margin-pct must be between 0.01 and 100, or none: %s", v).
+				if err != nil || f < 0.01 || f > 100 || math.Round(f*100)/100 != f {
+					return validationError("--margin-pct must be between 0.01 and 100 with at most two decimal places, or none: %s", v).
 						WithHint("The gross margin profit is worked out with; none uses the campaign's, then the account's.")
 				}
 				patch["margin_pct"] = f
@@ -251,7 +251,7 @@ func init() {
 	f.String("min-profit", "", "The least a sale's profit can be to count, or none")
 	f.String("others", "", "Sales that do not count go as the custom event p202_sale or not at all: one of {values}")
 	f.String("value", "", "The value sent: one of {values}")
-	f.String("margin-pct", "", "Gross margin for profit, in percent, or none for the campaign's, then the account's")
+	f.String("margin-pct", "", "Gross margin % (max 2 decimals), or none for campaign then account")
 	f.Bool("dry-run", false, "Show the change and what the strategy would have done; change nothing")
 	enumFlag(destinationSetStrategyCmd, "others", strategyOthers)
 	enumFlag(destinationSetStrategyCmd, "value", strategyValues)

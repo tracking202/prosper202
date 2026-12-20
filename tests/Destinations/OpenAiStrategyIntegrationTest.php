@@ -2001,6 +2001,24 @@ final class OpenAiStrategyIntegrationTest extends TestCase
         self::assertEqualsWithDelta((float) $target['value']['low'] * 0.7, (float) $target['suggested'], 0.006, 'the low end less 30%');
     }
 
+    public function testMarginPrecisionCannotChangeOutboundProfit(): void
+    {
+        $store = $this->store();
+        $dest = $this->destination($store, ['enabled' => true, 'hold_days' => 0, 'value' => 'profit', 'margin_pct' => 0.01]);
+        $controller = new DestinationsController(self::$db, 1);
+        foreach ([true, false] as $dryRun) {
+            try {
+                $controller->setStrategy($dest, ['optimize' => ['enabled' => true, 'value' => 'profit', 'margin_pct' => 0.015]], $dryRun);
+                self::fail('A half basis point must not round up to a whole one');
+            } catch (ValidationException) {
+                self::assertSame(0.01, $store->get(1, $dest)['settings']['optimize']['margin_pct']);
+            }
+        }
+        $this->sale(300, 'MARGIN-1', '10000.00', null);
+        self::assertSame(1, $this->queue($store)->sendDue(20, 5, time() + 60)['sent']);
+        self::assertSame(100, $this->bodies[0]['events'][0]['data']['amount']);
+    }
+
     public function testStrategyWindowTargetsAndMarginValidationMatchTheApi(): void
     {
         $store = $this->store();
@@ -2210,19 +2228,21 @@ final class OpenAiStrategyIntegrationTest extends TestCase
     {
         yield 'below one cent' => ['USD', 4, null];
         yield 'one cent profit' => ['USD', 5, null];
+        yield 'large exact cents' => ['USD', 100, '700.07', '1000.10'];
+        yield 'just below the next cent' => ['USD', 100, '700.06', '1000.09999'];
         yield 'exact cents' => ['USD', 50, '0.07'];
         yield 'fractional cents' => ['USD', 49, '0.06'];
         yield 'whole units' => ['JPY', 50, null];
     }
 
     /** @dataProvider targetIncrements */
-    public function testTargetNeverRoundsUpPastRetainedProfit(string $currency, int $margin, ?string $expected): void
+    public function testTargetNeverRoundsUpPastRetainedProfit(string $currency, int $margin, ?string $expected, string $sale = '0.20'): void
     {
         self::fixture("UPDATE 202_users_pref SET user_account_currency='$currency' WHERE user_id=1");
         $store = $this->store();
         $dest = $this->destination($store, ['enabled' => true, 'hold_days' => 0, 'value' => 'profit', 'margin_pct' => $margin]);
         for ($i = 0; $i < 30; ++$i) {
-            $conv = $this->sale(300 + $i, 'CAP-' . $i, '0.20', null);
+            $conv = $this->sale(300 + $i, 'CAP-' . $i, $sale, null);
             self::fixture("UPDATE 202_conversion_logs SET currency='$currency' WHERE conv_id=$conv");
         }
         $read = new StrategyRead(new Connection(self::$db), $store, $this->queue($store));
