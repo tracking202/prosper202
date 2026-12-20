@@ -768,6 +768,7 @@ var readOnlyPost = map[string]bool{
 	"goals/validate":                true, // a goal definition
 	"ltv/revenue/reconcile/preview": true,
 	"goals/evaluate":                true, // definitions against events
+	"goals/plan/preview":            true,
 	// What the AI agent limits decide for a call: logged with its decision, no setup changed.
 	"agent-guard/check":      true,
 	"reports/account-health": true, // a Google Ads account export

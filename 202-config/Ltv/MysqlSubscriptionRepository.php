@@ -291,6 +291,17 @@ final class MysqlSubscriptionRepository
                 $ledgerAmount = $isRefund ? -$amount : $amount;
 
                 $idempotencyKey = trim((string) ($payload['idempotency_key'] ?? ''));
+                $transactionId = trim((string) ($payload['transaction_id'] ?? ''));
+                // Historical imports use the raw transaction ID. Check before
+                // scoping keys so a delayed webhook cannot record the same
+                // money again or silently change the subscription period.
+                foreach (array_unique([$transactionId, $idempotencyKey]) as $reference) {
+                    if ($reference !== '' && $this->customers->findEventByIdempotencyKey($userId, $reference, true) !== null) {
+                        throw new LtvConflictException(
+                            'This reference was imported as historical revenue. Check the ledger and subscription period before retrying.'
+                        );
+                    }
+                }
                 if ($idempotencyKey !== '') {
                     // Caller-supplied keys must not squat the internal
                     // namespaces (void:/backfill:/sub:) — see the ledger's
@@ -310,7 +321,6 @@ final class MysqlSubscriptionRepository
                     }
                     $idempotencyKey = $scoped;
                 }
-                $transactionId = trim((string) ($payload['transaction_id'] ?? ''));
                 if ($idempotencyKey === '' && $transactionId !== '') {
                     // A billing-system transaction id is a natural idempotency
                     // key. transaction_id can be up to 255 chars (the ledger

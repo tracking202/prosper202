@@ -1742,6 +1742,16 @@ try {
         // ($campaignFigures), as the reports mask theirs.
         $goalFigures = \Api\V3\Support\CampaignFigures::GOAL;
         $outcomeFigures = \Api\V3\Support\CampaignFigures::GOAL_OUTCOME;
+        $router->group('/goals/plan', function (Router $r) use ($crud, $payload) {
+            $cls = \Api\V3\Controllers\TrackingPlanController::class;
+            $r->post('/preview', fn() => $crud($cls)->run($payload, false));
+            $r->post('/apply', fn() => $crud($cls)->run($payload, true));
+        }, [static function () use ($auth, $db): void {
+            $auth->requirePermission($db, 'access_to_setup_section');
+            $auth->requirePermission($db, 'access_to_campaign_data');
+            $auth->requireScope('goals:read');
+        }]);
+
         $router->group('/goals', function (Router $r) use ($crud, $idempotent, $queryParams, $payload, $campaignFigures, $goalFigures, $outcomeFigures, $appGoalWrite) {
             $cls = \Api\V3\Controllers\GoalsController::class;
 
@@ -2526,7 +2536,7 @@ try {
             // After the staged override, as /apps/verify is.
             $scopeAction = 'read';
         }
-        if ($method === 'POST' && ($path === '/goals/validate' || $path === '/goals/evaluate')) {
+        if ($method === 'POST' && ($path === '/goals/validate' || $path === '/goals/evaluate' || $path === '/goals/plan/preview')) {
             // Validating a definition and evaluating definitions against
             // events compute over the body and store nothing: reads that
             // arrive as POST because the definitions are their input. After

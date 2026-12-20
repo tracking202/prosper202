@@ -182,7 +182,8 @@ final class RevenueReconciliation
     private function occurrences(string $tx, bool $lock): array
     {
         // Two lookups, each on its own index: an OR scans and locks every event of the account (#36).
-        $columns = 'SELECT event_id, customer_id, event_type, amount, currency, occurred_at, transaction_id, external_ref
+        $columns = 'SELECT event_id, customer_id, event_type, amount, currency, occurred_at, transaction_id, external_ref,
+                    conv_id, subscription_id, source
              FROM 202_revenue_events WHERE user_id = ? AND ';
         $suffix = ' LIMIT 2' . ($lock ? ' FOR UPDATE' : '');
         $found = [];
@@ -197,6 +198,23 @@ final class RevenueReconciliation
         return array_slice(array_values($found), 0, 2);
     }
 
+    /** A void or reversal may use its own receipt key rather than the billing transaction ID. */
+    private function livePayment(array $sale, bool $lock): bool
+    {
+        if (empty($sale['conv_id'])) {
+            return true;
+        }
+        $id = (int) $sale['conv_id'];
+        $rows = $this->rows(
+            'SELECT conv_id, deleted, reverses_conv_id FROM 202_conversion_logs
+             WHERE user_id = ? AND (conv_id = ? OR (reverses_conv_id = ? AND deleted = 0))
+             LIMIT 2' . ($lock ? ' FOR UPDATE' : ''),
+            'ii', [$id, $id]
+        );
+        return count($rows) === 1 && (int) $rows[0]['conv_id'] === $id
+            && !(int) $rows[0]['deleted'] && $rows[0]['reverses_conv_id'] === null;
+    }
+
     /** Same reference with different money, time, owner or kind requires a human decision. */
     private function classify(array $event, array $planned, bool $lock): array
     {
@@ -208,6 +226,9 @@ final class RevenueReconciliation
                 && $hit['event_type'] === $event['event_type'] && (int) $hit['occurred_at'] === $event['occurred_at']
                 && Amount::toUnits($hit['amount']) === Amount::toUnits($event['amount'])
                 && ($event['refund_of'] === null || $hit['external_ref'] === $event['refund_of']);
+            if ($exact && $event['refund_of'] === null && !$this->livePayment($hit, $lock)) {
+                return ['status' => 'hold', 'reason' => 'original conversion missing, voided or reversed'];
+            }
             return $exact ? ['status' => 'matched', 'event_id' => (int) $hit['event_id']]
                 : ['status' => 'conflict', 'reason' => 'transaction reference or existing receipt differs'];
         }
@@ -232,6 +253,14 @@ final class RevenueReconciliation
             || (int) $sale['customer_id'] !== $event['customer_id'] || (int) $sale['occurred_at'] > $event['occurred_at']
             || !in_array($sale['event_type'], ['purchase', 'one_time', 'renewal'], true)) {
             return ['status' => 'hold', 'reason' => 'original payment not uniquely identified'];
+        }
+        // Subscription refunds reference the subscription, not the individual
+        // payment. Only its lifecycle writer can resolve that history safely.
+        if (!empty($sale['subscription_id']) || ($sale['source'] ?? null) === 'subscription') {
+            return ['status' => 'hold', 'reason' => 'review this refund against the subscription history'];
+        }
+        if (!$this->livePayment($sale, $lock)) {
+            return ['status' => 'hold', 'reason' => 'original conversion missing, voided or reversed'];
         }
         $remaining = Amount::toUnits($sale['amount']);
         foreach ($this->rows(

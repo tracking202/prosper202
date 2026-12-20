@@ -1274,3 +1274,7 @@ Pass the export as the `export` object and the approved `batch_id` as `batch`.
 Use `customer_id`, `after` and `limit` to page the ledger. Never apply on a
 different account or assume an interrupted request failed. The server keeps
 the receipt. Hosted MCP does not expose these four tools.
+
+## Website goals
+
+Run `p202 goal plan preview --file plan.json --json` and review every goal, test visit and payout change. After approval, use `p202 goal plan apply --file plan.json --approval "$APPROVAL"`. Repeat the same plan to resume by name. Local and hosted MCP offer `goal_plan_preview` and `goal_plan_apply` with a `plan` object and, on direct apply, `approval`. A staged connection can preview. The plan format and example journeys are in [Website tracking plans](../api/22-goals.md#website-tracking-plans).

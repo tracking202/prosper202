@@ -69,6 +69,7 @@ final class GoalEvent
         public readonly bool $clockedByServer = false,
         public readonly MatchMethod $matchMethod = MatchMethod::UNKNOWN,
         public readonly bool $consentWithheld = false,
+        public readonly bool $viaApi = false,
     ) {
     }
 
@@ -78,7 +79,7 @@ final class GoalEvent
         return new self(
             $this->eventId, $this->name, $occurredAt, $this->receivedAt, $this->properties, $this->revenue,
             $this->revenueTrusted, $this->transactionId, $this->isInstall, $this->clockedByServer, $this->matchMethod,
-            $this->consentWithheld,
+            $this->consentWithheld, $this->viaApi,
         );
     }
 
@@ -88,7 +89,7 @@ final class GoalEvent
         return new self(
             $this->eventId, $this->name, $this->occurredAt, $this->receivedAt, $this->properties, $this->revenue,
             $this->revenueTrusted, $this->transactionId, $this->isInstall, true, $this->matchMethod,
-            $this->consentWithheld,
+            $this->consentWithheld, $this->viaApi,
         );
     }
 
@@ -98,8 +99,31 @@ final class GoalEvent
         return new self(
             $this->eventId, $this->name, $this->occurredAt, $this->receivedAt, $this->properties, $this->revenue,
             $this->revenueTrusted, $this->transactionId, $this->isInstall, $this->clockedByServer, $method,
-            $this->consentWithheld,
+            $this->consentWithheld, $this->viaApi,
         );
+    }
+
+    /** Only the authenticated EventsController sets this. Public event property names cannot contain @. */
+    public function viaEventsApi(): self
+    {
+        return new self(
+            $this->eventId, $this->name, $this->occurredAt, $this->receivedAt, $this->properties, $this->revenue,
+            $this->revenueTrusted, $this->transactionId, $this->isInstall, $this->clockedByServer, $this->matchMethod,
+            $this->consentWithheld, true,
+        );
+    }
+
+    public const API_MARKER = '@p202:events-api';
+
+    /** The marker is stored alongside, never exposed to predicates. Source is fingerprinted separately. */
+    public function storedProperties(): array
+    {
+        $props = $this->properties;
+        unset($props[self::API_MARKER]);
+        if ($this->viaApi) {
+            $props[self::API_MARKER] = true;
+        }
+        return $props;
     }
 
     /** The install itself, as the one event an install trigger matches. */
@@ -226,7 +250,7 @@ final class GoalEvent
      * Every field is length-prefixed, so no two events share a digest by
      * moving a delimiter (#17).
      */
-    public function fingerprint(): string
+    public function fingerprint(bool $legacy = false): string
     {
         $props = $this->properties;
         ksort($props, SORT_STRING);
@@ -238,6 +262,12 @@ final class GoalEvent
             $this->revenue === null ? '' : json_encode($this->revenue, JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION),
             $this->transactionId ?? '',
         ];
+        // The same payload delivered through the authenticated Events API
+        // is different evidence for a server-only trigger. Tag both sources
+        // so a new browser event can never match the legacy fallback.
+        if (!$legacy) {
+            $parts[] = $this->viaApi ? 'events-api' : 'other';
+        }
         $buf = '';
         foreach ($parts as $p) {
             $buf .= strlen($p) . ':' . $p;
