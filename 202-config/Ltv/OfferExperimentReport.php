@@ -75,11 +75,11 @@ final class OfferExperimentReport
                 cl.click_id, cl.campaign_id, cl.source, cl.deleted, cl.payable, cl.consent_withheld,
                 cl.superseded_by, cl.superseded_reason, cl.reverses_conv_id
             FROM 202_revenue_events r LEFT JOIN 202_conversion_logs cl ON cl.user_id = r.user_id AND cl.conv_id = r.conv_id
-            WHERE r.user_id = ? AND r.transaction_id = BINARY ? AND r.amount > 0
+            WHERE r.user_id = ? AND r.transaction_id = BINARY ? AND r.amount >= 0
                 AND r.event_type IN ('purchase','one_time','renewal')", 's', [$tx]);
         $gross = $currency = null;
         $saleTimes = [];
-        $providers = [];
+        $providers = $differentPayout = [];
         foreach ($sales as $sale) {
             if ((int) $sale['customer_id'] !== (int) $d['customer_id']) {
                 return null;
@@ -102,6 +102,9 @@ final class OfferExperimentReport
                 $units = Amount::toUnits($sale['amount']);
             } elseif ($source === ConversionSource::GOAL && isset($evidence[$id])) {
                 $units = $evidence[$id];
+                if ($units !== Amount::toUnits($sale['amount'])) {
+                    $differentPayout[$id] = true;
+                }
             } else {
                 continue;
             }
@@ -122,8 +125,8 @@ final class OfferExperimentReport
                 cl.reverses_conv_id, r.external_ref, cl.deleted, cl.superseded_by, cl.superseded_reason,
                 cl.click_id, cl.consent_withheld
             FROM 202_revenue_events r LEFT JOIN 202_conversion_logs cl ON cl.user_id = r.user_id AND cl.conv_id = r.conv_id
-            WHERE r.user_id = ? AND r.amount < 0 AND r.occurred_at <= ?
-              AND ((r.event_type IN ('refund','chargeback') AND r.customer_id = ? AND r.external_ref = BINARY ?)
+            WHERE r.user_id = ? AND r.amount <= 0 AND r.occurred_at <= ?
+              AND ((r.amount < 0 AND r.event_type IN ('refund','chargeback') AND r.customer_id = ? AND r.external_ref = BINARY ?)
                 OR (r.event_type = 'adjustment' AND cl.reverses_conv_id IN (" . implode(',', $ids) . ')))
             ORDER BY r.event_id', 'iis', [time(), $d['customer_id'], $tx]);
         $net = $observed = $gross;
@@ -131,6 +134,11 @@ final class OfferExperimentReport
         foreach ($adjustments as $row) {
             if ($row['deleted'] || $row['superseded_by'] || $row['superseded_reason'] || $row['consent_withheld']) {
                 continue;
+            }
+            // A native reversal is denominated in the conversion payout.
+            // It cannot establish the refund of a different purchase amount.
+            if (isset($differentPayout[(int) $row['reverses_conv_id']])) {
+                return null;
             }
             $purchasedAt = $saleTimes[(int) $row['reverses_conv_id']] ?? $firstSale;
             if ($row['currency'] !== $currency || $row['occurred_at'] < $purchasedAt
@@ -162,16 +170,64 @@ final class OfferExperimentReport
             'observation_net' => Amount::fromUnits($observed), 'refunds' => array_values($refunds)];
     }
 
-    private function trace(array $plan, array $d): array
+    /** First time any pinned conversion rule stopped covering new purchases. */
+    private function conversionCoverageEnd(array $plan): ?int
+    {
+        $versions = [];
+        foreach ($plan['goals'] as $mapping) {
+            if ($mapping['role'] === 'conversion') {
+                $versions[(int) $mapping['id']] = (int) $mapping['version'];
+            }
+        }
+        if ($versions === []) {
+            return null;
+        }
+        $ids = array_keys($versions);
+        $marks = implode(',', array_fill(0, count($ids), '?'));
+        $rows = $this->rows("SELECT g.goal_id, g.archived_at, v.version, v.effective_at
+            FROM 202_goals g JOIN 202_goal_versions v ON v.goal_id = g.goal_id
+            WHERE g.user_id = ? AND g.goal_id IN ($marks)", str_repeat('i', count($ids)), $ids);
+        $end = null;
+        $missing = $versions;
+        foreach ($rows as $row) {
+            $id = (int) $row['goal_id'];
+            if ((int) $row['version'] === $versions[$id]) {
+                unset($missing[$id]);
+            }
+            if ((int) $row['version'] > $versions[$id]) {
+                $end = min($end ?? PHP_INT_MAX, (int) $row['effective_at']);
+            }
+            if ($row['archived_at'] !== null) {
+                $end = min($end ?? PHP_INT_MAX, (int) $row['archived_at']);
+            }
+        }
+
+        return $missing === [] ? $end : 0;
+    }
+
+    private function trace(array $plan, array $d, ?int $coverageEnd): array
     {
         $roles = self::roles($plan);
         $shown = (int) $d['shown_at'];
         $until = $shown + $plan['observation_days'] * 86400;
         $deadline = min(time(), $shown + $plan['attribution_hours'] * 3600);
         $outcomes = $transactions = $orders = $unmatched = [];
+        $incomplete = $coverageEnd !== null && $coverageEnd <= $deadline;
+        $conversionGoals = [];
+        foreach ($plan['goals'] as $mapping) {
+            if ($mapping['role'] === 'conversion') {
+                $conversionGoals[$mapping['id']] = $mapping['version'];
+            }
+        }
         $events = $this->outcomes((int) $d['customer_id'], $plan['campaign'], $shown, min($until, time()), (int) $d['click_id']);
         foreach ($events as $e) {
             $key = $e['goal_id'] . '/' . $e['goal_version'];
+            // A late receipt can have a newer version even when the
+            // purchase itself fell within the attribution window.
+            $pin = $conversionGoals[$e['goal_id']] ?? null;
+            if ($pin !== null && (int) $e['goal_version'] !== $pin && $e['reached_at'] <= $deadline) {
+                $incomplete = true;
+            }
             if (!isset($roles[$key])) {
                 continue;
             }
@@ -199,6 +255,9 @@ final class OfferExperimentReport
                     $transactions[$tx][(int) $e['conversion_id']] = $units;
                 }
             }
+        }
+        if ($incomplete) {
+            $unmatched[] = ['reason' => 'The pinned conversion goals did not cover the full attribution window.'];
         }
         foreach ($transactions as $tx => $evidence) {
             $order = $this->order($plan, $d, (string) $tx, $evidence, $deadline);
@@ -234,8 +293,9 @@ final class OfferExperimentReport
                 'assigned' => 0, 'failed_render' => 0, 'mature' => 0, 'paid_orders' => 0, 'buyers' => 0,
                 'unattributed' => 0, 'net_revenue' => [], 'observed_net_revenue' => [], 'role_visitors' => []];
         }
+        $coverageEnd = $this->conversionCoverageEnd($plan);
         foreach ($rows as $row) {
-            $trace = $this->trace($plan, $row);
+            $trace = $this->trace($plan, $row, $coverageEnd);
             $traces[] = $trace;
             $group = &$groups[$row['variant']];
             ++$group['assigned'];

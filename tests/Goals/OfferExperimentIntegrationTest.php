@@ -298,6 +298,37 @@ final class OfferExperimentIntegrationTest extends TestCase
         self::assertTrue($tests->report($second)['data']['active']);
     }
 
+    public static function campaignPayouts(): array
+    {
+        return [['10', null, null], ['0', null, null], ['40', null, '0.00000'], ['40', '10', '30.00000']];
+    }
+
+    /** @dataProvider campaignPayouts */
+    public function testReversalMustUseThePurchaseBasis(string $payout, ?string $partial, ?string $net): void
+    {
+        [$tests, $buyer, $plan] = $this->setupOffer();
+        $plan['goals'] = [$plan['goals'][0]];
+        self::fixture("UPDATE 202_campaign_goals SET payout='$payout' WHERE campaign_id=8 AND user_id=1");
+        $key = ['approval' => $tests->preview(['plan' => $plan])['data']['approval']];
+        $tests->publish($key + ['plan' => $plan]);
+        $tests->shown($key + ['customer_id' => $buyer, 'receipt' => self::signed(101, 'a1'),
+            'rendered' => true, 'consent' => true]);
+        (new EventsController(self::$db, 1))->create(['click_id' => 101, 'events' => [[
+            'event_id' => 'sale', 'name' => 'purchase', 'transaction_id' => 'order-1', 'revenue' => 40,
+        ]]]);
+        $trace = fn (): array => $tests->report($key)['data']['traces'][0];
+        self::assertSame('40.00000', $trace()['orders'][0]['net'] ?? null);
+        $request = ['click_id' => 101, 'transaction_id' => 'order-1', 'reversal' => true, 'source' => 'postback'];
+        if ($partial !== null) {
+            $request['payout'] = $partial;
+        }
+        $refund = (new MysqlConversionRepository($this->conn))->record(1, $request, MatchMethod::CLICK_ID);
+        self::assertNotNull($refund['reversesConvId']);
+        $after = $trace();
+        self::assertSame($net, $after['orders'][0]['net'] ?? null);
+        self::assertSame($net === null, $after['unattributed'] !== []);
+    }
+
     public function testOfferExperimentNetsLinkedReversalFromAnotherContact(): void
     {
         [$tests, $buyer, $plan, $api] = $this->setupOffer();
@@ -629,6 +660,21 @@ final class OfferExperimentIntegrationTest extends TestCase
         $report = $tests->report($key)['data'];
         self::assertFalse($report['preliminary']);
         self::assertSame('sharing', $report['descriptive_leader']);
+        // A change after attribution leaves history intact. A change during
+        // follow-up can suppress even the evidence of a missed conversion.
+        $goal = $plan['goals'][0]['id'];
+        $shown = (int) self::$db->query('SELECT MIN(shown_at) FROM 202_offer_decisions')->fetch_row()[0];
+        $this->goals->addVersion(1, $goal, \Prosper202\Goals\GoalDefinition::parse([
+            'name' => 'Edited', 'trigger' => ['event' => 'different_purchase'], 'value' => ['type' => 'from_property'],
+        ], $goal), time());
+        self::assertSame('sharing', $tests->report($key)['data']['descriptive_leader']);
+        $changed = $shown + 3600;
+        self::fixture("UPDATE 202_goal_versions SET effective_at=$changed WHERE goal_id=$goal AND version=2");
+        $uncertain = $tests->report($key)['data'];
+        self::assertTrue($uncertain['preliminary']);
+        self::assertNull($uncertain['descriptive_leader']);
+        self::assertNotEmpty($uncertain['traces'][0]['unattributed']);
+        self::fixture("UPDATE 202_goal_versions SET effective_at=UNIX_TIMESTAMP() WHERE goal_id=$goal AND version=2");
         self::fixture("UPDATE 202_revenue_events SET currency='EUR' WHERE transaction_id='sale-103'");
         $mixed = $tests->report($key)['data'];
         self::assertSame(2, array_sum(array_column($mixed['groups'], 'paid_orders')));
