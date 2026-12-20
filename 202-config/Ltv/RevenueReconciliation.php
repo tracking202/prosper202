@@ -196,7 +196,9 @@ final class RevenueReconciliation
         $suffix = ' LIMIT 2' . ($lock ? ' FOR UPDATE' : '');
         $found = [];
         foreach ([
-            $this->rows($columns . 'transaction_id = ? AND transaction_id = BINARY ?' . $suffix, 'ss', [$tx, $tx]),
+            // The original purchase remains the payment across internal goal revivals.
+            $this->rows($columns . "transaction_id = ? AND transaction_id = BINARY ?
+                AND (source <> 'conversion' OR COALESCE(idempotency_key, '') NOT LIKE 'reinstate:conv:%')" . $suffix, 'ss', [$tx, $tx]),
             $this->rows($columns . 'idempotency_key = ?' . $suffix, 's', [$tx]),
         ] as $rows) {
             foreach ($rows as $row) {

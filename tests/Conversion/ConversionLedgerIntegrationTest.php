@@ -77,6 +77,8 @@ final class ConversionLedgerIntegrationTest extends TestCase
         foreach (['202_conversion_logs', '202_clicks', '202_clicks_spy', '202_aff_campaigns', '202_attribution_pending', '202_conversion_uploads', '202_dataengine'] as $t) {
             self::$db->query('TRUNCATE TABLE ' . $t);
         }
+        // Conversion IDs restart on each test. Reset their ledger rows as well.
+        self::truncateLtv();
         $this->repo = new MysqlConversionRepository(new Connection(self::$db));
     }
 
@@ -667,7 +669,6 @@ final class ConversionLedgerIntegrationTest extends TestCase
      */
     public function testDeletingASaleWhoseReversalIsLiveKeepsLtvWithTheLedger(): void
     {
-        self::truncateLtv();
         $this->campaign(7);
         $this->click(100, 7);
         $customer = ['customer_ref' => 'rev-ltv-1', 'customer_ref_type' => 'custom'];
@@ -716,7 +717,6 @@ final class ConversionLedgerIntegrationTest extends TestCase
      */
     public function testDeletingAReplacedSaleWhoseReversalIsLiveKeepsTheNewSale(): void
     {
-        self::truncateLtv();
         $this->campaign(7);
         $this->click(100, 7);
         $customer = ['customer_ref' => 'rev-ltv-2', 'customer_ref_type' => 'custom'];
@@ -734,7 +734,6 @@ final class ConversionLedgerIntegrationTest extends TestCase
     /** Clearing a subid deletes the sale and its reversal together: nothing is left, in either. */
     public function testClearingASubidWithAReversedSaleLeavesLtvAtZero(): void
     {
-        self::truncateLtv();
         $this->campaign(7);
         $this->click(100, 7);
         $customer = ['customer_ref' => 'rev-ltv-3', 'customer_ref_type' => 'custom'];
@@ -748,6 +747,48 @@ final class ConversionLedgerIntegrationTest extends TestCase
         $this->assertLtv('rev-ltv-3', '0.00');
     }
 
+    public function testRefundAfterGoalRevivalVoidsOnlyTheRemainingPurchase(): void
+    {
+        $this->campaign(7);
+        $this->click(100, 7);
+        $goal = $this->repo->record(1, [
+            'click_id' => 100, 'source' => 'goal', 'payout' => '30', 'transaction_id' => 'G-1',
+            'customer_ref' => 'revived-buyer', 'customer_ref_type' => 'custom',
+        ], \Prosper202\Conversion\Ledger\MatchMethod::CLICK_ID);
+        $goalId = (int) $goal['convId'];
+        $conn = new Connection(self::$db);
+        $lock = fn () => (new MysqlConversionLedger($conn))->lockClick(100);
+        $retire = function () use ($lock, $goalId) {
+            $lock();
+
+            return $this->repo->retireGoalRowInTransaction($goalId, 1, SupersededReason::REEVALUATION);
+        };
+        $revive = function () use ($lock, $goalId, $goal) {
+            $lock();
+
+            return $this->repo->reviveGoalRowInTransaction($goalId, 1, 100, (string) $goal['dedupeKey']);
+        };
+        $conn->transaction($retire);
+        $conn->transaction($revive);
+        $this->assertLtv('revived-buyer', '30.00');
+        $api = new \Api\V3\Controllers\LtvController(self::$db, 1);
+        $refund = ['event_type' => 'refund', 'refund_of' => 'G-1', 'transaction_id' => 'refund-after-revival',
+            'amount' => 7, 'currency' => 'USD', 'occurred_at' => time()];
+        $body = ['export' => ['version' => 1, 'profiles' => [['customer_id' => $goal['customerId'], 'events' => [$refund]]]]];
+        self::assertSame('missing_refund', $api->previewReconciliation($body)['data']['rows'][0]['status']);
+        $api->recordRevenue(['customer_id' => $goal['customerId'], 'external_ref' => 'G-1',
+            'transaction_id' => 'refund-after-revival', 'event_type' => 'refund',
+            'amount' => 7, 'currency' => 'USD', 'occurred_at' => time()]);
+        $this->assertLtv('revived-buyer', '23.00');
+        $conn->transaction($retire);
+        $this->assertLtv('revived-buyer', '0.00');
+        $conn->transaction($revive);
+        $this->assertLtv('revived-buyer', '23.00');
+        $this->repo->softDelete($goalId, 1);
+        $this->assertLtv('revived-buyer', '0.00');
+        self::assertSame(0, (int) self::$db->query("SELECT order_count FROM 202_customers WHERE primary_ref='revived-buyer'")->fetch_row()[0]);
+    }
+
     /**
      * The goals engine retires a goal row and may revive it. A reversal of
      * that row stops netting while it is retired and nets again when it is
@@ -757,7 +798,6 @@ final class ConversionLedgerIntegrationTest extends TestCase
      */
     public function testRetiringAndRevivingAReversedGoalRowMovesItsReversalsLtvWithIt(): void
     {
-        self::truncateLtv();
         $this->campaign(7);
         $this->click(100, 7);
         $customer = ['customer_ref' => 'rev-ltv-4', 'customer_ref_type' => 'custom'];

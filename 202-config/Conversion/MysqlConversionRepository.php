@@ -1630,7 +1630,8 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
      * A later click can reuse an order ID and backdate its timestamp. Use the ledger
      * insertion order to identify payments present when each debit was posted.
      * If the debit arrived first, only the earliest matching payment owns it.
-     * An older payment excludes a later reuse of the same receipt.
+     * An older payment excludes a later reuse of the same receipt. A revival
+     * of this conversion restores its value without adding a competing sale.
      * Read current rows under lock, even if the transaction has an older snapshot.
      */
     private function linkedDebitUnits(int $userId, int $convId): int
@@ -1643,6 +1644,8 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
                 AND other.transaction_id = s.transaction_id AND other.transaction_id = BINARY s.transaction_id
                 AND other.customer_id = s.customer_id AND other.currency = s.currency
                 AND other.event_type IN ('purchase', 'one_time', 'renewal')
+                AND (other.source <> 'conversion'
+                     OR COALESCE(other.idempotency_key, '') NOT LIKE CONCAT('reinstate:conv:', s.conv_id, ':%'))
                 AND other.event_id <> s.event_id AND other.event_id < GREATEST(s.event_id, r.event_id)
              WHERE s.conv_id = ? AND s.user_id = ? AND s.event_type = 'purchase'
                AND (s.event_id < r.event_id OR other.event_id IS NULL)
