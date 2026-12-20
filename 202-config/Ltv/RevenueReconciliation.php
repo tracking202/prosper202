@@ -307,7 +307,7 @@ final class RevenueReconciliation
         self::check(is_array($export) && ($export['version'] ?? null) === 1 && !array_diff(array_keys($export), ['version', 'profiles'])
             && is_array($export['profiles'] ?? null) && array_is_list($export['profiles'])
             && count($export['profiles']) > 0 && count($export['profiles']) <= 100, 'Give a version 1 export with 1 to 100 profiles.');
-        $events = $profiles = $planned = $seen = $rows = [];
+        $events = $profiles = $planned = $seen = $rows = $blocked = [];
         foreach ($export['profiles'] as $i => $profile) {
             self::check(is_array($profile) && is_array($profile['events'] ?? null) && array_is_list($profile['events'])
                 && count($events) + count($profile['events']) <= 500, 'Give up to 500 transactions across all profiles.');
@@ -317,6 +317,11 @@ final class RevenueReconciliation
                 $event = self::event($raw);
                 $tx = $event['transaction_id'];
                 $seen[$tx] = ($seen[$tx] ?? 0) + 1;
+                // A reference presented as a refund cannot also be an
+                // undisputed payment, even if its row will sort last.
+                if ($event['refund_of'] !== null) {
+                    $blocked[$tx] = true;
+                }
                 $events[] = $event + ['profile' => $i, 'customer_id' => $profiles[$i]['customer_id'] ?? null];
             }
         }
@@ -324,7 +329,6 @@ final class RevenueReconciliation
         // reference is ambiguous, even if the first instance looks valid.
         usort($events, static fn(array $a, array $b): int =>
             [$a['refund_of'] !== null, $a['occurred_at']] <=> [$b['refund_of'] !== null, $b['occurred_at']]);
-        $blocked = [];
         foreach ($events as $event) {
             $tx = $event['transaction_id'];
             $i = $event['profile'];

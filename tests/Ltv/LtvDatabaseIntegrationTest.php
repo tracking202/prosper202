@@ -3815,6 +3815,34 @@ CHILD;
         $check($api->previewReconciliation($body)['data']);
     }
 
+    public function testReconciliationHoldsDisputedRefundsInEitherOrder(): void
+    {
+        $api = new \Api\V3\Controllers\LtvController(self::$db, 1);
+        $repo = new MysqlCustomerRepository(self::$conn);
+        $id = $repo->resolveOrCreateByAlias(1, 'custom', 'split-return', [], null, time());
+        $api->recordRevenue(['customer_id' => $id, 'transaction_id' => 'prior', 'idempotency_key' => 'payment',
+            'event_type' => 'purchase', 'amount' => 10, 'currency' => 'USD', 'occurred_at' => 1700000100]);
+        $refund = ['transaction_id' => 'return', 'refund_of' => 'prior', 'event_type' => 'refund',
+            'amount' => 6, 'currency' => 'USD', 'occurred_at' => 1700000200];
+        $dispute = ['transaction_id' => 'prior', 'refund_of' => 'another'] + $refund;
+        $export = static fn(array $events): array =>
+            ['export' => ['version' => 1, 'profiles' => [['customer_id' => $id, 'events' => $events]]]];
+        foreach ([[$dispute, $refund], [$refund, $dispute]] as $events) {
+            $body = $export($events);
+            $preview = $api->previewReconciliation($body)['data'];
+            $receipt = $api->applyReconciliation(['batch_id' => $preview['batch_id']] + $body)['data'];
+            foreach ([$preview, $receipt] as $result) {
+                $status = array_column($result['rows'], 'status', 'transaction_id');
+                self::assertSame('conflict', $status['prior']);
+                self::assertSame('hold', $status['return']);
+            }
+            self::assertSame(10.0, (float) $this->scalar("SELECT total_revenue FROM 202_customers WHERE customer_id=$id"));
+        }
+        $valid = $export([$refund]);
+        $api->applyReconciliation(['batch_id' => $api->previewReconciliation($valid)['data']['batch_id']] + $valid);
+        self::assertSame(4.0, (float) $this->scalar("SELECT total_revenue FROM 202_customers WHERE customer_id=$id"));
+    }
+
     public function testReconciliationUnrelatedImportPreservesAnExistingSubscriptionReplay(): void
     {
         $repo = new MysqlCustomerRepository(self::$conn);
