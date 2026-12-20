@@ -2136,6 +2136,27 @@ final class DestinationsIntegrationTest extends TestCase
         self::assertNotSame([], self::deliveries($learned));
     }
 
+    /** @return iterable<string, array{float, float}> */
+    public static function preciseRefundRates(): iterable
+    {
+        yield 'less than a basis point' => [0.00004, 9999.60];
+        yield 'between basis points' => [0.12345, 8765.50];
+        yield 'whole basis points' => [0.1234, 8766.00];
+    }
+
+    /** @dataProvider preciseRefundRates */
+    public function testMetaUsesTheConfiguredRateBeforeRoundingTheAmount(float $rate, float $expected): void
+    {
+        $store = $this->capiStore();
+        $this->meta($store, '100000000031', ['refund_rate' => $rate]);
+        $this->fbClick(130);
+        $this->sale(130, 'K-1', '10000.00');
+        $queue = new DestinationQueue(new Connection(self::$db), $store, static fn (string $ip): bool => false);
+        self::assertSame(1, $queue->sendDue(20, 5, time() + 1)['sent']);
+        self::assertCount(1, $this->capi);
+        self::assertSame($expected, (float) $this->capi[0]['body']['data'][0]['custom_data']['value']);
+    }
+
     /** @return iterable<string, array{string, mixed}> */
     public static function refusedRefundRates(): iterable
     {
@@ -2543,8 +2564,10 @@ final class DestinationsIntegrationTest extends TestCase
     {
         $id = $this->destination(['client_id_source' => 'c1']);
         $this->click(100);
-        self::fixture("INSERT INTO 202_tracking_c1 SET c1_id=83,c1='first-browser'");
-        self::fixture("INSERT INTO 202_clicks_tracking (click_id,c1_id) VALUES (100,83) ON DUPLICATE KEY UPDATE c1_id=83");
+        self::fixture("INSERT INTO 202_tracking_c1 SET c1='first-browser' ON DUPLICATE KEY UPDATE c1='first-browser'");
+        $browser = (int) self::$db->query("SELECT c1_id FROM 202_tracking_c1 WHERE c1='first-browser' LIMIT 1")->fetch_row()[0];
+        self::assertGreaterThan(0, $browser);
+        self::fixture("INSERT INTO 202_clicks_tracking (click_id,c1_id) VALUES (100,$browser) ON DUPLICATE KEY UPDATE c1_id=$browser");
         $this->record(100, 'BROWSER-SALE');
         $now = time() + 2;
         self::assertSame(1, $this->worker()->sendDue(10, 5, $now)['sent']);

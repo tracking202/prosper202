@@ -35,6 +35,6 @@ final class RefundRateTest extends TestCase
         self::assertSame(1350000, RefundRate::kept(1500000, 0.1));
         self::assertSame(1500000, RefundRate::kept(1500000, 0.0));
         self::assertSame(2, RefundRate::kept(3, 0.5), '1.5 units rounds half up');
-        self::assertSame(1, RefundRate::kept(1, 0.04999), 'a rate is read to the basis point');
+        self::assertSame(1, RefundRate::kept(1, 0.04999), 'a fraction of a unit rounds once');
     }
 }

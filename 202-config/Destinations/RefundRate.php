@@ -71,12 +71,10 @@ final class RefundRate implements LearnedSetting
         return (float) $rate;
     }
 
-    /** What a sale worth $units is expected to keep at $rate, in units, to the nearest basis point of the rate. */
+    /** Apply the full share to the net sale, then round the kept amount to one ledger unit. */
     public static function kept(int $units, float $rate): int
     {
-        $points = (int) round($rate * 10000);
-
-        return intdiv($units * (10000 - $points) + 5000, 10000);
+        return (int) round($units * (1.0 - $rate), 0, PHP_ROUND_HALF_UP);
     }
 
     public function key(): string
