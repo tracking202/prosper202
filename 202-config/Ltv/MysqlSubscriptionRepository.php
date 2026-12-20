@@ -343,12 +343,13 @@ final class MysqlSubscriptionRepository
                     );
                 }
 
-                // Delivery keys are scoped to a subscription. Compare a key
-                // with account-wide imports only when no payment ID was supplied.
+                // Payment IDs identify account-wide imports. A delivery key
+                // alone is scoped and only suggests a duplicate for this owner.
                 $reference = $transactionId !== '' ? $transactionId : $rawKey;
-                if (!$replay && $reference !== ''
-                    && $this->customers->findEventByIdempotencyKey($userId, $reference, true) !== null
-                ) {
+                $import = !$replay && $reference !== ''
+                    ? $this->customers->findEventByIdempotencyKey($userId, $reference, true)
+                    : null;
+                if ($import !== null && ($transactionId !== '' || $import['customer_id'] === $customerId)) {
                     throw new LtvConflictException(
                         'This reference was imported as historical revenue. Check the ledger and subscription period before retrying.'
                     );

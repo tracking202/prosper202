@@ -234,6 +234,12 @@ final class RevenueReconciliation
                 && $hit['event_type'] === $event['event_type'] && (int) $hit['occurred_at'] === $event['occurred_at']
                 && Amount::toUnits($hit['amount']) === Amount::toUnits($event['amount'])
                 && ($event['refund_of'] === null || $hit['external_ref'] === $event['refund_of']);
+            if ($exact && $event['refund_of'] !== null
+                && (!empty($hit['subscription_id']) || $hit['source'] === 'subscription')
+            ) {
+                // A subscription refund names the subscription, not a purchase.
+                return ['status' => 'hold', 'reason' => 'review this refund against the subscription history'];
+            }
             if ($exact && $event['refund_of'] === null && !$this->livePayment($hit, $lock)) {
                 return ['status' => 'hold', 'reason' => 'original conversion missing, voided or reversed'];
             }
@@ -274,6 +280,7 @@ final class RevenueReconciliation
         foreach ($this->rows(
             "SELECT amount, currency, external_ref FROM 202_revenue_events WHERE user_id = ? AND customer_id = ?
               AND event_type IN ('refund','chargeback','adjustment') AND amount < 0
+              AND subscription_id IS NULL AND source <> 'subscription'
               AND (external_ref = BINARY ? OR external_ref IS NULL OR external_ref = '')" . ($lock ? ' FOR UPDATE' : ''),
             'is', [$event['customer_id'], $key]
         ) as $prior) {

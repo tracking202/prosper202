@@ -4011,14 +4011,51 @@ CHILD;
         self::assertSame(0, (int) $this->scalar("SELECT order_count FROM 202_customers WHERE customer_id=$id"));
     }
 
+    public static function refundOriginCases(): iterable
+    {
+        yield 'unrelated subscription' => [true, 'R9', 'missing_refund'];
+        yield 'same subscription receipt' => [true, 'R8', 'hold'];
+        yield 'existing purchase debit' => [false, 'R9', 'hold'];
+        yield 'same purchase receipt' => [false, 'R8', 'matched'];
+    }
+
+    /** @dataProvider refundOriginCases */
+    public function testReconciliationSeparatesSubscriptionAndPurchaseRefunds(bool $subscription, string $tx, string $want): void
+    {
+        $repo = new MysqlCustomerRepository(self::$conn);
+        $api = new \Api\V3\Controllers\LtvController(self::$db, 1);
+        $id = $repo->resolveOrCreateByAlias(1, 'custom', 'buyer-789', [], null, time());
+        $api->recordRevenue(['customer_id' => $id, 'transaction_id' => '789', 'event_type' => 'purchase',
+            'amount' => 40, 'currency' => 'USD', 'occurred_at' => 1700000100]);
+        $refund = ['event_type' => 'refund', 'transaction_id' => 'R8', 'amount' => 35,
+            'currency' => 'USD', 'occurred_at' => 1700000200];
+        if ($subscription) {
+            $subs = new \Prosper202\Ltv\MysqlSubscriptionRepository(self::$conn, $repo);
+            $subs->upsert(1, ['external_sub_id' => '789', 'amount' => 35.0, 'status' => 'active', 'customer_id' => $id]);
+            self::assertTrue($subs->recordEvent(1, '789', 'refund', $refund)['inserted']);
+        } else {
+            $api->recordRevenue($refund + ['customer_id' => $id, 'external_ref' => '789']);
+        }
+        $event = ['transaction_id' => $tx, 'refund_of' => '789'] + $refund;
+        $body = ['export' => ['version' => 1, 'profiles' => [['customer_id' => $id, 'events' => [$event]]]]];
+        $preview = $api->previewReconciliation($body)['data'];
+        self::assertSame($want, $preview['rows'][0]['status']);
+        $applied = $api->applyReconciliation(['batch_id' => $preview['batch_id']] + $body)['data'];
+        self::assertSame($want === 'missing_refund' ? 'recorded' : $want, $applied['rows'][0]['status']);
+        self::assertSame($want === 'missing_refund' ? -30.0 : 5.0,
+            (float) $this->scalar("SELECT total_revenue FROM 202_customers WHERE customer_id=$id"));
+    }
+
     public static function unrelatedImportOrder(): iterable
     {
-        yield 'import before first delivery' => [true];
-        yield 'import between delivery and retry' => [false];
+        yield 'import before first delivery' => [true, true];
+        yield 'import between delivery and retry' => [false, true];
+        yield 'import before key-only delivery' => [true, false];
+        yield 'import between key-only delivery and retry' => [false, false];
     }
 
     /** @dataProvider unrelatedImportOrder */
-    public function testReconciliationUnrelatedImportPreservesSubscriptionDelivery(bool $importFirst): void
+    public function testReconciliationUnrelatedImportPreservesSubscriptionDelivery(bool $importFirst, bool $withTransaction): void
     {
         $repo = new MysqlCustomerRepository(self::$conn);
         $api = new \Api\V3\Controllers\LtvController(self::$db, 1);
@@ -4027,6 +4064,9 @@ CHILD;
         $subs = new \Prosper202\Ltv\MysqlSubscriptionRepository(self::$conn, $repo);
         $subs->upsert(1, ['external_sub_id' => 'subA', 'amount' => 17.0, 'status' => 'active', 'customer_id' => $a]);
         $delivery = ['transaction_id' => 'renew-A', 'idempotency_key' => '42', 'amount' => 17, 'currency' => 'USD'];
+        if (!$withTransaction) {
+            unset($delivery['transaction_id']);
+        }
         $body = ['export' => ['version' => 1, 'profiles' => [['customer_id' => $b, 'events' => [[
             'event_type' => 'purchase', 'transaction_id' => '42', 'amount' => 8,
             'currency' => 'USD', 'occurred_at' => 1700000100,
