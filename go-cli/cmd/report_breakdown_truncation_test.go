@@ -415,3 +415,84 @@ func TestCampaignOptimizeReadsEveryCampaignAndFailsLoudly(t *testing.T) {
 		t.Errorf("a failed read of the other campaigns must fail the command, got %v", err)
 	}
 }
+
+// The row filters run on the rows read, not on the install: their help and
+// report_breakdown's tool description say so, and a --json page with rows
+// after it says the filter saw only that page, as a table's note does.
+func TestBreakdownRowFiltersSayTheyApplyToTheRowsRead(t *testing.T) {
+	stdout, _, err := executeCommand("report", "breakdown", "--help")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"Only rows read with at least N clicks", "Only rows read with at least $N cost",
+		"Only rows read with cost > 0 and zero conversions", "Filter the rows read: FIELD OP NUMBER"} {
+		if !strings.Contains(stdout, want) {
+			t.Errorf("--help does not say %q", want)
+		}
+	}
+
+	cat, err := buildMCPCatalog(rootCmd, false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, tool := range cat.Tools {
+		if tool.Name != "report_breakdown" {
+			continue
+		}
+		found = true
+		if !strings.Contains(tool.Description, "Row filters see only the rows read") ||
+			!strings.Contains(tool.Description, "truncated: true means unfiltered rows remain") {
+			t.Errorf("report_breakdown's description does not say what the filters see: %s", tool.Description)
+		}
+		for _, arg := range []string{"min_clicks", "min_cost", "zero_leads", "having"} {
+			if d := tool.InputSchema.Properties[arg].Description; !strings.Contains(d, "rows read") {
+				t.Errorf("%s: %q does not say it filters the rows read", arg, d)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("no report_breakdown in the MCP catalog")
+	}
+
+	depthServer(t, pagedBreakdown(120, true))
+	noteOf := func(args ...string) string {
+		t.Helper()
+		out, _, err := executeCommand(args...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var page struct {
+			Note      *string `json:"note"`
+			Truncated *bool   `json:"truncated"`
+		}
+		if err := json.Unmarshal([]byte(out), &page); err != nil {
+			t.Fatalf("%v: %v\n%s", args, err, out)
+		}
+		if page.Truncated == nil {
+			t.Fatalf("%v: the answer lost truncated: %s", args, out)
+		}
+		if page.Note == nil {
+			return ""
+		}
+		return *page.Note
+	}
+	for _, args := range [][]string{
+		{"report", "breakdown", "--breakdown", "keyword", "--min-clicks", "100", "--json"},
+		{"mcp", "call", "report_breakdown", "--input", `{"breakdown":"keyword","min_clicks":100}`},
+	} {
+		if n := noteOf(args...); !strings.Contains(n, "--offset 50 reads the next page") || !strings.Contains(n, "filter only the rows read") {
+			t.Errorf("%v: note = %q, want the next page and what the filter saw", args, n)
+		}
+	}
+	if n := noteOf("report", "breakdown", "--breakdown", "keyword", "--json"); n != "" {
+		t.Errorf("no filter, yet a note: %q", n)
+	}
+	if n := noteOf("report", "breakdown", "--breakdown", "keyword", "--min-clicks", "1", "--offset", "100", "--json"); n != "" {
+		t.Errorf("the last page, yet a note: %q", n)
+	}
+	out, _, err := executeCommand("report", "breakdown", "--breakdown", "keyword", "--min-clicks", "100", "--ndjson")
+	if err != nil || strings.Contains(out, `"note"`) {
+		t.Errorf("--ndjson rows carry the note (err %v)", err)
+	}
+}
