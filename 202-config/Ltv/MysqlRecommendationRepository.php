@@ -262,9 +262,10 @@ final class MysqlRecommendationRepository
              VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)
              ON DUPLICATE KEY UPDATE
                 times_shown = times_shown + 1,
-                last_shown_at = VALUES(last_shown_at),
-                basis = VALUES(basis),
-                policy = VALUES(policy)'
+                basis = IF(VALUES(last_shown_at) >= last_shown_at, VALUES(basis), basis),
+                policy = IF(VALUES(last_shown_at) >= last_shown_at, VALUES(policy), policy),
+                first_shown_at = LEAST(first_shown_at, VALUES(first_shown_at)),
+                last_shown_at = GREATEST(last_shown_at, VALUES(last_shown_at))'
         );
         $this->conn->bind($stmt, 'iiisssii', [
             $userId, $customerId, $campaignId,

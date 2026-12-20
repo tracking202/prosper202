@@ -106,7 +106,8 @@ final class MysqlOfferPoolRepository
         int $now,
         ?string $source = null,
         ?array $landing = null,
-        bool $single = false
+        bool $single = false,
+        bool $beforeAssignment = false
     ): array {
         if (!$policy['pools']) {
             return [];
@@ -128,7 +129,9 @@ final class MysqlOfferPoolRepository
                 return [];
             }
         }
-        $facts = $this->history($userId, $customerId, (int) $customer['first_click_id'], $now);
+        // Purchases in the assignment second are outcomes. Interest,
+        // frequency limits and ranking still use the actual delivery time.
+        $facts = $this->history($userId, $customerId, (int) $customer['first_click_id'], $now, $beforeAssignment);
         // A replay consumes no new slot. Discount exactly the sealed visit's timestamp
         // from the rolling count, even if another impression happened in the same second.
         $replay = $landing['replay'] ?? null;
@@ -202,8 +205,9 @@ final class MysqlOfferPoolRepository
     }
 
     /** Signals are keyed by their namespace. Repeated charges never vote more than once for ownership. */
-    private function history(int $userId, int $customerId, int $first, int $now): array
+    private function history(int $userId, int $customerId, int $first, int $now, bool $beforeAssignment = false): array
     {
+        $revenueThrough = $beforeAssignment ? $now - 1 : $now;
         $facts = ['owned' => [], 'blocked' => [], 'paid' => [], 'interest' => [], 'shown' => []];
         $counted = '(' . OfferSaleSql::original() . ' OR (cl.reverses_conv_id IS NOT NULL AND cl.superseded_by IS NULL AND '
             . LedgerReportSql::countedPredicate('cl') . '))';
@@ -250,14 +254,14 @@ final class MysqlOfferPoolRepository
                AND ((re.event_type IN ('purchase','one_time','renewal') AND re.amount > 0)
                     OR re.event_type IN ('refund','chargeback')
                     OR (re.event_type = 'adjustment' AND re.amount < 0 AND original.event_id IS NOT NULL))",
-            $now,
+            $revenueThrough,
             $userId,
             $customerId,
-            $now,
+            $revenueThrough,
             $userId,
             $customerId,
-            $now,
-            $now,
+            $revenueThrough,
+            $revenueThrough,
             $userId,
             $customerId
         );

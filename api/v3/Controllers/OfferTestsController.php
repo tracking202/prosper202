@@ -235,12 +235,14 @@ final class OfferTestsController
     {
         // A purchase in the assignment second is an outcome, never prior
         // ownership. Pool history uses an inclusive upper time bound.
-        $decisions = $this->pools->decisions($this->userId, $customer, $policy, $assigned ? $at - 1 : $at, $plan['pool']);
+        $decisions = $this->pools->decisions(
+            $this->userId, $customer, $policy, $at, $plan['pool'], beforeAssignment: $assigned
+        );
         $decision = reset($decisions);
         if (($decision['offer']['campaign_id'] ?? null) !== $plan['campaign']) {
             return ['eligible' => false, 'reason' => 'The pool selected a different offer or none.', 'decision' => $decision];
         }
-        $signals = (new OfferExperimentReport($this->conn, $this->userId))->signals($plan, $customer, $at);
+        $signals = (new OfferExperimentReport($this->conn, $this->userId))->signals($plan, $customer, $at, $assigned);
         return $signals + ['decision' => $decision];
     }
 

@@ -47,12 +47,13 @@ final class OfferExperimentReport
     }
 
     /** Exclusions win. Every mapped prerequisite must hold before assignment. */
-    public function signals(array $plan, int $customer, int $at): array
+    public function signals(array $plan, int $customer, int $at, bool $beforeAssignment = false): array
     {
         $roles = self::roles($plan);
         $needed = array_filter($roles, static fn ($list) => in_array('qualification', $list, true));
         $hits = [];
-        foreach ($this->outcomes($customer, $plan['campaign'], $at - $plan['observation_days'] * 86400, $at, null) as $row) {
+        $through = $beforeAssignment ? $at - 1 : $at;
+        foreach ($this->outcomes($customer, $plan['campaign'], $at - $plan['observation_days'] * 86400, $through, null) as $row) {
             $key = $row['goal_id'] . '/' . $row['goal_version'];
             foreach ($roles[$key] ?? [] as $role) {
                 if (in_array($role, ['qualification', 'interest', 'exclusion'], true)) {

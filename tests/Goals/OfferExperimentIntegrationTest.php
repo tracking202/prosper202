@@ -371,6 +371,57 @@ final class OfferExperimentIntegrationTest extends TestCase
         self::assertTrue($valid['recorded']);
     }
 
+    public static function exposureAges(): array
+    {
+        return [[86399, false], [86400, true], [86401, true]];
+    }
+
+    /** @dataProvider exposureAges */
+    public function testAssignmentKeepsTheExactExposureWindow(int $age, bool $expected): void
+    {
+        [$tests, $id, $plan, $api, $policy] = $this->setupOffer();
+        $policy['pools'][0]['days'] = 1;
+        $policy['pools'][0]['limit'] = 1;
+        $api->saveOfferPools(['revision' => 1, 'policy' => $policy]);
+        $plan['pool_revision'] = 2;
+        $key = ['approval' => $tests->preview(['plan' => $plan])['data']['approval']];
+        $tests->publish($key + ['plan' => $plan]);
+        $at = time();
+        $rec = new \Prosper202\Ltv\MysqlRecommendationRepository($this->conn);
+        $this->conn->transaction(fn() => $rec->recordImpression(1, $id, 8, 'api', 'manual', $at - $age, 'studio'));
+        $shown = $tests->shown($key + ['customer_id' => $id, 'consent' => true, 'rendered' => true,
+            'receipt' => self::signed(101, 'exposure-test', 'sharing', $at)])['data'];
+        self::assertSame($expected, $shown['recorded'] ?? false, json_encode($shown));
+    }
+
+    public function testLateMaxxReceiptPreservesTheLatestImpressionAndItsMetadata(): void
+    {
+        [$tests, $id, $plan] = $this->setupOffer();
+        $key = ['approval' => $tests->preview(['plan' => $plan])['data']['approval']];
+        $tests->publish($key + ['plan' => $plan]);
+        self::fixture('UPDATE 202_offer_tests SET published_at=published_at-180');
+        $latest = time();
+        $earliest = $latest - 120;
+        $rec = new \Prosper202\Ltv\MysqlRecommendationRepository($this->conn);
+        $rec->recordImpression(1, $id, 8, 'api', 'manual', $latest);
+        $payload = $key + ['customer_id' => $id, 'consent' => true, 'rendered' => true,
+            'receipt' => self::signed(101, 'backdated', 'sharing', $earliest)];
+        self::fixture('UPDATE 202_clicks SET click_time=click_time-180 WHERE click_id=101');
+        self::assertTrue($tests->shown($payload)['data']['recorded']);
+        self::assertFalse($tests->shown($payload)['data']['recorded']);
+        $read = static fn() => self::$db->query("SELECT times_shown, first_shown_at, last_shown_at, basis, policy
+            FROM 202_offer_recommendations WHERE customer_id=$id AND campaign_id=8")->fetch_assoc();
+        $reverse = $read();
+        self::assertSame(2, (int) $reverse['times_shown']);
+        self::assertSame($earliest, (int) $reverse['first_shown_at']);
+        self::assertSame($latest, (int) $reverse['last_shown_at']);
+        self::assertSame('manual', $reverse['basis']);
+        self::fixture("DELETE FROM 202_offer_recommendations WHERE customer_id=$id");
+        $this->conn->transaction(fn() => $rec->recordImpression(1, $id, 8, 'api', 'maxx', $earliest, 'studio'));
+        $rec->recordImpression(1, $id, 8, 'api', 'manual', $latest);
+        self::assertSame($reverse, $read());
+    }
+
     public static function assignmentBoundaries(): array
     {
         return [[-1, true], [0, true], [1, true], [-1, false], [0, false], [1, false]];
@@ -380,6 +431,7 @@ final class OfferExperimentIntegrationTest extends TestCase
     public function testPurchaseBeforeReceiptDoesNotExcludeAnAssignedBuyer(int $offset, bool $paymentFirst): void
     {
         [$tests, $id, $plan] = $this->setupOffer();
+        $plan['goals'][] = ['role' => 'exclusion'] + $plan['goals'][0];
         $key = ['approval' => $tests->preview(['plan' => $plan])['data']['approval']];
         $tests->publish($key + ['plan' => $plan]);
         self::fixture('UPDATE 202_offer_tests SET published_at=published_at-50');
@@ -602,7 +654,7 @@ final class OfferExperimentIntegrationTest extends TestCase
         $preview = fn (array $p) => $tests->preview(['plan' => $p, 'customer_id' => $id])['data'];
         self::assertFalse($preview($plan)['example']['eligible']);
         $events = new EventsController(self::$db, 1);
-        $events->create(['click_id' => 101, 'events' => [['event_id' => 'i', 'name' => 'invited']]]);
+        $events->create(['click_id' => 101, 'events' => [['event_id' => 'i', 'name' => 'invited', 'occurred_at' => time() - 2]]]);
         self::assertTrue($preview($plan)['example']['eligible']);
         $excluded = $plan;
         $excluded['goals'][] = ['id' => $qualified, 'version' => 1, 'role' => 'exclusion'];
