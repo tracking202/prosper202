@@ -85,6 +85,11 @@ final class GoogleAdsIntegrationTest extends TestCase
                 $during();
             }
             $answer = $oauth ? null : array_shift($this->answers);
+            if (!$oauth && $answer === null && str_contains($url, ':uploadClickConversions')) {
+                $sent = json_decode((string) $options[CURLOPT_POSTFIELDS], true)['conversions'][0];
+                $receipt = array_intersect_key($sent, array_flip(['conversionAction', 'conversionDateTime', 'gclid', 'gbraid', 'wbraid', 'userIdentifiers']));
+                $answer = ['body' => json_encode(['results' => [$receipt]], JSON_THROW_ON_ERROR)];
+            }
             if (!$oauth && $answer === null && str_contains($url, ':uploadConversionAdjustments')) {
                 $sent = json_decode((string) $options[CURLOPT_POSTFIELDS], true)['conversionAdjustments'][0];
                 $receipt = array_intersect_key($sent, array_flip(['orderId', 'conversionAction', 'adjustmentType', 'adjustmentDateTime']));
@@ -695,6 +700,38 @@ final class GoogleAdsIntegrationTest extends TestCase
         self::assertSame(1, $this->worker()->sendDue(10, 15, $now + 60)['sent']);
         $sent = $this->adjustments();
         self::assertSame([['RESTATEMENT', 12.0]], array_map(static fn (array $a): array => [$a['adjustmentType'], (float) $a['restatementValue']['adjustedValue']], $sent), 'not taken as carried by the send before it was queued again');
+    }
+
+    public static function operatorReleaseCases(): iterable
+    {
+        yield 'reconnect with refund only' => [false, true];
+        yield 'save settings with both kinds' => [true, false];
+    }
+
+    /** @dataProvider operatorReleaseCases */
+    public function testOperatorFixReleasesWaitingCorrections(bool $mixed, bool $reconnect): void
+    {
+        $now = time();
+        $id = $this->sentSale(152, 'ORD-152', $now);
+        $this->refund(152, 'ORD-152', '-4.90');
+        if ($mixed) {
+            $this->adsClick(153, $now - 7 * 3600);
+            $this->record(153, 'ORD-153');
+        }
+        $at = $now + GoogleAdsDestination::ADJUSTMENT_HOLD + 60;
+        $this->answers = [['status' => 403, 'body' => '{"error":{"code":403,"details":[{"errors":[{"errorCode":{"authorizationError":"DEVELOPER_TOKEN_NOT_APPROVED"}}]}]}}']];
+        self::assertSame(1, $this->worker()->sendDue(10, 15, $at)['retrying']);
+        $saved = $this->store()->get(1, $id);
+        self::assertSame(403, $saved['waiting']['status_code'] ?? null);
+        self::assertSame(0, array_sum($this->worker()->sendDue(10, 15, $at + 30)));
+        if ($reconnect) {
+            self::assertTrue($this->store()->authorise(1, $id, self::REFRESH, $at + 60));
+        } else {
+            $this->store()->update(1, $id, ['settings' => $saved['settings']], $at + 60);
+        }
+        self::assertSame($mixed ? 2 : 1, $this->worker()->sendDue(10, 15, $at + 60)['sent']);
+        self::assertSame(['sent'], array_column(self::corrections($id), 'status'));
+        self::assertNull($this->store()->get(1, $id)['waiting']);
     }
 
     public function testUnconfirmedCorrectionWaitsForTheMatchingGoogleReceipt(): void

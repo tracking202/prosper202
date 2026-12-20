@@ -237,11 +237,11 @@ final class DestinationStore
         });
     }
 
-    /** The destination's waiting conversions made due now (one still too recent for its platform just waits again, uncounted). */
+    /** The destination's waiting conversions and corrections made due now (one still too recent for its platform just waits again, uncounted). */
     private function releaseWaiting(int $userId, int $destinationId, int $now): void
     {
         $due = $this->conn->prepareWrite('UPDATE `' . TableRegistry::DESTINATION_DELIVERIES
-            . "` SET next_attempt_at = ? WHERE destination_id = ? AND user_id = ? AND status = 'pending' AND kind = 'conversion' AND next_attempt_at > ?");
+            . "` SET next_attempt_at = ? WHERE destination_id = ? AND user_id = ? AND status = 'pending' AND kind IN ('conversion', 'correction') AND next_attempt_at > ?");
         $this->conn->bind($due, 'iiii', [$now, $destinationId, $userId, $now]);
         $this->conn->executeUpdate($due);
     }
@@ -482,7 +482,7 @@ final class DestinationStore
     /**
      * The latest wait only the operator ends (SendResult::FOR_OPERATOR: not
      * connected, a token Google has not approved, a missing conversion
-     * action), while conversions are held by it; null when none is. Saving
+     * action), while conversions or corrections are held by it; null when none is. Saving
      * the destination or connecting it again makes them due, which ends it.
      *
      * @return array{reason: string, status_code: int|null, until: int}|null
@@ -491,7 +491,7 @@ final class DestinationStore
     {
         // status_next first: only rows waiting now are read, however long the log.
         $stmt = $this->conn->prepareRead('SELECT last_error, last_status_code, next_attempt_at FROM `' . TableRegistry::DESTINATION_DELIVERIES
-            . "` WHERE status = 'pending' AND next_attempt_at > ? AND destination_id = ? AND user_id = ? AND kind = 'conversion' AND last_error LIKE ?
+            . "` WHERE status = 'pending' AND next_attempt_at > ? AND destination_id = ? AND user_id = ? AND kind IN ('conversion', 'correction') AND last_error LIKE ?
              ORDER BY delivery_id DESC LIMIT 1");
         $this->conn->bind($stmt, 'iiis', [$now, $destinationId, $userId, SendResult::FOR_OPERATOR . '%']);
         $row = $this->conn->fetchOne($stmt);

@@ -286,7 +286,7 @@ final class GoogleAdsDestination implements CorrectingDestination, AuthorisedDes
             unset($this->tokens[self::tokenKey($credentials)]);
         }
 
-        $result = self::answer($sent['status'], $sent['body'], $test, $facts, $now);
+        $result = self::answer($sent['status'], $sent['body'], $test, $facts, $now, $conversion);
         if ($result->delivered && str_starts_with($result->reason, self::ALREADY_IN_GOOGLE_ADS)) {
             // Findable in the log: a corrected value or time sent under the same order id did not reach Google.
             $summary['already_in_google_ads'] = true;
@@ -299,7 +299,7 @@ final class GoogleAdsDestination implements CorrectingDestination, AuthorisedDes
      * What Google's answer means. A test passes when Google found nothing
      * wrong but its made-up click.
      */
-    public static function answer(int $status, string $body, bool $test, ConversionFacts $facts, int $now): SendResult
+    public static function answer(int $status, string $body, bool $test, ConversionFacts $facts, int $now, ?array $submitted = null): SendResult
     {
         try {
             $decoded = json_decode($body, true, 32, JSON_THROW_ON_ERROR);
@@ -325,6 +325,9 @@ final class GoogleAdsDestination implements CorrectingDestination, AuthorisedDes
             // orderId makes a second try safe; a test has nothing to retry.
             return new SendResult(false, !$test, $status, 'Google Ads answered ' . $status . ' with something that is not its JSON');
         }
+        if (array_key_exists('error', $decoded)) {
+            return new SendResult(false, !$test, $status, 'Google Ads returned an error instead of a conversion receipt');
+        }
         $partial = $decoded['partialFailureError'] ?? null;
         $errors = self::errors($partial);
         if ($errors === [] && is_array($partial) && (int) ($partial['code'] ?? 0) !== 0) {
@@ -337,6 +340,13 @@ final class GoogleAdsDestination implements CorrectingDestination, AuthorisedDes
             return new SendResult($unexpected === [], false, $status, $unexpected === [] ? '' : self::describe($unexpected) . self::allowlistNote($unexpected), messages: self::messages($unexpected));
         }
         if ($errors === []) {
+            $results = $decoded['results'] ?? null;
+            $receipt = is_array($results) && array_is_list($results) && count($results) === 1 ? $results[0] : null;
+            if (!is_array($receipt) || $submitted === null || !self::matchesUpload($receipt, $submitted, $facts->convTime)
+                || ($partial !== null && !is_array($partial))) {
+                return new SendResult(false, true, $status, 'Google Ads did not confirm the submitted conversion');
+            }
+
             return new SendResult(true, false, $status, '');
         }
         if (array_intersect($codes, self::ALREADY_THERE) !== []) {
@@ -439,8 +449,31 @@ final class GoogleAdsDestination implements CorrectingDestination, AuthorisedDes
         ), $secrets, $summary);
     }
 
+    /**
+     * ClickConversionResult identifies an upload by action, time and click
+     * or user identifiers. Unlike an adjustment result it need not echo orderId.
+     */
+    private static function matchesUpload(array $receipt, array $sent, int $time): bool
+    {
+        if (!isset($sent['conversionAction']) || ($receipt['conversionAction'] ?? null) !== $sent['conversionAction']
+            || !self::matchesReceiptTime($receipt['conversionDateTime'] ?? null, $time)
+            || (array_key_exists('orderId', $receipt) && $receipt['orderId'] !== ($sent['orderId'] ?? null))) {
+            return false;
+        }
+        $hasClick = false;
+        foreach (self::CLICK_IDS as $field) {
+            if (($sent[$field] ?? null) !== ($receipt[$field] ?? null)) {
+                return false;
+            }
+            $hasClick = $hasClick || isset($sent[$field]);
+        }
+
+        return $hasClick || (!empty($sent['userIdentifiers'])
+            && ($receipt['userIdentifiers'] ?? null) === $sent['userIdentifiers']);
+    }
+
     /** A receipt may represent the submitted instant in a different time zone. */
-    private static function matchesAdjustmentTime(mixed $time, int $submittedAt): bool
+    private static function matchesReceiptTime(mixed $time, int $submittedAt): bool
     {
         if (!is_string($time) || preg_match('/\A\d{4}-\d\d-\d\d \d\d:\d\d:\d\d[+-](?:0\d|1[0-4]):[0-5]\d\z/', $time) !== 1) {
             return false;
@@ -497,8 +530,8 @@ final class GoogleAdsDestination implements CorrectingDestination, AuthorisedDes
             if (!is_array($receipt) || ($receipt['orderId'] ?? null) !== $correction->eventId
                 || ($receipt['adjustmentType'] ?? null) !== ($retract ? 'RETRACTION' : 'RESTATEMENT')
                 || ($action !== null && ($receipt['conversionAction'] ?? null) !== $action)
-                || (array_key_exists('adjustmentDateTime', $receipt)
-                    && !self::matchesAdjustmentTime($receipt['adjustmentDateTime'], $now))
+                || ((!$retract || array_key_exists('adjustmentDateTime', $receipt))
+                    && !self::matchesReceiptTime($receipt['adjustmentDateTime'] ?? null, $now))
                 || ($partial !== null && !is_array($partial))) {
                 return new SendResult(false, true, $status, 'Google Ads did not confirm the submitted adjustment');
             }

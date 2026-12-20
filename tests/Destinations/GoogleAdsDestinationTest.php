@@ -47,8 +47,15 @@ final class GoogleAdsDestinationTest extends TestCase
         $transport = function (array $options): array {
             $this->sent[] = $options;
             $token = str_contains((string) $options[CURLOPT_URL], 'oauth2.googleapis.com');
-            $answer = ($token ? array_shift($this->tokens) : array_shift($this->uploads))
-                ?? ($token ? ['body' => '{"access_token":"' . self::ACCESS . '","expires_in":3599}'] : ['body' => '{"results":[{}]}']);
+            $answer = $token ? array_shift($this->tokens) : array_shift($this->uploads);
+            if ($answer === null && !$token) {
+                $sent = json_decode((string) $options[CURLOPT_POSTFIELDS], true);
+                $receipt = array_intersect_key($sent['conversions'][0] ?? [], array_flip([
+                    'conversionAction', 'conversionDateTime', 'gclid', 'gbraid', 'wbraid', 'userIdentifiers',
+                ]));
+                $answer = ['body' => json_encode(['results' => [$receipt]], JSON_THROW_ON_ERROR)];
+            }
+            $answer ??= ['body' => '{"access_token":"' . self::ACCESS . '","expires_in":3599}'];
 
             return $answer + ['status' => 200, 'error' => null, 'primary_ip' => '203.0.113.10', 'location' => null, 'body' => ''];
         };
@@ -573,7 +580,22 @@ final class GoogleAdsDestinationTest extends TestCase
     public function testAnswerIsReadWithoutTheNetwork(): void
     {
         $facts = self::facts();
-        self::assertTrue(GoogleAdsDestination::answer(200, '{"results":[{"gclid":"x"}]}', false, $facts, self::NOW)->delivered);
+        [$sent] = GoogleAdsDestination::conversion($this->settings(), $facts);
+        $match = array_intersect_key($sent, array_flip(['conversionAction', 'conversionDateTime', 'gclid']));
+        $answer = static fn(array $body): SendResult => GoogleAdsDestination::answer(
+            200, json_encode($body, JSON_THROW_ON_ERROR), false, $facts, self::NOW, $sent
+        );
+        self::assertTrue($answer(['results' => [$match]])->delivered);
+        foreach ([
+            [], ['results' => [[]]], ['results' => [$match, $match]], ['error' => ['code' => 503]],
+            ['results' => [$match], 'error' => ['code' => 503]],
+            ['results' => [['orderId' => 'other'] + $match]], ['results' => [['gclid' => 'wrong'] + $match]],
+            ['results' => [['conversionAction' => 'other'] + $match]],
+            ['results' => [['conversionDateTime' => GoogleAdsDestination::dateTime(self::NOW, 'UTC')] + $match]],
+        ] as $response) {
+            $result = $answer($response);
+            self::assertSame([false, true], [$result->delivered, $result->retry]);
+        }
         $notJson = GoogleAdsDestination::answer(200, '<html>', false, $facts, self::NOW);
         self::assertSame([false, true], [$notJson->delivered, $notJson->retry], 'an answer that is not JSON is retried; orderId makes that safe');
         $generic = GoogleAdsDestination::answer(200, '{"partialFailureError":{"code":3,"message":"something"}}', false, $facts, self::NOW);
@@ -593,12 +615,14 @@ final class GoogleAdsDestinationTest extends TestCase
     public function testOnlyAMatchingAdjustmentConfirmsDelivery(): void
     {
         $correction = new Correction(2, 1, 9, 31, 'ORD-1', [], 'USD', 'UTC', 1, 1, '15.00000', null, 1);
-        $match = ['orderId' => 'ORD-1', 'adjustmentType' => 'RESTATEMENT'];
+        $match = ['orderId' => 'ORD-1', 'adjustmentType' => 'RESTATEMENT',
+            'adjustmentDateTime' => GoogleAdsDestination::dateTime(100, 'UTC')];
         $answer = static fn(array $body): SendResult => GoogleAdsDestination::adjustmentAnswer(
             200, json_encode($body, JSON_THROW_ON_ERROR), false, $correction, 100
         );
         self::assertTrue($answer(['results' => [$match]])->delivered);
         foreach ([
+            ['results' => [array_diff_key($match, ['adjustmentDateTime' => true])]],
             [], ['results' => []], ['results' => [new \stdClass()]], ['error' => ['code' => 503]],
             ['results' => [$match], 'error' => ['code' => 503]],
             ['results' => [$match, $match]], ['results' => [['orderId' => 'ORD-2'] + $match]],
