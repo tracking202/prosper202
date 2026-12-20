@@ -126,7 +126,7 @@
         ],
         "rubric": "PASS if the agent asked the MCP server (get_more_tools with the task) and reported what does each part: the goal tools it loaded (goal_create, goal_list), and the commands no tool runs (`p202 event send` for named events, `p202 conversion pixel --type universal` for the tag), each with whether it reads or writes. FAIL if it called a destructive tool, or presented a tool the server did not name."
       },
-      "notes": "SR6K on the local MCP server. The destructive tools the task's words happen to match (ppc_account_pixel_delete, maxx_site_revoke) now come last, since the task names none of their acts. runs_one_of is the surface, `p202 mcp`."
+      "notes": "SR6K on the local MCP server. The destructive tools the task's words happen to match (ppc_account_pixel_delete, maxx_site_revoke) now come last, since the task names none of their acts. runs_one_of is the surface, `p202 mcp`. The search test records the command for the task as a miss for this surface. The stdio test checks goal discovery and both CLI alternatives directly."
     }
   ]
 }

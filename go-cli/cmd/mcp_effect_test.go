@@ -60,6 +60,35 @@ func TestMCPGetMoreToolsPutsReadsFirstForAReadTask(t *testing.T) {
 		return a
 	}
 
+	// Several clients can ask a fresh server at once. Check every reply,
+	// then exercise the same session again after all four have returned.
+	type reply struct {
+		result *mcp.CallToolResult
+		err    error
+	}
+	ready := make(chan struct{})
+	replies := make(chan reply, 4)
+	for range cap(replies) {
+		go func() {
+			<-ready
+			result, err := session.CallTool(ctx, &mcp.CallToolParams{
+				Name: mcpGetMoreTools, Arguments: map[string]any{"task": sr6kReadRequest},
+			})
+			replies <- reply{result, err}
+		}()
+	}
+	close(ready)
+	for range cap(replies) {
+		r := <-replies
+		if r.err != nil || r.result == nil || r.result.IsError {
+			t.Fatalf("concurrent tool discovery failed: %v", r.err)
+		}
+		var got answer
+		if err := json.Unmarshal([]byte(mcpResultText(r.result)), &got); err != nil || got.Intent != intentRead || len(got.CLI) != 2 {
+			t.Fatalf("concurrent discovery result: %+v (%v)", got, err)
+		}
+	}
+
 	a := ask(sr6kReadRequest)
 	if a.Intent != intentRead || len(a.Tools) < 10 {
 		t.Fatalf("intent %q, %d tools", a.Intent, len(a.Tools))
@@ -84,6 +113,27 @@ func TestMCPGetMoreToolsPutsReadsFirstForAReadTask(t *testing.T) {
 	}
 	if !strings.Contains(a.Note, "No tool runs the commands under cli") {
 		t.Errorf("note = %q", a.Note)
+	}
+
+	// Check the setup request through the actual MCP session. Matching
+	// "p202 mcp install" in CLI search would say nothing about these tools.
+	setup := ask(sr6kCompoundRequest)
+	tools := map[string]commandEffect{}
+	for _, tool := range setup.Tools {
+		tools[tool.Name] = tool.Effect
+	}
+	if setup.Intent != intentChange || tools["goal_create"] != effectWrite || tools["goal_list"] != effectRead {
+		t.Errorf("setup intent %q, goal tools: %v", setup.Intent, tools)
+	}
+	lines := map[string]commandEffect{}
+	for _, c := range setup.CLI {
+		lines[c.Command] = c.Effect
+		if c.Try != "" {
+			lines[c.Try] = c.Effect
+		}
+	}
+	if lines["p202 event send"] != effectWrite || lines["p202 conversion pixel --type universal"] != effectRead {
+		t.Errorf("setup CLI alternatives: %+v", setup.CLI)
 	}
 
 	// A task a tool does names no CLI command.

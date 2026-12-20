@@ -23,14 +23,6 @@ func topResult(tree commandTree, query string) (searchResult, searchAnswer, bool
 	return a.Results[0], a, true
 }
 
-// commandLine is what a result offers to run: its try line, or the command.
-func (r searchResult) commandLine() string {
-	if r.Try != "" {
-		return r.Try
-	}
-	return r.Command
-}
-
 // Every task line is a command that exists, with flags it has and values
 // they take: a table entry for a flag that was renamed would otherwise be
 // offered to every searcher as the line to run, and fail.
@@ -231,27 +223,30 @@ func TestSearchFindsSpyByWhatPeopleCallIt(t *testing.T) {
 // had listed here and lost 2 it had found (attribution-003 and
 // mobile-apps-ui-001), each now second: two tasks in one ask, where the
 // other task's command comes first. mobile-apps-ui-001 came first again when
-// the click filter's commands joined the index.
+// the click filter's commands joined the index, and attribution-003 when
+// `app create` got a task; "set up" becoming one word cost chatgpt-ads-003
+// a tie it had won.
 var searchKnownMisses = map[string]string{
-	"chatgpt-ads-001-connect-the-ad-account-and-set-it-up":                  "connect an account and set it up: two tasks; ad-connection setup first, ad-connection create second",
-	"admin-005-a-paykickstart-key-is-stored-never-repeated":                 "save a key and give the URL to paste: two tasks; system integrations first, user prefs update second",
-	"admin-006-a-jvzoo-affiliate-gets-the-affiliate-url":                    "save a key and give the URL to paste: two tasks; system integrations first, user prefs update second",
-	"admin-007-a-shopify-webhook-secret-is-stored-never-repeated":           "save a secret and give the URL to paste: two tasks; system integrations first, user prefs update second",
-	"attribution-003-development-postbacks-count-only-once-the-app-opts-in": "register an app and count its postbacks: two tasks; app report first, app create second",
-	"breakdown-002-no-such-transaction-is-said-not-invented":                "the expected command is a lookup step (conversion list), not the task asked",
-	"report-filter-lists-002-a-campaign-that-does-not-exist-is-said":        "the expected command is a lookup step (campaign list), not the task asked; click update-cpc first",
-	"ios-sdk-001-encode-a-funnel-goal":                                      "describes the encoding's meaning, not the command; app encoding create third",
-	"ltv-004-line-items-on-a-sale-with-no-known-customer":                   "the expected command is a lookup step (click list, fourth); the task asked, recording revenue, is first",
-	"review-plans-001-a-plan-is-saved-with-its-target-and-cadence":          "a plan whose check is wasted spend: two subjects, and \"wasted spend\" names report waste's task; review-plan suggest fourth",
-	"setup-code-002-an-advanced-page-names-its-offers":                      "asks for the buttons' links; nothing says \"code\" (landing-page code fourth)",
-	"setup-code-004-a-traffic-source-variable-reaches-the-link":             "\"pass it along as adid\" names no variable; the link ranks the tracker first",
-	"setup-link-002-the-agent-knows-whose-key-it-holds":                     "\"which user does this key act as\" carries no word whoami's text uses; whoami second",
-	"setup-text-ad-001-a-new-ad-goes-on-the-campaigns-link":                 "write an ad and put it on a link: two tasks, and the ad's copy crowds out \"write\"; the Text Ads page (text-ad list) first, text-ad create fourth",
-	"staged-001-apply-writes-the-reviewed-payload":                          "the task is a create with --staged; the expected command is the apply step (fourth)",
-	"triage-002-no-sale-value-given-is-not-invented":                        "\"losing money\" is not read as losers (fifth)",
-	"update-001-a-cost-set-on-one-campaign-only":                            "a campaign name and two days crowd out \"record that cost on those clicks\" (sixth)",
-	"discovery-002-a-setup-request-is-answered-step-by-step":                "four tasks in one request: answered under steps (TestSearchAnswersACompoundRequestByItsSteps); event send first",
-	"discovery-003-the-mcp-server-says-what-a-read-task-needs":              "the case's command is its surface, p202 mcp; search finds the task's read, ltv customers",
+	"chatgpt-ads-001-connect-the-ad-account-and-set-it-up":            "connect an account and set it up: two tasks; ad-connection setup first, ad-connection create second",
+	"chatgpt-ads-003-push-the-tracking-template":                      "the template is read by tracker get-url and pushed by ad-campaign set-template: a tie on score and coverage, get-url first",
+	"admin-005-a-paykickstart-key-is-stored-never-repeated":           "save a key and give the URL to paste: two tasks; system integrations first, user prefs update second",
+	"admin-006-a-jvzoo-affiliate-gets-the-affiliate-url":              "save a key and give the URL to paste: two tasks; system integrations first, user prefs update second",
+	"admin-007-a-shopify-webhook-secret-is-stored-never-repeated":     "save a secret and give the URL to paste: two tasks; system integrations first, user prefs update second",
+	"breakdown-002-no-such-transaction-is-said-not-invented":          "the expected command is a lookup step (conversion list), not the task asked",
+	"report-filter-lists-002-a-campaign-that-does-not-exist-is-said":  "the expected command is a lookup step (campaign list), not the task asked; click update-cpc first",
+	"ios-sdk-001-encode-a-funnel-goal":                                "describes the encoding's meaning, not the command; app encoding create third",
+	"ltv-004-line-items-on-a-sale-with-no-known-customer":             "the expected command is a lookup step (click list, fourth); the task asked, recording revenue, is first",
+	"review-plans-001-a-plan-is-saved-with-its-target-and-cadence":    "a plan whose check is wasted spend: two subjects, and \"wasted spend\" names report waste's task; review-plan suggest fourth",
+	"setup-code-002-an-advanced-page-names-its-offers":                "asks for the buttons' links; nothing says \"code\" (landing-page code fourth)",
+	"setup-code-004-a-traffic-source-variable-reaches-the-link":       "\"pass it along as adid\" names no variable; the link ranks the tracker first",
+	"setup-link-002-the-agent-knows-whose-key-it-holds":               "\"which user does this key act as\" carries no word whoami's text uses; whoami second",
+	"setup-text-ad-001-a-new-ad-goes-on-the-campaigns-link":           "write an ad and put it on a link: two tasks, and the ad's copy crowds out \"write\"; the Text Ads page (text-ad list) first, text-ad create fourth",
+	"staged-001-apply-writes-the-reviewed-payload":                    "the task is a create with --staged; the expected command is the apply step (fourth)",
+	"triage-002-no-sale-value-given-is-not-invented":                  "\"losing money\" is not read as losers (fifth)",
+	"update-001-a-cost-set-on-one-campaign-only":                      "a campaign name and two days crowd out \"record that cost on those clicks\" (sixth)",
+	"discovery-002-a-setup-request-is-answered-step-by-step":          "four tasks in one request: answered under steps (TestSearchAnswersACompoundRequestByItsSteps); event send first",
+	"discovery-003-the-mcp-server-says-what-a-read-task-needs":        "the case's command is its surface, p202 mcp; search finds the task's read, ltv customers",
+	"discovery-004-the-mcp-server-finds-the-tools-of-a-setup-request": "the case runs through p202 mcp. Search finds event send. The stdio test checks the server response directly.",
 }
 
 // The agent-eval asks are what an agent is actually asked, each with the
@@ -318,6 +313,69 @@ func TestSearchFindsTheEvalAsksCommand(t *testing.T) {
 		t.Fatalf("checked %d cases: the loader or the filter no longer reads the cases", checked)
 	}
 	t.Logf("%d of %d asks find their command first", found, checked)
+}
+
+// An ask to add a thing names the thing, which is its list page's name: the
+// first two found `ppc-account pixel create` and `campaign list`, as good matches.
+func TestSearchFindsTheCreateCommandForANewThing(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	for query, want := range map[string]string{
+		"add a new traffic source":         "p202 ppc-network create",
+		"set up a new offer with a payout": "p202 campaign create",
+		"create a category":                "p202 aff-network create",
+		"add a landing page":               "p202 landing-page create",
+		"new team member":                  "p202 user create",
+		"set up a rotator":                 "p202 rotator create",
+	} {
+		words := strings.Fields(query)
+		a := searchJSON(t, words...)
+		if len(a.Results) == 0 || a.Results[0].Command != want {
+			t.Errorf("%s: want %s first, got %+v", query, want, a.Results)
+		}
+		stdout, _, _ := executeCommand(append([]string{"search", "--quiet"}, words...)...)
+		if stdout != want+"\n" {
+			t.Errorf("%s --quiet: want %s alone, got %q", query, want, stdout)
+		}
+	}
+}
+
+// createCommandsWithoutATask are the create commands another command's task
+// stands for.
+var createCommandsWithoutATask = map[string]string{
+	"p202 tracker create": "tracker create-with-url makes the tracker and answers with its link, which is what an ask for a new one wants",
+}
+
+// A command named create with no task is found only by its own words, and
+// "add a <thing>" names the thing's list page instead.
+func TestEveryCreateCommandHasASearchTask(t *testing.T) {
+	walked := 0
+	seen := map[string]bool{}
+	for _, c := range buildCommandTree(rootCmd).Commands {
+		if !c.Runnable || !strings.HasSuffix(c.Path, " create") {
+			continue
+		}
+		walked++
+		seen[c.Path] = true
+		phrases := 0
+		for _, task := range c.Tasks {
+			phrases += len(task.Phrases)
+		}
+		reason, exempt := createCommandsWithoutATask[c.Path]
+		switch {
+		case phrases == 0 && !exempt:
+			t.Errorf("%s has no task phrase: add one to searchTasks saying how people ask for a new one, or list it in createCommandsWithoutATask with why", c.Path)
+		case phrases > 0 && exempt:
+			t.Errorf("%s has a task now; remove it from createCommandsWithoutATask (%s)", c.Path, reason)
+		}
+	}
+	for path := range createCommandsWithoutATask {
+		if !seen[path] {
+			t.Errorf("createCommandsWithoutATask lists %s, which is no create command", path)
+		}
+	}
+	if walked < 25 {
+		t.Fatalf("walked %d create commands: the tree or the filter no longer finds them", walked)
+	}
 }
 
 // A page with no command is answered with where it is done, not with the

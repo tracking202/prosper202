@@ -85,6 +85,17 @@ import (
 // 101 before and after). The verbs are a word list, and what it does not
 // know it leaves alone: a request that opens with get, give me or export is
 // ordered as before, except for the destructive commands.
+//
+// An ask to add or set up a thing found the thing's list page, or whichever
+// command said "add" most. With a task for each create command and "set up"
+// read as create, on 30 tasks an agent wrote from the catalog alone, unread
+// until measured:
+// first for 17 (10 before), in the first three for 19 (14); on
+// TestSearchHeldOutTasks' 20, 11 and 15 (7 and 13); the eval asks, 84 of 101
+// before and after. --quiet's lead (quietLead): of the 23 eval asks with a
+// confident first result 3 were wrong, each with a lead under 1.04 or a word
+// no command has, and any lead from 1.15 to 1.4 prints the same 17, all
+// right. On the sealed 30 it printed 12, 9 right; 18 and 6 before.
 
 type searchFieldID int
 

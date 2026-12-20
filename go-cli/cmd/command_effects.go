@@ -67,7 +67,7 @@ var commandEffectTable = []struct{ parent, reads, writes, destructive string }{
 	{"ltv fields", "list", "create update", "delete"},
 	{"ltv integrations", "list", "create", "delete"},
 	{"ltv next-offer", "get", "impression", ""},
-	{"ltv offer-pools", "preview show", "apply", ""},
+	{"ltv offer-pools", "compare preview show", "apply", ""},
 	{"ltv payback", "", "refit", ""},
 	{"ltv product", "", "update upsert", "delete"},
 	{"ltv revenue", "", "record", ""},

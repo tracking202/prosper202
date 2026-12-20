@@ -122,6 +122,8 @@ func openingVerb(toks []string) (searchIntent, string) {
 			next = toks[i+1]
 		}
 		switch {
+		case t == "set up":
+			return intentChange, "create"
 		case t == "get" && next == "rid":
 			return intentChange, "rid"
 		case readVerbs[t] || readVerbsFirst[t]:

@@ -473,11 +473,15 @@ var mcpDeferredToolSpecs = []mcpToolSpec{
 		Words: []string{"goal outcomes", "who reached a goal", "goal conversions", "goals"}},
 
 	// Account policy and customer recommendations require local LTV scopes.
-	{Name: "offer_pools_get", Command: []string{"ltv", "offer-pools", "show"}, Title: "Get offer pools and catalog", Kind: mcpRead, NotHosted: true,
+	{Name: "offer_pools_get", Command: []string{"ltv", "offer-pools", "show"}, Title: "Get offer pools and catalog", Kind: mcpRead,
 		Words: []string{"offer pools", "offer catalog", "recommendation settings", "cross sell"}},
 	{Name: "offer_pools_preview", Command: []string{"ltv", "offer-pools", "preview"}, Title: "Preview a customer's offer pools", Kind: mcpRead, NotHosted: true,
 		Omit: []string{"file"}, JSON: offerPoolSchema(), Note: "Omit policy for saved rules. Give customer_id to see eligible offers and exclusions.",
 		Words: []string{"preview offer pools", "why this offer", "offer exclusions", "test cross sell"}},
+	{Name: "offer_pools_compare", Command: []string{"ltv", "offer-pools", "compare"}, Title: "Explain a cohort's offer changes", Kind: mcpRead,
+		Omit: []string{"file"}, JSON: offerPoolSchema(),
+		Note:  "Opt-in customer records and Setup required. Sum page distributions until next_after is null. Policy optional.",
+		Words: []string{"compare offer policies", "why next offer", "account recommendation changes", "customer exclusions"}},
 	{Name: "offer_pools_apply", Command: []string{"ltv", "offer-pools", "apply"}, Title: "Publish offer pools", Kind: mcpUpdate, NotHosted: true, NotStaged: true,
 		Omit: []string{"file"}, JSON: offerPoolSchema(), Required: []string{"revision", "policy"},
 		Note:  "Replaces all pools and rules. Read offer_pools_get first and test with offer_pools_preview. Empty pools disable recommendations.",
@@ -718,17 +722,32 @@ const mcpCLIOnlyMost = 3
 
 // mcpCLIOnly are the commands `p202 search` ranks for the task ahead of any
 // command a tool runs: what the server cannot do and a terminal can.
-func mcpCLIOnly(task string) []mcpCLICommand {
+func mcpCLIOnly(tree commandTree, task string) []mcpCLICommand {
 	hasTool := map[string]bool{}
 	for _, s := range mcpAllToolSpecs() {
 		hasTool["p202 "+strings.Join(s.Command, " ")] = true
 	}
+	answer := runSearch(tree, []string{task}, mcpCLIOnlyMost)
 	var out []mcpCLICommand
-	for _, r := range runSearch(buildCommandTree(rootCmd), []string{task}, mcpCLIOnlyMost).Results {
+	seen := make(map[string]bool)
+	add := func(r searchResult) {
+		if len(out) < mcpCLIOnlyMost && !hasTool[r.Command] && !seen[r.commandLine()] {
+			seen[r.commandLine()] = true
+			out = append(out, mcpCLICommand{r.Command, r.Short, r.Effect, r.Try})
+		}
+	}
+	// A tool that handles one step cannot answer the others. Take each
+	// step's first choice before considering the combined ranking.
+	for _, step := range answer.Steps {
+		if len(step.Results) != 0 {
+			add(step.Results[0])
+		}
+	}
+	for _, r := range answer.Results {
 		if hasTool[r.Command] {
 			break
 		}
-		out = append(out, mcpCLICommand{r.Command, r.Short, r.Effect, r.Try})
+		add(r)
 	}
 	return out
 }

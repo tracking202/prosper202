@@ -128,7 +128,12 @@ func newMCPServer(policy mcpServerPolicy) (*mcp.Server, error) {
 	}
 	var loader *mcpDeferredLoader
 	if len(deferred) > 0 {
-		loader = &mcpDeferredLoader{server: server, policy: policy, tools: deferred, loaded: map[string]bool{}}
+		// Build before accepting concurrent calls. Cobra populates flag sets
+		// while describing a command and cannot be walked by several handlers.
+		loader = &mcpDeferredLoader{
+			server: server, policy: policy, tools: deferred, loaded: map[string]bool{},
+			tree: buildCommandTree(rootCmd),
+		}
 		server.AddTool(mcpGetMoreToolsTool(), loader.getMoreTools)
 	}
 	// A call by a renamed tool's older name runs the current tool; a call to
@@ -204,6 +209,7 @@ func mcpGetMoreToolsTool() *mcp.Tool {
 
 // mcpDeferredLoader adds deferred tools to the server as they are asked for.
 type mcpDeferredLoader struct {
+	tree   commandTree
 	server *mcp.Server
 	policy mcpServerPolicy
 	tools  []mcpTool
@@ -272,7 +278,7 @@ func (l *mcpDeferredLoader) getMoreTools(ctx context.Context, req *mcp.CallToolR
 		// for the task.
 		CLI  []mcpCLICommand `json:"cli,omitempty"`
 		Note string          `json:"note"`
-	}{Intent: ask.intent, Tools: []found{}, CLI: mcpCLIOnly(*args.Task)}
+	}{Intent: ask.intent, Tools: []found{}, CLI: mcpCLIOnly(l.tree, *args.Task)}
 	for _, t := range matched {
 		l.load(t.Name)
 		out.Tools = append(out.Tools, found{t.Name, mcpOneLine(t), mcpToolEffect(t.Name), t.InputSchema})

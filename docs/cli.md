@@ -69,17 +69,21 @@ description, examples, flags, the values its flags accept, and the tasks it runs
 web UI page that does the same ("Spy") and the words people use for it ("realtime
 traffic"). Plural forms, inflected forms (imported, charged), split words (real time,
 real-time) and common synonyms match (referrer/referer, offer/campaign, dead/broken,
-undo/revert, link/url), and "per"/"by" ask for a breakdown. Misspellings are not
+undo/revert, link/url, create/add/new/set up), and "per"/"by" ask for a breakdown. Misspellings are not
 corrected: a word no command mentions is listed first ("No command mentions:
 language."; `unknown_terms` in JSON) -- the commands lack it or call it something
 else. Each result says why it matched and, when a flag value or a task
 matched, prints the command line to try. It lists candidates, best first (`--limit N`,
 default 5), and says when the first is not a confident match (`good_match: false` in
 JSON: it matched under three quarters of your words); `--quiet` prints the first path
-alone, and only for a confident match. Each result says its `effect` (read, write or
-destructive); a request that asks to read lists the commands that only read first, a
-destructive command comes last unless the request names its act (delete, merge), and a
-request of several tasks is also answered part by part (`steps` in JSON). It fails (exit 1, nothing on stdout) only when nothing matches, or
+alone, and only for a confident match with no unknown word whose first result scores at
+least 1.25 times the next (or whose words are a page's or a task's own name). Otherwise it
+exits 1 with the candidates in its hint. Each result lists its `effect` (read,
+write or destructive). For a read request, commands that only read come first.
+Destructive commands come last unless the request names the action (delete,
+merge) or matches the task phrase exactly. For a request with several tasks,
+the JSON response also lists the commands for each part under `steps`.
+Without `--quiet` it fails (exit 1, nothing on stdout) only when nothing matches, or
 when the words name a UI page no command does, which it answers with where that page's
 work is done instead.
 
