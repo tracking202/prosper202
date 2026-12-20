@@ -76,7 +76,7 @@ final class OfferExperimentReport
             WHERE r.user_id = ? AND r.transaction_id = BINARY ? AND r.amount > 0
                 AND r.event_type IN ('purchase','one_time','renewal')", 's', [$tx]);
         $gross = $currency = null;
-        $ids = [];
+        $saleTimes = [];
         $providers = [];
         foreach ($sales as $sale) {
             if ((int) $sale['customer_id'] !== (int) $d['customer_id']) {
@@ -108,11 +108,13 @@ final class OfferExperimentReport
             }
             $gross = $units;
             $currency = $sale['currency'];
-            $ids[] = $id;
+            $saleTimes[$id] = (int) $sale['occurred_at'];
         }
-        if (!$ids || !$gross || !$currency) {
+        if (!$saleTimes || !$gross || !$currency) {
             return null;
         }
+        $ids = array_keys($saleTimes);
+        $firstSale = min($saleTimes);
         // Native reversals belong to their confirmed sale, even if the refund names another contact.
         $adjustments = $this->rows("SELECT r.event_id, r.transaction_id, r.amount, r.occurred_at, r.currency,
                 cl.reverses_conv_id, r.external_ref, cl.deleted, cl.superseded_by, cl.superseded_reason,
@@ -128,12 +130,15 @@ final class OfferExperimentReport
             if ($row['deleted'] || $row['superseded_by'] || $row['superseded_reason'] || $row['consent_withheld']) {
                 continue;
             }
-            if ($row['currency'] !== $currency || $row['occurred_at'] < $d['shown_at']
+            $purchasedAt = $saleTimes[(int) $row['reverses_conv_id']] ?? $firstSale;
+            if ($row['currency'] !== $currency || $row['occurred_at'] < $purchasedAt
                 || ($row['click_id'] && (int) $row['click_id'] !== (int) $d['click_id'])) {
                 return null;
             }
-            $identity = $row['transaction_id'] ?: $tx;
-            $key = $identity === $tx ? 'event:' . $row['event_id'] : 'refund:' . $identity;
+            // A zero string is a real refund reference. Only absent or
+            // sale-level references need a per-event fallback.
+            $identity = $row['transaction_id'] ?? '';
+            $key = $identity === '' || $identity === $tx ? 'event:' . $row['event_id'] : 'refund:' . $identity;
             $units = Amount::toUnits($row['amount']);
             if (isset($refunds[$key])) {
                 if ($refunds[$key]['amount'] !== Amount::fromUnits($units)) {

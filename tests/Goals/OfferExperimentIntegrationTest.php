@@ -148,6 +148,41 @@ final class OfferExperimentIntegrationTest extends TestCase
         self::assertNull($tests->report($key)['data']['descriptive_leader']);
     }
 
+    public static function refundIdentities(): array
+    {
+        return [['0', 0], ['1', 1], ['return', -1]];
+    }
+
+    /** @dataProvider refundIdentities */
+    public function testRefundReplayRequiresAStableIdentityAndValidChronology(string $reference, int $offset): void
+    {
+        [$tests, $id, $plan, $api] = $this->setupOffer();
+        $key = ['approval' => $tests->preview(['plan' => $plan])['data']['approval']];
+        $tests->publish($key + ['plan' => $plan]);
+        self::fixture('UPDATE 202_offer_tests SET published_at=published_at-50');
+        $at = time() - 10;
+        $shown = $tests->shown($key + ['customer_id' => $id, 'consent' => true, 'rendered' => true,
+            'receipt' => self::signed(101, 'refund-retry', 'sharing', $at - 10)])['data'];
+        self::assertTrue($shown['recorded']);
+        (new EventsController(self::$db, 1))->create(['click_id' => 101, 'events' => [[
+            'event_id' => 'order', 'name' => 'purchase', 'occurred_at' => $at, 'transaction_id' => 'ord', 'revenue' => 40,
+        ]]]);
+        foreach (['first-delivery', 'second-delivery'] as $delivery) {
+            $api->recordRevenue(['customer_id' => $id, 'event_type' => 'refund', 'amount' => '10',
+                'occurred_at' => $at + $offset, 'transaction_id' => $reference, 'external_ref' => 'ord',
+                'idempotency_key' => $delivery]);
+        }
+        $trace = $tests->report($key)['data']['traces'][0];
+        if ($offset < 0) {
+            self::assertSame([], $trace['orders']);
+            self::assertSame('ord', $trace['unattributed'][0]['transaction_id']);
+        } else {
+            self::assertCount(1, $trace['orders'][0]['refunds']);
+            self::assertSame('30.00000', $trace['orders'][0]['net']);
+            self::assertSame('30.00000', $trace['orders'][0]['observation_net']);
+        }
+    }
+
     public function testPublishRetryReadsTheOriginalLinkAfterPageOrPolicyChanges(): void
     {
         [$tests, , $plan, $api, $policy] = $this->setupOffer();
