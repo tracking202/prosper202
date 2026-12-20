@@ -32,6 +32,12 @@ final class Qualifier
     private array $accountMargins = [];
     /** @var array<int, string> the account's currency, by account (RowCurrency::UNKNOWN without one) */
     private array $accountCurrencies = [];
+    /** @var array<int, array{asOf: ?int, counted: ?int}> prefetch()'s counted amounts, by conversion */
+    private array $counted = [];
+    /** @var array<int, list<int>> prefetch()'s customer and merged records, by customer */
+    private array $groups = [];
+    /** @var array<int, list<array{campaign: int, paid: bool, time: int, id: int}>> prefetch()'s first conversion per campaign and kind, by customer record */
+    private array $firsts = [];
 
     public function __construct(private readonly Connection $conn)
     {
@@ -51,7 +57,10 @@ final class Qualifier
     public function decide(int $userId, array $settings, array $strategy, array $conv, bool $primary = false, ?int $asOf = null): Decision
     {
         $gross = Amount::toUnits((string) $conv['click_payout']);
-        $counted = CountedAmount::of($this->conn, $conv, $primary, $asOf);
+        $id = (int) $conv['conv_id'];
+        $counted = isset($this->counted[$id]) && $this->counted[$id]['asOf'] === $asOf
+            ? $this->counted[$id]['counted']
+            : CountedAmount::of($this->conn, $conv, $primary, $asOf);
         $net = $counted ?? 0;
         $campaignId = (int) $conv['campaign_id'];
         [$margin, $source] = $this->margin($userId, $campaignId, $strategy);
@@ -104,6 +113,90 @@ final class Qualifier
         $send = $goal || ($strategy['others'] ?? 'custom') === 'custom';
 
         return new Decision($goal, $send, $reasons, $amount, $netText, $unknown, $margin, $source, $basis);
+    }
+
+    /**
+     * Reads, in a few statements, what decide() reads for each of $convs: their
+     * counted amounts (each as of $asOf[conv_id] when given) and their
+     * customers' earlier conversions. For a batch of looks at a fixed moment;
+     * a send decides with a fresh Qualifier.
+     *
+     * @param list<array<string, mixed>> $convs rows as for decide()
+     * @param array<int, int> $asOf
+     */
+    public function prefetch(int $userId, array $convs, bool $primary = false, array $asOf = []): void
+    {
+        foreach (CountedAmount::ofMany($this->conn, $convs, $primary, $asOf) as $id => $amount) {
+            $this->counted[$id] = ['asOf' => $asOf[$id] ?? null, 'counted' => $amount];
+        }
+        $read = fn (string $sql) => $primary ? $this->conn->prepareWrite($sql) : $this->conn->prepareRead($sql);
+        $customers = [];
+        foreach ($convs as $conv) {
+            $c = (int) ($conv['customer_id'] ?? 0);
+            if ($c > 0 && !isset($this->groups[$c])) {
+                $customers[$c] = $c;
+            }
+        }
+        $terminals = [];
+        foreach (array_chunk(array_values($customers), 500) as $ids) {
+            $stmt = $read('SELECT customer_id, COALESCE(merged_into_customer_id, customer_id) AS terminal FROM 202_customers WHERE user_id = ? AND customer_id IN ('
+                . implode(',', array_fill(0, count($ids), '?')) . ')');
+            $this->conn->bind($stmt, 'i' . str_repeat('i', count($ids)), [$userId, ...$ids]);
+            foreach ($this->conn->fetchAll($stmt) as $r) {
+                $terminals[(int) $r['customer_id']] = (int) $r['terminal'];
+            }
+        }
+        $members = [];
+        $wanted = [];
+        foreach ($customers as $c) {
+            $terminals[$c] ??= $c;
+            $wanted[$terminals[$c]] = $terminals[$c];
+        }
+        foreach (array_chunk(array_values($wanted), 500) as $ids) {
+            $in = implode(',', array_fill(0, count($ids), '?'));
+            $stmt = $read('SELECT customer_id, merged_into_customer_id FROM 202_customers WHERE user_id = ? AND (customer_id IN (' . $in . ') OR merged_into_customer_id IN (' . $in . '))');
+            $this->conn->bind($stmt, 'i' . str_repeat('i', 2 * count($ids)), [$userId, ...$ids, ...$ids]);
+            foreach ($this->conn->fetchAll($stmt) as $r) {
+                $id = (int) $r['customer_id'];
+                foreach ([$id, (int) ($r['merged_into_customer_id'] ?? 0)] as $t) {
+                    if (isset($wanted[$t])) {
+                        $members[$t][] = $id;
+                    }
+                }
+            }
+        }
+        $records = [];
+        foreach ($customers as $c) {
+            $t = $terminals[$c];
+            $this->groups[$c] = array_slice(array_values(array_unique([$c, $t, ...($members[$t] ?? [])])), 0, 500);
+            foreach ($this->groups[$c] as $r) {
+                if (!isset($this->firsts[$r])) {
+                    $records[$r] = $r;
+                }
+            }
+        }
+        foreach (array_chunk(array_values($records), 500) as $ids) {
+            foreach ($ids as $r) {
+                $this->firsts[$r] = [];
+            }
+            // The first conversion of each record, campaign and kind (paid or free): an earlier
+            // conversion of that kind exists exactly when the first one comes before.
+            $stmt = $read('SELECT g.customer_id, g.campaign_id, g.paid, g.t, MIN(c.conv_id) AS id FROM (
+                    SELECT customer_id, campaign_id, click_payout > 0 AS paid, MIN(conv_time) AS t FROM 202_conversion_logs
+                    WHERE user_id = ? AND customer_id IN (' . implode(',', array_fill(0, count($ids), '?')) . ')
+                      AND deleted = 0 AND payable = 1 AND click_payout >= 0 AND superseded_by IS NULL AND superseded_reason IS NULL AND reverses_conv_id IS NULL
+                    GROUP BY customer_id, campaign_id, click_payout > 0
+                ) g JOIN 202_conversion_logs c ON c.user_id = ? AND c.customer_id = g.customer_id AND c.campaign_id <=> g.campaign_id
+                    AND c.conv_time = g.t AND (c.click_payout > 0) = g.paid
+                WHERE c.deleted = 0 AND c.payable = 1 AND c.click_payout >= 0 AND c.superseded_by IS NULL AND c.superseded_reason IS NULL AND c.reverses_conv_id IS NULL
+                GROUP BY g.customer_id, g.campaign_id, g.paid, g.t');
+            $this->conn->bind($stmt, 'i' . str_repeat('i', count($ids)) . 'i', [$userId, ...$ids, $userId]);
+            foreach ($this->conn->fetchAll($stmt) as $r) {
+                $this->firsts[(int) $r['customer_id']][] = [
+                    'campaign' => (int) $r['campaign_id'], 'paid' => (int) $r['paid'] === 1, 'time' => (int) $r['t'], 'id' => (int) $r['id'],
+                ];
+            }
+        }
     }
 
     /**
@@ -164,6 +257,9 @@ final class Qualifier
      */
     private function returning(int $userId, array $settings, array $conv, int $customerId, bool $primary): bool
     {
+        if (isset($this->groups[$customerId])) {
+            return $this->returningPrefetched($settings, $conv, $this->groups[$customerId]);
+        }
         $read = fn (string $sql) => $primary ? $this->conn->prepareWrite($sql) : $this->conn->prepareRead($sql);
         // A merged record's conversions keep its id; the merge leaves a pointer one step deep.
         $stmt = $read('SELECT COALESCE(merged_into_customer_id, customer_id) AS terminal FROM 202_customers WHERE customer_id = ? AND user_id = ? LIMIT 1');
@@ -195,6 +291,39 @@ final class Qualifier
             }
             if (OpenAiAdsDestination::eventType($settings, $campaign) === $type) {
                 return true;
+            }
+        }
+
+        return false;
+    }
+    /**
+     * returning() over prefetch()'s first conversions.
+     *
+     * @param array<string, mixed> $settings
+     * @param array<string, mixed> $conv
+     * @param list<int> $ids the customer's records
+     */
+    private function returningPrefetched(array $settings, array $conv, array $ids): bool
+    {
+        $type = OpenAiAdsDestination::eventType($settings, (int) $conv['campaign_id']);
+        $campaigns = is_array($settings['campaign_ids'] ?? null) ? array_values(array_filter($settings['campaign_ids'], 'is_int')) : [];
+        $paidOrder = $type === 'order_created' && Amount::toUnits((string) $conv['click_payout']) > 0;
+        $time = (int) $conv['conv_time'];
+        $id = (int) $conv['conv_id'];
+        foreach ($ids as $record) {
+            foreach ($this->firsts[$record] ?? [] as $first) {
+                if ($paidOrder && !$first['paid']) {
+                    continue;
+                }
+                if ($first['time'] > $time || ($first['time'] === $time && $first['id'] >= $id)) {
+                    continue;
+                }
+                if ($campaigns !== [] && !in_array($first['campaign'], $campaigns, true)) {
+                    continue;
+                }
+                if (OpenAiAdsDestination::eventType($settings, $first['campaign']) === $type) {
+                    return true;
+                }
             }
         }
 

@@ -19,7 +19,8 @@ use Tests\Support\SourceScan;
  * `202_clicks`, orderBy() the ORDER BY for a statement that joins
  * 202_clicks_rotator, isLatest() the condition for a statement that reads
  * many clicks' rows. FirstVisit::of() is the derived table of the first, the
- * visit whose traffic source and cost a click keeps. Every other read of one
+ * visit whose traffic source and cost a click keeps, and ofMany() that of
+ * several clicks at once. Every other read of one
  * click is listed in ANY_VISIT with why any visit's row may answer it; the
  * list only shrinks.
  *
@@ -83,6 +84,7 @@ final class SingleClickReadsNameTheirVisitTest extends TestCase
      */
     private const DEFINES_A_VISIT = [
         '202-config/Click/FirstVisit.php::of' => [1, 'first'],
+        '202-config/Click/FirstVisit.php::ofMany' => [1, 'first'],
     ];
 
     /**
@@ -697,7 +699,7 @@ final class SingleClickReadsNameTheirVisitTest extends TestCase
             ) {
                 $ordered[] = $clickAlias;
                 $visits[$visit] = true;
-            } elseif ($method === 'of') {
+            } elseif ($method === 'of' || ($visit === 'first' && $method === 'ofmany')) {
                 $derived[$call['offset']] = $visit;
             }
         }

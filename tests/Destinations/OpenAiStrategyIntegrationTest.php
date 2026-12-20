@@ -1722,4 +1722,119 @@ final class OpenAiStrategyIntegrationTest extends TestCase
             self::assertFalse($store->get(1, $dest)['settings']['optimize']['enabled'], 'nothing was written');
         }
     }
+    /**
+     * The batch the strategy reads judge sales with answers exactly as one
+     * look at a time did (prepare() with no batch, its body and scope checks):
+     * customers merged one step, two sales in one second, free and paid
+     * orders, event types that differ by campaign, refunds inside and after
+     * the wait, another currency, a click whose first visit is another
+     * account's, another account's source, an oppref on one row of two, and
+     * deleted and replaced sales.
+     */
+    public function testBatchLooksAnswerAsOneLookAtATimeDid(): void
+    {
+        self::fixture('DELETE FROM 202_google WHERE click_id BETWEEN 900 AND 999');
+        self::fixture('DELETE FROM 202_ppc_accounts WHERE ppc_account_id = 71');
+        self::fixture("INSERT INTO 202_ppc_accounts SET ppc_account_id=71, user_id=2, ppc_network_id=1, ppc_account_name='Other', ppc_account_deleted=0");
+        foreach ([32, 33] as $c) {
+            $this->campaign($c, null);
+        }
+        foreach ([12 => 9, 13 => 10] as $id => $into) {
+            self::fixture("INSERT INTO 202_customers SET customer_id=$id, user_id=1, primary_ref='c-$id', merged_into_customer_id=$into, first_seen_time=1, last_activity_time=1, created_at=1, updated_at=1");
+        }
+        foreach ([14, 15, 16] as $id) {
+            self::fixture("INSERT INTO 202_customers SET customer_id=$id, user_id=1, primary_ref='c-$id', first_seen_time=1, last_activity_time=1, created_at=1, updated_at=1");
+        }
+        $t = time() - 20 * 86400;
+        $repo = new MysqlConversionRepository(new Connection(self::$db));
+        $at = static function (int $conv, int $time): void {
+            self::fixture("UPDATE 202_conversion_logs SET conv_time=$time WHERE conv_id=$conv");
+        };
+        $ids = [];
+        $add = function (int $click, string $payout, ?int $customer, int $time, int $campaign = 31) use (&$ids, $at): int {
+            $id = $this->sale($click, 'B-' . $click, $payout, $customer, $campaign);
+            $at($id, $time);
+            $ids[] = $id;
+            return $id;
+        };
+        $add(900, '40.00', 12, $t);            // a merged record's sale
+        $add(901, '40.00', 9, $t + 10);        // its terminal customer returns through the merge
+        $add(902, '40.00', 13, $t + 20);       // merged into 10, whose sales come later
+        $add(903, '40.00', 10, $t + 30);
+        $add(904, '40.00', 10, $t + 30);       // the same second: the later id is the returning one
+        $add(905, '0.00', 14, $t + 40);        // a free order
+        $add(906, '40.00', 14, $t + 50);       // the first paid order disregards it
+        $add(907, '0.00', 14, $t + 60);        // another free order is a repeat
+        $add(908, '40.00', 15, $t + 70, 32);   // a lead
+        $add(909, '40.00', 15, $t + 80, 31);   // an order after a lead is new
+        $add(910, '40.00', 15, $t + 90, 33);   // an order on another order campaign is not
+        $inWait = $add(911, '40.00', null, $t + 100);
+        $late = $add(912, '40.00', null, $t + 110);
+        foreach ([[911, '-30.00', $inWait, $t + 100 + 86400], [912, '-30.00', $late, $t + 110 + 5 * 86400]] as [$click, $amount, , $time]) {
+            $rev = (int) $repo->record(1, ['click_id' => $click, 'payout' => $amount, 'transaction_id' => 'B-' . $click, 'source' => 'api'], MatchMethod::CLICK_ID)['convId'];
+            $at($rev, $time);
+        }
+        $eur = $add(913, '40.00', 16, $t + 120);
+        self::fixture("UPDATE 202_conversion_logs SET currency='EUR' WHERE conv_id=$eur");
+        $add(914, '5.00', null, $t + 130);     // below the minimum
+        $foreign = $add(915, '40.00', null, $t + 140);
+        self::fixture('UPDATE 202_clicks SET user_id=2 WHERE click_id=915');
+        $add(916, '40.00', null, $t + 150);
+        self::fixture('UPDATE 202_clicks SET ppc_account_id=71 WHERE click_id=916');
+        $add(917, '40.00', null, $t + 160);
+        foreach (['A-LOW' => '', 'Z-HIGH' => 'opp-917'] as $gclid => $oppref) {
+            self::fixture("INSERT INTO 202_google SET click_id=917, gclid='$gclid', gbraid='', wbraid='', ttclid='', msclkid='', fbclid='', oppref='$oppref', utm_source_id=0, utm_medium_id=0, utm_campaign_id=0, utm_term_id=0, utm_content_id=0");
+        }
+        $deleted = $add(918, '40.00', null, $t + 170);
+        self::fixture("UPDATE 202_conversion_logs SET deleted=1 WHERE conv_id=$deleted");
+        $ids[] = 999999;                        // no such conversion
+        self::assertNotSame(0, $foreign);
+        $strategy = ['enabled' => true, 'hold_days' => 3, 'max_refund_pct' => 50, 'new_customers_only' => true, 'min_value' => '10.00', 'min_profit' => null,
+            'others' => 'custom', 'value' => 'revenue', 'margin_pct' => 40];
+        $store = $this->store();
+        $queue = $this->queue($store);
+        $prepare = new \ReflectionMethod(DestinationQueue::class, 'prepare');
+        $kinds = [];
+        foreach (['all' => [], 'source' => ['ppc_account_id' => 70], 'oppref' => []] as $scope => $extra) {
+            $dest = $this->destination($store, null, ['scope' => $scope, 'campaign_ids' => [31, 32, 33], 'event_types' => [32 => 'lead_created']] + $extra);
+            $destination = $queue->forStrategy(1, $dest);
+            self::assertIsArray($destination);
+            $batch = $queue->strategyLooks($destination, $ids, $strategy);
+            foreach ($ids as $id) {
+                // The look as it was: one sale through the send's preparation.
+                $one = ['others' => 'custom'] + $strategy;
+                $one['others'] = 'custom';
+                try {
+                    $facts = $prepare->invoke($queue, $destination, $id, null, $one);
+                    if ($facts instanceof \Prosper202\Destinations\ConversionFacts) {
+                        try {
+                            OpenAiAdsDestination::body($destination['settings'], $facts);
+                            $held = OpenAiAdsDestination::outOfScope($destination['settings'], $facts);
+                            $old = $held !== null ? ['kind' => 'not_sent', 'reason' => $held] : ['kind' => 'decided', 'decision' => $facts->strategy];
+                        } catch (DestinationInputException $e) {
+                            $old = ['kind' => 'not_sent', 'reason' => $e->getMessage()];
+                        }
+                    } else {
+                        [$status, $result] = $facts;
+                        $old = match (true) {
+                            $status === 'cancelled' => ['kind' => 'skip'],
+                            str_starts_with($result->reason, DestinationQueue::STRATEGY_HELD) => ['kind' => 'refunded'],
+                            default => ['kind' => 'not_sent', 'reason' => $result->reason],
+                        };
+                    }
+                } catch (\JsonException | DestinationInputException $e) {
+                    $old = ['kind' => 'not_sent', 'reason' => 'not sent: ' . $e->getMessage()];
+                }
+                self::assertEquals($old, $batch[$id], "scope $scope, conversion $id");
+                self::assertEquals($old, $queue->strategyLook($destination, $id, $strategy), "scope $scope, conversion $id alone");
+                $kinds[$scope][] = $batch[$id]['kind'] . ($batch[$id]['kind'] === 'decided' ? ':' . implode(',', $batch[$id]['decision']->reasons) : '');
+            }
+        }
+        // The fixtures reach the rules they are for.
+        self::assertSame(['decided:', 'decided:returning_customer', 'decided:', 'decided:returning_customer', 'decided:returning_customer',
+            'decided:below_min_value', 'decided:', 'decided:returning_customer,below_min_value', 'decided:', 'decided:', 'decided:returning_customer',
+            'decided:refunded', 'decided:', 'decided:other_currency', 'decided:below_min_value', 'not_sent', 'decided:', 'decided:', 'skip', 'skip'], $kinds['all']);
+        self::assertSame('not_sent', explode(':', $kinds['source'][16])[0], 'another account\'s source is outside a source scope');
+        self::assertSame(['not_sent', 'decided'], [explode(':', $kinds['oppref'][0])[0], explode(':', $kinds['oppref'][17])[0]], 'only the click with an oppref is in an oppref scope');
+    }
 }

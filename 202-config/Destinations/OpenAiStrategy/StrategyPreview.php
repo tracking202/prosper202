@@ -70,8 +70,9 @@ final class StrategyPreview
         $notSent = [];
         $byType = [];
         $paid = [];
+        $looks = $this->queue->strategyLooks($destination, array_map(static fn (array $r): int => (int) $r['conv_id'], $rows), $strategy);
         foreach ($rows as $row) {
-            $look = $this->queue->strategyLook($destination, (int) $row['conv_id'], $strategy);
+            $look = $looks[(int) $row['conv_id']];
             if ($look['kind'] === 'skip') {
                 continue;
             }

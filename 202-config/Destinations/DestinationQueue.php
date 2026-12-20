@@ -7,6 +7,7 @@ namespace Prosper202\Destinations;
 use Prosper202\Attribution\CountedAmount;
 use Prosper202\Destinations\OpenAiStrategy\Qualifier;
 use Prosper202\Destinations\OpenAiStrategy\StrategySettings;
+use Prosper202\Click\AdClickIdColumns;
 use Prosper202\Click\FirstVisit;
 use Prosper202\Click\LatestVisit;
 use Prosper202\Click\OpenAiBrowserRef;
@@ -423,14 +424,92 @@ final class DestinationQueue
      */
     public function strategyLook(array $destination, int $convId, array $strategy): array
     {
-        $adapter = $destination['adapter'];
-        if (!$adapter instanceof OpenAiAdsDestination) {
+        return $this->strategyLooks($destination, [$convId], $strategy)[$convId];
+    }
+
+    /**
+     * strategyLook() for many sales, reading their rows and ledger facts in a
+     * few statements and judging each by the same rules.
+     *
+     * @param array<string, mixed> $destination a ChatGPT Ads destination
+     * @param list<int> $convIds
+     * @param array<string, mixed> $strategy StrategySettings' shape
+     * @return array<int, array{kind: string, decision?: OpenAiStrategy\Decision, reason?: string}> by conv_id
+     */
+    public function strategyLooks(array $destination, array $convIds, array $strategy): array
+    {
+        if (!$destination['adapter'] instanceof OpenAiAdsDestination) {
             throw new \LogicException('the optimization strategy is looked at only for a ChatGPT Ads destination');
         }
         // Every sale that fails a rule is looked at, whatever the destination does with it.
         $strategy['others'] = 'custom';
+        $userId = (int) $destination['user_id'];
+        // Read where a send reads: the primary, so a lagging replica's missing row is not a deleted one.
+        $primary = new Connection($this->conn->writeConnection());
+        $rows = [];
+        foreach (array_chunk(array_values(array_unique($convIds)), 500) as $ids) {
+            $stmt = $this->conn->prepareWrite(self::convFactsSql('cl.conv_id IN (' . implode(',', array_fill(0, count($ids), '?')) . ')'));
+            $this->conn->bind($stmt, str_repeat('i', count($ids)) . 'i', [...$ids, $userId]);
+            foreach ($this->conn->fetchAll($stmt) as $row) {
+                $rows[(int) $row['conv_id']] = $row;
+            }
+        }
+        $qualifier = new Qualifier($primary);
+        $hold = (int) $strategy['hold_days'];
+        $asOf = [];
+        foreach ($rows as $id => $row) {
+            $asOf[$id] = (int) $row['conv_time'] + $hold * 86400;
+        }
+        $qualifier->prefetch($userId, array_values($rows), true, $asOf);
+        $batch = new StrategyLookBatch($rows, $this->lookClicks($userId, $rows), PrivacySetting::forAccount($this->conn, $userId), $qualifier);
+        $out = [];
+        foreach ($convIds as $convId) {
+            $out[$convId] ??= $this->lookOne($destination, $convId, $strategy, $batch);
+        }
+
+        return $out;
+    }
+
+    /**
+     * What a look reads of each row's click, as TrafficSourcePixels::clickTokens()
+     * reads it from the click's first visit: its traffic source account (0 when
+     * not the account's) and its oppref; null when the account has no visit of
+     * the click.
+     *
+     * @param array<int, array<string, mixed>> $rows
+     * @return array<int, array{ppc_account_id: int, tokens: array{oppref: string}}|null>
+     */
+    private function lookClicks(int $userId, array $rows): array
+    {
+        $clickIds = array_values(array_unique(array_map(static fn (array $r): int => (int) $r['click_id'], $rows)));
+        $first = [];
+        foreach (array_chunk($clickIds, 500) as $ids) {
+            $stmt = $this->conn->prepareWrite('SELECT c.click_id, pa.ppc_account_id FROM ' . FirstVisit::ofMany(count($ids)) . ' AS c'
+                . ' LEFT JOIN 202_ppc_accounts AS pa ON (pa.ppc_account_id = c.ppc_account_id AND pa.user_id = c.user_id)');
+            $this->conn->bind($stmt, 'i' . str_repeat('i', count($ids)) . 'i', [$userId, ...$ids, $userId]);
+            foreach ($this->conn->fetchAll($stmt) as $visit) {
+                $first[(int) $visit['click_id']] ??= (int) ($visit['ppc_account_id'] ?? 0);
+            }
+        }
+        $ours = array_keys($first);
+        $opprefs = AdClickIdColumns::opprefsOf($this->conn, $ours);
+        $out = array_fill_keys($clickIds, null);
+        foreach ($first as $id => $account) {
+            $out[$id] = ['ppc_account_id' => $account, 'tokens' => ['oppref' => $opprefs[$id] ?? '']];
+        }
+
+        return $out;
+    }
+
+    /**
+     * @param array<string, mixed> $destination
+     * @param array<string, mixed> $strategy
+     * @return array{kind: string, decision?: OpenAiStrategy\Decision, reason?: string}
+     */
+    private function lookOne(array $destination, int $convId, array $strategy, StrategyLookBatch $batch): array
+    {
         try {
-            $facts = $this->prepare($destination, $convId, null, $strategy);
+            $facts = $this->prepare($destination, $convId, null, $strategy, $batch);
         } catch (\JsonException | DestinationInputException $e) {
             return ['kind' => 'not_sent', 'reason' => 'not sent: ' . $e->getMessage()];
         }
@@ -758,24 +837,17 @@ final class DestinationQueue
      * @param array<string, mixed>|null $strategy
      * @return ConversionFacts|array{0: string, 1: SendResult}
      */
-    private function prepare(array $destination, int $convId, ?int $now = null, ?array $strategy = null): ConversionFacts|array
+    private function prepare(array $destination, int $convId, ?int $now = null, ?array $strategy = null, ?StrategyLookBatch $batch = null): ConversionFacts|array
     {
         $userId = $destination['user_id'];
-        // The primary, not a replica: a row a lagging replica lacks is not a deleted one.
-        // 202_clicks_advance and 202_clicks_site are one row per click, written by its latest visit.
-        $stmt = $this->conn->prepareWrite('SELECT cl.conv_id, cl.click_id, cl.campaign_id, cl.conv_time, cl.click_payout, cl.payable, cl.reverses_conv_id, cl.superseded_reason, cl.transaction_id, cl.deleted, cl.superseded_by, cl.customer_id, cl.match_method, cl.currency, cl.user_agent, cl.source, cl.pixel_type, '
-            . ConsentWithheld::partsSql() . ', '
-            . IpAddressSql::address('ip', 'ip6') . ' AS ip_address, landing.site_url_address AS landing_url, outbound.site_url_address AS outbound_url,
-                   ac.aff_campaign_id AS campaign_found, ac.identity_signals
-            FROM 202_conversion_logs cl LEFT JOIN 202_clicks_advance ca ON ca.click_id = cl.click_id LEFT JOIN 202_ips ip ON ip.ip_id = ca.ip_id'
-            . IpAddressSql::join('ip', 'ip6') . '
-            LEFT JOIN 202_aff_campaigns ac ON ac.aff_campaign_id = cl.campaign_id AND ac.user_id = cl.user_id
-            LEFT JOIN 202_clicks_site cs ON cs.click_id = cl.click_id
-            LEFT JOIN 202_site_urls landing ON landing.site_url_id = cs.click_landing_site_url_id AND cs.click_landing_site_url_id > 0
-            LEFT JOIN 202_site_urls outbound ON outbound.site_url_id = cs.click_outbound_site_url_id AND cs.click_outbound_site_url_id > 0
-            WHERE cl.conv_id = ? AND cl.user_id = ? LIMIT 1');
-        $this->conn->bind($stmt, 'ii', [$convId, $userId]);
-        $conv = $this->conn->fetchOne($stmt);
+        if ($batch !== null) {
+            $conv = $batch->rows[$convId] ?? null;
+        } else {
+            // The primary, not a replica: a row a lagging replica lacks is not a deleted one.
+            $stmt = $this->conn->prepareWrite(self::convFactsSql('cl.conv_id = ?') . ' LIMIT 1');
+            $this->conn->bind($stmt, 'ii', [$convId, $userId]);
+            $conv = $this->conn->fetchOne($stmt);
+        }
         if ($conv === null || (int) $conv['deleted'] === 1) {
             return ['cancelled', new SendResult(false, false, null, 'the conversion was deleted before this was sent')];
         }
@@ -805,7 +877,7 @@ final class DestinationQueue
         if (!$method->namesTheClick()) {
             return ['withheld', new SendResult(false, false, null, 'withheld: the click was found by ' . $method->label() . ', not named by the conversion')];
         }
-        $setting = PrivacySetting::forAccount($this->conn, $userId);
+        $setting = $batch !== null ? $batch->privacy : PrivacySetting::forAccount($this->conn, $userId);
         if ($setting === 'all') {
             return ['withheld', new SendResult(false, false, null, 'withheld: your privacy setting holds back every visitor')];
         }
@@ -916,7 +988,7 @@ final class DestinationQueue
             // A worker must read margins and account currency from the same
             // primary as the ledger, including when a read replica is configured.
             $primary = new Connection($this->conn->writeConnection());
-            $decision = (new Qualifier($primary))->decide($userId, $destination['settings'], $strategy, $conv, true, $now === null ? $until : null);
+            $decision = ($batch !== null ? $batch->qualifier : new Qualifier($primary))->decide($userId, $destination['settings'], $strategy, $conv, true, $now === null ? $until : null);
             if (!$decision->send) {
                 $sendsOthers = ($strategy['others'] ?? 'custom') === 'custom';
                 $why = match (true) {
@@ -964,11 +1036,27 @@ final class DestinationQueue
             }
             $value = Amount::fromUnits($net);
         }
-        $click ??= TrafficSourcePixels::clickTokens($this->conn, $userId, $clickId, true);
+        $click ??= $batch !== null ? ($batch->clicks[$clickId] ?? null) : TrafficSourcePixels::clickTokens($this->conn, $userId, $clickId, true);
         if ($click === null) {
             return ['failed', new SendResult(false, false, null, 'not sent: the conversion\'s click ' . $clickId . ' is not found')];
         }
         $tokens = $click['tokens'];
+        if ($batch !== null) {
+            // A look judges the sale and the destination's scope; it builds none of the request's identifiers.
+            return new ConversionFacts(
+                $convId,
+                $clickId,
+                (int) $conv['campaign_id'],
+                (int) $conv['conv_time'],
+                $value,
+                $currency,
+                '',
+                $tokens,
+                pageUrl: self::pageUrl($conv['landing_url'] ?? null) ?? self::pageUrl($conv['outbound_url'] ?? null),
+                ppcAccountId: $click['ppc_account_id'],
+                strategy: $decision,
+            );
+        }
         // The first visit's, as the click's ids are: when the platform saw the click.
         $visit = $this->conn->prepareWrite('SELECT c.click_time FROM ' . FirstVisit::of('?') . ' AS c WHERE c.user_id = ?');
         $this->conn->bind($visit, 'ii', [$clickId, $userId]);
@@ -1034,6 +1122,26 @@ final class DestinationQueue
             },
             strategy: $decision,
         );
+    }
+
+    /**
+     * The conversion row prepare() reads, for the conversions $where names
+     * (its one placeholder list first, then the account). 202_clicks_advance
+     * and 202_clicks_site are one row per click, written by its latest visit.
+     */
+    private static function convFactsSql(string $where): string
+    {
+        return 'SELECT cl.conv_id, cl.click_id, cl.campaign_id, cl.conv_time, cl.click_payout, cl.payable, cl.reverses_conv_id, cl.superseded_reason, cl.transaction_id, cl.deleted, cl.superseded_by, cl.customer_id, cl.match_method, cl.currency, cl.user_agent, cl.source, cl.pixel_type, '
+            . ConsentWithheld::partsSql() . ', '
+            . IpAddressSql::address('ip', 'ip6') . ' AS ip_address, landing.site_url_address AS landing_url, outbound.site_url_address AS outbound_url,
+                   ac.aff_campaign_id AS campaign_found, ac.identity_signals
+            FROM 202_conversion_logs cl LEFT JOIN 202_clicks_advance ca ON ca.click_id = cl.click_id LEFT JOIN 202_ips ip ON ip.ip_id = ca.ip_id'
+            . IpAddressSql::join('ip', 'ip6') . '
+            LEFT JOIN 202_aff_campaigns ac ON ac.aff_campaign_id = cl.campaign_id AND ac.user_id = cl.user_id
+            LEFT JOIN 202_clicks_site cs ON cs.click_id = cl.click_id
+            LEFT JOIN 202_site_urls landing ON landing.site_url_id = cs.click_landing_site_url_id AND cs.click_landing_site_url_id > 0
+            LEFT JOIN 202_site_urls outbound ON outbound.site_url_id = cs.click_outbound_site_url_id AND cs.click_outbound_site_url_id > 0
+            WHERE ' . $where . ' AND cl.user_id = ?';
     }
 
     /**

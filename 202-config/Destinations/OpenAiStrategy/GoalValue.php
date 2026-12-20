@@ -108,8 +108,10 @@ final class GoalValue
             . ' ORDER BY cl.conv_time DESC, cl.conv_id DESC LIMIT ' . self::CAP);
         $this->conn->bind($stmt, 'iii' . str_repeat('i', count($campaigns)), [$userId, $from, $to, ...$campaigns]);
         $out = [];
-        foreach ($this->conn->fetchAll($stmt) as $row) {
-            $look = $this->queue->strategyLook($destination, (int) $row['conv_id'], $strategy);
+        $rows = $this->conn->fetchAll($stmt);
+        $looks = $this->queue->strategyLooks($destination, array_map(static fn (array $r): int => (int) $r['conv_id'], $rows), $strategy);
+        foreach ($rows as $row) {
+            $look = $looks[(int) $row['conv_id']];
             if ($look['kind'] !== 'decided' || !$look['decision']->goal) {
                 continue;
             }
