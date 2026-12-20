@@ -963,3 +963,30 @@ func TestSearchExplicitDeletionOrders(t *testing.T) {
 		}
 	}
 }
+
+func TestSearchPostbackStatusPrefersReadiness(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	tree := buildCommandTree(rootCmd)
+	const status = "p202 conversion postback-auth readiness"
+	const setup = "p202 conversion postback-auth get"
+	for q, want := range map[string]string{
+		"show postback auth status":                     status,
+		"show postback auth mode":                       status,
+		"show the current postback authentication mode": status,
+		"show postback auth readiness":                  status,
+		"show postback token status":                    status,
+		"show postback token":                           setup,
+		"show postback signing secret":                  setup,
+	} {
+		for _, limit := range []int{1, 10} {
+			a := runSearch(tree, []string{q}, limit)
+			if len(a.Results) == 0 || a.Results[0].Command != want || a.Results[0].Effect != effectOf(want) {
+				t.Errorf("%s limit %d: expected %s, got %v", q, limit, want, a.Results)
+			}
+		}
+		cmds := mcpCLIOnly(tree, q)
+		if len(cmds) == 0 || cmds[0].Command != want {
+			t.Errorf("%s: MCP expected %s, got %v", q, want, cmds)
+		}
+	}
+}

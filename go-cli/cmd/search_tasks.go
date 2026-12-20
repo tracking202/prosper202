@@ -286,7 +286,7 @@ var searchTasks = []searchTask{
 		Phrases: []string{"ga4 delivery log", "why did a conversion not reach google analytics", "test ga4 destination"}},
 	{Run: "p202 conversion postback-auth readiness",
 		Phrases: []string{"which networks send no token", "safe to require the postback token",
-			"postbacks without a token", "who would be refused"}},
+			"postbacks without a token", "who would be refused", "postback authentication mode", "postback token status"}},
 	{Run: "p202 conversion inbound-log record",
 		Phrases: []string{"record a refused postback", "recover a lost conversion", "replay a postback",
 			"record it now"}},

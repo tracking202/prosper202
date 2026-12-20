@@ -260,7 +260,10 @@ func (a searchAsk) readsFor(path, line string) bool {
 			case "p202 campaign get", "p202 campaign list":
 				return a.words["campaign"] && !a.words["check"] && !a.words["url"] && !a.words["link"]
 			case "p202 conversion postback-auth get":
-				return a.words["auth"] || a.words["token"]
+				// The stored mode and readiness are available without
+				// initializing anything. Only a value lookup needs get.
+				return (a.words["token"] || a.words["secret"]) &&
+					!a.words[stemWord("status")] && !a.words["readiness"] && !a.words["mode"]
 			case "p202 conversion postback-url":
 				return a.words["postback"] && (a.words["url"] || a.words["link"])
 			case "p202 conversion pixel":
@@ -753,6 +756,9 @@ func scopedFollowUp(resource, clause string, ask searchAsk) (path string, scoped
 			subject[len(subject)-1] = stemWord(subject[len(subject)-1])
 		}
 		if path := namedLookup(subject); path != "" {
+			if path == "p202 conversion postback-auth get" && !ask.readsFor(path, path) {
+				return "p202 conversion postback-auth readiness", true
+			}
 			return path, true
 		}
 		return "", singular || pointsBack(clause)
