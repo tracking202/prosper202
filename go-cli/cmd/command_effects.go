@@ -84,7 +84,7 @@ var commandEffectTable = []struct{ parent, reads, writes, destructive string }{
 	{"ppc-network variable", "list", "create update", "delete"},
 	{"report", "account-health bids bot-clicks breakdown breakeven budget channel-mix claims client crosstab daypart fatigue geo groups hour-by-day late-sales losers pacing summary test-plan timeseries waste weekpart winners", "", ""},
 	{"review-plan", "get list runs suggest", "create run update", "delete"},
-	{"rotator", "check criteria-values get list price-test split-test stats test test-plan trace", "create rule-create rule-update set-rules update", "delete rule-delete"},
+	{"rotator", "check criteria-values get list price-test split-test stats test test-plan trace", "create rule-create rule-update update", "delete rule-delete set-rules"},
 	{"skill", "check list show", "install", ""},
 	{"spend", "conversions list", "import", ""},
 	{"spend sync", "list", "disable enable run", ""},

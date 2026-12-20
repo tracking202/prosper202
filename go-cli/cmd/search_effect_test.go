@@ -287,6 +287,9 @@ func TestSearchSelectsOneForDeletion(t *testing.T) {
 		{"landing page", "landing pages", "p202 landing-page delete"},
 		{"user", "users", "p202 user delete"},
 		{"customer", "customers", "p202 ltv customer erase"},
+		{"webhook", "webhooks", "p202 ltv webhooks delete"},
+		{"field", "fields", "p202 ltv fields delete"},
+		{"integration", "integrations", "p202 ltv integrations delete"},
 		{"company", "companies", "p202 ltv company delete"},
 	} {
 		for _, singular := range []bool{true, false} {
@@ -318,6 +321,12 @@ func TestSearchMCPDeletionQuantity(t *testing.T) {
 	setTestHome(t, t.TempDir())
 	tree := buildCommandTree(rootCmd)
 	for q, want := range map[string]string{
+		"list webhooks then delete one webhook":                "p202 ltv webhooks delete",
+		"list webhooks then delete webhooks":                   "",
+		"list fields then delete one of the fields":            "p202 ltv fields delete",
+		"list fields then delete fields":                       "",
+		"list integrations then delete one integration":        "p202 ltv integrations delete",
+		"list integrations then delete integrations":           "",
 		"list customers then delete one of them":               "p202 ltv customer erase",
 		"list customers then delete most of them":              "",
 		"list customers then delete most of the customers":     "",
@@ -725,4 +734,29 @@ func TestSearchTrackingLinksAndPostbacks(t *testing.T) {
 			t.Errorf("%s: got %s (%s), want %q or a read for an unspecified command", q, first.Command, first.Effect, want)
 		}
 	}
+}
+
+func TestRuleReplacementEffects(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	for path, want := range map[string]commandEffect{
+		"p202 rotator get": effectRead, "p202 rotator rule-create": effectWrite, "p202 rotator rule-update": effectWrite,
+		"p202 rotator set-rules": effectDestructive, "p202 rotator rule-delete": effectDestructive,
+	} {
+		if got := effectOf(path); got != want {
+			t.Errorf("%s: got %s, want %s", path, got, want)
+		}
+	}
+	if got := mcpToolEffect("rotator_set_rules"); got != effectDestructive {
+		t.Errorf("replacing all rules can delete omitted records, got %s", got)
+	}
+	a := searchJSON(t, "rotator set-rules", "--limit", "20")
+	for _, r := range a.Results {
+		if r.Command == "p202 rotator set-rules" {
+			if r.Effect != effectDestructive {
+				t.Errorf("wrong discovery effect %s", r.Effect)
+			}
+			return
+		}
+	}
+	t.Fatal("missing set-rules in discovery")
 }

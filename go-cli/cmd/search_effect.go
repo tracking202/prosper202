@@ -406,9 +406,12 @@ func pointsBack(part string) bool {
 // These list commands name their resource in the plural. Their writes
 // live under a separate, singular path.
 var ltvListResources = map[string]string{
-	"p202 ltv customers": "customer",
-	"p202 ltv companies": "company",
-	"p202 ltv products":  "product",
+	"p202 ltv webhooks list":     "webhook",
+	"p202 ltv fields list":       "field",
+	"p202 ltv integrations list": "integration",
+	"p202 ltv customers":         "customer",
+	"p202 ltv companies":         "company",
+	"p202 ltv products":          "product",
 }
 
 func directStep(corpus *rankCorpus, path string, matched []string) searchAnswer {
@@ -448,7 +451,7 @@ func stepResource(step searchStep) string {
 	path := step.Results[0].Command
 	last := strings.LastIndexByte(path, ' ')
 	resource := path[:last]
-	if noun := ltvListResources[path]; noun != "" {
+	if noun := ltvListResources[path]; noun != "" && path[last+1:] != "list" {
 		resource += " " + noun
 	} else {
 		switch path[last+1:] {
@@ -542,7 +545,12 @@ func deletionTarget(resource, clause string, ask searchAsk) string {
 		if leaf != "delete" && leaf != "erase" && leaf != "remove" {
 			continue
 		}
+		// CLI groups such as "ltv webhooks" use a plural even for one ID.
+		// Normalize the command name only. The request retains its quantity.
 		full := strings.Join(searchWords(strings.TrimPrefix(resource, "p202 ")), " ")
+		if noun := ltvListResources[resource+" list"]; noun != "" {
+			full = "ltv " + noun
+		}
 		if name != full && name != strings.TrimPrefix(full, "ltv ") {
 			continue
 		}
@@ -744,7 +752,7 @@ func addSearchSteps(summed, bm25f *rankCorpus, a *searchAnswer, limit int) {
 		// All other steps must establish their own subject from scratch.
 		if scoped && ask.intent == intentRead && part.GoodMatch {
 			resource = target[:strings.LastIndexByte(target, ' ')]
-			if noun := ltvListResources[target]; noun != "" {
+			if noun := ltvListResources[target]; noun != "" && !strings.HasSuffix(target, " list") {
 				resource += " " + noun
 			}
 		} else {
