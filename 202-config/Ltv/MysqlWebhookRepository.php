@@ -292,9 +292,9 @@ final class MysqlWebhookRepository
      *
      * @param array<string, mixed> $payload
      */
-    public function enqueue(int $userId, string $eventName, array $payload): int
+    public function enqueue(int $userId, string $eventName, array $payload, ?int $excludeWebhookId = null): int
     {
-        return $this->enqueueFor($userId, $eventName, [$eventName], $payload);
+        return $this->enqueueFor($userId, $eventName, [$eventName], $payload, $excludeWebhookId);
     }
 
     /**
@@ -305,14 +305,22 @@ final class MysqlWebhookRepository
      * @param non-empty-list<string> $subscribedToAny
      * @param array<string, mixed> $payload
      */
-    public function enqueueFor(int $userId, string $eventName, array $subscribedToAny, array $payload): int
-    {
+    public function enqueueFor(
+        int $userId,
+        string $eventName,
+        array $subscribedToAny,
+        array $payload,
+        ?int $excludeWebhookId = null
+    ): int {
         self::assertEventName($eventName);
         foreach ($subscribedToAny as $name) {
             self::assertEventName($name);
         }
 
         $webhooks = $this->subscribers($userId, $subscribedToAny);
+        if ($excludeWebhookId !== null) {
+            $webhooks = array_filter($webhooks, static fn (array $hook): bool => (int) $hook['webhook_id'] !== $excludeWebhookId);
+        }
         if ($webhooks === []) {
             return 0;
         }
@@ -343,6 +351,25 @@ final class MysqlWebhookRepository
         }
 
         return count($webhooks);
+    }
+
+    /**
+     * Queue to the exact paired destination while its owning transaction holds the hook lock.
+     *
+     * @param array<string, mixed> $payload
+     */
+    public function enqueueTo(int $userId, int $webhookId, string $eventName, array $payload): void
+    {
+        self::assertEventName($eventName);
+        $now = time();
+        $body = json_encode(self::envelope($eventName, $payload, $now, StandardWebhook::newMessageId()), JSON_THROW_ON_ERROR);
+        $stmt = $this->conn->prepareWrite("INSERT INTO 202_ltv_webhook_deliveries
+            (webhook_id, user_id, event_name, payload, status, attempts, next_attempt_at, created_at, updated_at)
+            VALUES (?, ?, ?, ?, 'pending', 0, ?, ?, ?)");
+        $this->conn->bind($stmt, 'iissiii', [$webhookId, $userId, $eventName, $body, $now, $now, $now]);
+        if ($this->conn->executeUpdate($stmt) !== 1) {
+            throw new QueryException("Could not queue $eventName to its paired endpoint.");
+        }
     }
 
     /**

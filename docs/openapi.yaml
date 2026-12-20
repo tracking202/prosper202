@@ -549,8 +549,8 @@ paths:
       summary: What Account › Settings shows for this install
       description: |
         The Administration page's tiles and its System and PHP limits panels:
-        the code version and the database's (`database_upgrade_needed` when
-        they differ — `202-config/upgrade.php` runs then), PHP and MySQL
+        the code and database versions (`database_upgrade_needed` when they differ
+        or receipt storage requires repair through `202-config/upgrade.php`), PHP and MySQL
         versions, memcache (installed, and whether its server answers), the
         PHP limits, clicks recorded to date, database size, when the cron job
         last ran, the DataEngine's progress, the caller's keyword
@@ -583,6 +583,7 @@ paths:
                         description: The database's (202_version)
                       database_upgrade_needed:
                         type: boolean
+                        description: The schema version differs from the code version or provider payment receipt storage needs repair
                       php_version:
                         type: string
                       mysql_version:

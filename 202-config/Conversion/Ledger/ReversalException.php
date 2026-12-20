@@ -13,6 +13,7 @@ final class ReversalException extends \RuntimeException
 {
     public const NO_TARGET = 'no_target';
     public const CONFLICT = 'conflict';
+    public const TARGET_CHANGED = 'target_changed';
 
     public function __construct(string $message, public readonly string $kind)
     {
