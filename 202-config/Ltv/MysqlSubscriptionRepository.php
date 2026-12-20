@@ -292,16 +292,7 @@ final class MysqlSubscriptionRepository
 
                 $idempotencyKey = trim((string) ($payload['idempotency_key'] ?? ''));
                 $transactionId = trim((string) ($payload['transaction_id'] ?? ''));
-                // Historical imports use the raw transaction ID. Check before
-                // scoping keys so a delayed webhook cannot record the same
-                // money again or silently change the subscription period.
-                foreach (array_unique([$transactionId, $idempotencyKey]) as $reference) {
-                    if ($reference !== '' && $this->customers->findEventByIdempotencyKey($userId, $reference, true) !== null) {
-                        throw new LtvConflictException(
-                            'This reference was imported as historical revenue. Check the ledger and subscription period before retrying.'
-                        );
-                    }
-                }
+                $rawKey = $idempotencyKey;
                 if ($idempotencyKey !== '') {
                     // Caller-supplied keys must not squat the internal
                     // namespaces (void:/backfill:/sub:) — see the ledger's
@@ -339,8 +330,9 @@ final class MysqlSubscriptionRepository
                 // the same key or transaction id with another amount answered
                 // `changed: false` and the money was dropped (CLAUDE.md #15).
                 // Under the row lock, so a concurrent event cannot slip in.
+                $replay = false;
                 if ($idempotencyKey !== '') {
-                    $this->refuseADifferentEvent(
+                    $replay = $this->refuseADifferentEvent(
                         $userId,
                         $idempotencyKey,
                         $payload,
@@ -349,6 +341,18 @@ final class MysqlSubscriptionRepository
                         $occurredAt,
                         $transactionId
                     );
+                }
+
+                // An already recorded scoped event wins over an unrelated
+                // import which happens to have the same unscoped reference.
+                if (!$replay) {
+                    foreach (array_unique([$transactionId, $rawKey]) as $reference) {
+                        if ($reference !== '' && $this->customers->findEventByIdempotencyKey($userId, $reference, true) !== null) {
+                            throw new LtvConflictException(
+                                'This reference was imported as historical revenue. Check the ledger and subscription period before retrying.'
+                            );
+                        }
+                    }
                 }
 
                 $event = $this->customers->insertRevenueEvent($userId, $customerId, [
@@ -435,6 +439,7 @@ final class MysqlSubscriptionRepository
      * event type and the subscription are part of the key itself.
      *
      * @param array<string, mixed> $payload
+     * @return bool True when the scoped key already recorded this request.
      */
     private function refuseADifferentEvent(
         int $userId,
@@ -444,10 +449,10 @@ final class MysqlSubscriptionRepository
         string $currency,
         int $occurredAt,
         string $transactionId
-    ): void {
+    ): bool {
         $existing = $this->customers->findEventByIdempotencyKey($userId, $key);
         if ($existing === null) {
-            return;
+            return false;
         }
         $stated = ['transaction_id' => $transactionId !== '' ? $transactionId : null];
         if (isset($payload['amount'])) {
@@ -461,7 +466,7 @@ final class MysqlSubscriptionRepository
         }
         $differences = (new RevenueReplay($this->customers))->differences($userId, $existing, $stated);
         if ($differences === []) {
-            return;
+            return true;
         }
         $field = trim((string) ($payload['idempotency_key'] ?? '')) !== '' ? 'idempotency_key' : 'transaction_id';
         $what = implode('; ', array_map(

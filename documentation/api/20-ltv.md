@@ -1145,3 +1145,10 @@ payment facts. For a reconciled import, a changed or missing delivery key still
 returns the existing event. A conflicting amount, owner or refund reference
 is refused. A changed transaction ID cannot identify a retry reliably.
 Reconciliation sends no outbound events.
+
+A delayed conversion for an imported purchase links to the original ledger
+entry when the customer, transaction ID, amount and currency agree. The
+original payment date stays in place. A later void reverses that entry once.
+Review a conflicting payment before retrying. A subscription delivery for
+a newly imported renewal also requires review. Retrying a previously recorded
+subscription event still returns its own receipt.

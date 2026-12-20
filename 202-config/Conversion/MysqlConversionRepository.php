@@ -828,26 +828,51 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
             // adjustment: recording it as a "purchase" would bump
             // order_count while draining revenue, corrupting LTV/AOV.
             $eventType = $payout < 0 ? 'adjustment' : 'purchase';
-            $ledgerEvent = $this->customers->insertRevenueEvent($userId, $customerId, [
-                'event_type' => $eventType,
-                'amount' => $payout,
-                'currency' => $currency,
-                'occurred_at' => $convTime,
-                'source' => 'conversion',
-                'conv_id' => $convId,
-                'click_id' => $clickId,
-                'transaction_id' => $transactionId,
-            ], $convTime);
+            // A delayed sale may already be in the customer ledger. Link
+            // the locked receipt to this conversion so a void unwinds it once.
+            $import = $transactionId !== null && $eventType === 'purchase' && $reverses === null
+                ? $this->customers->findEventByIdempotencyKey($userId, $transactionId, true)
+                : null;
+            if ($import !== null) {
+                if ($import['customer_id'] !== $customerId || $import['transaction_id'] !== $transactionId
+                    || $import['event_type'] !== 'purchase' || $import['currency'] !== $currency
+                    || Amount::toUnits($import['amount']) !== $amountUnits) {
+                    throw new LedgerIntegrityException('The sale differs from the imported payment. Review the customer ledger.');
+                }
+                $link = $this->conn->prepareWrite(
+                    'UPDATE 202_revenue_events SET conv_id = ?, click_id = ?
+                     WHERE user_id = ? AND event_id = ? AND conv_id IS NULL AND click_id IS NULL'
+                );
+                $this->conn->bind($link, 'iiii', [$convId, $clickId, $userId, $import['event_id']]);
+                if ($this->conn->executeUpdate($link) !== 1) {
+                    throw new LedgerIntegrityException('The imported payment already belongs to another conversion.');
+                }
+                $eventId = $import['event_id'];
+            } else {
+                $ledgerEvent = $this->customers->insertRevenueEvent($userId, $customerId, [
+                    'event_type' => $eventType,
+                    'amount' => $payout,
+                    'currency' => $currency,
+                    'occurred_at' => $convTime,
+                    'source' => 'conversion',
+                    'conv_id' => $convId,
+                    'click_id' => $clickId,
+                    'transaction_id' => $transactionId,
+                ], $convTime);
 
-            if ($ledgerEvent['inserted']) {
-                $this->customers->applyEventToRollups($userId, $customerId, $eventType, $payout, $convTime, $convTime);
+                if ($ledgerEvent['inserted']) {
+                    $this->customers->applyEventToRollups($userId, $customerId, $eventType, $payout, $convTime, $convTime);
+                }
+                $eventId = $ledgerEvent['inserted'] ? $ledgerEvent['eventId'] : null;
+            }
+            if ($eventId !== null) {
                 $items = $data['items'] ?? [];
                 if (!is_array($items)) {
                     // Skipped, the sale was recorded without its items.
                     throw new RuntimeException('items must be a list of line items');
                 }
                 if ($items !== []) {
-                    $this->customers->insertLineItems($userId, $ledgerEvent['eventId'], $items, $currency, $convTime, $payout);
+                    $this->customers->insertLineItems($userId, $eventId, $items, $currency, $convTime, $payout);
                 }
             }
 

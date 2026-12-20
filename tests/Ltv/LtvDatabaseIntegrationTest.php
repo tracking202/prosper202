@@ -3637,6 +3637,62 @@ CHILD;
         self::assertSame($expected, $this->scalar("SELECT amount FROM 202_revenue_events WHERE customer_id=$id"));
     }
 
+    public function testReconciliationLateConversionLinksTheImportedPurchaseOnlyOnce(): void
+    {
+        $this->insertClick(5100);
+        $api = new \Api\V3\Controllers\LtvController(self::$db, 1);
+        $repo = new MysqlCustomerRepository(self::$conn);
+        $id = $repo->resolveOrCreateByAlias(1, 'custom', 'late-order', [], null, time());
+        $sale = ['event_type' => 'purchase', 'transaction_id' => 'late-1',
+            'amount' => 30, 'currency' => 'USD', 'occurred_at' => 1700000100];
+        $body = ['export' => ['version' => 1, 'profiles' => [['customer_id' => $id, 'events' => [$sale]]]]];
+        $batch = ['batch_id' => $api->previewReconciliation($body)['data']['batch_id']];
+        $api->applyReconciliation($batch + $body);
+        $api->applyReconciliation($batch);
+        $record = fn(string $tx): array => p202RecordConversion(self::$db, $this->log(5100),
+            \Prosper202\Conversion\Ledger\MatchMethod::CLICK_ID, '', true, '30.0', $tx, [
+                'customer_ref' => 'late-order', 'customer_ref_type' => 'custom',
+            ]);
+        $result = $record('late-1');
+        $record('late-1');
+        $totals = fn(): array => $this->row("SELECT order_count, total_revenue FROM 202_customers WHERE customer_id=$id");
+        self::assertSame(1, (int) $totals()['order_count']);
+        self::assertSame(30.0, (float) $totals()['total_revenue']);
+        self::assertSame('matched', $api->previewReconciliation($body)['data']['rows'][0]['status']);
+        $record('late-2');
+        $body['export']['profiles'][0]['events'][0]['transaction_id'] = 'late-2';
+        self::assertSame('matched', $api->previewReconciliation($body)['data']['rows'][0]['status']);
+        self::assertSame(60.0, (float) $totals()['total_revenue']);
+        $writer = new \Prosper202\Conversion\MysqlConversionRepository(self::$conn);
+        $writer->softDelete((int) $result['conv_id'], 1);
+        $writer->softDelete((int) $result['conv_id'], 1);
+        self::assertSame(1, (int) $totals()['order_count']);
+        self::assertSame(30.0, (float) $totals()['total_revenue']);
+    }
+
+    public function testReconciliationUnrelatedImportPreservesAnExistingSubscriptionReplay(): void
+    {
+        $repo = new MysqlCustomerRepository(self::$conn);
+        $api = new \Api\V3\Controllers\LtvController(self::$db, 1);
+        $a = $repo->resolveOrCreateByAlias(1, 'custom', 'a', [], null, time());
+        $b = $repo->resolveOrCreateByAlias(1, 'custom', 'b', [], null, time());
+        $subs = new \Prosper202\Ltv\MysqlSubscriptionRepository(self::$conn, $repo);
+        $subs->upsert(1, ['external_sub_id' => 'subA', 'amount' => 17.0, 'status' => 'active', 'customer_id' => $a]);
+        $delivery = ['transaction_id' => 'renew-A', 'idempotency_key' => '42', 'amount' => 17, 'currency' => 'USD'];
+        $first = $subs->recordEvent(1, 'subA', 'renewal', $delivery);
+        $period = $this->scalar("SELECT current_period_end FROM 202_subscriptions WHERE external_sub_id='subA'");
+        $body = ['export' => ['version' => 1, 'profiles' => [['customer_id' => $b, 'events' => [[
+            'event_type' => 'purchase', 'transaction_id' => '42', 'amount' => 8,
+            'currency' => 'USD', 'occurred_at' => 1700000100,
+        ]]]]]];
+        $api->applyReconciliation(['batch_id' => $api->previewReconciliation($body)['data']['batch_id']] + $body);
+        $again = $subs->recordEvent(1, 'subA', 'renewal', $delivery);
+        self::assertFalse($again['inserted']);
+        self::assertSame($first['eventId'], $again['eventId']);
+        self::assertSame($period, $this->scalar("SELECT current_period_end FROM 202_subscriptions WHERE external_sub_id='subA'"));
+        self::assertSame(17.0, (float) $this->scalar("SELECT total_revenue FROM 202_customers WHERE customer_id=$a"));
+    }
+
     public function testReconciliationConflictsAndRefusesChangedApprovals(): void
     {
         $repo = new MysqlCustomerRepository(self::$conn);
