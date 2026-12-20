@@ -586,6 +586,8 @@ final class GoogleAdsDestinationTest extends TestCase
             200, json_encode($body, JSON_THROW_ON_ERROR), false, $facts, self::NOW, $sent
         );
         self::assertTrue($answer(['results' => [$match]])->delivered);
+        $malformed = $answer(['results' => (object) [$match]]);
+        self::assertSame([false, true], [$malformed->delivered, $malformed->retry]);
         foreach ([
             [], ['results' => [[]]], ['results' => [$match, $match]], ['error' => ['code' => 503]],
             ['results' => [$match], 'error' => ['code' => 503]],
@@ -621,6 +623,8 @@ final class GoogleAdsDestinationTest extends TestCase
             200, json_encode($body, JSON_THROW_ON_ERROR), false, $correction, 100
         );
         self::assertTrue($answer(['results' => [$match]])->delivered);
+        $malformed = $answer(['results' => (object) [$match]]);
+        self::assertSame([false, true], [$malformed->delivered, $malformed->retry]);
         foreach ([
             ['results' => [array_diff_key($match, ['adjustmentDateTime' => true])]],
             [], ['results' => []], ['results' => [new \stdClass()]], ['error' => ['code' => 503]],

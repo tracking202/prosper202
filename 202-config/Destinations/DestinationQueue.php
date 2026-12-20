@@ -1402,6 +1402,9 @@ final class DestinationQueue
         string $currency,
         string $revision,
     ): bool {
+        // A claimed retry may have changed Google without a reply. A receipt
+        // from before that attempt cannot prove the current amount. A later
+        // queued correction can still carry the value for this order.
         $stmt = $this->conn->prepareWrite("SELECT q.status, q.sent_at, q.summary, q.last_error, me.created_at, s.conv_id AS sale_id,
                 s.transaction_id, s.superseded_by, s.source FROM 202_destination_deliveries q
             JOIN 202_destination_deliveries me ON me.delivery_id = ? AND me.user_id = q.user_id AND me.destination_id = q.destination_id
@@ -1409,7 +1412,7 @@ final class DestinationQueue
             JOIN 202_conversion_logs s ON s.conv_id = COALESCE(r.reverses_conv_id, r.conv_id) AND s.user_id = r.user_id
             WHERE q.destination_id = ? AND q.user_id = ? AND r.click_id = ? AND q.delivery_id <> me.delivery_id
               AND ((q.kind = 'correction' AND q.status = 'pending' AND q.delivery_id > me.delivery_id)
-                OR (q.kind IN ('conversion', 'correction') AND q.status = 'sent' AND q.sent_at >= me.created_at))
+                OR (q.kind IN ('conversion', 'correction') AND q.status = 'sent' AND me.attempts <= 1 AND q.sent_at >= me.created_at))
             ORDER BY q.sent_at DESC");
         $this->conn->bind($stmt, 'iiii', [$deliveryId, $destinationId, $userId, $clickId]);
         $newest = null;

@@ -340,8 +340,7 @@ final class GoogleAdsDestination implements CorrectingDestination, AuthorisedDes
             return new SendResult($unexpected === [], false, $status, $unexpected === [] ? '' : self::describe($unexpected) . self::allowlistNote($unexpected), messages: self::messages($unexpected));
         }
         if ($errors === []) {
-            $results = $decoded['results'] ?? null;
-            $receipt = is_array($results) && array_is_list($results) && count($results) === 1 ? $results[0] : null;
+            $receipt = self::singleReceipt($body, $decoded);
             if (!is_array($receipt) || $submitted === null || !self::matchesUpload($receipt, $submitted, $facts->convTime)
                 || ($partial !== null && !is_array($partial))) {
                 return new SendResult(false, true, $status, 'Google Ads did not confirm the submitted conversion');
@@ -450,6 +449,20 @@ final class GoogleAdsDestination implements CorrectingDestination, AuthorisedDes
     }
 
     /**
+     * Associative decoding alone treats an object keyed by "0" as a list.
+     * Check the wire shape before using the decoded fields of the sole result.
+     */
+    private static function singleReceipt(string $body, array $decoded): ?array
+    {
+        $results = json_decode($body, false, 32)->results ?? null;
+        if (!is_array($results) || count($results) !== 1 || !is_object($results[0])) {
+            return null;
+        }
+
+        return $decoded['results'][0];
+    }
+
+    /**
      * ClickConversionResult identifies an upload by action, time and click
      * or user identifiers. Unlike an adjustment result it need not echo orderId.
      */
@@ -525,8 +538,7 @@ final class GoogleAdsDestination implements CorrectingDestination, AuthorisedDes
         if ($errors === []) {
             // The request contains exactly one adjustment. A successful HTTP
             // status alone cannot confirm the revision stored by the queue.
-            $results = $decoded['results'] ?? null;
-            $receipt = is_array($results) && array_is_list($results) && count($results) === 1 ? $results[0] : null;
+            $receipt = self::singleReceipt($body, $decoded);
             if (!is_array($receipt) || ($receipt['orderId'] ?? null) !== $correction->eventId
                 || ($receipt['adjustmentType'] ?? null) !== ($retract ? 'RETRACTION' : 'RESTATEMENT')
                 || ($action !== null && ($receipt['conversionAction'] ?? null) !== $action)

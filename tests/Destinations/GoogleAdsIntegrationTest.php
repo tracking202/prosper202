@@ -682,6 +682,40 @@ final class GoogleAdsIntegrationTest extends TestCase
         self::assertStringContainsString('goes in a later send to Google Ads', (string) $rows[0]['last_error']);
     }
 
+    public function testUnconfirmedRestatementThenRestoredValue(): void
+    {
+        $now = time();
+        $id = $this->sentSale(156, 'ORD-156', $now);
+        $this->refund(156, 'ORD-156', '-4.90');
+        $at = $now + GoogleAdsDestination::ADJUSTMENT_HOLD + 60;
+        self::assertSame(1, $this->worker()->sendDue(10, 15, $at)['sent']);
+        self::assertGoogleRestatement('ORD-156', 15, $this->adjustments());
+
+        // A second refund arrives in the same second as the first receipt.
+        $refund = $this->refund(156, 'ORD-156', '-3.00', 'R2');
+        self::fixture("UPDATE 202_destination_deliveries SET created_at = $at WHERE destination_id = $id AND conv_id = $refund AND kind = 'correction'");
+        // The sale has a correction of its own, so the worker coalesces
+        // the refund into it. Deleting the refund reuses this pending row.
+        $sale = (int) self::$db->query("SELECT conv_id FROM 202_conversion_logs WHERE click_id = 156 AND transaction_id = 'ORD-156' AND reverses_conv_id IS NULL")->fetch_row()[0];
+        $queue = new DestinationQueue(new Connection(self::$db), $this->store());
+        self::assertSame(1, $queue->queueRestatements([$sale], $at));
+        $this->answers = [['body' => '{}']];
+        self::assertSame(1, $this->worker()->sendDue(10, 15, $at + 60)['retrying']);
+        self::assertGoogleRestatement('ORD-156', 12, $this->adjustments());
+
+        // The unconfirmed request may have taken effect. An earlier receipt
+        // for 15 cannot prove that Google still holds that value.
+        (new MysqlConversionRepository(new Connection(self::$db)))->softDelete($refund, 1);
+        // Align the deletion writer's wall clock with the worker's simulated
+        // clock. Keep the pending sale dated at the first receipt.
+        $deletedAt = $at + 120;
+        self::fixture("UPDATE 202_destination_deliveries SET created_at = $deletedAt WHERE destination_id = $id AND kind = 'correction' AND status = 'pending' AND conv_id = $refund");
+        $run = $this->worker()->sendDue(10, 15, $at + 3600);
+        self::assertSame(1, $run['sent'], json_encode($run));
+        self::assertGoogleRestatement('ORD-156', 15, $this->adjustments());
+        self::assertSame(0, array_sum($this->worker()->sendDue(10, 15, $at + 7200)));
+    }
+
     public function testARestatementQueuedAgainIsSentAgain(): void
     {
         $now = time();
