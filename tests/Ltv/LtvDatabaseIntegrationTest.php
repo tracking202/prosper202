@@ -3670,6 +3670,77 @@ CHILD;
         self::assertSame(30.0, (float) $totals()['total_revenue']);
     }
 
+    public function testReconciliationValidatesSignupBeforeHoldingAnUnmatchedProfile(): void
+    {
+        $api = new \Api\V3\Controllers\LtvController(self::$db, 1);
+        $repo = new MysqlCustomerRepository(self::$conn);
+        $id = $repo->resolveOrCreateByAlias(1, 'custom', 'valid', [], null, time());
+        $body = ['export' => ['version' => 1, 'profiles' => [
+            ['events' => []],
+            ['customer_id' => $id, 'events' => [['event_type' => 'purchase', 'transaction_id' => 'p',
+                'amount' => 30, 'currency' => 'USD', 'occurred_at' => 1700000100]]],
+        ]]];
+        self::assertSame('hold', $api->previewReconciliation($body)['data']['profiles'][0]['status']);
+        foreach ([[], ['customer_ref' => 'unknown'], ['customer_id' => $id + 10]] as $identity) {
+            $body['export']['profiles'][0] = $identity + ['events' => [], 'signup_at' => -1];
+            try {
+                $api->previewReconciliation($body);
+                self::fail('An invalid signup date must invalidate the entire export.');
+            } catch (\Api\V3\Exception\ValidationException $e) {
+                self::assertSame([], $api->ledger($id, [])['data']['events']);
+            }
+        }
+    }
+
+    public static function importedRefunds(): iterable
+    {
+        foreach ([true, false] as $before) {
+            foreach ([30, 9.12345] as $amount) {
+                yield ($before ? 'before' : 'after') . ' link ' . $amount => [$before, $amount];
+            }
+        }
+    }
+
+    /** @dataProvider importedRefunds */
+    public function testReconciliationVoidOnlySubtractsUnrefundedRevenue(bool $before, float $amount): void
+    {
+        $this->insertClick(5100);
+        $api = new \Api\V3\Controllers\LtvController(self::$db, 1);
+        $repo = new MysqlCustomerRepository(self::$conn);
+        $id = $repo->resolveOrCreateByAlias(1, 'custom', 'late-order', [], null, time());
+        $sale = ['event_type' => 'purchase', 'transaction_id' => 'late-1',
+            'amount' => 30, 'currency' => 'USD', 'occurred_at' => 1700000100];
+        $refund = ['event_type' => 'refund', 'transaction_id' => 'ret-1', 'refund_of' => 'late-1',
+            'amount' => $amount, 'currency' => 'USD', 'occurred_at' => 1700000101];
+        $body = ['export' => ['version' => 1, 'profiles' => [['customer_id' => $id, 'events' => [$sale, $refund]]]]];
+        $batch = ['batch_id' => $api->previewReconciliation($body)['data']['batch_id']];
+        $api->applyReconciliation($batch + $body + ['limit' => 1]);
+        if ($before) {
+            $api->applyReconciliation($batch);
+        }
+        $writer = new \Prosper202\Conversion\MysqlConversionRepository(self::$conn);
+        $method = \Prosper202\Conversion\Ledger\MatchMethod::CLICK_ID;
+        $base = ['click_id' => 5100, 'transaction_id' => 'late-1',
+            'customer_ref' => 'late-order', 'customer_ref_type' => 'custom'];
+        $result = $writer->record(1, $base + ['payout' => '30'], $method);
+        $receipt = $api->applyReconciliation($batch)['data'];
+        self::assertSame(['recorded', 'recorded'], array_column($receipt['rows'], 'status'));
+        $totals = fn(): array => $this->row("SELECT order_count, total_revenue, refunded_amount FROM 202_customers WHERE customer_id=$id");
+        self::assertEqualsWithDelta(30 - $amount, (float) $totals()['total_revenue'], 0.000001);
+        try {
+            $writer->record(1, $base + ['reversal' => true, 'payout' => '-30'], $method);
+            self::fail('A network replay must not refund the imported amount again.');
+        } catch (\Prosper202\Conversion\Ledger\ReversalException $e) {
+            self::assertSame(\Prosper202\Conversion\Ledger\ReversalException::CONFLICT, $e->kind);
+        }
+        $writer->softDelete($result['convId'], 1);
+        $writer->softDelete($result['convId'], 1);
+        self::assertSame(0.0, (float) $totals()['total_revenue']);
+        self::assertSame(0, (int) $totals()['order_count']);
+        self::assertSame($amount, (float) $totals()['refunded_amount']);
+        self::assertSame(0.0, (float) $this->scalar("SELECT SUM(amount) FROM 202_revenue_events WHERE customer_id=$id"));
+    }
+
     public function testReconciliationUnrelatedImportPreservesAnExistingSubscriptionReplay(): void
     {
         $repo = new MysqlCustomerRepository(self::$conn);

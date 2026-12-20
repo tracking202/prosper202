@@ -625,6 +625,14 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
             // A refund is in its sale's currency, as every reversal is.
             $money = ['currency' => $stamped ? $this->rowMoney((int) $reverses['conv_id'])['currency'] : RowCurrency::UNKNOWN];
         } elseif ($reverses !== null) {
+            // No shared reversal identifier can tell a new network refund
+            // from a replay of one already imported for this transaction.
+            if ($this->importedRefundUnits($userId, (int) $reverses['conv_id']) > 0) {
+                throw new ReversalException(
+                    'Review the imported refund on this purchase before recording another reversal.',
+                    ReversalException::CONFLICT
+                );
+            }
             // Capped here, under the click's lock: a caller's own read of the
             // sale, made before the lock, misses a sale still committing (R4CE).
             $saleUnits = abs(Amount::toUnits((string) $reverses['click_payout']));
@@ -1603,6 +1611,29 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
     }
 
     /**
+     * Reconciliation refunds use their own keys and name the purchase by its
+     * exact transaction ID. They have no conversion to unwind on deletion.
+     * Read current rows under lock, even if the transaction has an older snapshot.
+     */
+    private function importedRefundUnits(int $userId, int $convId): int
+    {
+        $stmt = $this->conn->prepareWrite(
+            "SELECT r.amount FROM 202_revenue_events s
+             JOIN 202_revenue_events r ON r.user_id = s.user_id AND r.customer_id = s.customer_id
+                AND r.currency = s.currency AND r.external_ref = BINARY s.transaction_id
+             WHERE s.conv_id = ? AND s.user_id = ? AND s.event_type = 'purchase'
+               AND r.source = 'import' AND r.event_type = 'refund' AND r.amount < 0
+             FOR UPDATE"
+        );
+        $this->conn->bind($stmt, 'ii', [$convId, $userId]);
+        $units = 0;
+        foreach ($this->conn->fetchAll($stmt) as $refund) {
+            $units -= Amount::toUnits($refund['amount']);
+        }
+        return $units;
+    }
+
+    /**
      * Void a deleted conversion's revenue event: a compensating 'adjustment'
      * with a deterministic idempotency key ('void:conv:{id}'), so repeated
      * deletes compensate exactly once and the ledger stays append-only. Runs
@@ -1636,10 +1667,19 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
         // (void:conv:<id> first, then void:conv:<id>:<n> after the n-th
         // reinstatement), and within a generation a repeat is still one void.
         $voidedAnOrder = in_array((string) $event['event_type'], MysqlCustomerRepository::ORDER_EVENT_TYPES, true);
+        $units = Amount::toUnits($event['amount']);
+        if ($event['event_type'] === 'purchase') {
+            $units -= $this->importedRefundUnits($userId, $id);
+            if ($units < 0) {
+                throw new LedgerIntegrityException('The imported refunds exceed the purchase. Review the customer ledger.');
+            }
+        }
+        // Even a fully refunded purchase needs its one order removed.
+        $voidAmount = (float) Amount::fromUnits(-$units);
         $suffix = self::revenueGenerationSuffix($this->revenueGeneration($id, $userId));
         $void = $this->customers->insertRevenueEvent($userId, $customerId, [
             'event_type' => 'adjustment',
-            'amount' => -(float) $event['amount'],
+            'amount' => $voidAmount,
             'currency' => (string) $event['currency'],
             'occurred_at' => $now,
             'source' => 'conversion',
@@ -1648,7 +1688,7 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
         ], $now);
 
         if ($void['inserted']) {
-            $this->customers->adjustRollups($userId, $customerId, $voidedAnOrder ? -1 : 0, -(float) $event['amount'], 0.0, $now, $now);
+            $this->customers->adjustRollups($userId, $customerId, $voidedAnOrder ? -1 : 0, $voidAmount, 0.0, $now, $now);
 
             // Mirror the sale's line items negated (amount AND quantity)
             // onto the void event so product revenue/unit reports net the
@@ -1668,7 +1708,7 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
     /**
      * The revived half of voidRevenueEvent(): a goal row the engine had
      * deleted counts again, so the revenue its deletion voided is posted to
-     * the customer again — a new event of the original's type and amount
+     * the customer again — a new event of the original's type for the amount voided
      * (an order again when it was one, so the reconcile jobs' order count
      * and the cache agree), keyed reinstate:conv:<id>:<n>. The ledger stays
      * append-only: neither the purchase nor its void is touched. Nothing is
@@ -1690,17 +1730,18 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
         }
         $generation = $this->revenueGeneration($id, $userId);
         $voidStmt = $this->conn->prepareWrite(
-            'SELECT 1 FROM 202_revenue_events WHERE user_id = ? AND idempotency_key = ? LIMIT 1'
+            'SELECT amount FROM 202_revenue_events WHERE user_id = ? AND idempotency_key = ? LIMIT 1'
         );
         $this->conn->bind($voidStmt, 'is', [$userId, 'void:conv:' . $id . self::revenueGenerationSuffix($generation)]);
-        if ($this->conn->fetchOne($voidStmt) === null) {
+        $void = $this->conn->fetchOne($voidStmt);
+        if ($void === null) {
             return; // the deletion voided nothing, so there is nothing to post again
         }
 
         $now = time();
         $key = 'reinstate:conv:' . $id . ':' . ($generation + 1);
         $eventType = (string) $event['event_type'];
-        $amount = (float) $event['amount'];
+        $amount = -(float) $void['amount'];
         $posted = $this->customers->insertRevenueEvent($userId, $customerId, [
             'event_type' => $eventType,
             'amount' => $amount,

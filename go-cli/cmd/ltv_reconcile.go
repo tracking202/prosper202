@@ -11,6 +11,21 @@ import (
 
 var receiptKey = regexp.MustCompile("^[0-9a-f]{64}$")
 
+// Keep an integer flag for MCP, but never interpret a padded page or
+// batch size as octal. GetInt reads back the normalized decimal string.
+type ledgerNumber int
+
+func (v *ledgerNumber) String() string { return strconv.Itoa(int(*v)) }
+func (v *ledgerNumber) Type() string   { return "int" }
+func (v *ledgerNumber) Set(raw string) error {
+	n, err := strconv.ParseUint(raw, 10, strconv.IntSize-1)
+	if err != nil {
+		return validationError("invalid ledger number").WithHint("Use nonnegative decimal digits for the cursor or limit.")
+	}
+	*v = ledgerNumber(n)
+	return nil
+}
+
 func ledgerRun(cmd *cobra.Command, args []string) error {
 	id, err := ltvPathID(args[0], "customer id", ltvCustomerListHint)
 	if err != nil {
@@ -90,8 +105,9 @@ func reconcileRun(cmd *cobra.Command, _ []string) error {
 
 func init() {
 	ledger := &cobra.Command{Use: "ledger <customer_id>", Short: "Page a customer ledger or find an exact transaction", Args: cobra.ExactArgs(1), RunE: ledgerRun}
-	ledger.Flags().Int("after", 0, "Last event ID on the previous page")
-	ledger.Flags().Int("limit", 50, "Events per page (1 to 200)")
+	after, pageSize, batchSize := ledgerNumber(0), ledgerNumber(50), ledgerNumber(50)
+	ledger.Flags().Var(&after, "after", "Last event ID on the previous page")
+	ledger.Flags().Var(&pageSize, "limit", "Events per page (1 to 200)")
 	ledger.Flags().String("transaction-id", "", "Exact source transaction ID")
 	group := &cobra.Command{Use: "reconcile", Short: "Review and resume historical revenue imports"}
 	preview := &cobra.Command{Use: "preview", Short: "Check an export without writing", Args: cobra.NoArgs, RunE: reconcileRun}
@@ -104,7 +120,7 @@ func init() {
 	for _, c := range []*cobra.Command{apply, receipt} {
 		c.Flags().String("batch", "", "Batch ID from the preview")
 	}
-	apply.Flags().Int("limit", 50, "Rows per commit (1 to 100)")
+	apply.Flags().Var(&batchSize, "limit", "Rows per commit (1 to 100)")
 	group.AddCommand(preview, apply, receipt)
 	ltvCmd.AddCommand(ledger, group)
 }

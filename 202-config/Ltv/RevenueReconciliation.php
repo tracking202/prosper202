@@ -112,6 +112,8 @@ final class RevenueReconciliation
             }
         }
         self::check(!in_array(null, $profile, true), 'Omit missing profile fields instead of sending null.');
+        $signup = $profile['signup_at'] ?? null;
+        self::check($signup === null || (is_int($signup) && $signup > 0 && $signup <= time()), 'Use signup time in Unix seconds.');
         $id = $profile['customer_id'] ?? null;
         $alias = $profile['customer_ref'] ?? null;
         self::check($id === null || (is_int($id) && $id > 0), 'Use a numeric customer ID.');
@@ -139,8 +141,6 @@ final class RevenueReconciliation
         if (!$row) {
             return ['status' => 'hold', 'reason' => 'customer missing or merged'];
         }
-        $signup = $profile['signup_at'] ?? null;
-        self::check($signup === null || (is_int($signup) && $signup > 0 && $signup <= time()), 'Use signup time in Unix seconds.');
         return [
             'status' => 'matched', 'customer_id' => $id, 'alias_hash' => $hash, 'mrr' => $row['mrr'],
             'contacts' => ['saved' => $row['email'], 'account' => $profile['account_email'] ?? null,
