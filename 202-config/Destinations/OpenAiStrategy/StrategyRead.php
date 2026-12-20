@@ -64,7 +64,13 @@ final class StrategyRead
         if (in_array('target', $parts, true) || (in_array('ad_groups', $parts, true) && $breakeven === null)) {
             $targets = (new GoalValue($this->conn, $this->queue))->read($destination, $strategy, $now);
             if (in_array('target', $parts, true)) {
-                $out['target'] = $targets;
+                $out['target'] = array_map(static function (array $target): array {
+                    if ($target['breakeven'] !== null) {
+                        $target['breakeven'] = GoalValue::money($target['breakeven']);
+                    }
+
+                    return $target;
+                }, $targets);
             }
         }
         if (in_array('ad_groups', $parts, true) || in_array('goal_counts', $parts, true)) {
@@ -130,7 +136,9 @@ final class StrategyRead
         $main = is_string($settings['event_type'] ?? null) ? $settings['event_type'] : null;
         foreach ($targets as $t) {
             if ($t['event_type'] === $main && $t['source'] === 'measured' && $t['breakeven'] !== null && (float) $t['breakeven'] > 0) {
-                return $t['breakeven'];
+                // Keep the measured mean at calculation precision. The public
+                // target is rounded separately for display.
+                return (string) $t['breakeven'];
             }
         }
 
