@@ -1458,6 +1458,60 @@ final class OpenAiStrategyIntegrationTest extends TestCase
             [$old['kind'], $old['events'], $old['needed'], $old['breakeven'], $old['suggested']]);
     }
 
+    public function testTargetUsesRetainedProfitWithoutRewritingThePreview(): void
+    {
+        $store = $this->store();
+        $dest = $this->destination($store, ['enabled' => true, 'hold_days' => 3, 'margin_pct' => 50]);
+        $now = time();
+        $repo = new MysqlConversionRepository(new Connection(self::$db));
+        for ($i = 0; $i < 30; ++$i) {
+            $id = $this->sale(300 + $i, 'LATE-' . $i, '100.00', null);
+            self::fixture('UPDATE 202_conversion_logs SET conv_time=' . ($now - 6 * 86400) . " WHERE conv_id=$id");
+            $repo->record(1, [
+                'click_id' => 300 + $i, 'payout' => '-20.00', 'transaction_id' => 'LATE-' . $i, 'source' => 'api',
+            ], MatchMethod::CLICK_ID);
+        }
+        $read = new StrategyRead(new Connection(self::$db), $store, $this->queue($store));
+        foreach ([['40.00', '28.00'], ['0.00', null]] as [$profit, $target]) {
+            $data = $read->read(1, $dest, ['preview', 'target'], null, null, 30, $now + 60);
+            self::assertSame(30, $data['preview']['goal']['n']);
+            self::assertSame(30, $data['target'][0]['events']);
+            self::assertSame([$profit, $target], [$data['target'][0]['breakeven'], $data['target'][0]['suggested']]);
+            self::fixture('UPDATE 202_conversion_logs SET click_payout=-100 WHERE user_id=1 AND reverses_conv_id IS NOT NULL');
+        }
+    }
+
+    public function testLaterSalesAfterManyOtherCurrencyPurchasesStillCount(): void
+    {
+        $store = $this->store();
+        $dest = $this->destination($store, ['enabled' => true, 'hold_days' => 0, 'margin_pct' => 50],
+            ['event_types' => [31 => 'lead_created']]);
+        $now = time();
+        for ($i = 0; $i < 30; ++$i) {
+            $customer = 200 + $i;
+            self::fixture("INSERT INTO 202_customers SET customer_id=$customer, user_id=1, primary_ref='c-$customer',
+                first_seen_time=1, last_activity_time=1, created_at=1, updated_at=1");
+            $lead = $this->sale(300 + $i, 'LEAD-' . $i, '0', $customer);
+            self::fixture('UPDATE 202_conversion_logs SET conv_time=' . ($now - 95 * 86400) . " WHERE conv_id=$lead");
+        }
+        $time = $now - 85 * 86400;
+        $orders = [];
+        for ($i = 0; $i < 1001; ++$i) {
+            $orders[] = "(1,200,31,$time,10,1,0,'EUR','euro-$i')";
+        }
+        $orders[] = "(1,200,31,$time,120,1,0,'USD','dollar')";
+        self::fixture('INSERT INTO 202_conversion_logs
+            (user_id,customer_id,campaign_id,conv_time,click_payout,payable,deleted,currency,dedupe_key) VALUES '
+            . implode(',', $orders));
+        $read = new StrategyRead(new Connection(self::$db), $store, $this->queue($store));
+        $target = $read->read(1, $dest, ['target'], null, null, 30, $now)['target'][0];
+        self::assertSame(['step', 3.3, '2.00'], [$target['kind'], $target['close_rate_pct'], $target['breakeven']]);
+        // The account-currency orders alone can span more than one page.
+        self::fixture("UPDATE 202_conversion_logs SET currency='USD' WHERE user_id=1 AND customer_id=200 AND currency='EUR'");
+        $target = $read->read(1, $dest, ['target'], null, null, 30, $now)['target'][0];
+        self::assertSame('168.83', $target['breakeven']);
+    }
+
     /** @dataProvider followOnScopes */
     public function testDestinationMarginPricesItsOwnFollowOnSales(array $scope, ?string $breakeven): void
     {

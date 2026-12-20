@@ -91,11 +91,11 @@ final class GoalValue
 
     /**
      * The goal events among the destination's sales between $from and $to
-     * (newest CAP), by event type: conv_id, time, customer, gross, decision.
+     * (newest CAP), by event type: conv_id, time, customer, gross, retained profit.
      *
      * @param array<string, mixed> $destination
      * @param array<string, mixed> $strategy
-     * @return array<string, list<array{conv_id: int, time: int, customer: int, gross: int, currency: string, decision: Decision}>>
+     * @return array<string, list<array{conv_id: int, time: int, customer: int, gross: int, currency: string, profit: ?float}>>
      */
     private function judged(array $destination, array $strategy, int $from, int $to): array
     {
@@ -103,6 +103,7 @@ final class GoalValue
         $settings = $destination['settings'];
         $campaigns = is_array($settings['campaign_ids'] ?? null) ? array_values(array_filter($settings['campaign_ids'], 'is_int')) : [];
         $stmt = $this->conn->prepareRead('SELECT cl.conv_id, cl.conv_time, cl.campaign_id, cl.click_payout, cl.currency, cl.customer_id'
+            . ', cl.payable, cl.deleted, cl.superseded_reason, cl.reverses_conv_id'
             . ' FROM 202_conversion_logs cl WHERE cl.user_id = ? AND cl.conv_time >= ? AND cl.conv_time <= ? AND cl.deleted = 0'
             . ' AND cl.superseded_by IS NULL AND cl.reverses_conv_id IS NULL AND cl.payable = 1 AND cl.click_payout >= 0'
             . ($campaigns === [] ? '' : ' AND cl.campaign_id IN (' . implode(',', array_fill(0, count($campaigns), '?')) . ')')
@@ -115,13 +116,17 @@ final class GoalValue
                 continue;
             }
             $type = OpenAiAdsDestination::eventType($settings, (int) $row['campaign_id']);
+            // The hold decides which goals were sent. Later reversals change
+            // what those goals earned, including zero for a full refund.
+            $margin = $look['decision']->marginPct;
+            $retained = CountedAmount::of($this->conn, $row) ?? 0;
             $out[$type][] = [
                 'conv_id' => (int) $row['conv_id'],
                 'time' => (int) $row['conv_time'],
                 'customer' => (int) ($row['customer_id'] ?? 0),
                 'gross' => Amount::toUnits((string) $row['click_payout']),
                 'currency' => (string) $row['currency'],
-                'decision' => $look['decision'],
+                'profit' => $margin === null ? null : $retained * $margin / 100 / self::UNIT,
             ];
         }
 
@@ -228,14 +233,14 @@ final class GoalValue
                 $other++;
                 continue;
             }
-            $amount = $e['decision']->amount;
+            $amount = $e['profit'];
             if ($amount === null) {
                 $noMargin++;
                 continue;
             }
             // A margin product has twelve decimals. Let the final estimate
             // round to money after grouping, without a ledger-scale rounding.
-            $value = (float) $amount;
+            $value = $amount;
             foreach ($extra($e) as $later) {
                 if ($later === null) {
                     $noMargin++;
@@ -269,30 +274,40 @@ final class GoalValue
         $this->conn->bind($stmt, 'ii', [$event['customer'], $userId]);
         $row = $this->conn->fetchOne($stmt);
         $terminal = $row === null ? $event['customer'] : (int) $row['terminal'];
-        $stmt = $this->conn->prepareRead('SELECT customer_id FROM 202_customers WHERE user_id = ? AND (customer_id = ? OR merged_into_customer_id = ?) LIMIT 500');
+        $stmt = $this->conn->prepareRead('SELECT customer_id FROM 202_customers WHERE user_id = ? AND (customer_id = ? OR merged_into_customer_id = ?)');
         $this->conn->bind($stmt, 'iii', [$userId, $terminal, $terminal]);
         $ids = array_values(array_unique([$event['customer'], $terminal, ...array_map(static fn (array $r): int => (int) $r['customer_id'], $this->conn->fetchAll($stmt))]));
-        $stmt = $this->conn->prepareRead('SELECT cl.conv_id, cl.conv_time, cl.campaign_id, cl.click_payout, cl.payable, cl.deleted,'
-            . ' cl.superseded_reason, cl.reverses_conv_id, cl.customer_id, cl.currency FROM 202_conversion_logs cl'
-            . ' WHERE cl.user_id = ? AND cl.customer_id IN (' . implode(',', array_fill(0, count($ids), '?')) . ')'
-            . ' AND cl.deleted = 0 AND cl.superseded_by IS NULL AND cl.reverses_conv_id IS NULL AND cl.payable = 1 AND cl.click_payout > 0'
-            . ' AND cl.conv_id <> ? AND cl.conv_time >= ? AND cl.conv_time <= ? LIMIT 1000');
-        $this->conn->bind($stmt, 'i' . str_repeat('i', count($ids)) . 'iii', [$userId, ...$ids, $event['conv_id'], $event['time'], $event['time'] + self::FOLLOW * 86400]);
         $out = [];
-        foreach ($this->conn->fetchAll($stmt) as $sale) {
-            if ((int) $sale['conv_time'] === $event['time'] && (int) $sale['conv_id'] < $event['conv_id']) {
-                continue;
-            }
-            if ((string) $sale['currency'] !== $currency) {
-                continue;
-            }
-            $net = CountedAmount::of($this->conn, $sale);
-            if ($net === null) {
-                continue;
-            }
-            $campaignId = (int) $sale['campaign_id'];
-            [$margin] = $this->qualifier->margin($userId, $campaignId, $scope === [] || in_array($campaignId, $scope, true) ? $strategy : []);
-            $out[] = $margin === null ? null : $net * $margin / 100 / self::UNIT;
+        foreach (array_chunk($ids, 500) as $chunk) {
+            $after = 0;
+            do {
+                $stmt = $this->conn->prepareRead('SELECT cl.conv_id, cl.conv_time, cl.campaign_id, cl.click_payout, cl.payable, cl.deleted,'
+                    . ' cl.superseded_reason, cl.reverses_conv_id, cl.customer_id, cl.currency FROM 202_conversion_logs cl'
+                    . ' WHERE cl.user_id = ? AND cl.customer_id IN (' . implode(',', array_fill(0, count($chunk), '?')) . ')'
+                    . ' AND cl.deleted = 0 AND cl.superseded_by IS NULL AND cl.reverses_conv_id IS NULL AND cl.payable = 1 AND cl.click_payout > 0'
+                    . ' AND cl.currency = ? AND cl.conv_time >= ? AND cl.conv_time <= ? AND cl.conv_id > ?'
+                    . ' ORDER BY cl.conv_id LIMIT 1000');
+                $this->conn->bind($stmt, 'i' . str_repeat('i', count($chunk)) . 'siii', [
+                    $userId, ...$chunk, $currency, $event['time'], $event['time'] + self::FOLLOW * 86400, $after,
+                ]);
+                $page = $this->conn->fetchAll($stmt);
+                foreach ($page as $sale) {
+                    $after = (int) $sale['conv_id'];
+                    if ((int) $sale['conv_time'] === $event['time'] && (int) $sale['conv_id'] < $event['conv_id']) {
+                        continue;
+                    }
+                    if ((string) $sale['currency'] !== $currency) {
+                        continue;
+                    }
+                    $net = CountedAmount::of($this->conn, $sale);
+                    if ($net === null) {
+                        continue;
+                    }
+                    $campaignId = (int) $sale['campaign_id'];
+                    [$margin] = $this->qualifier->margin($userId, $campaignId, $scope === [] || in_array($campaignId, $scope, true) ? $strategy : []);
+                    $out[] = $margin === null ? null : $net * $margin / 100 / self::UNIT;
+                }
+            } while (count($page) === 1000);
         }
 
         return $out;
