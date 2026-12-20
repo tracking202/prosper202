@@ -620,6 +620,35 @@ func namedLookup(subject []string) string {
 	return match
 }
 
+// collectionSubject keeps the grammatical number of a named read. A
+// position can narrow a collection ("latest deliveries") without naming
+// a single member ("latest delivery" or "one of the deliveries").
+func collectionSubject(clause string, ask searchAsk) []string {
+	if ask.intent != intentRead || !ask.single || pointsBack(clause) {
+		return nil
+	}
+	switch ask.verb {
+	case "show", "view", "read", "display", "inspect", "see", "get":
+	default:
+		return nil
+	}
+	var nouns []string
+	for _, w := range positionWords(searchWords(clause)) {
+		switch {
+		case w == "of" || w == "single":
+			return nil
+		case w == ask.verb || intentAsking[w] || intentFillers[w] || quantityWords[w] || quantityDigits.MatchString(w) || relativePositions[w] || ordinalWords[w]:
+			continue
+		}
+		nouns = append(nouns, w)
+	}
+	if n := len(nouns); n > 0 && stemWord(nouns[n-1]) != nouns[n-1] {
+		nouns[n-1] = stemWord(nouns[n-1])
+		return nouns
+	}
+	return nil
+}
+
 // scopedFollowUp resolves references before ranking. An empty path with
 // scoped=true means there is no matching operation on the previous resource.
 // Do not substitute an unrelated command from the same broad group.
@@ -650,6 +679,9 @@ func scopedFollowUp(resource, clause string, ask searchAsk) (path string, scoped
 	default:
 		return "", false
 	}
+	if collectionSubject(clause, ask) != nil {
+		return "", false
+	}
 	// Use the original nouns: "a user" selects one but "recent users"
 	// cannot supply a single ID for a following action. Only a partitive
 	// ("one of the users") can turn a named collection into one item.
@@ -672,10 +704,7 @@ func scopedFollowUp(resource, clause string, ask searchAsk) (path string, scoped
 		}
 	}
 	if plural {
-		// A separately named collection ("all webhook deliveries") can
-		// rank on its own. Never turn a reference or selection over a
-		// plural set ("both of them", "the first two") into a get by ID.
-		return "", len(subject) == 0 || singular || pointsBack(clause)
+		return "", true
 	}
 	if len(subject) > 0 {
 		if member {
@@ -809,6 +838,9 @@ func addSearchSteps(summed, bm25f *rankCorpus, a *searchAnswer, limit int) {
 			if noun := ltvListResources[target]; noun != "" && !strings.HasSuffix(target, " list") {
 				resource += " " + noun
 			}
+		} else if collectionSubject(clause, ask) != nil {
+			// A collection read did not select one ID for "delete it".
+			resource = ""
 		} else {
 			resource = stepResource(step)
 		}

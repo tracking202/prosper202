@@ -790,10 +790,12 @@ func TestSearchSelectionBeforeAction(t *testing.T) {
 			if len(a.Steps) != 3 {
 				t.Fatalf("%s: got %d steps", q, len(a.Steps))
 			}
-			for _, step := range a.Steps[1:] {
-				if len(step.Results) > 0 || step.GoodMatch {
-					t.Errorf("%s: unexpected result for %s", q, step.Part)
-				}
+			want := item.get[:strings.LastIndexByte(item.get, ' ')] + " list"
+			if step := a.Steps[1]; !step.GoodMatch || len(step.Results) == 0 || step.Results[0].Command != want {
+				t.Errorf("%s: expected a collection read using %s", q, want)
+			}
+			if step := a.Steps[2]; len(step.Results) != 0 || step.GoodMatch {
+				t.Errorf("%s: collection supplied a single action target", q)
 			}
 		}
 	}
@@ -812,10 +814,13 @@ func TestSearchMCPSelectionBeforeAction(t *testing.T) {
 	setTestHome(t, t.TempDir())
 	tree := buildCommandTree(rootCmd)
 	for q, want := range map[string]string{
-		"list users then show a user then delete it":            "p202 user get",
-		"list users then show one user then delete it":          "p202 user get",
-		"list staged changes then apply them all":               "",
-		"list users then show recent changes then discard them": "",
+		"list users then show a user then delete it":                    "p202 user get",
+		"list users then show one user then delete it":                  "p202 user get",
+		"list staged changes then apply them all":                       "",
+		"list users then show recent changes then discard them":         "",
+		"list users then show all campaigns then delete it":             "",
+		"list campaigns then show the latest users then delete it":      "",
+		"list users then show recent webhook deliveries then delete it": "",
 	} {
 		found := false
 		for _, r := range mcpCLIOnly(tree, q) {
@@ -872,7 +877,9 @@ func TestSearchIndependentCollectionReads(t *testing.T) {
 	setTestHome(t, t.TempDir())
 	tree := buildCommandTree(rootCmd)
 	const want = "p202 ltv webhooks deliveries"
-	for _, clause := range []string{"show webhook deliveries", "show all webhook deliveries", "view all webhook deliveries"} {
+	for _, clause := range []string{"show webhook deliveries", "show all webhook deliveries", "view all webhook deliveries",
+		"show recent webhook deliveries", "show the latest webhook deliveries", "show the most recent webhook deliveries",
+		"show the last two webhook deliveries"} {
 		q := "list campaigns then " + clause + " then list landing pages"
 		a := runSearch(tree, []string{q}, 3)
 		standalone := runSearch(tree, []string{clause}, 3)
