@@ -417,16 +417,23 @@ func HintFor(err error) string {
 }
 
 func NewFromConfig() (*Client, error) {
+	client, _, err := NewFromConfigWithProfileName()
+	return client, err
+}
+
+// NewFromConfigWithProfileName opens the configured connection and returns the name
+// resolved from the same profile snapshot.
+func NewFromConfigWithProfileName() (*Client, string, error) {
 	profile, name, err := config.LoadProfileWithName("")
 	if err != nil {
-		return nil, WrapExecProfile(err)
+		return nil, "", WrapExecProfile(err)
 	}
 	if err := profile.Validate(); err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	c := newClient(profile.URL, profile.APIKey)
 	c.profileName = name
-	return c, nil
+	return c, name, nil
 }
 
 func NewFromProfile(name string) (*Client, error) {

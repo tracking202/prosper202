@@ -74,6 +74,9 @@ final class RollupWritersAreMarkedTest extends TestCase
         '202-config/Update/CpcUpdate.php' => self::MARKS,
         // Click-data retention: both of the cron job's deletions.
         '202-config/Click/ClickRetention.php' => self::MARKS,
+        // POST /clicks/delete: counts the click tables' rows for its preview,
+        // and deletes them through ClickRetention::deleteClicksInTransaction().
+        '202-config/Click/ClickDeletion.php' => 'reads: counts the rows of the click tables (ClickRetention::TABLES) it deletes through ClickRetention::deleteClicksInTransaction(), which marks them in the same transaction',
         '202-config/Attribution/ModelRepository.php' => self::ROLLUP,
         '202-config/User/UserDataPurge.php' => self::ROLLUP,
         '202-config/Report/RollupDirty.php' => 'the marks themselves: they read the click rows they mark',
@@ -95,6 +98,7 @@ final class RollupWritersAreMarkedTest extends TestCase
         'api/v3/Controllers/AdministrationController.php' => 'reads: counts the rows ClickRetention would delete (CLICK_DATA_TABLES) and stores the deletion date on 202_users_pref; the cron job deletes',
         // The subid writes behind the Update pages and the /conversions/subids API.
         '202-config/Update/SubidBatch.php' => 'writes click_filtered, which no sum reads',
+        '202-config/Notifications/NotificationOutbox.php' => 'updates delivery attempts and status, reading 202_conversion_logs only to check that the notification still belongs to a live conversion',
         '202-config/Attribution/QueueRetry.php' => 'makes the account\'s failed outbox rows due, reading'
             . ' 202_conversion_logs only to find whose they are',
         '202-config/Attribution/ConversionBackfill.php' => 'MARK_SQL writes the ledger backfill\'s marker, reading MAX(click_id) of 202_clicks; the conversions it backfills are written by MysqlConversionLedger',

@@ -22,6 +22,7 @@ final class PostbackResult
         public readonly string $outcome,
         public readonly string $reason,
         public readonly ?int $status,
+        public readonly bool $definitiveNonDelivery = false,
     ) {
     }
 
@@ -30,14 +31,15 @@ final class PostbackResult
         return new self(self::DELIVERED, '', $status);
     }
 
-    public static function failed(string $reason, ?int $status = null): self
+    /** A failed send remains retryable even when the receiver is known to have recorded nothing. */
+    public static function failed(string $reason, ?int $status = null, ?bool $definitiveNonDelivery = null): self
     {
-        return new self(self::FAILED, $reason, $status);
+        return new self(self::FAILED, $reason, $status, $definitiveNonDelivery ?? ($status === 422));
     }
 
-    public static function refused(string $reason): self
+    public static function refused(string $reason, bool $definitiveNonDelivery = false): self
     {
-        return new self(self::REFUSED, $reason, null);
+        return new self(self::REFUSED, $reason, null, $definitiveNonDelivery);
     }
 
     /**
