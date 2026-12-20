@@ -74,7 +74,8 @@ var searchSynonymGroups = [][]string{
 	{"revenue", "income"},
 	{"profit", "net"},
 	{"cost", "spend"},
-	{"delete", "remove"},
+	// "get rid of": "rid" says nothing else.
+	{"delete", "remove", "rid"},
 	// "set up" is the compound below: setting a thing up is making one.
 	{"create", "add", "new", "set up"},
 	// "change my timezone", "edit a campaign": the words people use for an
