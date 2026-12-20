@@ -158,8 +158,9 @@ func TestCommandsSubtreeAndPlainForms(t *testing.T) {
 // Raised to 38,675 for `p202 learning`'s 4 commands, bringing it to 38,578.
 // Price Tests brings it to 38,565.
 // Raised to 38,900 when both merged, bringing it to 38,819.
-// Offer Pools, MCP install, Maxx experiments and geographic bids use 39,694 bytes.
-const briefCatalogBudget = 39730
+// Offer Pools, MCP install, Maxx experiments, geographic bids and cohort
+// next-offer comparisons use 39,756 bytes.
+const briefCatalogBudget = 39790
 
 func TestCommandsBriefIsTheCatalogAnAgentReads(t *testing.T) {
 	setTestHome(t, t.TempDir())

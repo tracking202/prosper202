@@ -168,15 +168,23 @@ if (isset($_POST['autocron'])) {
     // throws rather than register the server's own name
     // (p202StoredTrackingDomain()): said here, the setting left as it was,
     // as Personal Settings says it for the daily email.
+    // A deregister whose stored token is damaged or unreadable is not sent
+    // (AutoCronKeyUnreadable, its sentence), and the setting stays as it was.
     try {
-        $cron = callAutoCron($endpoint);
+        $autoCronUrl = autoCronUrl($endpoint);
     } catch (Throwable $e) {
         error_log('AutoCron ' . $endpoint . ' failed: ' . $e->getMessage());
         p202_account_flash('bad', 'This install\'s address could not be read just now, so AutoCron was not changed. Try again in a few minutes.');
         p202_account_redirect('202-account/administration.php#autocron');
     }
+    try {
+        $autoCronCall = autoCronClient()->call($endpoint, $autoCronUrl, time());
+    } catch (\Prosper202\Cron\AutoCronKeyUnreadable $e) {
+        p202_account_flash('bad', $e->getMessage());
+        p202_account_redirect('202-account/administration.php#autocron');
+    }
 
-    $refusal = \Prosper202\Cron\AutoCronAnswer::refusal($cron);
+    $refusal = \Prosper202\Cron\AutoCronAnswer::refusal($autoCronCall->answer);
     if ($refusal === null) {
         $mysql['auto_cron'] = $turnOn ? '1' : '0';
         $mysql['user_id'] = $db->real_escape_string((string) $_SESSION['user_id']);
@@ -185,6 +193,9 @@ if (isset($_POST['autocron'])) {
             p202_account_flash('ok', $turnOn ? 'AutoCron is on.' : 'AutoCron is off.');
         } else {
             p202_account_flash('bad', 'AutoCron answered, but the setting could not be saved here; try again.');
+        }
+        if ($autoCronCall->warning !== null) {
+            p202_account_flash('bad', $autoCronCall->warning);
         }
     } else {
         p202_account_flash('bad', $refusal);
