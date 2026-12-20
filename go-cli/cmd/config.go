@@ -135,7 +135,9 @@ var configShowCmd = &cobra.Command{
 			if err != nil {
 				return fmt.Errorf("encoding output: %w", err)
 			}
-			output.RenderWith(data, output.Opts{JSON: true, Compact: compactJSON})
+			if err := output.RenderWith(data, output.Opts{JSON: true, Compact: compactJSON}); err != nil {
+				return err
+			}
 		} else {
 			fmt.Printf("Config file: %s\n", config.Path())
 			fmt.Printf("Active:      %s\n", cfg.ActiveProfile)

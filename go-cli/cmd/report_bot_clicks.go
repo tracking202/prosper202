@@ -114,7 +114,9 @@ var reportBotClicksCmd = &cobra.Command{
 				opts.Fields = []string{"address", "clicks", "likely", "suspect", "likely_cost", "conversions", "isp", "countries", "exclude"}
 			}
 		}
-		output.RenderWith(table, opts)
+		if err := output.RenderWith(table, opts); err != nil {
+			return err
+		}
 		noteForPeople(cmd, botClickNote(answer, byPlacement))
 		return nil
 	},

@@ -269,6 +269,9 @@ func errorEnvelope(err error) map[string]interface{} {
 // flag that does not exist: the caller guessed a name, so point at the
 // list and at search, which finds a command by what it does.
 func unknownInputHint(err error) string {
+	if err == nil {
+		return ""
+	}
 	msg := err.Error()
 	path := strings.TrimSpace(activeCommandPath)
 	if path == "" {
@@ -333,6 +336,9 @@ func knownFlagNames() map[string]bool {
 }
 
 func rawHintFor(err error) string {
+	if err == nil {
+		return ""
+	}
 	if hint := api.HintFor(err); hint != "" {
 		return siblingCommandHint(hint)
 	}

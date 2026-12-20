@@ -213,6 +213,17 @@ func cronProblemError(sum cronSummary) error {
 		WithHint("Check that the server's crontab runs Prosper202's cron every minute (`* * * * * php /path/to/prosper202/202-cronjobs/index.php`), then run that command once by hand to see its output; reports and postbacks stall until it runs. `p202 system cron` then shows the new last execution.")
 }
 
+// cronSummaryJSON is the summary as --json answers it; one it cannot encode is the server's failure (exit 4).
+func cronSummaryJSON(sum cronSummary) ([]byte, error) {
+	out, err := json.Marshal(map[string]interface{}{"data": sum})
+	if err != nil {
+		return nil, &CLIError{Category: "server", ExitCode: ExitServer, Cause: err,
+			Message: fmt.Sprintf("the cron summary could not be encoded as JSON (%v)", err),
+			Hint:    "The server's cron status holds a value JSON cannot carry. `p202 system cron --raw --table` shows its answer as it came; `p202 system health` checks the server."}
+	}
+	return out, nil
+}
+
 func runSystemCron(cmd *cobra.Command, _ []string) error {
 	showRaw, _ := cmd.Flags().GetBool("raw")
 	c, err := api.NewFromConfig()
@@ -263,9 +274,9 @@ func runSystemCron(cmd *cobra.Command, _ []string) error {
 		if showRaw {
 			sum.Jobs, sum.RecentLogs = resp.Data.Jobs, resp.Data.RecentLogs
 		}
-		out, err := json.Marshal(map[string]interface{}{"data": sum})
+		out, err := cronSummaryJSON(sum)
 		if err != nil {
-			return fmt.Errorf("encoding the cron summary: %w", err)
+			return err
 		}
 		if err := render(out); err != nil {
 			return err
@@ -295,7 +306,9 @@ func runSystemCron(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
-	output.RenderWith(out, opts)
+	if err := output.RenderWith(out, opts); err != nil {
+		return err
+	}
 	if sum.LastExecution != nil {
 		ago := *sum.LastExecutionAge + " ago"
 		if *sum.LastExecutionAgeSeconds < 0 {

@@ -113,7 +113,9 @@ var reportPacingCmd = &cobra.Command{
 		if len(opts.Fields) == 0 && !opts.NDJSON {
 			opts.Fields = columns
 		}
-		output.RenderWith(encoded, opts)
+		if err := output.RenderWith(encoded, opts); err != nil {
+			return err
+		}
 		if !opts.NDJSON && !opts.Quiet {
 			for _, line := range answer.lines(schedule) {
 				fmt.Fprintln(os.Stderr, line)
