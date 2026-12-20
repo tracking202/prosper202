@@ -343,16 +343,15 @@ final class MysqlSubscriptionRepository
                     );
                 }
 
-                // An already recorded scoped event wins over an unrelated
-                // import which happens to have the same unscoped reference.
-                if (!$replay) {
-                    foreach (array_unique([$transactionId, $rawKey]) as $reference) {
-                        if ($reference !== '' && $this->customers->findEventByIdempotencyKey($userId, $reference, true) !== null) {
-                            throw new LtvConflictException(
-                                'This reference was imported as historical revenue. Check the ledger and subscription period before retrying.'
-                            );
-                        }
-                    }
+                // Delivery keys are scoped to a subscription. Compare a key
+                // with account-wide imports only when no payment ID was supplied.
+                $reference = $transactionId !== '' ? $transactionId : $rawKey;
+                if (!$replay && $reference !== ''
+                    && $this->customers->findEventByIdempotencyKey($userId, $reference, true) !== null
+                ) {
+                    throw new LtvConflictException(
+                        'This reference was imported as historical revenue. Check the ledger and subscription period before retrying.'
+                    );
                 }
 
                 $event = $this->customers->insertRevenueEvent($userId, $customerId, [

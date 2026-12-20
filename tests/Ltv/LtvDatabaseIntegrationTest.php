@@ -4011,7 +4011,14 @@ CHILD;
         self::assertSame(0, (int) $this->scalar("SELECT order_count FROM 202_customers WHERE customer_id=$id"));
     }
 
-    public function testReconciliationUnrelatedImportPreservesAnExistingSubscriptionReplay(): void
+    public static function unrelatedImportOrder(): iterable
+    {
+        yield 'import before first delivery' => [true];
+        yield 'import between delivery and retry' => [false];
+    }
+
+    /** @dataProvider unrelatedImportOrder */
+    public function testReconciliationUnrelatedImportPreservesSubscriptionDelivery(bool $importFirst): void
     {
         $repo = new MysqlCustomerRepository(self::$conn);
         $api = new \Api\V3\Controllers\LtvController(self::$db, 1);
@@ -4020,13 +4027,24 @@ CHILD;
         $subs = new \Prosper202\Ltv\MysqlSubscriptionRepository(self::$conn, $repo);
         $subs->upsert(1, ['external_sub_id' => 'subA', 'amount' => 17.0, 'status' => 'active', 'customer_id' => $a]);
         $delivery = ['transaction_id' => 'renew-A', 'idempotency_key' => '42', 'amount' => 17, 'currency' => 'USD'];
-        $first = $subs->recordEvent(1, 'subA', 'renewal', $delivery);
-        $period = $this->scalar("SELECT current_period_end FROM 202_subscriptions WHERE external_sub_id='subA'");
         $body = ['export' => ['version' => 1, 'profiles' => [['customer_id' => $b, 'events' => [[
             'event_type' => 'purchase', 'transaction_id' => '42', 'amount' => 8,
             'currency' => 'USD', 'occurred_at' => 1700000100,
         ]]]]]];
-        $api->applyReconciliation(['batch_id' => $api->previewReconciliation($body)['data']['batch_id']] + $body);
+        $import = static function () use ($api, $body): void {
+            $receipt = $api->applyReconciliation(['batch_id' => $api->previewReconciliation($body)['data']['batch_id']] + $body);
+            self::assertSame('recorded', $receipt['data']['rows'][0]['status']);
+        };
+        if ($importFirst) {
+            $import();
+        }
+        $first = $subs->recordEvent(1, 'subA', 'renewal', $delivery);
+        $period = $this->scalar("SELECT current_period_end FROM 202_subscriptions WHERE external_sub_id='subA'");
+        self::assertTrue($first['inserted']);
+        if (!$importFirst) {
+            $import();
+        }
+        self::assertSame(8.0, (float) $this->scalar("SELECT total_revenue FROM 202_customers WHERE customer_id=$b"));
         $again = $subs->recordEvent(1, 'subA', 'renewal', $delivery);
         self::assertFalse($again['inserted']);
         self::assertSame($first['eventId'], $again['eventId']);
