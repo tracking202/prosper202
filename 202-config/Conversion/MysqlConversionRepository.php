@@ -597,6 +597,17 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
         // cache; carry it into the ledger before this row changes it.
         $ledger->ensureManaged($clickId, $userId);
 
+        // Shopify and other networks cannot distinguish a new refund from a
+        // replay of a debit imported for this sale. Exact retries returned above.
+        if ($reverses !== null && !$reversesCarried
+            && $this->linkedDebitUnits($userId, (int) $reverses['conv_id']) > 0
+        ) {
+            throw new ReversalException(
+                'Review the existing debit on this purchase before recording another reversal.',
+                ReversalException::CONFLICT
+            );
+        }
+
         $money = [];
         $reversalCap = null;
         $reversalRequested = null;
@@ -628,14 +639,6 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
             // A refund is in its sale's currency, as every reversal is.
             $money = ['currency' => $stamped ? $this->rowMoney((int) $reverses['conv_id'])['currency'] : RowCurrency::UNKNOWN];
         } elseif ($reverses !== null) {
-            // No shared reversal identifier can tell a new network refund
-            // from a replay of one already imported for this transaction.
-            if ($this->linkedDebitUnits($userId, (int) $reverses['conv_id']) > 0) {
-                throw new ReversalException(
-                    'Review the existing debit on this purchase before recording another reversal.',
-                    ReversalException::CONFLICT
-                );
-            }
             // Capped here, under the click's lock: a caller's own read of the
             // sale, made before the lock, misses a sale still committing (R4CE).
             $saleUnits = abs(Amount::toUnits((string) $reverses['click_payout']));

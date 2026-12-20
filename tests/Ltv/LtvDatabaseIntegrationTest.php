@@ -3883,6 +3883,45 @@ CHILD;
         self::assertSame(4.0, (float) $this->scalar("SELECT total_revenue FROM 202_customers WHERE customer_id=$id"));
     }
 
+    public function testShopifyRefundAfterReconciliation(): void
+    {
+        $this->insertClick(5100);
+        $api = new \Api\V3\Controllers\LtvController(self::$db, 1);
+        $writer = new \Prosper202\Conversion\MysqlConversionRepository(self::$conn);
+        $method = \Prosper202\Conversion\Ledger\MatchMethod::CLICK_ID;
+        $sale = ['source' => 'shopify', 'transaction_id' => 'order71', 'click_id' => 5100,
+            'customer_ref' => 'shop-buyer', 'customer_ref_type' => 'custom'];
+        $writer->record(1, $sale + ['payout' => '40', 'conv_time' => 1700000100], $method);
+        $id = (int) $this->scalar("SELECT customer_id FROM 202_customers WHERE primary_ref='shop-buyer'");
+        $refund = ['event_type' => 'refund', 'transaction_id' => 'return71', 'refund_of' => 'order71',
+            'amount' => 40, 'currency' => 'USD', 'occurred_at' => time()];
+        $body = ['export' => ['version' => 1, 'profiles' => [['customer_id' => $id, 'events' => [$refund]]]]];
+        $batch = ['batch_id' => $api->previewReconciliation($body)['data']['batch_id']];
+        self::assertSame('recorded', $api->applyReconciliation($batch + $body)['data']['rows'][0]['status']);
+        $total = fn(): float => (float) $this->scalar("SELECT total_revenue FROM 202_customers WHERE customer_id=$id");
+        self::assertSame(0.0, $total());
+        try {
+            $writer->record(1, $sale + ['reversal' => true, 'payout' => '-40', 'reversal_ref' => 'r71'], $method);
+            self::assertSame(0.0, $total());
+            self::fail('Shopify must flag a refund already imported against this purchase.');
+        } catch (\Prosper202\Conversion\Ledger\ReversalException $e) {
+            self::assertSame(\Prosper202\Conversion\Ledger\ReversalException::CONFLICT, $e->kind);
+        }
+        self::assertSame(0.0, $total());
+        self::assertSame(2, (int) $this->scalar("SELECT COUNT(*) FROM 202_revenue_events WHERE customer_id=$id"));
+
+        // A different purchase still accepts partial refunds and deduplicates retries.
+        $this->insertClick(5101);
+        $other = ['click_id' => 5101, 'transaction_id' => 'order72'] + $sale;
+        $writer->record(1, $other + ['payout' => '40'], $method);
+        $partial = $other + ['reversal' => true, 'payout' => '-10', 'reversal_ref' => 'r72'];
+        $writer->record(1, $partial, $method);
+        self::assertTrue($writer->record(1, $partial, $method)['duplicate']);
+        self::assertSame(30.0, $total());
+        $writer->record(1, ['reversal_ref' => 'r73'] + $partial, $method);
+        self::assertSame(20.0, $total());
+    }
+
     public static function duplicateReferenceVoidOrders(): iterable
     {
         yield 'original first' => [false, 'order71'];

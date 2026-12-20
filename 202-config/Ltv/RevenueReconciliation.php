@@ -335,7 +335,7 @@ final class RevenueReconciliation
             $result = match (true) {
                 !$event['customer_id'] => ['status' => 'hold', 'reason' => $profiles[$i]['reason']],
                 $seen[$tx] > 1 => ['status' => 'conflict', 'reason' => 'repeated reference in export'],
-                isset($blocked[$event['refund_of']]) => ['status' => 'hold', 'reason' => 'disputed payment'],
+                $event['refund_of'] !== null && isset($blocked[$event['refund_of']]) => ['status' => 'hold', 'reason' => 'disputed payment'],
                 default => $this->classify($event, $planned, false),
             };
             if (str_starts_with($result['status'], 'missing_')) {
