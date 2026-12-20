@@ -22,7 +22,7 @@ final class EventBridgeTest extends TestCase
         $write = new FakeMysqliConnection();
         $read = new FakeMysqliConnection();
         $read->whenQueryContainsReturnRows('FROM 202_users WHERE', [['install_hash' => 'hash-1234']]);
-        $read->whenQueryContainsReturnRows('FROM 202_ltv_webhooks', [['webhook_id' => 5]]);
+        $write->whenQueryContainsReturnRows('FROM 202_ltv_webhooks', [['webhook_id' => 5]]);
 
         EventBridge::emit(new Connection($write, $read), 9, 'conversion.recorded', ['click_id' => 77, 'payout' => 1.5]);
 
@@ -54,7 +54,7 @@ final class EventBridgeTest extends TestCase
     {
         $write = new FakeMysqliConnection();
         $read = new FakeMysqliConnection();
-        $read->whenQueryContainsReturnRows('FROM 202_ltv_webhooks', [['webhook_id' => 5]]);
+        $write->whenQueryContainsReturnRows('FROM 202_ltv_webhooks', [['webhook_id' => 5]]);
 
         EventBridge::emit(new Connection($write, $read), 9, 'conversion.recorded', ['a' => 1], ['trace_id' => 'abc']);
 
@@ -77,7 +77,7 @@ final class EventBridgeTest extends TestCase
     {
         $write = new FakeMysqliConnection();
         $read = new FakeMysqliConnection();
-        $read->whenQueryContainsExecuteReturns('FROM 202_ltv_webhooks', false); // subscriber lookup fails hard
+        $write->whenQueryContainsExecuteReturns('FROM 202_ltv_webhooks', false); // subscriber lookup fails hard
 
         EventBridge::emit(new Connection($write, $read), 9, 'conversion.recorded', ['a' => 1]);
 
@@ -152,7 +152,7 @@ final class EventBridgeTest extends TestCase
         $read->whenQueryContainsReturnRows('lpo_bridge_config', [
             ['lpo_bridge_config' => '{"webhook_id":3,"config":{"enabled_events":["engagement.recorded"]}}'],
         ]);
-        $read->whenQueryContainsReturnRows('FROM 202_ltv_webhooks', [['webhook_id' => 3]]);
+        $write->whenQueryContainsReturnRows('FROM 202_ltv_webhooks', [['webhook_id' => 3]]);
         $repo = new MysqlEngagementRepository(new Connection($write, $read));
         $eventId = $repo->recordEvent(7, 501, 'pricing_viewed', 'api', 88, 1700000000, 12.5);
 

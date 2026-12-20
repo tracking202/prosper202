@@ -462,14 +462,15 @@ final class MysqlWebhookRepository
 
     /**
      * The account's active or dead webhooks subscribed to any of the names,
-     * or to every event.
+     * or to every event. Read on the write connection, where the caller's
+     * transaction and the deliveries' inserts are: a replica lags both.
      *
      * @param non-empty-list<string> $subscribedToAny
      * @return list<array<string, mixed>>
      */
     private function subscribers(int $userId, array $subscribedToAny): array
     {
-        $stmt = $this->conn->prepareRead(
+        $stmt = $this->conn->prepareWrite(
             "SELECT webhook_id FROM 202_ltv_webhooks
              WHERE user_id = ? AND status IN ('active', 'dead')
                AND (subscribed_events = ''"

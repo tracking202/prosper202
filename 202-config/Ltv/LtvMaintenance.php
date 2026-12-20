@@ -107,6 +107,14 @@ final class LtvMaintenance
     /** Customers linked to a company per call. */
     public const COMPANY_BATCH = 2000;
 
+    /** Whether an account has a customer to link. On user_company_string, an account with
+     *  nothing to link reads only its detached ('') customers, not every one. */
+    public const COMPANY_PROBE = "SELECT 1 AS pending FROM 202_customers
+         WHERE user_id = ? AND company_id IS NULL
+           AND company IS NOT NULL AND company <> ''
+           AND merged_into_customer_id IS NULL
+         LIMIT 1";
+
     /** Expired personalization tokens deleted per statement. */
     public const PURGE_BATCH = 5000;
 
@@ -328,7 +336,8 @@ final class LtvMaintenance
     /**
      * One batch, inside its transaction: each account's rows locked and
      * asked again (a renewal since the read moved one on, and a locking read
-     * sees it), moved, announced, and their customers' rollups refreshed.
+     * sees it), moved, announced, and their customers stamped (updated_at)
+     * and their rollups refreshed.
      * Answers [past_due, canceled, customers refreshed, announced, too old
      * to announce].
      *
@@ -351,6 +360,7 @@ final class LtvMaintenance
             $this->conn->bind($stmt, 'i' . str_repeat('i', count($subs)) . 'si', [$userId, ...$subs, $status, $now]);
             // new status => [subscription id, customer id, the moment it took effect]
             $to = ['canceled' => [], 'past_due' => []];
+            $moved = [];
             foreach ($this->conn->fetchAll($stmt) as $row) {
                 $canceling = (int) $row['cancel_at'] < $now;
                 $to[$canceling ? 'canceled' : 'past_due'][] = [
@@ -388,6 +398,7 @@ final class LtvMaintenance
                 }
                 $counts[$newStatus === 'canceled' ? 1 : 0] += $written;
                 foreach ($changes as [$subscriptionId, $customerId, $effectiveAt]) {
+                    $moved[$customerId] = $customerId;
                     if ($effectiveAt < $now - self::EVENT_WINDOW_SECONDS) {
                         $counts[4]++;
                         continue;
@@ -399,6 +410,15 @@ final class LtvMaintenance
                     ]);
                     $counts[3]++;
                 }
+            }
+            if ($moved !== []) {
+                // A customer's answer lists its subscriptions, so a status moved is a change to it.
+                $stmt = $this->conn->prepareWrite(
+                    'UPDATE 202_customers SET updated_at = ?
+                     WHERE user_id = ? AND customer_id IN (' . self::placeholders(count($moved)) . ')'
+                );
+                $this->conn->bind($stmt, 'ii' . str_repeat('i', count($moved)), [$now, $userId, ...array_values($moved)]);
+                $this->conn->executeUpdate($stmt);
             }
             $counts[2] += $this->refreshSubscriptionRollups($userId, array_keys($ids['customers']), $now);
         }
@@ -606,15 +626,8 @@ final class LtvMaintenance
         );
         foreach ($users as $row) {
             $userId = (int) $row['user_id'];
-            // One probe per account on the (user_id, company_id) index: a
-            // DISTINCT over every account's customers would read them all.
-            $probe = $this->conn->prepareWrite(
-                "SELECT 1 AS pending FROM 202_customers
-                 WHERE user_id = ? AND company_id IS NULL
-                   AND company IS NOT NULL AND company <> ''
-                   AND merged_into_customer_id IS NULL
-                 LIMIT 1"
-            );
+            // One probe per account: a DISTINCT over every account's customers would read them all.
+            $probe = $this->conn->prepareWrite(self::COMPANY_PROBE);
             $this->conn->bind($probe, 'i', [$userId]);
             if ($this->conn->fetchOne($probe) === null) {
                 continue;
