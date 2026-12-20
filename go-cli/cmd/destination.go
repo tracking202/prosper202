@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"os"
 	"regexp"
@@ -156,10 +157,10 @@ func readGoogleAdsCredentials(file string) (map[string]interface{}, error) {
 var destinationTypeFlags = map[string][]string{
 	"ga4":           {"measurement-id", "api-secret-file", "event-name", "client-id-source", "user-id-source", "param", "ad-user-data", "ad-personalization"},
 	"google_ads":    {"credentials-file", "customer-id", "login-customer-id", "conversion-action", "campaign-conversion-action", "ad-user-data", "ad-personalization"},
-	"openai_ads":    {"pixel-id", "conversions-api-key-file", "event-type", "custom-event-name", "campaign-event-type", "scope", "ppc-account-id"},
-	"meta_capi":     {"pixel-id", "access-token-file", "event-name", "action-source", "test-event-code"},
-	"tiktok_events": {"event-source-id", "access-token-file", "event-name", "event-source", "test-event-code"},
-	"linkedin_capi": {"conversion-rule-id", "access-token-file"},
+	"openai_ads":    {"pixel-id", "conversions-api-key-file", "event-type", "custom-event-name", "campaign-event-type", "scope", "ppc-account-id", "refund-rate"},
+	"meta_capi":     {"pixel-id", "access-token-file", "event-name", "action-source", "test-event-code", "refund-rate"},
+	"tiktok_events": {"event-source-id", "access-token-file", "event-name", "event-source", "test-event-code", "refund-rate"},
+	"linkedin_capi": {"conversion-rule-id", "access-token-file", "refund-rate"},
 }
 
 // accessTokenTypes are the destination types whose credential is one access token.
@@ -331,6 +332,19 @@ func destinationSettings(cmd *cobra.Command, base map[string]interface{}) (map[s
 			s["ip_address"] = v
 		}
 	}
+	if cmd.Flags().Changed("refund-rate") {
+		v, _ := cmd.Flags().GetString("refund-rate")
+		if v == "learned" {
+			delete(s, "refund_rate")
+		} else {
+			rate, err := strconv.ParseFloat(v, 64)
+			if err != nil || math.IsNaN(rate) || math.IsInf(rate, 0) || rate < 0 || rate > 0.9 {
+				return nil, validationError("--refund-rate must be a share from 0 to 0.9, or learned: %s", v).
+					WithHint("For example --refund-rate 0.04 sends each sale at 96%% of its value; --refund-rate learned uses the account's own refunds.")
+			}
+			s["refund_rate"] = rate
+		}
+	}
 	consent, _ := s["consent"].(map[string]interface{})
 	if consent == nil {
 		consent = map[string]interface{}{}
@@ -413,9 +427,11 @@ var destinationCreateCmd = &cobra.Command{
 		"address goes too (--ip-address truncated sends its network only, which never counts as an identifier a\n" +
 		"platform requires; none leaves it out). A Meta website event needs the visitor's browser, which only a\n" +
 		"conversion a pixel in that browser reported has; without --action-source the server picks website or\n" +
-		"system_generated from its campaigns' recent sales. A sale goes net of the refunds recorded before it is\n" +
-		"sent, and one that replaces a sale already sent is withheld: none of the three changes a sent event's\n" +
-		"value.",
+		"system_generated from its campaigns' recent sales. None of the four takes a refund back, so a sale goes\n" +
+		"net of the refunds recorded before it is sent, times one minus the expected refund share (--refund-rate;\n" +
+		"left out, the account's own, learned from its refunds once it predicts better than none, else 0); one\n" +
+		"refunded in full, or that replaces a sale already sent, is not sent. GA4 and Google Ads get each later\n" +
+		"refund as a correction instead: GA4 a refund event, Google Ads the order's value restated.",
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		switch enumValue(cmd, "type") {
@@ -730,7 +746,7 @@ var destinationUpdateCmd = &cobra.Command{
 		settingsFlags := []string{"measurement-id", "event-name", "client-id-source", "user-id-source", "param", "campaign-id", "all-campaigns", "send-user-data", "ad-user-data", "ad-personalization",
 			"customer-id", "login-customer-id", "conversion-action", "campaign-conversion-action",
 			"pixel-id", "event-type", "custom-event-name", "campaign-event-type", "scope", "ppc-account-id",
-			"ip-address", "action-source", "test-event-code", "event-source-id", "event-source", "conversion-rule-id"}
+			"ip-address", "action-source", "test-event-code", "event-source-id", "event-source", "conversion-rule-id", "refund-rate"}
 		changed := false
 		for _, f := range settingsFlags {
 			changed = changed || cmd.Flags().Changed(f)
@@ -1017,6 +1033,7 @@ func destinationSettingFlags(cmd *cobra.Command) {
 	cmd.Flags().String("event-source-id", "", "For tiktok_events: the pixel code (web) or event set id (offline, crm) from Events Manager")
 	cmd.Flags().String("event-source", "", "For tiktok_events: one of {values} (default web)")
 	cmd.Flags().String("conversion-rule-id", "", "For linkedin_capi: the conversion's id in Campaign Manager › Conversions")
+	cmd.Flags().String("refund-rate", "", "For openai_ads, meta_capi, tiktok_events, linkedin_capi: the share of a sale expected refunded (0 to 0.9), sent off each sale's value; learned uses the account's own refunds")
 	enumFlag(cmd, "ip-address", destinationIPAddress)
 	enumFlag(cmd, "event-source", tiktokEventSources)
 	enumFlag(cmd, "event-type", newEnum(openAiEventTypes))
@@ -1041,7 +1058,7 @@ func init() {
 	destinationDeliveriesCmd.Flags().Int("limit", 50, "Rows to return (1-500)")
 	destinationDeliveriesCmd.Flags().Int("offset", 0, "Rows to skip")
 	enumFlag(destinationDeliveriesCmd, "status", newEnum([]string{"pending", "sent", "failed", "withheld", "cancelled"}))
-	enumFlag(destinationDeliveriesCmd, "kind", newEnum([]string{"conversion", "test"}))
+	enumFlag(destinationDeliveriesCmd, "kind", newEnum([]string{"conversion", "correction", "test"}))
 	destinationConversionActionsCmd.Flags().String("customer-id", "", "The account whose actions to list (123-456-7890); default the destination's own")
 	destinationConversionActionsCmd.Flags().String("login-customer-id", "", "The manager account --customer-id is reached through, if any")
 	destinationPickCmd.Flags().String("account", "", "The Google Ads account, by its name or customer ID")

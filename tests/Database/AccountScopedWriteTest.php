@@ -292,7 +292,6 @@ final class AccountScopedWriteTest extends TestCase
         ],
         '202-config/Destinations/DestinationQueue.php' => [
             'no user_id tie | 202_destination_deliveries | delivery_id = ? AND status = \'pending\' AND attempts = ?' => 'the queue worker\'s claim of a delivery its due() read chose',
-            'no user_id tie | 202_destination_deliveries | delivery_id = ? AND status = \'pending\'' => 'the queue worker\'s own delivery, claimed above in sendDue()',
             'no user_id tie | 202_destination_deliveries | delivery_id = ?' => 'the queue worker\'s own delivery, claimed above in sendDue()',
         ],
         '202-config/Fraud/IpqsScoring.php' => [
@@ -439,7 +438,7 @@ final class AccountScopedWriteTest extends TestCase
         ],
     ];
 
-    private const REVIEWED_CEILING = 131;
+    private const REVIEWED_CEILING = 130;
 
     private const STATEMENT_ENDS = ['ORDER', 'LIMIT'];
 
