@@ -216,6 +216,18 @@ final class RotatorRuleWritesAreCheckedTest extends TestCase
             $body("$check\n\$this->insert(\$payload);"),
             'createRule writes a rule from $payload, not from the plan planRule() returned',
         ];
+        $bindName = '$this->bind($stmt, "s", $rule["rule_name"]);';
+        $prefix = '$stmt = $this->prepare("UPDATE 202_rotator_rules SET rule_name = ?';
+        yield 'literal SQL fragments' => [
+            $body($check . ' ' . $prefix . '" . " WHERE rule_id = 1"); ' . $bindName),
+            '',
+        ];
+        foreach (['" . (int) ($payload["status"] ?? 0)', '{$payload[\'status\']}"'] as $suffix) {
+            yield 'partly bound status ' . $suffix => [
+                $body($check . ' ' . $prefix . ', status = ' . $suffix . '); ' . $bindName),
+                'createRule writes a rule this test cannot follow the values of',
+            ];
+        }
         yield 'the write binds no plan' => [
             $body("$check\n$prepare\n" . '$this->bind($stmt, "ii", $id, $id);'),
             'createRule writes a rule without the plan planRule() returned',
@@ -279,6 +291,14 @@ final class RotatorRuleWritesAreCheckedTest extends TestCase
         yield 'extract() between the check and the write' => [
             $body("$check\nextract(\$payload);\n$write"),
             'has extract(): a variable can change there without being named',
+        ];
+        yield 'global extract after planning' => [
+            $body($check . ' \extract($payload); ' . $write),
+            'has extract(): a variable can change there without being named',
+        ];
+        yield 'similarly named method' => [
+            $body($check . ' $helper->extract($payload); ' . $write),
+            '',
         ];
         yield 'the plan decides what is assigned' => [
             $body("\$rule = \$this->planRule(1, \$payload, null, 1) ? \$payload : [];\n$write"),
@@ -865,11 +885,12 @@ final class RotatorRuleWritesAreCheckedTest extends TestCase
             } elseif (is_array($t) && isset($named[$t[0]])) {
                 $out[] = ['at' => $i, 'line' => $t[2], 'what' => $named[$t[0]], 'name' => null];
             } elseif (
-                is_array($t) && $t[0] === T_STRING && in_array(strtolower($t[1]), ['extract', 'parse_str'], true)
+                is_array($t) && in_array($t[0], [T_STRING, T_NAME_FULLY_QUALIFIED], true)
+                && in_array(strtolower(ltrim($t[1], '\\')), ['extract', 'parse_str'], true)
                 && $next === '('
-                && !(is_array($prev) && in_array($prev[0], [T_OBJECT_OPERATOR, T_DOUBLE_COLON, T_FUNCTION], true))
+                && !(is_array($prev) && in_array($prev[0], [T_OBJECT_OPERATOR, T_NULLSAFE_OBJECT_OPERATOR, T_DOUBLE_COLON, T_FUNCTION], true))
             ) {
-                $out[] = ['at' => $i, 'line' => $t[2], 'what' => $t[1] . '()', 'name' => null];
+                $out[] = ['at' => $i, 'line' => $t[2], 'what' => strtolower(ltrim($t[1], '\\')) . '()', 'name' => null];
             }
         }
 
@@ -1087,6 +1108,19 @@ final class RotatorRuleWritesAreCheckedTest extends TestCase
             && $is($at - 4, T_VARIABLE, '$this') && ($tokens[$at - 5] ?? null) === '=' && $is($at - 6, T_VARIABLE)
             && in_array($tokens[$at - 7] ?? null, [';', '{', '}'], true);
         if (!$prepared) {
+            return null;
+        }
+        // The binds describe all values only if the prepared SQL itself
+        // consists of literals. An expression can supply a separate value.
+        $next = $at;
+        while ($is($next, T_CONSTANT_ENCAPSED_STRING)) {
+            ++$next;
+            if (($tokens[$next] ?? null) !== '.') {
+                break;
+            }
+            ++$next;
+        }
+        if (($tokens[$next] ?? null) !== ')') {
             return null;
         }
         $stmt = $tokens[$at - 6][1];
