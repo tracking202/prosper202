@@ -964,7 +964,7 @@ func referencedAction(resource, part string, ask searchAsk) string {
 // In "delete one webhook and one integration" only the first part
 // supplies the verb. Resolve each named object independently so a
 // change-intent search cannot substitute an unrelated write.
-func continueDeletion(previous, part string) string {
+func continueDeletion(corpus *rankCorpus, previous, part string) string {
 	prior := askOf(previous, intentUnstated)
 	if !prior.deletion() {
 		return ""
@@ -972,10 +972,27 @@ func continueDeletion(previous, part string) string {
 	if intent, _ := requestIntent(part, intentUnstated); intent != intentUnstated {
 		return ""
 	}
-	if singleActionTarget("", previous, prior) != "" && singleActionTarget("", part, prior) != "" {
-		return prior.verb
+	// A quantity can be unsupported. It still belongs to the deletion.
+	// Leave explicit lookups to their own resolution below.
+	if explicitGet(part) {
+		return ""
 	}
-	return ""
+	for _, word := range searchTokens(part) {
+		if intentAsking[word] || intentFillers[word] {
+			continue
+		}
+		if word == "get" {
+			return ""
+		}
+		break
+	}
+	// A qualification of a request can also follow a comma. Carry
+	// the verb only when the new part names a deletion subject,
+	// including a recognized but unsupported quantity.
+	if _, known := namedDeletion(corpus, part, prior, false); !known {
+		return ""
+	}
+	return prior.verb
 }
 
 // addSearchSteps answers a request of several tasks part by part: when no
@@ -991,7 +1008,7 @@ func addSearchSteps(summed, bm25f *rankCorpus, a *searchAnswer, limit int) {
 	verbs := 0
 	for i, p := range parts {
 		if i > 0 {
-			if verb := continueDeletion(clauses[i-1], p); verb != "" {
+			if verb := continueDeletion(bm25f, clauses[i-1], p); verb != "" {
 				clauses[i] = verb + " " + p
 			}
 		}
@@ -1044,6 +1061,13 @@ func addSearchSteps(summed, bm25f *rankCorpus, a *searchAnswer, limit int) {
 			if path, known := namedDeletion(bm25f, clause, ask, false); known {
 				target, scoped = path, true
 				hasNamedDeletion = true
+			} else if clauses[i] != p {
+				// A continuation with no definite target cannot authorize
+				// generic change suggestions for its nouns.
+				hasNamedDeletion = true
+				if !scoped {
+					target, scoped = "", true
+				}
 			} else if previousList && pointsBack(clause) {
 				hasNamedDeletion = true
 			}

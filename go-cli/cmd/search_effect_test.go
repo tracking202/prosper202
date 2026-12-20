@@ -1241,3 +1241,45 @@ func TestSearchCoordinatedDeletionSubjects(t *testing.T) {
 		}
 	}
 }
+
+func TestSearchDeletionWithUnsupportedSecondSelection(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	tree := buildCommandTree(rootCmd)
+	for _, q := range []string{
+		"list integrations then delete one webhook and all integrations",
+		"list integrations then delete one webhook and delete all integrations",
+		"delete one webhook and both integrations",
+		"delete one webhook and two integrations please",
+		"delete one webhook and all user roles",
+		"remove webhook 5 and both companies",
+	} {
+		a := runSearch(tree, []string{q}, 3)
+		if len(a.Steps) < 2 {
+			t.Errorf("%q missing steps", q)
+			continue
+		}
+		last := a.Steps[len(a.Steps)-1]
+		if last.GoodMatch || len(last.Results) > 0 {
+			t.Errorf("%q: unexpected final command %+v", q, last.Results)
+		}
+		for _, r := range mcpCLIOnly(tree, q) {
+			if r.Command != "p202 ltv webhooks delete" && r.Command != "p202 ltv integrations list" {
+				t.Errorf("%q: MCP suggested %s", q, r.Command)
+			}
+		}
+	}
+}
+
+func TestSearchUnsupportedQuantityPreservesNextDelete(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	tree := buildCommandTree(rootCmd)
+	for _, q := range []string{"delete two webhooks and one field", "delete all webhooks and delete one field", "delete both integrations and one field please"} {
+		a := runSearch(tree, []string{q}, 3)
+		if len(a.Steps) != 2 || len(a.Steps[0].Results) != 0 || !a.Steps[1].GoodMatch || len(a.Steps[1].Results) != 1 || a.Steps[1].Results[0].Command != "p202 ltv fields delete" {
+			t.Errorf("%q: unexpected steps %+v", q, a.Steps)
+		}
+		if cli := mcpCLIOnly(tree, q); len(cli) != 1 || cli[0].Command != "p202 ltv fields delete" {
+			t.Errorf("%q: MCP suggestions %+v", q, cli)
+		}
+	}
+}
