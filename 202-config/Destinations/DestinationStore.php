@@ -24,7 +24,7 @@ final class DestinationStore
     public const SECRET_NAME = 'destination_credential';
     public const MAX_PER_ACCOUNT = 25;
     /** The settings every type takes. */
-    public const COMMON_SETTINGS = ['campaign_ids', 'send_user_data', 'consent', 'ip_address'];
+    public const COMMON_SETTINGS = ['campaign_ids', 'send_user_data', 'consent', 'ip_address', RefundRate::SETTING];
     private const AAD = 'p202-destination-credential-v1|';
     private const COLUMNS = 'destination_id, user_id, type, name, enabled, settings, credentials, created_at, updated_at';
 
@@ -156,6 +156,7 @@ final class DestinationStore
                 if (array_key_exists('settings', $patch) || array_key_exists('credentials', $patch) || ($patch['optimize'] !== null && !is_array($patch['optimize']))) {
                     throw new DestinationInputException('optimize', 'optimize is an object, set apart from settings and credentials.');
                 }
+                self::checkStrategySnapshot($settings, $patch);
                 $settings = $this->withStrategy($userId, $row, $patch['optimize'], $now);
             } elseif (array_key_exists('settings', $patch) || array_key_exists('credentials', $patch)) {
                 // A null is refused below, never read as "keep" (CLAUDE.md #4).
@@ -208,11 +209,14 @@ final class DestinationStore
      * the account has no such destination.
      *
      * @param array<string, mixed>|null $optimize
+     * @param array<string, mixed> $guard Optional original strategy, including explicit absence.
      * @return array<string, mixed>|null
      */
-    public function setStrategy(int $userId, int $destinationId, ?array $optimize, int $now): ?array
+    public function setStrategy(int $userId, int $destinationId, ?array $optimize, int $now, array $guard = []): ?array
     {
-        return $this->update($userId, $destinationId, ['optimize' => $optimize], $now);
+        $patch = ['optimize' => $optimize] + array_intersect_key($guard, ['expected_optimize' => true]);
+
+        return $this->update($userId, $destinationId, $patch, $now);
     }
 
     /**
@@ -221,17 +225,46 @@ final class DestinationStore
      * such destination.
      *
      * @param array<string, mixed>|null $optimize
+     * @param array<string, mixed> $guard Optional original strategy, including explicit absence.
      * @return array{optimize: array<string, mixed>|null}|null
      */
-    public function strategyPreview(int $userId, int $destinationId, ?array $optimize, int $now): ?array
+    public function strategyPreview(int $userId, int $destinationId, ?array $optimize, int $now, array $guard = []): ?array
     {
         $row = $this->row($userId, $destinationId);
         if ($row === null) {
             return null;
         }
+        self::checkStrategySnapshot(self::decode((string) $row['settings']), $guard);
         $settings = $this->withStrategy($userId, $row, $optimize, $now);
 
         return ['optimize' => is_array($settings['optimize'] ?? null) ? $settings['optimize'] : null];
+    }
+
+    /**
+     * A read followed by a full replacement must still refer to the same
+     * strategy. Compare under the write lock on apply, even after a preview.
+     *
+     * @param array<string, mixed> $settings
+     * @param array<string, mixed> $guard
+     */
+    private static function checkStrategySnapshot(array $settings, array $guard): void
+    {
+        if (!array_key_exists('expected_optimize', $guard)) {
+            return;
+        }
+        $expected = $guard['expected_optimize'];
+        $current = $settings['optimize'] ?? null;
+        // JSON object order can change on a round trip through a CLI map.
+        if (is_array($expected) && is_array($current)) {
+            ksort($expected);
+            ksort($current);
+        }
+        if ($expected !== $current) {
+            throw new DestinationInputException(
+                'expected_optimize',
+                'The saved strategy differs from the original. Read it again and submit a new change.'
+            );
+        }
     }
 
     /**
@@ -313,11 +346,11 @@ final class DestinationStore
         });
     }
 
-    /** The destination's waiting conversions made due now (one still too recent for its platform just waits again, uncounted). */
+    /** The destination's waiting conversions and corrections made due now (one still too recent for its platform just waits again, uncounted). */
     private function releaseWaiting(int $userId, int $destinationId, int $now): void
     {
         $due = $this->conn->prepareWrite('UPDATE `' . TableRegistry::DESTINATION_DELIVERIES
-            . "` SET next_attempt_at = ? WHERE destination_id = ? AND user_id = ? AND status = 'pending' AND kind = 'conversion' AND next_attempt_at > ?");
+            . "` SET next_attempt_at = ? WHERE destination_id = ? AND user_id = ? AND status = 'pending' AND kind IN ('conversion', 'correction') AND next_attempt_at > ?");
         $this->conn->bind($due, 'iiii', [$now, $destinationId, $userId, $now]);
         $this->conn->executeUpdate($due);
     }
@@ -355,7 +388,7 @@ final class DestinationStore
     }
 
     /**
-     * The framework's settings (campaign_ids, send_user_data, consent, ip_address) and the type's.
+     * The framework's settings (campaign_ids, send_user_data, consent, ip_address, refund_rate) and the type's.
      *
      * @param array<string, mixed> $settings
      * @param array<string, mixed>|null $credentials
@@ -419,11 +452,22 @@ final class DestinationStore
             throw new DestinationInputException('settings.ip_address', 'ip_address must be one of: ' . implode(', ', VisitorIp::VALUES) . '.');
         }
 
+        // Absent, the account's learned rate (or the default) applies; a fixed one is kept only when given.
+        $refundRate = null;
+        if (array_key_exists(RefundRate::SETTING, $settings)) {
+            if ($adapter instanceof CorrectingDestination) {
+                throw new DestinationInputException('settings.' . RefundRate::SETTING, RefundRate::SETTING . ' is not a setting this destination takes: '
+                    . $adapter->platform() . ' takes each refund back, so its sales go at their value.');
+            }
+            $refundRate = RefundRate::parse($settings[RefundRate::SETTING]);
+        }
+
         return [$own + [
             'campaign_ids' => array_values($ids),
             'send_user_data' => $sendUserData,
             'consent' => array_filter($consent, static fn ($v): bool => $v !== null),
-        ] + ($ip === VisitorIp::FULL ? [] : ['ip_address' => $ip]), $credentials];
+        ] + ($ip === VisitorIp::FULL ? [] : ['ip_address' => $ip])
+          + ($refundRate === null ? [] : [RefundRate::SETTING => $refundRate]), $credentials];
     }
 
     /**
@@ -547,7 +591,7 @@ final class DestinationStore
     /**
      * The latest wait only the operator ends (SendResult::FOR_OPERATOR: not
      * connected, a token Google has not approved, a missing conversion
-     * action), while conversions are held by it; null when none is. Saving
+     * action), while conversions or corrections are held by it; null when none is. Saving
      * the destination or connecting it again makes them due, which ends it.
      *
      * @return array{reason: string, status_code: int|null, until: int}|null
@@ -556,7 +600,7 @@ final class DestinationStore
     {
         // status_next first: only rows waiting now are read, however long the log.
         $stmt = $this->conn->prepareRead('SELECT last_error, last_status_code, next_attempt_at FROM `' . TableRegistry::DESTINATION_DELIVERIES
-            . "` WHERE status = 'pending' AND next_attempt_at > ? AND destination_id = ? AND user_id = ? AND kind = 'conversion' AND last_error LIKE ?
+            . "` WHERE status = 'pending' AND next_attempt_at > ? AND destination_id = ? AND user_id = ? AND kind IN ('conversion', 'correction') AND last_error LIKE ?
              ORDER BY delivery_id DESC LIMIT 1");
         $this->conn->bind($stmt, 'iiis', [$now, $destinationId, $userId, SendResult::FOR_OPERATOR . '%']);
         $row = $this->conn->fetchOne($stmt);

@@ -82,6 +82,7 @@ final class LegacyConversionsNotifyTrafficSourceIntegrationTest extends TestCase
     {
         $click = self::CLICK;
         self::q("DELETE FROM 202_notification_pending WHERE conv_id IN (SELECT conv_id FROM 202_conversion_logs WHERE click_id = $click)");
+        self::q("DELETE FROM 202_provider_receipt_claims WHERE click_id = $click");
         self::q("DELETE FROM 202_attribution_pending WHERE conv_id IN (SELECT conv_id FROM 202_conversion_logs WHERE click_id = $click)");
         foreach (['202_conversion_logs', '202_clicks', '202_clicks_spy', '202_clicks_advance', '202_clicks_tracking',
             '202_clicks_rotator', '202_clicks_record', '202_clicks_site', '202_attribution_rollup_dirty_clicks',

@@ -7,6 +7,7 @@ namespace Prosper202\PaymentNotification;
 use Prosper202\Click\ClickRef;
 use Prosper202\Database\Connection;
 use Prosper202\Database\Schema\TableRegistry;
+use Prosper202\PaymentNotification\Shopify\ShopifyAdapter;
 
 /**
  * Notifications refused because they state another currency than the
@@ -36,14 +37,15 @@ final class HeldNotifications
 
     /**
      * Keeps the notification for the account; false when the account holds
-     * KEEP_PER_ACCOUNT already. A row that is held already stays as it is.
+     * KEEP_PER_ACCOUNT already. A refunded Shopify update also marks an order already held.
      */
     public function hold(
         int $userId,
         ProviderAdapter $provider,
         Notification $n,
         InboundRequest $request,
-        int $now
+        int $now,
+        bool $uniquelyVerified = false,
     ): bool {
         if ($n->clickId === null || $n->currency === null) {
             throw new \LogicException('a notification is held for its currency once its click is known');
@@ -51,6 +53,7 @@ final class HeldNotifications
         $conn = new Connection($this->db);
         $source = $provider->source()->value;
         $currency = strtoupper($n->currency);
+        $refundedOrder = $provider instanceof ShopifyAdapter && ShopifyAdapter::isRefundedOrder($n);
         $key = $provider instanceof FingerprintsNotifications ? $provider->fingerprint($request) : null;
         $bodyKey = Processor::bodyFingerprint($request->fields);
         // A refund with no id of its own is told from another refund of the sale by the key its
@@ -64,6 +67,11 @@ final class HeldNotifications
         $held = $conn->prepareWrite('SELECT held_id FROM ' . self::TABLE . ' WHERE user_id = ? AND dedupe = ? LIMIT 1');
         $conn->bind($held, 'is', [$userId, $dedupe]);
         if ($conn->fetchOne($held) !== null) {
+            if ($refundedOrder) {
+                $update = $conn->prepareWrite('UPDATE ' . self::TABLE . ' SET event = ? WHERE user_id = ? AND dedupe = ?');
+                $conn->bind($update, 'sis', [$n->event, $userId, $dedupe]);
+                $conn->executeUpdate($update);
+            }
             return true;
         }
         $count = $conn->prepareWrite('SELECT COUNT(*) AS n FROM ' . self::TABLE . ' WHERE user_id = ?');
@@ -74,14 +82,14 @@ final class HeldNotifications
         $stmt = $conn->prepareWrite(
             'INSERT INTO ' . self::TABLE . ' (user_id, source, kind, event, transaction_id, original_transaction_id,'
             . ' amount, currency, click_id, purlink_subid, occurred_at, received_at, notification_key, body_key,'
-            . ' dedupe)'
-            . ' VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
-            . ' ON DUPLICATE KEY UPDATE held_id = held_id'
+            . ' dedupe, uniquely_verified)'
+            . ' VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+            . ' ON DUPLICATE KEY UPDATE event = IF(?, VALUES(event), event)'
         );
-        $conn->bind($stmt, 'isssssssisiisss', [
+        $conn->bind($stmt, 'isssssssisiisssii', [
             $userId, $source, $n->kind->value, mb_substr($n->event, 0, 64, 'UTF-8'), $n->transactionId,
             $n->originalTransactionId, $n->amount, $currency, $n->clickId, $n->purLinkSubid, $n->occurredAt, $now,
-            $key, $bodyKey, $dedupe,
+            $key, $bodyKey, $dedupe, (int) $uniquelyVerified, (int) $refundedOrder,
         ]);
         $conn->executeInsert($stmt);
 
@@ -122,7 +130,7 @@ final class HeldNotifications
         $conn = new Connection($this->db);
         $stmt = $conn->prepareRead(
             'SELECT held_id, kind, event, transaction_id, original_transaction_id, amount, currency, click_id,'
-            . ' purlink_subid, occurred_at, notification_key, body_key FROM ' . self::TABLE
+            . ' purlink_subid, occurred_at, notification_key, body_key, uniquely_verified FROM ' . self::TABLE
             . ' WHERE user_id = ? AND source = ? AND currency = ? AND held_id > ?'
             . ' AND (claimed_at IS NULL OR claimed_at < ?) ORDER BY held_id LIMIT ?'
         );

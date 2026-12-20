@@ -122,6 +122,8 @@ final class TableRegistry
     public const string ATTRIBUTION_ROLLUP_DIRTY = '202_attribution_rollup_dirty';
     public const string ATTRIBUTION_ROLLUP_DIRTY_CLICKS = '202_attribution_rollup_dirty_clicks';
     public const string CONVERSION_LOGS = '202_conversion_logs';
+    public const string PROVIDER_RECEIPT_CLAIMS = '202_provider_receipt_claims';
+    public const string PROVIDER_PAYMENT_ALIASES = '202_provider_payment_aliases';
 
     // Conversion ledger (ConversionTables)
     public const string ATTRIBUTION_PENDING = '202_attribution_pending';
