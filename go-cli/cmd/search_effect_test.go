@@ -167,7 +167,7 @@ func TestSearchMCPRemovalEffect(t *testing.T) {
 func TestSearchOrdinalAndIntermediateTargets(t *testing.T) {
 	setTestHome(t, t.TempDir())
 	tree := buildCommandTree(rootCmd)
-	for _, ordinal := range []string{"second", "2nd", "twenty-third", "fiftieth", "hundredth"} {
+	for _, ordinal := range []string{"first two", "2nd two", "twenty-third", "last hundred", "next several"} {
 		task := "list customers then delete the " + ordinal
 		a := searchJSON(t, task)
 		if len(a.Steps) != 2 || a.Steps[1].GoodMatch || len(a.Steps[1].Results) != 0 {
@@ -180,6 +180,8 @@ func TestSearchOrdinalAndIntermediateTargets(t *testing.T) {
 		}
 	}
 	for task, want := range map[string][2]string{
+		"show customers then show the first one then delete it":        {"p202 ltv customers", "p202 ltv customer erase"},
+		"show all campaigns then show the second then delete it":       {"p202 campaign get", "p202 campaign delete"},
 		"list customers then show one campaign then delete it":         {"p202 campaign get", "p202 campaign delete"},
 		"list users then show the first landing page then delete it":   {"p202 landing-page get", "p202 landing-page delete"},
 		"list campaigns then inspect a single customer then delete it": {"p202 ltv customers", "p202 ltv customer erase"},
@@ -246,6 +248,17 @@ func TestSearchFollowUpRequiresWholeSubject(t *testing.T) {
 func TestSearchScopedFollowUp(t *testing.T) {
 	setTestHome(t, t.TempDir())
 	for task, want := range map[string]string{
+		"list customers then delete the first":       "p202 ltv customer erase",
+		"list customers then delete the second":      "p202 ltv customer erase",
+		"list customers then delete the 2nd":         "p202 ltv customer erase",
+		"list customers then delete the fiftieth":    "p202 ltv customer erase",
+		"list customers then delete the hundredth":   "p202 ltv customer erase",
+		"list staged changes then apply the first":   "p202 change apply",
+		"show users then delete one of them":         "p202 user delete",
+		"show users then delete them":                "",
+		"show all customers then delete it":          "",
+		"show customers then delete the first two":   "",
+		"show webhooks then remove one":              "p202 ltv webhooks delete",
 		"list campaigns then delete the first 3":     "",
 		"list customers then delete 2 of 3":          "",
 		"list customers then delete two":             "",

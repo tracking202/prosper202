@@ -578,6 +578,9 @@ func singleActionTarget(resource, clause string, ask searchAsk) string {
 	}
 	first := subject[0]
 	position := ordinalWords[first] || ordinalDigits.MatchString(first) || relativePositions[stemWord(first)]
+	if position && len(subject) == 1 {
+		return referencedAction(resource, "it", ask)
+	}
 	selected := len(subject) > 2 && (first == "one" || position) && subject[1] == "of"
 	if selected {
 		subject = subject[2:]
@@ -790,7 +793,9 @@ func referencedAction(resource, part string, ask searchAsk) string {
 	// Use the verbatim leaf, with only explicit resource-specific aliases.
 	leaf := ask.verb
 	switch {
-	case resource == "p202 ltv customer" && leaf == "delete":
+	case resource == "p202 ltv webhooks" && leaf == "remove":
+		leaf = "delete"
+	case resource == "p202 ltv customer" && (leaf == "delete" || leaf == "remove"):
 		leaf = "erase"
 	case resource == "p202 ltv product" && leaf == "create":
 		leaf = "upsert"
@@ -823,6 +828,7 @@ func addSearchSteps(summed, bm25f *rankCorpus, a *searchAnswer, limit int) {
 		limit = stepResults
 	}
 	intent, group, resource := a.Intent, "", ""
+	collectionOnly := false
 	hasNamedDeletion := false
 	for _, p := range parts {
 		ask := askOf(p, intent)
@@ -837,6 +843,21 @@ func addSearchSteps(summed, bm25f *rankCorpus, a *searchAnswer, limit int) {
 		if pointsBack(clause) {
 			ask.group = group
 		}
+		// A named collection supplies the type for an explicit selection,
+		// but not an implicit ID for "delete it".
+		if collectionOnly {
+			selected := false
+			for _, w := range searchTokens(clause) {
+				if w == "one" || ordinalWords[w] || ordinalDigits.MatchString(w) || relativePositions[w] {
+					selected = true
+				}
+			}
+			if !selected {
+				resource = ""
+			}
+		}
+		collection := collectionSubject(clause, ask)
+		collectionOnly = len(collection) != 0
 		var part searchAnswer
 		target, scoped := scopedFollowUp(resource, clause, ask)
 		// "Get Links" can make a link. Treat get as a read only
@@ -865,7 +886,11 @@ func addSearchSteps(summed, bm25f *rankCorpus, a *searchAnswer, limit int) {
 			part = searchRequest(summed, bm25f, clause, limit, ask)
 			// Resolve a literal list request before inferring what "it"
 			// means. A related list can also rank as a confident match.
-			if words := searchTokens(p); len(words) == 2 && words[0] == "list" {
+			words := searchTokens(p)
+			if collectionOnly {
+				words = append([]string{"list"}, collection...)
+			}
+			if len(words) == 2 && words[0] == "list" {
 				for path, noun := range ltvListResources {
 					if words[1] == noun {
 						part = directStep(bm25f, path, words)
@@ -884,11 +909,12 @@ func addSearchSteps(summed, bm25f *rankCorpus, a *searchAnswer, limit int) {
 			if noun := ltvListResources[target]; noun != "" && !strings.HasSuffix(target, " list") {
 				resource += " " + noun
 			}
-		} else if collectionSubject(clause, ask) != nil {
-			// A collection read did not select one ID for "delete it".
-			resource = ""
 		} else {
-			resource = stepResource(step)
+			lookup := step
+			if collectionOnly {
+				lookup.Part = "list " + strings.Join(collection, " ")
+			}
+			resource = stepResource(lookup)
 		}
 		group = ""
 		if len(part.Results) > 0 {
