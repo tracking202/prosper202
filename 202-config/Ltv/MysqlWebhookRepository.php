@@ -71,6 +71,9 @@ final class MysqlWebhookRepository
     /** How long revive() waits for a dispatcher run in flight to end. */
     public const REVIVE_LOCK_WAIT_SECONDS = 20;
 
+    /** Tries of a dispatch-side statement that deadlocks (dispatchWrite()). */
+    public const DEADLOCK_TRIES = 3;
+
     public function __construct(private Connection $conn)
     {
     }
@@ -564,14 +567,13 @@ final class MysqlWebhookRepository
      */
     public function claimDelivery(int $deliveryId, int $now, int $claimSeconds = 300): bool
     {
-        $stmt = $this->conn->prepareWrite(
+        return $this->dispatchWrite(
             "UPDATE 202_ltv_webhook_deliveries
              SET next_attempt_at = ?
-             WHERE delivery_id = ? AND status = 'pending' AND next_attempt_at <= ?"
-        );
-        $this->conn->bind($stmt, 'iii', [$now + $claimSeconds, $deliveryId, $now]);
-
-        return $this->conn->executeUpdate($stmt) === 1;
+             WHERE delivery_id = ? AND status = 'pending' AND next_attempt_at <= ?",
+            'iii',
+            [$now + $claimSeconds, $deliveryId, $now]
+        ) === 1;
     }
 
     /**
@@ -611,15 +613,14 @@ final class MysqlWebhookRepository
      */
     public function expireUnsent(int $now, int $queuedBefore, string $reason, int $limit): int
     {
-        $stmt = $this->conn->prepareWrite(
+        return $this->dispatchWrite(
             "UPDATE 202_ltv_webhook_deliveries
              SET status = 'failed', last_status_code = NULL, last_response_body = ?, updated_at = ?
              WHERE status = 'pending' AND next_attempt_at <= ? AND created_at < ?
-             LIMIT ?"
+             LIMIT ?",
+            'siiii',
+            [substr($reason, 0, 1000), $now, $now, $queuedBefore, $limit]
         );
-        $this->conn->bind($stmt, 'siiii', [substr($reason, 0, 1000), $now, $now, $queuedBefore, $limit]);
-
-        return $this->conn->executeUpdate($stmt);
     }
 
     /**
@@ -637,18 +638,18 @@ final class MysqlWebhookRepository
         $truncated = mb_strcut(mb_scrub($responseBody, 'UTF-8'), 0, 1000, 'UTF-8');
 
         if ($success) {
-            $stmt = $this->conn->prepareWrite(
+            $this->dispatchWrite(
                 "UPDATE 202_ltv_webhook_deliveries
                  SET status = 'delivered', attempts = attempts + 1,
                      last_status_code = ?, last_response_body = ?, updated_at = ?
-                 WHERE delivery_id = ?"
+                 WHERE delivery_id = ?",
+                'isii',
+                [$statusCode, $truncated, $now, $deliveryId]
             );
-            $this->conn->bind($stmt, 'isii', [$statusCode, $truncated, $now, $deliveryId]);
-            $this->conn->executeUpdate($stmt);
             return;
         }
 
-        $stmt = $this->conn->prepareWrite(
+        $this->dispatchWrite(
             // `attempts = attempts + 1` MUST come last: MySQL evaluates
             // single-table UPDATE assignments left to right and later
             // expressions see already-updated columns. With the increment
@@ -660,17 +661,10 @@ final class MysqlWebhookRepository
                  next_attempt_at = ? + (POW(2, LEAST(attempts + 1, 10)) * 60),
                  last_status_code = ?, last_response_body = ?, updated_at = ?,
                  attempts = attempts + 1
-             WHERE delivery_id = ?"
+             WHERE delivery_id = ?",
+            'iiisii',
+            [self::MAX_ATTEMPTS, $now, $statusCode, $truncated, $now, $deliveryId]
         );
-        $this->conn->bind($stmt, 'iiisii', [
-            self::MAX_ATTEMPTS,
-            $now,
-            $statusCode,
-            $truncated,
-            $now,
-            $deliveryId,
-        ]);
-        $this->conn->executeUpdate($stmt);
 
         // If this delivery just exhausted its attempts, kill the endpoint so
         // the operator sees it (they can re-activate after fixing).
@@ -680,23 +674,24 @@ final class MysqlWebhookRepository
         $this->conn->bind($check, 'i', [$deliveryId]);
         $row = $this->conn->fetchOne($check);
         if ($row !== null && (string) $row['status'] === 'failed') {
-            $kill = $this->conn->prepareWrite(
-                "UPDATE 202_ltv_webhooks SET status = 'dead', updated_at = ? WHERE webhook_id = ? AND status = 'active'"
+            $this->dispatchWrite(
+                "UPDATE 202_ltv_webhooks SET status = 'dead', updated_at = ?
+                 WHERE webhook_id = ? AND status = 'active'",
+                'ii',
+                [$now, $webhookId]
             );
-            $this->conn->bind($kill, 'ii', [$now, $webhookId]);
-            $this->conn->executeUpdate($kill);
         }
     }
 
     public function suppressDelivery(int $deliveryId, int $userId, int $now, string $reason): void
     {
-        $stmt = $this->conn->prepareWrite(
+        $this->dispatchWrite(
             "UPDATE 202_ltv_webhook_deliveries
              SET status = 'failed', last_status_code = NULL, last_response_body = ?, updated_at = ?
-             WHERE delivery_id = ? AND user_id = ? AND status = 'pending'"
+             WHERE delivery_id = ? AND user_id = ? AND status = 'pending'",
+            'siii',
+            [$reason, $now, $deliveryId, $userId]
         );
-        $this->conn->bind($stmt, 'siii', [$reason, $now, $deliveryId, $userId]);
-        $this->conn->executeUpdate($stmt);
     }
 
     /**
@@ -708,15 +703,41 @@ final class MysqlWebhookRepository
      */
     public function holdDelivery(int $deliveryId, int $now): bool
     {
-        $stmt = $this->conn->prepareWrite(
+        return $this->dispatchWrite(
             "UPDATE 202_ltv_webhook_deliveries d
              JOIN 202_ltv_webhooks w ON w.webhook_id = d.webhook_id AND w.user_id = d.user_id
              SET d.status = 'failed', d.last_status_code = NULL, d.last_response_body = ?, d.updated_at = ?
-             WHERE d.delivery_id = ? AND d.status = 'pending' AND w.status = 'dead'"
-        );
-        $this->conn->bind($stmt, 'sii', [self::HELD_REASON, $now, $deliveryId]);
+             WHERE d.delivery_id = ? AND d.status = 'pending' AND w.status = 'dead'",
+            'sii',
+            [self::HELD_REASON, $now, $deliveryId]
+        ) === 1;
+    }
 
-        return $this->conn->executeUpdate($stmt) === 1;
+    /**
+     * One dispatch-side UPDATE (autocommit), run again up to DEADLOCK_TRIES
+     * when it is a deadlock's victim (CLAUDE.md #34); answers the rows changed.
+     *
+     * @param array<int, mixed> $values
+     */
+    private function dispatchWrite(string $sql, string $types, array $values): int
+    {
+        $try = 0;
+        while (true) {
+            $try++;
+            $stmt = $this->conn->prepareWrite($sql);
+            $this->conn->bind($stmt, $types, $values);
+            try {
+                return $this->conn->executeUpdate($stmt);
+            } catch (QueryException | \mysqli_sql_exception $e) {
+                // STRICT|ERROR reporting throws mysqli's own exception (isMysqlError() reads both).
+                if (
+                    $try >= self::DEADLOCK_TRIES || $this->conn->inTransaction()
+                    || !Connection::isMysqlError($e, 1213, 'Deadlock found')
+                ) {
+                    throw $e;
+                }
+            }
+        }
     }
 
     /**
