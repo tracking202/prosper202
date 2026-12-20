@@ -28,10 +28,19 @@ use Api\V3\RequestContext;
  */
 final class IdempotentCreate
 {
+    /**
+     * @param ServerStateStore|(\Closure(): ServerStateStore) $stateStore a closure is called only when a
+     *        request sends an Idempotency-Key: building the store reads the install's id
+     */
     public function __construct(
-        private readonly ServerStateStore $stateStore,
+        private readonly ServerStateStore|\Closure $stateStore,
         private readonly int $actorUserId,
     ) {
+    }
+
+    private function store(): ServerStateStore
+    {
+        return $this->stateStore instanceof \Closure ? ($this->stateStore)() : $this->stateStore;
     }
 
     /**
@@ -50,7 +59,7 @@ final class IdempotentCreate
         // Claim the key atomically: a plain read-then-write left a
         // window where two concurrent retries both missed the record and
         // both created a row.
-        $reservation = $this->stateStore->reserveIdempotent($scope, $key, $fingerprint);
+        $reservation = $this->store()->reserveIdempotent($scope, $key, $fingerprint);
         if ($reservation['state'] === 'mismatch') {
             throw (new ValidationException(
                 'This Idempotency-Key was already used for a different request. Resend the original '
@@ -88,16 +97,16 @@ final class IdempotentCreate
             // the claim would invite a retry that creates a second row,
             // so the key is marked spent — from the very next retry, not
             // once the claim ages out.
-            $this->stateStore->markIdempotentIndeterminate($scope, $key);
+            $this->store()->markIdempotentIndeterminate($scope, $key);
             throw $e;
         } catch (\Throwable $e) {
             // Nothing was written, so free the key: the caller can
             // correct and retry rather than being told a request is in
             // flight.
-            $this->stateStore->releaseIdempotent($scope, $key);
+            $this->store()->releaseIdempotent($scope, $key);
             throw $e;
         }
-        $this->stateStore->putIdempotent($scope, $key, $response, $fingerprint);
+        $this->store()->putIdempotent($scope, $key, $response, $fingerprint);
         return $response;
     }
 }
