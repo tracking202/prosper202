@@ -32,20 +32,20 @@ final class JVZooIpnIntegrationTest extends TestCase
 {
     use \Tests\Report\ScratchReportDatabase;
 
-    private const ACCOUNT = 990501;
-    private const OTHER = 990502;
-    private const SHARING = 990503;
+    private const ACCOUNT = 991301;
+    private const OTHER = 991302;
+    private const SHARING = 991303;
     /** An account deleted in Account › Users, whose preferences row still holds its key. */
-    private const DELETED = 990505;
-    private const CLICK = 99050101;
-    private const SECOND_CLICK = 99050102;
-    private const OTHER_CLICK = 99050111;
-    private const SHARING_CLICK = 99050121;
-    private const DELETED_CLICK = 99050141;
-    private const CAMPAIGN = 990561;
-    private const OTHER_CAMPAIGN = 990562;
-    private const SHARING_CAMPAIGN = 990563;
-    private const DELETED_CAMPAIGN = 990565;
+    private const DELETED = 991305;
+    private const CLICK = 99130101;
+    private const SECOND_CLICK = 99130102;
+    private const OTHER_CLICK = 99130111;
+    private const SHARING_CLICK = 99130121;
+    private const DELETED_CLICK = 99130141;
+    private const CAMPAIGN = 991361;
+    private const OTHER_CAMPAIGN = 991362;
+    private const SHARING_CAMPAIGN = 991363;
+    private const DELETED_CAMPAIGN = 991365;
 
     private const KEY = 'jvzipn-ACCOUNT-key-1';
     private const OTHER_KEY = 'jvzipn-OTHER-key-77';

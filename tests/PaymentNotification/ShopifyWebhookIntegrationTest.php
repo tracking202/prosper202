@@ -36,12 +36,12 @@ final class ShopifyWebhookIntegrationTest extends TestCase
 {
     use \Tests\Report\ScratchReportDatabase;
 
-    private const ACCOUNT = 990501;
-    private const OTHER = 990502;
-    private const CLICK = 99050101;
-    private const OTHER_CLICK = 99050111;
-    private const CAMPAIGN = 990561;
-    private const OTHER_CAMPAIGN = 990562;
+    private const ACCOUNT = 991101;
+    private const OTHER = 991102;
+    private const CLICK = 99110101;
+    private const OTHER_CLICK = 99110111;
+    private const CAMPAIGN = 991161;
+    private const OTHER_CAMPAIGN = 991162;
 
     private const SECRET = 'demo-store-webhook-secret-0001';
     private const OTHER_SECRET = 'other-store-webhook-secret-002';

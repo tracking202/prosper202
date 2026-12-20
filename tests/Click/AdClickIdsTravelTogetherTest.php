@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace Tests\Click;
 
 use PHPUnit\Framework\TestCase;
+use Prosper202\Click\AdClickIdColumns;
 use Prosper202\Click\ClickRecord;
+use Prosper202\Database\Connection;
 use Tests\Support\SourceScan;
 
 /**
@@ -28,7 +30,8 @@ use Tests\Support\SourceScan;
  * markup (the landing page's script) is read chunk by chunk between its PHP
  * tags. Only string literals and markup are read, so a comment that names
  * the ids satisfies nothing, and a statement that builds the name another
- * way is not seen.
+ * way is not seen. AdClickIdColumns::of(), which builds its SELECT from a
+ * list, is run instead.
  */
 final class AdClickIdsTravelTogetherTest extends TestCase
 {
@@ -176,6 +179,58 @@ final class AdClickIdsTravelTogetherTest extends TestCase
             self::assertMatchesRegularExpression('/^\s*`' . $id . '`\s/m', $google, "202_google has no $id column");
             self::assertArrayHasKey($id, $pixels, "[[$id]] is not a token TrafficSourcePixels fills");
         }
+    }
+
+    /**
+     * AdClickIdColumns::of() builds its SELECT from ADDED and names no gclid, so the scan above
+     * cannot see it: run it, and read the columns it asks for and the keys it answers.
+     */
+    public function testOfReadsEveryAdClickIdButTheGclid(): void
+    {
+        $others = array_values(array_diff(array_keys(ClickRecord::AD_CLICK_IDS), ['gclid']));
+        sort($others);
+        $db = new class () extends \mysqli {
+            /** @var list<string> */
+            public array $prepared = [];
+
+            public function __construct()
+            {
+                // No server.
+            }
+
+            #[\ReturnTypeWillChange]
+            public function prepare(string $query): object
+            {
+                $this->prepared[] = $query;
+
+                // The window before the upgrade, so of() answers each id it reads as none.
+                throw new \mysqli_sql_exception("Unknown column 'gbraid' in 'field list'", 1054);
+            }
+        };
+        $ids = AdClickIdColumns::of(new Connection($db), 1);
+
+        self::assertCount(1, $db->prepared, 'of() reads the ids in one statement');
+        self::assertSame(
+            1,
+            preg_match('/\ASELECT (.+) FROM 202_google WHERE click_id = \?\z/', $db->prepared[0], $select),
+            $db->prepared[0]
+        );
+        $selected = [];
+        foreach (explode(', ', $select[1]) as $column) {
+            self::assertSame(1, preg_match('/\AMAX\((\w+)\) AS (\w+)\z/', $column, $max), $column);
+            self::assertSame($max[1], $max[2], $column);
+            $selected[] = $max[1];
+        }
+        sort($selected);
+        self::assertSame(
+            $others,
+            $selected,
+            'AdClickIdColumns::of() selects every ad click id but the gclid (ClickRecord::AD_CLICK_IDS):'
+            . ' a new one goes in ADDED, with the upgrade window it needs'
+        );
+        $answered = array_keys($ids);
+        sort($answered);
+        self::assertSame($others, $answered, 'AdClickIdColumns::of() answers every ad click id but the gclid');
     }
 
     /** @return iterable<string, array{string, bool}> */
