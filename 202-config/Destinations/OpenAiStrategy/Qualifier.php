@@ -173,28 +173,30 @@ final class Qualifier
         $stmt = $read('SELECT customer_id FROM 202_customers WHERE user_id = ? AND (customer_id = ? OR merged_into_customer_id = ?)');
         $this->conn->bind($stmt, 'iii', [$userId, $terminal, $terminal]);
         $ids = array_values(array_unique([$customerId, $terminal, ...array_map(static fn (array $r): int => (int) $r['customer_id'], $this->conn->fetchAll($stmt))]));
-        $ids = array_slice($ids, 0, 500);
         $type = OpenAiAdsDestination::eventType($settings, (int) $conv['campaign_id']);
         $campaigns = is_array($settings['campaign_ids'] ?? null) ? array_values(array_filter($settings['campaign_ids'], 'is_int')) : [];
         // A previous free order makes another free order a repeat. Only
         // the first paid order gets to disregard its free predecessors.
         $paidOrder = $type === 'order_created' && Amount::toUnits((string) $conv['click_payout']) > 0;
-        $stmt = $read('SELECT DISTINCT cl.campaign_id FROM 202_conversion_logs cl
-            WHERE cl.user_id = ? AND cl.customer_id IN (' . implode(',', array_fill(0, count($ids), '?')) . ')
-              AND cl.deleted = 0 AND cl.payable = 1 AND cl.click_payout ' . ($paidOrder ? '>' : '>=') . ' 0
-              AND cl.superseded_by IS NULL AND cl.superseded_reason IS NULL AND cl.reverses_conv_id IS NULL AND cl.conv_id <> ?
-              AND (cl.conv_time < ? OR (cl.conv_time = ? AND cl.conv_id < ?))
-            LIMIT 1000');
-        $convTime = (int) $conv['conv_time'];
-        $convId = (int) $conv['conv_id'];
-        $this->conn->bind($stmt, 'i' . str_repeat('i', count($ids)) . 'iiii', [$userId, ...$ids, $convId, $convTime, $convTime, $convId]);
-        foreach ($this->conn->fetchAll($stmt) as $earlier) {
-            $campaign = (int) $earlier['campaign_id'];
-            if ($campaigns !== [] && !in_array($campaign, $campaigns, true)) {
-                continue;
-            }
-            if (OpenAiAdsDestination::eventType($settings, $campaign) === $type) {
-                return true;
+        // Bound each query, never the history. A later merged record or
+        // campaign may be the only one in this destination's scope.
+        foreach (array_chunk($ids, 500) as $chunk) {
+            $stmt = $read('SELECT DISTINCT cl.campaign_id FROM 202_conversion_logs cl
+                WHERE cl.user_id = ? AND cl.customer_id IN (' . implode(',', array_fill(0, count($chunk), '?')) . ')
+                  AND cl.deleted = 0 AND cl.payable = 1 AND cl.click_payout ' . ($paidOrder ? '>' : '>=') . ' 0
+                  AND cl.superseded_by IS NULL AND cl.superseded_reason IS NULL AND cl.reverses_conv_id IS NULL AND cl.conv_id <> ?
+                  AND (cl.conv_time < ? OR (cl.conv_time = ? AND cl.conv_id < ?))');
+            $convTime = (int) $conv['conv_time'];
+            $convId = (int) $conv['conv_id'];
+            $this->conn->bind($stmt, 'i' . str_repeat('i', count($chunk)) . 'iiii', [$userId, ...$chunk, $convId, $convTime, $convTime, $convId]);
+            foreach ($this->conn->fetchAll($stmt) as $earlier) {
+                $campaign = (int) $earlier['campaign_id'];
+                if ($campaigns !== [] && !in_array($campaign, $campaigns, true)) {
+                    continue;
+                }
+                if (OpenAiAdsDestination::eventType($settings, $campaign) === $type) {
+                    return true;
+                }
             }
         }
 

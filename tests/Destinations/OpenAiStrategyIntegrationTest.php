@@ -1839,4 +1839,80 @@ final class OpenAiStrategyIntegrationTest extends TestCase
             self::assertFalse($store->get(1, $dest)['settings']['optimize']['enabled'], 'nothing was written');
         }
     }
+
+    public function testReturningCustomerAfterManyUnrelatedCampaigns(): void
+    {
+        $store = $this->store();
+        $queue = $this->queue($store);
+        $strategy = [
+            'enabled' => true, 'hold_days' => 0, 'max_refund_pct' => 50, 'new_customers_only' => true,
+            'min_value' => null, 'min_profit' => null, 'others' => 'custom', 'value' => 'revenue', 'margin_pct' => 40,
+        ];
+        $dest = $queue->forStrategy(1, $this->destination($store, null, ['campaign_ids' => [31]]));
+        $history = [];
+        for ($i = 100; $i <= 1100; ++$i) {
+            $history[] = "(1,9,$i,100,5,1,0,'unrelated-$i')";
+        }
+        $history[] = "(1,9,31,101,5,1,0,'prior-in-scope')";
+        self::fixture('INSERT INTO 202_conversion_logs
+            (user_id,customer_id,campaign_id,conv_time,click_payout,payable,deleted,dedupe_key) VALUES '
+            . implode(',', $history));
+        $id = $this->sale(1101, 'current', '40.00', 9);
+        foreach ([true, false] as $returning) {
+            if (!$returning) {
+                self::fixture("UPDATE 202_conversion_logs SET deleted=1 WHERE dedupe_key='prior-in-scope'");
+            }
+            $decision = $queue->strategyLook($dest, $id, $strategy)['decision'];
+            self::assertSame($returning, in_array('returning_customer', $decision->reasons, true));
+        }
+    }
+
+    public function testReturningCustomerAfterManyMergedRecords(): void
+    {
+        $store = $this->store();
+        $queue = $this->queue($store);
+        $strategy = [
+            'enabled' => true, 'hold_days' => 0, 'max_refund_pct' => 50, 'new_customers_only' => true,
+            'min_value' => null, 'min_profit' => null, 'others' => 'custom', 'value' => 'revenue', 'margin_pct' => 40,
+        ];
+        $dest = $queue->forStrategy(1, $this->destination($store, null));
+        $members = [];
+        for ($i = 100; $i <= 600; ++$i) {
+            $members[] = "($i,1,'merged-$i',1,1,1,1,9)";
+        }
+        self::fixture('INSERT INTO 202_customers
+            (customer_id,user_id,primary_ref,first_seen_time,last_activity_time,created_at,updated_at,merged_into_customer_id)
+            VALUES ' . implode(',', $members));
+        $this->sale(100, 'before-merge', '1.00', 600);
+        $id = $this->sale(101, 'current', '40.00', 9);
+        self::assertContains('returning_customer', $queue->strategyLook($dest, $id, $strategy)['decision']->reasons);
+    }
+
+    public static function targetIncrements(): iterable
+    {
+        yield 'below one cent' => ['USD', 4, null];
+        yield 'one cent profit' => ['USD', 5, null];
+        yield 'exact cents' => ['USD', 50, '0.07'];
+        yield 'fractional cents' => ['USD', 49, '0.06'];
+        yield 'whole units' => ['JPY', 50, null];
+    }
+
+    /** @dataProvider targetIncrements */
+    public function testTargetNeverRoundsUpPastRetainedProfit(string $currency, int $margin, ?string $expected): void
+    {
+        self::fixture("UPDATE 202_users_pref SET user_account_currency='$currency' WHERE user_id=1");
+        $store = $this->store();
+        $dest = $this->destination($store, ['enabled' => true, 'hold_days' => 0, 'value' => 'profit', 'margin_pct' => $margin]);
+        for ($i = 0; $i < 30; ++$i) {
+            $conv = $this->sale(300 + $i, 'CAP-' . $i, '0.20', null);
+            self::fixture("UPDATE 202_conversion_logs SET currency='$currency' WHERE conv_id=$conv");
+        }
+        $read = new StrategyRead(new Connection(self::$db), $store, $this->queue($store));
+        $target = $read->read(1, $dest, ['target'], null, null, 30, time() + 60)['target'][0];
+        self::assertSame(30, $target['events']);
+        self::assertSame($expected, $target['suggested']);
+        if ($expected === null) {
+            self::assertStringContainsString('smallest', (string) $target['reason']);
+        }
+    }
 }
