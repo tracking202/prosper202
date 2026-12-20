@@ -49,7 +49,7 @@ final class OfferExperimentIntegrationTest extends TestCase
         return $data . '.' . $encode(hash_hmac('sha256', 'offer-assignment-v1.' . $data, self::KEY, true));
     }
 
-    private function setupOffer(bool $unrestricted = false): array
+    private function setupOffer(bool $unrestricted = false, bool $shared = false): array
     {
         foreach (['202_customers', '202_customer_aliases', '202_clicks_tracking', '202_subscriptions', '202_revenue_events',
             '202_revenue_line_items', '202_products',
@@ -75,7 +75,14 @@ final class OfferExperimentIntegrationTest extends TestCase
         $this->clock = time() - 30;
         $goals = [];
         foreach (['Team sale', 'New order'] as $name) {
-            $goal = $this->goal(8, ['name' => $name, 'trigger' => ['event' => 'purchase'], 'value' => ['type' => 'from_property']]);
+            $definition = ['name' => $name, 'trigger' => ['event' => 'purchase'], 'value' => ['type' => 'from_property']];
+            if ($shared && $goals === []) {
+                $goal = $this->goals->create(1, \Prosper202\Goals\GoalScope::ACCOUNT, 0,
+                    \Prosper202\Goals\GoalDefinition::parse($definition), $this->clock);
+                $this->goals->attach(1, 8, $goal, null, true, $this->clock);
+            } else {
+                $goal = $this->goal(8, $definition);
+            }
             $goals[] = ['id' => $goal, 'version' => 1, 'role' => 'conversion'];
         }
         $this->goal(9, ['name' => 'Tour', 'trigger' => ['event' => 'tour']]);
@@ -630,7 +637,7 @@ final class OfferExperimentIntegrationTest extends TestCase
 
     public function testPaidOrderLeaderRequiresOneCurrencyAcrossAllMatureGroups(): void
     {
-        [$tests, $first, $plan] = $this->setupOffer();
+        [$tests, $first, $plan] = $this->setupOffer(shared: true);
         $plan['primary'] = 'paid_orders';
         $key = ['approval' => $tests->preview(['plan' => $plan])['data']['approval']];
         $tests->publish($key + ['plan' => $plan]);
@@ -657,13 +664,27 @@ final class OfferExperimentIntegrationTest extends TestCase
         self::fixture('UPDATE 202_offer_decisions SET shown_at=shown_at-91*86400');
         self::fixture('UPDATE 202_goal_outcomes SET reached_at=reached_at-91*86400');
         self::fixture('UPDATE 202_revenue_events SET occurred_at=occurred_at-91*86400');
+        $goal = $plan['goals'][0]['id'];
+        $shown = (int) self::$db->query('SELECT MIN(shown_at) FROM 202_offer_decisions')->fetch_row()[0];
+        self::fixture("UPDATE 202_campaign_goals SET created_at=$shown WHERE goal_id=$goal AND campaign_id=8");
         $report = $tests->report($key)['data'];
         self::assertFalse($report['preliminary']);
         self::assertSame('sharing', $report['descriptive_leader']);
-        // A change after attribution leaves history intact. A change during
-        // follow-up can suppress even the evidence of a missed conversion.
-        $goal = $plan['goals'][0]['id'];
-        $shown = (int) self::$db->query('SELECT MIN(shown_at) FROM 202_offer_decisions')->fetch_row()[0];
+
+        $this->goals->detach(1, 8, $goal);
+        $lost = $tests->report($key)['data'];
+        self::assertTrue($lost['preliminary']);
+        self::assertNull($lost['descriptive_leader']);
+        $this->goals->attach(1, 8, $goal, null, true, $shown + 100);
+        self::assertNull($tests->report($key)['data']['descriptive_leader']);
+        $this->goals->setEveryCampaign(1, $goal, $shown + 50, time());
+        self::assertNull($tests->report($key)['data']['descriptive_leader']);
+        $this->goals->setEveryCampaign(1, $goal, $shown, time());
+        self::assertSame('sharing', $tests->report($key)['data']['descriptive_leader']);
+        $this->goals->detach(1, 8, $goal);
+        self::assertSame('sharing', $tests->report($key)['data']['descriptive_leader']);
+
+        // Only a rule change during attribution can hide a missed conversion.
         $this->goals->addVersion(1, $goal, \Prosper202\Goals\GoalDefinition::parse([
             'name' => 'Edited', 'trigger' => ['event' => 'different_purchase'], 'value' => ['type' => 'from_property'],
         ], $goal), time());

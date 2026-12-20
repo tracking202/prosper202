@@ -170,8 +170,13 @@ final class OfferExperimentReport
             'observation_net' => Amount::fromUnits($observed), 'refunds' => array_values($refunds)];
     }
 
-    /** First time any pinned conversion rule stopped covering new purchases. */
-    private function conversionCoverageEnd(array $plan): ?int
+    /**
+     * Intersect the campaign membership and version windows of every pinned conversion goal.
+     * A removed attachment leaves no history to justify an earlier start.
+     *
+     * @return array{int, ?int} inclusive start and exclusive end
+     */
+    private function conversionCoverage(array $plan): array
     {
         $versions = [];
         foreach ($plan['goals'] as $mapping) {
@@ -180,9 +185,17 @@ final class OfferExperimentReport
             }
         }
         if ($versions === []) {
-            return null;
+            return [0, null];
         }
         $ids = array_keys($versions);
+        $set = (new MysqlGoalRepository($this->conn))->campaignSet($this->user, (int) $plan['campaign']);
+        $start = 0;
+        foreach ($ids as $id) {
+            if (!isset($set[$id])) {
+                return [0, 0];
+            }
+            $start = max($start, $set[$id][0]);
+        }
         $marks = implode(',', array_fill(0, count($ids), '?'));
         $rows = $this->rows("SELECT g.goal_id, g.archived_at, v.version, v.effective_at
             FROM 202_goals g JOIN 202_goal_versions v ON v.goal_id = g.goal_id
@@ -202,17 +215,17 @@ final class OfferExperimentReport
             }
         }
 
-        return $missing === [] ? $end : 0;
+        return [$start, $missing === [] ? $end : 0];
     }
 
-    private function trace(array $plan, array $d, ?int $coverageEnd): array
+    private function trace(array $plan, array $d, int $coverageStart, ?int $coverageEnd): array
     {
         $roles = self::roles($plan);
         $shown = (int) $d['shown_at'];
         $until = $shown + $plan['observation_days'] * 86400;
         $deadline = min(time(), $shown + $plan['attribution_hours'] * 3600);
         $outcomes = $transactions = $orders = $unmatched = [];
-        $incomplete = $coverageEnd !== null && $coverageEnd <= $deadline;
+        $incomplete = $shown < $coverageStart || ($coverageEnd !== null && $coverageEnd <= $deadline);
         $conversionGoals = [];
         foreach ($plan['goals'] as $mapping) {
             if ($mapping['role'] === 'conversion') {
@@ -293,9 +306,9 @@ final class OfferExperimentReport
                 'assigned' => 0, 'failed_render' => 0, 'mature' => 0, 'paid_orders' => 0, 'buyers' => 0,
                 'unattributed' => 0, 'net_revenue' => [], 'observed_net_revenue' => [], 'role_visitors' => []];
         }
-        $coverageEnd = $this->conversionCoverageEnd($plan);
+        [$coverageStart, $coverageEnd] = $this->conversionCoverage($plan);
         foreach ($rows as $row) {
-            $trace = $this->trace($plan, $row, $coverageEnd);
+            $trace = $this->trace($plan, $row, $coverageStart, $coverageEnd);
             $traces[] = $trace;
             $group = &$groups[$row['variant']];
             ++$group['assigned'];

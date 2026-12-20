@@ -467,7 +467,7 @@ final class MysqlGoalRepository
      *
      * @return array<int, array{0: int, 1: int|null}>
      */
-    private function campaignSet(int $userId, int $campaignId, bool $optedInOnly = false, bool $forUpdate = false): array
+    public function campaignSet(int $userId, int $campaignId, bool $optedInOnly = false, bool $forUpdate = false): array
     {
         $stmt = $this->conn->prepareWrite(
             "SELECT g.goal_id, g.scope, g.scope_id, g.archived_at, g.every_campaign_since, cg.created_at AS attached_at, cg.payable AS row_payable
