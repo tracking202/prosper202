@@ -41,19 +41,23 @@ final class Ranges
         $sums = [];
         $counts = [];
         foreach ($groups as $i => $g) {
-            $sums[$i] = array_sum($g);
+            $sums[$i] = self::sum($g);
             $counts[$i] = count($g);
         }
         $events = array_sum($counts);
-        $mean = array_sum($sums) / $events;
+        $mean = self::sum($sums) / $events;
         $rng = new Rng($seed);
         $draws = [];
         for ($d = 0; $d < self::DRAWS; $d++) {
-            $s = 0.0;
+            $s = $carry = 0.0;
             $c = 0;
             for ($k = 0; $k < $n; $k++) {
                 $pick = min($n - 1, (int) floor($rng->uniform() * $n));
-                $s += $sums[$pick];
+                // Compensate each draw before flooring a target in minor units.
+                $term = $sums[$pick] - $carry;
+                $next = $s + $term;
+                $carry = ($next - $s) - $term;
+                $s = $next;
                 $c += $counts[$pick];
             }
             $draws[] = $s / $c;
@@ -67,6 +71,19 @@ final class Ranges
             'events' => $events,
             'groups' => $n,
         ];
+    }
+
+    /** @param list<float> $values */
+    private static function sum(array $values): float
+    {
+        $sum = $carry = 0.0;
+        foreach ($values as $value) {
+            $term = $value - $carry;
+            $next = $sum + $term;
+            $carry = ($next - $sum) - $term;
+            $sum = $next;
+        }
+        return $sum;
     }
 
     /**
