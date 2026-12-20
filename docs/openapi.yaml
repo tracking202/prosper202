@@ -14536,6 +14536,44 @@ paths:
         "422":
           $ref: "#/components/responses/ValidationError"
 
+  /goals/plan/preview:
+    post:
+      tags: [Goals]
+      summary: Compare named website goals and evaluate isolated test visits
+      operationId: previewTrackingPlan
+      description: Requires goals:read, Setup and campaign data. No events or goals are stored.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [plan]
+              properties:
+                plan: {$ref: '#/components/schemas/TrackingPlan'}
+      responses:
+        '200': {description: 'Diff by name, test visits, integration examples and approval digest'}
+        '422': {description: Invalid plan}
+  /goals/plan/apply:
+    post:
+      tags: [Goals]
+      summary: Apply a reviewed tracking plan in one transaction
+      operationId: applyTrackingPlan
+      description: Requires goals:read and goals:write, Setup and campaign data. Repeating the same state creates no new versions.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [plan, approval]
+              properties:
+                plan: {$ref: '#/components/schemas/TrackingPlan'}
+                approval: {type: string, pattern: '^[a-f0-9]{64}$'}
+      responses:
+        '200': {description: Applied goals with real IDs and test traces}
+        '409': {description: Changed goals or failing test visits}
+        '422': {description: Invalid plan}
   /goals/validate:
     post:
       tags: [Goals]
@@ -31860,6 +31898,37 @@ components:
         pagination:
           $ref: "#/components/schemas/Pagination"
 
+    TrackingPlan:
+      type: object
+      required: [version, campaign_id, steps]
+      properties:
+        version: {type: integer, enum: [1]}
+        campaign_id: {type: integer, minimum: 1}
+        steps:
+          type: array
+          minItems: 1
+          maxItems: 50
+          items:
+            type: object
+            required: [name, trigger]
+            description: A web GoalDefinition with named prerequisites, optional sample event properties and a conversion flag for authenticated server events.
+            properties:
+              name: {type: string}
+              trigger: {type: object}
+              after: {type: array, items: {type: string}}
+              conversion: {type: boolean}
+              sample: {type: object}
+              sample_revenue: {type: number, minimum: -999999.99999, maximum: 999999.99999, description: Top-level revenue for the event example.}
+        journeys:
+          type: array
+          maxItems: 12
+          items:
+            type: object
+            required: [visit_id, events]
+            properties:
+              visit_id: {type: string}
+              events: {type: array, maxItems: 100, items: {type: object}}
+              expect: {type: integer}
     GoalDefinition:
       type: object
       description: |
@@ -31871,7 +31940,7 @@ components:
         name: {type: string, maxLength: 100}
         trigger:
           type: object
-          description: '`{"event": "<name>", "where": [predicates]}` or `{"install": true}`'
+          description: '`{"event": "<name>", "where": [predicates], "server_only": true}` (server_only is optional and requires authenticated API events on a campaign) or `{"install": true}`'
         threshold:
           type: object
           description: '`{"count": N}` or `{"sum": {"prop": "<prop>", "gte": <amount>}}`. A summed value outside ±999999.99999 does not count.'
