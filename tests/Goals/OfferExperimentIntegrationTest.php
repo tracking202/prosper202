@@ -106,6 +106,26 @@ final class OfferExperimentIntegrationTest extends TestCase
         return [$tests, $id, $plan, $api, $policy];
     }
 
+    public static function smallPurchases(): array
+    {
+        return [[0.00001, '0.00001'], [0.00009, '0.00009'], [0.0001, '0.00010'], [40, '40.00000']];
+    }
+
+    /** @dataProvider smallPurchases */
+    public function testPurchaseRevenueFromStoredEventNumbers(float $revenue, string $expected): void
+    {
+        [$tests, $id, $plan] = $this->setupOffer();
+        $key = ['approval' => $tests->preview(['plan' => $plan, 'customer_id' => $id])['data']['approval']];
+        $tests->publish($key + ['plan' => $plan]);
+        $tests->shown($key + ['customer_id' => $id, 'receipt' => self::signed(101, 'a1'), 'consent' => true, 'rendered' => true]);
+        (new EventsController(self::$db, 1))->create(['click_id' => 101, 'events' => [[
+            'event_id' => 'paid', 'name' => 'purchase', 'transaction_id' => 'paid-1', 'revenue' => $revenue,
+        ]]]);
+        $orders = $tests->report($key)['data']['traces'][0]['orders'];
+        self::assertCount(1, $orders);
+        self::assertSame($expected, $orders[0]['net']);
+    }
+
     public function testOfferExperimentDeliveryPurchaseRefundAndPause(): void
     {
         [$tests, $id, $plan, $api] = $this->setupOffer();

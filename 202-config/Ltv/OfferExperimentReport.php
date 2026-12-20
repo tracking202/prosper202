@@ -7,6 +7,7 @@ namespace Prosper202\Ltv;
 use Prosper202\Conversion\Ledger\Amount;
 use Prosper202\Conversion\Ledger\ConversionSource;
 use Prosper202\Database\Connection;
+use Prosper202\Goals\GoalDefinition;
 use Prosper202\Goals\GoalEvent;
 use Prosper202\Goals\MysqlGoalRepository;
 use Prosper202\Identity\ConsentRefusal;
@@ -187,8 +188,16 @@ final class OfferExperimentReport
             $props = json_decode($e['properties'], true);
             if (($props[GoalEvent::API_MARKER] ?? false) === true && $e['revenue_trusted']
                 && in_array(strtolower($e['name']), ['purchase', 'order_paid'], true)
-                && $e['revenue'] !== null && Amount::toUnits($e['revenue']) > 0 && $e['conversion_id']) {
-                $transactions[$tx][(int) $e['conversion_id']] = Amount::toUnits($e['revenue']);
+                && $e['conversion_id'] && $e['revenue'] !== null) {
+                // GoalEngine stores JSON numbers, including small amounts in exponent notation.
+                $revenue = json_decode((string) $e['revenue'], true);
+                if (!GoalDefinition::isNumber($revenue) || abs((float) $revenue) > GoalEvent::MAX_REVENUE) {
+                    throw new \UnexpectedValueException('Unreadable purchase revenue for outcome ' . $e['outcome_id']);
+                }
+                $units = Amount::toUnits($revenue);
+                if ($units > 0) {
+                    $transactions[$tx][(int) $e['conversion_id']] = $units;
+                }
             }
         }
         foreach ($transactions as $tx => $evidence) {
