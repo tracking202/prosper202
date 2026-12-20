@@ -206,17 +206,28 @@ func namesItsAct(path string, named map[string]bool) bool {
 // verb that says so, the destructive acts it names, and for a part that
 // points back ("then apply it") the command group the part before it found.
 type searchAsk struct {
-	intent searchIntent
-	verb   string
-	acts   map[string]bool
-	group  string
-	single bool
-	words  map[string]bool
+	requestsCheck bool
+	intent        searchIntent
+	verb          string
+	acts          map[string]bool
+	group         string
+	single        bool
+	words         map[string]bool
 }
 
 func askOf(query string, inherit searchIntent) searchAsk {
 	intent, verb := requestIntent(query, inherit)
-	return searchAsk{intent: intent, verb: verb, words: termSetOf(searchTokens(query)), acts: actsNamedIn(query), single: !stepSeparator.MatchString(query)}
+	// A question may be followed by a separate instruction. Distinguish
+	// "check it" from "the last check" by the sentence's opening verb.
+	requestsCheck := false
+	for _, sentence := range sentenceEnd.Split(query, -1) {
+		_, op := openingVerb(searchTokens(sentence))
+		if op == "check" || op == "verify" || op == "validate" {
+			requestsCheck = true
+			break
+		}
+	}
+	return searchAsk{requestsCheck: requestsCheck, intent: intent, verb: verb, words: termSetOf(searchTokens(query)), acts: actsNamedIn(query), single: !stepSeparator.MatchString(query)}
 }
 
 // readsFor reports whether a command line belongs with the reads of a
@@ -234,7 +245,20 @@ func (a searchAsk) readsFor(path, line string) bool {
 		// A lookup can initialize missing data. Rank it as an answer to
 		// a lookup request while still advertising its possible write.
 		if initializesOnLookup(path) {
+			// A request for prior results never authorizes a fresh setup
+			// operation, even if its label occurs verbatim in the question.
+			if a.words["history"] || a.words["result"] || a.words["log"] {
+				return false
+			}
 			switch path {
+			case "p202 landing-page check":
+				return a.requestsCheck && (a.words["page"] || a.words["lp"])
+			case "p202 landing-page code":
+				return (a.words["page"] || a.words["lp"]) && (a.words["code"] || a.words["script"])
+			case "p202 landing-page get", "p202 landing-page list":
+				return (a.words["page"] || a.words["lp"]) && !a.words["check"] && !a.words["code"]
+			case "p202 campaign get", "p202 campaign list":
+				return a.words["campaign"] && !a.words["check"] && !a.words["url"] && !a.words["link"]
 			case "p202 conversion postback-auth get":
 				return a.words["auth"] || a.words["token"]
 			case "p202 conversion postback-url":
@@ -242,7 +266,7 @@ func (a searchAsk) readsFor(path, line string) bool {
 			case "p202 conversion pixel":
 				return a.words["pixel"] || a.words["tag"]
 			default:
-				return true
+				return false
 			}
 		}
 		words := strings.Fields(path)

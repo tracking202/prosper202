@@ -831,3 +831,39 @@ func TestSearchMCPSelectionBeforeAction(t *testing.T) {
 		}
 	}
 }
+
+func TestSearchPageCheckIntent(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	for _, query := range []string{"show landing page check history", "show landing page check results", "show campaign check history"} {
+		for _, limit := range []string{"1", "10"} {
+			a := searchJSON(t, query, "--limit", limit)
+			if a.Intent != intentRead || len(a.Results) == 0 {
+				t.Fatalf("no read suggestions for %s", query)
+			}
+			write := false
+			for _, r := range a.Results {
+				if r.Effect == effectRead && write {
+					t.Errorf("%s: %s ranked after a write", query, r.Command)
+					break
+				}
+				if r.Effect != effectRead {
+					write = true
+				}
+			}
+			if a.Results[0].Effect != effectRead && a.GoodMatch {
+				t.Errorf("%s: confident write %s", query, a.Results[0].Command)
+			}
+		}
+	}
+	for query, want := range map[string]string{
+		"Is my landing page working? Check it.": "p202 landing-page check",
+		"check my page":                         "p202 landing-page check",
+		"show landing page code":                "p202 landing-page code",
+		"list landing pages":                    "p202 landing-page list",
+	} {
+		a := searchJSON(t, query)
+		if len(a.Results) == 0 || a.Results[0].Command != want || a.Results[0].Effect != effectWrite {
+			t.Errorf("%s: expected %s, got %+v", query, want, a.Results)
+		}
+	}
+}
