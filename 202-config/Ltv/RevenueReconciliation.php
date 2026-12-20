@@ -130,17 +130,11 @@ final class RevenueReconciliation
             return ['status' => 'hold', 'reason' => 'ambiguous contact without a stable identity'];
         }
         $row = $this->rows(
-            "SELECT c.email, c.mrr, (SELECT MIN(r.occurred_at) FROM 202_revenue_events r
-                WHERE r.user_id = c.user_id AND r.customer_id = c.customer_id AND r.amount > 0
-                  AND r.event_type IN ('purchase','renewal','one_time')
-                  AND NOT EXISTS (
-                      SELECT 1 FROM 202_revenue_events v
-                      WHERE v.user_id = r.user_id AND v.idempotency_key = CASE
-                          WHEN r.conv_id IS NOT NULL THEN CONCAT('void:conv:', r.conv_id)
-                          WHEN r.idempotency_key LIKE 'reinstate:conv:%'
-                              THEN CONCAT('void:', SUBSTRING(r.idempotency_key, 11))
-                      END
-                  )) AS paid,
+            "SELECT c.email, c.mrr, (SELECT MIN(CASE
+                    WHEN " . RevenueEventSql::PAYMENT . " AND " . RevenueEventSql::NOT_VOIDED . "
+                    THEN re.occurred_at END)
+                FROM 202_revenue_events re
+                WHERE re.user_id = c.user_id AND re.customer_id = c.customer_id) AS paid,
                 (SELECT MIN(k.click_time) FROM 202_clicks k WHERE k.user_id = c.user_id
                   AND (k.click_id = c.first_click_id OR k.click_id IN (SELECT kt.click_id FROM 202_clicks_tracking kt WHERE kt.customer_id = c.customer_id))) AS visit
              FROM 202_customers c WHERE c.user_id = ? AND c.customer_id = ? AND c.merged_into_customer_id IS NULL",
@@ -195,18 +189,23 @@ final class RevenueReconciliation
         ), 'currency' => $event['currency'], 'occurred_at' => $time, 'refund_of' => $parent];
     }
 
+    // A canceled reversal cannot claim a payment reference or reduce a
+    // refund balance. Keep the original sale for receipt and liveness checks.
+    private const string CURRENT_EVENT = "(re.source <> 'conversion' OR re.event_type <> 'adjustment'
+        OR " . RevenueEventSql::NOT_VOIDED . ")";
+
     private function occurrences(string $tx, bool $lock): array
     {
         // Two lookups, each on its own index: an OR scans and locks every event of the account (#36).
         $columns = 'SELECT event_id, customer_id, event_type, amount, currency, occurred_at, transaction_id, external_ref,
                     conv_id, subscription_id, source
-             FROM 202_revenue_events WHERE user_id = ? AND ';
+             FROM 202_revenue_events re WHERE user_id = ? AND ';
         $suffix = ' LIMIT 2' . ($lock ? ' FOR UPDATE' : '');
         $found = [];
         foreach ([
             // The original purchase remains the payment across internal goal revivals.
             $this->rows($columns . "transaction_id = ? AND transaction_id = BINARY ?
-                AND (source <> 'conversion' OR COALESCE(idempotency_key, '') NOT LIKE 'reinstate:conv:%')" . $suffix, 'ss', [$tx, $tx]),
+                AND (source <> 'conversion' OR COALESCE(idempotency_key, '') NOT LIKE 'reinstate:conv:%') AND " . self::CURRENT_EVENT . $suffix, 'ss', [$tx, $tx]),
             $this->rows($columns . 'idempotency_key = ?' . $suffix, 's', [$tx]),
         ] as $rows) {
             foreach ($rows as $row) {
@@ -274,10 +273,11 @@ final class RevenueReconciliation
         }
         // An older integration may have sent the payment without a transaction
         // reference. Similar money and time warrant review, never a second sale.
-        if ($this->rows("SELECT event_id FROM 202_revenue_events WHERE user_id = ? AND customer_id = ?
+        if ($this->rows("SELECT event_id FROM 202_revenue_events re WHERE user_id = ? AND customer_id = ?
                 AND occurred_at = ? AND amount = ? AND currency = ?
                 AND (transaction_id IS NULL OR transaction_id = '')
-                AND (source <> 'conversion' OR COALESCE(idempotency_key, '') NOT LIKE 'void:conv:%') LIMIT 1" . ($lock ? ' FOR UPDATE' : ''),
+                AND (source <> 'conversion' OR COALESCE(idempotency_key, '') NOT LIKE 'void:conv:%')
+                AND " . self::CURRENT_EVENT . " LIMIT 1" . ($lock ? ' FOR UPDATE' : ''),
             'iiss', [$event['customer_id'], $event['occurred_at'], $event['amount'], $event['currency']])) {
             return ['status' => 'hold', 'reason' => 'possible prior event without a transaction ID'];
         }
@@ -302,7 +302,8 @@ final class RevenueReconciliation
         }
         $remaining = Amount::toUnits($sale['amount']);
         foreach ($this->rows(
-            "SELECT amount, currency, external_ref FROM 202_revenue_events WHERE user_id = ? AND customer_id = ?
+            "SELECT amount, currency, external_ref FROM 202_revenue_events re WHERE user_id = ? AND customer_id = ?
+              AND " . self::CURRENT_EVENT . "
               AND event_type IN ('refund','chargeback','adjustment') AND amount < 0
               AND subscription_id IS NULL AND source <> 'subscription'
               AND (external_ref = BINARY ? OR external_ref IS NULL OR external_ref = '')" . ($lock ? ' FOR UPDATE' : ''),

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Prosper202\Ltv\Cohort;
 
 use Prosper202\Database\Connection;
+use Prosper202\Ltv\RevenueEventSql;
 use Prosper202\Report\LocalTime;
 
 /**
@@ -715,7 +716,16 @@ final class CohortMeasures
                          WHEN pr.idempotency_key LIKE 'reinstate:conv:%'
                              THEN CONCAT('void:', SUBSTRING(pr.idempotency_key, 11))
                      END
-                     WHERE pr.user_id = ? AND pr.amount > 0 AND pr.event_type IN ('purchase', 'renewal', 'one_time')
+                     WHERE pr.user_id = ? AND pr.event_type IN ('purchase', 'renewal', 'one_time')
+                       AND (pr.amount > 0 OR (pr.amount = 0 AND pr.event_type = 'purchase'
+                           AND pr.source = 'conversion' AND pr.idempotency_key LIKE 'reinstate:conv:%'
+                           AND EXISTS (
+                               SELECT 1 FROM 202_revenue_events original
+                               WHERE original.user_id = pr.user_id AND original.customer_id = pr.customer_id
+                                 AND original.currency = pr.currency
+                                 AND original.event_type = 'purchase' AND original.amount > 0
+                                 AND original.conv_id = SUBSTRING_INDEX(SUBSTRING(pr.idempotency_key, 16), ':', 1)
+                           )))
                        AND pr.occurred_at < ? AND c.merged_into_customer_id IS NULL AND vd.idempotency_key IS NULL
                        AND NOT EXISTS (SELECT 1 FROM 202_subscriptions sb
                            WHERE sb.user_id = pr.user_id AND sb.customer_id = pr.customer_id
@@ -751,7 +761,7 @@ final class CohortMeasures
      */
     private function paying(?bool $kept = true): string
     {
-        $pay = "re.amount > 0 AND re.event_type IN ('purchase', 'renewal', 'one_time')";
+        $pay = RevenueEventSql::PAYMENT;
         $which = $kept === null ? '' : ' AND p.kept = ' . ($kept ? '1' : '0');
 
         return "SELECT c.customer_id, c.user_id, c.first_click_id, p.first_paid, p.kept, s.covered_until,

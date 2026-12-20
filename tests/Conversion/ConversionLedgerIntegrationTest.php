@@ -753,6 +753,90 @@ final class ConversionLedgerIntegrationTest extends TestCase
         yield 'full refund' => [30];
     }
 
+    public static function revivedPayments(): iterable
+    {
+        yield from self::goalRefunds();
+        yield 'free conversion' => [0];
+    }
+
+    /** @dataProvider revivedPayments */
+    public function testRevivedPaymentHistorySurvivesARefund(int $amount): void
+    {
+        $this->campaign(7);
+        $this->click(100, 7);
+        $goal = $this->repo->record(1, [
+            'click_id' => 100, 'source' => 'goal', 'payout' => $amount ? '30' : '0', 'transaction_id' => 'single',
+            'customer_ref' => 'single-buyer', 'customer_ref_type' => 'custom',
+        ], \Prosper202\Conversion\Ledger\MatchMethod::CLICK_ID);
+        $id = (int) $goal['convId'];
+        $conn = new Connection(self::$db);
+        $api = new \Api\V3\Controllers\LtvController(self::$db, 1);
+        $measures = new \Prosper202\Ltv\Cohort\CohortMeasures($conn);
+        $customer = ['customer_id' => $goal['customerId']];
+        $profile = ['export' => ['version' => 1, 'profiles' => [$customer + ['events' => []]]]];
+        if ($amount > 0) {
+            $api->recordRevenue($customer + [
+                'transaction_id' => 'single-refund', 'external_ref' => 'single', 'event_type' => 'refund',
+                'amount' => $amount, 'currency' => 'USD', 'occurred_at' => time(),
+            ]);
+        }
+        $check = function (bool $live) use ($amount, $measures, $api, $profile): void {
+            $now = time();
+            $group = $measures->makeup(1, 0, $now + 1, $now);
+            self::assertSame((int) ($live && $amount === 30), $group['refunded']);
+            self::assertSame((int) ($live && $amount > 0 && $amount < 30), $group['customers']);
+            $preview = $api->previewReconciliation($profile)['data'];
+            self::assertSame($live && $amount > 0, $preview['profiles'][0]['first_payment_at'] !== null);
+            $this->assertLtv('single-buyer', number_format($live && $amount > 0 ? 30 - $amount : 0, 2));
+        };
+        $check(true);
+        for ($cycle = 0; $cycle < 2; $cycle++) {
+            $conn->transaction(function () use ($conn, $id) {
+                (new MysqlConversionLedger($conn))->lockClick(100);
+                return $this->repo->retireGoalRowInTransaction($id, 1, SupersededReason::REEVALUATION);
+            });
+            $check(false);
+            $conn->transaction(function () use ($conn, $id, $goal) {
+                (new MysqlConversionLedger($conn))->lockClick(100);
+                return $this->repo->reviveGoalRowInTransaction($id, 1, 100, (string) $goal['dedupeKey']);
+            });
+            $check(true);
+        }
+    }
+
+    public function testDeletedReversalDoesNotBlockAnUnrelatedApprovedRefund(): void
+    {
+        $this->campaign(7, 'accumulate');
+        $this->click(100, 7);
+        $ref = ['customer_ref' => 'two-sales', 'customer_ref_type' => 'custom'];
+        $sale = $this->record(100, $ref + ['payout' => '40', 'transaction_id' => 'sale-A']);
+        $paid = (int) self::$db->query('SELECT occurred_at FROM 202_revenue_events WHERE conv_id='
+            . (int) $sale['convId'])->fetch_row()[0];
+        $api = new \Api\V3\Controllers\LtvController(self::$db, 1);
+        $customer = ['customer_id' => $sale['customerId']];
+        $payment = ['event_type' => 'purchase', 'currency' => 'USD', 'occurred_at' => $paid];
+        $api->recordRevenue($customer + $payment + ['transaction_id' => 'sale-B', 'amount' => 60]);
+        $body = ['export' => ['version' => 1, 'profiles' => [$customer + ['events' => [
+            $payment + ['transaction_id' => 'sale-A', 'amount' => 40],
+            $payment + ['transaction_id' => 'sale-C', 'amount' => 5],
+            ['transaction_id' => 'refund-B', 'event_type' => 'refund', 'refund_of' => 'sale-B',
+                'amount' => 8, 'currency' => 'USD', 'occurred_at' => $paid],
+        ]]]]];
+        $preview = static fn () => $api->previewReconciliation($body)['data'];
+        $before = $preview();
+        self::assertSame(['matched', 'missing_payment', 'missing_refund'], array_column($before['rows'], 'status'));
+        $batch = ['batch_id' => $before['batch_id']];
+        $partial = $api->applyReconciliation($batch + $body + ['limit' => 1])['data'];
+        self::assertSame(1, $partial['outstanding']);
+        $reversal = $this->record(100, $ref + ['transaction_id' => 'sale-A', 'reversal' => true]);
+        self::assertSame('hold', $preview()['rows'][2]['status']);
+        $this->repo->softDelete((int) $reversal['convId'], 1);
+        self::assertSame(['matched', 'matched', 'missing_refund'], array_column($preview()['rows'], 'status'));
+        $receipt = $api->applyReconciliation($batch)['data'];
+        self::assertSame(['matched', 'recorded', 'recorded'], array_column($receipt['rows'], 'status'));
+        $this->assertLtv('two-sales', '97.00');
+    }
+
     /** @dataProvider goalRefunds */
     public function testRefundAfterGoalRevivalVoidsOnlyTheRemainingPurchase(int $amount): void
     {
