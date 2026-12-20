@@ -403,6 +403,14 @@ final class RotatorRuleWritesAreCheckedTest extends TestCase
                 . " return ['rules' => \$rules, 'checked' => \$planned]; }"),
             sprintf($conditional, 'planKeep'),
         ];
+        foreach (['array_values($rules)', '[...$rules]', '$planned'] as $value) {
+            yield 'rules member ' . $value => [
+                $through('planRows', 'private function planRows(array $rules): array { $planned = [];'
+                    . ' foreach ($rules as $r) { $planned[] = $this->planRule(1, $r, null, 1); }'
+                    . ' return ["rules" => ' . $value . ', "checked" => $planned]; }'),
+                $value === '$planned' ? '' : sprintf($conditional, 'planRows'),
+            ];
+        }
         yield 'a method whose collection a function adds to' => [
             $through('planPush', 'private function planPush(array $rules): array { $planned = [];'
                 . ' foreach ($rules as $r) { $planned[] = $this->planRule(1, $r, null, 1); }'
@@ -818,7 +826,7 @@ final class RotatorRuleWritesAreCheckedTest extends TestCase
     /**
      * Whether the expression from $from to $to (exclusive) is a plan: a call
      * of a producer, or (with $orHolder) a variable that holds only plans or
-     * an array literal one of whose values is one.
+     * a rule set whose rules entry holds the planned collection.
      *
      * @param list<mixed> $tokens
      * @param array{open: int, close: int, public: bool} $m
@@ -848,12 +856,24 @@ final class RotatorRuleWritesAreCheckedTest extends TestCase
         $params = self::params($tokens, $m['open']);
         $holder = false;
         foreach (self::elements($tokens, $from + 1, $to - 1) as [$a, $b]) {
-            $value = is_array($tokens[$a + 1] ?? null) && $tokens[$a + 1][0] === T_DOUBLE_ARROW ? $a + 2 : $a;
+            // The writer consumes the rules member. Another member
+            // carrying the validated collection does not validate rules.
+            if (!is_array($tokens[$a]) || $tokens[$a][0] !== T_CONSTANT_ENCAPSED_STRING
+                || !is_array($tokens[$a + 1] ?? null) || $tokens[$a + 1][0] !== T_DOUBLE_ARROW) {
+                return false;
+            }
+            $key = substr($tokens[$a][1], 1, -1);
+            $value = $a + 2;
             if (isset($params[self::valueRoot($tokens, $value, $b) ?? ''])) {
                 // What the method was given, unchecked, beside the plan.
                 return false;
             }
-            $holder = $holder || $holds($value, $b);
+            if ($key === 'rules') {
+                if ($holder || !$holds($value, $b)) {
+                    return false;
+                }
+                $holder = true;
+            }
         }
 
         return $holder;
