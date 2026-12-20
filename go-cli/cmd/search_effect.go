@@ -338,7 +338,13 @@ var backPointers = stemSet("it its them their they one that those these")
 // pointsBack reports whether a part names what the part before it did by a
 // pronoun ("then apply it", "make a key for them").
 func pointsBack(part string) bool {
-	for _, t := range searchTokens(part) {
+	words := searchTokens(part)
+	for i, t := range words {
+		// "one named event" supplies a quantity and a new subject.
+		// "one" and "one of them" refer to a previous step.
+		if t == "one" && i+1 < len(words) && words[i+1] != "of" {
+			continue
+		}
 		if backPointers[t] {
 			return true
 		}
@@ -384,12 +390,6 @@ func stepResource(step searchStep, prior string) string {
 			return ""
 		}
 	}
-	if pointsBack(step.Part) && prior == resource {
-		return prior
-	}
-	if !step.GoodMatch {
-		return ""
-	}
 	// A customer alias or field is not the customer. Only carry an
 	// unambiguous resource name into the next step.
 	noun := resource[strings.LastIndexByte(resource, ' ')+1:]
@@ -399,6 +399,14 @@ func stepResource(step searchStep, prior string) string {
 			continue
 		}
 		subject = append(subject, word)
+	}
+	// Only a bare reference such as "show the first one" can carry
+	// the prior target. "Show their aliases" introduces a new subject.
+	if prior == resource && len(subject) == 1 && backPointers[subject[0]] {
+		return prior
+	}
+	if !step.GoodMatch {
+		return ""
 	}
 	name := strings.Join(subject, " ")
 	if name != strings.Join(searchTokens(noun), " ") &&

@@ -106,6 +106,42 @@ func TestSearchAnswersACompoundRequestByItsSteps(t *testing.T) {
 	}
 }
 
+func TestSearchOneBeforeNamedTarget(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	for task, want := range map[string]string{
+		"list campaigns then send one named event": "p202 event send",
+		"list campaigns then create one tracker":   "p202 tracker create",
+	} {
+		a := searchJSON(t, task)
+		if len(a.Steps) != 2 || len(a.Steps[1].Results) == 0 || a.Steps[1].Results[0].Command != want {
+			t.Errorf("%s: missing %s", task, want)
+		}
+	}
+}
+
+func TestSearchActionAfterIntermediateRead(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	for read, want := range map[string]string{
+		"show their aliases":       "",
+		"show their fields":        "",
+		"show their subscriptions": "",
+		"show the first one":       "p202 ltv customer erase",
+	} {
+		a := searchJSON(t, "list customers then "+read+" then delete one")
+		if len(a.Steps) != 3 {
+			t.Fatalf("%s: got %d steps", read, len(a.Steps))
+		}
+		end := a.Steps[2]
+		if want == "" {
+			if len(end.Results) != 0 || end.GoodMatch {
+				t.Errorf("%s: expected no recommendation, got %+v", read, end.Results)
+			}
+		} else if !end.GoodMatch || len(end.Results) != 1 || end.Results[0].Command != want {
+			t.Errorf("%s: expected %s, got %+v", read, want, end.Results)
+		}
+	}
+}
+
 func TestSearchResolvesActionTarget(t *testing.T) {
 	setTestHome(t, t.TempDir())
 	for request, want := range map[string]string{

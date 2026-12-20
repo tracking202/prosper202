@@ -284,6 +284,14 @@ func searchCorpora(summed, bm25f *rankCorpus, query string, limit int) searchAns
 // searchRequest ranks the commands for one request, or one part of one.
 func searchRequest(summed, bm25f *rankCorpus, query string, limit int, ask searchAsk) searchAnswer {
 	words := []string{query}
+	// "Create one tracker" names the same target as "create a tracker".
+	// Keep the original query for display, and preserve "one of" references.
+	if fields := strings.Fields(query); len(fields) >= 3 && ask.intent == intentChange &&
+		strings.EqualFold(fields[0], ask.verb) && strings.EqualFold(fields[1], "one") &&
+		!strings.EqualFold(fields[2], "of") {
+		fields[1] = "a"
+		words = []string{strings.Join(fields, " ")}
+	}
 	terms, grouping := parseSearchQuery(words)
 	answer := searchAnswer{Query: query, Terms: terms, UnknownTerms: []string{}, Intent: ask.intent, Results: []searchResult{}}
 	if len(terms) == 0 {

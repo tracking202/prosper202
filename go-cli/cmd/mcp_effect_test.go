@@ -136,19 +136,31 @@ func TestMCPGetMoreToolsPutsReadsFirstForAReadTask(t *testing.T) {
 		t.Errorf("setup CLI alternatives: %+v", setup.CLI)
 	}
 
+	for _, quantity := range []string{"one", "a"} {
+		found := false
+		for _, line := range ask("list campaigns then send " + quantity + " named event").CLI {
+			found = found || line.Command == "p202 event send"
+		}
+		if !found {
+			t.Errorf("lost event send after %q", quantity)
+		}
+	}
+
 	for task, target := range map[string]string{
-		"list users then reset one":             "",
-		"list campaigns then reset it":          "",
-		"list customers then reset one":         "",
-		"list customer aliases then delete one": "",
-		"list products then create one":         "p202 ltv product upsert",
-		"list products then update one":         "p202 ltv product update",
-		"list campaigns then update it":         "p202 campaign update",
-		"list customers and delete one":         "p202 ltv customer erase",
-		"list products and delete one":          "p202 ltv product delete",
-		"list campaigns then delete one":        "p202 campaign delete",
-		"list users then delete it":             "p202 user delete",
-		"show account health and delete it":     "",
+		"list customers then show their aliases then delete one": "",
+		"list customers then show their fields then delete one":  "",
+		"list users then reset one":                              "",
+		"list campaigns then reset it":                           "",
+		"list customers then reset one":                          "",
+		"list customer aliases then delete one":                  "",
+		"list products then create one":                          "p202 ltv product upsert",
+		"list products then update one":                          "p202 ltv product update",
+		"list campaigns then update it":                          "p202 campaign update",
+		"list customers and delete one":                          "p202 ltv customer erase",
+		"list products and delete one":                           "p202 ltv product delete",
+		"list campaigns then delete one":                         "p202 campaign delete",
+		"list users then delete it":                              "p202 user delete",
+		"show account health and delete it":                      "",
 	} {
 		got := ask(task)
 		found := false
