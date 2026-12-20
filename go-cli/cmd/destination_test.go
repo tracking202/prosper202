@@ -752,6 +752,11 @@ func TestStrategySendsOriginalSettingsForApply(t *testing.T) {
 			if err != nil || !strings.Contains(body, `"expected_optimize":`+original) || !strings.Contains(body, `"hold_days":5`) {
 				t.Fatalf("missing original or proposed strategy in %s, err %v", body, err)
 			}
+			body = ""
+			_, _, err = executeCommand("destination", "set-strategy", "3", "--remove", "--staged", "--json")
+			if err != nil || !strings.Contains(body, `"expected_optimize":`+original) || !strings.Contains(body, `"optimize":null`) {
+				t.Fatalf("removal must match the original settings in %s, err %v", body, err)
+			}
 		})
 	}
 }
