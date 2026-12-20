@@ -145,6 +145,11 @@ done, and `CONVERSION_EXPIRED` fails.
 
 If a sale changes while Google is accepting its upload, Prosper202 checks
 the ledger again when it saves the receipt and queues the correction then.
+The same check runs after a restatement. If the value changed again, the
+queue sends the latest value or retracts the order. If a sale counts again
+while Google is accepting a retraction, the queue marks the correction
+withheld and asks you to reconcile the order in Google Ads. A retracted
+order cannot receive another value.
 A replacement keeps the original order through an import or the deletion
 of an earlier sale when the adjustment receipt verifies that link. A new
 payment provider with a separate receipt uses its own order ID.

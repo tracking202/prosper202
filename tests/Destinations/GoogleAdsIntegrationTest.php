@@ -8,6 +8,8 @@ use PHPUnit\Framework\TestCase;
 use Prosper202\Attribution\WebhookGuard;
 use Prosper202\Attribution\WebhookSender;
 use Prosper202\Conversion\Ledger\MatchMethod;
+use Prosper202\Conversion\Ledger\MysqlConversionLedger;
+use Prosper202\Conversion\Ledger\SupersededReason;
 use Prosper202\Conversion\MysqlConversionRepository;
 use Prosper202\Conversion\RevenueUploadImporter;
 use Prosper202\Database\Connection;
@@ -1037,6 +1039,60 @@ final class GoogleAdsIntegrationTest extends TestCase
         self::assertCount(1, $adjustments);
         self::assertSame(['RESTATEMENT', $order, ['adjustedValue' => $value, 'currencyCode' => 'USD']],
             [$adjustments[0]['adjustmentType'], $adjustments[0]['orderId'], $adjustments[0]['restatementValue']]);
+    }
+
+    /** Use the real retirement and revival writers with a click locked by the caller. */
+    private function changeGoalState(int $sale, bool $revive): void
+    {
+        $conn = new Connection(self::$db);
+        $repo = new MysqlConversionRepository($conn);
+        $key = (string) self::$db->query("SELECT dedupe_key FROM 202_conversion_logs WHERE conv_id=$sale")->fetch_row()[0];
+        (new MysqlConversionLedger($conn))->clickTransaction(152, 1, static function () use ($repo, $sale, $revive, $key): void {
+            if ($revive) {
+                $repo->reviveGoalRowInTransaction($sale, 1, 152, $key);
+            } else {
+                $repo->retireGoalRowInTransaction($sale, 1, SupersededReason::REPLAY);
+            }
+        });
+    }
+
+    public function testGoalRevivedDuringGoogleRetractionNeedsManualReconciliation(): void
+    {
+        $now = time();
+        $id = $this->sentSale(152, 'ORD-152', $now);
+        $sale = (int) self::$db->query("SELECT conv_id FROM 202_conversion_logs WHERE click_id=152")->fetch_row()[0];
+        self::fixture("UPDATE 202_conversion_logs SET source='goal' WHERE conv_id=$sale");
+        $this->changeGoalState($sale, false);
+        $this->duringUpload = fn() => $this->changeGoalState($sale, true);
+        $at = $now + GoogleAdsDestination::ADJUSTMENT_HOLD + 60;
+        $run = $this->worker()->sendDue(10, 15, $at);
+        self::assertNull($this->duringUpload);
+        self::assertSame(['RETRACTION'], array_column($this->adjustments(), 'adjustmentType'));
+        $row = self::corrections($id)[0];
+        self::assertSame('withheld', $row['status']);
+        self::assertStringContainsString('reconcile', $row['last_error']);
+        self::assertSame(1, $run['withheld']);
+        $this->worker()->sendDue(10, 15, $at + 3600);
+        self::assertSame([], $this->adjustments());
+    }
+
+    public function testGoalRetiredDuringGoogleCorrectionQueuesRetraction(): void
+    {
+        $now = time();
+        $id = $this->sentSale(152, 'ORD-152', $now);
+        $sale = (int) self::$db->query("SELECT conv_id FROM 202_conversion_logs WHERE click_id=152")->fetch_row()[0];
+        self::fixture("UPDATE 202_conversion_logs SET source='goal' WHERE conv_id=$sale");
+        $this->changeGoalState($sale, false);
+        $this->changeGoalState($sale, true);
+        $this->duringUpload = fn() => $this->changeGoalState($sale, false);
+        $at = $now + GoogleAdsDestination::ADJUSTMENT_HOLD + 60;
+        $this->worker()->sendDue(10, 15, $at);
+        self::assertNull($this->duringUpload);
+        self::assertSame(['RESTATEMENT'], array_column($this->adjustments(), 'adjustmentType'));
+        self::assertSame(['pending'], array_column(self::corrections($id), 'status'));
+        $this->worker()->sendDue(10, 15, $at + 3600);
+        self::assertSame(['RETRACTION'], array_column($this->adjustments(), 'adjustmentType'));
+        self::assertSame(['sent'], array_column(self::corrections($id), 'status'));
     }
 
     public function testGoogleDeletionDuringUploadSchedulesOneRetraction(): void

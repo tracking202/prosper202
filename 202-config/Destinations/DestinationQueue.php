@@ -408,7 +408,7 @@ final class DestinationQueue
                     [$status, $result] = match (true) {
                         is_string($destination) => ['pending', new SendResult(false, true, null, 'not sent: ' . $destination)],
                         $row['kind'] === self::KIND_CORRECTION => $this->deliverCorrection(
-                            $destination, $after, (int) $row['conv_id'], $now, $reserve
+                            $destination, $after, (int) $row['conv_id'], $now, $reserve, $uploaded
                         ),
                         default => $this->deliver($destination, (int) $row['conv_id'], $now, $uploaded),
                     };
@@ -453,7 +453,11 @@ final class DestinationQueue
                 if ($status === 'pending' && $attempts >= NotificationOutbox::MAX_ATTEMPTS) {
                     $status = 'failed';
                 }
-                if ($status === 'sent' && $uploaded instanceof ConversionFacts && $result !== null) {
+                if ($status === 'sent' && $uploaded instanceof Correction && $result !== null) {
+                    [$finished, $status] = $this->finishGoogleCorrection(
+                        $after, (int) $row['user_id'], (int) $row['destination_id'], $uploaded, $result, $now
+                    );
+                } elseif ($status === 'sent' && $uploaded instanceof ConversionFacts && $result !== null) {
                     $finished = $this->finishGoogleUpload($after, (int) $row['user_id'], (int) $row['destination_id'], $uploaded, $result, $now);
                 } else {
                     $finished = $this->finish($after, $status, $result?->status, $result?->reason ?? '', $result?->summary, $now,
@@ -759,10 +763,13 @@ final class DestinationQueue
      * @param array<string, mixed> $destination
      * @return array{0: string, 1: SendResult|null}
      */
-    private function deliver(array $destination, int $convId, int $now, ?ConversionFacts &$uploaded = null): array
+    private function deliver(array $destination, int $convId, int $now, ConversionFacts|Correction|null &$uploaded = null): array
     {
         $facts = $this->prepare($destination, $convId);
         if ($facts instanceof Correction) {
+            if ($destination['adapter'] instanceof GoogleAdsDestination) {
+                $uploaded = $facts;
+            }
             return $this->dispatchCorrection($destination, $facts, $now);
         }
         if (!$facts instanceof ConversionFacts) {
@@ -803,17 +810,72 @@ final class DestinationQueue
     }
 
     /**
+     * The queue coalesces changes while a correction is in flight. Publish its receipt
+     * and compare the order under the same click lock used by the ledger writers.
+     *
+     * @return array{0: bool, 1: string} whether the receipt was saved and how to count this send
+     */
+    private function finishGoogleCorrection(
+        int $deliveryId,
+        int $userId,
+        int $destinationId,
+        Correction $sent,
+        SendResult $result,
+        int $now
+    ): array {
+        return (new MysqlConversionLedger($this->conn))->clickTransaction(
+            $sent->clickId,
+            $userId,
+            function (?array $click) use ($deliveryId, $userId, $destinationId, $sent, $result, $now): array {
+                $summary = $result->summary;
+                $status = 'sent';
+                $reason = $result->reason;
+                $changed = false;
+                if ($click !== null) {
+                    [, , $refusal, $revision] = $this->orderValue($destinationId, $userId, $sent->clickId, [
+                        'conv_id' => $sent->sentConvId,
+                        'event_id' => $sent->eventId,
+                        'correction_target' => $summary['correction_target'] ?? null,
+                    ]);
+                    $changed = $refusal !== null || $revision !== $sent->googleRevision;
+                }
+                if ($changed && $sent->value === null) {
+                    // A retraction is terminal. A second adjustment cannot restore the order.
+                    $status = 'withheld';
+                    $reason = 'Google Ads retracted this order while its ledger changed. Review and reconcile the order in Google Ads.';
+                }
+                $saved = $this->finish($deliveryId, $status, $result->status, $reason, $summary, $now);
+                if ($saved && $changed && $status === 'sent') {
+                    $this->queueCorrectionRow($userId, $destinationId, $sent->convId, true, $now);
+                }
+
+                return [$saved, $status];
+            }
+        );
+    }
+
+    /**
      * One correction's send: refund $refundConvId of a sale the destination
      * holds. Returns the row's next status and the send's answer.
      *
      * @param array<string, mixed> $destination
      * @return array{0: string, 1: SendResult}
      */
-    private function deliverCorrection(array $destination, int $deliveryId, int $refundConvId, int $now, ?\Closure $reserveHandoff): array
-    {
+    private function deliverCorrection(
+        array $destination,
+        int $deliveryId,
+        int $refundConvId,
+        int $now,
+        ?\Closure $reserveHandoff,
+        ?Correction &$uploaded = null
+    ): array {
         $correction = $this->prepareCorrection($destination, $deliveryId, $refundConvId, $now, $reserveHandoff);
         if (!$correction instanceof Correction) {
             return $correction;
+        }
+
+        if ($destination['adapter'] instanceof GoogleAdsDestination) {
+            $uploaded = $correction;
         }
 
         return $this->dispatchCorrection($destination, $correction, $now);
