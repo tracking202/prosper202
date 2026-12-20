@@ -101,7 +101,7 @@ final class OfferExperimentIntegrationTest extends TestCase
         $plan = ['account' => $discover['account'], 'pool' => 'studio', 'pool_revision' => 1,
             'campaign' => 8, 'goals' => $goals, 'site' => self::SITE, 'experiment' => self::EXP, 'version' => 4,
             'section' => 'hero', 'primary' => 'net_revenue', 'attribution_hours' => 168, 'observation_days' => 90];
-        return [$tests, $id, $plan, $api];
+        return [$tests, $id, $plan, $api, $policy];
     }
 
     public function testOfferExperimentDeliveryPurchaseRefundAndPause(): void
@@ -144,6 +144,34 @@ final class OfferExperimentIntegrationTest extends TestCase
         $api->recordRevenue(['amount' => 30, 'transaction_id' => 'return-2', 'idempotency_key' => 'return-2'] + $refund);
         self::assertSame('0.00000', $trace()['orders'][0]['net']);
         self::assertNull($tests->report($key)['data']['descriptive_leader']);
+    }
+
+    public function testRenamedPoolCannotReuseAnActiveExperimentUntilPaused(): void
+    {
+        [$tests, , $plan, $api, $policy] = $this->setupOffer();
+        $first = ['approval' => $tests->preview(['plan' => $plan])['data']['approval']];
+        $tests->publish($first + ['plan' => $plan]);
+        self::assertFalse($tests->preview(['plan' => $plan])['data']['publishable']);
+
+        $policy['pools'][0]['id'] = 'studio2';
+        $api->saveOfferPools(['revision' => 1, 'policy' => $policy]);
+        $plan['pool'] = 'studio2';
+        $plan['pool_revision'] = 2;
+        $blocked = $tests->preview(['plan' => $plan])['data'];
+        self::assertSame(1, $blocked['snapshot']['revision']);
+        self::assertFalse($blocked['publishable']);
+        try {
+            $tests->publish(['plan' => $plan, 'approval' => $blocked['approval']]);
+            self::fail('A second mapping cannot take an active experiment');
+        } catch (ConflictException $e) {
+            self::assertStringContainsString('pause', $e->getMessage());
+        }
+
+        $tests->pause($first);
+        $available = $tests->preview(['plan' => $plan])['data'];
+        self::assertTrue($available['publishable']);
+        self::assertSame(1, $available['snapshot']['revision']);
+        self::assertTrue($tests->publish(['plan' => $plan, 'approval' => $available['approval']])['data']['active']);
     }
 
     public function testRetryingAnOldPauseKeepsItsMaxxExperimentRunningForTheNewRevision(): void
@@ -328,6 +356,49 @@ final class OfferExperimentIntegrationTest extends TestCase
         self::assertFalse($report['preliminary']);
         self::assertSame(4, array_sum(array_column($report['groups'], 'paid_orders')));
         self::assertSame($expected, $report['descriptive_leader']);
+    }
+
+    public function testBothAssignmentsReplayAfterTheirCustomersMerge(): void
+    {
+        [$tests, $first, $plan] = $this->setupOffer(true);
+        $key = ['approval' => $tests->preview(['plan' => $plan])['data']['approval']];
+        $tests->publish($key + ['plan' => $plan]);
+        $customers = new MysqlCustomerRepository($this->conn);
+        $second = $customers->resolveOrCreateByAlias(1, 'custom', 'other-buyer', [], null, time());
+        $this->click(103, 8, time() - 60);
+        $customers->stampClickCustomer(103, $second);
+        $input = $key + ['consent' => true, 'rendered' => true];
+        $receipts = [101 => self::signed(101, 'before-merge-1'), 103 => self::signed(103, 'before-merge-2', 'original')];
+        $decisions = [];
+        foreach ([101 => $first, 103 => $second] as $click => $customer) {
+            $result = $tests->shown($input + ['receipt' => $receipts[$click], 'customer_id' => $customer])['data'];
+            self::assertTrue($result['recorded']);
+            $decisions[$click] = $result['decision'];
+        }
+        $crm = new \Prosper202\Ltv\MysqlCustomerCrmRepository(
+            $this->conn, $customers, new \Prosper202\Ltv\MysqlCustomerFieldRepository($this->conn)
+        );
+        $crm->merge(1, $second, $first);
+        $input['customer_id'] = $first;
+        foreach ($receipts as $click => $receipt) {
+            $retry = $tests->shown($input + ['receipt' => $receipt])['data'];
+            self::assertFalse($retry['recorded']);
+            self::assertSame($decisions[$click], $retry['decision']);
+        }
+        $this->click(104, 8, time() - 60);
+        $customers->stampClickCustomer(104, $first);
+        foreach ([self::signed(101, 'different-assignment'), self::signed(104, 'third-assignment'),
+            self::signed(104, 'before-merge-1'), self::signed(101, 'before-merge-1', 'original')] as $receipt) {
+            try {
+                $tests->shown($input + ['receipt' => $receipt]);
+                self::fail('A new enrollment or changed assignment must still conflict');
+            } catch (ConflictException $e) {
+                self::assertStringContainsString('assignment', $e->getMessage());
+            }
+        }
+        foreach (['202_offer_decisions', '202_offer_exposures'] as $table) {
+            self::assertSame(2, (int) self::$db->query("SELECT COUNT(*) FROM $table WHERE user_id=1")->fetch_row()[0]);
+        }
     }
 
     public function testErasureBeforeFirstReceiptDoesNotRestoreAnAssignment(): void

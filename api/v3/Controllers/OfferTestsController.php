@@ -219,10 +219,14 @@ final class OfferTestsController
     {
         $prev = $this->rows('SELECT revision, active FROM 202_offer_tests WHERE user_id = ?
             AND pool = ? AND campaign_id = ? ORDER BY revision DESC LIMIT 1', 'si', [$plan['pool'], $plan['campaign']])[0] ?? null;
+        // Revision numbers belong to a pool and campaign, but one live
+        // experiment can have only one owner across the account.
+        $owner = $this->rows('SELECT approval FROM 202_offer_tests
+            WHERE user_id = ? AND experiment = ? AND active = 1', 's', [$plan['experiment']]);
         $snapshot = $plan + ['page' => $page, 'offer' => $local['offer'], 'url' => $local['url'],
             'revision' => (int) ($prev['revision'] ?? 0) + 1];
         return ['snapshot' => $snapshot, 'approval' => hash('sha256', json_encode(self::canonical($snapshot), JSON_THROW_ON_ERROR)),
-            'publishable' => empty($prev['active']) && $page['status'] === 'running'];
+            'publishable' => !$owner && empty($prev['active']) && $page['status'] === 'running'];
     }
 
     private function eligibility(array $plan, array $policy, int $customer, int $at): array
@@ -371,16 +375,20 @@ final class OfferTestsController
                 || ConsentRefusal::hasRefusalForDispatch($this->conn, $click)) {
                 return ['data' => ['attributed' => false, 'reason' => 'No unique permitted visit for this customer.']];
             }
-            $previous = $this->rows('SELECT decision, approval, assignment, variant, customer_id FROM 202_offer_decisions
+            $previous = $this->rows('SELECT decision, approval, assignment, variant, customer_id, click_id, campaign_id FROM 202_offer_decisions
                 WHERE user_id = ? AND (assignment = ? OR (click_id = ? AND campaign_id = ?)
                     OR (customer_id = ? AND approval = ?)) FOR UPDATE', 'siiis', [$a['assignment'], $click, $campaign, $id, $approval]);
-            if ($previous) {
-                $old = $previous[0];
-                if (count($previous) !== 1 || $old['approval'] !== $approval || (int) $old['customer_id'] !== $id
-                    || $old['variant'] !== $a['variant'] || $old['assignment'] !== $a['assignment']) {
-                    throw new ConflictException('Ambiguous assignment. The original decision is unchanged.');
+            // A CRM merge can bring multiple enrollments under one customer.
+            // The assignment and visit remain unique across the account.
+            foreach ($previous as $old) {
+                if ($old['assignment'] === $a['assignment'] && $old['approval'] === $approval
+                    && (int) $old['customer_id'] === $id && (int) $old['click_id'] === $click
+                    && (int) $old['campaign_id'] === $campaign && $old['variant'] === $a['variant']) {
+                    return ['data' => ['decision' => $old['decision'], 'variant' => $old['variant'], 'recorded' => false]];
                 }
-                return ['data' => ['decision' => $old['decision'], 'variant' => $old['variant'], 'recorded' => false]];
+            }
+            if ($previous) {
+                throw new ConflictException('Ambiguous assignment. The original decision is unchanged.');
             }
             if (!$active || $a['at'] < (int) $test['published_at'] || $a['at'] < $now - 900 || $a['at'] > $now + 60) {
                 throw new ConflictException('Test paused or assignment outside the active period.');
