@@ -75,7 +75,7 @@ var commandEffectTable = []struct{ parent, reads, writes, destructive string }{
 	{"ltv webhooks", "deliveries list", "create revive", "delete rotate-secret"},
 	{"maxx experiment", "changes get insights list live results sources stats test-plan", "create edit-link pause publish set-goal set-sections update", "archive delete"},
 	{"maxx site", "list seen", "connect create", "revoke rotate-ingest"},
-	{"mcp", "tools", "call install uninstall", ""},
+	{"mcp", "tools", "call install", "uninstall"},
 	{"ppc-account", "get list", "create update", "delete"},
 	{"ppc-account pixel", "list", "create update", "delete"},
 	{"ppc-network", "get list", "add-chatgpt-ads create update", "delete"},

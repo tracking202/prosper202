@@ -142,7 +142,7 @@ func openingVerb(toks []string) (searchIntent, string) {
 var destructiveActs = map[string]string{
 	"delete": "delete", "remove": "delete", "erase": "delete", "clear": "delete", "reset": "delete",
 	"merge": "merge", "rotate": "rotate", "revoke": "revoke", "archive": "archive", "discard": "discard",
-	"undo": "undo", "apply": "apply", "close": "close", "set": "set",
+	"uninstall": "uninstall", "undo": "undo", "apply": "apply", "close": "close", "set": "set",
 }
 
 // destructiveActsAlso are acts a command's name does not say.
@@ -154,16 +154,17 @@ var destructiveActsAlso = map[string][]string{
 
 // actWords are the words of a request that ask for each kind of act.
 var actWords = map[string]map[string]bool{
-	"delete":  stemSet("delete remove erase clear reset wipe purge destroy rid drop trash forget deletion removal erasure"),
-	"merge":   stemSet("merge combine consolidate dedupe deduplicate"),
-	"rotate":  stemSet("rotate regenerate reissue renew replace rotation change reset"),
-	"revoke":  stemSet("revoke"),
-	"archive": stemSet("archive retire"),
-	"discard": stemSet("discard cancel reject"),
-	"undo":    stemSet("undo revert rollback restore reverse"),
-	"apply":   stemSet("apply approve"),
-	"close":   stemSet("close dismiss"),
-	"set":     stemSet("set replace change update edit modify configure"),
+	"delete":    stemSet("delete remove erase clear reset wipe purge destroy rid drop trash forget deletion removal erasure"),
+	"merge":     stemSet("merge combine consolidate dedupe deduplicate"),
+	"rotate":    stemSet("rotate regenerate reissue renew replace rotation change reset"),
+	"revoke":    stemSet("revoke"),
+	"archive":   stemSet("archive retire"),
+	"discard":   stemSet("discard cancel reject"),
+	"uninstall": stemSet("uninstall remove"),
+	"undo":      stemSet("undo revert rollback restore reverse"),
+	"apply":     stemSet("apply approve"),
+	"close":     stemSet("close dismiss"),
+	"set":       stemSet("set replace change update edit modify configure"),
 }
 
 // actsOf are the kinds of act a destructive command performs.
@@ -444,12 +445,59 @@ func stepResource(step searchStep, prior string) string {
 		return ""
 	}
 	name := strings.Join(subject, " ")
-	if name != strings.Join(searchTokens(noun), " ") &&
-		!(resource == "p202 ltv customer" && name == "customer profile") &&
-		!(resource == "p202 change" && name == "staged change") {
-		return ""
+	if name == strings.Join(searchTokens(noun), " ") ||
+		(resource == "p202 ltv customer" && name == "customer profile") ||
+		(resource == "p202 change" && name == "staged change") {
+		return resource
 	}
-	return resource
+	return ""
+}
+
+// scopedFollowUp resolves references before ranking. An empty path with
+// scoped=true means there is no matching operation on the previous resource.
+// Do not substitute an unrelated command from the same broad group.
+func scopedFollowUp(resource, clause string, ask searchAsk) (path string, scoped bool) {
+	words := searchTokens(clause)
+	if ask.intent == intentChange {
+		if pointsBack(clause) {
+			return referencedAction(resource, clause, ask), true
+		}
+		// A bare verb or a quantity alone supplies no action target.
+		for _, word := range words {
+			if word != ask.verb && !intentFillers[word] && !intentAsking[word] && word != "everything" && word != "both" {
+				return "", false
+			}
+		}
+		return "", ask.verb != ""
+	}
+	switch ask.verb {
+	case "show", "view", "read", "display", "inspect", "see":
+	default:
+		return "", false
+	}
+	noun := resource[strings.LastIndexByte(resource, ' ')+1:]
+	singular := false
+	for _, word := range words {
+		switch {
+		case word == "one" || word == "it" || word == "first":
+			singular = true
+		case word == ask.verb || intentFillers[word] || intentAsking[word] || word == noun || word == "of" || word == "them":
+		default:
+			return "", false
+		}
+	}
+	if !singular {
+		return "", false
+	}
+	if resource == "p202 ltv customer" {
+		return "p202 ltv customers", true // accepts an individual customer ID
+	}
+	for _, leaf := range []string{" get", " show"} {
+		if effectOf(resource+leaf) == effectRead {
+			return resource + leaf, true
+		}
+	}
+	return "", true
 }
 
 // Match a pronoun to one direct action on the previous resource before
@@ -511,8 +559,7 @@ func addSearchSteps(summed, bm25f *rankCorpus, a *searchAnswer, limit int) {
 			ask.group = group
 		}
 		var part searchAnswer
-		if pointsBack(clause) && ask.intent == intentChange {
-			target := referencedAction(resource, p, ask)
+		if target, scoped := scopedFollowUp(resource, clause, ask); scoped && len(a.Steps) > 0 {
 			part = directStep(bm25f, target, []string{resource, ask.verb})
 		} else {
 			part = searchRequest(summed, bm25f, clause, limit, ask)

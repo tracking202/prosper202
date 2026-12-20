@@ -144,6 +144,51 @@ func TestSearchActionAfterIntermediateRead(t *testing.T) {
 	}
 }
 
+func TestSearchMCPRemovalEffect(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	seen := false
+	for _, r := range searchJSON(t, "AI app", "--limit", "50").Results {
+		if r.Command == "p202 mcp uninstall" {
+			seen = true
+			if r.Effect != effectDestructive {
+				t.Errorf("uninstall effect = %s", r.Effect)
+			}
+		}
+		if seen && r.Effect != effectDestructive {
+			t.Errorf("uninstall ranks ahead of %s", r.Command)
+		}
+	}
+	if !seen {
+		t.Fatal("missing uninstall candidate")
+	}
+}
+
+func TestSearchScopedFollowUp(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	for task, want := range map[string]string{
+		"list campaigns then delete all":         "",
+		"list campaigns then delete all of them": "",
+		"list users then delete":                 "",
+		"list products then show one":            "",
+		"list products then show one product":    "",
+		"list customers then show one":           "p202 ltv customers",
+		"list campaigns then show the first one": "p202 campaign get",
+	} {
+		a := searchJSON(t, task)
+		if len(a.Steps) != 2 {
+			t.Fatalf("%s: got %d steps", task, len(a.Steps))
+		}
+		step := a.Steps[1]
+		if want == "" {
+			if len(step.Results) != 0 || step.GoodMatch {
+				t.Errorf("%s: unexpected suggestion %+v", task, step.Results)
+			}
+		} else if len(step.Results) == 0 || step.Results[0].Command != want {
+			t.Errorf("%s: expected %s, got %+v", task, want, step.Results)
+		}
+	}
+}
+
 func TestSearchResolvesActionTarget(t *testing.T) {
 	setTestHome(t, t.TempDir())
 	for request, want := range map[string]string{
@@ -238,6 +283,7 @@ func TestSearchReadsWhatARequestAsksFor(t *testing.T) {
 		"customer record to identify missing fields": intentRead,
 		"We track customers in LTV. Show me one.":    intentRead, // the first sentence states, the second asks
 
+		"uninstall mcp":                             intentChange,
 		"merge these two customers":                 intentChange,
 		"Record a purchase for a customer":          intentChange,
 		"How do I delete an API key?":               intentChange,
@@ -272,6 +318,7 @@ func TestSearchReadsWhatARequestAsksFor(t *testing.T) {
 func TestSearchKeepsADestructiveCommandForARequestThatNamesIt(t *testing.T) {
 	setTestHome(t, t.TempDir())
 	for query, want := range map[string]string{
+		"uninstall mcp":                             "p202 mcp uninstall",
 		"merge these two customers":                 "p202 ltv customer merge",
 		"Erase everything we hold about a customer": "p202 ltv customer erase",
 		"delete campaign 12":                        "p202 campaign delete",
