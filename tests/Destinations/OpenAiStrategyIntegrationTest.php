@@ -1375,6 +1375,33 @@ final class OpenAiStrategyIntegrationTest extends TestCase
         self::assertNull((new StrategyRead(new Connection(self::$db), $store, $this->queue($store)))->read(2, $dest, ['preview'], null, null, 30, time()), 'another account\'s destination reads as none');
     }
 
+    public function testAdGroupVerdictUsesMeasuredProfitBeforeDisplayRounding(): void
+    {
+        $store = $this->store();
+        $dest = $this->destination($store, ['enabled' => true, 'hold_days' => 0, 'margin_pct' => 14.9]);
+        for ($i = 0; $i < 30; ++$i) {
+            $this->sale(300 + $i, 'PROFIT-' . $i, '0.10', null);
+        }
+        $now = time() + 60;
+        $hour = intdiv($now - 2 * 86400, 3600) * 3600;
+        $day = gmdate('Y-m-d', $hour);
+        self::fixture("INSERT INTO 202_spend_ledger SET user_id=1, platform='openai_ads', account_ref='acct_1',
+            campaign_ref='cmpn_a', ad_group_ref='adgrp_a', ad_ref='ad_a', hour_start=$hour,
+            spend=11, impressions=3000, platform_clicks=1500, currency='USD', created_at=1, updated_at=1");
+        self::fixture("INSERT INTO 202_ad_platform_conversions SET user_id=1, platform='openai_ads', account_ref='acct_1',
+            ad_ref='ad_a', day='$day', timezone='UTC', conversions=1000, updated_at=$now");
+        $read = new StrategyRead(new Connection(self::$db), $store, $this->queue($store));
+        $measured = $read->read(1, $dest, ['target', 'ad_groups'], null, null, 7, $now);
+        $exact = $read->read(1, $dest, ['ad_groups'], '0.0149', null, 7, $now);
+        $rounded = $read->read(1, $dest, ['ad_groups'], '0.01', null, 7, $now);
+        self::assertSame('losing', $rounded['ad_groups']['ad_groups'][0]['verdict']);
+        self::assertSame('making_money', $exact['ad_groups']['ad_groups'][0]['verdict']);
+        self::assertSame($exact['ad_groups']['ad_groups'], $measured['ad_groups']['ad_groups']);
+        self::assertSame('0.0149', $measured['target'][0]['breakeven']);
+        self::assertSame('0.0149', $measured['target'][0]['value']['low']);
+        self::assertSame('0.011', $measured['ad_groups']['ad_groups'][0]['cost_per_goal']);
+    }
+
     public static function reportingZones(): iterable
     {
         yield 'UTC' => ['UTC', '2026-06-18', 24];

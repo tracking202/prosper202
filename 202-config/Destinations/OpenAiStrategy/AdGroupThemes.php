@@ -308,10 +308,10 @@ final class AdGroupThemes
             'leads' => $g['leads'],
             'income' => self::money($g['income']),
             'goal_events' => $goal,
-            'cost_per_goal' => $goal > 0 ? self::money($spend / $goal) : null,
+            'cost_per_goal' => $goal > 0 ? GoalValue::money($spend / $goal) : null,
             // From the exact 80% range of the goal count: cheapest at the high count, dearest at the low.
-            'cost_per_goal_range' => $spend > 0 ? ['low' => self::money($spend / $hi), 'high' => $lo > 0 ? self::money($spend / $lo) : null] : null,
-            'pooled_cost_per_goal' => ($p = self::pooled($goal, $spend, $parentCost)) === null ? null : self::money($p),
+            'cost_per_goal_range' => $spend > 0 ? ['low' => GoalValue::money($spend / $hi), 'high' => $lo > 0 ? GoalValue::money($spend / $lo) : null] : null,
+            'pooled_cost_per_goal' => ($p = self::pooled($goal, $spend, $parentCost)) === null ? null : GoalValue::money($p),
             'verdict' => null,
             'sure_pct' => null,
             'spend_to_know' => null,

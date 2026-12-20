@@ -351,7 +351,8 @@ final class GoalValue
         }
         $r = Ranges::mean($groups, $seed);
         $answer['value'] = ['mean' => self::money($r['mean']), 'low' => self::money($r['low']), 'high' => self::money($r['high'])];
-        $answer['breakeven'] = self::money(max(0.0, $r['mean']));
+        // StrategyRead compares ad groups before formatting the target.
+        $answer['breakeven'] = max(0.0, $r['mean']);
         $answer['source'] = 'measured';
         if ($r['low'] > 0) {
             // A spending ceiling must round down. Remove floating-point noise
@@ -387,7 +388,7 @@ final class GoalValue
         }
         if ($answer['suggested'] !== null) {
             $answer['notes'][] = 'Set the target at ' . $answer['suggested'] . ' ' . $currency . ' or lower: that keeps ' . (int) self::KEEP_PCT
-                . '% of the low end of the profit range. Breakeven is about ' . $answer['breakeven'] . ' ' . $currency . '.';
+                . '% of the low end of the profit range. Breakeven is about ' . self::money($answer['breakeven']) . ' ' . $currency . '.';
             $answer['notes'][] = 'Change a running target by at most ' . self::STEP_PCT . '% at a time and wait ' . self::STEP_DAYS . ' days between changes, so each one can be read.';
         }
         if ($answer['kind'] === 'sale' && is_string($strategy['min_value'] ?? null)) {
@@ -409,8 +410,14 @@ final class GoalValue
         return $answer;
     }
 
-    private static function money(float $v): string
+    /** Display sub-unit estimates without losing the difference between fractional cents. */
+    public static function money(float $v): string
     {
-        return number_format($v, 2, '.', '');
+        if (abs($v) >= 1.0 || $v === 0.0) {
+            return number_format($v, 2, '.', '');
+        }
+        $text = number_format($v, 12, '.', '');
+
+        return substr($text, 0, -10) . rtrim(substr($text, -10), '0');
     }
 }
