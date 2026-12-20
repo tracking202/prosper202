@@ -841,6 +841,28 @@ func scopedFollowUp(resource, clause string, ask searchAsk) (path string, scoped
 		}
 		return "", ask.verb != ""
 	}
+	// A page check writes the check result even when the request reads
+	// like a lookup. Never infer an unrelated check from a pronoun.
+	if ask.verb == "check" {
+		references := 0
+		for _, w := range words {
+			switch {
+			case w == "it" || w == stemWord("its") || ordinalWords[w] || ordinalDigits.MatchString(w) || relativePositions[w]:
+				references++
+			case w == "one":
+				if references == 0 {
+					references++
+				}
+			case w == "check" || intentFillers[w] || intentAsking[w] || w == "tracking" || w == "code" || w == "script":
+			default:
+				return "", pointsBack(clause)
+			}
+		}
+		if references == 1 && resource == "p202 landing-page" {
+			return "p202 landing-page check", true
+		}
+		return "", references > 0 || pointsBack(clause)
+	}
 	switch ask.verb {
 	case "show", "view", "read", "display", "inspect", "see", "get":
 	default:
@@ -976,7 +998,8 @@ func addSearchSteps(summed, bm25f *rankCorpus, a *searchAnswer, limit int) {
 		// A named collection supplies the type for an explicit selection,
 		// but not an implicit ID for "delete it".
 		decision := resource == "p202 change" && (ask.verb == "apply" || ask.verb == "discard")
-		if collectionOnly || ((ask.deletion() || decision) && previousList) {
+		lookupReference := ask.intent == intentRead || ask.verb == ""
+		if collectionOnly || ((ask.deletion() || decision || lookupReference) && previousList) {
 			selected := false
 			for _, w := range searchTokens(clause) {
 				if w == "one" || ordinalWords[w] || ordinalDigits.MatchString(w) || relativePositions[w] {

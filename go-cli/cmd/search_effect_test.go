@@ -1118,3 +1118,57 @@ func TestSearchSupportedBulkDeletion(t *testing.T) {
 		}
 	}
 }
+
+func TestSearchLandingPageReference(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	tree := buildCommandTree(rootCmd)
+	for q, check := range map[string]bool{
+		"show landing page 42 then check it":                true,
+		"show landing page 42 then check its tracking code": true,
+		"list landing pages then check the first one":       true,
+		"list landing pages then check the second":          true,
+		"list landing pages then check them":                false,
+		"list landing pages then check it":                  false,
+		"show campaign 42 then check it":                    false,
+	} {
+		for _, limit := range []int{1, 5} {
+			a := runSearch(tree, []string{q}, limit)
+			if len(a.Steps) != 2 {
+				t.Errorf("%q: missing steps", q)
+				continue
+			}
+			s := a.Steps[1]
+			if !check {
+				if s.GoodMatch || len(s.Results) > 0 {
+					t.Errorf("%q: unexpected check %+v", q, s.Results)
+				}
+				continue
+			}
+			if !s.GoodMatch || len(s.Results) != 1 || s.Results[0].Command != "p202 landing-page check" || s.Results[0].Effect != effectWrite {
+				t.Errorf("%q: wrong page check %+v", q, s.Results)
+			}
+		}
+	}
+}
+
+func TestSearchPronounNeedsARecord(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	tree := buildCommandTree(rootCmd)
+	for _, q := range []string{
+		"list staged changes then show it then apply it",
+		"list staged changes then inspect it then discard it",
+		"list users then show it then delete it",
+		"list users then get it then delete it",
+	} {
+		a := runSearch(tree, []string{q}, 1)
+		if len(a.Steps) != 3 {
+			t.Errorf("%q missing steps", q)
+			continue
+		}
+		for _, step := range a.Steps[1:] {
+			if step.GoodMatch || len(step.Results) > 0 {
+				t.Errorf("%q: collection became one item at %s", q, step.Part)
+			}
+		}
+	}
+}
