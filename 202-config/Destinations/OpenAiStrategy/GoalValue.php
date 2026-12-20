@@ -9,6 +9,7 @@ use Prosper202\Conversion\Ledger\Amount;
 use Prosper202\Conversion\Ledger\RowCurrency;
 use Prosper202\Database\Connection;
 use Prosper202\Destinations\DestinationQueue;
+use Prosper202\Destinations\MinorUnits;
 use Prosper202\Destinations\OpenAiAdsDestination;
 
 /**
@@ -143,7 +144,7 @@ final class GoalValue
         if ($noMargin > 0) {
             return self::noMargin($answer, $noMargin);
         }
-        $answer = self::priced($answer, $groups, $seed);
+        $answer = self::priced($answer, $groups, $seed, $currency);
         // Repeat purchases within FOLLOW days, for those old enough to have had them: shown, not used for the target.
         if (count($mature) >= self::MIN_EVENTS) {
             [$withRepeats, , $missing] = $this->profits($mature, $currency, fn (array $e): array => $this->later($userId, $e, $currency, $strategy, $scope));
@@ -202,7 +203,7 @@ final class GoalValue
         if ($noMargin > 0) {
             return self::noMargin($answer, $noMargin);
         }
-        $answer = self::priced($answer, array_values($groups), $seed);
+        $answer = self::priced($answer, array_values($groups), $seed, $currency);
 
         return self::finish($answer, $currency, $strategy);
     }
@@ -325,7 +326,7 @@ final class GoalValue
      * @param list<list<float>> $groups
      * @return array<string, mixed>
      */
-    private static function priced(array $answer, array $groups, int $seed): array
+    private static function priced(array $answer, array $groups, int $seed, string $currency): array
     {
         $events = array_sum(array_map('count', $groups));
         if ($events < self::MIN_EVENTS) {
@@ -338,7 +339,17 @@ final class GoalValue
         $answer['breakeven'] = self::money(max(0.0, $r['mean']));
         $answer['source'] = 'measured';
         if ($r['low'] > 0) {
-            $answer['suggested'] = self::money($r['low'] * (1 - self::KEEP_PCT / 100));
+            // A spending ceiling must round down. Remove floating-point noise
+            // from the sampled mean at exact minor-unit boundaries first.
+            $digits = MinorUnits::exponent($currency);
+            $scale = 10 ** $digits;
+            $units = floor(round($r['low'] * (100 - self::KEEP_PCT) * $scale / 100, 11));
+            if ($units >= 1) {
+                $answer['suggested'] = number_format($units / $scale, $digits, '.', '');
+            } else {
+                $answer['reason'] = 'Even the smallest positive ' . $currency . ' target would leave less than '
+                    . (int) self::KEEP_PCT . '% of the low end of the profit range.';
+            }
         } else {
             $answer['reason'] = 'The 80% range of profit per goal event reaches zero, so the data does not yet show this goal paying for itself at any cost.';
         }
