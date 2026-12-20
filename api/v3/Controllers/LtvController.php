@@ -705,6 +705,21 @@ class LtvController
         return $this->wrap(fn() => ['data' => $this->reconciliation()->ledger($id, $after, $limit, $params['transaction_id'] ?? null)]);
     }
 
+    /** Validate collection types before object keys can be mistaken for list positions. */
+    public static function validateReconciliationLists(mixed $export): void
+    {
+        if (!is_array($export->profiles ?? null)) {
+            throw new ValidationException('Invalid billing export', ['export.profiles' => 'Use a JSON array of profiles.']);
+        }
+        foreach ($export->profiles as $index => $profile) {
+            if (!is_array($profile->events ?? null)) {
+                throw new ValidationException('Invalid billing export', [
+                    "export.profiles.$index.events" => 'Use a JSON array of events.',
+                ]);
+            }
+        }
+    }
+
     public function previewReconciliation(array $payload): array
     {
         PayloadKeys::refuseUnknown($payload, ['export'], 'a reconciliation preview');

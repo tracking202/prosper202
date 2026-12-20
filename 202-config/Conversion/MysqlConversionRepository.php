@@ -630,9 +630,9 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
         } elseif ($reverses !== null) {
             // No shared reversal identifier can tell a new network refund
             // from a replay of one already imported for this transaction.
-            if ($this->importedRefundUnits($userId, (int) $reverses['conv_id']) > 0) {
+            if ($this->linkedRefundUnits($userId, (int) $reverses['conv_id']) > 0) {
                 throw new ReversalException(
-                    'Review the imported refund on this purchase before recording another reversal.',
+                    'Review the existing refund on this purchase before recording another reversal.',
                     ReversalException::CONFLICT
                 );
             }
@@ -1619,18 +1619,19 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
     }
 
     /**
-     * Reconciliation refunds use their own keys and name the purchase by its
+     * Both API and import refunds use their own keys and name the purchase by its
      * exact transaction ID. They have no conversion to unwind on deletion.
      * Read current rows under lock, even if the transaction has an older snapshot.
      */
-    private function importedRefundUnits(int $userId, int $convId): int
+    private function linkedRefundUnits(int $userId, int $convId): int
     {
         $stmt = $this->conn->prepareWrite(
             "SELECT r.amount FROM 202_revenue_events s
              JOIN 202_revenue_events r ON r.user_id = s.user_id AND r.customer_id = s.customer_id
                 AND r.currency = s.currency AND r.external_ref = BINARY s.transaction_id
              WHERE s.conv_id = ? AND s.user_id = ? AND s.event_type = 'purchase'
-               AND r.source = 'import' AND r.event_type = 'refund' AND r.amount < 0
+               AND r.source IN ('api', 'import') AND r.event_type = 'refund' AND r.amount < 0
+               AND s.transaction_id IS NOT NULL AND s.transaction_id <> ''
              FOR UPDATE"
         );
         $this->conn->bind($stmt, 'ii', [$convId, $userId]);
@@ -1677,9 +1678,9 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
         $voidedAnOrder = in_array((string) $event['event_type'], MysqlCustomerRepository::ORDER_EVENT_TYPES, true);
         $units = Amount::toUnits($event['amount']);
         if ($event['event_type'] === 'purchase') {
-            $units -= $this->importedRefundUnits($userId, $id);
+            $units -= $this->linkedRefundUnits($userId, $id);
             if ($units < 0) {
-                throw new LedgerIntegrityException('The imported refunds exceed the purchase. Review the customer ledger.');
+                throw new LedgerIntegrityException('The linked refunds exceed the purchase. Review the customer ledger.');
             }
         }
         // Even a fully refunded purchase needs its one order removed.

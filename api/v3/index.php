@@ -209,6 +209,14 @@ try {
     $queryParams = \Api\V3\Support\CategoryAliases::query($queryParams);
     $payload = \Api\V3\Support\CategoryAliases::body($path, $payload);
 
+    // Associative decoding loses the distinction between a JSON list
+    // and an object with consecutive numeric keys. Check the wire shape
+    // before staging, approval, or a resume with a supplied export.
+    if ($method === 'POST' && isset($payload['export'])
+        && in_array($path, ['/ltv/revenue/reconcile/preview', '/ltv/revenue/reconcile/apply'], true)) {
+        \Api\V3\Controllers\LtvController::validateReconciliationLists(json_decode((string) $raw)->export ?? null);
+    }
+
     // Unauthenticated API version discovery
     if ($path === '/versions' && $method === 'GET') {
         $versions = new \Api\V3\Controllers\CapabilitiesController($db);

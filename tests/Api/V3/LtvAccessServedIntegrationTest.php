@@ -213,8 +213,18 @@ final class LtvAccessServedIntegrationTest extends TestCase
         self::assertSame(403, self::call('POST', $path . 'apply', $reader, $request)[0]);
         $get = "/ltv/revenue/receipts/$batch";
         self::assertSame(404, self::call('GET', $get, $reader)[0]);
+        $objectProfiles = $numberedEvents = $emptyEvents = $export;
+        $objectProfiles['export']['profiles'] = (object) $export['export']['profiles'];
+        $numberedEvents['export']['profiles'][0]['events'] = (object) $export['export']['profiles'][0]['events'];
+        $emptyEvents['export']['profiles'][0]['events'] = new \stdClass();
+        foreach ([$objectProfiles, $numberedEvents, $emptyEvents] as $invalid) {
+            self::assertSame(422, self::call('POST', $path . 'preview', $reader, $invalid)[0]);
+            self::assertSame(422, self::call('POST', $path . 'apply', $writer, ['batch_id' => $batch] + $invalid)[0]);
+        }
+        self::assertSame(404, self::call('GET', $get, $reader)[0]);
         [$status, $out, $context] = self::call('POST', $path . 'apply', $writer, $request);
         self::assertSame(200, $status, $context);
+        self::assertSame(422, self::call('POST', $path . 'apply', $writer, ['batch_id' => $batch] + $numberedEvents)[0]);
         self::assertTrue($out['data']['complete']);
         self::assertEquals($out['data'], self::call('GET', $get, $reader)[1]['data']);
         self::assertSame(404, self::call('GET', $get, self::$keys['990583'])[0]);

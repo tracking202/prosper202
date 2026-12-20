@@ -3696,13 +3696,14 @@ CHILD;
     {
         foreach ([true, false] as $before) {
             foreach ([30, 9.12345] as $amount) {
-                yield ($before ? 'before' : 'after') . ' link ' . $amount => [$before, $amount];
+                yield ($before ? 'before' : 'after') . ' link ' . $amount => [$before, $amount, false];
+                yield ($before ? 'before' : 'after') . ' API refund ' . $amount => [$before, $amount, true];
             }
         }
     }
 
     /** @dataProvider importedRefunds */
-    public function testReconciliationVoidOnlySubtractsUnrefundedRevenue(bool $before, float $amount): void
+    public function testReconciliationVoidOnlySubtractsUnrefundedRevenue(bool $before, float $amount, bool $viaApi): void
     {
         $this->insertClick(5100);
         $api = new \Api\V3\Controllers\LtvController(self::$db, 1);
@@ -3715,7 +3716,15 @@ CHILD;
         $body = ['export' => ['version' => 1, 'profiles' => [['customer_id' => $id, 'events' => [$sale, $refund]]]]];
         $batch = ['batch_id' => $api->previewReconciliation($body)['data']['batch_id']];
         $api->applyReconciliation($batch + $body + ['limit' => 1]);
+        $deliver = static function () use ($viaApi, $api, $refund, $id): void {
+            if ($viaApi) {
+                unset($refund['refund_of']);
+                $api->recordRevenue($refund + ['customer_id' => $id, 'external_ref' => 'late-1',
+                    'idempotency_key' => 'provider-delivery']);
+            }
+        };
         if ($before) {
+            $deliver();
             $api->applyReconciliation($batch);
         }
         $writer = new \Prosper202\Conversion\MysqlConversionRepository(self::$conn);
@@ -3723,8 +3732,11 @@ CHILD;
         $base = ['click_id' => 5100, 'transaction_id' => 'late-1',
             'customer_ref' => 'late-order', 'customer_ref_type' => 'custom'];
         $result = $writer->record(1, $base + ['payout' => '30'], $method);
+        if (!$before) {
+            $deliver();
+        }
         $receipt = $api->applyReconciliation($batch)['data'];
-        self::assertSame(['recorded', 'recorded'], array_column($receipt['rows'], 'status'));
+        self::assertSame(['recorded', $viaApi ? 'matched' : 'recorded'], array_column($receipt['rows'], 'status'));
         $totals = fn(): array => $this->row("SELECT order_count, total_revenue, refunded_amount FROM 202_customers WHERE customer_id=$id");
         self::assertEqualsWithDelta(30 - $amount, (float) $totals()['total_revenue'], 0.000001);
         try {
