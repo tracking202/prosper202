@@ -38,7 +38,7 @@ use Prosper202\Http\EgressProxy;
  * The answer says whether the network heard it (PostbackResult): delivered
  * on a 2xx or 3xx status, refused when a check said no, failed otherwise.
  *
- * @phpstan-type Answer array{status: int, error: string|null, primary_ip: string|null, redirect_url: string|null}
+ * @phpstan-type Answer array{status: int, error: string|null, primary_ip: string|null, redirect_url: string|null, not_dispatched?: true}
  */
 final class PostbackSender
 {
@@ -81,7 +81,7 @@ final class PostbackSender
         } catch (\UnexpectedValueException $e) {
             // The operator's setting: nothing is sent until it is fixed, and
             // the postback is kept to retry.
-            return PostbackResult::failed('not sent: ' . $e->getMessage());
+            return PostbackResult::failed('not sent: ' . $e->getMessage(), definitiveNonDelivery: true);
         }
 
         $deadline = microtime(true) + self::TIMEOUT;
@@ -91,15 +91,18 @@ final class PostbackSender
             try {
                 $target = $this->guard->checkPostback($hop, $deadline);
             } catch (WebhookUnresolved $e) {
-                return PostbackResult::failed($via . $e->getMessage());
+                return PostbackResult::failed($via . $e->getMessage(), definitiveNonDelivery: $redirects === 0);
             } catch (WebhookRefused $e) {
-                return PostbackResult::refused(($redirects === 0 ? 'not sent: ' : $via) . $e->getMessage());
+                return PostbackResult::refused(
+                    ($redirects === 0 ? 'not sent: ' : $via) . $e->getMessage(),
+                    definitiveNonDelivery: $redirects === 0,
+                );
             }
 
             $remaining = $deadline - microtime(true);
             if ($remaining < 0.001) {
                 return PostbackResult::failed('not delivered: the postback took more than '
-                    . self::TIMEOUT . ' seconds over ' . $redirects . ' redirects');
+                    . self::TIMEOUT . ' seconds over ' . $redirects . ' redirects', definitiveNonDelivery: $redirects === 0);
             }
             $left = (int) ceil($remaining);
             $options = self::curlOptions($target, $left, $proxy);
@@ -117,8 +120,10 @@ final class PostbackSender
                     . '; the pin did not hold, so it is not tried again');
             }
             if ($status === 0) {
-                return PostbackResult::failed('not delivered to ' . self::origin($hop) . ': '
-                    . ($response['error'] ?? 'no answer'));
+                return PostbackResult::failed(
+                    'not delivered to ' . self::origin($hop) . ': ' . ($response['error'] ?? 'no answer'),
+                    definitiveNonDelivery: $redirects === 0 && ($response['not_dispatched'] ?? false),
+                );
             }
             $location = $response['redirect_url'];
             if ($status >= 300 && $status < 400 && $location !== null && $location !== '') {
@@ -134,7 +139,9 @@ final class PostbackSender
                 return PostbackResult::delivered($status);
             }
 
-            return PostbackResult::failed(self::origin($hop) . ' answered ' . $status, $status);
+            // A direct 422 explicitly rejects the submitted payload. An earlier
+            // hop may already have acted, regardless of the final response.
+            return PostbackResult::failed(self::origin($hop) . ' answered ' . $status, $status, $redirects === 0 && $status === 422);
         }
     }
 
@@ -177,7 +184,7 @@ final class PostbackSender
     {
         $ch = curl_init();
         if ($ch === false) {
-            return self::noAnswer('curl could not be initialised');
+            return self::notDispatched('curl could not be initialised');
         }
         $read = 0;
         $options[CURLOPT_RETURNTRANSFER] = false;
@@ -189,16 +196,13 @@ final class PostbackSender
         try {
             \Prosper202\Http\CurlOptions::set($ch, $options);
         } catch (\Prosper202\Http\CurlOptionRefused $e) {
-            curl_close($ch);
-
-            return self::noAnswer($e->getMessage());
+            return self::notDispatched($e->getMessage());
         }
         $ok = curl_exec($ch);
         $status = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
         $primary = curl_getinfo($ch, CURLINFO_PRIMARY_IP);
         $redirect = curl_getinfo($ch, CURLINFO_REDIRECT_URL);
         $error = $ok === false ? curl_error($ch) : null;
-        curl_close($ch);
 
         // A body cut off at the cap still came with its status line.
         return [
@@ -269,9 +273,15 @@ final class PostbackSender
     }
 
     /** @return Answer */
-    private static function noAnswer(string $error): array
+    private static function notDispatched(string $error): array
     {
-        return ['status' => 0, 'error' => $error, 'primary_ip' => null, 'redirect_url' => null];
+        return [
+            'status' => 0,
+            'error' => $error,
+            'primary_ip' => null,
+            'redirect_url' => null,
+            'not_dispatched' => true,
+        ];
     }
 
     private static function sameAddress(string $a, string $b): bool

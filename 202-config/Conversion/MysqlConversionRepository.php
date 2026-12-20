@@ -1843,36 +1843,11 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
             if ($clickId <= 0) {
                 continue;
             }
-            $work = function (?array $click) use ($clickId, $userId, $ledger): bool {
+            $work = function (?array $click) use ($clickId, $userId): bool {
                 if ($click === null) {
                     return false;
                 }
-
-                $ledger->ensureManaged($clickId, $userId);
-
-                $rowsStmt = $this->conn->prepareWrite(
-                    'SELECT conv_id, customer_id FROM 202_conversion_logs
-                     WHERE click_id = ? AND user_id = ? AND deleted = 0 FOR UPDATE'
-                );
-                $this->conn->bind($rowsStmt, 'ii', [$clickId, $userId]);
-                $rows = $this->conn->fetchAll($rowsStmt);
-
-                $deleted = [];
-                foreach ($rows as $row) {
-                    $convId = (int) $row['conv_id'];
-                    $del = $this->conn->prepareWrite('UPDATE 202_conversion_logs SET deleted = 1 WHERE conv_id = ?');
-                    $this->conn->bind($del, 'i', [$convId]);
-                    $this->conn->executeUpdate($del);
-                    $this->voidRevenueEvent($convId, $row['customer_id'] !== null ? (int) $row['customer_id'] : 0, $userId);
-                    // As softDeleteLocked(): its postbacks cancelled or retracted.
-                    $this->outbox()->onReplaced($userId, $convId, null);
-                    $deleted[] = $convId;
-                }
-
-                $ledger->recompute($clickId, (int) $click['aff_campaign_id'], $userId);
-                if ($deleted !== []) {
-                    $ledger->enqueue($deleted, 'counted_state');
-                }
+                $this->clearClickInTransaction($userId, $clickId, $click);
 
                 return true;
             };
@@ -1892,5 +1867,63 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
         }
 
         return $cleared;
+    }
+
+    /**
+     * clearClicks()'s work on one click, in the caller's transaction, under
+     * the click's lock the caller took first (MysqlConversionLedger::
+     * lockClick(), whose row is $click): a pre-ledger value is carried in as
+     * its baseline row, every live row is soft-deleted with its revenue
+     * event voided and its postbacks cancelled or retracted, and the click
+     * is recomputed. When the click itself is deleted, also retire all pending
+     * notifications of older conversions so removing consent records is safe.
+     * The report row is the caller's to refresh after the commit.
+     *
+     * @param array<string, mixed> $click
+     * @return list<int> the conversions soft-deleted
+     */
+    public function clearClickInTransaction(int $userId, int $clickId, array $click, bool $deletingClick = false): array
+    {
+        if (!$this->conn->holdsLock('click:' . $clickId)) {
+            throw new \LogicException('click ' . $clickId . ' is cleared under its lock, taken first in the transaction (MysqlConversionLedger::lockClick())');
+        }
+
+        return $this->conn->joinTransaction(function () use ($userId, $clickId, $click, $deletingClick): array {
+            $ledger = new MysqlConversionLedger($this->conn);
+            $ledger->ensureManaged($clickId, $userId);
+
+            $rowsStmt = $this->conn->prepareWrite(
+                'SELECT conv_id, customer_id FROM 202_conversion_logs
+                 WHERE click_id = ? AND user_id = ? AND deleted = 0 FOR UPDATE'
+            );
+            $this->conn->bind($rowsStmt, 'ii', [$clickId, $userId]);
+            $rows = $this->conn->fetchAll($rowsStmt);
+
+            $deleted = [];
+            foreach ($rows as $row) {
+                $convId = (int) $row['conv_id'];
+                $del = $this->conn->prepareWrite('UPDATE 202_conversion_logs SET deleted = 1 WHERE conv_id = ? AND user_id = ? AND deleted = 0');
+                $this->conn->bind($del, 'ii', [$convId, $userId]);
+                if ($this->conn->executeUpdate($del) !== 1) {
+                    throw new LedgerIntegrityException('conversion ' . $convId . ' was locked live and not deleted');
+                }
+                $this->voidRevenueEvent($convId, $row['customer_id'] !== null ? (int) $row['customer_id'] : 0, $userId);
+                // As softDeleteLocked(): its postbacks cancelled or retracted.
+                if (!$deletingClick) {
+                    $this->outbox()->onReplaced($userId, $convId, null);
+                }
+                $deleted[] = $convId;
+            }
+            if ($deletingClick) {
+                $this->outbox()->retireClick($userId, $clickId);
+            }
+
+            $ledger->recompute($clickId, (int) $click['aff_campaign_id'], $userId);
+            if ($deleted !== []) {
+                $ledger->enqueue($deleted, 'counted_state');
+            }
+
+            return $deleted;
+        });
     }
 }
