@@ -91,7 +91,7 @@ final class PostbackAuthStore
     {
         $row = $this->row($userId, false);
 
-        return $row === null ? PostbackAuthMode::OFF : self::modeOf($userId, $row);
+        return $row === null ? PostbackAuthSettings::none()->mode : self::modeOf($userId, $row);
     }
 
     /**

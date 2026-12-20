@@ -133,8 +133,10 @@ final class TestPlanIntegrationTest extends TestCase
         $dest($i['ruleOther'], 'X', '50');
         $dest($i['ruleOther'], 'Y', '50');
 
-        // 20:00 UTC three days ago is the next day in Kolkata.
-        self::$first = (int) (new \DateTimeImmutable('-3 days 20:00', new \DateTimeZone('UTC')))->format('U');
+        // 20:00 UTC is the next day in Kolkata. Stay under three elapsed
+        // days so the seven clicks support a plan below the ten-year limit
+        // even at the end of the UTC day.
+        self::$first = (int) (new \DateTimeImmutable('-2 days 20:00', new \DateTimeZone('UTC')))->format('U');
         $recent = time() - 600;
         $n = 0;
         $click = static function (array $c, ?int $c4, ?array $rotator) use (&$n, $recent): void {

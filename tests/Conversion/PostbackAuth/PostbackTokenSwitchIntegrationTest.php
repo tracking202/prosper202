@@ -151,6 +151,14 @@ final class PostbackTokenSwitchIntegrationTest extends TestCase
 
     // ── the switch ───────────────────────────────────────────────────────
 
+    public function testReadinessUsesTheInitialModeWithoutCreatingSettings(): void
+    {
+        $controller = new \Api\V3\Controllers\PostbackAuthController(self::$db, self::A);
+        self::assertSame('token', $controller->readiness()['data']['mode']);
+        $rows = self::$db->query('SELECT COUNT(*) FROM 202_postback_auth WHERE user_id = ' . self::A);
+        self::assertSame(0, (int) $rows->fetch_row()[0]);
+    }
+
     public static function dueLookups(): iterable
     {
         foreach (['setup', 'readiness'] as $lookup) {

@@ -500,9 +500,9 @@ func positionWords(words []string) []string {
 	return out
 }
 
-// A delete command takes one ID. Keep the noun's number until the
+// A deletion or a staged decision takes one ID. Keep noun number until the
 // request explicitly selects one member of a group ("one of the users").
-func deletionTarget(resource, clause string, ask searchAsk) string {
+func singleActionTarget(resource, clause string, ask searchAsk) string {
 	var subject []string
 	for _, word := range positionWords(searchWords(clause)) {
 		if word == ask.verb || intentAsking[word] || word == "the" || word == "a" || word == "an" || word == "my" || word == "our" {
@@ -514,7 +514,7 @@ func deletionTarget(resource, clause string, ask searchAsk) string {
 		return ""
 	}
 	first := subject[0]
-	position := ordinalWords[first] || ordinalDigits.MatchString(first) || relativePositions[first]
+	position := ordinalWords[first] || ordinalDigits.MatchString(first) || relativePositions[stemWord(first)]
 	selected := len(subject) > 2 && (first == "one" || position) && subject[1] == "of"
 	if selected {
 		subject = subject[2:]
@@ -535,6 +535,12 @@ func deletionTarget(resource, clause string, ask searchAsk) string {
 		case "one", "it", "this", "that":
 			return referencedAction(resource, "it", ask)
 		}
+	}
+	if ask.verb == "apply" || ask.verb == "discard" {
+		if name == "change" || name == "staged change" {
+			return "p202 change " + ask.verb
+		}
+		return ""
 	}
 	match := ""
 	for path, effect := range commandEffects {
@@ -566,6 +572,9 @@ func deletionTarget(resource, clause string, ask searchAsk) string {
 // Multiple matching lookups or a partial name cannot establish a target.
 func namedLookup(subject []string) string {
 	name := strings.Join(subject, " ")
+	if name == "staged change" {
+		return "p202 change show"
+	}
 	if name == "customer" || name == "ltv customer" || name == "customer profile" {
 		return "p202 ltv customers"
 	}
@@ -575,7 +584,7 @@ func namedLookup(subject []string) string {
 			continue
 		}
 		resource := strings.TrimPrefix(path[:strings.LastIndexByte(path, ' ')], "p202 ")
-		full := strings.Join(searchTokens(resource), " ")
+		full := strings.Join(searchWords(resource), " ")
 		if name != full && name != strings.TrimPrefix(full, "ltv ") {
 			continue
 		}
@@ -595,7 +604,11 @@ func scopedFollowUp(resource, clause string, ask searchAsk) (path string, scoped
 	if ask.intent == intentChange {
 		switch ask.verb {
 		case "delete", "erase", "remove":
-			return deletionTarget(resource, clause, ask), true
+			return singleActionTarget(resource, clause, ask), true
+		case "apply", "discard":
+			if resource == "p202 change" || ask.words["change"] {
+				return singleActionTarget(resource, clause, ask), true
+			}
 		}
 		if pointsBack(clause) {
 			return referencedAction(resource, clause, ask), true
@@ -613,33 +626,41 @@ func scopedFollowUp(resource, clause string, ask searchAsk) (path string, scoped
 	default:
 		return "", false
 	}
-	// A position selects one item. Retain the entire explicit subject
-	// instead of dropping individual words that overlap the previous one.
-	singular, plural := false, false
+	// Use the original nouns: "a user" selects one but "recent users"
+	// cannot supply a single ID for a following action. Only a partitive
+	// ("one of the users") can turn a named collection into one item.
+	singular, plural, member := false, false, false
 	var subject []string
-	for _, word := range words {
+	for _, word := range positionWords(searchWords(clause)) {
 		switch {
-		case word == "one" || word == "single" || word == "it" || ordinalWords[word] || ordinalDigits.MatchString(word) || relativePositions[word]:
+		case word == ask.verb || intentAsking[word]:
+		case word == "one" || word == "single" || word == "it" || ordinalWords[word] || ordinalDigits.MatchString(word) || relativePositions[stemWord(word)]:
 			singular = true
-		case word == ask.verb || intentAsking[word] || word == "of":
+		case word == "of":
+			member = singular
 		case word == "all" || word == "each" || word == "every" || quantityWords[word] || quantityDigits.MatchString(word):
 			plural = true
-		case intentFillers[word] || word == "them":
+		case word == "them" || word == "these" || word == "those":
+			plural = plural || !member
+		case intentFillers[word]:
 		default:
 			subject = append(subject, word)
 		}
 	}
-	if len(subject) > 0 {
-		if singular {
-			if plural {
-				return "", true
-			}
-			return namedLookup(subject), true
-		}
-		return "", pointsBack(clause)
+	if plural {
+		return "", true
 	}
-	if !singular || plural {
-		return "", plural || pointsBack(clause)
+	if len(subject) > 0 {
+		if member {
+			subject[len(subject)-1] = stemWord(subject[len(subject)-1])
+		}
+		if path := namedLookup(subject); path != "" {
+			return path, true
+		}
+		return "", singular || pointsBack(clause)
+	}
+	if !singular {
+		return "", pointsBack(clause)
 	}
 	if resource == "p202 ltv customer" {
 		return "p202 ltv customers", true // accepts an individual customer ID
@@ -660,6 +681,12 @@ func referencedAction(resource, part string, ask searchAsk) string {
 		return ""
 	}
 	for _, word := range searchTokens(part) {
+		if ask.verb != "merge" {
+			switch word {
+			case "all", "each", "every", "them", "their", "they", "these", "those":
+				return ""
+			}
+		}
 		if word != ask.verb && !backPointers[word] && !intentFillers[word] && !intentAsking[word] {
 			return ""
 		}

@@ -760,3 +760,74 @@ func TestRuleReplacementEffects(t *testing.T) {
 	}
 	t.Fatal("missing set-rules in discovery")
 }
+
+func TestSearchSelectionBeforeAction(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	tree := buildCommandTree(rootCmd)
+	for _, item := range []struct{ name, get, action, want string }{
+		{"user", "p202 user get", "delete", "p202 user delete"},
+		{"campaign", "p202 campaign get", "delete", "p202 campaign delete"},
+		{"landing page", "p202 landing-page get", "delete", "p202 landing-page delete"},
+		{"change", "p202 change show", "apply", "p202 change apply"},
+		{"staged change", "p202 change show", "discard", "p202 change discard"},
+	} {
+		for _, prefix := range []string{"a ", "one ", "the latest ", "the most recent "} {
+			q := "list users then show " + prefix + item.name + " then " + item.action + " it"
+			a := runSearch(tree, []string{q}, 3)
+			if len(a.Steps) != 3 {
+				t.Fatalf("%s: got %d steps", q, len(a.Steps))
+			}
+			for j, want := range []string{item.get, item.want} {
+				step := a.Steps[j+1]
+				if !step.GoodMatch || len(step.Results) != 1 || step.Results[0].Command != want {
+					t.Errorf("%s: step %d needs %s", q, j+2, want)
+				}
+			}
+		}
+		for _, prefix := range []string{"recent ", "the latest ", "the most recent "} {
+			q := "list users then show " + prefix + item.name + "s then " + item.action + " it"
+			a := runSearch(tree, []string{q}, 3)
+			if len(a.Steps) != 3 {
+				t.Fatalf("%s: got %d steps", q, len(a.Steps))
+			}
+			for _, step := range a.Steps[1:] {
+				if len(step.Results) > 0 || step.GoodMatch {
+					t.Errorf("%s: unexpected result for %s", q, step.Part)
+				}
+			}
+		}
+	}
+	for _, action := range []string{"apply", "discard"} {
+		for _, ref := range []string{"them", "them all", "both", "all of them", "these", "every change", "recent changes", "all changes"} {
+			q := "list staged changes then " + action + " " + ref
+			a := runSearch(tree, []string{q}, 3)
+			if len(a.Steps) != 2 || a.Steps[1].GoodMatch || len(a.Steps[1].Results) > 0 {
+				t.Errorf("%s requires a single selection", q)
+			}
+		}
+	}
+}
+
+func TestSearchMCPSelectionBeforeAction(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	tree := buildCommandTree(rootCmd)
+	for q, want := range map[string]string{
+		"list users then show a user then delete it":            "p202 user get",
+		"list users then show one user then delete it":          "p202 user get",
+		"list staged changes then apply them all":               "",
+		"list users then show recent changes then discard them": "",
+	} {
+		found := false
+		for _, r := range mcpCLIOnly(tree, q) {
+			if r.Command == want {
+				found = true
+			}
+			if want == "" && r.Effect == effectDestructive {
+				t.Errorf("%s: unexpected %s", q, r.Command)
+			}
+		}
+		if want != "" && !found {
+			t.Errorf("%s: missing %s", q, want)
+		}
+	}
+}
