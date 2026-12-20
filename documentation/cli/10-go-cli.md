@@ -16,6 +16,10 @@ A bound `exec` runs one profile at a time. Use `exec --profiles` to select
 profiles. A subcommand with `--profile` is refused before any profile runs.
 On a target stop, `error.task_target_stop` reports `refused` or `unconfirmed`
 and the results mark later profiles `not_attempted`.
+For conversion imports, keep the rows on stdout, including confirmed conversion
+or proposal IDs. With `--json` or `--ndjson`, read the entire error on stderr
+as one JSON object. A partially failed bulk delete includes the item errors
+and progress in its error message.
 A reconnect to another installation or user stops the write, including
 the rest of an import or sync with `--skip-errors`. Shell batches also stop
 when they cannot verify the target, even without `--stop-on-error`.

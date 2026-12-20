@@ -193,65 +193,116 @@ func TestTaskTargetStopsTrackerItemsInCLIAndMCP(t *testing.T) {
 
 func TestTaskTargetConversionImportKeepsTheRefusalAndProgress(t *testing.T) {
 	for _, mode := range []string{"preflight", "write refusal", "redirect"} {
-		t.Run(mode, func(t *testing.T) {
-			atWrite := mode != "preflight"
-			tmp := t.TempDir()
-			setTestHome(t, tmp)
-			t.Cleanup(resetCommandState)
-			var checks, posts atomic.Int32
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				switch r.URL.Path {
-				case "/api/v3/capabilities":
-					account := 1
-					// The first check binds the input reads, then every write checks again.
-					if checks.Add(1) == 3 && !atWrite {
-						account = 2
-					}
-					taskBatchReply(w, account)
-				case "/api/v3/clicks/1/conversions", "/api/v3/clicks/2/conversions", "/api/v3/clicks/3/conversions":
-					if r.Header.Get("X-P202-Task-Target") != fixtureTargetID {
-						t.Error("input read omitted the verified target")
-					}
-					fmt.Fprint(w, `{"data":[]}`)
-				case "/api/v3/conversions":
-					if r.Method != http.MethodPost || r.Header.Get("X-P202-Task-Target") != fixtureTargetID {
-						t.Errorf("unexpected import request %s %s", r.Method, r.URL)
-					}
-					if posts.Add(1) == 2 && atWrite {
-						if mode == "redirect" {
-							w.WriteHeader(307)
-							return
+		for _, format := range []string{"--json", "--ndjson"} {
+			for _, stage := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s/%s/staged=%t", mode, format, stage), func(t *testing.T) {
+					atWrite := mode != "preflight"
+					tmp := t.TempDir()
+					setTestHome(t, tmp)
+					t.Cleanup(resetCommandState)
+					var checks, posts atomic.Int32
+					srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+						switch r.URL.Path {
+						case "/api/versions":
+							fmt.Fprint(w, `{"data":{"preferred":"v3","supported":["v3"]}}`)
+						case "/api/v3/capabilities":
+							account := 1
+							// The first check binds the input reads, then every write checks again.
+							checks.Add(1)
+							if posts.Load() == 1 && !atWrite {
+								account = 2
+							}
+							taskBatchReply(w, account)
+						case "/api/v3/clicks/1/conversions", "/api/v3/clicks/2/conversions", "/api/v3/clicks/3/conversions":
+							if r.Header.Get("X-P202-Task-Target") != fixtureTargetID {
+								t.Error("input read omitted the verified target")
+							}
+							fmt.Fprint(w, `{"data":[]}`)
+						case "/api/v3/conversions":
+							if r.Method != http.MethodPost || r.Header.Get("X-P202-Task-Target") != fixtureTargetID {
+								t.Errorf("unexpected import request %s %s", r.Method, r.URL)
+							}
+							if posts.Add(1) == 2 && atWrite {
+								if mode == "redirect" {
+									w.WriteHeader(307)
+									return
+								}
+								refuseTaskBatch(w)
+								return
+							}
+							if stage {
+								w.WriteHeader(http.StatusAccepted)
+								fmt.Fprint(w, `{"data":{"change_id":"chg_import","status":"pending"}}`)
+							} else {
+								fmt.Fprint(w, `{"data":{"conv_id":10}}`)
+							}
+						default:
+							t.Errorf("unexpected path %s", r.URL.Path)
 						}
-						refuseTaskBatch(w)
-						return
+					}))
+					defer srv.Close()
+					writeTestConfig(t, tmp, srv.URL, "test-key-123456")
+					pinFixture(t, srv.URL)
+					file := filepath.Join(tmp, "conversions.csv")
+					if err := os.WriteFile(file, []byte("subid,payout,transaction_id\n1,2,s1\n2,2,s2\n3,2,s3\n"), 0600); err != nil {
+						t.Fatal(err)
 					}
-					fmt.Fprint(w, `{"data":{"conv_id":10}}`)
-				default:
-					t.Errorf("unexpected path %s", r.URL.Path)
-				}
-			}))
-			defer srv.Close()
-			writeTestConfig(t, tmp, srv.URL, "test-key-123456")
-			pinFixture(t, srv.URL)
-			file := filepath.Join(tmp, "conversions.csv")
-			if err := os.WriteFile(file, []byte("subid,payout,transaction_id\n1,2,s1\n2,2,s2\n3,2,s3\n"), 0600); err != nil {
-				t.Fatal(err)
+					args := []string{"conversion", "import", file, "--force", format}
+					if stage {
+						args = append(args, "--staged")
+					}
+					out, stderr, code := runAsMain(args...)
+					var envelope struct {
+						Error struct {
+							Message string `json:"message"`
+							Stop    string `json:"task_target_stop"`
+							Hint    string `json:"hint"`
+						} `json:"error"`
+					}
+					want := "refused"
+					if mode == "redirect" {
+						want = "unconfirmed"
+					}
+					if code != ExitValidation || json.Unmarshal([]byte(stderr), &envelope) != nil || envelope.Error.Stop != want ||
+						!strings.Contains(envelope.Error.Message, "stopped at row 3") || !strings.Contains(stderr, "whoami") {
+						t.Fatalf("exit %d, stderr %q", code, stderr)
+					}
+					type row struct {
+						Status   string
+						ChangeID string `json:"change_id"`
+						ConvID   int    `json:"conv_id"`
+					}
+					var answer struct{ Data []row }
+					if format == "--ndjson" {
+						for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+							var r row
+							if err := json.Unmarshal([]byte(line), &r); err != nil {
+								t.Fatal(err)
+							}
+							answer.Data = append(answer.Data, r)
+						}
+					} else if err := json.Unmarshal([]byte(out), &answer); err != nil {
+						t.Fatal(err)
+					}
+					if len(answer.Data) != 3 || answer.Data[2].Status != importNotAttempted || (mode == "redirect") != (answer.Data[1].Status == importUnconfirmed) {
+						t.Fatalf("unknown and unsent rows must be distinct: %s", out)
+					}
+					wantPosts := int32(1)
+					if atWrite {
+						wantPosts = 2
+					}
+					first := answer.Data[0]
+					stagingChecks := int32(0)
+					if stage {
+						stagingChecks = 1
+					}
+					if checks.Load() != 3+stagingChecks || posts.Load() != wantPosts || !strings.Contains(out, "import stopped at row 3") ||
+						(stage && first.ChangeID != "chg_import") || (!stage && first.ConvID != 10) {
+						t.Fatalf("checks=%d posts=%d output=%s", checks.Load(), posts.Load(), out)
+					}
+				})
 			}
-			out, _, err := executeCommand("conversion", "import", file, "--force", "--json")
-			checkTaskBatchStop(t, err)
-			var answer struct{ Data []struct{ Status string } }
-			if json.Unmarshal([]byte(out), &answer) != nil || len(answer.Data) != 3 || answer.Data[2].Status != importNotAttempted || (mode == "redirect") != (answer.Data[1].Status == importUnconfirmed) {
-				t.Fatalf("unknown and unsent rows must be distinct: %s", out)
-			}
-			wantPosts := int32(1)
-			if atWrite {
-				wantPosts = 2
-			}
-			if checks.Load() != 3 || posts.Load() != wantPosts || !strings.Contains(err.Error(), "stopped at row 3") ||
-				!strings.Contains(out, "import stopped at row 3") || !strings.Contains(out, `"conv_id": 10`) {
-				t.Fatalf("checks=%d posts=%d err=%v output=%s", checks.Load(), posts.Load(), err, out)
-			}
-		})
+		}
 	}
 }
 

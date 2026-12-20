@@ -271,7 +271,7 @@ ratio (`'roi<0'`) still filters, and its rows keep `"masked": true`. Setup recor
 
 ### Error
 
-On failure nothing is written to stdout. With `--json` or `--ndjson`, and whenever JSON was chosen automatically for an agent, stderr carries exactly one JSON envelope:
+A batch can return progress on stdout even when it fails. Keep confirmed IDs and check the status of each row before retrying. With `--json` or `--ndjson`, and whenever JSON was chosen automatically for an agent, stderr carries exactly one JSON envelope:
 
 ```json
 {"error":{"category":"auth","message":"fetching historical data: API error (401): invalid api key","hint":"Verify your API key: run `p202 config get`, then `p202 config set-key <key>` if it's wrong.","exit_code":2,"command":"p202 forecast","http_status":401}}
@@ -314,7 +314,7 @@ Decision procedure for an agent:
 
 Exit codes are stable across error wrapping: a 401 surfaced as "fetching historical data: API error (401)" still exits 2.
 
-For bulk operations (`--ids`), exit code 5 indicates partial failure. The stdout summary shows `Deleted N of M <entity>.` and stderr lists individual failures.
+For bulk deletes (`--ids`), exit code 5 indicates partial failure. The error message includes the count and individual failures. A target stop takes precedence and identifies completed work.
 
 ## Common workflows
 

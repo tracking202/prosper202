@@ -1041,7 +1041,21 @@ func runConversionImport(cmd *cobra.Command, args []string) (retErr error) {
 	}
 	rows := planConversionImport(table, cols, layout, loc)
 	colText, colMeta := describeImportColumns(cols)
-	output.Success("Columns: %s.", colText)
+	// Human progress stays immediate. Machine consumers must be able to
+	// decode all of stderr as one error, even after some rows succeeded.
+	progress := output.Success
+	if jsonOutput || ndjsonOutput || os.Getenv("P202_EXEC_CHILD") == "1" {
+		var notes strings.Builder
+		progress = func(format string, args ...interface{}) {
+			fmt.Fprintf(&notes, format+"\n", args...)
+		}
+		defer func() {
+			if retErr == nil {
+				fmt.Fprint(os.Stderr, notes.String())
+			}
+		}()
+	}
+	progress("Columns: %s.", colText)
 	meta := map[string]interface{}{"format": table.format, "columns": colMeta, "dry_run": dryRun}
 
 	summarize := func() map[string]int {
@@ -1067,7 +1081,7 @@ func runConversionImport(cmd *cobra.Command, args []string) (retErr error) {
 			return err
 		}
 		total, without := importPayoutTotal(rows, importReady)
-		output.Success("Dry run: %d row(s): %s; the ready rows carry %s in payouts (%d at the campaign's default payout). Clicks were not checked (add --check-clicks) and nothing was written; drop --dry-run to import.",
+		progress("Dry run: %d row(s): %s; the ready rows carry %s in payouts (%d at the campaign's default payout). Clicks were not checked (add --check-clicks) and nothing was written; drop --dry-run to import.",
 			len(rows), describeImportCounts(counts), total, without)
 		return nil
 	}
@@ -1096,7 +1110,7 @@ func runConversionImport(cmd *cobra.Command, args []string) (retErr error) {
 		if err := renderConversionImport(rows, meta); err != nil {
 			return err
 		}
-		output.Success("Dry run: %d row(s): %s. Nothing was written; drop --dry-run to import the ready rows.", len(rows), describeImportCounts(counts))
+		progress("Dry run: %d row(s): %s. Nothing was written; drop --dry-run to import the ready rows.", len(rows), describeImportCounts(counts))
 		if counts[importFailed] > 0 {
 			return partialFailureError("could not check the click of %d row(s)", counts[importFailed]).
 				WithHint("Rows with status failed carry the server's answer; fix it and re-run the dry run.")
@@ -1129,10 +1143,10 @@ func runConversionImport(cmd *cobra.Command, args []string) (retErr error) {
 		return err
 	}
 	if counts[importStaged] > 0 {
-		output.Success("Staged %d conversion(s) of %d row(s) (%s); apply them with `p202 change apply <change_id>`.", counts[importStaged], len(rows), describeImportCounts(counts))
+		progress("Staged %d conversion(s) of %d row(s) (%s); apply them with `p202 change apply <change_id>`.", counts[importStaged], len(rows), describeImportCounts(counts))
 	} else {
 		total, _ := importPayoutTotal(rows, importCreated)
-		output.Success("Imported %d of %d row(s) (%s); %s recorded in payouts.", counts[importCreated], len(rows), describeImportCounts(counts), total)
+		progress("Imported %d of %d row(s) (%s); %s recorded in payouts.", counts[importCreated], len(rows), describeImportCounts(counts), total)
 	}
 	if api.IsTargetRefusal(stopErr) {
 		return fmt.Errorf("conversion import stopped at row %d (%s across %d data rows): %w", stoppedAt, describeImportCounts(counts), len(rows), stopErr)
