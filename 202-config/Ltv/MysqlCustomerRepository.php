@@ -240,8 +240,8 @@ final class MysqlCustomerRepository
         }
     }
 
-    /** The customer's updated_at, for a write to a table its answer reads (aliases). */
-    private function stampCustomer(int $userId, int $customerId, int $now): void
+    /** Stamp the customer when a related alias or ledger entry changes without changing the totals. */
+    public function stampCustomer(int $userId, int $customerId, int $now): void
     {
         $stmt = $this->conn->prepareWrite('UPDATE 202_customers SET updated_at = ? WHERE customer_id = ? AND user_id = ?');
         $this->conn->bind($stmt, 'iii', [$now, $customerId, $userId]);

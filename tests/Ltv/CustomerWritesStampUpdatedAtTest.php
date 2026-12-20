@@ -54,7 +54,8 @@ final class CustomerWritesStampUpdatedAtTest extends TestCase
 
     /** file => [statements writing an ANSWER_TABLES table by name, what stamps the customer for them] */
     private const ANSWER_WRITES = [
-        '202-config/Conversion/MysqlConversionRepository.php' => [2, 'a void\'s and a reinstatement\'s line items,'
+        '202-config/Conversion/MysqlConversionRepository.php' => [3, 'an imported payment link calls stampCustomer(),'
+            . ' a void\'s and a reinstatement\'s line items,'
             . ' written after adjustRollups() or applyEventToRollups() stamped the customer'],
         '202-config/Ltv/LtvMaintenance.php' => [1, 'the sweep stamps the customers of the subscriptions it moves'],
         '202-config/Ltv/MysqlCustomerCrmRepository.php' => [2, 'merge() moves field values to the target and'

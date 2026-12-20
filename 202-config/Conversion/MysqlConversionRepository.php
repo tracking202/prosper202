@@ -863,6 +863,9 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
                 if ($this->conn->executeUpdate($link) !== 1) {
                     throw new LedgerIntegrityException('The imported payment already belongs to another conversion.');
                 }
+                // A customer sync must see the new click and conversion even
+                // when the purchase predates the last sync and totals stay put.
+                $this->customers->stampCustomer($userId, $customerId, time());
                 $eventId = $import['event_id'];
             } else {
                 $ledgerEvent = $this->customers->insertRevenueEvent($userId, $customerId, [

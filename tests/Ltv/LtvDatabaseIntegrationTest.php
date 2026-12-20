@@ -3637,6 +3637,27 @@ CHILD;
         self::assertSame($expected, $this->scalar("SELECT amount FROM 202_revenue_events WHERE customer_id=$id"));
     }
 
+    public function testReconciliationExplicitCustomerLinkStampsTheCustomerWithoutCountingTwice(): void
+    {
+        $this->insertClick(5100);
+        $api = new \Api\V3\Controllers\LtvController(self::$db, 1);
+        $id = (new MysqlCustomerRepository(self::$conn))->resolveOrCreateByAlias(1, 'custom', 'sync-order', [], null, time());
+        $sale = ['event_type' => 'purchase', 'transaction_id' => 'sync-1',
+            'amount' => 30, 'currency' => 'USD', 'occurred_at' => 1700000100];
+        $body = ['export' => ['version' => 1, 'profiles' => [['customer_id' => $id, 'events' => [$sale]]]]];
+        $api->applyReconciliation(['batch_id' => $api->previewReconciliation($body)['data']['batch_id']] + $body);
+        self::$db->query("UPDATE 202_customers SET updated_at=1700000100 WHERE customer_id=$id");
+        $start = time();
+        $writer = new \Prosper202\Conversion\MysqlConversionRepository(self::$conn);
+        $result = $writer->record(1, ['click_id' => 5100, 'transaction_id' => 'sync-1', 'payout' => '30',
+            'customer_id' => $id, 'conv_time' => 1700000100], \Prosper202\Conversion\Ledger\MatchMethod::CLICK_ID);
+        $row = $this->row("SELECT updated_at, total_revenue, order_count FROM 202_customers WHERE customer_id=$id");
+        self::assertGreaterThanOrEqual($start, (int) $row['updated_at']);
+        self::assertSame(30.0, (float) $row['total_revenue']);
+        self::assertSame(1, (int) $row['order_count']);
+        self::assertSame($result['convId'], (int) $this->scalar("SELECT conv_id FROM 202_revenue_events WHERE customer_id=$id"));
+    }
+
     public function testReconciliationLateConversionLinksTheImportedPurchaseOnlyOnce(): void
     {
         $this->insertClick(5100);
