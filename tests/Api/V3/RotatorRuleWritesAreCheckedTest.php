@@ -238,6 +238,16 @@ final class RotatorRuleWritesAreCheckedTest extends TestCase
             $body($check . ' foreach ([["rule" => $rule]] as $other) { $this->insert($rule); }'),
             '',
         ];
+        foreach (['[[$rule]]', 'list([$rule])', '[["value" => [$rule]]]'] as $target) {
+            yield 'nested assignment ' . $target => [
+                $body($check . ' ' . $target . ' = $payload; $this->insert($rule);'),
+                'createRule changes $rule after planRule() returned it',
+            ];
+            yield 'nested assignment preserves the plan ' . $target => [
+                $body($check . ' ' . str_replace('$rule', '$other', $target) . ' = $payload; $this->insert($rule);'),
+                '',
+            ];
+        }
         yield 'the plan dropped' => [
             $body("\$this->planRule(1, \$payload, null, 1);\n$prepare\n"
                 . '$this->bind($stmt, "si", $payload["a"], $payload["b"]);'),
@@ -998,18 +1008,18 @@ final class RotatorRuleWritesAreCheckedTest extends TestCase
             $index = $prior === ']' || $prior === ')' || (is_array($prior) && $prior[0] === T_VARIABLE);
             $assigned = ($tokens[self::closing($tokens, $k) + 1] ?? null) === '=';
 
-            return !$index && !$assigned && !self::inForeachTarget($tokens, $k) ? 'read' : 'other';
+            return !$index && !$assigned && !self::inDestructuringTarget($tokens, $k) ? 'read' : 'other';
         }
 
         return 'other';
     }
 
     /**
-     * A nested array on the target side of foreach assigns its elements.
+     * Nested targets assign their elements in both foreach and ordinary assignments.
      *
      * @param list<mixed> $tokens
      */
-    private static function inForeachTarget(array $tokens, int $at): bool
+    private static function inDestructuringTarget(array $tokens, int $at): bool
     {
         $depth = 0;
         for ($i = $at - 1; $i >= 0; --$i) {
@@ -1021,6 +1031,9 @@ final class RotatorRuleWritesAreCheckedTest extends TestCase
                     --$depth;
                 } elseif ($token === '{') {
                     break;
+                } elseif (($tokens[self::closing($tokens, $i) + 1] ?? null) === '=') {
+                    // An outer bracket or list() can own the assignment.
+                    return true;
                 }
             } elseif ($depth === 0) {
                 if ($token === ';') {
