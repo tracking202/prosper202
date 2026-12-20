@@ -225,7 +225,12 @@ var destinationSetStrategyCmd = &cobra.Command{
 		for k, v := range patch {
 			optimize[k] = v
 		}
-		data, err = c.PostUpdate("destinations/"+args[0]+"/strategy", params, map[string]interface{}{"optimize": optimize})
+		data, err = c.PostUpdate("destinations/"+args[0]+"/strategy", params, map[string]interface{}{
+			"optimize": optimize,
+			// A staged request can be applied long after this read. Null
+			// means the strategy must still be absent at apply time.
+			"expected_optimize": env.Data.Settings["optimize"],
+		})
 		if err != nil {
 			return withHint(err, "%s", strategyHint)
 		}

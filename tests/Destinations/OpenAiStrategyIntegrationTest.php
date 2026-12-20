@@ -45,6 +45,7 @@ final class OpenAiStrategyIntegrationTest extends TestCase
     /** @var list<int> fake transport statuses for successive requests */
     private array $responseStatuses = [];
     private ?\Closure $duringLookup = null;
+    private ?\Closure $duringTransport = null;
 
     protected function setUp(): void
     {
@@ -82,6 +83,10 @@ final class OpenAiStrategyIntegrationTest extends TestCase
         }, '203.0.113.0/24');
         $transport = function (array $options): array {
             $this->bodies[] = json_decode((string) $options[CURLOPT_POSTFIELDS], true);
+
+            $duringTransport = $this->duringTransport;
+            $this->duringTransport = null;
+            $duringTransport?->__invoke();
 
             return ['status' => array_shift($this->responseStatuses) ?? 200, 'error' => null,
                 'primary_ip' => '203.0.113.10', 'location' => null, 'body' => '{}'];
@@ -921,6 +926,51 @@ final class OpenAiStrategyIntegrationTest extends TestCase
         self::assertSame('lead_created', $this->bodies[0]['events'][0]['type']);
     }
 
+    public static function partialRefundValues(): array
+    {
+        return ['managed' => [true, 4000], 'ordinary' => [false, 3600]];
+    }
+
+    /** @dataProvider partialRefundValues */
+    public function testPartialRefundUsesThePreviewForManagedSalesAndTheConfiguredRateOtherwise(bool $managed, int $amount): void
+    {
+        $store = $this->store();
+        $strategy = ['enabled' => true, 'hold_days' => 0, 'value' => 'revenue', 'max_refund_pct' => 50];
+        $dest = $this->destination($store, $managed ? $strategy : null, ['refund_rate' => 0.1]);
+        $this->sale(100, 'PARTIAL', '60.00', null);
+        (new MysqlConversionRepository(new Connection(self::$db)))->record(1, [
+            'click_id' => 100, 'payout' => '-20.00', 'transaction_id' => 'PARTIAL', 'source' => 'api',
+        ], MatchMethod::CLICK_ID);
+        $now = time() + 60;
+        $queue = $this->queue($store);
+        if ($managed) {
+            $read = (new StrategyRead(new Connection(self::$db), $store, $queue))->read(1, $dest, ['preview'], null, null, 30, $now);
+            self::assertSame('40.00000', $read['preview']['goal']['amount']['USD']);
+        }
+        self::assertSame(1, $queue->sendDue(20, 5, $now)['sent']);
+        self::assertCount(1, $this->bodies);
+        self::assertSame($amount, $this->bodies[0]['events'][0]['data']['amount']);
+    }
+
+    public function testLateSuccessPreservesTheNextWorkersClaimAndReceipts(): void
+    {
+        $store = $this->store();
+        $dest = $this->destination($store, ['enabled' => true, 'hold_days' => 0]);
+        $this->sale(100, 'LATE', '60.00', null);
+        $this->duringTransport = static function () use ($dest): void {
+            self::fixture("UPDATE 202_destination_deliveries SET attempts=attempts+1,
+                summary='{\"pixel_id\":\"px_9000\"}', openai_strategy_receipts='{\"px_9000\":true}'
+                WHERE destination_id=$dest AND status='pending'");
+        };
+        self::assertSame(0, $this->queue($store)->sendDue(20, 5, time() + 60)['sent']);
+        self::assertCount(1, $this->bodies);
+        $row = self::$db->query("SELECT status, summary, openai_strategy_receipts FROM 202_destination_deliveries
+            WHERE destination_id=$dest")->fetch_assoc();
+        self::assertSame('pending', $row['status']);
+        self::assertSame(['pixel_id' => 'px_9000'], json_decode($row['summary'], true));
+        self::assertSame(['px_9000' => true], json_decode($row['openai_strategy_receipts'], true));
+    }
+
     public function testProfitPreviewAndTargetRoundAtTheirOwnFinalBoundary(): void
     {
         $store = $this->store();
@@ -1628,6 +1678,41 @@ final class OpenAiStrategyIntegrationTest extends TestCase
         self::assertSame(0.01, $store->get(1, $dest)['settings']['optimize']['margin_pct']);
     }
 
+    public function testStaleStrategyEditsAreRefusedAtPreviewAndApply(): void
+    {
+        $store = $this->store();
+        $dest = $this->destination($store, null);
+        $controller = new DestinationsController(self::$db, 1);
+        $staged = ['optimize' => ['enabled' => false, 'hold_days' => 5], 'expected_optimize' => null];
+        $dry = $controller->setStrategy($dest, $staged, true)['data'];
+        self::assertSame(5, $dry['change']['optimize']['to']['hold_days']);
+        $controller->setStrategy($dest, [
+            'optimize' => ['enabled' => true, 'others' => 'withhold', 'min_value' => '42', 'margin_pct' => 35],
+            'expected_optimize' => null,
+        ], false);
+        $current = $store->get(1, $dest)['settings']['optimize'];
+        $edit = [
+            'expected_optimize' => array_reverse($current, true),
+            'optimize' => ['hold_days' => 5] + $current,
+        ];
+        $dry = $controller->setStrategy($dest, $edit, true)['data'];
+        self::assertSame(5, $dry['change']['optimize']['to']['hold_days']);
+        $controller->setStrategy($dest, $edit, false);
+        $saved = $store->get(1, $dest)['settings']['optimize'];
+        self::assertSame(['hold_days' => 5] + $current, ['hold_days' => $saved['hold_days']] + $saved);
+        foreach ([$staged, $edit, ['expected_optimize' => false, 'optimize' => null]] as $old) {
+            foreach ([true, false] as $preview) {
+                try {
+                    $controller->setStrategy($dest, $old, $preview);
+                    self::fail('The saved strategy changed after the original read');
+                } catch (ValidationException $e) {
+                    self::assertArrayHasKey('expected_optimize', $e->getFieldErrors());
+                    self::assertSame($saved, $store->get(1, $dest)['settings']['optimize']);
+                }
+            }
+        }
+    }
+
     public function testTheApiChangeKeepsTheOtherSettingsAndADryRunChangesNothing(): void
     {
         $store = $this->store();
@@ -1787,6 +1872,29 @@ final class OpenAiStrategyIntegrationTest extends TestCase
         }
         $deleted = $add(918, '40.00', null, $t + 170);
         self::fixture("UPDATE 202_conversion_logs SET deleted=1 WHERE conv_id=$deleted");
+        $sent = $add(919, '40.00', null, $t + 180);
+        // A second sale of the click under the transaction id the first was sent as.
+        $again = (int) $repo->record(1, ['click_id' => 919, 'payout' => '40.00', 'transaction_id' => 'B-919-2', 'source' => 'api'], MatchMethod::CLICK_ID)['convId'];
+        self::fixture("UPDATE 202_conversion_logs SET transaction_id='B-919' WHERE conv_id=$again");
+        $at($again, $t + 190);
+        $ids[] = $again;
+        $second = function (int $click, string $tx, int $time) use (&$ids, $at, $repo): int {
+            $id = (int) $repo->record(1, ['click_id' => $click, 'payout' => '40.00', 'transaction_id' => $tx . '-x', 'source' => 'api'], MatchMethod::CLICK_ID)['convId'];
+            self::fixture("UPDATE 202_conversion_logs SET transaction_id='$tx' WHERE conv_id=$id");
+            $at($id, $time);
+            $ids[] = $id;
+            return $id;
+        };
+        // A replacement of a sale that was sent.
+        $replacedSent = $add(920, '40.00', null, $t + 200);
+        $replacing = $second(920, 'B-920-2', $t + 210);
+        self::fixture("UPDATE 202_conversion_logs SET superseded_by=$replacing, superseded_reason='replace' WHERE conv_id=$replacedSent");
+        // A replacement goes by the first sale it replaced, which another sent sale of the click shares.
+        $replacedUnsent = $add(921, '40.00', null, $t + 220);
+        $sharing = $second(921, 'B-921', $t + 230);
+        $laterReplaced = $second(921, 'B-921-later', $t + 235);
+        $inherits = $second(921, 'B-921-new', $t + 240);
+        self::fixture("UPDATE 202_conversion_logs SET superseded_by=$inherits, superseded_reason='replace' WHERE conv_id IN ($replacedUnsent, $laterReplaced)");
         $ids[] = 999999;                        // no such conversion
         self::assertNotSame(0, $foreign);
         $strategy = ['enabled' => true, 'hold_days' => 3, 'max_refund_pct' => 50, 'new_customers_only' => true, 'min_value' => '10.00', 'min_profit' => null,
@@ -1799,6 +1907,11 @@ final class OpenAiStrategyIntegrationTest extends TestCase
             $dest = $this->destination($store, null, ['scope' => $scope, 'campaign_ids' => [31, 32, 33], 'event_types' => [32 => 'lead_created']] + $extra);
             $destination = $queue->forStrategy(1, $dest);
             self::assertIsArray($destination);
+            $hour = time();
+            foreach ([$sent, $replacedSent, $sharing] as $sentId) {
+                self::fixture("INSERT INTO 202_destination_deliveries SET user_id=1, destination_id=$dest, conv_id=$sentId,
+                    kind='conversion', status='sent', summary=JSON_OBJECT('event', 'order_created'), next_attempt_at=$hour, sent_at=$hour, created_at=$hour");
+            }
             $batch = $queue->strategyLooks($destination, $ids, $strategy);
             foreach ($ids as $id) {
                 // The look as it was: one sale through the send's preparation.
@@ -1833,7 +1946,11 @@ final class OpenAiStrategyIntegrationTest extends TestCase
         // The fixtures reach the rules they are for.
         self::assertSame(['decided:', 'decided:returning_customer', 'decided:', 'decided:returning_customer', 'decided:returning_customer',
             'decided:below_min_value', 'decided:', 'decided:returning_customer,below_min_value', 'decided:', 'decided:', 'decided:returning_customer',
-            'decided:refunded', 'decided:', 'decided:other_currency', 'decided:below_min_value', 'not_sent', 'decided:', 'decided:', 'skip', 'skip'], $kinds['all']);
+            'decided:refunded', 'decided:', 'decided:other_currency', 'decided:below_min_value', 'not_sent', 'decided:', 'decided:', 'skip', 'decided:', 'not_sent',
+            'skip', 'not_sent', 'skip', 'decided:', 'skip', 'not_sent', 'skip'], $kinds['all']);
+        self::assertStringContainsString('under event id B-919', $queue->strategyLook($destination, $again, $strategy)['reason'] ?? '', 'a sale the destination already has under its event id is not sent again');
+        self::assertStringContainsString('replaces conversion ' . $replacedSent, $queue->strategyLook($destination, $replacing, $strategy)['reason'] ?? '');
+        self::assertStringContainsString('conversion ' . $sharing . ' of the same click', $queue->strategyLook($destination, $inherits, $strategy)['reason'] ?? '');
         self::assertSame('not_sent', explode(':', $kinds['source'][16])[0], 'another account\'s source is outside a source scope');
         self::assertSame(['not_sent', 'decided'], [explode(':', $kinds['oppref'][0])[0], explode(':', $kinds['oppref'][17])[0]], 'only the click with an oppref is in an oppref scope');
     }

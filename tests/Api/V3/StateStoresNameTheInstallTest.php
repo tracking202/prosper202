@@ -30,9 +30,10 @@ use Tests\Support\SourceScan;
  * Outside ServerStateStore.php nothing may say `new` of it (by any spelling
  * or alias), extend it, name it as `::class` or in a string (the ways to
  * construct it without `new` naming it); inside, the one construction is
- * forInstall()'s. P202_SERVER_STATE_DIR is read in one place, where the
- * store resolves its directory, and the store never writes that directory
- * bare.
+ * forInstall()'s. P202_SERVER_STATE_DIR is read in one place,
+ * ServerStateStore::operatorDirectory(), and the store never writes that
+ * directory bare. The GA4 refund journal also takes the directory from
+ * there, and checks its own installation marker before using it.
  */
 final class StateStoresNameTheInstallTest extends TestCase
 {
@@ -40,7 +41,7 @@ final class StateStoresNameTheInstallTest extends TestCase
     private const STATE_DIR_VARIABLE = 'P202_SERVER_STATE_DIR';
 
     /**
-     * Nothing but the store's directory resolution reads
+     * Nothing but ServerStateStore::operatorDirectory() reads
      * P202_SERVER_STATE_DIR, so nothing builds a path from the operator's
      * directory that skips the install's own inside it. A literal naming the
      * variable whole is a read (getenv(), $_ENV, $_SERVER); a name assembled
@@ -62,7 +63,7 @@ final class StateStoresNameTheInstallTest extends TestCase
 
         self::assertCount(1, $found, implode("\n", $found));
         self::assertStringStartsWith(self::STORE . ' line ', $found[0]);
-        self::assertStringEndsWith(', in resolveDefaultBaseDir', $found[0]);
+        self::assertStringEndsWith(', in operatorDirectory', $found[0]);
     }
 
     /**

@@ -124,6 +124,15 @@ final class Receiver
                 ), null];
             }
             $this->verifiedFor = $verification->accounts();
+            if (ProviderReceiptSchema::needsRepair($this->db)) {
+                return [new Outcome(
+                    OutcomeKind::UPGRADE_PENDING,
+                    'Payment receipt storage needs an upgrade. Open 202-config/upgrade.php while signed in, '
+                        . 'then send the notification again.',
+                    null,
+                    count($this->verifiedFor) === 1 ? $this->verifiedFor[0] : null
+                ), null];
+            }
             $notification = $this->provider->parse($request);
         } catch (Refusal $refusal) {
             // A verified request is its account's, so the inbound log can show it there.
@@ -155,7 +164,7 @@ final class Receiver
                     && in_array($outcome->kind, [OutcomeKind::RECORDED, OutcomeKind::DUPLICATE, OutcomeKind::CONFLICT], true)) {
                     $sale = $outcome;
                     $outcome = (new SettlementCoordinator($this->db, $this->provider))
-                        ->afterSale($sale, $notification->transactionId, $request);
+                        ->afterSale($sale, $notification->transactionId, $request, $verification->accounts());
                 }
                 $outcome = $this->keepRefusedShopifyRefund($outcome);
             }
