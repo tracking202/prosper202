@@ -775,12 +775,21 @@ final class ConversionLedgerIntegrationTest extends TestCase
 
             return $this->repo->reviveGoalRowInTransaction($goalId, 1, 100, (string) $goal['dedupeKey']);
         };
+        $api = new \Api\V3\Controllers\LtvController(self::$db, 1);
+        $timeline = ['export' => ['version' => 1, 'profiles' => [
+            ['customer_id' => $goal['customerId'], 'events' => []],
+        ]]];
+        $first = static fn (): ?int => $api->previewReconciliation($timeline)['data']['profiles'][0]['first_payment_at'];
+        self::$db->query("UPDATE 202_revenue_events SET occurred_at=1700000000 WHERE conv_id=$goalId");
+        self::assertSame(1700000000, $first());
         $conn->transaction($retire);
+        self::assertNull($first());
         $conn->transaction($revive);
         $this->assertLtv('revived-buyer', '30.00');
-        $api = new \Api\V3\Controllers\LtvController(self::$db, 1);
+        self::$db->query("UPDATE 202_revenue_events SET occurred_at=1700000100 WHERE idempotency_key='reinstate:conv:$goalId:1'");
+        self::assertSame(1700000100, $first());
         $api->recordRevenue(['customer_id' => $goal['customerId'], 'transaction_id' => 'other-sale',
-            'event_type' => 'purchase', 'amount' => 15, 'currency' => 'USD', 'occurred_at' => time()]);
+            'event_type' => 'purchase', 'amount' => 15, 'currency' => 'USD', 'occurred_at' => 1700000200]);
         $check = function (int $expected) use ($conn): void {
             $this->assertLtv('revived-buyer', number_format($expected, 2));
             $measures = new \Prosper202\Ltv\Cohort\CohortMeasures($conn);
@@ -816,12 +825,19 @@ final class ConversionLedgerIntegrationTest extends TestCase
             'transaction_id' => 'refund-after-revival', 'event_type' => 'refund',
             'amount' => $amount, 'currency' => 'USD', 'occurred_at' => time()]);
         $check(45 - $amount);
+        self::assertSame(1700000100, $first());
         $conn->transaction($retire);
+        self::assertSame(1700000200, $first());
         $check(15);
         $conn->transaction($revive);
         $check(45 - $amount);
         $this->repo->softDelete($goalId, 1);
         $check(15);
+        $preview = $api->previewReconciliation($timeline)['data'];
+        self::assertSame(1700000200, $preview['profiles'][0]['first_payment_at']);
+        $api->applyReconciliation(['batch_id' => $preview['batch_id']] + $timeline);
+        $receipt = $api->reconciliationReceipt($preview['batch_id'])['data'];
+        self::assertSame(1700000200, $receipt['profiles'][0]['first_payment_at']);
         self::assertSame(1, (int) self::$db->query("SELECT order_count FROM 202_customers WHERE primary_ref='revived-buyer'")->fetch_row()[0]);
     }
 

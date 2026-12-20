@@ -132,7 +132,15 @@ final class RevenueReconciliation
         $row = $this->rows(
             "SELECT c.email, c.mrr, (SELECT MIN(r.occurred_at) FROM 202_revenue_events r
                 WHERE r.user_id = c.user_id AND r.customer_id = c.customer_id AND r.amount > 0
-                  AND r.event_type IN ('purchase','renewal','one_time')) AS paid,
+                  AND r.event_type IN ('purchase','renewal','one_time')
+                  AND NOT EXISTS (
+                      SELECT 1 FROM 202_revenue_events v
+                      WHERE v.user_id = r.user_id AND v.idempotency_key = CASE
+                          WHEN r.conv_id IS NOT NULL THEN CONCAT('void:conv:', r.conv_id)
+                          WHEN r.idempotency_key LIKE 'reinstate:conv:%'
+                              THEN CONCAT('void:', SUBSTRING(r.idempotency_key, 11))
+                      END
+                  )) AS paid,
                 (SELECT MIN(k.click_time) FROM 202_clicks k WHERE k.user_id = c.user_id
                   AND (k.click_id = c.first_click_id OR k.click_id IN (SELECT kt.click_id FROM 202_clicks_tracking kt WHERE kt.customer_id = c.customer_id))) AS visit
              FROM 202_customers c WHERE c.user_id = ? AND c.customer_id = ? AND c.merged_into_customer_id IS NULL",
