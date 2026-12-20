@@ -13,7 +13,7 @@ use Throwable;
  * The database half of the conversion ledger: the only code that writes a
  * click's `click_lead` and `click_payout` once the click exists.
  *
- * Every method here must run inside the transaction that holds the click's
+ * Every write here must run inside the transaction that holds the click's
  * lock (lockClick(), or clickTransaction()), taken before the transaction's
  * first plain read. The callers are MysqlConversionRepository::record()
  * and ::softDelete() and the bulk clear below; ClickValueWritersTest fails
@@ -22,6 +22,8 @@ use Throwable;
  */
 final class MysqlConversionLedger
 {
+    private const MANAGED_ROW = "(superseded_reason IS NULL OR superseded_reason <> 'pre_ledger')";
+
     public function __construct(private Connection $conn)
     {
     }
@@ -216,9 +218,7 @@ final class MysqlConversionLedger
         }
 
         $stmt = $this->conn->prepareWrite(
-            "SELECT 1 FROM 202_conversion_logs
-             WHERE click_id = ? AND (superseded_reason IS NULL OR superseded_reason <> 'pre_ledger')
-             LIMIT 1"
+            'SELECT 1 FROM 202_conversion_logs WHERE click_id = ? AND ' . self::MANAGED_ROW . ' LIMIT 1'
         );
         $this->conn->bind($stmt, 'i', [$clickId]);
         if ($this->conn->fetchOne($stmt) !== null) {
@@ -279,6 +279,27 @@ final class MysqlConversionLedger
         $this->conn->executeUpdate($link);
 
         return $baselineId;
+    }
+
+    /**
+     * Which of the supplied lead clicks still need a legacy baseline on their next ledger write.
+     *
+     * @param list<int> $leadIds
+     * @return list<int>
+     */
+    public function leadsMissingLegacyBaseline(array $leadIds): array
+    {
+        if ($leadIds === []) {
+            return [];
+        }
+        $placeholders = implode(',', array_fill(0, count($leadIds), '?'));
+        $stmt = $this->conn->prepareWrite(
+            "SELECT DISTINCT click_id FROM 202_conversion_logs WHERE click_id IN ($placeholders) AND " . self::MANAGED_ROW
+        );
+        $this->conn->bind($stmt, str_repeat('i', count($leadIds)), $leadIds);
+        $managed = array_map(static fn (array $row): int => (int) $row['click_id'], $this->conn->fetchAll($stmt));
+
+        return array_values(array_diff($leadIds, $managed));
     }
 
     /**

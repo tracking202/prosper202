@@ -522,10 +522,10 @@ final class DestinationsIntegrationTest extends TestCase
         // 115's landing page withholds consent after the tracking template's hit gave a cookie: the same visit,
         // no new row.
         \Prosper202\Identity\ClickIdentity::fromRequest(['p202_consent' => '0'], $cookie, true, false)
-            ->withdrawIfWithheld($conn, 115, self::CLICK_TIME);
+            ->withdrawIfWithheld($conn, 1, 115, self::CLICK_TIME);
         // 116 was marked by its landing page id alone, and the page then withholds.
         $withheld = \Prosper202\Identity\ClickIdentity::fromRequest(['p202_consent' => '0'], [], true, false);
-        $withheld->withdrawIfWithheld($conn, 116, self::CLICK_TIME);
+        $withheld->withdrawIfWithheld($conn, 1, 116, self::CLICK_TIME);
         // A refusal holds for the whole visit: a later request of it that names no p202_consent (the landing
         // page's, absent meaning given) leaves its mark and gives nothing back. 119's tracking link refused.
         $page = static fn (string $lpid): \Prosper202\Identity\ClickIdentity
@@ -541,7 +541,7 @@ final class DestinationsIntegrationTest extends TestCase
         $reClick(120, [], self::CLICK_TIME + 100);
         self::assertSame([[(string) self::CLICK_TIME]], $refusals(120), 'a consenting visit takes nothing away');
         // 121's landing page withholds, and a later request of the page names no consent.
-        $withheld->withdrawIfWithheld($conn, 121, self::CLICK_TIME);
+        $withheld->withdrawIfWithheld($conn, 1, 121, self::CLICK_TIME);
         self::assertNotNull($page('c2')->attach($conn, 1, 121, self::CLICK_TIME));
         self::assertSame(1, $marked(121, self::CLICK_TIME));
         // 122 is clicked again later and refuses; the page that visit lands on names no consent.
@@ -584,13 +584,13 @@ final class DestinationsIntegrationTest extends TestCase
         // The server closes 117's holder after two idle seconds; the first try has timed out by then.
         $transient = $hold(117, 2);
         $started = microtime(true);
-        $withheld->withdrawIfWithheld(new Connection($impatient), 117, self::CLICK_TIME);
+        $withheld->withdrawIfWithheld(new Connection($impatient), 1, 117, self::CLICK_TIME);
         self::assertGreaterThan(0.9, microtime(true) - $started, 'the first try met the lock');
         unset($transient);
         $holder = $hold(118, 600);
         $thrown = null;
         try {
-            $withheld->withdrawIfWithheld(new Connection($impatient), 118, self::CLICK_TIME);
+            $withheld->withdrawIfWithheld(new Connection($impatient), 1, 118, self::CLICK_TIME);
         } catch (\Throwable $e) {
             $thrown = $e;
         }

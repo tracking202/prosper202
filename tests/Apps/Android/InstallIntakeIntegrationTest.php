@@ -7,6 +7,10 @@ namespace Tests\Apps\Android;
 use Api\V3\Apps\Android\PendingClickSettler;
 use Api\V3\Controllers\PacingController;
 use PHPUnit\Framework\TestCase;
+use Prosper202\Click\ClickDeletion;
+use Prosper202\Click\ClickDeletionRefused;
+use Prosper202\Click\ClickRetention;
+use Prosper202\Conversion\MysqlConversionRepository;
 use Prosper202\Database\Connection;
 use Prosper202\Goals\GoalDefinition;
 use Prosper202\Goals\GoalScope;
@@ -545,6 +549,46 @@ final class InstallIntakeIntegrationTest extends TestCase
         self::assertSame('replay', $purchase[0]['superseded_reason']);
         self::assertStringEndsWith(':p1', $purchase[1]['dedupe_key'], 'p0, p1: the second purchase is now p1');
         self::assertCount(2, array_filter(self::outbox(), static fn (array $r): bool => $r['kind'] === 'reached'));
+    }
+
+    public function testAndroidOrdinalShiftPreviewsOnlyAnnouncedOrdersAndKeepsInstallProtection(): void
+    {
+        self::fixture('UPDATE 202_app_registrations SET trust_client_revenue = 1 WHERE registration_id = 5');
+        $this->click(100);
+        $this->campaignGoal(30, [
+            'name' => 'Each purchase', 'trigger' => ['event' => 'purchase'], 'repeat' => ['mode' => 'each'],
+            'value' => ['type' => 'from_property', 'prop' => '$revenue'],
+        ]);
+        self::assertSame(200, $this->install(self::body(self::U1, 'p202=' . self::tokenFor(100)))['status']);
+        $at = self::CLICK_TIME + 100;
+        self::assertSame(200, $this->events(self::U1, [
+            ['event_id' => 'one', 'name' => 'purchase', 'occurred_at' => $at + 10, 'revenue' => 5],
+            ['event_id' => 'two', 'name' => 'purchase', 'occurred_at' => $at + 20, 'revenue' => 10],
+        ])['status']);
+
+        $conn = new Connection(self::$db);
+        $worker = new NotificationOutbox($conn, fn (): int => $this->clock, static fn (string $url): bool => true);
+        self::assertSame(2, $worker->sendDue(10)['sent']);
+        $announced = array_column(self::$db->query(
+            "SELECT conv_id FROM 202_notification_pending WHERE kind='reached' AND status='sent' ORDER BY conv_id"
+        )->fetch_all(MYSQLI_ASSOC), 'conv_id');
+        self::assertCount(2, $announced);
+        self::assertSame(200, $this->events(self::U1, [
+            ['event_id' => 'early', 'name' => 'purchase', 'occurred_at' => $at, 'revenue' => 1],
+        ])['status']);
+        self::assertSame(0, $worker->sendDue(10)['sent']);
+
+        $deletion = new ClickDeletion($conn, new MysqlConversionRepository($conn), new ClickRetention($conn));
+        $preview = $deletion->preview(1, [100]);
+        self::assertSame(count($announced), $preview['totals']['postbacks_may_have_been_sent']);
+        $before = self::outbox();
+        try {
+            $deletion->delete(1, [100]);
+            self::fail('click deletion accepted an attributed Android install');
+        } catch (ClickDeletionRefused $e) {
+            self::assertSame([100 => 1], $e->installsByClick);
+        }
+        self::assertSame($before, self::outbox(), 'the refusal leaves notification history intact');
     }
 
     public function testAReplacedOutcomeIsAnnouncedOnce(): void

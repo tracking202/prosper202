@@ -145,9 +145,9 @@ final class ConsentIntake
             // A refusal not stored would send the conversions of a visitor
             // who refused: a failure here is the request's (ClickIdentity::withdrawIfWithheld()).
             ClickIdentity::fromRequest([RequestSignals::CONSENT_PARAM => '0'], [], true, false)
-                ->withdrawIfWithheld($this->conn, $clickId, $now);
+                ->withdrawIfWithheld($this->conn, $userId, $clickId, $now);
         }
-        (new ConsentRecords($this->conn))->record(
+        $recorded = (new ConsentRecords($this->conn))->record(
             $userId,
             $clickId,
             $claims['landing_page_id'],
@@ -157,7 +157,7 @@ final class ConsentIntake
             $now
         );
 
-        return 'applied';
+        return $recorded ? 'applied' : 'refused';
     }
 
     /**
