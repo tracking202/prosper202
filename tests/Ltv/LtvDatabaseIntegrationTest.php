@@ -3243,6 +3243,45 @@ CHILD;
         self::assertSame(50.0, $offer['why']['estimated_profit']);
     }
 
+    public function testOfferPoolAssignmentCannotLearnFromItsOwnSecond(): void
+    {
+        [$api, $cid, $draft] = $this->offerPoolFixture();
+        $draft['pools'][0]['mode'] = 'automatic';
+        $api->saveOfferPools(['revision' => 0, 'policy' => $draft]);
+        $pools = new \Prosper202\Ltv\MysqlOfferPoolRepository(self::$conn);
+        $policy = $pools->current(1)['policy'];
+        $at = time() - 120;
+        $winner = static fn (bool $assigned): int => $pools->decisions(
+            1, $cid, $policy, $at, 'studio', beforeAssignment: $assigned
+        )['studio']['offer']['campaign_id'];
+        $start = $at - 180 * 86400;
+        self::$db->query("INSERT INTO 202_conversion_logs SET user_id=1, campaign_id=8, click_id=201,
+            payable=1, click_payout=10, conv_time=$start");
+        $conv = self::$db->insert_id;
+        self::$db->query("INSERT INTO 202_revenue_events SET user_id=1, customer_id=777, event_type='purchase',
+            amount=10, currency='USD', source='conversion', conv_id=$conv, occurred_at=$start");
+        self::assertSame(8, $winner(true), 'the start of the 180-day sales window is inclusive');
+        self::$db->query("INSERT INTO 202_conversion_logs SET user_id=1, campaign_id=10, click_id=202,
+            payable=1, click_payout=50, conv_time=$at");
+        $conv = self::$db->insert_id;
+        self::$db->query("INSERT INTO 202_revenue_events SET user_id=1, customer_id=778, event_type='purchase',
+            amount=50, currency='USD', source='conversion', conv_id=$conv, occurred_at=$at");
+        $event = self::$db->insert_id;
+        foreach (['attributed', 'itemized'] as $kind) {
+            if ($kind === 'itemized') {
+                self::$db->query("UPDATE 202_revenue_events SET conv_id=NULL, source='api' WHERE event_id=$event");
+                self::$db->query("INSERT INTO 202_revenue_line_items SET user_id=1, event_id=$event,
+                    product_id=21, sku='X1', amount=50");
+            }
+            foreach ([-1 => 10, 0 => 8, 1 => 8] as $delta => $expected) {
+                $when = $at + $delta;
+                self::$db->query("UPDATE 202_revenue_events SET occurred_at=$when WHERE event_id=$event");
+                self::assertSame($expected, $winner(true), "$kind at assignment offset $delta");
+                self::assertSame($delta > 0 ? 8 : 10, $winner(false), "$kind in ordinary preview");
+            }
+        }
+    }
+
     public function testOfferPoolComparesValueOnlyAcrossCommonCurrencies(): void
     {
         [$api, $cid, $policy] = $this->offerPoolFixture();

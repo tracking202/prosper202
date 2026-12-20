@@ -129,9 +129,11 @@ final class MysqlOfferPoolRepository
                 return [];
             }
         }
-        // Purchases in the assignment second are outcomes. Interest,
-        // frequency limits and ranking still use the actual delivery time.
-        $facts = $this->history($userId, $customerId, (int) $customer['first_click_id'], $now, $beforeAssignment);
+        // A same-second purchase is an outcome. It cannot change ownership
+        // or sales ranking for this assignment. Keep visit and exposure
+        // clocks and the lower edge of the sales window at delivery time.
+        $revenueThrough = $beforeAssignment ? $now - 1 : $now;
+        $facts = $this->history($userId, $customerId, (int) $customer['first_click_id'], $now, $revenueThrough);
         // A replay consumes no new slot. Discount exactly the sealed visit's timestamp
         // from the rolling count, even if another impression happened in the same second.
         $replay = $landing['replay'] ?? null;
@@ -151,7 +153,7 @@ final class MysqlOfferPoolRepository
         if (!$automatic) {
             return $engine->rank($sources, $facts, [], [], $now);
         }
-        $stats = $this->sales($userId, $now, $policy['offers']);
+        $stats = $this->sales($userId, $now, $policy['offers'], $revenueThrough);
         $paths = [];
         $owned = array_keys($facts['paid']);
         if ($owned) {
@@ -205,9 +207,8 @@ final class MysqlOfferPoolRepository
     }
 
     /** Signals are keyed by their namespace. Repeated charges never vote more than once for ownership. */
-    private function history(int $userId, int $customerId, int $first, int $now, bool $beforeAssignment = false): array
+    private function history(int $userId, int $customerId, int $first, int $now, int $revenueThrough): array
     {
-        $revenueThrough = $beforeAssignment ? $now - 1 : $now;
         $facts = ['owned' => [], 'blocked' => [], 'paid' => [], 'interest' => [], 'shown' => []];
         $counted = '(' . OfferSaleSql::original() . ' OR (cl.reverses_conv_id IS NOT NULL AND cl.superseded_by IS NULL AND '
             . LedgerReportSql::countedPredicate('cl') . '))';
@@ -352,7 +353,7 @@ final class MysqlOfferPoolRepository
     }
 
     /** Paid orders and corrections only. Never count a tracked goal as a sale. */
-    private function sales(int $userId, int $now, array $offers): array
+    private function sales(int $userId, int $now, array $offers, int $revenueThrough): array
     {
         $since = $now - 180 * 86400;
         // Settle refunds per buyer and currency first. A customer who paid in two
@@ -382,10 +383,10 @@ final class MysqlOfferPoolRepository
                     OR (re.event_type = 'adjustment' AND re.amount < 0 AND original.event_id IS NOT NULL))
              GROUP BY item, {$buyer}, {$unit}) AS paid GROUP BY item",
             $since,
-            $now,
+            $revenueThrough,
             $userId,
             $since,
-            $now
+            $revenueThrough
         ), null, 'item');
 
         // Learn from itemized API orders even without attribution. Pick one identifier per
@@ -417,7 +418,7 @@ final class MysqlOfferPoolRepository
                  GROUP BY {$column}, re.customer_id, {$unit}) AS paid GROUP BY item"
             );
             $this->conn->bind($stmt, 'iii' . str_repeat($field === 'sku' ? 's' : 'i', count($ids)), [
-                $userId, $now - 180 * 86400, $now, ...$ids,
+                $userId, $since, $revenueThrough, ...$ids,
             ]);
             foreach ($this->conn->fetchAll($stmt) as $row) {
                 foreach ($wanted[$row['item']] as $id) {

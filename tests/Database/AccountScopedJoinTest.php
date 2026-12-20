@@ -771,8 +771,8 @@ final class AccountScopedJoinTest extends TestCase
         $db = new FakeMysqliConnection();
         $conn = new Connection($db);
         $pools = new MysqlOfferPoolRepository($conn);
-        (new \ReflectionMethod($pools, 'history'))->invoke($pools, 7, 42, 0, 1_700_000_000);
-        (new \ReflectionMethod($pools, 'sales'))->invoke($pools, 7, 1_700_000_000, []);
+        (new \ReflectionMethod($pools, 'history'))->invoke($pools, 7, 42, 0, 1_700_000_000, 1_699_999_999);
+        (new \ReflectionMethod($pools, 'sales'))->invoke($pools, 7, 1_700_000_000, [], 1_699_999_999);
         self::assertStringContainsString('re.user_id = candidates.user_id', $db->preparedSql[0]);
 
         $recommendations = new MysqlRecommendationRepository($conn);
