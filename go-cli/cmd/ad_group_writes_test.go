@@ -116,13 +116,23 @@ func TestSetStrategyKeepsTheRulesItDoesNotChange(t *testing.T) {
 	if _, _, err := executeCommand("destination", "set-strategy", "3", "--remove", "--json"); err != nil {
 		t.Fatal(err)
 	}
-	if got := (*bodies)[2]; !reflect.DeepEqual(got, map[string]interface{}{"optimize": nil}) || (*calls)[2] != "POST /api/v3/destinations/3/strategy" {
-		t.Errorf("remove %v %v", (*calls)[2], got)
+	// A removal reads the stored rules first and sends them as the ones it expects to remove.
+	if got := (*calls)[2:4]; !reflect.DeepEqual(got, []string{"GET /api/v3/destinations/3", "POST /api/v3/destinations/3/strategy"}) {
+		t.Errorf("remove requests %v", got)
+	}
+	if got := (*bodies)[3]; got["optimize"] != nil || !reflect.DeepEqual(got["expected_optimize"], map[string]interface{}{
+		"enabled": false, "hold_days": float64(4), "max_refund_pct": float64(50), "new_customers_only": true, "min_value": "10.00",
+		"min_profit": nil, "others": "custom", "value": "revenue", "margin_pct": nil, "since": float64(1765000000),
+	}) {
+		t.Errorf("remove %v", got)
+	}
+	if _, ok := (*bodies)[3]["optimize"]; !ok {
+		t.Error("remove sent no optimize")
 	}
 	if _, _, err := executeCommand("destination", "strategy", "3", "--parts", "target,preview", "--breakeven", "40", "--campaign-id", "cmpn_9", "--json"); err != nil {
 		t.Fatal(err)
 	}
-	if got := (*calls)[3]; got != "GET /api/v3/destinations/3/strategy?breakeven=40&campaign_ref=cmpn_9&parts=target%2Cpreview" {
+	if got := (*calls)[4]; got != "GET /api/v3/destinations/3/strategy?breakeven=40&campaign_ref=cmpn_9&parts=target%2Cpreview" {
 		t.Errorf("read %s", got)
 	}
 }

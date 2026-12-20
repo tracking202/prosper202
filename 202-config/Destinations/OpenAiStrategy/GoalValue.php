@@ -102,9 +102,11 @@ final class GoalValue
         $userId = (int) $destination['user_id'];
         $settings = $destination['settings'];
         $campaigns = is_array($settings['campaign_ids'] ?? null) ? array_values(array_filter($settings['campaign_ids'], 'is_int')) : [];
-        $stmt = $this->conn->prepareRead('SELECT cl.conv_id, cl.conv_time, cl.campaign_id, cl.click_payout, cl.currency, cl.customer_id'
+        $stmt = $this->conn->prepareRead('SELECT cl.conv_id, cl.conv_time, cl.campaign_id, cl.click_payout, cl.currency,'
+            . ' COALESCE(c.merged_into_customer_id, cl.customer_id) AS customer_id'
             . ', cl.payable, cl.deleted, cl.superseded_reason, cl.reverses_conv_id'
-            . ' FROM 202_conversion_logs cl WHERE cl.user_id = ? AND cl.conv_time >= ? AND cl.conv_time <= ? AND cl.deleted = 0'
+            . ' FROM 202_conversion_logs cl LEFT JOIN 202_customers c ON c.user_id = cl.user_id AND c.customer_id = cl.customer_id'
+            . ' WHERE cl.user_id = ? AND cl.conv_time >= ? AND cl.conv_time <= ? AND cl.deleted = 0'
             . ' AND cl.superseded_by IS NULL AND cl.reverses_conv_id IS NULL AND cl.payable = 1 AND cl.click_payout >= 0'
             . ($campaigns === [] ? '' : ' AND cl.campaign_id IN (' . implode(',', array_fill(0, count($campaigns), '?')) . ')')
             . ' ORDER BY cl.conv_time DESC, cl.conv_id DESC LIMIT ' . self::CAP);
@@ -156,7 +158,14 @@ final class GoalValue
         $answer = self::priced($answer, $groups, $seed, $currency);
         // Repeat purchases within FOLLOW days, for those old enough to have had them: shown, not used for the target.
         if (count($mature) >= self::MIN_EVENTS) {
-            [$withRepeats, , $missing] = $this->profits($mature, $currency, fn (array $e): array => $this->later($userId, $e, $currency, $strategy, $scope));
+            $credited = array_fill_keys(array_column($mature, 'conv_id'), true);
+            $repeats = function (array $e) use ($userId, $currency, $strategy, $scope, &$credited): array {
+                $extra = array_diff_key($this->later($userId, $e, $currency, $strategy, $scope), $credited);
+                $credited += array_fill_keys(array_keys($extra), true);
+
+                return array_values($extra);
+            };
+            [$withRepeats, , $missing] = $this->profits($mature, $currency, $repeats);
             if ($missing === 0 && array_sum(array_map('count', $withRepeats)) >= self::MIN_EVENTS) {
                 $r = Ranges::mean($withRepeats, $seed + 1);
                 $answer['with_repeats'] = ['days' => self::FOLLOW, 'events' => $r['events'], 'mean' => self::money($r['mean']), 'low' => self::money($r['low']), 'high' => self::money($r['high'])];
@@ -188,10 +197,14 @@ final class GoalValue
         $closed = 0;
         $groups = [];
         $noMargin = 0;
+        // judged() orders by descending time and ID. Credit each later
+        // purchase to the most recent eligible step for this goal type.
+        $credited = [];
         foreach ($known as $s) {
             $value = 0.0;
-            $sales = $this->later($userId, $s, $currency, $strategy, $scope);
-            foreach ($sales as $sale) {
+            $sales = array_diff_key($this->later($userId, $s, $currency, $strategy, $scope), $credited);
+            foreach ($sales as $saleId => $sale) {
+                $credited[$saleId] = true;
                 if ($sale === null) {
                     $noMargin++;
                     continue;
@@ -203,6 +216,7 @@ final class GoalValue
             }
             $groups[$s['customer']][] = $value;
         }
+        $answer['notes'][] = 'Each later purchase counts once, toward the most recent eligible step of this type for the customer.';
         $answer['events'] = count($known);
         $answer['customers'] = count($groups);
         $answer['close_rate_pct'] = $known === [] ? null : round($closed * 100 / count($known), 1);
@@ -267,20 +281,17 @@ final class GoalValue
      * @param array<string, mixed> $event
      * @param array<string, mixed> $strategy
      * @param list<int> $scope
-     * @return list<?float>
+     * @return array<int, ?float> Profit by conversion ID.
      */
     private function later(int $userId, array $event, string $currency, array $strategy, array $scope): array
     {
         if ($event['customer'] <= 0) {
             return [];
         }
-        $stmt = $this->conn->prepareRead('SELECT COALESCE(merged_into_customer_id, customer_id) AS terminal FROM 202_customers WHERE customer_id = ? AND user_id = ? LIMIT 1');
-        $this->conn->bind($stmt, 'ii', [$event['customer'], $userId]);
-        $row = $this->conn->fetchOne($stmt);
-        $terminal = $row === null ? $event['customer'] : (int) $row['terminal'];
+        $terminal = $event['customer'];
         $stmt = $this->conn->prepareRead('SELECT customer_id FROM 202_customers WHERE user_id = ? AND (customer_id = ? OR merged_into_customer_id = ?)');
         $this->conn->bind($stmt, 'iii', [$userId, $terminal, $terminal]);
-        $ids = array_values(array_unique([$event['customer'], $terminal, ...array_map(static fn (array $r): int => (int) $r['customer_id'], $this->conn->fetchAll($stmt))]));
+        $ids = array_values(array_unique([$terminal, ...array_map(static fn (array $r): int => (int) $r['customer_id'], $this->conn->fetchAll($stmt))]));
         $out = [];
         foreach (array_chunk($ids, 500) as $chunk) {
             $after = 0;
@@ -297,7 +308,7 @@ final class GoalValue
                 $page = $this->conn->fetchAll($stmt);
                 foreach ($page as $sale) {
                     $after = (int) $sale['conv_id'];
-                    if ((int) $sale['conv_time'] === $event['time'] && (int) $sale['conv_id'] < $event['conv_id']) {
+                    if ((int) $sale['conv_time'] === $event['time'] && (int) $sale['conv_id'] <= $event['conv_id']) {
                         continue;
                     }
                     if ((string) $sale['currency'] !== $currency) {
@@ -309,7 +320,7 @@ final class GoalValue
                     }
                     $campaignId = (int) $sale['campaign_id'];
                     [$margin] = $this->qualifier->margin($userId, $campaignId, $scope === [] || in_array($campaignId, $scope, true) ? $strategy : []);
-                    $out[] = $margin === null ? null : $net * $margin / 100 / self::UNIT;
+                    $out[$after] = $margin === null ? null : $net * $margin / 100 / self::UNIT;
                 }
             } while (count($page) === 1000);
         }

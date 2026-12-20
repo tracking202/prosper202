@@ -1001,13 +1001,18 @@ p202 destination backfill <id> --days N [--json]        # queue the last N days'
 p202 destination delete <id> [--force] [--dry-run] [--json]                # unsent rows cancelled; the log stays
 p202 destination strategy <id> [--parts preview,target,ad_groups,goal_counts,attribution] [--days 30] [--breakeven N] [--campaign-id cmpn_…]
                        # ChatGPT Ads preview, target cost (from 30 goal events) and ad group results. Read only.
+                       # For custom events, strategy_unavailable explains why the preview is null and targets are empty.
+                       # Excluding spend in another currency makes the OpenAI goal count unknown. Read the notes before comparing.
                        # ad_groups and goal_counts use completed reporting days. Without a single reporting time zone, see notes for limits on comparisons.
+                       # A missing or pending conversion day leaves goal_events and openai_goal_conversions null.
+                       # Check notes and retry after sync. Only a reported zero counts as zero for an ad group.
+                       # Targets use retained profit after refunds. The first sale is counted once in with_repeats.
 p202 destination set-strategy <id> (--on|--off|--remove) [--hold-days 0-6] [--max-refund-pct 1-100] [--new-customers-only=false]
                        [--min-value N|none] [--min-profit N|none] [--others custom|withhold] [--value revenue|profit] [--margin-pct N|none] [--dry-run]
                        # settings left out keep what they are; --staged works here
 ```
 
-Strategy edits based on a saved strategy include its original settings. If they changed before the edit was applied, read the destination again and submit a new edit. This also applies when you started with no strategy. Explicit removal does not depend on a previous read.
+Strategy edits and removals include the original settings, even when no strategy existed. If the settings change before approval, read the destination again and submit a new proposal.
 
 The API secret is read from a file or piped stdin (`-`), never a flag value. `--staged` is refused (except on `set-strategy`): the
 routes are not stageable. A `withheld` delivery is never retried by itself: for example a guessed click, the privacy setting (`eu`, the default, holds
