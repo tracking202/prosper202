@@ -196,8 +196,8 @@ final class OwnedReferencesIntegrationTest extends TestCase
         $m = $this->ids['mine'];
         $tracker = (new TrackersController(self::$db, self::USER))->create(['aff_campaign_id' => $m['aff_campaign_id'], 'ppc_account_id' => 0, 'landing_page_id' => 0, 'text_ad_id' => 0, 'rotator_id' => 0])['data'];
         self::assertSame(0, (int) $tracker['landing_page_id'], 'a direct-link tracker has no landing page');
-        $ad = (new TextAdsController(self::$db, self::USER))->create(['text_ad_name' => 'x', 'text_ad_headline' => 'h', 'text_ad_description' => 'd', 'text_ad_display_url' => 'x'])['data'];
-        self::assertSame(0, (int) $ad['aff_campaign_id']);
+        $ad = (new TextAdsController(self::$db, self::USER))->create(['text_ad_name' => 'x', 'text_ad_headline' => 'h', 'text_ad_description' => 'd', 'text_ad_display_url' => 'x', 'aff_campaign_id' => $m['aff_campaign_id']])['data'];
+        self::assertSame(0, (int) $ad['landing_page_id'], "a campaign's ad has no landing page");
 
         $campaigns = new CampaignsController(self::$db, self::USER);
         $this->assertRefused(fn () => $campaigns->create(['aff_campaign_name' => 'x', 'aff_campaign_url' => 'https://o.example', 'aff_campaign_payout' => 1, 'aff_network_id' => 0]), 'aff_network_id', 'a campaign in no category');
@@ -281,6 +281,52 @@ final class OwnedReferencesIntegrationTest extends TestCase
         // An ad stored on a simple page before this was checked saves as it is.
         self::q("UPDATE 202_text_ads SET landing_page_id = {$m['landing_page_id']} WHERE text_ad_id = $ad");
         $ads->update($ad, ['text_ad_type' => 1, 'landing_page_id' => $m['landing_page_id'], 'text_ad_name' => 'y']);
+    }
+
+    /**
+     * An ad names the record whose links offer it: a campaign's ad (type 0)
+     * its campaign, an advanced landing page's ad (type 1) its page. Get
+     * Links offers neither without it, and the API stored both with a 201.
+     * One stored that way before this was checked saves when re-sent as it
+     * is (a full PUT, a sync); a change that leaves it naming none does not.
+     */
+    public function testAnAdNamesTheRecordWhoseLinksOfferIt(): void
+    {
+        $m = $this->ids['mine'];
+        $ads = new TextAdsController(self::$db, self::USER);
+        $advanced = (int) (new LandingPagesController(self::$db, self::USER))->create(['landing_page_url' => 'https://adv.example', 'landing_page_nickname' => 'adv', 'landing_page_type' => 1, 'aff_campaign_id' => 0])['data']['landing_page_id'];
+        $body = ['text_ad_name' => 'x', 'text_ad_headline' => 'h', 'text_ad_description' => 'd', 'text_ad_display_url' => 'x'];
+
+        $before = $this->rowCount('202_text_ads');
+        $this->assertRefused(fn () => $ads->create($body), 'aff_campaign_id', 'an ad of the default type naming no campaign');
+        $this->assertRefused(fn () => $ads->create(['text_ad_type' => 0, 'aff_campaign_id' => 0, 'landing_page_id' => $m['landing_page_id']] + $body), 'aff_campaign_id', "a campaign's ad naming no campaign");
+        $this->assertRefused(fn () => $ads->create(['text_ad_type' => 1, 'aff_campaign_id' => $m['aff_campaign_id'], 'landing_page_id' => 0] + $body), 'landing_page_id', "an advanced landing page's ad naming no page");
+        self::assertSame($before, $this->rowCount('202_text_ads'), 'a refused create wrote a row');
+
+        $campaignAd = (int) $ads->create(['aff_campaign_id' => $m['aff_campaign_id']] + $body)['data']['text_ad_id'];
+        $pageAd = (int) $ads->create(['text_ad_type' => 1, 'landing_page_id' => $advanced] + $body)['data']['text_ad_id'];
+        $this->assertRefused(fn () => $ads->update($campaignAd, ['aff_campaign_id' => 0]), 'aff_campaign_id', "a campaign's ad left on no campaign");
+        $this->assertRefused(fn () => $ads->update($pageAd, ['landing_page_id' => 0]), 'landing_page_id', "an advanced landing page's ad left on no page");
+        $this->assertRefused(fn () => $ads->update($pageAd, ['text_ad_type' => 0]), 'aff_campaign_id', "an advanced landing page's ad made a campaign's with no campaign");
+        $this->assertRefused(fn () => $ads->update($campaignAd, ['text_ad_type' => 1]), 'landing_page_id', "a campaign's ad made an advanced page's with no page");
+        $stored = static function (int $id) use ($ads): array {
+            $data = (array) $ads->get($id)['data'];
+
+            return [(int) $data['text_ad_type'], (int) $data['aff_campaign_id'], (int) $data['landing_page_id']];
+        };
+        self::assertSame([0, $m['aff_campaign_id'], 0], $stored($campaignAd), 'the refused updates changed the ad');
+        self::assertSame([1, 0, $advanced], $stored($pageAd), 'the refused updates changed the ad');
+
+        // Stored naming none before this was checked: re-sent as it is, or with another field changed, it saves.
+        self::q("UPDATE 202_text_ads SET aff_campaign_id = 0 WHERE text_ad_id = $campaignAd");
+        self::q("UPDATE 202_text_ads SET landing_page_id = 0 WHERE text_ad_id = $pageAd");
+        $ads->update($campaignAd, ['text_ad_type' => 0, 'aff_campaign_id' => 0, 'landing_page_id' => 0, 'text_ad_name' => 'y'] + $body);
+        $ads->update($pageAd, ['text_ad_type' => 1, 'aff_campaign_id' => 0, 'landing_page_id' => 0] + $body);
+        $ads->update($pageAd, ['text_ad_name' => 'z']);
+        self::assertSame([0, 0, 0], $stored($campaignAd), 'the re-sent ad saved as it is');
+        $this->assertRefused(fn () => $ads->update($campaignAd, ['text_ad_type' => 1]), 'landing_page_id', 'a stored ad naming none given the other type');
+        $ads->update($campaignAd, ['aff_campaign_id' => $m['aff_campaign_id']]);
+        self::assertSame([0, $m['aff_campaign_id'], 0], $stored($campaignAd), 'and it takes the link it lacked');
     }
 
     /**

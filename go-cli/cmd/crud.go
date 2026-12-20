@@ -622,9 +622,9 @@ var landingPageTypes = []string{"0", "1"}
 var textAdTypes = []string{"0", "1"}
 
 // checkTextAdLink is Setup › Text Ads' rule: a campaign's ad names its
-// campaign, an advanced landing page's ad its page. The API takes 0 for
-// either link whatever the type, and Get Links never offers an ad that
-// names neither, so that ad was saved with a 201 and could not be used.
+// campaign, an advanced landing page's ad its page. Get Links never offers
+// an ad that names neither; the API refuses it too, and this names the flag
+// before anything is sent.
 func checkTextAdLink(value func(name string) (string, error)) error {
 	typ, err := value("text_ad_type")
 	if err != nil {

@@ -885,6 +885,11 @@ func syncURLRefusal(err error, fromProfile, toProfile string) error {
 	if _, ok := apiErr.FieldErrors["target.url"]; ok {
 		return withHint(err, "%s", syncURLHint(toProfile))
 	}
+	// Refused when sent (a private address, a redirect, a pin that did not
+	// hold): the message names the remote, as a job's error_code does.
+	if apiErr.Code == "sync_url_refused" {
+		return withHint(err, "%s", syncURLHint(""))
+	}
 	return nil
 }
 
