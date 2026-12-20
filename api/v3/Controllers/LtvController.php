@@ -916,13 +916,14 @@ class LtvController
                     return $event + ['customerId' => $customerId];
                 };
 
-                // The import lookup can lock a gap and conflict with another
-                // delivery's insert. Retry the whole transaction so both
-                // idempotency checks run again before writing.
+                // The import lookup can lock a gap and deadlock with another
+                // delivery's insert. Retry the whole transaction once so both
+                // idempotency checks run again; a lock wait timeout is not
+                // retried (#34).
                 try {
                     $result = $this->conn->transaction($write);
                 } catch (\Throwable $e) {
-                    if (!Connection::isRetryableLockError($e)) {
+                    if (!Connection::isMysqlError($e, 1213, 'Deadlock found')) {
                         throw $e;
                     }
                     $result = $this->conn->transaction($write);
