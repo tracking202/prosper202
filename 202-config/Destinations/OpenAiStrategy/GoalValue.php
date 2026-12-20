@@ -293,7 +293,7 @@ final class GoalValue
                 $page = $this->conn->fetchAll($stmt);
                 foreach ($page as $sale) {
                     $after = (int) $sale['conv_id'];
-                    if ((int) $sale['conv_time'] === $event['time'] && (int) $sale['conv_id'] < $event['conv_id']) {
+                    if ((int) $sale['conv_time'] === $event['time'] && (int) $sale['conv_id'] <= $event['conv_id']) {
                         continue;
                     }
                     if ((string) $sale['currency'] !== $currency) {

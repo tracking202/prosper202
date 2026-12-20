@@ -83,7 +83,7 @@ final class StrategyRead
             }
             if (in_array('goal_counts', $parts, true)) {
                 $out['goal_counts'] = $this->goalCounts(
-                    $userId, $destinationId, $start, $end, (int) $themes['totals']['goal_events'], $campaignRef !== null, $aligned
+                    $userId, $destinationId, $start, $end, $themes['totals']['goal_events'], $campaignRef !== null, $aligned
                 );
             }
         }
@@ -152,7 +152,7 @@ final class StrategyRead
      *
      * @return array<string, mixed>
      */
-    private function goalCounts(int $userId, int $destinationId, int $from, int $to, int $openAi, bool $campaignFiltered, bool $aligned): array
+    private function goalCounts(int $userId, int $destinationId, int $from, int $to, ?int $openAi, bool $campaignFiltered, bool $aligned): array
     {
         $stmt = $this->conn->prepareRead("SELECT d.summary, cl.click_time, COALESCE(cl.conv_time, d.created_at) AS event_time
             FROM 202_destination_deliveries d
@@ -195,7 +195,9 @@ final class StrategyRead
         if ($campaignFiltered) {
             $notes[] = 'OpenAI reports goal conversions for the selected campaign. Prosper202 counts sends for the whole destination, so these counts cannot be used to check for a delivery gap.';
         }
-        if (!$aligned) {
+        if ($openAi === null) {
+            $notes[] = AdGroupThemes::INCOMPLETE;
+        } elseif (!$aligned) {
             $notes[] = AdGroupThemes::UNALIGNED;
         } elseif (!$campaignFiltered && $delayed) {
             $notes[] = 'The send count includes earlier sales or clicks outside the reporting period, so it cannot measure a delivery gap for these dates.';

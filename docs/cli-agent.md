@@ -1002,6 +1002,9 @@ p202 destination delete <id> [--force] [--dry-run] [--json]                # uns
 p202 destination strategy <id> [--parts preview,target,ad_groups,goal_counts,attribution] [--days 30] [--breakeven N] [--campaign-id cmpn_…]
                        # ChatGPT Ads preview, target cost (from 30 goal events) and ad group results. Read only.
                        # ad_groups and goal_counts use completed reporting days. Without a single reporting time zone, see notes for limits on comparisons.
+                       # A missing or pending conversion day leaves goal_events and openai_goal_conversions null.
+                       # Check notes and retry after sync. Only a reported zero counts as zero for an ad group.
+                       # Targets use retained profit after refunds. The first sale is counted once in with_repeats.
 p202 destination set-strategy <id> (--on|--off|--remove) [--hold-days 0-6] [--max-refund-pct 1-100] [--new-customers-only=false]
                        [--min-value N|none] [--min-profit N|none] [--others custom|withhold] [--value revenue|profit] [--margin-pct N|none] [--dry-run]
                        # settings left out keep what they are; --staged works here

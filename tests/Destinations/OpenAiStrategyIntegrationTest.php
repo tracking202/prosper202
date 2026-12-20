@@ -1402,6 +1402,64 @@ final class OpenAiStrategyIntegrationTest extends TestCase
         self::assertSame('0.011', $measured['ad_groups']['ad_groups'][0]['cost_per_goal']);
     }
 
+    public function testConversionCoverageBeforeAdGroupJudgments(): void
+    {
+        $store = $this->store();
+        $destination = $this->destination($store, null);
+        $now = time();
+        $hour = intdiv($now - 2 * 86400, 3600) * 3600;
+        $day = gmdate('Y-m-d', $hour);
+        $read = new StrategyRead(new Connection(self::$db), $store, $this->queue($store));
+        $report = static fn (?string $campaign): array => $read->read(1, $destination, ['ad_groups', 'goal_counts'], '20', $campaign, 7, $now);
+        foreach (['a' => 'USD', 'b' => 'EUR'] as $ad => $currency) {
+            self::fixture("INSERT INTO 202_spend_ledger SET user_id=1, platform='openai_ads', account_ref='acct_1',
+                campaign_ref='cmpn_$ad', ad_group_ref='adgrp_$ad', ad_ref='ad_$ad', hour_start=$hour,
+                spend=1000, impressions=3000, platform_clicks=1500, currency='$currency', created_at=1, updated_at=1");
+        }
+        self::fixture("INSERT INTO 202_ad_platform_conversions SET user_id=1, platform='openai_ads', account_ref='acct_2',
+            ad_ref='ad_a', day='$day', timezone='UTC', conversions=1, updated_at=$now");
+        $partial = $report(null);
+        self::assertNull($partial['ad_groups']['ad_groups'][0]['verdict']);
+        self::assertNull($partial['ad_groups']['ad_groups'][0]['pooled_cost_per_goal']);
+        self::assertNull($partial['goal_counts']['openai_goal_conversions']);
+        self::assertStringContainsString('incomplete', implode(' ', $partial['goal_counts']['notes']));
+        self::assertSame(0, $report('cmpn_a')['ad_groups']['other_currency_rows']);
+        self::assertStringContainsString('currency', implode(' ', $report('cmpn_b')['ad_groups']['notes']));
+        self::fixture("INSERT INTO 202_ad_platform_conversions SET user_id=1, platform='openai_ads', account_ref='acct_1',
+            ad_ref='ad_a', day='$day', timezone='UTC', conversions=0, updated_at=$now");
+        self::assertSame('losing', $report('cmpn_a')['ad_groups']['ad_groups'][0]['verdict']);
+        self::fixture("INSERT INTO 202_ad_connections SET connection_id=4451,user_id=1,platform='openai_ads',
+            account_ref='acct_1',name='Spend',currency='USD',timezone='UTC',credentials='{}',setup='{}',status='active',created_at=1,updated_at=1");
+        try {
+            self::fixture("INSERT INTO 202_ad_spend_sync SET user_id=1,connection_id=4451,enabled=1,conversions_from=$hour,updated_at=1");
+            self::assertNull($report('cmpn_a')['ad_groups']['ad_groups'][0]['verdict']);
+            self::fixture("UPDATE 202_ad_platform_conversions SET conversions=200 WHERE user_id=1 AND account_ref='acct_1'");
+            self::fixture('UPDATE 202_ad_spend_sync SET conversions_from=NULL WHERE user_id=1 AND connection_id=4451');
+            self::assertSame('making_money', $report('cmpn_a')['ad_groups']['ad_groups'][0]['verdict']);
+        } finally {
+            self::fixture('DELETE FROM 202_ad_spend_sync WHERE user_id=1 AND connection_id=4451');
+            self::fixture('DELETE FROM 202_ad_connections WHERE user_id=1 AND connection_id=4451');
+        }
+    }
+
+    public function testMatureGoalCountsOnlyLaterPurchasesAsRepeats(): void
+    {
+        $store = $this->store();
+        $destination = $this->destination($store, ['enabled' => true, 'hold_days' => 0, 'margin_pct' => 50,
+            'new_customers_only' => true]);
+        $now = time();
+        $at = $now - 95 * 86400;
+        $read = new StrategyRead(new Connection(self::$db), $store, $this->queue($store));
+        foreach ([300 => '12.00', 400 => '24.00'] as $first => $mean) {
+            for ($i = 0; $i < 30; ++$i) {
+                $id = $this->sale($first + $i, 'REPEAT-' . ($first + $i), '24.00', 200 + $i);
+                self::fixture("UPDATE 202_conversion_logs SET conv_time=$at WHERE conv_id=$id");
+            }
+            $target = $read->read(1, $destination, ['target'], null, null, 30, $now)['target'][0];
+            self::assertSame($mean, $target['with_repeats']['mean']);
+        }
+    }
+
     public static function reportingZones(): iterable
     {
         yield 'UTC' => ['UTC', '2026-06-18', 24];
