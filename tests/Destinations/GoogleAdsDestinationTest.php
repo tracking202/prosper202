@@ -609,6 +609,27 @@ final class GoogleAdsDestinationTest extends TestCase
         }
     }
 
+    public function testOnlyAMatchingAdjustmentTimeCanConfirmTheNextRestatement(): void
+    {
+        $sale = new Correction(2, 1, 9, 31, 'ORD-1', [], 'USD', 'UTC', 1, 1, '15.00000', null, 1);
+        $earlier = self::NOW - 60;
+        $target = GoogleAdsDestination::adjustment($this->settings(), $sale, self::NOW);
+        $answer = static function (int $now, mixed $time) use ($sale, $target): SendResult {
+            $receipt = ['adjustmentDateTime' => $time] + $target;
+            return GoogleAdsDestination::adjustmentAnswer(
+                200, json_encode(['results' => [$receipt]], JSON_THROW_ON_ERROR), false, $sale, $now, $target['conversionAction']
+            );
+        };
+        $previous = GoogleAdsDestination::dateTime($earlier, 'UTC');
+        self::assertTrue($answer($earlier, $previous)->delivered);
+        self::assertTrue($answer(self::NOW, $target['adjustmentDateTime'])->delivered);
+        self::assertTrue($answer(self::NOW, GoogleAdsDestination::dateTime(self::NOW, 'Asia/Kolkata'))->delivered);
+        foreach ([$previous, 'yesterday', null, 0, '2026-02-31 20:26:40+00:00', '2026-05-28 20:26:40'] as $invalid) {
+            $result = $answer(self::NOW, $invalid);
+            self::assertSame([false, true], [$result->delivered, $result->retry]);
+        }
+    }
+
     /** @dataProvider adjustmentErrors */
     public function testGoogleAdjustmentAnswersAreRead(string $code, bool $retract, bool $delivered): void
     {

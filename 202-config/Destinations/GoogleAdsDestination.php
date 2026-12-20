@@ -439,6 +439,17 @@ final class GoogleAdsDestination implements CorrectingDestination, AuthorisedDes
         ), $secrets, $summary);
     }
 
+    /** A receipt may represent the submitted instant in a different time zone. */
+    private static function matchesAdjustmentTime(mixed $time, int $submittedAt): bool
+    {
+        if (!is_string($time) || preg_match('/\A\d{4}-\d\d-\d\d \d\d:\d\d:\d\d[+-](?:0\d|1[0-4]):[0-5]\d\z/', $time) !== 1) {
+            return false;
+        }
+        $instant = \DateTimeImmutable::createFromFormat('!Y-m-d H:i:sP', $time);
+
+        return $instant !== false && $instant->format('Y-m-d H:i:sP') === $time && $instant->getTimestamp() === $submittedAt;
+    }
+
     /**
      * What Google's answer to an adjustment means.
      */
@@ -486,6 +497,8 @@ final class GoogleAdsDestination implements CorrectingDestination, AuthorisedDes
             if (!is_array($receipt) || ($receipt['orderId'] ?? null) !== $correction->eventId
                 || ($receipt['adjustmentType'] ?? null) !== ($retract ? 'RETRACTION' : 'RESTATEMENT')
                 || ($action !== null && ($receipt['conversionAction'] ?? null) !== $action)
+                || (array_key_exists('adjustmentDateTime', $receipt)
+                    && !self::matchesAdjustmentTime($receipt['adjustmentDateTime'], $now))
                 || ($partial !== null && !is_array($partial))) {
                 return new SendResult(false, true, $status, 'Google Ads did not confirm the submitted adjustment');
             }
