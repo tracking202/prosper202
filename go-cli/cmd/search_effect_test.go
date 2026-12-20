@@ -290,9 +290,10 @@ func TestSearchSelectsOneForDeletion(t *testing.T) {
 		{"company", "companies", "p202 ltv company delete"},
 	} {
 		for _, singular := range []bool{true, false} {
-			requests := []string{item.plural, "the " + item.plural, "all " + item.plural, "two " + item.plural, "them all", "both of them", "one of their reports"}
+			requests := []string{item.plural, "the " + item.plural, "all " + item.plural, "two " + item.plural, "them all", "both of them", "one of their reports",
+				"most of them", "most of the " + item.plural, "the most recent " + item.plural}
 			if singular {
-				requests = []string{"a " + item.noun, "the first " + item.noun, "one of them", "the last one", "one of the " + item.plural, "the second " + item.noun}
+				requests = []string{"a " + item.noun, "the first " + item.noun, "one of them", "the last one", "one of the " + item.plural, "the second " + item.noun, "the most recent " + item.noun, "the most recent one"}
 			}
 			for _, target := range requests {
 				q := "list " + item.plural + " then delete " + target
@@ -317,10 +318,14 @@ func TestSearchMCPDeletionQuantity(t *testing.T) {
 	setTestHome(t, t.TempDir())
 	tree := buildCommandTree(rootCmd)
 	for q, want := range map[string]string{
-		"list customers then delete one of them": "p202 ltv customer erase",
-		"list customers then delete customers":   "",
-		"list companies then delete one company": "p202 ltv company delete",
-		"list companies then delete companies":   "",
+		"list customers then delete one of them":               "p202 ltv customer erase",
+		"list customers then delete most of them":              "",
+		"list customers then delete most of the customers":     "",
+		"list customers then delete the most recent one":       "p202 ltv customer erase",
+		"list customers then show most of them then delete it": "",
+		"list customers then delete customers":                 "",
+		"list companies then delete one company":               "p202 ltv company delete",
+		"list companies then delete companies":                 "",
 	} {
 		got := ""
 		for _, r := range mcpCLIOnly(tree, q) {
@@ -697,6 +702,27 @@ func TestMetadataRepairAndSetupEffects(t *testing.T) {
 		a := searchJSON(t, task)
 		if len(a.Results) == 0 || a.Results[0].Command != want || a.Results[0].Effect != effectWrite {
 			t.Errorf("%q: expected write for %s, got %+v", task, want, a.Results)
+		}
+	}
+}
+
+func TestSearchTrackingLinksAndPostbacks(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	for q, want := range map[string]string{
+		"show tracking URL":             "p202 tracker get-url",
+		"show tracking link":            "p202 tracker get-url",
+		"show tracker URL":              "p202 tracker get-url",
+		"show campaign URLs":            "",
+		"show postback url":             "p202 conversion postback-url",
+		"show conversion postback link": "p202 conversion postback-url",
+	} {
+		a := searchJSON(t, q)
+		if len(a.Results) == 0 {
+			t.Fatalf("%s: no suggestions", q)
+		}
+		first := a.Results[0]
+		if want == "" && first.Effect != effectRead || want != "" && first.Command != want {
+			t.Errorf("%s: got %s (%s), want %q or a read for an unspecified command", q, first.Command, first.Effect, want)
 		}
 	}
 }

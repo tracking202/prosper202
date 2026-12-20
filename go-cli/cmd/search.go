@@ -298,6 +298,15 @@ func searchRequest(summed, bm25f *rankCorpus, query string, limit int, ask searc
 		words = []string{strings.Join(fields, " ")}
 	}
 	terms, grouping := parseSearchQuery(words)
+	// A tracking link is a tracker URL. Normalize this noun phrase only for
+	// a lookup, leaving requests to make links or inspect postbacks intact.
+	if ask.intent == intentRead && !ask.words["postback"] {
+		for i := 1; i < len(terms); i++ {
+			if (terms[i-1] == "tracking" || terms[i-1] == "tracker") && (terms[i] == "url" || terms[i] == "link") {
+				terms[i-1], terms[i] = "tracker", "url"
+			}
+		}
+	}
 	answer := searchAnswer{Query: query, Terms: terms, UnknownTerms: []string{}, Intent: ask.intent, Results: []searchResult{}}
 	if len(terms) == 0 {
 		return answer

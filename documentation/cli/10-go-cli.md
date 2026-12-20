@@ -1024,7 +1024,7 @@ Claude Desktop and Cursor take the same command in their MCP settings:
 - Campaign and landing-page lookups can assign missing public IDs. Setup
   lookups can initialize postback settings. Search shows the possible
   `write` effect. On a matching API, `--read-only` and `--staged` suppress
-  this automatic setup. A restricted landing-page check only reads a result from the last 30 seconds. Run a fresh check in Setup to save a result. Campaign URL checks skip public ID initialization even in ordinary mode. The restricted MCP catalog marks these lookups
+  this automatic setup. Restricted clients refuse `conversion postback-auth get` because it can initialize settings immediately. Use `conversion postback-auth readiness` to check status. A restricted landing-page check only reads a result from the last 30 seconds. Run a fresh check in Setup to save a result. Campaign URL checks skip public ID initialization even in ordinary mode. The restricted MCP catalog marks these lookups
   read-only. Older APIs can ignore the preference. Upgrade the server first.
 - When a follow-up such as "delete the first three" lacks a supported
   target, check the empty step and name the resource and action explicitly.

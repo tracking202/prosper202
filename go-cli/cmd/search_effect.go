@@ -238,7 +238,7 @@ func (a searchAsk) readsFor(path, line string) bool {
 			case "p202 conversion postback-auth get":
 				return a.words["auth"] || a.words["token"]
 			case "p202 conversion postback-url":
-				return a.words["url"] || a.words["link"]
+				return a.words["postback"] && (a.words["url"] || a.words["link"])
 			case "p202 conversion pixel":
 				return a.words["pixel"] || a.words["tag"]
 			default:
@@ -479,17 +479,29 @@ func stepResource(step searchStep) string {
 	return ""
 }
 
-var quantityWords = stemSet("both everything last next top bottom few several remaining rest half dozen zero two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty thirty forty fifty sixty seventy eighty ninety hundred thousand million")
+var quantityWords = stemSet("both most everything last next top bottom few several remaining rest half dozen zero two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty thirty forty fifty sixty seventy eighty ninety hundred thousand million")
 var ordinalWords = stemSet("first second third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth thirteenth fourteenth fifteenth sixteenth seventeenth eighteenth nineteenth twentieth thirtieth fortieth fiftieth sixtieth seventieth eightieth ninetieth hundredth thousandth millionth")
-var relativePositions = stemSet("last next previous final latest earliest newest oldest most recent")
+var relativePositions = stemSet("last next previous final latest earliest newest oldest recent")
 var ordinalDigits = regexp.MustCompile("^[0-9]+(st|nd|rd|th)$")
 var quantityDigits = regexp.MustCompile("^[0-9]+(st|nd|rd|th)?$")
+
+// "Most recent" selects a position. "Most" on its own quantifies a group.
+func positionWords(words []string) []string {
+	out := words[:0]
+	for i, word := range words {
+		if word == "most" && i+1 < len(words) && words[i+1] == "recent" {
+			continue
+		}
+		out = append(out, word)
+	}
+	return out
+}
 
 // A delete command takes one ID. Keep the noun's number until the
 // request explicitly selects one member of a group ("one of the users").
 func deletionTarget(resource, clause string, ask searchAsk) string {
 	var subject []string
-	for _, word := range searchWords(clause) {
+	for _, word := range positionWords(searchWords(clause)) {
 		if word == ask.verb || intentAsking[word] || word == "the" || word == "a" || word == "an" || word == "my" || word == "our" {
 			continue
 		}
@@ -571,7 +583,7 @@ func namedLookup(subject []string) string {
 // scoped=true means there is no matching operation on the previous resource.
 // Do not substitute an unrelated command from the same broad group.
 func scopedFollowUp(resource, clause string, ask searchAsk) (path string, scoped bool) {
-	words := searchTokens(clause)
+	words := positionWords(searchTokens(clause))
 	if ask.intent == intentChange {
 		switch ask.verb {
 		case "delete", "erase", "remove":

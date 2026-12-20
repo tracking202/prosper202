@@ -51,6 +51,10 @@ var conversionPostbackAuthGetCmd = &cobra.Command{
 		"parameters. Needs a role with access_to_api_integrations: it hands out the signing secret.",
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
+		if api.StagedMode() || api.ReadOnlyMode() {
+			return validationError("postback-auth get can initialize settings immediately").
+				WithHint("Use p202 conversion postback-auth readiness for a status check without initialization.")
+		}
 		c, err := api.NewFromConfig()
 		if err != nil {
 			return err
