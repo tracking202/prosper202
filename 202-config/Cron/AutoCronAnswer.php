@@ -12,7 +12,9 @@ namespace Prosper202\Cron;
  * other unreachable address, an IP literal -- with
  * {"status":"fail","data":{"code":"402",...}}, and the page said that as "the
  * AutoCron service could not be reached ... try again": the service was
- * reached, and trying again changes nothing.
+ * reached, and trying again changes nothing. A switch-off without the
+ * deregister token the service issued (AutoCronClient) is refused with
+ * code 403.
  */
 final class AutoCronAnswer
 {
@@ -22,6 +24,11 @@ final class AutoCronAnswer
 
     public const TURNED_AWAY = 'The AutoCron service turned the change away just now, so the setting is unchanged.'
         . ' Try again in a few minutes.';
+
+    public const TOKEN_REFUSED = 'The AutoCron service would not switch AutoCron off for this address without the'
+        . ' switch-off key it gave this install, and this install could not show it, so the setting is unchanged.'
+        . ' Check that this install\'s 202-cronjobs/autocron-proof.php can be opened from the internet, switch'
+        . ' AutoCron On again to get a new key, then switch it Off.';
 
     public const UNREACHABLE = 'The AutoCron service could not be reached, so the setting is unchanged.'
         . ' Try again in a few minutes.';
@@ -39,6 +46,9 @@ final class AutoCronAnswer
         $code = is_array($data) ? ($data['code'] ?? null) : null;
         if ((is_string($code) || is_int($code)) && (string) $code === '402') {
             return self::REFUSED_ADDRESS;
+        }
+        if ((is_string($code) || is_int($code)) && (string) $code === '403') {
+            return self::TOKEN_REFUSED;
         }
 
         return self::TURNED_AWAY;

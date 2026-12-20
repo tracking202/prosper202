@@ -430,3 +430,44 @@ func TestHostedTaskTargetAfterReconnectTracker(t *testing.T) {
 		})
 	}
 }
+
+// Run the same entry as the hosted relay. A read-only grant may compare
+// policies and must never reach a save or a delivery.
+func TestHostedOfferComparison(t *testing.T) {
+	t.Setenv("P202_HOSTED_URL", "https://install.example")
+	t.Setenv("P202_HOSTED_API_KEY", "test-read-key-123456")
+	saved := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = saved; resetHostedOutput(); resetAllFlags(rootCmd) })
+	reads := 0
+	http.DefaultTransport = fetchFunc(func(r *http.Request) (*http.Response, error) {
+		body := `{"data":{}}`
+		switch r.URL.Path {
+		case "/api/versions", "/api/v3/capabilities":
+			if r.Method != "GET" {
+				t.Fatal("invalid probe")
+			}
+		case "/api/v3/ltv/offer-pools/compare":
+			reads++
+			b, _ := io.ReadAll(r.Body)
+			if r.Method != "POST" || !bytes.Contains(b, []byte(`"revision":0`)) || !bytes.Contains(b, []byte(`"policy"`)) {
+				t.Fatalf("unexpected comparison %s %s", r.Method, b)
+			}
+			body = `{"data":{"revision":0,"distribution":{"before":{"none":1},"after":{"7":1}},"changed":1,"next_after":null}}`
+		default:
+			t.Fatalf("unexpected route %s", r.URL.Path)
+		}
+		return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
+	})
+	for _, name := range []string{"offer_pools_compare", "offer_pools_apply", "next_offer_impression"} {
+		resetHostedOutput()
+		resetAllFlags(rootCmd)
+		var stderr bytes.Buffer
+		code := run([]string{"mcp", "call", name, "--read-only", "--input", `{"policy":{"pools":[],"offers":[]},"revision":0}`}, &stderr)
+		if (code == 0) != (name == "offer_pools_compare") {
+			t.Fatalf("%s exit %d %s", name, code, stderr.String())
+		}
+	}
+	if reads != 1 {
+		t.Fatalf("got %d comparisons", reads)
+	}
+}
