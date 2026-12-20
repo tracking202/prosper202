@@ -317,6 +317,11 @@ func searchRequest(summed, bm25f *rankCorpus, query string, limit int, ask searc
 	}
 	fused = orderByEffect(fused, bySummed, byBM25F, terms, ask)
 	for _, f := range fused {
+		// Removing an alias requires an alias ID. A customer reference
+		// alone never asks for this secondary record.
+		if f.key == "p202 ltv customer alias remove" && !ask.words[stemWord("alias")] && !ask.words[stemWord("aliases")] {
+			continue
+		}
 		if f.notInCLI != nil || f.cmd == nil {
 			continue // a page with no command is an answer only when it is the best one
 		}

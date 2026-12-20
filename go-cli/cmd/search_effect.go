@@ -484,6 +484,42 @@ var ordinalWords = stemSet("first second third fourth fifth sixth seventh eighth
 var ordinalDigits = regexp.MustCompile("^[0-9]+(st|nd|rd|th)$")
 var quantityDigits = regexp.MustCompile("^[0-9]+(st|nd|rd|th)?$")
 
+// A named object supersedes the previous subject. Match the whole
+// resource path, so a customer and a customer's alias are distinct.
+// No exact delete operation is preferable to an unrelated operation.
+func namedDeletion(words []string, verb string) string {
+	var subject []string
+	for _, word := range words {
+		if word == verb || intentAsking[word] || word == "one" || word == "the" || word == "a" || word == "an" || word == "my" || word == "our" {
+			continue
+		}
+		subject = append(subject, word)
+	}
+	name := strings.Join(subject, " ")
+	if name == "" {
+		return ""
+	}
+	match := ""
+	for path, effect := range commandEffects {
+		if effect != effectDestructive {
+			continue
+		}
+		resource, leaf := path[:strings.LastIndexByte(path, ' ')], path[strings.LastIndexByte(path, ' ')+1:]
+		if leaf != "delete" && leaf != "erase" && leaf != "remove" {
+			continue
+		}
+		full := strings.Join(searchTokens(strings.TrimPrefix(resource, "p202 ")), " ")
+		if name != full && name != strings.TrimPrefix(full, "ltv ") {
+			continue
+		}
+		if match != "" {
+			return ""
+		}
+		match = path
+	}
+	return match
+}
+
 // scopedFollowUp resolves references before ranking. An empty path with
 // scoped=true means there is no matching operation on the previous resource.
 // Do not substitute an unrelated command from the same broad group.
@@ -492,6 +528,10 @@ func scopedFollowUp(resource, clause string, ask searchAsk) (path string, scoped
 	if ask.intent == intentChange {
 		if pointsBack(clause) {
 			return referencedAction(resource, clause, ask), true
+		}
+		switch ask.verb {
+		case "delete", "erase", "remove":
+			return namedDeletion(words, ask.verb), true
 		}
 		// A bare verb or a quantity alone supplies no action target.
 		for _, word := range words {

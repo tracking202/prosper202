@@ -1223,6 +1223,50 @@ func TestDiffRotatorIdenticalWithSameRules(t *testing.T) {
 	}
 }
 
+func TestPortableReadsLeavePublicIDsAlone(t *testing.T) {
+	tmp := t.TempDir()
+	setTestHome(t, tmp)
+	for _, task := range [][]string{{"export", "all", "--json"}, {"diff", "text-ads", "--from", "source", "--to", "target", "--json"}} {
+		t.Run(task[0], func(t *testing.T) {
+			seen := make(chan string, 10)
+			server := func(profile string) *httptest.Server {
+				return httptest.NewServer(withCapabilities(func(w http.ResponseWriter, r *http.Request) {
+					switch r.URL.Path {
+					case "/api/v3/campaigns", "/api/v3/landing-pages":
+						if r.Header.Get("X-P202-Skip-Initialization") != "1" {
+							t.Errorf("%s: %s can repair missing IDs", profile, r.URL.Path)
+						}
+						seen <- profile + r.URL.Path
+					}
+					_, _ = w.Write([]byte(`{"data":[]}`))
+				}))
+			}
+			a, b := server("source"), server("target")
+			defer a.Close()
+			defer b.Close()
+			writeTestConfigWithProfiles(t, tmp, "source", map[string]map[string]interface{}{
+				"source": {"url": a.URL, "api_key": "source-key-123456"},
+				"target": {"url": b.URL, "api_key": "target-key-123456"},
+			})
+			if _, _, err := executeCommand(task...); err != nil {
+				t.Fatal(err)
+			}
+			close(seen)
+			got := map[string]bool{}
+			for path := range seen {
+				got[path] = true
+			}
+			for _, profile := range []string{"source", "target"} {
+				for _, path := range []string{"/api/v3/campaigns", "/api/v3/landing-pages"} {
+					if got[profile+path] != (profile == "source" || task[0] == "diff") {
+						t.Errorf("unexpected requests %v", got)
+					}
+				}
+			}
+		})
+	}
+}
+
 func TestDiffAllEntities(t *testing.T) {
 	source := newEntityDataServer(t, map[string][]map[string]interface{}{
 		"aff-networks": {
@@ -3432,6 +3476,9 @@ func TestExportCampaignsPaginated(t *testing.T) {
 			return
 		}
 
+		if r.Header.Get("X-P202-Skip-Initialization") != "1" {
+			t.Errorf("export could mutate missing IDs on page %s", r.URL.RawQuery)
+		}
 		offset := r.URL.Query().Get("offset")
 		offsets = append(offsets, offset)
 

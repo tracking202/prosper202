@@ -86,7 +86,20 @@ var exportCmd = &cobra.Command{
 }
 
 func fetchAllRows(c *api.Client, endpoint string) ([]map[string]interface{}, error) {
-	return fetchAllRowsWithParams(c, endpoint, nil)
+	return fetchLookupRows(c, endpoint, nil)
+}
+
+// Background lookups for a report, export or comparison must not
+// initialize missing public IDs as a side effect of reading the rows.
+func lookupGet(c *api.Client) func(string, map[string]string) ([]byte, error) {
+	return func(path string, params map[string]string) ([]byte, error) {
+		return c.GetWithHeaders(path, params, map[string]string{"X-P202-Skip-Initialization": "1"})
+	}
+}
+
+func fetchLookupRows(c *api.Client, endpoint string, params map[string]string) ([]map[string]interface{}, error) {
+	rows, _, err := fetchPagesWith(lookupGet(c), endpoint, params, 100)
+	return rows, err
 }
 
 func fetchAllRowsWithParams(c *api.Client, endpoint string, baseParams map[string]string) ([]map[string]interface{}, error) {

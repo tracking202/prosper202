@@ -529,12 +529,7 @@ func newCampaignCheckURLsCmd() *cobra.Command {
 			if network != "" {
 				params["filter[aff_network_id]"] = network
 			}
-			// Reading URLs needs no public IDs. Avoid repairing unrelated
-			// campaigns before the local URL and ID filters have even run.
-			lookup := func(path string, query map[string]string) ([]byte, error) {
-				return c.GetWithHeaders(path, query, map[string]string{"X-P202-Skip-Initialization": "1"})
-			}
-			rows, _, err := fetchPagesWith(lookup, "campaigns", params, 100)
+			rows, err := fetchLookupRows(c, "campaigns", params)
 			if err != nil {
 				return err
 			}

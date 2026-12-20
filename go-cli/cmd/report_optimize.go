@@ -77,7 +77,7 @@ func fetchCampaignPayout(c *api.Client, campaignID string) (float64, error) {
 		shown = "GET reports/payout?aff_campaign_id=" + campaignID
 		inspect = "Check the server with `p202 system health`."
 	}
-	data, err := c.Get(path, params)
+	data, err := lookupGet(c)(path, params)
 	if err != nil {
 		err = fmt.Errorf("reading campaign %s's payout: %w", campaignID, err)
 		var apiErr *api.APIError
