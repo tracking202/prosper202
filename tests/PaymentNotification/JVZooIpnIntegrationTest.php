@@ -104,6 +104,7 @@ final class JVZooIpnIntegrationTest extends TestCase
         self::q('DELETE FROM 202_attribution_pending WHERE conv_id IN (SELECT conv_id FROM 202_conversion_logs'
             . ' WHERE click_id BETWEEN ' . self::CLICK . ' AND ' . (self::CLICK + 99) . ')');
         self::q('DELETE FROM 202_conversion_logs WHERE click_id BETWEEN ' . self::CLICK . ' AND ' . (self::CLICK + 99));
+        self::q('DELETE FROM 202_provider_receipt_claims WHERE click_id BETWEEN ' . self::CLICK . ' AND ' . (self::CLICK + 99));
         self::key(self::ACCOUNT, self::KEY);
         self::key(self::OTHER, self::OTHER_KEY);
         self::key(self::SHARING, null);

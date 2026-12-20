@@ -174,6 +174,8 @@ final class UserDataPurge
         'DELETE FROM 202_destination_deliveries WHERE user_id = ?',
         'DELETE FROM 202_destinations WHERE user_id = ?',
         'DELETE FROM 202_google_ads_geo_receipts WHERE user_id = ?',
+        'DELETE FROM 202_provider_receipt_claims WHERE user_id = ?',
+        'DELETE FROM 202_provider_payment_aliases WHERE user_id = ?',
         'DELETE FROM 202_ad_connections WHERE user_id = ?',
         // Slack notices still waiting: they would go to the account's webhook.
         'DELETE FROM 202_slack_notices WHERE user_id = ?',

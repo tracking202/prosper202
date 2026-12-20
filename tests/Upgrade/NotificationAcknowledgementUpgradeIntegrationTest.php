@@ -61,6 +61,9 @@ final class NotificationAcknowledgementUpgradeIntegrationTest extends TestCase
             self::assertSame(7, (int) $db->query('SELECT last_sequence FROM 202_notification_ack_counters WHERE user_id=' . self::USER)
                 ->fetch_row()[0]);
         } finally {
+            // Keep the legacy receipt out of the next counter-recovery fixture.
+            self::q('DELETE FROM 202_notification_pending WHERE user_id=' . self::USER . ' AND conv_id=99066000');
+            self::q('DELETE FROM 202_notification_ack_counters WHERE user_id=' . self::USER);
             self::q('DELETE FROM 202_version');
             foreach ($versions as $row) {
                 self::row('202_version', $row);

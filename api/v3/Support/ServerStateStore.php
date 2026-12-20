@@ -1851,15 +1851,29 @@ class ServerStateStore implements QuotaStore
     }
 
     /**
+     * The operator's directory as P202_SERVER_STATE_DIR names it, or null
+     * when it is unset. The one read of the variable: a store keeps its
+     * records in the install's directory inside it (installDirectoryIn()).
+     */
+    public static function operatorDirectory(): ?string
+    {
+        $env = getenv('P202_SERVER_STATE_DIR');
+        if (!is_string($env) || trim($env) === '') {
+            return null;
+        }
+        $dir = rtrim(trim($env), '/');
+
+        return $dir === '' ? '/' : $dir;
+    }
+
+    /**
      * @param (\Closure(): string)|null $installId
      */
     private function resolveDefaultBaseDir(?\Closure $installId): string
     {
-        $env = getenv('P202_SERVER_STATE_DIR');
-        if (is_string($env) && trim($env) !== '') {
-            $operatorDir = rtrim(trim($env), '/');
-
-            return self::installDirectoryIn($operatorDir === '' ? '/' : $operatorDir, $installId);
+        $operatorDir = self::operatorDirectory();
+        if ($operatorDir !== null) {
+            return self::installDirectoryIn($operatorDir, $installId);
         }
 
         // The temp dir is machine-wide, so the default is scoped by instance
