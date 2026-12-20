@@ -3589,6 +3589,54 @@ CHILD;
         self::assertSame(4, (int) self::$db->query('SELECT COUNT(*) FROM 202_revenue_events')->fetch_row()[0]);
     }
 
+    public function testLedgerLooksUpAnExactUnicodeTransactionAtTheColumnLimit(): void
+    {
+        $repo = new MysqlCustomerRepository(self::$conn);
+        $api = new \Api\V3\Controllers\LtvController(self::$db, 1);
+        $id = $repo->resolveOrCreateByAlias(1, 'custom', 'unicode', [], null, time());
+        $reference = str_repeat('é', 254) . 'A';
+        $repo->insertRevenueEvent(1, $id, [
+            'event_type' => 'purchase', 'source' => 'api', 'amount' => '2.00',
+            'currency' => 'USD', 'occurred_at' => 1700000000, 'transaction_id' => $reference,
+        ], time());
+        $lookup = static fn(string $tx): array => $api->ledger($id, ['transaction_id' => $tx])['data']['events'];
+        self::assertSame([$reference], array_column($lookup($reference), 'transaction_id'));
+        self::assertSame([], $lookup(strtolower($reference)));
+        $this->expectException(\Api\V3\Exception\ValidationException::class);
+        $lookup($reference . 'x');
+    }
+
+    public static function reconciledAmounts(): array
+    {
+        return [
+            [0.00001, '0.00001'], ['0.00001', '0.00001'], [0.0001, '0.00010'],
+            [123456789.12345, '123456789.12345'], [123456789.123456, null],
+            ['123456789.123456', null], [0.000001, null], [0, null], [1e9, null],
+        ];
+    }
+
+    /** @dataProvider reconciledAmounts */
+    public function testReconciliationDecimalPrecision(int|float|string $amount, ?string $expected): void
+    {
+        $repo = new MysqlCustomerRepository(self::$conn);
+        $api = new \Api\V3\Controllers\LtvController(self::$db, 1);
+        $id = $repo->resolveOrCreateByAlias(1, 'custom', 'decimals', [], null, time());
+        $body = ['export' => ['version' => 1, 'profiles' => [['customer_id' => $id, 'events' => [[
+            'event_type' => 'purchase', 'transaction_id' => 'decimal-sale',
+            'amount' => $amount, 'currency' => 'USD', 'occurred_at' => 1700000000,
+        ]]]]]];
+        try {
+            $plan = $api->previewReconciliation($body)['data'];
+        } catch (\Api\V3\Exception\ValidationException $e) {
+            self::assertNull($expected, $e->getMessage());
+            self::assertSame([], $api->ledger($id, [])['data']['events']);
+            return;
+        }
+        self::assertNotNull($expected, 'Approval offered for an invalid amount');
+        $api->applyReconciliation(['batch_id' => $plan['batch_id']] + $body);
+        self::assertSame($expected, $this->scalar("SELECT amount FROM 202_revenue_events WHERE customer_id=$id"));
+    }
+
     public function testReconciliationConflictsAndRefusesChangedApprovals(): void
     {
         $repo = new MysqlCustomerRepository(self::$conn);

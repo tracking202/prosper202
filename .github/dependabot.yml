@@ -25,7 +25,9 @@ updates:
   # The Dockerfile pins its PHP base to a patch release, so a PHP security
   # release reaches the image only through a bump: daily, because one can
   # follow a disclosure within hours. A move to another minor (8.4) is a
-  # runtime upgrade to make deliberately, not a bump.
+  # runtime upgrade to make deliberately, not a bump. The composer stage is
+  # pinned by version and digest, so each release comes as a bump of both;
+  # Composer 3 would be a migration, not a bump.
   - package-ecosystem: docker
     directory: /
     schedule:
@@ -35,6 +37,9 @@ updates:
         update-types:
           - version-update:semver-major
           - version-update:semver-minor
+      - dependency-name: composer
+        update-types:
+          - version-update:semver-major
 
   # Composer: the release zip and the image install exactly composer.lock, so
   # a fix in a PHP library reaches installs only through a lock bump. Minor

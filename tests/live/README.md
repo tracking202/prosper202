@@ -59,6 +59,7 @@ bash tests/live/analyze-mobile-apps.sh
 | `P202_DB_USER` / `P202_DB_PASS` | `root` / empty | MySQL credentials |
 | `P202_DB_HOST` / `P202_DB_PORT` | empty (the client's default, the local socket) | where MySQL listens; set both for a server reached over TCP, as CI does |
 | `P202_USER` / `P202_PASS` | `evalci` / **required by the two mobile-apps passes** | the account to log in as; `upgrade-csrf.sh` needs no login |
+| `P202_OUT_DIR` | `P202_EVAL_RUNTIME_DIR` | where the passes that source `out-dir.sh` write their artifacts, each run in a new directory it leaves for you |
 | `P202_API_KEY` | **required by `app-core.sh` and by every pass that sources `privacy.sh`** | the admin's REST API key (`install-instance.sh` prints it) |
 
 `seed-mobile-apps.sh` writes rows and makes no request, so it takes the three
@@ -105,6 +106,7 @@ the passes sourced it: `legacy-pixels.sh` (2 failures), `identity-graph.sh`
 | script | |
 |---|---|
 | `guard.sh` | the scratch-database check the other passes source. Not a pass. |
+| `out-dir.sh` | `p202_out_dir NAME`: a new directory for a pass's artifacts under `P202_OUT_DIR`, or the instance's `P202_EVAL_RUNTIME_DIR`; a pass using it refuses to start with neither (`setup-pages.sh`, `rotator-breakdown.sh`). Not a pass. |
 | `privacy.sh` | `p202_track_in_full`: the privacy setting a pass that clicks runs under, set to `disabled` for its run and put back on exit (above). Not a pass. |
 | `loopback-postbacks.sh` | for the passes whose traffic source posts back to this machine (conversion-ledger, web-events, the Android passes, mobile-apps-ui): admits `127.0.0.1/32` with `P202_WEBHOOK_ALLOW_NETWORKS` in the instance's `202-config.php` (this checkout's, or `P202_ROOT`'s) for the pass's duration and puts the file back on exit, since the postback sender calls only public addresses. Not a pass. |
 | `sync-guard.sh` | A sync calls its profiles' URLs only where this server may: `POST /sync/jobs` and `/sync/plan` refuse 169.254.169.254, a loopback or private address, `localhost` and a URL with a password with a 422 on `target.url` (naming `P202_WEBHOOK_ALLOW_NETWORKS` where it would admit the address), queue nothing and call nothing; with `127.0.0.1/32` admitted for the pass (written into and restored from `202-config.php`), a sync between two installs over loopback runs, the queued job's file holds the keys sealed and the finished one none; a job stored as before 1.9.79 (keys as sent) naming 127.0.0.3 fails at once as `sync_url_refused`, the listener there hears nothing, and its keys are gone; a remote's redirect to 127.0.0.3 is not followed, and a 9 MB answer or a list that never ends (200 pages read, no more) stops the sync as `sync_limit`. Run from the root of the install that runs the sync (`P202_BASE`, `P202_API_KEY`, scratch `P202_DB`); the other install is `P202_TARGET_BASE` and `P202_TARGET_KEY`; listens on 8281-8284 (`P202_INTERNAL_PORT`, `P202_REDIRECT_PORT`, `P202_BIG_PORT`, `P202_PAGES_PORT`). Waits out the 30-a-minute limit on `/sync`, so it takes a few minutes. |

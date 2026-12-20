@@ -216,7 +216,7 @@ final class MysqlCustomerCrmRepository
                 }
             }
 
-            $this->applyCustomFields($userId, $customerId, $payload);
+            $this->applyCustomFields($userId, $customerId, $payload, $now);
 
             return $customerId;
         });
@@ -738,7 +738,7 @@ final class MysqlCustomerCrmRepository
     /**
      * @param array<string, mixed> $payload
      */
-    private function applyCustomFields(int $userId, int $customerId, array $payload): void
+    private function applyCustomFields(int $userId, int $customerId, array $payload, int $now): void
     {
         $customFields = null;
         if (isset($payload['custom_fields'])) {
@@ -777,7 +777,7 @@ final class MysqlCustomerCrmRepository
                     );
                 }
                 try {
-                    $this->fields->setValue($userId, $customerId, $field, $value);
+                    $this->fields->setValue($userId, $customerId, $field, $value, $now);
                 } catch (LtvInputException $e) {
                     // The value's place in the body.
                     throw new LtvInputException('custom_fields.' . $key, $e->getMessage());

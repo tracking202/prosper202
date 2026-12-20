@@ -101,6 +101,8 @@ dropped, defaulted or coerced.
   `p202_ltv_posted_*()`). (`ForbidNumericCastOfRequestParamRule`; the pages
   still casting are counted in `phpstan-baseline.neon`;
   `StrictIntegerBodyFieldsTest` for hand-read body fields)
+- `(string)` makes a posted list "Array". Check `is_string()` and refuse the
+  rest. (`ForbidStringCastOfRequestParamRule`; counted the same way)
 - A handler that reads only the keys it knows drops the rest. Every body goes
   through `PayloadKeys::refuseUnknown()` or the base's `validatePayload()`
   first (`PayloadHandlersRefuseUnknownKeysTest`,
@@ -151,9 +153,9 @@ If create has secure password input, update must too. If one delete command has 
   which connect.php compares. The sign-in's password rehash is not a change
   and does neither (`RememberMeKeysRevokedTest` lists each writer as one or
   the other).
-- Writing a stamped row means writing its stamp
-  (`CustomerWritesStampUpdatedAtTest` for `202_customers`; other tables with
-  `updated_at` are not held).
+- Writing a stamped row means writing its stamp, and only when it changed
+  (`CustomerWritesStampUpdatedAtTest` for `202_customers` and the tables its
+  answer reads; other tables with `updated_at` are not held).
 
 ### 6. Empty response rendering for void operations
 DELETE/204 responses return empty arrays. Rendering an empty array produces no output. Void operations (delete, remove, revoke) need explicit success messages, not render calls.

@@ -251,6 +251,21 @@ final class PayKickstartIpnIntegrationTest extends TestCase
         self::assertSame($status, Response::status($outcome->kind));
     }
 
+    /** A refusal inside parse() logs the type and receipt it read, as the Processor's answers do. */
+    public function testARefusalLogsTheTypeAndReceiptItCouldRead(): void
+    {
+        self::q('DELETE FROM 202_inbound_log WHERE user_id = ' . self::ACCOUNT);
+        $refused = $this->post(self::fields(['custom_subid' => 'not-a-click']), self::KEY_1);
+        self::assertOutcome(OutcomeKind::MALFORMED, 400, $refused);
+
+        self::assertStringContainsString('PayKickstart notification from 203.0.113.9: malformed (400), sales,'
+            . ' transaction PK-TX-0001: custom_subid is "not-a-click"', (string) file_get_contents($this->log));
+        $logged = self::requireScratch()->query('SELECT outcome, transaction_id FROM 202_inbound_log WHERE user_id = '
+            . self::ACCOUNT . ' ORDER BY inbound_id');
+        self::assertInstanceOf(\mysqli_result::class, $logged);
+        self::assertSame([['malformed', 'PK-TX-0001']], $logged->fetch_all(MYSQLI_NUM));
+    }
+
     public function testASaleIsRecordedOnItsClickUnderItsTransactionIdAtItsAmount(): void
     {
         $outcome = $this->post(self::fields(), self::KEY_2);

@@ -208,6 +208,23 @@ final class ZaxaaZpnIntegrationTest extends TestCase
         self::assertSame($status, Response::status($outcome->kind));
     }
 
+    /** A refusal inside parse() logs the type and receipt it read, as the Processor's answers do. */
+    public function testARefusalLogsTheTypeAndReceiptItCouldRead(): void
+    {
+        self::q('DELETE FROM 202_inbound_log WHERE user_id = ' . self::ACCOUNT);
+        $fields = self::fields();
+        $fields['products'][0]['custom'] = 'not-a-click';
+        $refused = $this->post($fields, self::KEY);
+        self::assertOutcome(OutcomeKind::MALFORMED, 400, $refused);
+
+        self::assertStringContainsString('Zaxaa notification from 203.0.113.9: malformed (400), SALE, transaction '
+            . self::RECEIPT . ': products[x][custom] is "not-a-click"', (string) file_get_contents($this->log));
+        $logged = self::requireScratch()->query('SELECT outcome, transaction_id FROM 202_inbound_log WHERE user_id = '
+            . self::ACCOUNT . ' ORDER BY inbound_id');
+        self::assertInstanceOf(\mysqli_result::class, $logged);
+        self::assertSame([['malformed', self::RECEIPT]], $logged->fetch_all(MYSQLI_NUM));
+    }
+
     public function testASaleIsRecordedOnTheCustomClickUnderItsReceiptAtItsAmount(): void
     {
         $outcome = $this->post(self::fields(), self::KEY);

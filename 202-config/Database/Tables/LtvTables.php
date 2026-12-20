@@ -321,7 +321,8 @@ final class LtvTables
                 KEY `user_last_activity` (`user_id`,`last_activity_time`),
                 KEY `user_first_click` (`user_id`,`first_click_id`),
                 KEY `merged_into` (`merged_into_customer_id`),
-                KEY `user_company` (`user_id`,`company_id`)
+                KEY `user_company` (`user_id`,`company_id`),
+                KEY `user_company_string` (`user_id`,`company_id`,`merged_into_customer_id`,`company`(1))
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
         );
     }

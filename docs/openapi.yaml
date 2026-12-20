@@ -21816,7 +21816,8 @@ paths:
         `sync_pair_busy` and `sync_internal` are retried.
         `written` is what the target had confirmed writing when a run
         stopped, by entity (`created`, `updated`, `pruned`), and `error` ends
-        saying the same.
+        saying the same. A job that has ended is kept 30 days after the
+        first worker run that finds it ended, and then answers 404.
       operationId: syncGetJob
       parameters:
       - name: id

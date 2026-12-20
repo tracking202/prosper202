@@ -66,6 +66,10 @@ rules:
     # …and a query parameter cast to a number: (int) 'abc' is 0, and a clamp
     # made limit=abc one row and limit=1000 500 that read as all of them.
     - Prosper202\PHPStan\Rules\ForbidNumericCastOfRequestParamRule
+    # …and one cast to a string: (string) makes a posted list "Array", and
+    # with `?? ''` a missing field an empty one (an LTV provider was stored
+    # as "array").
+    - Prosper202\PHPStan\Rules\ForbidStringCastOfRequestParamRule
     # …and a request value cast to a flag: (bool) 'false' is true, so a sync
     # job sent force_update "false" overwrote the target's differing records.
     - Prosper202\PHPStan\Rules\ForbidBoolCastOfRequestParamRule

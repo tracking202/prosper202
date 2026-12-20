@@ -48,7 +48,7 @@ final class RevenueReconciliation
         $types = 'ii';
         $filter = '';
         if ($transaction !== null) {
-            self::check(is_string($transaction) && trim($transaction) !== '' && strlen($transaction) <= 255,
+            self::check(is_string($transaction) && trim($transaction) !== '' && preg_match('/^.{1,255}$/usD', $transaction) === 1,
                 'Use an exact transaction ID.');
             $filter = ' AND transaction_id = BINARY ?';
             $params[] = $transaction;
@@ -166,8 +166,16 @@ final class RevenueReconciliation
         $kind = $event['event_type'] ?? null;
         $time = $event['occurred_at'] ?? null;
         $amount = $event['amount'] ?? null;
+        if (is_float($amount)) {
+            // PHP's display precision can hide a sixth decimal or emit an exponent.
+            self::check(is_finite($amount) && $amount > 0 && $amount < 1e9,
+                'Give a positive amount below 1000000000.');
+            $decimal = sprintf('%.5F', $amount);
+            self::check((float) $decimal === $amount, 'Give an amount with at most five decimal places.');
+            $amount = $decimal;
+        }
         self::check(in_array($kind, ['purchase', 'one_time', 'renewal', 'refund'], true)
-            && (is_string($amount) || is_int($amount) || is_float($amount))
+            && (is_string($amount) || is_int($amount))
             && preg_match('/^[0-9]{1,9}(\.[0-9]{1,5})?$/D', (string) $amount) === 1 && Amount::toUnits($amount) > 0
             && is_int($time) && $time > 0 && $time <= time()
             && is_string($event['currency'] ?? null) && preg_match('/^[A-Z]{3}$/D', $event['currency']) === 1,
