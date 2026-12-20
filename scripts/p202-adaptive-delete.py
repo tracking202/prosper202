@@ -21,7 +21,7 @@ MIB = 1024 ** 2
 GIB = 1024 ** 3
 CLICK_TABLES = (
     "202_clicks_advance", "202_clicks_record", "202_clicks_site",
-    "202_clicks_spy", "202_clicks_tracking", "202_clicks_variable",
+    "202_clicks_spy", "202_offer_decisions", "202_clicks_tracking", "202_clicks_variable",
     "202_clicks_rotator", "202_cpa_trackers", "202_google", "202_bing",
     "202_facebook", "202_dataengine", "202_identity_observations",
     "202_clicks_visitor", "202_clicks_filter_reason",

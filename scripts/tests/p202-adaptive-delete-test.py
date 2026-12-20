@@ -55,6 +55,15 @@ class AdaptiveDeletionTest(unittest.TestCase):
         self.assertFalse(parsed.execute)
         self.assertEqual("example_database", parsed.database)
 
+    def test_offer_decisions_follow_the_selected_clicks_only_on_execute(self):
+        self.assertNotIn("DELETE ", m.batch_sql(7, 100, 10, preview=True))
+        sql = m.batch_sql(7, 100, 10)
+        delete = ("DELETE x FROM p202_delete_batch b STRAIGHT_JOIN "
+                  "`202_offer_decisions` x ON x.click_id=b.click_id;")
+        self.assertEqual(1, sql.count(delete))
+        self.assertLess(sql.index(delete), sql.index("STRAIGHT_JOIN `202_clicks` x"))
+        self.assertIn("202_offer_decisions", m.REQUIRED_TABLES)
+
     def test_cutoff_is_pacific_midnight(self):
         self.assertEqual(1735718400, m.cutoff_time("2025-01-01", "America/Los_Angeles"))
         self.assertEqual(1735689600, m.cutoff_time("2025-01-01", "UTC"))
