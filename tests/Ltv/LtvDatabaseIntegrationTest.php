@@ -3689,12 +3689,30 @@ CHILD;
         $batch = ['batch_id' => $api->previewReconciliation($body)['data']['batch_id']];
         $api->applyReconciliation($batch + $body);
         $api->applyReconciliation($batch);
+        $retry = $sale + ['customer_id' => $id];
+        $keys = [[], ['idempotency_key' => 'late-1'], ['idempotency_key' => 'delivery-late']];
+        foreach ($keys as $key) {
+            self::assertTrue($api->recordRevenue($retry + $key)['data']['duplicate']);
+        }
+        $items = [['sku' => 'sale-item', 'name' => 'Widget', 'quantity' => 1, 'unit_price' => 30.0]];
         $record = fn(string $tx): array => p202RecordConversion(self::$db, $this->log(5100),
             \Prosper202\Conversion\Ledger\MatchMethod::CLICK_ID, '', true, '30.0', $tx, [
                 'customer_ref' => 'late-order', 'customer_ref_type' => 'custom',
-            ]);
+            ], $items);
         $result = $record('late-1');
         $record('late-1');
+        foreach ($keys as $key) {
+            self::assertTrue($api->recordRevenue($retry + $key)['data']['duplicate']);
+            self::assertTrue($api->recordRevenue($retry + $key + ['items' => $items])['data']['duplicate']);
+            foreach ([['items' => []], ['items' => [['sku' => 'different'] + $items[0]]], ['amount' => 31]] as $change) {
+                try {
+                    $api->recordRevenue($change + $retry + $key);
+                    self::fail('A changed replay should not be acknowledged.');
+                } catch (\Api\V3\Exception\ValidationException $e) {
+                    self::assertStringContainsString((string) array_key_first($change), implode(' ', $e->getFieldErrors()));
+                }
+            }
+        }
         $totals = fn(): array => $this->row("SELECT order_count, total_revenue FROM 202_customers WHERE customer_id=$id");
         self::assertSame(1, (int) $totals()['order_count']);
         self::assertSame(30.0, (float) $totals()['total_revenue']);

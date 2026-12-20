@@ -838,8 +838,10 @@ class LtvController
                         'ref' => trim((string) ($payload['customer_ref'] ?? '')),
                         'type' => isset($payload['customer_ref_type']) ? (string) $payload['customer_ref_type'] : null,
                     ],
-                'items' => $items,
             ];
+            if (array_key_exists('items', $payload)) {
+                $stated['items'] = $items;
+            }
             if (isset($payload['currency'])) {
                 $stated['currency'] = $currency;
             }
@@ -884,7 +886,7 @@ class LtvController
                     if ($tx !== null && $tx !== '' && $tx !== $idempotencyKey) {
                         $import = $this->customers->findEventByIdempotencyKey($this->userId, $tx, true);
                         if ($import !== null && $import['transaction_id'] === $tx) {
-                            $differences = (new RevenueReplay($this->customers))->differences($this->userId, $import, $stated);
+                            $differences = $this->replayDifferences($import, $stated);
                             if ($differences !== []) {
                                 throw new ValidationException(
                                     'This transaction differs from the imported event. Review the original payment in the ledger.',
@@ -981,18 +983,36 @@ class LtvController
     }
 
     /**
+     * Imports have no items. A delayed conversion may attach them later, so
+     * only check explicitly supplied items on a replay of a linked import.
+     * For ordinary API events omission still means an empty list.
+     *
+     * @param array<string, mixed> $existing
+     * @param array<string, mixed> $stated
+     * @return array<string, string>
+     */
+    private function replayDifferences(array $existing, array $stated): array
+    {
+        if (!$existing['linked_import']) {
+            $stated += ['items' => []];
+        }
+
+        return (new RevenueReplay($this->customers))->differences($this->userId, $existing, $stated);
+    }
+
+    /**
      * Refuse a request whose idempotency_key recorded a different one,
      * naming what differs. Nothing is written: the event stands as it was
      * recorded, and the caller either resends that body to replay it or
      * sends a new key for a different event.
      *
      * @param array{event_id: int, customer_id: int, event_type: string, amount: string, currency: string,
-     *              occurred_at: int, external_ref: ?string, transaction_id: ?string} $existing
+     *              occurred_at: int, external_ref: ?string, transaction_id: ?string, linked_import: bool} $existing
      * @param array<string, mixed> $stated
      */
     private function refuseADifferentRequest(string $key, array $existing, array $stated): void
     {
-        $differences = (new RevenueReplay($this->customers))->differences($this->userId, $existing, $stated);
+        $differences = $this->replayDifferences($existing, $stated);
         if ($differences === []) {
             return;
         }

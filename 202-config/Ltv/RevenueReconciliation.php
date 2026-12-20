@@ -268,7 +268,8 @@ final class RevenueReconciliation
         // reference. Similar money and time warrant review, never a second sale.
         if ($this->rows("SELECT event_id FROM 202_revenue_events WHERE user_id = ? AND customer_id = ?
                 AND occurred_at = ? AND amount = ? AND currency = ?
-                AND (transaction_id IS NULL OR transaction_id = '') LIMIT 1" . ($lock ? ' FOR UPDATE' : ''),
+                AND (transaction_id IS NULL OR transaction_id = '')
+                AND (source <> 'conversion' OR COALESCE(idempotency_key, '') NOT LIKE 'void:conv:%') LIMIT 1" . ($lock ? ' FOR UPDATE' : ''),
             'iiss', [$event['customer_id'], $event['occurred_at'], $event['amount'], $event['currency']])) {
             return ['status' => 'hold', 'reason' => 'possible prior event without a transaction ID'];
         }

@@ -74,6 +74,30 @@ final class CohortMeasures
     /** The revenue event (`re`) is not the offsetting adjustment of a deleted conversion. */
     private const string EVENT_NOT_A_VOID = "(re.idempotency_key IS NULL OR re.idempotency_key NOT LIKE 'void:conv:%')";
 
+    /**
+     * A deleted purchase and its void are excluded as a pair. If the writer
+     * voided only the remaining balance, the linked debits before that void
+     * must leave with the sale. A later revival already carries the net amount.
+     * Old gross voids and debits arriving after the last void stay unchanged.
+     */
+    private static function notNettedByVoid(string $event): string
+    {
+        return "CASE WHEN $event.source IN ('api', 'import') AND $event.amount < 0
+                      AND $event.event_type IN ('refund', 'chargeback', 'adjustment')
+                      AND $event.external_ref IS NOT NULL AND $event.external_ref <> ''
+            THEN NOT EXISTS (
+                SELECT 1 FROM 202_revenue_events sale
+                JOIN 202_revenue_events v ON v.user_id = sale.user_id AND v.customer_id = sale.customer_id
+                    AND v.currency = sale.currency AND v.source = 'conversion' AND v.event_type = 'adjustment'
+                    AND (v.idempotency_key = CONCAT('void:conv:', sale.conv_id)
+                         OR v.idempotency_key LIKE CONCAT('void:conv:', sale.conv_id, ':%'))
+                WHERE sale.user_id = $event.user_id AND sale.customer_id = $event.customer_id
+                  AND sale.transaction_id = $event.external_ref AND sale.transaction_id = BINARY $event.external_ref
+                  AND sale.currency = $event.currency AND sale.conv_id IS NOT NULL AND sale.event_type = 'purchase'
+                  AND v.event_id > $event.event_id AND sale.amount + v.amount > 0
+            ) ELSE TRUE END";
+    }
+
     private bool $populationCreated = false;
     private bool $sourceMapCreated = false;
 
@@ -446,7 +470,7 @@ final class CohortMeasures
              END
              $sourceJoin
              WHERE cu.first_paid >= ? AND cu.first_paid < ? AND re.occurred_at < ?
-               AND " . self::EVENT_NOT_A_VOID . " AND vd.idempotency_key IS NULL $only
+               AND " . self::EVENT_NOT_A_VOID . " AND " . self::notNettedByVoid('re') . " AND vd.idempotency_key IS NULL $only
              GROUP BY $groupBy"
         );
         $this->conn->bind(
@@ -588,7 +612,7 @@ final class CohortMeasures
                     WHEN re.idempotency_key LIKE 'reinstate:conv:%'
                         THEN CONCAT('void:', SUBSTRING(re.idempotency_key, 11))
                 END
-                WHERE re.occurred_at < ? AND " . self::EVENT_NOT_A_VOID . " AND vd.idempotency_key IS NULL
+                WHERE re.occurred_at < ? AND " . self::EVENT_NOT_A_VOID . " AND " . self::notNettedByVoid('re') . " AND vd.idempotency_key IS NULL
                 GROUP BY m.cohort_ym, ym, m.bucket WITH ROLLUP
             )
             SELECT 0 AS kind, id, name, NULL AS cohort_ym, NULL AS ym, customers, NULL AS revenue, NULL AS other_currency
@@ -758,6 +782,7 @@ final class CohortMeasures
                         WHERE pr.user_id = ? AND pr.occurred_at <= ?
                           AND pr.event_type IN ('purchase', 'renewal', 'one_time', 'refund', 'chargeback')
                           AND vd.idempotency_key IS NULL
+                          AND " . self::notNettedByVoid('pr') . "
                         GROUP BY pr.customer_id, pr.currency
                     ) pc
                     GROUP BY pc.customer_id

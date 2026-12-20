@@ -747,7 +747,14 @@ final class ConversionLedgerIntegrationTest extends TestCase
         $this->assertLtv('rev-ltv-3', '0.00');
     }
 
-    public function testRefundAfterGoalRevivalVoidsOnlyTheRemainingPurchase(): void
+    public static function goalRefunds(): iterable
+    {
+        yield 'partial refund' => [7];
+        yield 'full refund' => [30];
+    }
+
+    /** @dataProvider goalRefunds */
+    public function testRefundAfterGoalRevivalVoidsOnlyTheRemainingPurchase(int $amount): void
     {
         $this->campaign(7);
         $this->click(100, 7);
@@ -772,21 +779,31 @@ final class ConversionLedgerIntegrationTest extends TestCase
         $conn->transaction($revive);
         $this->assertLtv('revived-buyer', '30.00');
         $api = new \Api\V3\Controllers\LtvController(self::$db, 1);
+        $api->recordRevenue(['customer_id' => $goal['customerId'], 'transaction_id' => 'other-sale',
+            'event_type' => 'purchase', 'amount' => 15, 'currency' => 'USD', 'occurred_at' => time()]);
+        $check = function (int $expected) use ($conn): void {
+            $this->assertLtv('revived-buyer', number_format($expected, 2));
+            $measures = new \Prosper202\Ltv\Cohort\CohortMeasures($conn);
+            $now = time();
+            self::assertSame(1, $measures->makeup(1, 0, $now + 1, $now)['customers']);
+            $rows = $measures->revenue(1, null, 'USD', 'UTC', 0, $now + 1, $now);
+            self::assertEquals($expected, array_sum(array_column($rows, 'revenue')));
+        };
         $refund = ['event_type' => 'refund', 'refund_of' => 'G-1', 'transaction_id' => 'refund-after-revival',
-            'amount' => 7, 'currency' => 'USD', 'occurred_at' => time()];
+            'amount' => $amount, 'currency' => 'USD', 'occurred_at' => time()];
         $body = ['export' => ['version' => 1, 'profiles' => [['customer_id' => $goal['customerId'], 'events' => [$refund]]]]];
         self::assertSame('missing_refund', $api->previewReconciliation($body)['data']['rows'][0]['status']);
         $api->recordRevenue(['customer_id' => $goal['customerId'], 'external_ref' => 'G-1',
             'transaction_id' => 'refund-after-revival', 'event_type' => 'refund',
-            'amount' => 7, 'currency' => 'USD', 'occurred_at' => time()]);
-        $this->assertLtv('revived-buyer', '23.00');
+            'amount' => $amount, 'currency' => 'USD', 'occurred_at' => time()]);
+        $check(45 - $amount);
         $conn->transaction($retire);
-        $this->assertLtv('revived-buyer', '0.00');
+        $check(15);
         $conn->transaction($revive);
-        $this->assertLtv('revived-buyer', '23.00');
+        $check(45 - $amount);
         $this->repo->softDelete($goalId, 1);
-        $this->assertLtv('revived-buyer', '0.00');
-        self::assertSame(0, (int) self::$db->query("SELECT order_count FROM 202_customers WHERE primary_ref='revived-buyer'")->fetch_row()[0]);
+        $check(15);
+        self::assertSame(1, (int) self::$db->query("SELECT order_count FROM 202_customers WHERE primary_ref='revived-buyer'")->fetch_row()[0]);
     }
 
     /**
