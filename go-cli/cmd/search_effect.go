@@ -550,16 +550,27 @@ func namedDeletion(clause string, ask searchAsk) (string, bool) {
 	if path := singleActionTarget("", clause, ask); path != "" {
 		return path, true
 	}
+	// The exact single-member forms ("one of the customers") were
+	// handled above. Do not let a partitive, quantity or adjective
+	// hide a plural target and fall back to a different deletion.
 	words := searchWords(clause)
+	if n := len(words); n > 0 && words[n-1] != stemWord(words[n-1]) {
+		words[n-1] = stemWord(words[n-1])
+		// Only inspect suffixes as long as a command resource.
+		for i := n - 1; i >= 0 && i >= n-4; i-- {
+			if singleActionTarget("", strings.Join(words[i:], " "), ask) != "" {
+				return "", true
+			}
+		}
+	}
 	for len(words) > 0 {
 		w := words[0]
-		if w != ask.verb && !intentFillers[w] && !intentAsking[w] && !quantityWords[w] && !quantityDigits.MatchString(w) {
+		if w != ask.verb && w != "of" && !intentFillers[w] && !intentAsking[w] && !quantityWords[w] && !quantityDigits.MatchString(w) {
 			break
 		}
 		words = words[1:]
 	}
-	if n := len(words); n > 0 {
-		words[n-1] = stemWord(words[n-1])
+	if len(words) > 0 {
 		return "", singleActionTarget("", strings.Join(words, " "), ask) != ""
 	}
 	return "", false

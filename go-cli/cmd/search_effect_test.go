@@ -941,6 +941,9 @@ func TestSearchExplicitDeletionOrders(t *testing.T) {
 		"a customer": "p202 ltv customer erase", "customer 7": "p202 ltv customer erase", "customers": "",
 		"a company": "p202 ltv company delete", "companies": "", "two companies": "",
 		"a customer alias": "p202 ltv customer alias remove",
+		"all customers":    "", "all of the customers": "", "both of the customers": "",
+		"two of our companies": "", "most of my customers": "", "the last two customers": "",
+		"one of the customers": "p202 ltv customer erase", "the first of the companies": "p202 ltv company delete",
 	} {
 		task := "delete " + term
 		for i, q := range []string{task + " then list webhooks", "list webhooks then " + task, task} {
