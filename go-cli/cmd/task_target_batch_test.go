@@ -690,14 +690,19 @@ func TestTaskTargetGoalUpdateBindsDefinitionRead(t *testing.T) {
 }
 
 func TestTaskTargetTrafficSourceRepairBindsReportAndKeepsProgress(t *testing.T) {
-	for _, mode := range []string{"report redirect", "report refused", "second refused", "matched"} {
+	for _, mode := range []string{"report redirect", "report refused", "second refused", "second check failed", "changed row", "matched"} {
 		t.Run(mode, func(t *testing.T) {
 			tmp := t.TempDir()
 			setTestHome(t, tmp)
 			t.Cleanup(resetCommandState)
-			var writes atomic.Int32
+			var checks, writes atomic.Int32
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path == "/api/v3/capabilities" {
+					if checks.Add(1) == 3 && mode == "second check failed" {
+						w.WriteHeader(http.StatusUnprocessableEntity)
+						fmt.Fprint(w, `{"message":"could not verify"}`)
+						return
+					}
 					taskBatchReply(w, 1)
 					return
 				}
@@ -716,7 +721,13 @@ func TestTaskTargetTrafficSourceRepairBindsReportAndKeepsProgress(t *testing.T) 
 					}
 					fmt.Fprint(w, tsoReportAllBody)
 				case "/api/v3/system/traffic-source-owners/repair":
-					if writes.Add(1) == 2 && mode == "second refused" {
+					n := writes.Add(1)
+					if n == 2 && mode == "changed row" {
+						w.WriteHeader(http.StatusUnprocessableEntity)
+						fmt.Fprint(w, `{"message":"changed"}`)
+						return
+					}
+					if n == 2 && mode == "second refused" {
 						refuseTaskBatch(w)
 						return
 					}
@@ -735,14 +746,18 @@ func TestTaskTargetTrafficSourceRepairBindsReportAndKeepsProgress(t *testing.T) 
 			writeTestConfig(t, tmp, srv.URL, "test-key-123456")
 			pinFixture(t, srv.URL)
 			_, _, err := executeCommand("system", "traffic-source-owners", "repair", "--all", "--force", "--json")
-			if mode == "matched" {
+			if mode == "matched" || mode == "changed row" {
 				if err != nil || writes.Load() != 3 {
 					t.Fatalf("expected 3 repairs got %d: %v", writes.Load(), err)
 				}
 				return
 			}
 			checkTaskBatchStop(t, err)
-			if mode == "second refused" {
+			if mode == "second check failed" {
+				if checks.Load() != 3 || writes.Load() != 1 || !strings.Contains(err.Error(), "sources 7 before stopping at 12") {
+					t.Fatalf("checks=%d writes=%d progress=%v", checks.Load(), writes.Load(), err)
+				}
+			} else if mode == "second refused" {
 				if writes.Load() != 2 || !strings.Contains(err.Error(), "sources 7 before stopping at 12") {
 					t.Fatalf("writes=%d, progress=%v", writes.Load(), err)
 				}

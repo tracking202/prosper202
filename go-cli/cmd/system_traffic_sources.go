@@ -559,6 +559,11 @@ func runTsoRepairAll(cmd *cobra.Command, c *api.Client, report tsoReport, force 
 	for _, e := range shown {
 		data, err := c.Post("system/traffic-source-owners/repair", tsoRepairBody(e, 0))
 		if err != nil {
+			// A failed check can wrap the same HTTP status as a
+			// skippable row response. Stop before classifying row errors.
+			if api.IsTargetRefusal(err) {
+				return stopped(err, e.PpcNetworkID)
+			}
 			var apiErr *api.APIError
 			switch {
 			case errors.As(err, &apiErr) && apiErr.Status == 422:
