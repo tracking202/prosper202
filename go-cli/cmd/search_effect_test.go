@@ -279,6 +279,62 @@ func TestSearchScopedFollowUp(t *testing.T) {
 	}
 }
 
+func TestSearchSelectsOneForDeletion(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	tree := buildCommandTree(rootCmd)
+	for _, item := range []struct{ noun, plural, path string }{
+		{"campaign", "campaigns", "p202 campaign delete"},
+		{"landing page", "landing pages", "p202 landing-page delete"},
+		{"user", "users", "p202 user delete"},
+		{"customer", "customers", "p202 ltv customer erase"},
+		{"company", "companies", "p202 ltv company delete"},
+	} {
+		for _, singular := range []bool{true, false} {
+			requests := []string{item.plural, "the " + item.plural, "all " + item.plural, "two " + item.plural, "them all", "both of them", "one of their reports"}
+			if singular {
+				requests = []string{"a " + item.noun, "the first " + item.noun, "one of them", "the last one", "one of the " + item.plural, "the second " + item.noun}
+			}
+			for _, target := range requests {
+				q := "list " + item.plural + " then delete " + target
+				a := runSearch(tree, []string{q}, 3)
+				if len(a.Steps) != 2 {
+					t.Fatalf("%s missing step", q)
+				}
+				step := a.Steps[1]
+				if singular {
+					if !step.GoodMatch || len(step.Results) != 1 || step.Results[0].Command != item.path {
+						t.Errorf("%s: want %s", q, item.path)
+					}
+				} else if step.GoodMatch || len(step.Results) > 0 {
+					t.Errorf("%s: must not suggest single deletion", q)
+				}
+			}
+		}
+	}
+}
+
+func TestSearchMCPDeletionQuantity(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	tree := buildCommandTree(rootCmd)
+	for q, want := range map[string]string{
+		"list customers then delete one of them": "p202 ltv customer erase",
+		"list customers then delete customers":   "",
+		"list companies then delete one company": "p202 ltv company delete",
+		"list companies then delete companies":   "",
+	} {
+		got := ""
+		for _, r := range mcpCLIOnly(tree, q) {
+			if r.Effect == effectDestructive {
+				got = r.Command
+				break
+			}
+		}
+		if got != want {
+			t.Errorf("%s: destructive suggestion %q, want %q", q, got, want)
+		}
+	}
+}
+
 func TestSearchResolvesActionTarget(t *testing.T) {
 	setTestHome(t, t.TempDir())
 	for request, want := range map[string]string{

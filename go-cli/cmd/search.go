@@ -140,12 +140,16 @@ func stemWord(w string) string {
 	return w
 }
 
-// searchTokens splits text into lower-case, stemmed words, with compounds
-// joined.
-func searchTokens(text string) []string {
-	fields := strings.FieldsFunc(strings.ToLower(text), func(r rune) bool {
+// searchWords preserves quantity distinctions such as company vs companies.
+func searchWords(text string) []string {
+	return strings.FieldsFunc(strings.ToLower(text), func(r rune) bool {
 		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
 	})
+}
+
+// searchTokens splits text into lower-case, stemmed words, with compounds joined.
+func searchTokens(text string) []string {
+	fields := searchWords(text)
 	stems := make([]string, len(fields))
 	for i, f := range fields {
 		stems[i] = stemWord(f)
