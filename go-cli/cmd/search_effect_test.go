@@ -249,39 +249,45 @@ func TestSearchFollowUpRequiresWholeSubject(t *testing.T) {
 func TestSearchScopedFollowUp(t *testing.T) {
 	setTestHome(t, t.TempDir())
 	for task, want := range map[string]string{
-		"list customers then delete the first":            "p202 ltv customer erase",
-		"list customers then delete the second":           "p202 ltv customer erase",
-		"list customers then delete the 2nd":              "p202 ltv customer erase",
-		"list customers then delete the fiftieth":         "p202 ltv customer erase",
-		"list customers then delete the hundredth":        "p202 ltv customer erase",
-		"list staged changes then apply the first":        "p202 change apply",
-		"show users then delete one of them":              "p202 user delete",
-		"show users then delete them":                     "",
-		"show all customers then delete it":               "",
-		"show customers then delete the first two":        "",
-		"show webhooks then remove one":                   "p202 ltv webhooks delete",
-		"list customers then delete it":                   "",
-		"list customers then delete the first and second": "",
-		"list users then delete the first and the second": "",
-		"list customers then delete the first one":        "p202 ltv customer erase",
-		"list campaigns then delete the first 3":          "",
-		"list customers then delete 2 of 3":               "",
-		"list customers then delete two":                  "",
-		"list campaigns then delete the first two":        "",
-		"list campaigns then delete the last twelve":      "",
-		"list campaigns then delete them all":             "",
-		"list campaigns then delete them":                 "",
-		"list campaigns then delete each of them":         "",
-		"list campaigns then delete those":                "",
-		"list users then delete these":                    "",
-		"list campaigns then delete it":                   "",
-		"list campaigns then delete all":                  "",
-		"list campaigns then delete all of them":          "",
-		"list users then delete":                          "",
-		"list products then show one":                     "",
-		"list products then show one product":             "",
-		"list customers then show one":                    "p202 ltv customers",
-		"list campaigns then show the first one":          "p202 campaign get",
+		"list customers then delete the first":                  "p202 ltv customer erase",
+		"list customers then delete the second":                 "p202 ltv customer erase",
+		"list customers then delete the 2nd":                    "p202 ltv customer erase",
+		"list customers then delete the fiftieth":               "p202 ltv customer erase",
+		"list customers then delete the hundredth":              "p202 ltv customer erase",
+		"list staged changes then apply the first":              "p202 change apply",
+		"show users then delete one of them":                    "p202 user delete",
+		"show users then delete them":                           "",
+		"show all customers then delete it":                     "",
+		"show customers then delete the first two":              "",
+		"show webhooks then remove one":                         "p202 ltv webhooks delete",
+		"list customers then delete it":                         "",
+		"list customers then delete the first and last":         "",
+		"list customers then delete the first and the last":     "",
+		"list customers then delete the oldest and newest":      "",
+		"list users then delete the second and the next":        "",
+		"list customers then delete the first and the last one": "",
+		"list customers then delete the first and most recent":  "",
+		"list customers then delete the first and second":       "",
+		"list users then delete the first and the second":       "",
+		"list customers then delete the first one":              "p202 ltv customer erase",
+		"list campaigns then delete the first 3":                "",
+		"list customers then delete 2 of 3":                     "",
+		"list customers then delete two":                        "",
+		"list campaigns then delete the first two":              "",
+		"list campaigns then delete the last twelve":            "",
+		"list campaigns then delete them all":                   "",
+		"list campaigns then delete them":                       "",
+		"list campaigns then delete each of them":               "",
+		"list campaigns then delete those":                      "",
+		"list users then delete these":                          "",
+		"list campaigns then delete it":                         "",
+		"list campaigns then delete all":                        "",
+		"list campaigns then delete all of them":                "",
+		"list users then delete":                                "",
+		"list products then show one":                           "",
+		"list products then show one product":                   "",
+		"list customers then show one":                          "p202 ltv customers",
+		"list campaigns then show the first one":                "p202 campaign get",
 	} {
 		a := searchJSON(t, task)
 		if len(a.Steps) != 2 {
@@ -1168,6 +1174,32 @@ func TestSearchPronounNeedsARecord(t *testing.T) {
 		for _, step := range a.Steps[1:] {
 			if step.GoodMatch || len(step.Results) > 0 {
 				t.Errorf("%q: collection became one item at %s", q, step.Part)
+			}
+		}
+	}
+}
+
+func TestSearchCoordinatedWebhookIDs(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	tree := buildCommandTree(rootCmd)
+	for _, q := range []string{
+		"list webhooks then delete webhook 5 and webhook 6",
+		"list webhooks then delete webhook 5 and delete webhook 6",
+		"delete webhook 5 and webhook 6",
+	} {
+		a := runSearch(tree, []string{q}, 3)
+		if len(a.Steps) < 2 {
+			t.Errorf("%q: missing steps", q)
+			continue
+		}
+		for _, step := range a.Steps[len(a.Steps)-2:] {
+			if !step.GoodMatch || len(step.Results) != 1 || step.Results[0].Command != "p202 ltv webhooks delete" {
+				t.Errorf("%q: unexpected %s %+v", q, step.Part, step.Results)
+			}
+		}
+		for _, r := range mcpCLIOnly(tree, q) {
+			if r.Command != "p202 ltv webhooks delete" && r.Command != "p202 ltv webhooks list" {
+				t.Errorf("%q: MCP suggested %s", q, r.Command)
 			}
 		}
 	}

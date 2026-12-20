@@ -391,7 +391,10 @@ func requestParts(query string) []string {
 		// A bare ID or ordinal after a comma or "and" extends the preceding
 		// selection. It cannot be a separate task.
 		selector := strings.TrimPrefix(strings.ToLower(p), "the ")
-		if len(out) > 0 && (recordID.MatchString(selector) || ordinalWords[selector] || ordinalDigits.MatchString(selector)) {
+		selector = strings.TrimSuffix(selector, " one")
+		positions := positionWords(searchTokens(selector))
+		continuation := len(positions) == 1 && (relativePositions[positions[0]] || ordinalWords[positions[0]])
+		if len(out) > 0 && (recordID.MatchString(selector) || continuation || ordinalDigits.MatchString(selector)) {
 			out[len(out)-1] += " and " + p
 			continue
 		}
@@ -958,6 +961,29 @@ func referencedAction(resource, part string, ask searchAsk) string {
 	return ""
 }
 
+// "Delete webhook 5 and webhook 6" repeats the object and its ID but
+// omits the verb. Carry the verb only for the same unambiguous command.
+func continueDeletion(previous, part string) string {
+	prior := askOf(previous, intentUnstated)
+	if !prior.deletion() {
+		return ""
+	}
+	if _, ok := lookupWords(part); !ok {
+		return ""
+	}
+	if _, ok := lookupWords(previous); !ok {
+		return ""
+	}
+	if intent, _ := requestIntent(part, intentUnstated); intent != intentUnstated {
+		return ""
+	}
+	path := singleActionTarget("", previous, prior)
+	if path != "" && singleActionTarget("", part, prior) == path {
+		return prior.verb
+	}
+	return ""
+}
+
 // addSearchSteps answers a request of several tasks part by part: when no
 // one command is a confident answer for all of it, or when two of its parts
 // each begin with a verb ("create a campaign, then make a tracker").
@@ -967,9 +993,15 @@ func addSearchSteps(summed, bm25f *rankCorpus, a *searchAnswer, limit int) {
 		return
 	}
 	initialGet := explicitGet(parts[0])
+	clauses := append([]string(nil), parts...)
 	verbs := 0
 	for i, p := range parts {
-		if intent, _ := requestIntent(p, ""); intent != "" || (i == 0 && initialGet) {
+		if i > 0 {
+			if verb := continueDeletion(clauses[i-1], p); verb != "" {
+				clauses[i] = verb + " " + p
+			}
+		}
+		if intent, _ := requestIntent(clauses[i], ""); intent != "" || (i == 0 && initialGet) {
 			verbs++
 		}
 	}
@@ -983,14 +1015,14 @@ func addSearchSteps(summed, bm25f *rankCorpus, a *searchAnswer, limit int) {
 	intent, group, resource := a.Intent, "", ""
 	collectionOnly, previousList := false, false
 	hasNamedDeletion := false
-	for _, p := range parts {
-		ask := askOf(p, intent)
+	for i, p := range parts {
+		ask := askOf(clauses[i], intent)
 		if len(a.Steps) == 0 && initialGet {
 			ask.intent, ask.verb = intentRead, "get"
 		}
-		clause := p
+		clause := clauses[i]
 		if ask.intent == intentChange {
-			clause = actionClause(p)
+			clause = actionClause(clause)
 		}
 		if pointsBack(clause) {
 			ask.group = group
