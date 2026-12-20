@@ -45,6 +45,7 @@ final class OpenAiStrategyIntegrationTest extends TestCase
     /** @var list<int> fake transport statuses for successive requests */
     private array $responseStatuses = [];
     private ?\Closure $duringLookup = null;
+    private ?\Closure $duringTransport = null;
 
     protected function setUp(): void
     {
@@ -82,6 +83,10 @@ final class OpenAiStrategyIntegrationTest extends TestCase
         }, '203.0.113.0/24');
         $transport = function (array $options): array {
             $this->bodies[] = json_decode((string) $options[CURLOPT_POSTFIELDS], true);
+
+            $duringTransport = $this->duringTransport;
+            $this->duringTransport = null;
+            $duringTransport?->__invoke();
 
             return ['status' => array_shift($this->responseStatuses) ?? 200, 'error' => null,
                 'primary_ip' => '203.0.113.10', 'location' => null, 'body' => '{}'];
@@ -921,6 +926,51 @@ final class OpenAiStrategyIntegrationTest extends TestCase
         self::assertSame('lead_created', $this->bodies[0]['events'][0]['type']);
     }
 
+    public static function partialRefundValues(): array
+    {
+        return ['managed' => [true, 4000], 'ordinary' => [false, 3600]];
+    }
+
+    /** @dataProvider partialRefundValues */
+    public function testPartialRefundUsesThePreviewForManagedSalesAndTheConfiguredRateOtherwise(bool $managed, int $amount): void
+    {
+        $store = $this->store();
+        $strategy = ['enabled' => true, 'hold_days' => 0, 'value' => 'revenue', 'max_refund_pct' => 50];
+        $dest = $this->destination($store, $managed ? $strategy : null, ['refund_rate' => 0.1]);
+        $this->sale(100, 'PARTIAL', '60.00', null);
+        (new MysqlConversionRepository(new Connection(self::$db)))->record(1, [
+            'click_id' => 100, 'payout' => '-20.00', 'transaction_id' => 'PARTIAL', 'source' => 'api',
+        ], MatchMethod::CLICK_ID);
+        $now = time() + 60;
+        $queue = $this->queue($store);
+        if ($managed) {
+            $read = (new StrategyRead(new Connection(self::$db), $store, $queue))->read(1, $dest, ['preview'], null, null, 30, $now);
+            self::assertSame('40.00000', $read['preview']['goal']['amount']['USD']);
+        }
+        self::assertSame(1, $queue->sendDue(20, 5, $now)['sent']);
+        self::assertCount(1, $this->bodies);
+        self::assertSame($amount, $this->bodies[0]['events'][0]['data']['amount']);
+    }
+
+    public function testLateSuccessPreservesTheNextWorkersClaimAndReceipts(): void
+    {
+        $store = $this->store();
+        $dest = $this->destination($store, ['enabled' => true, 'hold_days' => 0]);
+        $this->sale(100, 'LATE', '60.00', null);
+        $this->duringTransport = static function () use ($dest): void {
+            self::fixture("UPDATE 202_destination_deliveries SET attempts=attempts+1,
+                summary='{\"pixel_id\":\"px_9000\"}', openai_strategy_receipts='{\"px_9000\":true}'
+                WHERE destination_id=$dest AND status='pending'");
+        };
+        self::assertSame(0, $this->queue($store)->sendDue(20, 5, time() + 60)['sent']);
+        self::assertCount(1, $this->bodies);
+        $row = self::$db->query("SELECT status, summary, openai_strategy_receipts FROM 202_destination_deliveries
+            WHERE destination_id=$dest")->fetch_assoc();
+        self::assertSame('pending', $row['status']);
+        self::assertSame(['pixel_id' => 'px_9000'], json_decode($row['summary'], true));
+        self::assertSame(['px_9000' => true], json_decode($row['openai_strategy_receipts'], true));
+    }
+
     public function testProfitPreviewAndTargetRoundAtTheirOwnFinalBoundary(): void
     {
         $store = $this->store();
@@ -1626,6 +1676,41 @@ final class OpenAiStrategyIntegrationTest extends TestCase
         }
         $controller->setStrategy($dest, ['optimize' => ['enabled' => true, 'margin_pct' => 0.01]], false);
         self::assertSame(0.01, $store->get(1, $dest)['settings']['optimize']['margin_pct']);
+    }
+
+    public function testStaleStrategyEditsAreRefusedAtPreviewAndApply(): void
+    {
+        $store = $this->store();
+        $dest = $this->destination($store, null);
+        $controller = new DestinationsController(self::$db, 1);
+        $staged = ['optimize' => ['enabled' => false, 'hold_days' => 5], 'expected_optimize' => null];
+        $dry = $controller->setStrategy($dest, $staged, true)['data'];
+        self::assertSame(5, $dry['change']['optimize']['to']['hold_days']);
+        $controller->setStrategy($dest, [
+            'optimize' => ['enabled' => true, 'others' => 'withhold', 'min_value' => '42', 'margin_pct' => 35],
+            'expected_optimize' => null,
+        ], false);
+        $current = $store->get(1, $dest)['settings']['optimize'];
+        $edit = [
+            'expected_optimize' => array_reverse($current, true),
+            'optimize' => ['hold_days' => 5] + $current,
+        ];
+        $dry = $controller->setStrategy($dest, $edit, true)['data'];
+        self::assertSame(5, $dry['change']['optimize']['to']['hold_days']);
+        $controller->setStrategy($dest, $edit, false);
+        $saved = $store->get(1, $dest)['settings']['optimize'];
+        self::assertSame(['hold_days' => 5] + $current, ['hold_days' => $saved['hold_days']] + $saved);
+        foreach ([$staged, $edit, ['expected_optimize' => false, 'optimize' => null]] as $old) {
+            foreach ([true, false] as $preview) {
+                try {
+                    $controller->setStrategy($dest, $old, $preview);
+                    self::fail('The saved strategy changed after the original read');
+                } catch (ValidationException $e) {
+                    self::assertArrayHasKey('expected_optimize', $e->getFieldErrors());
+                    self::assertSame($saved, $store->get(1, $dest)['settings']['optimize']);
+                }
+            }
+        }
     }
 
     public function testTheApiChangeKeepsTheOtherSettingsAndADryRunChangesNothing(): void

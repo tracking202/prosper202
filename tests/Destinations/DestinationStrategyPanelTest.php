@@ -72,6 +72,12 @@ final class DestinationStrategyPanelTest extends TestCase
         self::assertStringContainsString('Target cost per order_created: Each is worth 48.00 to 72.00 in profit (80% range). Set the target at 38.40 USD or lower.', p202_destination_strategy_flash($read));
 
         self::assertStringContainsString('nothing to preview yet', p202_destination_strategy_flash(['on' => true, 'preview' => ['days' => 30, 'checked' => 0, 'goal' => [], 'excluded' => []]]));
+        $read['preview'] = ['days' => 30, 'checked' => 0, 'goal' => [], 'excluded' => []];
+        $empty = p202_destination_strategy_flash($read);
+        self::assertStringContainsString('nothing to preview yet', $empty);
+        self::assertStringContainsString('Set the target at 38.40 USD or lower.', $empty);
+        $read['target'] = [['event_type' => 'order_created', 'reason' => 'Too few sales over 90 days.']];
+        self::assertStringContainsString('Too few sales over 90 days.', p202_destination_strategy_flash($read));
         self::assertSame('', p202_destination_strategy_flash(['on' => true]));
     }
 }

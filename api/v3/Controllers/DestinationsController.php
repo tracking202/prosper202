@@ -172,7 +172,8 @@ final class DestinationsController
      */
     public function setStrategy(int $id, array $payload, bool $dryRun): array
     {
-        PayloadKeys::refuseUnknown($payload, ['optimize'], 'a strategy change');
+        PayloadKeys::refuseUnknown($payload, ['optimize', 'expected_optimize'], 'a strategy change');
+        $guard = array_intersect_key($payload, ['expected_optimize' => true]);
         if (!array_key_exists('optimize', $payload)) {
             throw new ValidationException('Validation failed', ['optimize' => 'Required: the strategy as an object, or null to take it off.']);
         }
@@ -184,7 +185,7 @@ final class DestinationsController
         $was = is_array($settings['optimize'] ?? null) ? $settings['optimize'] : null;
         if ($dryRun) {
             // The write's own check, so a preview never promises what the save refuses.
-            $to = ($this->refusing(fn (): ?array => $this->store->strategyPreview($this->userId, $id, $next, time())) ?? throw self::notFound($id))['optimize'];
+            $to = ($this->refusing(fn (): ?array => $this->store->strategyPreview($this->userId, $id, $next, time(), $guard)) ?? throw self::notFound($id))['optimize'];
             $preview = null;
             if ($to !== null && ($to['enabled'] ?? false) === true) {
                 $preview = (new StrategyPreview($this->conn, $queue))->read($destination, $to, time());
@@ -200,7 +201,7 @@ final class DestinationsController
             ]];
         }
 
-        return ['data' => $this->refusing(fn (): ?array => $this->store->setStrategy($this->userId, $id, $next, time())) ?? throw self::notFound($id)];
+        return ['data' => $this->refusing(fn (): ?array => $this->store->setStrategy($this->userId, $id, $next, time(), $guard)) ?? throw self::notFound($id)];
     }
 
     /**
@@ -425,7 +426,7 @@ final class DestinationsController
         $where = ['user_id = ?', 'destination_id = ?'];
         $types = 'ii';
         $binds = [$this->userId, $id];
-        foreach (['kind' => [DestinationQueue::KIND_CONVERSION, DestinationQueue::KIND_TEST]] as $param => $allowed) {
+        foreach (['kind' => [DestinationQueue::KIND_CONVERSION, DestinationQueue::KIND_CORRECTION, DestinationQueue::KIND_TEST]] as $param => $allowed) {
             if (isset($params[$param]) && $params[$param] !== '') {
                 if (!in_array($params[$param], $allowed, true)) {
                     throw new ValidationException('Invalid filter value', [$param => 'Must be one of: ' . implode(', ', $allowed)]);

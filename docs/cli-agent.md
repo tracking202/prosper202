@@ -1007,6 +1007,8 @@ p202 destination set-strategy <id> (--on|--off|--remove) [--hold-days 0-6] [--ma
                        # settings left out keep what they are; --staged works here
 ```
 
+Strategy edits based on a saved strategy include its original settings. If they changed before the edit was applied, read the destination again and submit a new edit. This also applies when you started with no strategy. Explicit removal does not depend on a previous read.
+
 The API secret is read from a file or piped stdin (`-`), never a flag value. `--staged` is refused (except on `set-strategy`): the
 routes are not stageable. A `withheld` delivery is never retried by itself: for example a guessed click, the privacy setting (`eu`, the default, holds
 back every visitor who may be in Europe whatever consent is stated), or, with the setting `disabled`, a visitor who may be in Europe without
