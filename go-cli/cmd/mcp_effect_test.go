@@ -155,7 +155,7 @@ func TestMCPGetMoreToolsPutsReadsFirstForAReadTask(t *testing.T) {
 	}
 
 	for task, target := range map[string]string{
-		"delete customers 1 and 2":                               "",
+		"delete customers 1 and 2":                               "p202 ltv customer erase",
 		"delete customer by id":                                  "p202 ltv customer erase",
 		"please delete all customers":                            "",
 		"delete all customers please":                            "",
@@ -177,9 +177,13 @@ func TestMCPGetMoreToolsPutsReadsFirstForAReadTask(t *testing.T) {
 		"delete a company then list webhooks":                    "p202 ltv company delete",
 		"delete companies then list webhooks":                    "",
 		"delete a customer":                                      "p202 ltv customer erase",
-		"delete customers":                                       "",
+		"delete customers":                                       "p202 ltv customer erase",
 		"list customers then show their aliases then delete one": "",
 		"list customers then show their fields then delete one":  "",
+		"list customers then delete it":                          "",
+		"list customers then delete the first and second":        "",
+		"list users then delete the first and the second":        "",
+		"list customers then delete the first one":               "p202 ltv customer erase",
 		"list campaigns then delete the first 3":                 "",
 		"list customers then delete two":                         "",
 		"list campaigns then delete the first two":               "",
@@ -206,7 +210,7 @@ func TestMCPGetMoreToolsPutsReadsFirstForAReadTask(t *testing.T) {
 		"list customers and delete one":                          "p202 ltv customer erase",
 		"list products and delete one":                           "p202 ltv product delete",
 		"list campaigns then delete one":                         "p202 campaign delete",
-		"list users then delete it":                              "p202 user delete",
+		"list users then delete it":                              "",
 		"show account health and delete it":                      "",
 	} {
 		got := ask(task)

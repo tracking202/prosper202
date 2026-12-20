@@ -249,35 +249,39 @@ func TestSearchFollowUpRequiresWholeSubject(t *testing.T) {
 func TestSearchScopedFollowUp(t *testing.T) {
 	setTestHome(t, t.TempDir())
 	for task, want := range map[string]string{
-		"list customers then delete the first":       "p202 ltv customer erase",
-		"list customers then delete the second":      "p202 ltv customer erase",
-		"list customers then delete the 2nd":         "p202 ltv customer erase",
-		"list customers then delete the fiftieth":    "p202 ltv customer erase",
-		"list customers then delete the hundredth":   "p202 ltv customer erase",
-		"list staged changes then apply the first":   "p202 change apply",
-		"show users then delete one of them":         "p202 user delete",
-		"show users then delete them":                "",
-		"show all customers then delete it":          "",
-		"show customers then delete the first two":   "",
-		"show webhooks then remove one":              "p202 ltv webhooks delete",
-		"list campaigns then delete the first 3":     "",
-		"list customers then delete 2 of 3":          "",
-		"list customers then delete two":             "",
-		"list campaigns then delete the first two":   "",
-		"list campaigns then delete the last twelve": "",
-		"list campaigns then delete them all":        "",
-		"list campaigns then delete them":            "",
-		"list campaigns then delete each of them":    "",
-		"list campaigns then delete those":           "",
-		"list users then delete these":               "",
-		"list campaigns then delete it":              "p202 campaign delete",
-		"list campaigns then delete all":             "",
-		"list campaigns then delete all of them":     "",
-		"list users then delete":                     "",
-		"list products then show one":                "",
-		"list products then show one product":        "",
-		"list customers then show one":               "p202 ltv customers",
-		"list campaigns then show the first one":     "p202 campaign get",
+		"list customers then delete the first":            "p202 ltv customer erase",
+		"list customers then delete the second":           "p202 ltv customer erase",
+		"list customers then delete the 2nd":              "p202 ltv customer erase",
+		"list customers then delete the fiftieth":         "p202 ltv customer erase",
+		"list customers then delete the hundredth":        "p202 ltv customer erase",
+		"list staged changes then apply the first":        "p202 change apply",
+		"show users then delete one of them":              "p202 user delete",
+		"show users then delete them":                     "",
+		"show all customers then delete it":               "",
+		"show customers then delete the first two":        "",
+		"show webhooks then remove one":                   "p202 ltv webhooks delete",
+		"list customers then delete it":                   "",
+		"list customers then delete the first and second": "",
+		"list users then delete the first and the second": "",
+		"list customers then delete the first one":        "p202 ltv customer erase",
+		"list campaigns then delete the first 3":          "",
+		"list customers then delete 2 of 3":               "",
+		"list customers then delete two":                  "",
+		"list campaigns then delete the first two":        "",
+		"list campaigns then delete the last twelve":      "",
+		"list campaigns then delete them all":             "",
+		"list campaigns then delete them":                 "",
+		"list campaigns then delete each of them":         "",
+		"list campaigns then delete those":                "",
+		"list users then delete these":                    "",
+		"list campaigns then delete it":                   "",
+		"list campaigns then delete all":                  "",
+		"list campaigns then delete all of them":          "",
+		"list users then delete":                          "",
+		"list products then show one":                     "",
+		"list products then show one product":             "",
+		"list customers then show one":                    "p202 ltv customers",
+		"list campaigns then show the first one":          "p202 campaign get",
 	} {
 		a := searchJSON(t, task)
 		if len(a.Steps) != 2 {
@@ -386,9 +390,9 @@ func TestSearchResolvesActionTarget(t *testing.T) {
 		"list products then delete one":                  "p202 ltv product delete",
 		"list companies then merge them":                 "p202 ltv company merge",
 		"list campaigns then delete one":                 "p202 campaign delete",
-		"list campaigns then delete it":                  "p202 campaign delete",
+		"list campaigns then delete it":                  "",
 		"list users then delete one":                     "p202 user delete",
-		"list users then delete it":                      "p202 user delete",
+		"list users then delete it":                      "",
 		"show account health then delete it":             "",
 		"list customers and delete one of their reports": "",
 	} {
@@ -944,7 +948,7 @@ func TestSearchExplicitDeletionOrders(t *testing.T) {
 		"a customer alias": "p202 ltv customer alias remove",
 		"all customers":    "", "all of the customers": "", "both of the customers": "",
 		"customer by id": "p202 ltv customer erase", "customer with id 7": "p202 ltv customer erase",
-		"customers 1 and 2": "", "customer 1 and 2": "", "customers 1, 2": "", "2 companies by id": "",
+		"customers 1 and 2": "p202 ltv customer erase", "customer 1 and 2": "p202 ltv customer erase", "customers 1, 2": "p202 ltv customer erase", "2 companies by id": "",
 		"all customers please": "", "both companies kindly": "", "all customers now": "",
 		"one customer please": "p202 ltv customer erase", "all of our customers for me": "",
 		"two of our companies": "", "most of my customers": "", "the last two customers": "",
@@ -959,6 +963,13 @@ func TestSearchExplicitDeletionOrders(t *testing.T) {
 					t.Fatalf("%s: expected two steps", q)
 				}
 				results = a.Steps[i].Results
+			}
+			if i == 2 && (term == "customers" || term == "companies") {
+				if term == "customers" {
+					want = "p202 ltv customer erase"
+				} else {
+					want = "p202 ltv company delete"
+				}
 			}
 			if want != "" && (len(results) == 0 || results[0].Command != want) {
 				t.Errorf("%s: missing %s", q, want)
@@ -1049,6 +1060,34 @@ func TestSearchLimitPreservesResolvedSteps(t *testing.T) {
 				if r.Command != "p202 campaign delete" && r.Command != "p202 user list" {
 					t.Errorf("%s limit %s unexpected %s", q, limit, r.Command)
 				}
+			}
+		}
+	}
+}
+
+func TestSearchSupportedBulkDeletion(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	tree := buildCommandTree(rootCmd)
+	for task, want := range map[string]string{
+		"delete campaigns":           "p202 campaign delete",
+		"delete campaign 12":         "p202 campaign delete",
+		"delete trackers 12,13":      "p202 tracker delete",
+		"delete campaigns 12 and 13": "p202 campaign delete",
+		"delete customers 12,13":     "p202 ltv customer erase",
+		"delete customer 12 and 13":  "p202 ltv customer erase",
+		"delete user apikeys 12,13":  "",
+		"remove user roles 12,13":    "",
+	} {
+		a := runSearch(tree, []string{task}, 3)
+		if want != "" && (len(a.Results) != 1 || a.Results[0].Command != want || (task == "delete campaigns" && !a.GoodMatch)) {
+			t.Errorf("%s: wanted %s, got %+v", task, want, a.Results)
+		}
+		if want == "" && (a.GoodMatch || len(a.Results) != 0) {
+			t.Errorf("%s: single-record command cannot take several IDs", task)
+		}
+		for _, step := range a.Steps {
+			if step.GoodMatch || len(step.Results) > 0 {
+				t.Errorf("%s: turned IDs into tasks", task)
 			}
 		}
 	}

@@ -385,9 +385,10 @@ func requestParts(query string) []string {
 	var out []string
 	for _, p := range stepSeparator.Split(query, -1) {
 		p = strings.Trim(p, " \t\n.?!:")
-		// A bare ID after a comma or "and" extends the preceding
+		// A bare ID or ordinal after a comma or "and" extends the preceding
 		// selection. It cannot be a separate task.
-		if len(out) > 0 && recordID.MatchString(p) {
+		selector := strings.TrimPrefix(strings.ToLower(p), "the ")
+		if len(out) > 0 && (recordID.MatchString(selector) || ordinalWords[selector] || ordinalDigits.MatchString(selector)) {
 			out[len(out)-1] += " and " + p
 			continue
 		}
@@ -573,7 +574,7 @@ func subjectWords(clause string) []string {
 
 // For a standalone request, distinguish a known plural resource from a
 // longer task description that needs ranking ("undo an upload", etc.).
-func namedDeletion(clause string, ask searchAsk) (string, bool) {
+func namedDeletion(corpus *rankCorpus, clause string, ask searchAsk, standalone bool) (string, bool) {
 	if path := singleActionTarget("", clause, ask); path != "" {
 		return path, true
 	}
@@ -593,6 +594,23 @@ func namedDeletion(clause string, ask searchAsk) (string, bool) {
 	}
 	if n := len(words); n > 0 && (ids > 0 || stemWord(words[n-1]) != words[n-1]) {
 		words[n-1] = stemWord(words[n-1])
+		// Explicit resource names can select a bulk command only when
+		// the CLI itself advertises an ID list. Never infer a bulk target
+		// from a pronoun, an ordinal or a different resource's description.
+		// A bare plural can discover a command on its own. In a sequence,
+		// require IDs or an explicit selection before acting on a list.
+		if path := singleActionTarget("", strings.Join(words, " "), ask); path != "" && (standalone || ids > 0) {
+			for _, doc := range corpus.docs {
+				if doc.key != path || doc.cmd == nil {
+					continue
+				}
+				for _, flag := range doc.cmd.Flags {
+					if flag.Name == "ids" {
+						return path, true
+					}
+				}
+			}
+		}
 		for i := n - 1; i >= 0 && i >= n-4; i-- {
 			if singleActionTarget("", strings.Join(words[i:], " "), ask) != "" {
 				return "", true
@@ -889,24 +907,20 @@ func addSearchSteps(summed, bm25f *rankCorpus, a *searchAnswer, limit int) {
 		limit = stepResults
 	}
 	intent, group, resource := a.Intent, "", ""
-	collectionOnly := false
+	collectionOnly, previousList := false, false
 	hasNamedDeletion := false
 	for _, p := range parts {
 		ask := askOf(p, intent)
 		clause := p
 		if ask.intent == intentChange {
 			clause = actionClause(p)
-			if ask.deletion() {
-				_, known := namedDeletion(clause, ask)
-				hasNamedDeletion = hasNamedDeletion || known
-			}
 		}
 		if pointsBack(clause) {
 			ask.group = group
 		}
 		// A named collection supplies the type for an explicit selection,
 		// but not an implicit ID for "delete it".
-		if collectionOnly {
+		if collectionOnly || (ask.deletion() && previousList) {
 			selected := false
 			for _, w := range searchTokens(clause) {
 				if w == "one" || ordinalWords[w] || ordinalDigits.MatchString(w) || relativePositions[w] {
@@ -921,6 +935,15 @@ func addSearchSteps(summed, bm25f *rankCorpus, a *searchAnswer, limit int) {
 		collectionOnly = len(collection) != 0
 		var part searchAnswer
 		target, scoped := scopedFollowUp(resource, clause, ask)
+		if ask.deletion() {
+			if path, known := namedDeletion(bm25f, clause, ask, false); known {
+				target, scoped = path, true
+				hasNamedDeletion = true
+			} else if previousList && pointsBack(clause) {
+				hasNamedDeletion = true
+			}
+		}
+		previousList = ask.intent == intentRead && ask.verb == "list"
 		// "Get Links" can make a link. Treat get as a read only
 		// for a reference to an earlier result.
 		if len(a.Steps) > 0 && ask.verb == "" {
