@@ -1021,6 +1021,7 @@ try {
         $router->group('/ltv', function (Router $r) use ($crud, $queryParams, $payload) {
             $cls = \Api\V3\Controllers\LtvController::class;
             $r->get('/offer-pools', fn() => $crud($cls)->offerPools($queryParams));
+            $r->post('/offer-pools/compare', fn() => $crud($cls)->compareOfferPools($payload));
             $r->post('/offer-pools/preview', fn() => $crud($cls)->previewOfferPools($payload));
         }, [
             static function () use ($auth): void {
@@ -2525,7 +2526,7 @@ try {
             // applier instead.
             $scopeAction = 'stage';
         }
-        if ($method === 'POST' && $path === '/ltv/offer-pools/preview') {
+        if ($method === 'POST' && in_array($path, ['/ltv/offer-pools/preview', '/ltv/offer-pools/compare'], true)) {
             // A policy draft is too large for a query string. The preview writes nothing.
             $scopeAction = 'read';
         }
