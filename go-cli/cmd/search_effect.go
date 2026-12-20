@@ -384,7 +384,14 @@ var stepSeparator = regexp.MustCompile(`(?i)\s*(?:[,;]|[.?!]\s|\b(?:and then|and
 func requestParts(query string) []string {
 	var out []string
 	for _, p := range stepSeparator.Split(query, -1) {
-		if p = strings.Trim(p, " \t\n.?!:"); len(searchQueryTerms([]string{p})) > 0 {
+		p = strings.Trim(p, " \t\n.?!:")
+		// A bare ID after a comma or "and" extends the preceding
+		// selection. It cannot be a separate task.
+		if len(out) > 0 && recordID.MatchString(p) {
+			out[len(out)-1] += " and " + p
+			continue
+		}
+		if len(searchQueryTerms([]string{p})) > 0 {
 			out = append(out, p)
 		}
 	}
@@ -570,13 +577,22 @@ func namedDeletion(clause string, ask searchAsk) (string, bool) {
 	if path := singleActionTarget("", clause, ask); path != "" {
 		return path, true
 	}
-	// The exact single-member forms ("one of the customers") were
-	// handled above. Do not let a partitive, quantity or adjective
-	// hide a plural target and fall back to a different deletion.
+	// Structured quantities and ID lists do not become a single record
+	// merely because the ranker knows the resource. Leave longer task
+	// descriptions ("erase everything we hold about a customer") to ranking.
 	words := subjectWords(clause)
-	if n := len(words); n > 0 && words[n-1] != stemWord(words[n-1]) {
+	ids := 0
+	for len(words) > 0 {
+		tail := words[len(words)-1]
+		if recordID.MatchString(tail) {
+			ids++
+		} else if tail != "and" && tail != "id" && tail != "ids" && tail != "by" && tail != "with" {
+			break
+		}
+		words = words[:len(words)-1]
+	}
+	if n := len(words); n > 0 && (ids > 0 || stemWord(words[n-1]) != words[n-1]) {
 		words[n-1] = stemWord(words[n-1])
-		// Only inspect suffixes as long as a command resource.
 		for i := n - 1; i >= 0 && i >= n-4; i-- {
 			if singleActionTarget("", strings.Join(words[i:], " "), ask) != "" {
 				return "", true
@@ -607,6 +623,9 @@ func singleActionTarget(resource, clause string, ask searchAsk) string {
 		subject = append(subject, word)
 	}
 	subject = withoutRecordID(subject)
+	if n := len(subject); n >= 3 && subject[n-1] == "id" && (subject[n-2] == "by" || subject[n-2] == "with") {
+		subject = subject[:n-2]
+	}
 	if len(subject) == 0 {
 		return ""
 	}
@@ -635,6 +654,10 @@ func singleActionTarget(resource, clause string, ask searchAsk) string {
 		case "one", "it", "this", "that":
 			return referencedAction(resource, "it", ask)
 		}
+	}
+	// Undoing an upload is a batch operation with its own command.
+	if ask.deletion() && (name == "conversions of upload" || name == "conversions from upload" || name == "upload batch") {
+		return "p202 conversion undo-upload"
 	}
 	if ask.verb == "apply" || ask.verb == "discard" {
 		if name == "change" || name == "staged change" {
@@ -861,6 +884,7 @@ func addSearchSteps(summed, bm25f *rankCorpus, a *searchAnswer, limit int) {
 	if a.GoodMatch && verbs < 2 {
 		return
 	}
+	resultLimit := limit
 	if limit > stepResults {
 		limit = stepResults
 	}
@@ -962,7 +986,7 @@ func addSearchSteps(summed, bm25f *rankCorpus, a *searchAnswer, limit int) {
 		a.Steps = append(a.Steps, step)
 	}
 	if hasNamedDeletion {
-		keepSelectedActions(a)
+		keepSelectedActions(a, resultLimit)
 	}
 	a.Hint = fmt.Sprintf(stepsHint, len(a.Steps))
 	if !a.GoodMatch {
@@ -970,26 +994,25 @@ func addSearchSteps(summed, bm25f *rankCorpus, a *searchAnswer, limit int) {
 	}
 }
 
-func keepSelectedActions(a *searchAnswer) {
-	// Combined terms can join one step's verb to another step's noun.
-	// Only keep destructive suggestions selected by a step of their own.
-	allowed := map[string]bool{}
+// Never combine a deletion verb from one task with a noun from another.
+// Apply the result limit after resolving each task independently.
+func keepSelectedActions(a *searchAnswer, limit int) {
+	seen := map[string]bool{}
+	a.Results = a.Results[:0]
+	a.GoodMatch, a.named, a.lead = false, false, 0
 	for _, step := range a.Steps {
-		if step.GoodMatch && len(step.Results) > 0 {
-			allowed[step.Results[0].Command] = true
-		}
-	}
-	filtered := a.Results[:0]
-	for i, r := range a.Results {
-		if r.Effect == effectDestructive && !allowed[r.Command] {
-			if i == 0 {
-				a.GoodMatch, a.named, a.lead = false, false, 0
-			}
+		if !step.GoodMatch || len(step.Results) == 0 {
 			continue
 		}
-		filtered = append(filtered, r)
+		r := step.Results[0]
+		if !seen[r.Command] {
+			seen[r.Command] = true
+			a.Results = append(a.Results, r)
+			if len(a.Results) == limit {
+				break
+			}
+		}
 	}
-	a.Results = filtered
 }
 
 // readFirst finishes the answer to a read request: a first result that is

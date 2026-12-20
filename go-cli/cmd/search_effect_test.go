@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -942,6 +943,8 @@ func TestSearchExplicitDeletionOrders(t *testing.T) {
 		"a company": "p202 ltv company delete", "companies": "", "two companies": "",
 		"a customer alias": "p202 ltv customer alias remove",
 		"all customers":    "", "all of the customers": "", "both of the customers": "",
+		"customer by id": "p202 ltv customer erase", "customer with id 7": "p202 ltv customer erase",
+		"customers 1 and 2": "", "customer 1 and 2": "", "customers 1, 2": "", "2 companies by id": "",
 		"all customers please": "", "both companies kindly": "", "all customers now": "",
 		"one customer please": "p202 ltv customer erase", "all of our customers for me": "",
 		"two of our companies": "", "most of my customers": "", "the last two customers": "",
@@ -1023,6 +1026,28 @@ func TestSearchInitialNamedLookup(t *testing.T) {
 				step := a.Steps[len(a.Steps)-2+i]
 				if !step.GoodMatch || len(step.Results) != 1 || step.Results[0].Command != cmd || !found[cmd] {
 					t.Errorf("%s: missing %s (MCP %t)", q, cmd, found[cmd])
+				}
+			}
+		}
+	}
+}
+
+func TestSearchLimitPreservesResolvedSteps(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	for _, limit := range []string{"1", "2", "5"} {
+		for _, q := range []string{"delete campaign 7 then list users", "delete the first campaign then show users", "list users then delete campaign 7"} {
+			out, errText, code := runAsMain("search", q, "--json", "--limit", limit)
+			var a searchAnswer
+			if code != 0 || json.Unmarshal([]byte(out), &a) != nil || len(a.Steps) != 2 || len(a.Results) == 0 {
+				t.Errorf("%s limit %s exit %d, stderr %s", q, limit, code, errText)
+				continue
+			}
+			if !a.Steps[0].GoodMatch || !a.Steps[1].GoodMatch || (limit == "1" && len(a.Results) != 1) {
+				t.Errorf("%s limit %s lost steps or ignored limit", q, limit)
+			}
+			for _, r := range a.Results {
+				if r.Command != "p202 campaign delete" && r.Command != "p202 user list" {
+					t.Errorf("%s limit %s unexpected %s", q, limit, r.Command)
 				}
 			}
 		}

@@ -155,6 +155,8 @@ func TestMCPGetMoreToolsPutsReadsFirstForAReadTask(t *testing.T) {
 	}
 
 	for task, target := range map[string]string{
+		"delete customers 1 and 2":                               "",
+		"delete customer by id":                                  "p202 ltv customer erase",
 		"please delete all customers":                            "",
 		"delete all customers please":                            "",
 		"delete one customer please":                             "p202 ltv customer erase",

@@ -365,7 +365,7 @@ func searchRequest(summed, bm25f *rankCorpus, query string, limit int, ask searc
 	}
 	// Resolve a literal target before returning alternatives. Still use
 	// the rankers' real scores and unknown words for the quiet-output gate.
-	if ask.single && ask.deletion() {
+	if ask.deletion() && (ask.single || len(requestParts(query)) == 1) {
 		if path, known := namedDeletion(query, ask); known {
 			if len(answer.Results) > 0 && answer.Results[0].Command == path {
 				answer.Results = answer.Results[:1]
