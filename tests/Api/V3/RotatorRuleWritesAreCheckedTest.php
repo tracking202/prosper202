@@ -224,7 +224,7 @@ final class RotatorRuleWritesAreCheckedTest extends TestCase
             $body("$check\n\$rule = \$payload;\n$write"),
             'createRule changes $rule after planRule() returned it',
         ];
-        foreach (['[$rule]', '["rule" => $rule]', '$key => [[$rule]]', 'list([$rule])'] as $target) {
+        foreach (['[$rule]', '["rule" => $rule]', '$key => [[$rule]]', 'list(list($rule))'] as $target) {
             yield 'foreach assignment ' . $target => [
                 $body($check . ' foreach ($payload as ' . $target . ') { $this->insert($rule); }'),
                 'createRule changes $rule after planRule() returned it',
@@ -238,7 +238,7 @@ final class RotatorRuleWritesAreCheckedTest extends TestCase
             $body($check . ' foreach ([["rule" => $rule]] as $other) { $this->insert($rule); }'),
             '',
         ];
-        foreach (['[[$rule]]', 'list([$rule])', '[["value" => [$rule]]]'] as $target) {
+        foreach (['[[$rule]]', 'list(list($rule))', '[["value" => [$rule]]]'] as $target) {
             yield 'nested assignment ' . $target => [
                 $body($check . ' ' . $target . ' = $payload; $this->insert($rule);'),
                 'createRule changes $rule after planRule() returned it',
@@ -257,6 +257,17 @@ final class RotatorRuleWritesAreCheckedTest extends TestCase
             $body("$check\n$write\n" . '$this->bind($stmt, "s", $payload["rule_name"]);'),
             'createRule writes a rule from $payload["rule_name"], not from the plan planRule() returned',
         ];
+        foreach (['$name = $rule["rule_name"];', '$name = $rule;', '$length = strlen($rule["rule_name"]);',
+            '$length = \strlen($rule["rule_name"]);'] as $read) {
+            yield 'read plan ' . $read => [$body($check . ' ' . $read . ' ' . $write), ''];
+        }
+        foreach (['$rule["rule_name"] = $payload["name"];', 'sort($rule["names"]);',
+            '$other->strlen($rule["rule_name"]);', '$name = &$rule["rule_name"];'] as $change) {
+            yield 'possible write ' . $change => [
+                $body($check . ' ' . $change . ' ' . $write),
+                'createRule changes $rule after planRule() returned it',
+            ];
+        }
         yield 'a function handed the plan' => [
             $body("$check\nsort(\$rule);\n$write"),
             'createRule changes $rule after planRule() returned it',
@@ -968,7 +979,9 @@ final class RotatorRuleWritesAreCheckedTest extends TestCase
 
             return 'other';
         }
-        if (is_array($before) && $before[0] === T_RETURN && $after === ';') {
+        // A direct value copy cannot modify the plan. A reference has
+        // an ampersand immediately before the variable and stays unknown.
+        if ($after === ';' && ($before === '=' || (is_array($before) && $before[0] === T_RETURN))) {
             return 'read';
         }
         $interpolated = [T_ENCAPSED_AND_WHITESPACE, T_CURLY_OPEN, T_DOLLAR_OPEN_CURLY_BRACES];
@@ -998,6 +1011,15 @@ final class RotatorRuleWritesAreCheckedTest extends TestCase
             // a function's may (sort(), array_push()), and foreach, catch, list or use are not calls.
             $operator = $tokens[$k - 2] ?? null;
             $receiver = $tokens[$k - 3] ?? null;
+            // A plain strlen() reads its argument. Do not extend this
+            // exception to user methods or functions with a different name.
+            if (is_array($prior) && in_array($prior[0], [T_STRING, T_NAME_FULLY_QUALIFIED], true)
+                && in_array(strtolower($prior[1]), ['strlen', '\strlen'], true)
+                && !(is_array($operator) && in_array($operator[0], [
+                    T_OBJECT_OPERATOR, T_NULLSAFE_OBJECT_OPERATOR, T_DOUBLE_COLON, T_NEW,
+                ], true))) {
+                return 'read';
+            }
             $own = is_array($prior) && $prior[0] === T_STRING
                 && is_array($operator) && in_array($operator[0], [T_OBJECT_OPERATOR, T_DOUBLE_COLON], true)
                 && is_array($receiver) && in_array(strtolower($receiver[1]), ['$this', 'self', 'static'], true);
