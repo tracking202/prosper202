@@ -2050,6 +2050,9 @@ class UPGRADE
                 $laddered = \Prosper202\PaymentNotification\Shopify\SettlementSchema::repair(
                     DB::getInstance()->getConnection()
                 );
+                if ($laddered) {
+                    $laddered = \Prosper202\Notifications\NotificationSchema::repair(DB::getInstance()->getConnection());
+                }
                 if ($laddered && _upgrade_postback_coverage_needs_repair()) {
                     $laddered = _upgrade_schedule_postback_token();
                 }
@@ -6016,6 +6019,8 @@ class UPGRADE
                 && $reversal_cap_ok && $reversal_requested_ok && $hide_login_ok && $switch_ok;
             $step_ok = _upgrade_measurement_tables([
                 \Prosper202\Database\Tables\ConversionTables::googleAdsGeoReceipts(),
+                \Prosper202\Database\Tables\ConversionTables::notificationPending(),
+                \Prosper202\Database\Tables\ConversionTables::notificationAckCounters(),
                 \Prosper202\Database\Tables\ConversionTables::shopifyPendingRefunds(),
                 \Prosper202\Database\Tables\ConversionTables::shopifyRefundTransactions(),
                 \Prosper202\Database\Tables\ConversionTables::conversionUploads(),
