@@ -567,6 +567,22 @@ final class ReportFilter
     }
 
     /**
+     * Count choice clauses that cover both sides of a binary partition.
+     * Keep the actual query identical to the Visitors list for previews.
+     *
+     * @param array<string, mixed> $params
+     */
+    public static function unrestrictedChoiceCount(array $params): int
+    {
+        $methods = self::choices($params, 'method_of_promotion', self::METHODS_OF_PROMOTION);
+        $shows = self::choices($params, 'show', self::SHOW);
+
+        // "all" by itself produces no clause, so it needs no adjustment.
+        return (int) (array_diff(['directlink', 'landingpage'], $methods) === [])
+            + (int) (array_diff(['real', 'filtered'], $shows) === []);
+    }
+
+    /**
      * A choice filter's choices, in the order given, each once; [] when
      * absent or ''. A choice that means "every click" (show's `all`) stands
      * alone, since beside another it would only read as narrowing.

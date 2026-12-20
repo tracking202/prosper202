@@ -1728,6 +1728,34 @@ final class ClickDeletionIntegrationTest extends TestCase
         self::assertNotSame([], self::rowsOf(104), 'the later matching click was never confirmed');
     }
 
+    public function testDeletionPreviewRequiresAnEffectiveChoice(): void
+    {
+        self::click(100, 7);
+        self::click(101, 8);
+        self::fixture('UPDATE 202_clicks SET click_filtered = 1, landing_page_id = 2 WHERE click_id = 101');
+        $api = new ClicksController(self::$db, 1);
+        $window = ['time_from' => self::T - 100, 'time_to' => self::T + 1000];
+        $preview = static fn(array $filter): array =>
+            array_column($api->delete(['filter' => $window + $filter], true)['data']['clicks'], 'click_id');
+        foreach ([
+            ['method_of_promotion' => 'directlink,landingpage'],
+            ['show' => 'filtered,real'],
+            ['show' => 'leads,real,filtered', 'method_of_promotion' => 'landingpage,directlink'],
+        ] as $choices) {
+            try {
+                $preview($choices);
+                self::fail('Selecting every category must still require a filter.');
+            } catch (ValidationException $e) {
+                self::assertStringContainsString('at least one filter', $e->getFieldErrors()['filter']);
+            }
+            self::assertSame([100], $preview($choices + ['aff_campaign_id' => 7]));
+        }
+        self::assertSame([100], $preview(['method_of_promotion' => 'directlink']));
+        self::assertSame([101], $preview(['method_of_promotion' => 'landingpage']));
+        self::assertSame([100], $preview(['show' => 'real']));
+        self::assertSame([101], $preview(['show' => 'filtered']));
+    }
+
     public function testTheEndpointPreviewsThenDeletesAFilterOnlyWhileItStillSelectsTheSameClicks(): void
     {
         self::click(100, 7, 1, self::T, 1);

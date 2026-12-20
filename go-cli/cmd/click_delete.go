@@ -396,7 +396,7 @@ func clickDeleteRemainingIDs(err *api.APIError, originalIDs []string) []string {
 func newClickDeleteCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "delete [click-id]",
-		Short: "Delete test clicks with their conversions and goal outcomes",
+		Short: "Preview and delete test clicks with their visits and goal outcomes",
 		Long: "Deletes clicks of the account, each with every visit, its conversions and its goal\n" +
 			"outcomes, so reports stop counting them: test clicks, for instance. Name the clicks by\n" +
 			"id (one, or --ids for several), or select them with a window (--period, or --time-from and --time-to) and at least\n" +

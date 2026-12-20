@@ -303,7 +303,9 @@ class ClicksController
                 . (array_key_exists('filter_reason', $params) ? self::REASON_JOIN : '')
                 . ($joinPublisher ? ' LEFT JOIN 202_clicks_publisher credit ON credit.click_id = c.click_id' : ''),
             'window' => count($windowWhere),
-            'narrowing' => $forDeletion ? count($where) - 1 - count($windowWhere) : 0,
+            'narrowing' => $forDeletion
+                ? count($where) - 1 - count($windowWhere) - ReportFilter::unrestrictedChoiceCount($params)
+                : 0,
         ];
     }
 
@@ -796,7 +798,7 @@ class ClicksController
                 'filter' => 'needs a window with both bounds: time_from and time_to, or period (such as "today"), so a delete never selects every click',
             ]);
         }
-        if ($selection['narrowing'] === 0) {
+        if ($selection['narrowing'] <= 0) {
             throw new ValidationException('Invalid filter', [
                 'filter' => 'needs at least one filter besides the window, such as aff_campaign_id or ip, so a delete never selects every click in it',
             ]);

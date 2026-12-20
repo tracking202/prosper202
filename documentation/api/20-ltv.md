@@ -1078,10 +1078,17 @@ Both Setup and campaign-data permission are required. Read and preview use `ltv:
 | Method | Path | Effect |
 | --- | --- | --- |
 | GET | `/ltv/offer-pools` | Read `data.revision`, `data.policy` and the catalog of campaigns, categories, products and plans |
+| POST | `/ltv/offer-pools/compare` | Compare saved and optional draft `policy` across a page. With `limit` 1–20 (default 10), pass the same draft, `revision` and last `next_after` as `after` until null. Sum the page distributions. A 409 requires a fresh comparison. No impression is logged. |
 | POST | `/ltv/offer-pools/preview` | Validate a full `policy` or omit it to use saved settings. Add `customer_id` to simulate and optionally `pool` to select a source |
 | PUT | `/ltv/offer-pools` | Publish a complete `policy` and the `revision` read earlier. A stale revision returns 409. Reload and reconcile the changes |
 | GET | `/ltv/customers/42/next-offer?pool=studio` | Read one eligible offer or `data: null` |
 | POST | `/ltv/customers/42/next-offer/impression` | Send the same `pool` and delivered `campaign_id` once. An ineligible offer returns 422 |
+
+The comparison counts a customer as `changed` when the campaign ID or source pool ID differs, including a pool change when neither side offers a campaign. `evidence.visited_campaigns` counts visits to distinct campaigns during the 90-day pool lookback. When the legacy recommender supplies a choice, `evidence.legacy_selection` gives its basis, any applicable lookback and the last engagement time when available.
+
+The cohort API returns 422 if the catalog exceeds 60,000 live campaigns or 16 MiB of combined campaign names and URLs. Draft validation also has a limit of 60,000 categories and 60,000 products. The customer and pool preview can inspect an individual decision.
+
+A customer whose history exceeds 12,000 evidence rows or 2 MiB of evidence text, counted across all of that customer's history reads, returns 422 with the customer's ID. Use a smaller page to inspect earlier customers, or pass that ID as `after` with the same revision to continue without evaluating that customer.
 
 For example, edit the IDs using the account catalog and submit this draft to the preview endpoint.
 
