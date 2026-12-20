@@ -1,0 +1,912 @@
+package cmd
+
+import (
+	"fmt"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// A reporting request ("profit by country this month", "clicks per day in
+// october", "which landing page converts best") has a structure the word
+// rankers cannot read: "profit" and "country" are words of many commands,
+// and the request is for the one that groups rows by country. reportIntent
+// reads that structure: a grouping named after a cue ("by X", "per X",
+// "for each X", "which X ... best", "top X") or a time bucket ("per day",
+// "daily"), and around it only words of a report: a measure, a window,
+// words asking to see numbers. Every grouping, bucket, window and measure is
+// read from the commands' own flags and the values they accept. When any
+// word is left over the request is not read as a report, and search answers
+// as it did without this step.
+
+// searchClock is today, for a month named without its year.
+var searchClock = time.Now
+
+// Flags read by what their names say. A grouping flag says it groups rows;
+// a report command has a reporting window and a grouping or bucket flag.
+var (
+	reportGroupingFlags = map[string]bool{"breakdown": true, "group-by": true, "by": true}
+	reportMeasureFlags  = map[string]bool{"metric": true, "sort": true}
+)
+
+// The words below are English, not anything a flag spells: words that rank
+// rows, words asking to see numbers rather than change anything, and the
+// time words around a window.
+var (
+	reportSuperlatives = stemmedSet("most", "best", "worst", "top", "highest", "lowest", "least", "fewest", "biggest", "largest", "smallest", "bottom")
+	// reportLowWords ask for the bottom of a ranking.
+	reportLowWords = stemmedSet("lowest", "least", "fewest", "smallest", "bottom")
+	reportCueWords = stemmedSet("show", "see", "view", "get", "list", "give", "display", "report", "stats", "statistics",
+		"performance", "perform", "performing", "breakdown", "numbers", "metrics", "results", "total", "totals", "data",
+		"compare", "much", "many", "rank", "sort", "count")
+	// reportGroupCues introduce a grouping; "grouped" and "broken down"
+	// stand before "by".
+	reportGroupCues  = stemmedSet("by", "per", "each", "every")
+	reportByWords    = stemmedSet("grouped", "broken", "down")
+	reportWhichWords = stemmedSet("which", "what")
+	// reportLastWords mean "the one before now" in a window.
+	reportLastWords = stemmedSet("last", "past", "previous")
+	reportThisWords = stemmedSet("this", "current")
+	reportTimeUnits = stemmedSet("hour", "day", "week", "month", "quarter", "year")
+	reportMonthPrep = stemmedSet("in", "during", "for", "of")
+	reportMonths    = map[string]time.Month{
+		"january": 1, "jan": 1, "february": 2, "feb": 2, "march": 3, "mar": 3, "april": 4, "apr": 4, "may": 5,
+		"june": 6, "jun": 6, "july": 7, "jul": 7, "august": 8, "aug": 8, "september": 9, "sep": 9, "sept": 9,
+		"october": 10, "oct": 10, "november": 11, "nov": 11, "december": 12, "dec": 12,
+	}
+	// reportMeasureWords are measures the flags spell another way: a sale
+	// is a conversion, and to convert best is the highest conversion rate.
+	reportMeasureWords = map[string]string{"conversion rate": "conv rate", "convert": "conv rate", "converting": "conv rate", "sale": "conversion"}
+)
+
+func stemmedSet(words ...string) map[string]bool {
+	out := map[string]bool{}
+	for _, w := range words {
+		out[stemWord(w)] = true
+	}
+	return out
+}
+
+func tokenJoin(s string) string { return strings.Join(searchTokens(s), " ") }
+
+// reportCommand is a report command as the intent step reads it.
+type reportCommand struct {
+	info      *commandInfo
+	groupings []*flagInfo
+	interval  *flagInfo
+	flags     map[string]*flagInfo
+	naming    [][]string
+	leafJoin  string
+	bigrams   map[[2]string]bool
+	// groupTasks counts its tasks that set a grouping or bucket flag: the
+	// command whose own pages group rows (Analyze › Countries is report
+	// breakdown --breakdown country). pageTasks counts its UI pages.
+	groupTasks, pageTasks int
+}
+
+func reportCommandsOf(tree commandTree) []*reportCommand {
+	var out []*reportCommand
+	for i := range tree.Commands {
+		c := &tree.Commands[i]
+		if !searchable(c) {
+			continue
+		}
+		rc := &reportCommand{info: c, flags: map[string]*flagInfo{}}
+		for j := range c.Flags {
+			f := &c.Flags[j]
+			rc.flags[f.Name] = f
+			switch {
+			case len(f.AllowedValues) == 0:
+			case reportGroupingFlags[f.Name]:
+				rc.groupings = append(rc.groupings, f)
+			case f.Name == "interval":
+				rc.interval = f
+			}
+		}
+		if p := rc.flags["period"]; p == nil || len(p.AllowedValues) == 0 || (len(rc.groupings) == 0 && rc.interval == nil) {
+			continue
+		}
+		words := strings.Fields(c.Path)[1:]
+		leaf := words[len(words)-1]
+		rc.naming = append(rc.naming, searchTokens(leaf))
+		for _, a := range c.Aliases {
+			rc.naming = append(rc.naming, searchTokens(a))
+		}
+		for _, w := range words[:len(words)-1] {
+			rc.naming = append(rc.naming, searchTokens(w))
+		}
+		rc.leafJoin = stemWord(strings.ReplaceAll(leaf, "-", ""))
+		text := []string{c.Short, c.Long}
+		for _, f := range c.Flags {
+			text = append(text, f.Usage)
+		}
+		rc.bigrams = map[[2]string]bool{}
+		for _, s := range text {
+			toks := searchTokens(s)
+			for k := 0; k+1 < len(toks); k++ {
+				rc.bigrams[[2]string{toks[k], toks[k+1]}] = true
+			}
+		}
+		for _, t := range c.Tasks {
+			if len(t.UIPages) > 0 {
+				rc.pageTasks++
+			}
+			for f := range taskFlags(t.Run) {
+				if rc.isGroupingFlag(f) {
+					rc.groupTasks++
+					break
+				}
+			}
+		}
+		out = append(out, rc)
+	}
+	return out
+}
+
+func (rc *reportCommand) isGroupingFlag(name string) bool {
+	if rc.interval != nil && rc.interval.Name == name {
+		return true
+	}
+	for _, g := range rc.groupings {
+		if g.Name == name {
+			return true
+		}
+	}
+	return false
+}
+
+// flagValueFor is what f takes for words: a value, or an alias as the
+// query spelled it ("--breakdown referrer"); "" when f takes neither.
+func flagValueFor(f *flagInfo, words string) string {
+	if f == nil {
+		return ""
+	}
+	for _, v := range f.AllowedValues {
+		if tokenJoin(v) == words {
+			return v
+		}
+	}
+	for _, a := range sortedKeys(f.ValueAliases) {
+		if tokenJoin(a) == words {
+			return a
+		}
+	}
+	return ""
+}
+
+// measureValueFor is the value f takes for a measure: one of its forms as a
+// value or alias, or as a value less its "total"/"avg" qualifier.
+func measureValueFor(f *flagInfo, forms []string) string {
+	if f == nil {
+		return ""
+	}
+	for _, form := range forms {
+		if v := flagValueFor(f, form); v != "" {
+			return v
+		}
+	}
+	for _, v := range f.AllowedValues {
+		if bare := measureBare(v); bare != "" && containsString(forms, bare) {
+			return v
+		}
+	}
+	return ""
+}
+
+func measureBare(v string) string {
+	toks := searchTokens(v)
+	if len(toks) > 1 && (toks[0] == "total" || toks[0] == "avg") {
+		return strings.Join(toks[1:], " ")
+	}
+	return ""
+}
+
+// reportVocab is what the flags of the whole tree say: the groupings, the
+// buckets, the windows and the measures.
+type reportVocab struct {
+	dims      [][]string // longest first
+	intervals map[string]bool
+	periods   []periodForm // longest first
+	measures  map[string][]string
+	measureBy [][]string // measure phrases, longest first
+	// bigrams are word pairs the report commands' text has, for a word
+	// standing with a grouping ("traffic source").
+	bigrams map[[2]string]bool
+}
+
+type periodForm struct {
+	value string
+	words []string
+}
+
+func buildReportVocab(tree commandTree, rcs []*reportCommand, known func(string) bool) reportVocab {
+	v := reportVocab{intervals: map[string]bool{}, measures: map[string][]string{}, bigrams: map[[2]string]bool{}}
+	seenDim, seenPeriod := map[string]bool{}, map[string]bool{}
+	for _, rc := range rcs {
+		for b := range rc.bigrams {
+			v.bigrams[b] = true
+		}
+		for _, g := range rc.groupings {
+			for _, s := range append(append([]string{}, g.AllowedValues...), sortedKeys(g.ValueAliases)...) {
+				if w := tokenJoin(s); w != "" && !seenDim[w] {
+					seenDim[w] = true
+					v.dims = append(v.dims, strings.Fields(w))
+				}
+			}
+		}
+		if rc.interval != nil {
+			for _, s := range rc.interval.AllowedValues {
+				v.intervals[tokenJoin(s)] = true
+			}
+		}
+		for _, p := range rc.flags["period"].AllowedValues {
+			if seenPeriod[p] {
+				continue
+			}
+			seenPeriod[p] = true
+			v.periods = append(v.periods, periodForm{p, searchTokens(p)})
+			if split := splitPeriod(p, known); len(split) > 1 {
+				v.periods = append(v.periods, periodForm{p, split})
+			}
+		}
+	}
+	addMeasure := func(phrase string, forms ...string) {
+		if phrase == "" {
+			return
+		}
+		for _, f := range forms {
+			if !containsString(v.measures[phrase], f) {
+				v.measures[phrase] = append(v.measures[phrase], f)
+			}
+		}
+	}
+	for _, c := range tree.Commands {
+		for _, f := range c.Flags {
+			if !reportMeasureFlags[f.Name] || len(f.AllowedValues) == 0 {
+				continue
+			}
+			if f.Name == "metric" {
+				for _, val := range f.AllowedValues {
+					w := tokenJoin(val)
+					addMeasure(w, w)
+					if bare := measureBare(val); bare != "" {
+						addMeasure(bare, bare)
+					}
+				}
+			}
+			// A sort flag's values include row keys (name, hour_of_day);
+			// its aliases are measures only.
+			for _, a := range sortedKeys(f.ValueAliases) {
+				w := tokenJoin(a)
+				addMeasure(w, w)
+			}
+		}
+	}
+	phrases := make([]string, 0, len(v.measures))
+	for phrase := range v.measures {
+		phrases = append(phrases, phrase)
+	}
+	sort.Strings(phrases)
+	for _, phrase := range phrases {
+		if !strings.Contains(phrase, " ") {
+			for _, s := range searchSynonyms[phrase] {
+				addMeasure(s, phrase)
+			}
+		}
+	}
+	for word, to := range reportMeasureWords {
+		if forms, ok := v.measures[to]; ok {
+			addMeasure(tokenJoin(word), forms...)
+		}
+	}
+	for phrase := range v.measures {
+		v.measureBy = append(v.measureBy, strings.Fields(phrase))
+	}
+	longestFirst := func(list [][]string) {
+		sort.Slice(list, func(i, j int) bool {
+			if len(list[i]) != len(list[j]) {
+				return len(list[i]) > len(list[j])
+			}
+			return strings.Join(list[i], " ") < strings.Join(list[j], " ")
+		})
+	}
+	// A time bucket is read as a bucket, never as a grouping ("by day" is
+	// report timeseries --interval day, not a dimension named day).
+	dims := v.dims[:0]
+	for _, d := range v.dims {
+		if len(d) != 1 || !v.intervals[d[0]] {
+			dims = append(dims, d)
+		}
+	}
+	v.dims = dims
+	longestFirst(v.dims)
+	longestFirst(v.measureBy)
+	sort.SliceStable(v.periods, func(i, j int) bool { return len(v.periods[i].words) > len(v.periods[j].words) })
+	return v
+}
+
+// splitPeriod spells a window value as words: last7 is "last 7", thismonth
+// "this month" (a run of letters splits where both halves are words the
+// index or the stopwords know).
+func splitPeriod(p string, known func(string) bool) []string {
+	var out []string
+	runs := []string{}
+	cur := ""
+	for i, r := range p {
+		if i > 0 && (r >= '0' && r <= '9') != (p[i-1] >= '0' && p[i-1] <= '9') {
+			runs = append(runs, cur)
+			cur = ""
+		}
+		cur += string(r)
+	}
+	runs = append(runs, cur)
+	for _, run := range runs {
+		split := false
+		for k := 2; k+2 <= len(run) && run[0] > '9'; k++ {
+			a, b := stemWord(run[:k]), stemWord(run[k:])
+			if known(a) && known(b) {
+				out = append(out, a, b)
+				split = true
+				break
+			}
+		}
+		if !split {
+			out = append(out, stemWord(run))
+		}
+	}
+	return out
+}
+
+// dimRef is a grouping as the query wrote it, and each way to read it: a
+// value's words, maybe with a word before or after them that the command's
+// own text must have beside them ("traffic source" is a value of one
+// command and "source" said of traffic in another's).
+type dimRef struct {
+	readings []dimReading
+	text     string
+}
+
+type dimReading struct{ words, before, after string }
+
+type reportParse struct {
+	tokens   []string
+	used     []bool
+	dims     []dimRef
+	interval string
+	measure  []string
+	// The query's own words for the bucket, measure and window, for
+	// "matched".
+	intervalText, measureText string
+	period                    string
+	from, to                  string
+	timeText                  string
+	low                       bool
+	top                       int
+	cue                       bool
+}
+
+func isReportStop(t string) bool {
+	return searchStopwordSet[t] || (len(t) < 2 && !isDigits(t))
+}
+
+func isDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// parseReport reads the query's report structure, or nil when it has none.
+func parseReport(words []string, v reportVocab, now time.Time) *reportParse {
+	toks, written := searchTokensAsWritten(strings.Join(words, " "))
+	p := &reportParse{tokens: toks, used: make([]bool, len(toks))}
+	n := len(toks)
+	asWritten := func(i, j int) string { return strings.Join(written[i:j], " ") }
+	norm := func(i int) string {
+		if reportLastWords[toks[i]] {
+			return "last"
+		}
+		return toks[i]
+	}
+	matchAt := func(i int, phrase []string) bool {
+		if i < 0 || i+len(phrase) > n {
+			return false
+		}
+		for k, w := range phrase {
+			if p.used[i+k] || (k == 0 && norm(i) != w) || (k > 0 && toks[i+k] != w) {
+				return false
+			}
+		}
+		return true
+	}
+	mark := func(i, k int) {
+		for j := i; j < i+k; j++ {
+			p.used[j] = true
+		}
+	}
+
+	// The window: a period value, a month, or other time words.
+	for i := 0; i < n; i++ {
+		for _, pf := range v.periods {
+			if !matchAt(i, pf.words) {
+				continue
+			}
+			if p.period != "" && p.period != pf.value {
+				return nil // two windows: a comparison, not one report
+			}
+			k := len(pf.words)
+			if isDigits(pf.words[k-1]) && i+k < n && reportTimeUnits[toks[i+k]] {
+				k++
+			}
+			p.period, p.timeText = pf.value, asWritten(i, i+k)
+			mark(i, k)
+			break
+		}
+	}
+	for i := 0; i < n; i++ {
+		if p.used[i] {
+			continue
+		}
+		if m, ok := reportMonths[toks[i]]; ok && i > 0 && reportMonthPrep[toks[i-1]] {
+			if p.from != "" || p.period != "" {
+				return nil
+			}
+			year := now.Year()
+			if m > now.Month() {
+				year--
+			}
+			k := 1
+			if i+1 < n && len(toks[i+1]) == 4 && isDigits(toks[i+1]) {
+				year, _ = strconv.Atoi(toks[i+1])
+				k = 2
+			}
+			first := time.Date(year, m, 1, 0, 0, 0, 0, time.UTC)
+			p.from, p.to = first.Format("2006-01-02"), first.AddDate(0, 1, -1).Format("2006-01-02")
+			p.timeText = asWritten(i, i+k)
+			mark(i-1, k+1)
+			continue
+		}
+		if reportLastWords[toks[i]] || reportThisWords[toks[i]] {
+			j := i + 1
+			if j < n && isDigits(toks[j]) {
+				j++
+			}
+			if j < n && reportTimeUnits[toks[j]] {
+				mark(i, j-i+1)
+			}
+		}
+	}
+
+	// dimAt matches a grouping's words at i, with a word before or after
+	// them only where a report command's text has the two together.
+	dimAt := func(i int) (dimRef, int) {
+		best, end := dimRef{}, -1
+		for _, lead := range []int{0, 1} {
+			at := i + lead
+			if lead == 1 && (i >= n || p.used[i] || isReportStop(toks[i])) {
+				continue
+			}
+			for _, d := range v.dims {
+				if !matchAt(at, d) || (lead == 1 && !v.bigrams[[2]string{toks[i], d[0]}]) {
+					continue
+				}
+				r := dimReading{words: strings.Join(d, " ")}
+				if lead == 1 {
+					r.before = toks[i]
+				}
+				e := at + len(d)
+				if e < n && !p.used[e] && !isReportStop(toks[e]) && v.bigrams[[2]string{d[len(d)-1], toks[e]}] {
+					r.after = toks[e]
+					e++
+				}
+				switch {
+				case e > end:
+					best, end = dimRef{readings: []dimReading{r}}, e
+				case e == end:
+					best.readings = append(best.readings, r)
+				}
+			}
+		}
+		if end > 0 {
+			best.text = asWritten(i, end)
+		}
+		return best, end
+	}
+	addDim := func(ref dimRef, start, end int) {
+		mark(start, end-start)
+		p.dims = append(p.dims, ref)
+	}
+	nextWord := func(i int) int {
+		for i < n && !p.used[i] && isReportStop(toks[i]) {
+			i++
+		}
+		return i
+	}
+
+	// "by X", "per X", "for each X", "grouped by X", "by X and Y"; "per
+	// day", "by week" (a bucket, unless it is "day of the week").
+	for i := 0; i < n; i++ {
+		if p.used[i] || !reportGroupCues[toks[i]] {
+			continue
+		}
+		j := nextWord(i + 1)
+		if j >= n {
+			continue
+		}
+		if v.intervals[toks[j]] && !p.used[j] && (j+1 >= n || toks[j+1] != "of") {
+			p.interval, p.intervalText = toks[j], written[j]
+			mark(i, 1)
+			mark(j, 1)
+			continue
+		}
+		ref, end := dimAt(j)
+		if end < 0 {
+			continue
+		}
+		mark(i, 1)
+		for k := i - 1; k >= 0 && reportByWords[toks[k]]; k-- {
+			p.used[k] = true
+		}
+		addDim(ref, j, end)
+		for end+1 < n && toks[end] == "and" {
+			ref2, end2 := dimAt(end + 1)
+			if end2 < 0 {
+				break
+			}
+			mark(end, 1)
+			addDim(ref2, end+1, end2)
+			end = end2
+		}
+	}
+
+	// Measures, longest phrase first.
+	measureAt := make([]bool, n)
+	for i := 0; i < n; i++ {
+		for _, m := range v.measureBy {
+			if !matchAt(i, m) {
+				continue
+			}
+			measureAt[i] = true
+			forms := v.measures[strings.Join(m, " ")]
+			switch {
+			case p.measureText == "":
+				p.measure, p.measureText = forms, asWritten(i, i+len(m))
+			case !containsString(p.measure, forms[0]):
+				p.measure = nil // two measures ("cost per conversion"): no one to sort by
+			}
+			mark(i, len(m))
+			p.cue = true
+			break
+		}
+	}
+
+	// Words that rank rows or ask to see numbers.
+	var sups []int
+	for i := 0; i < n; i++ {
+		switch {
+		case p.used[i]:
+		case reportSuperlatives[toks[i]]:
+			sups = append(sups, i)
+			p.used[i] = true
+			p.low = p.low || reportLowWords[toks[i]]
+			if i+1 < n && isDigits(toks[i+1]) && p.top == 0 {
+				p.top, _ = strconv.Atoi(toks[i+1])
+				p.used[i+1] = true
+			}
+		case reportCueWords[toks[i]]:
+			p.used[i] = true
+			p.cue = true
+		}
+	}
+
+	// "campaigns by profit": the grouping stands before "by" and a measure.
+	for i := 0; i < n; i++ {
+		if p.used[i] || toks[i] != "by" {
+			continue
+		}
+		if j := nextWord(i + 1); j >= n || !measureAt[j] {
+			continue
+		}
+		k := i - 1
+		for k >= 0 && !p.used[k] && isReportStop(toks[k]) {
+			k--
+		}
+		for _, d := range v.dims {
+			if start := k - len(d) + 1; matchAt(start, d) {
+				mark(i, 1)
+				addDim(dimRef{readings: []dimReading{{words: strings.Join(d, " ")}}, text: asWritten(start, k+1)}, start, k+1)
+				break
+			}
+		}
+	}
+
+	// "which X ... best" and "top 10 X", "best performing X".
+	shape := false
+	for i := 0; i < n; i++ {
+		if p.used[i] || !reportWhichWords[toks[i]] {
+			continue
+		}
+		j := nextWord(i + 1)
+		later := false
+		for _, s := range sups {
+			later = later || s > j
+		}
+		if !later {
+			continue
+		}
+		if ref, end := dimAt(j); end > 0 {
+			p.used[i] = true
+			addDim(ref, j, end)
+			shape = true
+		}
+	}
+	for _, s := range sups {
+		j := s + 1
+		for j < n && ((!p.used[j] && isReportStop(toks[j])) || (j == s+1 && p.top > 0) || reportCueWords[toks[j]]) {
+			j++
+		}
+		if ref, end := dimAt(j); end > 0 {
+			addDim(ref, j, end)
+			shape = true
+		}
+	}
+
+	// Bucket adverbs: hourly, daily, weekly, monthly.
+	for i := 0; i < n; i++ {
+		if p.used[i] {
+			continue
+		}
+		for iv := range v.intervals {
+			if toks[i] == iv+"ly" || (iv == "day" && toks[i] == "daily") {
+				p.interval, p.intervalText = iv, written[i]
+				p.used[i] = true
+			}
+		}
+	}
+	if len(p.dims) == 0 && p.interval == "" {
+		return nil
+	}
+	p.cue = p.cue || shape || p.period != "" || p.from != ""
+	return p
+}
+
+// residual are the query's words the parse did not account for.
+func (p *reportParse) residual() []int {
+	var out []int
+	for i, t := range p.tokens {
+		if !p.used[i] && !isReportStop(t) {
+			out = append(out, i)
+		}
+	}
+	return out
+}
+
+// reportChoice is the command a recognised report request goes to.
+type reportChoice struct {
+	rc      *reportCommand
+	try     string
+	reasons []string
+}
+
+// accepts reports whether rc answers p: it takes p's grouping and bucket,
+// and every word the parse left over names rc. named are the query's words
+// that name it.
+func (rc *reportCommand) accepts(p *reportParse) (named map[int]bool, ok bool) {
+	if p.interval != "" && flagValueFor(rc.interval, p.interval) == "" {
+		return nil, false
+	}
+	if len(p.dims) > 0 && len(rc.groupingFor(p)) == 0 {
+		return nil, false
+	}
+	named = map[int]bool{}
+	for _, seq := range rc.naming {
+		for i := 0; i+len(seq) <= len(p.tokens); i++ {
+			if strings.Join(p.tokens[i:i+len(seq)], " ") == strings.Join(seq, " ") {
+				for k := i; k < i+len(seq); k++ {
+					named[k] = true
+				}
+			}
+		}
+	}
+	for i := 0; i+1 < len(p.tokens); i++ {
+		if p.tokens[i]+p.tokens[i+1] == rc.leafJoin {
+			named[i], named[i+1] = true, true
+		}
+	}
+	for _, i := range p.residual() {
+		if !named[i] {
+			return nil, false
+		}
+	}
+	return named, true
+}
+
+// groupingFor is the flag and values that group rc's rows as p asks, or nil.
+func (rc *reportCommand) groupingFor(p *reportParse) []string {
+	for _, g := range rc.groupings {
+		if len(p.dims) > 1 && !g.ValueList {
+			continue
+		}
+		var vals []string
+		for _, d := range p.dims {
+			val := rc.valueFor(g, d)
+			if val == "" {
+				vals = nil
+				break
+			}
+			if !containsString(vals, val) {
+				vals = append(vals, val)
+			}
+		}
+		if vals != nil {
+			return append([]string{g.Name}, vals...)
+		}
+	}
+	return nil
+}
+
+// valueFor is g's value for the first reading of d rc's text bears out.
+func (rc *reportCommand) valueFor(g *flagInfo, d dimRef) string {
+	for _, r := range d.readings {
+		if (r.before != "" && !rc.bigrams[[2]string{r.before, firstWord(r.words)}]) ||
+			(r.after != "" && !rc.bigrams[[2]string{lastWord(r.words), r.after}]) {
+			continue
+		}
+		if val := flagValueFor(g, r.words); val != "" {
+			return val
+		}
+	}
+	return ""
+}
+
+func firstWord(s string) string { return strings.Fields(s)[0] }
+func lastWord(s string) string {
+	f := strings.Fields(s)
+	return f[len(f)-1]
+}
+
+// reportIntent is the command for a reporting request and its command line,
+// or nil when the query is not one. fusedOrder breaks a tie between
+// commands equally fit.
+func reportIntent(tree commandTree, words []string, fusedOrder map[string]int, known func(string) bool) *reportChoice {
+	rcs := reportCommandsOf(tree)
+	if len(rcs) == 0 {
+		return nil
+	}
+	v := buildReportVocab(tree, rcs, known)
+	p := parseReport(words, v, searchClock())
+	if p == nil {
+		return nil
+	}
+	type cand struct {
+		rc    *reportCommand
+		named bool
+	}
+	var cands []cand
+	for _, rc := range rcs {
+		named, ok := rc.accepts(p)
+		if !ok || (!p.cue && len(named) == 0) {
+			continue
+		}
+		cands = append(cands, cand{rc, len(named) > 0})
+	}
+	if len(cands) == 0 {
+		return nil
+	}
+	order := func(path string) int {
+		if i, ok := fusedOrder[path]; ok {
+			return i
+		}
+		return len(fusedOrder) + 1
+	}
+	sort.SliceStable(cands, func(i, j int) bool {
+		a, b := cands[i], cands[j]
+		switch {
+		case a.named != b.named:
+			return a.named
+		case a.rc.groupTasks != b.rc.groupTasks:
+			return a.rc.groupTasks > b.rc.groupTasks
+		case a.rc.pageTasks != b.rc.pageTasks:
+			return a.rc.pageTasks > b.rc.pageTasks
+		case order(a.rc.info.Path) != order(b.rc.info.Path):
+			return order(a.rc.info.Path) < order(b.rc.info.Path)
+		}
+		return a.rc.info.Path < b.rc.info.Path
+	})
+	best := cands[0]
+	ch := &reportChoice{rc: best.rc}
+	ch.try, ch.reasons = best.rc.commandLine(p)
+	return ch
+}
+
+// commandLine is the command line that answers p, and why each flag is set.
+func (rc *reportCommand) commandLine(p *reportParse) (string, []string) {
+	line := []string{rc.info.Path}
+	var why []string
+	set := func(flag, value, reason string) {
+		line = append(line, "--"+flag, value)
+		why = append(why, fmt.Sprintf("%s (--%s %s)", reason, flag, value))
+	}
+	if g := rc.groupingFor(p); g != nil {
+		// A command whose tasks group by one of two equal flags shows that
+		// one (report breakdown's --breakdown over its alias --group-by).
+		flag := g[0]
+		for _, t := range rc.info.Tasks {
+			for f := range taskFlags(t.Run) {
+				if f != flag && rc.flags[f] != nil && reportGroupingFlags[f] && strings.Join(rc.flags[f].AllowedValues, ",") == strings.Join(rc.flags[flag].AllowedValues, ",") {
+					flag = f
+				}
+			}
+		}
+		var texts []string
+		for _, d := range p.dims {
+			texts = append(texts, fmt.Sprintf("%q", d.text))
+		}
+		set(flag, strings.Join(g[1:], ","), "grouped by "+strings.Join(texts, " and "))
+	}
+	if p.interval != "" {
+		set(rc.interval.Name, flagValueFor(rc.interval, p.interval), fmt.Sprintf("per %q", p.intervalText))
+	}
+	if p.measure != nil {
+		if s := measureValueFor(rc.flags["sort"], p.measure); s != "" {
+			set("sort", s, fmt.Sprintf("measure %q", p.measureText))
+			if p.low && rc.flags["sort-dir"] != nil {
+				if dir := flagValueFor(rc.flags["sort-dir"], "asc"); dir != "" {
+					set("sort-dir", dir, "lowest first")
+				}
+			}
+		} else if m := measureValueFor(rc.flags["metric"], p.measure); m != "" {
+			set("metric", m, fmt.Sprintf("measure %q", p.measureText))
+		} else {
+			why = append(why, fmt.Sprintf("measure %q", p.measureText))
+		}
+	}
+	if p.top > 0 && rc.flags["limit"] != nil {
+		set("limit", strconv.Itoa(p.top), fmt.Sprintf("%d rows", p.top))
+	}
+	switch {
+	case p.period != "" && flagValueFor(rc.flags["period"], p.period) != "":
+		set("period", p.period, fmt.Sprintf("window %q", p.timeText))
+	case p.from != "" && rc.flags["time-from"] != nil && rc.flags["time-to"] != nil:
+		line = append(line, "--time-from", p.from, "--time-to", p.to)
+		why = append(why, fmt.Sprintf("window %q (--time-from %s --time-to %s)", p.timeText, p.from, p.to))
+	}
+	return strings.Join(line, " "), why
+}
+
+// recognizeReport is reportIntent over runSearch's index: the fused order
+// breaks ties, and a window value splits into words the index knows.
+func recognizeReport(tree commandTree, words []string, fused []fusedCommand, c *rankCorpus) *reportChoice {
+	order := map[string]int{}
+	for i, f := range fused {
+		if f.cmd != nil {
+			if _, ok := order[f.key]; !ok {
+				order[f.key] = i
+			}
+		}
+	}
+	return reportIntent(tree, words, order, func(w string) bool { return c.vocab[w] || searchStopwordSet[w] })
+}
+
+// intentFirst puts the report's command first with its command line,
+// matching every word of the query.
+func intentFirst(fused []fusedCommand, ch *reportChoice, docs map[string]*rankDoc) []fusedCommand {
+	key := ch.rc.info.Path
+	head := fusedCommand{rankedCommand: rankedCommand{key: key, cmd: ch.rc.info, doc: docs[key]}}
+	out := []fusedCommand{head}
+	for _, f := range fused {
+		if f.key == key {
+			out[0] = f
+			continue
+		}
+		out = append(out, f)
+	}
+	out[0].try, out[0].coverage = ch.try, 1
+	return out
+}

@@ -78,7 +78,13 @@ flags accept, and the tasks it runs: the web UI page that does the same ("Spy",
 "live clicks"). Plurals fold (`IPs` = `ip`), split words join (`real time` and
 `real-time` = `realtime`), synonyms such as referrer/referer, offer/campaign,
 dead/broken, undo/revert, link/url and create/add/new/set up match, and "per"/"by"
-ask for a breakdown. A
+ask for a breakdown. A request for a report is read for its structure first: a
+grouping after "by", "per", "for each", "which ... best" or "top", or a time bucket
+("per day", "daily"), with a measure and a window. Its words are read from the
+report commands' flags and values, and when every word of the request is one of
+these the report command that groups that way comes first with them set
+(`p202 search profit by country this month` offers
+`p202 report breakdown --breakdown country --sort profit --period thismonth`). A
 page or phrase counts in full only when the query names all of it. Each result says
 why it matched and, when a flag value or a task matched, gives the command line to
 try (`p202 search spy` offers `p202 click list --follow`); `--json` returns

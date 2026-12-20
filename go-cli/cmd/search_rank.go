@@ -77,6 +77,17 @@ import (
 // confident first result 3 were wrong, each with a lead under 1.04 or a word
 // no command has, and any lead from 1.15 to 1.4 prints the same 17, all
 // right. On the sealed 30 it printed 12, 9 right; 18 and 6 before.
+//
+// A request for a report ("profit by country this month", "clicks per day
+// in october") is read for its structure ahead of fusion (search_intent.go):
+// a grouping after a cue or a time bucket, with a measure and a window, each
+// read from the report commands' flags, and no word left over. Changing the
+// fusion (score sums, either ranker alone) did worse on the sets below. On a
+// development set of 60 asks (50 with a command, read while building it):
+// first 28 (24 before), in the first three 35 (33), not confident on 3 of
+// the 10 no command does, as before; the eval asks 84 of 101 and
+// TestSearchHeldOutTasks 10 and 15, as before. It reads 5 of those 181 asks
+// as reports, and changes no answer for the worse.
 
 type searchFieldID int
 

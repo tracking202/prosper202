@@ -142,6 +142,13 @@ func stemWord(w string) string {
 // searchTokens splits text into lower-case, stemmed words, with compounds
 // joined.
 func searchTokens(text string) []string {
+	out, _ := searchTokensAsWritten(text)
+	return out
+}
+
+// searchTokensAsWritten is searchTokens with each token's words as the text
+// wrote them, lower-cased.
+func searchTokensAsWritten(text string) (tokens, written []string) {
 	fields := strings.FieldsFunc(strings.ToLower(text), func(r rune) bool {
 		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
 	})
@@ -149,18 +156,21 @@ func searchTokens(text string) []string {
 	for i, f := range fields {
 		stems[i] = stemWord(f)
 	}
-	out := make([]string, 0, len(stems))
+	tokens = make([]string, 0, len(stems))
+	written = make([]string, 0, len(stems))
 	for i := 0; i < len(stems); i++ {
 		if i+1 < len(stems) {
 			if joined, ok := searchCompounds[[2]string{stems[i], stems[i+1]}]; ok {
-				out = append(out, joined)
+				tokens = append(tokens, joined)
+				written = append(written, fields[i]+" "+fields[i+1])
 				i++
 				continue
 			}
 		}
-		out = append(out, stems[i])
+		tokens = append(tokens, stems[i])
+		written = append(written, fields[i])
 	}
-	return out
+	return tokens, written
 }
 
 // meaningfulTokens are the words of text a query would search for: no
@@ -266,12 +276,16 @@ func runSearch(tree commandTree, words []string, limit int) searchAnswer {
 	for i := range bm25f.docs {
 		docs[bm25f.docs[i].key] = &bm25f.docs[i]
 	}
+	intent := recognizeReport(tree, words, fused, bm25f)
+	if intent != nil {
+		fused = intentFirst(fused, intent, docs)
+	}
 	// "No command does this" is a refusal, so it answers only a query that
 	// names the page or phrase in full: "is the server up" reached the
 	// upgrade entry through a synonym (server → install upgrade) and a prefix
 	// (up → upgrade), and was told the CLI cannot do what `system health`
 	// does.
-	if len(fused) > 0 && fused[0].notInCLI != nil && namesAGroup(docs[fused[0].key], termSetOf(terms)) {
+	if intent == nil && len(fused) > 0 && fused[0].notInCLI != nil && namesAGroup(docs[fused[0].key], termSetOf(terms)) {
 		answer.notInCLI = fused[0].notInCLI
 		return answer
 	}
@@ -299,6 +313,13 @@ func runSearch(tree commandTree, words []string, limit int) searchAnswer {
 		first := answer.Results[0].Command
 		answer.lead = math.Max(leadOver(bySummed, first), leadOver(byBM25F, first))
 		answer.named = namesAGroupExactly(docs[first], termSetOf(terms))
+	}
+	if intent != nil {
+		// Every word of the query is the report's: a grouping, a measure, a
+		// window, words asking for numbers, or the command's own name.
+		answer.Results[0].Matched = append(append([]string{}, intent.reasons...), answer.Results[0].Matched...)
+		answer.UnknownTerms = []string{}
+		answer.named = true
 	}
 	return answer
 }
@@ -420,6 +441,10 @@ var searchCmd = &cobra.Command{
 		"Misspellings are not corrected: a word no command mentions is listed above the\n" +
 		"results (unknown_terms in JSON); the commands lack it or call it something else.\n" +
 		"No server is contacted.\n\n" +
+		"A request for a report (\"profit by country this month\", \"clicks per day in\n" +
+		"october\", \"which landing page converts best\") is read for its grouping, measure\n" +
+		"and window, and the report command that groups that way comes first with them\n" +
+		"set in its command line.\n\n" +
 		"good_match says whether the first is a confident answer (it matched at least three\n" +
 		"quarters of your words); a table says so above the list when it is not. --quiet\n" +
 		"prints that first command alone, and asks more before it does, so a script never\n" +
