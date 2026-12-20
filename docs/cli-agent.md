@@ -1001,6 +1001,8 @@ p202 destination backfill <id> --days N [--json]        # queue the last N days'
 p202 destination delete <id> [--force] [--dry-run] [--json]                # unsent rows cancelled; the log stays
 p202 destination strategy <id> [--parts preview,target,ad_groups,goal_counts,attribution] [--days 30] [--breakeven N] [--campaign-id cmpn_…]
                        # ChatGPT Ads preview, target cost (from 30 goal events) and ad group results. Read only.
+                       # For custom events, strategy_unavailable explains why the preview is null and targets are empty.
+                       # Excluding spend in another currency makes the OpenAI goal count unknown. Read the notes before comparing.
                        # ad_groups and goal_counts use completed reporting days. Without a single reporting time zone, see notes for limits on comparisons.
                        # A missing or pending conversion day leaves goal_events and openai_goal_conversions null.
                        # Check notes and retry after sync. Only a reported zero counts as zero for an ad group.

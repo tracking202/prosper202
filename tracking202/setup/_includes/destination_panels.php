@@ -794,6 +794,9 @@ function p202_destination_strategy_fields(int $id, array $settings, ?array $post
  */
 function p202_destination_strategy_flash(array $read): string
 {
+    if (isset($read['strategy_unavailable'])) {
+        return p202_flash('info', (string) $read['strategy_unavailable']);
+    }
     $p = (array) ($read['preview'] ?? []);
     if (!isset($p['checked'], $p['goal'], $p['excluded'])) {
         return '';

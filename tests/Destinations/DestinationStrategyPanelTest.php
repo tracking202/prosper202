@@ -50,6 +50,14 @@ final class DestinationStrategyPanelTest extends TestCase
         self::assertStringContainsString('<option value="later" selected', $posted, 'a value the form does not list is offered, selected');
     }
 
+    public function testCustomEventExplainsWhyThereIsNoPreview(): void
+    {
+        $message = 'Choose a standard event before previewing the strategy.';
+        $html = p202_destination_strategy_flash(['preview' => null, 'target' => [], 'strategy_unavailable' => $message]);
+        self::assertStringContainsString($message, $html);
+        self::assertStringNotContainsString('switched on', $html);
+    }
+
     public function testThePreviewSaysWhatWouldCountAndWhy(): void
     {
         $read = ['on' => false, 'preview' => [

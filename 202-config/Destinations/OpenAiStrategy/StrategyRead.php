@@ -56,12 +56,21 @@ final class StrategyRead
             'on' => $on,
             'read_as' => $on ? 'stored' : 'switched_on',
         ];
+        $settings = $destination['settings'];
+        $custom = ($settings['event_type'] ?? null) === 'custom' || in_array('custom', $settings['event_types'] ?? [], true);
+        if ($custom) {
+            $out['read_as'] = 'unavailable';
+            $out['strategy_unavailable'] = 'Choose a standard event for this destination before previewing a strategy or estimating targets. OpenAI cannot bid on custom events.';
+        }
         $from = $now - $days * 86400;
         if (in_array('preview', $parts, true)) {
-            $out['preview'] = (new StrategyPreview($this->conn, $this->queue))->read($destination, $strategy, $now);
+            $out['preview'] = $custom ? null : (new StrategyPreview($this->conn, $this->queue))->read($destination, $strategy, $now);
         }
         $targets = null;
-        if (in_array('target', $parts, true) || (in_array('ad_groups', $parts, true) && $breakeven === null)) {
+        if ($custom && in_array('target', $parts, true)) {
+            $out['target'] = [];
+        }
+        if (!$custom && (in_array('target', $parts, true) || (in_array('ad_groups', $parts, true) && $breakeven === null))) {
             $targets = (new GoalValue($this->conn, $this->queue))->read($destination, $strategy, $now);
             if (in_array('target', $parts, true)) {
                 $out['target'] = array_map(static function (array $target): array {
@@ -83,7 +92,8 @@ final class StrategyRead
             }
             if (in_array('goal_counts', $parts, true)) {
                 $out['goal_counts'] = $this->goalCounts(
-                    $userId, $destinationId, $start, $end, $themes['totals']['goal_events'], $campaignRef !== null, $aligned
+                    $userId, $destinationId, $start, $end, $themes['totals']['goal_events'], $campaignRef !== null, $aligned,
+                    $themes['other_currency_rows'] > 0
                 );
             }
         }
@@ -153,7 +163,7 @@ final class StrategyRead
      *
      * @return array<string, mixed>
      */
-    private function goalCounts(int $userId, int $destinationId, int $from, int $to, ?int $openAi, bool $campaignFiltered, bool $aligned): array
+    private function goalCounts(int $userId, int $destinationId, int $from, int $to, ?int $openAi, bool $campaignFiltered, bool $aligned, bool $currencyExcluded): array
     {
         $stmt = $this->conn->prepareRead("SELECT d.summary, cl.click_time, COALESCE(cl.conv_time, d.created_at) AS event_time
             FROM 202_destination_deliveries d
@@ -198,6 +208,10 @@ final class StrategyRead
         }
         if ($openAi === null) {
             $notes[] = AdGroupThemes::INCOMPLETE;
+        }
+        if ($currencyExcluded) {
+            $openAi = null;
+            $notes[] = 'The goal count is incomplete because the spend report excludes ads billed in another currency. Compare campaigns in the account currency.';
         }
         if (!$aligned) {
             $notes[] = AdGroupThemes::UNALIGNED;
