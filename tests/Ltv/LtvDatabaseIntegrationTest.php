@@ -3741,6 +3741,38 @@ CHILD;
         self::assertSame(0.0, (float) $this->scalar("SELECT SUM(amount) FROM 202_revenue_events WHERE customer_id=$id"));
     }
 
+    public function testReconciliationRejectsLateNegativeDeliveryUsingEitherImportedKey(): void
+    {
+        $this->insertClick(5100);
+        $api = new \Api\V3\Controllers\LtvController(self::$db, 1);
+        $repo = new MysqlCustomerRepository(self::$conn);
+        $id = $repo->resolveOrCreateByAlias(1, 'custom', 'late-order', [], null, time());
+        $sale = ['event_type' => 'purchase', 'transaction_id' => 'sale',
+            'amount' => 42, 'currency' => 'USD', 'occurred_at' => 1700000100];
+        $refund = ['event_type' => 'refund', 'transaction_id' => 'refund', 'refund_of' => 'sale',
+            'amount' => 9, 'currency' => 'USD', 'occurred_at' => 1700000101];
+        $body = ['export' => ['version' => 1, 'profiles' => [['customer_id' => $id, 'events' => [$sale, $refund]]]]];
+        $batch = ['batch_id' => $api->previewReconciliation($body)['data']['batch_id']];
+        $api->applyReconciliation($batch + $body + ['limit' => 1]);
+        $api->applyReconciliation($batch);
+        $writer = new \Prosper202\Conversion\MysqlConversionRepository(self::$conn);
+        $method = \Prosper202\Conversion\Ledger\MatchMethod::CLICK_ID;
+        $base = ['click_id' => 5100, 'payout' => '-9', 'customer_ref' => 'late-order', 'customer_ref_type' => 'custom'];
+        foreach (['refund', 'sale'] as $tx) {
+            try {
+                $writer->record(1, $base + ['transaction_id' => $tx], $method);
+                self::fail('A correction cannot reuse an imported payment or refund ID.');
+            } catch (\Prosper202\Conversion\Ledger\LedgerIntegrityException $e) {
+                self::assertSame(33.0, (float) $this->scalar("SELECT total_revenue FROM 202_customers WHERE customer_id=$id"));
+                self::assertSame(0, (int) $this->scalar("SELECT COUNT(*) FROM 202_conversion_logs WHERE click_id=5100"));
+            }
+        }
+        $writer->record(1, $base + ['transaction_id' => 'other'], $method);
+        $writer->record(1, $base + ['transaction_id' => 'other'], $method);
+        self::assertSame(24.0, (float) $this->scalar("SELECT total_revenue FROM 202_customers WHERE customer_id=$id"));
+        self::assertSame(3, (int) $this->scalar("SELECT COUNT(*) FROM 202_revenue_events WHERE customer_id=$id"));
+    }
+
     public function testReconciliationUnrelatedImportPreservesAnExistingSubscriptionReplay(): void
     {
         $repo = new MysqlCustomerRepository(self::$conn);

@@ -205,14 +205,20 @@ var reportBreakdownCmd = &cobra.Command{
 				return err
 			}
 		}
+		note := breakdownMoreRowsNote(data, params, "")
+		if note != "" && breakdownFiltersSet(cmd) {
+			note += " --min-clicks, --min-cost, --zero-leads and --having filter only the rows read."
+			// --json has no stderr note, so a filtered page with rows after it says so in `note`.
+			if jsonOutput && !ndjsonOutput {
+				if filtered, err = answerWithNote(filtered, note); err != nil {
+					return err
+				}
+			}
+		}
 		if err := render(filtered); err != nil {
 			return err
 		}
 		noteForPeople(cmd, funnelNote)
-		note := breakdownMoreRowsNote(data, params, "")
-		if note != "" && breakdownFiltersSet(cmd) {
-			note += " --min-clicks, --min-cost, --zero-leads and --having filter only the rows read."
-		}
 		noteForPeople(cmd, note)
 		return nil
 	},
@@ -270,6 +276,27 @@ func breakdownMoreRowsNote(data []byte, params map[string]string, ranked string)
 		note += fmt.Sprintf(" (--limit takes up to %d)", breakdownPageSize)
 	}
 	return note + "."
+}
+
+// answerWithNote adds note to an answer as `note`, unless the answer already has one.
+func answerWithNote(data []byte, note string) ([]byte, error) {
+	var top map[string]json.RawMessage
+	if err := json.Unmarshal(data, &top); err != nil {
+		return nil, fmt.Errorf("adding the note to the answer: %w", err)
+	}
+	if _, ok := top["note"]; ok {
+		return data, nil
+	}
+	text, err := json.Marshal(note)
+	if err != nil {
+		return nil, fmt.Errorf("encoding the note: %w", err)
+	}
+	top["note"] = text
+	out, err := json.Marshal(top)
+	if err != nil {
+		return nil, fmt.Errorf("encoding output: %w", err)
+	}
+	return out, nil
 }
 
 // breakdownFiltersSet says whether a client-side breakdown filter (applyBreakdownFilters) is set.
@@ -429,11 +456,11 @@ func init() {
 	enumFlag(reportBreakdownCmd, "sort_dir", sortDirEnum())
 	reportBreakdownCmd.Flags().StringP("limit", "l", "", "Max results")
 	reportBreakdownCmd.Flags().StringP("offset", "o", "", "Pagination offset")
-	reportBreakdownCmd.Flags().Float64("min-clicks", 0, "Only rows with at least N clicks")
-	reportBreakdownCmd.Flags().Float64("min-cost", 0, "Only rows with at least $N cost")
-	reportBreakdownCmd.Flags().Bool("zero-leads", false, "Only rows with cost > 0 and zero conversions (pure waste)")
+	reportBreakdownCmd.Flags().Float64("min-clicks", 0, "Only rows read with at least N clicks")
+	reportBreakdownCmd.Flags().Float64("min-cost", 0, "Only rows read with at least $N cost")
+	reportBreakdownCmd.Flags().Bool("zero-leads", false, "Only rows read with cost > 0 and zero conversions (pure waste)")
 	reportBreakdownCmd.Flags().String("goals", "", "Goal ids, first step first, comma separated (max 10): each row gets each step's reached, rate, step_rate, drop_off")
-	reportBreakdownCmd.Flags().String("having", "", "Post-filter rows: FIELD OP NUMBER, FIELD a metric column or its alias, OP one of >= <= != = > < (e.g. 'total_leads=0', 'roi<0')")
+	reportBreakdownCmd.Flags().String("having", "", "Filter the rows read: FIELD OP NUMBER, FIELD a metric column or its alias, OP one of >= <= != = > < (e.g. 'total_leads=0', 'roi<0')")
 
 	addReportFilters(reportTimeseriesCmd)
 	reportTimeseriesCmd.Flags().StringP("interval", "i", "", "Interval: hour, day, week, month")

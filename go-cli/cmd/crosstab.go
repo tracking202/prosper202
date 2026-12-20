@@ -124,7 +124,9 @@ var reportCrosstabCmd = &cobra.Command{
 		if err != nil {
 			return fmt.Errorf("encoding crosstab matrix: %w", err)
 		}
-		output.RenderWith(out, opts)
+		if err := output.RenderWith(out, opts); err != nil {
+			return err
+		}
 		switch {
 		case rowsCut && wantRows == limitRows:
 			noteForPeople(cmd, fmt.Sprintf("Note: these are the %d %s rows with the highest %s; more remain. "+

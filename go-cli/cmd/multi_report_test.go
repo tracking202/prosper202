@@ -393,7 +393,9 @@ func TestAProfileWhoseAnswerIsNotANumberIsNamedNotSummed(t *testing.T) {
 }
 
 // When every profile fails the same way, the error keeps that failure's
-// category, exit code and hint; failures of different kinds keep none.
+// category, exit code and hint; failures of different kinds take the first of
+// validation, auth, network and server among them (an unreachable profile
+// beside a refused key exits 2).
 func TestAllProfilesFailingKeepsTheirCategory(t *testing.T) {
 	tmp := t.TempDir()
 	setTestHome(t, tmp)
@@ -410,7 +412,7 @@ func TestAllProfilesFailingKeepsTheirCategory(t *testing.T) {
 		"b":       {"url": deadURL, "api_key": "b-key-123456"},
 		"refused": {"url": refused.URL, "api_key": "r-key-123456"},
 	})
-	for profiles, want := range map[string]int{"a,b": ExitNetwork, "a,refused": ExitValidation} {
+	for profiles, want := range map[string]int{"a,b": ExitNetwork, "a,refused": ExitAuth} {
 		stdout, _, err := executeCommand("report", "summary", "--profiles", profiles, "--json")
 		if err == nil || strings.TrimSpace(stdout) != "" {
 			t.Fatalf("%s: err %v, stdout %q", profiles, err, stdout)
@@ -440,18 +442,30 @@ func answerAfter(t *testing.T, delay time.Duration, status int, body string) str
 }
 
 // Failures of different kinds -- whichever arrives first -- give the error
-// no category and no hint of any one of them: a 422 beside an unreadable
-// answer, a 422 beside a profile with no URL (both exit 1, categories
-// validation and none), a refused key beside a masked one (both auth, exit
-// 2, hints apart). It used to take the first arrival's whenever the exit
-// codes matched, so two identical runs could answer differently.
-func TestAllProfilesFailingDifferentlyInheritNothing(t *testing.T) {
+// the category and exit code of the first of validation (1), auth (2),
+// network (3) and server (4) among them, by profile name on a tie, and name
+// each profile's category. Licence (6) and rate limited (7) mean every
+// profile failed that way, so a mix of only those two exits 1. It used to
+// take the first arrival's whenever the exit codes matched, so two identical
+// runs could answer differently; then no category at all, exit 1, and the
+// generic --help hint, so an agent could not tell what to do.
+func TestAllProfilesFailingDifferentlyNameEachCategory(t *testing.T) {
 	const slow = 150 * time.Millisecond
 	invalid := `{"message":"Invalid period","field_errors":{"period":"Valid values: today, yesterday"}}`
 	type side struct {
 		status int
 		body   string
 		noURL  bool
+		dead   bool
+	}
+	urlOf := func(t *testing.T, sd side, delay time.Duration) (string, bool) {
+		switch {
+		case sd.noURL:
+			return "", false
+		case sd.dead:
+			return "http://127.0.0.1:1", true
+		}
+		return answerAfter(t, delay, sd.status, sd.body), true
 	}
 	// alone is how each side fails by itself, as Execute would answer it.
 	alone := func(t *testing.T, sd side) (string, int, string) {
@@ -459,31 +473,48 @@ func TestAllProfilesFailingDifferentlyInheritNothing(t *testing.T) {
 		tmp := t.TempDir()
 		setTestHome(t, tmp)
 		p := map[string]interface{}{"api_key": "solo-key-123456"}
-		if !sd.noURL {
-			p["url"] = answerAfter(t, 0, sd.status, sd.body)
+		if u, ok := urlOf(t, sd, 0); ok {
+			p["url"] = u
 		}
 		writeTestConfigWithProfiles(t, tmp, "solo", map[string]map[string]interface{}{"solo": p})
 		_, _, err := executeCommand("report", "summary", "--profiles", "solo", "--json")
 		if err == nil {
 			t.Fatalf("%+v alone did not fail", sd)
 		}
-		return api.ErrorCategory(err), exitCodeForError(err), hintFor(err)
+		category := api.ErrorCategory(err)
+		if category == "" {
+			category = "validation" // as the --json envelope names it
+		}
+		return category, exitCodeForError(err), hintFor(err)
 	}
 	for name, c := range map[string]struct {
 		pair     [2]side
-		sameExit bool // the shape the exit-code comparison let through
+		wantExit int
+		wantCat  string
+		decides  int // the side whose failure sets the exit code; -1 for none, 2 for a tie (a, by name)
 	}{
-		"422 and malformed JSON": {pair: [2]side{{status: 422, body: invalid}, {status: 200, body: `{"data":{"total_clicks":`}}},
-		"422 and no URL":         {pair: [2]side{{status: 422, body: invalid}, {noURL: true}}, sameExit: true},
+		"422 and malformed JSON": {pair: [2]side{{status: 422, body: invalid}, {status: 200, body: `{"data":{"total_clicks":`}},
+			wantExit: ExitValidation, wantCat: "validation", decides: 0},
+		"422 and no URL": {pair: [2]side{{status: 422, body: invalid}, {noURL: true}},
+			wantExit: ExitValidation, wantCat: "validation", decides: 2},
 		"401 and masked": {pair: [2]side{{status: 401, body: `{"message":"Invalid API key"}`},
-			{status: 200, body: `{"data":{"total_clicks":null},"masked":true}`}}, sameExit: true},
+			{status: 200, body: `{"data":{"total_clicks":null},"masked":true}`}}, wantExit: ExitAuth, wantCat: "auth", decides: 2},
+		"unreachable and 401": {pair: [2]side{{dead: true}, {status: 401, body: `{"message":"Invalid API key"}`}},
+			wantExit: ExitAuth, wantCat: "auth", decides: 1},
+		"unreachable and 500": {pair: [2]side{{status: 500, body: `{"message":"boom"}`}, {dead: true}},
+			wantExit: ExitNetwork, wantCat: "network", decides: 1},
+		"licence and 401": {pair: [2]side{{status: 402, body: `{"error":true,"status":402,"category":"licence","message":"The Prosper202 CLI needs an active free ClickServer licence on this install's ClickServer API key."}`},
+			{status: 401, body: `{"message":"Invalid API key"}`}}, wantExit: ExitAuth, wantCat: "auth", decides: 1},
+		"licence and 429": {pair: [2]side{{status: 402, body: `{"error":true,"status":402,"category":"licence","message":"The Prosper202 CLI needs an active free ClickServer licence on this install's ClickServer API key."}`},
+			{status: 429, body: `{"message":"Too many requests","retry_after_seconds":30}`}}, wantExit: ExitValidation, wantCat: "validation", decides: -1},
 	} {
 		pair := c.pair
 		c0, e0, h0 := alone(t, pair[0])
 		c1, e1, h1 := alone(t, pair[1])
-		if (e0 == e1) != c.sameExit || (c0 == c1 && h0 == h1) {
-			t.Fatalf("%s: alone they fail as (%q, %d, %q) and (%q, %d, %q), not the shape this case is for", name, c0, e0, h0, c1, e1, h1)
+		if c0 == c1 && e0 == e1 && h0 == h1 {
+			t.Fatalf("%s: alone they fail alike (%q, %d, %q): not the shape this case is for", name, c0, e0, h0)
 		}
+		cats := [2]string{c0, c1}
 		for _, firstSlow := range []bool{false, true} {
 			for _, swapNames := range []bool{false, true} {
 				t.Run(fmt.Sprintf("%s/first slow %v/names swapped %v", name, firstSlow, swapNames), func(t *testing.T) {
@@ -500,8 +531,8 @@ func TestAllProfilesFailingDifferentlyInheritNothing(t *testing.T) {
 							delay = slow
 						}
 						p := map[string]interface{}{"api_key": names[i] + "-key-123456"}
-						if !sd.noURL {
-							p["url"] = answerAfter(t, delay, sd.status, sd.body)
+						if u, ok := urlOf(t, sd, delay); ok {
+							p["url"] = u
 						}
 						profiles[names[i]] = p
 					}
@@ -511,23 +542,70 @@ func TestAllProfilesFailingDifferentlyInheritNothing(t *testing.T) {
 					if err == nil || strings.TrimSpace(stdout) != "" {
 						t.Fatalf("err %v, stdout %q", err, stdout)
 					}
-					if c := api.ErrorCategory(err); c != "" {
-						t.Errorf("the error took the category %q of one failure", c)
+					if got := exitCodeForError(err); got != c.wantExit {
+						t.Errorf("exit code = %d, want %d", got, c.wantExit)
 					}
-					if h := api.HintFor(err); h != "" {
-						t.Errorf("the error took the hint %q of one failure", h)
+					if got := api.ErrorCategory(err); got != c.wantCat {
+						t.Errorf("category = %q, want %q", got, c.wantCat)
 					}
+					// One profile's error is not the run's: its HTTP status
+					// and field errors stay out of the envelope.
 					if errors.Unwrap(err) != nil {
 						t.Errorf("the error unwraps to %v", errors.Unwrap(err))
 					}
-					if got := exitCodeForError(err); got != ExitValidation {
-						t.Errorf("exit code = %d, want %d", got, ExitValidation)
+					if _, ok := errorEnvelope(err)["error"].(map[string]interface{})["http_status"]; ok {
+						t.Errorf("the envelope took one profile's http_status")
 					}
-					if !strings.HasPrefix(err.Error(), "all profile requests failed: a: ") || !strings.Contains(err.Error(), "; b: ") {
-						t.Errorf("error %q does not name a, then b, whichever failed first", err)
+					msg := err.Error()
+					first, second := "a: ["+cats[0]+"] ", "; b: ["+cats[1]+"] "
+					if swapNames {
+						first, second = "a: ["+cats[1]+"] ", "; b: ["+cats[0]+"] "
+					}
+					if !strings.HasPrefix(msg, "all profile requests failed: "+first) || !strings.Contains(msg, second) {
+						t.Errorf("error %q does not name a, then b, each with its category (%v)", msg, cats)
+					}
+					hint := hintFor(err)
+					if !strings.Contains(hint, "--profile <name>") || strings.Contains(hint, "--help") {
+						t.Errorf("hint %q does not point at one profile's own error", hint)
+					}
+					decider := "a"
+					if c.decides == 0 || c.decides == 1 {
+						decider = names[c.decides]
+					}
+					if c.decides >= 0 && !strings.Contains(hint, "exit code is "+decider+"'s") {
+						t.Errorf("hint %q does not name %s as the profile that set the exit code", hint, decider)
 					}
 				})
 			}
+		}
+	}
+}
+
+// Every profile rate limited, for different waits, is still a rate limit:
+// exit 7, and the longest wait, which covers each profile.
+func TestAllProfilesRateLimitedKeepTheLongestWait(t *testing.T) {
+	for _, names := range [][2]string{{"a", "b"}, {"b", "a"}} {
+		tmp := t.TempDir()
+		setTestHome(t, tmp)
+		writeTestConfigWithProfiles(t, tmp, "a", map[string]map[string]interface{}{
+			names[0]: {"url": answerAfter(t, 0, 429, `{"message":"Too many requests","retry_after_seconds":30}`), "api_key": "a-key-123456"},
+			names[1]: {"url": answerAfter(t, 0, 429, `{"message":"Too many requests","retry_after_seconds":90}`), "api_key": "b-key-123456"},
+		})
+		_, _, err := executeCommand("report", "summary", "--profiles", "a,b", "--json")
+		if err == nil {
+			t.Fatal("every profile rate limited, and no error")
+		}
+		if c, code := api.ErrorCategory(err), exitCodeForError(err); c != "rate_limited" || code != ExitRateLimited {
+			t.Errorf("%v: category %q exit %d, want rate_limited, %d", names, c, code, ExitRateLimited)
+		}
+		if h := hintFor(err); !strings.Contains(h, "Wait 90 seconds") {
+			t.Errorf("%v: hint %q does not name the longest wait", names, h)
+		}
+		if got := errorEnvelope(err)["error"].(map[string]interface{})["retry_after_seconds"]; got != 90 {
+			t.Errorf("%v: retry_after_seconds = %v, want 90", names, got)
+		}
+		if !strings.Contains(err.Error(), "a: ") || !strings.Contains(err.Error(), "; b: ") {
+			t.Errorf("%v: error %q does not name both profiles", names, err)
 		}
 	}
 }

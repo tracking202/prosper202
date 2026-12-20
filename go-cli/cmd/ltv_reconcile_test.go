@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 )
@@ -40,5 +41,46 @@ func TestLtvReconciliationFromCLIAndMCP(t *testing.T) {
 		if _, _, err := executeCommand(args...); err == nil || len(srv.seen()) != 0 {
 			t.Fatal(args)
 		}
+	}
+}
+
+func TestLtvLedgerFollowsExactBigintCursor(t *testing.T) {
+	for _, mode := range []string{"--json", "--ndjson", "mcp"} {
+		t.Run(mode, func(t *testing.T) {
+			after := "9007199254740992"
+			for _, id := range []string{"9007199254740993", "9007199254740994"} {
+				next := id
+				if id == "9007199254740994" {
+					next = "null"
+				}
+				page := `{"data":{"customer_id":7,"events":[{"event_id":` + id + `}],"next_after":` + next + `}}`
+				srv := newLtvServer(t, func(ltvRequest) (int, string) { return 200, page })
+				args := []string{"ltv", "ledger", "7", "--after", after, "--limit", "1", mode}
+				if mode == "mcp" {
+					args = []string{"mcp", "call", "ltv_ledger", "--input", `{"customer_id":"7","after":` + after + `,"limit":1}`}
+				}
+				out, _, err := executeCommand(args...)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got := srv.only(t).RawQuery; got != "after="+after+"&limit=1" {
+					t.Fatal(got)
+				}
+				var doc map[string]json.RawMessage
+				if err := json.Unmarshal([]byte(out), &doc); err != nil {
+					t.Fatal(err)
+				}
+				if mode != "--ndjson" {
+					if err := json.Unmarshal(doc["data"], &doc); err != nil {
+						t.Fatal(err)
+					}
+				}
+				var events []map[string]json.RawMessage
+				if json.Unmarshal(doc["events"], &events) != nil || len(events) != 1 || string(events[0]["event_id"]) != id || string(doc["next_after"]) != next {
+					t.Fatalf("lost event or cursor %s: %s", id, out)
+				}
+				after = string(doc["next_after"])
+			}
+		})
 	}
 }

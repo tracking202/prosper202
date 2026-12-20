@@ -447,7 +447,10 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
             );
             $this->conn->bind($targetStmt, 'is', [$clickId, $transactionId]);
             $target = $this->conn->fetchOne($targetStmt);
-            if ($target !== null && (int) $target['deleted'] === 0) {
+            // A retry of a standalone negative correction has the original
+            // transaction key. It is not an implicit reversal of itself.
+            if ($target !== null && (int) $target['deleted'] === 0
+                && ($wantsReversal || Amount::toUnits((string) $target['click_payout']) >= 0)) {
                 $reverses = $target;
             } elseif ($target === null && $wantsReversal && !empty($data['reverses_carried_value'])) {
                 $reverses = $this->carriedValue($ledger, $clickId, $userId);
@@ -838,10 +841,15 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
             $eventType = $payout < 0 ? 'adjustment' : 'purchase';
             // A delayed sale may already be in the customer ledger. Link
             // the locked receipt to this conversion so a void unwinds it once.
-            $import = $transactionId !== null && $eventType === 'purchase' && $reverses === null
+            $import = $transactionId !== null && $reverses === null
                 ? $this->customers->findEventByIdempotencyKey($userId, $transactionId, true)
                 : null;
             if ($import !== null) {
+                // An unlinked correction may name either the imported
+                // refund or its parent. Neither can be debited a second time.
+                if ($eventType !== 'purchase') {
+                    throw new LedgerIntegrityException('Review the existing imported transaction before applying a correction.');
+                }
                 if ($import['customer_id'] !== $customerId || $import['transaction_id'] !== $transactionId
                     || $import['event_type'] !== 'purchase' || $import['currency'] !== $currency
                     || Amount::toUnits($import['amount']) !== $amountUnits) {

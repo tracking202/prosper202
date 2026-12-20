@@ -81,14 +81,15 @@ var ltvCurvesCmd = &cobra.Command{
 			if len(strings.TrimSpace(string(data))) == 0 {
 				return emptyAnswerError()
 			}
-			renderWithColumns(data, nil, nil)
-			return nil
+			return renderWithColumns(data, nil, nil)
 		}
 		flat, columns, err := ltvCurvesTable(data)
 		if err != nil {
 			return withHint(err, "`p202 ltv curves --json` with the same flags shows what the server sent.")
 		}
-		renderWithColumns(flat, columns, columns)
+		if err := renderWithColumns(flat, columns, columns); err != nil {
+			return err
+		}
 		noteForPeople(cmd, ltvCurvesNote(data))
 		notePagedRows(cmd, data)
 		return nil

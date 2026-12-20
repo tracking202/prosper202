@@ -127,7 +127,9 @@ var reportHourByDayCmd = &cobra.Command{
 			}
 			opts := renderOpts()
 			opts.Fields = hourByDayGridFields()
-			output.RenderWith(grid, opts)
+			if err := output.RenderWith(grid, opts); err != nil {
+				return err
+			}
 		}
 		noteForPeople(cmd, hourByDayNote(answer))
 		return nil

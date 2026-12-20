@@ -1151,7 +1151,8 @@ entry when the customer, transaction ID, amount and currency agree. The
 original payment date stays in place. A later void removes the order once and
 subtracts only the remaining amount after imported refunds. If a network
 reversal follows an imported refund, review it against the receipt before
-recording any additional refund.
+recording any additional refund. A standalone negative conversion that
+reuses an imported refund or payment ID also requires review.
 Review a conflicting payment before retrying. A subscription delivery for
 a newly imported renewal also requires review. Retrying a previously recorded
 subscription event still returns its own receipt.

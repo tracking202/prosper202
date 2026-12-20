@@ -1,7 +1,9 @@
 package cmd
 
 import (
+	"bytes"
 	"encoding/json"
+	"os"
 	"p202/internal/api"
 	"regexp"
 	"strconv"
@@ -48,7 +50,7 @@ func ledgerRun(cmd *cobra.Command, args []string) error {
 		}
 		q["transaction_id"] = tx
 	}
-	return ltvGet("ltv/customers/"+id+"/ledger", q)
+	return ltvGetWith("ltv/customers/"+id+"/ledger", q, renderRevenue)
 }
 
 func reconcileRun(cmd *cobra.Command, _ []string) error {
@@ -59,7 +61,7 @@ func reconcileRun(cmd *cobra.Command, _ []string) error {
 			return validationError("invalid --batch").WithHint("Use the full approved batch ID from ltv reconcile preview.")
 		}
 		if cmd.Name() == "receipt" {
-			return ltvGet("ltv/revenue/receipts/"+batch, nil)
+			return ltvGetWith("ltv/revenue/receipts/"+batch, nil, renderRevenue)
 		}
 		body["batch_id"] = batch
 		if cmd.Flags().Changed("limit") {
@@ -100,7 +102,32 @@ func reconcileRun(cmd *cobra.Command, _ []string) error {
 	if err != nil {
 		return err
 	}
-	return render(data)
+	return renderRevenue(data)
+}
+
+// Revenue responses carry BIGINT event IDs and continuation cursors.
+// Keep integer tokens intact in both CLI JSON and the compact MCP result.
+// Each endpoint returns a single object under data, including for NDJSON.
+func renderRevenue(data []byte) error {
+	if quietOutput || (!jsonOutput && !ndjsonOutput) || len(bytes.TrimSpace(data)) == 0 {
+		return render(data)
+	}
+	var doc map[string]any
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	if !json.Valid(data) || decoder.Decode(&doc) != nil || doc["data"] == nil {
+		return (&CLIError{Category: "server", ExitCode: ExitServer, Message: "invalid revenue response"}).WithHint("Check the server with `p202 system health` before retrying.")
+	}
+	enc := json.NewEncoder(os.Stdout)
+	if ndjsonOutput {
+		return enc.Encode(doc["data"])
+	}
+	if compactJSON {
+		enc.SetEscapeHTML(false)
+	} else {
+		enc.SetIndent("", "  ")
+	}
+	return enc.Encode(doc)
 }
 
 func init() {
