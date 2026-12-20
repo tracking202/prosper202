@@ -124,6 +124,11 @@ current estimate and measured outcomes. With fewer than 30 sales to learn
 from, or a backtest it does not win, the share is 0 and a sale goes at its
 value net of the refunds so far.
 
+The calculation uses the configured share before rounding the kept value.
+The edit form preserves the full share set by the API or CLI when you change
+another field. Enter a new percentage with up to two decimal places to
+replace it, or clear the field to use the account estimate.
+
 **Corrections in the log.** A refund to Google Ads or GA4 is a delivery of
 kind `correction` in the destination's log, under the refund's conversion
 id. It waits while the sale waits to go, and is cancelled when the sale was
@@ -149,7 +154,8 @@ The same check runs after a restatement. If the value changed again, the
 queue sends the latest value or retracts the order. If a sale counts again
 while Google is accepting a retraction, the queue marks the correction
 withheld and asks you to reconcile the order in Google Ads. A retracted
-order cannot receive another value.
+order cannot receive another value. An empty or mismatched adjustment
+receipt leaves the correction unconfirmed and eligible for retry.
 A replacement keeps the original order through an import or the deletion
 of an earlier sale when the adjustment receipt verifies that link. A new
 payment provider with a separate receipt uses its own order ID.

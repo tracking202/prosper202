@@ -85,6 +85,11 @@ final class GoogleAdsIntegrationTest extends TestCase
                 $during();
             }
             $answer = $oauth ? null : array_shift($this->answers);
+            if (!$oauth && $answer === null && str_contains($url, ':uploadConversionAdjustments')) {
+                $sent = json_decode((string) $options[CURLOPT_POSTFIELDS], true)['conversionAdjustments'][0];
+                $receipt = array_intersect_key($sent, array_flip(['orderId', 'conversionAction', 'adjustmentType', 'adjustmentDateTime']));
+                $answer = ['body' => json_encode(['results' => [$receipt]], JSON_THROW_ON_ERROR)];
+            }
 
             return ['status' => $answer['status'] ?? 200, 'error' => null, 'primary_ip' => '203.0.113.10', 'location' => null,
                 'body' => $answer['body'] ?? ($oauth ? '{"access_token":"ya29.a","expires_in":3599}' : '{"results":[{}]}')];
@@ -690,6 +695,25 @@ final class GoogleAdsIntegrationTest extends TestCase
         self::assertSame(1, $this->worker()->sendDue(10, 15, $now + 60)['sent']);
         $sent = $this->adjustments();
         self::assertSame([['RESTATEMENT', 12.0]], array_map(static fn (array $a): array => [$a['adjustmentType'], (float) $a['restatementValue']['adjustedValue']], $sent), 'not taken as carried by the send before it was queued again');
+    }
+
+    public function testUnconfirmedCorrectionWaitsForTheMatchingGoogleReceipt(): void
+    {
+        $now = time();
+        $id = $this->sentSale(152, 'ORD-152', $now);
+        $this->refund(152, 'ORD-152', '-4.90');
+        $at = $now + GoogleAdsDestination::ADJUSTMENT_HOLD + 60;
+        $this->answers = [
+            ['body' => '{"results":[]}'],
+            ['body' => '{"results":[{"orderId":"ORD-152","adjustmentType":"RESTATEMENT","conversionAction":"customers/1234567890/conversionActions/999"}]}'],
+        ];
+        foreach ([$at, $at + 3600] as $attempt) {
+            $run = $this->worker()->sendDue(10, 15, $attempt);
+            self::assertSame(1, $run['retrying']);
+            self::assertSame(['pending'], array_column(self::corrections($id), 'status'));
+        }
+        self::assertSame(1, $this->worker()->sendDue(10, 15, $at + 7200)['sent']);
+        self::assertSame(['sent'], array_column(self::corrections($id), 'status'));
     }
 
     public function testDeletingASaleGoogleHoldsRetractsIt(): void

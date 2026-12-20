@@ -590,6 +590,25 @@ final class GoogleAdsDestinationTest extends TestCase
         yield 'expired' => ['CONVERSION_EXPIRED', false, false];
     }
 
+    public function testOnlyAMatchingAdjustmentConfirmsDelivery(): void
+    {
+        $correction = new Correction(2, 1, 9, 31, 'ORD-1', [], 'USD', 'UTC', 1, 1, '15.00000', null, 1);
+        $match = ['orderId' => 'ORD-1', 'adjustmentType' => 'RESTATEMENT'];
+        $answer = static fn(array $body): SendResult => GoogleAdsDestination::adjustmentAnswer(
+            200, json_encode($body, JSON_THROW_ON_ERROR), false, $correction, 100
+        );
+        self::assertTrue($answer(['results' => [$match]])->delivered);
+        foreach ([
+            [], ['results' => []], ['results' => [new \stdClass()]], ['error' => ['code' => 503]],
+            ['results' => [$match], 'error' => ['code' => 503]],
+            ['results' => [$match, $match]], ['results' => [['orderId' => 'ORD-2'] + $match]],
+            ['results' => [['adjustmentType' => 'RETRACTION'] + $match]],
+        ] as $body) {
+            $result = $answer($body);
+            self::assertSame([false, true], [$result->delivered, $result->retry], json_encode($body, JSON_THROW_ON_ERROR));
+        }
+    }
+
     /** @dataProvider adjustmentErrors */
     public function testGoogleAdjustmentAnswersAreRead(string $code, bool $retract, bool $delivered): void
     {

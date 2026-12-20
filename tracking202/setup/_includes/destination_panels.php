@@ -679,7 +679,7 @@ function p202_destination_edit(array $d, array $campaigns, ?array $posted, array
                         'refund_rate_percent',
                         'settings.' . RefundRate::SETTING,
                         'Expected refunds (%)',
-                        $text('refund_rate_percent', is_int($rate) || is_float($rate) ? rtrim(rtrim(number_format($rate * 100, 2, '.', ''), '0'), '.') : ''),
+                        $text('refund_rate_percent', is_int($rate) || is_float($rate) ? DestinationForm::refundPercent($rate) : ''),
                         'This platform takes no refund back, so each sale goes at its value less this share, and a sale refunded in full before it goes is not sent. Blank learns it from your own refunds, and uses none until they predict better than none.',
                         'text',
                         'Learned from your refunds'

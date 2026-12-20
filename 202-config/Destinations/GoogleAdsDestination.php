@@ -434,14 +434,22 @@ final class GoogleAdsDestination implements CorrectingDestination, AuthorisedDes
             unset($this->tokens[self::tokenKey($credentials)]);
         }
 
-        return self::redacted(self::adjustmentAnswer($sent['status'], $sent['body'], $retract, $correction, $now), $secrets, $summary);
+        return self::redacted(self::adjustmentAnswer(
+            $sent['status'], $sent['body'], $retract, $correction, $now, $adjustment['conversionAction']
+        ), $secrets, $summary);
     }
 
     /**
      * What Google's answer to an adjustment means.
      */
-    public static function adjustmentAnswer(int $status, string $body, bool $retract, Correction $correction, int $now): SendResult
-    {
+    public static function adjustmentAnswer(
+        int $status,
+        string $body,
+        bool $retract,
+        Correction $correction,
+        int $now,
+        ?string $action = null
+    ): SendResult {
         try {
             $decoded = json_decode($body, true, 32, JSON_THROW_ON_ERROR);
         } catch (\JsonException) {
@@ -462,12 +470,26 @@ final class GoogleAdsDestination implements CorrectingDestination, AuthorisedDes
             // A restatement dated when it was sent is safe to send again; so is a retraction.
             return new SendResult(false, true, $status, 'Google Ads answered ' . $status . ' with something that is not its JSON');
         }
+        if (array_key_exists('error', $decoded)) {
+            return new SendResult(false, true, $status, 'Google Ads returned an error instead of an adjustment receipt');
+        }
         $partial = $decoded['partialFailureError'] ?? null;
         $errors = self::errors($partial);
         if ($errors === [] && is_array($partial) && (int) ($partial['code'] ?? 0) !== 0) {
             $errors = [['', '', (string) ($partial['message'] ?? 'partial failure')]];
         }
         if ($errors === []) {
+            // The request contains exactly one adjustment. A successful HTTP
+            // status alone cannot confirm the revision stored by the queue.
+            $results = $decoded['results'] ?? null;
+            $receipt = is_array($results) && array_is_list($results) && count($results) === 1 ? $results[0] : null;
+            if (!is_array($receipt) || ($receipt['orderId'] ?? null) !== $correction->eventId
+                || ($receipt['adjustmentType'] ?? null) !== ($retract ? 'RETRACTION' : 'RESTATEMENT')
+                || ($action !== null && ($receipt['conversionAction'] ?? null) !== $action)
+                || ($partial !== null && !is_array($partial))) {
+                return new SendResult(false, true, $status, 'Google Ads did not confirm the submitted adjustment');
+            }
+
             return new SendResult(true, false, $status, '');
         }
         $codes = array_column($errors, 1);
