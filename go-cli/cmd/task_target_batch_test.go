@@ -333,108 +333,151 @@ func TestTaskBoundCampaignInputReadsRefuseRedirectsAndChangedTarget(t *testing.T
 }
 
 func TestTaskTargetStopsURLReplacementAndKeepsUndo(t *testing.T) {
-	for _, refusal := range []string{"before-first", "preflight", "conflict", "redirect"} {
-		atWrite := refusal == "conflict" || refusal == "redirect"
-		stopAt := int32(3)
-		if refusal == "before-first" {
-			stopAt = 2
+	for _, format := range []string{"--json", "--ndjson"} {
+		for _, refusal := range []string{"before-first", "preflight", "conflict", "redirect"} {
+			for _, blocked := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s/%s/blocked=%t", format, refusal, blocked), func(t *testing.T) {
+					checkURLReplacementStop(t, format, refusal, blocked)
+				})
+			}
 		}
-		t.Run(refusal, func(t *testing.T) {
-			tmp := t.TempDir()
-			setTestHome(t, tmp)
-			t.Cleanup(resetCommandState)
-			var checks, writes atomic.Int32
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				switch r.URL.Path {
-				case "/api/v3/capabilities":
-					account := 1
-					if checks.Add(1) == stopAt && !atWrite {
-						account = 2
-					}
-					taskBatchReply(w, account)
-				case "/api/v3/campaigns":
-					if r.Header.Get("X-P202-Task-Target") != fixtureTargetID {
-						t.Error("the planning read omitted the target")
-					}
-					fmt.Fprint(w, `{"data":[
+	}
+}
+
+func checkURLReplacementStop(t *testing.T, format, refusal string, blocked bool) {
+	t.Helper()
+	atWrite := refusal == "conflict" || refusal == "redirect"
+	stopAt := int32(3)
+	if refusal == "before-first" {
+		stopAt = 2
+	}
+	tmp := t.TempDir()
+	setTestHome(t, tmp)
+	t.Cleanup(resetCommandState)
+	var checks, writes atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v3/capabilities":
+			account := 1
+			if checks.Add(1) == stopAt && !atWrite {
+				account = 2
+			}
+			taskBatchReply(w, account)
+		case "/api/v3/campaigns":
+			if r.Header.Get("X-P202-Task-Target") != fixtureTargetID {
+				t.Error("the planning read omitted the target")
+			}
+			fmt.Fprint(w, `{"data":[
 						{"aff_campaign_id":1,"aff_campaign_name":"First","aff_campaign_url":"https://example.test/spring"},
 						{"aff_campaign_id":2,"aff_campaign_name":"Second","aff_campaign_url":"https://example.test/spring"},
 						{"aff_campaign_id":3,"aff_campaign_name":"Third","aff_campaign_url":"https://example.test/spring"}
 					]}`)
-				case "/api/v3/campaigns/1", "/api/v3/campaigns/2", "/api/v3/campaigns/3":
-					if r.Method != http.MethodPut || r.Header.Get("X-P202-Task-Target") != fixtureTargetID {
-						t.Errorf("unexpected replacement %s %s", r.Method, r.URL)
-					}
-					if writes.Add(1) == 2 && atWrite {
-						if refusal == "redirect" {
-							http.Redirect(w, r, "/unserved", http.StatusTemporaryRedirect)
-						} else {
-							refuseTaskBatch(w)
-						}
-						return
-					}
-					fmt.Fprint(w, `{"data":{"aff_campaign_id":1}}`)
-				default:
-					t.Errorf("unexpected path %s", r.URL.Path)
+		case "/api/v3/campaigns/1", "/api/v3/campaigns/2", "/api/v3/campaigns/3":
+			if r.Method != http.MethodPut || r.Header.Get("X-P202-Task-Target") != fixtureTargetID {
+				t.Errorf("unexpected replacement %s %s", r.Method, r.URL)
+			}
+			if writes.Add(1) == 2 && atWrite {
+				if refusal == "redirect" {
+					http.Redirect(w, r, "/unserved", http.StatusTemporaryRedirect)
+				} else {
+					refuseTaskBatch(w)
 				}
-			}))
-			defer srv.Close()
-			writeTestConfig(t, tmp, srv.URL, "test-key-123456")
-			pinFixture(t, srv.URL)
-
-			out, stderr, code := runAsMain("campaign", "replace-url", "--match", "spring", "--with", "summer", "--force", "--json")
-			var envelope struct {
-				Error struct {
-					Stop    string `json:"task_target_stop"`
-					Message string `json:"message"`
-					Hint    string `json:"hint"`
-				} `json:"error"`
-			}
-			if code != 1 || json.Unmarshal([]byte(stderr), &envelope) != nil {
-				t.Fatalf("exit=%d, expected a single JSON error: %q", code, stderr)
-			}
-			done := int(stopAt) - 2
-			wantWrites := int32(done)
-			if atWrite {
-				wantWrites++
-			}
-			status := "refused"
-			if refusal == "redirect" {
-				status = "unconfirmed"
-				if !strings.Contains(envelope.Error.Hint, "outcome is unknown") || strings.Contains(envelope.Error.Message, "the rest not attempted") {
-					t.Fatalf("lost uncertainty after dispatch: %s", stderr)
-				}
-			}
-			rows := decodeChanges(t, out)
-			if checks.Load() != stopAt || writes.Load() != wantWrites || len(rows) != 3 || envelope.Error.Stop != status {
-				t.Fatalf("checks=%d writes=%d stderr=%s output=%s", checks.Load(), writes.Load(), stderr, out)
-			}
-			for i, row := range rows {
-				want := "not_attempted"
-				if i < done {
-					want = "applied"
-				} else if i == done {
-					want = status
-				}
-				if row.Status != want {
-					t.Fatalf("row %d: want %s, got %s", i, want, row.Status)
-				}
-			}
-			manifests := undoFiles(t, tmp)
-			if len(manifests) != done {
-				t.Fatalf("undo files: %v", manifests)
-			}
-			if done == 0 {
 				return
 			}
-			if !strings.Contains(out, manifests[0]) {
-				t.Fatalf("missing undo path in output: %s", out)
+			fmt.Fprint(w, `{"data":{"aff_campaign_id":1}}`)
+		default:
+			t.Errorf("unexpected path %s", r.URL.Path)
+		}
+	}))
+	defer srv.Close()
+	writeTestConfig(t, tmp, srv.URL, "test-key-123456")
+	pinFixture(t, srv.URL)
+	if blocked {
+		if err := os.WriteFile(undoDir(), []byte("blocked"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	out, stderr, code := runAsMain("campaign", "replace-url", "--match", "spring", "--with", "summer", "--force", format)
+	var envelope struct {
+		Error struct {
+			Stop    string `json:"task_target_stop"`
+			Message string `json:"message"`
+			Hint    string `json:"hint"`
+		} `json:"error"`
+	}
+	if code != 1 || json.Unmarshal([]byte(stderr), &envelope) != nil {
+		t.Fatalf("exit=%d, expected a single JSON error: %q", code, stderr)
+	}
+	done := int(stopAt) - 2
+	wantWrites := int32(done)
+	if atWrite {
+		wantWrites++
+	}
+	status := "refused"
+	if refusal == "redirect" {
+		status = "unconfirmed"
+		if !strings.Contains(envelope.Error.Hint, "outcome is unknown") || strings.Contains(envelope.Error.Message, "the rest not attempted") {
+			t.Fatalf("lost uncertainty after dispatch: %s", stderr)
+		}
+	}
+	var rows []urlChange
+	if format == "--ndjson" {
+		for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+			var row urlChange
+			if err := json.Unmarshal([]byte(line), &row); err != nil {
+				t.Fatalf("expected one JSON object per line: %v", err)
 			}
-			undo, err := loadUndoManifest(manifests[0])
-			if err != nil || len(undo.Changes) != 1 || undo.Changes[0].CampaignID != "1" {
-				t.Fatalf("undo=%+v err=%v", undo, err)
+			if (row.UndoManifest != "") != (!blocked && row.Status == "applied") {
+				t.Fatalf("only an applied row should carry its undo manifest: %s", line)
 			}
-		})
+			rows = append(rows, row)
+		}
+	} else {
+		rows = decodeChanges(t, out)
+	}
+	if checks.Load() != stopAt || writes.Load() != wantWrites || len(rows) != 3 || envelope.Error.Stop != status {
+		t.Fatalf("checks=%d writes=%d stderr=%s output=%s", checks.Load(), writes.Load(), stderr, out)
+	}
+	for i, row := range rows {
+		want := "not_attempted"
+		if i < done {
+			want = "applied"
+		} else if i == done {
+			want = status
+		}
+		if row.Status != want {
+			t.Fatalf("row %d: want %s, got %s", i, want, row.Status)
+		}
+	}
+	if blocked && done > 0 {
+		_, data, ok := strings.Cut(envelope.Error.Hint, "for --undo: ")
+		if !ok {
+			t.Fatalf("missing inline undo manifest: %s", stderr)
+		}
+		path := filepath.Join(tmp, "recovered.json")
+		if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+		undo, err := loadUndoManifest(path)
+		if err != nil || len(undo.Changes) != 1 || undo.Changes[0].CampaignID != "1" {
+			t.Fatalf("undo=%+v err=%v", undo, err)
+		}
+		return
+	}
+	manifests := undoFiles(t, tmp)
+	if len(manifests) != done {
+		t.Fatalf("undo files: %v", manifests)
+	}
+	if done == 0 {
+		return
+	}
+	if !strings.Contains(out, manifests[0]) {
+		t.Fatalf("missing undo path in output: %s", out)
+	}
+	undo, err := loadUndoManifest(manifests[0])
+	if err != nil || len(undo.Changes) != 1 || undo.Changes[0].CampaignID != "1" {
+		t.Fatalf("undo=%+v err=%v", undo, err)
 	}
 }
 

@@ -27,6 +27,7 @@ var campaignURLFields = []string{
 
 // urlChange is one offer URL slot that replace-url rewrites.
 type urlChange struct {
+	UndoManifest string `json:"undo_manifest,omitempty"`
 	CampaignID   string `json:"aff_campaign_id"`
 	CampaignName string `json:"aff_campaign_name"`
 	Field        string `json:"field"`
@@ -159,7 +160,8 @@ func pendingURLChanges(rows []urlChange) []urlChange {
 	return out
 }
 
-// renderURLChanges prints the rows; undoPath, when set, goes in meta.undo_manifest.
+// renderURLChanges keeps the path with each applied row in NDJSON.
+// JSON carries it once in meta.undo_manifest.
 func renderURLChanges(changes []urlChange, undoPath string) error {
 	if changes == nil {
 		changes = []urlChange{}
@@ -167,6 +169,13 @@ func renderURLChanges(changes []urlChange, undoPath string) error {
 	payload := map[string]interface{}{"data": changes}
 	if undoPath != "" {
 		payload["meta"] = map[string]interface{}{"undo_manifest": undoPath}
+		if ndjsonOutput {
+			for i := range changes {
+				if changes[i].Status == "applied" {
+					changes[i].UndoManifest = undoPath
+				}
+			}
+		}
 	}
 	data, err := json.Marshal(payload)
 	if err != nil {
@@ -286,7 +295,6 @@ func applyURLChanges(cmd *cobra.Command, c *api.Client, rows []urlChange, force 
 		if undoPath != "" {
 			output.Success("Undo with: p202 campaign replace-url --undo %s --profile %s", shellArg(undoPath), shellArg(record.Profile))
 		}
-
 	}
 	var manifestHint string
 	if undoErr != nil {
@@ -325,6 +333,11 @@ func applyURLChanges(cmd *cobra.Command, c *api.Client, rows []urlChange, force 
 		err := fmt.Errorf("updating campaign URLs (%d of %d campaign(s) updated and %d staged before it; %s): %w",
 			updated, len(order), staged, stopped, refused)
 		if undoErr != nil {
+			if api.IsTargetRefusal(refused) {
+				// The target stop owns the recovery guidance. Preserve its
+				// identity and outcome warnings before the undo instructions.
+				return targetBatchStop{err, manifestHint}
+			}
 			return withHint(err, "%s %s", hintFor(refused), manifestHint)
 		}
 		return err
@@ -361,7 +374,8 @@ func newCampaignReplaceURLCmd() *cobra.Command {
 			"Undo: every run that applies a change saves the applied slots (old and new\n" +
 			"URL, profile, base URL) to ~/.p202/undo/replace-url-<UTC time>.json and\n" +
 			"prints `Undo with: p202 campaign replace-url --undo <file>` (under --json\n" +
-			"also meta.undo_manifest). --undo puts old_url back only where the slot\n" +
+			"also meta.undo_manifest, under --ndjson undo_manifest on each applied row).\n" +
+			"--undo puts old_url back only where the slot\n" +
 			"still holds that run's new_url; slots changed since, and deleted campaigns,\n" +
 			"are left alone and listed with status skipped. It refuses a manifest\n" +
 			"written against another base URL, cannot be combined with --match, --with,\n" +
