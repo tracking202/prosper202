@@ -77,6 +77,7 @@ final class OfferExperimentIntegrationTest extends TestCase
         foreach (['Team sale', 'New order'] as $name) {
             $definition = ['name' => $name, 'trigger' => ['event' => 'purchase'], 'value' => ['type' => 'from_property']];
             if ($shared && $goals === []) {
+                $definition['within'] = ['days' => 8, 'from' => 'click'];
                 $goal = $this->goals->create(1, \Prosper202\Goals\GoalScope::ACCOUNT, 0,
                     \Prosper202\Goals\GoalDefinition::parse($definition), $this->clock);
                 $this->goals->attach(1, 8, $goal, null, true, $this->clock);
@@ -452,6 +453,27 @@ final class OfferExperimentIntegrationTest extends TestCase
         self::assertSame($expected, $shown['recorded'] ?? false, json_encode($shown));
     }
 
+    public function testFutureAssignmentCannotStartAttributionOrConsumeAnImpression(): void
+    {
+        [$tests, $id, $plan] = $this->setupOffer();
+        $key = ['approval' => $tests->preview(['plan' => $plan])['data']['approval']];
+        $tests->publish($key + ['plan' => $plan]);
+        $input = $key + ['customer_id' => $id, 'consent' => true, 'rendered' => true];
+        $future = time() + 30;
+        try {
+            $tests->shown($input + ['receipt' => self::signed(101, 'early', 'sharing', $future)]);
+            self::fail('An early delivery must wait for its assignment');
+        } catch (ConflictException $e) {
+            self::assertStringContainsString("Retry at $future", $e->getMessage());
+        }
+        foreach (['202_offer_decisions', '202_offer_exposures'] as $table) {
+            self::assertSame(0, (int) self::$db->query("SELECT COUNT(*) FROM $table")->fetch_row()[0]);
+        }
+        $now = time();
+        self::assertTrue($tests->shown($input + ['receipt' => self::signed(101, 'on-time', 'sharing', $now)])['data']['recorded']);
+        self::assertSame($now, (int) self::$db->query('SELECT shown_at FROM 202_offer_decisions')->fetch_row()[0]);
+    }
+
     public function testLateMaxxReceiptPreservesTheLatestImpressionAndItsMetadata(): void
     {
         [$tests, $id, $plan] = $this->setupOffer();
@@ -667,9 +689,21 @@ final class OfferExperimentIntegrationTest extends TestCase
         $goal = $plan['goals'][0]['id'];
         $shown = (int) self::$db->query('SELECT MIN(shown_at) FROM 202_offer_decisions')->fetch_row()[0];
         self::fixture("UPDATE 202_campaign_goals SET created_at=$shown WHERE goal_id=$goal AND campaign_id=8");
+        self::fixture('UPDATE 202_clicks SET click_time=click_time-91*86400');
         $report = $tests->report($key)['data'];
         self::assertFalse($report['preliminary']);
         self::assertSame('sharing', $report['descriptive_leader']);
+
+        // A goal expires at the exclusive end of its eighth day. The
+        // seventh day after exposure still belongs to the experiment.
+        $anchor = (int) self::$db->query('SELECT shown_at FROM 202_offer_decisions WHERE click_id=104')->fetch_row()[0];
+        foreach ([86401, 86400, 86399] as $age) {
+            $visit = $anchor - $age;
+            self::fixture("UPDATE 202_clicks SET click_time=$visit WHERE click_id=104");
+            $window = $tests->report($key)['data'];
+            self::assertSame($age >= 86400, $window['preliminary']);
+            self::assertSame($age >= 86400 ? null : 'sharing', $window['descriptive_leader']);
+        }
 
         $this->goals->detach(1, 8, $goal);
         $lost = $tests->report($key)['data'];

@@ -414,13 +414,16 @@ final class OfferTestsController
             if (!$active || $a['at'] < (int) $test['published_at'] || $a['at'] < $now - 900 || $a['at'] > $now + 60) {
                 throw new ConflictException('Test paused or assignment outside the active period.');
             }
+            if ($a['at'] > $now) {
+                throw new ConflictException('Assignment has not started. Retry at ' . $a['at'] . ' (Unix time) with the same receipt.');
+            }
             $input = $plan;
             unset($input['page'], $input['revision'], $input['url'], $input['offer']);
             $current = $this->validateLocal($input, false);
             if ($current['url'] !== $plan['url']) {
                 throw new ConflictException('Campaign URL changed. Review the mapping.');
             }
-            $shownAt = min($a['at'], $now);
+            $shownAt = $a['at'];
             $eligibility = $this->eligibility($plan, $current['policy'], $id, $shownAt, true);
             if (!$eligibility['eligible']) {
                 return ['data' => ['attributed' => false, 'reason' => $eligibility['reason']]];

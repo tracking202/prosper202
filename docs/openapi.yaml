@@ -19454,7 +19454,7 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
-          description: Stale review, unavailable offer or conflicting assignment
+          description: Stale review, unavailable offer, conflicting assignment or early receipt. For an early receipt retry at the indicated Unix time.
         '422':
           description: Invalid request
   /ltv/offer-tests/report:

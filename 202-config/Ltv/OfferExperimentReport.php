@@ -174,7 +174,7 @@ final class OfferExperimentReport
      * Intersect the campaign membership and version windows of every pinned conversion goal.
      * A removed attachment leaves no history to justify an earlier start.
      *
-     * @return array{int, ?int} inclusive start and exclusive end
+     * @return array{int, ?int, ?int} inclusive start, exclusive end and shortest click window in seconds
      */
     private function conversionCoverage(array $plan): array
     {
@@ -185,26 +185,35 @@ final class OfferExperimentReport
             }
         }
         if ($versions === []) {
-            return [0, null];
+            return [0, null, null];
         }
         $ids = array_keys($versions);
         $set = (new MysqlGoalRepository($this->conn))->campaignSet($this->user, (int) $plan['campaign']);
         $start = 0;
         foreach ($ids as $id) {
             if (!isset($set[$id])) {
-                return [0, 0];
+                return [0, 0, null];
             }
             $start = max($start, $set[$id][0]);
         }
         $marks = implode(',', array_fill(0, count($ids), '?'));
-        $rows = $this->rows("SELECT g.goal_id, g.archived_at, v.version, v.effective_at
+        $rows = $this->rows("SELECT g.goal_id, g.archived_at, v.version, v.effective_at, v.definition
             FROM 202_goals g JOIN 202_goal_versions v ON v.goal_id = g.goal_id
             WHERE g.user_id = ? AND g.goal_id IN ($marks)", str_repeat('i', count($ids)), $ids);
         $end = null;
+        $clickWindow = null;
         $missing = $versions;
         foreach ($rows as $row) {
             $id = (int) $row['goal_id'];
             if ((int) $row['version'] === $versions[$id]) {
+                $definition = GoalDefinition::fromJson($row['definition'], $id);
+                if ($definition->withinDays !== null) {
+                    if ($definition->withinFrom !== 'click') {
+                        // A web visit has no install timestamp.
+                        return [0, 0, null];
+                    }
+                    $clickWindow = min($clickWindow ?? PHP_INT_MAX, $definition->withinDays * 86400);
+                }
                 unset($missing[$id]);
             }
             if ((int) $row['version'] > $versions[$id]) {
@@ -215,7 +224,7 @@ final class OfferExperimentReport
             }
         }
 
-        return [$start, $missing === [] ? $end : 0];
+        return [$start, $missing === [] ? $end : 0, $clickWindow];
     }
 
     private function trace(array $plan, array $d, int $coverageStart, ?int $coverageEnd): array
@@ -306,9 +315,26 @@ final class OfferExperimentReport
                 'assigned' => 0, 'failed_render' => 0, 'mature' => 0, 'paid_orders' => 0, 'buyers' => 0,
                 'unattributed' => 0, 'net_revenue' => [], 'observed_net_revenue' => [], 'role_visitors' => []];
         }
-        [$coverageStart, $coverageEnd] = $this->conversionCoverage($plan);
+        [$coverageStart, $coverageEnd, $clickWindow] = $this->conversionCoverage($plan);
+        $visits = [];
+        if ($clickWindow !== null && $rows !== []) {
+            // GoalEngine anchors a click goal to the latest visit. Only
+            // its timestamp matters here, so ties need no route selection.
+            $ids = array_values(array_unique(array_column($rows, 'click_id')));
+            $marks = implode(',', array_fill(0, count($ids), '?'));
+            $visits = array_column($this->rows("SELECT click_id, MAX(click_time) AS visited
+                FROM 202_clicks WHERE user_id = ? AND click_id IN ($marks) GROUP BY click_id",
+                str_repeat('i', count($ids)), $ids), 'visited', 'click_id');
+        }
         foreach ($rows as $row) {
-            $trace = $this->trace($plan, $row, $coverageStart, $coverageEnd);
+            $start = $coverageStart;
+            $end = $coverageEnd;
+            if ($clickWindow !== null) {
+                $visit = $visits[$row['click_id']] ?? null;
+                $start = max($start, (int) $visit);
+                $end = $visit === null ? 0 : min($end ?? PHP_INT_MAX, (int) $visit + $clickWindow);
+            }
+            $trace = $this->trace($plan, $row, $start, $end);
             $traces[] = $trace;
             $group = &$groups[$row['variant']];
             ++$group['assigned'];
