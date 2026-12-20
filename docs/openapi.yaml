@@ -19689,6 +19689,42 @@ paths:
           description: Stale revision
         '422':
           description: Invalid policy
+  /ltv/offer-pools/compare:
+    post:
+      tags: [LTV]
+      summary: Explain how an offer policy would change recommendations
+      description: >-
+        Requires ltv:read, campaign data and Setup. No writes or delivery. Use the first revision and next_after
+        as after to continue. Sum page distributions by campaign ID and none. A row counts as changed when its
+        campaign ID or source pool ID differs, including a pool ID change when both sides have no offer.
+        evidence.visited_campaigns counts the last 90 days for pool matching. For a legacy choice,
+        evidence.legacy_selection gives its basis, applicable lookback in days and last engagement time when available.
+        Supports up to 60,000 live campaigns and 16 MiB of combined campaign names and URLs.
+        Draft validation supports up to 60,000 categories and 60,000 products.
+        If one customer's history exceeds 12,000 evidence rows or 2 MiB of evidence text in total,
+        the comparison returns 422 with that customer's ID.
+      operationId: ltvCompareOfferPools
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                policy: {$ref: '#/components/schemas/LtvOfferPolicy'}
+                after: {type: integer, minimum: 0}
+                revision: {type: integer, minimum: 0}
+                limit: {type: integer, minimum: 1, maximum: 20, default: 10}
+      responses:
+        '200':
+          description: Page counts, before and after distribution, customer IDs, evidence, exclusions, reasons, policy revision and next_after (null at end)
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          description: Saved policy changed
+        '422':
+          description: Invalid page or draft, or the catalog or customer history exceeds a comparison limit
   /ltv/offer-pools/preview:
     post:
       tags: [LTV]
