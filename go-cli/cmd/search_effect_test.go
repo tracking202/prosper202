@@ -109,8 +109,10 @@ func TestSearchAnswersACompoundRequestByItsSteps(t *testing.T) {
 func TestSearchOneBeforeNamedTarget(t *testing.T) {
 	setTestHome(t, t.TempDir())
 	for task, want := range map[string]string{
-		"list campaigns then send one named event": "p202 event send",
-		"list campaigns then create one tracker":   "p202 tracker create",
+		"list campaigns then send one named event":                "p202 event send",
+		"list campaigns then create one tracker for each of them": "p202 tracker create",
+		"list campaigns then create a tracker for them":           "p202 tracker create",
+		"list campaigns then create one tracker":                  "p202 tracker create",
 	} {
 		a := searchJSON(t, task)
 		if len(a.Steps) != 2 || len(a.Steps[1].Results) == 0 || a.Steps[1].Results[0].Command != want {

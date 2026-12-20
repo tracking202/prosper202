@@ -205,6 +205,7 @@ still needs the browser, see [UI parity](12-ui-parity.md).
 | `p202 click-filter list [add <address> \| update <entry-id> \| remove <entry-id>]` | The address list: `add 203.0.113.0/24 --action filter\|count --note "..."`; `remove` takes `--dry-run`, `--force` and `--ids` |
 | `p202 click-filter test <ip>` | Would a click from this address be filtered, and by which rule? Each check's answer too; records nothing |
 | `p202 click update-cpc` | Set what past clicks cost (the UI's Update CPC): `--from`/`--to` days in the account's time zone, `--cpc`, optional id filters and `--method-of-promotion`; counts first, asks, then writes only the clicks it counted. See [Update CPC, subids and revenue reports](#update-cpc-subids-and-revenue-reports) |
+| `p202 click delete [id]` | Delete clicks, such as test clicks, with their conversions and goal outcomes: one id, `--ids`, or a window and `click list`'s filters; lists them first, asks, then deletes only what the list counted. See [Update CPC, subids and revenue reports](#update-cpc-subids-and-revenue-reports) |
 | `p202 spend import <file\|->` / `p202 spend list` | Record and read what each ad platform billed per ad per hour (the spend ledger, which the reports read as cost). See [Spend ledger](#spend-ledger) |
 | `p202 conversion mark-subids <file\|->` | Mark clicks converted from a subid list, one per line (the UI's Update Subids); once per click, safe to repeat |
 | `p202 conversion delete-subids <file\|->` | Clear the conversions of a subid list (the UI's Delete Subids); previews, asks (`--force`), `--dry-run` |
@@ -580,13 +581,18 @@ writing (`--force` skips the question; with no terminal to answer it, the
 command fails rather than reading "no"). `--dry-run` stops after the check.
 None can be staged: `--staged` is refused before any request. They need a
 role with the `access_to_update_section` permission (and
-`delete_individual_subids` for `delete-subids`), as the pages do; a role
+`delete_individual_subids` for `delete-subids` and `click delete`), as the pages do; a role
 without it is exit 2 with a hint naming `p202 user role assign`.
 
 ```bash
 # What did those clicks really cost? Count, confirm, write.
 p202 click update-cpc --from 2026-10-01 --to 2026-10-07 --cpc 0.25 --aff-campaign-id 12
 p202 click update-cpc --from 2026-10-07 --to 2026-10-07 --cpc 0.00125 --ppc-account-id 3 --dry-run
+
+# Test clicks out of the reports: list what would go, then delete.
+p202 click delete --period today --ip 203.0.113.9 --dry-run
+p202 click delete --period today --ip 203.0.113.9
+p202 click delete --ids 940001,940002 --force
 
 # A network's list of converted subids, one per line (- reads stdin).
 p202 conversion mark-subids subids.txt --dry-run
@@ -619,6 +625,26 @@ p202 conversion undo-upload 7
   chosen by its first visit (its time and the filters) and every visit of it
   gets the new cost. Reports show the new cost once the data engine rebuilds
   those hours (its cron job).
+- **`click delete`** deletes clicks of the account with every visit, their
+  conversions (the rows stay, marked deleted, as `delete-subids` leaves them;
+  a customer's revenue from them is voided, and their postbacks are
+  cancelled or registered for retraction) and the goal outcomes of the
+  click and its PurLink subjects. Retraction delivery requires a
+  configured correction URL.
+  Name them by id (one, or `--ids`, at most 500), or by a window (`--period`,
+  or `--time-from` and `--time-to`) and at least one of `click list`'s
+  filters; a click is selected when any of its visits matches, and the whole
+  click goes. The check lists each click and what would go with it. A filter
+  delete confirms the exact list. If the selection changes, review the new
+  preview before confirming. To act on an earlier preview, use `--ids` with
+  the approved IDs on the profile used for the preview. A later filtered run
+  previews the current matching clicks. Deleting a whole click can also
+  remove activity recorded for its ID since the preview. If a delete stops
+  after committing some clicks, use the profile and original IDs in the
+  recovery hint.
+  A click attributed to an app install is refused. Reports leave deleted
+  clicks out after the data engine
+  rebuilds those hours. Deletion cannot be undone.
 - **`conversion mark-subids`** records each subid's click as converted at its
   campaign's payout (source `subid_upload`), once per click.
   **`conversion delete-subids`** clears each subid's conversions (the clicks

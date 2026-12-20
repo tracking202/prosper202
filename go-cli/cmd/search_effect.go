@@ -209,11 +209,12 @@ type searchAsk struct {
 	verb   string
 	acts   map[string]bool
 	group  string
+	single bool
 }
 
 func askOf(query string, inherit searchIntent) searchAsk {
 	intent, verb := requestIntent(query, inherit)
-	return searchAsk{intent: intent, verb: verb, acts: actsNamedIn(query)}
+	return searchAsk{intent: intent, verb: verb, acts: actsNamedIn(query), single: !stepSeparator.MatchString(query)}
 }
 
 // readsFor reports whether a command line belongs with the reads of a
@@ -299,6 +300,20 @@ func orderByEffect(fused []fusedCommand, summed, bm25f []rankedCommand, terms []
 		}
 		return ask.group != "" && commandGroup(out[i].key) == ask.group && commandGroup(out[j].key) != ask.group
 	})
+	// Within a matched command group prefer an explicitly named write
+	// over a related operation whose help happens to mention the verb.
+	if len(out) > 1 && ask.single && ask.intent == intentChange && termSet[ask.verb] && !namesAGroupExactly(out[0].doc, termSet) {
+		group := commandGroup(out[0].key)
+		if termSet[group] {
+			for i, candidate := range out {
+				if candidate.key == "p202 "+group+" "+ask.verb && effectOf(candidate.key) == effectWrite {
+					copy(out[1:i+1], out[:i])
+					out[0] = candidate
+					break
+				}
+			}
+		}
+	}
 	return out
 }
 
@@ -334,6 +349,26 @@ func requestParts(query string) []string {
 }
 
 var backPointers = stemSet("it its them their they one that those these")
+
+// For an explicit target, a trailing "for each of them" describes the
+// recipients. Keep it in the displayed step but rank the requested action.
+func actionClause(part string) string {
+	fields := strings.Fields(part)
+	for i, f := range fields {
+		if i < 2 || !strings.EqualFold(f, "for") {
+			continue
+		}
+		prefix := strings.Join(fields[:i], " ")
+		if pointsBack(prefix) || !pointsBack(strings.Join(fields[i+1:], " ")) {
+			return part
+		}
+		// "create one for them" still needs its target from the prior read.
+		if len(meaningfulTokens(prefix)) >= 2 {
+			return prefix
+		}
+	}
+	return part
+}
 
 // pointsBack reports whether a part names what the part before it did by a
 // pronoun ("then apply it", "make a key for them").
@@ -468,15 +503,19 @@ func addSearchSteps(summed, bm25f *rankCorpus, a *searchAnswer, limit int) {
 	intent, group, resource := a.Intent, "", ""
 	for _, p := range parts {
 		ask := askOf(p, intent)
-		if pointsBack(p) {
+		clause := p
+		if ask.intent == intentChange {
+			clause = actionClause(p)
+		}
+		if pointsBack(clause) {
 			ask.group = group
 		}
 		var part searchAnswer
-		if pointsBack(p) && ask.intent == intentChange {
+		if pointsBack(clause) && ask.intent == intentChange {
 			target := referencedAction(resource, p, ask)
 			part = directStep(bm25f, target, []string{resource, ask.verb})
 		} else {
-			part = searchRequest(summed, bm25f, p, limit, ask)
+			part = searchRequest(summed, bm25f, clause, limit, ask)
 			// Resolve a literal list request before inferring what "it"
 			// means. A related list can also rank as a confident match.
 			if words := searchTokens(p); len(words) == 2 && words[0] == "list" {

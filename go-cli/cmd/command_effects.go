@@ -42,7 +42,7 @@ var commandEffectTable = []struct{ parent, reads, writes, destructive string }{
 	{"campaign", "check-urls get list optimize", "clone create replace-url update", "delete"},
 	{"campaign economics", "get", "set", ""},
 	{"change", "list show", "", "apply discard"},
-	{"click", "conversions get list", "not-fraud update-cpc", ""},
+	{"click", "conversions get list", "not-fraud update-cpc", "delete"},
 	{"click-filter", "get list test", "set", ""},
 	{"click-filter list", "", "add update", "remove"},
 	{"completion", "bash fish powershell zsh", "", ""},

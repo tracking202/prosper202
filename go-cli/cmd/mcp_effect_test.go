@@ -136,6 +136,14 @@ func TestMCPGetMoreToolsPutsReadsFirstForAReadTask(t *testing.T) {
 		t.Errorf("setup CLI alternatives: %+v", setup.CLI)
 	}
 
+	foundTracker := false
+	for _, line := range ask("list campaigns then create one tracker for each of them").CLI {
+		foundTracker = foundTracker || line.Command == "p202 tracker create"
+	}
+	if !foundTracker {
+		t.Error("lost the explicitly named tracker when the campaigns are referenced")
+	}
+
 	for _, quantity := range []string{"one", "a"} {
 		found := false
 		for _, line := range ask("list campaigns then send " + quantity + " named event").CLI {
