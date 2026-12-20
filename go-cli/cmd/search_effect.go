@@ -481,6 +481,7 @@ func stepResource(step searchStep) string {
 
 var quantityWords = stemSet("both everything last next top bottom few several remaining rest half dozen zero two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty thirty forty fifty sixty seventy eighty ninety hundred thousand million")
 var ordinalWords = stemSet("first second third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth thirteenth fourteenth fifteenth sixteenth seventeenth eighteenth nineteenth twentieth thirtieth fortieth fiftieth sixtieth seventieth eightieth ninetieth hundredth thousandth millionth")
+var relativePositions = stemSet("last next previous final latest earliest newest oldest most recent")
 var ordinalDigits = regexp.MustCompile("^[0-9]+(st|nd|rd|th)$")
 var quantityDigits = regexp.MustCompile("^[0-9]+(st|nd|rd|th)?$")
 
@@ -535,7 +536,7 @@ func scopedFollowUp(resource, clause string, ask searchAsk) (path string, scoped
 		}
 		// A bare verb or a quantity alone supplies no action target.
 		for _, word := range words {
-			if word != ask.verb && word != "of" && !intentFillers[word] && !intentAsking[word] && !quantityWords[word] && !ordinalWords[word] && !quantityDigits.MatchString(word) {
+			if word != ask.verb && word != "of" && !intentFillers[word] && !intentAsking[word] && !quantityWords[word] && !relativePositions[word] && !ordinalWords[word] && !quantityDigits.MatchString(word) {
 				return "", false
 			}
 		}
@@ -547,18 +548,27 @@ func scopedFollowUp(resource, clause string, ask searchAsk) (path string, scoped
 		return "", false
 	}
 	noun := resource[strings.LastIndexByte(resource, ' ')+1:]
-	singular := false
+	// Never send a contextual reference to the global ranker. A
+	// position can select a single item but a count, an unsupported
+	// qualifier or an ambiguous reference cannot establish one target.
+	singular, plural, unknown := false, false, false
 	for _, word := range words {
 		switch {
-		case word == "one" || word == "it" || ordinalWords[word] || ordinalDigits.MatchString(word):
+		case word == "one" || word == "it" || ordinalWords[word] || ordinalDigits.MatchString(word) || relativePositions[word]:
 			singular = true
-		case word == ask.verb || intentFillers[word] || intentAsking[word] || word == noun || word == "of" || word == "them":
+		case word == ask.verb || word == noun || intentAsking[word] || word == "of":
+		case word == "all" || word == "each" || word == "every" || quantityWords[word] || quantityDigits.MatchString(word):
+			plural = true
+		case intentFillers[word] || word == "them":
 		default:
-			return "", false
+			unknown = true
 		}
 	}
-	if !singular {
-		return "", false
+	if unknown {
+		return "", pointsBack(clause)
+	}
+	if !singular || plural {
+		return "", plural || pointsBack(clause)
 	}
 	if resource == "p202 ltv customer" {
 		return "p202 ltv customers", true // accepts an individual customer ID

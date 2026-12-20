@@ -199,6 +199,33 @@ func TestSearchOrdinalAndIntermediateTargets(t *testing.T) {
 	}
 }
 
+func TestSearchPositionalFollowUpsKeepTheirSubject(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	tree := buildCommandTree(rootCmd)
+	for _, subject := range []string{"campaign", "user"} {
+		for _, ref := range []string{"first one", "last one", "last", "next one", "previous one", "second", "third one", "most recent one", "one of those", "one of these", "last two", "top 3", "unsupported one"} {
+			task := "list " + subject + "s then show the " + ref + " then delete it"
+			a := runSearch(tree, []string{task}, 3)
+			if len(a.Steps) != 3 {
+				t.Fatalf("%s: got %d steps", task, len(a.Steps))
+			}
+			for j, verb := range []string{"get", "delete"} {
+				step := a.Steps[j+1]
+				switch ref {
+				case "last two", "top 3", "unsupported one":
+					if step.GoodMatch || len(step.Results) != 0 {
+						t.Errorf("%s: step %d must abstain, got %+v", task, j+2, step.Results)
+					}
+				default:
+					if !step.GoodMatch || len(step.Results) != 1 || step.Results[0].Command != "p202 "+subject+" "+verb {
+						t.Errorf("%s: step %d got %+v", task, j+2, step.Results)
+					}
+				}
+			}
+		}
+	}
+}
+
 func TestSearchScopedFollowUp(t *testing.T) {
 	setTestHome(t, t.TempDir())
 	for task, want := range map[string]string{
