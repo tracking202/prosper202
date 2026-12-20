@@ -249,6 +249,19 @@ final class RevenueReconciliation
         if ($event['currency'] !== $this->customers->accountCurrency($this->user)) {
             return ['status' => 'hold', 'reason' => 'currency mismatch'];
         }
+        // A subscription delivery can be keyed without a payment ID. The
+        // writer scopes that key and timestamps delivery, which may be later
+        // than billing. Check both storage forms for this customer only.
+        $tx = $event['transaction_id'];
+        if ($this->rows("SELECT event_id FROM 202_revenue_events
+                WHERE user_id = ? AND customer_id = ? AND source = 'subscription'
+                  AND subscription_id IS NOT NULL AND (transaction_id IS NULL OR transaction_id = '')
+                  AND (idempotency_key = BINARY CONCAT('sub:', subscription_id, ':', event_type, ':key:', ?)
+                    OR idempotency_key = BINARY CONCAT('sub:', subscription_id, ':', event_type, ':keyh:', ?))
+                LIMIT 1" . ($lock ? ' FOR UPDATE' : ''),
+            'iss', [$event['customer_id'], $tx, hash('sha256', $tx)])) {
+            return ['status' => 'hold', 'reason' => 'possible subscription delivery with the same reference'];
+        }
         // An older integration may have sent the payment without a transaction
         // reference. Similar money and time warrant review, never a second sale.
         if ($this->rows("SELECT event_id FROM 202_revenue_events WHERE user_id = ? AND customer_id = ?

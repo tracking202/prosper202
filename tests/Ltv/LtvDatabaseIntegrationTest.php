@@ -4053,6 +4053,43 @@ CHILD;
             (float) $this->scalar("SELECT total_revenue FROM 202_customers WHERE customer_id=$id"));
     }
 
+    public static function delayedDeliveryKeys(): iterable
+    {
+        yield 'ordinary key before preview' => ['inv77', false];
+        yield 'long key before preview' => [str_repeat('Q', 191), false];
+        yield 'ordinary key before resume' => ['inv77', true];
+        yield 'long key before resume' => [str_repeat('Q', 191), true];
+    }
+
+    /** @dataProvider delayedDeliveryKeys */
+    public function testDelayedSubscriptionKeyPreventsDoubleBooking(string $key, bool $resume): void
+    {
+        $repo = new MysqlCustomerRepository(self::$conn);
+        $api = new \Api\V3\Controllers\LtvController(self::$db, 1);
+        $id = $repo->resolveOrCreateByAlias(1, 'custom', 'late-renewal', [], null, time());
+        $subs = new \Prosper202\Ltv\MysqlSubscriptionRepository(self::$conn, $repo);
+        $subs->upsert(1, ['external_sub_id' => 'annual', 'amount' => 17.0, 'status' => 'active', 'customer_id' => $id]);
+        $renewal = ['event_type' => 'renewal', 'amount' => 17, 'currency' => 'USD',
+            'transaction_id' => $key, 'occurred_at' => time() - 60];
+        $events = $resume ? [['transaction_id' => 'prior', 'amount' => 3, 'occurred_at' => time() - 120] + $renewal] : [];
+        $events[] = $renewal;
+        $body = ['export' => ['version' => 1, 'profiles' => [['customer_id' => $id, 'events' => $events]]]];
+        if ($resume) {
+            $batch = ['batch_id' => $api->previewReconciliation($body)['data']['batch_id']];
+            $api->applyReconciliation($batch + $body + ['limit' => 1]);
+        }
+        self::assertTrue($subs->recordEvent(1, 'annual', 'renewal', ['idempotency_key' => $key])['inserted']);
+        if (!$resume) {
+            $preview = $api->previewReconciliation($body)['data'];
+            self::assertSame('hold', $preview['rows'][0]['status']);
+            $batch = ['batch_id' => $preview['batch_id']];
+        }
+        $receipt = $api->applyReconciliation($batch + $body)['data'];
+        self::assertSame('hold', $receipt['rows'][(int) $resume]['status']);
+        self::assertSame($resume ? 20.0 : 17.0, (float) $this->scalar("SELECT total_revenue FROM 202_customers WHERE customer_id=$id"));
+        self::assertSame($resume ? 2 : 1, (int) $this->scalar("SELECT order_count FROM 202_customers WHERE customer_id=$id"));
+    }
+
     public static function unrelatedImportOrder(): iterable
     {
         yield 'import before first delivery' => [true, true];
