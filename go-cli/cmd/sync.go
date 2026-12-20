@@ -753,6 +753,9 @@ func syncProfileRows(entities []string, targetClient *api.Client, opts syncOptio
 				}
 				if !opts.DryRun {
 					if _, err := targetClient.PutIfMatch(portableEntities[currentEntity]+"/"+targetID, payload, etag); err != nil {
+						if api.IsTargetRefusal(err) {
+							return nil, syncWriteFailure(err, currentEntity, targetID, completed+result.Synced)
+						}
 						var remote *api.APIError
 						if bound && errors.As(err, &remote) && (remote.Status == 409 || remote.Status == 412) {
 							return nil, fmt.Errorf("destination changed at %s[%s] after %d confirmed writes, no new manifest saved: %w", currentEntity, key, completed+result.Synced, err)

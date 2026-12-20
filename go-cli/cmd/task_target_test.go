@@ -1104,3 +1104,96 @@ func TestTaskTargetSyncPreservesCampaignLinks(t *testing.T) {
 		})
 	}
 }
+
+func TestTaskTargetMappedRenameProgress(t *testing.T) {
+	for _, stop := range []string{"preflight", "redirect", "success"} {
+		t.Run(stop, func(t *testing.T) {
+			t.Cleanup(resetCommandState)
+			var drift atomic.Bool
+			var writes atomic.Int32
+			fixture := func(source bool) *httptest.Server {
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					switch r.URL.Path {
+					case "/api/versions":
+						fmt.Fprint(w, `{"data":{"preferred":"v3","supported":["v3"]}}`)
+					case "/api/v3/capabilities":
+						account := 1
+						if !source && stop == "preflight" && writes.Load() == 1 {
+							account = 2
+						}
+						taskBatchReply(w, account)
+					case "/api/v3/ppc-networks":
+						var rows []map[string]any
+						for i, name := range []string{"Alpha", "Bravo", "Charlie"} {
+							platform := "chatgpt_ads"
+							if !source && drift.Load() {
+								name += " previous"
+								platform = ""
+							}
+							rows = append(rows, map[string]any{"ppc_network_id": i + 1, "ppc_network_name": name, "ppc_network_platform": platform, "etag": `"v2"`})
+						}
+						json.NewEncoder(w).Encode(map[string]any{"data": rows})
+					case "/api/v3/ppc-networks/1", "/api/v3/ppc-networks/2", "/api/v3/ppc-networks/3":
+						if source || r.Method != "PUT" || !drift.Load() {
+							t.Errorf("unexpected write %s", r.URL.Path)
+						}
+						n := writes.Add(1)
+						if n == 2 && stop == "redirect" {
+							w.WriteHeader(http.StatusTemporaryRedirect)
+							return
+						}
+						fmt.Fprintf(w, `{"data":{"ppc_network_id":%d}}`, n)
+					default:
+						if r.Method != "GET" {
+							t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
+						}
+						fmt.Fprint(w, `{"data":[]}`)
+					}
+				}))
+				t.Cleanup(srv.Close)
+				return srv
+			}
+			src, dst := fixture(true), fixture(false)
+			syncProfiles(t, src.URL, dst.URL)
+			pinFixture(t, dst.URL)
+			if _, _, err := executeCommand("sync", "all", "--from", "source", "--to", "target"); err != nil {
+				t.Fatal(err)
+			}
+			files, err := filepath.Glob(filepath.Join(syncstate.Dir(), "*.json"))
+			if err != nil || len(files) != 1 {
+				t.Fatalf("manifest %v: %v", files, err)
+			}
+			before, err := os.ReadFile(files[0])
+			if err != nil {
+				t.Fatal(err)
+			}
+			drift.Store(true)
+			_, stderr, code := runAsMain("re-sync", "--force-update", "--from", "source", "--to", "target", "--json")
+			if stop == "success" {
+				if code != 0 || writes.Load() != 3 {
+					t.Fatalf("writes=%d err=%s", writes.Load(), stderr)
+				}
+				return
+			}
+			want, count := "refused", int32(1)
+			if stop == "redirect" {
+				want, count = "unconfirmed", 2
+			}
+			var e struct {
+				Error struct {
+					Stop    string `json:"task_target_stop"`
+					Message string
+				}
+			}
+			if code != ExitValidation || json.Unmarshal([]byte(stderr), &e) != nil || e.Error.Stop != want || writes.Load() != count ||
+				!strings.Contains(e.Error.Message, "ppc-networks[2]") || !strings.Contains(e.Error.Message, "1 confirmed write") ||
+				!strings.Contains(e.Error.Message, "no new manifest") {
+				t.Fatalf("writes=%d exit=%d err=%s", writes.Load(), code, stderr)
+			}
+			after, err := os.ReadFile(files[0])
+			if err != nil || string(after) != string(before) {
+				t.Fatal("changed the manifest on a target stop")
+			}
+		})
+	}
+}
