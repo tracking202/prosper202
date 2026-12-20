@@ -128,8 +128,9 @@ final class StrategyRead
         // A skipped midnight can normalize to 01:00. Resolve each date independently.
         $today = (new \DateTimeImmutable('@' . $now))->setTimezone($zone)->setTime(12, 0);
 
-        $start = $today->modify("-$days days")->setTime(0, 0)->getTimestamp();
-        $end = $today->setTime(0, 0)->getTimestamp();
+        // Parse the date itself so a repeated midnight starts at its first occurrence.
+        $start = (new \DateTimeImmutable($today->modify("-$days days")->format('Y-m-d'), $zone))->getTimestamp();
+        $end = (new \DateTimeImmutable($today->format('Y-m-d'), $zone))->getTimestamp();
 
         // The ledger has whole UTC hours. Either boundary can split an
         // hour, including across a half-hour daylight saving transition.

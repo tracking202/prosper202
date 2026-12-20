@@ -210,7 +210,8 @@ final class AdGroupThemes
                     throw new \UnexpectedValueException('an OpenAI insights row has a day that does not read: ' . (string) $r['day']);
                 }
                 // Resolve the next midnight independently, even if this day began at 01:00.
-                $end = $start->setTime(12, 0)->modify('+1 day')->setTime(0, 0)->getTimestamp();
+                $tomorrow = $start->setTime(12, 0)->modify('+1 day')->format('Y-m-d');
+                $end = (new \DateTimeImmutable($tomorrow, $start->getTimezone()))->getTimestamp();
                 if ($start->getTimestamp() < $from || $end - 1 > $to) {
                     continue;
                 }

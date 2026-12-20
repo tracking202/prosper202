@@ -1471,6 +1471,36 @@ final class OpenAiStrategyIntegrationTest extends TestCase
         }
     }
 
+    public function testOverlappingLeadsShareOnePurchaseAcrossMergedCustomers(): void
+    {
+        $store = $this->store();
+        $this->campaign(32, null, 'replace');
+        $dest = $this->destination($store, ['enabled' => true, 'hold_days' => 0, 'margin_pct' => 100,
+            'new_customers_only' => false], ['event_types' => [31 => 'lead_created']]);
+        $now = time();
+        for ($i = 0; $i < 15; $i++) {
+            $customer = 200 + $i;
+            $alias = 400 + $i;
+            foreach ([$customer, $alias] as $id) {
+                self::fixture("INSERT INTO 202_customers SET customer_id=$id, user_id=1, primary_ref='c-$id',
+                    first_seen_time=1, last_activity_time=1, created_at=1, updated_at=1");
+            }
+            $early = $this->sale(300 + $i, 'EARLY-' . $i, '0', $customer);
+            $late = $this->sale(400 + $i, 'LATE-' . $i, '0', $i % 2 === 0 ? $alias : $customer);
+            $order = $this->sale(500 + $i, 'ORDER-' . $i, '100', $customer, 32);
+            self::fixture("UPDATE 202_customers SET merged_into_customer_id=$customer WHERE customer_id=$alias");
+            self::fixture('UPDATE 202_conversion_logs SET conv_time=' . ($now - 97 * 86400) . " WHERE conv_id=$early");
+            self::fixture('UPDATE 202_conversion_logs SET conv_time=' . ($now - 95 * 86400) . " WHERE conv_id=$late");
+            self::fixture('UPDATE 202_conversion_logs SET conv_time=' . ($now - 85 * 86400) . " WHERE conv_id=$order");
+        }
+        $read = new StrategyRead(new Connection(self::$db), $store, $this->queue($store));
+        $targets = array_column($read->read(1, $dest, ['target'], null, null, 30, $now)['target'], null, 'event_type');
+        $lead = $targets['lead_created'];
+        self::assertSame('50.00', $lead['breakeven']);
+        self::assertSame([30, 15, 50.0], [$lead['events'], $lead['customers'], $lead['close_rate_pct']]);
+        self::assertLessThanOrEqual(35, (float) $lead['suggested']);
+    }
+
     public function testMatureGoalCountsOnlyLaterPurchasesAsRepeats(): void
     {
         $store = $this->store();
@@ -1728,6 +1758,8 @@ final class OpenAiStrategyIntegrationTest extends TestCase
             ['America/Santiago', '2026-09-06', '2026-09-07'],
             ['Africa/Cairo', '2026-04-23', '2026-04-24'],
             ['Africa/Cairo', '2026-04-24', '2026-04-25'],
+            ['America/Havana', '2025-11-01', '2025-11-02'],
+            ['America/Havana', '2025-11-02', '2025-11-03'],
             ['America/New_York', '2026-11-01', '2026-11-02'],
             ['UTC', '2026-09-06', '2026-09-07'],
         ];
