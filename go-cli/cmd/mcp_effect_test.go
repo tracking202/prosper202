@@ -136,6 +136,26 @@ func TestMCPGetMoreToolsPutsReadsFirstForAReadTask(t *testing.T) {
 		t.Errorf("setup CLI alternatives: %+v", setup.CLI)
 	}
 
+	for task, target := range map[string]string{
+		"list customers and delete one":     "p202 ltv customer erase",
+		"list products and delete one":      "p202 ltv product delete",
+		"list campaigns then delete one":    "p202 campaign delete",
+		"list users then delete it":         "p202 user delete",
+		"show account health and delete it": "",
+	} {
+		got := ask(task)
+		found := false
+		for _, line := range got.CLI {
+			if line.Effect == effectDestructive && line.Command != target {
+				t.Errorf("%s: suggested %s", task, line.Command)
+			}
+			found = found || line.Command == target
+		}
+		if target == "p202 ltv product delete" && !found {
+			t.Errorf("%s: missing product deletion from CLI alternatives", task)
+		}
+	}
+
 	// A task a tool does names no CLI command.
 	if a = ask("why did a conversion not reach Google Ads"); len(a.CLI) != 0 || a.Tools[0].Name != "destination_deliveries" || strings.Contains(a.Note, "cli") {
 		t.Errorf("a delivery's task: first %s, cli %+v, note %q", a.Tools[0].Name, a.CLI, a.Note)

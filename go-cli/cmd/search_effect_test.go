@@ -106,8 +106,43 @@ func TestSearchAnswersACompoundRequestByItsSteps(t *testing.T) {
 	}
 }
 
-// One request with one confident command has no steps; two parts that each
-// open with a verb do, each read by its own verb.
+func TestSearchResolvesActionTarget(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	for request, want := range map[string]string{
+		"list customers and delete one":                  "p202 ltv customer erase",
+		"show customer profile and delete it":            "p202 ltv customer erase",
+		"list customers then merge them":                 "p202 ltv customer merge",
+		"list products then delete one":                  "p202 ltv product delete",
+		"list companies then merge them":                 "p202 ltv company merge",
+		"list campaigns then delete one":                 "p202 campaign delete",
+		"list campaigns then delete it":                  "p202 campaign delete",
+		"list users then delete one":                     "p202 user delete",
+		"list users then delete it":                      "p202 user delete",
+		"show account health then delete it":             "",
+		"list customers and delete one of their reports": "",
+	} {
+		a := searchJSON(t, request)
+		if len(a.Steps) != 2 {
+			t.Errorf("%s: got %d steps", request, len(a.Steps))
+			continue
+		}
+		step := a.Steps[1]
+		if want == "" {
+			if step.GoodMatch || len(step.Results) != 0 {
+				t.Errorf("%s: unresolved target yielded %d results", request, len(step.Results))
+			}
+			continue
+		}
+		var got []string
+		for _, r := range step.Results {
+			got = append(got, r.Command)
+		}
+		if len(got) != 1 || got[0] != want || !step.GoodMatch {
+			t.Errorf("%s: got %v, want %s", request, got, want)
+		}
+	}
+}
+
 func TestSearchStepsAtSentenceEnds(t *testing.T) {
 	setTestHome(t, t.TempDir())
 	for _, end := range []string{"? ", "! ", ". "} {
@@ -118,6 +153,8 @@ func TestSearchStepsAtSentenceEnds(t *testing.T) {
 	}
 }
 
+// One request with one confident command has no steps; two parts that each
+// open with a verb do, each read by its own verb.
 func TestSearchStepsAreForSeveralTasks(t *testing.T) {
 	setTestHome(t, t.TempDir())
 	if a := searchJSON(t, "clicks and conversions per campaign"); !a.GoodMatch || len(a.Steps) != 0 {

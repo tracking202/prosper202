@@ -83,6 +83,9 @@ write or destructive). For a read request, commands that only read come first.
 Destructive commands come last unless the request names the action (delete,
 merge) or matches the task phrase exactly. For a request with several tasks,
 the JSON response also lists the commands for each part under `steps`.
+For a follow-up such as “delete one”, search looks for a matching action on
+the previous resource. If it cannot identify that resource and action, the step
+has no candidates and `good_match` is false. Name the resource explicitly.
 Without `--quiet` it fails (exit 1, nothing on stdout) only when nothing matches, or
 when the words name a UI page no command does, which it answers with where that page's
 work is done instead.

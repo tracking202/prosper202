@@ -346,6 +346,86 @@ func pointsBack(part string) bool {
 	return false
 }
 
+// These list commands name their resource in the plural. Their writes
+// live under a separate, singular path.
+var ltvListResources = map[string]string{
+	"p202 ltv customers": "customer",
+	"p202 ltv companies": "company",
+	"p202 ltv products":  "product",
+}
+
+func directStep(corpus *rankCorpus, path string, matched []string) searchAnswer {
+	for _, doc := range corpus.docs {
+		if doc.key == path && doc.cmd != nil {
+			return searchAnswer{GoodMatch: true, Results: []searchResult{{
+				Command: path, Short: doc.cmd.Short, Effect: effectOf(path),
+				Matched: matched, Coverage: 1,
+			}}}
+		}
+	}
+	return searchAnswer{Results: []searchResult{}}
+}
+
+// A broad group such as ltv covers several unrelated resources. Only a
+// clear read of a particular resource can supply a later action's target.
+func stepResource(step searchStep, prior string) string {
+	if len(step.Results) == 0 || step.Results[0].Effect != effectRead {
+		return ""
+	}
+	path := step.Results[0].Command
+	last := strings.LastIndexByte(path, ' ')
+	resource := path[:last]
+	if noun := ltvListResources[path]; noun != "" {
+		resource += " " + noun
+	} else {
+		switch path[last+1:] {
+		case "list", "get", "show":
+		default:
+			return ""
+		}
+	}
+	if pointsBack(step.Part) && prior == resource {
+		return prior
+	}
+	if !step.GoodMatch {
+		return ""
+	}
+	// Do not turn a merely related first result into a definite target.
+	words := searchTokens(step.Part)
+	for _, word := range searchTokens(resource[strings.LastIndexByte(resource, ' ')+1:]) {
+		if !containsString(words, word) {
+			return ""
+		}
+	}
+	return resource
+}
+
+// Match a pronoun to one direct action on the previous resource before
+// ranking. "delete one" must not draw a different command into the list
+// because its help mentions "one per line".
+func referencedAction(resource, part string, ask searchAsk) string {
+	if resource == "" || ask.intent != intentChange {
+		return ""
+	}
+	for _, word := range searchTokens(part) {
+		if word != ask.verb && !backPointers[word] && !intentFillers[word] && !intentAsking[word] {
+			return ""
+		}
+	}
+	target := ""
+	for leaf, act := range destructiveActs {
+		path := resource + " " + leaf
+		if effectOf(path) != effectDestructive || !ask.acts[act] || !actWords[act][ask.verb] {
+			continue
+		}
+		if target != "" {
+			return ""
+		}
+		target = path
+	}
+	return target
+}
+
 // addSearchSteps answers a request of several tasks part by part: when no
 // one command is a confident answer for all of it, or when two of its parts
 // each begin with a verb ("create a campaign, then make a tracker").
@@ -366,17 +446,34 @@ func addSearchSteps(summed, bm25f *rankCorpus, a *searchAnswer, limit int) {
 	if limit > stepResults {
 		limit = stepResults
 	}
-	intent, group := a.Intent, ""
+	intent, group, resource := a.Intent, "", ""
 	for _, p := range parts {
 		ask := askOf(p, intent)
 		if pointsBack(p) {
 			ask.group = group
 		}
-		part := searchRequest(summed, bm25f, p, limit, ask)
+		var part searchAnswer
+		if pointsBack(p) && ask.intent == intentChange && len(ask.acts) != 0 {
+			target := referencedAction(resource, p, ask)
+			part = directStep(bm25f, target, []string{resource, ask.verb})
+		} else {
+			part = searchRequest(summed, bm25f, p, limit, ask)
+			// Resolve a literal list request before inferring what "it"
+			// means. A related list can also rank as a confident match.
+			if words := searchTokens(p); len(words) == 2 && words[0] == "list" {
+				for path, noun := range ltvListResources {
+					if words[1] == noun {
+						part = directStep(bm25f, path, words)
+					}
+				}
+			}
+		}
 		step := searchStep{Part: p, Intent: ask.intent, GoodMatch: part.GoodMatch, UnknownTerms: part.UnknownTerms, Results: part.Results}
 		if t := part.notInCLI; t != nil {
 			step.NotInCLI = t.Instead
 		}
+		resource = stepResource(step, resource)
+		group = ""
 		if len(part.Results) > 0 {
 			group = commandGroup(part.Results[0].Command)
 		}
