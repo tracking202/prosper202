@@ -61,6 +61,7 @@ final class LedgerRowsCarryTheirCurrencyTest extends TestCase
         '202-config/Conversion/Ledger/TransactionSale.php' => [self::ROW, 'returns the selected reversal sale with its recorded currency'],
         '202-config/PaymentNotification/ProviderReceipt.php' => [self::SIGN, 'checks only the sign of a historic payout to identify a sale that already owns the receipt, regardless of its currency'],
         '202-config/Update/SubidBatch.php' => [self::NETS, 'compares an uploaded line with the sale already on its click; the message mentions a currency sign'],
+        '202-config/Destinations/RefundRate.php' => [self::NETS, 'learns the share of a sale its own reversals took back, a ratio of two amounts in the sale\'s currency'],
         '202-config/Attribution/CountedAmount.php' => [self::NETS, 'a sale less its own reversals, which take the sale\'s currency'],
         '202-config/Notifications/NotificationOutbox.php' => [self::NETS, 'the traffic source\'s postback URL has a payout token and none for a currency: the number is sent as recorded'],
         '202-config/Conversion/Ledger/LedgerReportSql.php' => [self::TOTALS, 'the reports\' counted parts, added per click and group; RevenueCurrencies says what the period holds in other currencies'],

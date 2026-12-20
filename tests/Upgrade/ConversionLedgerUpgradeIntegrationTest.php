@@ -261,7 +261,7 @@ final class ConversionLedgerUpgradeIntegrationTest extends TestCase
         $reconciler = new SchemaReconciler(static fn (string $sql) => _upgrade_query($sql));
         $this->assertTrue($reconciler->reconcile(ConversionTables::conversionLogs()));
         // Reconcile the columns and keys the installer adds after the ledger
-        // step, including the 1.9.81 explicit-zero provenance field.
+        // step, including the 1.9.81 explicit-zero provenance field and ingestion time.
         $this->assertSame(
             [
                 "ALTER TABLE `202_conversion_logs` ADD COLUMN `currency` char(3) NOT NULL DEFAULT '' AFTER `match_method`",
@@ -276,8 +276,10 @@ final class ConversionLedgerUpgradeIntegrationTest extends TestCase
                     . ' AFTER `explicit_zero_payout`',
                 'ALTER TABLE `202_conversion_logs` ADD COLUMN `reversal_requested` decimal(11,5) DEFAULT NULL'
                     . ' AFTER `reversal_cap`',
-                "ALTER TABLE `202_conversion_logs` ADD COLUMN `maxx_paid_confirmed` tinyint(1) unsigned NOT NULL DEFAULT '0'"
+                'ALTER TABLE `202_conversion_logs` ADD COLUMN `ingested_at` int(10) unsigned DEFAULT NULL'
                     . ' AFTER `reversal_requested`',
+                "ALTER TABLE `202_conversion_logs` ADD COLUMN `maxx_paid_confirmed` tinyint(1) unsigned NOT NULL DEFAULT '0'"
+                    . ' AFTER `ingested_at`',
                 'ALTER TABLE `202_conversion_logs` ADD KEY `provider_receipt` (`user_id`,`source`,`transaction_id`)',
                 'ALTER TABLE `202_conversion_logs` ADD KEY `user_conv_time` (`user_id`,`conv_time`)',
                 'ALTER TABLE `202_conversion_logs` ADD KEY `user_currency_click_time` (`user_id`,`currency`,`click_time`)',

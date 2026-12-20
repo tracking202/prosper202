@@ -76,6 +76,7 @@ final class ConversionTables
             self::attributionBackfill(),
             self::conversionUploads(),
             self::notificationPending(),
+            self::notificationAckCounters(),
             self::notificationCorrectionUrls(),
             self::attributionRollupDirty(),
             self::attributionRollupDirtyClicks(),
@@ -131,6 +132,7 @@ final class ConversionTables
                 `explicit_zero_payout` tinyint(1) unsigned NOT NULL DEFAULT '0',
                 `reversal_cap` decimal(11,5) DEFAULT NULL,
                 `reversal_requested` decimal(11,5) DEFAULT NULL,
+                `ingested_at` int(10) unsigned DEFAULT NULL,
                 `maxx_paid_confirmed` tinyint(1) unsigned NOT NULL DEFAULT '0',
                 PRIMARY KEY (`conv_id`),
                 UNIQUE KEY `uniq_click_dedupe` (`click_id`,`dedupe_key`),
@@ -299,6 +301,8 @@ final class ConversionTables
      * - url is resolved when the row is queued, with the tokens of the row
      *   it announces, so what is sent is what was decided in the
      *   transaction.
+     * - attempt_evidence distinguishes confirmed rejection from delivery that may
+     *   have occurred. Older rows may lack this history.
      */
     public static function notificationPending(): SchemaDefinition
     {
@@ -319,11 +323,28 @@ final class ConversionTables
                 `last_error` varchar(255) DEFAULT NULL,
                 `created_at` int(10) unsigned NOT NULL,
                 `sent_at` int(10) unsigned DEFAULT NULL,
+                `acknowledgement_sequence` bigint(20) unsigned DEFAULT NULL,
+                `transport_lease_until` int(10) unsigned DEFAULT NULL,
+                `attempt_evidence` text DEFAULT NULL,
                 PRIMARY KEY (`notification_id`),
                 UNIQUE KEY `conv_destination_kind` (`conv_id`,`pixel_id`,`destination`,`kind`,`generation`),
                 KEY `status_next` (`status`,`next_attempt_at`),
-                KEY `user_id` (`user_id`)
+                KEY `user_id` (`user_id`),
+                KEY `user_receipt` (`user_id`,`acknowledgement_sequence`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='Traffic-source notifications queued with the conversions they announce'"
+        );
+    }
+
+    /** The next acknowledged notification is ordered within its account. */
+    public static function notificationAckCounters(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::NOTIFICATION_ACK_COUNTERS,
+            "CREATE TABLE IF NOT EXISTS `" . TableRegistry::NOTIFICATION_ACK_COUNTERS . "` (
+                `user_id` mediumint(8) unsigned NOT NULL,
+                `last_sequence` bigint(20) unsigned NOT NULL,
+                PRIMARY KEY (`user_id`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='Per-account traffic-source acknowledgment order'"
         );
     }
 

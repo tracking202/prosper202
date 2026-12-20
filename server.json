@@ -1,0 +1,18 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "com.tracking202/prosper202",
+  "title": "Prosper202",
+  "description": "Self-hosted conversion and click tracking: read reports and manage campaigns on your own install.",
+  "version": "1.9.81",
+  "websiteUrl": "https://prosper.tracking202.com/ai/",
+  "repository": {
+    "url": "https://github.com/tracking202/prosper202",
+    "source": "github"
+  },
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://mcp.tracking202.com/mcp"
+    }
+  ]
+}

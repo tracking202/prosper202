@@ -34,6 +34,8 @@ A refund, chargeback or other reversal, and any conversion with a negative amoun
 
 Before sending a `conversion.recorded` delivery to the account's paired Maxx webhook, the dispatcher rechecks the conversion and click under the existing click and consent locks. A refusal written after queueing suppresses the pending delivery. Its status becomes `failed`, its attempt count stays unchanged, and its reason begins `consent withheld:`. Suppression does not mark the webhook dead. Other webhook endpoints retain their existing delivery behavior.
 
+The delivery to the paired Maxx webhook leaves out `data.payload.ip`, the visitor's IP address, and `data.payload.pixel_type`. Maxx uses neither. The rest of the body is sent as it was queued, and the signature covers the body that is sent. A delivery queued before the upgrade is sent without them too. Other webhook endpoints subscribed to `conversion.recorded` still receive every field.
+
 The dispatcher captures the paired-webhook classification before claiming the row, so disconnecting and pairing again cannot turn an already claimed Maxx conversion into an unrestricted generic delivery. A pairing-read failure leaves the row unclaimed. A consent-read or lock failure after claiming leaves the row pending until its lease expires, without counting an HTTP attempt. The guard holds the click and consent locks through the HTTP send, so a slow endpoint can delay other writes for that click until the request ends.
 
 The Worker also rejects an envelope whose consent marker is true. Old queued envelopes without the marker still undergo the Prosper202 dispatch-time check.

@@ -226,32 +226,84 @@ final class ConversionBridgeIntegrationTest extends TestCase
         ));
     }
 
-    public function testAConsentedConversionReachesThePairedDispatcherWithItsExactEnvelope(): void
+    /** Every field of a conversion the paired Maxx webhook is sent: a new one is listed once Maxx reads it. */
+    private const SENT_TO_MAXX = [
+        'idempotency_key', 'click_id', 'transaction_id', 'conv_id', 'campaign_id', 'payout', 'currency',
+        'conv_time', 'click_time', 'consent_withheld', 'paid_order',
+    ];
+
+    public function testThePairedMaxxWebhookIsSentTheConversionWithoutTheVisitorsIp(): void
     {
-        $webhook = $this->subscribeWildcard();
-        $this->pairWebhook($webhook);
+        $paired = $this->subscribeWildcard();
+        $other = $this->subscribeWildcard();
+        $this->pairWebhook($paired);
         $this->insertClick(9500);
-        $result = p202RecordConversion(
-            self::$db, $this->log(9500), \Prosper202\Conversion\Ledger\MatchMethod::CLICK_ID,
-            '', true, '10.0', 'TX-CONSENTED'
-        );
+        $result = p202RecordConversion(self::$db, $this->log(9500), self::BY_ID, '', true, '10.0', 'TX/CONSENTED-é');
         $queued = $this->deliveries();
-        self::assertCount(1, $queued);
+        self::assertCount(2, $queued);
+        $asQueued = $queued[0]['payload'];
+        self::assertStringContainsString('"transaction_id":"TX\\/CONSENTED-\\u00e9"', $asQueued);
+        self::assertSame($asQueued, $queued[1]['payload'], 'one body is queued for every webhook');
+        $withheld = ',"pixel_type":3,"ip":"203.0.113.9"';
+        self::assertStringContainsString($withheld, $asQueued);
+
         $sent = [];
-        $report = WebhookDispatcher::runExclusive(self::$conn, time() + 10, static function (array $delivery) use (&$sent): array {
-            $sent[] = $delivery;
+        $send = static function (array $delivery) use (&$sent): array {
+            $sent[(int) $delivery['webhook_id']] = $delivery;
 
             return [true, 204, ''];
-        });
+        };
+        $report = WebhookDispatcher::runExclusive(self::$conn, time() + 10, $send);
         self::assertNotNull($report);
-        self::assertSame(1, $report['delivered']);
-        self::assertCount(1, $sent);
-        self::assertSame($queued[0]['payload'], $sent[0]['payload']);
-        $payload = json_decode($sent[0]['payload'], true, 512, JSON_THROW_ON_ERROR)['data']['payload'];
+        self::assertSame(2, $report['delivered']);
+        self::assertEqualsCanonicalizing([$paired, $other], array_keys($sent));
+
+        $body = $sent[$paired]['payload'];
+        $payload = json_decode($body, true, 512, JSON_THROW_ON_ERROR)['data']['payload'];
+        self::assertEqualsCanonicalizing(self::SENT_TO_MAXX, array_keys($payload), 'the fields Maxx is sent');
         self::assertSame((int) $result['conv_id'], $payload['conv_id']);
         self::assertSame(9500, $payload['click_id']);
+        self::assertFalse($payload['paid_order'], 'a postback alone is not a confirmed payment');
         self::assertFalse($payload['consent_withheld']);
-        self::assertSame('delivered', $this->deliveries()[0]['status']);
+        self::assertSame(str_replace($withheld, '', $asQueued), $body, 'nothing else of the body changes');
+        self::assertStringContainsString('"ext":{}', $body);
+        self::assertContains(
+            'X-P202-Signature: ' . MysqlWebhookRepository::signature($body, (string) $sent[$paired]['webhook_secret']),
+            WebhookDispatcher::headers($sent[$paired]),
+            'the signature is of the body that is sent'
+        );
+        self::assertSame(
+            MysqlWebhookRepository::messageId($queued[0]),
+            MysqlWebhookRepository::messageId($sent[$paired])
+        );
+
+        self::assertSame($asQueued, $sent[$other]['payload'], 'another webhook is sent the event as it was queued');
+        foreach ($this->deliveries() as $delivery) {
+            self::assertSame('delivered', $delivery['status']);
+            self::assertSame($asQueued, $delivery['payload'], 'the queued row keeps its body');
+        }
+    }
+
+    public function testAMaxxDeliveryQueuedWithoutTheWithheldFieldsIsSentAsQueued(): void
+    {
+        $paired = $this->subscribeWildcard();
+        $this->pairWebhook($paired);
+        $this->insertClick(9502);
+        p202RecordConversion(self::$db, $this->log(9502), self::BY_ID, '', true, '10.0', 'TX-ALREADY-LEAN');
+        $lean = str_replace(',"pixel_type":3,"ip":"203.0.113.9"', '', $this->deliveries()[0]['payload']);
+        self::assertTrue(self::$db->query(
+            "UPDATE 202_ltv_webhook_deliveries SET payload = '" . self::$db->real_escape_string($lean) . "'"
+        ));
+        self::assertSame(1, self::$db->affected_rows);
+
+        $sent = [];
+        $send = static function (array $delivery) use (&$sent): array {
+            $sent[] = $delivery['payload'];
+
+            return [true, 204, ''];
+        };
+        WebhookDispatcher::runExclusive(self::$conn, time() + 10, $send);
+        self::assertSame([$lean], $sent);
     }
 
     public function testARefusedConversionKeepsItsLedgerRowAndSuppressesOnlyThePairedWebhook(): void

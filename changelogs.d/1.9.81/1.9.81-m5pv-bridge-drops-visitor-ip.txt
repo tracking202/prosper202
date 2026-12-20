@@ -1,0 +1,3 @@
+# M5PV: the conversion sent to the Landing Page Optimizer leaves out the visitor's IP address.
+-- Changed: A conversion sent to the Landing Page Optimizer no longer carries the visitor's IP address or the pixel type. The optimizer used neither, so they are left out of its delivery, including deliveries queued before the upgrade. Your own webhooks subscribed to conversion.recorded receive the event unchanged, IP address included.
+app: Changed: Conversions sent to the Landing Page Optimizer no longer include the visitor's IP address.

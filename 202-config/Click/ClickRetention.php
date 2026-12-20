@@ -355,10 +355,27 @@ final class ClickRetention
         if ($ids === []) {
             return [];
         }
+
+        return $this->conn->transaction(fn (): array => $this->deleteClicksInTransaction($ids));
+    }
+
+    /**
+     * deleteClicks() in the caller's transaction: ClickDeletion deletes a
+     * click with its conversions and goal rows, all under the click's lock.
+     *
+     * @param list<int> $clickIds
+     * @return array<string, int> rows deleted per table
+     */
+    public function deleteClicksInTransaction(array $clickIds): array
+    {
+        $ids = array_values(array_unique(array_map('intval', $clickIds)));
+        if ($ids === []) {
+            return [];
+        }
         $in = implode(',', array_fill(0, count($ids), '?'));
         $types = str_repeat('i', count($ids));
 
-        return $this->conn->transaction(function () use ($ids, $in, $types): array {
+        return $this->conn->joinTransaction(function () use ($ids, $in, $types): array {
             $this->preserveLegacyPurchaseStanding($ids, $in, $types);
             // Read before the rows go: the hours are the rows' own.
             RollupDirty::clicksDeleted($this->conn, $ids);

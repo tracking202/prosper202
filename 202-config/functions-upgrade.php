@@ -2051,6 +2051,12 @@ class UPGRADE
                     DB::getInstance()->getConnection()
                 );
                 if ($laddered) {
+                    $laddered = \Prosper202\Notifications\NotificationSchema::repair(DB::getInstance()->getConnection());
+                }
+                if ($laddered) {
+                    $laddered = \Prosper202\Conversion\Ledger\IngestionTime::repair(DB::getInstance()->getConnection());
+                }
+                if ($laddered) {
                     $laddered = \Prosper202\PaymentNotification\ProviderReceiptSchema::repair(DB::getInstance()->getConnection());
                 }
                 if ($laddered && _upgrade_postback_coverage_needs_repair()) {
@@ -6004,9 +6010,11 @@ class UPGRADE
             if (!$reversal_cap_ok || !$reversal_requested_ok) {
                 _upgrade_note('could not add partial refund amount provenance; the 1.9.81 upgrade will retry.');
             }
-            $paid_confirmation_ok = $reversal_requested_ok && (array_key_exists('maxx_paid_confirmed', $ledger_columns)
+            $ingestion_time_ok = $reversal_requested_ok
+                && \Prosper202\Conversion\Ledger\IngestionTime::repair(DB::getInstance()->getConnection());
+            $paid_confirmation_ok = $ingestion_time_ok && (array_key_exists('maxx_paid_confirmed', $ledger_columns)
                 || _upgrade_query("ALTER TABLE `202_conversion_logs` ADD COLUMN `maxx_paid_confirmed`"
-                    . " tinyint(1) unsigned NOT NULL DEFAULT '0' AFTER `reversal_requested`") !== false);
+                    . " tinyint(1) unsigned NOT NULL DEFAULT '0' AFTER `ingested_at`") !== false);
             if (!$paid_confirmation_ok) {
                 _upgrade_note('could not add Maxx payment confirmation state. The 1.9.81 upgrade will retry.');
             }
@@ -6028,11 +6036,13 @@ class UPGRADE
             // token SWITCH_DAYS from now, announced on Home (_upgrade_schedule_postback_token()).
             $switch_ok = _upgrade_schedule_postback_token();
             $moved_ok = $pixel_type_ok && $secrets_ok && $grants_ok && $explicit_zero_ok
-                && $reversal_cap_ok && $reversal_requested_ok && $hide_login_ok && $paid_confirmation_ok && $receipt_index_ok && $switch_ok;
+                && $reversal_cap_ok && $reversal_requested_ok && $ingestion_time_ok && $hide_login_ok && $paid_confirmation_ok && $receipt_index_ok && $switch_ok;
             $step_ok = _upgrade_measurement_tables([
                 \Prosper202\Database\Tables\ConversionTables::providerReceiptClaims(),
                 \Prosper202\Database\Tables\ConversionTables::providerPaymentAliases(),
                 \Prosper202\Database\Tables\ConversionTables::heldPaymentNotifications(),
+                \Prosper202\Database\Tables\ConversionTables::notificationPending(),
+                \Prosper202\Database\Tables\ConversionTables::notificationAckCounters(),
                 \Prosper202\Database\Tables\ConversionTables::shopifyPendingRefunds(),
                 \Prosper202\Database\Tables\ConversionTables::shopifyRefundTransactions(),
                 \Prosper202\Database\Tables\ConversionTables::conversionUploads(),

@@ -326,6 +326,7 @@ final class WebhookDispatcher
         if (!is_int($clickId) || $clickId <= 0 || !is_int($convId) || $convId <= 0) {
             throw new \RuntimeException('The Maxx conversion delivery has no valid click_id and conv_id');
         }
+        $delivery['payload'] = self::withoutFieldsMaxxNeverReads((string) $delivery['payload']);
 
         return (new MysqlConversionLedger($this->conn))->clickTransaction(
             $clickId,
@@ -383,6 +384,29 @@ final class WebhookDispatcher
         } catch (\Throwable $e) {
             return [false, null, 'error: ' . $e->getMessage()];
         }
+    }
+
+    /** Conversion fields Maxx never reads: left out of its delivery, kept for every other webhook. */
+    public const WITHHELD_FROM_MAXX = ['ip', 'pixel_type'];
+
+    /** A queued body as the paired Maxx webhook is sent it; DeliverySender signs what is sent. */
+    private static function withoutFieldsMaxxNeverReads(string $body): string
+    {
+        // Objects, not arrays: an empty {} must stay one.
+        $envelope = json_decode($body, false, 512, JSON_THROW_ON_ERROR);
+        $payload = $envelope->data->payload ?? null;
+        if (!$payload instanceof \stdClass) {
+            return $body;
+        }
+        $removed = false;
+        foreach (self::WITHHELD_FROM_MAXX as $field) {
+            if (property_exists($payload, $field)) {
+                unset($payload->{$field});
+                $removed = true;
+            }
+        }
+
+        return $removed ? json_encode($envelope, JSON_THROW_ON_ERROR) : $body;
     }
 
     /**

@@ -44,7 +44,7 @@ final class ProviderReceiptSchema
         $conn = new Connection($db);
         if (!self::hasConfirmationState($conn)
             && \_upgrade_query("ALTER TABLE `202_conversion_logs` ADD COLUMN `maxx_paid_confirmed`"
-                . " tinyint(1) unsigned NOT NULL DEFAULT '0' AFTER `reversal_requested`") === false) {
+                . " tinyint(1) unsigned NOT NULL DEFAULT '0' AFTER `ingested_at`") === false) {
             \_upgrade_note('Could not repair Maxx payment confirmation state.');
             return false;
         }

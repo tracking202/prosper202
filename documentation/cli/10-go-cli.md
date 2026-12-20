@@ -77,7 +77,8 @@ flags accept, and the tasks it runs: the web UI page that does the same ("Spy",
 "Update CPC", "Analyze › IPs") and the words people use for it ("realtime traffic",
 "live clicks"). Plurals fold (`IPs` = `ip`), split words join (`real time` and
 `real-time` = `realtime`), synonyms such as referrer/referer, offer/campaign,
-dead/broken, undo/revert and link/url match, and "per"/"by" ask for a breakdown. A
+dead/broken, undo/revert, link/url and create/add/new/set up match, and "per"/"by"
+ask for a breakdown. A
 page or phrase counts in full only when the query names all of it. Each result says
 why it matched and, when a flag value or a task matched, gives the command line to
 try (`p202 search spy` offers `p202 click list --follow`); `--json` returns
@@ -96,8 +97,11 @@ field on its own, summed), and one that combines a word's evidence across a
 command's fields before saturating it (BM25F). Search lists candidates, best
 first (`--limit`, default 5); `good_match` is true when the first matched at least
 three quarters of the query's words, and a table says "No confident match" above
-the list when it did not. `--quiet` prints the first path alone, and only for a
-confident match; otherwise it exits 1 with the candidates in its hint. Search fails (exit 1, nothing
+the list when it did not. `--quiet` prints the first path alone, for a script to
+run, and asks more than `good_match` before it does: no word in `unknown_terms`,
+and a first result scoring at least 1.25 times the next command in one of the two
+rankings, unless the words are a page's or a task's own name. Otherwise it exits 1
+with the reason and, in its hint, the candidates. Without `--quiet`, search fails (exit 1, nothing
 on stdout) only when nothing matches, or when the query names, in full, a UI page
 no command does (Watch TV202, Hot Deals & Discounts, VIP Perks Profile, Help,
 Home, the 1-click upgrade); it then says where that is done instead.
@@ -155,6 +159,7 @@ still needs the browser, see [UI parity](12-ui-parity.md).
 | `p202 click-filter list [add <address> \| update <entry-id> \| remove <entry-id>]` | The address list: `add 203.0.113.0/24 --action filter\|count --note "..."`; `remove` takes `--dry-run`, `--force` and `--ids` |
 | `p202 click-filter test <ip>` | Would a click from this address be filtered, and by which rule? Each check's answer too; records nothing |
 | `p202 click update-cpc` | Set what past clicks cost (the UI's Update CPC): `--from`/`--to` days in the account's time zone, `--cpc`, optional id filters and `--method-of-promotion`; counts first, asks, then writes only the clicks it counted. See [Update CPC, subids and revenue reports](#update-cpc-subids-and-revenue-reports) |
+| `p202 click delete [id]` | Delete clicks, such as test clicks, with their conversions and goal outcomes: one id, `--ids`, or a window and `click list`'s filters; lists them first, asks, then deletes only what the list counted. See [Update CPC, subids and revenue reports](#update-cpc-subids-and-revenue-reports) |
 | `p202 spend import <file\|->` / `p202 spend list` | Record and read what each ad platform billed per ad per hour (the spend ledger, which the reports read as cost). See [Spend ledger](#spend-ledger) |
 | `p202 conversion mark-subids <file\|->` | Mark clicks converted from a subid list, one per line (the UI's Update Subids); once per click, safe to repeat |
 | `p202 conversion delete-subids <file\|->` | Clear the conversions of a subid list (the UI's Delete Subids); previews, asks (`--force`), `--dry-run` |
@@ -218,8 +223,9 @@ PurLink goal events are separate per-offer subjects. Use `p202 goal outcomes ID 
 | `p202 app integrity status <registration-id>` | Play Integrity for an Android app: its mode, its service account (never the key), verdict counts and today's decodes. `app integrity credential set <id> --file key.json` sets or rotates the service account (read from a file or stdin, never a flag value; refused under `--staged`); `app integrity credential clear <id>` deletes it (confirms unless `--force`; refused while the mode is observe or require, or while installs still wait for a verdict). The mode is `app update <id> --integrity-mode off\|observe\|require --integrity-cloud-project-number N`; observe and require need both the credential and the project number, which can be replaced but not cleared |
 | `p202 app schema <registration-id>` | Show the app's schema document exactly as devices fetch it (`app rotate-token <id>` replaces the app token) |
 | `p202 app verify` | Verify a postback's Apple signature — SKAdNetwork, or AdAttributionKit when the body carries a `jws-string` (stores nothing). Reads the postback from `--file <path>`, or from piped stdin when `--file` is omitted or given as `-`; with neither (stdin still a terminal) it fails naming both forms instead of blocking on a read that never returns |
+| `p202 ltv offer-pools compare` | Explain changes across customers with `--file policy.json`. Continue with `--after` and `--revision`. Each page includes the count with no offer. |
 | `p202 ltv offer-pools show` | Read the policy and catalog, preview an unsaved policy for a customer, then apply it with the revision you read. Use the same pool key for next-offer reads and delivery. |
-| `p202 ltv summary` | Customer lifetime value reads: `summary`, `customers [id]` (`--search`, `--segment repeat\|subscribers\|at_risk`, `--all` pages at 500), `breakdown`, `predict`, `payback` (payback months and LTV:CAC per traffic source with likely ranges and a verdict; `--gross-margin-pct N`, else the margin saved on Analyze › Payback, `--by ppc_network\|ppc_account\|campaign`, `--other-spend`, `--horizon-months`), `cohorts --months 1-24`, `curves` (retention and lifetime value by first-payment month, with ranges; `--by cohort\|ppc_network\|ppc_account\|campaign`, `--months 2-60`, `--gross-margin-pct`, `--discount-rate-pct`), `products`, `mrr`, `subscriptions`, `companies`, `abm`, `engagement <customer-id>`. `--cf key=value`, `--cf key.min=N`, `--cf key.max=N` (at most 3) filter summary, customers, breakdown and predict by custom field |
+| `p202 ltv summary` | Customer lifetime value reads: `summary`, `customers [id]` (`--search`, `--segment repeat\|subscribers\|at_risk`, `--all` pages at 500), `breakdown`, `predict`, `payback` (payback months and LTV:CAC per traffic source with likely ranges and a verdict; `--gross-margin-pct N`, else the margin saved on Analyze › Payback, `--by ppc_network\|ppc_account\|campaign`, `--other-spend`, `--horizon-months`), `cohorts --months 1-24`, `curves` (retention and lifetime value by first-payment month, with ranges; `--by cohort\|ppc_network\|ppc_account\|campaign`, `--months 2-60`, `--gross-margin-pct`, `--discount-rate-pct`), `products`, `mrr`, `subscriptions`, `companies`, `abm`, `engagement <customer-id>` (under `--json` one object, `{"engagement": …, "next_offer": …}`, each the API's answer whole; if either read fails nothing is printed and the exit code is that failure's). `--cf key=value`, `--cf key.min=N`, `--cf key.max=N` (at most 3) filter summary, customers, breakdown and predict by custom field |
 | `p202 ltv customer upsert` | Customer records: `upsert` (`--customer-ref` creates or finds, `--customer-id` updates), `update <id>`, `merge <target> --from <source>` (asks; `--force`), `erase <id>` (GDPR erasure: personal data, aliases and field values go, revenue stays; `--dry-run` lists both, asks otherwise), `alias add <id> --type --value`, `alias remove <id> <alias-id>`. Record flags `--first-name … --country`, `--field key=value`, `--alias type=value`; a flag given `""` clears that field, one not given is left alone |
 | `p202 ltv company create` | Company (ABM account) writes: `create --name [--domain]` (409 names the one that exists), `update <id> [--name] [--domain ""]`, `merge <target> --from <source>`, `delete <id>` (refused while customers are attached; `--dry-run` says why under `refused`) |
 | `p202 ltv revenue record` | Ingest from other systems: `revenue record` (`--amount`, `--event-type purchase\|one_time\|refund\|chargeback\|adjustment`, `--item`/`--items-file`, `--idempotency-key`), `engagement-event record --event` (ABM events, not `p202 event send`), `subscription upsert --external-sub-id --amount` and `subscription event <external-sub-id> --type renewal\|cancel\|refund`, `product upsert`, `next-offer impression <customer-id> [--campaign-id]`. Each names its customer with `--customer-id` or `--customer-ref`. An `--idempotency-key` (a subscription event's `--transaction-id`) replays only the request it recorded: a different one under it is exit 1 naming the key and what differs |
@@ -529,13 +535,18 @@ writing (`--force` skips the question; with no terminal to answer it, the
 command fails rather than reading "no"). `--dry-run` stops after the check.
 None can be staged: `--staged` is refused before any request. They need a
 role with the `access_to_update_section` permission (and
-`delete_individual_subids` for `delete-subids`), as the pages do; a role
+`delete_individual_subids` for `delete-subids` and `click delete`), as the pages do; a role
 without it is exit 2 with a hint naming `p202 user role assign`.
 
 ```bash
 # What did those clicks really cost? Count, confirm, write.
 p202 click update-cpc --from 2026-10-01 --to 2026-10-07 --cpc 0.25 --aff-campaign-id 12
 p202 click update-cpc --from 2026-10-07 --to 2026-10-07 --cpc 0.00125 --ppc-account-id 3 --dry-run
+
+# Test clicks out of the reports: list what would go, then delete.
+p202 click delete --period today --ip 203.0.113.9 --dry-run
+p202 click delete --period today --ip 203.0.113.9
+p202 click delete --ids 940001,940002 --force
 
 # A network's list of converted subids, one per line (- reads stdin).
 p202 conversion mark-subids subids.txt --dry-run
@@ -568,6 +579,26 @@ p202 conversion undo-upload 7
   chosen by its first visit (its time and the filters) and every visit of it
   gets the new cost. Reports show the new cost once the data engine rebuilds
   those hours (its cron job).
+- **`click delete`** deletes clicks of the account with every visit, their
+  conversions (the rows stay, marked deleted, as `delete-subids` leaves them;
+  a customer's revenue from them is voided, and their postbacks are
+  cancelled or registered for retraction) and the goal outcomes of the
+  click and its PurLink subjects. Retraction delivery requires a
+  configured correction URL.
+  Name them by id (one, or `--ids`, at most 500), or by a window (`--period`,
+  or `--time-from` and `--time-to`) and at least one of `click list`'s
+  filters; a click is selected when any of its visits matches, and the whole
+  click goes. The check lists each click and what would go with it. A filter
+  delete confirms the exact list. If the selection changes, review the new
+  preview before confirming. To act on an earlier preview, use `--ids` with
+  the approved IDs on the profile used for the preview. A later filtered run
+  previews the current matching clicks. Deleting a whole click can also
+  remove activity recorded for its ID since the preview. If a delete stops
+  after committing some clicks, use the profile and original IDs in the
+  recovery hint.
+  A click attributed to an app install is refused. Reports leave deleted
+  clicks out after the data engine
+  rebuilds those hours. Deletion cannot be undone.
 - **`conversion mark-subids`** records each subid's click as converted at its
   campaign's payout (source `subid_upload`), once per click.
   **`conversion delete-subids`** clears each subid's conversions (the clicks

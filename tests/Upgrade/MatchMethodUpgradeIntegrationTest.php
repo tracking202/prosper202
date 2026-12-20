@@ -114,6 +114,9 @@ final class MatchMethodUpgradeIntegrationTest extends TestCase
         if ($receiptIndex->num_rows > 0) {
             self::q('ALTER TABLE 202_conversion_logs DROP INDEX provider_receipt');
         }
+        if (in_array('ingested_at', array_column(self::columns('202_conversion_logs'), 'COLUMN_NAME'), true)) {
+            self::q('ALTER TABLE 202_conversion_logs DROP COLUMN ingested_at');
+        }
         self::q('DELETE FROM 202_version');
         self::row('202_version', ['version' => '1.9.78']);
     }
@@ -167,6 +170,7 @@ final class MatchMethodUpgradeIntegrationTest extends TestCase
         self::assertSame('0', (string) self::$db->query('SELECT explicit_zero_payout FROM 202_conversion_logs')->fetch_row()[0]);
         self::assertSame('0', (string) self::$db->query('SELECT maxx_paid_confirmed FROM 202_conversion_logs')->fetch_row()[0]);
         self::assertNull(self::$db->query('SELECT reversal_cap FROM 202_conversion_logs')->fetch_row()[0]);
+        self::assertNull(self::$db->query('SELECT ingested_at FROM 202_conversion_logs')->fetch_row()[0]);
         self::assertNull(self::$db->query('SELECT reversal_requested FROM 202_conversion_logs')->fetch_row()[0]);
         self::assertStringNotContainsString('Prosper202 upgrade', $err, 'a rung that converged logs nothing');
 
@@ -226,7 +230,7 @@ final class MatchMethodUpgradeIntegrationTest extends TestCase
 
         // A base current-version install may have neither receipt table.
         self::q('DROP TABLE 202_provider_receipt_claims, ' . $aliases);
-        self::q('ALTER TABLE 202_conversion_logs DROP INDEX provider_receipt, DROP COLUMN maxx_paid_confirmed');
+        self::q('ALTER TABLE 202_conversion_logs DROP INDEX provider_receipt, DROP COLUMN maxx_paid_confirmed, DROP COLUMN ingested_at');
         self::q("ALTER TABLE $held DROP COLUMN uniquely_verified");
         self::assertRepairedLedgerConfirmsARecentVerifiedOrder();
     }

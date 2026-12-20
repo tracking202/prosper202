@@ -105,10 +105,34 @@ final class RequestHeaderFlagsTest extends TestCase
         self::assertFalse($flags->has(F::ACCEPT_LANGUAGE), 'an empty Accept-Language is none');
     }
 
+    public function testOnlyABrandInTheListIdentifiesChromium(): void
+    {
+        $cases = [
+            '"Example";v="1";note="Chromium"' => false,
+            '"Example";v="Chromium", "Other";v="2"' => false,
+            '"Example";note="a, \"Chromium\""' => false,
+            '"Not Chromium";v="1"' => false,
+            '"Chromium"extra' => false,
+            '"Example";note="a, b", "Chromium";v="130"' => true,
+            '"Example";v="1","Chromium"' => true,
+            "\"Example\";v=\"1\",\t\"chromium\";v=\"130\"" => true,
+        ];
+        foreach ($cases as $sent => $chromium) {
+            $flags = F::fromServer(['HTTP_SEC_CH_UA' => $sent], F::ENTRY_DIRECT_LINK, false);
+            self::assertTrue($flags->has(F::CH_UA), $sent);
+            self::assertSame($chromium, $flags->has(F::CH_UA_CHROMIUM), $sent);
+        }
+    }
+
     public function testRequestedWith(): void
     {
         $cases = [
             'com.facebook.katana' => ['com.facebook.katana', 0],
+            'com.Shop2.reader_3' => ['com.Shop2.reader_3', 0],
+            'client.12345' => [null, F::REQUESTED_WITH_OTHER],
+            'com.3rd.app' => [null, F::REQUESTED_WITH_OTHER],
+            'com.app._helper' => [null, F::REQUESTED_WITH_OTHER],
+            'com..app' => [null, F::REQUESTED_WITH_OTHER],
             'XMLHttpRequest' => [null, F::REQUESTED_WITH_XHR],
             'xmlhttprequest' => [null, F::REQUESTED_WITH_XHR],
             'nonsense value' => [null, F::REQUESTED_WITH_OTHER],
