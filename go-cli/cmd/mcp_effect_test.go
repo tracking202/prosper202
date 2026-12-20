@@ -132,7 +132,7 @@ func TestMCPGetMoreToolsPutsReadsFirstForAReadTask(t *testing.T) {
 			lines[c.Try] = c.Effect
 		}
 	}
-	if lines["p202 event send"] != effectWrite || lines["p202 conversion pixel --type universal"] != effectRead {
+	if lines["p202 event send"] != effectWrite || lines["p202 conversion pixel --type universal"] != effectWrite {
 		t.Errorf("setup CLI alternatives: %+v", setup.CLI)
 	}
 
@@ -157,6 +157,10 @@ func TestMCPGetMoreToolsPutsReadsFirstForAReadTask(t *testing.T) {
 	for task, target := range map[string]string{
 		"list customers then show their aliases then delete one": "",
 		"list customers then show their fields then delete one":  "",
+		"list campaigns then delete the first 3":                 "",
+		"list customers then delete two":                         "",
+		"list campaigns then delete the first two":               "",
+		"list campaigns then delete the last twelve":             "",
 		"list campaigns then delete all":                         "",
 		"list products then show one then delete it":             "",
 		"list campaigns then delete all of them":                 "",

@@ -22,7 +22,9 @@ const (
 )
 
 // commandEffectTable lists, per parent command, the subcommands that read,
-// write and destroy.
+// write and destroy. Classify by possible persistent changes even on GET:
+// campaign and landing page reads repair missing public IDs, and setup
+// commands can initialize postback settings.
 var commandEffectTable = []struct{ parent, reads, writes, destructive string }{
 	{"ad-campaign", "get list spend", "activate attach-events pause set-template", ""},
 	{"ad-connection", "get list", "check create setup update", "delete"},
@@ -39,7 +41,7 @@ var commandEffectTable = []struct{ parent, reads, writes, destructive string }{
 	{"attribution export", "download get list", "create retry", "delete"},
 	{"attribution model", "get list", "create update", "delete"},
 	{"autopilot", "suggest", "", ""},
-	{"campaign", "check-urls get list optimize", "clone create replace-url update", "delete"},
+	{"campaign", "check-urls optimize", "clone create get list replace-url update", "delete"},
 	{"campaign economics", "get", "set", ""},
 	{"change", "list show", "", "apply discard"},
 	{"click", "conversions get list", "not-fraud update-cpc", "delete"},
@@ -47,9 +49,9 @@ var commandEffectTable = []struct{ parent, reads, writes, destructive string }{
 	{"click-filter list", "", "add update", "remove"},
 	{"completion", "bash fish powershell zsh", "", ""},
 	{"config", "get-default list-profiles show test", "add-profile rename-profile set-default set-key set-url tag-profile unset-default untag-profile use", "remove-profile"},
-	{"conversion", "get inbound-log list match-methods offline-export pixel postback-url uploads", "create import mark-subids simulate upload-revenue", "delete delete-subids reset-subids undo-upload"},
+	{"conversion", "get inbound-log list match-methods offline-export uploads", "create import mark-subids pixel postback-url simulate upload-revenue", "delete delete-subids reset-subids undo-upload"},
 	{"conversion inbound-log", "", "record", ""},
-	{"conversion postback-auth", "get readiness", "set", "rotate"},
+	{"conversion postback-auth", "readiness", "get set", "rotate"},
 	{"conversion shopify-refunds", "list", "record", "close"},
 	{"destination", "accounts check-payload conversion-actions deliveries get hash-match list", "backfill connect create pick resend test update", "delete"},
 	{"eval", "", "run", ""},
@@ -57,7 +59,7 @@ var commandEffectTable = []struct{ parent, reads, writes, destructive string }{
 	{"forecast-event", "get list", "create update", "delete"},
 	{"goal campaign", "list", "set", "remove"},
 	{"goal", "evaluate get list outcomes reevaluate validate versions", "create update", "delete"},
-	{"landing-page", "check code get list price-test split-test test-plan", "create update", "delete"},
+	{"landing-page", "price-test split-test test-plan", "check code create get list update", "delete"},
 	{"learning", "list", "hold refresh release", ""},
 	{"ltv", "abm breakdown cohorts companies curves customers engagement mrr payback predict products subscriptions summary", "", ""},
 	{"ltv company", "", "create update", "delete merge"},

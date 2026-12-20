@@ -112,6 +112,7 @@ func TestSearchOneBeforeNamedTarget(t *testing.T) {
 		"list campaigns then send one named event":                "p202 event send",
 		"list campaigns then create one tracker for each of them": "p202 tracker create",
 		"list campaigns then create a tracker for them":           "p202 tracker create",
+		"list campaigns then create two trackers for them":        "p202 tracker create",
 		"list campaigns then create one tracker":                  "p202 tracker create",
 	} {
 		a := searchJSON(t, task)
@@ -166,13 +167,17 @@ func TestSearchMCPRemovalEffect(t *testing.T) {
 func TestSearchScopedFollowUp(t *testing.T) {
 	setTestHome(t, t.TempDir())
 	for task, want := range map[string]string{
-		"list campaigns then delete all":         "",
-		"list campaigns then delete all of them": "",
-		"list users then delete":                 "",
-		"list products then show one":            "",
-		"list products then show one product":    "",
-		"list customers then show one":           "p202 ltv customers",
-		"list campaigns then show the first one": "p202 campaign get",
+		"list campaigns then delete the first 3":     "",
+		"list customers then delete two":             "",
+		"list campaigns then delete the first two":   "",
+		"list campaigns then delete the last twelve": "",
+		"list campaigns then delete all":             "",
+		"list campaigns then delete all of them":     "",
+		"list users then delete":                     "",
+		"list products then show one":                "",
+		"list products then show one product":        "",
+		"list customers then show one":               "p202 ltv customers",
+		"list campaigns then show the first one":     "p202 campaign get",
 	} {
 		a := searchJSON(t, task)
 		if len(a.Steps) != 2 {
@@ -529,4 +534,22 @@ func commandsOf(results []searchResult) []string {
 		out = append(out, r.Command+" ("+string(r.Effect)+")")
 	}
 	return out
+}
+
+func TestMetadataRepairAndSetupEffects(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	for _, path := range []string{"campaign list", "campaign get", "landing-page list", "landing-page get", "conversion postback-auth get", "conversion postback-url", "conversion pixel"} {
+		if got := effectOf("p202 " + path); got != effectWrite {
+			t.Errorf("%s may persist changes, got %s", path, got)
+		}
+	}
+	if effectOf("p202 conversion postback-auth readiness") != effectRead || mcpToolEffect("conversion_postback_url") != effectWrite {
+		t.Error("setup and readiness should have distinct effects")
+	}
+	for task, want := range map[string]string{"list campaigns": "p202 campaign list", "universal tracking tag": "p202 conversion pixel"} {
+		a := searchJSON(t, task)
+		if len(a.Results) == 0 || a.Results[0].Command != want || a.Results[0].Effect != effectWrite {
+			t.Errorf("%q: expected write for %s, got %+v", task, want, a.Results)
+		}
+	}
 }

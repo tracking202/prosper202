@@ -906,6 +906,10 @@ func (c *Client) doWith(httpClient *http.Client, method, path string, params map
 	for name, value := range headers {
 		req.Header.Set(name, value)
 	}
+	// A lookup can otherwise initialize settings even though it is a GET.
+	if (readOnlyMode || stagedMode) && (method == http.MethodGet || readsAsPost) {
+		req.Header.Set("X-P202-Skip-Initialization", "1")
+	}
 
 	if changes {
 		// Before it goes: once sent, it may land whatever comes back.

@@ -211,11 +211,12 @@ type searchAsk struct {
 	acts   map[string]bool
 	group  string
 	single bool
+	words  map[string]bool
 }
 
 func askOf(query string, inherit searchIntent) searchAsk {
 	intent, verb := requestIntent(query, inherit)
-	return searchAsk{intent: intent, verb: verb, acts: actsNamedIn(query), single: !stepSeparator.MatchString(query)}
+	return searchAsk{intent: intent, verb: verb, words: termSetOf(searchTokens(query)), acts: actsNamedIn(query), single: !stepSeparator.MatchString(query)}
 }
 
 // readsFor reports whether a command line belongs with the reads of a
@@ -230,6 +231,20 @@ func (a searchAsk) readsFor(path, line string) bool {
 	case effectRead:
 		return true
 	case effectWrite:
+		// A lookup can initialize missing data. Rank it as an answer to
+		// a lookup request while still advertising its possible write.
+		if initializesOnLookup(path) {
+			switch path {
+			case "p202 conversion postback-auth get":
+				return a.words["auth"] || a.words["token"]
+			case "p202 conversion postback-url":
+				return a.words["url"] || a.words["link"]
+			case "p202 conversion pixel":
+				return a.words["pixel"] || a.words["tag"]
+			default:
+				return true
+			}
+		}
 		words := strings.Fields(path)
 		return a.verb != "" && stemWord(strings.Split(words[len(words)-1], "-")[0]) == a.verb
 	}
@@ -408,10 +423,26 @@ func directStep(corpus *rankCorpus, path string, matched []string) searchAnswer 
 	return searchAnswer{Results: []searchResult{}}
 }
 
+// These lookups can also repair public IDs. Their effect stays write,
+// but they still establish the subject for the next step.
+func resourceLookup(path string) bool {
+	return effectOf(path) == effectRead || initializesOnLookup(path)
+}
+
+func initializesOnLookup(path string) bool {
+	switch path {
+	case "p202 campaign list", "p202 campaign get", "p202 landing-page list", "p202 landing-page get",
+		"p202 landing-page check", "p202 landing-page code", "p202 conversion postback-auth get",
+		"p202 conversion postback-url", "p202 conversion pixel":
+		return true
+	}
+	return false
+}
+
 // A broad group such as ltv covers several unrelated resources. Only a
 // clear read of a particular resource can supply a later action's target.
 func stepResource(step searchStep, prior string) string {
-	if len(step.Results) == 0 || step.Results[0].Effect != effectRead {
+	if len(step.Results) == 0 || !resourceLookup(step.Results[0].Command) {
 		return ""
 	}
 	path := step.Results[0].Command
@@ -453,6 +484,9 @@ func stepResource(step searchStep, prior string) string {
 	return ""
 }
 
+var quantityWords = stemSet("both everything last next top bottom few several remaining rest half dozen zero two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty thirty forty fifty sixty seventy eighty ninety hundred thousand million")
+var quantityDigits = regexp.MustCompile("^[0-9]+(st|nd|rd|th)?$")
+
 // scopedFollowUp resolves references before ranking. An empty path with
 // scoped=true means there is no matching operation on the previous resource.
 // Do not substitute an unrelated command from the same broad group.
@@ -464,7 +498,7 @@ func scopedFollowUp(resource, clause string, ask searchAsk) (path string, scoped
 		}
 		// A bare verb or a quantity alone supplies no action target.
 		for _, word := range words {
-			if word != ask.verb && !intentFillers[word] && !intentAsking[word] && word != "everything" && word != "both" {
+			if word != ask.verb && !intentFillers[word] && !intentAsking[word] && !quantityWords[word] && !quantityDigits.MatchString(word) {
 				return "", false
 			}
 		}
@@ -493,7 +527,7 @@ func scopedFollowUp(resource, clause string, ask searchAsk) (path string, scoped
 		return "p202 ltv customers", true // accepts an individual customer ID
 	}
 	for _, leaf := range []string{" get", " show"} {
-		if effectOf(resource+leaf) == effectRead {
+		if resourceLookup(resource + leaf) {
 			return resource + leaf, true
 		}
 	}

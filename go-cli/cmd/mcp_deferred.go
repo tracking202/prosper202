@@ -720,6 +720,32 @@ type mcpCLICommand struct {
 
 const mcpCLIOnlyMost = 3
 
+// A longer setup request may have low word coverage while still naming
+// every word of a documented task for the suggested command and flags.
+// A single noun or the generic verb alone is insufficient for a write.
+func namesSetupTask(step searchStep, result searchResult) bool {
+	if step.Intent != intentChange || result.Effect != effectWrite || result.Try == "" {
+		return false
+	}
+	terms := termSetOf(meaningfulTokens(step.Part))
+	for _, task := range searchTasks {
+		if task.Run != result.Try {
+			continue
+		}
+		for _, phrase := range task.Phrases {
+			words := meaningfulTokens(phrase)
+			matches := len(words) >= 2
+			for _, word := range words {
+				matches = matches && terms[word]
+			}
+			if matches {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // mcpCLIOnly are the commands `p202 search` ranks for the task ahead of any
 // command a tool runs: what the server cannot do and a terminal can.
 func mcpCLIOnly(tree commandTree, task string) []mcpCLICommand {
@@ -739,8 +765,12 @@ func mcpCLIOnly(tree commandTree, task string) []mcpCLICommand {
 	// A tool that handles one step cannot answer the others. Take each
 	// step's first choice before considering the combined ranking.
 	for _, step := range answer.Steps {
-		if len(step.Results) != 0 && (step.GoodMatch || step.Results[0].Effect == effectRead) {
-			add(step.Results[0])
+		if len(step.Results) == 0 {
+			continue
+		}
+		first := step.Results[0]
+		if step.GoodMatch || first.Effect == effectRead || namesSetupTask(step, first) {
+			add(first)
 		}
 	}
 	for _, r := range answer.Results {

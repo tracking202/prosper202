@@ -247,6 +247,9 @@ final class SetupCodeIntegrationTest extends TestCase
     {
         $page = $this->ids['simple_mine'];
         self::exec("UPDATE 202_landing_pages SET landing_page_id_public = NULL WHERE landing_page_id = $page");
+        $readOnly = ['HTTP_X_P202_SKIP_INITIALIZATION' => '1'] + self::server();
+        $this->refusal(fn () => $this->controller()->landingPageCode($page, [], $readOnly));
+        self::assertSame('', $this->publicId('202_landing_pages', 'landing_page_id_public', 'landing_page_id', $page));
         $data = $this->controller()->landingPageCode($page, [], self::server())['data'];
         $public = $this->publicId('202_landing_pages', 'landing_page_id_public', 'landing_page_id', $page);
         self::assertNotSame('', $public);
@@ -254,6 +257,12 @@ final class SetupCodeIntegrationTest extends TestCase
 
         $campaign = $this->ids['campaign_mine'];
         self::exec("UPDATE 202_aff_campaigns SET aff_campaign_id_public = NULL WHERE aff_campaign_id = $campaign");
+        $this->refusal(fn () => $this->controller()->landingPageCode(
+            $this->ids['advanced_mine'],
+            ['offers' => "campaign:$campaign"],
+            $readOnly
+        ));
+        self::assertSame('', $this->publicId('202_aff_campaigns', 'aff_campaign_id_public', 'aff_campaign_id', $campaign));
         $offer = $this->controller()->landingPageCode($this->ids['advanced_mine'], ['offers' => "campaign:$campaign"], self::server())['data']['offers'][0];
         $public = $this->publicId('202_aff_campaigns', 'aff_campaign_id_public', 'aff_campaign_id', $campaign);
         self::assertMatchesRegularExpression('/^[1-9]' . $campaign . '[1-9]$/', $public, 'the page\'s rand-id-rand');
@@ -284,6 +293,16 @@ final class SetupCodeIntegrationTest extends TestCase
 
         self::setTrackingDomain('https://secure.example.com/');
         self::assertSame('https://secure.example.com/tracking202/static/', $this->controller()->postbackCode([], self::server(false))['data']['base_url'], 'a domain stored with its scheme keeps it');
+    }
+
+    public function testRestrictedLookupSkipsPostbackInitialization(): void
+    {
+        $server = ['HTTP_X_P202_SKIP_INITIALIZATION' => '1'] + self::server();
+        $data = $this->controller()->postbackCode([], $server, true)['data'];
+        self::assertNull($data['postback_token']);
+        self::assertStringContainsString('initialization', $data['postback_token_withheld']);
+        self::assertNull(self::row('SELECT user_id FROM 202_postback_auth WHERE user_id = ' . self::USER));
+        self::assertNotNull($this->controller()->postbackCode([], self::server(), true)['data']['postback_token']);
     }
 
     public function testACallerThatMayNotWriteConversionsGetsTheUrlsWithoutTheToken(): void

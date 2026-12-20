@@ -1021,6 +1021,13 @@ Claude Desktop and Cursor take the same command in their MCP settings:
   secret only as whether one is stored). The hosted server below does not
   offer these: its connections do not reach account settings. `click_get`
   says why a click was filtered (`filter_reason`) on both.
+- Campaign and landing-page lookups can assign missing public IDs. Setup
+  lookups can initialize postback settings. Search shows the possible
+  `write` effect. On a matching API, `--read-only` and `--staged` suppress
+  this automatic setup. The restricted MCP catalog marks these lookups
+  read-only. Older APIs can ignore the preference. Upgrade the server first.
+- When a follow-up such as "delete the first three" lacks a supported
+  target, check the empty step and name the resource and action explicitly.
 - Not every tool is listed when the server starts: past the list's size
   budget, tools load on request. The server lists `get_more_tools`, which
   takes the task in words (`{"task": "why did a conversion not reach Google

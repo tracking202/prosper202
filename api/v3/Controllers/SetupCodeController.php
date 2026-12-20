@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Api\V3\Controllers;
 
+use Api\V3\Support\LookupOptions;
 use Api\V3\Exception\DatabaseException;
 use Api\V3\Exception\NotFoundException;
 use Api\V3\Exception\ValidationException;
@@ -76,8 +77,11 @@ final class SetupCodeController
         // A page the API created before public ids were assigned has none,
         // and every snippet carries it: give it one first, as a read of
         // the page through the API does.
-        (new LandingPagesController($this->db, $this->userId))->repairMissingPublicIds();
-        $page = $this->landingPage($id);
+        $skip = LookupOptions::skipInitialization($server);
+        if (!$skip) {
+            (new LandingPagesController($this->db, $this->userId))->repairMissingPublicIds();
+        }
+        $page = $this->landingPage($id, $skip);
 
         $type = (int) $page['landing_page_type'];
         if (!isset(self::LANDING_PAGE_TYPES[$type])) {
@@ -118,7 +122,7 @@ final class SetupCodeController
             $offers = [];
             foreach ($this->offers($query) as $position => [$offerType, $offerId]) {
                 $offers[] = $offerType === 'campaign'
-                    ? $this->campaignOffer($position, $offerId, $base, $url, $now)
+                    ? $this->campaignOffer($position, $offerId, $base, $url, $now, $skip)
                     : $this->rotatorOffer($position, $offerId, $base, $url, $now);
             }
             $data['offers'] = $offers;
@@ -159,8 +163,11 @@ final class SetupCodeController
         PayloadKeys::refuseUnknown($payload, [], 'a landing page check');
         $clock = $now === null ? static fn (): int => time() : static fn (): int => $now;
 
-        (new LandingPagesController($this->db, $this->userId))->repairMissingPublicIds();
-        $page = $this->landingPage($id);
+        $skip = LookupOptions::skipInitialization($server);
+        if (!$skip) {
+            (new LandingPagesController($this->db, $this->userId))->repairMissingPublicIds();
+        }
+        $page = $this->landingPage($id, $skip);
         $store = new LandingPageCheckStore(new Connection($this->db), $checker, $clock);
         try {
             $last = $store->forPage($this->userId, $id);
@@ -273,7 +280,8 @@ final class SetupCodeController
         // time one is handed out (Prosper202\Conversion\PostbackAuth), for a
         // caller that may write conversions.
         $store = new PostbackAuthStore(new Connection($this->db));
-        $auth = $withToken ? $store->ensureCredentials($this->userId, time()) : null;
+        $skip = LookupOptions::skipInitialization($server);
+        $auth = $withToken && !$skip ? $store->ensureCredentials($this->userId, time()) : null;
         $mode = $auth === null ? $store->mode($this->userId) : $auth->mode;
         $token = $auth === null ? null : (string) $auth->token;
         $snippets = PostbackCode::snippets($root, $values['amount'], $campaignId === null ? '' : (string) $campaignId, $values['subid'], (string) $token);
@@ -285,7 +293,9 @@ final class SetupCodeController
             'subid' => $values['subid'],
             'campaign_id' => $campaignId,
             'postback_token' => $token,
-            'postback_token_withheld' => $auth === null ? self::TOKEN_WITHHELD : null,
+            'postback_token_withheld' => $skip && $withToken
+                ? 'This lookup skipped initialization. Use Setup › Postback / Pixel for a complete URL.'
+                : ($auth === null ? self::TOKEN_WITHHELD : null),
             'postback_auth_mode' => $mode->value,
             'postback_auth_recovered' => $auth?->recoveryNotice(),
         ] + $snippets];
@@ -359,7 +369,7 @@ final class SetupCodeController
     }
 
     /** @return array<string, mixed> */
-    private function campaignOffer(int $position, int $campaignId, string $base, string $landingPageUrl, int $now): array
+    private function campaignOffer(int $position, int $campaignId, string $base, string $landingPageUrl, int $now, bool $skip): array
     {
         $campaign = $this->liveCampaign($campaignId);
         if ($campaign === null) {
@@ -369,6 +379,9 @@ final class SetupCodeController
             // A campaign with no public id (NULL, or 0) cannot be carried by
             // acip=: give it one, the repair every API read of campaigns
             // runs (CampaignsController::repairMissingPublicIds()).
+            if ($skip) {
+                throw new ValidationException('Open the campaign in Setup to initialize its public ID before generating code.');
+            }
             (new CampaignsController($this->db, $this->userId))->repairMissingPublicIds();
             $campaign = $this->liveCampaign($campaignId);
             if ($campaign === null || in_array($campaign['aff_campaign_id_public'], [null, 0], true)) {
@@ -414,7 +427,7 @@ final class SetupCodeController
     }
 
     /** @return array<string, mixed> */
-    private function landingPage(int $id): array
+    private function landingPage(int $id, bool $skip): array
     {
         $stmt = $this->prepare(
             'SELECT landing_page_id, landing_page_id_public, landing_page_type, landing_page_url, landing_page_nickname, aff_campaign_id
@@ -428,6 +441,9 @@ final class SetupCodeController
             throw new NotFoundException("Landing page $id not found");
         }
         if (in_array($page['landing_page_id_public'], [null, 0], true)) {
+            if ($skip) {
+                throw new ValidationException('Open the landing page in Setup to initialize its public ID before generating code.');
+            }
             // repairMissingPublicIds() ran first, so this is not a page it
             // missed: a snippet with an empty lpip= tracks nothing.
             throw new DatabaseException("Landing page $id has no public id");
