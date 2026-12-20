@@ -13,6 +13,7 @@ final class Registry
 {
     /** @var list<class-string<LearnedSetting>> */
     public const array SETTINGS = [
+        \Prosper202\Destinations\RefundRate::class,
     ];
 
     /** @var array<string, LearnedSetting> by key, in the order given */

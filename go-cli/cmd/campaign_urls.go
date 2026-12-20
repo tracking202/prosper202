@@ -235,7 +235,9 @@ func applyURLChanges(cmd *cobra.Command, c *api.Client, rows []urlChange, force 
 			}
 			outcome[id] = urlChange{Status: status, Error: perr.Error()}
 			failed++
-			fmt.Fprintf(os.Stderr, "Failed to update campaign %s: %v\n", id, perr)
+			if !jsonOutput && !ndjsonOutput {
+				fmt.Fprintf(os.Stderr, "Failed to update campaign %s: %v\n", id, perr)
+			}
 			continue
 		}
 		if cid, ok := stagedChangeID(data); ok {
@@ -269,25 +271,39 @@ func applyURLChanges(cmd *cobra.Command, c *api.Client, rows []urlChange, force 
 	if err := renderURLChanges(rows, undoPath); err != nil {
 		return err
 	}
-	if staged > 0 {
-		output.Success("Staged %d of %d campaign update(s); apply them with `p202 change apply <change_id>`.", staged, len(order))
-	} else {
-		output.Success("Updated %d of %d campaign(s) (%d URL(s)).", updated, len(order), len(todo))
-	}
-	if skipped > 0 {
-		output.Success("Skipped %d slot(s); their rows say why.", skipped)
-	}
-	if undoPath != "" {
-		output.Success("Undo with: p202 campaign replace-url --undo %s --profile %s", shellArg(undoPath), shellArg(record.Profile))
-	}
+	// The caller consumes stderr as one JSON error envelope. The rows and
+	// saved undo path have already been emitted on stdout.
+	machineStop := (jsonOutput || ndjsonOutput) && api.IsTargetRefusal(refused)
+	if !machineStop {
+		if staged > 0 {
+			output.Success("Staged %d of %d campaign update(s); apply them with `p202 change apply <change_id>`.", staged, len(order))
+		} else {
+			output.Success("Updated %d of %d campaign(s) (%d URL(s)).", updated, len(order), len(todo))
+		}
+		if skipped > 0 {
+			output.Success("Skipped %d slot(s); their rows say why.", skipped)
+		}
+		if undoPath != "" {
+			output.Success("Undo with: p202 campaign replace-url --undo %s --profile %s", shellArg(undoPath), shellArg(record.Profile))
+		}
 
+	}
 	var manifestHint string
 	if undoErr != nil {
 		// The writes happened: print the manifest so the undo is not lost with the file.
-		if line, err := encodeUndoManifest(record, ""); err == nil {
-			output.Success("Undo manifest (save it to a file, then pass it to --undo): %s", bytes.TrimSpace(line))
+		if machineStop {
+			line, err := encodeUndoManifest(record, "")
+			if err != nil {
+				manifestHint = "Undo manifest unavailable. Check the applied rows before retrying."
+			} else {
+				manifestHint = fmt.Sprintf("Save the following undo manifest to a file for --undo: %s", bytes.TrimSpace(line))
+			}
+		} else {
+			if line, err := encodeUndoManifest(record, ""); err == nil {
+				output.Success("Undo manifest (save it to a file, then pass it to --undo): %s", bytes.TrimSpace(line))
+			}
+			manifestHint = fmt.Sprintf("The rows with status applied were written. Save the JSON after `Undo manifest:` on stderr to a file to undo them with --undo <file>, and fix %s (permissions, free space) so later runs can save theirs.", undoDir())
 		}
-		manifestHint = fmt.Sprintf("The rows with status applied were written. Save the JSON after `Undo manifest:` on stderr to a file to undo them with --undo <file>, and fix %s (permissions, free space) so later runs can save theirs.", undoDir())
 	}
 	if refused != nil && otherFailed > 0 && !api.IsTargetRefusal(refused) {
 		// The refusal is not every failure's cause (licenceRefusal's rule):
@@ -300,8 +316,14 @@ func applyURLChanges(cmd *cobra.Command, c *api.Client, rows []urlChange, force 
 		return err.WithHint("%s", retryHint)
 	}
 	if refused != nil {
-		err := fmt.Errorf("updating campaign URLs (%d of %d campaign(s) updated and %d staged before it; the rest not attempted): %w",
-			updated, len(order), staged, refused)
+		stopped := "the rest not attempted"
+		if api.IsTargetWriteUnconfirmed(refused) {
+			stopped = "one update sent with outcome unknown, later updates not attempted"
+		} else if api.IsTargetRefusal(refused) {
+			stopped = "one update refused, later updates not attempted"
+		}
+		err := fmt.Errorf("updating campaign URLs (%d of %d campaign(s) updated and %d staged before it; %s): %w",
+			updated, len(order), staged, stopped, refused)
 		if undoErr != nil {
 			return withHint(err, "%s %s", hintFor(refused), manifestHint)
 		}

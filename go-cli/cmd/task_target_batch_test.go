@@ -333,8 +333,12 @@ func TestTaskBoundCampaignInputReadsRefuseRedirectsAndChangedTarget(t *testing.T
 }
 
 func TestTaskTargetStopsURLReplacementAndKeepsUndo(t *testing.T) {
-	for _, refusal := range []string{"preflight", "conflict", "redirect"} {
-		atWrite := refusal != "preflight"
+	for _, refusal := range []string{"before-first", "preflight", "conflict", "redirect"} {
+		atWrite := refusal == "conflict" || refusal == "redirect"
+		stopAt := int32(3)
+		if refusal == "before-first" {
+			stopAt = 2
+		}
 		t.Run(refusal, func(t *testing.T) {
 			tmp := t.TempDir()
 			setTestHome(t, tmp)
@@ -344,7 +348,7 @@ func TestTaskTargetStopsURLReplacementAndKeepsUndo(t *testing.T) {
 				switch r.URL.Path {
 				case "/api/v3/capabilities":
 					account := 1
-					if checks.Add(1) == 3 && !atWrite {
+					if checks.Add(1) == stopAt && !atWrite {
 						account = 2
 					}
 					taskBatchReply(w, account)
@@ -378,26 +382,53 @@ func TestTaskTargetStopsURLReplacementAndKeepsUndo(t *testing.T) {
 			writeTestConfig(t, tmp, srv.URL, "test-key-123456")
 			pinFixture(t, srv.URL)
 
-			out, _, err := executeCommand("campaign", "replace-url", "--match", "spring", "--with", "summer", "--force", "--json")
-			checkTaskBatchStop(t, err)
-			wantWrites := int32(1)
-			if atWrite {
-				wantWrites = 2
+			out, stderr, code := runAsMain("campaign", "replace-url", "--match", "spring", "--with", "summer", "--force", "--json")
+			var envelope struct {
+				Error struct {
+					Stop    string `json:"task_target_stop"`
+					Message string `json:"message"`
+					Hint    string `json:"hint"`
+				} `json:"error"`
 			}
-			status := `"status": "refused"`
+			if code != 1 || json.Unmarshal([]byte(stderr), &envelope) != nil {
+				t.Fatalf("exit=%d, expected a single JSON error: %q", code, stderr)
+			}
+			done := int(stopAt) - 2
+			wantWrites := int32(done)
+			if atWrite {
+				wantWrites++
+			}
+			status := "refused"
 			if refusal == "redirect" {
-				status = `"status": "unconfirmed"`
-				if !api.IsTargetWriteUnconfirmed(err) || !strings.Contains(hintFor(err), "outcome is unknown") {
-					t.Fatalf("lost uncertainty after the write redirect: %v", err)
+				status = "unconfirmed"
+				if !strings.Contains(envelope.Error.Hint, "outcome is unknown") || strings.Contains(envelope.Error.Message, "the rest not attempted") {
+					t.Fatalf("lost uncertainty after dispatch: %s", stderr)
 				}
 			}
-			if checks.Load() != 3 || writes.Load() != wantWrites || !strings.Contains(out, status) ||
-				!strings.Contains(out, `"status": "not_attempted"`) {
-				t.Fatalf("checks=%d writes=%d err=%v output=%s", checks.Load(), writes.Load(), err, out)
+			rows := decodeChanges(t, out)
+			if checks.Load() != stopAt || writes.Load() != wantWrites || len(rows) != 3 || envelope.Error.Stop != status {
+				t.Fatalf("checks=%d writes=%d stderr=%s output=%s", checks.Load(), writes.Load(), stderr, out)
+			}
+			for i, row := range rows {
+				want := "not_attempted"
+				if i < done {
+					want = "applied"
+				} else if i == done {
+					want = status
+				}
+				if row.Status != want {
+					t.Fatalf("row %d: want %s, got %s", i, want, row.Status)
+				}
 			}
 			manifests := undoFiles(t, tmp)
-			if len(manifests) != 1 {
+			if len(manifests) != done {
 				t.Fatalf("undo files: %v", manifests)
+			}
+			if done == 0 {
+				return
+			}
+			if !strings.Contains(out, manifests[0]) {
+				t.Fatalf("missing undo path in output: %s", out)
 			}
 			undo, err := loadUndoManifest(manifests[0])
 			if err != nil || len(undo.Changes) != 1 || undo.Changes[0].CampaignID != "1" {
