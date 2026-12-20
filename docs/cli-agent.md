@@ -87,7 +87,7 @@ Each result carries `effect`: `read` (changes nothing), `write`, or `destructive
 
 Some lookups can write on first use. Campaign and landing-page reads can fill in missing public IDs. Pixel and postback setup can initialize account settings. Discovery labels these commands `write` even when the request asks for information. Use postback readiness for a status check. Uninstalling an MCP registration is `destructive`.
 
-With a matching 1.9.81 or later API, read-only and staged clients ask the server to skip initialization. They can still list campaigns and landing pages. If tracking code needs a missing public ID, initialize it in Setup first. A restricted postback lookup omits the token and explains why. Older servers may ignore this preference. Upgrade the server before relying on it.
+With a matching 1.9.81 or later API, read-only and staged clients ask the server to skip initialization. They can still list campaigns and landing pages. A restricted landing-page check only reads a result from the last 30 seconds. Run a fresh check in Setup to save a result. Campaign URL checks skip public ID initialization even in ordinary mode. If tracking code needs a missing public ID, initialize it in Setup first. A restricted postback lookup omits the token and explains why. Older servers may ignore this preference. Upgrade the server before relying on it.
 
 A request of several tasks is also answered part by part:
 

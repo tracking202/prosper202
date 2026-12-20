@@ -127,6 +127,10 @@ func listEnvelope(rows []map[string]interface{}, masked bool) map[string]interfa
 
 // fetchAllPages reads every page of endpoint, and whether any was masked.
 func fetchAllPages(c *api.Client, endpoint string, baseParams map[string]string, pageSize int) ([]map[string]interface{}, bool, error) {
+	return fetchPagesWith(c.Get, endpoint, baseParams, pageSize)
+}
+
+func fetchPagesWith(get func(string, map[string]string) ([]byte, error), endpoint string, baseParams map[string]string, pageSize int) ([]map[string]interface{}, bool, error) {
 	const maxPages = 10000
 
 	offset := 0
@@ -147,7 +151,7 @@ func fetchAllPages(c *api.Client, endpoint string, baseParams map[string]string,
 			}
 			params[key] = value
 		}
-		data, err := c.Get(endpoint, params)
+		data, err := get(endpoint, params)
 		if err != nil {
 			return nil, false, err
 		}

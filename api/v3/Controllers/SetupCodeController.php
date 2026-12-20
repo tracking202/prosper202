@@ -144,6 +144,7 @@ final class SetupCodeController
      * for the URL it has now, is answered from that check (`fetched: false`)
      * with nothing fetched or counted. Otherwise the fetch is taken from the
      * key's limit first ($limit), and refused with a 429 past it.
+     * Restricted lookups only return recent results and never start a fetch.
      *
      * @param array<string, mixed> $query the query string, as sent
      * @param array<array-key, mixed> $payload the body, as decoded
@@ -180,6 +181,11 @@ final class SetupCodeController
                 );
                 $checkedAt = $last['checked_at'];
                 $fetchAgainIn = LandingPageCheckLimit::COOLDOWN - $age;
+            } elseif ($skip) {
+                throw new ValidationException(
+                    'No recent result. Run a new landing page check in Setup first.',
+                    ['check' => 'A fresh check saves a result. Restricted lookups can only read a recent check.']
+                );
             } else {
                 $limit->take();
                 $host = LandingPageCheckStore::hostOf($this->trackingBaseUrl($server));
@@ -210,7 +216,9 @@ final class SetupCodeController
         if ($fetchAgainIn !== null) {
             $data['fetch_again_in_seconds'] = $fetchAgainIn;
             $seconds = static fn (int $n): string => $n . ($n === 1 ? ' second' : ' seconds');
-            $data['note'] = 'This page was checked ' . $seconds($clock() - $checkedAt) . ' ago,'
+            $data['note'] = $skip
+                ? 'Showing the recent result. Run a new check in Setup when the cooldown ends.'
+                : 'This page was checked ' . $seconds($clock() - $checkedAt) . ' ago,'
                 . ' and that check is the answer:'
                 . ' a page is fetched at most once every ' . LandingPageCheckLimit::COOLDOWN . ' seconds. Ask again in '
                 . $seconds($fetchAgainIn) . ' to have it fetched now.';

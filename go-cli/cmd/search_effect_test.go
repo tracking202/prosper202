@@ -164,10 +164,46 @@ func TestSearchMCPRemovalEffect(t *testing.T) {
 	}
 }
 
+func TestSearchOrdinalAndIntermediateTargets(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	tree := buildCommandTree(rootCmd)
+	for _, ordinal := range []string{"second", "2nd", "twenty-third", "fiftieth", "hundredth"} {
+		task := "list customers then delete the " + ordinal
+		a := searchJSON(t, task)
+		if len(a.Steps) != 2 || a.Steps[1].GoodMatch || len(a.Steps[1].Results) != 0 {
+			t.Errorf("%s: expected abstention, got %+v", task, a.Steps)
+		}
+		for _, suggestion := range mcpCLIOnly(tree, task) {
+			if suggestion.Effect == effectDestructive {
+				t.Errorf("%s: unrelated MCP recommendation %s", task, suggestion.Command)
+			}
+		}
+	}
+	for task, want := range map[string][2]string{
+		"list campaigns then get one then delete it":               {"p202 campaign get", "p202 campaign delete"},
+		"list campaigns then show one of them then delete it":      {"p202 campaign get", "p202 campaign delete"},
+		"list customers then view one then delete it":              {"p202 ltv customers", "p202 ltv customer erase"},
+		"list campaigns then please get the second then delete it": {"p202 campaign get", "p202 campaign delete"},
+		"list customers then inspect the 3rd one then delete it":   {"p202 ltv customers", "p202 ltv customer erase"},
+	} {
+		a := searchJSON(t, task)
+		if len(a.Steps) != 3 {
+			t.Fatalf("%s: got %d steps", task, len(a.Steps))
+		}
+		for i, command := range want {
+			step := a.Steps[i+1]
+			if !step.GoodMatch || len(step.Results) != 1 || step.Results[0].Command != command {
+				t.Errorf("%s, step %d: expected %s, got %+v", task, i+2, command, step)
+			}
+		}
+	}
+}
+
 func TestSearchScopedFollowUp(t *testing.T) {
 	setTestHome(t, t.TempDir())
 	for task, want := range map[string]string{
 		"list campaigns then delete the first 3":     "",
+		"list customers then delete 2 of 3":          "",
 		"list customers then delete two":             "",
 		"list campaigns then delete the first two":   "",
 		"list campaigns then delete the last twelve": "",

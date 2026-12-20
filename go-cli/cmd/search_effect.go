@@ -441,7 +441,7 @@ func initializesOnLookup(path string) bool {
 
 // A broad group such as ltv covers several unrelated resources. Only a
 // clear read of a particular resource can supply a later action's target.
-func stepResource(step searchStep, prior string) string {
+func stepResource(step searchStep) string {
 	if len(step.Results) == 0 || !resourceLookup(step.Results[0].Command) {
 		return ""
 	}
@@ -467,11 +467,6 @@ func stepResource(step searchStep, prior string) string {
 		}
 		subject = append(subject, word)
 	}
-	// Only a bare reference such as "show the first one" can carry
-	// the prior target. "Show their aliases" introduces a new subject.
-	if prior == resource && len(subject) == 1 && backPointers[subject[0]] {
-		return prior
-	}
 	if !step.GoodMatch {
 		return ""
 	}
@@ -485,6 +480,8 @@ func stepResource(step searchStep, prior string) string {
 }
 
 var quantityWords = stemSet("both everything last next top bottom few several remaining rest half dozen zero two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty thirty forty fifty sixty seventy eighty ninety hundred thousand million")
+var ordinalWords = stemSet("first second third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth thirteenth fourteenth fifteenth sixteenth seventeenth eighteenth nineteenth twentieth thirtieth fortieth fiftieth sixtieth seventieth eightieth ninetieth hundredth thousandth millionth")
+var ordinalDigits = regexp.MustCompile("^[0-9]+(st|nd|rd|th)$")
 var quantityDigits = regexp.MustCompile("^[0-9]+(st|nd|rd|th)?$")
 
 // scopedFollowUp resolves references before ranking. An empty path with
@@ -498,14 +495,14 @@ func scopedFollowUp(resource, clause string, ask searchAsk) (path string, scoped
 		}
 		// A bare verb or a quantity alone supplies no action target.
 		for _, word := range words {
-			if word != ask.verb && !intentFillers[word] && !intentAsking[word] && !quantityWords[word] && !quantityDigits.MatchString(word) {
+			if word != ask.verb && word != "of" && !intentFillers[word] && !intentAsking[word] && !quantityWords[word] && !ordinalWords[word] && !quantityDigits.MatchString(word) {
 				return "", false
 			}
 		}
 		return "", ask.verb != ""
 	}
 	switch ask.verb {
-	case "show", "view", "read", "display", "inspect", "see":
+	case "show", "view", "read", "display", "inspect", "see", "get":
 	default:
 		return "", false
 	}
@@ -513,7 +510,7 @@ func scopedFollowUp(resource, clause string, ask searchAsk) (path string, scoped
 	singular := false
 	for _, word := range words {
 		switch {
-		case word == "one" || word == "it" || word == "first":
+		case word == "one" || word == "it" || ordinalWords[word] || ordinalDigits.MatchString(word):
 			singular = true
 		case word == ask.verb || intentFillers[word] || intentAsking[word] || word == noun || word == "of" || word == "them":
 		default:
@@ -593,7 +590,26 @@ func addSearchSteps(summed, bm25f *rankCorpus, a *searchAnswer, limit int) {
 			ask.group = group
 		}
 		var part searchAnswer
-		if target, scoped := scopedFollowUp(resource, clause, ask); scoped && len(a.Steps) > 0 {
+		target, scoped := scopedFollowUp(resource, clause, ask)
+		// "Get Links" can make a link. Treat get as a read only
+		// for a reference to an earlier result.
+		if len(a.Steps) > 0 && ask.verb == "" {
+			for _, word := range searchTokens(p) {
+				if intentAsking[word] || intentFillers[word] {
+					continue
+				}
+				if word == "get" {
+					lookup := ask
+					lookup.intent, lookup.verb = intentRead, "get"
+					if path, ok := scopedFollowUp(resource, p, lookup); ok {
+						ask, target, scoped = lookup, path, true
+					}
+				}
+				break
+			}
+		}
+		scoped = scoped && len(a.Steps) > 0
+		if scoped {
 			part = directStep(bm25f, target, []string{resource, ask.verb})
 		} else {
 			part = searchRequest(summed, bm25f, clause, limit, ask)
@@ -611,7 +627,11 @@ func addSearchSteps(summed, bm25f *rankCorpus, a *searchAnswer, limit int) {
 		if t := part.notInCLI; t != nil {
 			step.NotInCLI = t.Instead
 		}
-		resource = stepResource(step, resource)
+		// A resolved singular lookup has already verified the subject.
+		// All other steps must establish their own subject from scratch.
+		if !scoped || ask.intent != intentRead || !part.GoodMatch {
+			resource = stepResource(step)
+		}
 		group = ""
 		if len(part.Results) > 0 {
 			group = commandGroup(part.Results[0].Command)
