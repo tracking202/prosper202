@@ -28,6 +28,15 @@ final class TestPlanIntegrationTest extends TestCase
     private const OTHER = 5732;
     private const ZONE = 'Asia/Kolkata';
 
+    /**
+     * The lift the measured plans look for. The fixture's page gets a few
+     * visitors a day over a first click pinned to 20:00 UTC, so its measured
+     * traffic changes with the hour the suite runs: at the default 10% its
+     * plan sat at the ten-year limit and was refused after about 21:00 UTC.
+     * At 50% it needs well under a year at any hour.
+     */
+    private const MEASURED_MDE = ['mde' => '50'];
+
     /** @var array<string, int> */
     private static array $ids = [];
 
@@ -219,8 +228,9 @@ final class TestPlanIntegrationTest extends TestCase
 
     public function testALandingPagesPlanIsReadFromItsOwnClicks(): void
     {
-        $data = $this->controller()->landingPage(self::$ids['lp'], self::window())['data'];
+        $data = $this->controller()->landingPage(self::$ids['lp'], self::window(self::MEASURED_MDE))['data'];
         $plan = $data['plan'];
+        self::assertLessThan(\Prosper202\Stats\TestSizing::MAX_WEEKS / 4, $plan['weeks'], 'the fixture plans far from the ten-year refusal, whatever the hour');
 
         self::assertSame(['baseline' => 'measured', 'visitors_per_day' => 'measured'], $data['source']);
         self::assertEqualsWithDelta(3 / 7, $plan['baseline_rate'], 1e-12, "only this account's clicks, both versions together");
@@ -248,13 +258,13 @@ final class TestPlanIntegrationTest extends TestCase
     public function testClicksBeforeTheWeightsWereLastSetAreNotPlannedFrom(): void
     {
         $lp = self::$ids['lp'];
-        self::assertNull($this->controller()->landingPage($lp, self::window())['data']['measured']['counted_from']);
+        self::assertNull($this->controller()->landingPage($lp, self::window(self::MEASURED_MDE))['data']['measured']['counted_from']);
 
         // Set between tpShort's first click and the rest: that click is no sample of these weights.
         $setAt = self::$first + 60;
         self::q('UPDATE 202_landing_page_split_tests SET split_updated_at = ' . $setAt . " WHERE landing_page_id = $lp");
         try {
-            $data = $this->controller()->landingPage($lp, self::window())['data'];
+            $data = $this->controller()->landingPage($lp, self::window(self::MEASURED_MDE))['data'];
         } finally {
             self::q('UPDATE 202_landing_page_split_tests SET split_updated_at = ' . self::$setAt . " WHERE landing_page_id = $lp");
         }
