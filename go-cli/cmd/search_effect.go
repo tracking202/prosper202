@@ -390,7 +390,7 @@ func requestParts(query string) []string {
 		p = strings.Trim(p, " \t\n.?!:")
 		// A bare ID or ordinal after a comma or "and" extends the preceding
 		// selection. It cannot be a separate task.
-		selector := strings.TrimPrefix(strings.ToLower(p), "the ")
+		selector := strings.TrimPrefix(strings.Join(subjectWords(p), " "), "the ")
 		selector = strings.TrimSuffix(selector, " one")
 		positions := positionWords(searchTokens(selector))
 		continuation := len(positions) == 1 && (relativePositions[positions[0]] || ordinalWords[positions[0]])
@@ -961,24 +961,18 @@ func referencedAction(resource, part string, ask searchAsk) string {
 	return ""
 }
 
-// "Delete webhook 5 and webhook 6" repeats the object and its ID but
-// omits the verb. Carry the verb only for the same unambiguous command.
+// In "delete one webhook and one integration" only the first part
+// supplies the verb. Resolve each named object independently so a
+// change-intent search cannot substitute an unrelated write.
 func continueDeletion(previous, part string) string {
 	prior := askOf(previous, intentUnstated)
 	if !prior.deletion() {
 		return ""
 	}
-	if _, ok := lookupWords(part); !ok {
-		return ""
-	}
-	if _, ok := lookupWords(previous); !ok {
-		return ""
-	}
 	if intent, _ := requestIntent(part, intentUnstated); intent != intentUnstated {
 		return ""
 	}
-	path := singleActionTarget("", previous, prior)
-	if path != "" && singleActionTarget("", part, prior) == path {
+	if singleActionTarget("", previous, prior) != "" && singleActionTarget("", part, prior) != "" {
 		return prior.verb
 	}
 	return ""

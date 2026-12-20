@@ -1101,14 +1101,18 @@ func TestSearchSupportedBulkDeletion(t *testing.T) {
 	setTestHome(t, t.TempDir())
 	tree := buildCommandTree(rootCmd)
 	for task, want := range map[string]string{
-		"delete campaigns":           "p202 campaign delete",
-		"delete campaign 12":         "p202 campaign delete",
-		"delete trackers 12,13":      "p202 tracker delete",
-		"delete campaigns 12 and 13": "p202 campaign delete",
-		"delete customers 12,13":     "p202 ltv customer erase",
-		"delete customer 12 and 13":  "p202 ltv customer erase",
-		"delete user apikeys 12,13":  "",
-		"remove user roles 12,13":    "",
+		"delete campaigns":                   "p202 campaign delete",
+		"delete campaign 12":                 "p202 campaign delete",
+		"delete trackers 12,13":              "p202 tracker delete",
+		"delete campaigns 12 and 13":         "p202 campaign delete",
+		"delete customers 12,13":             "p202 ltv customer erase",
+		"delete customer 12 and 13":          "p202 ltv customer erase",
+		"delete user apikeys 12,13":          "",
+		"remove user roles 12,13 please":     "",
+		"remove user roles 12 and 13 for me": "",
+		"delete user apikeys 12,13 kindly":   "",
+		"delete customers 12,13 thanks":      "p202 ltv customer erase",
+		"remove user roles 12,13":            "",
 	} {
 		a := runSearch(tree, []string{task}, 3)
 		if want != "" && (len(a.Results) != 1 || a.Results[0].Command != want || (task == "delete campaigns" && !a.GoodMatch)) {
@@ -1201,6 +1205,39 @@ func TestSearchCoordinatedWebhookIDs(t *testing.T) {
 			if r.Command != "p202 ltv webhooks delete" && r.Command != "p202 ltv webhooks list" {
 				t.Errorf("%q: MCP suggested %s", q, r.Command)
 			}
+		}
+	}
+}
+
+func TestSearchCoordinatedDeletionSubjects(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	tree := buildCommandTree(rootCmd)
+	for _, q := range []string{
+		"list webhooks then delete one webhook and one integration",
+		"list webhooks then delete one webhook and delete one integration",
+		"delete webhook 5 and integration 4",
+		"delete one webhook and one integration please",
+	} {
+		a := runSearch(tree, []string{q}, 3)
+		want := []string{"p202 ltv webhooks delete", "p202 ltv integrations delete"}
+		if len(a.Steps) < 2 {
+			t.Errorf("%q: missing steps", q)
+			continue
+		}
+		for i, step := range a.Steps[len(a.Steps)-2:] {
+			if !step.GoodMatch || len(step.Results) != 1 || step.Results[0].Command != want[i] {
+				t.Errorf("%q: %s got %+v", q, step.Part, step.Results)
+			}
+		}
+		found := map[string]bool{}
+		for _, r := range mcpCLIOnly(tree, q) {
+			if r.Command != want[0] && r.Command != want[1] && r.Command != "p202 ltv webhooks list" {
+				t.Errorf("%q: MCP suggested %s", q, r.Command)
+			}
+			found[r.Command] = true
+		}
+		if !found[want[0]] || !found[want[1]] {
+			t.Errorf("%q: missing MCP action in %v", q, found)
 		}
 	}
 }
