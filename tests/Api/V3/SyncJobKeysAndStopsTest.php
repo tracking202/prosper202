@@ -345,4 +345,31 @@ final class SyncJobKeysAndStopsTest extends TestCase
         self::assertSame($stop->getMessage() . ' Nothing was written.', $job['error']);
         self::assertNull($job['written']);
     }
+
+    /** A plan whose target answers a redirect escapes as the 422 index.php answers with code sync_url_refused. */
+    public function testAPlanThatMeetsARedirectEscapesWithTheRefusalsCode(): void
+    {
+        $engine = new class ($this->store) extends SyncEngine {
+            protected function buildClients(array $sourceProfile, array $targetProfile): array
+            {
+                $redirecting = new class ('https://stage.example.com', 'k') extends RemoteApiClient {
+                    protected function send(string $method, string $url, array $headers, ?string $body): array
+                    {
+                        return [302, ''];
+                    }
+                };
+
+                return [$redirecting, $redirecting];
+            }
+        };
+
+        try {
+            $engine->buildPlan(self::job()['source'], self::job()['target'], 'campaigns');
+            self::fail('the plan was built');
+        } catch (SyncException $e) {
+            self::assertSame(422, $e->getHttpStatus());
+            self::assertSame('sync_url_refused', $e->errorCode());
+            self::assertStringContainsString('a redirect', $e->getMessage());
+        }
+    }
 }

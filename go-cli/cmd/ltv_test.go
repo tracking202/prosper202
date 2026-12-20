@@ -697,7 +697,9 @@ func TestLtvEngagementEventSubscriptionProductAndNextOffer(t *testing.T) {
 	}
 	assertJSON(t, req.Body, `{"customer_id":42,"event":"demo_requested","value":12.5}`)
 
-	srv = newLtvServer(t, func(ltvRequest) (int, string) { return 201, `{"data":{"subscriptionId":5,"customerId":42}}` })
+	srv = newLtvServer(t, func(ltvRequest) (int, string) {
+		return 201, `{"data":{"subscription_id":5,"customer_id":42,"subscriptionId":5,"customerId":42}}`
+	})
 	if _, _, err := executeCommand("ltv", "subscription", "upsert", "--external-sub-id", "sub_123", "--customer-ref", "CUST-77",
 		"--amount", "29", "--interval", "month", "--interval-count", "3", "--status", "trialing", "--plan-name", "Pro",
 		"--started-at", "1767225600", "--grace-days", "0"); err != nil {
@@ -1057,7 +1059,9 @@ func TestLtvRefusedFieldFilterNamesTheFieldsCommand(t *testing.T) {
 // An id with a character a path escapes used to draw a warning on upsert
 // that no event could reach it; events now can, so the upsert says nothing.
 func TestLtvSubscriptionUpsertOfAnEscapedIDDoesNotWarn(t *testing.T) {
-	newLtvServer(t, func(ltvRequest) (int, string) { return 201, `{"data":{"subscriptionId":2,"customerId":4}}` })
+	newLtvServer(t, func(ltvRequest) (int, string) {
+		return 201, `{"data":{"subscription_id":2,"customer_id":4,"subscriptionId":2,"customerId":4}}`
+	})
 	_, stderr, err := executeCommand("ltv", "subscription", "upsert", "--external-sub-id", "sub 9", "--customer-id", "4", "--amount", "5")
 	if err != nil || strings.Contains(stderr, "cannot reach") {
 		t.Errorf("err %v, stderr %q", err, stderr)

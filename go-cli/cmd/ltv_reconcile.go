@@ -7,10 +7,14 @@ import (
 	"p202/internal/output"
 	"regexp"
 	"strconv"
+	"strings"
 
 	"github.com/spf13/cobra"
 )
 
+// Ledger filters also look up historical provider references outside the
+// narrower alphabet permitted for newly reconciled payments.
+var ledgerTransactionID = regexp.MustCompile(`^[\s\S]{1,255}$`)
 var receiptKey = regexp.MustCompile("^[0-9a-f]{64}$")
 
 // Keep an integer flag for MCP, but never interpret a padded page or
@@ -45,8 +49,8 @@ func ledgerRun(cmd *cobra.Command, args []string) error {
 	}
 	if cmd.Flags().Changed("transaction-id") {
 		tx, _ := cmd.Flags().GetString("transaction-id")
-		if tx == "" {
-			return validationError("missing transaction id").WithHint("Give the original exact transaction reference.")
+		if strings.TrimSpace(tx) == "" || !ledgerTransactionID.MatchString(tx) {
+			return validationError("invalid transaction id").WithHint("Give the exact nonblank transaction reference, up to 255 characters.")
 		}
 		q["transaction_id"] = tx
 	}

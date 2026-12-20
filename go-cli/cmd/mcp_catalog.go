@@ -96,6 +96,9 @@ var (
 // send nothing else there. none is a read's filter only: a write stores the
 // id, and the API refuses none there.
 func mcpIDFlagPattern(property string, s mcpToolSpec) (*regexp.Regexp, string) {
+	if s.Name == "ltv_ledger" && property == "transaction_id" {
+		return ledgerTransactionID, "the exact payment reference, up to 255 characters"
+	}
 	// `p202 ad-campaign` names objects by OpenAI's own ids (cmpn_101, adgrp_201), never Prosper202's numbers.
 	if len(s.Command) > 0 && s.Command[0] == "ad-campaign" {
 		return adObjectIDPattern, "a ChatGPT Ads id such as cmpn_101"

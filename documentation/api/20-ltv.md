@@ -639,6 +639,12 @@ p202 ltv revenue record --customer-id 42 --amount 49 --event-type refund --idemp
 | `started_at`, `current_period_start`, `current_period_end` | Unix seconds; the period end must be after its start. A trial's period end is the trial's end, a pause's the date it ends ([Trials and pauses](#trials-and-pauses)) |
 | the customer keys | Required |
 
+It answers `201` with the subscription's and its customer's ids:
+`{"data": {"subscription_id": 7, "customer_id": 42, "subscriptionId": 7, "customerId": 42}}`.
+**Deprecated:** `subscriptionId` and `customerId` are answered beside the
+snake_case keys through 1.9.84 and removed in 1.9.85. Read `subscription_id`
+and `customer_id`.
+
 `POST /ltv/subscriptions/{external_sub_id}/events` records what happened to
 it: `event_type` `renewal` (adds a renewal to the ledger — `amount`, or the
 subscription's own — extends the paid-through period to

@@ -127,7 +127,9 @@ tell without a DNS lookup with a `422` on `source.url` or `target.url`
 address). Every request a sync makes is checked again when it is sent: the
 name is resolved, every address checked, and the connection pinned to the
 address checked, with no proxy. A job whose URL is refused then fails at
-once (`error_code: sync_url_refused`) and is not retried.
+once (`error_code: sync_url_refused`) and is not retried; `POST /sync/plan`
+answers a `422` with `code: sync_url_refused` and no `field_errors`, its
+`message` naming the remote.
 
 On a Docker stack, `P202_URL_MAP` (`localhost:8000=web:80,…`) sends a URL
 to a service name; that name's one label is the operator's and is accepted,

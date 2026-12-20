@@ -372,6 +372,25 @@ final class LtvDatabaseIntegrationTest extends TestCase
         self::assertSame(1, (int) $this->scalar('SELECT COUNT(*) FROM 202_subscriptions'), 'still one subscription');
     }
 
+    /**
+     * POST /ltv/subscriptions answers snake_case ids, the v3 convention; it
+     * answered only subscriptionId and customerId, which a client written
+     * to that convention read as null. The
+     * camelCase keys stay, deprecated, until 1.9.85.
+     */
+    public function testASubscriptionUpsertAnswersItsIdsInSnakeCase(): void
+    {
+        $ltv = new \Api\V3\Controllers\LtvController(self::$db, 1);
+        $customer = (int) $ltv->upsertCustomer(['customer_ref' => 'snake-ids'])['data']['customer_id'];
+        $answer = $ltv->upsertSubscription(['customer_id' => $customer, 'external_sub_id' => 'SUB-SNAKE', 'amount' => 19])['data'];
+        $id = (int) $this->scalar("SELECT subscription_id FROM 202_subscriptions WHERE external_sub_id = 'SUB-SNAKE'");
+
+        self::assertSame(
+            ['subscription_id' => $id, 'customer_id' => $customer, 'subscriptionId' => $id, 'customerId' => $customer],
+            $answer
+        );
+    }
+
     public function testCustomerDetailEventsCarrySubscriptionPlanName(): void
     {
         $customers = new MysqlCustomerRepository(self::$conn);
