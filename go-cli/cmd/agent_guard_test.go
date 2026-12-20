@@ -200,6 +200,19 @@ func TestAgentGuardShowTable(t *testing.T) {
 // The connector's agent_guard_check takes will_run, as its Note tells an agent to send it, and passes it on:
 // without it an agent's changes on an ad platform would never count toward the change limits or the cooldown.
 func TestAgentGuardCheckToolTakesWillRun(t *testing.T) {
+	if effectOfLine("p202 agent-guard check", "p202 agent-guard check --will-run") != effectWrite ||
+		mcpToolEffect("agent_guard_check") != effectWrite || mcpToolEffect("agent_guard_show") != effectRead {
+		t.Error("a check records a decision, while show only reads the limits")
+	}
+	reads, err := buildMCPDeferredTools(rootCmd, true, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range reads {
+		if tool.Name == "agent_guard_check" {
+			t.Error("read-only discovery offered a tool that can reserve a change")
+		}
+	}
 	tools, err := buildMCPDeferredTools(rootCmd, false, false)
 	if err != nil {
 		t.Fatal(err)
@@ -208,6 +221,9 @@ func TestAgentGuardCheckToolTakesWillRun(t *testing.T) {
 	for _, tool := range tools {
 		if tool.Name == "agent_guard_check" {
 			found = true
+			if tool.Annotations.ReadOnlyHint || tool.Annotations.IdempotentHint {
+				t.Error("a check records each decision")
+			}
 			if p, ok := tool.InputSchema.Properties["will_run"]; !ok || p.Type != "boolean" {
 				t.Errorf("agent_guard_check will_run: %+v (present %v)", p, ok)
 			}

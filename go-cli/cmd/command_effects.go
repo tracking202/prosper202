@@ -27,7 +27,7 @@ var commandEffectTable = []struct{ parent, reads, writes, destructive string }{
 	{"ad-campaign", "get list spend", "activate attach-events pause set-template", ""},
 	{"ad-connection", "get list", "check create setup update", "delete"},
 	{"aff-network", "get list", "create update", "delete"},
-	{"agent-guard", "check log show", "kill reset set", ""},
+	{"agent-guard", "log show", "check kill reset set", ""},
 	{"", "analytics commands dashboard diff export forecast search whoami", "exec import mcp re-sync shell sync", ""},
 	{"app", "get link list notifications report schema verify", "create update", "delete rotate-token"},
 	{"app encoding", "get list", "create update", "delete"},

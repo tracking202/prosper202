@@ -4,7 +4,10 @@ Spend caps, step limits, approval rules, a kill switch, a spend-spike check
 and a log of every decision, held to the writes an AI agent makes with a key.
 The page is Account › AI agent limits; the CLI is `p202 agent-guard`; the
 connector's tools are `agent_guard_show` and `agent_guard_check` (listed by
-`get_more_tools`).
+`get_more_tools`). Each check writes a decision to the log. With `will_run`,
+an allowed change counts toward the limits. Read-only and staged MCP
+sessions offer `agent_guard_show` for inspecting the current limits and omit
+the check tool.
 
 | Method | Path | Auth | Description |
 | ------ | ---- | ---- | ----------- |

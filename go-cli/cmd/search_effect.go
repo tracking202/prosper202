@@ -319,7 +319,7 @@ const (
 	stepsHint   = "This reads as %d tasks: `steps` has the commands for each part."
 )
 
-var stepSeparator = regexp.MustCompile(`(?i)\s*(?:[,;]|\.\s|\b(?:and then|and also|and|then|plus|also|after that)\b)\s*`)
+var stepSeparator = regexp.MustCompile(`(?i)\s*(?:[,;]|[.?!]\s|\b(?:and then|and also|and|then|plus|also|after that)\b)\s*`)
 
 // requestParts splits a request at its commas and conjunctions; a part with
 // no word to search for is dropped.

@@ -322,7 +322,7 @@ var mcpDeferredToolSpecs = []mcpToolSpec{
 	{Name: "agent_guard_show", Command: []string{"agent-guard", "show"}, Title: "AI agent limits and spend against them", Kind: mcpRead,
 		Note:  "Whether the limits are on, in their dry run or enforcing, the caps and step limits, the kill switch, and spend today and this month against the caps. A person changes them on Account › AI agent limits.",
 		Words: []string{"ai agent limits", "spend caps", "agent spend limit", "kill switch", "budget guardrails", "how much may the agent spend", "agent guard"}},
-	{Name: "agent_guard_check", Command: []string{"agent-guard", "check"}, Title: "Check a change against the AI agent limits", Kind: mcpRead,
+	{Name: "agent_guard_check", Command: []string{"agent-guard", "check"}, Title: "Check a change against the AI agent limits", Kind: mcpCreate, NotStaged: true,
 		Required: []string{"tool"},
 		JSON: map[string]mcpProperty{
 			"args":           {Type: "object", Description: "The tool's arguments, as it would be called."},

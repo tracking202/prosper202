@@ -108,6 +108,16 @@ func TestSearchAnswersACompoundRequestByItsSteps(t *testing.T) {
 
 // One request with one confident command has no steps; two parts that each
 // open with a verb do, each read by its own verb.
+func TestSearchStepsAtSentenceEnds(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	for _, end := range []string{"? ", "! ", ". "} {
+		a := searchJSON(t, "Which campaigns are active"+end+"Show their spend")
+		if len(a.Steps) != 2 || a.Steps[0].Part != "Which campaigns are active" || a.Steps[1].Part != "Show their spend" {
+			t.Errorf("ending %q produced %d steps", end, len(a.Steps))
+		}
+	}
+}
+
 func TestSearchStepsAreForSeveralTasks(t *testing.T) {
 	setTestHome(t, t.TempDir())
 	if a := searchJSON(t, "clicks and conversions per campaign"); !a.GoodMatch || len(a.Steps) != 0 {

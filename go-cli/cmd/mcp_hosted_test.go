@@ -21,6 +21,7 @@ import (
 // mcpWriteToolInput are the arguments a write tool needs before it sends its
 // write, beyond its ids.
 var mcpWriteToolInput = map[string]map[string]interface{}{
+	"agent_guard_check":            {"tool": "ad_campaign_activate", "will_run": true},
 	"campaign_create":              {"aff_campaign_name": "X", "aff_campaign_url": "https://example.com/o", "aff_campaign_payout": "1", "aff_network_id": "1"},
 	"campaign_update":              {"aff_campaign_name": "Y"},
 	"campaign_economics_set":       {"order_value": "49"},
@@ -189,7 +190,10 @@ func TestHostedMCPToolsStayInsideTheAIKeyAreas(t *testing.T) {
 					continue
 				}
 				// A read tool's POST that changes no setup is asked a read scope (mcpReadToolPosts).
-				if method == "GET" || mcpReadToolPosts[hit] == s.Name {
+				// The guard endpoint asks a read scope, even though each call
+				// creates a decision and can reserve a change against the caps.
+				guardCheck := s.Name == "agent_guard_check" && hit == "POST /api/v3/agent-guard/check"
+				if method == "GET" || mcpReadToolPosts[hit] == s.Name || guardCheck {
 					usedRead[area] = true
 					optInTool := s.Name == "offer_pools_compare" || s.Name == "offer_pools_get"
 					if !readAreas[area] && (!optInTool || area != "ltv" || !optional[area]) {
