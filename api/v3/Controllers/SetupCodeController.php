@@ -290,7 +290,7 @@ final class SetupCodeController
         $store = new PostbackAuthStore(new Connection($this->db));
         $skip = LookupOptions::skipInitialization($server);
         $auth = $withToken && !$skip ? $store->ensureCredentials($this->userId, time()) : null;
-        $mode = $auth === null ? $store->mode($this->userId) : $auth->mode;
+        $mode = $auth?->mode ?? ($skip ? $store->storedMode($this->userId) : $store->mode($this->userId));
         $token = $auth === null ? null : (string) $auth->token;
         $snippets = PostbackCode::snippets($root, $values['amount'], $campaignId === null ? '' : (string) $campaignId, $values['subid'], (string) $token);
 

@@ -65,7 +65,7 @@ final class PostbackAuthController
         $now ??= time();
         $conn = new Connection($this->db);
 
-        return ['data' => ['mode' => (new PostbackAuthStore($conn))->mode($this->userId)->value]
+        return ['data' => ['mode' => (new PostbackAuthStore($conn))->storedMode($this->userId)->value]
             + (new PostbackAuthReadiness($conn))->forAccount($this->userId, $now)];
     }
 

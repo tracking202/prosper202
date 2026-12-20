@@ -202,9 +202,14 @@ func TestSearchOrdinalAndIntermediateTargets(t *testing.T) {
 func TestSearchPositionalFollowUpsKeepTheirSubject(t *testing.T) {
 	setTestHome(t, t.TempDir())
 	tree := buildCommandTree(rootCmd)
-	for _, subject := range []string{"campaign", "user"} {
-		for _, ref := range []string{"first one", "last one", "last", "next one", "previous one", "second", "third one", "most recent one", "one of those", "one of these", "last two", "top 3", "unsupported one"} {
-			task := "list " + subject + "s then show the " + ref + " then delete it"
+	for _, subject := range []string{"campaign", "user", "landing-page", "ppc-account"} {
+		name := strings.ReplaceAll(subject, "-", " ")
+		for _, ref := range []string{
+			"first " + name, "last " + subject, "first one", "last one", "last", "next one",
+			"previous one", "second", "third one", "most recent one", "one of those",
+			"one of these", "last two", "top 3", "unsupported one",
+		} {
+			task := "list " + name + "s then show the " + ref + " then delete it"
 			a := runSearch(tree, []string{task}, 3)
 			if len(a.Steps) != 3 {
 				t.Fatalf("%s: got %d steps", task, len(a.Steps))
@@ -222,6 +227,14 @@ func TestSearchPositionalFollowUpsKeepTheirSubject(t *testing.T) {
 					}
 				}
 			}
+		}
+	}
+}
+
+func TestSearchFollowUpRequiresWholeSubject(t *testing.T) {
+	for _, clause := range []string{"show the first landing", "show the first page", "show the first landing campaign", "show the first ppc account"} {
+		if path, _ := scopedFollowUp("p202 landing-page", clause, searchAsk{verb: "show"}); path != "" {
+			t.Errorf("%q incorrectly selected %s", clause, path)
 		}
 	}
 }

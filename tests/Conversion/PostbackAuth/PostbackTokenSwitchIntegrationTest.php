@@ -151,6 +151,45 @@ final class PostbackTokenSwitchIntegrationTest extends TestCase
 
     // ── the switch ───────────────────────────────────────────────────────
 
+    public static function dueLookups(): iterable
+    {
+        foreach (['setup', 'readiness'] as $lookup) {
+            yield "$lookup eligible" => [$lookup, false];
+            yield "$lookup held" => [$lookup, true];
+        }
+    }
+
+    /** @dataProvider dueLookups */
+    public function testLookupLeavesDueSwitchUnchanged(string $lookup, bool $held): void
+    {
+        $now = time();
+        self::leftOff(self::A);
+        self::assertTrue(self::rung($now - PostbackAuthStore::SWITCH_DAYS * 86400 - 60));
+        if ($held) {
+            self::arrived('none', $now - 86400);
+        }
+        $snapshot = static fn () => self::$db->query(
+            'SELECT * FROM 202_postback_auth WHERE user_id = ' . self::A
+        )->fetch_assoc();
+        $before = $snapshot();
+        if ($lookup === 'setup') {
+            $setup = new \Api\V3\Controllers\SetupCodeController(self::$db, self::A);
+            $data = $setup->postbackCode([], [
+                'HTTP_HOST' => 'tracker.example.com', 'HTTP_X_P202_SKIP_INITIALIZATION' => '1',
+            ], true)['data'];
+            self::assertNull($data['postback_token']);
+            $mode = $data['postback_auth_mode'];
+        } else {
+            $controller = new \Api\V3\Controllers\PostbackAuthController(self::$db, self::A);
+            $mode = $controller->readiness($now)['data']['mode'];
+        }
+        self::assertTrue($before === $snapshot(), 'Lookup changed the scheduled switch or credentials');
+        self::assertSame('off', $mode);
+        $active = self::store()->requirement(self::A, $now);
+        self::assertSame($held ? PostbackAuthMode::OFF : PostbackAuthMode::TOKEN, $active->mode);
+        self::assertTrue($before !== $snapshot(), 'The normal enforcement path must still advance the switch');
+    }
+
     public function testOffUntilTheDateAndTheTokenRequiredFromIt(): void
     {
         self::leftOff(self::A);

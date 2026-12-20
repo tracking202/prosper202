@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -547,16 +548,22 @@ func scopedFollowUp(resource, clause string, ask searchAsk) (path string, scoped
 	default:
 		return "", false
 	}
-	noun := resource[strings.LastIndexByte(resource, ' ')+1:]
+	noun := searchTokens(resource[strings.LastIndexByte(resource, ' ')+1:])
 	// Never send a contextual reference to the global ranker. A
 	// position can select a single item but a count, an unsupported
 	// qualifier or an ambiguous reference cannot establish one target.
 	singular, plural, unknown := false, false, false
-	for _, word := range words {
+	for i := 0; i < len(words); i++ {
+		// Consume a repeated subject only as a whole, including multi-word names.
+		if len(noun) > 0 && len(words)-i >= len(noun) && slices.Equal(words[i:i+len(noun)], noun) {
+			i += len(noun) - 1
+			continue
+		}
+		word := words[i]
 		switch {
 		case word == "one" || word == "it" || ordinalWords[word] || ordinalDigits.MatchString(word) || relativePositions[word]:
 			singular = true
-		case word == ask.verb || word == noun || intentAsking[word] || word == "of":
+		case word == ask.verb || intentAsking[word] || word == "of":
 		case word == "all" || word == "each" || word == "every" || quantityWords[word] || quantityDigits.MatchString(word):
 			plural = true
 		case intentFillers[word] || word == "them":
