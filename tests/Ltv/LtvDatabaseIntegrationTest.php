@@ -3496,6 +3496,39 @@ CHILD;
         self::assertSame([], $api->ledger($customer, ['transaction_id' => 'existing-purchase-return'])['data']['events']);
     }
 
+    /** #36: the locking lookup by reference takes its own index, not every event of the account. */
+    public function testReconciliationLookupLeavesOtherRevenueWritesOfTheAccountFree(): void
+    {
+        foreach ([100, 200, 300] as $n) {
+            self::$db->query("INSERT INTO 202_revenue_events (user_id, customer_id, event_type, amount, currency,
+                occurred_at, source, transaction_id, idempotency_key, created_at)
+                VALUES (1, 1, 'purchase', 10, 'USD', 1700000000, 'api', 'ORD-$n', 'k-$n', 1700000000)");
+        }
+        $other = mysqli_connect(
+            (string) getenv('P202_TEST_DB_HOST'),
+            (string) (getenv('P202_TEST_DB_USER') ?: 'root'),
+            (string) (getenv('P202_TEST_DB_PASS') ?: ''),
+            (string) (getenv('P202_TEST_DB_NAME') ?: 'prosper202'),
+            (int) (getenv('P202_TEST_DB_PORT') ?: 3306)
+        );
+        self::assertTrue($other->query('SET SESSION innodb_lock_wait_timeout = 2'));
+        $lookup = new \ReflectionMethod(\Prosper202\Ltv\RevenueReconciliation::class, 'occurrences');
+        $recon = new \Prosper202\Ltv\RevenueReconciliation(self::$conn, 1);
+        try {
+            self::$conn->transaction(function () use ($lookup, $recon, $other): void {
+                self::assertSame([], $lookup->invoke($recon, 'ORD-150', true));
+                self::assertSame([], $lookup->invoke($recon, 'ord-100', true), 'transaction IDs compare exactly');
+                self::assertCount(1, $lookup->invoke($recon, 'k-300', true), 'a delivery ID finds its event');
+                self::assertTrue($other->query("INSERT INTO 202_revenue_events (user_id, customer_id, event_type,
+                    amount, currency, occurred_at, source, transaction_id, idempotency_key, created_at)
+                    VALUES (1, 2, 'purchase', 5, 'USD', 1700000001, 'api', 'ORD-250', 'k-250', 1700000001)"));
+            });
+        } finally {
+            $other->close();
+        }
+        self::assertSame(4, (int) self::$db->query('SELECT COUNT(*) FROM 202_revenue_events')->fetch_row()[0]);
+    }
+
     public function testReconciliationConflictsAndRefusesChangedApprovals(): void
     {
         $repo = new MysqlCustomerRepository(self::$conn);

@@ -181,11 +181,20 @@ final class RevenueReconciliation
 
     private function occurrences(string $tx, bool $lock): array
     {
-        return $this->rows(
-            'SELECT event_id, customer_id, event_type, amount, currency, occurred_at, transaction_id, external_ref
-             FROM 202_revenue_events WHERE user_id = ? AND (transaction_id = BINARY ? OR idempotency_key = ?)
-             LIMIT 2' . ($lock ? ' FOR UPDATE' : ''), 'ss', [$tx, $tx]
-        );
+        // Two lookups, each on its own index: an OR scans and locks every event of the account (#36).
+        $columns = 'SELECT event_id, customer_id, event_type, amount, currency, occurred_at, transaction_id, external_ref
+             FROM 202_revenue_events WHERE user_id = ? AND ';
+        $suffix = ' LIMIT 2' . ($lock ? ' FOR UPDATE' : '');
+        $found = [];
+        foreach ([
+            $this->rows($columns . 'transaction_id = ? AND transaction_id = BINARY ?' . $suffix, 'ss', [$tx, $tx]),
+            $this->rows($columns . 'idempotency_key = ?' . $suffix, 's', [$tx]),
+        ] as $rows) {
+            foreach ($rows as $row) {
+                $found[(int) $row['event_id']] = $row;
+            }
+        }
+        return array_slice(array_values($found), 0, 2);
     }
 
     /** Same reference with different money, time, owner or kind requires a human decision. */
