@@ -544,6 +544,26 @@ func (a searchAsk) deletion() bool {
 	return a.intent == intentChange && (a.verb == "delete" || a.verb == "remove" || a.verb == "erase")
 }
 
+// A polite suffix does not change the number of records or hide a trailing ID.
+// Keep quantities and positions, even if they are filler for ranking.
+func subjectWords(clause string) []string {
+	words := searchWords(clause)
+	for len(words) > 0 {
+		n := len(words)
+		if n >= 2 && words[n-2] == "for" && (words[n-1] == "me" || words[n-1] == "us") {
+			words = words[:n-2]
+			continue
+		}
+		switch words[n-1] {
+		case "please", "kindly", "now", "thanks":
+			words = words[:n-1]
+		default:
+			return words
+		}
+	}
+	return words
+}
+
 // For a standalone request, distinguish a known plural resource from a
 // longer task description that needs ranking ("undo an upload", etc.).
 func namedDeletion(clause string, ask searchAsk) (string, bool) {
@@ -553,7 +573,7 @@ func namedDeletion(clause string, ask searchAsk) (string, bool) {
 	// The exact single-member forms ("one of the customers") were
 	// handled above. Do not let a partitive, quantity or adjective
 	// hide a plural target and fall back to a different deletion.
-	words := searchWords(clause)
+	words := subjectWords(clause)
 	if n := len(words); n > 0 && words[n-1] != stemWord(words[n-1]) {
 		words[n-1] = stemWord(words[n-1])
 		// Only inspect suffixes as long as a command resource.
@@ -580,7 +600,7 @@ func namedDeletion(clause string, ask searchAsk) (string, bool) {
 // request explicitly selects one member of a group ("one of the users").
 func singleActionTarget(resource, clause string, ask searchAsk) string {
 	var subject []string
-	for _, word := range positionWords(searchWords(clause)) {
+	for _, word := range positionWords(subjectWords(clause)) {
 		if word == ask.verb || intentAsking[word] || word == "the" || word == "a" || word == "an" || word == "my" || word == "our" {
 			continue
 		}
@@ -689,7 +709,7 @@ func collectionSubject(clause string, ask searchAsk) []string {
 		return nil
 	}
 	var nouns []string
-	for _, w := range positionWords(searchWords(clause)) {
+	for _, w := range positionWords(subjectWords(clause)) {
 		switch {
 		case w == "of" || w == "single":
 			return nil
@@ -743,7 +763,7 @@ func scopedFollowUp(resource, clause string, ask searchAsk) (path string, scoped
 	// ("one of the users") can turn a named collection into one item.
 	singular, plural, member := false, false, false
 	var subject []string
-	for _, word := range positionWords(withoutRecordID(searchWords(clause))) {
+	for _, word := range positionWords(withoutRecordID(subjectWords(clause))) {
 		switch {
 		case word == ask.verb || intentAsking[word]:
 		case word == "one" || word == "single" || word == "it" || ordinalWords[word] || ordinalDigits.MatchString(word) || relativePositions[stemWord(word)]:
@@ -896,7 +916,8 @@ func addSearchSteps(summed, bm25f *rankCorpus, a *searchAnswer, limit int) {
 		}
 		// A named deletion has its own target even in the first clause.
 		// Generic ranking must never substitute a different record type.
-		scoped = scoped && (len(a.Steps) > 0 || ask.deletion())
+		// A first-step lookup can also establish the subject of a later action.
+		scoped = scoped && (len(a.Steps) > 0 || ask.deletion() || (ask.intent == intentRead && target != ""))
 		if scoped {
 			part = directStep(bm25f, target, []string{resource, ask.verb})
 		} else {

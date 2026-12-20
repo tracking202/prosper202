@@ -942,6 +942,8 @@ func TestSearchExplicitDeletionOrders(t *testing.T) {
 		"a company": "p202 ltv company delete", "companies": "", "two companies": "",
 		"a customer alias": "p202 ltv customer alias remove",
 		"all customers":    "", "all of the customers": "", "both of the customers": "",
+		"all customers please": "", "both companies kindly": "", "all customers now": "",
+		"one customer please": "p202 ltv customer erase", "all of our customers for me": "",
 		"two of our companies": "", "most of my customers": "", "the last two customers": "",
 		"one of the customers": "p202 ltv customer erase", "the first of the companies": "p202 ltv company delete",
 	} {
@@ -990,6 +992,39 @@ func TestSearchPostbackStatusPrefersReadiness(t *testing.T) {
 		cmds := mcpCLIOnly(tree, q)
 		if len(cmds) == 0 || cmds[0].Command != want {
 			t.Errorf("%s: MCP expected %s, got %v", q, want, cmds)
+		}
+	}
+}
+
+func TestSearchInitialNamedLookup(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	tree := buildCommandTree(rootCmd)
+	for task, want := range map[string][2]string{
+		"show user 7 then delete it":         {"p202 user get", "p202 user delete"},
+		"show user 7 please then delete it":  {"p202 user get", "p202 user delete"},
+		"show staged change 7 then apply it": {"p202 change show", "p202 change apply"},
+		"inspect campaign 7 then delete it":  {"p202 campaign get", "p202 campaign delete"},
+	} {
+		for _, prefix := range []string{"", "list campaigns then "} {
+			q := prefix + task
+			a := runSearch(tree, []string{q}, 3)
+			if len(a.Steps) < 2 {
+				t.Fatalf("%s: missing steps", q)
+			}
+			found := map[string]bool{}
+			// MCP offers a CLI alternative only for commands without a native tool.
+			for _, tool := range mcpAllToolSpecs() {
+				found["p202 "+strings.Join(tool.Command, " ")] = true
+			}
+			for _, line := range mcpCLIOnly(tree, q) {
+				found[line.Command] = true
+			}
+			for i, cmd := range want {
+				step := a.Steps[len(a.Steps)-2+i]
+				if !step.GoodMatch || len(step.Results) != 1 || step.Results[0].Command != cmd || !found[cmd] {
+					t.Errorf("%s: missing %s (MCP %t)", q, cmd, found[cmd])
+				}
+			}
 		}
 	}
 }
