@@ -57,7 +57,7 @@ final class AdGroupThemes
         // PHP turns a decimal-string key ("5571") into an int.
         $adRefs = array_map('strval', array_keys($ads));
         [$goals, $days] = $this->goals($userId, $from, $to, $ads);
-        $missing = $aligned ? $this->missingDays($userId, $from, $to, $currency, $campaignRef, $days, array_column($ads, 'account_ref', 'ad_ref')) : [];
+        $missing = $this->missingDays($userId, $from, $to, $currency, $campaignRef, $days, array_column($ads, 'account_ref', 'ad_ref'));
         $ours = $this->ours($userId, $from, $to, $adRefs);
         $groups = [];
         $campaigns = [];
@@ -248,15 +248,19 @@ final class AdGroupThemes
             $params[] = $campaignRef;
         }
         $this->conn->bind($stmt, 'issii' . ($campaignRef === null ? '' : 's'), $params);
-        // All aligned days use one time zone. Map each hour just once,
-        // including the 23- and 25-hour days at daylight saving changes.
+        // Coverage follows the reporting day containing each ledger hour's
+        // start. Different zones may place the same hour on different days.
         $starts = [];
+        $indexed = [];
         foreach ($days as $observations) {
             foreach ($observations as $start => $end) {
-                if (!isset($starts[$start])) {
-                    for ($hour = $start; $hour < $end; $hour += 3600) {
-                        $starts[$hour] = $start;
-                    }
+                if (isset($indexed[$start][$end])) {
+                    continue;
+                }
+                $indexed[$start][$end] = true;
+                $first = intdiv($start + 3599, 3600) * 3600;
+                for ($hour = $first; $hour < $end; $hour += 3600) {
+                    $starts[$hour][$start] = true;
                 }
             }
         }
@@ -268,10 +272,15 @@ final class AdGroupThemes
             }
             $hour = (int) $row['hour_start'];
             $pending = (int) ($owed[$row['account_ref']] ?? PHP_INT_MAX);
-            $end = $days[$ref][$starts[$hour] ?? -1] ?? null;
-            if (($accounts[$ref] ?? null) !== $row['account_ref'] || $end === null || $pending < $end) {
-                $missing[$ref] = true;
+            if (($accounts[$ref] ?? null) === $row['account_ref']) {
+                foreach ($starts[$hour] ?? [] as $start => $_) {
+                    $end = $days[$ref][$start] ?? null;
+                    if ($end !== null && $hour < $end && $pending >= $end) {
+                        return;
+                    }
+                }
             }
+            $missing[$ref] = true;
         });
 
         return $missing;

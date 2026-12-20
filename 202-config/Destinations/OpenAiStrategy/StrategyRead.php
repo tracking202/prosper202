@@ -197,11 +197,12 @@ final class StrategyRead
         }
         if ($openAi === null) {
             $notes[] = AdGroupThemes::INCOMPLETE;
-        } elseif (!$aligned) {
+        }
+        if (!$aligned) {
             $notes[] = AdGroupThemes::UNALIGNED;
         } elseif (!$campaignFiltered && $delayed) {
             $notes[] = 'The send count includes earlier sales or clicks outside the reporting period, so it cannot measure a delivery gap for these dates.';
-        } elseif (!$campaignFiltered && $unread === 0 && !$capped) {
+        } elseif ($openAi !== null && !$campaignFiltered && $unread === 0 && !$capped) {
             if ($openAi > 0 || $goal > 0) {
                 $notes[] = 'OpenAI counts a conversion on the day of the ad\'s click and within its own attribution window, so its count and Prosper202\'s rarely match exactly; a gap of more than about a quarter is worth a look.';
             }

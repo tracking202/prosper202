@@ -1692,6 +1692,32 @@ final class OpenAiStrategyIntegrationTest extends TestCase
         self::assertStringContainsString('hour', implode(' ', $read['notes']));
     }
 
+    public function testHalfHourZoneDistinguishesMissingDaysFromReportedZero(): void
+    {
+        $store = $this->store();
+        $destination = $this->destination($store, null);
+        $now = (int) strtotime('2026-12-19 12:00 UTC');
+        $hour = (int) strtotime('2026-12-18 10:00 UTC');
+        foreach (['a', 'b'] as $ad) {
+            self::fixture("INSERT INTO 202_spend_ledger SET user_id=1, platform='openai_ads', account_ref='acct_1',
+                campaign_ref='cmpn_a', ad_group_ref='adgrp_$ad', ad_ref='ad_$ad', hour_start=$hour,
+                spend=15, impressions=90, platform_clicks=3, currency='USD', created_at=1, updated_at=1");
+        }
+        $read = new StrategyRead(new Connection(self::$db), $store, $this->queue($store));
+        foreach (['a' => 3, 'b' => 0] as $ad => $n) {
+            self::fixture("INSERT INTO 202_ad_platform_conversions SET user_id=1, platform='openai_ads', account_ref='acct_1',
+                ad_ref='ad_$ad', day='2026-12-18', timezone='Asia/Kolkata', conversions=$n, updated_at=$now");
+            $data = $read->read(1, $destination, ['ad_groups', 'goal_counts'], '20', null, 1, $now);
+            $groups = self::byAdGroup($data['ad_groups']);
+            self::assertSame(3, $groups['a']['goal_events']);
+            self::assertSame($ad === 'a' ? null : 0, $groups['b']['goal_events']);
+            self::assertNull($groups['b']['verdict']);
+            self::assertSame($ad === 'a' ? null : 3, $data['ad_groups']['totals']['goal_events']);
+            self::assertSame($ad === 'a' ? null : 3, $data['goal_counts']['openai_goal_conversions']);
+            self::assertStringContainsString('hour', implode(' ', $data['goal_counts']['notes']));
+        }
+    }
+
     public function testDelayedGoalIsCountedAtSendWithoutAFalseDeliveryGap(): void
     {
         $store = $this->store();
