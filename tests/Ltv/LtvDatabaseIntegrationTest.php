@@ -3734,6 +3734,8 @@ CHILD;
 
     public static function importedRefunds(): iterable
     {
+        yield 'API refund before imported purchase' => [true, 7.0, true, true];
+        yield 'full API refund before imported purchase' => [true, 30.0, true, true];
         foreach ([true, false] as $before) {
             foreach ([30, 9.12345] as $amount) {
                 yield ($before ? 'before' : 'after') . ' link ' . $amount => [$before, $amount, false];
@@ -3743,7 +3745,7 @@ CHILD;
     }
 
     /** @dataProvider importedRefunds */
-    public function testReconciliationVoidOnlySubtractsUnrefundedRevenue(bool $before, float $amount, bool $viaApi): void
+    public function testReconciliationVoidOnlySubtractsUnrefundedRevenue(bool $before, float $amount, bool $viaApi, bool $refundFirst = false): void
     {
         $this->insertClick(5100);
         $api = new \Api\V3\Controllers\LtvController(self::$db, 1);
@@ -3754,8 +3756,6 @@ CHILD;
         $refund = ['event_type' => 'refund', 'transaction_id' => 'ret-1', 'refund_of' => 'late-1',
             'amount' => $amount, 'currency' => 'USD', 'occurred_at' => 1700000101];
         $body = ['export' => ['version' => 1, 'profiles' => [['customer_id' => $id, 'events' => [$sale, $refund]]]]];
-        $batch = ['batch_id' => $api->previewReconciliation($body)['data']['batch_id']];
-        $api->applyReconciliation($batch + $body + ['limit' => 1]);
         $deliver = static function () use ($viaApi, $api, $refund, $id): void {
             if ($viaApi) {
                 unset($refund['refund_of']);
@@ -3763,8 +3763,15 @@ CHILD;
                     'idempotency_key' => 'provider-delivery']);
             }
         };
-        if ($before) {
+        if ($refundFirst) {
             $deliver();
+        }
+        $batch = ['batch_id' => $api->previewReconciliation($body)['data']['batch_id']];
+        $api->applyReconciliation($batch + $body + ['limit' => 1]);
+        if ($before) {
+            if (!$refundFirst) {
+                $deliver();
+            }
             $api->applyReconciliation($batch);
         }
         $writer = new \Prosper202\Conversion\MysqlConversionRepository(self::$conn);

@@ -1629,6 +1629,8 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
      * exact transaction ID. They have no conversion to unwind on deletion.
      * A later click can reuse an order ID and backdate its timestamp. Use the ledger
      * insertion order to identify payments present when each debit was posted.
+     * If the debit arrived first, only the earliest matching payment owns it.
+     * An older payment excludes a later reuse of the same receipt.
      * Read current rows under lock, even if the transaction has an older snapshot.
      */
     private function linkedDebitUnits(int $userId, int $convId): int
@@ -1637,13 +1639,13 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
             "SELECT r.amount, other.event_id AS ambiguous FROM 202_revenue_events s
              JOIN 202_revenue_events r ON r.user_id = s.user_id AND r.customer_id = s.customer_id
                 AND r.currency = s.currency AND r.external_ref = BINARY s.transaction_id
-                AND s.event_id < r.event_id
              LEFT JOIN 202_revenue_events other ON other.user_id = s.user_id
                 AND other.transaction_id = s.transaction_id AND other.transaction_id = BINARY s.transaction_id
                 AND other.customer_id = s.customer_id AND other.currency = s.currency
                 AND other.event_type IN ('purchase', 'one_time', 'renewal')
-                AND other.event_id <> s.event_id AND other.event_id < r.event_id
+                AND other.event_id <> s.event_id AND other.event_id < GREATEST(s.event_id, r.event_id)
              WHERE s.conv_id = ? AND s.user_id = ? AND s.event_type = 'purchase'
+               AND (s.event_id < r.event_id OR other.event_id IS NULL)
                AND r.source IN ('api', 'import') AND r.amount < 0
                AND r.event_type IN ('refund', 'chargeback', 'adjustment')
                AND s.transaction_id IS NOT NULL AND s.transaction_id <> ''
