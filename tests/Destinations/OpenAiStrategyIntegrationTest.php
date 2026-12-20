@@ -926,6 +926,38 @@ final class OpenAiStrategyIntegrationTest extends TestCase
         self::assertSame('lead_created', $this->bodies[0]['events'][0]['type']);
     }
 
+    public function testPreviewSeparatesFirstRefundTimingFromActualGoalExclusions(): void
+    {
+        $store = $this->store();
+        $dest = $this->destination($store, [
+            'enabled' => true, 'hold_days' => 3, 'value' => 'revenue', 'max_refund_pct' => 50,
+        ]);
+        $repo = new MysqlConversionRepository(new Connection(self::$db));
+        foreach ([100 => '-10.00', 101 => '-50.00'] as $click => $refund) {
+            $tx = 'TIMING-' . $click;
+            $this->sale($click, $tx, '100.00', null);
+            $repo->record(1, [
+                'click_id' => $click, 'payout' => $refund, 'transaction_id' => $tx, 'source' => 'api',
+            ], MatchMethod::CLICK_ID);
+        }
+        $now = time() + 4 * 86400;
+        $queue = $this->queue($store);
+        $preview = (new StrategyRead(new Connection(self::$db), $store, $queue))
+            ->read(1, $dest, ['preview'], null, null, 30, $now)['preview'];
+        self::assertSame(['refunded_sales' => 2, 'within_wait' => 2], $preview['refund_timing']);
+        self::assertSame(1, $preview['goal']['n']);
+        self::assertSame('90.00000', $preview['goal']['amount']['USD']);
+        self::assertSame(1, $preview['excluded']['n']);
+        self::assertSame(2, $queue->sendDue(20, 5, $now)['sent']);
+        $events = array_column(array_merge(...array_column($this->bodies, 'events')), null, 'id');
+        self::assertSame('order_created', $events['TIMING-100']['type']);
+        self::assertSame(9000, $events['TIMING-100']['data']['amount']);
+        self::assertSame('custom', $events['TIMING-101']['type']);
+        $notes = implode(' ', $preview['notes']);
+        self::assertStringContainsString('first refund or chargeback', $notes);
+        self::assertStringNotContainsString('keeps from counting', $notes);
+    }
+
     public static function partialRefundValues(): array
     {
         return ['managed' => [true, 4000], 'ordinary' => [false, 3600]];
