@@ -190,6 +190,10 @@ final class RotatorRuleWritesAreCheckedTest extends TestCase
         yield 'no check' => [$body($write), $before];
         yield 'the check below the write' => [$body("$write\n$check"), $before];
         yield 'the check in an if' => [$body("if (\$payload !== []) {\n$check\n}\n$write"), $before];
+        yield 'conditional jump past planning' => [
+            $body('$rule = $payload; if ($payload !== []) { goto saveRule; } ' . $check . ' saveRule: ' . $write),
+            'has goto',
+        ];
         yield 'conditional check with alternative syntax' => [
             $body('if (!empty($payload)): $entered = true; ' . $check . ' endif; ' . $write),
             $before,
@@ -724,7 +728,9 @@ final class RotatorRuleWritesAreCheckedTest extends TestCase
             }
         }
         foreach (self::opaque($tokens) as $o) {
-            if ($o['name'] === null) {
+            if ($o['what'] === 'goto') {
+                $problems[] = "line {$o['line']} has goto and could skip the plan before a rule write";
+            } elseif ($o['name'] === null) {
                 $problems[] = "line {$o['line']} has {$o['what']}: a variable can change there without being"
                     . ' named, and this test cannot follow a plan through it';
             }
@@ -946,7 +952,7 @@ final class RotatorRuleWritesAreCheckedTest extends TestCase
     {
         $out = [];
         $operands = [T_VARIABLE, T_LNUMBER, T_DNUMBER, T_CONSTANT_ENCAPSED_STRING];
-        $named = [T_EVAL => 'eval', T_INCLUDE => 'include', T_INCLUDE_ONCE => 'include_once',
+        $named = [T_GOTO => 'goto', T_EVAL => 'eval', T_INCLUDE => 'include', T_INCLUDE_ONCE => 'include_once',
             T_REQUIRE => 'require', T_REQUIRE_ONCE => 'require_once', T_GLOBAL => 'global'];
         foreach ($tokens as $i => $t) {
             $next = $tokens[$i + 1] ?? null;
