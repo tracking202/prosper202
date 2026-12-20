@@ -150,11 +150,20 @@ final class OfferExperimentIntegrationTest extends TestCase
 
     public static function refundIdentities(): array
     {
-        return [['0', 0], ['1', 1], ['return', -1]];
+        $cutoff = 90 * 86400 - 10; // The sale is ten seconds after assignment.
+
+        return [
+            'zero reference' => ['0', [0, 0], '30.00000'],
+            'before and at cutoff' => ['1', [1, $cutoff], '30.00000'],
+            'both late' => ['late', [$cutoff + 1, $cutoff + 2], '40.00000'],
+            'before sale' => ['return', [-1, 0], null],
+            'early then late' => ['replay', [$cutoff, $cutoff + 1], null],
+            'late then early' => ['replay', [$cutoff + 1, $cutoff], null],
+        ];
     }
 
     /** @dataProvider refundIdentities */
-    public function testRefundReplayRequiresAStableIdentityAndValidChronology(string $reference, int $offset): void
+    public function testRefundReplayRequiresAStableIdentityAndValidChronology(string $reference, array $offsets, ?string $expected): void
     {
         [$tests, $id, $plan, $api] = $this->setupOffer();
         $key = ['approval' => $tests->preview(['plan' => $plan])['data']['approval']];
@@ -167,19 +176,25 @@ final class OfferExperimentIntegrationTest extends TestCase
         (new EventsController(self::$db, 1))->create(['click_id' => 101, 'events' => [[
             'event_id' => 'order', 'name' => 'purchase', 'occurred_at' => $at, 'transaction_id' => 'ord', 'revenue' => 40,
         ]]]);
-        foreach (['first-delivery', 'second-delivery'] as $delivery) {
+        self::fixture('UPDATE 202_offer_decisions SET shown_at=shown_at-91*86400');
+        self::fixture('UPDATE 202_goal_outcomes SET reached_at=reached_at-91*86400');
+        self::fixture('UPDATE 202_revenue_events SET occurred_at=occurred_at-91*86400');
+        $at -= 91 * 86400;
+        foreach ($offsets as $index => $offset) {
+            $delivery = 'delivery-' . $index;
             $api->recordRevenue(['customer_id' => $id, 'event_type' => 'refund', 'amount' => '10',
                 'occurred_at' => $at + $offset, 'transaction_id' => $reference, 'external_ref' => 'ord',
                 'idempotency_key' => $delivery]);
         }
         $trace = $tests->report($key)['data']['traces'][0];
-        if ($offset < 0) {
+        self::assertTrue($trace['mature']);
+        if ($expected === null) {
             self::assertSame([], $trace['orders']);
             self::assertSame('ord', $trace['unattributed'][0]['transaction_id']);
         } else {
             self::assertCount(1, $trace['orders'][0]['refunds']);
             self::assertSame('30.00000', $trace['orders'][0]['net']);
-            self::assertSame('30.00000', $trace['orders'][0]['observation_net']);
+            self::assertSame($expected, $trace['orders'][0]['observation_net']);
         }
     }
 

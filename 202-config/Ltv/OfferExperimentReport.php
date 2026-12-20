@@ -140,13 +140,14 @@ final class OfferExperimentReport
             $identity = $row['transaction_id'] ?? '';
             $key = $identity === '' || $identity === $tx ? 'event:' . $row['event_id'] : 'refund:' . $identity;
             $units = Amount::toUnits($row['amount']);
+            $late = $row['occurred_at'] > $d['shown_at'] + $plan['observation_days'] * 86400;
             if (isset($refunds[$key])) {
-                if ($refunds[$key]['amount'] !== Amount::fromUnits($units)) {
+                // Disagreeing observations cannot be settled by delivery order.
+                if ($refunds[$key]['amount'] !== Amount::fromUnits($units) || $refunds[$key]['late'] !== $late) {
                     return null;
                 }
                 continue;
             }
-            $late = $row['occurred_at'] > $d['shown_at'] + $plan['observation_days'] * 86400;
             $refunds[$key] = ['event_id' => (int) $row['event_id'], 'amount' => Amount::fromUnits($units), 'late' => $late];
             $net += $units;
             $observed += $late ? 0 : $units;
