@@ -3843,6 +3843,95 @@ CHILD;
         self::assertSame(4.0, (float) $this->scalar("SELECT total_revenue FROM 202_customers WHERE customer_id=$id"));
     }
 
+    public static function duplicateReferenceVoidOrders(): iterable
+    {
+        yield 'original first' => [false, 'order71'];
+        yield 'later first' => [true, 'order71'];
+        yield 'distinct receipt' => [true, 'order72'];
+    }
+
+    /** @dataProvider duplicateReferenceVoidOrders */
+    public function testReconciliationVoidKeepsTheRefundOnTheOriginalSale(bool $laterFirst, string $second): void
+    {
+        $this->insertClick(5100);
+        $this->insertClick(5101);
+        $api = new \Api\V3\Controllers\LtvController(self::$db, 1);
+        $writer = new \Prosper202\Conversion\MysqlConversionRepository(self::$conn);
+        $method = \Prosper202\Conversion\Ledger\MatchMethod::CLICK_ID;
+        $sale = ['payout' => '50', 'customer_ref' => 'repeat-buyer', 'customer_ref_type' => 'custom',
+            'conv_time' => 1700000100];
+        $original = $writer->record(1, $sale + ['click_id' => 5100, 'transaction_id' => 'order71'], $method);
+        $id = (int) $this->scalar("SELECT customer_id FROM 202_customers WHERE primary_ref='repeat-buyer'");
+        $refund = ['event_type' => 'refund', 'transaction_id' => 'ret71', 'refund_of' => 'order71',
+            'amount' => 15, 'currency' => 'USD', 'occurred_at' => time()];
+        $body = ['export' => ['version' => 1, 'profiles' => [['customer_id' => $id, 'events' => [$refund]]]]];
+        $result = $api->applyReconciliation(['batch_id' => $api->previewReconciliation($body)['data']['batch_id']] + $body);
+        self::assertSame('recorded', $result['data']['rows'][0]['status']);
+        $later = $writer->record(1, $sale + ['click_id' => 5101, 'transaction_id' => $second], $method);
+        $total = fn(): float => (float) $this->scalar("SELECT total_revenue FROM 202_customers WHERE customer_id=$id");
+        self::assertSame(85.0, $total());
+        $writer->softDelete(($laterFirst ? $later : $original)['convId'], 1);
+        self::assertSame($laterFirst ? 35.0 : 50.0, $total());
+        $writer->softDelete(($laterFirst ? $original : $later)['convId'], 1);
+        self::assertSame(0.0, $total());
+        self::assertSame(0, (int) $this->scalar("SELECT order_count FROM 202_customers WHERE customer_id=$id"));
+        self::assertSame(0.0, (float) $this->scalar("SELECT SUM(amount) FROM 202_revenue_events WHERE customer_id=$id"));
+    }
+
+    public function testReconciliationVoidHoldsAnAmbiguousApiDebit(): void
+    {
+        $writer = new \Prosper202\Conversion\MysqlConversionRepository(self::$conn);
+        $ids = [];
+        foreach ([5100, 5101] as $click) {
+            $this->insertClick($click);
+            $ids[] = $writer->record(1, ['click_id' => $click, 'payout' => '50', 'transaction_id' => 'same',
+                'customer_ref' => 'shared-order', 'customer_ref_type' => 'custom'],
+                \Prosper202\Conversion\Ledger\MatchMethod::CLICK_ID)['convId'];
+        }
+        $id = (int) $this->scalar("SELECT customer_id FROM 202_customers WHERE primary_ref='shared-order'");
+        $api = new \Api\V3\Controllers\LtvController(self::$db, 1);
+        $api->recordRevenue(['customer_id' => $id, 'external_ref' => 'same', 'transaction_id' => 'dispute',
+            'event_type' => 'chargeback', 'amount' => 15, 'currency' => 'USD', 'occurred_at' => time()]);
+        foreach ($ids as $convId) {
+            try {
+                $writer->softDelete($convId, 1);
+                self::fail('The debit could belong to either payment.');
+            } catch (\Prosper202\Conversion\Ledger\LedgerIntegrityException $e) {
+                self::assertStringContainsString('Several payments', $e->getMessage());
+            }
+            self::assertSame(0, (int) $this->scalar("SELECT deleted FROM 202_conversion_logs WHERE conv_id=$convId"));
+            self::assertSame(85.0, (float) $this->scalar("SELECT total_revenue FROM 202_customers WHERE customer_id=$id"));
+            self::assertSame(2, (int) $this->scalar("SELECT order_count FROM 202_customers WHERE customer_id=$id"));
+        }
+    }
+
+    public function testReconciliationVoidAccountsForAllLinkedDebits(): void
+    {
+        $this->insertClick(5100);
+        $api = new \Api\V3\Controllers\LtvController(self::$db, 1);
+        $repo = new MysqlCustomerRepository(self::$conn);
+        $id = $repo->resolveOrCreateByAlias(1, 'custom', 'disputed', [], null, time());
+        $sale = ['event_type' => 'purchase', 'transaction_id' => 'sale',
+            'amount' => 80, 'currency' => 'USD', 'occurred_at' => 1700000100];
+        $refund = ['event_type' => 'refund', 'transaction_id' => 'return', 'refund_of' => 'sale',
+            'amount' => 10, 'currency' => 'USD', 'occurred_at' => 1700000200];
+        $body = ['export' => ['version' => 1, 'profiles' => [['customer_id' => $id, 'events' => [$sale, $refund]]]]];
+        $api->applyReconciliation(['batch_id' => $api->previewReconciliation($body)['data']['batch_id']] + $body);
+        foreach ([['chargeback', 'sale', 20], ['adjustment', 'sale', -5], ['refund', 'Sale', 2]] as [$kind, $ref, $amount]) {
+            $api->recordRevenue(['customer_id' => $id, 'external_ref' => $ref, 'transaction_id' => 'api-' . $kind,
+                'event_type' => $kind, 'amount' => $amount, 'currency' => 'USD', 'occurred_at' => 1700000300]);
+        }
+        $writer = new \Prosper202\Conversion\MysqlConversionRepository(self::$conn);
+        $result = $writer->record(1, ['click_id' => 5100, 'transaction_id' => 'sale', 'payout' => '80',
+            'customer_ref' => 'disputed', 'customer_ref_type' => 'custom'], \Prosper202\Conversion\Ledger\MatchMethod::CLICK_ID);
+        $writer->softDelete($result['convId'], 1);
+        $writer->softDelete($result['convId'], 1);
+        // Only the unrelated, case-distinct refund remains in the total.
+        self::assertSame(-2.0, (float) $this->scalar("SELECT total_revenue FROM 202_customers WHERE customer_id=$id"));
+        self::assertSame(-2.0, (float) $this->scalar("SELECT SUM(amount) FROM 202_revenue_events WHERE customer_id=$id"));
+        self::assertSame(0, (int) $this->scalar("SELECT order_count FROM 202_customers WHERE customer_id=$id"));
+    }
+
     public function testReconciliationUnrelatedImportPreservesAnExistingSubscriptionReplay(): void
     {
         $repo = new MysqlCustomerRepository(self::$conn);

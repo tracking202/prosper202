@@ -1149,7 +1149,10 @@ Reconciliation sends no outbound events.
 A delayed conversion for an imported purchase links to the original ledger
 entry when the customer, transaction ID, amount and currency agree. The
 original payment date stays in place. A later void removes the order once and
-subtracts only the remaining amount after refunds recorded by import or API. If a network
+subtracts only the remaining amount after linked refunds, chargebacks and negative adjustments.
+A later sale that reuses the transaction ID cannot claim an earlier refund.
+If multiple payments already matched when a debit was recorded, review the
+ledger before voiding either payment. If a network
 reversal follows an imported refund, review it against the receipt before
 recording any additional refund. A standalone negative conversion that
 reuses an imported refund or payment ID also requires review.
