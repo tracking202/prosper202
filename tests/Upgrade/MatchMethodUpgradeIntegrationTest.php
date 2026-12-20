@@ -8,9 +8,12 @@ use Api\V3\Controllers\AdministrationController;
 use PHPUnit\Framework\TestCase;
 use Prosper202\Click\ClickRecord;
 use Prosper202\Click\MysqlClickRepository;
+use Prosper202\Conversion\Ledger\ConversionSource;
 use Prosper202\Conversion\Ledger\MatchMethod;
 use Prosper202\Database\Connection;
 use Prosper202\PaymentNotification\OutcomeKind;
+use Prosper202\PaymentNotification\ProviderReceipt;
+use Prosper202\PaymentNotification\ProviderReceiptSchema;
 use Prosper202\PaymentNotification\Receiver;
 use Prosper202\PaymentNotification\Shopify\ShopifyAdapter;
 use Tests\PaymentNotification\ShopifyAdapterTest;
@@ -147,6 +150,59 @@ final class MatchMethodUpgradeIntegrationTest extends TestCase
         self::assertNotSame(2, proc_close($proc), "the runner could not set up: $err");
 
         return [trim($out), $err];
+    }
+
+    public function testReceiptKeysOnAnIncompleteCurrentVersion(): void
+    {
+        [$out, $err] = self::upgrade();
+        self::assertSame('RETURNED true', $out, $err);
+        self::q('ALTER TABLE 202_provider_receipt_claims DROP PRIMARY KEY');
+        self::assertTrue(ProviderReceiptSchema::needsRepair(self::$db));
+        self::q('ALTER TABLE 202_provider_payment_aliases DROP PRIMARY KEY');
+        for ($i = 0; $i < 2; ++$i) {
+            [$out, $err] = self::upgrade();
+            self::assertSame('RETURNED true', $out, $err);
+            self::assertFalse(ProviderReceiptSchema::needsRepair(self::$db));
+        }
+        $conn = new Connection(self::$db);
+        foreach ([null, 'sale-2'] as $payment) {
+            $receipt = new ProviderReceipt(ConversionSource::JVZOO, $payment ?? 'sale-1', $payment);
+            for ($i = 0; $i < 2; ++$i) {
+                $conn->transaction(static function () use ($conn, $receipt): void {
+                    $receipt->claim($conn, 891281, 77, 88);
+                });
+            }
+        }
+        self::assertSame('2', (string) self::$db->query('SELECT COUNT(*) FROM 202_provider_receipt_claims WHERE user_id = 891281')->fetch_row()[0]);
+        self::assertSame('1', (string) self::$db->query('SELECT COUNT(*) FROM 202_provider_payment_aliases WHERE user_id = 891281')->fetch_row()[0]);
+
+        // Equivalent unique indexes need no alteration, even under custom names.
+        self::q('ALTER TABLE 202_provider_payment_aliases DROP PRIMARY KEY, ADD UNIQUE KEY custom_alias (provider, user_id, payment_hash)');
+        self::assertFalse(ProviderReceiptSchema::needsRepair(self::$db));
+        self::q('ALTER TABLE 202_provider_receipt_claims DROP INDEX signed_payment, ADD INDEX signed_payment (user_id, provider, payment_hash)');
+        self::assertTrue(ProviderReceiptSchema::needsRepair(self::$db));
+        [$out, $err] = self::upgrade();
+        self::assertSame('RETURNED true', $out, $err);
+        self::assertFalse(ProviderReceiptSchema::needsRepair(self::$db));
+
+        self::q('ALTER TABLE 202_held_payment_notifications DROP INDEX user_dedupe, ADD INDEX user_dedupe (user_id, dedupe)');
+        self::assertTrue(ProviderReceiptSchema::needsRepair(self::$db));
+        [$out, $err] = self::upgrade();
+        self::assertSame('RETURNED true', $out, $err);
+        self::assertFalse(ProviderReceiptSchema::needsRepair(self::$db));
+
+        // Never pick a winner when the partial table already contains duplicates.
+        self::q('ALTER TABLE 202_provider_receipt_claims DROP PRIMARY KEY');
+        self::q('INSERT INTO 202_provider_receipt_claims SELECT * FROM 202_provider_receipt_claims WHERE payment_hash IS NULL');
+        [$out] = self::upgrade();
+        self::assertSame('RETURNED false', $out);
+        self::assertTrue(ProviderReceiptSchema::needsRepair(self::$db));
+        self::assertSame('3', (string) self::$db->query('SELECT COUNT(*) FROM 202_provider_receipt_claims WHERE user_id = 891281')->fetch_row()[0]);
+        self::q('DELETE FROM 202_provider_receipt_claims WHERE user_id = 891281');
+        self::q('DELETE FROM 202_provider_payment_aliases WHERE user_id = 891281');
+        [$out, $err] = self::upgrade();
+        self::assertSame('RETURNED true', $out, $err);
+        self::assertFalse(ProviderReceiptSchema::needsRepair(self::$db));
     }
 
     public function testTheRungAddsTheColumnWhereTheInstallerDeclaresItAndOldRowsReadUnknown(): void

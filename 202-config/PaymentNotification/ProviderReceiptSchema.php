@@ -11,6 +11,20 @@ use Prosper202\Database\Tables\ConversionTables;
 /** Reconcile payment receipt and verification storage on early 1.9.81 installs. */
 final class ProviderReceiptSchema
 {
+    /** These keys make repeated notifications refer to the same stored record. */
+    private const array UNIQUE_KEYS = [
+        '202_provider_receipt_claims' => [
+            'receipt_owner' => ['user_id', 'provider', 'receipt_hash'],
+            'payment_owner' => ['user_id', 'provider', 'payment_hash'],
+        ],
+        '202_provider_payment_aliases' => [
+            'alias_owner' => ['user_id', 'provider', 'payment_hash'],
+        ],
+        '202_held_payment_notifications' => [
+            'held_owner' => ['user_id', 'dedupe'],
+        ],
+    ];
+
     /** Read-only check for the upgrade page. */
     public static function needsRepair(\mysqli $db): bool
     {
@@ -19,9 +33,9 @@ final class ProviderReceiptSchema
             return true;
         }
         foreach ([
-            'SELECT receipt_hash, payment_hash, conv_id FROM 202_provider_receipt_claims LIMIT 0',
-            'SELECT receipt_hash, payment_hash FROM 202_provider_payment_aliases LIMIT 0',
-            'SELECT uniquely_verified FROM 202_held_payment_notifications LIMIT 0',
+            'SELECT user_id, provider, receipt_hash, payment_hash, click_id, conv_id FROM 202_provider_receipt_claims LIMIT 0',
+            'SELECT user_id, provider, receipt_hash, payment_hash FROM 202_provider_payment_aliases LIMIT 0',
+            'SELECT user_id, dedupe, uniquely_verified FROM 202_held_payment_notifications LIMIT 0',
         ] as $probe) {
             try {
                 $conn->prepareWrite($probe)->close();
@@ -32,7 +46,43 @@ final class ProviderReceiptSchema
                 throw $failure;
             }
         }
-        return false;
+        return self::missingUniqueKeys($conn) !== [];
+    }
+
+    /**
+     * A named index can be nonunique or cover a different set of columns.
+     * Accept a custom key in any order if it enforces the same identity.
+     *
+     * @return list<string> DDL for missing keys, using only fixed schema names.
+     */
+    private static function missingUniqueKeys(Connection $conn): array
+    {
+        $changes = [];
+        foreach (self::UNIQUE_KEYS as $table => $required) {
+            $indexes = [];
+            $stmt = $conn->prepareWrite("SHOW INDEX FROM `$table`");
+            foreach ($conn->fetchAll($stmt) as $row) {
+                $key = (string) $row['Key_name'];
+                $indexes[$key][] = (int) $row['Non_unique'] === 0 && $row['Sub_part'] === null
+                    ? (string) $row['Column_name'] : '';
+            }
+            foreach ($indexes as &$columns) {
+                sort($columns);
+            }
+            unset($columns);
+            foreach ($required as $name => $wanted) {
+                $sorted = $wanted;
+                sort($sorted);
+                if (in_array($sorted, $indexes, true)) {
+                    continue;
+                }
+                $primary = ($name === 'receipt_owner' || $name === 'alias_owner') && !isset($indexes['PRIMARY']);
+                $key = $primary ? 'PRIMARY KEY' : "UNIQUE KEY `$name`";
+                $changes[] = "ALTER TABLE `$table` ADD $key (`" . implode('`,`', $wanted) . "`)";
+            }
+        }
+
+        return $changes;
     }
 
     /** Install missing confirmation and receipt storage under the upgrade lock. */
@@ -61,6 +111,15 @@ final class ProviderReceiptSchema
         ] as $definition) {
             if (\_upgrade_query($definition->createStatement) === false || !$reconciler->reconcile($definition)) {
                 \_upgrade_note('Could not repair payment receipt storage for ' . $definition->tableName);
+                return false;
+            }
+        }
+
+        foreach (self::missingUniqueKeys($conn) as $sql) {
+            // An existing conflict needs operator reconciliation. Never
+            // rewrite or discard receipts to force the constraint to fit.
+            if (\_upgrade_query($sql) === false) {
+                \_upgrade_note('Could not restore payment receipt uniqueness. Check for conflicting records before retrying.');
                 return false;
             }
         }
