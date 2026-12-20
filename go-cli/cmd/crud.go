@@ -196,9 +196,17 @@ func registerIdempotencyKeyFlag(cmd *cobra.Command) {
 	cmd.Flags().String("idempotency-key", "", "Retry-safe create: the server records the response under this key and replays it on a retry with the same key and payload instead of creating a duplicate")
 }
 
+// Include failures that preceded a batch stop in the final error. A
+// separate stderr print would make the JSON error envelope unreadable.
+func includeDeleteFailures(failures *strings.Builder, result *error) {
+	if failures.Len() > 0 && *result != nil {
+		*result = fmt.Errorf("%s%w", failures.String(), *result)
+	}
+}
+
 // renderDeletePreviews fetches the server's dry-run preview for each id and
 // renders them. Previews are read-only, so no confirmation is needed.
-func renderDeletePreviews(c *api.Client, endpoint string, ids []string) error {
+func renderDeletePreviews(c *api.Client, endpoint string, ids []string) (result error) {
 	if len(ids) == 1 {
 		data, err := c.DeletePreview(endpoint + "/" + ids[0])
 		if err != nil {
@@ -208,6 +216,8 @@ func renderDeletePreviews(c *api.Client, endpoint string, ids []string) error {
 	}
 
 	previews := make([]interface{}, 0, len(ids))
+	var failures strings.Builder
+	defer includeDeleteFailures(&failures, &result)
 	failed := 0
 	for _, id := range ids {
 		data, err := c.DeletePreview(endpoint + "/" + id)
@@ -222,13 +232,13 @@ func renderDeletePreviews(c *api.Client, endpoint string, ids []string) error {
 					endpoint, id, len(previews), len(ids), refused)
 			}
 			failed++
-			fmt.Fprintf(os.Stderr, "Failed to preview delete for %s: %v\n", id, withDryRunHint(err))
+			fmt.Fprintf(&failures, "Failed to preview delete for %s: %v\n", id, withDryRunHint(err))
 			continue
 		}
 		obj, perr := parseDataObject(data)
 		if perr != nil {
 			failed++
-			fmt.Fprintf(os.Stderr, "Failed to parse preview for %s: %v\n", id, perr)
+			fmt.Fprintf(&failures, "Failed to parse preview for %s: %v\n", id, perr)
 			continue
 		}
 		previews = append(previews, obj)
@@ -252,7 +262,7 @@ func renderDeletePreviews(c *api.Client, endpoint string, ids []string) error {
 // and renders the change envelopes. Staging is a proposal, not a deletion,
 // so no confirmation is asked; the delete happens when someone runs
 // `p202 change apply <change_id>`.
-func stageDeletes(c *api.Client, endpoint string, ids []string) error {
+func stageDeletes(c *api.Client, endpoint string, ids []string) (result error) {
 	if len(ids) == 1 {
 		data, err := c.DeleteReturning(endpoint + "/" + ids[0])
 		if err != nil {
@@ -263,6 +273,8 @@ func stageDeletes(c *api.Client, endpoint string, ids []string) error {
 
 	changes := make([]interface{}, 0, len(ids))
 	changeIDs := make([]string, 0, len(ids)) // named in a stop, which renders no envelopes
+	var failures strings.Builder
+	defer includeDeleteFailures(&failures, &result)
 	failed := 0
 	for _, id := range ids {
 		data, err := c.DeleteReturning(endpoint + "/" + id)
@@ -277,13 +289,13 @@ func stageDeletes(c *api.Client, endpoint string, ids []string) error {
 					endpoint, id, len(changes), len(ids), staged, refused)
 			}
 			failed++
-			fmt.Fprintf(os.Stderr, "Failed to stage delete for %s: %v\n", id, err)
+			fmt.Fprintf(&failures, "Failed to stage delete for %s: %v\n", id, err)
 			continue
 		}
 		obj, perr := parseDataObject(data)
 		if perr != nil {
 			failed++
-			fmt.Fprintf(os.Stderr, "Failed to parse staged change for %s: %v\n", id, perr)
+			fmt.Fprintf(&failures, "Failed to parse staged change for %s: %v\n", id, perr)
 			continue
 		}
 		changes = append(changes, obj)
@@ -384,7 +396,7 @@ func bulkOrSingleDelete(cmd *cobra.Command, endpoint, noun string) error {
 
 // runBulkOrSingleDelete deletes one id (from args) or many (--ids), honoring
 // --force. Prompts and cancellations go to stderr so piped stdout stays data.
-func runBulkOrSingleDelete(cmd *cobra.Command, args []string, spec deleteSpec) error {
+func runBulkOrSingleDelete(cmd *cobra.Command, args []string, spec deleteSpec) (result error) {
 	c, err := api.NewFromConfig()
 	if err != nil {
 		return err
@@ -419,6 +431,8 @@ func runBulkOrSingleDelete(cmd *cobra.Command, args []string, spec deleteSpec) e
 			}
 		}
 		var deleted []string
+		var failures strings.Builder
+		defer includeDeleteFailures(&failures, &result)
 		failed := 0
 		for _, id := range ids {
 			if err := c.Delete(spec.endpoint + "/" + id); err != nil {
@@ -431,20 +445,21 @@ func runBulkOrSingleDelete(cmd *cobra.Command, args []string, spec deleteSpec) e
 						spec.noun, id, spec.context, len(deleted), len(ids), completed, refused)
 				}
 				failed++
-				fmt.Fprintf(os.Stderr, "Failed to %s %s %s%s: %v\n", verb, spec.noun, id, spec.context, err)
+				fmt.Fprintf(&failures, "Failed to %s %s %s%s: %v\n", verb, spec.noun, id, spec.context, err)
 				if spec.explain != nil {
 					if hint := hintFor(spec.explained(err)); hint != "" {
-						fmt.Fprintf(os.Stderr, "  Hint: %s\n", hint)
+						fmt.Fprintf(&failures, "  Hint: %s\n", hint)
 					}
 				}
 				continue
 			}
 			deleted = append(deleted, id)
 		}
-		output.Success("%s %d of %d %s%s.", capitalize(past), len(deleted), len(ids), spec.plural, spec.context)
+		summary := fmt.Sprintf("%s %d of %d %s%s.", capitalize(past), len(deleted), len(ids), spec.plural, spec.context)
 		if failed > 0 {
-			return partialFailureError("failed to %s %d %s", verb, failed, spec.plural)
+			return partialFailureError("%s failed to %s %d %s", summary, verb, failed, spec.plural)
 		}
+		output.Success("%s", summary)
 		return nil
 	}
 

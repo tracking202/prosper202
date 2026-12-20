@@ -1061,3 +1061,67 @@ func TestTaskTargetExecRefusesInnerProfile(t *testing.T) {
 		}
 	}
 }
+
+func TestTaskTargetStopAfterItemFailure(t *testing.T) {
+	for _, format := range []string{"--json", "--ndjson"} {
+		for _, mcp := range []bool{false, true} {
+			for _, stage := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s/mcp=%t/staged=%t", format, mcp, stage), func(t *testing.T) {
+					tmp := t.TempDir()
+					setTestHome(t, tmp)
+					t.Cleanup(resetCommandState)
+					var calls atomic.Int32
+					srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+						switch r.URL.Path {
+						case "/api/versions":
+							fmt.Fprint(w, `{"data":{"preferred":"v3","supported":["v3"]}}`)
+						case "/api/v3/capabilities":
+							taskBatchReply(w, 1)
+						case "/api/v3/campaigns/9":
+							calls.Add(1)
+							w.WriteHeader(http.StatusUnprocessableEntity)
+							fmt.Fprint(w, `{"error":true,"status":422,"message":"locked item"}`)
+						case "/api/v3/campaigns/10":
+							calls.Add(1)
+							if stage {
+								w.WriteHeader(http.StatusAccepted)
+								fmt.Fprint(w, `{"data":{"change_id":"chg_approved","status":"pending"}}`)
+							} else {
+								w.WriteHeader(http.StatusNoContent)
+							}
+						case "/api/v3/campaigns/11":
+							calls.Add(1)
+							refuseTaskBatch(w)
+						default:
+							t.Errorf("unexpected request %s", r.URL)
+						}
+					}))
+					defer srv.Close()
+					writeTestConfig(t, tmp, srv.URL, "test-key-123456")
+					pinFixture(t, srv.URL)
+					args := []string{format, "campaign", "delete", "--ids", "9,10,11,12", "--force"}
+					if mcp {
+						args = []string{format, "mcp", "call", "campaign_delete", "--input", `{"ids":"9,10,11,12"}`}
+					}
+					want := "deleted before it (10)"
+					if stage {
+						args = append([]string{"--staged"}, args...)
+						want = "chg_approved"
+					}
+					_, stderr, code := runAsMain(args...)
+					var envelope struct {
+						Error struct {
+							Message string `json:"message"`
+							Stop    string `json:"task_target_stop"`
+						} `json:"error"`
+					}
+					if calls.Load() != 3 || code != 1 || json.Unmarshal([]byte(stderr), &envelope) != nil ||
+						envelope.Error.Stop != "refused" || !strings.Contains(envelope.Error.Message, "locked item") ||
+						!strings.Contains(envelope.Error.Message, want) || !strings.Contains(envelope.Error.Message, "11") {
+						t.Fatalf("calls %d exit %d stderr %q", calls.Load(), code, stderr)
+					}
+				})
+			}
+		}
+	}
+}

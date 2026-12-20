@@ -362,9 +362,12 @@ func TestHostedCallSendsNothingAfterTheBound(t *testing.T) {
 	if len(hits) != 1 || !strings.HasPrefix(hits[0], "DELETE ") {
 		t.Fatalf("sent %q after the first answer passed the bound, want the first delete only", hits)
 	}
-	for _, want := range []string{"accepted the DELETE", "DELETE campaigns/2 was not sent", "DELETE campaigns/3 was not sent"} {
-		if !strings.Contains(stderr, want) {
-			t.Errorf("stderr does not say %q:\n%s", want, stderr)
+	if stderr != "" {
+		t.Errorf("item failures escaped the returned error: %q", stderr)
+	}
+	for _, want := range []string{"Deleted 0 of 3 campaigns", "accepted the DELETE", "DELETE campaigns/2 was not sent", "DELETE campaigns/3 was not sent"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("returned error does not say %q:\n%s", want, err)
 		}
 	}
 	// The loop answers with its own partial failure; the next step is still

@@ -4395,8 +4395,8 @@ func TestConversionDeleteBulkIdsReturnsErrorOnPartialFailure(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected partial failure error for bulk delete")
 	}
-	if !strings.Contains(stderr, "Deleted 1 of 2 conversions.") {
-		t.Fatalf("unexpected summary output:\n%s", stderr)
+	if stderr != "" || !strings.Contains(err.Error(), "Deleted 1 of 2 conversions.") {
+		t.Fatalf("unexpected summary: stderr %q, error %v", stderr, err)
 	}
 	if len(deletePaths) != 2 {
 		t.Fatalf("expected 2 delete calls, got %d", len(deletePaths))
