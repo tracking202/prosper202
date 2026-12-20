@@ -80,23 +80,20 @@ final class CohortMeasures
      * must leave with the sale. A later revival already carries the net amount.
      * Old gross voids and debits arriving after the last void stay unchanged.
      */
-    private static function notNettedByVoid(string $event): string
-    {
-        return "CASE WHEN $event.source IN ('api', 'import') AND $event.amount < 0
-                      AND $event.event_type IN ('refund', 'chargeback', 'adjustment')
-                      AND $event.external_ref IS NOT NULL AND $event.external_ref <> ''
+    private const string NOT_NETTED_BY_VOID = "CASE WHEN re.source IN ('api', 'import') AND re.amount < 0
+                      AND re.event_type IN ('refund', 'chargeback', 'adjustment')
+                      AND re.external_ref IS NOT NULL AND re.external_ref <> ''
             THEN NOT EXISTS (
                 SELECT 1 FROM 202_revenue_events sale
                 JOIN 202_revenue_events v ON v.user_id = sale.user_id AND v.customer_id = sale.customer_id
                     AND v.currency = sale.currency AND v.source = 'conversion' AND v.event_type = 'adjustment'
                     AND (v.idempotency_key = CONCAT('void:conv:', sale.conv_id)
                          OR v.idempotency_key LIKE CONCAT('void:conv:', sale.conv_id, ':%'))
-                WHERE sale.user_id = $event.user_id AND sale.customer_id = $event.customer_id
-                  AND sale.transaction_id = $event.external_ref AND sale.transaction_id = BINARY $event.external_ref
-                  AND sale.currency = $event.currency AND sale.conv_id IS NOT NULL AND sale.event_type = 'purchase'
-                  AND v.event_id > $event.event_id AND sale.amount + v.amount > 0
+                WHERE sale.user_id = re.user_id AND sale.customer_id = re.customer_id
+                  AND sale.transaction_id = re.external_ref AND sale.transaction_id = BINARY re.external_ref
+                  AND sale.currency = re.currency AND sale.conv_id IS NOT NULL AND sale.event_type = 'purchase'
+                  AND v.event_id > re.event_id AND sale.amount + v.amount > 0
             ) ELSE TRUE END";
-    }
 
     private bool $populationCreated = false;
     private bool $sourceMapCreated = false;
@@ -470,7 +467,7 @@ final class CohortMeasures
              END
              $sourceJoin
              WHERE cu.first_paid >= ? AND cu.first_paid < ? AND re.occurred_at < ?
-               AND " . self::EVENT_NOT_A_VOID . " AND " . self::notNettedByVoid('re') . " AND vd.idempotency_key IS NULL $only
+               AND " . self::EVENT_NOT_A_VOID . " AND " . self::NOT_NETTED_BY_VOID . " AND vd.idempotency_key IS NULL $only
              GROUP BY $groupBy"
         );
         $this->conn->bind(
@@ -612,7 +609,7 @@ final class CohortMeasures
                     WHEN re.idempotency_key LIKE 'reinstate:conv:%'
                         THEN CONCAT('void:', SUBSTRING(re.idempotency_key, 11))
                 END
-                WHERE re.occurred_at < ? AND " . self::EVENT_NOT_A_VOID . " AND " . self::notNettedByVoid('re') . " AND vd.idempotency_key IS NULL
+                WHERE re.occurred_at < ? AND " . self::EVENT_NOT_A_VOID . " AND " . self::NOT_NETTED_BY_VOID . " AND vd.idempotency_key IS NULL
                 GROUP BY m.cohort_ym, ym, m.bucket WITH ROLLUP
             )
             SELECT 0 AS kind, id, name, NULL AS cohort_ym, NULL AS ym, customers, NULL AS revenue, NULL AS other_currency
@@ -754,7 +751,7 @@ final class CohortMeasures
      */
     private function paying(?bool $kept = true): string
     {
-        $pay = "pr.amount > 0 AND pr.event_type IN ('purchase', 'renewal', 'one_time')";
+        $pay = "re.amount > 0 AND re.event_type IN ('purchase', 'renewal', 'one_time')";
         $which = $kept === null ? '' : ' AND p.kept = ' . ($kept ? '1' : '0');
 
         return "SELECT c.customer_id, c.user_id, c.first_click_id, p.first_paid, p.kept, s.covered_until,
@@ -764,26 +761,27 @@ final class CohortMeasures
                     SELECT pc.customer_id, MIN(pc.first_paid) AS first_paid, MAX(pc.last_paid) AS last_paid,
                            MAX(pc.paid - pc.taken_back) > 0.005 AS kept
                     FROM (
-                        SELECT pr.customer_id,
-                               MIN(CASE WHEN $pay THEN pr.occurred_at END) AS first_paid,
-                               MAX(CASE WHEN $pay THEN pr.occurred_at END) AS last_paid,
-                               SUM(CASE WHEN $pay THEN pr.amount ELSE 0 END) AS paid,
-                               SUM(CASE WHEN pr.event_type IN ('refund', 'chargeback') THEN -pr.amount ELSE 0 END)
+                        SELECT re.customer_id,
+                               MIN(CASE WHEN $pay THEN re.occurred_at END) AS first_paid,
+                               MAX(CASE WHEN $pay THEN re.occurred_at END) AS last_paid,
+                               SUM(CASE WHEN $pay THEN re.amount ELSE 0 END) AS paid,
+                               SUM(CASE WHEN re.event_type IN ('refund', 'chargeback')
+                                             AND " . self::NOT_NETTED_BY_VOID . "
+                                        THEN -re.amount ELSE 0 END)
                                    AS taken_back
-                        FROM 202_revenue_events pr FORCE INDEX (user_customer_time)
+                        FROM 202_revenue_events re FORCE INDEX (user_customer_time)
                         LEFT JOIN (
                             SELECT DISTINCT idempotency_key FROM 202_revenue_events
                             WHERE user_id = ? AND idempotency_key LIKE 'void:conv:%'
                         ) vd ON vd.idempotency_key = CASE
-                            WHEN pr.conv_id IS NOT NULL THEN CONCAT('void:conv:', pr.conv_id)
-                            WHEN pr.idempotency_key LIKE 'reinstate:conv:%'
-                                THEN CONCAT('void:', SUBSTRING(pr.idempotency_key, 11))
+                            WHEN re.conv_id IS NOT NULL THEN CONCAT('void:conv:', re.conv_id)
+                            WHEN re.idempotency_key LIKE 'reinstate:conv:%'
+                                THEN CONCAT('void:', SUBSTRING(re.idempotency_key, 11))
                         END
-                        WHERE pr.user_id = ? AND pr.occurred_at <= ?
-                          AND pr.event_type IN ('purchase', 'renewal', 'one_time', 'refund', 'chargeback')
+                        WHERE re.user_id = ? AND re.occurred_at <= ?
+                          AND re.event_type IN ('purchase', 'renewal', 'one_time', 'refund', 'chargeback')
                           AND vd.idempotency_key IS NULL
-                          AND " . self::notNettedByVoid('pr') . "
-                        GROUP BY pr.customer_id, pr.currency
+                        GROUP BY re.customer_id, re.currency
                     ) pc
                     GROUP BY pc.customer_id
                     HAVING MIN(pc.first_paid) IS NOT NULL

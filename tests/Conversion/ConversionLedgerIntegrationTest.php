@@ -788,6 +788,25 @@ final class ConversionLedgerIntegrationTest extends TestCase
             self::assertSame(1, $measures->makeup(1, 0, $now + 1, $now)['customers']);
             $rows = $measures->revenue(1, null, 'USD', 'UTC', 0, $now + 1, $now);
             self::assertEquals($expected, array_sum(array_column($rows, 'revenue')));
+            // A read-only installation uses a separate query for the source page.
+            $page = [];
+            $measures->unstagedSourcePage(
+                1,
+                'ppc_network',
+                'USD',
+                'UTC',
+                0,
+                $now + 1,
+                $now,
+                10,
+                0,
+                static function (string $kind, array $row) use (&$page): void {
+                    $page[$kind][] = $row;
+                }
+            );
+            foreach (['revenue', 'sourceRevenue'] as $kind) {
+                self::assertEquals($expected, array_sum(array_column($page[$kind] ?? [], 'revenue')), $kind);
+            }
         };
         $refund = ['event_type' => 'refund', 'refund_of' => 'G-1', 'transaction_id' => 'refund-after-revival',
             'amount' => $amount, 'currency' => 'USD', 'occurred_at' => time()];
