@@ -2176,6 +2176,40 @@ final class OpenAiStrategyIntegrationTest extends TestCase
         }
     }
 
+    public static function priorSaleScope(): iterable
+    {
+        yield 'other source' => [['scope' => 'source', 'ppc_account_id' => 70], false, false];
+        yield 'same source' => [['scope' => 'source', 'ppc_account_id' => 70], true, true];
+        yield 'missing click token' => [['scope' => 'oppref'], false, false];
+        yield 'both carry a click token' => [['scope' => 'oppref'], true, true];
+        yield 'scope all' => [['scope' => 'all'], false, true];
+    }
+
+    /** @dataProvider priorSaleScope */
+    public function testFirstOrderUsesTheDestinationsTrafficScope(array $settings, bool $matching, bool $repeat): void
+    {
+        $store = $this->store();
+        $dest = $this->destination($store, ['enabled' => true, 'hold_days' => 0, 'new_customers_only' => true,
+            'others' => 'withhold'], $settings);
+        self::fixture('DELETE FROM 202_google WHERE click_id IN (810,811)');
+        self::fixture('UPDATE 202_customers SET merged_into_customer_id=9 WHERE customer_id=10');
+        $this->sale(810, 'prior', '10.00', 10);
+        $current = $this->sale(811, 'first', '50.00', 9);
+        if (!$matching) {
+            self::fixture('UPDATE 202_clicks SET ppc_account_id=71 WHERE click_id=810');
+        }
+        foreach ($matching ? [810, 811] : [811] as $click) {
+            self::fixture("INSERT INTO 202_google SET click_id=$click, gclid='', oppref='opp_$click'");
+        }
+        $queue = $this->queue($store);
+        $destination = $queue->forStrategy(1, $dest);
+        $decision = $queue->strategyLook($destination, $current, $destination['settings']['optimize'])['decision'];
+        self::assertSame($repeat, in_array('returning_customer', $decision->reasons, true));
+        $queue->sendDue(10, 5, time() + 60);
+        $sent = array_map(static fn (array $body): string => $body['events'][0]['id'], $this->bodies);
+        self::assertSame($repeat ? ['prior'] : ['first'], $sent);
+    }
+
     public function testReturningCustomerAfterManyUnrelatedCampaigns(): void
     {
         $store = $this->store();
