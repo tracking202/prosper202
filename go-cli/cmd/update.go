@@ -575,8 +575,7 @@ func renderSubidRun(run subidRun, dryRun bool, counts map[string]int, withConver
 	if len(opts.Fields) == 0 {
 		opts.Fields = []string{"line", "subid", "click_id", "status", "detail"}
 	}
-	output.RenderWith(encoded, opts)
-	return nil
+	return output.RenderWith(encoded, opts)
 }
 
 // subidListError is a failed part of a list: what to do next depends on
@@ -1007,8 +1006,7 @@ func renderUpload(data []byte, a uploadAnswer) error {
 	if len(opts.Fields) == 0 {
 		opts.Fields = []string{"line", "subid", "amount", "status", "reason"}
 	}
-	output.RenderWith(encoded, opts)
-	return nil
+	return output.RenderWith(encoded, opts)
 }
 
 // uploadColumn is a column flag as the API takes it: a 0-based index when
@@ -1317,8 +1315,7 @@ func renderUndoPreview(data []byte, a undoUploadAnswer) error {
 	if len(opts.Fields) == 0 {
 		opts.Fields = []string{"conv_id", "click_id", "line", "payout", "currency"}
 	}
-	output.RenderWith(encoded, opts)
-	return nil
+	return output.RenderWith(encoded, opts)
 }
 
 func runConversionUndoUpload(cmd *cobra.Command, args []string) error {

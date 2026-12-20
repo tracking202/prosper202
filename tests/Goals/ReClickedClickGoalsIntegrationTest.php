@@ -70,6 +70,30 @@ final class ReClickedClickGoalsIntegrationTest extends TestCase
         $this->visits($clickId, [self::FIRST => 11, self::LATEST => 12]);
     }
 
+    public function testVisitorBeaconChecksCaptureOnTheLockedCampaignBeforeWriting(): void
+    {
+        $this->reClicked();
+        $subject = $this->engine->clickSubject(1, 600);
+        $event = $this->event('page', 'view', $this->clock);
+        $viaPage = \Prosper202\Conversion\Ledger\MatchMethod::VISITOR_ID;
+        self::fixture('UPDATE 202_aff_campaigns SET identity_signals=0 WHERE aff_campaign_id=12');
+        try {
+            $this->engine->ingest(1, $subject, [$event], $viaPage, expectedCampaignId: 12);
+            self::fail('stored a visitor beacon after capture was disabled');
+        } catch (\Prosper202\Goals\GoalEngineException $e) {
+            self::assertSame(\Prosper202\Goals\GoalEngineException::NOT_FOUND, $e->reason);
+            self::assertSame(0, (int) self::$db->query('SELECT COUNT(*) FROM 202_goal_events')->fetch_row()[0]);
+        }
+        self::fixture('UPDATE 202_aff_campaigns SET identity_signals=1 WHERE aff_campaign_id=12');
+        try {
+            $this->engine->ingest(1, $subject, [$event], $viaPage, expectedCampaignId: 11);
+            self::fail('stored a visitor beacon against a different campaign');
+        } catch (\Prosper202\Goals\GoalEngineException $e) {
+            self::assertSame(\Prosper202\Goals\GoalEngineException::NOT_FOUND, $e->reason);
+        }
+        self::assertSame(['page'], $this->engine->ingest(1, $subject, [$event], $viaPage, expectedCampaignId: 12)['accepted']);
+    }
+
     public function testTheClickSubjectIsItsLatestVisit(): void
     {
         $this->reClicked();

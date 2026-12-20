@@ -277,6 +277,20 @@ final class ShopifyAdapter implements ProviderAdapter, AnswersWithItsOwnStatus
         return $topic === 'refunds/create' ? $this->refund($body, $shown) : self::order($body, $shown);
     }
 
+    /** The receipt is the body's id: the order's, the refund's or the transaction's, as parse() reads it. */
+    public function refusedReading(InboundRequest $request): array
+    {
+        $topic = trim((string) $request->header(self::TOPIC_HEADER));
+        $body = json_decode($request->body, true, 64, JSON_BIGINT_AS_STRING);
+        $id = is_array($body) ? ($body['id'] ?? null) : null;
+        $id = is_int($id) ? (string) $id : $id;
+
+        return [
+            'type' => $topic !== '' ? self::shown($topic) : null,
+            'receipt' => is_string($id) && preg_match(self::ID, $id) === 1 ? $id : null,
+        ];
+    }
+
     /** @param array<string, mixed> $transaction */
     private function transaction(array $transaction, string $topic): Notification
     {

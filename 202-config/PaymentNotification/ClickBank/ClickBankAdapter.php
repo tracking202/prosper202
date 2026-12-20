@@ -266,6 +266,19 @@ final class ClickBankAdapter implements
         );
     }
 
+    public function refusedReading(InboundRequest $request): array
+    {
+        if ($request !== $this->decrypted) {
+            return ['type' => null, 'receipt' => null];
+        }
+        $receipt = $this->order['receipt'] ?? null;
+
+        return [
+            'type' => self::shown((string) $this->order['transactionType']),
+            'receipt' => is_string($receipt) && preg_match(self::RECEIPT, $receipt) === 1 ? $receipt : null,
+        ];
+    }
+
     public function ignoredNote(InboundRequest $request): string
     {
         if ($request !== $this->decrypted) {

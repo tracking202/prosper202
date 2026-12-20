@@ -10,6 +10,7 @@ import (
 	"p202/internal/eval"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 )
 
 var evalCmd = &cobra.Command{
@@ -117,14 +118,30 @@ var evalRunCmd = &cobra.Command{
 // filterCases applies --only and --priority. Selecting nothing is an error —
 // a silently empty run would read as a pass.
 func filterCases(cmd *cobra.Command, cases []eval.Case) ([]eval.Case, error) {
-	only, _ := cmd.Flags().GetString("only")
+	// GetStringArray round-trips through CSV, which turns a sole `--only ""`
+	// into no values at all; read the values as given.
+	var only []string
+	if f := cmd.Flags().Lookup("only"); f != nil && f.Changed {
+		only = f.Value.(pflag.SliceValue).GetSlice()
+		if len(only) == 0 {
+			only = []string{""}
+		}
+	}
 	priorities, _ := cmd.Flags().GetString("priority")
 
-	if strings.TrimSpace(only) != "" {
+	if len(only) > 0 {
 		wanted := map[string]bool{}
-		for _, id := range strings.Split(only, ",") {
-			if trimmed := strings.TrimSpace(id); trimmed != "" {
-				wanted[trimmed] = true
+		for _, value := range only {
+			named := false
+			for _, id := range strings.Split(value, ",") {
+				if trimmed := strings.TrimSpace(id); trimmed != "" {
+					wanted[trimmed], named = true, true
+				}
+			}
+			// A value that names no id (`--only "$UNSET"`) must not read as one filter fewer.
+			if !named {
+				return nil, validationError("--only was given an empty value").
+					WithHint("Omit --only to run every case, or name case ids: `--only a,b` or `--only a --only b`.")
 			}
 		}
 		var kept []eval.Case
@@ -174,7 +191,7 @@ func init() {
 	evalRunCmd.Flags().String("judge-cmd", "", "Shell command that grades rubrics (stdin: JSON; stdout: PASS/FAIL verdict)")
 	evalRunCmd.Flags().Int("timeout", 300, "Per-command timeout in seconds (agent, setup, checks)")
 	evalRunCmd.Flags().String("p202-bin", "", "Real p202 binary the capture shim execs (default: this binary)")
-	evalRunCmd.Flags().String("only", "", "Comma-separated case ids to run")
+	evalRunCmd.Flags().StringArray("only", nil, "Case ids to run, comma-separated (repeatable)")
 	evalRunCmd.Flags().String("priority", "", "Priorities to run")
 	enumFlag(evalRunCmd, "priority", newEnum(eval.Priorities, enumList(), enumFoldCase()))
 

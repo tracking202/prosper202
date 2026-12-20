@@ -611,10 +611,10 @@ it is set, otherwise `p202-api-v3-state-<database>-<install>` in the system
 temp directory. `<install>` is a hash of the install's id, so a database
 installed again keeps none of its predecessor's, and `<database>` a hash of
 the database host and name, so two instances on one host keep their own. A
-process that runs without the configuration in scope uses
-`p202-api-v3-state-unscoped` and logs that it does; it used to use the
-pre-1.9.75 shared directory, which the next instance installed on the host
-then adopted as its own.
+process that builds the state without the configuration in scope (no
+`$dbname`) and without `P202_SERVER_STATE_DIR` is refused; before 1.9.82 it
+used `p202-api-v3-state-unscoped`, one directory every such process on the
+host shared, whichever install or test run it was.
 
 **The install's id** is 32 random bytes the installer stores in
 `202_deployment_secrets` (`secret_name` `install_id`); the upgrade to 1.9.79

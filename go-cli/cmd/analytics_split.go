@@ -344,8 +344,7 @@ func runAnalyticsSplit(cmd *cobra.Command, c *api.Client, groupBy string, plan *
 	if !jsonOutput {
 		printSplitSummary(os.Stderr, plan, totals, len(aggs), len(rows), now)
 	}
-	renderWithColumns(payload, splitTableColumns(), splitAllColumns())
-	return nil
+	return renderWithColumns(payload, splitTableColumns(), splitAllColumns())
 }
 
 // mergeSplitSides joins both sides by the breakdown's id; a value seen on
@@ -506,7 +505,7 @@ func splitTableColumns() []string {
 
 // renderWithColumns renders data in the given column order unless --fields
 // chose the columns; JSON and NDJSON output are unaffected.
-func renderWithColumns(data []byte, table, csv []string) {
+func renderWithColumns(data []byte, table, csv []string) error {
 	opts := renderOpts()
 	if len(opts.Fields) == 0 {
 		if opts.CSV {
@@ -515,7 +514,7 @@ func renderWithColumns(data []byte, table, csv []string) {
 			opts.Fields = table
 		}
 	}
-	output.RenderWith(data, opts)
+	return output.RenderWith(data, opts)
 }
 
 func utcStamp(unix int64) string {

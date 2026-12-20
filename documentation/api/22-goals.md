@@ -291,3 +291,41 @@ p202 goal update 12 --count 2
 p202 goal reevaluate 12          # preview
 p202 goal reevaluate 12 --apply
 ```
+
+## Website tracking plans
+
+A website plan describes one campaign. Keep the JSON in version control. Use the exact names of existing goals to update them.
+If a goal or a goal that depends on it is attached to another campaign, choose a new name before changing it. Preview and apply both check for shared goals.
+Supply a `sample` with properties that satisfy the trigger, sum and payout rules. For a conversion valued from `order_total`, include a number such as `"sample":{"order_total":42.5}`. Use `sample_revenue` for top-level event revenue, for example `"sample_revenue":25` for a `$revenue >= 20` condition.
+Browser actions are evaluated at receipt, just like the page beacon. If you supply both times, the earlier client time only measures delay. Without a receipt time the simulated action time is the receipt. Untimed browser actions advance the simulated clock. Review `timing_warning` for browser prerequisites. Two live actions may land in the same second and sort by random event IDs. Test equal timestamps with both ID orders. When order must be guaranteed, use server events with explicit ordered occurrence times. Consecutive saved server events form one batch. An ignored or rejected action separates batches. Without a receipt time, the batch uses the later of the next simulated time and the latest explicit event time. Omitted event times use that receipt time. Ties follow event ID order. A new `received_at` marks a later request. Each request commits separately. A late event may replace an earlier outcome during replay, but an unmatched prior outcome remains on the ledger. Test late adjustments separately from adjustments in the same batch. An untimed retry in a later request uses the stored occurrence time. Browser amounts allow up to five decimal places, and the encoded page request must fit in 16 KiB. Set `occurred_at` to Unix seconds to order events or omit it. A null time is invalid.
+Hosted MCP accepts up to 5,000 JSON values per document. MCP responses are limited to 60,000 characters. Test visits can exceed the response limit even when the request fits. Plans cannot be paginated. Use `p202 goal plan preview --file plan.json --json` and the corresponding apply command for larger plans.
+Keep browser and saved server event IDs distinct. Repeating an event ID with different content or changing its source between browser and authenticated API fails the entire test visit and prevents apply, even if you expect zero conversions. Keep JSON number types unchanged between preview and apply. Steps can appear in any order. Omitted goals are left alone. A renamed step creates another goal.
+
+```json
+{
+  "version": 1, "campaign_id": 7,
+  "steps": [
+    {"name":"Tour","trigger":{"event":"tour"},"sample":{"room":"hall"}},
+    {"name":"Inquiry","trigger":{"event":"saved"},"after":["Tour"],"conversion":true}
+  ],
+  "journeys": [
+    {"visit_id":"rejected","expect":0,"events":[
+      {"event_id":"a","name":"tour"},
+      {"event_id":"b","name":"saved","source":"server","saved":false}
+    ]},
+    {"visit_id":"retry","expect":1,"events":[
+      {"event_id":"a","name":"tour"},
+      {"event_id":"b","name":"saved","source":"server","saved":true},
+      {"event_id":"b","name":"saved","source":"server","saved":true}
+    ]}
+  ]
+}
+```
+
+Send `{"plan":…}` to `POST /goals/plan/preview`. Review the step actions, previous terms, test visits and integration examples. Check `browser_delivery` before launch. The page script requires consent, campaign identity capture, a tracked landing page and a visitor ID linked to a recent click. Preview cannot confirm the live page or visitor. With capture off, browser actions are ignored even for previously linked visitors on an already open page and integration examples use the authenticated Events API. Model those actions with `source: "server"` and `saved: true` after a permitted server-side record is committed. A change in capture settings requires fresh approval before editing goals. The plan never turns capture on. To simulate authenticated server-only triggers, use saved server events in plan preview. The generic goal evaluator has no authenticated source setting. Review `legacy_event_routing` before the first goal. Even a tracking-only step switches the campaign's event-bearing pixels and postbacks to goal evaluation. Unmatched events stop recording plain conversions. Include steps for every event that must still pay. A server-only conversion requires the authenticated Events API.
+
+Also review `unlisted_install_payout`. Its `before` and `after` flags tell you whether app installs without a payable goal of their own earn `campaign_default`. The first payable website goal can stop that payout. Removing the last payable goal can restore it. The approval includes this effect and the default amount. On a new visit, `expect` checks `conversions`, the number of payable goal outcomes including existing and shared goals outside the plan. Check `counted_conversions` and `click_payout` for the counted ledger rows and exact click value. Each outcome shows its payable `amount` and whether it was `counted`. A total outside the ledger range fails the visit and prevents approval. With `payout_mode` set to `replace`, only the latest payable row counts. With `accumulate`, all payable rows count. Changing payout mode requires a new preview. Approval covers their active definitions and payout terms too. Only named steps are edited or receive integration examples. Send the same object plus `approval` to `POST /goals/plan/apply`. An interrupted apply can be repeated. A changed plan or intervening edit needs a new preview. An unmet expectation prevents application. Both operations require Setup, campaign figures and `goals:read`. Applying also needs direct `goals:write`. Up to 50 steps commit together.
+
+Use a normal goal definition with `after` expressed as names. Website visits have no install timestamp. Use `click` for `within.from` or omit the window. Steps track engagement by default. A conversion requires `trigger.server_only`, which the plan sets automatically. Only the authenticated events API satisfies it. If a goal has ever accepted browser events, use a new goal name to start paying it or replace a campaign payout override, including a zero override. Payment terms cover the whole goal, including older versions that may be reached during replay. The default is a fixed zero-value lead. Use `value` to specify a different value. Applying replaces any campaign payout override and turns traffic-source notifications off for the plan's conversion goals. Check `changes_terms` before approval.
+
+Use `sample` for example event properties and `trigger.where` to test them. Each of up to 12 visits can include 100 events and 250 outcomes. The trace orders by event time, marks late arrivals and shows synthetic conversion IDs. No visits are persisted or sent. Model opt-out with `consent:false`, or set `admin:true` or `preview:true` on a visit or event. The integration must enforce those checks before either browser or server sends. On the server, post only after saving the record. Replace the example click ID with the genuine tracked ID and reuse a unique event ID on retries. Replace any example `revenue` with the amount from the saved server record. Keep API keys off the page. The `source` and `saved` fields belong only to test journeys.

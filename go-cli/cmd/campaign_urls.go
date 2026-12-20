@@ -176,8 +176,7 @@ func renderURLChanges(changes []urlChange, undoPath string) error {
 	if len(opts.Fields) == 0 {
 		opts.Fields = replaceURLColumns
 	}
-	output.RenderWith(data, opts)
-	return nil
+	return output.RenderWith(data, opts)
 }
 
 // applyURLChanges confirms and sends the rows without a status (one PUT per

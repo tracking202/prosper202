@@ -61,4 +61,13 @@ interface ProviderAdapter
      * @throws Refusal
      */
     public function parse(InboundRequest $request): Notification;
+
+    /**
+     * The type and receipt of a verified request parse() refused, for the
+     * logs: the type as shown in answers, the receipt only in its documented
+     * shape, each null when the request carries none it can read.
+     *
+     * @return array{type: ?string, receipt: ?string}
+     */
+    public function refusedReading(InboundRequest $request): array;
 }

@@ -1254,3 +1254,7 @@ P202_METRICS=1 p202 campaign list
 ```
 
 Emits timing, success/failure, and operation metadata for monitoring.
+
+## Website goals
+
+Run `p202 goal plan preview --file plan.json --json` and review every goal, test visit and payout change. After approval, use `p202 goal plan apply --file plan.json --approval "$APPROVAL"`. Repeat the same plan to resume by name. Local and hosted MCP offer `goal_plan_preview` and `goal_plan_apply` with a `plan` object and, on direct apply, `approval`. A staged connection can preview. The plan format and example journeys are in [Website tracking plans](../api/22-goals.md#website-tracking-plans).

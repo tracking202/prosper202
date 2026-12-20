@@ -398,3 +398,32 @@ func TestFormatAge(t *testing.T) {
 		}
 	}
 }
+
+// `system cron --json` answered a summary it could not encode as a plain error: exit 1 and the generic --help hint.
+func TestSystemCronSummaryItCannotEncodeIsTheServersFailure(t *testing.T) {
+	old := activeCommandPath
+	defer func() { activeCommandPath = old }()
+	activeCommandPath = "p202 system cron"
+
+	sum := summarizeCron(nil, nil, cronNow)
+	sum.Jobs = json.RawMessage(`{"cronjob_type":`)
+	out, err := cronSummaryJSON(sum)
+	if err == nil || out != nil {
+		t.Fatalf("a summary JSON cannot carry: %q, %v; want no bytes and an error", out, err)
+	}
+	if exitCodeForError(err) != ExitServer || errorEnvelope(err)["error"].(map[string]interface{})["category"] != "server" {
+		t.Errorf("%v: exit %d, envelope %v; want server, exit %d", err, exitCodeForError(err), errorEnvelope(err), ExitServer)
+	}
+	if hint := hintFor(err); !strings.Contains(hint, "p202 system cron --raw --table") || strings.Contains(hint, "--help") {
+		t.Errorf("hint = %q, want the command that shows the server's answer", hint)
+	}
+	if !strings.Contains(err.Error(), "the cron summary could not be encoded as JSON") {
+		t.Errorf("message = %q", err.Error())
+	}
+
+	sum.Jobs = json.RawMessage(`[]`)
+	out, err = cronSummaryJSON(sum)
+	if err != nil || !strings.HasPrefix(string(out), `{"data":{"status":`) || !strings.Contains(string(out), `"jobs":[]`) {
+		t.Errorf("a summary that encodes: %q, %v", out, err)
+	}
+}
