@@ -301,6 +301,17 @@ final class RotatorRuleWritesAreCheckedTest extends TestCase
             $body($check . ' ' . $write . ' $this->execute($stmt); $id = $stmt->insert_id; $stmt->close();'),
             '',
         ];
+        foreach (['$stmt', '$lookup'] as $lookup) {
+            yield 'conditional statement reuse ' . $lookup => [
+                $body($check . ' ' . $prepare . ' if ($fallback) {'
+                    . ' $this->bind($stmt, "si", $rule["rule_name"], $rule["status"]);'
+                    . ' $this->execute($stmt); $stmt->close(); ' . $lookup . ' = $this->prepare("SELECT 1");'
+                    . ' } else { $this->bind($stmt, "si", $payload["rule_name"], $rule["status"]);'
+                    . ' $this->execute($stmt); $stmt->close(); }'),
+                $lookup === '$stmt' ? 'createRule writes a rule this test cannot follow the values of'
+                    : 'createRule writes a rule from $payload',
+            ];
+        }
         yield 'a second bind of the payload' => [
             $body("$check\n$write\n" . '$this->bind($stmt, "s", $payload["rule_name"]);'),
             'createRule writes a rule from $payload["rule_name"], not from the plan planRule() returned',
@@ -1198,9 +1209,8 @@ final class RotatorRuleWritesAreCheckedTest extends TestCase
             if (!$is($i, T_VARIABLE, $stmt)) {
                 continue;
             }
-            if (($tokens[$i + 1] ?? null) === '=') {
-                break;
-            }
+            // Reassignment in one branch does not end the lifetime of
+            // the original statement on another. Require a distinct name.
             // An alias could rebind the same statement. Follow only the
             // known statement operations and refuse an untracked handoff.
             if ($is($i + 1, T_OBJECT_OPERATOR) && ($is($i + 2, T_STRING, 'insert_id')
@@ -1217,7 +1227,7 @@ final class RotatorRuleWritesAreCheckedTest extends TestCase
                 if (count($args) < 3) {
                     return null;
                 }
-                // Every bind of the statement until it is prepared again.
+                // Every bind of this statement within the closure.
                 array_push($values, ...array_slice($args, 2));
             }
         }
