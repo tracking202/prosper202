@@ -1266,7 +1266,7 @@ p202 --json ltv offer-tests preview --file plan.json --customer-id 42
 # Use the digest of the approved running snapshot.
 p202 --json ltv offer-tests publish --file plan.json --approval "$approval"
 p202 --json ltv offer-tests report --approval "$approval"
-# Only for an actual, consented assignment. Use --rendered=false if the page failed to render.
+# For a consented assignment, pass --rendered on success or --rendered=false on failure.
 p202 --json ltv offer-tests shown --approval "$approval" --receipt "$receipt" --customer-id 42 --consent --rendered
 p202 --json ltv offer-tests report --approval "$approval" --decision "$decision"
 p202 --json ltv offer-tests pause --approval "$approval"

@@ -25,6 +25,8 @@ final class OfferExperimentIntegrationTest extends TestCase
     private const SITE = 'p202_abcdefgh1234';
     private const EXP = 'exp_abcdefgh1234';
 
+    private int $liveVersion = 4;
+
     public static function pageConfig(): array
     {
         return ['site_key' => self::SITE, 'key' => self::EXP, 'status' => 'running', 'version' => 4,
@@ -90,10 +92,10 @@ final class OfferExperimentIntegrationTest extends TestCase
         }
         $api = new LtvController(self::$db, 1);
         $api->saveOfferPools(['revision' => 0, 'policy' => $policy]);
-        $client = new MaxxClient('fixture', 'https://maxx.example.test', static function (string $method, string $url): array {
+        $client = new MaxxClient('fixture', 'https://maxx.example.test', function (string $method, string $url): array {
             self::assertSame('GET', $method);
             self::assertStringEndsWith('/experiments/' . self::EXP . '/config', $url);
-            return [200, json_encode(['valid' => true, 'data' => ['experiment' => self::pageConfig()]])];
+            return [200, json_encode(['valid' => true, 'data' => ['experiment' => ['version' => $this->liveVersion] + self::pageConfig()]])];
         });
         $tests = new OfferTestsController(self::$db, 1, new MaxxController(self::$db, 1, $client));
         $discover = $tests->discover(['campaign' => 8])['data'];
@@ -144,6 +146,30 @@ final class OfferExperimentIntegrationTest extends TestCase
         $api->recordRevenue(['amount' => 30, 'transaction_id' => 'return-2', 'idempotency_key' => 'return-2'] + $refund);
         self::assertSame('0.00000', $trace()['orders'][0]['net']);
         self::assertNull($tests->report($key)['data']['descriptive_leader']);
+    }
+
+    public function testPublishRetryReadsTheOriginalLinkAfterPageOrPolicyChanges(): void
+    {
+        [$tests, , $plan, $api, $policy] = $this->setupOffer();
+        $key = ['approval' => $tests->preview(['plan' => $plan])['data']['approval']];
+        $published = $tests->publish($key + ['plan' => $plan]);
+        $this->liveVersion++;
+        self::assertEquals($published, $tests->publish($key + ['plan' => array_reverse($plan, true)]));
+        $this->liveVersion--;
+        $policy['pools'][1]['name'] = 'Other homes';
+        $api->saveOfferPools(['revision' => 1, 'policy' => $policy]);
+        self::assertEquals($published, $tests->publish($key + ['plan' => $plan]));
+        $tests->pause($key);
+        self::assertFalse($tests->publish($key + ['plan' => $plan])['data']['active']);
+        foreach ([[], array_slice($plan, 1), ['version' => 5] + $plan, $plan + ['unexpected' => 1]] as $wrong) {
+            try {
+                $tests->publish($key + ['plan' => $wrong]);
+                self::fail('Only the complete original plan can be replayed');
+            } catch (ConflictException $e) {
+                self::assertStringContainsString('plan', $e->getMessage());
+            }
+        }
+        self::assertSame(1, (int) self::$db->query('SELECT COUNT(*) FROM 202_offer_tests')->fetch_row()[0]);
     }
 
     public function testRenamedPoolCannotReuseAnActiveExperimentUntilPaused(): void
@@ -295,23 +321,43 @@ final class OfferExperimentIntegrationTest extends TestCase
         self::assertTrue($valid['recorded']);
     }
 
-    public function testPurchaseBeforeReceiptDoesNotExcludeAnAssignedBuyer(): void
+    public static function assignmentBoundaries(): array
+    {
+        return [[-1, true], [0, true], [1, true], [-1, false], [0, false], [1, false]];
+    }
+
+    /** @dataProvider assignmentBoundaries */
+    public function testPurchaseBeforeReceiptDoesNotExcludeAnAssignedBuyer(int $offset, bool $paymentFirst): void
     {
         [$tests, $id, $plan] = $this->setupOffer();
         $key = ['approval' => $tests->preview(['plan' => $plan])['data']['approval']];
         $tests->publish($key + ['plan' => $plan]);
         self::fixture('UPDATE 202_offer_tests SET published_at=published_at-50');
         $at = time() - 20;
-        (new EventsController(self::$db, 1))->create(['click_id' => 101, 'events' => [
-            ['event_id' => 'checkout', 'name' => 'purchase', 'occurred_at' => $at + 1,
+        $purchase = static fn() => (new EventsController(self::$db, 1))->create(['click_id' => 101, 'events' => [
+            ['event_id' => 'checkout', 'name' => 'purchase', 'occurred_at' => $at + $offset,
                 'transaction_id' => 'late-receipt', 'revenue' => 40],
         ]]);
+        if ($paymentFirst) {
+            $purchase();
+        }
         $shown = $tests->shown($key + ['customer_id' => $id, 'consent' => true, 'rendered' => true,
             'receipt' => self::signed(101, 'delivery-late', 'sharing', $at),
         ])['data'];
+        if ($paymentFirst && $offset < 0) {
+            self::assertFalse($shown['attributed']);
+            return;
+        }
         self::assertTrue($shown['recorded'] ?? false, json_encode($shown));
+        if (!$paymentFirst) {
+            $purchase();
+        }
         $trace = $tests->report($key + ['decision' => $shown['decision']])['data']['traces'][0];
-        self::assertSame('40.00000', $trace['orders'][0]['net']);
+        if ($offset < 0) {
+            self::assertSame([], $trace['orders']);
+        } else {
+            self::assertSame('40.00000', $trace['orders'][0]['net']);
+        }
         (new \Prosper202\Click\ClickRetention($this->conn))->deleteClicks([101]);
         self::assertSame([], $tests->report($key)['data']['traces']);
         self::assertSame(0, (int) self::$db->query('SELECT COUNT(*) FROM 202_offer_decisions')->fetch_row()[0]);

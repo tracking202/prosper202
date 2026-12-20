@@ -117,10 +117,12 @@ final class OfferTestsController
         ]];
     }
 
+    private const PLAN_FIELDS = ['account', 'pool', 'pool_revision', 'campaign', 'site', 'experiment', 'version', 'section',
+            'primary', 'attribution_hours', 'observation_days', 'goals'];
+
     private function validateLocal(array $plan, bool $lock): array
     {
-        $expected = ['account', 'pool', 'pool_revision', 'campaign', 'site', 'experiment', 'version', 'section',
-            'primary', 'attribution_hours', 'observation_days', 'goals'];
+        $expected = self::PLAN_FIELDS;
         PayloadKeys::refuseUnknown($plan, $expected, 'an offer test');
         self::check(!array_diff($expected, array_keys($plan)) && !in_array(null, $plan, true), 'Supply every field of the plan.');
         foreach (['pool_revision', 'campaign', 'version', 'attribution_hours', 'observation_days'] as $field) {
@@ -229,9 +231,11 @@ final class OfferTestsController
             'publishable' => !$owner && empty($prev['active']) && $page['status'] === 'running'];
     }
 
-    private function eligibility(array $plan, array $policy, int $customer, int $at): array
+    private function eligibility(array $plan, array $policy, int $customer, int $at, bool $assigned = false): array
     {
-        $decisions = $this->pools->decisions($this->userId, $customer, $policy, $at, $plan['pool']);
+        // A purchase in the assignment second is an outcome, never prior
+        // ownership. Pool history uses an inclusive upper time bound.
+        $decisions = $this->pools->decisions($this->userId, $customer, $policy, $assigned ? $at - 1 : $at, $plan['pool']);
         $decision = reset($decisions);
         if (($decision['offer']['campaign_id'] ?? null) !== $plan['campaign']) {
             return ['eligible' => false, 'reason' => 'The pool selected a different offer or none.', 'decision' => $decision];
@@ -258,25 +262,40 @@ final class OfferTestsController
         return ['data' => $review];
     }
 
+    private function publishedPlan(string $approval, array $plan, bool $lock): ?array
+    {
+        try {
+            $published = $this->test($approval, $lock);
+        } catch (NotFoundException) {
+            return null;
+        }
+        $original = array_intersect_key($published['snapshot'], array_flip(self::PLAN_FIELDS));
+        if (self::canonical($original) !== self::canonical($plan)) {
+            throw new ConflictException('Approval belongs to a different plan.');
+        }
+        return $published;
+    }
+
     public function publish(array $payload): array
     {
         PayloadKeys::refuseUnknown($payload, ['plan', 'approval'], 'an offer test publication');
         $plan = $payload['plan'] ?? null;
         $approval = $payload['approval'] ?? null;
         self::check(is_array($plan) && is_string($approval) && preg_match('/^[a-f0-9]{64}$/D', $approval) === 1, 'Approve a preview first.');
+        // A retry only reads an existing account-bound mapping. It must
+        // still work after the paired page or the pool policy has changed.
+        $existing = $this->publishedPlan($approval, $plan, false);
+        if ($existing !== null) {
+            return ['data' => $existing];
+        }
         $current = $this->validateLocal($plan, false);
         $page = $this->page($plan, $current['url']);
         try {
             return $this->conn->transaction(function () use ($plan, $page, $approval): array {
                 $local = $this->validateLocal($plan, true);
-                try {
-                    $published = $this->test($approval, true);
-                    if (self::canonical(array_intersect_key($published['snapshot'], $plan)) !== self::canonical($plan)) {
-                        throw new ConflictException('Approval belongs to a different plan.');
-                    }
+                $published = $this->publishedPlan($approval, $plan, true);
+                if ($published !== null) {
                     return ['data' => $published];
-                } catch (NotFoundException) {
-                    // New publication. No network calls while holding the policy lock.
                 }
                 $review = $this->review($plan, $local, $page);
                 if (!$review['publishable'] || !hash_equals($review['approval'], $approval)) {
@@ -400,7 +419,7 @@ final class OfferTestsController
                 throw new ConflictException('Campaign URL changed. Review the mapping.');
             }
             $shownAt = min($a['at'], $now);
-            $eligibility = $this->eligibility($plan, $current['policy'], $id, $shownAt);
+            $eligibility = $this->eligibility($plan, $current['policy'], $id, $shownAt, true);
             if (!$eligibility['eligible']) {
                 return ['data' => ['attributed' => false, 'reason' => $eligibility['reason']]];
             }

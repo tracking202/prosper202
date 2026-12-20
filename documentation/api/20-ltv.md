@@ -1175,7 +1175,7 @@ Use an account with campaign data and Setup access. Reads require `ltv:read`, `g
 1. Read `GET /ltv/offer-tests?campaign=8`. Check the account, paired site, live pool revision, offers and goal versions. Choose a product campaign in exactly one business. Keep other businesses in their own pools.
 2. Read the experiment config. Use a purchase goal for the same campaign, a matching exact or prefix URL rule and the same attribution window. Select a section with a control and alternatives.
 3. Send `POST /ltv/offer-tests/preview` with `{"plan": …, "customer_id": 42}`. Omit the customer to review the page alone. This returns a snapshot, an approval digest and whether the link can be published. Preview records no delivery.
-4. Publish the reviewed page version through Maxx. If publication changed the version or status, preview again. Approve the running snapshot and send `POST /ltv/offer-tests/publish` with `plan` and `approval`. A changed pool, page or goal requires review. Retrying the same approved plan returns its existing link.
+4. Publish the reviewed page version through Maxx. If publication changed the version or status, preview again. Approve the running snapshot and send `POST /ltv/offer-tests/publish` with `plan` and `approval`. A changed pool, page or goal requires review. Retry with the same approval and complete original plan to read the existing link, even after a pool or page change. A paused link stays paused.
 
 Example plan for a seven-day attribution window and a 90-day observation period, using values from discovery and Maxx.
 
@@ -1216,7 +1216,7 @@ window.addEventListener('p202:offer', ({detail}) => {
 })
 ```
 
-The server checks consent again, identifies the customer from the session and uses its own approval digest. Send `POST /ltv/offer-tests/shown` with `approval`, `customer_id`, `receipt`, `consent` and `rendered`. Keep credentials on the server. Submit promptly. New receipts expire after 15 minutes. Keep failed renders in the assigned group to measure delivery problems. A retry of the same assignment returns the same decision with `recorded: false`. This call already logs the impression. Skip the standalone next-offer impression call.
+The server checks consent again, identifies the customer from the session and uses its own approval digest. Send `POST /ltv/offer-tests/shown` with `approval`, `customer_id`, `receipt`, `consent` and `rendered`. Keep credentials on the server. Submit promptly. New receipts expire after 15 minutes. Keep failed renders in the assigned group to measure delivery problems. A purchase in the assignment second counts as an outcome. Prior ownership uses purchases strictly before that second. A retry of the same assignment returns the same decision with `recorded: false`. This call already logs the impression. Skip the standalone next-offer impression call.
 
 ### Read the result and stop
 

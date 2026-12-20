@@ -63,7 +63,11 @@ func offerTestRun(cmd *cobra.Command, args []string) error {
 			return validationError("missing --receipt").WithHint("Use the signed receipt from the delivered Maxx page.")
 		}
 		body["receipt"] = value("receipt")
-		body["consent"], _ = cmd.Flags().GetBool("consent")
+		consent, _ := cmd.Flags().GetBool("consent")
+		if consent && !cmd.Flags().Changed("rendered") {
+			return validationError("missing --rendered").WithHint("Use --rendered for a successful render or --rendered=false for a failed one.")
+		}
+		body["consent"] = consent
 		body["rendered"], _ = cmd.Flags().GetBool("rendered")
 	}
 	if action == "shown" || action == "preview" {
@@ -119,7 +123,7 @@ func init() {
 		case "shown":
 			f.String("receipt", "", "Signed receipt from the page")
 			f.Bool("consent", false, "Visitor permitted measurement")
-			f.Bool("rendered", false, "The assigned page content rendered successfully")
+			f.Bool("rendered", false, "With --consent, pass true or false")
 		case "report":
 			f.String("decision", "", "Opaque decision ID for one trace")
 			f.String("after", "", "Position returned on the previous page")
