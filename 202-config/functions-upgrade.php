@@ -6120,6 +6120,9 @@ class UPGRADE
                 // The company-linking probe's index (user_company_string), so an
                 // account with nothing to link does not read every customer.
                 \Prosper202\Database\Tables\LtvTables::customers(),
+                // Ledger lookup and reconciliation receipts.
+                \Prosper202\Database\Tables\LtvTables::revenueEvents(),
+                \Prosper202\Database\Tables\LtvTables::revenueReceipts(),
             ]);
             if ($step_ok) {
                 if (_upgrade_query("UPDATE 202_version SET version='1.9.82'") !== false) {

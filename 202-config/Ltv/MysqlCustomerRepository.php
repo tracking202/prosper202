@@ -240,8 +240,8 @@ final class MysqlCustomerRepository
         }
     }
 
-    /** The customer's updated_at, for a write to a table its answer reads (aliases). */
-    private function stampCustomer(int $userId, int $customerId, int $now): void
+    /** Stamp the customer when a related alias or ledger entry changes without changing the totals. */
+    public function stampCustomer(int $userId, int $customerId, int $now): void
     {
         $stmt = $this->conn->prepareWrite('UPDATE 202_customers SET updated_at = ? WHERE customer_id = ? AND user_id = ?');
         $this->conn->bind($stmt, 'iii', [$now, $customerId, $userId]);
@@ -256,14 +256,15 @@ final class MysqlCustomerRepository
      * same request only when what it states is what the event recorded.
      *
      * @return array{event_id: int, customer_id: int, event_type: string, amount: string, currency: string,
-     *               occurred_at: int, external_ref: ?string, transaction_id: ?string}|null
+     *               occurred_at: int, external_ref: ?string, transaction_id: ?string, linked_import: bool}|null
      */
-    public function findEventByIdempotencyKey(int $userId, string $idempotencyKey): ?array
+    public function findEventByIdempotencyKey(int $userId, string $idempotencyKey, bool $importOnly = false): ?array
     {
         $stmt = $this->conn->prepareWrite(
-            'SELECT event_id, customer_id, event_type, amount, currency, occurred_at, external_ref, transaction_id
+            'SELECT event_id, customer_id, event_type, amount, currency, occurred_at, external_ref, transaction_id, source, conv_id
              FROM 202_revenue_events
-             WHERE user_id = ? AND idempotency_key = ? LIMIT 1'
+             WHERE user_id = ? AND idempotency_key = ?'
+            . ($importOnly ? " AND source = 'import' AND BINARY transaction_id = BINARY idempotency_key LIMIT 1 FOR UPDATE" : ' LIMIT 1')
         );
         $this->conn->bind($stmt, 'is', [$userId, $idempotencyKey]);
         $row = $this->conn->fetchOne($stmt);
@@ -272,6 +273,7 @@ final class MysqlCustomerRepository
         }
 
         return [
+            'linked_import' => $row['source'] === 'import' && $row['conv_id'] !== null,
             'event_id' => (int) $row['event_id'],
             'customer_id' => (int) $row['customer_id'],
             'event_type' => (string) $row['event_type'],

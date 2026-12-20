@@ -558,6 +558,37 @@ func truncate(s string, wide bool) string {
 	return string(r[:maxColWidth-1]) + "…"
 }
 
+// RenderExactObject displays a single API object decoded with UseNumber.
+// Do not canonicalize it through float64: even a single rounded cursor
+// can skip the next row or keep returning the current one.
+func RenderExactObject(doc map[string]any, opts Opts) error {
+	inner, ok := doc["data"].(map[string]any)
+	if !ok {
+		return fmt.Errorf("expected an API data object")
+	}
+	switch {
+	case opts.Quiet:
+		if id := idOf(inner); id != "" {
+			fmt.Println(id)
+		}
+	case opts.NDJSON:
+		return json.NewEncoder(os.Stdout).Encode(inner)
+	case opts.JSON:
+		enc := json.NewEncoder(os.Stdout)
+		if opts.Compact {
+			enc.SetEscapeHTML(false)
+		} else {
+			enc.SetIndent("", "  ")
+		}
+		return enc.Encode(doc)
+	case opts.CSV:
+		renderObjectCSV(inner)
+	default:
+		renderObject(inner)
+	}
+	return nil
+}
+
 func renderObject(obj map[string]interface{}) {
 	keys := make([]string, 0, len(obj))
 	for k := range obj {

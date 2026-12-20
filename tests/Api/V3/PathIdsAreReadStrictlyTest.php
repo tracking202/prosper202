@@ -27,6 +27,7 @@ final class PathIdsAreReadStrictlyTest extends TestCase
 
     /** [path pattern, parameter, why it is a string] */
     private const STRING_PARAMS = [
+        ['#^/ltv/revenue/receipts/\{batch\}$#', 'batch', 'SHA-256 digest verified by RevenueReconciliation::journal'],
         ['#^/sync/jobs/\{id\}(/|$)#', 'id', 'a sync job id is a generated string'],
         ['#^/audit/sync-jobs/\{id\}$#', 'id', 'the audit record of a sync job, by its string id'],
         ['#^/staged-changes/\{id\}(/|$)#', 'id', 'a staged change id is a server-issued string'],
