@@ -162,7 +162,9 @@ func TestCommandsSubtreeAndPlainForms(t *testing.T) {
 // ChatGPT Ads strategy brings the combined catalog to 39,751 bytes.
 // Cohort next-offer comparisons bring the combined brief catalog to 39,585 bytes.
 // Raised to 39,850 when 1.9.81 merged into ChatGPT Ads strategy, bringing it to 39,813.
-const briefCatalogBudget = 39850
+// Cohort offer comparisons and click deletion bring the combined catalog to 39,674 bytes.
+// Raised to 39,950 when 1.9.81 merged into ChatGPT Ads strategy again, bringing it to 39,902.
+const briefCatalogBudget = 39950
 
 func TestCommandsBriefIsTheCatalogAnAgentReads(t *testing.T) {
 	setTestHome(t, t.TempDir())

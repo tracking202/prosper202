@@ -4236,6 +4236,90 @@ paths:
         "422":
           $ref: "#/components/responses/ValidationError"
 
+  /clicks/delete:
+    post:
+      tags: [Update]
+      summary: Delete clicks with their conversions and goal outcomes
+      description: |
+        Deletes clicks of the account, such as test clicks, with everything
+        they produced, named by `click_ids` or selected by `filter`. Each
+        click goes in its own transaction, under the lock conversions and
+        goal events take: every visit of it (every click table's rows), its
+        live conversions, its goal outcomes, progress, events and goal subjects,
+        and its PurLink goal subjects. Deletion voids conversion revenue and
+        stops pending postback deliveries, and records any necessary
+        retractions. Delivery of a retraction requires a configured
+        correction URL. Reports leave deleted results
+        out after the data engine rebuilds the affected hours.
+        What stays is answered as `kept`: the conversion rows, marked
+        deleted; the voiding revenue events; a customer whose first click it
+        was; attribution journeys and credits, which the reports read through
+        the click.
+
+        `click_ids` names 1 to 500 clicks; an id that is not the account's
+        click is a `422` naming it, and nothing is deleted. `filter` takes
+        GET /clicks's filters (not `limit` or `offset`), and must hold a
+        window (`time_from` and `time_to`, or `period`) and at least one other
+        filter. A click is selected when any of its visits matches, as GET
+        /clicks lists each visit, and the whole click is deleted. More than
+        500 matching clicks is a `422`.
+
+        **Check** with `?dry_run=1`: nothing is written, and the answer lists
+        each click (`clicks`) and counts what would go (`would_delete`, with
+        `rows` per click table). A filter also returns `matching`, the
+        highest ID (`through_click_id`), and a `selection_hash` for those IDs.
+        **Delete** by sending the same body; a filter's delete also carries
+        `expect_clicks` (the check's `matching`), `through_click_id`, and
+        `selection_hash`. It deletes only the click IDs shown in the check.
+        A changed selection returns `409` without deleting anything.
+
+        A click an app install was attributed to is refused (`422`, or `409`
+        when the install arrived after the check): the install's own goal
+        outcomes would go on counting what its conversions paid. If the
+        delete stops part-way, the clicks before the failure stay deleted.
+        Preview only the original IDs in `details.remaining_click_ids` with
+        `click_ids` before retrying.
+
+        Needs the role permissions `access_to_update_section` and
+        `delete_individual_subids` (as Delete Subids does), and the key
+        scopes `clicks:write` and `conversions:write`, for the check too. Not
+        stageable (`?staged=1` is a `422`). Unknown fields are refused.
+      operationId: deleteClicks
+      parameters:
+        - $ref: "#/components/parameters/writeDryRun"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ClickDeletion"
+      responses:
+        "200":
+          description: "The check (`dry_run: true`), or what was deleted"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ClickDeletionResponse"
+        "403":
+          description: >-
+            The role lacks `access_to_update_section` or
+            `delete_individual_subids`, or the key lacks `clicks:write` or
+            `conversions:write`.
+        "409":
+          description: |
+            A filter selects different click IDs than the preview, or an app
+            install was attributed to a click after the check; nothing was
+            deleted. `details` carry `expect_clicks`, `matching` and
+            `through_click_id`, or the `click_ids` an install names.
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        "500":
+          description: >-
+            If the delete stopped part-way, `details.clicks_deleted` gives
+            the number already deleted. `details.remaining_click_ids`
+            contains the unprocessed original IDs as decimal strings.
+            Preview those IDs with `click_ids` before retrying.
+
   /spend-ledger:
     get:
       tags: [Spend Ledger]
@@ -27903,6 +27987,95 @@ components:
           type: integer
           minimum: 0
           description: Required to write — the check's `through_click_id`. Ignored in a dry run.
+
+    ClickDeletion:
+      type: object
+      description: "`click_ids` or `filter`, not both."
+      properties:
+        click_ids:
+          type: array
+          minItems: 1
+          maxItems: 500
+          uniqueItems: true
+          items: {type: integer, minimum: 1}
+          description: The account's clicks to delete.
+          example: [940001, 940002]
+        filter:
+          type: object
+          additionalProperties:
+            oneOf:
+              - type: string
+              - type: integer
+          description: >-
+            GET /clicks's filters but `limit` and `offset`: a window
+            (`time_from` and `time_to`, or `period`) and at least one other.
+          example: {period: today, aff_campaign_id: 12}
+        expect_clicks:
+          type: integer
+          minimum: 0
+          description: With `filter`, required to delete; the check's `matching`. Ignored in a dry run.
+        through_click_id:
+          type: integer
+          minimum: 0
+          description: With `filter`, required to delete; the check's `through_click_id`. Ignored in a dry run.
+        selection_hash:
+          type: string
+          pattern: '^[0-9a-f]{64}$'
+          description: With `filter`, required to delete; the check's `selection_hash`. Ignored in a dry run.
+
+    ClickDeletionResponse:
+      type: object
+      properties:
+        data:
+          type: object
+          properties:
+            dry_run: {type: boolean}
+            mode: {type: string, enum: [click_ids, filter]}
+            filter: {type: object, description: "The filter as read."}
+            matching: {type: integer, description: "The clicks selected."}
+            through_click_id: {type: integer, description: "A filter's highest click id among them (0 when none)."}
+            selection_hash: {type: string, pattern: '^[0-9a-f]{64}$', description: "On a filter preview, identifies the exact set of click IDs."}
+            clicks:
+              type: array
+              description: Only on a check. Each click as it is now (its latest visit).
+              items:
+                type: object
+                properties:
+                  click_id: {type: integer}
+                  aff_campaign_id: {type: integer}
+                  click_time: {type: integer, description: "The latest visit's time, unix seconds."}
+                  click_lead: {type: integer}
+                  visits: {type: integer}
+                  conversions: {type: integer, description: "Live conversions."}
+                  goal_outcomes: {type: integer, description: "Live goal outcomes of the click and its PurLink subjects."}
+            would_delete:
+              type: object
+              description: >-
+                Only on a check: `clicks`, `visits`, `conversions`,
+                `revenue_events_voided`, `goal_outcomes` (`goal_outcomes_live`
+                of them live), `goal_events`, `goal_progress`,
+                `goal_subjects`, `purlink_goal_subjects`,
+                and `rows` per click table. `postbacks_unsent_cancelled` counts
+                pending deliveries that would stop, including retries.
+                `postbacks_may_have_been_sent` counts destinations that would
+                get a retraction record because a postback may have gone out.
+                The counts can overlap when an earlier attempt might have
+                reached the destination. Retraction delivery requires a
+                configured correction URL.
+              additionalProperties: true
+            deleted:
+              type: object
+              description: >-
+                Only on a delete: `clicks_deleted`, `already_gone` (deleted
+                meanwhile), `conversions`, `goal_outcomes`, `goal_events`,
+                `goal_progress`, `goal_subjects`, `purlink_goal_subjects`,
+                and `rows` per click table.
+              additionalProperties: true
+            kept:
+              type: object
+              additionalProperties: {type: string}
+              description: What stays, and why.
+            note: {type: string}
 
     ClickCpcUpdateResponse:
       type: object
