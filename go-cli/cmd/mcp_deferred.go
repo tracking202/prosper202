@@ -134,13 +134,13 @@ var mcpDeferredToolSpecs = []mcpToolSpec{
 		// --real sends an event the platform saves and counts; the page asks before it, a tool call cannot.
 		Omit:  []string{"real"},
 		Words: []string{"test destination", "test fire", "validate destination", "destinations"}},
-	{Name: "destination_strategy", Command: []string{"destination", "strategy"}, Title: "A ChatGPT Ads destination's optimization strategy", Kind: mcpRead, NotHosted: true,
+	{Name: "destination_strategy", Command: []string{"destination", "strategy"}, Title: "Read ChatGPT Ads optimization strategy", Kind: mcpRead, NotHosted: true,
 		Args:  []mcpArg{idArg("id", "Destination id (from destination_list).", true)},
-		Note:  "Which recent sales would go as the goal and why not the others, a target cost with how sure it is, ad groups by theme, last click beside multi-touch. Changes nothing.",
+		Note:  "Read only. Shows sale eligibility, target CPA and confidence, ad group themes and last-click vs multi-touch attribution.",
 		Words: []string{"chatgpt ads optimization", "which sales does openai optimize for", "suggested target cpa", "context hint themes", "is my chatgpt ads data enough", "destinations"}},
-	{Name: "destination_set_strategy", Command: []string{"destination", "set-strategy"}, Title: "Change a ChatGPT Ads destination's optimization strategy", Kind: mcpUpdate, NotHosted: true,
+	{Name: "destination_set_strategy", Command: []string{"destination", "set-strategy"}, Title: "Update ChatGPT Ads optimization strategy", Kind: mcpUpdate, NotHosted: true,
 		Args:  []mcpArg{idArg("id", "Destination id (from destination_list).", true)},
-		Note:  "Settings left out keep what they are. Preview with dry_run true and show the user first.",
+		Note:  "Omitted settings stay unchanged. Show the user a dry_run preview first.",
 		Words: []string{"optimize chatgpt ads for new customers", "only send qualified sales to openai", "wait for refunds before sending", "send profit to chatgpt ads", "destinations"}},
 	// Checks the install answers alone: nothing is stored or sent to a platform.
 	{Name: "destination_check_payload", Command: []string{"destination", "check-payload"}, Title: "Check a conversions API payload", Kind: mcpRead, NotHosted: true,

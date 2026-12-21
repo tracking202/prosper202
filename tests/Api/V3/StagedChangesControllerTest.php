@@ -7,6 +7,7 @@ namespace Tests\Api\V3;
 use Api\V3\Auth;
 use Api\V3\AuthException;
 use Api\V3\InsufficientScopeException;
+use Api\V3\RequestContext;
 use Api\V3\Controllers\StagedChangesController;
 use Api\V3\Exception\ConflictException;
 use Api\V3\Exception\NotFoundException;
@@ -378,6 +379,36 @@ final class StagedChangesControllerTest extends TestCase
         $this->expectException(\Api\V3\Exception\ValidationException::class);
         $this->controller($this->authFor(5))->get('not-a-change-id');
     }
+    public function testBoundApprovalOnlyChangesProposalsOwnedByTheApprovedAccount(): void
+    {
+        $owner = $this->controller($this->authFor(5, '*'));
+        $approver = $this->controller($this->authFor(1, '*', 'admin'));
+        $id = $owner->stage('POST', '/campaigns', ['aff_campaign_name' => 'Proposed'], null)['data']['change_id'];
+        $headers = RequestContext::headers();
+        RequestContext::setHeaders(['X-P202-Task-Target' => str_repeat('a', 64)]);
+        try {
+            $dispatches = 0;
+            $dispatch = static function (string $method, string $path, array $body, int $ownerId) use (&$dispatches): array {
+                $dispatches++;
+                return ['data' => ['owner_id' => $ownerId]];
+            };
+            foreach ([fn() => $approver->apply($id, $dispatch), fn() => $approver->discard($id)] as $action) {
+                try {
+                    $action();
+                    $this->fail('A bound approval must match the proposal owner.');
+                } catch (ConflictException $e) {
+                    $this->assertStringContainsString('Task target changed', $e->getMessage());
+                }
+                $this->assertSame('staged', $owner->get($id)['data']['status']);
+                $this->assertSame(0, $dispatches);
+            }
+            $result = $owner->apply($id, $dispatch);
+            $this->assertSame(5, $result['data']['result']['owner_id']);
+        } finally {
+            RequestContext::setHeaders($headers);
+        }
+    }
+
     public function testApplyPassesTheProposerIdToTheDispatcher(): void
     {
         // The write must land in the account that proposed it, not the

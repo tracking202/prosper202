@@ -174,6 +174,7 @@ info:
     | `version_conflict` | 409 | The body's `version`/`etag` or `If-Match` is from an older read; GET it again |
     | `name_taken` | 409 | Another record of this account already has this name |
     | `already_exists` | 409 | The record this would create already exists |
+    | `task_target_mismatch` | 409 | The authenticated account, installation or proposal owner does not match the approved task |
     | `idempotency_in_flight` | 409 | A request with this Idempotency-Key is still running; retry once it finishes |
     | `idempotency_indeterminate` | 409 | A request with this Idempotency-Key did not finish; check for the record, then use a new key |
     | `sync_pair_busy` | 409 | Sync: another run between the same two installs is running; the job waits and is tried again |
@@ -17945,8 +17946,17 @@ paths:
                     properties:
                       principal:
                         type: object
-                        description: The calling key's own facts.
+                        description: >-
+                          The calling key's own facts. Keep target_id with the approved plan.
+                          Supply it as X-P202-Task-Target on every authenticated write.
+                          A different installation or account returns HTTP 409 before dispatch.
+                          This optional precondition grants no permissions.
+                          Queuing and starting server sync jobs also return 409 when bound.
+                          Use direct CLI sync to verify the destination on each write.
                         properties:
+                          target_id:
+                            type: string
+                            pattern: '^[a-f0-9]{64}$'
                           user_id:
                             type: integer
                           roles:
@@ -25446,6 +25456,7 @@ components:
             - version_conflict
             - already_exists
             - name_taken
+            - task_target_mismatch
             - idempotency_key_reused
             - idempotency_in_flight
             - idempotency_indeterminate
