@@ -116,10 +116,11 @@ final class StrategySettings
         }
         if (array_key_exists('margin_pct', $given) && $given['margin_pct'] !== null) {
             $margin = $given['margin_pct'];
-            if (!is_int($margin) && !is_float($margin) || !is_finite((float) $margin) || (float) $margin < 0.01 || (float) $margin > 100) {
-                throw new DestinationInputException('settings.optimize.margin_pct', 'optimize.margin_pct must be between 0.01 and 100 percent. Leave it out to use the campaign margin, then the account margin.');
+            if (!is_int($margin) && !is_float($margin) || !is_finite((float) $margin) || (float) $margin < 0.01 || (float) $margin > 100
+                || round((float) $margin, 2) !== (float) $margin) {
+                throw new DestinationInputException('settings.optimize.margin_pct', 'optimize.margin_pct must be between 0.01 and 100 percent with at most two decimal places. Leave it out to use the campaign margin, then the account margin.');
             }
-            $out['margin_pct'] = round((float) $margin, 2);
+            $out['margin_pct'] = (float) $margin;
         }
         if (array_key_exists('since', $given)) {
             if (!is_int($given['since']) || $given['since'] <= 0) {

@@ -178,10 +178,24 @@ final class Qualifier
         // A previous free order makes another free order a repeat. Only
         // the first paid order gets to disregard its free predecessors.
         $paidOrder = $type === 'order_created' && Amount::toUnits((string) $conv['click_payout']) > 0;
+        // Preserve the same traffic facts as TrafficSourcePixels::clickTokens
+        // until scope has been checked. A campaign can span several sources.
+        // Use the first visit for the source and the maximum stored oppref
+        // on a click, without issuing one additional query per prior order.
+        $traffic = match ($settings['scope'] ?? 'oppref') {
+            'source' => ', (SELECT pa.ppc_account_id FROM 202_clicks c
+                LEFT JOIN 202_ppc_accounts pa ON pa.user_id = c.user_id AND pa.ppc_account_id = c.ppc_account_id
+                WHERE c.click_id = cl.click_id AND c.user_id = cl.user_id
+                ORDER BY c.click_time ASC LIMIT 1) AS traffic_source',
+            'oppref' => ', (SELECT MAX(g.oppref) FROM 202_google g
+                WHERE g.click_id = cl.click_id AND EXISTS (SELECT 1 FROM 202_clicks c
+                    WHERE c.click_id = cl.click_id AND c.user_id = cl.user_id)) AS oppref',
+            default => '',
+        };
         // Bound each query, never the history. A later merged record or
         // campaign may be the only one in this destination's scope.
         foreach (array_chunk($ids, 500) as $chunk) {
-            $stmt = $read('SELECT DISTINCT cl.campaign_id FROM 202_conversion_logs cl
+            $stmt = $read('SELECT DISTINCT cl.campaign_id' . $traffic . ' FROM 202_conversion_logs cl
                 WHERE cl.user_id = ? AND cl.customer_id IN (' . implode(',', array_fill(0, count($chunk), '?')) . ')
                   AND cl.deleted = 0 AND cl.payable = 1 AND cl.click_payout ' . ($paidOrder ? '>' : '>=') . ' 0
                   AND cl.superseded_by IS NULL AND cl.superseded_reason IS NULL AND cl.reverses_conv_id IS NULL AND cl.conv_id <> ?
@@ -192,6 +206,13 @@ final class Qualifier
             foreach ($this->conn->fetchAll($stmt) as $earlier) {
                 $campaign = (int) $earlier['campaign_id'];
                 if ($campaigns !== [] && !in_array($campaign, $campaigns, true)) {
+                    continue;
+                }
+                if (OpenAiAdsDestination::scopeRefusal(
+                    $settings,
+                    (int) ($earlier['traffic_source'] ?? 0),
+                    trim((string) ($earlier['oppref'] ?? ''))
+                ) !== null) {
                     continue;
                 }
                 if (OpenAiAdsDestination::eventType($settings, $campaign) === $type) {
