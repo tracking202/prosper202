@@ -319,7 +319,7 @@ func searchRequest(summed, bm25f *rankCorpus, query string, limit int, ask searc
 		}
 	}
 	answer := searchAnswer{Query: query, Terms: terms, UnknownTerms: []string{}, Intent: ask.intent, Results: []searchResult{}}
-	if len(terms) == 0 {
+	if len(terms) == 0 || (invalidRecordSelection(query) && len(requestParts(query)) <= 1) {
 		return answer
 	}
 	// Resolve an explicit record ID just as we would in a sequence.

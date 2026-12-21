@@ -656,6 +656,27 @@ func explicitGet(part string) bool {
 
 var recordID = regexp.MustCompile("^[1-9][0-9]*$")
 
+// Check raw ID tokens before searchWords strips punctuation. A signed
+// number or fraction must never supply a positive ID to a later step.
+var malformedID = regexp.MustCompile(`(?:^|[\s#:=])(?:[-+−][0-9]+|0[0-9]*|[0-9]+[./-][0-9]+)(?:$|[\s,;.!?])`)
+
+func invalidRecordSelection(part string) bool {
+	if !malformedID.MatchString(part) {
+		return false
+	}
+	for _, word := range searchWords(part) {
+		if intentAsking[word] || intentFillers[word] {
+			continue
+		}
+		switch word {
+		case "get", "show", "read", "view", "see", "display", "inspect", "update", "delete", "remove", "erase", "apply", "discard":
+			return true
+		}
+		return false
+	}
+	return false
+}
+
 // A trailing numeric ID names a record. A leading number is a quantity.
 func withoutRecordID(subject []string) []string {
 	if n := len(subject); n > 1 && recordID.MatchString(subject[n-1]) {
@@ -1189,7 +1210,7 @@ func expandLookupIDs(parts []string) []string {
 	var out []string
 	for _, part := range parts {
 		items := strings.Split(part, " and ")
-		if len(items) < 2 {
+		if len(items) < 2 || invalidRecordSelection(part) {
 			out = append(out, part)
 			continue
 		}
@@ -1400,6 +1421,10 @@ func addSearchSteps(summed, bm25f *rankCorpus, a *searchAnswer, limit int) {
 		resolvedReference := ask.deletion() && target != "" && pointsBack(clause)
 		hasScopedAction = hasScopedAction || staged || (scoped && (ask.verb == "update" || resolvedReference))
 		scoped = scoped && (len(a.Steps) > 0 || ask.recordAction() || staged || (ask.intent == intentRead && target != ""))
+		if invalidRecordSelection(clause) {
+			target, scoped, hasScopedAction = "", true, true
+			related = false
+		}
 		if related && i > 0 {
 			target, scoped, hasScopedAction = child, true, true
 			previousList, collectionOnly = true, true

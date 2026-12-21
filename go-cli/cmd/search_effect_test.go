@@ -1965,3 +1965,33 @@ func TestSearchRelatedCollections(t *testing.T) {
 		t.Error("a collection cannot supply a single record")
 	}
 }
+
+func TestSearchInvalidRecordNumbers(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	tree := buildCommandTree(rootCmd)
+	for _, q := range []string{
+		"show campaign ID -12 then list its trackers",
+		"show campaign -12 please then show its trackers",
+		"show users -7 and 8 then delete the first one",
+		"show users 7 and -8 then delete the first one",
+		"show user -7 then update it",
+		"show campaign 12.5 then list its trackers",
+		"show campaign ID +12 then list its trackers",
+		"show campaign ID −12 then list its trackers",
+		"show campaign 0 then list its trackers",
+		"update user -7", "delete user -7", "show campaign -12",
+	} {
+		a := runSearch(tree, []string{q}, 5)
+		if a.GoodMatch || len(a.Results) != 0 {
+			t.Errorf("%s: invalid record resolved", q)
+		}
+		for _, s := range a.Steps {
+			if s.GoodMatch || len(s.Results) != 0 {
+				t.Errorf("%s: resolved %s", q, s.Part)
+			}
+		}
+		if len(mcpCLIOnly(tree, q)) != 0 {
+			t.Errorf("%s: MCP returned a command", q)
+		}
+	}
+}

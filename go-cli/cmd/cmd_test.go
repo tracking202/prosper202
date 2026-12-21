@@ -5447,3 +5447,36 @@ func TestShellStopOnErrorAfterACommandRanNamesWhatIsLeft(t *testing.T) {
 		t.Errorf("stopped first: hint %q", hint)
 	}
 }
+
+func TestTestPlanMissingPageLookupSkipsInitialization(t *testing.T) {
+	for _, message := range []string{"Landing page not found", "Landing page has no split test"} {
+		t.Run(message, func(t *testing.T) {
+			tmp := t.TempDir()
+			setTestHome(t, tmp)
+			srv := httptest.NewServer(withCapabilities(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/api/v3/landing-pages/8124/test-plan":
+					w.WriteHeader(404)
+					_, _ = w.Write([]byte(`{"error":true,"message":"` + message + `"}`))
+				case "/api/v3/landing-pages":
+					if !strings.Contains(message, "not found") || r.Method != "GET" || r.URL.Query().Get("filter[landing_page_id_public]") != "8124" || r.Header.Get("X-P202-Skip-Initialization") != "1" {
+						t.Errorf("unexpected lookup for %s or missing skip header", message)
+					}
+					_, _ = w.Write([]byte(`{"data":[{"landing_page_id":17}]}`))
+				default:
+					t.Errorf("unexpected request %s", r.URL.Path)
+				}
+			}))
+			defer srv.Close()
+			writeTestConfigWithProfiles(t, tmp, "source", map[string]map[string]interface{}{"source": {"url": srv.URL, "api_key": "source-key-123456"}})
+			_, _, err := executeCommand("landing-page", "test-plan", "8124", "--json")
+			want := "Setup > Landing Pages"
+			if strings.Contains(message, "not found") {
+				want = "test-plan 17"
+			}
+			if err == nil || !strings.Contains(hintFor(err), want) {
+				t.Errorf("missing %s hint: %v", want, err)
+			}
+		})
+	}
+}
