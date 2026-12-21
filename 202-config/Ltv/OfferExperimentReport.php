@@ -78,14 +78,17 @@ final class OfferExperimentReport
             WHERE r.user_id = ? AND r.transaction_id = BINARY ? AND r.amount >= 0
                 AND r.event_type IN ('purchase','one_time','renewal')", 's', [$tx]);
         $gross = $currency = null;
-        $saleTimes = [];
+        $saleTimes = $unassignedPayments = [];
         $providers = $differentPayout = [];
         foreach ($sales as $sale) {
             if ((int) $sale['customer_id'] !== (int) $d['customer_id']) {
                 return null;
             }
             if ($sale['conv_id'] === null) {
-                continue; // A second channel cannot establish campaign attribution.
+                // A second channel cannot establish campaign attribution,
+                // but may make a debit linked by order ID ambiguous.
+                $unassignedPayments[$sale['currency']] = true;
+                continue;
             }
             if ($sale['deleted'] || $sale['superseded_by'] || $sale['superseded_reason'] || !$sale['payable']) {
                 continue;
@@ -126,7 +129,9 @@ final class OfferExperimentReport
                 cl.click_id, cl.consent_withheld
             FROM 202_revenue_events r LEFT JOIN 202_conversion_logs cl ON cl.user_id = r.user_id AND cl.conv_id = r.conv_id
             WHERE r.user_id = ? AND r.amount <= 0 AND r.occurred_at <= ?
-              AND ((r.amount < 0 AND r.event_type IN ('refund','chargeback') AND r.customer_id = ? AND r.external_ref = BINARY ?)
+              AND ((r.amount < 0 AND r.customer_id = ? AND r.external_ref = BINARY ?
+                    AND (r.event_type IN ('refund','chargeback')
+                      OR (r.event_type = 'adjustment' AND r.source IN ('api','import') AND r.conv_id IS NULL)))
                 OR (r.event_type = 'adjustment' AND cl.reverses_conv_id IN (" . implode(',', $ids) . ')))
             ORDER BY r.event_id', 'iis', [time(), $d['customer_id'], $tx]);
         $net = $observed = $gross;
@@ -134,6 +139,9 @@ final class OfferExperimentReport
         foreach ($adjustments as $row) {
             if ($row['deleted'] || $row['superseded_by'] || $row['superseded_reason'] || $row['consent_withheld']) {
                 continue;
+            }
+            if (!$row['reverses_conv_id'] && isset($unassignedPayments[$currency])) {
+                return null;
             }
             // A native reversal is denominated in the conversion payout.
             // It cannot establish the refund of a different purchase amount.

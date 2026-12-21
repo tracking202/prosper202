@@ -644,9 +644,9 @@ final class OfferExperimentIntegrationTest extends TestCase
         return [['0.10000', null], ['0.09999', 'sharing'], ['0.10001', 'original']];
     }
 
-    public function testPartialRetentionCannotReverseTheReportedLeader(): void
+    private function matureRevenueComparison(): array
     {
-        [$tests, $first, $plan] = $this->setupOffer();
+        [$tests, $first, $plan, $api] = $this->setupOffer();
         $key = ['approval' => $tests->preview(['plan' => $plan])['data']['approval']];
         $tests->publish($key + ['plan' => $plan]);
         $events = new EventsController(self::$db, 1);
@@ -676,6 +676,58 @@ final class OfferExperimentIntegrationTest extends TestCase
         self::assertFalse($report['preliminary']);
         self::assertSame('sharing', $report['descriptive_leader']);
 
+        return [$tests, $first, $key, $api];
+    }
+
+    public static function linkedAdjustments(): array
+    {
+        return [
+            'linked' => ['api', 'sale-101', 1, '50.00000', '50.00000', 'original'],
+            'imported' => ['import', 'sale-101', 1, '50.00000', '50.00000', 'original'],
+            'outside observation' => ['api', 'sale-101', 90 * 86400 + 60, '50.00000', '110.00000', 'sharing'],
+            'different order' => ['api', 'other', 1, '110.00000', '110.00000', 'sharing'],
+            'case differs' => ['api', 'SALE-101', 1, '110.00000', '110.00000', 'sharing'],
+            'before sale' => ['api', 'sale-101', -1, null, null, null],
+            'second payment' => ['api', 'sale-101', 2, null, null, null, true],
+        ];
+    }
+
+    /** @dataProvider linkedAdjustments */
+    public function testLinkedAdjustmentAffectsTheRevenueLeader(
+        string $source,
+        string $ref,
+        int $offset,
+        ?string $net,
+        ?string $observed,
+        ?string $leader,
+        bool $secondPayment = false
+    ): void {
+        [$tests, $id, $key, $api] = $this->matureRevenueComparison();
+        $at = (int) self::$db->query("SELECT MIN(occurred_at) FROM 202_revenue_events WHERE transaction_id='sale-101'")->fetch_row()[0];
+        if ($secondPayment) {
+            $api->recordRevenue(['customer_id' => $id, 'event_type' => 'one_time', 'amount' => '100',
+                'occurred_at' => $at + 1, 'transaction_id' => 'sale-101', 'idempotency_key' => 'other-payment']);
+        }
+        $debit = ['customer_id' => $id, 'event_type' => 'adjustment', 'amount' => '-60', 'occurred_at' => $at + $offset,
+            'transaction_id' => 'credit-1', 'external_ref' => $ref, 'idempotency_key' => 'credit-1'];
+        $api->recordRevenue($debit);
+        $api->recordRevenue($debit);
+        if ($source === 'import') {
+            self::fixture("UPDATE 202_revenue_events SET source='import' WHERE transaction_id='credit-1'");
+        }
+        $report = $tests->report($key)['data'];
+        self::assertSame($leader === null, $report['preliminary']);
+        self::assertSame($leader, $report['descriptive_leader']);
+        if ($leader !== null) {
+            $group = array_column($report['groups'], null, 'variant')['sharing'];
+            self::assertSame($net, $group['net_revenue']['USD']);
+            self::assertSame($observed, $group['observed_net_revenue']['USD']);
+        }
+    }
+
+    public function testPartialRetentionCannotReverseTheReportedLeader(): void
+    {
+        [$tests, , $key] = $this->matureRevenueComparison();
         // Both variants still have mature assignments, but the largest
         // purchase no longer has a decision. The remaining means are 10 vs 30.
         (new \Prosper202\Click\ClickRetention($this->conn))->deleteClicks([101]);
