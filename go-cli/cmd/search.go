@@ -291,7 +291,8 @@ func searchRequest(summed, bm25f *rankCorpus, query string, limit int, ask searc
 	words := []string{query}
 	// "Show landing pages" names the list, even when a different group
 	// has a literal show subcommand. Only normalize exact plural resources.
-	if nouns := collectionSubject(query, ask); nouns != nil {
+	nouns := collectionSubject(query, ask)
+	if nouns != nil {
 		if strings.Join(nouns, " ") == "staged change" {
 			nouns = nouns[1:]
 		}
@@ -361,6 +362,11 @@ func searchRequest(summed, bm25f *rankCorpus, query string, limit int, ask searc
 		})
 		if len(answer.Results) == limit {
 			break
+		}
+	}
+	if path := collectionPath(nouns); path != "" && (len(answer.Results) == 0 || answer.Results[0].Command != path) {
+		if exact := directStep(bm25f, path, terms); exact.GoodMatch {
+			answer.Results = exact.Results
 		}
 	}
 	// Resolve a literal target before returning alternatives. Still use

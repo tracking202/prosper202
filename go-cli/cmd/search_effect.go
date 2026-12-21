@@ -825,6 +825,28 @@ func namedLookup(subject []string) string {
 	return match
 }
 
+// An exact plural resource names the collection, not a command which
+// needs an ID from that collection. Resolve it before applying the limit.
+func collectionPath(nouns []string) string {
+	if len(nouns) == 0 {
+		return ""
+	}
+	name := strings.Join(nouns, " ")
+	if name == "staged change" {
+		name = "change"
+	}
+	for path, noun := range ltvListResources {
+		if name == noun || name == "ltv "+noun {
+			return path
+		}
+	}
+	path := "p202 " + strings.ReplaceAll(name, " ", "-") + " list"
+	if resourceLookup(path) {
+		return path
+	}
+	return ""
+}
+
 // collectionSubject keeps the grammatical number of a named read. A
 // position can narrow a collection ("latest deliveries") without naming
 // a single member ("latest delivery" or "one of the deliveries").
@@ -833,7 +855,7 @@ func collectionSubject(clause string, ask searchAsk) []string {
 		return nil
 	}
 	switch ask.verb {
-	case "show", "view", "read", "display", "inspect", "see", "get":
+	case "list", "show", "view", "read", "display", "inspect", "see", "get":
 	default:
 		return nil
 	}
@@ -896,9 +918,11 @@ func scopedFollowUp(resource, clause string, ask searchAsk) (path string, scoped
 				if references == 0 {
 					references++
 				}
+			case quantityWords[w] || quantityDigits.MatchString(w) || w == "all" || w == "every" || w == "each":
+				return "", true
 			case w == "check" || intentFillers[w] || intentAsking[w] || w == "tracking" || w == "code" || w == "script":
 			default:
-				return "", pointsBack(clause)
+				return "", references > 0 || pointsBack(clause)
 			}
 		}
 		if references == 1 && resource == "p202 landing-page" {
@@ -1142,7 +1166,9 @@ func addSearchSteps(summed, bm25f *rankCorpus, a *searchAnswer, limit int) {
 			// it in the same way as "show customers", including LTV nouns.
 			collection = collectionSubject(clause, searchAsk{intent: intentRead, single: true, verb: "show"})
 		}
-		collectionOnly = len(collection) != 0
+		// Explicit lists already use previousList, which also permits
+		// operations on a collection such as merging customers.
+		collectionOnly = len(collection) != 0 && ask.verb != "list"
 		var part searchAnswer
 		target, scoped := scopedFollowUp(resource, clause, ask)
 		// Once a multi-step request exists, an ambiguous continuation
@@ -1195,18 +1221,8 @@ func addSearchSteps(summed, bm25f *rankCorpus, a *searchAnswer, limit int) {
 			part = directStep(bm25f, target, []string{resource, ask.verb})
 		} else {
 			part = searchRequest(summed, bm25f, clause, limit, ask)
-			// Resolve a literal list request before inferring what "it"
-			// means. A related list can also rank as a confident match.
-			words := searchTokens(p)
-			if collectionOnly {
-				words = append([]string{"list"}, collection...)
-			}
-			if len(words) == 2 && words[0] == "list" {
-				for path, noun := range ltvListResources {
-					if words[1] == noun {
-						part = directStep(bm25f, path, words)
-					}
-				}
+			if path := collectionPath(collection); path != "" {
+				part = directStep(bm25f, path, append([]string{"list"}, collection...))
 			}
 		}
 		step := searchStep{Part: p, Intent: ask.intent, GoodMatch: part.GoodMatch, UnknownTerms: part.UnknownTerms, Results: part.Results}

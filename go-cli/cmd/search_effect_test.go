@@ -1505,3 +1505,61 @@ func TestSearchSequentialStagedDecisions(t *testing.T) {
 		}
 	}
 }
+
+func TestSearchListBeforeTrackerLookup(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	tree := buildCommandTree(rootCmd)
+	for _, limit := range []int{1, 5} {
+		url := runSearch(tree, []string{"show the tracker URL for tracker 42"}, limit)
+		if len(url.Results) == 0 || url.Results[0].Command != "p202 tracker get-url" {
+			t.Errorf("missing URL lookup at limit %d", limit)
+		}
+		for q, want := range map[string]string{
+			"list trackers":      "p202 tracker list",
+			"show trackers":      "p202 tracker list",
+			"list landing pages": "p202 landing-page list",
+			"list users":         "p202 user list",
+			"list campaigns":     "p202 campaign list",
+		} {
+			a := runSearch(tree, []string{q}, limit)
+			if !a.GoodMatch || len(a.Results) == 0 || a.Results[0].Command != want {
+				t.Errorf("%s at limit %d: expected %s", q, limit, want)
+			}
+		}
+		for q, paths := range map[string][]string{
+			"list trackers then show the first one":                {"p202 tracker list", "p202 tracker get"},
+			"list users and trackers":                              {"p202 user list", "p202 tracker list"},
+			"list campaigns and trackers then show the second one": {"p202 campaign list", "p202 tracker list", "p202 tracker get"},
+		} {
+			a := runSearch(tree, []string{q}, limit)
+			if len(a.Steps) != len(paths) {
+				t.Errorf("%s: missing steps", q)
+				continue
+			}
+			for i, path := range paths {
+				step := a.Steps[i]
+				if !step.GoodMatch || len(step.Results) == 0 || step.Results[0].Command != path {
+					t.Errorf("%s at limit %d: expected %s for step %d", q, limit, path, i+1)
+				}
+			}
+		}
+	}
+}
+
+func TestSearchCheckingPageSelections(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	tree := buildCommandTree(rootCmd)
+	for _, ref := range []string{"the first two", "the first 2", "the last three", "the top 5", "both", "all", "the first two of them", "the first and third"} {
+		q := "list landing pages then check " + ref
+		a := runSearch(tree, []string{q}, 1)
+		if len(a.Steps) != 2 || a.Steps[1].GoodMatch || len(a.Steps[1].Results) != 0 {
+			t.Errorf("%s: unresolved selection got a command", q)
+		}
+	}
+	q := "check account health"
+	single := runSearch(tree, []string{q}, 1)
+	combined := runSearch(tree, []string{"list landing pages then " + q}, 1)
+	if len(single.Results) == 0 || len(combined.Steps) != 2 || len(combined.Steps[1].Results) == 0 || combined.Steps[1].Results[0].Command != single.Results[0].Command {
+		t.Error("independent account check was lost")
+	}
+}
