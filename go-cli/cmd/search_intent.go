@@ -405,6 +405,15 @@ func isDigits(s string) bool {
 // parseReport reads the query's report structure, or nil when it has none.
 func parseReport(words []string, v reportVocab, now time.Time) *reportParse {
 	toks, written := searchTokensAsWritten(strings.Join(words, " "))
+	periods := map[string]bool{}
+	for _, pf := range v.periods {
+		periods[pf.value] = true
+	}
+	for _, w := range timeWindowsOf(toks, written, periods) {
+		if w.period == "" {
+			return nil // no line can carry the window (runSearch says so)
+		}
+	}
 	p := &reportParse{tokens: toks, used: make([]bool, len(toks))}
 	n := len(toks)
 	asWritten := func(i, j int) string { return strings.Join(written[i:j], " ") }
@@ -478,7 +487,7 @@ func parseReport(words []string, v reportVocab, now time.Time) *reportParse {
 				j++
 			}
 			if j < n && reportTimeUnits[toks[j]] {
-				mark(i, j-i+1)
+				return nil // a window the period values did not read
 			}
 		}
 	}
@@ -909,4 +918,145 @@ func intentFirst(fused []fusedCommand, ch *reportChoice, docs map[string]*rankDo
 	}
 	out[0].try, out[0].coverage = ch.try, 1
 	return out
+}
+
+// timeWindow is a window a query names with a last or this word, an optional
+// count and a unit ("last week", "past 3 days"): its token span, its words as
+// written, and the --period value that names the same span, "" when none
+// does.
+type timeWindow struct {
+	at, end int
+	text    string
+	period  string
+}
+
+// timeWindowsOf finds the windows in toks. A window maps to a period value
+// only when the value names its count and unit exactly: last7 is seven days,
+// never seven hours or weeks, and the values have no week or quarter
+// (CLAUDE.md #4).
+func timeWindowsOf(toks, written []string, periods map[string]bool) []timeWindow {
+	var out []timeWindow
+	for i := 0; i < len(toks); i++ {
+		last, this := reportLastWords[toks[i]], reportThisWords[toks[i]]
+		if !last && !this {
+			continue
+		}
+		j, count := i+1, ""
+		if j < len(toks) && isDigits(toks[j]) {
+			count = toks[j]
+			j++
+		}
+		if j >= len(toks) || !reportTimeUnits[toks[j]] {
+			continue
+		}
+		var value string
+		switch {
+		case last && count != "" && toks[j] == stemWord("day"):
+			value = "last" + count
+		case count == "" && last:
+			value = "last" + toks[j]
+		case count == "" && this:
+			value = "this" + toks[j]
+		}
+		if !periods[value] {
+			value = ""
+		}
+		out = append(out, timeWindow{at: i, end: j + 1, text: strings.Join(written[i:j+1], " "), period: value})
+		i = j
+	}
+	return out
+}
+
+// periodValuesOf are the --period values the report commands take.
+func periodValuesOf(rcs []*reportCommand) map[string]bool {
+	out := map[string]bool{}
+	for _, rc := range rcs {
+		if f := rc.flags["period"]; f != nil {
+			for _, p := range f.AllowedValues {
+				out[p] = true
+			}
+		}
+	}
+	return out
+}
+
+// queryWindows reads the query's windows against the tree's period values,
+// and the terms a command line may set a flag from: a word spent in a window
+// ("month" in "this month") is not a bucket or another flag's value.
+func queryWindows(tree commandTree, words []string, terms []string) (unread string, periods, lineTerms []string) {
+	toks, written := searchTokensAsWritten(strings.Join(words, " "))
+	windows := timeWindowsOf(toks, written, periodValuesOf(reportCommandsOf(tree)))
+	inWindow, all := map[string]int{}, map[string]int{}
+	for _, t := range toks {
+		all[t]++
+	}
+	for _, w := range windows {
+		if w.period == "" && unread == "" {
+			unread = w.text
+		}
+		if w.period != "" && !containsString(periods, w.period) {
+			periods = append(periods, w.period)
+		}
+		for _, t := range toks[w.at:w.end] {
+			inWindow[t]++
+		}
+	}
+	for _, t := range terms {
+		if inWindow[t] == 0 || all[t] > inWindow[t] {
+			lineTerms = append(lineTerms, t)
+		}
+	}
+	return unread, periods, lineTerms
+}
+
+// withPeriod sets the query's one window on each command line that does not
+// carry it and whose command takes it: a line without it reports the
+// command's default span instead.
+func withPeriod(tree commandTree, results []searchResult, periods []string) {
+	if len(periods) != 1 {
+		return // none, or a comparison of two
+	}
+	takes := map[string]string{}
+	for _, rc := range reportCommandsOf(tree) {
+		if v := flagValueFor(rc.flags["period"], periods[0]); v != "" {
+			takes[rc.info.Path] = v
+		}
+	}
+	for i := range results {
+		r := &results[i]
+		v, ok := takes[r.Command]
+		if !ok || strings.Contains(r.Try+" ", " --period ") {
+			continue
+		}
+		if r.Try == "" {
+			r.Try = r.Command
+		}
+		r.Try += " --period " + v
+	}
+}
+
+func sortedSetKeys(m map[string]bool) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// takesAWindow reports whether the command at path takes --period or
+// --time-from: one whose line could carry a window, so a line without the
+// query's reports another span.
+func takesAWindow(tree commandTree, path string) bool {
+	for i := range tree.Commands {
+		if tree.Commands[i].Path != path {
+			continue
+		}
+		for _, f := range tree.Commands[i].Flags {
+			if f.Name == "period" || f.Name == "time-from" {
+				return true
+			}
+		}
+	}
+	return false
 }

@@ -260,6 +260,9 @@ type searchAnswer struct {
 	// that separates them most; named, that the query is its page or phrase.
 	lead  float64
 	named bool
+	// unreadWindow is a window the query names that no --period value
+	// does ("last week", "last 7 hours"), as written.
+	unreadWindow string
 }
 
 func runSearch(tree commandTree, words []string, limit int) searchAnswer {
@@ -271,7 +274,8 @@ func runSearch(tree commandTree, words []string, limit int) searchAnswer {
 	summed, bm25f := buildSummedCorpus(tree), buildBM25FCorpus(tree)
 	terms, answer.UnknownTerms = foldTerms(bm25f, terms)
 	answer.Terms = terms
-	bySummed, byBM25F := rankSummed(summed, terms, grouping), rankBM25F(bm25f, terms, grouping)
+	unread, periods, lineTerms := queryWindows(tree, words, terms)
+	bySummed, byBM25F := rankSummed(summed, terms, lineTerms, grouping), rankBM25F(bm25f, terms, lineTerms, grouping)
 	fused := fuseRankings(bySummed, byBM25F, terms)
 	docs := map[string]*rankDoc{}
 	for i := range bm25f.docs {
@@ -306,9 +310,18 @@ func runSearch(tree commandTree, words []string, limit int) searchAnswer {
 			break
 		}
 	}
+	withPeriod(tree, answer.Results, periods)
 	answer.GoodMatch = len(answer.Results) > 0 && answer.Results[0].Coverage >= confidentCoverage
 	if !answer.GoodMatch {
 		answer.Hint = weakMatchHint
+	}
+	if unread != "" && len(answer.Results) > 0 && takesAWindow(tree, answer.Results[0].Command) {
+		// A line without the window would report another span's totals.
+		answer.GoodMatch, answer.unreadWindow = false, unread
+		answer.Hint = fmt.Sprintf("No --period value covers %q, so no command line here carries it. "+
+			"The report commands take --period %s, or --time-from and --time-to (YYYY-MM-DD): "+
+			"add the window as one of those, or ask again with one.",
+			unread, strings.Join(sortedSetKeys(periodValuesOf(reportCommandsOf(tree))), ", "))
 	}
 	if len(answer.Results) > 0 {
 		first := answer.Results[0].Command
@@ -352,6 +365,8 @@ func quietRefusal(a searchAnswer) string {
 	switch {
 	case len(a.Results) == 0:
 		return "nothing matched"
+	case a.unreadWindow != "":
+		return fmt.Sprintf("no --period value covers %q", a.unreadWindow)
 	case !a.GoodMatch:
 		return fmt.Sprintf("the first result matches %.0f%% of its words", a.Results[0].Coverage*100)
 	case len(a.UnknownTerms) > 0:

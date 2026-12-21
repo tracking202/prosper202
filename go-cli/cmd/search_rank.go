@@ -807,7 +807,7 @@ func termSetOf(terms []string) map[string]bool {
 
 // rankSummed merges each command's document with its best task document,
 // adds a grouping cue's share, and multiplies by the query words matched.
-func rankSummed(c *rankCorpus, terms []string, grouping bool) []rankedCommand {
+func rankSummed(c *rankCorpus, terms, lineTerms []string, grouping bool) []rankedCommand {
 	hits := c.summedSearch(terms, true)
 	var group map[int]*rankHit
 	if grouping {
@@ -871,7 +871,7 @@ func rankSummed(c *rankCorpus, terms []string, grouping bool) []rankedCommand {
 		}
 		r := rankedCommand{key: key, score: raw * float64(len(matched)), terms: matched, cmd: e.first.cmd, notInCLI: e.first.notInCLI}
 		if e.doc != nil {
-			r.try = tryLine(key, e.run, e.doc.values, e.doc.slots, terms, termSet)
+			r.try = tryLine(key, e.run, e.doc.values, e.doc.slots, lineTerms, termSet)
 		} else {
 			r.try = e.run
 		}
@@ -883,7 +883,7 @@ func rankSummed(c *rankCorpus, terms []string, grouping bool) []rankedCommand {
 
 // rankBM25F adds a grouping cue's share and a whole-label bonus, and
 // multiplies by the query words matched.
-func rankBM25F(c *rankCorpus, terms []string, grouping bool) []rankedCommand {
+func rankBM25F(c *rankCorpus, terms, lineTerms []string, grouping bool) []rankedCommand {
 	hits := c.bm25fSearch(terms)
 	var group map[int]*rankHit
 	if grouping {
@@ -920,7 +920,7 @@ func rankBM25F(c *rankCorpus, terms []string, grouping bool) []rankedCommand {
 		raw += wholeWeight * whole * (bm25K + 1)
 		r := rankedCommand{key: d.key, score: raw * float64(len(h.terms)), terms: h.terms, cmd: d.cmd, notInCLI: d.notInCLI, doc: d}
 		if d.kind == docCommand {
-			r.try = tryLine(d.key, run, d.values, d.slots, terms, termSet)
+			r.try = tryLine(d.key, run, d.values, d.slots, lineTerms, termSet)
 		}
 		out = append(out, r)
 	}

@@ -112,6 +112,11 @@ report commands' flags and values, and when every word of the request is one of
 these the report command that groups that way comes first with them set
 (`p202 search profit by country this month` offers
 `p202 report breakdown --breakdown country --sort profit --period thismonth`). A
+window a `--period` value names is set on every line whose command takes it, and
+its words are never another flag's value ("this month" is not `--interval month`).
+A window no value names ("last week", "last 7 hours") is never offered as another
+span: `good_match` is false, the hint lists the values and `--time-from`/`--time-to`,
+and `--quiet` refuses. A
 page or phrase counts in full only when the query names all of it. Each result says
 why it matched and, when a flag value or a task matched, gives the command line to
 try (`p202 search spy` offers `p202 click list --follow`); `--json` returns

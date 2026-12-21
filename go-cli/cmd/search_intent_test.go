@@ -110,6 +110,81 @@ func TestSearchQuietPrintsARecognisedReport(t *testing.T) {
 	}
 }
 
+// A window no --period value names is never offered as another span (last7
+// for seven hours or thirty weeks) or dropped from a confident line: the
+// answer is not a good match and says how to give the window (CLAUDE.md #4).
+func TestSearchRefusesAWindowNoPeriodNames(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	pinSearchClock(t, time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC))
+	for query, window := range map[string]string{
+		"daily clicks last week":              "last week",
+		"profit by country last quarter":      "last quarter",
+		"profit by country last 3 days":       "last 3 days",
+		"clicks per hour last 2 hours":        "last 2 hours",
+		"profit by country last 7 hours":      "last 7 hours",
+		"daily clicks last 30 weeks":          "last 30 weeks",
+		"clicks by device this week":          "this week",
+		"top 5 campaigns by roi past 2 weeks": "past 2 weeks",
+	} {
+		if ch := reportIntentOf(query); ch != nil {
+			t.Errorf("%q read as a report: %s", query, ch.try)
+		}
+		a := searchJSON(t, strings.Fields(query)...)
+		if a.GoodMatch || !strings.Contains(a.Hint, "No --period value covers \""+window+"\"") {
+			t.Errorf("%q: good_match %v, hint %q", query, a.GoodMatch, a.Hint)
+		}
+		for _, r := range a.Results {
+			if strings.Contains(r.Try, "--period") {
+				t.Errorf("%q: offered %q", query, r.Try)
+			}
+		}
+		_, _, err := executeCommand(append([]string{"search", "--quiet"}, strings.Fields(query)...)...)
+		if err == nil || !strings.Contains(err.Error(), "no --period value covers \""+window+"\"") {
+			t.Errorf("--quiet %q: %v", query, err)
+		}
+	}
+}
+
+// A window in a request no report answers is not a reason to refuse it.
+func TestSearchWindowOutsideAReportIsNotRefused(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	a := searchJSON(t, strings.Fields("import a conversions csv from last week")...)
+	if !a.GoodMatch || len(a.Results) == 0 || takesAWindow(buildCommandTree(rootCmd), a.Results[0].Command) {
+		t.Errorf("good_match %v, first %+v, hint %q", a.GoodMatch, a.Results, a.Hint)
+	}
+	if why := quietRefusal(a); strings.Contains(why, "--period") {
+		t.Errorf("--quiet refuses: %s", why)
+	}
+}
+
+// A window a --period value names is set on each line whose command takes
+// it, and its words are never another flag's value (this month is not
+// --interval month); a bucket the query asks for still is.
+func TestSearchLinesCarryTheWindowNotABucketFromIt(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	pinSearchClock(t, time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC))
+	for query, want := range map[string]string{
+		"clicks over time this month": "p202 report timeseries --period thismonth",
+		"daily clicks last 7 days":    "p202 report timeseries --interval day --period last7",
+		"clicks by month last month":  "p202 report timeseries --interval month --period lastmonth",
+	} {
+		a := searchJSON(t, strings.Fields(query)...)
+		if !a.GoodMatch || len(a.Results) == 0 || a.Results[0].Try != want {
+			t.Errorf("%q: good_match %v, first %+v, want %q", query, a.GoodMatch, a.Results, want)
+		}
+	}
+	for window, want := range map[string]string{
+		"last 7 days": "last7", "past 30 day": "last30", "this month": "thismonth", "previous year": "lastyear",
+		"last 7 hours": "", "last 30 weeks": "", "last week": "", "this quarter": "", "last day": "", "this 7 days": "",
+	} {
+		toks, written := searchTokensAsWritten(window)
+		ws := timeWindowsOf(toks, written, map[string]bool{"last7": true, "last30": true, "thismonth": true, "lastyear": true})
+		if len(ws) != 1 || ws[0].period != want || ws[0].text != window {
+			t.Errorf("%q: %+v, want period %q", window, ws, want)
+		}
+	}
+}
+
 // Each command line the step offers parses, passes flag validation and sends
 // its values to the server: the flags and values are the commands' own.
 func TestSearchReportLinesRunAgainstAServer(t *testing.T) {
