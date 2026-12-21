@@ -174,6 +174,24 @@ final class AgentGuardServedIntegrationTest extends TestCase
         return (int) self::$db->query('SELECT COUNT(*) FROM 202_ppc_networks WHERE user_id = ' . self::USER . ' AND ppc_network_deleted = 0')->fetch_row()[0];
     }
 
+    public function testGeoBidRouteRequiresAPersonOnlyForACoveredApply(): void
+    {
+        $this->save('enforce');
+        // No destination is configured for this ID. The covered apply must
+        // stop at the guard; a preview and a plain key can reach the lookup.
+        $path = '/destinations/999999/google-ads/geo-bids';
+        $request = ['campaign_id' => '123', 'plan' => str_repeat('a', 16), 'all_traffic_sources' => true];
+        [$status, $body, $raw] = self::request('POST', $path, self::$keys['ai'], $request);
+        self::assertSame([403, 'guard_ask', 'google_ads_geo_bids'], [
+            $status, $body['code'] ?? null, $body['details']['tool'] ?? null,
+        ], $raw . $this->serverLog());
+
+        [$status, , $raw] = self::request('POST', $path . '?dry_run=1', self::$keys['ai'], $request);
+        self::assertSame(404, $status, $raw . $this->serverLog());
+        [$status, , $raw] = self::request('POST', $path, self::$keys['plain'], $request);
+        self::assertSame(404, $status, $raw . $this->serverLog());
+    }
+
     public function testAnAiConnectionsWritesMeetTheLimitsAndAPlainKeysDoNot(): void
     {
         self::requireScratch();

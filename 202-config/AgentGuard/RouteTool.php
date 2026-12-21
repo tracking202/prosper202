@@ -17,6 +17,12 @@ use Prosper202\AdPlatforms\OpenAiAds\OpenAiAdsCampaigns;
  */
 final class RouteTool
 {
+    /** This batch has no approval flow for a covered key. */
+    public const GOOGLE_ADS_GEO_BIDS = 'google_ads_geo_bids';
+    /** Why a covered key's apply waits for a person: the route cannot stage it for approval. */
+    public const GOOGLE_ADS_GEO_BIDS_REASON = ['code' => 'geo_bids_require_approval',
+        'text' => 'A person must apply the Google Ads location changes from the Geo Confidence report.'];
+    private const GOOGLE_ADS_GEO_BIDS_ROUTE = '#^/destinations/[^/]+/google-ads/geo-bids$#D';
     private const AD_OBJECT = '#^/ad-connections/([1-9][0-9]*)/(campaigns|ad-groups|ads)/([^/]+)/(pause|activate|template|event-settings)$#D';
     private const AD_GROUP_TARGET = '#^/ad-connections/([1-9][0-9]*)/ad-groups/([^/]+)/target$#D';
     private const AD_GROUP_CREATE = '#^/ad-connections/([1-9][0-9]*)/campaigns/([^/]+)/ad-groups$#D';
@@ -89,6 +95,9 @@ final class RouteTool
             };
 
             return ['tool' => $tool, 'args' => ['connection_id' => (int) $m[1], 'level' => $m[2], 'object_id' => rawurldecode($m[3])]];
+        }
+        if ($method === 'POST' && preg_match(self::GOOGLE_ADS_GEO_BIDS_ROUTE, $path) === 1) {
+            return ['tool' => self::GOOGLE_ADS_GEO_BIDS, 'args' => ['method' => $method, 'path' => $path]];
         }
         $candidates = $method === 'DELETE' || self::removes($method, $path, $body)
             ? [$area . '.delete', Policy::DELETE_TOOL]
