@@ -6038,6 +6038,7 @@ class UPGRADE
             $moved_ok = $pixel_type_ok && $secrets_ok && $grants_ok && $explicit_zero_ok
                 && $reversal_cap_ok && $reversal_requested_ok && $ingestion_time_ok && $hide_login_ok && $paid_confirmation_ok && $receipt_index_ok && $switch_ok;
             $step_ok = _upgrade_measurement_tables([
+                \Prosper202\Database\Tables\ConversionTables::googleAdsGeoReceipts(),
                 \Prosper202\Database\Tables\ConversionTables::providerReceiptClaims(),
                 \Prosper202\Database\Tables\ConversionTables::providerPaymentAliases(),
                 \Prosper202\Database\Tables\ConversionTables::heldPaymentNotifications(),

@@ -1626,6 +1626,8 @@ func TestSearchCoordinatedSelections(t *testing.T) {
 		"list customers then delete the first customer and the last two customers",
 		"show campaign 42 and campaign 43 then delete it",
 		"show campaign 42 and 43 then delete it",
+		"show users 3 and 4 then delete them",
+		"show users 3, 4 and 5 then delete it",
 		"list users then show user 42 and user 43 then delete it",
 		"show landing page 42 and landing page 43 then delete it",
 	} {
@@ -1643,6 +1645,34 @@ func TestSearchCoordinatedSelections(t *testing.T) {
 		for _, r := range mcpCLIOnly(tree, q) {
 			if r.Effect == effectDestructive {
 				t.Errorf("%s: MCP suggested %s", q, r.Command)
+			}
+		}
+	}
+}
+
+func TestSearchCoordinatedIDs(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	tree := buildCommandTree(rootCmd)
+	for prefix, want := range map[string]string{
+		"show campaign 5 and 6":                    "p202 campaign get",
+		"show campaign 5 and campaign 6":           "p202 campaign get",
+		"show users 5 and 6":                       "p202 user get",
+		"show user 5 and 6":                        "p202 user get",
+		"get landing page 5, 6":                    "p202 landing-page get",
+		"show change 5 and change 6":               "p202 change show",
+		"show staged change 5 and staged change 6": "p202 change show",
+	} {
+		for _, limit := range []int{1, 5} {
+			a := runSearch(tree, []string{prefix + " then list campaigns"}, limit)
+			if len(a.Steps) != 3 {
+				t.Errorf("%s: expected separate reads, got %d steps", prefix, len(a.Steps))
+				continue
+			}
+			for i, command := range []string{want, want, "p202 campaign list"} {
+				s := a.Steps[i]
+				if !s.GoodMatch || len(s.Results) == 0 || s.Results[0].Command != command {
+					t.Errorf("%s: step %d expected %s, got %+v", prefix, i, command, s.Results)
+				}
 			}
 		}
 	}

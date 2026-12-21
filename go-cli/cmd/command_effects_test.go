@@ -177,3 +177,22 @@ func TestDestructiveActsCanBeNamed(t *testing.T) {
 		}
 	}
 }
+
+func TestGeoBidCommandEffects(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	want := map[string]commandEffect{
+		"p202 destination campaigns": effectRead,
+		"p202 destination geo-bids":  effectWrite,
+	}
+	for _, c := range buildCommandTree(rootCmd).Commands {
+		if expected, ok := want[c.Path]; ok {
+			if c.Effect != expected {
+				t.Errorf("%s: got %s, want %s", c.Path, c.Effect, expected)
+			}
+			delete(want, c.Path)
+		}
+	}
+	if len(want) != 0 {
+		t.Errorf("missing commands: %v", want)
+	}
+}

@@ -202,12 +202,14 @@ final class GoogleAdsPicker
     }
 
     /**
-     * The destination opened for a read of Google, or null when there is none.
+     * The destination opened for a call to Google, or null when there is
+     * none: a connected Google Ads destination of the account's
+     * (GoogleAdsGeoBids' calls are made with it too).
      *
      * @return array{settings: array<string, mixed>, credentials: array<string, mixed>}|null
      * @throws DestinationInputException
      */
-    private function connected(int $userId, int $destinationId): ?array
+    public function connected(int $userId, int $destinationId, bool $switchedOn = false): ?array
     {
         try {
             $destination = $this->store->forSending($userId, $destinationId);
@@ -221,10 +223,13 @@ final class GoogleAdsPicker
             return null;
         }
         if ($destination['type'] !== GoogleAdsDestination::TYPE) {
-            throw new DestinationInputException('type', 'Only a Google Ads destination has accounts to pick from; this one is ' . $destination['type'] . '.');
+            throw new DestinationInputException('type', 'Only a Google Ads destination reaches Google Ads accounts; this one is ' . $destination['type'] . '.');
         }
         if (!(new GoogleAdsDestination())->authorised($destination['credentials'])) {
             throw new DestinationInputException('status', 'Google Ads is not connected yet: connect it first (Connect Google Ads on Setup › Destinations, or `p202 destination connect ' . $destinationId . '`).');
+        }
+        if ($switchedOn && $destination['enabled'] !== true) {
+            throw new DestinationInputException('enabled', 'This destination is switched off, so nothing is changed through it: switch it on first (Setup › Destinations, or `p202 destination update ' . $destinationId . ' --enable`).');
         }
 
         return ['settings' => $destination['settings'], 'credentials' => $destination['credentials']];

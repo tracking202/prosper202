@@ -1097,12 +1097,58 @@ func continueDeletion(corpus *rankCorpus, previous, part string) string {
 	return prior.verb
 }
 
+// Expand a coordinated read such as "show users 5 and 6" only
+// when the noun names a known lookup. Delete and other bulk operations
+// must retain the complete set of IDs for their own quantity checks.
+func expandLookupIDs(parts []string) []string {
+	var out []string
+	for _, part := range parts {
+		items := strings.Split(part, " and ")
+		if len(items) < 2 || !recordID.MatchString(items[1]) {
+			out = append(out, part)
+			continue
+		}
+		words := subjectWords(items[0])
+		if len(words) < 3 || !recordID.MatchString(words[len(words)-1]) {
+			out = append(out, part)
+			continue
+		}
+		switch words[0] {
+		case "show", "get", "view", "read", "display", "inspect", "see":
+		default:
+			out = append(out, part)
+			continue
+		}
+		nouns, ok := lookupWords(items[0])
+		if !ok || len(nouns) < 2 {
+			out = append(out, part)
+			continue
+		}
+		nouns = nouns[1:]
+		nouns[len(nouns)-1] = stemWord(nouns[len(nouns)-1])
+		if namedLookup(nouns) == "" || slices.ContainsFunc(items[1:], func(id string) bool { return !recordID.MatchString(id) }) {
+			out = append(out, part)
+			continue
+		}
+		name := strings.Join(nouns, " ") + " "
+		out = append(out, words[0]+" "+name+words[len(words)-1])
+		for _, id := range items[1:] {
+			out = append(out, name+id)
+		}
+	}
+	return out
+}
+
 // A coordinated lookup can share its verb ("show the first campaign
 // and the second user"). Only inherit for a named record which resolves
 // on its own. requestParts keeps multiple positions on one subject together.
 func continueLookup(previous, part string) string {
 	if intent, verb := requestIntent(part, ""); intent != "" || verb != "" {
-		return ""
+		// "change 6" can name a record under a shared read verb.
+		words, id := lookupWords(part)
+		if !id || namedLookup(words) != "p202 change show" {
+			return ""
+		}
 	}
 	ask := askOf(previous, "")
 	if explicitGet(previous) {
@@ -1115,7 +1161,7 @@ func continueLookup(previous, part string) string {
 		return ""
 	}
 	next := askOf(part, intentRead)
-	next.verb = ask.verb
+	next.intent, next.verb = intentRead, ask.verb
 	if path, scoped := scopedFollowUp("", part, next); scoped && path != "" {
 		return ask.verb
 	}
@@ -1126,7 +1172,7 @@ func continueLookup(previous, part string) string {
 // one command is a confident answer for all of it, or when two of its parts
 // each begin with a verb ("create a campaign, then make a tracker").
 func addSearchSteps(summed, bm25f *rankCorpus, a *searchAnswer, limit int) {
-	parts := requestParts(a.Query)
+	parts := expandLookupIDs(requestParts(a.Query))
 	if len(parts) < 2 || len(parts) > maxSteps {
 		return
 	}
@@ -1159,7 +1205,7 @@ func addSearchSteps(summed, bm25f *rankCorpus, a *searchAnswer, limit int) {
 	hasScopedAction := false
 	for i, p := range parts {
 		ask := askOf(clauses[i], intent)
-		if len(a.Steps) == 0 && initialGet {
+		if (i == 0 && initialGet) || (i > 0 && explicitGet(clauses[i])) {
 			ask.intent, ask.verb = intentRead, "get"
 		}
 		clause := clauses[i]
