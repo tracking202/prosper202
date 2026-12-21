@@ -3257,6 +3257,51 @@ CHILD;
         self::assertSame(50.0, $offer['why']['estimated_profit']);
     }
 
+    public function testAutomaticOfferSelectionMatchesEnrollmentBetweenRebuilds(): void
+    {
+        [$api, $cid, $draft] = $this->offerPoolFixture();
+        $draft['pools'][0]['mode'] = 'automatic';
+        $api->saveOfferPools(['revision' => 0, 'policy' => $draft]);
+        $pools = new \Prosper202\Ltv\MysqlOfferPoolRepository(self::$conn);
+        $policy = $pools->current(1)['policy'];
+        $maintenance = new \Prosper202\Ltv\MysqlRecommendationRepository(self::$conn);
+        $at = time() - 120;
+        $buy = self::offerTransitionWriter();
+        $buy($cid, 7, $at - 100);
+        $buy(777, 7, $at - 90);
+        foreach ([778, 779, 780] as $buyer) {
+            $buy($buyer, 8, $at - 60);
+        }
+        $maintenance->rebuildTransitions(1, $at - 30);
+        $next = static fn () => $api->customerNextOffer($cid, ['pool' => 'studio'])['data']['campaign_id'];
+        self::assertSame(8, $next());
+        $buy(777, 10, $at - 1);
+        foreach (['stale', 'rebuilt'] as $phase) {
+            $enrolled = $pools->decisions(1, $cid, $policy, $at, 'studio', beforeAssignment: true)['studio']['offer'];
+            self::assertSame(10, $enrolled['campaign_id']);
+            self::assertSame(1, $enrolled['why']['follow_on']);
+            self::assertSame(10, $next(), $phase);
+            $view = $api->previewOfferPools(['customer_id' => $cid, 'pool' => 'studio']);
+            self::assertSame(10, $view['data']['decisions'][0]['offer']['campaign_id'], $phase);
+            if ($phase === 'stale') {
+                $maintenance->rebuildTransitions(1, $at + 30);
+            }
+        }
+    }
+
+    private static function offerTransitionWriter(): \Closure
+    {
+        return static function (int $buyer, int $campaign, int $when): void {
+            static $click = 7000;
+            ++$click;
+            self::$db->query("INSERT INTO 202_conversion_logs SET user_id=1, campaign_id=$campaign,
+                click_id=$click, payable=1, click_payout=10, conv_time=$when");
+            $conv = self::$db->insert_id;
+            self::$db->query("INSERT INTO 202_revenue_events SET user_id=1, customer_id=$buyer,
+                event_type='purchase', amount=10, currency='USD', source='conversion', conv_id=$conv, occurred_at=$when");
+        };
+    }
+
     public function testOfferPoolDelayedAssignmentUsesHistoricalTransitions(): void
     {
         [$api, $cid, $draft] = $this->offerPoolFixture();
@@ -3266,15 +3311,7 @@ CHILD;
         $policy = $pools->current(1)['policy'];
         $maintenance = new \Prosper202\Ltv\MysqlRecommendationRepository(self::$conn);
         $at = time() - 120;
-        $buy = static function (int $buyer, int $campaign, int $when): void {
-            static $click = 7000;
-            ++$click;
-            self::$db->query("INSERT INTO 202_conversion_logs SET user_id=1, campaign_id=$campaign,
-                click_id=$click, payable=1, click_payout=10, conv_time=$when");
-            $conv = self::$db->insert_id;
-            self::$db->query("INSERT INTO 202_revenue_events SET user_id=1, customer_id=$buyer,
-                event_type='purchase', amount=10, currency='USD', source='conversion', conv_id=$conv, occurred_at=$when");
-        };
+        $buy = self::offerTransitionWriter();
         $rank = static fn (bool $assigned): array => $pools->decisions(
             1, $cid, $policy, $at, 'studio', beforeAssignment: $assigned
         )['studio']['offer'];
@@ -3290,7 +3327,8 @@ CHILD;
         $buy(779, 8, $at + 40);
         $buy(780, 7, $at + 40);
         $maintenance->rebuildTransitions(1, $at + 90);
-        self::assertSame(3, $rank(false)['why']['follow_on']);
+        self::assertSame(2, $rank(false)['why']['follow_on'], 'ordinary selection includes its own second but no future sales');
+        self::assertSame(3, (int) $this->scalar('SELECT transition_count FROM 202_offer_transitions WHERE from_campaign_id=7 AND to_campaign_id=8'));
         self::assertSame($before, $rank(true), 'later purchases may change neither support nor its denominator');
     }
 

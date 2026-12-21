@@ -779,6 +779,10 @@ final class OfferExperimentIntegrationTest extends TestCase
             [$trigger, $deadline - 1, $changed, true],
             [$trigger, $deadline - 1, $changed + 1, true],
             [$trigger, $deadline + 1, $changed + 1, false],
+            ['revised_view', $shown, $changed - 1, false],
+            ['revised_view', $shown, $changed, true],
+            ['revised_view', $shown - 1, $changed + 1, true],
+            ['revised_view', $deadline + 1, $changed + 1, false],
             ['unrelated', $deadline - 1, $changed, false],
         ] as [$name, $occurred, $received, $lost]) {
             self::fixture("UPDATE 202_goal_events SET name='$name', occurred_at=$occurred, received_at=$received

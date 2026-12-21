@@ -157,7 +157,7 @@ final class MysqlOfferPoolRepository
         $paths = [];
         $owned = array_keys($facts['paid']);
         if ($owned) {
-            foreach ($this->transitions($userId, $owned, $beforeAssignment ? $revenueThrough : null) as $row) {
+            foreach ($this->transitions($userId, $owned, $revenueThrough) as $row) {
                 $paths[$row['to_campaign_id']][$row['from_campaign_id']] = $row;
             }
         }
@@ -165,42 +165,39 @@ final class MysqlOfferPoolRepository
         return $engine->rank($sources, $facts, $stats, $paths, $now);
     }
 
-    private function transitions(int $userId, array $owned, ?int $through): array
+    private function transitions(int $userId, array $owned, int $through): array
     {
         $placeholders = implode(',', array_fill(0, count($owned), '?'));
-        if ($through === null) {
-            return $this->rows(
-                "SELECT from_campaign_id, to_campaign_id, transition_count, from_customers, last_seen_at
-                 FROM 202_offer_transitions WHERE user_id = ? AND from_campaign_id IN ($placeholders)",
-                $userId,
-                ...$owned
-            );
-        }
-
-        // A rebuild since delivery may include outcomes of this very assignment.
-        // Reconstruct both the paths and their denominators at the sales cutoff.
+        // Preview and assignment need the same ledger clock, even across
+        // daily rebuilds. Only pair purchases by buyers of an owned campaign.
         return $this->rows(
-            "WITH firsts AS (
+            "WITH origins AS (
                  SELECT re.customer_id, cl.campaign_id, MIN(re.occurred_at) AS first_at
                  FROM 202_revenue_events re
                  JOIN 202_conversion_logs cl ON cl.conv_id = re.conv_id AND cl.user_id = re.user_id
+                   AND cl.campaign_id IN ($placeholders)
                  WHERE re.user_id = ? AND re.occurred_at <= ? AND re.source IN ('conversion','import')
                    AND re.event_type IN ('purchase','one_time') AND re.amount > 0
                    AND " . OfferSaleSql::original() . "
                  GROUP BY re.customer_id, cl.campaign_id
+             ), follow_ons AS (
+                 SELECT a.customer_id, a.campaign_id AS origin_id, cl.campaign_id, MIN(re.occurred_at) AS first_at
+                 FROM origins a
+                 JOIN 202_revenue_events re ON re.customer_id = a.customer_id AND re.user_id = ?
+                 JOIN 202_conversion_logs cl ON cl.conv_id = re.conv_id AND cl.user_id = re.user_id
+                 WHERE re.occurred_at <= ? AND re.source IN ('conversion','import')
+                   AND re.event_type IN ('purchase','one_time') AND re.amount > 0
+                   AND cl.campaign_id <> a.campaign_id AND " . OfferSaleSql::original() . "
+                 GROUP BY a.customer_id, a.campaign_id, a.first_at, cl.campaign_id
+                 HAVING MIN(re.occurred_at) > a.first_at
              )
-             SELECT a.campaign_id AS from_campaign_id, b.campaign_id AS to_campaign_id,
+             SELECT b.origin_id AS from_campaign_id, b.campaign_id AS to_campaign_id,
                     COUNT(*) AS transition_count, t.from_total AS from_customers, MAX(b.first_at) AS last_seen_at
-             FROM firsts a
-             JOIN firsts b ON b.customer_id = a.customer_id AND b.campaign_id <> a.campaign_id
-                AND b.first_at > a.first_at
-             JOIN (SELECT campaign_id, COUNT(*) AS from_total FROM firsts GROUP BY campaign_id) t
-               ON t.campaign_id = a.campaign_id
-             WHERE a.campaign_id IN ($placeholders)
-             GROUP BY a.campaign_id, b.campaign_id, t.from_total",
-            $userId,
-            $through,
-            ...$owned
+             FROM follow_ons b
+             JOIN (SELECT campaign_id, COUNT(*) AS from_total FROM origins GROUP BY campaign_id) t
+               ON t.campaign_id = b.origin_id
+             GROUP BY b.origin_id, b.campaign_id, t.from_total",
+            ...[...$owned, $userId, $through, $userId, $through]
         );
     }
 

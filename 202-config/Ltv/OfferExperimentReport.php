@@ -250,6 +250,16 @@ final class OfferExperimentReport
                 if ($v['version'] === $reviewed[$id]) {
                     $selected = $v;
                 } elseif ($v['version'] > $reviewed[$id]) {
+                    // A replacement trigger can unlock an earlier purchase
+                    // on replay even if the purchase rule itself never changed.
+                    try {
+                        $replacement = GoalDefinition::parse($v['definition'], $id);
+                    } catch (\Prosper202\Goals\InvalidGoalDefinition) {
+                        return self::UNCOVERED;
+                    }
+                    if ($replacement->triggerEvent !== null) {
+                        $triggers[] = $replacement->triggerEvent;
+                    }
                     $end = min($end ?? PHP_INT_MAX, $v['effective_at']);
                 }
             }
