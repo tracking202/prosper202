@@ -362,7 +362,12 @@ final class GoogleAdsGeoBids
             }
 
             $start = $own['modifier'] ?? $inherited['modifier'] ?? 1.0;
-            $modifier = round($start * (1.0 + $adjustmentsByPlace[$place['id']]), 2);
+            $adjustment = $adjustmentsByPlace[$place['id']];
+            $target = $start * (1.0 + $adjustment);
+            // Only whole percentage points can be sent. An increase must fit
+            // below the approved relative limit, even for small starting bids.
+            // Round away binary noise at exact percentage boundaries first.
+            $modifier = $adjustment > 0 ? floor(round($target * 100, 10)) / 100 : round($target, 2);
             if (!self::validModifier($start) || !self::validModifier($modifier)) {
                 $alone('out_of_range', 'The effective starting bid and the resulting bid must both be in Google Ads’s range of -90% to +900%.');
                 continue;

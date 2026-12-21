@@ -361,6 +361,21 @@ final class GoogleAdsGeoBidsTest extends TestCase
         return (string) array_column($plan['left_alone'], 'reason', 'location')[$location];
     }
 
+    public function testRelativeIncreaseNeverRoundsPastTheApprovedAdjustment(): void
+    {
+        foreach ([[0.15, 0.10, 0.16], [0.20, 0.10, 0.22], [0.11, 0.50, 0.16], [0.29, 0.10, 0.31]] as [$start, $adjustment, $expected]) {
+            $this->g->criteria['21176'] = ['id' => '7', 'negative' => false, 'modifier' => $start];
+            $plan = $this->plan('region', [self::row('Texas, US', 'Texas', 'US', 'scale', $adjustment)]);
+            self::assertSame($expected, $plan['operations'][0]['update']['bidModifier']);
+            self::assertEqualsWithDelta($expected, 1.0 + $plan['changes'][0]['to'], 1e-9);
+            $bids = $this->bids();
+            $check = $bids->check(self::credentials(), self::CUSTOMER, null, $plan['operations']);
+            self::assertTrue($check['accepted']);
+            self::assertSame($plan['changes'], $bids->apply(self::credentials(), self::CUSTOMER, null, self::CAMPAIGN, $plan));
+            self::assertSame($expected, $this->g->criteria['21176']['modifier']);
+        }
+    }
+
     public function testInheritedModifiersAndGooglesRange(): void
     {
         $this->g->criteria['2840']['modifier'] = 1.1;

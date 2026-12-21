@@ -133,8 +133,10 @@ final class TestPlanIntegrationTest extends TestCase
         $dest($i['ruleOther'], 'X', '50');
         $dest($i['ruleOther'], 'Y', '50');
 
-        // 20:00 UTC three days ago is the next day in Kolkata.
-        self::$first = (int) (new \DateTimeImmutable('-3 days 20:00', new \DateTimeZone('UTC')))->format('U');
+        // 20:00 UTC is the next day in Kolkata. Two UTC dates back keeps
+        // the first of seven clicks between 28 and 52 hours old,
+        // within the ten-year plan limit even just before midnight UTC.
+        self::$first = (int) (new \DateTimeImmutable('-2 days 20:00', new \DateTimeZone('UTC')))->format('U');
         $recent = time() - 600;
         $n = 0;
         $click = static function (array $c, ?int $c4, ?array $rotator) use (&$n, $recent): void {
@@ -156,7 +158,7 @@ final class TestPlanIntegrationTest extends TestCase
         };
         $lp = ['landing_page_id' => $i['lp']];
         $lead = ['click_lead' => 1, 'click_payout' => 10];
-        // tpShort: 4 visitors, 2 leads, the first three days ago; tpLong: 3 visitors, 1 lead.
+        // tpShort: 4 visitors, 2 leads, the first two UTC dates ago; tpLong: 3 visitors, 1 lead.
         $click($lp + $lead + ['click_time' => self::$first], $i['c4short'], null);
         $click($lp + $lead, $i['c4short'], null);
         $click($lp, $i['c4short'], null);
