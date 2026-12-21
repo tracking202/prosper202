@@ -400,6 +400,12 @@ func requestParts(query string) []string {
 		continuation := false
 		if len(out) > 0 && len(positions) > 0 && selectionPosition(positions[0]) {
 			previous := searchTokens(strings.TrimSuffix(strings.ToLower(out[len(out)-1]), " one"))
+			// Compare the nouns independently of a quantity after the
+			// position ("first customer and last two customers"). Keep
+			// the original clause intact for the single-record check.
+			if len(positions) > 1 && !selectionPosition(positions[1]) && (quantityWords[positions[1]] || quantityDigits.MatchString(positions[1])) {
+				positions = append(positions[:1], positions[2:]...)
+			}
 			// "first customer and last customer" repeats the noun. Check
 			// the selector before the shared suffix, just as for "first one".
 			if n := len(previous) - len(positions) + 1; n > 0 && slices.Equal(previous[n:], positions[1:]) {
@@ -1272,6 +1278,16 @@ func addSearchSteps(summed, bm25f *rankCorpus, a *searchAnswer, limit int) {
 				previousList = previousList || strings.HasSuffix(path, " list") || ltvListResources[path] != ""
 			}
 			resource = stepResource(lookup)
+		}
+		// Repeating a record type under an inherited lookup verb
+		// selects several records. Keep both lookups, but a pronoun
+		// cannot pick just the last ID for a subsequent action.
+		if i > 0 && clauses[i] != p && ask.intent == intentRead && part.GoodMatch && len(part.Results) > 0 {
+			prev := a.Steps[i-1]
+			if prev.GoodMatch && len(prev.Results) > 0 && prev.Results[0].Command == part.Results[0].Command {
+				collectionOnly = true
+				previousList = true
+			}
 		}
 		group = ""
 		if len(part.Results) > 0 {

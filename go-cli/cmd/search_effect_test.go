@@ -1615,3 +1615,35 @@ func TestSearchNestedCollectionSubject(t *testing.T) {
 		}
 	}
 }
+
+func TestSearchCoordinatedSelections(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	tree := buildCommandTree(rootCmd)
+	for _, q := range []string{
+		"list staged changes then apply the first change and the last two",
+		"list users then delete the first user and the last 2 users",
+		"list customers then delete the first customer and the last two",
+		"list customers then delete the first customer and the last two customers",
+		"show campaign 42 and campaign 43 then delete it",
+		"show campaign 42 and 43 then delete it",
+		"list users then show user 42 and user 43 then delete it",
+		"show landing page 42 and landing page 43 then delete it",
+	} {
+		for _, limit := range []int{1, 5} {
+			a := runSearch(tree, []string{q}, limit)
+			if n := len(a.Steps); n < 2 || a.Steps[n-1].GoodMatch || len(a.Steps[n-1].Results) != 0 {
+				t.Errorf("%s: unresolved selection got a command", q)
+			}
+			for _, r := range a.Results {
+				if r.Effect == effectDestructive {
+					t.Errorf("%s: suggested %s", q, r.Command)
+				}
+			}
+		}
+		for _, r := range mcpCLIOnly(tree, q) {
+			if r.Effect == effectDestructive {
+				t.Errorf("%s: MCP suggested %s", q, r.Command)
+			}
+		}
+	}
+}
