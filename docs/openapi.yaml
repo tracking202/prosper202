@@ -14897,7 +14897,10 @@ paths:
         how many more are needed instead. `ad_groups` reads cost, goal
         events and Prosper202's clicks, leads and income by ad group (each
         ad group read as one theme), with a verdict only when the data is
-        90% sure. `goal_counts` shows the goal events Prosper202 sent for
+        90% sure. Each row includes `account_ref`. Local clicks, leads and
+        income exclude ad IDs that cannot be assigned to one group.
+        Daily goals require a unique group for the account and ad during
+        the window. `goal_counts` shows the goal events Prosper202 sent for
         the destination and the conversions OpenAI reports. Both parts use
         completed days in the synced reporting time zone. If there is no
         single zone, the response flags the different periods and omits
