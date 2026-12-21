@@ -1534,6 +1534,48 @@ final class GoogleAdsGeoBidsIntegrationTest extends TestCase
         self::assertSame([FakeGoogleAds::CAMPAIGN], array_column($campaigns['campaigns'], 'id'));
     }
 
+    /** A campaign outside the suggestions can still reach the human approval form. */
+    public function testCampaignIdEntryAtTheListingLimit(): void
+    {
+        require_once dirname(__DIR__, 2) . '/tracking202/analyze/GeoGoogleAdsPanel.php';
+        require_once dirname(__DIR__, 2) . '/202-config/functions-ui.php';
+        $id = $this->destination();
+        $campaign = FakeGoogleAds::CAMPAIGN;
+        $seed = $this->google->campaigns[$campaign];
+        $this->google->campaigns = array_fill(10000, 999, ['name' => 'Ahead'] + $seed) + [$campaign => $seed];
+        $render = function (array $state) use ($id, $campaign): string {
+            ob_start();
+            try {
+                GeoGoogleAdsPanel::render($state + [
+                    'allowed' => true, 'error' => null, 'preview' => null, 'applied' => null,
+                    'destination' => $id, 'campaign' => $campaign, 'report' => $this->report(), 'all_sources' => false,
+                ], ['judged' => true, 'data' => [['class' => 'scale']]], '', '/geo', 'tok', []);
+                return (string) ob_get_contents();
+            } finally {
+                ob_end_clean();
+            }
+        };
+        $list = fn (): string => $render(['campaigns' => GeoGoogleAdsPanel::campaigns($this->api(), $id)['data']]);
+        $full = $list();
+        self::assertStringContainsString('<option value="9001">', $full);
+        self::assertStringContainsString('<select ', $full);
+        $this->google->campaigns = [11000 => ['name' => 'Another'] + $seed] + $this->google->campaigns;
+        $more = $list();
+        self::assertStringNotContainsString('<option value="9001"', $more);
+        self::assertSame(1000, substr_count($more, '<option '));
+        self::assertMatchesRegularExpression('/<input [^>]*name="gads_campaign"[^>]*list="geo-gads-options"[^>]*required/', $more);
+        self::assertSame(1, substr_count($more, 'name="gads_campaign"'));
+        $payload = ['report' => $this->report(), 'all_traffic_sources' => false];
+        $preview = fn (string $value): array => GeoGoogleAdsPanel::preview($this->api(), $id, ['campaign_id' => $value] + $payload);
+        self::assertNotNull($preview('9001x')['error']);
+        $plan = $preview($campaign);
+        self::assertNull($plan['error']);
+        $apply = $render(['preview' => $plan['data']]);
+        self::assertStringContainsString('name="gads_campaign" value="9001"', $apply);
+        self::assertStringContainsString('name="gads_plan" value="' . $plan['data']['plan'] . '"', $apply);
+        self::assertSame([], $this->google->writes());
+    }
+
     /**
      * Geo Confidence's panel: the preview's form carries the report, the
      * campaign and the plan, and posted back as a browser would, applies

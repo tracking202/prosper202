@@ -88,7 +88,7 @@ final class GoogleAdsGeoBids
      * location bids would be written to each.
      *
      * @param array<string, mixed> $credentials
-     * @return array{campaigns: list<array{id: string, name: string, status: string, channel: string, bidding_strategy_type: string, location_bids: bool, note: ?string}>, notes: list<string>}
+     * @return array{campaigns: list<array{id: string, name: string, status: string, channel: string, bidding_strategy_type: string, location_bids: bool, note: ?string}>, notes: list<string>, truncated: bool}
      * @throws DestinationInputException when Google refused
      * @throws AdPlatformUnavailable when Google could not be asked
      */
@@ -99,7 +99,8 @@ final class GoogleAdsGeoBids
             . ' campaign.advertising_channel_type, campaign.bidding_strategy_type FROM campaign'
             . " WHERE campaign.status IN ('ENABLED', 'PAUSED') ORDER BY campaign.name LIMIT " . (self::MAX_CAMPAIGNS + 1), $credentials, $token, 'list the campaigns of ' . GoogleAdsAccounts::dashed($customerId));
         $notes = [];
-        if (count($read['rows']) > self::MAX_CAMPAIGNS || $read['more']) {
+        $truncated = count($read['rows']) > self::MAX_CAMPAIGNS || $read['more'];
+        if ($truncated) {
             $notes[] = 'The account has more than ' . self::MAX_CAMPAIGNS . ' campaigns; the first ' . self::MAX_CAMPAIGNS . ' by name are listed. Give a campaign\'s ID to use another.';
         }
         $out = [];
@@ -110,7 +111,7 @@ final class GoogleAdsGeoBids
             }
         }
 
-        return ['campaigns' => $out, 'notes' => $notes];
+        return ['campaigns' => $out, 'notes' => $notes, 'truncated' => $truncated];
     }
 
     /**

@@ -301,7 +301,8 @@ final class GeoGoogleAdsPanel
                         $options[(string) $campaign['id']] = (string) $campaign['name'] . ' (campaign ' . $campaign['id'] . ')' . ($campaign['status'] === 'PAUSED' ? ' (paused)' : '')
                             . ($campaign['note'] !== null ? ': ' . (string) $campaign['note'] : '');
                     }
-                    if ($options === []) {
+                    $truncated = $gads['campaigns']['truncated'] ?? false;
+                    if ($options === [] && !$truncated) {
                         echo '<p class="mb-0">This Google Ads account has no enabled or paused campaign.</p>';
                     } else { ?>
                         <form method="post" action="<?php echo $e($postTo); ?>#geo-google-ads">
@@ -309,13 +310,25 @@ final class GeoGoogleAdsPanel
                             <input type="hidden" name="gads_action" value="preview">
                             <input type="hidden" name="gads_destination" value="<?php echo (int) $gads['destination']; ?>">
                             <?php echo GeoGoogleAdsPanel::reportField($gads['report']); ?>
-                            <label class="form-label" for="geo-gads-campaign">Campaign</label>
-                            <select class="form-select mb-2" id="geo-gads-campaign" name="gads_campaign" required>
-                                <option value="">Choose a campaign</option>
-                                <?php foreach ($options as $id => $label) { ?>
-                                    <option value="<?php echo $e($id); ?>"><?php echo $e($label); ?></option>
-                                <?php } ?>
-                            </select>
+                            <?php if ($truncated) { ?>
+                                <label class="form-label" for="geo-gads-campaign">Campaign ID</label>
+                                <input type="text" class="form-control mb-2" id="geo-gads-campaign" name="gads_campaign"
+                                    list="geo-gads-options" inputmode="numeric" pattern="[1-9][0-9]{0,18}" required
+                                    placeholder="Choose a suggestion or enter a campaign ID">
+                                <datalist id="geo-gads-options">
+                                    <?php foreach ($options as $id => $label) { ?>
+                                        <option value="<?php echo $e($id); ?>" label="<?php echo $e($label); ?>"></option>
+                                    <?php } ?>
+                                </datalist>
+                            <?php } else { ?>
+                                <label class="form-label" for="geo-gads-campaign">Campaign</label>
+                                <select class="form-select mb-2" id="geo-gads-campaign" name="gads_campaign" required>
+                                    <option value="">Choose a campaign</option>
+                                    <?php foreach ($options as $id => $label) { ?>
+                                        <option value="<?php echo $e($id); ?>"><?php echo $e($label); ?></option>
+                                    <?php } ?>
+                                </select>
+                            <?php } ?>
                             <?php if (!isset($gads['report']['ppc_account_id'])) {
                                 echo p202_flash('warn', 'Pick the traffic source account Google sends above, so only Google\'s clicks decide this campaign\'s bids.');
                             } ?>
