@@ -743,8 +743,8 @@ final class DestinationQueue
     /**
      * What a look reads of each row's click, as TrafficSourcePixels::clickTokens()
      * reads it from the click's first visit: its traffic source account (0 when
-     * not the account's) and its oppref; null when the account has no visit of
-     * the click.
+     * not the account's) and its oppref; null when the click's first visit is
+     * not the account's.
      *
      * @param array<int, array<string, mixed>> $rows
      * @return array<int, array{ppc_account_id: int, tokens: array{oppref: string}}|null>
@@ -756,7 +756,7 @@ final class DestinationQueue
         foreach (array_chunk($clickIds, 500) as $ids) {
             $stmt = $this->conn->prepareWrite('SELECT c.click_id, pa.ppc_account_id FROM ' . FirstVisit::ofMany(count($ids)) . ' AS c'
                 . ' LEFT JOIN 202_ppc_accounts AS pa ON (pa.ppc_account_id = c.ppc_account_id AND pa.user_id = c.user_id)');
-            $this->conn->bind($stmt, 'i' . str_repeat('i', count($ids)) . 'i', [$userId, ...$ids, $userId]);
+            $this->conn->bind($stmt, str_repeat('i', count($ids)) . 'i', [...$ids, $userId]);
             foreach ($this->conn->fetchAll($stmt) as $visit) {
                 $first[(int) $visit['click_id']] ??= (int) ($visit['ppc_account_id'] ?? 0);
             }

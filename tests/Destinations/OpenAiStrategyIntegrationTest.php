@@ -2342,6 +2342,12 @@ final class OpenAiStrategyIntegrationTest extends TestCase
         $laterReplaced = $second(921, 'B-921-later', $t + 235);
         $inherits = $second(921, 'B-921-new', $t + 240);
         self::fixture("UPDATE 202_conversion_logs SET superseded_by=$inherits, superseded_reason='replace' WHERE conv_id IN ($replacedUnsent, $laterReplaced)");
+        // A click whose first visit is another account's names nothing, as the send reads it;
+        // another account's later visit does not hide ours.
+        $add(922, '40.00', null, $t + 250);
+        $this->click(922, 31, 2, self::CLICK_TIME - 1);
+        $add(923, '40.00', null, $t + 260);
+        $this->click(923, 31, 2, self::CLICK_TIME + 1);
         $ids[] = 999999;                        // no such conversion
         self::assertNotSame(0, $foreign);
         $strategy = ['enabled' => true, 'hold_days' => 3, 'max_refund_pct' => 50, 'new_customers_only' => true, 'min_value' => '10.00', 'min_profit' => null,
@@ -2394,7 +2400,7 @@ final class OpenAiStrategyIntegrationTest extends TestCase
         self::assertSame(['decided:', 'decided:returning_customer', 'decided:', 'decided:returning_customer', 'decided:returning_customer',
             'decided:below_min_value', 'decided:', 'decided:returning_customer,below_min_value', 'decided:', 'decided:', 'decided:returning_customer',
             'decided:refunded', 'decided:', 'decided:other_currency', 'decided:below_min_value', 'not_sent', 'decided:', 'decided:', 'skip', 'decided:', 'not_sent',
-            'skip', 'not_sent', 'skip', 'decided:', 'skip', 'not_sent', 'skip'], $kinds['all']);
+            'skip', 'not_sent', 'skip', 'decided:', 'skip', 'not_sent', 'not_sent', 'decided:', 'skip'], $kinds['all']);
         self::assertStringContainsString('under event id B-919', $queue->strategyLook($destination, $again, $strategy)['reason'] ?? '', 'a sale the destination already has under its event id is not sent again');
         self::assertStringContainsString('replaces conversion ' . $replacedSent, $queue->strategyLook($destination, $replacing, $strategy)['reason'] ?? '');
         self::assertStringContainsString('conversion ' . $sharing . ' of the same click', $queue->strategyLook($destination, $inherits, $strategy)['reason'] ?? '');
