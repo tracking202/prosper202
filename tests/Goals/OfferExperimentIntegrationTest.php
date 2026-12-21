@@ -644,9 +644,37 @@ final class OfferExperimentIntegrationTest extends TestCase
         return [['0.10000', null], ['0.09999', 'sharing'], ['0.10001', 'original']];
     }
 
-    private function matureRevenueComparison(): array
+    public function testPrerequisiteEditsBoundTheWholeAttributionWindow(): void
+    {
+        [$tests, , $key, , $chain] = $this->matureRevenueComparison(true);
+        $shown = (int) self::$db->query('SELECT MIN(shown_at) FROM 202_offer_decisions')->fetch_row()[0];
+        $last = (int) self::$db->query('SELECT MAX(shown_at) FROM 202_offer_decisions')->fetch_row()[0];
+        foreach ($chain as $goal) {
+            $this->goals->addVersion(1, $goal, \Prosper202\Goals\GoalDefinition::parse([
+                'name' => 'Edited ' . $goal, 'trigger' => ['event' => 'other_event'],
+            ], $goal), time());
+            foreach ([$shown + 3600, $last + 168 * 3600, $last + 168 * 3600 + 1] as $changed) {
+                self::fixture("UPDATE 202_goal_versions SET effective_at=$changed WHERE goal_id=$goal AND version=2");
+                $report = $tests->report($key)['data'];
+                $edited = $changed <= $last + 168 * 3600;
+                self::assertSame($edited, $report['preliminary']);
+                self::assertSame($edited ? null : 'sharing', $report['descriptive_leader']);
+            }
+        }
+    }
+
+    private function matureRevenueComparison(bool $prerequisites = false): array
     {
         [$tests, $first, $plan, $api] = $this->setupOffer();
+        $chain = [];
+        if ($prerequisites) {
+            $visit = $this->goal(8, ['name' => 'Visit', 'trigger' => ['event' => 'view']]);
+            $cart = $this->goal(8, ['name' => 'Cart', 'trigger' => ['event' => 'cart'], 'after' => [$visit]]);
+            $purchase = $this->goal(8, ['name' => 'Checkout', 'trigger' => ['event' => 'purchase'],
+                'after' => [$cart], 'value' => ['type' => 'from_property']]);
+            $plan['goals'] = [['id' => $purchase, 'version' => 1, 'role' => 'conversion']];
+            $chain = [$visit, $cart];
+        }
         $key = ['approval' => $tests->preview(['plan' => $plan])['data']['approval']];
         $tests->publish($key + ['plan' => $plan]);
         $events = new EventsController(self::$db, 1);
@@ -664,11 +692,17 @@ final class OfferExperimentIntegrationTest extends TestCase
                 'receipt' => self::signed($click, 'assigned-' . $click, $variant)])['data'];
             self::assertTrue($shown['recorded']);
             if ($variant !== 'permissions') {
-                $events->create(['click_id' => $click, 'events' => [['event_id' => 'order-' . $click,
-                    'name' => 'purchase', 'transaction_id' => 'sale-' . $click,
-                    'revenue' => $variant === 'sharing' ? ($click === 101 ? 100 : 10) : 30]]]);
+                $sequence = $prerequisites ? [
+                    ['event_id' => 'a-view-' . $click, 'name' => 'view'],
+                    ['event_id' => 'cart-' . $click, 'name' => 'cart'],
+                ] : [];
+                $sequence[] = ['event_id' => 'order-' . $click, 'name' => 'purchase',
+                    'transaction_id' => 'sale-' . $click, 'revenue' => $variant === 'sharing' ? ($click === 101 ? 100 : 10) : 30];
+                $events->create(['click_id' => $click, 'events' => $sequence]);
             }
         }
+        self::fixture('UPDATE 202_offer_tests SET published_at=published_at-91*86400');
+        self::fixture('UPDATE 202_goal_versions SET effective_at=effective_at-91*86400');
         self::fixture('UPDATE 202_offer_decisions SET shown_at=shown_at-91*86400');
         self::fixture('UPDATE 202_goal_outcomes SET reached_at=reached_at-91*86400');
         self::fixture('UPDATE 202_revenue_events SET occurred_at=occurred_at-91*86400');
@@ -676,7 +710,7 @@ final class OfferExperimentIntegrationTest extends TestCase
         self::assertFalse($report['preliminary']);
         self::assertSame('sharing', $report['descriptive_leader']);
 
-        return [$tests, $first, $key, $api];
+        return [$tests, $first, $key, $api, $chain];
     }
 
     public static function linkedAdjustments(): array

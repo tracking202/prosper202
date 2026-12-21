@@ -187,7 +187,7 @@ final class OfferExperimentReport
      *
      * @return array{int, ?int, ?int} inclusive start, exclusive end and shortest click window in seconds
      */
-    private function conversionCoverage(array $plan): array
+    private function conversionCoverage(array $plan, int $published): array
     {
         $versions = [];
         foreach ($plan['goals'] as $mapping) {
@@ -198,44 +198,70 @@ final class OfferExperimentReport
         if ($versions === []) {
             return [0, null, null];
         }
-        $ids = array_keys($versions);
-        $set = (new MysqlGoalRepository($this->conn))->campaignSet($this->user, (int) $plan['campaign']);
-        $start = 0;
-        foreach ($ids as $id) {
+        $repo = new MysqlGoalRepository($this->conn);
+        $set = $repo->campaignSet($this->user, (int) $plan['campaign']);
+        $starts = $ends = [];
+        foreach ($versions as $id => $_) {
             if (!isset($set[$id])) {
                 return [0, 0, null];
             }
-            $start = max($start, $set[$id][0]);
+            [$starts[$id], $ends[$id]] = $set[$id];
         }
-        $marks = implode(',', array_fill(0, count($ids), '?'));
-        $rows = $this->rows("SELECT g.goal_id, g.archived_at, v.version, v.effective_at, v.definition
-            FROM 202_goals g JOIN 202_goal_versions v ON v.goal_id = g.goal_id
-            WHERE g.user_id = ? AND g.goal_id IN ($marks)", str_repeat('i', count($ids)), $ids);
-        $end = null;
-        $clickWindow = null;
-        $missing = $versions;
-        foreach ($rows as $row) {
-            $id = (int) $row['goal_id'];
-            if ((int) $row['version'] === $versions[$id]) {
-                $definition = GoalDefinition::fromJson($row['definition'], $id);
-                if ($definition->withinDays !== null) {
-                    if ($definition->withinFrom !== 'click') {
-                        // A web visit has no install timestamp.
-                        return [0, 0, null];
-                    }
-                    $clickWindow = min($clickWindow ?? PHP_INT_MAX, $definition->withinDays * 86400);
+
+        // The engine loads prerequisites even when the plan does not
+        // name them. Follow only edges in the published definitions.
+        $specs = array_column($repo->specsWithPrerequisites($this->user, $starts, $ends), null, 'goalId');
+        $start = 0;
+        $end = $clickWindow = null;
+        $pending = array_keys($versions);
+        $seen = [];
+        while ($pending !== []) {
+            $id = array_pop($pending);
+            if (isset($seen[$id])) {
+                continue;
+            }
+            $seen[$id] = true;
+            $spec = $specs[$id] ?? null;
+            if ($spec === null) {
+                return [0, 0, null];
+            }
+            $start = max($start, $spec->startsAt);
+            if ($spec->endsAt !== null) {
+                $end = min($end ?? PHP_INT_MAX, $spec->endsAt);
+            }
+            // An unmapped prerequisite uses the version in force at
+            // publication. A later version can hide an entire purchase,
+            // leaving no outcome for trace() to inspect.
+            $selected = null;
+            foreach ($spec->versions as $v) {
+                if (isset($versions[$id]) ? $v['version'] <= $versions[$id] : $v['effective_at'] <= $published) {
+                    $selected = $v; // Ordered by ascending version.
+                } else {
+                    $end = min($end ?? PHP_INT_MAX, $v['effective_at']);
                 }
-                unset($missing[$id]);
             }
-            if ((int) $row['version'] > $versions[$id]) {
-                $end = min($end ?? PHP_INT_MAX, (int) $row['effective_at']);
+            if ($selected === null || (isset($versions[$id]) && $selected['version'] !== $versions[$id])) {
+                return [0, 0, null];
             }
-            if ($row['archived_at'] !== null) {
-                $end = min($end ?? PHP_INT_MAX, (int) $row['archived_at']);
+            if (!isset($versions[$id])) {
+                $start = max($start, $selected['effective_at']);
+            }
+            try {
+                $definition = GoalDefinition::parse($selected['definition'], $id);
+            } catch (\Prosper202\Goals\InvalidGoalDefinition) {
+                return [0, 0, null];
+            }
+            array_push($pending, ...$definition->after);
+            if ($definition->withinDays !== null) {
+                if ($definition->withinFrom !== 'click') {
+                    // A web visit has no install timestamp.
+                    return [0, 0, null];
+                }
+                $clickWindow = min($clickWindow ?? PHP_INT_MAX, $definition->withinDays * 86400);
             }
         }
 
-        return [$start, $missing === [] ? $end : 0, $clickWindow];
+        return [$start, $end, $clickWindow];
     }
 
     private function trace(array $plan, array $d, int $coverageStart, ?int $coverageEnd): array
@@ -337,7 +363,7 @@ final class OfferExperimentReport
                 'assigned' => 0, 'failed_render' => 0, 'mature' => 0, 'paid_orders' => 0, 'buyers' => 0,
                 'unattributed' => 0, 'net_revenue' => [], 'observed_net_revenue' => [], 'role_visitors' => []];
         }
-        [$coverageStart, $coverageEnd, $clickWindow] = $this->conversionCoverage($plan);
+        [$coverageStart, $coverageEnd, $clickWindow] = $this->conversionCoverage($plan, (int) $test['published_at']);
         $engine = new GoalEngine($this->conn, notifier: new TrafficSourceNotifier($this->conn));
         foreach ($rows as $row) {
             $start = $coverageStart;
