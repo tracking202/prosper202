@@ -946,6 +946,38 @@ func collectionSubject(clause string, ask searchAsk) []string {
 	return nil
 }
 
+// An explicit child collection needs a filter on the previous resource.
+// Only accept relationships declared by the list command's ID flags.
+func relatedCollection(corpus *rankCorpus, parent, clause string, ask searchAsk) (path, filter string, related bool) {
+	if ask.intent != intentRead || (ask.verb != "list" && ask.verb != "show" && ask.verb != "view" && ask.verb != "display") {
+		return "", "", false
+	}
+	fields := subjectWords(clause)
+	i := slices.IndexFunc(fields, func(w string) bool { return w == "its" || w == "their" })
+	if i < 0 || i+1 == len(fields) {
+		return "", "", false
+	}
+	noun := strings.Join(fields[i+1:], " ")
+	collection := collectionSubject(noun, searchAsk{intent: intentRead, single: true, verb: "show"})
+	if collection == nil {
+		return "", "", false
+	}
+	path = collectionPath(collection)
+	if path != "" && parent != "" {
+		for _, doc := range corpus.docs {
+			if doc.key != path || doc.cmd == nil {
+				continue
+			}
+			for _, f := range doc.cmd.Flags {
+				if idSources[strings.ReplaceAll(f.Name, "-", "_")] == parent+" list" {
+					return path, "--" + f.Name, true
+				}
+			}
+		}
+	}
+	return "", "", true
+}
+
 // scopedFollowUp resolves references before ranking. An empty path with
 // scoped=true means there is no matching operation on the previous resource.
 // Do not substitute an unrelated command from the same broad group.
@@ -1291,6 +1323,8 @@ func addSearchSteps(summed, bm25f *rankCorpus, a *searchAnswer, limit int) {
 		// but not an implicit ID for "delete it".
 		decision := resource == "p202 change" && (ask.verb == "apply" || ask.verb == "discard")
 		lookupReference := ask.intent == intentRead || ask.verb == ""
+		child, filter, related := relatedCollection(bm25f, resource, clause, ask)
+		parentList := previousList || collectionOnly
 		if collectionOnly || ((ask.deletion() || decision || lookupReference) && previousList) {
 			selected := false
 			words := searchTokens(clause)
@@ -1366,12 +1400,29 @@ func addSearchSteps(summed, bm25f *rankCorpus, a *searchAnswer, limit int) {
 		resolvedReference := ask.deletion() && target != "" && pointsBack(clause)
 		hasScopedAction = hasScopedAction || staged || (scoped && (ask.verb == "update" || resolvedReference))
 		scoped = scoped && (len(a.Steps) > 0 || ask.recordAction() || staged || (ask.intent == intentRead && target != ""))
+		if related && i > 0 {
+			target, scoped, hasScopedAction = child, true, true
+			previousList, collectionOnly = true, true
+		}
 		if scoped {
 			part = directStep(bm25f, target, []string{resource, ask.verb})
 		} else {
 			part = searchRequest(summed, bm25f, clause, limit, ask)
 			if path := collectionPath(collection); path != "" {
 				part = directStep(bm25f, path, append([]string{"list"}, collection...))
+			}
+		}
+		if related && i > 0 && filter != "" && part.GoodMatch {
+			result := &part.Results[0]
+			prior := clauses[i-1]
+			if _, identified := lookupWords(prior); identified && !parentList {
+				fields := subjectWords(prior)
+				if id := fields[len(fields)-1]; recordID.MatchString(id) {
+					result.Try = result.Command + " " + filter + " " + id
+				}
+			}
+			if result.Try == "" {
+				result.Short += ". Filter each parent with " + filter
 			}
 		}
 		step := searchStep{Part: p, Intent: ask.intent, GoodMatch: part.GoodMatch, UnknownTerms: part.UnknownTerms, Results: part.Results}

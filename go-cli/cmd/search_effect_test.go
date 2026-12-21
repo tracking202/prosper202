@@ -1915,3 +1915,53 @@ func TestSearchStagedChangeDeletion(t *testing.T) {
 		}
 	}
 }
+
+func TestSearchRelatedCollections(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	tree := buildCommandTree(rootCmd)
+	for q, filter := range map[string]string{
+		"show campaign 42 then list its trackers":    "--aff-campaign-id 42",
+		"show landing page 9 then show its trackers": "--landing-page-id 9",
+		"show rotator 4 then list its trackers":      "--rotator-id 4",
+		"list campaigns then list their trackers":    "--aff-campaign-id",
+		"list users then list their trackers":        "",
+		"list campaigns then list their users":       "",
+	} {
+		for _, lim := range []int{1, 5} {
+			a := runSearch(tree, []string{q}, lim)
+			if len(a.Steps) != 2 {
+				t.Errorf("%s: expected 2 steps", q)
+				continue
+			}
+			s := a.Steps[1]
+			if filter == "" {
+				if s.GoodMatch || len(s.Results) > 0 {
+					t.Errorf("%s: unsupported relation", q)
+				}
+			} else if !s.GoodMatch || len(s.Results) != 1 || s.Results[0].Command != "p202 tracker list" || !strings.Contains(s.Results[0].Try+" "+s.Results[0].Short, filter) {
+				t.Errorf("%s: expected scoped tracker list", q)
+			}
+			for _, r := range a.Results {
+				if r.Command == "p202 tracker get-url" {
+					t.Errorf("%s: suggested a single URL", q)
+				}
+			}
+		}
+		for _, r := range mcpCLIOnly(tree, q) {
+			if r.Command == "p202 tracker get-url" {
+				t.Errorf("%s: MCP assumed a tracker ID", q)
+			}
+		}
+	}
+	for _, verb := range []string{"show", "list"} {
+		q := "show campaign 42 then " + verb + " its trackers then delete the first one"
+		a := runSearch(tree, []string{q}, 1)
+		if len(a.Steps) != 3 || len(a.Steps[2].Results) != 1 || a.Steps[2].Results[0].Command != "p202 tracker delete" {
+			t.Errorf("%s: lost tracker selection", q)
+		}
+	}
+	a := runSearch(tree, []string{"show campaign 42 then list its trackers then delete it"}, 5)
+	if len(a.Steps) != 3 || len(a.Steps[2].Results) > 0 {
+		t.Error("a collection cannot supply a single record")
+	}
+}
