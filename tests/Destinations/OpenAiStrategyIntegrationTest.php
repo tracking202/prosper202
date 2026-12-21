@@ -1487,7 +1487,9 @@ final class OpenAiStrategyIntegrationTest extends TestCase
             campaign_ref='cmpn_new', ad_group_ref='adgrp_new', ad_ref='ad_X', hour_start=$hour+3600,
             spend=5, currency='USD', created_at=1, updated_at=1");
         self::assertCount(3, $report(null)['ad_groups']);
-        self::assertNull($report('cmpn_new')['totals']['goal_events']);
+        $moved = $report('cmpn_new');
+        self::assertNull($moved['totals']['goal_events']);
+        self::assertStringContainsString('cannot be split', implode(' ', $moved['notes']));
     }
 
     public function testConversionCoverageBeforeAdGroupJudgments(): void

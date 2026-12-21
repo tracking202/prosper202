@@ -170,6 +170,7 @@ func TestCommandsSubtreeAndPlainForms(t *testing.T) {
 // Raised to 40,235 when 1.9.81 merged into the playbook updates, bringing it to 40,151.
 // Raised to 40,240 when 1.9.81 merged into the ad group commands again, bringing it to 40,155.
 // Raised to 40,325 when 1.9.81 merged into the playbook updates again, bringing it to 40,240.
+// 1.9.81's geographic bids, merged into the ad group commands, bring it to 40,320.
 const briefCatalogBudget = 40325
 
 func TestCommandsBriefIsTheCatalogAnAgentReads(t *testing.T) {
