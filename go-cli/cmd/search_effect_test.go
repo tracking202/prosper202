@@ -1549,7 +1549,7 @@ func TestSearchListBeforeTrackerLookup(t *testing.T) {
 func TestSearchCheckingPageSelections(t *testing.T) {
 	setTestHome(t, t.TempDir())
 	tree := buildCommandTree(rootCmd)
-	for _, ref := range []string{"the first two", "the first 2", "the last three", "the top 5", "both", "all", "the first two of them", "the first and third"} {
+	for _, ref := range []string{"the first two", "the first 2", "the last three", "the top 5", "both", "all", "the first two of them", "the first and third", "the first two landing pages", "the first landing pages", "the first campaign"} {
 		q := "list landing pages then check " + ref
 		a := runSearch(tree, []string{q}, 1)
 		if len(a.Steps) != 2 || a.Steps[1].GoodMatch || len(a.Steps[1].Results) != 0 {
@@ -1561,5 +1561,57 @@ func TestSearchCheckingPageSelections(t *testing.T) {
 	combined := runSearch(tree, []string{"list landing pages then " + q}, 1)
 	if len(single.Results) == 0 || len(combined.Steps) != 2 || len(combined.Steps[1].Results) == 0 || combined.Steps[1].Results[0].Command != single.Results[0].Command {
 		t.Error("independent account check was lost")
+	}
+}
+
+func TestSearchNamedPageSelection(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	tree := buildCommandTree(rootCmd)
+	for _, limit := range []int{1, 5} {
+		for _, ref := range []string{"the first landing page", "the 2nd page", "the most recent landing page", "the first one"} {
+			q := "list landing pages then check " + ref + " then delete it"
+			a := runSearch(tree, []string{q}, limit)
+			if len(a.Steps) != 3 {
+				t.Errorf("%s: missing steps", q)
+				continue
+			}
+			for i, cmd := range []string{"p202 landing-page check", "p202 landing-page delete"} {
+				s := a.Steps[i+1]
+				if !s.GoodMatch || len(s.Results) != 1 || s.Results[0].Command != cmd {
+					t.Errorf("%s: missing %s", q, cmd)
+				}
+			}
+		}
+	}
+}
+
+func TestSearchNestedCollectionSubject(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	tree := buildCommandTree(rootCmd)
+	for q, want := range map[string]string{
+		"list user api keys then delete the first":     "p202 user apikey delete",
+		"list user apikeys then delete the first":      "p202 user apikey delete",
+		"list users then delete user api key 7":        "p202 user apikey delete",
+		"list user api keys then delete them":          "",
+		"list user api keys then delete it":            "",
+		"list users then delete user api keys":         "",
+		"list user api keys then delete the first two": "",
+		"list users then delete the first":             "p202 user delete",
+	} {
+		for _, limit := range []int{1, 5} {
+			a := runSearch(tree, []string{q}, limit)
+			if len(a.Steps) != 2 {
+				t.Errorf("%s: missing steps", q)
+				continue
+			}
+			step := a.Steps[1]
+			if want == "" {
+				if step.GoodMatch || len(step.Results) != 0 {
+					t.Errorf("%s: unexpected match %+v", q, step.Results)
+				}
+			} else if !step.GoodMatch || len(step.Results) != 1 || step.Results[0].Command != want {
+				t.Errorf("%s: expected %s, got %+v", q, want, step.Results)
+			}
+		}
 	}
 }

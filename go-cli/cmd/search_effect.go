@@ -502,6 +502,15 @@ func initializesOnLookup(path string) bool {
 	return false
 }
 
+// Keep the parent group when spelling out a nested resource. Callers
+// handle plural selections before normalizing a singular action target.
+func resourceName(name string) string {
+	if name == "user api key" {
+		return "user apikey"
+	}
+	return name
+}
+
 // A broad group such as ltv covers several unrelated resources. Only a
 // clear read of a particular resource can supply a later action's target.
 func stepResource(step searchStep) string {
@@ -534,7 +543,8 @@ func stepResource(step searchStep) string {
 		return ""
 	}
 	name := strings.Join(subject, " ")
-	if name == strings.Join(searchTokens(noun), " ") ||
+	full := strings.Join(searchTokens(strings.TrimPrefix(resource, "p202 ")), " ")
+	if resourceName(name) == full || name == strings.Join(searchTokens(noun), " ") ||
 		(resource == "p202 ltv customer" && name == "customer profile") ||
 		(resource == "p202 change" && name == "staged change") {
 		return resource
@@ -771,6 +781,7 @@ func singleActionTarget(resource, clause string, ask searchAsk) string {
 		}
 		return ""
 	}
+	name = resourceName(name)
 	match := ""
 	for path, effect := range commandEffects {
 		if effect != effectDestructive {
@@ -839,6 +850,9 @@ func collectionPath(nouns []string) string {
 		if name == noun || name == "ltv "+noun {
 			return path
 		}
+	}
+	if resourceName(name) == "user apikey" {
+		return "p202 user apikey list"
 	}
 	path := "p202 " + strings.ReplaceAll(name, " ", "-") + " list"
 	if resourceLookup(path) {
@@ -909,9 +923,17 @@ func scopedFollowUp(resource, clause string, ask searchAsk) (path string, scoped
 	// A page check writes the check result even when the request reads
 	// like a lookup. Never infer an unrelated check from a pronoun.
 	if ask.verb == "check" {
+		// Preserve number here. Stemming would turn "first landing
+		// pages" into the same target as "first landing page".
+		raw := positionWords(subjectWords(clause))
 		references := 0
-		for _, w := range words {
+		for i := 0; i < len(raw); i++ {
+			w := stemWord(raw[i])
 			switch {
+			case i > 0 && selectionPosition(raw[i-1]) && raw[i] == "landing" && i+1 < len(raw) && raw[i+1] == "page":
+				i++
+			case i > 0 && selectionPosition(raw[i-1]) && raw[i] == "page":
+				continue
 			case w == "it" || w == stemWord("its") || ordinalWords[w] || ordinalDigits.MatchString(w) || relativePositions[w]:
 				references++
 			case w == "one":
