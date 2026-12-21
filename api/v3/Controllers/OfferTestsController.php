@@ -205,11 +205,18 @@ final class OfferTestsController
             && ($exp['attribution_window_hours'] ?? null) === $plan['attribution_hours'],
             'Use the same purchase campaign and attribution window in Maxx.');
         $matched = false;
-        foreach ($exp['url_rules'] ?? [] as $rule) {
-            $pattern = $rule['pattern'] ?? '';
+        $rules = $exp['url_rules'] ?? [];
+        self::check(is_array($rules), 'Read the URL rules from the paired Maxx experiment.');
+        foreach ($rules as $rule) {
+            // CLI and MCP use value. A compiled Maxx rule uses pattern.
+            self::check(is_array($rule) && (!array_key_exists('pattern', $rule)
+                || !array_key_exists('value', $rule) || $rule['pattern'] === $rule['value']),
+                'Use one unambiguous URL per Maxx rule.');
+            $pattern = $rule['pattern'] ?? $rule['value'] ?? '';
+            $type = $rule['type'] ?? null;
             if (is_string($pattern) && OfferPoolPolicy::host($pattern) === OfferPoolPolicy::host($url)
-                && (($rule['type'] === 'exact' && $url === $pattern)
-                    || ($rule['type'] === 'prefix' && str_starts_with($url, $pattern)))) {
+                && (($type === 'exact' && $url === $pattern)
+                    || ($type === 'prefix' && str_starts_with($url, $pattern)))) {
                 $matched = true;
             }
         }

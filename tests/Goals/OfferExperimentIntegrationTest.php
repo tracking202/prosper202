@@ -26,6 +26,7 @@ final class OfferExperimentIntegrationTest extends TestCase
     private const EXP = 'exp_abcdefgh1234';
 
     private int $liveVersion = 4;
+    private ?array $pageRule = null;
 
     public static function pageConfig(): array
     {
@@ -103,7 +104,11 @@ final class OfferExperimentIntegrationTest extends TestCase
         $client = new MaxxClient('fixture', 'https://maxx.example.test', function (string $method, string $url): array {
             self::assertSame('GET', $method);
             self::assertStringEndsWith('/experiments/' . self::EXP . '/config', $url);
-            return [200, json_encode(['valid' => true, 'data' => ['experiment' => ['version' => $this->liveVersion] + self::pageConfig()]])];
+            $page = ['version' => $this->liveVersion] + self::pageConfig();
+            if ($this->pageRule !== null) {
+                $page['url_rules'] = [$this->pageRule];
+            }
+            return [200, json_encode(['valid' => true, 'data' => ['experiment' => $page]])];
         });
         $tests = new OfferTestsController(self::$db, 1, new MaxxController(self::$db, 1, $client));
         $discover = $tests->discover(['campaign' => 8])['data'];
@@ -112,6 +117,34 @@ final class OfferExperimentIntegrationTest extends TestCase
             'campaign' => 8, 'goals' => $goals, 'site' => self::SITE, 'experiment' => self::EXP, 'version' => 4,
             'section' => 'hero', 'primary' => 'net_revenue', 'attribution_hours' => 168, 'observation_days' => 90];
         return [$tests, $id, $plan, $api, $policy];
+    }
+
+    public static function maxxUrlRules(): array
+    {
+        $url = 'https://studio.example/team';
+        $root = 'https://studio.example/';
+        return [
+            'CLI exact' => [['type' => 'exact', 'value' => $url], true],
+            'CLI prefix' => [['type' => 'prefix', 'value' => $root], true],
+            'compiled prefix' => [['type' => 'prefix', 'pattern' => $root], true],
+            'matching aliases' => [['type' => 'exact', 'value' => $url, 'pattern' => $url], true],
+            'conflicting aliases' => [['type' => 'exact', 'pattern' => $url, 'value' => $root], false],
+            'exact is not prefix' => [['type' => 'exact', 'value' => $root], false],
+            'other host' => [['type' => 'prefix', 'value' => 'https://studio.example.org/'], false],
+        ];
+    }
+
+    /** @dataProvider maxxUrlRules */
+    public function testMaxxPageRulesThroughPreviewAndPublish(array $rule, bool $accepted): void
+    {
+        $this->pageRule = $rule;
+        [$tests, , $plan] = $this->setupOffer();
+        if (!$accepted) {
+            $this->expectException(ValidationException::class);
+        }
+        $approval = $tests->preview(['plan' => $plan])['data']['approval'];
+        $tests->publish(['plan' => $plan, 'approval' => $approval]);
+        self::assertTrue($tests->report(['approval' => $approval])['data']['active']);
     }
 
     public static function smallPurchases(): array
