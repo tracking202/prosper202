@@ -1073,6 +1073,8 @@ Use **Setup → Offer Pools** when one account runs several businesses. A custom
 
 **Manual** ranks eligible offers by priority, from 100 down to 1. A priority of zero leaves the offer out. **Automatic** ignores priority. It considers recent paid orders, purchase sequences from the source business, estimated margin and customer visits in the last 90 days. **Hybrid** combines the two. A curated offer can win before sales accumulate. Scores are ranking values. Confidence labels describe evidence strength and do not predict a conversion percentage.
 
+Automatic and hybrid rankings read purchase sequences from the ledger at the time of selection. They do not wait for a daily refresh. When an offer test checks a delivery, purchases in the assignment second count as outcomes and cannot influence that selection.
+
 The sales window covers 180 days. Tracked goals without a payable sale never count as purchases. Itemized orders can supply evidence for a linked product or exact SKU when campaign sales are unavailable. The value adjustment uses net sales per order and the configured margin. Refunds and linked reversals offset payments by the same customer in the same known currency. A linked reversal affects campaign sales only when its original sale also falls within the sales window. Unrelated adjustments are ignored. Two orders with missing currency codes cannot offset each other. A customer with a positive balance in any currency counts once. When eligible offers have different, mixed or missing currencies, the ranking skips monetary adjustments for all of them. In that case both `why.estimated_profit` and `why.currency` are null. With no evidence or qualifying priority the result is empty.
 
 A pool caps deliveries per customer and campaign across the API and landing pages. The default is three deliveries in a rolling 21 days. Set the limit to zero to disable this cap. Viewing the customer profile or previewing a policy records nothing. A landing page using `rec:next_offer` needs a tracked click and a matching browser origin. Sealed replays cannot introduce a new offer or log another impression.
@@ -1165,3 +1167,69 @@ reuses an imported refund or payment ID also requires review.
 Review a conflicting payment before retrying. A subscription delivery for
 a newly imported renewal also requires review. Retrying a previously recorded
 subscription event still returns its own receipt.
+
+## Offer tests
+
+Suppose a Solo customer can upgrade to Team. Offer pools decide which product the customer can see. Maxx assigns the page. An offer test connects that assignment to approved campaign goals and payments so you can trace a refund back to the page that led to the sale.
+
+Use an account with campaign data and Setup access. Reads require `ltv:read`, `goals:read` and `maxx:read`. Writes also need `ltv:write`. Changing Maxx traffic needs separate Maxx write access. The six measurement actions work through REST, the CLI and local MCP. Hosted MCP does not expose them.
+
+1. Read `GET /ltv/offer-tests?campaign=8`. The campaign selects goals. Tests cover the entire account, newest first, 100 per page. For older approvals, pass `next_after` as `after` on the next request until it is null. Check the account, paired site, live pool revision, offers and goal versions. Choose a product campaign in exactly one business. Keep other businesses in their own pools.
+2. Read the experiment config. For campaign 8, use the Maxx goal `{"type":"p202_conversion","params":{"purchase_campaign_id":8}}` and the same attribution window. Set a matching `exact` or `prefix` URL rule, such as `{"type":"exact","value":"https://studio.example/team"}`. Compiled rules can use `pattern` in place of `value`. When both are present they must match. Select a section with a control and alternatives.
+3. Send `POST /ltv/offer-tests/preview` with `{"plan": …, "customer_id": 42}`. Omit the customer to review the page alone. This returns a snapshot, an approval digest and whether the link can be published. Review the additional goal IDs and versions in `snapshot.prerequisites`. Publication checks every dependency again. Preview records no delivery.
+4. Publish the reviewed page version through Maxx. If publication changed the version or status, preview again. Approve the running snapshot and send `POST /ltv/offer-tests/publish` with `plan` and `approval`. A changed pool, page or goal requires review. Retry with the same approval and complete original plan to read the existing link, even after a pool or page change. A paused link stays paused.
+
+Example plan for a seven-day attribution window and a 90-day observation period, using values from discovery and Maxx.
+
+```json
+{
+  "account": "replace-with-account-from-discovery",
+  "pool": "studio",
+  "pool_revision": 1,
+  "campaign": 8,
+  "site": "p202_abcdefgh1234",
+  "experiment": "exp_abcdefgh1234",
+  "version": 4,
+  "section": "hero",
+  "primary": "net_revenue",
+  "attribution_hours": 168,
+  "observation_days": 90,
+  "goals": [
+    {"id": 12, "version": 1, "role": "qualification"},
+    {"id": 14, "version": 3, "role": "conversion"}
+  ]
+}
+```
+
+All `qualification` goals must be met. An `exclusion` vetoes delivery. The eligibility lookback ends at the signed assignment time and spans the observation period. Consent and subscription status are checked when the receipt arrives. Track `interest`, `progress`, `retention` and `negative` outcomes separately. At least one `conversion` goal is required. Choose `paid_orders` or `net_revenue` before launch. The observation period must cover attribution and can span up to 365 days.
+
+### Connect the page
+
+Install the listener before the Maxx loader. Forward its original signed receipt and the render result to your own authenticated backend. Here `measurementAllowed` reads the site's consent state, and `postToOwnServer` uses its usual session and CSRF checks.
+
+```js
+window.addEventListener('p202:offer', ({detail}) => {
+  if (measurementAllowed() && detail.receipt) {
+    postToOwnServer('/account/offer-shown', {
+      receipt: detail.receipt,
+      rendered: detail.rendered
+    })
+  }
+})
+```
+
+The server checks consent again, identifies the customer from the session and uses its own approval digest. Send `POST /ltv/offer-tests/shown` with `approval`, `customer_id`, `receipt`, `consent` and `rendered`. Keep credentials on the server. Submit promptly. New receipts expire after 15 minutes. If the signed assignment is up to 60 seconds ahead, the server returns 409 with the Unix time to retry the same receipt. It records no impression until then. Keep failed renders in the assigned group to measure delivery problems. A purchase in the assignment second counts as an outcome. Prior ownership and automatic sales ranking use purchases strictly before that second. A retry of the same assignment returns the same decision with `recorded: false`. This call already logs the impression. Skip the standalone next-offer impression call.
+
+### Read the result and stop
+
+Use `GET /ltv/offer-tests/report?approval=…`. Supply `decision` to trace one exposure. Continue with `after` set to `next_after` until null. Each page covers up to 100 decisions and totals only those rows. For a comparison, read the entire approval without a `decision` filter. Check that `recorded_count` is stable across every page, including an empty last page. Count distinct decisions across all pages and require that total to equal `recorded_count`. Restart if the count changes. If any decisions are missing, leave the comparison preliminary. Only combine mature assignments with complete goal coverage and no unattributed results. Combine sums and counts by currency before dividing by the number assigned. A descriptive leader requires complete, mature, comparable data and never changes page traffic.
+
+A tracked goal alone cannot prove payment. The report requires an eligible payment record or a trusted, authenticated purchase with a matching transaction, campaign, customer, visit and time. Multiple mapped goals for one order count once. Unresolved matches remain unattributed. Reference the original order when recording a refund and give the refund its own stable ID. A $40 order with a $10 return nets $30. Returns after day 90 change current net revenue while the example's observation total stays fixed.
+
+Each approval keeps a count of recorded assignments without customer or click identifiers. If retention, erasure or consent removes some assignments from the report, the comparison stays preliminary and has no leader, even when every variant still has traffic.
+
+A negative API or import adjustment can reduce an order’s net revenue when its `external_ref` identifies the sale. A debit after the observation window affects current net revenue only. An ambiguous payment reference leaves the comparison preliminary.
+
+Check each trace’s `unattributed` entries before comparing variants. A conversion goal changed or archived during attribution leaves the report preliminary, even if its replacement records no purchase. A click-relative goal must remain open through the last second of attribution, measured from the latest visit. Each shared conversion goal must have a campaign attachment or account-wide coverage dating back to the exposure. Removing and restoring a link can leave a gap in that evidence. The report then withholds the leader. A linked reversal of a goal payout that differs from the purchase amount also prevents ranking. Reconcile the buyer’s actual refund before drawing conclusions.
+
+Send `POST /ltv/offer-tests/pause` with `approval` to stop new decisions. Check `maxx_action` before pausing the experiment in Maxx. Leave page traffic unchanged if another active mapping uses the same experiment. Read both states back. History stays available for refunds until click retention deletes the visit and its decision. The revenue ledger remains intact. Set click retention longer than the observation period to keep complete cohorts. Start a new reviewed revision to resume.

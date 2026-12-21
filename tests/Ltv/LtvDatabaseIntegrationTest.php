@@ -94,7 +94,7 @@ final class LtvDatabaseIntegrationTest extends TestCase
             '202_revenue_receipts', '202_revenue_events', '202_revenue_line_items', '202_products', '202_subscriptions',
             '202_companies', '202_personalization_tokens', '202_engagement_events',
             '202_offer_transitions', '202_offer_recommendations', '202_aff_campaigns',
-            '202_offer_pools', '202_offer_exposures',
+            '202_offer_pools', '202_offer_exposures', '202_offer_tests', '202_offer_decisions',
         ] as $table) {
             self::$db->query('TRUNCATE TABLE ' . $table);
         }
@@ -858,6 +858,7 @@ final class LtvDatabaseIntegrationTest extends TestCase
             $preview[$row['resource']] = [$row['action'], $row['count']];
         }
         self::assertSame([
+            'offer-decisions' => ['delete', 0],
             'customer-aliases' => ['delete', 2],
             'personalization-tokens' => ['delete', 1],
             'customer-field-values' => ['delete', 1],
@@ -2082,7 +2083,29 @@ CHILD;
     private static function everyLtvRead(array $seed): array
     {
         ['ltv' => $ltv, 'customer' => $id, 'product' => $product, 'company' => $company, 'webhook' => $webhook] = $seed;
+        $tests = new \Api\V3\Controllers\OfferTestsController(self::$db, 1);
+        $approval = str_repeat('a', 64);
+        // A published test keeps its versioned goal even after the campaign drops it.
+        $snapshot = json_encode([
+            'account' => $tests->discover([])['data']['account'],
+            'pool' => 'studio', 'pool_revision' => 1, 'campaign' => 8,
+            'site' => 'studio', 'experiment' => 'example', 'version' => 1, 'section' => 'hero',
+            'primary' => 'net_revenue', 'attribution_hours' => 168, 'observation_days' => 90,
+            'goals' => [['id' => 3, 'version' => 1, 'role' => 'conversion']],
+            'page' => [
+                'status' => 'running', 'control' => 'control', 'variants' => ['control', 'team'],
+                'section_config' => ['key' => 'hero', 'variants' => [
+                    ['key' => 'control', 'control' => true], ['key' => 'team'],
+                ]],
+            ],
+            'offer' => ['campaign' => 8, 'priority' => 90],
+            'url' => 'https://studio.example/team', 'revision' => 1,
+        ], JSON_THROW_ON_ERROR);
+        self::$db->query("INSERT INTO 202_offer_tests SET user_id=1,approval='$approval',pool='studio',campaign_id=8,
+            experiment='example',revision=1,active=1,snapshot='$snapshot',published_at=UNIX_TIMESTAMP()");
         $reads = [
+            'GET /ltv/offer-tests' => [fn () => $tests->discover([]), 'OfferTestDiscovery', 'object'],
+            'GET /ltv/offer-tests/report' => [fn () => $tests->report(['approval' => $approval]), 'OfferTestReport', 'object'],
             'GET /ltv/offer-pools' => [fn () => $ltv->offerPools(), 'LtvOfferPools', 'object'],
             'GET /ltv/summary' => [fn () => $ltv->summary([]), 'LtvSummary', 'object'],
             'GET /ltv/customers' => [fn () => $ltv->customers([]), 'LtvCustomer', 'list'],
@@ -2897,6 +2920,9 @@ CHILD;
         self::$db->query('UPDATE 202_clicks SET click_lead=1 WHERE click_id IN (3290,3291)');
         self::$db->query('INSERT INTO 202_clicks SET user_id=1, click_id=3290, aff_campaign_id=8,
             click_payout=50, click_lead=0, click_time=1699999999');
+        // An old re-click may lack the first visit's lead flag.
+        self::$db->query("INSERT INTO 202_clicks SET click_id=3290, user_id=1, aff_campaign_id=8,
+            click_payout=50, click_cpc=0, click_lead=0, click_time=1700000001");
         $existingOrder(3290, $buyer, 40);
         $existingOrder(3291, $buyer, 60);
         $existingOrder(3292, $nonLead, 100);
@@ -2919,7 +2945,7 @@ CHILD;
         self::assertSame(8, $api->customerNextOffer($nonLead)['data']['campaign_id']);
 
         $retention = new \Prosper202\Click\ClickRetention(self::$conn);
-        self::assertSame(4, $retention->deleteClicks([3290, 3291, 3292])['202_clicks']);
+        self::assertSame(5, $retention->deleteClicks([3290, 3291, 3292])['202_clicks']);
         self::assertSame(3, (int) $this->scalar('SELECT COUNT(*) FROM 202_revenue_events'));
         $assertHistory();
         self::assertNull($api->customerNextOffer($buyer)['data']);
@@ -3229,6 +3255,120 @@ CHILD;
         self::assertSame(8, $offer['campaign_id']);
         self::assertSame(1, $offer['why']['buyers']);
         self::assertSame(50.0, $offer['why']['estimated_profit']);
+    }
+
+    public function testAutomaticOfferSelectionMatchesEnrollmentBetweenRebuilds(): void
+    {
+        [$api, $cid, $draft] = $this->offerPoolFixture();
+        $draft['pools'][0]['mode'] = 'automatic';
+        $api->saveOfferPools(['revision' => 0, 'policy' => $draft]);
+        $pools = new \Prosper202\Ltv\MysqlOfferPoolRepository(self::$conn);
+        $policy = $pools->current(1)['policy'];
+        $maintenance = new \Prosper202\Ltv\MysqlRecommendationRepository(self::$conn);
+        $at = time() - 120;
+        $buy = self::offerTransitionWriter();
+        $buy($cid, 7, $at - 100);
+        $buy(777, 7, $at - 90);
+        foreach ([778, 779, 780] as $buyer) {
+            $buy($buyer, 8, $at - 60);
+        }
+        $maintenance->rebuildTransitions(1, $at - 30);
+        $next = static fn () => $api->customerNextOffer($cid, ['pool' => 'studio'])['data']['campaign_id'];
+        self::assertSame(8, $next());
+        $buy(777, 10, $at - 1);
+        foreach (['stale', 'rebuilt'] as $phase) {
+            $enrolled = $pools->decisions(1, $cid, $policy, $at, 'studio', beforeAssignment: true)['studio']['offer'];
+            self::assertSame(10, $enrolled['campaign_id']);
+            self::assertSame(1, $enrolled['why']['follow_on']);
+            self::assertSame(10, $next(), $phase);
+            $view = $api->previewOfferPools(['customer_id' => $cid, 'pool' => 'studio']);
+            self::assertSame(10, $view['data']['decisions'][0]['offer']['campaign_id'], $phase);
+            if ($phase === 'stale') {
+                $maintenance->rebuildTransitions(1, $at + 30);
+            }
+        }
+    }
+
+    private static function offerTransitionWriter(): \Closure
+    {
+        return static function (int $buyer, int $campaign, int $when): void {
+            static $click = 7000;
+            ++$click;
+            self::$db->query("INSERT INTO 202_conversion_logs SET user_id=1, campaign_id=$campaign,
+                click_id=$click, payable=1, click_payout=10, conv_time=$when");
+            $conv = self::$db->insert_id;
+            self::$db->query("INSERT INTO 202_revenue_events SET user_id=1, customer_id=$buyer,
+                event_type='purchase', amount=10, currency='USD', source='conversion', conv_id=$conv, occurred_at=$when");
+        };
+    }
+
+    public function testOfferPoolDelayedAssignmentUsesHistoricalTransitions(): void
+    {
+        [$api, $cid, $draft] = $this->offerPoolFixture();
+        $draft['pools'][0]['mode'] = 'automatic';
+        $api->saveOfferPools(['revision' => 0, 'policy' => $draft]);
+        $pools = new \Prosper202\Ltv\MysqlOfferPoolRepository(self::$conn);
+        $policy = $pools->current(1)['policy'];
+        $maintenance = new \Prosper202\Ltv\MysqlRecommendationRepository(self::$conn);
+        $at = time() - 120;
+        $buy = self::offerTransitionWriter();
+        $rank = static fn (bool $assigned): array => $pools->decisions(
+            1, $cid, $policy, $at, 'studio', beforeAssignment: $assigned
+        )['studio']['offer'];
+        foreach ([$cid, 777, 778, 779] as $buyer) {
+            $buy($buyer, 7, $at - 100);
+        }
+        $buy(777, 8, $at - 1);
+        $maintenance->rebuildTransitions(1, $at - 1);
+        $before = $rank(true);
+        self::assertSame(8, $before['campaign_id']);
+        self::assertSame(1, $before['why']['follow_on']);
+        $buy(778, 8, $at);
+        $buy(779, 8, $at + 40);
+        $buy(780, 7, $at + 40);
+        $maintenance->rebuildTransitions(1, $at + 90);
+        self::assertSame(2, $rank(false)['why']['follow_on'], 'ordinary selection includes its own second but no future sales');
+        self::assertSame(3, (int) $this->scalar('SELECT transition_count FROM 202_offer_transitions WHERE from_campaign_id=7 AND to_campaign_id=8'));
+        self::assertSame($before, $rank(true), 'later purchases may change neither support nor its denominator');
+    }
+
+    public function testOfferPoolAssignmentCannotLearnFromItsOwnSecond(): void
+    {
+        [$api, $cid, $draft] = $this->offerPoolFixture();
+        $draft['pools'][0]['mode'] = 'automatic';
+        $api->saveOfferPools(['revision' => 0, 'policy' => $draft]);
+        $pools = new \Prosper202\Ltv\MysqlOfferPoolRepository(self::$conn);
+        $policy = $pools->current(1)['policy'];
+        $at = time() - 120;
+        $winner = static fn (bool $assigned): int => $pools->decisions(
+            1, $cid, $policy, $at, 'studio', beforeAssignment: $assigned
+        )['studio']['offer']['campaign_id'];
+        $start = $at - 180 * 86400;
+        self::$db->query("INSERT INTO 202_conversion_logs SET user_id=1, campaign_id=8, click_id=201,
+            payable=1, click_payout=10, conv_time=$start");
+        $conv = self::$db->insert_id;
+        self::$db->query("INSERT INTO 202_revenue_events SET user_id=1, customer_id=777, event_type='purchase',
+            amount=10, currency='USD', source='conversion', conv_id=$conv, occurred_at=$start");
+        self::assertSame(8, $winner(true), 'the start of the 180-day sales window is inclusive');
+        self::$db->query("INSERT INTO 202_conversion_logs SET user_id=1, campaign_id=10, click_id=202,
+            payable=1, click_payout=50, conv_time=$at");
+        $conv = self::$db->insert_id;
+        self::$db->query("INSERT INTO 202_revenue_events SET user_id=1, customer_id=778, event_type='purchase',
+            amount=50, currency='USD', source='conversion', conv_id=$conv, occurred_at=$at");
+        $event = self::$db->insert_id;
+        foreach (['attributed', 'itemized'] as $kind) {
+            if ($kind === 'itemized') {
+                self::$db->query("UPDATE 202_revenue_events SET conv_id=NULL, source='api' WHERE event_id=$event");
+                self::$db->query("INSERT INTO 202_revenue_line_items SET user_id=1, event_id=$event,
+                    product_id=21, sku='X1', amount=50");
+            }
+            foreach ([-1 => 10, 0 => 8, 1 => 8] as $delta => $expected) {
+                $when = $at + $delta;
+                self::$db->query("UPDATE 202_revenue_events SET occurred_at=$when WHERE event_id=$event");
+                self::assertSame($expected, $winner(true), "$kind at assignment offset $delta");
+                self::assertSame($delta > 0 ? 8 : 10, $winner(false), "$kind in ordinary preview");
+            }
+        }
     }
 
     public function testOfferPoolComparesValueOnlyAcrossCommonCurrencies(): void

@@ -285,6 +285,8 @@ var mcpReadToolRequired = map[string]map[string]interface{}{
 	"ltv_reconcile_preview":     {"export": map[string]any{"version": 1, "profiles": []any{map[string]any{"customer_id": 1, "events": []any{}}}}},
 	"ltv_reconcile_receipt":     {"batch": "1111111111111111111111111111111111111111111111111111111111111111"},
 	"goal_plan_preview":         {"plan": map[string]interface{}{"version": 1}},
+	"offer_test_preview":        {"plan": map[string]any{}},
+	"offer_test_report":         {"approval": "example"},
 	"report_groups":             {"by": "campaign"},
 	"report_crosstab":           {"rows": "country", "cols": "ppc_account"},
 	"report_breakeven":          {"aff_campaign_id": "1"},
@@ -318,6 +320,7 @@ var mcpReadToolPosts = map[string]string{
 	"POST /api/v3/ltv/revenue/reconcile/preview": "ltv_reconcile_preview",
 	"POST /api/v3/ltv/offer-pools/preview":       "offer_pools_preview",
 	"POST /api/v3/goals/plan/preview":            "goal_plan_preview",
+	"POST /api/v3/ltv/offer-tests/preview":       "offer_test_preview",
 	// The server fetches the page's own saved URL and keeps what it found
 	// beside the page; it asks a read scope.
 	"POST /api/v3/landing-pages/1/check": "landing_page_check",

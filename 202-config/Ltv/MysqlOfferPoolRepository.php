@@ -106,7 +106,8 @@ final class MysqlOfferPoolRepository
         int $now,
         ?string $source = null,
         ?array $landing = null,
-        bool $single = false
+        bool $single = false,
+        bool $beforeAssignment = false
     ): array {
         if (!$policy['pools']) {
             return [];
@@ -128,7 +129,11 @@ final class MysqlOfferPoolRepository
                 return [];
             }
         }
-        $facts = $this->history($userId, $customerId, (int) $customer['first_click_id'], $now);
+        // A same-second purchase is an outcome. It cannot change ownership
+        // or sales ranking for this assignment. Keep visit and exposure
+        // clocks and the lower edge of the sales window at delivery time.
+        $revenueThrough = $beforeAssignment ? $now - 1 : $now;
+        $facts = $this->history($userId, $customerId, (int) $customer['first_click_id'], $now, $revenueThrough);
         // A replay consumes no new slot. Discount exactly the sealed visit's timestamp
         // from the rolling count, even if another impression happened in the same second.
         $replay = $landing['replay'] ?? null;
@@ -148,24 +153,52 @@ final class MysqlOfferPoolRepository
         if (!$automatic) {
             return $engine->rank($sources, $facts, [], [], $now);
         }
-        $stats = $this->sales($userId, $now, $policy['offers']);
+        $stats = $this->sales($userId, $now, $policy['offers'], $revenueThrough);
         $paths = [];
         $owned = array_keys($facts['paid']);
         if ($owned) {
-            $placeholders = implode(',', array_fill(0, count($owned), '?'));
-            foreach (
-                $this->rows(
-                    "SELECT from_campaign_id, to_campaign_id, transition_count, from_customers, last_seen_at
-                 FROM 202_offer_transitions WHERE user_id = ? AND from_campaign_id IN ($placeholders)",
-                    $userId,
-                    ...$owned
-                ) as $row
-            ) {
+            foreach ($this->transitions($userId, $owned, $revenueThrough) as $row) {
                 $paths[$row['to_campaign_id']][$row['from_campaign_id']] = $row;
             }
         }
 
         return $engine->rank($sources, $facts, $stats, $paths, $now);
+    }
+
+    private function transitions(int $userId, array $owned, int $through): array
+    {
+        $placeholders = implode(',', array_fill(0, count($owned), '?'));
+        // Preview and assignment need the same ledger clock, even across
+        // daily rebuilds. Only pair purchases by buyers of an owned campaign.
+        return $this->rows(
+            "WITH origins AS (
+                 SELECT re.customer_id, cl.campaign_id, MIN(re.occurred_at) AS first_at
+                 FROM 202_revenue_events re
+                 JOIN 202_conversion_logs cl ON cl.conv_id = re.conv_id AND cl.user_id = re.user_id
+                   AND cl.campaign_id IN ($placeholders)
+                 WHERE re.user_id = ? AND re.occurred_at <= ? AND re.source IN ('conversion','import')
+                   AND re.event_type IN ('purchase','one_time') AND re.amount > 0
+                   AND " . OfferSaleSql::original() . "
+                 GROUP BY re.customer_id, cl.campaign_id
+             ), follow_ons AS (
+                 SELECT a.customer_id, a.campaign_id AS origin_id, cl.campaign_id, MIN(re.occurred_at) AS first_at
+                 FROM origins a
+                 JOIN 202_revenue_events re ON re.customer_id = a.customer_id AND re.user_id = ?
+                 JOIN 202_conversion_logs cl ON cl.conv_id = re.conv_id AND cl.user_id = re.user_id
+                 WHERE re.occurred_at <= ? AND re.source IN ('conversion','import')
+                   AND re.event_type IN ('purchase','one_time') AND re.amount > 0
+                   AND cl.campaign_id <> a.campaign_id AND " . OfferSaleSql::original() . "
+                 GROUP BY a.customer_id, a.campaign_id, a.first_at, cl.campaign_id
+                 HAVING MIN(re.occurred_at) > a.first_at
+             )
+             SELECT b.origin_id AS from_campaign_id, b.campaign_id AS to_campaign_id,
+                    COUNT(*) AS transition_count, t.from_total AS from_customers, MAX(b.first_at) AS last_seen_at
+             FROM follow_ons b
+             JOIN (SELECT campaign_id, COUNT(*) AS from_total FROM origins GROUP BY campaign_id) t
+               ON t.campaign_id = b.origin_id
+             GROUP BY b.origin_id, b.campaign_id, t.from_total",
+            ...[...$owned, $userId, $through, $userId, $through]
+        );
     }
 
     private function campaigns(int $userId): array
@@ -202,7 +235,7 @@ final class MysqlOfferPoolRepository
     }
 
     /** Signals are keyed by their namespace. Repeated charges never vote more than once for ownership. */
-    private function history(int $userId, int $customerId, int $first, int $now): array
+    private function history(int $userId, int $customerId, int $first, int $now, int $revenueThrough): array
     {
         $facts = ['owned' => [], 'blocked' => [], 'paid' => [], 'interest' => [], 'shown' => []];
         $counted = '(' . OfferSaleSql::original() . ' OR (cl.reverses_conv_id IS NOT NULL AND cl.superseded_by IS NULL AND '
@@ -250,14 +283,14 @@ final class MysqlOfferPoolRepository
                AND ((re.event_type IN ('purchase','one_time','renewal') AND re.amount > 0)
                     OR re.event_type IN ('refund','chargeback')
                     OR (re.event_type = 'adjustment' AND re.amount < 0 AND original.event_id IS NOT NULL))",
-            $now,
+            $revenueThrough,
             $userId,
             $customerId,
-            $now,
+            $revenueThrough,
             $userId,
             $customerId,
-            $now,
-            $now,
+            $revenueThrough,
+            $revenueThrough,
             $userId,
             $customerId
         );
@@ -334,10 +367,11 @@ final class MysqlOfferPoolRepository
         foreach (
             $this->rows(
                 'SELECT pool, campaign_id, shown_at FROM 202_offer_exposures
-             WHERE user_id = ? AND customer_id = ? AND shown_at > ?',
+             WHERE user_id = ? AND customer_id = ? AND shown_at > ? AND shown_at <= ?',
                 $userId,
                 $customerId,
-                $now - 365 * 86400
+                $now - 365 * 86400,
+                $now
             ) as $row
         ) {
             $facts['shown'][$row['pool']][$row['campaign_id']][] = (int) $row['shown_at'];
@@ -347,7 +381,7 @@ final class MysqlOfferPoolRepository
     }
 
     /** Paid orders and corrections only. Never count a tracked goal as a sale. */
-    private function sales(int $userId, int $now, array $offers): array
+    private function sales(int $userId, int $now, array $offers, int $revenueThrough): array
     {
         $since = $now - 180 * 86400;
         // Settle refunds per buyer and currency first. A customer who paid in two
@@ -377,10 +411,10 @@ final class MysqlOfferPoolRepository
                     OR (re.event_type = 'adjustment' AND re.amount < 0 AND original.event_id IS NOT NULL))
              GROUP BY item, {$buyer}, {$unit}) AS paid GROUP BY item",
             $since,
-            $now,
+            $revenueThrough,
             $userId,
             $since,
-            $now
+            $revenueThrough
         ), null, 'item');
 
         // Learn from itemized API orders even without attribution. Pick one identifier per
@@ -412,7 +446,7 @@ final class MysqlOfferPoolRepository
                  GROUP BY {$column}, re.customer_id, {$unit}) AS paid GROUP BY item"
             );
             $this->conn->bind($stmt, 'iii' . str_repeat($field === 'sku' ? 's' : 'i', count($ids)), [
-                $userId, $now - 180 * 86400, $now, ...$ids,
+                $userId, $since, $revenueThrough, ...$ids,
             ]);
             foreach ($this->conn->fetchAll($stmt) as $row) {
                 foreach ($wanted[$row['item']] as $id) {

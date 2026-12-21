@@ -177,6 +177,8 @@ final class TableRegistry
     public const string LTV_WEBHOOKS = '202_ltv_webhooks';
     public const string LTV_WEBHOOK_DELIVERIES = '202_ltv_webhook_deliveries';
     public const string PERSONALIZATION_TOKENS = '202_personalization_tokens';
+    public const string OFFER_TESTS = '202_offer_tests';
+    public const string OFFER_DECISIONS = '202_offer_decisions';
     public const string OFFER_POOLS = '202_offer_pools';
     public const string OFFER_EXPOSURES = '202_offer_exposures';
     public const string OFFER_TRANSITIONS = '202_offer_transitions';

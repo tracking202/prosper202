@@ -77,6 +77,37 @@ final class Ltv1982UpgradeIntegrationTest extends TestCase
         }
     }
 
+    /** Existing exposures retain their keys while new experiments get their own tables. */
+    public function test1981ExposureHistoryRemainsCaseExactAfterUpgradeAndRetry(): void
+    {
+        $db = self::requireScratch();
+        self::version('1.9.81');
+        self::q('DROP TABLE IF EXISTS 202_offer_tests, 202_offer_decisions');
+        self::q('ALTER TABLE 202_offer_exposures MODIFY pool varchar(40) COLLATE utf8mb4_general_ci NOT NULL');
+        self::q("INSERT INTO 202_offer_exposures (user_id, customer_id, pool, campaign_id, shown_at)
+            VALUES (97082, 982, 'Studio', 8, 1), (97082, 982, 'studio', 8, 2)");
+        try {
+            foreach (['upgrade', 'retry'] as $run) {
+                [$out, $err] = self::upgrade();
+                self::assertSame('RETURNED true', $out, $err);
+                self::assertSame('1.9.82', self::storedVersion());
+                foreach (['202_offer_tests', '202_offer_decisions'] as $table) {
+                    self::assertSame(1, $db->query("SHOW TABLES LIKE '$table'")->num_rows, "$run missing $table");
+                }
+                self::assertSame(1, $db->query("SHOW COLUMNS FROM 202_offer_tests LIKE 'recorded_count'")->num_rows);
+                self::assertSame(
+                    [['Studio', '1']],
+                    $db->query("SELECT pool, shown_at FROM 202_offer_exposures
+                        WHERE user_id=97082 AND pool='Studio'")->fetch_all()
+                );
+                self::assertSame(2, $db->query('SELECT pool FROM 202_offer_exposures WHERE user_id=97082')->num_rows);
+                self::version('1.9.81');
+            }
+        } finally {
+            self::q('DELETE FROM 202_offer_exposures WHERE user_id=97082');
+        }
+    }
+
     private static function version(string $version): void
     {
         self::q('DELETE FROM 202_version');

@@ -32,6 +32,7 @@ final class MysqlCustomerCrmRepository
      * them too.
      */
     private const ERASED_TABLES = [
+        'offer-decisions' => '202_offer_decisions',
         'customer-aliases' => '202_customer_aliases',
         'personalization-tokens' => '202_personalization_tokens',
         'customer-field-values' => '202_customer_field_values',
@@ -306,6 +307,7 @@ final class MysqlCustomerCrmRepository
                 ['202_subscriptions', 'customer_id', true],
                 ['202_engagement_events', 'customer_id', true],
                 ['202_offer_exposures', 'customer_id', true],
+                ['202_offer_decisions', 'customer_id', true],
                 ['202_personalization_tokens', 'customer_id', true],
                 ['202_clicks_tracking', 'customer_id', false],
             ] as [$table, $column, $hasUserId]) {
@@ -418,6 +420,16 @@ final class MysqlCustomerCrmRepository
 
         $now = time();
         $this->conn->transaction(function () use ($userId, $customerId, $now): void {
+            // Take the same customer lock as delivery before clearing the
+            // decisions, so an in-flight assignment cannot survive erasure.
+            $customer = $this->conn->prepareWrite(
+                'SELECT customer_id FROM 202_customers WHERE user_id = ? AND customer_id = ? FOR UPDATE'
+            );
+            $this->conn->bind($customer, 'ii', [$userId, $customerId]);
+            if ($this->conn->fetchOne($customer) === null) {
+                throw new RecordNotFoundException('Customer not found for this account');
+            }
+
             // The identity graph links clicks by a keyed hash of the same
             // aliases, so it is reached before they go.
             $this->eraseIdentitySignals($userId, $customerId);

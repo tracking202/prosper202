@@ -6,6 +6,7 @@ namespace Prosper202\Goals;
 
 use Prosper202\Conversion\Ledger\Amount;
 use Prosper202\Database\Connection;
+use Prosper202\Identity\ConsentRefusal;
 
 /**
  * Goal definitions, their versions, campaign payouts, and the reads of
@@ -466,7 +467,7 @@ final class MysqlGoalRepository
      *
      * @return array<int, array{0: int, 1: int|null}>
      */
-    private function campaignSet(int $userId, int $campaignId, bool $optedInOnly = false, bool $forUpdate = false): array
+    public function campaignSet(int $userId, int $campaignId, bool $optedInOnly = false, bool $forUpdate = false): array
     {
         $stmt = $this->conn->prepareWrite(
             "SELECT g.goal_id, g.scope, g.scope_id, g.archived_at, g.every_campaign_since, cg.created_at AS attached_at, cg.payable AS row_payable
@@ -747,17 +748,33 @@ final class MysqlGoalRepository
     /**
      * THE read of 202_goal_outcomes: live rows only (superseded_at IS NULL).
      * The funnel, the report, the per-subject breakdown, the API and the
-     * engine's own reconciliation all read through here.
+     * engine's own reconciliation all read through here. Offer attribution
+     * needs event details from the same read and only consenting clicks.
      *
-     * @param array{goal_id?: int, subject_type?: string, subject_id?: int, goal_ids?: list<int>} $filters
+     * @param array{goal_id?: int, subject_type?: string, subject_id?: int, goal_ids?: list<int>, offer_window?: array{customer:int, campaign:int, start:int, end:int}} $filters
      * @return list<array<string, mixed>>
      */
     public function liveOutcomes(int $userId, array $filters, int $limit = 1000, int $offset = 0, bool $forUpdate = false): array
     {
         [$clause, $types, $binds] = self::outcomeFilter($userId, $filters);
-        $stmt = $this->conn->prepareWrite(
-            'SELECT * FROM 202_goal_outcomes WHERE ' . $clause . ' ORDER BY outcome_id LIMIT ? OFFSET ?' . ($forUpdate ? ' FOR UPDATE' : '')
-        );
+        $sql = 'SELECT * FROM 202_goal_outcomes WHERE ' . $clause;
+        if (isset($filters['offer_window'])) {
+            $window = $filters['offer_window'];
+            $consent = ConsentRefusal::standsSql('o.subject_id');
+            $sql = "SELECT o.outcome_id, o.goal_id, o.goal_version, o.reached_at, o.conversion_id,
+                        e.transaction_id, e.name, e.properties, e.revenue, e.revenue_trusted
+                    FROM ($sql) o
+                    JOIN 202_goal_events e ON e.user_id = o.user_id AND e.subject_type = o.subject_type
+                        AND e.subject_id = o.subject_id AND e.event_id = o.event_id
+                    JOIN 202_clicks_tracking ct ON ct.click_id = o.subject_id
+                    WHERE ct.customer_id = ? AND o.campaign_id = ? AND o.subject_type = 'click'
+                        AND o.superseded_by IS NULL AND o.superseded_reason IS NULL
+                        AND o.ineligible_reason IS NULL AND e.consent_withheld = 0 AND NOT {$consent}
+                        AND o.reached_at BETWEEN ? AND ?";
+            $types .= 'iiii';
+            array_push($binds, $window['customer'], $window['campaign'], $window['start'], $window['end']);
+        }
+        $stmt = $this->conn->prepareWrite($sql . ' ORDER BY outcome_id LIMIT ? OFFSET ?' . ($forUpdate ? ' FOR UPDATE' : ''));
         $this->conn->bind($stmt, $types . 'ii', [...$binds, $limit, $offset]);
 
         return $this->conn->fetchAll($stmt);

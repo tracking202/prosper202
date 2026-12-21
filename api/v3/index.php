@@ -1028,8 +1028,16 @@ try {
         });
 
         // Preview accepts a draft in the body but never records an impression.
-        $router->group('/ltv', function (Router $r) use ($crud, $queryParams, $payload) {
+        $router->group('/ltv', function (Router $r) use ($crud, $queryParams, $payload, $auth) {
             $cls = \Api\V3\Controllers\LtvController::class;
+            $tests = static function () use ($auth, $crud) {
+                $auth->requireScope('goals:read');
+                $auth->requireScope('maxx:read');
+                return $crud(\Api\V3\Controllers\OfferTestsController::class);
+            };
+            $r->get('/offer-tests', fn() => $tests()->discover($queryParams));
+            $r->get('/offer-tests/report', fn() => $tests()->report($queryParams));
+            $r->post('/offer-tests/preview', fn() => $tests()->preview($payload));
             $r->get('/offer-pools', fn() => $crud($cls)->offerPools($queryParams));
             $r->post('/offer-pools/preview', fn() => $crud($cls)->previewOfferPools($payload));
         }, [
@@ -1043,8 +1051,17 @@ try {
                 $auth->requirePermission($db, 'access_to_setup_section');
             },
         ]);
-        $router->group('/ltv', function (Router $r) use ($crud, $payload) {
+        $router->group('/ltv', function (Router $r) use ($crud, $payload, $auth) {
             $cls = \Api\V3\Controllers\LtvController::class;
+            $tests = static function () use ($auth, $crud) {
+                $auth->requireScope('ltv:read');
+                $auth->requireScope('goals:read');
+                $auth->requireScope('maxx:read');
+                return $crud(\Api\V3\Controllers\OfferTestsController::class);
+            };
+            $r->post('/offer-tests/publish', fn() => $tests()->publish($payload));
+            $r->post('/offer-tests/shown', fn() => $tests()->shown($payload));
+            $r->post('/offer-tests/pause', fn() => $tests()->pause($payload));
             $r->put('/offer-pools', fn() => $crud($cls)->saveOfferPools($payload));
         }, [
             static function () use ($auth): void {
@@ -2066,7 +2083,7 @@ try {
                     . 'review-plans[/suggest|/{id}[/run|/runs]]}',
                 'spend_ledger'  => '/spend-ledger[/conversions|/sync[/{id}[/run]]]',
                 'learning'      => '/learning[/refresh|/hold|/release]',
-                'ltv'           => '/ltv/{summary|customers|companies|breakdown|mrr|predict|products|offer-pools|fields|revenue|subscriptions|webhooks|integrations}[/{id}][/deliveries|/rotate-secret]',
+                'ltv'           => '/ltv/{summary|customers|companies|breakdown|mrr|predict|products|offer-pools|offer-tests|fields|revenue|subscriptions|webhooks|integrations}[/{id}][/deliveries|/rotate-secret]',
                 'rotators'      => '/rotators[/{id}/rules|/{id}/stats]',
                 'split_tests'   => '/landing-pages/{id}/{split-test|test-plan}, /rotators/{id}/rules/{ruleId}/{split-test|test-plan}',
                 'price_tests'   => '/landing-pages/{id}/price-test, /rotators/{id}/rules/{ruleId}/price-test',
@@ -2521,7 +2538,7 @@ try {
             // applier instead.
             $scopeAction = 'stage';
         }
-        if ($method === 'POST' && $path === '/ltv/offer-pools/preview') {
+        if ($method === 'POST' && in_array($path, ['/ltv/offer-pools/preview', '/ltv/offer-tests/preview'], true)) {
             // A policy draft is too large for a query string. The preview writes nothing.
             $scopeAction = 'read';
         }

@@ -84,6 +84,8 @@ final class ClickRetention
         '202_clicks_record',
         '202_clicks_site',
         '202_clicks_spy',
+        // A decision must not outlive its customer link or refusal history.
+        '202_offer_decisions',
         '202_clicks_tracking',
         '202_clicks_variable',
         '202_clicks_rotator',

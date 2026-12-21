@@ -1554,6 +1554,29 @@ if (!function_exists('_upgrade_1956_baseline')) {
     }
 }
 
+if (!function_exists('_upgrade_offer_exposure_pool')) {
+    /** The additive reconciler cannot make existing exposure keys case-sensitive. */
+    function _upgrade_offer_exposure_pool(): bool
+    {
+        $probe = _upgrade_query("SHOW FULL COLUMNS FROM `202_offer_exposures` LIKE 'pool'");
+        $pool = $probe instanceof \mysqli_result ? $probe->fetch_assoc() : null;
+        if (!is_array($pool)) {
+            return false;
+        }
+        if ($pool['Collation'] === 'utf8mb4_bin') {
+            return true;
+        }
+        // Never narrow a customized key or remove a custom default.
+        if ($pool['Type'] !== 'varchar(40)' || $pool['Null'] !== 'NO' || $pool['Default'] !== null) {
+            _upgrade_note('The custom 202_offer_exposures.pool column needs utf8mb4_bin before retrying.');
+            return false;
+        }
+
+        return _upgrade_query('ALTER TABLE `202_offer_exposures`
+            MODIFY `pool` varchar(40) COLLATE utf8mb4_bin NOT NULL') !== false;
+    }
+}
+
 if (!function_exists('_upgrade_ppc_variable_network_width')) {
     /**
      * 202_ppc_network_variables.ppc_network_id as wide as the source id it
@@ -1733,6 +1756,10 @@ if (!function_exists('_upgrade_measurement_tables')) {
             if ($hashApiKeys
                 && $definition->tableName === \Prosper202\Database\Schema\TableRegistry::API_KEYS
                 && !_upgrade_hash_api_keys()) {
+                $ok = false;
+            }
+            if ($definition->tableName === \Prosper202\Database\Schema\TableRegistry::OFFER_EXPOSURES
+                && !_upgrade_offer_exposure_pool()) {
                 $ok = false;
             }
             // The reconciler retypes no column; a custom variable's source id
@@ -6114,8 +6141,7 @@ class UPGRADE
         }
 
         if ($prosper202_version == '1.9.81') {
-            // A schema change for 1.9.82 belongs in this block, reconciled
-            // before the version is written.
+            // Reconcile all 1.9.82 tables before advancing the stored version.
             $step_ok = _upgrade_measurement_tables([
                 // The company-linking probe's index (user_company_string), so an
                 // account with nothing to link does not read every customer.
@@ -6123,6 +6149,9 @@ class UPGRADE
                 // Ledger lookup and reconciliation receipts.
                 \Prosper202\Database\Tables\LtvTables::revenueEvents(),
                 \Prosper202\Database\Tables\LtvTables::revenueReceipts(),
+                \Prosper202\Database\Tables\LtvTables::offerTests(),
+                \Prosper202\Database\Tables\LtvTables::offerDecisions(),
+                \Prosper202\Database\Tables\LtvTables::offerExposures(),
             ]);
             if ($step_ok) {
                 if (_upgrade_query("UPDATE 202_version SET version='1.9.82'") !== false) {
