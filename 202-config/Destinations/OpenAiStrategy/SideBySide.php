@@ -121,7 +121,6 @@ final class SideBySide
      */
     private function creditedMoney(int $userId, int $last, int $multi, int $from, int $to): array
     {
-        $latest = LatestVisit::isLatest('c');
         $stmt = $this->conn->prepareRead(
             "SELECT c.ppc_account_id, cr.model_id, SUM(cr.credit) AS conversions, SUM(cr.revenue) AS revenue,
                     MIN(COALESCE(cl.currency, '')) AS low_code, MAX(COALESCE(cl.currency, '')) AS high_code
@@ -129,8 +128,9 @@ final class SideBySide
              JOIN 202_attribution_credits cr ON cr.model_id = m.model_id
              JOIN 202_clicks c ON c.click_id = cr.click_id AND c.user_id = m.user_id
              LEFT JOIN 202_conversion_logs cl ON cl.conv_id = cr.conv_id AND cl.user_id = m.user_id
-             WHERE m.user_id = ? AND cr.model_id IN (?, ?) AND cr.conv_time BETWEEN ? AND ? AND $latest
-             GROUP BY c.ppc_account_id, cr.model_id"
+             WHERE m.user_id = ? AND cr.model_id IN (?, ?) AND cr.conv_time BETWEEN ? AND ?
+               AND " . LatestVisit::isLatest('c') . '
+             GROUP BY c.ppc_account_id, cr.model_id'
         );
         $this->conn->bind($stmt, 'iiiii', [$userId, $last, $multi, $from, $to]);
         $out = [];
