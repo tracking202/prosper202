@@ -18,7 +18,7 @@ use Prosper202\Destinations\OpenAiAdsDestination;
  * type the destination sends as a goal.
  *
  * A sale goal (most goal events carry money) is worth the profit of the
- * sale itself, first sale only, over sales old enough that their wait is
+ * qualifying sale itself, over sales old enough that their wait is
  * over. A step goal (a booking, a lead: most carry no money) is worth the
  * profit of the customer's paid sales within FOLLOW days after it, over
  * steps old enough for those days to have passed; a step with no customer
@@ -170,7 +170,10 @@ final class GoalValue
                 $r = Ranges::mean($withRepeats, $seed + 1);
                 $answer['with_repeats'] = ['days' => self::FOLLOW, 'events' => $r['events'], 'mean' => self::money($r['mean']), 'low' => self::money($r['low']), 'high' => self::money($r['high'])];
                 $answer['notes'][] = 'Counting each customer\'s repeat purchases within ' . self::FOLLOW . ' days, a goal sale is worth about '
-                    . self::money($r['mean']) . ' ' . $currency . ' in profit. The suggestion uses the first sale only, so it stays safe if repeats slow down.';
+                    . self::money($r['mean']) . ' ' . $currency . ' in profit. '
+                    . (($strategy['new_customers_only'] ?? true)
+                        ? 'The target uses profit from the first qualifying sale for each known customer.'
+                        : 'The target uses profit per goal sale, including qualifying repeat orders.');
             }
         }
 

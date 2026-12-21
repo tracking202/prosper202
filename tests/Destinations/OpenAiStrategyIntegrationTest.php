@@ -1422,6 +1422,74 @@ final class OpenAiStrategyIntegrationTest extends TestCase
         self::assertArrayNotHasKey('strategy_unavailable', $normal);
     }
 
+    public function testAdGroupIdentitySurvivesReusedAdReferences(): void
+    {
+        $store = $this->store();
+        $destination = $this->destination($store, null);
+        $now = time();
+        $hour = intdiv($now - 2 * 86400, 3600) * 3600;
+        $day = gmdate('Y-m-d', $hour);
+        $read = new StrategyRead(new Connection(self::$db), $store, $this->queue($store));
+        $report = static fn (?string $campaign): array => $read->read(1, $destination, ['ad_groups'], '20', $campaign, 7, $now)['ad_groups'];
+        foreach (['A' => ['Z', 10, 1], 'B' => ['B', 20, 3]] as $owner => [$campaign, $spend, $goals]) {
+            self::fixture("INSERT INTO 202_spend_ledger SET user_id=1, platform='openai_ads', account_ref='acct_$owner',
+                campaign_ref='cmpn_$campaign', ad_group_ref='adgrp_$owner', ad_ref='ad_X', hour_start=$hour,
+                spend=$spend, impressions=3000, platform_clicks=15, currency='USD', created_at=1, updated_at=1");
+            self::fixture("INSERT INTO 202_ad_platform_conversions SET user_id=1, platform='openai_ads', account_ref='acct_$owner',
+                ad_ref='ad_X', day='$day', timezone='UTC', conversions=$goals, updated_at=$now");
+        }
+        // The click carries the ad variable alone. It belongs to neither
+        // group unambiguously, even after narrowing the campaign.
+        self::fixture("INSERT INTO 202_ppc_networks SET ppc_network_id=64401, user_id=1, ppc_network_name='Group fixture',
+            ppc_network_platform='chatgpt_ads', ppc_network_time=0");
+        self::fixture("INSERT INTO 202_ppc_network_variables SET ppc_variable_id=64401, ppc_network_id=64401,
+            name='ad_id', parameter='ad_id', placeholder='{ad_id}'");
+        self::fixture("INSERT INTO 202_custom_variables SET custom_variable_id=644001, ppc_variable_id=64401, variable='ad_X'");
+        self::fixture("INSERT INTO 202_variable_sets2 SET variable_set_id=644001, variables='644001'");
+        self::fixture("INSERT INTO 202_dataengine SET user_id=1, click_id=6440001, click_time=$hour+60, ppc_network_id=64401,
+            ppc_account_id=70, aff_campaign_id=31, variable_set_id='644001', clicks=1, leads=1, income=10");
+        try {
+            self::assertSame(0, $report('cmpn_Z')['totals']['clicks']);
+            self::fixture("UPDATE 202_spend_ledger SET ad_ref='ad_x' WHERE account_ref='acct_B'");
+            self::assertSame(0, $report('cmpn_Z')['totals']['clicks']);
+            self::fixture("UPDATE 202_spend_ledger SET ad_ref='ad_Y' WHERE account_ref='acct_B'");
+            self::assertSame(1, $report('cmpn_Z')['totals']['clicks']);
+            self::fixture("UPDATE 202_spend_ledger SET ad_ref='ad_X' WHERE account_ref='acct_B'");
+        } finally {
+            self::fixture('DELETE FROM 202_dataengine WHERE user_id=1 AND click_id=6440001');
+            self::fixture('DELETE FROM 202_variable_sets2 WHERE variable_set_id=644001');
+            self::fixture('DELETE FROM 202_custom_variables WHERE custom_variable_id=644001');
+            self::fixture('DELETE FROM 202_ppc_network_variables WHERE ppc_variable_id=64401');
+            self::fixture('DELETE FROM 202_ppc_networks WHERE ppc_network_id=64401 AND user_id=1');
+        }
+        $all = $report(null);
+        self::assertCount(2, $all['ad_groups']);
+        self::assertSame(4, $all['totals']['goal_events']);
+        self::assertSame('30.00', $all['totals']['spend']);
+        self::assertStringContainsString('ambiguous', implode(' ', $all['notes']));
+        foreach (['B' => ['B', '20.00', 3], 'A' => ['Z', '10.00', 1]] as $owner => [$campaign, $spend, $goals]) {
+            $row = array_column($all['ad_groups'], null, 'account_ref')['acct_' . $owner];
+            self::assertSame(['cmpn_' . $campaign, 'adgrp_' . $owner, $spend, $goals],
+                [$row['campaign_ref'], $row['ad_group_ref'], $row['spend'], $row['goal_events']]);
+            $filtered = $report('cmpn_' . $campaign);
+            self::assertSame($spend, $filtered['totals']['spend']);
+            self::assertSame($goals, $filtered['totals']['goal_events']);
+            self::assertStringContainsString('ambiguous', implode(' ', $filtered['notes']));
+        }
+        self::fixture("UPDATE 202_spend_ledger SET campaign_ref='cmpn_B', ad_group_ref='adgrp_B' WHERE account_ref='acct_A'");
+        self::assertCount(2, $report('cmpn_B')['ad_groups']);
+        self::fixture("DELETE FROM 202_ad_platform_conversions WHERE account_ref='acct_B'");
+        $partial = $report(null);
+        self::assertNull($partial['totals']['goal_events']);
+        self::assertSame([null, 1], array_column($partial['ad_groups'], 'goal_events'));
+        // Daily counts do not identify which group an ad was in.
+        self::fixture("INSERT INTO 202_spend_ledger SET user_id=1, platform='openai_ads', account_ref='acct_A',
+            campaign_ref='cmpn_new', ad_group_ref='adgrp_new', ad_ref='ad_X', hour_start=$hour+3600,
+            spend=5, currency='USD', created_at=1, updated_at=1");
+        self::assertCount(3, $report(null)['ad_groups']);
+        self::assertNull($report('cmpn_new')['totals']['goal_events']);
+    }
+
     public function testConversionCoverageBeforeAdGroupJudgments(): void
     {
         $store = $this->store();
@@ -1999,6 +2067,17 @@ final class OpenAiStrategyIntegrationTest extends TestCase
         self::assertLessThan(40.0, (float) $target['value']['low']);
         self::assertGreaterThan(40.0, (float) $target['value']['high']);
         self::assertEqualsWithDelta((float) $target['value']['low'] * 0.7, (float) $target['suggested'], 0.006, 'the low end less 30%');
+
+        // Mature observations are explanatory. Their note must describe which sales can be goals.
+        foreach ([false, true] as $firstOnly) {
+            $store->setStrategy(1, $dest, ['enabled' => false, 'margin_pct' => 40, 'new_customers_only' => $firstOnly], time());
+            $mature = (new StrategyRead(new Connection(self::$db), $store, $this->queue($store)))
+                ->read(1, $dest, ['target'], null, null, 30, time() + 95 * 86400)['target'][0];
+            self::assertSame(30, $mature['with_repeats']['events']);
+            $notes = implode(' ', $mature['notes']);
+            self::assertSame($firstOnly, str_contains($notes, 'first qualifying sale'));
+            self::assertSame(!$firstOnly, str_contains($notes, 'including qualifying repeat orders'));
+        }
     }
 
     public function testMarginPrecisionCannotChangeOutboundProfit(): void
