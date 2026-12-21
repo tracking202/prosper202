@@ -269,12 +269,13 @@ final class OfferExperimentReport
     }
 
     /**
-     * Goal versions follow receipt time. A relevant event that happened
-     * in the window but arrived after a rule change may leave no outcome.
+     * Versions follow receipt time. The evaluator replays the whole click,
+     * including prerequisite and threshold events before assignment. A
+     * relevant event received under a new rule may leave no outcome.
      *
      * @param list<string> $triggers
      */
-    private function crossedRuleChange(int $click, int $shown, int $deadline, int $change, array $triggers): bool
+    private function crossedRuleChange(int $click, int $deadline, int $change, array $triggers): bool
     {
         if ($triggers === []) {
             return false;
@@ -282,8 +283,8 @@ final class OfferExperimentReport
         $marks = implode(',', array_fill(0, count($triggers), '?'));
         return $this->rows("SELECT 1 FROM 202_goal_events
             WHERE user_id = ? AND subject_type = 'click' AND subject_id = ? AND received_at >= ?
-            AND occurred_at BETWEEN ? AND ? AND name IN ($marks) LIMIT 1",
-            'iiii' . str_repeat('s', count($triggers)), [$click, $change, $shown, $deadline, ...$triggers]) !== [];
+            AND occurred_at <= ? AND name IN ($marks) LIMIT 1",
+            'iii' . str_repeat('s', count($triggers)), [$click, $change, $deadline, ...$triggers]) !== [];
     }
 
     private function trace(array $plan, array $d, int $coverageStart, ?int $coverageEnd): array
@@ -409,7 +410,7 @@ final class OfferExperimentReport
             $shown = (int) $row['shown_at'];
             $deadline = $shown + $plan['attribution_hours'] * 3600;
             if ($coverageEnd !== null && $coverageEnd > $deadline
-                && $this->crossedRuleChange((int) $row['click_id'], $shown, $deadline, $coverageEnd, $triggers)) {
+                && $this->crossedRuleChange((int) $row['click_id'], $deadline, $coverageEnd, $triggers)) {
                 $end = 0;
             }
             $trace = $this->trace($plan, $row, $start, $end);

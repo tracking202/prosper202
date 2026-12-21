@@ -681,9 +681,15 @@ final class OfferExperimentIntegrationTest extends TestCase
             ['event_id' => 'late-event', 'name' => $trigger],
         ]]);
         $deadline = (int) self::$db->query('SELECT MAX(shown_at) FROM 202_offer_decisions')->fetch_row()[0] + 168 * 3600;
+        $shown = (int) self::$db->query('SELECT shown_at FROM 202_offer_decisions WHERE click_id=106')->fetch_row()[0];
         $changed = $deadline + 10;
         self::fixture("UPDATE 202_goal_versions SET effective_at=$changed WHERE goal_id=$goal AND version=2");
         foreach ([
+            // Earlier events can satisfy a prerequisite or contribute
+            // to a threshold when replaying the same click.
+            [$trigger, $shown - 1, $changed - 1, false],
+            [$trigger, $shown - 1, $changed, true],
+            [$trigger, $shown, $changed, true],
             [$trigger, $deadline - 1, $changed - 1, false],
             [$trigger, $deadline - 1, $changed, true],
             [$trigger, $deadline - 1, $changed + 1, true],
