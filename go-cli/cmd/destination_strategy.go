@@ -29,11 +29,11 @@ const strategyHint = "`p202 destination strategy <id>` shows what the strategy w
 
 var destinationStrategyCmd = &cobra.Command{
 	Use:   "strategy <id>",
-	Short: "ChatGPT Ads optimization strategy: sales it would send, a target cost, ad groups by theme",
+	Short: "Preview ChatGPT Ads strategy and CPA",
 	Long: "Reads the strategy (on or off) against your own data: which of the last 30 days of sales would go as the\n" +
 		"goal and why the others would not (preview), a target cost per goal from breakeven and customer value with\n" +
-		"how sure it is (target; it says when there are too few sales), clicks, sales and spend by ad group and by\n" +
-		"p202_theme (ad_groups), goal events sent beside those OpenAI counted (goal_counts), and last click beside multi-touch\n" +
+		"how sure it is (target; it says when there are too few sales), clicks, sales and spend by ad group with\n" +
+		"one theme per group (ad_groups), goal events sent beside those OpenAI counted (goal_counts), and last click beside multi-touch\n" +
 		"(attribution). Nothing is changed or sent.\n\n" +
 		"  p202 destination strategy 3\n" +
 		"  p202 destination strategy 3 --parts target --breakeven 40",
@@ -92,7 +92,7 @@ var destinationStrategyCmd = &cobra.Command{
 
 var destinationSetStrategyCmd = &cobra.Command{
 	Use:   "set-strategy <id> (--on | --off | --remove) [settings]",
-	Short: "Turn the ChatGPT Ads optimization strategy on or off, or change its rules",
+	Short: "Edit ChatGPT Ads optimization rules",
 	Long: "With the strategy on, a sale goes to OpenAI as the goal event only after --hold-days, and only if it was\n" +
 		"not refunded past --max-refund-pct in that time, was a new customer's first (--new-customers-only) and meets\n" +
 		"--min-value and --min-profit. Other sales go as the custom event p202_sale (--others custom) or not at all\n" +
