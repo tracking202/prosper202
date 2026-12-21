@@ -1104,7 +1104,7 @@ func expandLookupIDs(parts []string) []string {
 	var out []string
 	for _, part := range parts {
 		items := strings.Split(part, " and ")
-		if len(items) < 2 || !recordID.MatchString(items[1]) {
+		if len(items) < 2 {
 			out = append(out, part)
 			continue
 		}
@@ -1126,7 +1126,18 @@ func expandLookupIDs(parts []string) []string {
 		}
 		nouns = nouns[1:]
 		nouns[len(nouns)-1] = stemWord(nouns[len(nouns)-1])
-		if namedLookup(nouns) == "" || slices.ContainsFunc(items[1:], func(id string) bool { return !recordID.MatchString(id) }) {
+		// Use the same polite suffix handling as requestParts. Check
+		// the original token too so "-43" cannot turn into ID 43.
+		valid := namedLookup(nouns) != ""
+		for i, item := range items[1:] {
+			id := subjectWords(item)
+			if len(id) != 1 || !recordID.MatchString(id[0]) || strings.Fields(item)[0] != id[0] {
+				valid = false
+				break
+			}
+			items[i+1] = id[0]
+		}
+		if !valid {
 			out = append(out, part)
 			continue
 		}

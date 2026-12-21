@@ -1677,3 +1677,48 @@ func TestSearchCoordinatedIDs(t *testing.T) {
 		}
 	}
 }
+
+func TestSearchCoordinatedLookupSuffix(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	tree := buildCommandTree(rootCmd)
+	for _, q := range []string{"show user 42 and 43 please", "show users 42, 43 for me", "get user 42 kindly and 43 thanks"} {
+		for _, after := range []string{" then list campaigns", " then delete it"} {
+			query := q + after
+			a := runSearch(tree, []string{query}, 1)
+			if len(a.Steps) != 3 {
+				t.Errorf("%s: got %d steps", query, len(a.Steps))
+				continue
+			}
+			for _, s := range a.Steps[:2] {
+				if !s.GoodMatch || len(s.Results) == 0 || s.Results[0].Command != "p202 user get" {
+					t.Errorf("%s: expected individual user reads", query)
+				}
+			}
+			last := a.Steps[2]
+			if after == " then delete it" {
+				if last.GoodMatch || len(last.Results) > 0 {
+					t.Errorf("%s: resolved an ambiguous deletion", query)
+				}
+			} else if !last.GoodMatch || len(last.Results) == 0 || last.Results[0].Command != "p202 campaign list" {
+				t.Errorf("%s: lost campaign listing", query)
+			}
+			found := false
+			for _, r := range mcpCLIOnly(tree, query) {
+				if r.Command == "p202 user get" {
+					found = true
+				}
+				if r.Effect == effectDestructive {
+					t.Errorf("%s: suggested %s", query, r.Command)
+				}
+			}
+			if !found {
+				t.Errorf("%s: MCP omitted user get", query)
+			}
+		}
+	}
+	for _, extra := range []string{"43 active", "43.5", "-43", "43 more please", "43 or 44", "0"} {
+		if got := expandLookupIDs([]string{"show user 42 and " + extra}); len(got) != 1 {
+			t.Errorf("expanded %q as a user ID", extra)
+		}
+	}
+}
