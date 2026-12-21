@@ -663,6 +663,41 @@ final class OfferExperimentIntegrationTest extends TestCase
         }
     }
 
+    public static function lateOfferEvents(): array
+    {
+        return [['view'], ['purchase']];
+    }
+
+    /** @dataProvider lateOfferEvents */
+    public function testLateOfferEventCanLoseAnOutcomeAtTheReceiptBoundary(string $trigger): void
+    {
+        [$tests, , $key, , $chain, $purchase] = $this->matureRevenueComparison(true);
+        $goal = $trigger === 'view' ? $chain[0] : $purchase;
+        $this->goals->addVersion(1, $goal, \Prosper202\Goals\GoalDefinition::parse([
+            'name' => 'Revised view', 'trigger' => ['event' => 'revised_view'],
+        ], $goal), time());
+        // A late event was accepted but does not fire under v2.
+        (new EventsController(self::$db, 1))->create(['click_id' => 106, 'events' => [
+            ['event_id' => 'late-event', 'name' => $trigger],
+        ]]);
+        $deadline = (int) self::$db->query('SELECT MAX(shown_at) FROM 202_offer_decisions')->fetch_row()[0] + 168 * 3600;
+        $changed = $deadline + 10;
+        self::fixture("UPDATE 202_goal_versions SET effective_at=$changed WHERE goal_id=$goal AND version=2");
+        foreach ([
+            [$trigger, $deadline - 1, $changed - 1, false],
+            [$trigger, $deadline - 1, $changed, true],
+            [$trigger, $deadline - 1, $changed + 1, true],
+            [$trigger, $deadline + 1, $changed + 1, false],
+            ['unrelated', $deadline - 1, $changed, false],
+        ] as [$name, $occurred, $received, $lost]) {
+            self::fixture("UPDATE 202_goal_events SET name='$name', occurred_at=$occurred, received_at=$received
+                WHERE subject_type='click' AND subject_id=106 AND event_id='late-event'");
+            $report = $tests->report($key)['data'];
+            self::assertSame($lost, $report['preliminary']);
+            self::assertSame($lost ? null : 'sharing', $report['descriptive_leader']);
+        }
+    }
+
     private function matureRevenueComparison(bool $prerequisites = false): array
     {
         [$tests, $first, $plan, $api] = $this->setupOffer();
@@ -710,7 +745,7 @@ final class OfferExperimentIntegrationTest extends TestCase
         self::assertFalse($report['preliminary']);
         self::assertSame('sharing', $report['descriptive_leader']);
 
-        return [$tests, $first, $key, $api, $chain];
+        return [$tests, $first, $key, $api, $chain, $plan['goals'][0]['id']];
     }
 
     public static function linkedAdjustments(): array

@@ -185,7 +185,7 @@ final class OfferExperimentReport
      * Intersect the campaign membership and version windows of every pinned conversion goal.
      * A removed attachment leaves no history to justify an earlier start.
      *
-     * @return array{int, ?int, ?int} inclusive start, exclusive end and shortest click window in seconds
+     * @return array{int, ?int, ?int, list<string>} start, exclusive end, shortest click window in seconds and trigger names
      */
     private function conversionCoverage(array $plan, int $published): array
     {
@@ -196,14 +196,14 @@ final class OfferExperimentReport
             }
         }
         if ($versions === []) {
-            return [0, null, null];
+            return [0, null, null, []];
         }
         $repo = new MysqlGoalRepository($this->conn);
         $set = $repo->campaignSet($this->user, (int) $plan['campaign']);
         $starts = $ends = [];
         foreach ($versions as $id => $_) {
             if (!isset($set[$id])) {
-                return [0, 0, null];
+                return [0, 0, null, []];
             }
             [$starts[$id], $ends[$id]] = $set[$id];
         }
@@ -213,6 +213,7 @@ final class OfferExperimentReport
         $specs = array_column($repo->specsWithPrerequisites($this->user, $starts, $ends), null, 'goalId');
         $start = 0;
         $end = $clickWindow = null;
+        $triggers = [];
         $pending = array_keys($versions);
         $seen = [];
         while ($pending !== []) {
@@ -223,7 +224,7 @@ final class OfferExperimentReport
             $seen[$id] = true;
             $spec = $specs[$id] ?? null;
             if ($spec === null) {
-                return [0, 0, null];
+                return [0, 0, null, []];
             }
             $start = max($start, $spec->startsAt);
             if ($spec->endsAt !== null) {
@@ -241,7 +242,7 @@ final class OfferExperimentReport
                 }
             }
             if ($selected === null || (isset($versions[$id]) && $selected['version'] !== $versions[$id])) {
-                return [0, 0, null];
+                return [0, 0, null, []];
             }
             if (!isset($versions[$id])) {
                 $start = max($start, $selected['effective_at']);
@@ -249,19 +250,40 @@ final class OfferExperimentReport
             try {
                 $definition = GoalDefinition::parse($selected['definition'], $id);
             } catch (\Prosper202\Goals\InvalidGoalDefinition) {
-                return [0, 0, null];
+                return [0, 0, null, []];
+            }
+            if ($definition->triggerEvent !== null) {
+                $triggers[] = $definition->triggerEvent;
             }
             array_push($pending, ...$definition->after);
             if ($definition->withinDays !== null) {
                 if ($definition->withinFrom !== 'click') {
                     // A web visit has no install timestamp.
-                    return [0, 0, null];
+                    return [0, 0, null, []];
                 }
                 $clickWindow = min($clickWindow ?? PHP_INT_MAX, $definition->withinDays * 86400);
             }
         }
 
-        return [$start, $end, $clickWindow];
+        return [$start, $end, $clickWindow, array_values(array_unique($triggers))];
+    }
+
+    /**
+     * Goal versions follow receipt time. A relevant event that happened
+     * in the window but arrived after a rule change may leave no outcome.
+     *
+     * @param list<string> $triggers
+     */
+    private function crossedRuleChange(int $click, int $shown, int $deadline, int $change, array $triggers): bool
+    {
+        if ($triggers === []) {
+            return false;
+        }
+        $marks = implode(',', array_fill(0, count($triggers), '?'));
+        return $this->rows("SELECT 1 FROM 202_goal_events
+            WHERE user_id = ? AND subject_type = 'click' AND subject_id = ? AND received_at >= ?
+            AND occurred_at BETWEEN ? AND ? AND name IN ($marks) LIMIT 1",
+            'iiii' . str_repeat('s', count($triggers)), [$click, $change, $shown, $deadline, ...$triggers]) !== [];
     }
 
     private function trace(array $plan, array $d, int $coverageStart, ?int $coverageEnd): array
@@ -363,7 +385,7 @@ final class OfferExperimentReport
                 'assigned' => 0, 'failed_render' => 0, 'mature' => 0, 'paid_orders' => 0, 'buyers' => 0,
                 'unattributed' => 0, 'net_revenue' => [], 'observed_net_revenue' => [], 'role_visitors' => []];
         }
-        [$coverageStart, $coverageEnd, $clickWindow] = $this->conversionCoverage($plan, (int) $test['published_at']);
+        [$coverageStart, $coverageEnd, $clickWindow, $triggers] = $this->conversionCoverage($plan, (int) $test['published_at']);
         $engine = new GoalEngine($this->conn, notifier: new TrafficSourceNotifier($this->conn));
         foreach ($rows as $row) {
             $start = $coverageStart;
@@ -383,6 +405,12 @@ final class OfferExperimentReport
             } elseif ($clickWindow !== null) {
                 $start = max($start, $visit->clickAt);
                 $end = min($end ?? PHP_INT_MAX, $visit->clickAt + $clickWindow);
+            }
+            $shown = (int) $row['shown_at'];
+            $deadline = $shown + $plan['attribution_hours'] * 3600;
+            if ($coverageEnd !== null && $coverageEnd > $deadline
+                && $this->crossedRuleChange((int) $row['click_id'], $shown, $deadline, $coverageEnd, $triggers)) {
+                $end = 0;
             }
             $trace = $this->trace($plan, $row, $start, $end);
             $traces[] = $trace;
