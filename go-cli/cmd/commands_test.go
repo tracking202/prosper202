@@ -167,6 +167,7 @@ func TestCommandsSubtreeAndPlainForms(t *testing.T) {
 // Raised to 40,090 for the ChatGPT Ads ad group commands (3), bringing it to 40,004.
 // Raised to 40,150 when 1.9.81 merged into the ad group commands, bringing it to 40,066.
 // Raised to 40,240 when 1.9.81 merged into the ad group commands again, bringing it to 40,155.
+// 1.9.81's geographic bids, merged into the ad group commands, bring it to 40,235.
 const briefCatalogBudget = 40240
 
 func TestCommandsBriefIsTheCatalogAnAgentReads(t *testing.T) {
