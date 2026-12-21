@@ -1095,6 +1095,11 @@ func addSearchSteps(summed, bm25f *rankCorpus, a *searchAnswer, limit int) {
 			}
 		}
 		collection := collectionSubject(clause, ask)
+		if previousList && ask.verb == "" && ask.intent == intentRead {
+			// "list users and customers" names a second collection. Resolve
+			// it in the same way as "show customers", including LTV nouns.
+			collection = collectionSubject(clause, searchAsk{intent: intentRead, single: true, verb: "show"})
+		}
 		collectionOnly = len(collection) != 0
 		var part searchAnswer
 		target, scoped := scopedFollowUp(resource, clause, ask)
@@ -1168,6 +1173,12 @@ func addSearchSteps(summed, bm25f *rankCorpus, a *searchAnswer, limit int) {
 			lookup := step
 			if collectionOnly {
 				lookup.Part = "list " + strings.Join(collection, " ")
+			}
+			// A second resource may inherit "list" without repeating it.
+			// Keep the collection distinct from a selected record.
+			if ask.intent == intentRead && len(part.Results) > 0 {
+				path := part.Results[0].Command
+				previousList = previousList || strings.HasSuffix(path, " list") || ltvListResources[path] != ""
 			}
 			resource = stepResource(lookup)
 		}

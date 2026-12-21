@@ -1321,3 +1321,48 @@ func TestSearchUnsupportedQuantityPreservesNextDelete(t *testing.T) {
 		}
 	}
 }
+
+func TestSearchInheritedListsRequireSelection(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	tree := buildCommandTree(rootCmd)
+	for _, tc := range []struct{ query, want string }{
+		{"list users and customers then delete it", ""},
+		{"list users and customers then delete one", "p202 ltv customer erase"},
+		{"list users and campaigns then delete it", ""},
+		{"list users and campaigns then delete one", "p202 campaign delete"},
+		{"list users and list campaigns then delete it", ""},
+		{"list users and staged changes then apply it", ""},
+		{"list users and staged changes then apply the second one", "p202 change apply"},
+		{"list users and staged changes then discard that change", ""},
+		{"list users and campaigns then show the first campaign then delete it", "p202 campaign delete"},
+	} {
+		a := runSearch(tree, []string{tc.query}, 3)
+		if len(a.Steps) < 3 {
+			t.Errorf("%s: only %d steps", tc.query, len(a.Steps))
+			continue
+		}
+		step := a.Steps[len(a.Steps)-1]
+		if tc.want == "" {
+			if step.GoodMatch || len(step.Results) > 0 {
+				t.Errorf("%s: expected no action", tc.query)
+			}
+		} else if !step.GoodMatch || len(step.Results) != 1 || step.Results[0].Command != tc.want {
+			t.Errorf("%s: missing %s", tc.query, tc.want)
+		}
+		// Campaign deletion and change application have native MCP
+		// tools. Only CLI-only actions appear among these suggestions.
+		if tc.want != "" && tc.want != "p202 ltv customer erase" {
+			continue
+		}
+		got := ""
+		for _, r := range mcpCLIOnly(tree, tc.query) {
+			if r.Effect == effectDestructive {
+				got = r.Command
+				break
+			}
+		}
+		if got != tc.want {
+			t.Errorf("%s: MCP got %q, want %q", tc.query, got, tc.want)
+		}
+	}
+}
