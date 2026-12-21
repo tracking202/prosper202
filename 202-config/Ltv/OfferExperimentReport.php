@@ -12,6 +12,7 @@ use Prosper202\Goals\GoalEngine;
 use Prosper202\Goals\GoalEngineException;
 use Prosper202\Goals\GoalEvent;
 use Prosper202\Goals\MysqlGoalRepository;
+use Prosper202\Goals\TrafficSourceNotifier;
 use Prosper202\Identity\ConsentRefusal;
 
 /** Recompute from authoritative outcomes and money. Re-evaluation and refunds never emit a second delivery. */
@@ -337,7 +338,7 @@ final class OfferExperimentReport
                 'unattributed' => 0, 'net_revenue' => [], 'observed_net_revenue' => [], 'role_visitors' => []];
         }
         [$coverageStart, $coverageEnd, $clickWindow] = $this->conversionCoverage($plan);
-        $engine = new GoalEngine($this->conn);
+        $engine = new GoalEngine($this->conn, notifier: new TrafficSourceNotifier($this->conn));
         foreach ($rows as $row) {
             $start = $coverageStart;
             $end = $coverageEnd;

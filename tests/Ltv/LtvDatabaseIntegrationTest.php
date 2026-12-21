@@ -2085,8 +2085,22 @@ CHILD;
         ['ltv' => $ltv, 'customer' => $id, 'product' => $product, 'company' => $company, 'webhook' => $webhook] = $seed;
         $tests = new \Api\V3\Controllers\OfferTestsController(self::$db, 1);
         $approval = str_repeat('a', 64);
-        $snapshot = json_encode(['account' => $tests->discover([])['data']['account'], 'primary' => 'net_revenue',
-            'page' => ['variants' => ['control', 'team'], 'control' => 'control']], JSON_THROW_ON_ERROR);
+        // A published test keeps its versioned goal even after the campaign drops it.
+        $snapshot = json_encode([
+            'account' => $tests->discover([])['data']['account'],
+            'pool' => 'studio', 'pool_revision' => 1, 'campaign' => 8,
+            'site' => 'studio', 'experiment' => 'example', 'version' => 1, 'section' => 'hero',
+            'primary' => 'net_revenue', 'attribution_hours' => 168, 'observation_days' => 90,
+            'goals' => [['id' => 3, 'version' => 1, 'role' => 'conversion']],
+            'page' => [
+                'status' => 'running', 'control' => 'control', 'variants' => ['control', 'team'],
+                'section_config' => ['key' => 'hero', 'variants' => [
+                    ['key' => 'control', 'control' => true], ['key' => 'team'],
+                ]],
+            ],
+            'offer' => ['campaign' => 8, 'priority' => 90],
+            'url' => 'https://studio.example/team', 'revision' => 1,
+        ], JSON_THROW_ON_ERROR);
         self::$db->query("INSERT INTO 202_offer_tests SET user_id=1,approval='$approval',pool='studio',campaign_id=8,
             experiment='example',revision=1,active=1,snapshot='$snapshot',published_at=UNIX_TIMESTAMP()");
         $reads = [
