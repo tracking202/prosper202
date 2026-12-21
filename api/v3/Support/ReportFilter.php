@@ -185,6 +185,29 @@ final class ReportFilter
     }
 
     /**
+     * The effective source filters, ordered independently of request spelling.
+     * Zero and empty filters do not select a source.
+     *
+     * @param array<string, mixed> $params
+     * @return array{named: bool, includes_no_source: bool, accounts: list<int>, networks: list<int>}
+     */
+    public static function trafficSourceSelection(array $params): array
+    {
+        $accounts = self::ids($params, 'ppc_account_id')['ids'] ?? [];
+        $networkFilter = self::ids($params, 'ppc_network_id');
+        $networks = $networkFilter['ids'] ?? [];
+        sort($accounts, SORT_NUMERIC);
+        sort($networks, SORT_NUMERIC);
+
+        return [
+            'named' => $accounts !== [] || $networks !== [],
+            'includes_no_source' => $networkFilter['none'] ?? false,
+            'accounts' => $accounts,
+            'networks' => $networks,
+        ];
+    }
+
+    /**
      * The one-call form: the WHERE terms and binds the window and the filters
      * in $params add, over the columns $columns maps (the dataengine's `de`
      * by default). $params must have been through rejectUnknown().
