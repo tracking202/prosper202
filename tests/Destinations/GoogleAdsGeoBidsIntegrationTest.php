@@ -1628,13 +1628,18 @@ final class GoogleAdsGeoBidsIntegrationTest extends TestCase
                 ob_end_clean();
             }
         };
-        $state = ['allowed' => true, 'applied' => $applied['data'], 'preview' => null, 'error' => null];
+        $state = [
+            'allowed' => true, 'applied' => $applied['data'], 'preview' => null, 'error' => null,
+            'campaigns' => null, 'destinations' => [$id => 'Google Ads'], 'waiting' => 0,
+        ];
         foreach ([null, ['judged' => false, 'data' => []], ['judged' => true, 'data' => [['class' => 'scale']]]] as $visible) {
             $html = $render($state, $visible);
             self::assertSame(1, substr_count($html, 'Applied ' . count($changes) . ' change'));
             self::assertStringContainsString('The changes applied to the campaign', $html);
             $warning = 'Write not confirmed. Check Google Ads before retrying.';
-            self::assertStringContainsString($warning, $render(['applied' => null, 'error' => $warning] + $state, $visible));
+            $failed = $render(['applied' => null, 'error' => $warning] + $state, $visible);
+            self::assertStringContainsString($warning, $failed);
+            self::assertStringContainsString('Choose a campaign', $failed);
             self::assertSame('', $render(['allowed' => false] + $state, $visible));
         }
         self::assertSame('', $render(['applied' => null] + $state, null));
