@@ -1445,3 +1445,63 @@ func TestSearchStagedDecisionOrder(t *testing.T) {
 		}
 	}
 }
+
+func TestSearchUnresolvedDeleteContinuation(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	tree := buildCommandTree(rootCmd)
+	for _, q := range []string{
+		"list customers then delete one and then another",
+		"list customers then delete one and another",
+		"list users then delete user 42 and role 5",
+		"delete webhook 5 and role 6",
+		"delete webhook 5 and delete role 6",
+		"delete webhook 5 and all pending records",
+	} {
+		a := runSearch(tree, []string{q}, 5)
+		if len(a.Steps) < 2 {
+			t.Errorf("%s: missing steps", q)
+			continue
+		}
+		last := a.Steps[len(a.Steps)-1]
+		if last.GoodMatch || len(last.Results) != 0 {
+			t.Errorf("%s: ambiguous continuation was resolved", q)
+		}
+		for _, r := range a.Results {
+			if r.Effect == effectWrite {
+				t.Errorf("%s: unrelated CLI write %s", q, r.Command)
+			}
+		}
+		for _, r := range mcpCLIOnly(tree, q) {
+			if r.Effect == effectWrite {
+				t.Errorf("%s: unrelated MCP write %s", q, r.Command)
+			}
+		}
+	}
+}
+
+func TestSearchSequentialStagedDecisions(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	tree := buildCommandTree(rootCmd)
+	for _, verbs := range [][2]string{{"apply", "discard"}, {"discard", "apply"}} {
+		for _, ref := range []string{"the second one", "the last", "it", "all of them"} {
+			q := "list staged changes then " + verbs[0] + " the first one and " + verbs[1] + " " + ref
+			a := runSearch(tree, []string{q}, 3)
+			if len(a.Steps) != 3 {
+				t.Errorf("%s: got %d steps", q, len(a.Steps))
+				continue
+			}
+			for i, verb := range verbs {
+				step := a.Steps[i+1]
+				if i == 1 && (ref == "it" || ref == "all of them") {
+					if step.GoodMatch || len(step.Results) != 0 {
+						t.Errorf("%s: ambiguous change selected", q)
+					}
+					continue
+				}
+				if !step.GoodMatch || len(step.Results) == 0 || step.Results[0].Command != "p202 change "+verb {
+					t.Errorf("%s: missing %s", q, verb)
+				}
+			}
+		}
+	}
+}

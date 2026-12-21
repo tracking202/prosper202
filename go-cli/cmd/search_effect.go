@@ -1026,10 +1026,20 @@ func continueDeletion(corpus *rankCorpus, previous, part string) string {
 		}
 		break
 	}
-	// A qualification of a request can also follow a comma. Carry
-	// the verb only when the new part names a deletion subject,
-	// including a recognized but unsupported quantity.
+	// A qualifier following a comma need not be a second task. Require
+	// a known noun, an ID or an explicit quantity to count a new step.
+	// Even if the noun itself is ambiguous ("role 5"), keep the action.
 	if _, known := namedDeletion(corpus, part, prior, false); !known {
+		if _, identified := lookupWords(part); identified {
+			return prior.verb
+		}
+		words := subjectWords(part)
+		if len(words) > 0 {
+			first := words[0]
+			if quantityWords[first] || selectionPosition(first) || first == "all" || first == "another" || first == "one" || first == "each" || first == "every" {
+				return prior.verb
+			}
+		}
 		return ""
 	}
 	return prior.verb
@@ -1135,6 +1145,11 @@ func addSearchSteps(summed, bm25f *rankCorpus, a *searchAnswer, limit int) {
 		collectionOnly = len(collection) != 0
 		var part searchAnswer
 		target, scoped := scopedFollowUp(resource, clause, ask)
+		// Once a multi-step request exists, an ambiguous continuation
+		// cannot use the generic write ranking in place of a deletion.
+		if i > 0 && ask.verb == "" && ask.intent == intentChange && askOf(clauses[i-1], intentUnstated).deletion() {
+			target, scoped = "", true
+		}
 		if ask.deletion() {
 			if path, known := namedDeletion(bm25f, clause, ask, false); known {
 				target, scoped = path, true
@@ -1150,6 +1165,9 @@ func addSearchSteps(summed, bm25f *rankCorpus, a *searchAnswer, limit int) {
 				hasScopedAction = true
 			}
 		}
+		// A decision about one list member leaves the original list
+		// available to another explicit position, never to a bare "it".
+		keepChangeList := previousList && decision && resource == "p202 change" && target != ""
 		previousList = ask.intent == intentRead && ask.verb == "list"
 		// "Get Links" can make a link. Treat get as a read only
 		// for a reference to an earlier result.
@@ -1197,7 +1215,9 @@ func addSearchSteps(summed, bm25f *rankCorpus, a *searchAnswer, limit int) {
 		}
 		// A resolved singular lookup has already verified the subject.
 		// All other steps must establish their own subject from scratch.
-		if scoped && ask.intent == intentRead && part.GoodMatch {
+		if keepChangeList && part.GoodMatch {
+			resource, previousList = "p202 change", true
+		} else if scoped && ask.intent == intentRead && part.GoodMatch {
 			resource = target[:strings.LastIndexByte(target, ' ')]
 			if noun := ltvListResources[target]; noun != "" && !strings.HasSuffix(target, " list") {
 				resource += " " + noun
