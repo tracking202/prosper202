@@ -704,6 +704,34 @@ final class OfferExperimentIntegrationTest extends TestCase
         }
     }
 
+    public static function replayedGoals(): array
+    {
+        return [['visit'], ['cart'], ['purchase']];
+    }
+
+    /** @dataProvider replayedGoals */
+    public function testAppliedGoalEditsCannotSilentlyReverseTheLeader(string $step): void
+    {
+        [$tests, , $key, , $chain, $purchase] = $this->matureRevenueComparison(true);
+        $goal = ['visit' => $chain[0], 'cart' => $chain[1], 'purchase' => $purchase][$step];
+        // Existing receipts are in the original window. No late event
+        // or surviving v2 outcome can reveal the missing order.
+        self::fixture('UPDATE 202_goal_events SET occurred_at=occurred_at-91*86400, received_at=received_at-91*86400');
+        $this->clock = time() + 1;
+        $this->goals->addVersion(1, $goal, \Prosper202\Goals\GoalDefinition::parse([
+            'name' => 'Replacement rule', 'trigger' => ['event' => 'different_event'],
+        ], $goal), $this->clock);
+        $this->engine->reevaluate(1, $goal, 1, true, 1);
+        self::assertSame('sharing', $tests->report($key)['data']['descriptive_leader']);
+        $this->engine->reevaluate(1, $goal, 2, false, 1);
+        self::assertSame('sharing', $tests->report($key)['data']['descriptive_leader']);
+        $this->engine->reevaluate(1, $goal, 2, true, 1);
+        $report = $tests->report($key)['data'];
+        self::assertTrue($report['preliminary']);
+        self::assertNull($report['descriptive_leader']);
+        self::assertNotEmpty($report['traces'][0]['unattributed']);
+    }
+
     private function matureRevenueComparison(bool $prerequisites = false): array
     {
         [$tests, $first, $plan, $api] = $this->setupOffer();

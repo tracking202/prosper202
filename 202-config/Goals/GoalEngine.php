@@ -2063,10 +2063,13 @@ final class GoalEngine
     }
 
     /**
+     * Read the versions applied by explicit re-evaluation. Historical
+     * reports need the same subject overrides as event replay.
+     *
      * @param array<string, mixed> $row
-     * @return array<int, int>
+     * @return array<int, int> goal ID to applied version
      */
-    private static function decodeRebases(array $row): array
+    public static function decodeRebases(array $row): array
     {
         $raw = $row['rebases'] ?? null;
         if ($raw === null || $raw === '') {

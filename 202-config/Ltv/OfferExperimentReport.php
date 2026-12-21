@@ -181,11 +181,14 @@ final class OfferExperimentReport
             'observation_net' => Amount::fromUnits($observed), 'refunds' => array_values($refunds)];
     }
 
+    private const array UNCOVERED = [0, 0, null, [], []];
+
     /**
      * Intersect the campaign membership and version windows of every pinned conversion goal.
      * A removed attachment leaves no history to justify an earlier start.
      *
-     * @return array{int, ?int, ?int, list<string>} start, exclusive end, shortest click window in seconds and trigger names
+     * @return array{int, ?int, ?int, list<string>, array<int, int>} start, exclusive end, shortest click
+     *   window in seconds, trigger names and pinned conversion and prerequisite versions
      */
     private function conversionCoverage(array $plan, int $published): array
     {
@@ -196,14 +199,14 @@ final class OfferExperimentReport
             }
         }
         if ($versions === []) {
-            return [0, null, null, []];
+            return self::UNCOVERED;
         }
         $repo = new MysqlGoalRepository($this->conn);
         $set = $repo->campaignSet($this->user, (int) $plan['campaign']);
         $starts = $ends = [];
         foreach ($versions as $id => $_) {
             if (!isset($set[$id])) {
-                return [0, 0, null, []];
+                return self::UNCOVERED;
             }
             [$starts[$id], $ends[$id]] = $set[$id];
         }
@@ -215,16 +218,15 @@ final class OfferExperimentReport
         $end = $clickWindow = null;
         $triggers = [];
         $pending = array_keys($versions);
-        $seen = [];
+        $pinned = [];
         while ($pending !== []) {
             $id = array_pop($pending);
-            if (isset($seen[$id])) {
+            if (isset($pinned[$id])) {
                 continue;
             }
-            $seen[$id] = true;
             $spec = $specs[$id] ?? null;
             if ($spec === null) {
-                return [0, 0, null, []];
+                return self::UNCOVERED;
             }
             $start = max($start, $spec->startsAt);
             if ($spec->endsAt !== null) {
@@ -242,15 +244,16 @@ final class OfferExperimentReport
                 }
             }
             if ($selected === null || (isset($versions[$id]) && $selected['version'] !== $versions[$id])) {
-                return [0, 0, null, []];
+                return self::UNCOVERED;
             }
+            $pinned[$id] = $selected['version'];
             if (!isset($versions[$id])) {
                 $start = max($start, $selected['effective_at']);
             }
             try {
                 $definition = GoalDefinition::parse($selected['definition'], $id);
             } catch (\Prosper202\Goals\InvalidGoalDefinition) {
-                return [0, 0, null, []];
+                return self::UNCOVERED;
             }
             if ($definition->triggerEvent !== null) {
                 $triggers[] = $definition->triggerEvent;
@@ -259,13 +262,13 @@ final class OfferExperimentReport
             if ($definition->withinDays !== null) {
                 if ($definition->withinFrom !== 'click') {
                     // A web visit has no install timestamp.
-                    return [0, 0, null, []];
+                    return self::UNCOVERED;
                 }
                 $clickWindow = min($clickWindow ?? PHP_INT_MAX, $definition->withinDays * 86400);
             }
         }
 
-        return [$start, $end, $clickWindow, array_values(array_unique($triggers))];
+        return [$start, $end, $clickWindow, array_values(array_unique($triggers)), $pinned];
     }
 
     /**
@@ -360,8 +363,10 @@ final class OfferExperimentReport
         $plan = $test['snapshot'];
         $filter = $decision !== null ? ' AND d.decision = ?' : '';
         $consent = ConsentRefusal::standsSql('d.click_id');
-        $rows = $this->rows("SELECT d.*, t.recorded_count FROM 202_offer_decisions d
+        $rows = $this->rows("SELECT d.*, t.recorded_count, gs.rebases FROM 202_offer_decisions d
             JOIN 202_offer_tests t ON t.user_id = d.user_id AND t.approval = d.approval
+            LEFT JOIN 202_goal_subjects gs ON gs.user_id = d.user_id
+                AND gs.subject_type = 'click' AND gs.subject_id = d.click_id
             WHERE d.user_id = ? AND d.approval = ?
             AND d.id > ? AND NOT {$consent} {$filter} ORDER BY d.id LIMIT ?", $decision !== null ? 'sisi' : 'sii',
             [$test['approval'], $after, ...($decision !== null ? [$decision] : []), $limit + 1]);
@@ -386,7 +391,7 @@ final class OfferExperimentReport
                 'assigned' => 0, 'failed_render' => 0, 'mature' => 0, 'paid_orders' => 0, 'buyers' => 0,
                 'unattributed' => 0, 'net_revenue' => [], 'observed_net_revenue' => [], 'role_visitors' => []];
         }
-        [$coverageStart, $coverageEnd, $clickWindow, $triggers] = $this->conversionCoverage($plan, (int) $test['published_at']);
+        [$coverageStart, $coverageEnd, $clickWindow, $triggers, $pinned] = $this->conversionCoverage($plan, (int) $test['published_at']);
         $engine = new GoalEngine($this->conn, notifier: new TrafficSourceNotifier($this->conn));
         foreach ($rows as $row) {
             $start = $coverageStart;
@@ -406,6 +411,14 @@ final class OfferExperimentReport
             } elseif ($clickWindow !== null) {
                 $start = max($start, $visit->clickAt);
                 $end = min($end ?? PHP_INT_MAX, $visit->clickAt + $clickWindow);
+            }
+            // Re-evaluation can retire an outcome without a new event
+            // or replacement. A preview does not persist an override.
+            foreach (GoalEngine::decodeRebases($row) as $goal => $version) {
+                if (isset($pinned[$goal]) && $version > $pinned[$goal]) {
+                    $end = 0;
+                    break;
+                }
             }
             $shown = (int) $row['shown_at'];
             $deadline = $shown + $plan['attribution_hours'] * 3600;
