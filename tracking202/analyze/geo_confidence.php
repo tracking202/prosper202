@@ -493,138 +493,6 @@ template_top('Geo Confidence');
             there, so it is left out of your average too.</p>
     <?php } ?>
 
-    <?php
-    // Apply to Google Ads (GeoGoogleAdsPanel): nothing is written before Apply.
-    $acting = $report['judged'] ? count(array_filter($report['data'], static fn (array $r): bool => in_array($r['class'], ['scale', 'pull', 'exclude'], true))) : 0;
-    if ($gads['allowed'] && ($acting > 0 || $gads['preview'] !== null || $gads['applied'] !== null || $gads['error'] !== null)) {
-        $query = array_diff_key($_GET, ['gads' => true]);
-        $postTo = $self . ($query === [] ? '' : '?' . http_build_query($query));
-        $campaignsLink = static fn (int $id): string => $self . '?' . http_build_query($query + ['gads' => (string) $id]) . '#geo-google-ads';
-        ?>
-        <div class="p202-panel mt-4" id="geo-google-ads">
-            <div class="p202-panel__head"><h2 class="p202-panel__title">Apply to Google Ads</h2></div>
-            <div class="p202-panel__body">
-                <?php if ($gads['error'] !== null) {
-                    echo p202_flash('bad', $gads['error']);
-                }
-                if ($gads['applied'] !== null) {
-                    $applied = $gads['applied'];
-                    $done = $applied['applied'];
-                    $campaignLabel = GeoGoogleAdsPanel::campaignLabel($applied);
-                    echo p202_flash('ok', $done === []
-                        ? 'Nothing needed changing in ' . $campaignLabel . '.'
-                        : 'Applied ' . count($done) . (count($done) === 1 ? ' change' : ' changes') . ' to ' . $campaignLabel . '. Read back from Google Ads, the campaign shows each one.');
-                    if ($done !== []) {
-                        echo GeoGoogleAdsPanel::table($done, 'The changes applied to the campaign');
-                    }
-                } elseif ($gads['preview'] !== null) {
-                    $preview = $gads['preview'];
-                    $campaignLabel = GeoGoogleAdsPanel::campaignLabel($preview);
-                    $changes = $preview['changes'];
-                    $check = $preview['google_check'];
-                    foreach ($preview['warnings'] as $warning) {
-                        echo p202_flash('warn', (string) $warning);
-                    }
-                    if ($check['accepted'] === false) {
-                        echo p202_flash('bad', 'Google Ads would refuse these changes: ' . (string) $check['message']);
-                    } elseif ($check['accepted'] === null && $changes !== []) {
-                        echo p202_flash('warn', 'Google Ads could not check these changes just now: ' . (string) $check['message']);
-                    } ?>
-                    <p class="mb-2"><?php echo $changes === []
-                        ? 'No new changes are available for <strong>' . $e($campaignLabel) . '</strong>.'
-                        : 'These ' . count($changes) . ' changes would be written to <strong>' . $e($campaignLabel) . '</strong>. Bid percentages apply once to the effective current bid.'; ?></p>
-                    <?php if ($changes !== []) {
-                        echo GeoGoogleAdsPanel::table($changes, 'The changes Apply would write to the campaign');
-                    }
-                    if ($preview['left_alone'] !== []) { ?>
-                        <details class="p202-disclosure mb-3">
-                            <summary><?php echo count($preview['left_alone']) . (count($preview['left_alone']) === 1 ? ' location left alone' : ' locations left alone'); ?></summary>
-                            <div class="p202-disclosure__body">
-                                <ul class="mb-0">
-                                    <?php foreach ($preview['left_alone'] as $alone) { ?>
-                                        <li><?php echo $e($alone['location']); ?>: <?php echo $e($alone['reason']); ?></li>
-                                    <?php } ?>
-                                </ul>
-                            </div>
-                        </details>
-                    <?php }
-                    if ($changes !== [] && $check['accepted'] !== false) { ?>
-                        <form method="post" action="<?php echo $e($postTo); ?>#geo-google-ads">
-                            <?php echo GeoGoogleAdsPanel::carried($token, (int) $gads['destination'], $gads['campaign'], $gads['report'], $gads['all_sources']); ?>
-                            <input type="hidden" name="gads_action" value="apply">
-                            <input type="hidden" name="gads_plan" value="<?php echo $e($preview['plan']); ?>">
-                            <div class="p202-form-actions">
-                                <button type="submit" class="btn btn-primary">Apply <?php echo count($changes) . (count($changes) === 1 ? ' change' : ' changes'); ?></button>
-                                <a class="btn btn-secondary" href="<?php echo $e($campaignsLink((int) $gads['destination'])); ?>">Choose another campaign</a>
-                            </div>
-                            <div class="form-text mt-2">If the campaign or these figures change before you press Apply, nothing is written and you are asked to preview again.</div>
-                        </form>
-                    <?php } else { ?>
-                        <?php if ($preview['verification_pending']) { ?>
-                            <form method="post" action="<?php echo $e($postTo); ?>#geo-google-ads">
-                                <?php echo GeoGoogleAdsPanel::carried($token, (int) $gads['destination'], $gads['campaign'], $gads['report'], $gads['all_sources']); ?>
-                                <input type="hidden" name="gads_action" value="preview">
-                                <button type="submit" class="btn btn-primary">Check Google Ads again</button>
-                            </form>
-                        <?php } ?>
-                        <a class="btn btn-secondary" href="<?php echo $e($campaignsLink((int) $gads['destination'])); ?>">Choose another campaign</a>
-                    <?php }
-                } elseif ($gads['campaigns'] !== null) {
-                    foreach ($gads['campaigns']['notes'] as $note) {
-                        echo p202_flash('warn', (string) $note);
-                    }
-                    $options = [];
-                    foreach ($gads['campaigns']['campaigns'] as $campaign) {
-                        $options[(string) $campaign['id']] = (string) $campaign['name'] . ' (campaign ' . $campaign['id'] . ')' . ($campaign['status'] === 'PAUSED' ? ' (paused)' : '')
-                            . ($campaign['note'] !== null ? ': ' . (string) $campaign['note'] : '');
-                    }
-                    if ($options === []) {
-                        echo '<p class="mb-0">This Google Ads account has no enabled or paused campaign.</p>';
-                    } else { ?>
-                        <form method="post" action="<?php echo $e($postTo); ?>#geo-google-ads">
-                            <input type="hidden" name="token" value="<?php echo $e($token); ?>">
-                            <input type="hidden" name="gads_action" value="preview">
-                            <input type="hidden" name="gads_destination" value="<?php echo (int) $gads['destination']; ?>">
-                            <?php echo GeoGoogleAdsPanel::reportField($gads['report']); ?>
-                            <label class="form-label" for="geo-gads-campaign">Campaign</label>
-                            <select class="form-select mb-2" id="geo-gads-campaign" name="gads_campaign" required>
-                                <option value="">Choose a campaign</option>
-                                <?php foreach ($options as $id => $label) { ?>
-                                    <option value="<?php echo $e($id); ?>"><?php echo $e($label); ?></option>
-                                <?php } ?>
-                            </select>
-                            <?php if (!isset($gads['report']['ppc_account_id'])) {
-                                echo p202_flash('warn', 'Pick the traffic source account Google sends above, so only Google\'s clicks decide this campaign\'s bids.');
-                            } ?>
-                            <details class="p202-disclosure mb-3">
-                                <summary>Advanced</summary>
-                                <div class="p202-disclosure__body">
-                                    <div class="form-check">
-                                        <input class="form-check-input" type="checkbox" id="geo-gads-all" name="gads_all_sources" value="1">
-                                        <label class="form-check-label" for="geo-gads-all">Judge on every traffic source's clicks</label>
-                                        <div class="form-text">Off: the report must name Google's traffic source account, so another source's sales do not move Google's bids.</div>
-                                    </div>
-                                </div>
-                            </details>
-                            <div class="p202-form-actions"><button type="submit" class="btn btn-primary">Preview changes</button></div>
-                        </form>
-                    <?php }
-                } elseif ($gads['destinations'] === []) { ?>
-                    <p class="mb-0"><?php echo $gads['waiting'] > 0
-                        ? 'Your Google Ads destination is not connected yet. Connect it on <a href="' . $e($base . '/tracking202/setup/destinations.php') . '">Setup › Destinations</a> to write these calls to a campaign.'
-                        : 'Add a Google Ads destination on <a href="' . $e($base . '/tracking202/setup/destinations.php') . '">Setup › Destinations</a> to write these bids and exclusions to a campaign in one step.'; ?></p>
-                <?php } else { ?>
-                    <p class="mb-2">Write these calls to one Google Ads campaign: bid changes where it already shows, and exclusions that never cover a place it targets. You see every change before anything is sent.</p>
-                    <div class="p202-form-actions">
-                        <?php foreach ($gads['destinations'] as $id => $name) { ?>
-                            <a class="btn btn-primary" href="<?php echo $e($campaignsLink($id)); ?>">Choose a campaign<?php echo count($gads['destinations']) > 1 ? ' in ' . $e($name) : ''; ?></a>
-                        <?php } ?>
-                    </div>
-                <?php } ?>
-            </div>
-        </div>
-    <?php } ?>
-
     <?php if (($report['exports_withheld_because'] ?? null) !== null) {
         echo p202_flash('info', 'No lists to paste: ' . (string) $report['exports_withheld_because']);
     } ?>
@@ -651,4 +519,8 @@ template_top('Geo Confidence');
     <?php } ?>
 <?php } ?>
 
-<?php template_bottom();
+<?php
+// The submitted snapshot can still be applied when the visible date range
+// has changed. Always show its outcome, even if the current report failed.
+GeoGoogleAdsPanel::render($gads, $report, $base, $self, $token, $_GET);
+template_bottom();

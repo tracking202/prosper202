@@ -1576,6 +1576,27 @@ final class GoogleAdsGeoBidsIntegrationTest extends TestCase
         self::assertSame($changes, $applied['data']['applied']);
         self::assertCount(1, $this->google->writes());
 
+        require_once dirname(__DIR__, 2) . '/202-config/functions-ui.php';
+        $render = static function (array $state, ?array $visible): string {
+            ob_start();
+            try {
+                GeoGoogleAdsPanel::render($state, $visible, '', '/geo', 'tok', []);
+                return (string) ob_get_contents();
+            } finally {
+                ob_end_clean();
+            }
+        };
+        $state = ['allowed' => true, 'applied' => $applied['data'], 'preview' => null, 'error' => null];
+        foreach ([null, ['judged' => false, 'data' => []], ['judged' => true, 'data' => [['class' => 'scale']]]] as $visible) {
+            $html = $render($state, $visible);
+            self::assertSame(1, substr_count($html, 'Applied ' . count($changes) . ' change'));
+            self::assertStringContainsString('The changes applied to the campaign', $html);
+            $warning = 'Write not confirmed. Check Google Ads before retrying.';
+            self::assertStringContainsString($warning, $render(['applied' => null, 'error' => $warning] + $state, $visible));
+            self::assertSame('', $render(['allowed' => false] + $state, $visible));
+        }
+        self::assertSame('', $render(['applied' => null] + $state, null));
+
         // The same form posted twice: the plan no longer matches, and nothing more is written.
         $again = GeoGoogleAdsPanel::apply($this->api(), $id, $body);
         self::assertNull($again['data']);
