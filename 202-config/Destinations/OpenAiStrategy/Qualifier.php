@@ -36,8 +36,10 @@ final class Qualifier
     private array $counted = [];
     /** @var array<int, list<int>> prefetch()'s customer and merged records, by customer */
     private array $groups = [];
-    /** @var array<int, list<array{campaign: int, paid: bool, time: int, id: int}>> prefetch()'s first conversion per campaign and kind, by customer record */
+    /** @var array<int, list<array{campaign: int, paid: bool, time: int, id: int, source: int, oppref: string}>> prefetch()'s first conversion per campaign, kind and traffic, by customer record */
     private array $firsts = [];
+    /** @var string|null the traffic scope prefetch()'s first conversions were read for */
+    private ?string $firstsScope = null;
 
     public function __construct(private readonly Connection $conn)
     {
@@ -123,9 +125,16 @@ final class Qualifier
      *
      * @param list<array<string, mixed>> $convs rows as for decide()
      * @param array<int, int> $asOf
+     * @param array<string, mixed> $settings the destination's settings, as decide() will get them
      */
-    public function prefetch(int $userId, array $convs, bool $primary = false, array $asOf = []): void
+    public function prefetch(int $userId, array $convs, bool $primary = false, array $asOf = [], array $settings = []): void
     {
+        $scope = self::scopeOf($settings);
+        if ($this->firstsScope !== $scope) {
+            $this->groups = [];
+            $this->firsts = [];
+            $this->firstsScope = $scope;
+        }
         foreach (CountedAmount::ofMany($this->conn, $convs, $primary, $asOf) as $id => $amount) {
             $this->counted[$id] = ['asOf' => $asOf[$id] ?? null, 'counted' => $amount];
         }
@@ -179,22 +188,30 @@ final class Qualifier
             foreach ($ids as $r) {
                 $this->firsts[$r] = [];
             }
-            // The first conversion of each record, campaign and kind (paid or free): an earlier
-            // conversion of that kind exists exactly when the first one comes before.
-            $stmt = $read('SELECT g.customer_id, g.campaign_id, g.paid, g.t, MIN(c.conv_id) AS id FROM (
-                    SELECT customer_id, campaign_id, click_payout > 0 AS paid, MIN(conv_time) AS t FROM 202_conversion_logs
-                    WHERE user_id = ? AND customer_id IN (' . implode(',', array_fill(0, count($ids), '?')) . ')
-                      AND deleted = 0 AND payable = 1 AND click_payout >= 0 AND superseded_by IS NULL AND superseded_reason IS NULL AND reverses_conv_id IS NULL
-                    GROUP BY customer_id, campaign_id, click_payout > 0
-                ) g JOIN 202_conversion_logs c ON c.user_id = ? AND c.customer_id = g.customer_id AND c.campaign_id <=> g.campaign_id
-                    AND c.conv_time = g.t AND (c.click_payout > 0) = g.paid
-                WHERE c.deleted = 0 AND c.payable = 1 AND c.click_payout >= 0 AND c.superseded_by IS NULL AND c.superseded_reason IS NULL AND c.reverses_conv_id IS NULL
-                GROUP BY g.customer_id, g.campaign_id, g.paid, g.t');
-            $this->conn->bind($stmt, 'i' . str_repeat('i', count($ids)) . 'i', [$userId, ...$ids, $userId]);
+            // Every conversion of these records that returning() could count, with the
+            // traffic facts its scope check reads; only the first of each campaign,
+            // kind (paid or free) and traffic is kept: an earlier conversion of that
+            // kind and traffic exists exactly when the first one comes before.
+            $stmt = $read('SELECT cl.customer_id, cl.campaign_id, cl.click_payout > 0 AS paid, cl.conv_time AS t, cl.conv_id AS id' . self::trafficColumns($scope) . ' FROM 202_conversion_logs cl
+                WHERE cl.user_id = ? AND cl.customer_id IN (' . implode(',', array_fill(0, count($ids), '?')) . ')
+                  AND cl.deleted = 0 AND cl.payable = 1 AND cl.click_payout >= 0
+                  AND cl.superseded_by IS NULL AND cl.superseded_reason IS NULL AND cl.reverses_conv_id IS NULL');
+            $this->conn->bind($stmt, 'i' . str_repeat('i', count($ids)), [$userId, ...$ids]);
+            $first = [];
             foreach ($this->conn->fetchAll($stmt) as $r) {
-                $this->firsts[(int) $r['customer_id']][] = [
+                $row = [
                     'campaign' => (int) $r['campaign_id'], 'paid' => (int) $r['paid'] === 1, 'time' => (int) $r['t'], 'id' => (int) $r['id'],
+                    'source' => (int) ($r['traffic_source'] ?? 0), 'oppref' => trim((string) ($r['oppref'] ?? '')),
                 ];
+                // Only whether an oppref is there decides an oppref scope.
+                $key = $r['customer_id'] . ':' . $row['campaign'] . ':' . ($row['paid'] ? 1 : 0) . ':' . $row['source'] . ':' . ($row['oppref'] !== '' ? 1 : 0);
+                $held = $first[$key] ?? null;
+                if ($held === null || $row['time'] < $held[1]['time'] || ($row['time'] === $held[1]['time'] && $row['id'] < $held[1]['id'])) {
+                    $first[$key] = [(int) $r['customer_id'], $row];
+                }
+            }
+            foreach ($first as [$record, $row]) {
+                $this->firsts[$record][] = $row;
             }
         }
     }
@@ -257,7 +274,7 @@ final class Qualifier
      */
     private function returning(int $userId, array $settings, array $conv, int $customerId, bool $primary): bool
     {
-        if (isset($this->groups[$customerId])) {
+        if (isset($this->groups[$customerId]) && self::scopeOf($settings) === $this->firstsScope) {
             return $this->returningPrefetched($settings, $conv, $this->groups[$customerId]);
         }
         $read = fn (string $sql) => $primary ? $this->conn->prepareWrite($sql) : $this->conn->prepareRead($sql);
@@ -278,16 +295,7 @@ final class Qualifier
         // until scope has been checked. A campaign can span several sources.
         // Use the first visit for the source and the maximum stored oppref
         // on a click, without issuing one additional query per prior order.
-        $traffic = match ($settings['scope'] ?? 'oppref') {
-            'source' => ', (SELECT pa.ppc_account_id FROM 202_clicks c
-                LEFT JOIN 202_ppc_accounts pa ON pa.user_id = c.user_id AND pa.ppc_account_id = c.ppc_account_id
-                WHERE c.click_id = cl.click_id AND c.user_id = cl.user_id
-                ORDER BY c.click_time ASC LIMIT 1) AS traffic_source',
-            'oppref' => ', (SELECT MAX(g.oppref) FROM 202_google g
-                WHERE g.click_id = cl.click_id AND EXISTS (SELECT 1 FROM 202_clicks c
-                    WHERE c.click_id = cl.click_id AND c.user_id = cl.user_id)) AS oppref',
-            default => '',
-        };
+        $traffic = self::trafficColumns(self::scopeOf($settings));
         // Bound each query, never the history. A later merged record or
         // campaign may be the only one in this destination's scope.
         foreach (array_chunk($ids, 500) as $chunk) {
@@ -344,6 +352,9 @@ final class Qualifier
                 if ($campaigns !== [] && !in_array($first['campaign'], $campaigns, true)) {
                     continue;
                 }
+                if (OpenAiAdsDestination::scopeRefusal($settings, $first['source'], $first['oppref']) !== null) {
+                    continue;
+                }
                 if (OpenAiAdsDestination::eventType($settings, $first['campaign']) === $type) {
                     return true;
                 }
@@ -351,5 +362,33 @@ final class Qualifier
         }
 
         return false;
+    }
+
+    /** @param array<string, mixed> $settings */
+    private static function scopeOf(array $settings): string
+    {
+        $scope = $settings['scope'] ?? 'oppref';
+
+        return is_string($scope) ? $scope : '?';
+    }
+
+    /**
+     * The traffic facts a conversion's scope check reads, as columns of a
+     * select over 202_conversion_logs cl. The same facts as
+     * TrafficSourcePixels::clickTokens: the first visit's source, and the
+     * largest stored oppref on the click.
+     */
+    private static function trafficColumns(string $scope): string
+    {
+        return match ($scope) {
+            'source' => ', (SELECT pa.ppc_account_id FROM 202_clicks c
+                LEFT JOIN 202_ppc_accounts pa ON pa.user_id = c.user_id AND pa.ppc_account_id = c.ppc_account_id
+                WHERE c.click_id = cl.click_id AND c.user_id = cl.user_id
+                ORDER BY c.click_time ASC LIMIT 1) AS traffic_source',
+            'oppref' => ', (SELECT MAX(g.oppref) FROM 202_google g
+                WHERE g.click_id = cl.click_id AND EXISTS (SELECT 1 FROM 202_clicks c
+                    WHERE c.click_id = cl.click_id AND c.user_id = cl.user_id)) AS oppref',
+            default => '',
+        };
     }
 }

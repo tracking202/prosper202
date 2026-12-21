@@ -687,7 +687,7 @@ final class DestinationQueue
         foreach ($rows as $id => $row) {
             $asOf[$id] = (int) $row['conv_time'] + $hold * 86400;
         }
-        $qualifier->prefetch($userId, array_values($rows), true, $asOf);
+        $qualifier->prefetch($userId, array_values($rows), true, $asOf, $destination['settings']);
         [$replaced, $sent] = $this->lookEarlierSends((int) $destination['destination_id'], $userId, $rows);
         $batch = new StrategyLookBatch($rows, $this->lookClicks($userId, $rows), PrivacySetting::forAccount($this->conn, $userId), $qualifier, $replaced, $sent);
         $out = [];

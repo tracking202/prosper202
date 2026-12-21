@@ -2357,6 +2357,36 @@ final class OpenAiStrategyIntegrationTest extends TestCase
         self::assertSame($repeat ? ['prior'] : ['first'], $sent);
     }
 
+    public static function earlierSaleInScope(): iterable
+    {
+        yield 'source' => [['scope' => 'source', 'ppc_account_id' => 70]];
+        yield 'oppref' => [['scope' => 'oppref']];
+    }
+
+    /** @dataProvider earlierSaleInScope */
+    public function testASaleInScopeCountsAfterAnEarlierOneOutsideIt(array $settings): void
+    {
+        $store = $this->store();
+        $dest = $this->destination($store, ['enabled' => true, 'hold_days' => 0, 'new_customers_only' => true,
+            'others' => 'withhold'], $settings);
+        $this->sale(812, 'outside', '10.00', 9);
+        $this->sale(813, 'inside', '10.00', 9);
+        $current = $this->sale(814, 'current', '50.00', 9);
+        self::fixture('DELETE FROM 202_google WHERE click_id IN (812,813,814)');
+        self::fixture('UPDATE 202_clicks SET ppc_account_id=71 WHERE click_id=812');
+        foreach ([813, 814] as $click) {
+            self::fixture("INSERT INTO 202_google SET click_id=$click, gclid='', oppref='opp_$click'");
+        }
+        $queue = $this->queue($store);
+        $destination = $queue->forStrategy(1, $dest);
+        $optimize = $destination['settings']['optimize'];
+        $looks = $queue->strategyLooks($destination, [$current], $optimize);
+        self::assertContains('returning_customer', $looks[$current]['decision']->reasons, 'the first sale is outside the scope, the second is not');
+        $queue->sendDue(10, 5, time() + 60);
+        $sent = array_map(static fn (array $body): string => $body['events'][0]['id'], $this->bodies);
+        self::assertSame(['inside'], $sent, 'a send reads the same: the sale in scope goes, the later one is a repeat');
+    }
+
     public function testReturningCustomerAfterManyUnrelatedCampaigns(): void
     {
         $store = $this->store();
