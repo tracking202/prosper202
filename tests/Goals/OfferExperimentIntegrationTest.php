@@ -12,6 +12,8 @@ use Api\V3\Exception\ConflictException;
 use Api\V3\Exception\ValidationException;
 use PHPUnit\Framework\TestCase;
 use Prosper202\Conversion\Ledger\MatchMethod;
+use Prosper202\Conversion\Ledger\MysqlConversionLedger;
+use Prosper202\Conversion\Ledger\SupersededReason;
 use Prosper202\Conversion\MysqlConversionRepository;
 use Prosper202\Lpo\MaxxClient;
 use Prosper202\Ltv\MysqlCustomerRepository;
@@ -207,6 +209,45 @@ final class OfferExperimentIntegrationTest extends TestCase
         $api->recordRevenue(['amount' => 30, 'transaction_id' => 'return-2', 'idempotency_key' => 'return-2'] + $refund);
         self::assertSame('0.00000', $trace()['orders'][0]['net']);
         self::assertNull($tests->report($key)['data']['descriptive_leader']);
+    }
+
+    public function testRefundAfterGoalRevivalStillIdentifiesTheOriginalSale(): void
+    {
+        [$tests, $id, $plan, $api] = $this->setupOffer();
+        $this->goals->detach(1, 8, $plan['goals'][1]['id']);
+        $plan['goals'] = [$plan['goals'][0]];
+        $key = ['approval' => $tests->preview(['plan' => $plan])['data']['approval']];
+        $tests->publish($key + ['plan' => $plan]);
+        $tests->shown($key + ['customer_id' => $id, 'consent' => true, 'rendered' => true,
+            'receipt' => self::signed(101, 'revival')]);
+        (new EventsController(self::$db, 1))->create(['click_id' => 101, 'events' => [[
+            'event_id' => 'paid', 'name' => 'purchase', 'transaction_id' => 'revived', 'revenue' => 40,
+        ]]]);
+        $trace = fn() => $tests->report($key)['data']['traces'][0];
+        self::assertSame('40.00000', $trace()['orders'][0]['net']);
+        $repo = new MysqlConversionRepository($this->conn);
+        [$conv, $dedupe] = self::$db->query("SELECT cl.conv_id, cl.dedupe_key FROM 202_conversion_logs cl
+            JOIN 202_revenue_events r ON r.conv_id = cl.conv_id AND r.user_id = cl.user_id
+            WHERE cl.user_id = 1 AND cl.click_id = 101 AND r.transaction_id = 'revived' ORDER BY cl.conv_id LIMIT 1")->fetch_row();
+        $conv = (int) $conv;
+        $revive = function () use ($repo, $conv, $dedupe): void {
+            $ledger = new MysqlConversionLedger($this->conn);
+            $ledger->clickTransaction(101, 1, fn() => $repo->retireGoalRowInTransaction($conv, 1, SupersededReason::REPLAY));
+            $ledger->clickTransaction(101, 1, fn() => $repo->reviveGoalRowInTransaction($conv, 1, 101, $dedupe));
+        };
+        $revive();
+        self::assertSame('40.00000', $trace()['orders'][0]['net']);
+        $api->recordRevenue(['customer_id' => $id, 'event_type' => 'refund', 'amount' => '10',
+            'transaction_id' => 'return', 'external_ref' => 'revived', 'idempotency_key' => 'return']);
+        self::assertSame([], $trace()['unattributed']);
+        self::assertSame('30.00000', $trace()['orders'][0]['net']);
+        $revive();
+        self::assertSame('30.00000', $trace()['orders'][0]['net']);
+
+        $api->recordRevenue(['customer_id' => $id, 'event_type' => 'purchase', 'amount' => '40',
+            'transaction_id' => 'revived', 'idempotency_key' => 'second-payment']);
+        self::assertSame([], $trace()['orders']);
+        self::assertSame('revived', $trace()['unattributed'][0]['transaction_id']);
     }
 
     public static function refundIdentities(): array

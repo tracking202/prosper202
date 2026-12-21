@@ -75,7 +75,7 @@ final class OfferExperimentReport
     private function order(array $plan, array $d, string $tx, array $evidence, int $deadline): ?array
     {
         $sales = $this->rows("SELECT r.customer_id, r.amount, r.occurred_at, r.currency, r.conv_id,
-                cl.click_id, cl.campaign_id, cl.source, cl.deleted, cl.payable, cl.consent_withheld,
+                r.source AS payment_source, r.idempotency_key, cl.click_id, cl.campaign_id, cl.source, cl.deleted, cl.payable, cl.consent_withheld,
                 cl.superseded_by, cl.superseded_reason, cl.reverses_conv_id
             FROM 202_revenue_events r LEFT JOIN 202_conversion_logs cl ON cl.user_id = r.user_id AND cl.conv_id = r.conv_id
             WHERE r.user_id = ? AND r.transaction_id = BINARY ? AND r.amount >= 0
@@ -90,7 +90,12 @@ final class OfferExperimentReport
             if ($sale['conv_id'] === null) {
                 // A second channel cannot establish campaign attribution,
                 // but may make a debit linked by order ID ambiguous.
-                $unassignedPayments[$sale['currency']] = true;
+                // The ledger reposts a revived sale without a conv_id. Only
+                // discount that posting if its original is confirmed below.
+                $original = $sale['payment_source'] === 'conversion'
+                    && preg_match('/^reinstate:conv:([1-9][0-9]*):[1-9][0-9]*$/D', (string) $sale['idempotency_key'], $match)
+                    ? (int) $match[1] : 0;
+                $unassignedPayments[$sale['currency']][$original] = true;
                 continue;
             }
             if ($sale['deleted'] || $sale['superseded_by'] || $sale['superseded_reason'] || !$sale['payable']) {
@@ -124,6 +129,7 @@ final class OfferExperimentReport
         if (!$saleTimes || !$gross || !$currency) {
             return null;
         }
+        $competing = array_diff_key($unassignedPayments[$currency] ?? [], $saleTimes);
         $ids = array_keys($saleTimes);
         $firstSale = min($saleTimes);
         // Native reversals belong to their confirmed sale, even if the refund names another contact.
@@ -143,7 +149,7 @@ final class OfferExperimentReport
             if ($row['deleted'] || $row['superseded_by'] || $row['superseded_reason'] || $row['consent_withheld']) {
                 continue;
             }
-            if (!$row['reverses_conv_id'] && isset($unassignedPayments[$currency])) {
+            if (!$row['reverses_conv_id'] && $competing !== []) {
                 return null;
             }
             // A native reversal is denominated in the conversion payout.
