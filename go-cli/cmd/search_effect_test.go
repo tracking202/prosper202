@@ -1729,3 +1729,60 @@ func TestSearchCoordinatedLookupSuffix(t *testing.T) {
 		}
 	}
 }
+
+func TestSearchPostbackURLSubject(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	tree := buildCommandTree(rootCmd)
+	for _, q := range []string{"check my postback URL", "check the postback URL", "show my postback URL", "show conversion postback link", "check my conversion postback link please", "verify my postback URL", "validate the postback link"} {
+		for _, limit := range []int{1, 5} {
+			a := runSearch(tree, []string{q}, limit)
+			if len(a.Results) == 0 || a.Results[0].Command != "p202 conversion postback-url" || a.Results[0].Effect != effectWrite {
+				t.Errorf("%s: expected postback URL lookup with write effect, got %+v", q, a.Results)
+			}
+			if !strings.HasPrefix(q, "show") && a.GoodMatch {
+				t.Errorf("%s: looking up a URL does not validate delivery", q)
+			}
+		}
+	}
+	for q, want := range map[string]string{"check campaign URLs": "p202 campaign check-urls", "check tracker links": "p202 tracker check-links"} {
+		a := runSearch(tree, []string{q}, 1)
+		if len(a.Results) != 1 || a.Results[0].Command != want || !a.GoodMatch {
+			t.Errorf("%s: %+v", q, a.Results)
+		}
+	}
+}
+
+func TestSearchExplicitUpdateSubjects(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	tree := buildCommandTree(rootCmd)
+	for q, want := range map[string]string{
+		"list campaigns then update the first user":                   "p202 user update",
+		"list users then update the first campaign":                   "p202 campaign update",
+		"list users then update the first one":                        "p202 user update",
+		"list campaigns then update the first one":                    "p202 campaign update",
+		"list users then update the last two users":                   "",
+		"list campaigns then update the first user and the last user": "",
+	} {
+		for _, limit := range []int{1, 5} {
+			a := runSearch(tree, []string{q}, limit)
+			if len(a.Steps) != 2 {
+				t.Errorf("%s: %d steps", q, len(a.Steps))
+				continue
+			}
+			s := a.Steps[1]
+			if want == "" && (s.GoodMatch || len(s.Results) > 0) || want != "" && (!s.GoodMatch || len(s.Results) == 0 || s.Results[0].Command != want) {
+				t.Errorf("%s: want %q, got %+v", q, want, s.Results)
+			}
+			for _, r := range a.Results {
+				if r.Command == "p202 system traffic-source-owners split" {
+					t.Errorf("%s: unexpected split", q)
+				}
+			}
+		}
+		for _, r := range mcpCLIOnly(tree, q) {
+			if r.Command == "p202 system traffic-source-owners split" {
+				t.Errorf("%s: MCP returned split", q)
+			}
+		}
+	}
+}

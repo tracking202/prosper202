@@ -231,6 +231,28 @@ func askOf(query string, inherit searchIntent) searchAsk {
 	return searchAsk{requestsCheck: requestsCheck, intent: intent, verb: verb, words: termSetOf(searchTokens(query)), acts: actsNamedIn(query), single: !stepSeparator.MatchString(query)}
 }
 
+// A campaign check inspects offer destinations, not the postback or
+// tracker link mentioned in related help. Match the full noun phrase.
+func urlCheckTarget(query string) string {
+	var subject []string
+	for _, w := range subjectWords(query) {
+		switch w {
+		case "check", "validate", "verify", "my", "our", "the", "please", "kindly":
+		default:
+			subject = append(subject, stemWord(w))
+		}
+	}
+	switch strings.Join(subject, " ") {
+	case "campaign url", "campaign offer url", "offer url":
+		return "p202 campaign check-urls"
+	case "tracking link", "tracker link", "tracking url", "tracker url":
+		return "p202 tracker check-links"
+	case "postback url", "conversion postback url", "postback link", "conversion postback link":
+		return "p202 conversion postback-url"
+	}
+	return ""
+}
+
 // readsFor reports whether a command line belongs with the reads of a
 // request: it only reads or only previews (--dry-run), or it is the write
 // the request's own verb names (`p202 ad-connection check` re-reads the
@@ -732,7 +754,7 @@ func namedDeletion(corpus *rankCorpus, clause string, ask searchAsk, standalone 
 	return "", false
 }
 
-// A deletion or a staged decision takes one ID. Keep noun number until the
+// Updates, deletions and staged decisions take one ID. Keep noun number until the
 // request explicitly selects one member of a group ("one of the users").
 func singleActionTarget(resource, clause string, ask searchAsk) string {
 	if ask.verb == "apply" || ask.verb == "discard" {
@@ -804,11 +826,12 @@ func singleActionTarget(resource, clause string, ask searchAsk) string {
 	name = resourceName(name)
 	match := ""
 	for path, effect := range commandEffects {
-		if effect != effectDestructive {
-			continue
-		}
 		resource, leaf := path[:strings.LastIndexByte(path, ' ')], path[strings.LastIndexByte(path, ' ')+1:]
-		if leaf != "delete" && leaf != "erase" && leaf != "remove" {
+		if ask.verb == "update" {
+			if effect != effectWrite || leaf != "update" {
+				continue
+			}
+		} else if effect != effectDestructive || (leaf != "delete" && leaf != "erase" && leaf != "remove") {
 			continue
 		}
 		// CLI groups such as "ltv webhooks" use a plural even for one ID.
@@ -924,6 +947,12 @@ func scopedFollowUp(resource, clause string, ask searchAsk) (path string, scoped
 		switch ask.verb {
 		case "delete", "erase", "remove":
 			return singleActionTarget(resource, clause, ask), true
+		case "update":
+			// An explicit selection names the target. Generic ranking can
+			// otherwise choose an unrelated write whose help mentions it.
+			if path := singleActionTarget(resource, clause, ask); path != "" || slices.ContainsFunc(words, selectionPosition) {
+				return path, true
+			}
 		case "apply", "discard":
 			if resource == "p202 change" || ask.words["change"] {
 				return singleActionTarget(resource, clause, ask), true
@@ -1314,7 +1343,7 @@ func addSearchSteps(summed, bm25f *rankCorpus, a *searchAnswer, limit int) {
 		// Respect a single-record action even in the first clause. Generic
 		// ranking must never turn a rejected group into a single ID.
 		stagedDecision := scoped && (ask.verb == "apply" || ask.verb == "discard")
-		hasScopedAction = hasScopedAction || stagedDecision
+		hasScopedAction = hasScopedAction || stagedDecision || (scoped && ask.verb == "update")
 		scoped = scoped && (len(a.Steps) > 0 || ask.deletion() || stagedDecision || (ask.intent == intentRead && target != ""))
 		if scoped {
 			part = directStep(bm25f, target, []string{resource, ask.verb})

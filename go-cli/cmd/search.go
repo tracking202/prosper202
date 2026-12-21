@@ -322,6 +322,19 @@ func searchRequest(summed, bm25f *rankCorpus, query string, limit int, ask searc
 	if len(terms) == 0 {
 		return answer
 	}
+	if ask.intent == intentRead && ask.requestsCheck {
+		if path := urlCheckTarget(query); path != "" {
+			exact := directStep(bm25f, path, terms)
+			if exact.GoodMatch {
+				answer.Results = exact.Results
+				answer.GoodMatch = path != "p202 conversion postback-url"
+				if !answer.GoodMatch {
+					answer.Hint = "This shows the postback URL. It does not test delivery."
+				}
+				return answer
+			}
+		}
+	}
 	terms, answer.UnknownTerms = foldTerms(bm25f, terms)
 	answer.Terms = terms
 	bySummed, byBM25F := rankSummed(summed, terms, grouping), rankBM25F(bm25f, terms, grouping)
