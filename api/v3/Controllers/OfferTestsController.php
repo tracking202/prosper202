@@ -104,16 +104,33 @@ final class OfferTestsController
 
     public function discover(array $query): array
     {
-        PayloadKeys::refuseUnknown($query, ['campaign'], 'offer test discovery');
+        PayloadKeys::refuseUnknown($query, ['campaign', 'after'], 'offer test discovery');
         $campaign = QueryInt::param($query, 'campaign', 0, 1, PHP_INT_MAX);
+        $sql = 'SELECT approval, pool, campaign_id, experiment, revision, published_at, paused_at
+                FROM 202_offer_tests WHERE user_id = ?';
+        $args = [];
+        if (array_key_exists('after', $query)) {
+            $after = $query['after'];
+            $hint = 'Pass the next_after approval from the previous page or omit after to restart.';
+            self::check(is_string($after) && preg_match('/^[a-f0-9]{64}$/D', $after) === 1, $hint);
+            $cursor = $this->rows(
+                'SELECT published_at FROM 202_offer_tests WHERE user_id = ? AND approval = ?',
+                's',
+                [$after]
+            )[0] ?? null;
+            self::check($cursor !== null, $hint);
+            $sql .= ' AND (published_at < ? OR (published_at = ? AND approval > ?))';
+            $args = [$cursor['published_at'], $cursor['published_at'], $after];
+        }
+        $tests = $this->rows($sql . ' ORDER BY published_at DESC, approval LIMIT 101', $args ? 'iis' : '', $args);
         [$site, $key] = $this->pairing();
         return ['data' => [
             'account' => $this->account(), 'user_id' => $this->userId, 'site' => $site,
             'paired' => $key !== null, 'roles' => self::ROLES, 'primary' => ['paid_orders', 'net_revenue'],
             'offer_pools' => $this->pools->current($this->userId),
             'goals' => $campaign ? $this->goals($campaign, false) : [],
-            'tests' => $this->rows('SELECT approval, pool, campaign_id, experiment, revision, published_at, paused_at
-                FROM 202_offer_tests WHERE user_id = ? ORDER BY published_at DESC, approval LIMIT 100'),
+            'tests' => array_slice($tests, 0, 100),
+            'next_after' => count($tests) > 100 ? $tests[99]['approval'] : null,
         ]];
     }
 

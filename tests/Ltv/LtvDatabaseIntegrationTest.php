@@ -3243,6 +3243,43 @@ CHILD;
         self::assertSame(50.0, $offer['why']['estimated_profit']);
     }
 
+    public function testOfferPoolDelayedAssignmentUsesHistoricalTransitions(): void
+    {
+        [$api, $cid, $draft] = $this->offerPoolFixture();
+        $draft['pools'][0]['mode'] = 'automatic';
+        $api->saveOfferPools(['revision' => 0, 'policy' => $draft]);
+        $pools = new \Prosper202\Ltv\MysqlOfferPoolRepository(self::$conn);
+        $policy = $pools->current(1)['policy'];
+        $maintenance = new \Prosper202\Ltv\MysqlRecommendationRepository(self::$conn);
+        $at = time() - 120;
+        $buy = static function (int $buyer, int $campaign, int $when): void {
+            static $click = 7000;
+            ++$click;
+            self::$db->query("INSERT INTO 202_conversion_logs SET user_id=1, campaign_id=$campaign,
+                click_id=$click, payable=1, click_payout=10, conv_time=$when");
+            $conv = self::$db->insert_id;
+            self::$db->query("INSERT INTO 202_revenue_events SET user_id=1, customer_id=$buyer,
+                event_type='purchase', amount=10, currency='USD', source='conversion', conv_id=$conv, occurred_at=$when");
+        };
+        $rank = static fn (bool $assigned): array => $pools->decisions(
+            1, $cid, $policy, $at, 'studio', beforeAssignment: $assigned
+        )['studio']['offer'];
+        foreach ([$cid, 777, 778, 779] as $buyer) {
+            $buy($buyer, 7, $at - 100);
+        }
+        $buy(777, 8, $at - 1);
+        $maintenance->rebuildTransitions(1, $at - 1);
+        $before = $rank(true);
+        self::assertSame(8, $before['campaign_id']);
+        self::assertSame(1, $before['why']['follow_on']);
+        $buy(778, 8, $at);
+        $buy(779, 8, $at + 40);
+        $buy(780, 7, $at + 40);
+        $maintenance->rebuildTransitions(1, $at + 90);
+        self::assertSame(3, $rank(false)['why']['follow_on']);
+        self::assertSame($before, $rank(true), 'later purchases may change neither support nor its denominator');
+    }
+
     public function testOfferPoolAssignmentCannotLearnFromItsOwnSecond(): void
     {
         [$api, $cid, $draft] = $this->offerPoolFixture();

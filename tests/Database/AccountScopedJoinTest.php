@@ -332,6 +332,10 @@ final class AccountScopedJoinTest extends TestCase
                 => self::ENGAGEMENT_LATEST,
         ],
         '202-config/Ltv/MysqlOfferPoolRepository.php' => [
+            'condition built at runtime | 202_revenue_events | re.user_id = ? AND re.occurred_at <= ?'
+                . " AND re.source IN ( 'conversion' , 'import' ) AND re.event_type IN ( 'purchase' , 'one_time' )"
+                . ' AND re.amount > 0 AND {OfferSaleSql::original()}'
+                => self::OFFER_SALE_RUNTIME,
             'condition built at runtime | 202_conversion_logs | cl.user_id = re.user_id AND cl.conv_id = re.conv_id'
                 . " {self::SALE_JOIN} {OfferSaleSql::original('sale')} {self::ORIGINAL_EVENT_JOIN} AND original.occurred_at <= ? AND original.event_type IN ( 'purchase…"
                 => self::OFFER_SALE_RUNTIME,
@@ -773,6 +777,7 @@ final class AccountScopedJoinTest extends TestCase
         $pools = new MysqlOfferPoolRepository($conn);
         (new \ReflectionMethod($pools, 'history'))->invoke($pools, 7, 42, 0, 1_700_000_000, 1_699_999_999);
         (new \ReflectionMethod($pools, 'sales'))->invoke($pools, 7, 1_700_000_000, [], 1_699_999_999);
+        (new \ReflectionMethod($pools, 'transitions'))->invoke($pools, 7, [8], 1_699_999_999);
         self::assertStringContainsString('re.user_id = candidates.user_id', $db->preparedSql[0]);
 
         $recommendations = new MysqlRecommendationRepository($conn);
@@ -783,7 +788,7 @@ final class AccountScopedJoinTest extends TestCase
         (new \ReflectionMethod($recommendations, 'topAccountCampaign'))->invoke($recommendations, 7, [], 1_700_000_000);
 
         $queries = array_filter($db->preparedSql, static fn (string $sql): bool => str_contains($sql, 'carry.source'));
-        self::assertCount(8, $queries, 'every recommendation query that uses the original sale was read');
+        self::assertCount(9, $queries, 'every recommendation query that uses the original sale was read');
         foreach ($queries as $index => $sql) {
             self::assertGreaterThan(0, $this->assertTied($sql, "offer sale query $index"));
         }

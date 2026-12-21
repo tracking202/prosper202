@@ -474,6 +474,40 @@ final class OfferExperimentIntegrationTest extends TestCase
         self::assertSame($now, (int) self::$db->query('SELECT shown_at FROM 202_offer_decisions')->fetch_row()[0]);
     }
 
+    public function testDiscoveryCanRecoverAnOlderActiveApproval(): void
+    {
+        [$tests, , $plan] = $this->setupOffer();
+        $key = ['approval' => $tests->preview(['plan' => $plan])['data']['approval']];
+        $tests->publish($key + ['plan' => $plan]);
+        $now = time() + 1;
+        for ($i = 1; $i <= 101; ++$i) {
+            $approval = hash('sha256', "other-$i");
+            self::fixture("INSERT INTO 202_offer_tests SET user_id=1, approval='$approval', campaign_id=9, pool='homes',
+                experiment='other', revision=$i, published_at=$now, paused_at=$now, snapshot='{}'");
+        }
+        $first = $tests->discover(['campaign' => 8])['data'];
+        self::assertCount(100, $first['tests']);
+        self::assertSame($first['tests'][99]['approval'], $first['next_after']);
+        $second = $tests->discover(['campaign' => 8, 'after' => $first['next_after']])['data'];
+        self::assertCount(2, $second['tests']);
+        self::assertCount(102, array_unique(array_column([...$first['tests'], ...$second['tests']], 'approval')));
+        self::assertSame($key['approval'], $second['tests'][1]['approval']);
+        self::assertNull($second['next_after']);
+        $tests->pause(['approval' => $second['tests'][1]['approval']]);
+        $foreign = hash('sha256', 'foreign');
+        self::fixture("INSERT INTO 202_offer_tests SET user_id=2, approval='$foreign', campaign_id=9, pool='homes',
+            experiment='other', revision=1, published_at=$now, paused_at=$now, snapshot='{}'");
+        foreach ([$foreign, '', null, [], 'unknown'] as $after) {
+            try {
+                $tests->discover(['after' => $after]);
+                self::fail('Accepted an invalid discovery cursor');
+            } catch (ValidationException $e) {
+                self::assertStringContainsString('next_after', $e->getMessage());
+            }
+        }
+        self::assertFalse($tests->report($key)['data']['active']);
+    }
+
     public function testLateMaxxReceiptPreservesTheLatestImpressionAndItsMetadata(): void
     {
         [$tests, $id, $plan] = $this->setupOffer();

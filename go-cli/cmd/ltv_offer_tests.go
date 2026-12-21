@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"encoding/json"
+	"regexp"
 	"strings"
 
 	"p202/internal/api"
@@ -24,6 +25,13 @@ func offerTestRun(cmd *cobra.Command, args []string) error {
 			return err
 		} else if supplied {
 			params["campaign"] = value("campaign")
+		}
+		if cmd.Flags().Changed("after") {
+			after := value("after")
+			if !regexp.MustCompile("^[0-9a-f]{64}$").MatchString(after) {
+				return validationError("invalid --after").WithHint("Use next_after from offer-tests discover, or omit --after to restart.")
+			}
+			params["after"] = after
 		}
 		return ltvGet(offerTestPath, params)
 	}
@@ -117,6 +125,7 @@ func init() {
 		switch spec.name {
 		case "discover":
 			f.String("campaign", "", "Campaign ID for the goal catalog")
+			f.String("after", "", "Previous next_after")
 		case "preview", "publish":
 			f.String("plan", "", "JSON object with versioned goals, offer, experiment and measurement windows")
 			f.String("file", "", "Read the plan from a file or - for stdin")

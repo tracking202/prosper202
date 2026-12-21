@@ -19353,9 +19353,13 @@ paths:
           in: query
           required: false
           schema: {type: integer, minimum: 1}
+        - name: after
+          in: query
+          description: Pass next_after from the preceding page to continue account-wide discovery.
+          schema: {type: string, pattern: '^[a-f0-9]{64}$'}
       responses:
         '200':
-          description: Current pool policy, goal catalog for the selected campaign and up to 100 recent approvals
+          description: Current pool policy, goal catalog for the selected campaign and up to 100 approvals per page
           content:
             application/json:
               schema:
@@ -28712,6 +28716,7 @@ components:
         offer_pools: {type: object, nullable: true}
         goals: {type: array, items: {type: object}}
         tests: {type: array, items: {type: object}}
+        next_after: {type: string, nullable: true, description: Last approval on this page or null at the end}
     OfferTestReport:
       type: object
       properties:

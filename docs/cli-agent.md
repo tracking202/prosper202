@@ -1259,7 +1259,7 @@ The local MCP offers the deferred tools `offer_pools_get`, `offer_pools_preview`
 
 #### Measure an offer test
 
-Run `p202 --json ltv offer-tests discover --campaign 8` and `p202 --json maxx experiment get "$experiment"`. Build the [versioned plan](../documentation/api/20-ltv.md#offer-tests) from these responses. Review the page and metric with the operator. Publish the approved Maxx version separately. Rediscover the running version and preview the exact plan again before linking it.
+Run `p202 --json ltv offer-tests discover --campaign 8` and `p202 --json maxx experiment get "$experiment"`. For older tests, repeat discovery with `--after <next_after>` until `next_after` is null. Build the [versioned plan](../documentation/api/20-ltv.md#offer-tests) from these responses. Review the page and metric with the operator. Publish the approved Maxx version separately. Rediscover the running version and preview the exact plan again before linking it.
 
 ```sh
 p202 --json ltv offer-tests preview --file plan.json --customer-id 42
