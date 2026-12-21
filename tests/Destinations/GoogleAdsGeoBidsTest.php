@@ -26,6 +26,29 @@ final class GoogleAdsGeoBidsTest extends TestCase
         $this->g = new FakeGoogleAds();
     }
 
+    public function testConflictingCityAncestryDoesNotReserveEitherObservation(): void
+    {
+        $this->g->places[1016367]['name'] = 'Oakville';
+        $this->g->places[1016367]['canonical'] = 'Oakville,Texas,United States';
+        $rows = [
+            self::row('Oakville', 'Oakville', 'US', 'exclude', 0, 'Texas'),
+            self::row('Austin', 'Austin', 'US', 'scale', 0.15, 'Texas'),
+        ];
+        $siblings = $this->plan('city', $rows);
+        self::assertCount(2, $siblings['operations']);
+        self::assertCount(2, $siblings['claims']);
+
+        $this->g->places[1026339]['canonical'] = 'Austin,Oakville,Texas,United States';
+        foreach ([$rows, array_reverse($rows)] as $ordered) {
+            $conflict = $this->plan('city', $ordered);
+            self::assertSame([], $conflict['changes']);
+            self::assertSame([], $conflict['operations']);
+            self::assertSame([], $conflict['claims']);
+            self::assertSame(['ambiguous_basis', 'ambiguous_basis'], array_column($conflict['left_alone'], 'why'));
+        }
+        self::assertSame([], $this->g->writes());
+    }
+
     private function bids(): GoogleAdsGeoBids
     {
         return $this->g->bids();

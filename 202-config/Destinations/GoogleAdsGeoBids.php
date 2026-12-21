@@ -218,6 +218,33 @@ final class GoogleAdsGeoBids
             }
         }
 
+        // A report has one geographic level. Two proposed peers that
+        // contain one another cannot be treated as independent changes.
+        // Index canonical paths so this check scales with path depth.
+        $paths = [];
+        foreach ($acting as $index => $row) {
+            $place = $places[$index] ?? null;
+            if (isset($place['resource']) && !($row['ambiguous'] ?? false)) {
+                $path = $place['country_code'] . ':' . implode(',', self::parts($place['canonical']));
+                $paths[$path][$place['resource']] = true;
+            }
+        }
+        $overlapping = [];
+        foreach ($paths as $path => $resources) {
+            [$country, $suffix] = explode(':', $path, 2);
+            while (($comma = strpos($suffix, ',')) !== false) {
+                $suffix = substr($suffix, $comma + 1);
+                $outer = $paths[$country . ':' . $suffix] ?? [];
+                if ($outer !== []) {
+                    $overlapping += $outer + $resources;
+                }
+            }
+            if (count($resources) > 1) {
+                $overlapping += $resources;
+            }
+        }
+        unset($paths);
+
         $changes = [];
         $leftAlone = [];
         $operations = [];
@@ -244,6 +271,10 @@ final class GoogleAdsGeoBids
             $place = $places[$i];
             if (isset($place['why'])) {
                 $alone($place['why'], $place['reason']);
+                continue;
+            }
+            if (isset($overlapping[$place['resource']])) {
+                $alone('ambiguous_basis', 'Google Ads returned overlapping locations at the same report level. Review their geographic coverage before changing either.');
                 continue;
             }
             if (isset($taken[$place['resource']])) {
