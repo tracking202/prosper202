@@ -412,10 +412,10 @@ final class OfferTestsController
             $campaign = $plan['campaign'];
             $now = time();
             $active = $this->test($approval, true)['active'];
-            $owner = $this->rows('SELECT DISTINCT ct.customer_id FROM ' . \Prosper202\Click\LatestVisit::of((string) $click) . ' c
+            $owner = $this->rows('SELECT DISTINCT ct.customer_id, c.click_time FROM ' . \Prosper202\Click\LatestVisit::of((string) $click) . ' c
                 JOIN 202_clicks_tracking ct ON ct.click_id = c.click_id
                 WHERE c.user_id = ? AND c.aff_campaign_id = ?
-                  AND c.click_filtered = 0 AND c.click_time <= ?', 'ii', [$campaign, $a['at'] + 60]);
+                  AND c.click_filtered = 0', 'i', [$campaign]);
             if (count($owner) !== 1 || (int) $owner[0]['customer_id'] !== $id
                 || ConsentRefusal::hasRefusalForDispatch($this->conn, $click)) {
                 return ['data' => ['attributed' => false, 'reason' => 'No unique permitted visit for this customer.']];
@@ -431,6 +431,11 @@ final class OfferTestsController
                     && (int) $old['campaign_id'] === $campaign && $old['variant'] === $a['variant']) {
                     return ['data' => ['decision' => $old['decision'], 'variant' => $old['variant'], 'recorded' => false]];
                 }
+            }
+            // Later visits cannot invalidate the original delivery. Only a
+            // new enrollment needs a visit close to the signed assignment.
+            if ((int) $owner[0]['click_time'] > $a['at'] + 60) {
+                return ['data' => ['attributed' => false, 'reason' => 'No unique permitted visit for this customer.']];
             }
             if ($previous) {
                 throw new ConflictException('Ambiguous assignment. The original decision is unchanged.');

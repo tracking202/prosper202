@@ -541,6 +541,32 @@ final class OfferExperimentIntegrationTest extends TestCase
         self::assertFalse($tests->report($key)['data']['active']);
     }
 
+    public function testShownRetrySurvivesLaterVisitsButStillChecksCurrentPermission(): void
+    {
+        [$tests, $id, $plan] = $this->setupOffer();
+        $key = ['approval' => $tests->preview(['plan' => $plan])['data']['approval']];
+        $tests->publish($key + ['plan' => $plan]);
+        $at = time() - 300;
+        self::fixture("UPDATE 202_offer_tests SET published_at=$at-1");
+        self::fixture("UPDATE 202_clicks SET click_time=$at-10 WHERE click_id=101");
+        $input = $key + ['customer_id' => $id, 'consent' => true, 'rendered' => true];
+        $receipt = $input + ['receipt' => self::signed(101, 'repeat-visit', 'sharing', $at)];
+        $first = $tests->shown($receipt)['data'];
+        self::assertTrue($first['recorded']);
+        foreach ([60, 61] as $offset) {
+            $this->click(101, 8, $at + $offset);
+            $again = $tests->shown($receipt)['data'];
+            self::assertSame($first['decision'], $again['decision'] ?? null, "Retry at +$offset");
+            self::assertFalse($again['recorded']);
+        }
+        $different = $input + ['receipt' => self::signed(101, 'other', 'sharing', $at)];
+        self::assertFalse($tests->shown($different)['data']['attributed']);
+        self::assertFalse($tests->shown(['consent' => false] + $receipt)['data']['attributed']);
+        self::fixture("UPDATE 202_clicks SET click_filtered=1 WHERE click_id=101 AND click_time=$at+61");
+        self::assertFalse($tests->shown($receipt)['data']['attributed']);
+        self::assertSame(1, (int) self::$db->query('SELECT COUNT(*) FROM 202_offer_decisions')->fetch_row()[0]);
+    }
+
     public function testLateMaxxReceiptPreservesTheLatestImpressionAndItsMetadata(): void
     {
         [$tests, $id, $plan] = $this->setupOffer();
