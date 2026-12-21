@@ -56,6 +56,17 @@ class SyncController
         $this->engine = $engine ?? new SyncEngine($this->store);
     }
 
+    // An approved coordinator says nothing about the destination selected
+    // by the stored job. Refuse before creating or claiming any work.
+    private static function requireUnboundWorker(): void
+    {
+        if (\Api\V3\RequestContext::header('x-p202-task-target') !== null) {
+            throw new \Api\V3\Exception\ConflictException(
+                'The sync worker cannot verify the task target at the destination. Use direct CLI sync with the approved destination.'
+            );
+        }
+    }
+
     private function keys(): SyncProfileKeys
     {
         return $this->keys ??= SyncProfileKeys::fromDatabase($this->db);
@@ -100,6 +111,7 @@ class SyncController
 
     public function createJob(array $payload): array
     {
+        self::requireUnboundWorker();
         \Api\V3\Support\PayloadKeys::refuseUnknown($payload, self::JOB_FIELDS, 'a sync job', self::NOT_JOB_FIELDS);
         [$source, $target] = $this->resolveProfiles($payload);
         $entity = trim((string)($payload['entity'] ?? 'all'));
@@ -227,6 +239,7 @@ class SyncController
 
     public function reSync(array $payload): array
     {
+        self::requireUnboundWorker();
         \Api\V3\Support\PayloadKeys::refuseUnknown($payload, self::JOB_FIELDS, 'a re-sync job', self::NOT_JOB_FIELDS);
         $payload['incremental'] = true;
         return $this->createJob($payload);
@@ -234,6 +247,7 @@ class SyncController
 
     public function runWorker(array $payload): array
     {
+        self::requireUnboundWorker();
         \Api\V3\Support\PayloadKeys::refuseUnknown($payload, ['limit'], 'a worker run');
         $limit = QueryInt::param($payload, 'limit', 10, 1, 100, 'queued jobs to run');
         // A run whose process died left its job 'running', and this picks up
@@ -288,6 +302,7 @@ class SyncController
 
     public function runJob(string $jobId): array
     {
+        self::requireUnboundWorker();
         $job = $this->runJobInternal($jobId);
         return ['data' => $this->sanitizeJobForResponse($job)];
     }

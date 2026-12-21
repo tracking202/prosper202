@@ -148,6 +148,7 @@ func TestHostedMCPToolsStayInsideTheAIKeyAreas(t *testing.T) {
 			srv := fake.server(t)
 			tmp := t.TempDir()
 			setTestHome(t, tmp)
+			pinFixture(t, srv.URL)
 			writeTestConfig(t, tmp, srv.URL, "test-key-123456")
 			input := map[string]interface{}{}
 			for _, a := range s.Args {
@@ -679,6 +680,7 @@ func TestHostedRunRefusesWhatItDoesNotList(t *testing.T) {
 			srv := fake.server(t)
 			tmp := t.TempDir()
 			setTestHome(t, tmp)
+			pinFixture(t, srv.URL)
 			writeTestConfig(t, tmp, srv.URL, "test-key-123456")
 			_, _, err := mcpExecute(t, "mcp", "call", s.Name, "--input", input)
 			if !hosted {

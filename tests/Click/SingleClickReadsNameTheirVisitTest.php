@@ -85,6 +85,7 @@ final class SingleClickReadsNameTheirVisitTest extends TestCase
     private const DEFINES_A_VISIT = [
         '202-config/Click/FirstVisit.php::of' => [1, 'first'],
         '202-config/Click/FirstVisit.php::ofMany' => [1, 'first'],
+        '202-config/Click/FirstVisit.php::sourceForConversion' => [1, 'first'],
     ];
 
     /**

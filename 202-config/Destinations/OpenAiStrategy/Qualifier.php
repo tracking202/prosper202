@@ -6,6 +6,7 @@ namespace Prosper202\Destinations\OpenAiStrategy;
 
 use Prosper202\Attribution\CountedAmount;
 use Prosper202\Bids\CampaignEconomics;
+use Prosper202\Click\FirstVisit;
 use Prosper202\Conversion\Ledger\Amount;
 use Prosper202\Conversion\Ledger\RowCurrency;
 use Prosper202\Database\Connection;
@@ -381,10 +382,7 @@ final class Qualifier
     private static function trafficColumns(string $scope): string
     {
         return match ($scope) {
-            'source' => ', (SELECT pa.ppc_account_id FROM 202_clicks c
-                LEFT JOIN 202_ppc_accounts pa ON pa.user_id = c.user_id AND pa.ppc_account_id = c.ppc_account_id
-                WHERE c.click_id = cl.click_id AND c.user_id = cl.user_id
-                ORDER BY c.click_time ASC LIMIT 1) AS traffic_source',
+            'source' => ', ' . FirstVisit::sourceForConversion() . ' AS traffic_source',
             'oppref' => ', (SELECT MAX(g.oppref) FROM 202_google g
                 WHERE g.click_id = cl.click_id AND EXISTS (SELECT 1 FROM 202_clicks c
                     WHERE c.click_id = cl.click_id AND c.user_id = cl.user_id)) AS oppref',
