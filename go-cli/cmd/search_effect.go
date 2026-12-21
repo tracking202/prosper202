@@ -705,6 +705,9 @@ func namedDeletion(corpus *rankCorpus, clause string, ask searchAsk, standalone 
 // A deletion or a staged decision takes one ID. Keep noun number until the
 // request explicitly selects one member of a group ("one of the users").
 func singleActionTarget(resource, clause string, ask searchAsk) string {
+	if ask.verb == "apply" || ask.verb == "discard" {
+		clause = stagedLookupID.ReplaceAllString(clause, "change")
+	}
 	var subject []string
 	for _, word := range positionWords(subjectWords(clause)) {
 		if word == ask.verb || intentAsking[word] || word == "the" || word == "a" || word == "an" || word == "my" || word == "our" {
@@ -1032,6 +1035,31 @@ func continueDeletion(corpus *rankCorpus, previous, part string) string {
 	return prior.verb
 }
 
+// A coordinated lookup can share its verb ("show the first campaign
+// and the second user"). Only inherit for a named record which resolves
+// on its own. requestParts keeps multiple positions on one subject together.
+func continueLookup(previous, part string) string {
+	if intent, verb := requestIntent(part, ""); intent != "" || verb != "" {
+		return ""
+	}
+	ask := askOf(previous, "")
+	if explicitGet(previous) {
+		ask.intent, ask.verb = intentRead, "get"
+	}
+	if ask.intent != intentRead || ask.verb == "check" {
+		return ""
+	}
+	if path, scoped := scopedFollowUp("", previous, ask); !scoped || path == "" {
+		return ""
+	}
+	next := askOf(part, intentRead)
+	next.verb = ask.verb
+	if path, scoped := scopedFollowUp("", part, next); scoped && path != "" {
+		return ask.verb
+	}
+	return ""
+}
+
 // addSearchSteps answers a request of several tasks part by part: when no
 // one command is a confident answer for all of it, or when two of its parts
 // each begin with a verb ("create a campaign, then make a tracker").
@@ -1045,7 +1073,11 @@ func addSearchSteps(summed, bm25f *rankCorpus, a *searchAnswer, limit int) {
 	verbs := 0
 	for i, p := range parts {
 		if i > 0 {
-			if verb := continueDeletion(bm25f, clauses[i-1], p); verb != "" {
+			verb := continueDeletion(bm25f, clauses[i-1], p)
+			if verb == "" {
+				verb = continueLookup(clauses[i-1], p)
+			}
+			if verb != "" {
 				clauses[i] = verb + " " + p
 			}
 		}
@@ -1062,7 +1094,7 @@ func addSearchSteps(summed, bm25f *rankCorpus, a *searchAnswer, limit int) {
 	}
 	intent, group, resource := a.Intent, "", ""
 	collectionOnly, previousList := false, false
-	hasNamedDeletion := false
+	hasScopedAction := false
 	for i, p := range parts {
 		ask := askOf(clauses[i], intent)
 		if len(a.Steps) == 0 && initialGet {
@@ -1106,16 +1138,16 @@ func addSearchSteps(summed, bm25f *rankCorpus, a *searchAnswer, limit int) {
 		if ask.deletion() {
 			if path, known := namedDeletion(bm25f, clause, ask, false); known {
 				target, scoped = path, true
-				hasNamedDeletion = true
+				hasScopedAction = true
 			} else if clauses[i] != p {
 				// A continuation with no definite target cannot authorize
 				// generic change suggestions for its nouns.
-				hasNamedDeletion = true
+				hasScopedAction = true
 				if !scoped {
 					target, scoped = "", true
 				}
 			} else if previousList && pointsBack(clause) {
-				hasNamedDeletion = true
+				hasScopedAction = true
 			}
 		}
 		previousList = ask.intent == intentRead && ask.verb == "list"
@@ -1136,10 +1168,11 @@ func addSearchSteps(summed, bm25f *rankCorpus, a *searchAnswer, limit int) {
 				break
 			}
 		}
-		// A named deletion has its own target even in the first clause.
-		// Generic ranking must never substitute a different record type.
-		// A first-step lookup can also establish the subject of a later action.
-		scoped = scoped && (len(a.Steps) > 0 || ask.deletion() || (ask.intent == intentRead && target != ""))
+		// Respect a single-record action even in the first clause. Generic
+		// ranking must never turn a rejected group into a single ID.
+		stagedDecision := scoped && (ask.verb == "apply" || ask.verb == "discard")
+		hasScopedAction = hasScopedAction || stagedDecision
+		scoped = scoped && (len(a.Steps) > 0 || ask.deletion() || stagedDecision || (ask.intent == intentRead && target != ""))
 		if scoped {
 			part = directStep(bm25f, target, []string{resource, ask.verb})
 		} else {
@@ -1189,7 +1222,7 @@ func addSearchSteps(summed, bm25f *rankCorpus, a *searchAnswer, limit int) {
 		intent = ask.intent
 		a.Steps = append(a.Steps, step)
 	}
-	if hasNamedDeletion {
+	if hasScopedAction {
 		keepSelectedActions(a, resultLimit)
 	}
 	a.Hint = fmt.Sprintf(stepsHint, len(a.Steps))
@@ -1198,7 +1231,7 @@ func addSearchSteps(summed, bm25f *rankCorpus, a *searchAnswer, limit int) {
 	}
 }
 
-// Never combine a deletion verb from one task with a noun from another.
+// Never combine a single-record action from one task with a noun from another.
 // Apply the result limit after resolving each task independently.
 func keepSelectedActions(a *searchAnswer, limit int) {
 	seen := map[string]bool{}

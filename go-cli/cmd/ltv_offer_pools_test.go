@@ -23,6 +23,7 @@ func TestOfferPoolWorkflow(t *testing.T) {
 	}
 	for _, tt := range cases {
 		srv := newLtvServer(t, func(ltvRequest) (int, string) { return 200, `{"data":{"revision":1}}` })
+		pinFixture(t, srv.URL)
 		if _, _, err := executeCommand(tt.args...); err != nil {
 			t.Fatalf("%v: %v", tt.args, err)
 		}

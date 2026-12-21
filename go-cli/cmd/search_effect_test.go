@@ -1366,3 +1366,82 @@ func TestSearchInheritedListsRequireSelection(t *testing.T) {
 		}
 	}
 }
+
+func TestSearchSharedLookupVerb(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	tree := buildCommandTree(rootCmd)
+	for q, want := range map[string]string{
+		"list campaigns then show the first campaign and the second user":     "p202 user get",
+		"list users then show the first user and the second campaign":         "p202 campaign get",
+		"inspect the first user and the last campaign":                        "p202 campaign get",
+		"show campaign 12 and user 73":                                        "p202 user get",
+		"list campaigns then show the first campaign and the second campaign": "",
+	} {
+		a := runSearch(tree, []string{q}, 3)
+		if len(a.Steps) < 2 {
+			t.Errorf("%s: no steps", q)
+			continue
+		}
+		step := a.Steps[len(a.Steps)-1]
+		if want == "" {
+			if step.GoodMatch || len(step.Results) != 0 {
+				t.Errorf("%s: grouped positions resolved as one", q)
+			}
+			continue
+		}
+		if !step.GoodMatch || len(step.Results) == 0 || step.Results[0].Command != want {
+			t.Errorf("%s: CLI missing %s", q, want)
+		}
+		// Campaign get has a native tool and must not be in the CLI-only list.
+		found := false
+		for _, r := range mcpCLIOnly(tree, q) {
+			if r.Command == "p202 campaign optimize" || r.Command == "p202 system traffic-source-owners show" {
+				t.Errorf("%s: unrelated MCP command %s", q, r.Command)
+			}
+			if r.Command == want {
+				found = true
+			}
+		}
+		if found != (want == "p202 user get") {
+			t.Errorf("%s: unexpected MCP availability for %s", q, want)
+		}
+	}
+}
+
+func TestSearchStagedDecisionOrder(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	tree := buildCommandTree(rootCmd)
+	for _, verb := range []string{"apply", "discard"} {
+		for _, subject := range []string{"changes 1 and 2", "all changes", "change 7", "staged change 5", "staged change with ID chg_0123456789abcdef01234567"} {
+			task := verb + " " + subject
+			valid := subject == "change 7" || strings.HasPrefix(subject, "staged change ")
+			for index, q := range []string{task + " then list users", "list users then " + task} {
+				a := runSearch(tree, []string{q}, 3)
+				if len(a.Steps) != 2 {
+					t.Errorf("%s: got %d steps", q, len(a.Steps))
+					continue
+				}
+				step := a.Steps[index]
+				if valid {
+					if !step.GoodMatch || len(step.Results) == 0 || step.Results[0].Command != "p202 change "+verb {
+						t.Errorf("%s: missing single change", q)
+					}
+					continue
+				}
+				if step.GoodMatch || len(step.Results) != 0 {
+					t.Errorf("%s: single change recommended", q)
+				}
+				for _, r := range a.Results {
+					if r.Effect == effectDestructive {
+						t.Errorf("%s: combined %s", q, r.Command)
+					}
+				}
+				for _, r := range mcpCLIOnly(tree, q) {
+					if r.Effect == effectDestructive {
+						t.Errorf("%s: MCP %s", q, r.Command)
+					}
+				}
+			}
+		}
+	}
+}
