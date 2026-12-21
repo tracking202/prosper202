@@ -330,7 +330,7 @@ func searchRequest(summed, bm25f *rankCorpus, query string, limit int, ask searc
 				ask.intent, ask.verb = intentRead, "get"
 				answer.Intent = intentRead
 			}
-			if ask.intent == intentRead || ask.verb == "update" {
+			if ask.intent == intentRead {
 				if target, scoped := scopedFollowUp("", query, ask); scoped && target != "" {
 					exact := directStep(bm25f, target, terms)
 					if exact.GoodMatch {
@@ -403,8 +403,8 @@ func searchRequest(summed, bm25f *rankCorpus, query string, limit int, ask searc
 	}
 	// Resolve a literal target before returning alternatives. Still use
 	// the rankers' real scores and unknown words for the quiet-output gate.
-	if ask.deletion() && (ask.single || len(requestParts(query)) == 1) {
-		if path, known := namedDeletion(bm25f, query, ask, true); known {
+	if ask.recordAction() && (ask.single || len(requestParts(query)) == 1) {
+		if path, known := namedRecordAction(bm25f, query, ask, true); known {
 			if len(answer.Results) > 0 && answer.Results[0].Command == path {
 				answer.Results = answer.Results[:1]
 			} else {

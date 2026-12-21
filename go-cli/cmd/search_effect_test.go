@@ -1824,3 +1824,53 @@ func TestSearchNamedRecordOrder(t *testing.T) {
 		}
 	}
 }
+
+func TestSearchUpdateQuantities(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	tree := buildCommandTree(rootCmd)
+	for _, subject := range []string{"two users", "both users", "2 users", "all users", "users", "user 7 and 9", "users 7 and 9", "the first two users", "three campaigns", "both landing pages", "those users", "the first and last user"} {
+		request := "update " + subject
+		for i, q := range []string{request, "list users and " + request, request + " then list campaigns"} {
+			a := runSearch(tree, []string{q}, 5)
+			if i == 0 {
+				if a.GoodMatch || len(a.Results) > 0 {
+					t.Errorf("%s: standalone suggested a command", q)
+				}
+			} else if len(a.Steps) != 2 || a.Steps[2-i].GoodMatch || len(a.Steps[2-i].Results) > 0 {
+				t.Errorf("%s: wanted one unresolved update", q)
+			}
+			for _, r := range a.Results {
+				if strings.HasSuffix(r.Command, " update") || r.Command == "p202 system traffic-source-owners split" {
+					t.Errorf("%s: returned %s", q, r.Command)
+				}
+			}
+			for _, r := range mcpCLIOnly(tree, q) {
+				if strings.HasSuffix(r.Command, " update") || r.Command == "p202 system traffic-source-owners split" {
+					t.Errorf("%s: MCP returned %s", q, r.Command)
+				}
+			}
+		}
+	}
+}
+
+func TestSearchCoordinatedCollections(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	tree := buildCommandTree(rootCmd)
+	for q, paths := range map[string][]string{
+		"list campaigns and landing pages":        {"p202 campaign list", "p202 landing-page list"},
+		"list users and campaigns":                {"p202 user list", "p202 campaign list"},
+		"list campaigns, users and landing pages": {"p202 campaign list", "p202 user list", "p202 landing-page list"},
+	} {
+		a := runSearch(tree, []string{q}, 1)
+		if len(a.Steps) != len(paths) {
+			t.Errorf("%s: got %d steps", q, len(a.Steps))
+			continue
+		}
+		for i, want := range paths {
+			s := a.Steps[i]
+			if !s.GoodMatch || len(s.Results) == 0 || s.Results[0].Command != want {
+				t.Errorf("%s: missing %s", q, want)
+			}
+		}
+	}
+}

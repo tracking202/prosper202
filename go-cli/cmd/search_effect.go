@@ -671,6 +671,11 @@ func (a searchAsk) deletion() bool {
 	return a.intent == intentChange && (a.verb == "delete" || a.verb == "remove" || a.verb == "erase")
 }
 
+// Record updates and deletions share the same ID and quantity rules.
+func (a searchAsk) recordAction() bool {
+	return a.deletion() || (a.intent == intentChange && a.verb == "update")
+}
+
 // A polite suffix does not change the number of records or hide a trailing ID.
 // Keep quantities and positions, even if they are filler for ranking.
 func subjectWords(clause string) []string {
@@ -693,7 +698,7 @@ func subjectWords(clause string) []string {
 
 // For a standalone request, distinguish a known plural resource from a
 // longer task description that needs ranking ("undo an upload", etc.).
-func namedDeletion(corpus *rankCorpus, clause string, ask searchAsk, standalone bool) (string, bool) {
+func namedRecordAction(corpus *rankCorpus, clause string, ask searchAsk, standalone bool) (string, bool) {
 	if path := singleActionTarget("", clause, ask); path != "" {
 		return path, true
 	}
@@ -716,7 +721,7 @@ func namedDeletion(corpus *rankCorpus, clause string, ask searchAsk, standalone 
 		}
 		words = words[:len(words)-1]
 	}
-	if n := len(words); n > 0 && (ids > 0 || stemWord(words[n-1]) != words[n-1]) {
+	if n := len(words); n > 0 && (ids > 0 || stemWord(words[n-1]) != words[n-1] || slices.Contains(words, "and")) {
 		words[n-1] = stemWord(words[n-1])
 		// Explicit resource names can select a bulk command only when
 		// the CLI itself advertises an ID list. Never infer a bulk target
@@ -1124,7 +1129,7 @@ func continueDeletion(corpus *rankCorpus, previous, part string) string {
 	// A qualifier following a comma need not be a second task. Require
 	// a known noun, an ID or an explicit quantity to count a new step.
 	// Even if the noun itself is ambiguous ("role 5"), keep the action.
-	if _, known := namedDeletion(corpus, part, prior, false); !known {
+	if _, known := namedRecordAction(corpus, part, prior, false); !known {
 		if _, identified := lookupWords(part); identified {
 			return prior.verb
 		}
@@ -1239,6 +1244,14 @@ func addSearchSteps(summed, bm25f *rankCorpus, a *searchAnswer, limit int) {
 			if verb == "" {
 				verb = continueLookup(clauses[i-1], p)
 			}
+			// A list can name several independent collections. Only
+			// inherit the verb for a complete, known plural resource.
+			if intent, _ := requestIntent(p, ""); verb == "" && intent == "" && askOf(clauses[i-1], "").verb == "list" {
+				collection := searchAsk{intent: intentRead, single: true, verb: "show"}
+				if collectionPath(collectionSubject(p, collection)) != "" {
+					verb = "list"
+				}
+			}
 			if verb != "" {
 				clauses[i] = verb + " " + p
 			}
@@ -1304,8 +1317,8 @@ func addSearchSteps(summed, bm25f *rankCorpus, a *searchAnswer, limit int) {
 		if i > 0 && ask.verb == "" && ask.intent == intentChange && askOf(clauses[i-1], intentUnstated).deletion() {
 			target, scoped = "", true
 		}
-		if ask.deletion() {
-			if path, known := namedDeletion(bm25f, clause, ask, false); known {
+		if ask.recordAction() {
+			if path, known := namedRecordAction(bm25f, clause, ask, false); known {
 				target, scoped = path, true
 				hasScopedAction = true
 			} else if clauses[i] != p {
@@ -1342,9 +1355,9 @@ func addSearchSteps(summed, bm25f *rankCorpus, a *searchAnswer, limit int) {
 		}
 		// Respect a single-record action even in the first clause. Generic
 		// ranking must never turn a rejected group into a single ID.
-		recordAction := scoped && (ask.verb == "apply" || ask.verb == "discard" || ask.verb == "update")
-		hasScopedAction = hasScopedAction || recordAction
-		scoped = scoped && (len(a.Steps) > 0 || ask.deletion() || recordAction || (ask.intent == intentRead && target != ""))
+		staged := scoped && (ask.verb == "apply" || ask.verb == "discard")
+		hasScopedAction = hasScopedAction || staged || (scoped && ask.verb == "update")
+		scoped = scoped && (len(a.Steps) > 0 || ask.recordAction() || staged || (ask.intent == intentRead && target != ""))
 		if scoped {
 			part = directStep(bm25f, target, []string{resource, ask.verb})
 		} else {
