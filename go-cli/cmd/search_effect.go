@@ -399,20 +399,30 @@ func requestParts(query string) []string {
 		// such as "list users and latest campaigns" stay separate.
 		continuation := false
 		if len(out) > 0 && len(positions) > 0 && selectionPosition(positions[0]) {
-			previous := searchTokens(strings.TrimSuffix(strings.ToLower(out[len(out)-1]), " one"))
-			// Compare the nouns independently of a quantity after the
-			// position ("first customer and last two customers"). Keep
-			// the original clause intact for the single-record check.
-			if len(positions) > 1 && !selectionPosition(positions[1]) && (quantityWords[positions[1]] || quantityDigits.MatchString(positions[1])) {
-				positions = append(positions[:1], positions[2:]...)
+			prior := strings.Join(subjectWords(out[len(out)-1]), " ")
+			previous := positionWords(searchTokens(strings.TrimSuffix(prior, " one")))
+			// Compare the nouns independently of counts on either side.
+			// Retain every quantity in the actual command for validation.
+			noun := positions[1:]
+			for len(noun) > 0 && selectionCount(noun[0]) {
+				noun = noun[1:]
 			}
-			// "first customer and last customer" repeats the noun. Check
-			// the selector before the shared suffix, just as for "first one".
-			if n := len(previous) - len(positions) + 1; n > 0 && slices.Equal(previous[n:], positions[1:]) {
-				previous = previous[:n]
+			// A repeated noun lets a count alone identify a group ("two
+			// users and the last user"). A trailing ID on an unrelated
+			// record must not absorb a separate task.
+			n := len(previous) - len(noun)
+			shared := n > 0 && len(noun) > 0 && slices.Equal(previous[n:], noun)
+			if !shared {
+				n = len(previous)
 			}
-			if n := len(previous); n > 0 {
-				continuation = len(positions) == 1 || selectionPosition(previous[n-1]) || previous[n-1] == "that" || previous[n-1] == stemWord("this")
+			counted := n > 0 && selectionCount(previous[n-1])
+			for n > 0 && selectionCount(previous[n-1]) {
+				n--
+			}
+			continuation = len(noun) == 0 || (shared && counted)
+			if n > 0 {
+				word := previous[n-1]
+				continuation = continuation || selectionPosition(word) || word == "that" || word == stemWord("this")
 			}
 		}
 		if len(out) > 0 && (recordID.MatchString(selector) || continuation) {
@@ -424,6 +434,10 @@ func requestParts(query string) []string {
 		}
 	}
 	return out
+}
+
+func selectionCount(word string) bool {
+	return !selectionPosition(word) && (quantityWords[word] || quantityDigits.MatchString(word))
 }
 
 func selectionPosition(word string) bool {
