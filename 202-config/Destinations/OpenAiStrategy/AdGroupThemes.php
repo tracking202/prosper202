@@ -54,17 +54,28 @@ final class AdGroupThemes
         $currency = RowCurrency::knownOf($this->conn, $userId);
         $ads = $this->ledger($userId, $from, $to, $currency, $campaignRef);
         $other = $this->otherCurrencyRows($userId, $from, $to, $currency, $campaignRef);
-        // PHP turns a decimal-string key ("5571") into an int.
-        $adRefs = array_map('strval', array_keys($ads));
-        [$goals, $days] = $this->goals($userId, $from, $to, $ads);
-        $missing = $this->missingDays($userId, $from, $to, $currency, $campaignRef, $days, array_column($ads, 'account_ref', 'ad_ref'));
-        $ours = $this->ours($userId, $from, $to, $adRefs);
+        // Local clicks have only an ad ID. Platform observations also
+        // identify the account, but cannot distinguish a move between groups.
+        $clickRefs = $goalRefs = [];
+        foreach ($ads as $ad) {
+            if ($ad['unique_click']) {
+                $clickRefs[] = $ad['ad_ref'];
+            }
+            if ($ad['unique_goal']) {
+                $goalRefs[self::adKey($ad)] = $ad['ad_ref'];
+            }
+        }
+        [$goals, $days] = $this->goals($userId, $from, $to, $goalRefs);
+        $missing = $this->missingDays($userId, $from, $to, $currency, $campaignRef, $days);
+        $ours = $this->ours($userId, $from, $to, $clickRefs);
         $groups = [];
         $campaigns = [];
         $account = ['spend' => 0.0, 'goal' => 0];
-        foreach ($ads as $ref => $ad) {
-            $key = $ad['campaign_ref'] . "\0" . $ad['ad_group_ref'];
+        foreach ($ads as $ad) {
+            $ref = self::adKey($ad);
+            $key = serialize([$ad['account_ref'], $ad['campaign_ref'], $ad['ad_group_ref']]);
             $groups[$key] ??= [
+                'account_ref' => $ad['account_ref'],
                 'campaign_ref' => $ad['campaign_ref'], 'ad_group_ref' => $ad['ad_group_ref'], 'ads' => 0, 'spend' => 0.0,
                 'impressions' => 0, 'platform_clicks' => 0, 'clicks' => 0, 'leads' => 0, 'income' => 0.0, 'goal' => 0,
             ];
@@ -77,9 +88,9 @@ final class AdGroupThemes
             $g['impressions'] += $ad['impressions'];
             $g['platform_clicks'] += $ad['platform_clicks'];
             $g['goal'] += $goals[$ref] ?? 0;
-            $g['clicks'] += $ours[$ref]['clicks'] ?? 0;
-            $g['leads'] += $ours[$ref]['leads'] ?? 0;
-            $g['income'] += $ours[$ref]['income'] ?? 0.0;
+            $g['clicks'] += $ours[$ad['ad_ref']]['clicks'] ?? 0;
+            $g['leads'] += $ours[$ad['ad_ref']]['leads'] ?? 0;
+            $g['income'] += $ours[$ad['ad_ref']]['income'] ?? 0.0;
             unset($g);
             $account['spend'] += $ad['spend'];
             $account['goal'] += $goals[$ref] ?? 0;
@@ -89,9 +100,10 @@ final class AdGroupThemes
         $complete = array_filter($groups, static fn (array $g): bool => empty($g['incomplete']));
         $sample = ['spend' => 0.0, 'goal' => 0];
         foreach ($complete as $g) {
-            $campaigns[$g['campaign_ref']] ??= ['spend' => 0.0, 'goal' => 0];
-            $campaigns[$g['campaign_ref']]['spend'] += $g['spend'];
-            $campaigns[$g['campaign_ref']]['goal'] += $g['goal'];
+            $campaign = serialize([$g['account_ref'], $g['campaign_ref']]);
+            $campaigns[$campaign] ??= ['spend' => 0.0, 'goal' => 0];
+            $campaigns[$campaign]['spend'] += $g['spend'];
+            $campaigns[$campaign]['goal'] += $g['goal'];
             $sample['spend'] += $g['spend'];
             $sample['goal'] += $g['goal'];
         }
@@ -105,7 +117,7 @@ final class AdGroupThemes
         $rows = [];
         foreach ($groups as $g) {
             $prior = $priors === null || !empty($g['incomplete']) ? null : $priors[self::fold($g)];
-            $row = $this->judged($g, $campaignCost[$g['campaign_ref']] ?? $accountCost, $b, $prior);
+            $row = $this->judged($g, $campaignCost[serialize([$g['account_ref'], $g['campaign_ref']])] ?? $accountCost, $b, $prior);
             if (!empty($g['incomplete'])) {
                 $row['goal_events'] = null;
             }
@@ -114,12 +126,16 @@ final class AdGroupThemes
             }
             $rows[] = $row;
         }
-        usort($rows, static fn (array $x, array $y): int => [$y['spend'], $x['ad_group_ref']] <=> [$x['spend'], $y['ad_group_ref']]);
+        usort($rows, static fn (array $x, array $y): int => [$y['spend'], $x['ad_group_ref'], $x['account_ref'], $x['campaign_ref']]
+            <=> [$x['spend'], $y['ad_group_ref'], $y['account_ref'], $y['campaign_ref']]);
         $shown = array_slice($rows, 0, self::LIMIT);
         foreach ($shown as $index => $row) {
             $shown[$index]['spend'] = self::ledgerAmount($row['spend']);
         }
         $notes = self::notes($rows, $groups, $b, $other, $currency);
+        if (count($clickRefs) < count($ads)) {
+            $notes[] = 'Local clicks, leads and income exclude ambiguous ad IDs shared by multiple accounts or groups.';
+        }
         if ($missing !== []) {
             $notes[] = self::INCOMPLETE;
         }
@@ -140,25 +156,38 @@ final class AdGroupThemes
         ];
     }
 
+    /** @param array<string, mixed> $row */
+    private static function adKey(array $row): string
+    {
+        return serialize([(string) $row['account_ref'], (string) $row['ad_ref']]);
+    }
+
     /**
-     * The ledger's ChatGPT Ads rows in the window, summed by ad.
+     * Detect ambiguous assignments across the window before filtering.
+     * Narrowing to a campaign cannot make a shared ad ID unique.
      *
-     * @return array<string, array{ad_ref: string, account_ref: string, campaign_ref: string, ad_group_ref: string, spend: float, impressions: int, platform_clicks: int}>
+     * @return list<array{ad_ref: string, account_ref: string, campaign_ref: string, ad_group_ref: string, spend: float, impressions: int, platform_clicks: int, unique_click: bool, unique_goal: bool}>
      */
     private function ledger(int $userId, int $from, int $to, string $currency, ?string $campaignRef): array
     {
-        $stmt = $this->conn->prepareRead('SELECT ad_ref, MAX(account_ref) AS account_ref, MAX(campaign_ref) AS campaign_ref, MAX(ad_group_ref) AS ad_group_ref,'
-            . ' SUM(spend) AS spend, SUM(impressions) AS impressions, SUM(platform_clicks) AS platform_clicks'
-            . ' FROM 202_spend_ledger WHERE user_id = ? AND platform = ? AND currency = ? AND hour_start >= ? AND hour_start <= ?'
-            . ($campaignRef === null ? '' : ' AND campaign_ref = ?') . ' GROUP BY ad_ref');
-        $params = [$userId, self::PLATFORM, $currency, $from, $to];
+        $stmt = $this->conn->prepareRead('SELECT * FROM (
+                SELECT account_ref, ad_ref, campaign_ref, ad_group_ref, currency,
+                    COUNT(*) OVER (PARTITION BY LOWER(RTRIM(ad_ref))) AS click_targets,
+                    COUNT(*) OVER (PARTITION BY account_ref, ad_ref) AS goal_targets,
+                    SUM(spend) AS spend, SUM(impressions) AS impressions, SUM(platform_clicks) AS platform_clicks
+                FROM 202_spend_ledger WHERE user_id = ? AND platform = ? AND hour_start >= ? AND hour_start <= ?
+                GROUP BY account_ref, ad_ref, campaign_ref, ad_group_ref, currency
+            ) targets WHERE currency = ?' . ($campaignRef === null ? '' : ' AND campaign_ref = ?'));
+        $params = [$userId, self::PLATFORM, $from, $to, $currency];
         if ($campaignRef !== null) {
             $params[] = $campaignRef;
         }
-        $this->conn->bind($stmt, 'issii' . ($campaignRef === null ? '' : 's'), $params);
+        $this->conn->bind($stmt, 'isiis' . ($campaignRef === null ? '' : 's'), $params);
         $out = [];
         foreach ($this->conn->fetchAll($stmt) as $r) {
-            $out[(string) $r['ad_ref']] = [
+            $out[] = [
+                'unique_click' => (int) $r['click_targets'] === 1,
+                'unique_goal' => (int) $r['goal_targets'] === 1,
                 'ad_ref' => (string) $r['ad_ref'],
                 'account_ref' => (string) $r['account_ref'],
                 'campaign_ref' => (string) $r['campaign_ref'],
@@ -189,14 +218,14 @@ final class AdGroupThemes
      * OpenAI's goal conversions by ad, on the days the window covers in the
      * zone each day was reported in.
      *
-     * @param array<string, array<string, mixed>> $ads
+     * @param array<string, string> $goalRefs
      * @return array{array<string, int>, array<string, array<string, int>>}
      */
-    private function goals(int $userId, int $from, int $to, array $ads): array
+    private function goals(int $userId, int $from, int $to, array $goalRefs): array
     {
         $out = [];
         $days = [];
-        $adRefs = array_map('strval', array_keys($ads));
+        $adRefs = array_values(array_unique($goalRefs));
         foreach (array_chunk($adRefs, 500) as $chunk) {
             $stmt = $this->conn->prepareRead('SELECT account_ref, ad_ref, day, timezone, conversions FROM 202_ad_platform_conversions'
                 . ' WHERE user_id = ? AND platform = ? AND ad_ref IN (' . implode(',', array_fill(0, count($chunk), '?')) . ')'
@@ -215,8 +244,8 @@ final class AdGroupThemes
                 if ($start->getTimestamp() < $from || $end - 1 > $to) {
                     continue;
                 }
-                $ref = (string) $r['ad_ref'];
-                if (($ads[$ref]['account_ref'] ?? null) !== $r['account_ref']) {
+                $ref = self::adKey($r);
+                if (!isset($goalRefs[$ref])) {
                     continue;
                 }
                 $out[$ref] = ($out[$ref] ?? 0) + (int) $r['conversions'];
@@ -233,10 +262,9 @@ final class AdGroupThemes
      * Stream the hours so memory stays proportional to the daily observations.
      *
      * @param array<string, array<string, int>> $days
-     * @param array<string, string> $accounts
      * @return array<string, true>
      */
-    private function missingDays(int $userId, int $from, int $to, string $currency, ?string $campaignRef, array $days, array $accounts): array
+    private function missingDays(int $userId, int $from, int $to, string $currency, ?string $campaignRef, array $days): array
     {
         $stmt = $this->conn->prepareRead('SELECT c.account_ref, MIN(s.conversions_from) AS owed
             FROM 202_ad_connections c INNER JOIN 202_ad_spend_sync s
@@ -270,19 +298,17 @@ final class AdGroupThemes
             }
         }
         $missing = [];
-        $this->conn->eachRow($stmt, static function (array $row) use ($days, $starts, $accounts, $owed, &$missing): void {
-            $ref = (string) $row['ad_ref'];
+        $this->conn->eachRow($stmt, static function (array $row) use ($days, $starts, $owed, &$missing): void {
+            $ref = self::adKey($row);
             if (isset($missing[$ref])) {
                 return;
             }
             $hour = (int) $row['hour_start'];
             $pending = (int) ($owed[$row['account_ref']] ?? PHP_INT_MAX);
-            if (($accounts[$ref] ?? null) === $row['account_ref']) {
-                foreach ($starts[$hour] ?? [] as $start => $_) {
-                    $end = $days[$ref][$start] ?? null;
-                    if ($end !== null && $hour < $end && $pending >= $end) {
-                        return;
-                    }
+            foreach ($starts[$hour] ?? [] as $start => $_) {
+                $end = $days[$ref][$start] ?? null;
+                if ($end !== null && $hour < $end && $pending >= $end) {
+                    return;
                 }
             }
             $missing[$ref] = true;
@@ -398,6 +424,7 @@ final class AdGroupThemes
         $goal = $g['goal'];
         [$lo, $hi] = Ranges::poisson($goal);
         $row = [
+            'account_ref' => $g['account_ref'],
             'campaign_ref' => $g['campaign_ref'],
             'ad_group_ref' => $g['ad_group_ref'],
             'ads' => $g['ads'],
