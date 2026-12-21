@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -398,8 +399,15 @@ func requestParts(query string) []string {
 		// such as "list users and latest campaigns" stay separate.
 		continuation := false
 		if len(out) > 0 && len(positions) > 0 && selectionPosition(positions[0]) {
-			previous := searchTokens(out[len(out)-1])
-			continuation = len(positions) == 1 || (len(previous) > 0 && selectionPosition(previous[len(previous)-1]))
+			previous := searchTokens(strings.TrimSuffix(strings.ToLower(out[len(out)-1]), " one"))
+			// "first customer and last customer" repeats the noun. Check
+			// the selector before the shared suffix, just as for "first one".
+			if n := len(previous) - len(positions) + 1; n > 0 && slices.Equal(previous[n:], positions[1:]) {
+				previous = previous[:n]
+			}
+			if n := len(previous); n > 0 {
+				continuation = len(positions) == 1 || selectionPosition(previous[n-1]) || previous[n-1] == "that" || previous[n-1] == stemWord("this")
+			}
 		}
 		if len(out) > 0 && (recordID.MatchString(selector) || continuation) {
 			out[len(out)-1] += " and " + p
@@ -641,6 +649,11 @@ func namedDeletion(corpus *rankCorpus, clause string, ask searchAsk, standalone 
 	// merely because the ranker knows the resource. Leave longer task
 	// descriptions ("erase everything we hold about a customer") to ranking.
 	words := subjectWords(clause)
+	// Keep demonstratives scoped to the prior selection. Stripping
+	// "that" as filler would change a reference into a new subject.
+	if !standalone && (slices.Contains(words, "that") || slices.Contains(words, "this")) {
+		return "", false
+	}
 	ids := 0
 	for len(words) > 0 {
 		tail := words[len(words)-1]
@@ -704,6 +717,19 @@ func singleActionTarget(resource, clause string, ask searchAsk) string {
 		subject = subject[:n-2]
 	}
 	if len(subject) == 0 {
+		return ""
+	}
+	// A demonstrative must refer to the already selected resource.
+	// A following noun confirms its type and cannot switch the target.
+	if len(subject) > 1 && (subject[0] == "this" || subject[0] == "that") {
+		target := referencedAction(resource, "it", ask)
+		if target == "" {
+			return ""
+		}
+		name := strings.Join(subject[1:], " ")
+		if name == "one" || singleActionTarget("", name, ask) == target {
+			return target
+		}
 		return ""
 	}
 	first := subject[0]
@@ -1055,7 +1081,11 @@ func addSearchSteps(summed, bm25f *rankCorpus, a *searchAnswer, limit int) {
 		lookupReference := ask.intent == intentRead || ask.verb == ""
 		if collectionOnly || ((ask.deletion() || decision || lookupReference) && previousList) {
 			selected := false
-			for _, w := range searchTokens(clause) {
+			words := searchTokens(clause)
+			for j, w := range words {
+				if w == "one" && j > 0 && (words[j-1] == stemWord("this") || words[j-1] == "that") {
+					continue
+				}
 				if w == "one" || ordinalWords[w] || ordinalDigits.MatchString(w) || relativePositions[w] {
 					selected = true
 				}
