@@ -762,7 +762,7 @@ func namedRecordAction(corpus *rankCorpus, clause string, ask searchAsk, standal
 // Updates, deletions and staged decisions take one ID. Keep noun number until the
 // request explicitly selects one member of a group ("one of the users").
 func singleActionTarget(resource, clause string, ask searchAsk) string {
-	if ask.verb == "apply" || ask.verb == "discard" {
+	if ask.verb == "apply" || ask.verb == "discard" || ask.deletion() {
 		clause = stagedLookupID.ReplaceAllString(clause, "change")
 	}
 	var subject []string
@@ -821,6 +821,9 @@ func singleActionTarget(resource, clause string, ask searchAsk) string {
 	// Undoing an upload is a batch operation with its own command.
 	if ask.deletion() && (name == "conversions of upload" || name == "conversions from upload" || name == "upload batch") {
 		return "p202 conversion undo-upload"
+	}
+	if ask.deletion() && (name == "staged change" || name == "change") {
+		return "p202 change discard"
 	}
 	if ask.verb == "apply" || ask.verb == "discard" {
 		if name == "change" || name == "staged change" {
@@ -1087,6 +1090,8 @@ func referencedAction(resource, part string, ask searchAsk) string {
 	// Use the verbatim leaf, with only explicit resource-specific aliases.
 	leaf := ask.verb
 	switch {
+	case resource == "p202 change" && ask.deletion():
+		leaf = "discard"
 	case resource == "p202 ltv webhooks" && leaf == "remove":
 		leaf = "delete"
 	case resource == "p202 ltv customer" && (leaf == "delete" || leaf == "remove"):
@@ -1356,7 +1361,10 @@ func addSearchSteps(summed, bm25f *rankCorpus, a *searchAnswer, limit int) {
 		// Respect a single-record action even in the first clause. Generic
 		// ranking must never turn a rejected group into a single ID.
 		staged := scoped && (ask.verb == "apply" || ask.verb == "discard")
-		hasScopedAction = hasScopedAction || staged || (scoped && ask.verb == "update")
+		// A resolved reference belongs to the earlier record. Keep
+		// descriptive questions with no resolved action in normal ranking.
+		resolvedReference := ask.deletion() && target != "" && pointsBack(clause)
+		hasScopedAction = hasScopedAction || staged || (scoped && (ask.verb == "update" || resolvedReference))
 		scoped = scoped && (len(a.Steps) > 0 || ask.recordAction() || staged || (ask.intent == intentRead && target != ""))
 		if scoped {
 			part = directStep(bm25f, target, []string{resource, ask.verb})

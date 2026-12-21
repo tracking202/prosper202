@@ -1874,3 +1874,44 @@ func TestSearchCoordinatedCollections(t *testing.T) {
 		}
 	}
 }
+
+func TestSearchStagedChangeDeletion(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	tree := buildCommandTree(rootCmd)
+	for q, want := range map[string]string{
+		"delete staged change 42":                            "p202 change discard",
+		"delete the latest staged change":                    "p202 change discard",
+		"remove staged change chg_1234567890abcdef12345678":  "p202 change discard",
+		"discard the latest staged change":                   "p202 change discard",
+		"discard staged change chg_1234567890abcdef12345678": "p202 change discard",
+		"apply staged change chg_1234567890abcdef12345678":   "p202 change apply",
+		"delete staged changes":                              "",
+		"delete the first two staged changes":                "",
+		"discard staged changes":                             "",
+		"apply both staged changes":                          "",
+		"delete staged changes 7 and 8":                      "",
+	} {
+		for _, limit := range []int{1, 5} {
+			a := runSearch(tree, []string{q}, limit)
+			// Opaque change IDs can lower coverage. Keep that confidence
+			// check separate from the choice of the only relevant action.
+			if want != "" && !strings.Contains(q, "chg_") && !a.GoodMatch {
+				t.Errorf("%s: expected a match", q)
+			}
+			if want == "" && (len(a.Results) > 0 || a.GoodMatch) || want != "" && (len(a.Results) != 1 || a.Results[0].Command != want) {
+				t.Errorf("%s: expected only %q (good=%v results=%+v)", q, want, a.GoodMatch, a.Results)
+			}
+			for _, r := range mcpCLIOnly(tree, q) {
+				if r.Effect == effectDestructive && r.Command != want {
+					t.Errorf("%s: MCP suggested %s", q, r.Command)
+				}
+			}
+		}
+	}
+	for _, q := range []string{"show user 17 then delete it", "show user 17 then update it"} {
+		a := runSearch(tree, []string{q}, 5)
+		if len(a.Steps) != 2 || len(a.Results) != 2 || a.Results[0].Command != "p202 user get" || len(a.Steps[1].Results) == 0 || a.Results[1].Command != a.Steps[1].Results[0].Command {
+			t.Errorf("%s: overall suggestions diverged from the steps", q)
+		}
+	}
+}
