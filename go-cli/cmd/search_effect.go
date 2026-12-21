@@ -1243,7 +1243,7 @@ func addSearchSteps(summed, bm25f *rankCorpus, a *searchAnswer, limit int) {
 				clauses[i] = verb + " " + p
 			}
 		}
-		if intent, _ := requestIntent(clauses[i], ""); intent != "" || (i == 0 && initialGet) {
+		if intent, _ := requestIntent(clauses[i], ""); intent != "" || explicitGet(clauses[i]) {
 			verbs++
 		}
 	}
@@ -1342,9 +1342,9 @@ func addSearchSteps(summed, bm25f *rankCorpus, a *searchAnswer, limit int) {
 		}
 		// Respect a single-record action even in the first clause. Generic
 		// ranking must never turn a rejected group into a single ID.
-		stagedDecision := scoped && (ask.verb == "apply" || ask.verb == "discard")
-		hasScopedAction = hasScopedAction || stagedDecision || (scoped && ask.verb == "update")
-		scoped = scoped && (len(a.Steps) > 0 || ask.deletion() || stagedDecision || (ask.intent == intentRead && target != ""))
+		recordAction := scoped && (ask.verb == "apply" || ask.verb == "discard" || ask.verb == "update")
+		hasScopedAction = hasScopedAction || recordAction
+		scoped = scoped && (len(a.Steps) > 0 || ask.deletion() || recordAction || (ask.intent == intentRead && target != ""))
 		if scoped {
 			part = directStep(bm25f, target, []string{resource, ask.verb})
 		} else {

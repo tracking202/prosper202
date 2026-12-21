@@ -1786,3 +1786,41 @@ func TestSearchExplicitUpdateSubjects(t *testing.T) {
 		}
 	}
 }
+
+// A literal record is the same request on its own and in either order.
+func TestSearchNamedRecordOrder(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	tree := buildCommandTree(rootCmd)
+	for q, want := range map[string]string{
+		"update user 7":         "p202 user update",
+		"update campaign 7":     "p202 campaign update",
+		"update landing page 7": "p202 landing-page update",
+		"show user 7":           "p202 user get",
+		"show campaign 7":       "p202 campaign get",
+		"get landing page 7":    "p202 landing-page get",
+	} {
+		for _, limit := range []int{1, 5} {
+			for i, query := range []string{q, q + " then list campaigns", "list campaigns then " + q} {
+				a := runSearch(tree, []string{query}, limit)
+				r, good := a.Results, a.GoodMatch
+				if i > 0 {
+					if len(a.Steps) != 2 {
+						t.Errorf("%s: got %d steps", query, len(a.Steps))
+						continue
+					}
+					r, good = a.Steps[i-1].Results, a.Steps[i-1].GoodMatch
+				}
+				if !good || len(r) == 0 || r[0].Command != want {
+					got := ""
+					if len(r) > 0 {
+						got = r[0].Command
+					}
+					t.Errorf("%s: want %s, got %s (good %v)", query, want, got, good)
+				}
+				if i == 1 && strings.HasPrefix(q, "update") && (len(a.Results) == 0 || a.Results[0].Command != want) {
+					t.Errorf("%s: missing leading update", query)
+				}
+			}
+		}
+	}
+}

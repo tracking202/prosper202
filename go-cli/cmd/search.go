@@ -322,6 +322,25 @@ func searchRequest(summed, bm25f *rankCorpus, query string, limit int, ask searc
 	if len(terms) == 0 {
 		return answer
 	}
+	// Resolve an explicit record ID just as we would in a sequence.
+	// Ranking on its own may prefer a related command, e.g. preferences.
+	if ask.single {
+		if _, identified := lookupWords(query); identified {
+			if explicitGet(query) {
+				ask.intent, ask.verb = intentRead, "get"
+				answer.Intent = intentRead
+			}
+			if ask.intent == intentRead || ask.verb == "update" {
+				if target, scoped := scopedFollowUp("", query, ask); scoped && target != "" {
+					exact := directStep(bm25f, target, terms)
+					if exact.GoodMatch {
+						answer.Results, answer.GoodMatch = exact.Results, true
+						return answer
+					}
+				}
+			}
+		}
+	}
 	if ask.intent == intentRead && ask.requestsCheck {
 		if path := urlCheckTarget(query); path != "" {
 			exact := directStep(bm25f, path, terms)
