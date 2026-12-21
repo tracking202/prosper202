@@ -14567,8 +14567,8 @@ paths:
       summary: A ChatGPT Ads destination's optimization strategy, read
       description: >-
         What the per-destination optimization strategy would do and is
-        doing, from this install's own data. `preview` replays the last
-        30 days of sales through the rules (new customers only, minimum
+        doing, from this install's own data. `preview` replays up to the
+        newest 1,000 sales in the last 30 days through the rules (new customers only, minimum
         value or profit, no refund during the wait) and counts what each
         rule excluded. `target` suggests a target cost per goal event from
         the profit each goal event brings within 90 days (a sale's own
@@ -14577,8 +14577,8 @@ paths:
         suggestion is the low end less 30%, and below 30 events it says
         how many more are needed instead. `ad_groups` reads cost, goal
         events and Prosper202's clicks, leads and income by ad group (each
-        ad group read as one theme), with a verdict only when the data is
-        90% sure. Each row includes `account_ref`. Local clicks, leads and
+        ad group read as one theme). Cost per goal uses an 80% range.
+        A verdict requires 90% one-sided confidence. Each row includes `account_ref`. Local clicks, leads and
         income exclude ad IDs that cannot be assigned to one group.
         Daily goals require a unique group for the account and ad during
         the window. `goal_counts` shows the goal events Prosper202 sent for
@@ -14588,7 +14588,11 @@ paths:
         cost per goal, verdicts and gap warnings. When filtered
         to an OpenAI campaign, only OpenAI's count is narrowed and the
         answer gives no delivery-gap warning. `attribution` shows last-click
-        beside multi-touch for ChatGPT traffic sources. When the strategy is off, every part
+        beside multi-touch for ChatGPT traffic sources. Each model reports
+        conversions, revenue and its ledger currency. When the credited amounts
+        cannot be verified in one known currency, revenue and currency are null
+        and a note explains why. Conversion counts remain available.
+        When the strategy is off, every part
         is read as if it were switched on with its defaults (`read_as`).
         Custom events cannot be bidding goals. In that case the preview is null,
         targets are empty and `strategy_unavailable` explains how to proceed.

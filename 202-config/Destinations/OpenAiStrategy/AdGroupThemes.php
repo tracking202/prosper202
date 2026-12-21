@@ -33,7 +33,7 @@ use Prosper202\Statistics\RatePrior;
  */
 final class AdGroupThemes
 {
-    public const string INCOMPLETE = 'Conversion data is incomplete for some ads. Wait for the conversion sync before comparing costs or checking for a delivery gap.';
+    public const string INCOMPLETE = 'Conversion data is incomplete for some ads. Check the sync and whether an ad changed campaigns, groups or currencies during this window.';
     public const string UNALIGNED = 'The reporting time zone is missing, mixed or splits a UTC hour. Spend uses whole hourly buckets and may include or omit part of a day. Cost per goal, verdicts and delivery-gap warnings are unavailable.';
     public const string PLATFORM = 'openai_ads';
     public const int LIMIT = 50;
@@ -135,6 +135,9 @@ final class AdGroupThemes
         $notes = self::notes($rows, $groups, $b, $other, $currency);
         if (count($clickRefs) < count($ads)) {
             $notes[] = 'Local clicks, leads and income exclude ambiguous ad IDs shared by multiple accounts or groups.';
+        }
+        if (count($goalRefs) < count($ads)) {
+            $notes[] = 'An ad has multiple campaigns, groups or currencies in this account. Daily conversions cannot be split between them. Choose a narrower date range.';
         }
         if ($missing !== []) {
             $notes[] = self::INCOMPLETE;
