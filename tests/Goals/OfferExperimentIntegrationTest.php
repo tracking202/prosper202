@@ -52,7 +52,7 @@ final class OfferExperimentIntegrationTest extends TestCase
 
     private function setupOffer(bool $unrestricted = false, bool $shared = false): array
     {
-        foreach (['202_customers', '202_customer_aliases', '202_clicks_tracking', '202_subscriptions', '202_revenue_events',
+        foreach (['202_customers', '202_customer_aliases', '202_clicks_tracking', '202_clicks_rotator', '202_subscriptions', '202_revenue_events',
             '202_revenue_line_items', '202_products',
             '202_offer_decisions', '202_offer_tests', '202_offer_pools', '202_offer_recommendations', '202_offer_exposures'] as $table) {
             self::fixture("TRUNCATE TABLE $table");
@@ -723,6 +723,69 @@ final class OfferExperimentIntegrationTest extends TestCase
             self::assertSame($net, $group['net_revenue']['USD']);
             self::assertSame($observed, $group['observed_net_revenue']['USD']);
         }
+    }
+
+    public function testLatestCampaignRequiredEvenWithoutClickExpiry(): void
+    {
+        [$tests, , $key] = $this->matureRevenueComparison();
+        // An exit can change the campaign on the same visit without moving its timestamp.
+        self::fixture('UPDATE 202_clicks SET aff_campaign_id=9 WHERE click_id=106');
+        $off = $tests->report($key)['data'];
+        self::assertTrue($off['preliminary']);
+        self::assertNull($off['descriptive_leader']);
+        $trace = array_column($off['traces'], null, 'variant')['permissions'];
+        self::assertStringContainsString('cover', $trace['unattributed'][0]['reason']);
+        // Only the latest visit matters. An older row on a different campaign is harmless.
+        $this->click(106, 8, time());
+        self::assertSame('sharing', $tests->report($key)['data']['descriptive_leader']);
+        // For a same-second tie, the current route decides which visit the engine credits.
+        self::fixture('UPDATE 202_clicks SET click_time=1600000000, rotator_id=5, rule_id=aff_campaign_id WHERE click_id=106');
+        self::fixture('INSERT INTO 202_clicks_rotator SET click_id=106, rotator_id=5, rule_id=3, rule_redirect_id=9');
+        self::assertNull($tests->report($key)['data']['descriptive_leader']);
+        self::fixture('UPDATE 202_clicks_rotator SET rule_redirect_id=8 WHERE click_id=106');
+        self::assertSame('sharing', $tests->report($key)['data']['descriptive_leader']);
+        self::fixture('DELETE FROM 202_clicks WHERE click_id=106');
+        $missing = $tests->report($key)['data'];
+        self::assertTrue($missing['preliminary']);
+        self::assertNull($missing['descriptive_leader']);
+    }
+
+    public function testRecordedCountSurvivesPagingAndEmptyResults(): void
+    {
+        [$tests, , $key] = $this->matureRevenueComparison();
+        for ($click = 200; $click <= 296; ++$click) {
+            $this->click($click, 8, time() - 91 * 86400);
+            self::fixture("INSERT INTO 202_offer_decisions
+                (decision,user_id,approval,assignment,customer_id,click_id,campaign_id,variant,rendered,shown_at)
+                SELECT MD5('$click'),user_id,approval,SHA2('$click',256),customer_id,$click,campaign_id,variant,rendered,shown_at
+                FROM 202_offer_decisions WHERE click_id=106");
+        }
+        self::fixture('UPDATE 202_offer_tests SET recorded_count=101 WHERE user_id=1');
+        $read = function () use ($tests, $key): array {
+            $first = $tests->report($key + ['limit' => 100])['data'];
+            self::assertCount(100, $first['traces']);
+            self::assertNotNull($first['next_after']);
+            $last = $tests->report($key + ['limit' => 100, 'after' => $first['next_after']])['data'];
+            self::assertCount(1, $last['traces']);
+            self::assertNull($last['next_after']);
+            self::assertSame($first['recorded_count'], $last['recorded_count']);
+            self::assertNull($last['descriptive_leader']);
+            return $first;
+        };
+        $complete = $read();
+        self::assertSame(101, $complete['recorded_count']);
+        // The same visible decisions, but an additional assignment was erased.
+        self::fixture('UPDATE 202_offer_tests SET recorded_count=102 WHERE user_id=1');
+        $partial = $read();
+        self::assertSame(102, $partial['recorded_count']);
+        self::assertSame($complete['traces'], $partial['traces']);
+        $filtered = $tests->report($key + ['decision' => str_repeat('0', 32)])['data'];
+        self::assertSame([], $filtered['traces']);
+        self::assertSame(102, $filtered['recorded_count']);
+        self::fixture('DELETE FROM 202_offer_decisions');
+        $empty = $tests->report($key)['data'];
+        self::assertSame(102, $empty['recorded_count']);
+        self::assertStringContainsString('incomplete', $empty['totals']);
     }
 
     public function testPartialRetentionCannotReverseTheReportedLeader(): void

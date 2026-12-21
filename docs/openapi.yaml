@@ -28730,6 +28730,7 @@ components:
         traces: {type: array, items: {type: object}}
         next_after: {type: integer, nullable: true}
         preliminary: {type: boolean}
+        recorded_count: {type: integer, minimum: 0, description: "Assignments originally recorded for this approval. Before comparing across pages require a stable count equal to the combined number of distinct decisions."}
         descriptive_leader: {type: string, nullable: true}
         totals: {type: string}
     OfferTestPlan:

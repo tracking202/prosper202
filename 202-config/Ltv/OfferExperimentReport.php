@@ -8,6 +8,8 @@ use Prosper202\Conversion\Ledger\Amount;
 use Prosper202\Conversion\Ledger\ConversionSource;
 use Prosper202\Database\Connection;
 use Prosper202\Goals\GoalDefinition;
+use Prosper202\Goals\GoalEngine;
+use Prosper202\Goals\GoalEngineException;
 use Prosper202\Goals\GoalEvent;
 use Prosper202\Goals\MysqlGoalRepository;
 use Prosper202\Identity\ConsentRefusal;
@@ -320,9 +322,14 @@ final class OfferExperimentReport
         }
         $traces = $groups = $currencies = [];
         $preliminary = $next !== null || $after !== 0 || $decision !== null;
-        // The original count and visible rows come from the same statement.
-        // Only a complete unfiltered page can support a comparison.
-        $incomplete = !$preliminary && count($rows) !== (int) ($rows[0]['recorded_count'] ?? 0);
+        // Every page needs the approval-wide count for a caller combining
+        // pages. An empty page has no joined row to carry the count.
+        $recorded = (int) ($rows[0]['recorded_count'] ?? $this->rows(
+            'SELECT recorded_count FROM 202_offer_tests WHERE user_id = ? AND approval = ?',
+            's',
+            [$test['approval']]
+        )[0]['recorded_count']);
+        $incomplete = !$preliminary && count($rows) !== $recorded;
         $preliminary = $preliminary || $incomplete;
         foreach ($plan['page']['variants'] as $variant) {
             $groups[$variant] = ['variant' => $variant, 'control' => $variant === $plan['page']['control'],
@@ -330,23 +337,25 @@ final class OfferExperimentReport
                 'unattributed' => 0, 'net_revenue' => [], 'observed_net_revenue' => [], 'role_visitors' => []];
         }
         [$coverageStart, $coverageEnd, $clickWindow] = $this->conversionCoverage($plan);
-        $visits = [];
-        if ($clickWindow !== null && $rows !== []) {
-            // GoalEngine anchors a click goal to the latest visit. Only
-            // its timestamp matters here, so ties need no route selection.
-            $ids = array_values(array_unique(array_column($rows, 'click_id')));
-            $marks = implode(',', array_fill(0, count($ids), '?'));
-            $visits = array_column($this->rows("SELECT click_id, MAX(click_time) AS visited
-                FROM 202_clicks WHERE user_id = ? AND click_id IN ($marks) GROUP BY click_id",
-                str_repeat('i', count($ids)), $ids), 'visited', 'click_id');
-        }
+        $engine = new GoalEngine($this->conn);
         foreach ($rows as $row) {
             $start = $coverageStart;
             $end = $coverageEnd;
-            if ($clickWindow !== null) {
-                $visit = $visits[$row['click_id']] ?? null;
-                $start = max($start, (int) $visit);
-                $end = $visit === null ? 0 : min($end ?? PHP_INT_MAX, (int) $visit + $clickWindow);
+            // An exit can change the campaign without changing click_time.
+            // Use the engine's actual subject even for a goal without an expiry.
+            try {
+                $visit = $engine->clickSubject($this->user, (int) $row['click_id']);
+            } catch (GoalEngineException $failure) {
+                if ($failure->reason !== GoalEngineException::NOT_FOUND) {
+                    throw $failure;
+                }
+                $visit = null;
+            }
+            if ($visit === null || $visit->campaignId !== (int) $plan['campaign'] || $visit->clickAt === null) {
+                $end = 0;
+            } elseif ($clickWindow !== null) {
+                $start = max($start, $visit->clickAt);
+                $end = min($end ?? PHP_INT_MAX, $visit->clickAt + $clickWindow);
             }
             $trace = $this->trace($plan, $row, $start, $end);
             $traces[] = $trace;
@@ -406,7 +415,7 @@ final class OfferExperimentReport
             }
         }
         unset($group);
-        return ['groups' => array_values($groups), 'traces' => $traces, 'next_after' => $next,
+        return ['recorded_count' => $recorded, 'groups' => array_values($groups), 'traces' => $traces, 'next_after' => $next,
             'preliminary' => $preliminary, 'descriptive_leader' => $preliminary ? null : $leader,
             'totals' => $incomplete
                 ? 'The assignment history is incomplete. No leader can be reported.'
