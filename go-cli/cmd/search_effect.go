@@ -393,8 +393,15 @@ func requestParts(query string) []string {
 		selector := strings.TrimPrefix(strings.Join(subjectWords(p), " "), "the ")
 		selector = strings.TrimSuffix(selector, " one")
 		positions := positionWords(searchTokens(selector))
-		continuation := len(positions) == 1 && (relativePositions[positions[0]] || ordinalWords[positions[0]])
-		if len(out) > 0 && (recordID.MatchString(selector) || continuation || ordinalDigits.MatchString(selector)) {
+		// A shared noun can follow the last ordinal ("second and fourth
+		// customers"). Only extend a prior position so independent reads
+		// such as "list users and latest campaigns" stay separate.
+		continuation := false
+		if len(out) > 0 && len(positions) > 0 && selectionPosition(positions[0]) {
+			previous := searchTokens(out[len(out)-1])
+			continuation = len(positions) == 1 || (len(previous) > 0 && selectionPosition(previous[len(previous)-1]))
+		}
+		if len(out) > 0 && (recordID.MatchString(selector) || continuation) {
 			out[len(out)-1] += " and " + p
 			continue
 		}
@@ -403,6 +410,10 @@ func requestParts(query string) []string {
 		}
 	}
 	return out
+}
+
+func selectionPosition(word string) bool {
+	return relativePositions[word] || ordinalWords[word] || ordinalDigits.MatchString(word)
 }
 
 var backPointers = stemSet("it its them their they one that those these")
