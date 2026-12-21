@@ -11,6 +11,7 @@ use Api\V3\Support\PayloadKeys;
 use Api\V3\Support\QueryInt;
 use Prosper202\Database\Connection;
 use Prosper202\Database\InstallId;
+use Prosper202\Goals\MysqlGoalRepository;
 use Prosper202\Identity\ConsentRefusal;
 use Prosper202\Lpo\ClickContext;
 use Prosper202\Ltv\MysqlOfferPoolRepository;
@@ -137,7 +138,7 @@ final class OfferTestsController
     private const PLAN_FIELDS = ['account', 'pool', 'pool_revision', 'campaign', 'site', 'experiment', 'version', 'section',
             'primary', 'attribution_hours', 'observation_days', 'goals'];
 
-    private function validateLocal(array $plan, bool $lock): array
+    private function validateLocal(array $plan, bool $lock, bool $delivering = false): array
     {
         $expected = self::PLAN_FIELDS;
         PayloadKeys::refuseUnknown($plan, $expected, 'an offer test');
@@ -180,7 +181,7 @@ final class OfferTestsController
             'Choose a live, unambiguous campaign in this business.');
         self::check(is_array($plan['goals']) && array_is_list($plan['goals']) && count($plan['goals']) <= 64,
             'Supply up to 64 goal role mappings.');
-        $catalogGoals = array_column($this->goals($campaign, $lock), 'version', 'goal_id');
+        $catalogGoals = array_column($this->goals($campaign, $lock || $delivering), 'version', 'goal_id');
         $seen = [];
         foreach ($plan['goals'] as $mapping) {
             self::check(is_array($mapping) && count($mapping) === 3 && is_int($mapping['id'] ?? null)
@@ -191,7 +192,44 @@ final class OfferTestsController
             $seen[$mapping['role']][$mapping['id']] = true;
         }
         self::check(isset($seen['conversion']), 'Map a conversion goal before launch.');
-        return ['policy' => $policy, 'offer' => $rule, 'url' => $url];
+        return ['policy' => $policy, 'offer' => $rule, 'url' => $url,
+            'prerequisites' => $this->prerequisites($plan['goals'], $lock || $delivering)];
+    }
+
+    /**
+     * Include every indirect dependency in the reviewed snapshot, even if
+     * the campaign does not explicitly list it. At publish time a locking
+     * read sees the current rule and holds it through the approval check.
+     *
+     * @return list<array{id: int, version: int}>
+     */
+    private function prerequisites(array $goals, bool $lock): array
+    {
+        $mapped = array_column($goals, 'version', 'id');
+        $pending = array_keys($mapped);
+        $seen = [];
+        while ($pending !== []) {
+            $marks = implode(',', array_fill(0, count($pending), '?'));
+            $rows = $this->rows("SELECT g.goal_id, g.current_version, v.definition
+                FROM 202_goals g JOIN 202_goal_versions v
+                  ON v.goal_id = g.goal_id AND v.version = g.current_version
+                WHERE g.user_id = ? AND g.archived_at IS NULL AND g.goal_id IN ($marks)
+                ORDER BY g.goal_id" . ($lock ? ' LOCK IN SHARE MODE' : ''), str_repeat('i', count($pending)), $pending);
+            self::check(count($rows) === count($pending), 'Choose active goals with available prerequisites.');
+            $next = [];
+            foreach ($rows as $row) {
+                $id = (int) $row['goal_id'];
+                $version = (int) $row['current_version'];
+                self::check(!isset($mapped[$id]) || $mapped[$id] === $version, 'Review the current campaign goal versions.');
+                $seen[$id] = ['id' => $id, 'version' => $version];
+                foreach (MysqlGoalRepository::afterOf($row['definition']) as $parent) {
+                    $next[$parent] = true;
+                }
+            }
+            $pending = array_keys(array_diff_key($next, $seen));
+        }
+        ksort($seen, SORT_NUMERIC);
+        return array_values(array_diff_key($seen, $mapped));
     }
 
     private function page(array $plan, string $url): array
@@ -249,7 +287,7 @@ final class OfferTestsController
         // experiment can have only one owner across the account.
         $owner = $this->rows('SELECT approval FROM 202_offer_tests
             WHERE user_id = ? AND experiment = ? AND active = 1', 's', [$plan['experiment']]);
-        $snapshot = $plan + ['page' => $page, 'offer' => $local['offer'], 'url' => $local['url'],
+        $snapshot = $plan + ['prerequisites' => $local['prerequisites'], 'page' => $page, 'offer' => $local['offer'], 'url' => $local['url'],
             'revision' => (int) ($prev['revision'] ?? 0) + 1];
         return ['snapshot' => $snapshot, 'approval' => hash('sha256', json_encode(self::canonical($snapshot), JSON_THROW_ON_ERROR)),
             'publishable' => !$owner && empty($prev['active']) && $page['status'] === 'running'];
@@ -325,7 +363,7 @@ final class OfferTestsController
                 }
                 $review = $this->review($plan, $local, $page);
                 if (!$review['publishable'] || !hash_equals($review['approval'], $approval)) {
-                    throw new ConflictException('Start the reviewed Maxx version and pause any prior mapping, then preview again.');
+                    throw new ConflictException('Check goal prerequisites, start the reviewed Maxx version and pause any prior mapping, then preview again.');
                 }
                 $stmt = $this->conn->prepareWrite('INSERT INTO 202_offer_tests
                     (user_id, approval, pool, campaign_id, experiment, revision, active, snapshot, published_at)
@@ -446,9 +484,13 @@ final class OfferTestsController
             if ($a['at'] > $now) {
                 throw new ConflictException('Assignment has not started. Retry at ' . $a['at'] . ' (Unix time) with the same receipt.');
             }
-            $input = $plan;
-            unset($input['page'], $input['revision'], $input['url'], $input['offer']);
-            $current = $this->validateLocal($input, false);
+            $input = array_intersect_key($plan, array_flip(self::PLAN_FIELDS));
+            // Delivery already holds the pool's shared lock. Hold the
+            // reviewed goal versions through the new assignment as well.
+            $current = $this->validateLocal($input, false, true);
+            if ($current['prerequisites'] !== ($plan['prerequisites'] ?? [])) {
+                throw new ConflictException('A prerequisite changed. Review the mapping.');
+            }
             if ($current['url'] !== $plan['url']) {
                 throw new ConflictException('Campaign URL changed. Review the mapping.');
             }

@@ -19378,7 +19378,10 @@ paths:
     post:
       tags: [LTV]
       summary: Review the exact offer and Maxx variants without recording delivery
-      description: Requires campaign data, Setup, ltv:read, goals:read and maxx:read.
+      description: >-
+        Requires campaign data, Setup, ltv:read, goals:read and maxx:read.
+        The approval includes the IDs and versions of all additional goal
+        dependencies in snapshot.prerequisites. Preview again after an edit.
       operationId: ltvOfferTestPreview
       requestBody:
         required: true

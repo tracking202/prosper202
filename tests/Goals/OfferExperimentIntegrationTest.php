@@ -644,6 +644,50 @@ final class OfferExperimentIntegrationTest extends TestCase
         return [['0.10000', null], ['0.09999', 'sharing'], ['0.10001', 'original']];
     }
 
+    public function testApprovalPinsTheWholeDependencyChain(): void
+    {
+        [$tests, $customer, $plan] = $this->setupOffer();
+        $visit = $this->goal(8, ['name' => 'Visit', 'trigger' => ['event' => 'view']]);
+        $cart = $this->goal(8, ['name' => 'Cart', 'trigger' => ['event' => 'cart'], 'after' => [$visit]]);
+        $paid = $this->goal(8, ['name' => 'Checkout', 'trigger' => ['event' => 'checkout'], 'after' => [$cart]]);
+        $plan['goals'] = [['id' => $paid, 'version' => 1, 'role' => 'conversion']];
+        $payload = ['plan' => $plan];
+        $preview = $tests->preview($payload)['data'];
+        $this->goals->addVersion(1, $visit, \Prosper202\Goals\GoalDefinition::parse([
+            'name' => 'Visit', 'trigger' => ['event' => 'new_view'],
+        ], $visit), time());
+        try {
+            $tests->publish($payload + ['approval' => $preview['approval']]);
+            self::fail('A prerequisite changed after the review.');
+        } catch (ConflictException) {
+            self::assertSame(0, (int) self::$db->query('SELECT COUNT(*) FROM 202_offer_tests')->fetch_row()[0]);
+        }
+        $fresh = $tests->preview($payload)['data'];
+        self::assertNotSame($preview['approval'], $fresh['approval']);
+        $expected = [['id' => $visit, 'version' => 2], ['id' => $cart, 'version' => 1]];
+        self::assertSame($expected, $fresh['snapshot']['prerequisites']);
+        $active = $tests->publish($payload + ['approval' => $fresh['approval']])['data'];
+        self::assertSame($expected, $active['snapshot']['prerequisites']);
+        $this->goals->addVersion(1, $cart, \Prosper202\Goals\GoalDefinition::parse([
+            'name' => 'Cart', 'trigger' => ['event' => 'new_cart'],
+        ], $cart), time());
+        $this->expectException(ConflictException::class);
+        $tests->shown(['approval' => $fresh['approval'], 'customer_id' => $customer, 'consent' => true,
+            'rendered' => true, 'receipt' => self::signed(101, 'after-edit', 'sharing')]);
+    }
+
+    public function testSameSecondEditCannotRedefineAnApprovedPrerequisite(): void
+    {
+        [$tests, , $key, , $chain] = $this->matureRevenueComparison(true);
+        $published = (int) self::$db->query('SELECT published_at FROM 202_offer_tests')->fetch_row()[0];
+        $this->goals->addVersion(1, $chain[0], \Prosper202\Goals\GoalDefinition::parse([
+            'name' => 'Edited visit', 'trigger' => ['event' => 'other_view'],
+        ], $chain[0]), $published);
+        $report = $tests->report($key)['data'];
+        self::assertTrue($report['preliminary']);
+        self::assertNull($report['descriptive_leader']);
+    }
+
     public function testPrerequisiteEditsBoundTheWholeAttributionWindow(): void
     {
         [$tests, , $key, , $chain] = $this->matureRevenueComparison(true);

@@ -190,7 +190,7 @@ final class OfferExperimentReport
      * @return array{int, ?int, ?int, list<string>, array<int, int>} start, exclusive end, shortest click
      *   window in seconds, trigger names and pinned conversion and prerequisite versions
      */
-    private function conversionCoverage(array $plan, int $published): array
+    private function conversionCoverage(array $plan): array
     {
         $versions = [];
         foreach ($plan['goals'] as $mapping) {
@@ -201,6 +201,8 @@ final class OfferExperimentReport
         if ($versions === []) {
             return self::UNCOVERED;
         }
+        $reviewed = array_column($plan['goals'], 'version', 'id')
+            + array_column($plan['prerequisites'] ?? [], 'version', 'id');
         $repo = new MysqlGoalRepository($this->conn);
         $set = $repo->campaignSet($this->user, (int) $plan['campaign']);
         $starts = $ends = [];
@@ -232,18 +234,20 @@ final class OfferExperimentReport
             if ($spec->endsAt !== null) {
                 $end = min($end ?? PHP_INT_MAX, $spec->endsAt);
             }
-            // An unmapped prerequisite uses the version in force at
-            // publication. A later version can hide an entire purchase,
-            // leaving no outcome for trace() to inspect.
+            // Receipt timestamps cannot distinguish an edit in the
+            // publication second. Only the approved version is evidence.
             $selected = null;
+            if (!isset($reviewed[$id])) {
+                return self::UNCOVERED;
+            }
             foreach ($spec->versions as $v) {
-                if (isset($versions[$id]) ? $v['version'] <= $versions[$id] : $v['effective_at'] <= $published) {
-                    $selected = $v; // Ordered by ascending version.
-                } else {
+                if ($v['version'] === $reviewed[$id]) {
+                    $selected = $v;
+                } elseif ($v['version'] > $reviewed[$id]) {
                     $end = min($end ?? PHP_INT_MAX, $v['effective_at']);
                 }
             }
-            if ($selected === null || (isset($versions[$id]) && $selected['version'] !== $versions[$id])) {
+            if ($selected === null) {
                 return self::UNCOVERED;
             }
             $pinned[$id] = $selected['version'];
@@ -391,7 +395,7 @@ final class OfferExperimentReport
                 'assigned' => 0, 'failed_render' => 0, 'mature' => 0, 'paid_orders' => 0, 'buyers' => 0,
                 'unattributed' => 0, 'net_revenue' => [], 'observed_net_revenue' => [], 'role_visitors' => []];
         }
-        [$coverageStart, $coverageEnd, $clickWindow, $triggers, $pinned] = $this->conversionCoverage($plan, (int) $test['published_at']);
+        [$coverageStart, $coverageEnd, $clickWindow, $triggers, $pinned] = $this->conversionCoverage($plan);
         $engine = new GoalEngine($this->conn, notifier: new TrafficSourceNotifier($this->conn));
         foreach ($rows as $row) {
             $start = $coverageStart;
