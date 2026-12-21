@@ -94,6 +94,7 @@ final class Ltv1982UpgradeIntegrationTest extends TestCase
                 foreach (['202_offer_tests', '202_offer_decisions'] as $table) {
                     self::assertSame(1, $db->query("SHOW TABLES LIKE '$table'")->num_rows, "$run missing $table");
                 }
+                self::assertSame(1, $db->query("SHOW COLUMNS FROM 202_offer_tests LIKE 'recorded_count'")->num_rows);
                 self::assertSame(
                     [['Studio', '1']],
                     $db->query("SELECT pool, shown_at FROM 202_offer_exposures

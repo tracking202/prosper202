@@ -300,7 +300,9 @@ final class OfferExperimentReport
         $plan = $test['snapshot'];
         $filter = $decision !== null ? ' AND d.decision = ?' : '';
         $consent = ConsentRefusal::standsSql('d.click_id');
-        $rows = $this->rows("SELECT d.* FROM 202_offer_decisions d WHERE d.user_id = ? AND d.approval = ?
+        $rows = $this->rows("SELECT d.*, t.recorded_count FROM 202_offer_decisions d
+            JOIN 202_offer_tests t ON t.user_id = d.user_id AND t.approval = d.approval
+            WHERE d.user_id = ? AND d.approval = ?
             AND d.id > ? AND NOT {$consent} {$filter} ORDER BY d.id LIMIT ?", $decision !== null ? 'sisi' : 'sii',
             [$test['approval'], $after, ...($decision !== null ? [$decision] : []), $limit + 1]);
         $next = null;
@@ -310,6 +312,10 @@ final class OfferExperimentReport
         }
         $traces = $groups = $currencies = [];
         $preliminary = $next !== null || $after !== 0 || $decision !== null;
+        // The original count and visible rows come from the same statement.
+        // Only a complete unfiltered page can support a comparison.
+        $incomplete = !$preliminary && count($rows) !== (int) ($rows[0]['recorded_count'] ?? 0);
+        $preliminary = $preliminary || $incomplete;
         foreach ($plan['page']['variants'] as $variant) {
             $groups[$variant] = ['variant' => $variant, 'control' => $variant === $plan['page']['control'],
                 'assigned' => 0, 'failed_render' => 0, 'mature' => 0, 'paid_orders' => 0, 'buyers' => 0,
@@ -394,6 +400,8 @@ final class OfferExperimentReport
         unset($group);
         return ['groups' => array_values($groups), 'traces' => $traces, 'next_after' => $next,
             'preliminary' => $preliminary, 'descriptive_leader' => $preliminary ? null : $leader,
-            'totals' => 'This page only. No automatic promotion.'];
+            'totals' => $incomplete
+                ? 'The assignment history is incomplete. No leader can be reported.'
+                : 'This page only. No automatic promotion.'];
     }
 }

@@ -464,6 +464,12 @@ final class OfferTestsController
             $this->conn->bind($stmt, 'isssiiisii', [$this->userId, $decision, $approval, $a['assignment'], $id, $click,
                 $campaign, $a['variant'], (int) $payload['rendered'], $shownAt]);
             $this->conn->executeUpdate($stmt);
+            // Keep only a count on the approval. Retention and erasure
+            // may remove decisions, but must never make a partial cohort win.
+            $count = $this->conn->prepareWrite('UPDATE 202_offer_tests SET recorded_count = recorded_count + 1
+                WHERE user_id = ? AND approval = ?');
+            $this->conn->bind($count, 'is', [$this->userId, $approval]);
+            $this->conn->executeUpdate($count);
             $rec->recordImpression($this->userId, $id, $campaign, 'api', 'maxx', $shownAt, $plan['pool']);
             return ['data' => ['decision' => $decision, 'variant' => $a['variant'], 'recorded' => true]];
         };

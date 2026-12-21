@@ -644,6 +644,49 @@ final class OfferExperimentIntegrationTest extends TestCase
         return [['0.10000', null], ['0.09999', 'sharing'], ['0.10001', 'original']];
     }
 
+    public function testPartialRetentionCannotReverseTheReportedLeader(): void
+    {
+        [$tests, $first, $plan] = $this->setupOffer();
+        $key = ['approval' => $tests->preview(['plan' => $plan])['data']['approval']];
+        $tests->publish($key + ['plan' => $plan]);
+        $events = new EventsController(self::$db, 1);
+        $customers = new MysqlCustomerRepository($this->conn);
+        foreach ([101 => 'sharing', 103 => 'sharing', 105 => 'original', 106 => 'permissions'] as $click => $variant) {
+            $id = $first;
+            if ($click !== 101) {
+                $id = $customers->resolveOrCreateByAlias(1, 'custom', 'tie-' . $click, [], null, time());
+                self::fixture("INSERT INTO 202_subscriptions SET user_id=1, customer_id=$id, external_sub_id='sub-$click',
+                    plan_name='Solo', status='active', mrr=30");
+                $this->click($click, 8, time() - 60);
+                $customers->stampClickCustomer($click, $id);
+            }
+            $shown = $tests->shown($key + ['customer_id' => $id, 'consent' => true, 'rendered' => true,
+                'receipt' => self::signed($click, 'assigned-' . $click, $variant)])['data'];
+            self::assertTrue($shown['recorded']);
+            if ($variant !== 'permissions') {
+                $events->create(['click_id' => $click, 'events' => [['event_id' => 'order-' . $click,
+                    'name' => 'purchase', 'transaction_id' => 'sale-' . $click,
+                    'revenue' => $variant === 'sharing' ? ($click === 101 ? 100 : 10) : 30]]]);
+            }
+        }
+        self::fixture('UPDATE 202_offer_decisions SET shown_at=shown_at-91*86400');
+        self::fixture('UPDATE 202_goal_outcomes SET reached_at=reached_at-91*86400');
+        self::fixture('UPDATE 202_revenue_events SET occurred_at=occurred_at-91*86400');
+        $report = $tests->report($key)['data'];
+        self::assertFalse($report['preliminary']);
+        self::assertSame('sharing', $report['descriptive_leader']);
+
+        // Both variants still have mature assignments, but the largest
+        // purchase no longer has a decision. The remaining means are 10 vs 30.
+        (new \Prosper202\Click\ClickRetention($this->conn))->deleteClicks([101]);
+        $partial = $tests->report($key)['data'];
+        self::assertCount(3, $partial['traces']);
+        self::assertSame([1, 1, 1], array_column($partial['groups'], 'assigned'));
+        self::assertTrue($partial['preliminary']);
+        self::assertNull($partial['descriptive_leader']);
+        self::assertStringContainsString('incomplete', $partial['totals']);
+    }
+
     /** @dataProvider revenueComparisons */
     public function testRevenueLeaderUsesExactPerAssignmentUnits(string $other, ?string $expected): void
     {

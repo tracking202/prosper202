@@ -81,6 +81,7 @@ final class LtvTables
                 `active` tinyint unsigned DEFAULT NULL,
                 `snapshot` mediumtext NOT NULL,
                 `published_at` int unsigned NOT NULL,
+                `recorded_count` bigint unsigned NOT NULL DEFAULT 0,
                 `paused_at` int unsigned DEFAULT NULL,
                 PRIMARY KEY (`user_id`,`approval`),
                 UNIQUE KEY `versioned` (`user_id`,`pool`,`campaign_id`,`revision`),
