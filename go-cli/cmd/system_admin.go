@@ -357,6 +357,9 @@ var systemRetentionSetCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
+		if err := c.BindTaskReads(); err != nil {
+			return err
+		}
 		data, err := c.Get("system/retention", nil)
 		if err != nil {
 			return systemAdminError(err)

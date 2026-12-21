@@ -2210,6 +2210,32 @@ final class OpenAiStrategyIntegrationTest extends TestCase
         self::assertSame($repeat ? ['prior'] : ['first'], $sent);
     }
 
+    public function testReturningCustomerUsesTheSameFirstVisitAsDelivery(): void
+    {
+        $store = $this->store();
+        $dest = $this->destination($store, ['enabled' => true, 'hold_days' => 0, 'new_customers_only' => true,
+            'others' => 'withhold'], ['scope' => 'source', 'ppc_account_id' => 70]);
+        $this->sale(810, 'prior', '10.00', 9);
+        $current = $this->sale(811, 'first', '50.00', 9);
+        $queue = $this->queue($store);
+        $destination = $queue->forStrategy(1, $dest);
+        $repeat = static function () use ($queue, $destination, $current): bool {
+            $decision = $queue->strategyLook($destination, $current, $destination['settings']['optimize'])['decision'];
+            return in_array('returning_customer', $decision->reasons, true);
+        };
+        self::assertTrue($repeat());
+        // A legacy repeat visit can name a different source.
+        $this->click(810, 31, 1, self::CLICK_TIME - 60);
+        self::fixture('UPDATE 202_clicks SET ppc_account_id=71 WHERE click_id=810 AND click_time=' . (self::CLICK_TIME - 60));
+        self::assertFalse($repeat());
+        self::fixture('UPDATE 202_clicks SET ppc_account_id=70 WHERE click_id=810');
+        self::assertTrue($repeat());
+        // As in clickTokens, a later row cannot replace a missing first visit for this owner.
+        self::fixture('UPDATE 202_clicks SET user_id=2 WHERE click_id=810 AND click_time=' . (self::CLICK_TIME - 60));
+        self::assertNull(TrafficSourcePixels::clickTokens(new Connection(self::$db), 1, 810));
+        self::assertFalse($repeat());
+    }
+
     public function testReturningCustomerAfterManyUnrelatedCampaigns(): void
     {
         $store = $this->store();

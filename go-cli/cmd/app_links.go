@@ -47,6 +47,11 @@ var appLinkCmd = &cobra.Command{
 		if campaign != "" {
 			params["campaign_id"] = campaign
 		}
+		if target, _ := api.TaskBinding(); apply || (campaign != "" && target != "") {
+			if err := c.BindTaskReads(); err != nil {
+				return err
+			}
+		}
 		data, err := c.Get("apps/"+args[0]+"/store-link", params)
 		if err != nil {
 			return withHint(err, "`p202 app list` lists your apps; `p202 campaign list` your campaigns.")

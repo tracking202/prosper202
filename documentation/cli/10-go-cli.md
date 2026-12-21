@@ -2,6 +2,33 @@
 
 Cross-platform CLI distributed as a single static binary with zero dependencies.
 
+## Agent writes
+
+Before a write, confirm the URL and account with `p202 whoami --json`.
+Keep its `data.task_target` in the approved plan and pass it unchanged
+as `--task-target`, `P202_TASK_TARGET` or the MCP `task_target` argument.
+Use that same value for the preview. A dry run refuses redirects so it
+cannot lose the preview flag. Supply the same target when inspecting offer
+pools, staged changes and tracker URLs. If a tracker was created before
+the URL lookup stopped, restore the approved account and retrieve the link
+with `p202 tracker get-url <id> --json`. Creating it again would duplicate it.
+A bound `exec` runs one profile at a time. Use `exec --profiles` to select
+profiles. A subcommand with `--profile` is refused before any profile runs.
+On a target stop, `error.task_target_stop` reports `refused` or `unconfirmed`
+and the results mark later profiles `not_attempted`.
+For conversion imports, keep the rows on stdout, including confirmed conversion
+or proposal IDs. With `--json` or `--ndjson`, read the entire error on stderr
+as one JSON object. A partially failed bulk delete includes the item errors
+and progress in its error message.
+A reconnect to another installation or user stops the write, including
+the rest of an import or sync with `--skip-errors`. Shell batches also stop
+when they cannot verify the target, even without `--stop-on-error`.
+A redirect after dispatch leaves the write unconfirmed. Check the record
+or staged proposal on the original account before trying again.
+Bound sync leaves the
+destination's campaign attribution model and app registration in place. Resolve
+the site separately. See the [agent workflow](../../docs/cli-agent.md#bind-an-agent-task-before-writing).
+
 ## Installation
 
 **From a release zip** the binaries are already built, under
@@ -137,7 +164,7 @@ still needs the browser, see [UI parity](12-ui-parity.md).
 | `p202 campaign create` | Create a campaign |
 | `p202 campaign update <id>` | Update a campaign |
 | `p202 campaign delete <id>` | Delete a campaign |
-| `p202 campaign replace-url` | Rewrite offer URLs in bulk: `--match <text>` plus `--with <text>` (replace the matched part) or `--set <url>` (whole URL, `{id}`/`{slug}` filled per campaign); `--slot`, `--ids`, `--aff-network-id` narrow it; `--dry-run` lists campaign, slot, old and new URL and writes nothing; otherwise confirms first (`--force` skips), one `PUT` per campaign, exit 5 on partial failure. Each applying run saves an undo manifest of its applied slots to `~/.p202/undo/` and prints `Undo with: … --undo <file>` (`meta.undo_manifest` under `--json`); `--undo <file>` restores the old URLs only where the slot still holds that run's new URL (others `skipped`), refuses a manifest from another base URL, and exits 5 if a manifest cannot be saved after the writes (it is then printed on stderr) |
+| `p202 campaign replace-url` | Rewrite offer URLs in bulk: `--match <text>` plus `--with <text>` (replace the matched part) or `--set <url>` (whole URL, `{id}`/`{slug}` filled per campaign); `--slot`, `--ids`, `--aff-network-id` narrow it; `--dry-run` lists campaign, slot, old and new URL and writes nothing; otherwise confirms first (`--force` skips), one `PUT` per campaign, exit 5 on partial failure. Each applying run saves an undo manifest of its applied slots to `~/.p202/undo/` and prints `Undo with: … --undo <file>` (`meta.undo_manifest` under `--json`, `undo_manifest` on each applied row under `--ndjson`); `--undo <file>` restores the old URLs only where the slot still holds that run's new URL (others `skipped`), refuses a manifest from another base URL, and exits 5 if a manifest cannot be saved after the writes (it is then printed on stderr) |
 | `p202 campaign check-urls` | Find dead offer URLs without sending clicks: once per unique host, a DNS lookup, a TCP connect and, for https, a verified TLS handshake, with no HTTP bytes sent. One row per URL slot with `status` (`ok`, `invalid_url`, `dns_failed`, `connect_failed`, `timeout`, `tls_failed`) and `detail`. `--url-contains`, `--slot`, `--ids` and `--aff-network-id` narrow it; `--timeout` is per host (default 5s). `--http` also sends a HEAD (a GET on 405) and reports `http_status`/`location`, after a click warning and a confirmation (`--force` skips it). Exits 5 when any status is not `ok` |
 | `p202 campaign optimize <id>` | A campaign's diagnosis on stderr (the MCP tool `campaign_optimize` returns it as its notes): clicks, conversions, the reports' `conv_rate` (conversions ÷ click-throughs) beside the conversions per click, EPC, and the break-even CPC (payout × conversions per click), and a P&L verdict: PROFITABLE only when revenue exceeds a recorded cost, BREAK-EVEN, LOSING, NO COST RECORDED when no cost is recorded for the clicks, NO DATA when the window holds nothing; stdout ranks the other campaigns by EPC, each row with its `aff_campaign_id`. When the campaign loses money and the top row earns more per click, the Next step is `p202 rotator create --name "Salvage" --default-campaign <that row's id>`; otherwise it says there is no salvage offer and gives `p202 report losers` for the same window and filters. A ranking or summary that cannot be read fails the command with its category, exit code and hint (stdout empty), never an empty ranking. The campaign is the argument: `--aff-campaign-id` is refused, and a configured `report.aff_campaign_id` default does not narrow the ranking |
 | `p202 aff-network list` | List categories (alias: `category`) |
