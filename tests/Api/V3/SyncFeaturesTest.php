@@ -444,6 +444,8 @@ final class SyncFeaturesTest extends TestCase
             try {
                 $keyless->createJob($request);
                 $this->fail('a job whose keys could not be sealed was queued');
+            } catch (\PHPUnit\Framework\AssertionFailedError $e) {
+                throw $e;
             } catch (\RuntimeException) {
                 $this->assertCount(0, $store->listJobs([], 0));
             }
@@ -455,6 +457,8 @@ final class SyncFeaturesTest extends TestCase
             try {
                 $controller->createJob($request);
                 $this->fail('the request answered');
+            } catch (\PHPUnit\Framework\AssertionFailedError $e) {
+                throw $e;
             } catch (\RuntimeException $e) {
                 $this->assertStringContainsString('metrics', $e->getMessage());
             }

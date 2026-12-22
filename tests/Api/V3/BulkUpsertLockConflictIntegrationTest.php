@@ -403,6 +403,8 @@ final class BulkUpsertLockConflictIntegrationTest extends TestCase
         try {
             $this->bulk($networks, [[], 'not-a-row'], 'bulk-lock-it-nothing');
             self::fail('an unrecorded answer was given as recorded');
+        } catch (\PHPUnit\Framework\AssertionFailedError $e) {
+            throw $e;
         } catch (\RuntimeException $e) {
             self::assertSame('the disk is full', $e->getMessage());
         }
