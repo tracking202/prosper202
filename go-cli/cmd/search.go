@@ -263,7 +263,7 @@ func runSearch(tree commandTree, words []string, limit int) searchAnswer {
 	summed, bm25f := buildSummedCorpus(tree), buildBM25FCorpus(tree)
 	terms, answer.UnknownTerms = foldTerms(bm25f, terms)
 	answer.Terms = terms
-	fit := bm25f.queryFit(terms)
+	fit := bm25f.queryFit(terms, grouping)
 	bySummed, byBM25F := rankSummed(summed, terms, grouping, fit), rankBM25F(bm25f, terms, grouping, fit)
 	fused := fuseRankings(bySummed, byBM25F, terms)
 	docs := map[string]*rankDoc{}

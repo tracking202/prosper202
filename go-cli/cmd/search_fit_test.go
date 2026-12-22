@@ -12,8 +12,8 @@ func TestQueryFitReadsTheOpeningAction(t *testing.T) {
 	setTestHome(t, t.TempDir())
 	c := buildBM25FCorpus(buildCommandTree(rootCmd))
 	ratio := func(query, does, other string) float64 {
-		with := c.queryFit(searchQueryTerms(strings.Fields(query)))
-		without := c.queryFit(searchQueryTerms(append([]string{"zzz"}, strings.Fields(query)...)))
+		with := c.queryFit(searchQueryTerms(strings.Fields(query)), false)
+		without := c.queryFit(searchQueryTerms(append([]string{"zzz"}, strings.Fields(query)...)), false)
 		return (with[does] / without[does]) / (with[other] / without[other])
 	}
 	for query, commands := range map[string][2]string{

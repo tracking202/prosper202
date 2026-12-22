@@ -769,7 +769,7 @@ func (c *rankCorpus) commandActions() map[string]bool {
 // whole-phrase bonus, which a single extra word loses), and when the query
 // opens with the action the command's name does ("import ..." and
 // conversion import, over conversion offline-export).
-func (c *rankCorpus) queryFit(terms []string) map[string]float64 {
+func (c *rankCorpus) queryFit(terms []string, grouping bool) map[string]float64 {
 	actions := c.commandActions()
 	wanted := map[string]bool{}
 	if len(terms) > 0 {
@@ -779,10 +779,15 @@ func (c *rankCorpus) queryFit(terms []string) map[string]float64 {
 			}
 		}
 	}
+	asked := terms
+	if grouping {
+		// "clicks per campaign" is not the Campaigns page.
+		asked = append(append([]string{}, terms...), groupingTerm)
+	}
 	out := map[string]float64{}
 	for i := range c.docs {
 		d := &c.docs[i]
-		like := c.phraseLikeness(d, terms)
+		like := c.phraseLikeness(d, asked)
 		fit := 1 + phraseWeight*like*like
 		if wanted[commandAction(d.cmd)] {
 			fit *= 1 + actionWeight
