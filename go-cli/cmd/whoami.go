@@ -8,7 +8,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"p202/internal/api"
-	configpkg "p202/internal/config"
 )
 
 // errNoPrincipal marks an answer from a server that authenticated the key
@@ -19,10 +18,11 @@ var errNoPrincipal = errors.New("no principal in the capabilities response")
 // GET /capabilities (the key's user, roles and scopes, and which parts of
 // Customer LTV its scope and role let it use; nil from a server before it).
 type principal struct {
-	UserID int             `json:"user_id"`
-	Roles  []string        `json:"roles"`
-	Scopes []string        `json:"scopes"`
-	LTV    map[string]bool `json:"ltv"`
+	TargetID string          `json:"target_id"`
+	UserID   int             `json:"user_id"`
+	Roles    []string        `json:"roles"`
+	Scopes   []string        `json:"scopes"`
+	LTV      map[string]bool `json:"ltv"`
 }
 
 // fetchPrincipal reads the principal through the ordinary request path, so a
@@ -78,13 +78,19 @@ var whoamiCmd = &cobra.Command{
 			"roles":   p.Roles,
 			"scopes":  p.Scopes,
 		}
+		// fetchPrincipal follows redirects; a bound write does not, so a
+		// target is issued only for a URL that answers directly.
+		if api.IsRedirected(c.CapabilitiesError()) {
+			out["task_target_unavailable"] = "This profile's URL redirects, and agent writes are never sent through a redirect. Set the profile URL to the installation's final address (`p202 config set-url`), then run whoami again."
+		} else if target := c.TaskTarget(p.TargetID, p.UserID); target != "" {
+			out["task_target"] = target
+		} else {
+			out["task_target_unavailable"] = "Upgrade this installation before using agent writes."
+		}
 		if p.LTV != nil {
 			out["ltv"] = p.LTV
 		}
-		if profile, name, perr := configpkg.LoadProfileWithName(""); perr == nil {
-			out["profile"] = name
-			out["url"] = profile.URL
-		}
+		out["profile"], out["url"] = c.ProfileAddress()
 		// The username is the account's own record, which a key may read
 		// (GET /users/{self}); a narrowed key without users:read cannot, and
 		// the rest of the answer stands without it.
