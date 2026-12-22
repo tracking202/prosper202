@@ -520,12 +520,12 @@ func TestAConversionsAPIDestinationIsCreatedWithItsTokenFromAFile(t *testing.T) 
 	created := map[string][]string{
 		"meta_capi":     {"--pixel-id", "123456789012", "--action-source", "system_generated", "--send-user-data", "--ip-address", "truncated"},
 		"tiktok_events": {"--event-source-id", "C4ABCDEF123", "--event-source", "web", "--test-event-code", "TEST123", "--ip-address", "none"},
-		"linkedin_capi": {"--conversion-rule-id", "1234567", "--ip-address", "full"},
+		"linkedin_capi": {"--conversion-rule-id", "1234567", "--ip-address", "full", "--refund-rate", "0.04"},
 	}
 	wants := map[string][]string{
 		"meta_capi":     {`"pixel_id":"123456789012"`, `"action_source":"system_generated"`, `"send_user_data":true`, `"ip_address":"truncated"`},
 		"tiktok_events": {`"event_source_id":"C4ABCDEF123"`, `"event_source":"web"`, `"test_event_code":"TEST123"`, `"ip_address":"none"`},
-		"linkedin_capi": {`"conversion_rule_id":"1234567"`},
+		"linkedin_capi": {`"conversion_rule_id":"1234567"`, `"refund_rate":0.04`},
 	}
 	for typ, extra := range created {
 		bodies = nil
@@ -548,14 +548,18 @@ func TestAConversionsAPIDestinationIsCreatedWithItsTokenFromAFile(t *testing.T) 
 	}
 
 	refused := map[string][]string{
-		"no token":                {"--type", "meta_capi", "--pixel-id", "123456789012"},
-		"no pixel":                {"--type", "meta_capi", "--access-token-file", tokenFile},
-		"no conversion rule":      {"--type", "linkedin_capi", "--access-token-file", tokenFile},
-		"tiktok's id on meta":     {"--type", "meta_capi", "--pixel-id", "123456789012", "--access-token-file", tokenFile, "--event-source-id", "C4"},
-		"meta's source on tiktok": {"--type", "tiktok_events", "--event-source-id", "C4", "--access-token-file", tokenFile, "--action-source", "website"},
-		"a consent flag":          {"--type", "linkedin_capi", "--conversion-rule-id", "1", "--access-token-file", tokenFile, "--ad-user-data", "granted"},
-		"an IP setting not known": {"--type", "meta_capi", "--pixel-id", "123456789012", "--access-token-file", tokenFile, "--ip-address", "half"},
-		"another type's secret":   {"--type", "meta_capi", "--pixel-id", "123456789012", "--access-token-file", tokenFile, "--api-secret-file", tokenFile},
+		"no token":                   {"--type", "meta_capi", "--pixel-id", "123456789012"},
+		"no pixel":                   {"--type", "meta_capi", "--access-token-file", tokenFile},
+		"no conversion rule":         {"--type", "linkedin_capi", "--access-token-file", tokenFile},
+		"tiktok's id on meta":        {"--type", "meta_capi", "--pixel-id", "123456789012", "--access-token-file", tokenFile, "--event-source-id", "C4"},
+		"meta's source on tiktok":    {"--type", "tiktok_events", "--event-source-id", "C4", "--access-token-file", tokenFile, "--action-source", "website"},
+		"a consent flag":             {"--type", "linkedin_capi", "--conversion-rule-id", "1", "--access-token-file", tokenFile, "--ad-user-data", "granted"},
+		"an IP setting not known":    {"--type", "meta_capi", "--pixel-id", "123456789012", "--access-token-file", tokenFile, "--ip-address", "half"},
+		"another type's secret":      {"--type", "meta_capi", "--pixel-id", "123456789012", "--access-token-file", tokenFile, "--api-secret-file", tokenFile},
+		"a refund rate over 0.9":     {"--type", "meta_capi", "--pixel-id", "123456789012", "--access-token-file", tokenFile, "--refund-rate", "0.95"},
+		"a refund rate in words":     {"--type", "meta_capi", "--pixel-id", "123456789012", "--access-token-file", tokenFile, "--refund-rate", "4%"},
+		"a refund rate not a number": {"--type", "meta_capi", "--pixel-id", "123456789012", "--access-token-file", tokenFile, "--refund-rate", "NaN"},
+		"a refund rate for ga4":      {"--type", "ga4", "--measurement-id", "G-ABC", "--api-secret-file", tokenFile, "--refund-rate", "0.04"},
 	}
 	for name, extra := range refused {
 		bodies = nil
@@ -677,5 +681,45 @@ func TestPayloadCheckAndHashMatchAskTheInstall(t *testing.T) {
 				t.Errorf("%s reached the install: %s", name, s)
 			}
 		}
+	}
+}
+
+// A refund rate is set on the stored settings, and learned takes it off so the account's own is used.
+func TestARefundRateIsSetAndClearedOnUpdate(t *testing.T) {
+	var sent []string
+	srv := httptest.NewServer(withCapabilities(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		sent = append(sent, r.Method+" "+r.URL.Path+" "+string(body))
+		w.Write([]byte(`{"data":{"destination_id":5,"type":"meta_capi","settings":{"pixel_id":"123456789012","refund_rate":0.04}}}`))
+	}))
+	defer srv.Close()
+	tmp := t.TempDir()
+	setTestHome(t, tmp)
+	writeTestConfig(t, tmp, srv.URL, "test-key")
+	resetAllFlags(destinationUpdateCmd)
+	t.Cleanup(func() { resetAllFlags(destinationUpdateCmd) })
+
+	for flag, want := range map[string]string{"0.1": `"refund_rate":0.1`, "learned": ""} {
+		sent = nil
+		resetAllFlags(destinationUpdateCmd)
+		if _, _, err := executeCommand("destination", "update", "5", "--refund-rate", flag, "--json"); err != nil {
+			t.Fatalf("--refund-rate %s: %v", flag, err)
+		}
+		last := sent[len(sent)-1]
+		if !strings.HasPrefix(last, "PATCH /api/v3/destinations/5") || !strings.Contains(last, `"pixel_id":"123456789012"`) {
+			t.Errorf("--refund-rate %s sent %v", flag, sent)
+		}
+		if want != "" && !strings.Contains(last, want) {
+			t.Errorf("--refund-rate %s: the body lacks %s: %s", flag, want, last)
+		}
+		if want == "" && strings.Contains(last, "refund_rate") {
+			t.Errorf("--refund-rate learned left the stored rate: %s", last)
+		}
+	}
+
+	resetAllFlags(destinationUpdateCmd)
+	_, _, err := executeCommand("destination", "update", "5", "--refund-rate", "-0.1")
+	if err == nil || exitCodeForError(err) != 1 || hintFor(err) == "" {
+		t.Errorf("a negative rate: err %v, hint %q", err, hintFor(err))
 	}
 }

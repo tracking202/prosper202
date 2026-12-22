@@ -38,6 +38,8 @@ final class Notification
      *        in $purLinkSubid for the processor to verify.
      * @param int|null $occurredAt when the provider says it happened (Unix
      *        time), which dates the row; null when the notification states none
+     * @param bool $allowHistoricalDirect the operator chose a specific old direct sale
+     *        for a Shopify refund listed on more than one click
      */
     public function __construct(
         public readonly NotificationKind $kind,
@@ -48,6 +50,7 @@ final class Notification
         public readonly ?string $currency = null,
         ClickRef|int|null $clickId = null,
         public readonly ?int $occurredAt = null,
+        public readonly bool $allowHistoricalDirect = false,
     ) {
         $this->purLinkSubid = $clickId instanceof ClickRef ? $clickId->purLinkSubid : null;
         $clickId = $clickId instanceof ClickRef ? $clickId->clickId : $clickId;

@@ -351,6 +351,10 @@ func mcpInstallProfile(skipCheck bool) (string, string, error) {
 		return "", "", err
 	}
 	who, err := fetchPrincipal(c)
+	if err == nil && api.IsRedirected(c.CapabilitiesError()) {
+		return "", "", validationError("profile %q answers only through a redirect, and the app's writes are never sent through one", name).
+			WithHint("Set the profile URL to the installation's final address with `p202 config set-url`, then install again.")
+	}
 	switch {
 	case err == nil:
 		return name, fmt.Sprintf("%s answers; the key acts as user %d", mcpShownAddress(p.URL), who.UserID), nil

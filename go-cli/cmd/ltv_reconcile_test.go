@@ -28,6 +28,7 @@ func TestLtvReconciliationFromCLIAndMCP(t *testing.T) {
 		{[]string{"mcp", "call", "ltv_reconcile_apply", "--input", `{"batch":"` + batch + `"}`}, "POST", "/ltv/revenue/reconcile/apply", "", approved},
 	} {
 		srv := newLtvServer(t, func(ltvRequest) (int, string) { return 200, `{"data":{"outstanding":0}}` })
+		pinFixture(t, srv.URL)
 		if _, _, err := executeCommand(tc.args...); err != nil {
 			t.Fatalf("%v: %v", tc.args, err)
 		}

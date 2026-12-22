@@ -8,6 +8,7 @@ use PHPUnit\Framework\TestCase;
 use Prosper202\Attribution\WebhookGuard;
 use Prosper202\Attribution\WebhookSender;
 use Prosper202\Destinations\ConversionFacts;
+use Prosper202\Destinations\Correction;
 use Prosper202\Destinations\DestinationInputException;
 use Prosper202\Destinations\GoogleAdsDestination;
 use Prosper202\Destinations\SendResult;
@@ -46,8 +47,15 @@ final class GoogleAdsDestinationTest extends TestCase
         $transport = function (array $options): array {
             $this->sent[] = $options;
             $token = str_contains((string) $options[CURLOPT_URL], 'oauth2.googleapis.com');
-            $answer = ($token ? array_shift($this->tokens) : array_shift($this->uploads))
-                ?? ($token ? ['body' => '{"access_token":"' . self::ACCESS . '","expires_in":3599}'] : ['body' => '{"results":[{}]}']);
+            $answer = $token ? array_shift($this->tokens) : array_shift($this->uploads);
+            if ($answer === null && !$token) {
+                $sent = json_decode((string) $options[CURLOPT_POSTFIELDS], true);
+                $receipt = array_intersect_key($sent['conversions'][0] ?? [], array_flip([
+                    'conversionAction', 'conversionDateTime', 'gclid', 'gbraid', 'wbraid', 'userIdentifiers',
+                ]));
+                $answer = ['body' => json_encode(['results' => [$receipt]], JSON_THROW_ON_ERROR)];
+            }
+            $answer ??= ['body' => '{"access_token":"' . self::ACCESS . '","expires_in":3599}'];
 
             return $answer + ['status' => 200, 'error' => null, 'primary_ip' => '203.0.113.10', 'location' => null, 'body' => ''];
         };
@@ -389,6 +397,18 @@ final class GoogleAdsDestinationTest extends TestCase
         self::assertSame([], $this->sent);
     }
 
+    public function testACorrectionThatCouldGoOnlyPastTheAgeLimitFailsAtOnce(): void
+    {
+        $correction = static fn (int $saleTime, int $sentAt): Correction => new Correction(7, 6, 5, 30, 'ORD-1', ['gclid' => 'Cj0KCQ-gclid'], 'USD', 'America/New_York', $saleTime, $sentAt, '10.00', null, self::NOW - 60);
+        $late = $this->ads()->sendCorrection($this->settings(), self::credentials(), $correction(self::NOW - 53 * 86400 - 43200, self::NOW - 3600), self::NOW);
+        self::assertSame([false, false, null], [$late->delivered, $late->retry, $late->waitUntil], 'the 24-hour wait would end past 54 days');
+        self::assertStringContainsString('54 days', $late->reason);
+
+        $waits = $this->ads()->sendCorrection($this->settings(), self::credentials(), $correction(self::NOW - 50 * 86400, self::NOW - 3600), self::NOW);
+        self::assertSame([false, true, self::NOW - 3600 + GoogleAdsDestination::ADJUSTMENT_HOLD], [$waits->delivered, $waits->retry, $waits->waitUntil]);
+        self::assertSame([], $this->sent);
+    }
+
     public function testEveryWaitEndsWhenTheClickTimeIsUnknown(): void
     {
         // No first-visit row: the click's time is unknown, and its conversion's is a floor on its age.
@@ -560,11 +580,91 @@ final class GoogleAdsDestinationTest extends TestCase
     public function testAnswerIsReadWithoutTheNetwork(): void
     {
         $facts = self::facts();
-        self::assertTrue(GoogleAdsDestination::answer(200, '{"results":[{"gclid":"x"}]}', false, $facts, self::NOW)->delivered);
+        [$sent] = GoogleAdsDestination::conversion($this->settings(), $facts);
+        $match = array_intersect_key($sent, array_flip(['conversionAction', 'conversionDateTime', 'gclid']));
+        $answer = static fn(array $body): SendResult => GoogleAdsDestination::answer(
+            200, json_encode($body, JSON_THROW_ON_ERROR), false, $facts, self::NOW, $sent
+        );
+        self::assertTrue($answer(['results' => [$match]])->delivered);
+        $malformed = $answer(['results' => (object) [$match]]);
+        self::assertSame([false, true], [$malformed->delivered, $malformed->retry]);
+        foreach ([
+            [], ['results' => [[]]], ['results' => [$match, $match]], ['error' => ['code' => 503]],
+            ['results' => [$match], 'error' => ['code' => 503]],
+            ['results' => [['orderId' => 'other'] + $match]], ['results' => [['gclid' => 'wrong'] + $match]],
+            ['results' => [['conversionAction' => 'other'] + $match]],
+            ['results' => [['conversionDateTime' => GoogleAdsDestination::dateTime(self::NOW, 'UTC')] + $match]],
+        ] as $response) {
+            $result = $answer($response);
+            self::assertSame([false, true], [$result->delivered, $result->retry]);
+        }
         $notJson = GoogleAdsDestination::answer(200, '<html>', false, $facts, self::NOW);
         self::assertSame([false, true], [$notJson->delivered, $notJson->retry], 'an answer that is not JSON is retried; orderId makes that safe');
         $generic = GoogleAdsDestination::answer(200, '{"partialFailureError":{"code":3,"message":"something"}}', false, $facts, self::NOW);
         self::assertSame([false, false, 'Google Ads refused it: something'], [$generic->delivered, $generic->retry, $generic->reason]);
         self::assertInstanceOf(SendResult::class, $generic);
+    }
+
+    /** @return iterable<string, array{string, bool, bool}> Google's error code, whether the row retracts, and whether it reads as sent */
+    public static function adjustmentErrors(): iterable
+    {
+        yield 'already retracted, retracting' => ['CONVERSION_ALREADY_RETRACTED', true, true];
+        yield 'already retracted, restating' => ['CONVERSION_ALREADY_RETRACTED', false, false];
+        yield 'a later restatement held' => ['MORE_RECENT_RESTATEMENT_FOUND', false, true];
+        yield 'expired' => ['CONVERSION_EXPIRED', false, false];
+    }
+
+    public function testOnlyAMatchingAdjustmentConfirmsDelivery(): void
+    {
+        $correction = new Correction(2, 1, 9, 31, 'ORD-1', [], 'USD', 'UTC', 1, 1, '15.00000', null, 1);
+        $match = ['orderId' => 'ORD-1', 'adjustmentType' => 'RESTATEMENT',
+            'adjustmentDateTime' => GoogleAdsDestination::dateTime(100, 'UTC')];
+        $answer = static fn(array $body): SendResult => GoogleAdsDestination::adjustmentAnswer(
+            200, json_encode($body, JSON_THROW_ON_ERROR), false, $correction, 100
+        );
+        self::assertTrue($answer(['results' => [$match]])->delivered);
+        $malformed = $answer(['results' => (object) [$match]]);
+        self::assertSame([false, true], [$malformed->delivered, $malformed->retry]);
+        foreach ([
+            ['results' => [array_diff_key($match, ['adjustmentDateTime' => true])]],
+            [], ['results' => []], ['results' => [new \stdClass()]], ['error' => ['code' => 503]],
+            ['results' => [$match], 'error' => ['code' => 503]],
+            ['results' => [$match, $match]], ['results' => [['orderId' => 'ORD-2'] + $match]],
+            ['results' => [['adjustmentType' => 'RETRACTION'] + $match]],
+        ] as $body) {
+            $result = $answer($body);
+            self::assertSame([false, true], [$result->delivered, $result->retry], json_encode($body, JSON_THROW_ON_ERROR));
+        }
+    }
+
+    public function testOnlyAMatchingAdjustmentTimeCanConfirmTheNextRestatement(): void
+    {
+        $sale = new Correction(2, 1, 9, 31, 'ORD-1', [], 'USD', 'UTC', 1, 1, '15.00000', null, 1);
+        $earlier = self::NOW - 60;
+        $target = GoogleAdsDestination::adjustment($this->settings(), $sale, self::NOW);
+        $answer = static function (int $now, mixed $time) use ($sale, $target): SendResult {
+            $receipt = ['adjustmentDateTime' => $time] + $target;
+            return GoogleAdsDestination::adjustmentAnswer(
+                200, json_encode(['results' => [$receipt]], JSON_THROW_ON_ERROR), false, $sale, $now, $target['conversionAction']
+            );
+        };
+        $previous = GoogleAdsDestination::dateTime($earlier, 'UTC');
+        self::assertTrue($answer($earlier, $previous)->delivered);
+        self::assertTrue($answer(self::NOW, $target['adjustmentDateTime'])->delivered);
+        self::assertTrue($answer(self::NOW, GoogleAdsDestination::dateTime(self::NOW, 'Asia/Kolkata'))->delivered);
+        foreach ([$previous, 'yesterday', null, 0, '2026-02-31 20:26:40+00:00', '2026-05-28 20:26:40'] as $invalid) {
+            $result = $answer(self::NOW, $invalid);
+            self::assertSame([false, true], [$result->delivered, $result->retry]);
+        }
+    }
+
+    /** @dataProvider adjustmentErrors */
+    public function testGoogleAdjustmentAnswersAreRead(string $code, bool $retract, bool $delivered): void
+    {
+        $correction = new \Prosper202\Destinations\Correction(2, 1, 9, 31, 'ORD-1', [], 'USD', 'UTC', 1, 1, $retract ? null : '15.00000', null, 1, null, static function (): void {
+        });
+        $body = json_encode(['partialFailureError' => ['code' => 3, 'message' => 'm', 'details' => [['errors' => [['errorCode' => ['conversionAdjustmentUploadError' => $code], 'message' => 'x']]]]], 'results' => [[]]]);
+        $result = GoogleAdsDestination::adjustmentAnswer(200, (string) $body, $retract, $correction, 100);
+        self::assertSame([$delivered, false], [$result->delivered, $result->retry], $result->reason);
     }
 }
