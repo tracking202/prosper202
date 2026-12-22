@@ -126,6 +126,7 @@ final class LedgerCost
         $marks = self::marks($conn, $userId);
         $tied = self::tied($platformOf, $marks);
         $sets = self::setsFor($conn, $userId, $platformOf, $marks);
+        $ledgerRefs = array_map('strval', array_keys($platformOf));
         if ($sets === []) {
             // No click can carry a ledger ad: all of it is unallocated.
             return new self('', [], '', min($byPlatform), $byPlatform, (string) $held['spend'], $other, $row, tied: $tied);
@@ -135,7 +136,7 @@ final class LedgerCost
             throw new \InvalidArgumentException("Not a table alias: $row");
         }
 
-        $staged = self::stage($conn, $userId, $currency, $lo, $hi, $sets);
+        $staged = self::stage($conn, $userId, $currency, $lo, $hi, $sets, $ledgerRefs);
         if ($staged !== null) {
             $join = "LEFT JOIN p202_ledger_sets {$alias}m ON {$alias}m.k = $staged"
                 . " AND {$alias}m.set_no = CAST($row.variable_set_id AS UNSIGNED) AND {$alias}m.network_id = $row.ppc_network_id"
@@ -145,7 +146,7 @@ final class LedgerCost
             $statsBinds = [];
             $statsTypes = '';
         } else {
-            $plan = self::plan($conn, $userId, $currency, $lo, $hi, $sets)
+            $plan = self::planOf($userId, $currency, $lo, $hi, $sets, $ledgerRefs)
                 ?? throw new \LogicException('The spend ledger plan answered nothing for variable sets that carry its ads');
             [$stats, $statsBinds, $statsTypes] = $plan['stats'];
             $join = 'LEFT JOIN (' . $plan['sets'] . ") {$alias}m ON {$alias}m.set_no = CAST($row.variable_set_id AS UNSIGNED)"
@@ -221,7 +222,7 @@ final class LedgerCost
         }
         $platformOf = self::ledgerAds($conn, $userId, $currency, $lo, $hi);
         $sets = self::setsFor($conn, $userId, $platformOf, self::marks($conn, $userId));
-        $plan = $sets === [] ? null : self::plan($conn, $userId, $currency, $lo, $hi, $sets);
+        $plan = self::planOf($userId, $currency, $lo, $hi, $sets, array_map('strval', array_keys($platformOf)));
         if ($plan !== null) {
             [$stats, $binds, $types] = $plan['stats'];
             $carried = "DATE_FORMAT(" . LocalTime::datetimeSql('g.h * 3600', $timezone) . ", '%Y-%m-%d')";
@@ -269,8 +270,9 @@ final class LedgerCost
      * plan()'s derived tables, which answer the same, slower.
      *
      * @param list<array{set_no: int, network_id: int, ad_ref: string}> $sets
+     * @param list<string> $ledgerRefs the ledger's ad ids in those hours
      */
-    private static function stage(Connection $conn, int $userId, string $currency, int $lo, int $hi, array $sets): ?int
+    private static function stage(Connection $conn, int $userId, string $currency, int $lo, int $hi, array $sets, array $ledgerRefs): ?int
     {
         try {
             foreach (
@@ -301,14 +303,14 @@ final class LedgerCost
             $adNo = self::adNumbers($sets);
             $rows = [];
             foreach ($sets as $set) {
-                $rows[] = "($k, " . $set['set_no'] . ', ' . $set['network_id'] . ', ' . $adNo[self::adKey($set['ad_ref'])] . ')';
+                $rows[] = "($k, " . $set['set_no'] . ', ' . $set['network_id'] . ', ' . $adNo[self::tieKey($set['ad_ref'])] . ')';
             }
             self::insertRows($conn, 'INSERT INTO p202_ledger_sets (k, set_no, network_id, ad_no) VALUES ', $rows);
 
             // The ads by bound value: an ad id is the platform's text.
             $binds = [];
-            foreach ($adNo as $ref => $no) {
-                $binds[] = [(string) $ref, $no];
+            foreach (self::ledgerNumbers($ledgerRefs, $adNo) as [$ref, $no]) {
+                $binds[] = [$ref, $no];
             }
             self::insertRows(
                 $conn,
@@ -368,7 +370,9 @@ final class LedgerCost
     }
 
     /**
-     * Each ad of $sets numbered from 1 in the order first seen, by adKey().
+     * Each ad of $sets numbered from 1 in the order first seen, by tieKey():
+     * a click may carry `AD_a` or `ad_A ` where another carries `ad_A`, and
+     * they are the ledger's one ad.
      *
      * @param list<array{set_no: int, network_id: int, ad_ref: string}> $sets
      * @return array<string, int>
@@ -377,22 +381,33 @@ final class LedgerCost
     {
         $adNo = [];
         foreach ($sets as $set) {
-            $adNo[self::adKey($set['ad_ref'])] ??= count($adNo) + 1;
+            $adNo[self::tieKey($set['ad_ref'])] ??= count($adNo) + 1;
         }
 
         return $adNo;
     }
 
     /**
-     * An ad id as the ledger's utf8mb4_bin column compares it: PAD SPACE, so
-     * trailing spaces do not count. A click may carry `ad_A ` where another
-     * carries `ad_A`; both are the ledger's one ad (a ledger ad_ref never ends
-     * in a space, SpendRow refuses it), and keyed apart they would collide in
-     * the staged ads table's key or split one hour's spend.
+     * Each of the ledger's ad ids that a set carries, as the ledger spells
+     * it, with adNumbers()'s number: a ledger row is matched to its number by
+     * its own spelling, as its case-sensitive column and the indexes on it
+     * compare it, and two spellings of one ad have one number.
+     *
+     * @param list<string> $ledgerRefs
+     * @param array<string, int> $adNo
+     * @return list<array{0: string, 1: int}>
      */
-    private static function adKey(string $ref): string
+    private static function ledgerNumbers(array $ledgerRefs, array $adNo): array
     {
-        return rtrim($ref, ' ');
+        $out = [];
+        foreach ($ledgerRefs as $ref) {
+            $no = $adNo[self::tieKey($ref)] ?? null;
+            if ($no !== null) {
+                $out[] = [$ref, $no];
+            }
+        }
+
+        return $out;
     }
 
     /**
@@ -552,7 +567,7 @@ final class LedgerCost
      *
      *  - `sets`: set_no, network_id, ad_no: the variable sets carrying a
      *    ledger ad, as SQL of whole numbers (no binds);
-     *  - `ads`: ad_ref, ad_no, with its binds;
+     *  - `ads`: ad_ref (as the ledger spells it), ad_no, with its binds;
      *  - `stats`: ad_no, h (the UTC hour's number), spend (the ledger's, at
      *    24 decimals), clicks (the account's clicks carrying the ad in that
      *    hour) and ledger_rows, one row per ledger ad and hour, with its
@@ -568,22 +583,41 @@ final class LedgerCost
      */
     public static function plan(Connection $conn, int $userId, ?string $currency, int $lo, int $hi, ?array $sets = null): ?array
     {
-        $sets ??= self::sets($conn, $userId, $currency, $lo, $hi);
-        if ($sets === []) {
+        $platformOf = self::ledgerAds($conn, $userId, $currency, $lo, $hi);
+        $sets ??= self::setsFor($conn, $userId, $platformOf, self::marks($conn, $userId));
+
+        return self::planOf($userId, $currency, $lo, $hi, $sets, array_map('strval', array_keys($platformOf)));
+    }
+
+    /**
+     * plan() for sets already read, given the ledger's ad ids in those hours.
+     *
+     * @param list<array{set_no: int, network_id: int, ad_ref: string}> $sets
+     * @param list<string> $ledgerRefs
+     * @return array{sets: string, ads: array{0: string, 1: list<int|string>, 2: string},
+     *     stats: array{0: string, 1: list<int|string>, 2: string},
+     *     clicks: array{0: string, 1: list<int|string>, 2: string}}|null
+     */
+    private static function planOf(int $userId, ?string $currency, int $lo, int $hi, array $sets, array $ledgerRefs): ?array
+    {
+        $adNo = self::adNumbers($sets);
+        $numbered = self::ledgerNumbers($ledgerRefs, $adNo);
+        if ($numbered === []) {
             return null;
         }
-        $adNo = self::adNumbers($sets);
         $setRows = [];
         foreach ($sets as $set) {
             $setRows[] = 'SELECT ' . $set['set_no'] . ' AS set_no, ' . $set['network_id'] . ' AS network_id, '
-                . $adNo[self::adKey($set['ad_ref'])] . ' AS ad_no';
+                . $adNo[self::tieKey($set['ad_ref'])] . ' AS ad_no';
         }
         $setsSql = implode(' UNION ALL ', $setRows);
         $adRows = [];
         $adBinds = [];
-        foreach ($adNo as $ref => $no) {
+        $caseBinds = [];
+        foreach ($numbered as [$ref, $no]) {
             $adRows[] = 'SELECT ? AS ad_ref, ' . $no . ' AS ad_no';
-            $adBinds[] = (string) $ref;
+            $adBinds[] = $ref;
+            array_push($caseBinds, $ref, $no);
         }
         $adsSql = implode(' UNION ALL ', $adRows);
         $adTypes = str_repeat('s', count($adBinds));
@@ -597,11 +631,6 @@ final class LedgerCost
         // The ad's number by a CASE: a join with a derived table of the ads
         // was read row by row (0.5 s over 36,000 rows).
         $adCase = 'CASE l.ad_ref' . str_repeat(' WHEN ? THEN ?', count($adBinds)) . ' END';
-        $caseBinds = [];
-        foreach ($adNo as $ref => $no) {
-            $caseBinds[] = (string) $ref;
-            $caseBinds[] = $no;
-        }
         $ledgerRows = "SELECT $adCase AS ad_no, l.hour_start DIV 3600 AS h, l.spend FROM 202_spend_ledger l"
             . ' WHERE l.user_id = ?' . ($currency === null ? '' : ' AND l.currency = ?') . ' AND l.hour_start >= ? AND l.hour_start <= ?'
             . ' AND l.ad_ref IN (' . implode(', ', array_fill(0, count($adBinds), '?')) . ')';

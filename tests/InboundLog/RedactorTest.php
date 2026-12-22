@@ -114,6 +114,34 @@ final class RedactorTest extends TestCase
         self::assertSame('ORD%2D20391', $kept['ctransreceipt'], 'kept as sent');
     }
 
+    /** @return iterable<string, array{string, string}> */
+    public static function sentences(): iterable
+    {
+        yield 'an email' => ['custom_subid is "jamie@northwind.example", which is not a click id.',
+            'custom_subid is "[redacted]", which is not a click id.'];
+        yield 'an encoded email' => ['tid "jamie%2540northwind.example", not a click id', 'tid "[redacted]", not a click id'];
+        yield 'an email cut short' => ['subid "jamie.rivera@north", not a click id', 'subid "[redacted]", not a click id'];
+        yield 'an email in a longer value' => ['subid is "Jamie <jamie@northwind.example>".', 'subid is "Jamie <[redacted]>".'];
+        yield 'an IPv4 address ending a sentence' => ['It came from 203.0.113.9.', 'It came from [redacted].'];
+        yield 'an IPv6 address' => ['subid is "2001:db8::7", not a click id', 'subid is "[redacted]", not a click id'];
+        yield 'an IPv6 address after a name' => ['It came from ip:2001:db8::7.', 'It came from [redacted].'];
+        foreach ([
+            'The t202subid line item property is "abc-1", which is not a click id.',
+            'Recorded transaction NW-1001 on click 9001 at 47.00. Dated at the click, 2026-12-01T10:30:00Z: the time it'
+                . ' states, 2026-11-30T09:15:00Z, is before the click.',
+            'event_id must be 1-128 printable characters, not starting with "@"; Account > Personal Settings › currency',
+            'The event @once:purchase of v1.2.3.4.5 is on file.',
+        ] as $i => $plain) {
+            yield 'nothing to hide ' . $i => [$plain, $plain];
+        }
+    }
+
+    /** @dataProvider sentences */
+    public function testASentenceKeepsAllButTheAddressesInIt(string $said, string $kept): void
+    {
+        self::assertSame($kept, Redactor::sentence($said));
+    }
+
     public function testAVendorPassThroughKeepsOnlyItsSubid(): void
     {
         $cases = [

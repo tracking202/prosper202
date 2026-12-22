@@ -522,6 +522,8 @@ final class GoalEngine
             || !$done['subject'] instanceof GoalSubject || $done['subject']->type !== GoalSubject::PURLINK) {
             throw new \LogicException('A committed PurLink ingest result is required');
         }
+        // The event routed its click to the offer, whatever goal it reached.
+        $done['post']['clicks'][(int) $done['subject']->clickId] = true;
         $result = $done['result'];
         $result['outcomes'] = $done['post']['notices'];
         $result['notifications'] = $this->afterCommit($userId, $done['subject'], $done['post']);
