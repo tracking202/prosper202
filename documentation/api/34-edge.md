@@ -61,7 +61,7 @@ tell the two apart. The click belongs to the account of the tracking link.
 | `url` | yes | The whole URL the visitor asked for |
 | `ip` | yes | The visitor's address. The install masks it when the account's privacy setting says so |
 | `campaign_id` | yes | The campaign the visitor was sent to, 0 for none |
-| `cpc`, `payout` | yes | Decimal amounts as strings, at most 5 decimals |
+| `cpc`, `payout` | yes | Decimal amounts as strings, at most 5 decimals; `cpc` is at most 99.99999 |
 | `destination` | yes | Where the visitor was sent |
 | `headers` | no | Only `user-agent`, `referer`, `accept-language`, `x-requested-with`, `sec-gpc`, `sec-fetch-dest`, `-mode`, `-site`, `-user`, and `sec-ch-ua`, `-mobile`, `-platform`, in lower case. Never send a cookie |
 | `protocol` | no | The HTTP version, such as `HTTP/2` |

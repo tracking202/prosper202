@@ -24678,6 +24678,7 @@ components:
           type: integer
         cpc:
           type: string
+          description: At most 99.99999
           example: "0.25"
         payout:
           type: string

@@ -39,6 +39,8 @@ final readonly class EdgeClick
     /** A URL column holds 65,535 bytes. */
     private const URL_BYTES = 65535;
     private const HEADER_BYTES = 16384;
+    /** 202_clicks.click_cpc holds amounts below this (DECIMAL(7,5)), and a server that is not strict cuts a larger one. */
+    private const CPC_BELOW = 100;
     private const DECIMAL = '/\A\d{1,6}(?:\.\d{1,5})?\z/';
 
     /** @param array<string, string> $headers */
@@ -109,6 +111,10 @@ final readonly class EdgeClick
         if (!is_bool($reclick)) {
             throw self::invalid('reclick is true or false');
         }
+        $cpc = self::decimal($sent, 'cpc');
+        if ((int) $cpc >= self::CPC_BELOW) {
+            throw self::invalid('cpc is at most 99.99999, the most the install stores');
+        }
         $landingPageId = self::whole($sent, 'landing_page_id', 0);
         $ruleId = self::whole($sent, 'rule_id', 0);
         $redirectId = self::whole($sent, 'redirect_id', 0);
@@ -127,7 +133,7 @@ final readonly class EdgeClick
             protocol: self::text($sent, 'protocol', 16),
             campaignId: self::whole($sent, 'campaign_id', 0),
             landingPageId: $landingPageId,
-            cpc: self::decimal($sent, 'cpc'),
+            cpc: $cpc,
             payout: self::decimal($sent, 'payout'),
             destination: self::url($sent, 'destination'),
             publicId: self::publicId($sent['public_id'] ?? null, $id),

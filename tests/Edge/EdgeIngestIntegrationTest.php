@@ -207,6 +207,7 @@ final class EdgeIngestIntegrationTest extends TestCase
         yield 'a time to come' => [['at' => time() + 4000], 'invalid', 'future'];
         yield 'an amount as a number' => [['cpc' => 0.1], 'invalid', 'cpc'];
         yield 'an amount below 0' => [['cpc' => '-0.1'], 'invalid', 'cpc'];
+        yield 'a cost the column cannot hold' => [['cpc' => '100.00'], 'invalid', '99.99999'];
         yield 'no address' => [['ip' => 'unknown'], 'invalid', 'ip'];
         yield 'another click\'s public id' => [['public_id' => '1010000000001123456'], 'invalid', 'public_id'];
         yield 'a header line in a URL' => [['destination' => "https://a.example/\r\nX: y"], 'invalid', 'destination'];
