@@ -13,8 +13,9 @@
     'use strict';
 
     var PAGE = 10;
-    /* control, zero-width, bidirectional and tag characters */
-    var HIDDEN = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F\u00AD\u061C\u180E\u200B-\u200F\u2028-\u202E\u2060-\u206F\uFEFF\uFFF9-\uFFFB]|\uDB40[\uDC00-\uDFFF]/g;
+    /* control, zero-width, bidirectional, tag and other characters that draw as nothing: every
+       Default_Ignorable_Code_Point, the blank Braille pattern and the interlinear marks */
+    var HIDDEN = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F\u00AD\u034F\u061C\u115F\u1160\u17B4\u17B5\u180B-\u180F\u200B-\u200F\u2028-\u202E\u2060-\u206F\u2800\u3164\uFE00-\uFE0F\uFEFF\uFFA0\uFFF0-\uFFFB]|\uD82F[\uDCA0-\uDCA3]|\uD834[\uDD73-\uDD7A]|[\uDB40-\uDB43][\uDC00-\uDFFF]/g;
 
     var STATUS = {
         staged: ['Waiting for you', 'p202-pill--accent'],
@@ -194,7 +195,8 @@
         function alsoList(review) {
             var list = el('ul', 'mb-3');
             review.also.forEach(function (also) {
-                var item = el('li', '', also.count + ' ' + also.what + ' ' + (EFFECTS[also.effect] || also.effect.replace(/_/g, ' ')));
+                var item = el('li', '', (also.count === null ? also.what + ': ' : also.count + ' ' + also.what + ' ')
+                    + (EFFECTS[also.effect] || (also.count === null ? also.effect : also.effect.replace(/_/g, ' '))));
                 if (also.names.length) {
                     item.appendChild(document.createTextNode(': '));
                     also.names.forEach(function (name, index) {

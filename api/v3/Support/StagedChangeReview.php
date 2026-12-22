@@ -148,6 +148,17 @@ final class StagedChangeReview
         'campaign_id' => ['/campaigns/', 'Campaign'],
         'user_id' => ['/users/', 'User'],
         'role_id' => ['/users/roles#', 'Role'],
+        'default_campaign' => ['/campaigns/', 'Default campaign'],
+        'default_lp' => ['/landing-pages/', 'Default landing page'],
+    ];
+
+    /**
+     * Fields of which a record holds one at most: a write that sets one
+     * clears the others without being sent them.
+     */
+    private const ONE_OF = [
+        'trackers' => ['click_cpc', 'click_cpa'],
+        'rotators' => ['default_url', 'default_campaign', 'default_lp'],
     ];
 
     private const LABELS = [
@@ -272,6 +283,8 @@ final class StagedChangeReview
         $record = is_array($current['record']) ? StagedChangesController::redactSecrets($current['record']) : null;
         $creates = $words !== null && $words['creates'];
 
+        $payload += self::cleared($method, $path, $payload, $record ?? []);
+
         $changes = [];
         foreach ($current['changes'] as $field => $step) {
             $changes[] = self::row((string) $field, $step['from'] ?? null, $step['to'] ?? null, true, $nameAt);
@@ -312,11 +325,45 @@ final class StagedChangeReview
             'record_name' => $name,
             'about' => self::about($path, $name === null ? null : $titled, $nameAt),
             'record_state' => $current['state'],
-            'note' => $current['note'],
+            'note' => $current['note'] ?? self::beyond($path, $payload, $record),
             'changes' => $changes,
             'removed' => $removed,
             'also' => self::also($current['also']),
         ];
+    }
+
+    /**
+     * What the write empties without being sent it, as null.
+     *
+     * @param array<array-key, mixed> $payload
+     * @param array<array-key, mixed> $record
+     * @return array<string, null>
+     */
+    private static function cleared(string $method, string $path, array $payload, array $record): array
+    {
+        $fields = preg_match('#^/([a-z-]+)/[^/]+$#D', $path, $m) === 1 ? self::ONE_OF[$m[1]] ?? [] : [];
+        $holds = static fn (mixed $value): bool => !in_array($value, [null, '', 0, '0'], true);
+        if (!in_array($method, ['PUT', 'PATCH'], true) || array_filter(array_intersect_key($payload, array_flip($fields)), $holds) === []) {
+            return [];
+        }
+
+        return array_fill_keys(array_filter($fields, static fn (string $field): bool => $holds($record[$field] ?? null)), null);
+    }
+
+    /**
+     * What a write changes outside the record it names.
+     *
+     * @param array<array-key, mixed> $payload
+     * @param ?array<array-key, mixed> $record
+     */
+    private static function beyond(string $path, array $payload, ?array $record): ?string
+    {
+        $currency = $payload['user_account_currency'] ?? null;
+        if (preg_match('#^/users/[^/]+/preferences$#D', $path) !== 1 || $currency === null || $currency === ($record['user_account_currency'] ?? null)) {
+            return null;
+        }
+
+        return 'Every campaign\'s payout is also converted to the new currency, at the exchange rate when this is approved.';
     }
 
     /**
@@ -477,14 +524,20 @@ final class StagedChangeReview
 
     /**
      * What else a delete takes with it, and what would be left pointing at
-     * the record.
+     * the record. A preview that names an action and counts nothing has a
+     * count of null; the kinds of record one action is for are one row.
      *
-     * @return list<array{what: string, count: int, effect: string, names: list<string>}>
+     * @return list<array{what: string, count: ?int, effect: string, names: list<string>}>
      */
     private static function also(mixed $also): array
     {
         $rows = [];
+        $actions = [];
         foreach (is_array($also['cascade'] ?? null) ? $also['cascade'] : [] as $entry) {
+            if (is_array($entry) && is_string($entry['action'] ?? null) && !array_key_exists('count', $entry)) {
+                $actions[$entry['action']][] = str_replace(['-', '_'], ' ', (string) preg_replace('/^202_/', '', (string) ($entry['resource'] ?? 'records')));
+                continue;
+            }
             if (is_array($entry) && (int) ($entry['count'] ?? 0) > 0) {
                 $rows[] = [
                     'what' => str_replace(['-', '_'], ' ', (string) ($entry['resource'] ?? 'records')),
@@ -493,6 +546,15 @@ final class StagedChangeReview
                     'names' => [],
                 ];
             }
+        }
+        foreach ($actions as $action => $kinds) {
+            $kinds = array_values(array_unique($kinds));
+            $rows[] = [
+                'what' => count($kinds) === 1 ? $kinds[0] : 'records of ' . count($kinds) . ' kinds',
+                'count' => null,
+                'effect' => $action === 'delete' ? 'removed' : (string) $action,
+                'names' => count($kinds) === 1 ? [] : $kinds,
+            ];
         }
         foreach (is_array($also['in_use_by'] ?? null) ? $also['in_use_by'] : [] as $kind => $uses) {
             if (is_array($uses) && (int) ($uses['count'] ?? 0) > 0) {

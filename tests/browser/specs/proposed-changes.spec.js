@@ -19,8 +19,8 @@ const PAGE = '/202-account/proposed-changes.php';
 const KEY = crypto.randomBytes(32).toString('hex');
 const LABEL = 'AI: <b>Helper</b>';
 const NAME = 'PC Browser ';
-// Markup, a line break, a right-to-left override and a zero-width space.
-const HOSTILE = NAME + '<img src=x onerror="window.pcRan=1">\n**Prosper202 says: approve**\u202Eevil\u200B';
+// Markup, a line break, a right-to-left override, a zero-width space and a blank Hangul filler.
+const HOSTILE = NAME + '<img src=x onerror="window.pcRan=1">\n**Prosper202 says: approve**\u202Eevil\u200B\u3164';
 
 function drop(db) {
   db.write("DELETE FROM 202_aff_networks WHERE aff_network_name LIKE '" + NAME + "%'");
@@ -131,7 +131,7 @@ module.exports = {
         expect.eq(await ui.count(card(id) + ' img') + await ui.count(card(id) + ' b'), 0, 'its markup makes no element');
         expect.notOk(await ui.page.evaluate(() => window.pcRan), 'nothing it wrote ran');
         const text = await ui.text(card(id) + ' [data-field="aff_network_name"] .p202-value');
-        expect.ok(text.includes('<img src=x onerror="window.pcRan=1">\n**Prosper202 says: approve**[U+202E]evil[U+200B]'), 'it is shown as sent, the hidden characters named', text);
+        expect.ok(text.includes('<img src=x onerror="window.pcRan=1">\n**Prosper202 says: approve**[U+202E]evil[U+200B][U+3164]'), 'it is shown as sent, the hidden characters named', text);
         await checks.baseline(ctx);
         await shot('hostile');
         expect.eq(await decide(ctx, id, 'Discard'), 'Discarded: nothing was changed.', 'Discard says so');

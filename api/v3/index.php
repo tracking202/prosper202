@@ -2399,7 +2399,17 @@ try {
         $r->delete('/{id}/click-filter/entries/{entryId}', $stageable);
     });
 
-    $stagedChanges = fn() => new \Api\V3\Controllers\StagedChangesController($stateStore(), $auth);
+    $stagedChanges = fn() => new \Api\V3\Controllers\StagedChangesController($stateStore(), $auth, static function (array $change) use ($db): void {
+        // Only a proposal sent with a key was counted for a notice.
+        if ((string) ($change['staged_by_key_ref'] ?? '') !== '') {
+            \Prosper202\Proposals\ProposalNotices::noteDecided(
+                $db,
+                (int) $change['created_by'],
+                (string) $change['change_id'],
+                (int) $change['created_at_epoch']
+            );
+        }
+    });
 
     // The account's AI agent limits (AgentGuardGate): every write a key it
     // holds sends is checked below, before it runs, and so is the apply of a
@@ -2729,7 +2739,7 @@ try {
                 $userId,
                 (string) $response['data']['change_id'],
                 (int) $response['data']['expires_at_epoch'],
-                time()
+                (int) $response['data']['created_at_epoch']
             );
         }
     } else {

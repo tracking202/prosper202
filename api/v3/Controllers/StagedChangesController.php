@@ -124,9 +124,11 @@ final class StagedChangesController
             => 'the API key to delete is itself the last path segment',
     ];
 
+    /** @param ?\Closure(array<string, mixed>): void $onDecided told of each stored change applied or discarded */
     public function __construct(
         private readonly ServerStateStore $store,
         private readonly Auth $auth,
+        private readonly ?\Closure $onDecided = null,
     ) {
     }
 
@@ -490,6 +492,7 @@ final class StagedChangesController
             $current['last_error'] = null;
             return $current;
         });
+        ($this->onDecided ?? static fn (array $change): null => null)($change);
 
         $result = null;
         if (is_array($response)) {
@@ -612,6 +615,8 @@ final class StagedChangesController
                 (string)($change['status'] ?? 'unknown')
             ));
         }
+
+        ($this->onDecided ?? static fn (array $change): null => null)($change);
 
         return ['data' => $this->present($updated)];
     }
