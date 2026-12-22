@@ -147,7 +147,11 @@ final class EdgeLedger
                 . ' (click_id, reason, message, click_time, first_at, last_at) VALUES (?, ?, ?, ?, ?, ?)'
                 . ' ON DUPLICATE KEY UPDATE message = VALUES(message), last_at = VALUES(last_at), times = times + 1',
             'issiii',
-            [$clickId, $why->reason, substr($why->getMessage(), 0, 255), $clickTime ?? 0, $now, $now]
+            [
+                $clickId, $why->reason, substr($why->getMessage(), 0, 255),
+                // A time the column cannot hold (milliseconds, say) is in the message.
+                $clickTime === null || $clickTime > 0xFFFFFFFF ? 0 : $clickTime, $now, $now,
+            ]
         );
     }
 
