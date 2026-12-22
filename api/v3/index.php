@@ -28,6 +28,7 @@ use Api\V3\Exception\ValidationException;
 use Api\V3\Exception\WriteCommittedException;
 use Api\V3\Support\AgentGuardGate;
 use Api\V3\Support\PathId;
+use Api\V3\Support\RequestLog;
 use Api\V3\Support\ScopeRefusal;
 use Api\V3\Support\ServerStateStore;
 
@@ -36,12 +37,15 @@ header('X-Content-Type-Options: nosniff');
 header('X-Frame-Options: DENY');
 header('Cache-Control: no-store');
 
+// Before anything can answer: every answer carries the request's id.
+$requestLog = RequestLog::begin($_SERVER);
+
 // ─── Bootstrap ───────────────────────────────────────────────────────
 try {
     Bootstrap::init();
     $db = Bootstrap::db();
 } catch (\Throwable $e) {
-    error_log(p202UncaughtLogLine('API v3 could not start, answered 503', $e));
+    error_log(p202UncaughtLogLine($requestLog->failed('API v3 could not start, answered 503'), $e));
     Bootstrap::errorResponse('Service unavailable', 503);
     exit;
 }
@@ -51,7 +55,8 @@ $allowedOrigin = defined('API_CORS_ORIGIN') ? API_CORS_ORIGIN : '';
 if ($allowedOrigin !== '') {
     header('Access-Control-Allow-Origin: ' . $allowedOrigin);
     header('Access-Control-Allow-Methods: GET, POST, PUT, PATCH, DELETE, OPTIONS');
-    header('Access-Control-Allow-Headers: Authorization, Content-Type, X-P202-API-Version, Idempotency-Key, If-Match, If-None-Match, X-P202-App-Token');
+    header('Access-Control-Allow-Headers: Authorization, Content-Type, X-P202-API-Version, Idempotency-Key, If-Match, If-None-Match, X-P202-App-Token, ' . RequestLog::HEADER);
+    header('Access-Control-Expose-Headers: ' . RequestLog::HEADER);
 }
 
 // Upper-cased once, here: Apache hands PHP a method as the client spelled it,
@@ -75,6 +80,7 @@ if ($path === '') {
     $path = '/';
 }
 $path = \Api\V3\Support\CategoryAliases::path($path);
+$requestLog->asked($path);
 
 $queryParams = $_GET;
 $headers     = getallheaders() ?: [];
@@ -115,7 +121,7 @@ if ($path === '/apps/installs' || preg_match('#^/apps/installs/([^/]+)/events$#D
     } catch (\Throwable $androidError) {
         // Nothing was committed (every write is one transaction that rolled
         // back), so a 5xx is the truthful answer and the SDK's retry is safe.
-        error_log('p202 android intake: ' . $androidError->getMessage());
+        error_log($requestLog->failed('p202 android intake') . ': ' . $androidError->getMessage());
         $pending = Bootstrap::pendingUpgrade($db);
         if ($pending !== null) {
             header('Retry-After: 300');
@@ -2477,6 +2483,7 @@ try {
         Bootstrap::errorResponse('Not found', 404);
         exit;
     }
+    $requestLog->matched($match);
     // A PATCH reaches every PUT route (Router::match), and a rule set is
     // replaced whole: a PATCH naming one rule would remove the others.
     if ($method === 'PATCH' && preg_match('#^/rotators/[^/]+/rules$#', $path) === 1) {
@@ -2787,7 +2794,7 @@ try {
         [$message, $extra] = ScopeRefusal::answer($e, $keySource);
     }
     if ($code >= 500) {
-        error_log(p202UncaughtLogLine('API v3 answered ' . $code, $e));
+        error_log(p202UncaughtLogLine($requestLog->failed('API v3 answered ' . $code), $e));
         $pending = Bootstrap::pendingUpgrade($db);
         if ($pending !== null) {
             [$message, $code, $extra] = [$pending, 503, ['code' => ErrorCode::UPGRADE_PENDING]];
@@ -2807,7 +2814,7 @@ try {
         ['code' => $e->errorCode()] + ($e->getDetails() ? ['details' => $e->getDetails()] : [])
     );
 } catch (WriteCommittedException $e) {
-    error_log(p202UncaughtLogLine('API v3 write committed, then failed', $e));
+    error_log(p202UncaughtLogLine($requestLog->failed('API v3 write committed, then failed'), $e));
     Bootstrap::errorResponse($e->getMessage(), $e->getHttpStatus(), ['code' => $e->errorCode()]);
 } catch (TooManyRequestsException $e) {
     header('Retry-After: ' . $e->retryAfter);
@@ -2818,7 +2825,7 @@ try {
     );
 } catch (UpstreamUnavailableException $e) {
     // Another service's failure, in its own words: nothing here is broken, so the upgrade is not named for it.
-    error_log(p202UncaughtLogLine('API v3 answered ' . $e->getHttpStatus() . ' for an ad platform', $e));
+    error_log(p202UncaughtLogLine($requestLog->failed('API v3 answered ' . $e->getHttpStatus() . ' for an ad platform'), $e));
     $extra = ['code' => $e->errorCode(), 'details' => $e->getDetails()];
     if ($e->retryAfter !== null) {
         header('Retry-After: ' . $e->retryAfter);
@@ -2833,7 +2840,7 @@ try {
     $errorCode = $e->errorCode();
     if ($code >= 500) {
         // The answer names no cause but a pending upgrade; the log keeps it.
-        error_log(p202UncaughtLogLine('API v3 answered ' . $code, $e));
+        error_log(p202UncaughtLogLine($requestLog->failed('API v3 answered ' . $code), $e));
         $pending = Bootstrap::pendingUpgrade($db);
         [$message, $code, $errorCode] = $pending !== null
             ? [$pending, 503, ErrorCode::UPGRADE_PENDING]
@@ -2841,7 +2848,7 @@ try {
     }
     Bootstrap::errorResponse($message, $code, ['code' => $errorCode]);
 } catch (\Throwable $e) {
-    error_log(p202UncaughtLogLine('API v3 answered 500', $e));
+    error_log(p202UncaughtLogLine($requestLog->failed('API v3 answered 500'), $e));
     $pending = Bootstrap::pendingUpgrade($db);
     Bootstrap::errorResponse(
         $pending ?? 'Internal server error',

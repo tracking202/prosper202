@@ -583,6 +583,30 @@ A `403` for the key's scope adds `code`, `required_scope`, `key_scope`,
 | 502 | Bad Gateway: an ad platform this install had to ask (OpenAI's Advertiser API) answered something its API does not document. `details.upstream` names it and `details.reason` is `unreadable_answer`; nothing the request sent was judged ([ad connections](28-ad-connections.md#when-openai-cannot-be-asked)) |
 | 503 | Service Unavailable: the database cannot be reached, or the install's files are newer than its database. In the second case the message says so, naming both versions (`the database needs an upgrade: its schema is version 1.9.78 and this code is version 1.9.79. …`), and an admin runs the upgrade at `202-config/upgrade.php`. Between deploying the files and running the upgrade, a request that touches what the upgrade adds fails this way; the rest answer as usual, and `GET /system/health` still answers healthy. The app intakes (`POST /apps/installs`, its events, the Apple postback endpoints) answer the same 503, which their SDK and devices retry like any 5xx. A write made before the failure keeps its 500 saying the record exists, because a retry would make a second one. The legacy v1/v2 report API answers the same 503 in its `msg`. An ad platform that could not be reached is a 503 too, with `Retry-After` and `details.upstream` naming it (`details.reason` `unreachable`); its rate limit is a 429 with `details.reason` `rate_limited` ([ad connections](28-ad-connections.md#when-openai-cannot-be-asked)). |
 
+## Request Ids
+
+Every answer carries an `X-P202-Request-Id` header. Send the header to choose
+the id: 8 to 64 characters of letters, digits, `.`, `_` and `-`, starting with
+a letter or digit. Anything else is replaced by one the server makes.
+
+A request that sent the header leaves one line in the server's PHP error log
+when it ends, however it was answered:
+
+```text
+p202 api request id=8a5a0ea6b6141fb5d3e4595cc150dc7a method=GET route=/campaigns/12 status=200 user=1 key=apikey:6cab11ec2fe52b7b ms=35
+```
+
+`route` leaves out the query string and every value that is not a number;
+before a route matched it is the first path segment (`/campaigns/...`), or
+`-`. `key` is a digest of the API key, the one a conversion's source names, and
+`-` when no key was accepted. A 5xx answer's log entry names its request's id
+whether or not one was sent.
+
+The `p202` CLI sends one id per command, `p202 mcp` and the hosted MCP server
+one per tool call, so one search of the log finds everything a call asked for
+([Errors](../cli/10-go-cli.md#errors)). The id is a label the caller chose: it
+need not be unique, and nothing is decided by it.
+
 ## Rate Limits
 
 - Sync operations: **30 requests per minute** (per user)

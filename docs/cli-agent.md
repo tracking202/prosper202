@@ -213,9 +213,10 @@ On failure nothing is written to stdout. With `--json` or `--ndjson`, and whenev
 | `command` | always | The command that ran, e.g. `p202 rotator create` |
 | `http_status` | API errors | The server's status code |
 | `field_errors` | 422 responses | `{field: message}` from the server; fix these fields and retry |
+| `request_id` | when a request was sent | One id for everything the command asked the install; quote it to whoever runs the install, whose PHP error log has a line per request under it |
 | `retry_after_seconds` | 429 responses that say | Seconds to wait; then a single request is run again unchanged, and a run that stopped part-way (`import`, a shell batch, `exec`) runs only what the hint names |
 
-In table mode (including `--table`, `--csv` and `-q`) the same information is two text lines: `Error [category]: message` and, when available, `Hint: ...`.
+In table mode (including `--table`, `--csv` and `-q`) the same information is text lines: `Error [category]: message` and, when available, `Hint: ...` and `Request id: ...`.
 
 ## Error handling
 

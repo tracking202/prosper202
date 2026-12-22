@@ -196,11 +196,11 @@ func TestMCPStagedWriteTooBigSaysItWasProposed(t *testing.T) {
 }
 
 func TestMCPUnfinishedWriteIsNotCalledUnrun(t *testing.T) {
-	text := mcpResultText(mcpRunFailure("campaign_delete", false, errMCPTimedOut))
-	if !strings.Contains(text, "may have made the change anyway") || !strings.Contains(text, "before trying again") {
+	text := mcpResultText(mcpRunFailure("campaign_delete", false, "call-0001", errMCPTimedOut))
+	if !strings.Contains(text, "may have made the change anyway") || !strings.Contains(text, "before trying again") || !strings.Contains(text, `"request_id":"call-0001"`) {
 		t.Fatalf("a stopped write answered %s", text)
 	}
-	if text := mcpResultText(mcpRunFailure("campaign_list", true, errMCPCancelled)); !strings.Contains(text, "cancelled") {
+	if text := mcpResultText(mcpRunFailure("campaign_list", true, "call-0002", errMCPCancelled)); !strings.Contains(text, "cancelled") {
 		t.Fatalf("a cancelled read answered %s", text)
 	}
 }
