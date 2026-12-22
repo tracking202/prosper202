@@ -39,7 +39,7 @@ type searchTask struct {
 	Hint    string
 }
 
-var searchTasks = []searchTask{
+var searchTaskTable = []searchTask{
 	// Visitors and Spy
 	{Run: "p202 click list --follow", Pages: []string{"Spy"},
 		Phrases: []string{"realtime traffic", "realtime clicks", "live traffic", "live clicks", "watch clicks", "watch traffic",

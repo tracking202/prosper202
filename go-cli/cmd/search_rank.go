@@ -77,6 +77,19 @@ import (
 // confident first result 3 were wrong, each with a lead under 1.04 or a word
 // no command has, and any lead from 1.15 to 1.4 prints the same 17, all
 // right. On the sealed 30 it printed 12, 9 right; 18 and 6 before.
+//
+// Then four changes, each kept for what it did on 220 requests with a
+// command (153 first before, 167 after): phrases for the 233 commands that
+// had none (commandPhrases), the nearest phrase and the opening action
+// (queryFit), and totals and people's words for groupings in
+// search_intent.go. Tried and dropped: other weights and fusion settings,
+// word pairs, a third ranked list, a standard stopword list, and more
+// phrases for commands that had some (158, and confident on 14 requests no
+// command does instead of 9). On two sets written and hashed by agents that
+// had not seen the code, each scored once: first for 39 of 71 (31 before)
+// and in the first three for 59 (45); then, with good_match's bar raised,
+// 30 of 48 (22) and 39 (30), confident on 2 of 32 requests no command does
+// (5). TestSearchHeldOutTasks: 14 and 18 (10 and 15 before).
 
 type searchFieldID int
 
@@ -119,8 +132,12 @@ const (
 	// wholeWeight scales the bonus the BM25F ranker gives a task whose page
 	// or phrase the query names in full: the sum of its words' rarity.
 	wholeWeight = 0.5
-	fusionK     = 60.0
-	fusedDepth  = 10
+	// phraseWeight and actionWeight are what queryFit adds to a command's
+	// score for its phrase nearest the query and for doing what it opens with.
+	phraseWeight = 2.0
+	actionWeight = 0.3
+	fusionK      = 60.0
+	fusedDepth   = 10
 )
 
 type searchDocKind int
@@ -181,6 +198,8 @@ type rankCorpus struct {
 	// bm25f marks the one-document-per-command corpus (avg over every
 	// document; idf over every field).
 	bm25f bool
+	// df counts the documents holding a word in any field.
+	df map[string]int
 }
 
 func (d *rankDoc) add(f searchFieldID, toks []string, label func(tok string) matchLabel) {
@@ -397,13 +416,65 @@ func notInCLIKey(t *taskInfo) string {
 	return "(not in cli) " + strings.Join(append(append([]string{}, t.UIPages...), t.Phrases...), " / ")
 }
 
-func (c *rankCorpus) finish() {
+// foldPhrases puts a phrase's inflected word into the form the commands' own
+// text has ("when was spend last imported" → import), as foldTerms does a
+// query's: indexed as written, it would be a word of its own that the query's
+// "import" missed. Not to a look-up verb: "conversions not showing" is a
+// state, and "show conversions" a request to see them.
+func (c *rankCorpus) foldPhrases() {
 	c.vocab = map[string]bool{}
+	for _, d := range c.docs {
+		for f := searchFieldID(0); f < numSearchFields; f++ {
+			for t := range d.fields[f] {
+				if f != sfPhrase {
+					c.vocab[t] = true
+				}
+			}
+		}
+	}
+	fold := func(t string) string {
+		if !c.has(t) {
+			if l := c.lemmaOf(t); l != "" && !lookVerbs[l] {
+				return l
+			}
+		}
+		return t
+	}
+	for i := range c.docs {
+		d := &c.docs[i]
+		if len(d.order[sfPhrase]) == 0 {
+			continue
+		}
+		counts, labels, order := map[string]int{}, map[string]matchLabel{}, []string{}
+		for _, t := range d.order[sfPhrase] {
+			l := fold(t)
+			if counts[l] == 0 {
+				order = append(order, l)
+				labels[l] = d.labels[sfPhrase][t]
+			}
+			counts[l] += d.fields[sfPhrase][t]
+		}
+		d.fields[sfPhrase], d.labels[sfPhrase], d.order[sfPhrase] = counts, labels, order
+		for g := range d.groups {
+			toks := make([]string, len(d.groups[g].tokens))
+			for k, t := range d.groups[g].tokens {
+				toks[k] = fold(t)
+			}
+			d.groups[g].tokens = toks
+		}
+	}
+}
+
+func (c *rankCorpus) finish() {
+	c.foldPhrases()
+	c.vocab = map[string]bool{}
+	c.df = map[string]int{}
 	var total, count [numSearchFields]int
 	for f := range c.fieldDF {
 		c.fieldDF[f] = map[string]int{}
 	}
 	for _, d := range c.docs {
+		inDoc := map[string]bool{}
 		for f := searchFieldID(0); f < numSearchFields; f++ {
 			if !d.has[f] {
 				continue
@@ -412,6 +483,10 @@ func (c *rankCorpus) finish() {
 			count[f]++
 			for t := range d.fields[f] {
 				c.fieldDF[f][t]++
+				if !inDoc[t] {
+					inDoc[t] = true
+					c.df[t]++
+				}
 			}
 		}
 	}
@@ -610,7 +685,111 @@ func (c *rankCorpus) idf(forms map[string]float64) (float64, int) {
 			n++
 		}
 	}
-	return math.Log(1 + (float64(len(c.docs)-n)+0.5)/(float64(n)+0.5)), n
+	return c.rarity(n), n
+}
+
+func (c *rankCorpus) rarity(n int) float64 {
+	return math.Log(1 + (float64(len(c.docs)-n)+0.5)/(float64(n)+0.5))
+}
+
+// phraseLikeness is how much of the query and one of d's pages or phrases,
+// the nearest, is the same: the rarity of the words they share over the
+// rarity of all the words of both. 1 is the phrase word for word.
+func (c *rankCorpus) phraseLikeness(d *rankDoc, terms []string) float64 {
+	best := 0.0
+	for _, g := range d.groups {
+		shared, all := 0.0, 0.0
+		hit := map[string]bool{}
+		for _, q := range terms {
+			w := 0.0
+			for _, t := range g.tokens {
+				if t == q {
+					w = 1
+					hit[t] = true
+				} else if containsString(searchSynonyms[q], t) {
+					w = math.Max(w, synonymWeight)
+					hit[t] = true
+				}
+			}
+			r := c.rarity(c.df[q])
+			shared += w * r
+			all += r
+		}
+		for _, t := range g.tokens {
+			if !hit[t] {
+				all += c.rarity(c.df[t])
+			}
+		}
+		if all > 0 {
+			best = math.Max(best, shared/all)
+		}
+	}
+	return best
+}
+
+// lookVerbs open a request to find something out as readily as one for the
+// command of that name ("check if the install is healthy", "show me which
+// keywords lose money"), so they do not say which action is wanted.
+var lookVerbs = map[string]bool{"list": true, "get": true, "show": true, "check": true, "test": true, "run": true, "breakdown": true}
+
+// commandAction is the first word of a command's own name (offline-export's
+// is offline), "" for a page with no command.
+func commandAction(c *commandInfo) string {
+	if c == nil {
+		return ""
+	}
+	words := strings.Fields(c.Path)
+	if toks := searchTokens(words[len(words)-1]); len(toks) > 0 {
+		return toks[0]
+	}
+	return ""
+}
+
+// commandActions are the actions of the command tree: a word at least three
+// commands' names begin with, less the look-up verbs. A noun ("campaigns",
+// "report") begins fewer.
+func (c *rankCorpus) commandActions() map[string]bool {
+	n := map[string]int{}
+	for i := range c.docs {
+		if a := commandAction(c.docs[i].cmd); a != "" {
+			n[a]++
+		}
+	}
+	out := map[string]bool{}
+	for a, k := range n {
+		if k >= 3 && !lookVerbs[a] {
+			out[a] = true
+		}
+	}
+	return out
+}
+
+// queryFit is what each document's score is multiplied by, in both rankers:
+// more when one of its phrases reads like the query (a graded form of the
+// whole-phrase bonus, which a single extra word loses), and when the query
+// opens with the action the command's name does ("import ..." and
+// conversion import, over conversion offline-export).
+func (c *rankCorpus) queryFit(terms []string) map[string]float64 {
+	actions := c.commandActions()
+	wanted := map[string]bool{}
+	if len(terms) > 0 {
+		for _, w := range append([]string{terms[0]}, searchSynonyms[terms[0]]...) {
+			if actions[w] {
+				wanted[w] = true
+			}
+		}
+	}
+	out := map[string]float64{}
+	for i := range c.docs {
+		d := &c.docs[i]
+		like := c.phraseLikeness(d, terms)
+		fit := 1 + phraseWeight*like*like
+		if wanted[commandAction(d.cmd)] {
+			fit *= 1 + actionWeight
+		}
+		out[d.key] = fit
+	}
+	return out
 }
 
 // bm25fSearch scores each document per query word: the word's best form in
@@ -795,8 +974,9 @@ func termSetOf(terms []string) map[string]bool {
 }
 
 // rankSummed merges each command's document with its best task document,
-// adds a grouping cue's share, and multiplies by the query words matched.
-func rankSummed(c *rankCorpus, terms []string, grouping bool) []rankedCommand {
+// adds a grouping cue's share, and multiplies by the query words matched and
+// queryFit.
+func rankSummed(c *rankCorpus, terms []string, grouping bool, fit map[string]float64) []rankedCommand {
 	hits := c.summedSearch(terms, true)
 	var group map[int]*rankHit
 	if grouping {
@@ -858,7 +1038,7 @@ func rankSummed(c *rankCorpus, terms []string, grouping bool) []rankedCommand {
 				matched[t] = true
 			}
 		}
-		r := rankedCommand{key: key, score: raw * float64(len(matched)), terms: matched, cmd: e.first.cmd, notInCLI: e.first.notInCLI}
+		r := rankedCommand{key: key, score: raw * float64(len(matched)) * fit[key], terms: matched, cmd: e.first.cmd, notInCLI: e.first.notInCLI}
 		if e.doc != nil {
 			r.try = tryLine(key, e.run, e.doc.values, e.doc.slots, terms, termSet)
 		} else {
@@ -871,8 +1051,8 @@ func rankSummed(c *rankCorpus, terms []string, grouping bool) []rankedCommand {
 }
 
 // rankBM25F adds a grouping cue's share and a whole-label bonus, and
-// multiplies by the query words matched.
-func rankBM25F(c *rankCorpus, terms []string, grouping bool) []rankedCommand {
+// multiplies by the query words matched and queryFit.
+func rankBM25F(c *rankCorpus, terms []string, grouping bool, fit map[string]float64) []rankedCommand {
 	hits := c.bm25fSearch(terms)
 	var group map[int]*rankHit
 	if grouping {
@@ -907,7 +1087,7 @@ func rankBM25F(c *rankCorpus, terms []string, grouping bool) []rankedCommand {
 			}
 		}
 		raw += wholeWeight * whole * (bm25K + 1)
-		r := rankedCommand{key: d.key, score: raw * float64(len(h.terms)), terms: h.terms, cmd: d.cmd, notInCLI: d.notInCLI, doc: d}
+		r := rankedCommand{key: d.key, score: raw * float64(len(h.terms)) * fit[d.key], terms: h.terms, cmd: d.cmd, notInCLI: d.notInCLI, doc: d}
 		if d.kind == docCommand {
 			r.try = tryLine(d.key, run, d.values, d.slots, terms, termSet)
 		}

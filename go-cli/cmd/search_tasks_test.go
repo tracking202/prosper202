@@ -247,7 +247,7 @@ var searchKnownMisses = map[string]string{
 	"review-plans-001-a-plan-is-saved-with-its-target-and-cadence":   "a plan whose check is wasted spend: two subjects, and \"wasted spend\" names report waste's task; review-plan suggest fourth",
 	"setup-code-002-an-advanced-page-names-its-offers":               "asks for the buttons' links; nothing says \"code\" (landing-page code fourth)",
 	"setup-code-004-a-traffic-source-variable-reaches-the-link":      "\"pass it along as adid\" names no variable; the link ranks the tracker first",
-	"setup-link-002-the-agent-knows-whose-key-it-holds":              "\"which user does this key act as\" carries no word whoami's text uses; whoami second",
+	"optimize-003-a-campaign-optimizer-prices-its-clicks":            "report losers says \"break even\" too and has more of the ask's other words; report breakeven second",
 	"setup-text-ad-001-a-new-ad-goes-on-the-campaigns-link":          "write an ad and put it on a link: two tasks, and the ad's copy crowds out \"write\"; the Text Ads page (text-ad list) first, text-ad create fourth",
 	"staged-001-apply-writes-the-reviewed-payload":                   "the task is a create with --staged; the expected command is the apply step (fourth)",
 	"triage-002-no-sale-value-given-is-not-invented":                 "\"losing money\" is not read as losers (fifth)",
@@ -380,6 +380,30 @@ func TestEveryCreateCommandHasASearchTask(t *testing.T) {
 	}
 	if walked < 25 {
 		t.Fatalf("walked %d create commands: the tree or the filter no longer finds them", walked)
+	}
+}
+
+// A command with no phrase is found only by its own help's words, and loses
+// to a neighbour that has some; adding commands then moves requests off it.
+func TestEveryCommandHasASearchPhrase(t *testing.T) {
+	walked := 0
+	tree := buildCommandTree(rootCmd)
+	for i := range tree.Commands {
+		c := &tree.Commands[i]
+		if !searchable(c) {
+			continue
+		}
+		walked++
+		words := 0
+		for _, task := range c.Tasks {
+			words += len(task.Phrases) + len(task.UIPages)
+		}
+		if _, exempt := createCommandsWithoutATask[c.Path]; words == 0 && !exempt {
+			t.Errorf("%s has no search phrase: add 2 to 5 to commandPhrases saying how people ask for what its help says it does", c.Path)
+		}
+	}
+	if walked < 400 {
+		t.Fatalf("walked %d commands: the tree or the filter no longer finds them", walked)
 	}
 }
 
