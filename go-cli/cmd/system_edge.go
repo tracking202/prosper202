@@ -66,8 +66,8 @@ var systemEdgeRefusalsCmd = &cobra.Command{
 	Use:   "refusals",
 	Short: "Edge clicks refused, and why",
 	Long: "A refused click is not in any report. reason is invalid, id_out_of_range, conflict (the id is\n" +
-		"stored with other contents), tracker_unknown, not_the_accounts or value_refused. The install\n" +
-		"keeps the latest 10,000.",
+		"stored with other contents), tracker_unknown, click_unknown (a re-click whose click is not\n" +
+		"stored), not_the_accounts or value_refused. The install keeps the latest 10,000.",
 	Example: "  p202 system edge refusals --limit 20 --json",
 	Args:    cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {

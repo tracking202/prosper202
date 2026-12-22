@@ -61,7 +61,7 @@ tell the two apart. The click belongs to the account of the tracking link.
 | `url` | yes | The whole URL the visitor asked for |
 | `ip` | yes | The visitor's address. The install masks it when the account's privacy setting says so |
 | `campaign_id` | yes | The campaign the visitor was sent to, 0 for none |
-| `cpc`, `payout` | yes | Decimal amounts as strings, at most 5 decimals |
+| `cpc`, `payout` | yes | Decimal amounts as strings, at most 5 decimals; `cpc` is at most 99.99999 |
 | `destination` | yes | Where the visitor was sent |
 | `headers` | no | Only `user-agent`, `referer`, `accept-language`, `x-requested-with`, `sec-gpc`, `sec-fetch-dest`, `-mode`, `-site`, `-user`, and `sec-ch-ua`, `-mobile`, `-platform`, in lower case. Never send a cookie |
 | `protocol` | no | The HTTP version, such as `HTTP/2` |
@@ -100,12 +100,17 @@ the clicks it did not reach as `retry`.
 - `conflict`: the id is stored with other contents. What is stored is kept,
   and the refusal is written to the PHP error log.
 - `tracker_unknown`: no tracking link has that `t202id`.
-- `not_the_accounts`: the campaign, landing page, redirector or rule named is
-  not one of the tracking link's account.
+- `click_unknown`: a re-click whose click was refused in the same batch, or
+  has not come a day after the re-click was made. Until then it is `retry`.
+- `not_the_accounts`: the campaign, landing page, rule or destination named is
+  not one of the tracking link's account. A rule or destination removed since
+  the visit is no reason: the click is stored with its id.
 - `value_refused`: the database refuses a value. The PHP error log says which.
 
-A body that is not a batch is a 400 or 422, one too large a 413, and a key
-that does not work a 401; nothing of it is stored. 503 with
+A body that is not a batch is a 400 or 422, one too large a 413, one in an
+encoding other than gzip a 415, and a key that does not work a 401 (429 after
+many of them); nothing of it is stored. `?dry_run` and `?staged` are a 422:
+there is no preview. 503 with
 `code: upgrade_pending` means the database is waiting for its upgrade.
 
 ### How it is stored

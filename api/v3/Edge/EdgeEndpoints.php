@@ -10,6 +10,7 @@ use Api\V3\ErrorCode;
 use Api\V3\Exception\ValidationException;
 use Api\V3\HttpException;
 use Api\V3\RequestContext;
+use Api\V3\Support\AiConnect;
 use Api\V3\Support\PayloadKeys;
 use Prosper202\Database\Connection;
 use Prosper202\Edge\EdgeIngest;
@@ -64,9 +65,9 @@ final class EdgeEndpoints
             }
             Bootstrap::jsonResponse($body, $status);
         } catch (HttpException $e) {
-            Bootstrap::errorResponse($e->getMessage(), $e->getCode(), $e instanceof ValidationException
+            Bootstrap::errorResponse($e->getMessage(), $e->getCode(), ['code' => $e->errorCode()] + ($e instanceof ValidationException
                 ? ['field_errors' => $e->getFieldErrors()]
-                : []);
+                : []));
         } catch (\Throwable $e) {
             error_log(p202UncaughtLogLine('API v3 ' . $method . ' ' . $path, $e));
             $pending = Bootstrap::pendingUpgrade($db);
@@ -100,6 +101,12 @@ final class EdgeEndpoints
     /** @return array{int, array<string, mixed>} */
     private function clicks(int $now): array
     {
+        // A batch is stored or it is not: neither flag may pass unread (CLAUDE.md #14).
+        $withheld = AiConnect::withheldFlag($_GET);
+        if ($withheld !== null) {
+            throw (new HttpException($withheld . ' is not supported on /edge/clicks; it stores the clicks or does nothing', 422))
+                ->coded(ErrorCode::DRY_RUN_UNSUPPORTED);
+        }
         $sent = $this->body();
         PayloadKeys::refuseUnknown($sent, ['clicks'], 'a batch of edge clicks');
         $clicks = $sent['clicks'] ?? null;

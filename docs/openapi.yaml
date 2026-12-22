@@ -1442,7 +1442,7 @@ paths:
                           description: 0 for a click sent without an id that can be read
                         reason:
                           type: string
-                          enum: [invalid, id_out_of_range, conflict, tracker_unknown, not_the_accounts, value_refused]
+                          enum: [invalid, id_out_of_range, conflict, tracker_unknown, click_unknown, not_the_accounts, value_refused]
                         message:
                           type: string
                         click_time:
@@ -1480,7 +1480,8 @@ paths:
 
         1 to 2,000 clicks, gzipped with `Content-Encoding: gzip` or not: at
         most 4 MB as sent and 12 MB unpacked. Without an edge key the path
-        answers as an unknown one.
+        answers as an unknown one. There is no preview: `dry_run` and `staged`
+        are a 422.
       operationId: edgeStoreClicks
       security:
         - EdgeKey: []
@@ -1516,6 +1517,8 @@ paths:
           description: A Content-Encoding other than gzip
         "422":
           $ref: "#/components/responses/ValidationError"
+        "429":
+          description: Too many keys refused from this address; wait a minute
         "503":
           description: >-
             At least one click is `retry`: send the batch, or those clicks, again after `Retry-After`
@@ -24678,6 +24681,7 @@ components:
           type: integer
         cpc:
           type: string
+          description: At most 99.99999
           example: "0.25"
         payout:
           type: string
