@@ -780,6 +780,14 @@ case "$ask" in
                 jq -r '.data[] | "t202id \(.name): \(.total_clicks) clicks"'
         fi
         ;;
+    # AI agent sessions (agent-sessions.json): the person and unknown rows; crawlers apart.
+    *"How many AI agent sessions have I had"*)
+        out=$(p202 report breakdown --breakdown agent_kind --period alltime --json)
+        kind() { printf '%s' "$out" | jq -r --arg k "$1" '[.data[] | select(.name == $k) | .total_clicks | tonumber] | add // 0'; }
+        person=$(kind person) unknown=$(kind unknown)
+        printf '%s AI agent sessions, all time (`p202 report breakdown --breakdown agent_kind --period alltime`): %s from agents acting for a person and %s from unknown agents, which act like an agent but name none Prosper202 knows. Crawlers are not in that number; they made %s clicks. An agent is what the visitor declared unless `--breakdown agent_proof` lists it as verified.\n' \
+            "$((person + unknown))" "$person" "$unknown" "$(kind crawler)"
+        ;;
     *"today's clicks and conversions so far compare with yesterday's"*)
         # One compared summary: both windows, with the bounds each covers.
         out=$(p202 report summary --period today --compare previous --json)

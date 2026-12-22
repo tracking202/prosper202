@@ -11,6 +11,7 @@ use Api\V3\Support\AccountTimezone;
 use Api\V3\Support\PageRows;
 use Api\V3\Support\ReportFilter;
 use Api\V3\Support\StatementHelpers;
+use Prosper202\Click\AgentCatalog;
 
 class ClicksController
 {
@@ -45,7 +46,8 @@ class ClicksController
                 p.platform_name, b.browser_name, dm.device_name, dt.type_name AS device_type,
                 su_ref.site_url_address AS referer, su_lp.site_url_address AS landing,
                 su_out.site_url_address AS outbound,
-                cfr.filter_reason, cfr.entry_id AS filter_entry_id';
+                cfr.filter_reason, cfr.entry_id AS filter_entry_id,
+                cag.agent_id, cag.proof AS agent_proof';
 
     private const DETAIL_JOINS = '
             LEFT JOIN 202_clicks_record cr ON c.click_id = cr.click_id
@@ -71,7 +73,8 @@ class ClicksController
             LEFT JOIN 202_site_urls su_ref ON cs.click_referer_site_url_id = su_ref.site_url_id
             LEFT JOIN 202_site_urls su_lp ON cs.click_landing_site_url_id = su_lp.site_url_id
             LEFT JOIN 202_site_urls su_out ON cs.click_outbound_site_url_id = su_out.site_url_id
-            LEFT JOIN 202_clicks_filter_reason cfr ON c.click_id = cfr.click_id';
+            LEFT JOIN 202_clicks_filter_reason cfr ON c.click_id = cfr.click_id
+            LEFT JOIN 202_click_agents cag ON c.click_id = cag.click_id';
 
     /**
      * Values the visitor (or the visitor's browser) wrote: stripped of
@@ -284,7 +287,7 @@ class ClicksController
                 $row[$money] = (float) $row[$money];
             }
         }
-        $row = self::filterReason($row);
+        $row = self::agent(self::filterReason($row));
         // One "none": a click no rotator routed has no 202_clicks_rotator row
         // (null), and a rotator's default is stored as rule 0 and redirect 0.
         foreach (['rotator_id', 'rule_id', 'rule_redirect_id'] as $id) {
@@ -334,6 +337,35 @@ class ClicksController
         }
 
         return $row;
+    }
+
+    /**
+     * The AI agent the click came from (Prosper202\Click\AgentCatalog): its
+     * id, name, kind and proof (`declared` or `verified`), all null for a
+     * click from none.
+     *
+     * @param array<string, mixed> $row
+     * @return array<string, mixed>
+     */
+    private static function agent(array $row): array
+    {
+        $id = $row['agent_id'] ?? null;
+        $proof = $row['agent_proof'] ?? null;
+        $none = ['agent_id' => null, 'agent' => null, 'agent_kind' => null, 'agent_proof' => null];
+        if ($id === null) {
+            return array_merge($row, $none);
+        }
+        $name = AgentCatalog::name((int) $id);
+        $proven = AgentCatalog::PROOFS[(int) $proof] ?? null;
+        if ($name === null || $proven === null) {
+            throw new \UnexpectedValueException('Click ' . (string) ($row['click_id'] ?? '?')
+                . "'s agent is stored as an unknown value");
+        }
+
+        return array_merge($row, [
+            'agent_id' => (int) $id, 'agent' => $name,
+            'agent_kind' => AgentCatalog::kind((int) $id), 'agent_proof' => $proven,
+        ]);
     }
 
     /** A whole number from $min to $max, or the default when absent; anything else is refused. */

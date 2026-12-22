@@ -54,6 +54,7 @@ record links only to the caller's own records
 | Breakdown Analysis | `/reports/timeseries`, `/reports/breakdown` | `p202 report timeseries`, `report breakdown` | ✅ |
 | Day Parting / Week Parting | `/reports/daypart`, `/reports/weekpart` | `p202 report daypart`, `report weekpart` | ✅ |
 | Analyze › Bot Clicks | `/reports/bot-clicks` | `p202 report bot-clicks` (`--print request\|exclusions\|placement-exclusions` for the texts to copy) | ✅ |
+| Analyze › Bot Clicks, the AI agents table | `/reports/groups?by=agent_kind,agent,agent_proof`, `agent_id` and `agent_kind` on every `/reports/*` | `p202 report groups --by agent_kind,agent,agent_proof`, `--agent-id`, `--agent-kind` | ✅ |
 | Analyze › Hour by Day | `/reports/hour-by-day` | `p202 report hour-by-day` (`--paste google\|microsoft\|meta` for the schedules) | ✅ |
 | Group Overview (up to four groupings, nested, with subtotals) | `GET /reports/groups?by=…` | `p202 report groups --by …` | ✅ |
 | Channel Mix (what each traffic source's spend adds to total sales, and the budget move to make) | `GET /reports/channel-mix` | `p202 report channel-mix` (`--weekly`) | ✅ |

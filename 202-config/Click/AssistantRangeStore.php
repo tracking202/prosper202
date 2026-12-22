@@ -69,6 +69,36 @@ final class AssistantRangeStore
         ];
     }
 
+    /**
+     * Whether the operator's stored list holds $address, and when the list
+     * was fetched; null when there is none. read()'s list gives the same
+     * answer, but it checks every entry again: 4 ms for a list of a thousand,
+     * where a click may add 5 in all. The entries were checked when stored.
+     *
+     * @return array{holds: bool, fetched_at: int}|null
+     */
+    public function holds(string $operator, string $address): ?array
+    {
+        $stmt = $this->conn->prepareRead(
+            'SELECT prefixes, fetched_at FROM ' . TableRegistry::ASSISTANT_RANGES . ' WHERE operator = ? LIMIT 1'
+        );
+        $this->conn->bind($stmt, 's', [$operator]);
+        $row = $this->conn->fetchOne($stmt);
+        if ($row === null || $row['prefixes'] === null) {
+            return null;
+        }
+        $prefixes = json_decode((string) self::text($row['prefixes'], 'prefixes'), true, 2);
+        if (!is_array($prefixes)) {
+            throw new \UnexpectedValueException(TableRegistry::ASSISTANT_RANGES . ' row "' . $operator
+                . '": prefixes is not a list of prefixes: ' . json_last_error_msg());
+        }
+
+        return [
+            'holds' => array_intersect(AssistantRangeList::networksHolding($address), $prefixes) !== [],
+            'fetched_at' => self::number($row['fetched_at'], 'fetched_at'),
+        ];
+    }
+
     public function recordSuccess(string $operator, AssistantRangeList $list, int $at): void
     {
         $prefixes = json_encode($list->prefixes(), JSON_UNESCAPED_SLASHES);

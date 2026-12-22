@@ -255,7 +255,7 @@ if ($default == true) {
  * The click's device, bot and filter verdict, decided once per visit
  * (redirect_process() records them; a visitor rule asks before it does).
  *
- * @return array{device_id: array<string, mixed>, ip_id: int, mysql: array<string, string>}
+ * @return array{device_id: array<string, mixed>, user_agent: string, ip_id: int, mysql: array<string, string>}
  */
 function rtr_classify_click($db, $user_id): array
 {
@@ -287,7 +287,7 @@ if ($clickIsBot) {
 	$mysql['click_filter_entry_id'] = $clickFilter->filtered ? (string) ($clickFilter->entryId ?? 0) : '0';
 }
 
-return ['device_id' => $device_id, 'ip_id' => (int) $ip_id, 'mysql' => $mysql];
+return ['device_id' => $device_id, 'user_agent' => (string) $detectInstance->getUserAgent(), 'ip_id' => (int) $ip_id, 'mysql' => $mysql];
 }
 
 //Redirect process function
@@ -611,7 +611,8 @@ $rtrClick = \Prosper202\Click\ClickRecordBuilder::forRedirector(
     (int) $click_id,
     $rtrIdentity,
     $rtrCampaignRows,
-    \Prosper202\Click\RequestHeaderFlags::forRequest(\Prosper202\Click\RequestHeaderFlags::ENTRY_REDIRECTOR)
+    \Prosper202\Click\RequestHeaderFlags::forRequest(\Prosper202\Click\RequestHeaderFlags::ENTRY_REDIRECTOR),
+    \Prosper202\Click\ClickAgent::forRequest($db, $clickClass['user_agent'], $device_id)
 );
 try {
     // The site URL lookup caches the ids of the rows it inserts: held until

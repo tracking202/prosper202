@@ -66,6 +66,7 @@ final class TableRegistry
     public const string CLICK_CONSENT_REFUSALS = '202_click_consent_refusals';
     public const string CLICK_OPENAI_REFS = '202_click_openai_refs';
     public const string CLICK_REQUEST_FLAGS = '202_click_request_flags';
+    public const string CLICK_AGENTS = '202_click_agents';
     public const string CONSENT_RECORDS = '202_consent_records';
     public const string CONSENT_NOTICES = '202_consent_notices';
     public const string PURLINK_EXIT_ORDER = '202_purlink_exit_order';

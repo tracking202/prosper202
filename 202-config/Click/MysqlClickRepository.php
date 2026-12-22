@@ -121,6 +121,7 @@ final class MysqlClickRepository implements ClickRepositoryInterface
         $this->recordFilterReason($click);
         $this->recordPublisher($click);
         $this->recordRequestFlags($click);
+        $this->recordAgent($click);
         $this->recordLastSeen($click);
         $this->link($click);
     }
@@ -1309,7 +1310,7 @@ final class MysqlClickRepository implements ClickRepositoryInterface
                 ]
             );
         } catch (\Throwable $e) {
-            if (self::requestFlagsTableMissing($e)) {
+            if (self::tableMissing($e, TableRegistry::CLICK_REQUEST_FLAGS)) {
                 return;
             }
             error_log('Prosper202 request flags: click ' . $click->clickId . '\'s request headers were not recorded: '
@@ -1317,12 +1318,38 @@ final class MysqlClickRepository implements ClickRepositoryInterface
         }
     }
 
-    private static function requestFlagsTableMissing(\Throwable $e): bool
+    /**
+     * The AI agent the click came from (ClickAgent), written as the request
+     * headers are: after the click commits, a failure logged and never the
+     * click's. Until the 1.9.82 upgrade makes the table, nothing is written.
+     * A re-click keeps its first visit's.
+     */
+    private function recordAgent(ClickRecord $click): void
+    {
+        if ($click->agent === null) {
+            return;
+        }
+        try {
+            $this->write(
+                'INSERT INTO 202_click_agents (click_id, agent_id, proof) VALUES (?, ?, ?)',
+                'iii',
+                [$click->clickId, $click->agent->agentId, $click->agent->proof()]
+            );
+        } catch (\Throwable $e) {
+            if (self::tableMissing($e, TableRegistry::CLICK_AGENTS)) {
+                return;
+            }
+            error_log('Prosper202 agents: click ' . $click->clickId . '\'s agent was not recorded: '
+                . $e->getMessage());
+        }
+    }
+
+    private static function tableMissing(\Throwable $e, string $table): bool
     {
         for ($current = $e; $current !== null; $current = $current->getPrevious()) {
             if (
                 Connection::isMysqlError($current, 1146, '')
-                && str_contains($current->getMessage(), TableRegistry::CLICK_REQUEST_FLAGS)
+                && str_contains($current->getMessage(), $table)
             ) {
                 return true;
             }

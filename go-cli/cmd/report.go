@@ -21,7 +21,7 @@ var reportCmd = &cobra.Command{
 // seconds, so the answer was every row.
 const (
 	timeFromHelp = "Start: unix seconds, a date (2026-10-01, from its first second in the account's timezone) or a time with its offset (2026-10-01T09:30:00Z)"
-	timeToHelp   = "End, inclusive: unix seconds, a date (2026-10-01, through its last second in the account's timezone) or a time with its offset"
+	timeToHelp   = "End, inclusive: as --time-from (a date through its last second)"
 )
 
 // reportWindowFlags are the window every report takes.
@@ -33,11 +33,14 @@ var reportWindowFlags = []string{"period", "time_from", "time_to"}
 var reportFilterFlags = []string{
 	"aff_campaign_id", "aff_network_id", "ppc_account_id", "ppc_network_id", "landing_page_id", "country_id",
 	"text_ad_id", "region_id", "isp_id", "browser_id", "platform_id", "device_type",
-	"method_of_promotion", "show", "keyword", "ip", "referer", "publisher_id",
+	"method_of_promotion", "show", "keyword", "ip", "referer", "publisher_id", "agent_id", "agent_kind",
 }
 
 // reportShowValues are the Analyze pages' "show" menu (ReportFilter::SHOW).
 var reportShowValues = []string{"all", "real", "filtered", "filtered_bot", "leads"}
+
+// agentKinds are ReportFilter::AGENT_KINDS.
+var agentKinds = []string{"person", "crawler", "unknown"}
 
 // promotionMethods are ReportFilter::METHODS_OF_PROMOTION.
 var promotionMethods = []string{"directlink", "landingpage"}
@@ -85,6 +88,9 @@ func addReportFilterFlags(cmd *cobra.Command) {
 	cmd.Flags().String("ip", "", "Only clicks from this one IP address, IPv4 or IPv6")
 	cmd.Flags().String("referer", "", "Only clicks whose referring URL contains this text (case-insensitive)")
 	cmd.Flags().String("publisher_id", "", "Only clicks credited to this publisher (a `--breakdown publisher` row's id), or none for clicks on no publisher link")
+	cmd.Flags().String("agent_id", "", "Only clicks from this AI agent (a `--breakdown agent` row's id), or none")
+	cmd.Flags().String("agent_kind", "", "Only clicks from AI agents of this kind (person: acting for a person): {values}")
+	enumFlag(cmd, "agent_kind", newEnum(agentKinds, enumList()))
 }
 
 var reportSummaryCmd = &cobra.Command{

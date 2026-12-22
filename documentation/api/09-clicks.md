@@ -29,6 +29,8 @@ setting what a set of past clicks cost: `POST /clicks/cpc`, in the
 | `show` | string | `all` | The Visitors page's "show" menu: `all`, `real` (not filtered), `filtered`, `filtered_bot`, `leads` (converted) |
 | `keyword`, `referer` | string | — | The keyword, or the referring URL, contains this text (case-insensitive; `%` and `_` match themselves) |
 | `ip` | string | — | One address, IPv4 or IPv6, however it is written |
+| `agent_id` | integer or `none` | — | Clicks from this AI agent; `none` is the clicks from no agent |
+| `agent_kind` | string | — | Clicks from AI agents of this kind: `person`, `crawler` or `unknown`, several separated by commas ([below](#ai-agents)) |
 | `click_lead` | `0` or `1` | — | 0 = clicks only, 1 = conversions only |
 | `click_bot` | `0` or `1` | — | 0 = human traffic, 1 = bot traffic |
 | `filter_reason` | string | — | Only filtered clicks, by why ([below](#why-a-click-is-filtered)): `sign_in_address`, `crawler_range`, `repeat_visit`, `filter_list`, `fraud_score`, `bot`, or `not_recorded` for a filtered click with no reason (one filtered before 1.9.79) |
@@ -51,6 +53,7 @@ The ids — `click_id`, `aff_campaign_id`, `ppc_account_id`, `landing_page_id`, 
 | `country_name`, `country_code`, `region_name`, `city_name`, `isp_name` | Location |
 | `platform_name`, `browser_name`, `device_name`, `device_type` | The visitor's software and device |
 | `filter_reason`, `filter_entry_id` | Why a filtered click is filtered, and the address list entry of a `filter_list` one ([below](#why-a-click-is-filtered)); `null` for a counted click |
+| `agent_id`, `agent`, `agent_kind`, `agent_proof` | The AI agent the click came from ([below](#ai-agents)); all four `null` for a click from none |
 | `gclid`, `gbraid`, `wbraid`, `ttclid`, `msclkid`, `fbclid`, `oppref` | The ad platforms' click ids the click arrived with, as stored: Google Ads' gclid, its iOS click ids (`gbraid` for app, `wbraid` for web), TikTok's `ttclid`, Microsoft Advertising's `msclkid`, Meta's `fbclid` and OpenAI's `oppref` (ChatGPT ads). `null` when it came with none |
 
 `GET /clicks/{id}` adds `user_id`, `click_reviewed`, the `c1`-`c4` values and their ids.
@@ -204,6 +207,68 @@ a preview fetcher that names itself first), and a real user agent carrying
 it to the `bots` list in
 `tests/fixtures/click-bot/user-agents.json`; `ClickBotDetectorTest` fails
 for a signature no agent there exercises.
+
+## AI agents
+
+From 1.9.82 on, a click made by an AI agent is marked with it, in
+`202_click_agents`. The mark decides nothing: `click_bot`, `click_filtered`
+and what a click costs are what they would be without it.
+
+| Field | |
+| ----- | - |
+| `agent_id`, `agent` | The agent's number and name; `Unknown agent` (1) for one Prosper202 does not know |
+| `agent_kind` | `person`: it fetches a page or drives a browser because a person asked it to. `crawler`: it fetches pages on its own. `unknown` |
+| `agent_proof` | `verified`: the click came from an address the agent's operator publishes for it. `declared`: only the request says so, and anyone's can |
+
+"Agent sessions observed" is the clicks of `person` and `unknown` agents,
+`agent_kind=person,unknown` on any report. Crawlers are counted apart. One
+click is one session, however often its page is opened again.
+
+The user agent is read for the name each operator documents (read on
+2026-12-22):
+
+| Kind | Agents | Address list |
+| ---- | ------ | ------------ |
+| `person` | ChatGPT-User, Claude-User, Perplexity-User, Google-Agent, MistralAI-User, Amzn-User | yes |
+| `person` | ChatGPT agent, Claude-Agent, Google-GeminiNotebook, Meta-ExternalFetcher | no: always `declared` |
+| `crawler` | GPTBot, OAI-SearchBot, OAI-AdsBot, ClaudeBot, Claude-SearchBot, PerplexityBot, Amazonbot, Amzn-SearchBot, MistralAI-Index | yes |
+| `crawler` | MistralAI-Training, Meta-ExternalAgent, Meta-WebIndexer | no: always `declared` |
+
+A click is marked `Unknown agent` when it
+
+- names two of these agents at once;
+- sends a `Signature-Agent` header that is not one OpenAI
+  (`https://chatgpt.com`, ChatGPT agent) or Google
+  (`https://agent.bot.goog`, Google-Agent) documents;
+- names a product the way operators name these agents (`Example-User/1.0`,
+  `Example-Agent`) that is not in the table; or
+- comes from a browser driven by software and says so (HeadlessChrome,
+  Playwright, Puppeteer).
+
+An agent that sends an ordinary browser's user agent and no
+`Signature-Agent` cannot be told from a person's browser and is not marked.
+CCBot, Bytespider and DuckAssistBot are not in the table: no page of their
+operators could be read for it. Their clicks are judged as bots as before.
+
+Addresses are checked against the copies the cron job keeps in
+`202_assistant_ranges`, as [above](#assistants-fetching-a-page-for-a-person):
+recording a click never waits on the network, and until a list has been
+fetched, or when it is over seven days old, the agent is `declared`. Claude-Agent's
+addresses are published in a format that may not be relied on for more than
+an hour, so they are not kept.
+
+HTTP Message Signatures are not checked. Web Bot Auth, which would let an
+agent sign its requests, was still a draft
+([draft-ietf-webbotauth-httpsig-protocol-01](https://datatracker.ietf.org/doc/draft-ietf-webbotauth-httpsig-protocol/),
+2026-10-29), checking one means fetching the signer's keys, and Google signs
+only some of its agent's requests. The header is read as a claim, like the
+user agent.
+
+No user agent, header or address is stored for the mark, only the agent's
+number and `agent_proof`. The row is deleted with its click. To add an agent,
+give it the next free number in `Prosper202\Click\AgentCatalog` (both the
+table and `NAME_SQL`), and its list, if it has one, a key in
+`AssistantSources::AGENT_LISTS`.
 
 ## Why a click is filtered
 
