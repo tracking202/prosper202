@@ -176,6 +176,32 @@ final class EdgeIngestIntegrationTest extends TestCase
         }
     }
 
+    /** MySQL 8 keeps the NULL it answered for a new, empty counter for a day. */
+    public function testTheTotalCountsClicksMadeAfterTheCounterWasReadEmpty(): void
+    {
+        $total = static fn (): mixed => (new AdministrationController(self::requireScratch(), 1))
+            ->info()['data']['clicks_recorded'];
+        self::q('RENAME TABLE 202_clicks_counter TO 202_clicks_counter_away');
+        try {
+            // Twice: only the drop clears the statistics kept under the name.
+            self::q('CREATE TABLE 202_clicks_counter LIKE 202_clicks_counter_away');
+            self::q('DROP TABLE 202_clicks_counter');
+            self::q('CREATE TABLE 202_clicks_counter LIKE 202_clicks_counter_away');
+            // Before anything opens the table: a read that opened it first is answered 1.
+            self::one("SELECT `AUTO_INCREMENT` FROM information_schema.TABLES
+                WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = '202_clicks_counter'");
+            $edge = (int) self::one('SELECT clicks_stored FROM 202_edge_state');
+            self::assertSame($edge, $total(), 'no click of its own yet');
+            self::q('INSERT INTO 202_clicks_counter (click_id) VALUES (NULL), (NULL), (NULL)');
+            self::assertSame($edge + 3, $total());
+            self::assertSame(['stored'], self::statuses([self::click()]));
+            self::assertSame($edge + 4, $total());
+        } finally {
+            self::q('DROP TABLE IF EXISTS 202_clicks_counter');
+            self::q('RENAME TABLE 202_clicks_counter_away TO 202_clicks_counter');
+        }
+    }
+
     public function testTheSameIdWithOtherContentsIsRefusedReportedAndLogged(): void
     {
         $click = self::click(['cpc' => '0.20']);
