@@ -113,7 +113,9 @@ that does not work a 401; nothing of it is stored. 503 with
 Clicks are written 500 to a transaction, one INSERT a table. A click the
 database refuses is found by halving its chunk, undone and answered alone;
 the others are stored. New clicks are stored before re-clicks, so a re-click
-may be in its click's batch. One batch is stored at a time; a second one
+may be in its click's batch. A re-click is answered `retry` until its click
+is stored; if the click was `refused` it never will be, so forget its
+re-clicks with it. One batch is stored at a time; a second one
 waits 5 seconds and is then answered `retry`.
 
 A click may arrive long after it was made. It is reported at its own time,

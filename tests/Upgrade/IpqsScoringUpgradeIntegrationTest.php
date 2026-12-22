@@ -76,6 +76,27 @@ final class IpqsScoringUpgradeIntegrationTest extends TestCase
         self::assertSame('1.9.82', $version->fetch_row()[0]);
     }
 
+    /** From 1.9.81 the tables are there: only the late clicks' column is new, and how far scoring got is kept. */
+    public function testTheNextRungAddsTheLateClicksColumn(): void
+    {
+        $installed = self::shapes();
+        self::q('ALTER TABLE 202_ipqs_progress DROP COLUMN late_from');
+        self::assertNotSame($installed, self::shapes());
+        self::row('202_ipqs_progress', ['user_id' => 97083, 'cursor_time' => 5000, 'cursor_click_id' => 7, 'last_run_at' => 6000]);
+        self::q('DELETE FROM 202_version');
+        self::row('202_version', ['version' => '1.9.81']);
+        try {
+            [$out, $err] = self::upgrade();
+            self::assertSame('RETURNED true', $out, $err);
+            self::assertSame($installed, self::shapes(), 'each table is the installed one');
+            $row = self::$db->query('SELECT cursor_time, cursor_click_id, late_from FROM 202_ipqs_progress WHERE user_id = 97083');
+            self::assertInstanceOf(\mysqli_result::class, $row);
+            self::assertSame(['5000', '7', null], $row->fetch_row());
+        } finally {
+            self::q('DELETE FROM 202_ipqs_progress WHERE user_id = 97083');
+        }
+    }
+
     /** @return array<string, string> */
     private static function shapes(): array
     {
