@@ -6,8 +6,12 @@ namespace Tests\Setup;
 
 use PHPUnit\Framework\TestCase;
 use Prosper202\Attribution\AttributionWorker;
+use Prosper202\Conversion\PostbackAuth\PostbackAuthMode;
+use Prosper202\Conversion\PostbackAuth\PostbackAuthStore;
 use Prosper202\Database\Connection;
 use Prosper202\Setup\TestAccount;
+use Prosper202\Setup\TrackingCheck\CheckTurn;
+use Prosper202\Setup\TrackingCheck\HealthPanel;
 use Prosper202\Setup\TrackingCheck\InstallRequests;
 use Prosper202\Setup\TrackingCheck\TestFixtures;
 use Prosper202\Setup\TrackingCheck\TrackingCheck;
@@ -143,6 +147,7 @@ final class TrackingCheckStepsIntegrationTest extends TestCase
             'a login in front' => [['status' => 401], 'HTTP 401 instead of a redirect to the offer. A password, firewall'],
             'a page instead of a redirect' => [['status' => 200], 'HTTP 200 instead of a redirect'],
             'another site' => [['status' => 301, 'location' => 'https://parked.example/?subid=5'], 'redirected to parked.example instead of the test offer'],
+            'a host that is no text' => [['status' => 301, 'location' => "https://caf\xe9.example/"], 'redirected to another address instead'],
             'an offer without its SubID' => [['status' => 302, 'location' => TestFixtures::OFFER], 'received no SubID'],
             'a SubID that is no click id' => [['status' => 302, 'location' => TestFixtures::OFFER . '12abc'], 'received no SubID'],
         ];
@@ -171,6 +176,123 @@ final class TrackingCheckStepsIntegrationTest extends TestCase
             return ['status' => 403];
         });
         $this->assertStoppedAt('postback', 'HTTP 403. The postback token is wrong.', $result);
+    }
+
+    /** @return array<string, array{0: PostbackAuthMode, 1: string, 2: string}> */
+    public static function credentials(): array
+    {
+        return ['the token' => [PostbackAuthMode::TOKEN, 'token_sealed', 'postback token'], 'the signing secret' => [PostbackAuthMode::SIGNED, 'secret_sealed', 'postback signing secret']];
+    }
+
+    /** @dataProvider credentials */
+    public function testACredentialThatCannotBeReadFailsTheCheckAndIsLeftAsItIs(PostbackAuthMode $mode, string $column, string $name): void
+    {
+        (new PostbackAuthStore(new Connection(self::$db)))->setMode(self::USER, $mode, time());
+        self::exec("UPDATE 202_postback_auth SET $column = CONCAT('v1.', TO_BASE64(REPEAT('x', 60))) WHERE user_id = " . self::USER);
+        $stored = self::storedCredentials();
+        $this->assertStoppedAt('postback', 'Your ' . $name . ' is saved but cannot be read', self::check(self::recordedClick(...)));
+        self::assertSame($stored, self::storedCredentials(), 'a check replaced a credential the networks hold');
+    }
+
+    /** The one the mode does not ask for is no part of the check, and an account in mode off presents none. */
+    public function testACredentialTheModeDoesNotAskForIsLeftAlone(): void
+    {
+        foreach ([[PostbackAuthMode::TOKEN, 'secret_sealed'], [PostbackAuthMode::OFF, 'token_sealed']] as [$mode, $column]) {
+            self::cleanUp();
+            (new PostbackAuthStore(new Connection(self::$db)))->setMode(self::USER, $mode, time());
+            self::exec("UPDATE 202_postback_auth SET $column = 'v1.unreadable' WHERE user_id = " . self::USER);
+            $stored = self::storedCredentials();
+            self::assertSame('passed', self::conversionCheck('1.00', true)['status'], $mode->value);
+            self::assertSame($stored, self::storedCredentials(), $mode->value);
+        }
+    }
+
+    public function testAnAccountThatNeverHadATokenGetsOneAndKeepsIt(): void
+    {
+        self::assertSame('passed', self::conversionCheck('1.00', true)['status']);
+        $stored = self::storedCredentials();
+        self::assertNotNull($stored['token_sealed']);
+        self::exec('DELETE FROM 202_clicks WHERE user_id = ' . self::TEST_ACCOUNT);
+        self::exec('DELETE FROM 202_conversion_logs WHERE user_id = ' . self::TEST_ACCOUNT);
+        self::assertSame('passed', self::conversionCheck('1.00', true)['status']);
+        self::assertSame($stored, self::storedCredentials());
+    }
+
+    /** @return array<string, ?string> */
+    private static function storedCredentials(): array
+    {
+        return (array) self::$db->query('SELECT auth_mode, token_sealed, previous_token_sealed, secret_sealed, previous_secret_sealed FROM 202_postback_auth WHERE user_id = ' . self::USER)->fetch_assoc();
+    }
+
+    public function testACheckOfLongAgoOrOfAnotherDomainSaysNothingAboutNow(): void
+    {
+        self::conversionCheck('1.00', true);
+        $conn = new Connection(self::$db);
+        $read = static fn (string $domain, int $now): array => array_column(TrackingHealth::read($conn, self::USER, $domain, 'https://t.example/', $now)['checks'], null, 'id')['test'];
+        self::assertSame('ok', $read('', time())['status']);
+        self::assertSame('ok', $read('', time() + (TrackingHealth::RECENT_DAYS - 1) * 86400)['status']);
+        $old = $read('', time() + (TrackingHealth::RECENT_DAYS + 1) * 86400);
+        self::assertSame(['waiting', 'The latest tracking check is more than 30 days old. Run another.'], [$old['status'], $old['message']]);
+        $moved = $read('https://new.example', time());
+        self::assertSame(['waiting', 'Your tracking domain changed after the latest tracking check. Run another.'], [$moved['status'], $moved['message']]);
+        self::assertNotSame('working', TrackingHealth::read($conn, self::USER, 'https://new.example', 'https://t.example/', time())['status']);
+    }
+
+    public function testOneCheckRunsAtATimeOnAnInstall(): void
+    {
+        $other = self::secondConnection();
+        try {
+            $conn = new Connection(self::$db);
+            $second = 'not asked';
+            $first = CheckTurn::take($conn, static function () use ($other, &$second): array {
+                $second = CheckTurn::take(new Connection($other), static fn (): array => self::fail('two checks ran at once'));
+
+                return ['first' => true];
+            });
+            self::assertSame([['first' => true], null], [$first, $second]);
+            try {
+                CheckTurn::take($conn, static fn (): array => throw new \DomainException('stopped half way'));
+                self::fail('what stopped the check was lost');
+            } catch (\DomainException) {
+                self::assertSame(['next' => true], CheckTurn::take(new Connection($other), static fn (): array => ['next' => true]), 'a check that stops frees the turn');
+            }
+        } finally {
+            $other->close();
+        }
+    }
+
+    private static function secondConnection(): \mysqli
+    {
+        return new \mysqli(
+            (string) getenv('P202_TEST_DB_HOST'),
+            (string) (getenv('P202_TEST_DB_USER') ?: 'root'),
+            (string) (getenv('P202_TEST_DB_PASS') ?: ''),
+            (string) self::$db->query('SELECT DATABASE()')->fetch_row()[0],
+            (int) (getenv('P202_TEST_DB_PORT') ?: 3306)
+        );
+    }
+
+    public function testAPassThatDidNotUseTheTrackingDomainDoesNotSayTrackingWorks(): void
+    {
+        require_once dirname(__DIR__, 2) . '/202-config/functions-ui.php';
+        $result = self::conversionCheck('1.00', true);
+        self::assertStringContainsString('Your tracking works', HealthPanel::check($result));
+        $html = HealthPanel::check(['domain' => 'typo.example', 'domain_problem' => 'typo.example does not resolve.'] + $result);
+        self::assertStringNotContainsString('Your tracking works', $html);
+        self::assertStringContainsString('did not go through your tracking domain', $html);
+    }
+
+    public function testConversionsStillDueAreNotCalledNone(): void
+    {
+        $now = time();
+        self::exec("REPLACE INTO 202_cronjob_logs (id, last_execution_time) VALUES (1, $now)");
+        self::exec("INSERT INTO 202_notification_pending SET conv_id = 1, user_id = " . self::USER . ", pixel_id = 1, destination = 0, kind = 'reached', generation = 0, status = 'pending', next_attempt_at = 1, url = '', created_at = 1");
+        try {
+            $queue = array_column(TrackingHealth::read(new Connection(self::$db), self::USER, '', 'https://t.example/', $now)['checks'], null, 'id')['queue'];
+            self::assertSame(['ok', 1, 'Conversions are waiting to be sent to your traffic sources, and the cron job is running.'], [$queue['status'], $queue['overdue'], $queue['message']]);
+        } finally {
+            self::exec('DELETE FROM 202_notification_pending WHERE user_id = ' . self::USER);
+        }
     }
 
     public function testA200WithNoConversionBehindItFails(): void

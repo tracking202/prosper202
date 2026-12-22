@@ -1,6 +1,8 @@
 package cmd
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 )
@@ -38,6 +40,22 @@ func TestSetupCheckPostsAnEmptyBodyAndSaysEachStep(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Errorf("output %q does not say %q", out, want)
 		}
+	}
+}
+
+func TestSetupCheckSaysToWaitWhenAnotherRuns(t *testing.T) {
+	server := httptest.NewServer(withCapabilities(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusConflict)
+		_, _ = w.Write([]byte(`{"error":true,"status":409,"code":"conflict","message":"Another tracking check is running on this install, and they run one at a time. Nothing was recorded."}`))
+	}))
+	defer server.Close()
+	home := t.TempDir()
+	setTestHome(t, home)
+	writeTestConfig(t, home, server.URL, "test-key")
+	_, _, err := executeCommand("setup", "check")
+	if err == nil || !strings.Contains(hintFor(err), "Wait a minute") {
+		t.Fatalf("err = %v, hint = %q, want one that says to wait", err, hintFor(err))
 	}
 }
 

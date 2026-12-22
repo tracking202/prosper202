@@ -50,10 +50,14 @@ final class HealthPanel
             . $check['domain'] . ', so it checked itself directly. ' . $check['domain_problem']);
 
         $url = $check['url'] ?? null;
-        $works = $url === null ? 'Your tracking works: the test click and its conversion were recorded.' : 'The test conversion was recorded through this URL.';
+        $works = match (true) {
+            $url !== null => 'The test conversion was recorded through this URL.',
+            $problem === '' => 'Your tracking works: the test click and its conversion were recorded.',
+            default => 'This install records clicks and conversions, but the test did not go through your tracking domain. Open one of your tracking links to check it.',
+        };
 
-        return p202_flash($passed ? 'ok' : 'bad', $passed
-            ? $works . ' They are kept out of your reports.'
+        return p202_flash($passed ? ($problem === '' ? 'ok' : 'warn') : 'bad', $passed
+            ? $works . ' The test is kept out of your reports.'
             : 'The test stopped at "' . self::STEP_NAMES[$check['failed_step']] . '".')
             . $problem . self::rows($check['steps'], self::STEP_NAMES)
             . ($url === null ? '' : self::received($check, $url));

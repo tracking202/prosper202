@@ -22747,7 +22747,10 @@ paths:
         `status` is `broken` when the last check failed, `attention` when
         something is late, refused or needs a change, `working` when a check
         passed or both a click and a conversion arrived, and `not_checked`
-        otherwise. Takes no parameters. Needs `access_to_setup_section` and
+        otherwise. A check counts for 30 days and for the tracking domain it
+        was run on; after that its entry in `checks` is `waiting`.
+
+        Takes no parameters. Needs `access_to_setup_section` and
         `setup:read`, `clicks:read` and `conversions:read`.
       operationId: getTrackingHealth
       responses:
@@ -22800,7 +22803,13 @@ paths:
         `access_to_setup_section` and `setup:write`, and `aff-networks:write`,
         `campaigns:write`, `trackers:write`, `clicks:write` and
         `conversions:write` for the kinds of record it makes; the AI agent
-        limits are asked for each. An account may run 6 checks a minute.
+        limits are asked for each. An account may run 6 checks a minute, and
+        an install runs one at a time.
+
+        A check changes no setup. It uses the postback token or signing secret
+        the account has, and makes one only when the account never had any. One
+        that is stored and cannot be read fails the `postback` step and is left
+        as it is.
       operationId: runTrackingCheck
       requestBody:
         content:
@@ -22828,7 +22837,7 @@ paths:
         "403":
           $ref: "#/components/responses/Forbidden"
         "409":
-          description: This account's id is above those with a test account.
+          description: Another tracking check is running on this install, so nothing was recorded (ask again in a minute); or this account's id is above those with a test account.
           content:
             application/json:
               schema:

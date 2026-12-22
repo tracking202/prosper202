@@ -12,6 +12,7 @@ use Api\V3\Support\TrackingBaseLookup;
 use Api\V3\Support\TrackingCheckLimit;
 use Prosper202\Conversion\ClickIdParameters;
 use Prosper202\Database\Connection;
+use Prosper202\Setup\TrackingCheck\CheckTurn;
 use Prosper202\Setup\TrackingCheck\InstallRequests;
 use Prosper202\Setup\TrackingCheck\TestUrl;
 use Prosper202\Setup\TrackingCheck\TrackingCheck;
@@ -75,15 +76,24 @@ final class TrackingCheckController
             }
         }
         require_once dirname(__DIR__, 3) . '/202-config/version.php';
-        if ($url?->problem() === null) { // one no network could fill in records nothing
-            $limit->take();
-        }
         $requests = $this->requests ?? new InstallRequests($this->trackingDomain(), $_SERVER, dirname(__DIR__, 3));
+        $run = fn (): array => (new TrackingCheck($this->db, $requests, PROSPER202_VERSION))->run($this->userId, $url);
         try {
-            return ['data' => (new TrackingCheck($this->db, $requests, PROSPER202_VERSION))->run($this->userId, $url)];
+            // A URL no network could fill in is answered without a request or a record.
+            $check = $url?->problem() !== null ? $run() : CheckTurn::take(new Connection($this->db), static function () use ($limit, $run): array {
+                $limit->take();
+
+                return $run();
+            });
         } catch (\RangeException $e) {
             throw new ConflictException($e->getMessage());
         }
+        if ($check === null) {
+            throw new ConflictException('Another tracking check is running on this install, and they run one at a time.'
+                . ' Nothing was recorded. Try again in a minute.');
+        }
+
+        return ['data' => $check];
     }
 
     /** @param array<string, mixed> $params */

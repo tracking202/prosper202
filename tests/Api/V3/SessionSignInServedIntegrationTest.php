@@ -135,7 +135,7 @@ final class SessionSignInServedIntegrationTest extends TestCase
 
     private static function cleanUp(): void
     {
-        foreach (['202_aff_networks', '202_api_keys', '202_auth_keys', '202_user_role', '202_users_pref', '202_users'] as $table) {
+        foreach (['202_setup_checks', '202_aff_networks', '202_api_keys', '202_auth_keys', '202_user_role', '202_users_pref', '202_users'] as $table) {
             self::q("DELETE FROM $table WHERE user_id = " . self::USER);
         }
         self::q('DELETE FROM 202_users_log WHERE user_name = ' . self::str(self::NAME));
@@ -300,6 +300,25 @@ final class SessionSignInServedIntegrationTest extends TestCase
         self::assertSame(401, $status, 'the other browser\'s session ended');
         [$status] = self::call('GET', '/api/v3/me', $settings);
         self::assertSame(200, $status, 'the browser that changed it keeps its own');
+    }
+
+    /** Help is where someone goes when something is broken: a health read that fails says so and leaves the rest. */
+    public function testHelpIsServedWhenTheTrackingHealthCannotBeRead(): void
+    {
+        $jar = self::signIn();
+        self::licenceConfirmed($jar);
+        [$status, , $page] = self::call('GET', '/202-account/help.php', $jar);
+        self::assertSame(200, $status);
+        self::assertStringContainsString('Is my tracking working?', $page);
+        self::assertStringContainsString('What was checked', $page);
+
+        self::row('202_setup_checks', ['user_id' => self::USER, 'started_at' => 1, 'finished_at' => 1, 'check_status' => 'passed', 'check_result' => '{']);
+        [$status, , $page] = self::call('GET', '/202-account/help.php', $jar);
+        self::assertSame(200, $status, substr($page, 0, 300));
+        self::assertStringContainsString('Guides and videos', $page);
+        self::assertStringContainsString('could not be read', $page);
+        self::assertStringNotContainsString('What was checked', $page);
+        self::assertStringContainsString('holds a result that is not JSON', (string) file_get_contents(self::$dir . '/server.log'));
     }
 
     public function testABearerKeyIsAnsweredAsBeforeWhateverCookieRidesAlong(): void
