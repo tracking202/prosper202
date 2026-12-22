@@ -702,6 +702,11 @@ func TestParseAPIErrorReadsTheCode(t *testing.T) {
 	}
 }
 
+func parseError(address string) error {
+	_, err := url.Parse(address)
+	return err
+}
+
 // An error names the address a request was sent to, and leaves out what that
 // address carries for the server alone: query values, a sign-in, an API key.
 func TestRequestErrorsLeaveOutWhatTheAddressCarries(t *testing.T) {
@@ -718,12 +723,34 @@ func TestRequestErrorsLeaveOutWhatTheAddressCarries(t *testing.T) {
 			`network error (send_request): Post "https://shop.example.com/api/v3/users/7/api-keys/replace": EOF`},
 		{RedactURLs(&url.Error{Op: "Get", URL: "https://shop.example.com/api/v3/users", Err: errors.New("dial tcp 192.0.2.1:443: connection refused")}),
 			`Get "https://shop.example.com/api/v3/users": dial tcp 192.0.2.1:443: connection refused`},
+		{RedactURLs(&url.Error{Op: "Get", URL: "http://shop.example.com/p?name=Jane Smith&token=tok-1234", Err: errors.New("EOF")}),
+			`Get "http://shop.example.com/p?…": EOF`},
+		{RedactURLs(&url.Error{Op: "Get", URL: `http://shop.example.com/p?name="Jane"\&token=tok-1234`, Err: errors.New("EOF")}),
+			`Get "http://shop.example.com/p?…": EOF`},
+		{RedactURLs(&url.Error{Op: "Get", URL: "http://shop.example.com/p#token=tok-1234", Err: errors.New("EOF")}),
+			`Get "http://shop.example.com/p#…": EOF`},
+		{RedactURLs(parseError("http://ops:pass/word@shop.example.com/p?a=1")),
+			`parse "http://…@shop.example.com/p?…": invalid port "…" after host`},
+		{RedactURLs(parseError("http://ops:pass?word@shop.example.com/p")),
+			`parse "http://…@shop.example.com/p": invalid port "…" after host`},
+		{RedactURLs(&url.Error{Op: "Get", URL: "http://ops:12/word@shop.example.com/p", Err: errors.New("EOF")}),
+			`Get "http://…@shop.example.com/p": EOF`},
+		{RedactURLs(parseError("http://ops:pass/word@shop.example.com/p?email=jane@example.com&token=tok-1234")),
+			`parse "http://…@shop.example.com/p?…": invalid port "…" after host`},
+		{RedactURLs(parseError("http://ops:pass-word/p?token=tok-1234")),
+			`parse "http://…": invalid port "…" after host`},
+		{RedactURLs(&url.Error{Op: "Get", URL: "https://shop.example.com/@jane/p", Err: errors.New("EOF")}),
+			`Get "https://shop.example.com/…@jane/p": EOF`},
+		{RedactURLs(&url.Error{Op: "Get", URL: "http://[2001:db8::1]:8080/p", Err: errors.New("EOF")}),
+			`Get "http://[2001:db8::1]:8080/p": EOF`},
+		{&RequestError{Kind: "validation", Op: "build_path", Err: errors.New(`"users/7/api-keys/key 1234" is not an address this command makes`)},
+			`validation error (build_path): "users/7/api-keys/…" is not an address this command makes`},
 	} {
 		if got := tc.err.Error(); got != tc.want {
 			t.Errorf("error = %s\nwant    %s", got, tc.want)
 		}
 		var urlErr *url.Error
-		if !errors.As(tc.err, &urlErr) {
+		if errors.Unwrap(tc.err) == nil || (!strings.Contains(tc.want, "build_path") && !errors.As(tc.err, &urlErr)) {
 			t.Errorf("%v no longer unwraps to its cause", tc.err)
 		}
 	}
