@@ -163,10 +163,11 @@ if (!function_exists('p202ExtractReversal')) {
      * Whether a postback reverses an earlier conversion, and the network's
      * reference for the reversal.
      *
-     * `status=reversed` marks one; the transaction id names the conversion it
-     * reverses. A negative `amount` with a transaction id already on file is
-     * a reversal too, decided by the writer, which is the one place that can
-     * see whether the id is on file. `reversal_id` is the network's own id
+     * `status=reversed` marks one, as does JVZoo's `status=RFND`
+     * (ReversalStatus); the transaction id names the conversion it reverses.
+     * A negative `amount` with a transaction id already on file is a reversal
+     * too, decided by the writer, which is the one place that can see whether
+     * the id is on file. `reversal_id` is the network's own id
      * for the reversal; without one, a sale can be reversed once.
      *
      * @param array<string,mixed> $source Typically $_GET.
@@ -174,10 +175,9 @@ if (!function_exists('p202ExtractReversal')) {
      */
     function p202ExtractReversal(array $source): array
     {
-        $status = isset($source['status']) && is_scalar($source['status']) ? strtolower(trim((string) $source['status'])) : '';
         $ref = isset($source['reversal_id']) && is_scalar($source['reversal_id']) ? trim((string) $source['reversal_id']) : '';
 
-        return ['reversal' => $status === 'reversed', 'reversal_ref' => $ref];
+        return ['reversal' => \Prosper202\Conversion\Ledger\ReversalStatus::reverses($source['status'] ?? null), 'reversal_ref' => $ref];
     }
 }
 

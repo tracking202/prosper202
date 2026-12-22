@@ -125,7 +125,8 @@ $mysql['payout'] = (string) ($cvar_sql_row['click_payout'] ?? '');
 $mysql['cpc'] = (string) ($source_row['click_cpc'] ?? '');
 $mysql['ppc_account_id'] = (string) ($source_row['ppc_account_id'] ?? '');
 
-if (array_key_exists('amount', $request) && is_numeric($request['amount'])) {
+if (array_key_exists('amount', $request) && is_numeric($request['amount'])
+	&& !\Prosper202\Conversion\Ledger\ReversalStatus::takesBackAll($request['status'] ?? null, $request['amount'])) {
 	$mysql['use_pixel_payout'] = 1;
 	$mysql['payout'] = $db->real_escape_string((string)$request['amount']);
 	$mysql['click_payout'] = $db->real_escape_string((string)$request['amount']);
