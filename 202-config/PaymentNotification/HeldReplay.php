@@ -132,6 +132,7 @@ final class HeldReplay
             $request = new InboundRequest('POST', '', [], '', '', self::USER_AGENT, '', [], [
                 'notification' => $row['notification_key'] === null ? null : (string) $row['notification_key'],
                 'body' => (string) $row['body_key'],
+                'uniquely_verified' => (int) $row['uniquely_verified'] === 1,
             ]);
             $refunds = $provider instanceof ShopifyAdapter && $notification->kind->reverses() && $notification->transactionId !== null
                 ? new RefundSettlementStore(new Connection($this->db))

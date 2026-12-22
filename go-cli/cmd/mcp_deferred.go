@@ -483,11 +483,15 @@ var mcpDeferredToolSpecs = []mcpToolSpec{
 		Words: []string{"goal outcomes", "who reached a goal", "goal conversions", "goals"}},
 
 	// Account policy and customer recommendations require local LTV scopes.
-	{Name: "offer_pools_get", Command: []string{"ltv", "offer-pools", "show"}, Title: "Get offer pools and catalog", Kind: mcpRead, NotHosted: true,
+	{Name: "offer_pools_get", Command: []string{"ltv", "offer-pools", "show"}, Title: "Get offer pools and catalog", Kind: mcpRead,
 		Words: []string{"offer pools", "offer catalog", "recommendation settings", "cross sell"}},
 	{Name: "offer_pools_preview", Command: []string{"ltv", "offer-pools", "preview"}, Title: "Preview a customer's offer pools", Kind: mcpRead, NotHosted: true,
 		Omit: []string{"file"}, JSON: offerPoolSchema(), Note: "Omit policy for saved rules. Give customer_id to see eligible offers and exclusions.",
 		Words: []string{"preview offer pools", "why this offer", "offer exclusions", "test cross sell"}},
+	{Name: "offer_pools_compare", Command: []string{"ltv", "offer-pools", "compare"}, Title: "Explain a cohort's offer changes", Kind: mcpRead,
+		Omit: []string{"file"}, JSON: offerPoolSchema(),
+		Note:  "Opt-in customer records and Setup required. Sum page distributions until next_after is null. Policy optional.",
+		Words: []string{"compare offer policies", "why next offer", "account recommendation changes", "customer exclusions"}},
 	{Name: "offer_pools_apply", Command: []string{"ltv", "offer-pools", "apply"}, Title: "Publish offer pools", Kind: mcpUpdate, NotHosted: true, NotStaged: true,
 		Omit: []string{"file"}, JSON: offerPoolSchema(), Required: []string{"revision", "policy"},
 		Note:  "Replaces all pools and rules. Read offer_pools_get first and test with offer_pools_preview. Empty pools disable recommendations.",
