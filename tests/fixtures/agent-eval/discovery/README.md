@@ -24,10 +24,13 @@ when the CLI cannot do the task, and a `FRICTION:` line for anything that
 misled it.
 
 **Take the other tools away in the agent command.** The runner starts the
-agent in an empty directory with nothing in its environment that names the
-checkout or the case, and refuses `p202` calls, but it cannot stop an agent
-that is allowed to read files or search the web. One that can read
-`go-cli/cmd/` or these files is not finding commands from help. For Claude
+agent in an empty directory, adds neither the binary's path nor the case's id to its environment, and
+refuses `p202` calls, but it cannot stop an agent that is allowed to read files,
+search the web or run other programs. Variables of your own that name the
+checkout are passed on, the `p202` on its `PATH` is a script that names the
+real binary, and another `p202` run by its path uses your settings and your
+server. An agent that can read `go-cli/cmd/` or these files is not finding
+commands from help. For Claude
 Code, for example, in help-only mode allow `Bash(p202 *)` and disallow
 `Read,Grep,Glob,Edit,Write,WebFetch,WebSearch`. The agent runs in its own
 directory, so give its command as an absolute path.
@@ -40,13 +43,14 @@ directory, so give its command as an absolute path.
 | `single-tasks.json` | 7 | the first pilot's tasks |
 | `search-queries.json` | 20 | the search benchmark's queries (`searchHeldOutTasks`), as tasks |
 | `eval-asks.json` | 40 | asks from `../cases/` that name a command; the wording is held equal |
-| `sealed/` | 24 | a set nobody has tuned against; read its README before touching it |
+| `reserve/` | 24 | kept out of the sets above, not sealed; read its README before touching it |
 | `pilots/` | | the prompts and wrapper of the hand-run pilots |
 
-Everything outside `sealed/` is a development set: it is public, its answers
-are beside it, and help text has been written with some of it in view. Use it
-for regressions and for finding what is unclear. A claim that a change helped
-needs the sealed set.
+Everything outside `reserve/` is a development set: its answers are beside it,
+and help text has been written with some of it in view. Use it for regressions
+and for finding what is unclear. A claim that a change to the help made agents
+better at finding commands needs a sealed set, which this directory does not
+have: `reserve/` was read while the grader and the help were changing.
 
 ## What a run reports
 

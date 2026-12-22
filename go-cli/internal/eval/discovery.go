@@ -140,7 +140,7 @@ func checkExpressions(v interface{}) error {
 
 // LoadDiscoveryCases reads discovery cases from a JSON file or from every
 // *.json file directly in a directory. Subdirectories are not read: the
-// sealed sets are kept in one so that a run of the whole directory does not
+// reserve sets are kept in one so that a run of the whole directory does not
 // open them. A key it does not know is refused, so a behavioral case given
 // here, or a misspelled `max_call`, is said.
 func LoadDiscoveryCases(path string) ([]DiscoveryCase, error) {

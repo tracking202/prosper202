@@ -234,13 +234,13 @@ func TestEvalAskDiscoveryCasesAreTheEvalAsks(t *testing.T) {
 	}
 }
 
-// A sealed set is the one whose hash is recorded, and still fits this CLI. Its
-// failures name no task: a message that quoted one would open the set to
-// whoever reads the log.
-func TestSealedDiscoverySetsAreAsWritten(t *testing.T) {
+// A reserve set is the one whose hash is recorded, still fits this CLI, and is
+// not read with the development cases. Its failures name no task: a message
+// that quoted one would show it to whoever reads the log.
+func TestReserveDiscoverySetsAreAsRecorded(t *testing.T) {
 	bin := realCLI(t)
 	setTestHome(t, t.TempDir())
-	dir := repoPath("tests", "fixtures", "agent-eval", "discovery", "sealed")
+	dir := repoPath("tests", "fixtures", "agent-eval", "discovery", "reserve")
 	hashes, err := os.ReadFile(filepath.Join(dir, "HASHES"))
 	if err != nil {
 		t.Fatal(err)
@@ -256,7 +256,15 @@ func TestSealedDiscoverySetsAreAsWritten(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(files) == 0 || len(files) != len(recorded) {
-		t.Fatalf("%d sealed sets and %d recorded hashes", len(files), len(recorded))
+		t.Fatalf("%d reserve sets and %d recorded hashes", len(files), len(recorded))
+	}
+	development, err := eval.LoadDiscoveryCases(discoveryDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	inDevelopment := map[string]bool{}
+	for _, c := range development {
+		inDevelopment[c.Ask], inDevelopment[c.ID] = true, true
 	}
 	for _, file := range files {
 		name := strings.TrimSuffix(filepath.Base(file), ".gz")
@@ -273,7 +281,7 @@ func TestSealedDiscoverySetsAreAsWritten(t *testing.T) {
 			t.Fatal(err)
 		}
 		if got := fmt.Sprintf("%x", sha256.Sum256(raw)); got != recorded[name] {
-			t.Errorf("%s is not the set that was sealed: its hash is %s, %s was recorded", name, got, recorded[name])
+			t.Errorf("%s is not the set that was recorded: its hash is %s, %s was recorded", name, got, recorded[name])
 			continue
 		}
 
@@ -282,7 +290,7 @@ func TestSealedDiscoverySetsAreAsWritten(t *testing.T) {
 			t.Fatal(err)
 		}
 		const stale = "%s no longer fits this p202: a command or flag it names is gone. " +
-			"Move it to the development cases, corrected, and seal a new set in its place"
+			"Move it to the development cases, corrected, and write a new set in its place"
 		cases, err := eval.LoadDiscoveryCases(plain)
 		if err != nil || len(cases) < 20 {
 			t.Errorf(stale+" (%d tasks read, 20 needed)", name, len(cases))
@@ -292,6 +300,11 @@ func TestSealedDiscoverySetsAreAsWritten(t *testing.T) {
 			"--p202-bin", bin, "--agent-cmd", "echo 'NONE: only asking whether the set loads'"); exitCodeForError(err) == ExitValidation || stdout == "" {
 			t.Errorf(stale, name)
 			continue
+		}
+		for _, c := range cases {
+			if inDevelopment[c.Ask] || inDevelopment[c.ID] {
+				t.Errorf("%s has a task the development cases have too", name)
+			}
 		}
 		failed := 0
 		for _, r := range gradeReplies(t, bin, answersTo(t, cases)) {

@@ -16,6 +16,8 @@ has instructions of its own.
   and the one that loops over conversions.
 
 Four of the multi-step prompts carried a hint after "WHAT THE HELP DID NOT
-TELL YOU", naming what the agent might find missing. A hint primes the agent
-for the answer, so the template has none: numbers from a re-run are not
-exactly comparable with the pilots' on those four.
+TELL YOU", naming what the agent might find missing. The template leaves those
+out, so numbers from a re-run are not exactly comparable with the pilots' on
+those four. The two marked lines are still there, and they still say something
+about the answer: that a plan may need a loop, and which commands set the CLI
+up.
