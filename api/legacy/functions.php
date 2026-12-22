@@ -287,7 +287,7 @@ function reportQuery(
     // visit's: the groups listed and the figures counted read that row.
     $latest = " AND " . \Prosper202\Click\LatestVisit::isLatest('2c');
     $report_sql .= " WHERE 2c.user_id='" . $mysql['user_id'] . "'"
-        . " AND click_time > " . $mysql['date_from'] . " AND click_time < " . $mysql['date_to'] . $latest;
+        . " AND click_time >= " . $mysql['date_from'] . " AND click_time <= " . $mysql['date_to'] . $latest;
 
     //If C variables are set
     if ($mysql['c1'] !== '') {
@@ -383,7 +383,7 @@ function reportQuery(
             //If any other
             $click_sql .= " LEFT OUTER JOIN 202_clicks_record AS 2cr ON (2cr.click_id = 2c.click_id)"
                 . " WHERE 2c.user_id='" . $mysql['user_id'] . "'"
-                . " AND click_time > '" . $mysql['date_from'] . "' AND click_time < '" . $mysql['date_to'] . "'"
+                . " AND click_time >= '" . $mysql['date_from'] . "' AND click_time <= '" . $mysql['date_to'] . "'"
                 . $latest;
 
             //If C variables are set
@@ -405,18 +405,20 @@ function reportQuery(
                 $click_sql .= " AND 2c.aff_campaign_id='" . $mysql['aff_campaign_id'] . "'";
             }
 
-            //If referers report type
-            if ($type == "referers") {
-                $click_sql .= "AND 2l." . $select_id . "='" . $report_row[$select_id] . "'";
-                //If landing pages report type
-            } elseif ($type == "landing_pages") {
+            //If landing pages report type
+            if ($type == "landing_pages") {
                 $click_sql .= "AND 2c." . $select_id . "='" . $report_row[$select_id] . "'
 					   				  GROUP BY 2c." . $select_id;
-            } elseif ($type == "text_ads" && $report_row[$select_id] === null) {
-                // The "[no text ad]" row: no ad, or one that is not this
-                // account's (the join reads it as none) -- every click
-                // the report grouped there, not only those with id 0.
-                $click_sql .= "AND 2l.text_ad_id IS NULL";
+            } elseif ($report_row[$select_id] === null) {
+                // The "[no referer]", "[no keyword]" or "[no text ad]" row:
+                // every click the report grouped there, whether it names
+                // nothing, a record that is gone or another account's ad.
+                $click_sql .= " AND 2l." . $select_id . " IS NULL";
+                if ($type == "locations_isp") {
+                    $click_sql .= " AND 2ca." . $select_id . " >= 1";
+                }
+            } elseif ($type == "referers") {
+                $click_sql .= "AND 2l." . $select_id . "='" . $report_row[$select_id] . "'";
             } else {
                 $click_sql .= "AND 2ca." . $select_id . "='" . $report_row[$select_id] . "'";
             }

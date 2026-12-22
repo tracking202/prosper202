@@ -6,7 +6,9 @@ namespace Tests\Api\V3;
 
 use Api\V3\Controllers\CapabilitiesController;
 use Api\V3\Controllers\SyncController;
+use Api\V3\ErrorCode;
 use Api\V3\RequestContext;
+use Api\V3\Exception\ConflictException;
 use Api\V3\Exception\ValidationException;
 use Api\V3\Support\RemoteApiClient;
 use Api\V3\Support\ServerStateStore;
@@ -368,6 +370,121 @@ final class SyncFeaturesTest extends TestCase
         } finally {
             RequestContext::reset();
         }
+    }
+
+    /**
+     * The same request arriving while the first is still queueing its job
+     * finds the key taken: one job, and one answer to replay.
+     */
+    public function testCreateJobSentAgainWhileTheFirstRunsQueuesOneJob(): void
+    {
+        $db = $this->createMysqliMock();
+        $store = new class ($this->tmpDir) extends ServerStateStore {
+            /** @var (\Closure(): mixed)|null what happens while the job is being stored */
+            public ?\Closure $meanwhile = null;
+
+            public function createJob(array $payload, int $actorUserId): array
+            {
+                [$meanwhile, $this->meanwhile] = [$this->meanwhile, null];
+                $meanwhile?->__invoke();
+
+                return parent::createJob($payload, $actorUserId);
+            }
+        };
+        $controller = new SyncController($db, 42, $store, new FakeSyncEngine($store), self::syncKeys());
+        $request = self::jobRequest();
+        $second = null;
+        $store->meanwhile = static function () use ($controller, $request, &$second): void {
+            try {
+                $second = $controller->createJob($request);
+            } catch (ConflictException $e) {
+                $second = $e;
+            }
+        };
+
+        RequestContext::setHeaders(['Idempotency-Key' => 'sync-job-twice']);
+        try {
+            $first = $controller->createJob($request);
+            $later = $controller->createJob($request);
+        } finally {
+            RequestContext::reset();
+        }
+
+        $this->assertCount(1, $store->listJobs([], 0));
+        $this->assertInstanceOf(ConflictException::class, $second);
+        $this->assertSame(ErrorCode::IDEMPOTENCY_IN_FLIGHT, $second->errorCode());
+        $this->assertTrue($later['idempotent_replay'] ?? null);
+        $this->assertSame($first['data']['job_id'], $later['data']['job_id']);
+    }
+
+    /**
+     * A request that failed once its job was stored keeps the key: sent
+     * again, it would queue a second. One that failed before gives it back.
+     */
+    public function testACreateJobThatFailedKeepsItsKeyOnlyWhenTheJobIsStored(): void
+    {
+        $db = $this->createMysqliMock();
+        $store = new class ($this->tmpDir) extends ServerStateStore {
+            public string $fails = '';
+
+            public function incrementMetric(string $name, int $delta = 1): void
+            {
+                if ($this->fails === $name) {
+                    throw new \RuntimeException('the metrics could not be written');
+                }
+                parent::incrementMetric($name, $delta);
+            }
+        };
+        // The database here holds no key to seal the profiles' keys with.
+        $keyless = new SyncController($db, 42, $store, new FakeSyncEngine($store), SyncProfileKeys::fromDatabase($db));
+        $controller = new SyncController($db, 42, $store, new FakeSyncEngine($store), self::syncKeys());
+        $request = self::jobRequest();
+        try {
+            RequestContext::setHeaders(['Idempotency-Key' => 'sync-job-not-stored']);
+            try {
+                $keyless->createJob($request);
+                $this->fail('a job whose keys could not be sealed was queued');
+            } catch (\PHPUnit\Framework\AssertionFailedError $e) {
+                throw $e;
+            } catch (\RuntimeException) {
+                $this->assertCount(0, $store->listJobs([], 0));
+            }
+            $this->assertArrayNotHasKey('idempotent_replay', $controller->createJob($request));
+            $this->assertCount(1, $store->listJobs([], 0));
+
+            RequestContext::setHeaders(['Idempotency-Key' => 'sync-job-stored']);
+            $store->fails = 'jobs_started';
+            try {
+                $controller->createJob($request);
+                $this->fail('the request answered');
+            } catch (\PHPUnit\Framework\AssertionFailedError $e) {
+                throw $e;
+            } catch (\RuntimeException $e) {
+                $this->assertStringContainsString('metrics', $e->getMessage());
+            }
+            $store->fails = '';
+            $this->assertCount(2, $store->listJobs([], 0));
+            try {
+                $controller->createJob($request);
+                $this->fail('a second job was queued under the key');
+            } catch (ConflictException $e) {
+                $this->assertSame(ErrorCode::IDEMPOTENCY_INDETERMINATE, $e->errorCode());
+                $this->assertStringContainsString('GET /sync/jobs', $e->getMessage());
+            }
+            $this->assertCount(2, $store->listJobs([], 0));
+        } finally {
+            RequestContext::reset();
+        }
+    }
+
+    /** @return array<string, mixed> */
+    private static function jobRequest(): array
+    {
+        return [
+            'source' => ['name' => 'prod', 'url' => 'https://prod.example.com', 'api_key' => 'prod-key'],
+            'target' => ['name' => 'stage', 'url' => 'https://stage.example.com', 'api_key' => 'stage-key'],
+            'entity' => 'campaigns',
+        ];
     }
 
     public function testCreateJobRespectsPerPairQueueLimit(): void
