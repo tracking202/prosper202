@@ -407,9 +407,10 @@ final class RevenueUploadImporter
      * A commission cell as a decimal string and null, or null and why it is
      * not recorded. The account currency's sign or code, thousands separators
      * and surrounding spaces are what network reports put around a number;
-     * anything else is not a number. Another currency's sign is not the
-     * account's money ($currency), so the line is skipped saying so: "$12.50"
-     * was recorded as 12.50 euros on an account that counts in euros.
+     * anything else is not a number. Other characters beside the number
+     * (another currency's sign, brackets, "%") do not say it is the account's
+     * money ($currency), so the line is skipped saying so: "$12.50" was
+     * recorded as 12.50 euros on an account that counts in euros.
      *
      * A comma is read only as a thousands separator: between groups of three
      * digits, before any decimal point, the first group not starting with 0
@@ -429,7 +430,7 @@ final class RevenueUploadImporter
         if (preg_match('/^(-?)([^\d.,+-][^\d,+-]{0,3})?(-?\d[\d.,]*)([^\d.,+-][^\d,+-]{0,3})?$/Du', $clean, $m) === 1) {
             foreach ([$m[2], $m[4] ?? ''] as $sign) {
                 if ($sign !== '' && !in_array(mb_strtolower($sign), SubidBatch::currencySigns($currency), true)) {
-                    return [null, 'the commission carries another sign than your account\'s currency (' . $currency . ')'];
+                    return [null, 'the commission has characters beside the number that are not read as your account\'s currency (' . $currency . ')'];
                 }
             }
             $clean = $m[1] . $m[3];

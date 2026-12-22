@@ -437,7 +437,7 @@ final class LedgerCurrencyIntegrationTest extends TestCase
         self::assertSame([1, 1], [$preview['would_record'], $preview['skipped']]);
         $import = $importer->import(self::USER, 'march.csv', $csv(), 0, 1);
         self::assertSame([1, 1, [101 => '7.25000']], [$import['recorded'], $import['skipped'], $import['totals']]);
-        self::assertSame(["the commission carries another sign than your account's currency (EUR)" => 1], $import['reasons']);
+        self::assertSame(["the commission has characters beside the number that are not read as your account's currency (EUR)" => 1], $import['reasons']);
         self::assertSame($preview['reasons'], $import['reasons'], 'the preview says the same');
     }
 

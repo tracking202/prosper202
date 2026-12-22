@@ -269,10 +269,13 @@ final class LedgerEndpointHelpersTest extends TestCase
         yield 'euros on a euro account' => ["\u{20AC}1,234.56", '1234.56000', 'EUR'];
         yield 'euros after the number' => ["12.50\u{00A0}\u{20AC}", '12.50000', 'EUR'];
         yield 'plain on a euro account' => ['12.50', '12.50000', 'EUR'];
-        $notEuros = "the commission carries another sign than your account's currency (EUR)";
+        $notEuros = "the commission has characters beside the number that are not read as your account's currency (EUR)";
         yield 'dollars on a euro account' => ['$12.50', null, 'EUR', $notEuros];
         yield 'dollars with a thousands separator on a euro account' => ['$1,234.56', null, 'EUR', $notEuros];
-        yield 'pounds on a dollar account' => ["\u{00A3}12.50", null, 'USD', "the commission carries another sign than your account's currency (USD)"];
+        yield 'pounds on a dollar account' => ["\u{00A3}12.50", null, 'USD', "the commission has characters beside the number that are not read as your account's currency (USD)"];
+        foreach (['in brackets' => '($12.50)', 'a share' => '5%', 'rupees' => 'Rs.12'] as $name => $cell) {
+            yield $name . ' on a dollar account' => [$cell, null, 'USD', "the commission has characters beside the number that are not read as your account's currency (USD)"];
+        }
         yield 'dollars on an Australian account' => ['A$12.50', '12.50000', 'AUD'];
     }
 }
