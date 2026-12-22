@@ -479,4 +479,5 @@ func init() {
 
 	attributionCmd.AddCommand(attrModelCmd, attrBreakdownCmd, attrJourneysCmd, attrJourneyCmd, attrQueueCmd, attrRetryCmd)
 	rootCmd.AddCommand(attributionCmd)
+	addOutputHelp(attrBreakdownCmd, attrJourneysCmd, attrJourneyCmd)
 }

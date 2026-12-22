@@ -56,6 +56,7 @@ p202 commands --brief             # every command on one line, with the UI page 
 p202 search breakdown by browser   # rank commands for a task (offline)
 p202 commands                      # the whole command tree, indented
 p202 commands --json               # every command and flag, with allowed values
+p202 commands --json report losers # and what that report prints (output_fields)
 ```
 
 `p202 commands --brief` is the catalog to read when choosing a command: each command

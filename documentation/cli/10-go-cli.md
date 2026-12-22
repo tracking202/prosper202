@@ -71,6 +71,14 @@ hint}]}` with `--json`. On 30 task phrasings written before search was tuned, a
 model given only this catalog chose the right command first for all 30; search put
 it first for 16. On 36 tasks another agent phrased: 34 against 27.
 
+`p202 commands --json <command>` also says what a report prints before you run it.
+The main `report`, `attribution` and `ltv` reads, `dashboard`, `analytics` and `user apikey
+create` carry `output_fields` (each field's name, type and meaning, the names to give
+`--fields`), `output_rows` (where the fields are: `data[]` or `data`) and
+`output_envelope` (the keys beside `data`); `output_note` says when a flag gives
+another shape. `touches[].position` is `position` in each item of `touches`. Not every
+command has them yet; one without is not documented there, not empty.
+
 `p202 search <what you want to do>` ranks commands offline by your words, matched
 against each command's name, aliases, description, examples, flags, the values its
 flags accept, and the tasks it runs: the web UI page that does the same ("Spy",
