@@ -37,6 +37,17 @@ var (
 	reportSuperlatives = stemmedSet("most", "best", "worst", "top", "highest", "lowest", "least", "fewest", "biggest", "largest", "smallest", "bottom")
 	// reportLowWords ask for the bottom of a ranking.
 	reportLowWords = stemmedSet("lowest", "least", "fewest", "smallest", "bottom")
+	// reportGoodWords rank by what is good, which the measure decides: the
+	// best profit is the highest and the best CPA the lowest.
+	reportGoodWords = map[string]string{stemWord("best"): rankBest, stemWord("worst"): rankWorst}
+	// reportMeasureLessIsBetter says of each measure a sort flag takes
+	// whether less of it is better.
+	reportMeasureLessIsBetter = map[string]bool{
+		"total_cost": true, "cpa": true, "avg_cpc": true,
+		"total_clicks": false, "total_click_throughs": false, "total_leads": false, "total_income": false, "total_net": false,
+		"epc": false, "conv_rate": false, "roi": false,
+		"clicks_per_day": false, "conversions_per_day": false, "revenue_per_day": false,
+	}
 	reportCueWords = stemmedSet("show", "see", "view", "get", "list", "give", "display", "report", "stats", "statistics",
 		"performance", "perform", "performing", "breakdown", "numbers", "metrics", "results", "total", "totals", "data",
 		"compare", "much", "many", "rank", "sort", "count")
@@ -58,6 +69,16 @@ var (
 	// reportMeasureWords are measures the flags spell another way: a sale
 	// is a conversion, and to convert best is the highest conversion rate.
 	reportMeasureWords = map[string]string{"conversion rate": "conv rate", "convert": "conv rate", "converting": "conv rate", "sale": "conversion"}
+)
+
+// The ways a request ranks rows. rankTop is "top", which any other word
+// overrides ("top 5 campaigns with the lowest cpa").
+const (
+	rankTop   = "top"
+	rankHigh  = "high"
+	rankLow   = "low"
+	rankBest  = "best"
+	rankWorst = "worst"
 )
 
 func stemmedSet(words ...string) map[string]bool {
@@ -381,9 +402,11 @@ type reportParse struct {
 	period                    string
 	from, to                  string
 	timeText                  string
-	low                       bool
-	top                       int
-	cue                       bool
+	// ranks are the ways its superlatives order rows, rankText those words.
+	ranks    []string
+	rankText []string
+	top      int
+	cue      bool
 }
 
 func isReportStop(t string) bool {
@@ -413,6 +436,9 @@ func parseReport(words []string, v reportVocab, now time.Time) *reportParse {
 		if w.period == "" {
 			return nil // no line can carry the window (runSearch says so)
 		}
+	}
+	if len(bucketsOf(toks, written, v.intervals)) > 1 {
+		return nil // no line takes two buckets
 	}
 	p := &reportParse{tokens: toks, used: make([]bool, len(toks))}
 	n := len(toks)
@@ -574,11 +600,32 @@ func parseReport(words []string, v reportVocab, now time.Time) *reportParse {
 		}
 	}
 
+	// A grouping right after a superlative or "which" keeps its words from
+	// the measures: "top 5 traffic sources" does not measure traffic.
+	grouping := make([]bool, n)
+	ranked := false
+	for i := n - 1; i >= 0; i-- {
+		sup := reportSuperlatives[toks[i]]
+		ranked = ranked || sup
+		if !ranked || (!sup && !reportWhichWords[toks[i]]) {
+			continue
+		}
+		j := i + 1
+		for j < n && !p.used[j] && (isReportStop(toks[j]) || isDigits(toks[j]) || reportCueWords[toks[j]]) {
+			j++
+		}
+		if _, end := dimAt(j); end > 0 {
+			for ; j < end; j++ {
+				grouping[j] = true
+			}
+		}
+	}
+
 	// Measures, longest phrase first.
 	measureAt := make([]bool, n)
 	for i := 0; i < n; i++ {
 		for _, m := range v.measureBy {
-			if !matchAt(i, m) {
+			if grouping[i] || !matchAt(i, m) {
 				continue
 			}
 			measureAt[i] = true
@@ -601,12 +648,18 @@ func parseReport(words []string, v reportVocab, now time.Time) *reportParse {
 		switch {
 		case p.used[i]:
 		case reportSuperlatives[toks[i]]:
+			if i > 0 && toks[i-1] == "at" {
+				return nil // "at least 10 clicks" is a filter
+			}
 			sups = append(sups, i)
 			p.used[i] = true
-			p.low = p.low || reportLowWords[toks[i]]
+			p.ranks = append(p.ranks, rankKind(toks[i]))
+			p.rankText = append(p.rankText, written[i])
 			if i+1 < n && isDigits(toks[i+1]) && p.top == 0 {
-				p.top, _ = strconv.Atoi(toks[i+1])
-				p.used[i+1] = true
+				if count, err := strconv.Atoi(toks[i+1]); err == nil && count > 0 {
+					p.top = count
+					p.used[i+1] = true
+				}
 			}
 		case reportCueWords[toks[i]]:
 			p.used[i] = true
@@ -625,6 +678,10 @@ func parseReport(words []string, v reportVocab, now time.Time) *reportParse {
 		k := i - 1
 		for k >= 0 && !p.used[k] && isReportStop(toks[k]) {
 			k--
+		}
+		if k >= 0 && grouping[k] {
+			mark(i, 1)
+			continue // read whole with its superlative below
 		}
 		for _, d := range v.dims {
 			if start := k - len(d) + 1; matchAt(start, d) {
@@ -657,7 +714,7 @@ func parseReport(words []string, v reportVocab, now time.Time) *reportParse {
 	}
 	for _, s := range sups {
 		j := s + 1
-		for j < n && ((!p.used[j] && isReportStop(toks[j])) || (j == s+1 && p.top > 0) || reportCueWords[toks[j]]) {
+		for j < n && ((!p.used[j] && isReportStop(toks[j])) || (j == s+1 && p.used[j] && isDigits(toks[j])) || reportCueWords[toks[j]]) {
 			j++
 		}
 		if ref, end := dimAt(j); end > 0 {
@@ -672,7 +729,7 @@ func parseReport(words []string, v reportVocab, now time.Time) *reportParse {
 			continue
 		}
 		for iv := range v.intervals {
-			if toks[i] == iv+"ly" || (iv == "day" && toks[i] == "daily") {
+			if isBucketAdverb(toks[i], iv) {
 				p.interval, p.intervalText = iv, written[i]
 				p.used[i] = true
 			}
@@ -683,6 +740,18 @@ func parseReport(words []string, v reportVocab, now time.Time) *reportParse {
 	}
 	p.cue = p.cue || shape || p.period != "" || p.from != ""
 	return p
+}
+
+func rankKind(word string) string {
+	switch {
+	case reportGoodWords[word] != "":
+		return reportGoodWords[word]
+	case reportLowWords[word]:
+		return rankLow
+	case word == stemWord("top"):
+		return rankTop
+	}
+	return rankHigh
 }
 
 // residual are the query's words the parse did not account for.
@@ -703,14 +772,29 @@ type reportChoice struct {
 	reasons []string
 }
 
-// accepts reports whether rc answers p: it takes p's grouping and bucket,
-// and every word the parse left over names rc. named are the query's words
+// accepts reports whether rc answers p: its flags take all p asks for
+// (grouping, bucket, order, row count, window), and every word the parse
+// left over names rc. named are the query's words
 // that name it.
 func (rc *reportCommand) accepts(p *reportParse) (named map[int]bool, ok bool) {
 	if p.interval != "" && flagValueFor(rc.interval, p.interval) == "" {
 		return nil, false
 	}
 	if len(p.dims) > 0 && len(rc.groupingFor(p)) == 0 {
+		return nil, false
+	}
+	if len(p.ranks) > 0 {
+		if _, _, ok := rc.orderFor(p); !ok && !rc.topByDefault(p) {
+			return nil, false
+		}
+	}
+	if p.top > 0 && rc.flags["limit"] == nil {
+		return nil, false
+	}
+	if p.period != "" && flagValueFor(rc.flags["period"], p.period) == "" {
+		return nil, false
+	}
+	if p.from != "" && (rc.flags["time-from"] == nil || rc.flags["time-to"] == nil) {
 		return nil, false
 	}
 	named = map[int]bool{}
@@ -734,6 +818,57 @@ func (rc *reportCommand) accepts(p *reportParse) (named map[int]bool, ok bool) {
 		}
 	}
 	return named, true
+}
+
+// orderFor is the --sort and --sort-dir values that rank rc's rows as p
+// asks. It is not ok when rc cannot sort by the measure, or the words name
+// no measure or disagree on the direction.
+func (rc *reportCommand) orderFor(p *reportParse) (measure, dir string, ok bool) {
+	measure = measureValueFor(rc.flags["sort"], p.measure)
+	if measure == "" {
+		return "", "", false
+	}
+	column := measure
+	if v, aliased := rc.flags["sort"].ValueAliases[measure]; aliased {
+		column = v
+	}
+	for _, rank := range p.ranks {
+		want := "desc"
+		switch rank {
+		case rankTop:
+			continue
+		case rankLow:
+			want = "asc"
+		case rankBest, rankWorst:
+			less, known := reportMeasureLessIsBetter[column]
+			if !known {
+				return "", "", false
+			}
+			if less == (rank == rankBest) {
+				want = "asc"
+			}
+		}
+		if dir != "" && dir != want {
+			return "", "", false
+		}
+		dir = want
+	}
+	if dir == "" {
+		dir = "desc"
+	}
+	dir = flagValueFor(rc.flags["sort-dir"], dir)
+	return measure, dir, dir != ""
+}
+
+// topByDefault reports whether rc's own order answers p: "top 10 campaigns"
+// names no measure, and a ranking with a row limit has a default one.
+func (rc *reportCommand) topByDefault(p *reportParse) bool {
+	for _, rank := range p.ranks {
+		if rank != rankTop {
+			return false
+		}
+	}
+	return p.measureText == "" && rc.flags["sort"] != nil && rc.flags["limit"] != nil
 }
 
 // groupingFor is the flag and values that group rc's rows as p asks, or nil.
@@ -865,10 +1000,13 @@ func (rc *reportCommand) commandLine(p *reportParse) (string, []string) {
 	if p.measure != nil {
 		if s := measureValueFor(rc.flags["sort"], p.measure); s != "" {
 			set("sort", s, fmt.Sprintf("measure %q", p.measureText))
-			if p.low && rc.flags["sort-dir"] != nil {
-				if dir := flagValueFor(rc.flags["sort-dir"], "asc"); dir != "" {
-					set("sort-dir", dir, "lowest first")
+			if len(p.ranks) > 0 {
+				_, dir, _ := rc.orderFor(p) // accepts refused a command without one
+				order := "highest first"
+				if strings.EqualFold(dir, "asc") {
+					order = "lowest first"
 				}
+				set("sort-dir", dir, fmt.Sprintf("%q: %s", strings.Join(p.rankText, " "), order))
 			}
 		} else if m := measureValueFor(rc.flags["metric"], p.measure); m != "" {
 			set("metric", m, fmt.Sprintf("measure %q", p.measureText))
@@ -876,13 +1014,16 @@ func (rc *reportCommand) commandLine(p *reportParse) (string, []string) {
 			why = append(why, fmt.Sprintf("measure %q", p.measureText))
 		}
 	}
-	if p.top > 0 && rc.flags["limit"] != nil {
+	if len(p.ranks) > 0 && rc.topByDefault(p) {
+		why = append(why, fmt.Sprintf("%q: the command's own order", strings.Join(p.rankText, " ")))
+	}
+	if p.top > 0 {
 		set("limit", strconv.Itoa(p.top), fmt.Sprintf("%d rows", p.top))
 	}
 	switch {
-	case p.period != "" && flagValueFor(rc.flags["period"], p.period) != "":
+	case p.period != "":
 		set("period", p.period, fmt.Sprintf("window %q", p.timeText))
-	case p.from != "" && rc.flags["time-from"] != nil && rc.flags["time-to"] != nil:
+	case p.from != "":
 		line = append(line, "--time-from", p.from, "--time-to", p.to)
 		why = append(why, fmt.Sprintf("window %q (--time-from %s --time-to %s)", p.timeText, p.from, p.to))
 	}
@@ -965,6 +1106,71 @@ func timeWindowsOf(toks, written []string, periods map[string]bool) []timeWindow
 		i = j
 	}
 	return out
+}
+
+// bucketsOf are the different time buckets toks asks for, as written: one of
+// intervals after a cue ("per day", unless "day of ...") or its adverb
+// ("daily"), outside a window.
+func bucketsOf(toks, written []string, intervals map[string]bool) []string {
+	inWindow := map[int]bool{}
+	for _, w := range timeWindowsOf(toks, written, nil) {
+		for i := w.at; i < w.end; i++ {
+			inWindow[i] = true
+		}
+	}
+	var out []string
+	seen := map[string]bool{}
+	add := func(i int, iv string) {
+		if !seen[iv] && !inWindow[i] {
+			seen[iv] = true
+			out = append(out, written[i])
+		}
+	}
+	for i, t := range toks {
+		if reportGroupCues[t] {
+			j := i + 1
+			for j < len(toks) && isReportStop(toks[j]) {
+				j++
+			}
+			if j < len(toks) && intervals[toks[j]] && (j+1 >= len(toks) || toks[j+1] != "of") {
+				add(j, toks[j])
+			}
+		}
+		for iv := range intervals {
+			if isBucketAdverb(t, iv) {
+				add(i, iv)
+			}
+		}
+	}
+	return out
+}
+
+func isBucketAdverb(t, interval string) bool {
+	return t == interval+"ly" || (interval == "day" && t == "daily")
+}
+
+// twoBuckets are the query's buckets when it asks for more than one and the
+// command at path sets a bucket with --interval, which takes one.
+func twoBuckets(tree commandTree, words []string, path string) []string {
+	intervals := map[string]bool{}
+	takes := false
+	for _, rc := range reportCommandsOf(tree) {
+		if rc.interval == nil {
+			continue
+		}
+		takes = takes || rc.info.Path == path
+		for _, s := range rc.interval.AllowedValues {
+			intervals[tokenJoin(s)] = true
+		}
+	}
+	if !takes {
+		return nil
+	}
+	toks, written := searchTokensAsWritten(strings.Join(words, " "))
+	if b := bucketsOf(toks, written, intervals); len(b) > 1 {
+		return b
+	}
+	return nil
 }
 
 // periodValuesOf are the --period values the report commands take.

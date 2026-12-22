@@ -32,8 +32,8 @@ var reportShapes = map[string]string{
 	"ROAS by campaign last 7 days":                "p202 report breakdown --breakdown campaign --period last7",
 	"clicks per day in october":                   "p202 report timeseries --interval day --time-from 2026-10-01 --time-to 2026-10-31",
 	"clicks per hour in october 2024":             "p202 report timeseries --interval hour --time-from 2024-10-01 --time-to 2024-10-31",
-	"which landing page converts best":            "p202 report breakdown --breakdown landing_page --sort conv_rate",
-	"top 10 campaigns by profit":                  "p202 report breakdown --breakdown campaign --sort profit --limit 10",
+	"which landing page converts best":            "p202 report breakdown --breakdown landing_page --sort conv_rate --sort-dir DESC",
+	"top 10 campaigns by profit":                  "p202 report breakdown --breakdown campaign --sort profit --sort-dir DESC --limit 10",
 	"profit by country and device":                "p202 report groups --by country,device --sort profit",
 	"conversions grouped by browser":              "p202 report breakdown --breakdown browser --sort conversions",
 	"show clicks broken down by device yesterday": "p202 report breakdown --breakdown device --sort clicks --period yesterday",
@@ -43,6 +43,20 @@ var reportShapes = map[string]string{
 	"daily clicks by campaign last 30 days":       "p202 report timeseries --group-by campaign --interval day --period last30",
 	"spend per day":                               "p202 spend list --interval day",
 	"forecast revenue per week":                   "p202 forecast --interval week --metric revenue",
+	// best and worst follow the measure: less of a cost is better
+	"worst 5 campaigns by profit":                "p202 report breakdown --breakdown campaign --sort profit --sort-dir ASC --limit 5",
+	"worst 10 landing pages by roi last 30 days": "p202 report breakdown --breakdown landing_page --sort roi --sort-dir ASC --limit 10 --period last30",
+	"which landing page converts worst":          "p202 report breakdown --breakdown landing_page --sort conv_rate --sort-dir ASC",
+	"worst campaigns by cpa":                     "p202 report breakdown --breakdown campaign --sort cpa --sort-dir DESC",
+	"best campaigns by cpa":                      "p202 report breakdown --breakdown campaign --sort cpa --sort-dir ASC",
+	"best 5 campaigns by cost":                   "p202 report breakdown --breakdown campaign --sort cost --sort-dir ASC --limit 5",
+	"best countries by epc":                      "p202 report breakdown --breakdown country --sort epc --sort-dir DESC",
+	"worst 3 traffic sources by cpc this month":  "p202 report breakdown --breakdown source --sort avg_cpc --sort-dir DESC --limit 3 --period thismonth",
+	"bottom 5 campaigns by profit":               "p202 report breakdown --breakdown campaign --sort profit --sort-dir ASC --limit 5",
+	"top 5 campaigns with the lowest cpa":        "p202 report breakdown --breakdown campaign --sort cpa --sort-dir ASC --limit 5",
+	"top 5 worst campaigns by profit":            "p202 report breakdown --breakdown campaign --sort profit --sort-dir ASC --limit 5",
+	"top 10 campaigns":                           "p202 report breakdown --breakdown campaign --limit 10",
+	"daily clicks by day":                        "p202 report timeseries --interval day",
 	// two measures: nothing to sort by
 	"cost per conversion by campaign": "p202 report breakdown --breakdown campaign",
 }
@@ -142,6 +156,78 @@ func TestSearchRefusesAWindowNoPeriodNames(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "no --period value covers \""+window+"\"") {
 			t.Errorf("--quiet %q: %v", query, err)
 		}
+	}
+}
+
+// What no one command line can carry (an order with no measure or two
+// directions, a second bucket, a row count or order the bucketed command does
+// not take) is left unread, never marked as used and dropped.
+func TestSearchLeavesWhatNoLineCarriesUnread(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	for _, query := range []string{
+		"worst campaigns", "which country performs worst", "bottom 5 campaigns", "best and worst campaigns by profit",
+		"worst campaigns by cost per conversion", "worst campaigns by roas",
+		"clicks per hour per day", "weekly clicks by day", "hourly clicks per week",
+		"top 5 campaigns per day", "top 5 campaigns by profit per day last 7 days", "highest revenue per day",
+		"top 5 campaigns by country and device", "campaigns with at least 10 clicks by country",
+		"top 5 profit by country and device", "conversions by country at least 10",
+		"forecast revenue per week in october",
+	} {
+		if ch := reportIntentOf(query); ch != nil {
+			t.Errorf("%q read as a report: %s", query, ch.try)
+		}
+	}
+	for _, query := range []string{"worst campaigns", "which country performs worst", "bottom 5 campaigns"} {
+		if a := searchJSON(t, strings.Fields(query)...); a.GoodMatch || len(a.UnknownTerms) != 1 {
+			t.Errorf("%q: good_match %v, unknown %v", query, a.GoodMatch, a.UnknownTerms)
+		}
+	}
+	if a := searchJSON(t, strings.Fields("clicks per hour per day")...); !a.GoodMatch || a.Results[0].Command != "p202 report hour-by-day" {
+		t.Errorf("clicks per hour per day: good_match %v, first %+v", a.GoodMatch, a.Results)
+	}
+	a := searchJSON(t, strings.Fields("hourly clicks per week")...)
+	if a.GoodMatch || !strings.Contains(a.Hint, "more than one time bucket (hourly, week)") {
+		t.Errorf("hourly clicks per week: good_match %v, hint %q", a.GoodMatch, a.Hint)
+	}
+	_, _, err := executeCommand("search", "--quiet", "hourly", "clicks", "per", "week")
+	if err == nil || !strings.Contains(err.Error(), "--interval takes one time bucket, not hourly and week") {
+		t.Errorf("--quiet hourly clicks per week: %v", err)
+	}
+}
+
+// "matched" says which way a ranked report is ordered, and why.
+func TestSearchReportSaysItsOrder(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	for query, want := range map[string]string{
+		"worst 5 campaigns by profit": `"worst": lowest first (--sort-dir ASC)`,
+		"top campaigns":               `"top": the command's own order`,
+		"worst campaigns by cpa":      `"worst": highest first (--sort-dir DESC)`,
+	} {
+		a := searchJSON(t, strings.Fields(query)...)
+		if len(a.Results) == 0 || !containsString(a.Results[0].Matched, want) {
+			t.Errorf("%q: %+v, want matched %s", query, a.Results, want)
+		}
+	}
+}
+
+// Every measure a report can be sorted by says whether less is better, or
+// "best" by it is not answered.
+func TestEverySortMeasureHasADirection(t *testing.T) {
+	seen := 0
+	for _, rc := range reportCommandsOf(buildCommandTree(rootCmd)) {
+		f := rc.flags["sort"]
+		if f == nil {
+			continue
+		}
+		for _, v := range f.AllowedValues {
+			if _, ok := reportMeasureLessIsBetter[v]; !ok && v != "name" {
+				t.Errorf("%s --sort %s is not in reportMeasureLessIsBetter", rc.info.Path, v)
+			}
+			seen++
+		}
+	}
+	if seen == 0 {
+		t.Error("no report command with a --sort list was read")
 	}
 }
 

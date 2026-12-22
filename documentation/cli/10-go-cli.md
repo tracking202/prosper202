@@ -116,7 +116,12 @@ window a `--period` value names is set on every line whose command takes it, and
 its words are never another flag's value ("this month" is not `--interval month`).
 A window no value names ("last week", "last 7 hours") is never offered as another
 span: `good_match` is false, the hint lists the values and `--time-from`/`--time-to`,
-and `--quiet` refuses. A
+and `--quiet` refuses. A ranked request sets the order in its line: "highest" and
+"lowest" as they say, "best" and "worst" by the measure (`worst 5 campaigns by profit`
+is `--sort profit --sort-dir ASC --limit 5`, `best campaigns by cpa` is
+`--sort cpa --sort-dir ASC`). An order, row count or second time bucket that no
+report line can carry ("worst campaigns", "top 5 campaigns per day", "hourly clicks
+per week") is not read as a report. A
 page or phrase counts in full only when the query names all of it. Each result says
 why it matched and, when a flag value or a task matched, gives the command line to
 try (`p202 search spy` offers `p202 click list --follow`); `--json` returns

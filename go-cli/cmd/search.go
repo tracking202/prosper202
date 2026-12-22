@@ -263,6 +263,9 @@ type searchAnswer struct {
 	// unreadWindow is a window the query names that no --period value
 	// does ("last week", "last 7 hours"), as written.
 	unreadWindow string
+	// buckets are the query's time buckets when it asks for more than the
+	// first result's command takes ("hourly clicks per week").
+	buckets []string
 }
 
 func runSearch(tree commandTree, words []string, limit int) searchAnswer {
@@ -323,6 +326,13 @@ func runSearch(tree commandTree, words []string, limit int) searchAnswer {
 			"add the window as one of those, or ask again with one.",
 			unread, strings.Join(sortedSetKeys(periodValuesOf(reportCommandsOf(tree))), ", "))
 	}
+	if intent == nil && len(answer.Results) > 0 {
+		if b := twoBuckets(tree, words, answer.Results[0].Command); b != nil {
+			answer.GoodMatch, answer.buckets = false, b
+			answer.Hint = fmt.Sprintf("The query asks for more than one time bucket (%s), and --interval takes one: "+
+				"ask again with one of them.", strings.Join(b, ", "))
+		}
+	}
 	if len(answer.Results) > 0 {
 		first := answer.Results[0].Command
 		answer.lead = math.Max(leadOver(bySummed, first), leadOver(byBM25F, first))
@@ -367,6 +377,8 @@ func quietRefusal(a searchAnswer) string {
 		return "nothing matched"
 	case a.unreadWindow != "":
 		return fmt.Sprintf("no --period value covers %q", a.unreadWindow)
+	case len(a.buckets) > 0:
+		return fmt.Sprintf("--interval takes one time bucket, not %s", strings.Join(a.buckets, " and "))
 	case !a.GoodMatch:
 		return fmt.Sprintf("the first result matches %.0f%% of its words", a.Results[0].Coverage*100)
 	case len(a.UnknownTerms) > 0:
