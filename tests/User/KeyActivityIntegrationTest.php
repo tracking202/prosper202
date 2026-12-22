@@ -279,6 +279,8 @@ final class KeyActivityIntegrationTest extends TestCase
     public function testActivityGoesWithItsKeyAndItsUser(): void
     {
         $db = self::requireScratch();
+        // What other suites' deleted keys left in the table is not counted below.
+        ApiKeyActivity::removeOrphans(new Connection($db));
         $kept = self::key(self::ADMIN, '*', null);
         $gone = self::key(self::ADMIN, '*', null);
         $old = str_repeat('a1', 32); // stored as it was before 1.9.78, in the clear
