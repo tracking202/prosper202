@@ -232,6 +232,7 @@ final class TrackingCheckServedIntegrationTest extends TestCase
         self::assertSame(1, self::rowsIn('202_conversion_logs', 'conv_id = ' . (int) $evidence['conversion_id'] . ' AND click_id = '
             . (int) $evidence['click_id'] . ' AND user_id = ' . self::TEST_ACCOUNT . ' AND deleted = 0'), $raw);
 
+        self::assertStringNotContainsString('p202 conversion on click', $this->serverLog(), 'a check that passed leaves nothing in the error log');
         self::assertSame($outgoing, array_map(self::rowsIn(...), self::OUTGOING), 'a check queued something to send');
         self::assertSame($clicks, self::rowsIn('202_clicks', 'user_id = ' . self::USER));
 
