@@ -15,6 +15,8 @@ final class EdgeClickRefused extends \InvalidArgumentException
     public const CONFLICT = 'conflict';
     /** The tracking link does not exist (or no longer does). */
     public const TRACKER = 'tracker_unknown';
+    /** A re-click of a click that was refused, or that has not come within a day. */
+    public const CLICK = 'click_unknown';
     /** The campaign, landing page, rotator or rule is not the link's account's. */
     public const NOT_ACCOUNTS = 'not_the_accounts';
     /** The database refused a value of the click. */

@@ -51,6 +51,9 @@ final class EdgeIngest
     /** No chunk is started after this many seconds of a request. */
     public const RUN_SECONDS = 15;
 
+    /** A re-click is asked for again this long after it was made while its click is not there. */
+    public const RECLICK_WAITS = 86400;
+
     private const UNFINISHED = 'The click is stored and its report rows are not finished; send it again';
     private const ATTEMPTS = 4;
     private const LOCK_WAIT = 5;
@@ -110,6 +113,7 @@ final class EdgeIngest
         $answers = [];
         $clicks = [];
         $reclicks = [];
+        $refused = [];
         foreach ($sent as $n => $one) {
             try {
                 $click = EdgeClick::read($one, $now);
@@ -117,6 +121,9 @@ final class EdgeIngest
                 $id = is_array($one) && is_int($one['id'] ?? null) && $one['id'] > 0 ? $one['id'] : null;
                 $at = is_array($one) && is_int($one['at'] ?? null) && $one['at'] > 0 ? $one['at'] : null;
                 $answers[$n] = $this->refused($id, $at, $e, $now);
+                if ($id !== null && ($one['reclick'] ?? false) !== true) {
+                    $refused[$id] = true;
+                }
                 continue;
             }
             $click->reclick ? $reclicks[$n] = $click : $clicks[$n] = $click;
@@ -136,10 +143,23 @@ final class EdgeIngest
                     ? $this->storeChunk($chunk, $now)
                     : self::later($chunk);
             }
+            $retried = [];
+            foreach ($clicks as $n => $click) {
+                match ($answers[$n]['status']) {
+                    self::REFUSED => $refused[$click->id] = true,
+                    self::RETRY => $retried[$click->id] = true,
+                    default => null,
+                };
+            }
             uasort($reclicks, static fn (EdgeClick $a, EdgeClick $b): int => $a->at <=> $b->at);
             foreach ($reclicks as $n => $click) {
                 $answers += ($this->clock)() - $started < self::RUN_SECONDS
-                    ? [$n => $this->storeReClick($click, $now)]
+                    ? [$n => $this->storeReClick(
+                        $click,
+                        $now,
+                        !isset($retried[$click->id])
+                            && (isset($refused[$click->id]) || $click->at < $now - self::RECLICK_WAITS)
+                    )]
                     : self::later([$n => $click]);
             }
         } finally {
@@ -451,8 +471,11 @@ final class EdgeIngest
         }
     }
 
-    /** @return array{id: ?int, status: string, reason?: string, message?: string} */
-    private function storeReClick(EdgeClick $click, int $now): array
+    /**
+     * @param bool $ends whether waiting for the click ends here, when the install does not hold it
+     * @return array{id: ?int, status: string, reason?: string, message?: string}
+     */
+    private function storeReClick(EdgeClick $click, int $now, bool $ends): array
     {
         try {
             $held = $this->ledger->held([$click->id])[$click->id] ?? ['click' => null, 'finished' => false, 'reclicks' => []];
@@ -463,6 +486,12 @@ final class EdgeIngest
                 }
 
                 return ['id' => $click->id, 'status' => self::ALREADY];
+            }
+            if ($held['click'] === null && $ends) {
+                return $this->refused($click->id, $click->at, new EdgeClickRefused(
+                    EdgeClickRefused::CLICK,
+                    'A re-click of a click the install does not hold and is not being sent'
+                ), $now);
             }
             if ($held['click'] === null) {
                 return self::retry($click->id, 'A re-click of a click the install does not hold; send the click first');

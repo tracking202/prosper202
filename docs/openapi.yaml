@@ -1442,7 +1442,7 @@ paths:
                           description: 0 for a click sent without an id that can be read
                         reason:
                           type: string
-                          enum: [invalid, id_out_of_range, conflict, tracker_unknown, not_the_accounts, value_refused]
+                          enum: [invalid, id_out_of_range, conflict, tracker_unknown, click_unknown, not_the_accounts, value_refused]
                         message:
                           type: string
                         click_time:

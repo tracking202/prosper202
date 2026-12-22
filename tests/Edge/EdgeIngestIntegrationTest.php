@@ -478,6 +478,34 @@ final class EdgeIngestIntegrationTest extends TestCase
         }
     }
 
+    /** A re-click is not asked for again for ever when its click will not come. */
+    public function testAReClickOfAClickThatWillNotComeIsRefused(): void
+    {
+        $click = self::click([
+            'entry' => 'redirector', 'tracker' => self::REDIRECTOR, 'campaign_id' => 5322, 'at' => time() - 60,
+            'url' => 'https://edge.example/tracking202/redirect/rtr.php?t202id=' . self::REDIRECTOR,
+        ]);
+        $again = ['reclick' => true, 'campaign_id' => 0, 'at' => time() - 10] + $click;
+        foreach ([[$again, $click], [$again, ['cpc' => 1] + $click]] as $batch) {
+            [$status, $body] = self::send($batch);
+            self::assertSame([200, 'refused', 'click_unknown'], [
+                $status, $body['data']['clicks'][0]['status'], $body['data']['clicks'][0]['reason'] ?? null,
+            ]);
+        }
+        self::assertSame(['retry'], self::statuses([$again]), 'the click may still come');
+        self::assertSame(['refused'], self::statuses([['at' => time() - 90000] + $again]));
+
+        // A click that is itself asked for again is still on its way, however old.
+        $db = self::requireScratch();
+        $old = ['at' => time() - 90000, 'campaign_id' => 0] + $click;
+        $clock = [0.0, 0.0, 20.0, 1.0]; // out of time for the click, and not for the re-click
+        $answers = (new EdgeIngest($db, new Connection($db), static function () use (&$clock): float {
+            return (float) array_shift($clock);
+        }, 1))->store([self::click(), $old, ['reclick' => true, 'at' => time() - 89000] + $old], time());
+        self::assertSame(['stored', 'retry', 'retry'], array_column($answers, 'status'));
+        self::assertStringContainsString('send the click first', $answers[2]['message']);
+    }
+
     /** @return iterable<string, array{string, list<string>, int, string}> */
     public static function badBodies(): iterable
     {
