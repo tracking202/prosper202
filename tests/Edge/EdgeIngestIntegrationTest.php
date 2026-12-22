@@ -357,6 +357,24 @@ final class EdgeIngestIntegrationTest extends TestCase
         self::assertSame(['already_stored', 'already_stored', 'stored', 'stored'], self::statuses($batch));
     }
 
+    /** A flag that asks for no write is refused, not passed over. */
+    public function testAPreviewIsRefusedAndStoresNothing(): void
+    {
+        foreach (['dry_run', 'staged'] as $flag) {
+            $click = self::click();
+            [$status, , $answer] = self::request(
+                'POST',
+                "/api/v3/edge/clicks?$flag=1",
+                ['Authorization: Bearer ' . self::$key],
+                (string) json_encode(['clicks' => [$click]])
+            );
+            self::assertSame(422, $status, $answer);
+            self::assertStringContainsString("$flag is not supported", $answer);
+            self::assertSame('dry_run_unsupported', json_decode($answer, true)['code'] ?? null);
+            self::assertSame(0, self::tablesHolding($click['id']));
+        }
+    }
+
     /** @return iterable<string, array{string, list<string>, int, string}> */
     public static function badBodies(): iterable
     {

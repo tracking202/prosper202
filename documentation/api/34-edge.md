@@ -104,8 +104,10 @@ the clicks it did not reach as `retry`.
   not one of the tracking link's account.
 - `value_refused`: the database refuses a value. The PHP error log says which.
 
-A body that is not a batch is a 400 or 422, one too large a 413, and a key
-that does not work a 401; nothing of it is stored. 503 with
+A body that is not a batch is a 400 or 422, one too large a 413, one in an
+encoding other than gzip a 415, and a key that does not work a 401 (429 after
+many of them); nothing of it is stored. `?dry_run` and `?staged` are a 422:
+there is no preview. 503 with
 `code: upgrade_pending` means the database is waiting for its upgrade.
 
 ### How it is stored
