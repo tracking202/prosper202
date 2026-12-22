@@ -33,6 +33,12 @@ use Prosper202\Spend\SpendLedger;
  * these are recorded together after each day or hour read, so a run killed
  * part-way keeps them (CLAUDE.md #37).
  *
+ * OpenAI dates a conversion by the ad's click or view, up to 30 days before
+ * the sale, so a day's count goes on growing. The first run of each UTC day
+ * owes the conversions of all 30 days again; the runs between read those of
+ * the days whose spend they read. A run that has not read the conversions it
+ * owes is not complete.
+ *
  * Refused by name, with nothing pulled: an ad account whose currency is
  * not the Prosper202 account's (nothing here converts currencies). A 429 or
  * a refused key leaves the connection alone for an hour, doubling with each
@@ -79,6 +85,11 @@ final class SpendSync
 
     /** Left-out hours a run reads again: at most this many windows of a day, within its page budget. */
     public const int REREAD_WINDOWS = 3;
+
+    /** The most rows (ads x days) OpenAI answers in one conversions request; it refuses more with 413. */
+    private const int CONVERSION_ROWS = 2000;
+    /** The most ads one conversions request names. */
+    private const int CONVERSION_ADS = 500;
 
     private const int BACKOFF_SECONDS = 3600;
     private const int BACKOFF_MAX_SECONDS = 86400;
@@ -154,7 +165,7 @@ final class SpendSync
                 'connection_id' => $connectionId,
                 'account_ref' => $accountRef,
                 'enabled' => $state !== null && (int) $state['enabled'] === 1,
-                // The last run read through to now and left nothing out.
+                // The last run read through to now, with the conversions it owed, and left nothing out.
                 'complete' => $state !== null && (int) $state['last_complete'] === 1,
                 'backfilled_at' => self::time($state['backfilled_at'] ?? null),
                 'last_run_at' => self::time($state['last_run_at'] ?? null),
@@ -227,8 +238,8 @@ final class SpendSync
     /**
      * Pull one connection now, whatever its schedule, until $deadline (unix
      * seconds, null for none) or the page budget, and record the run.
-     * `complete` is true when the run reached the present and no hour is
-     * left out; `outcome` names a failure (REFUSED, RATE_LIMITED,
+     * `complete` is true when the run reached the present, read the
+     * conversions owed and no hour is left out; `outcome` names a failure (REFUSED, RATE_LIMITED,
      * KEY_REFUSED, UNAVAILABLE, UNREADABLE), `wait` the seconds OpenAI's
      * Retry-After asked, and `retry_after` when the hourly run tries again.
      *
@@ -237,7 +248,8 @@ final class SpendSync
      * resume point moves with every day read, rows left out or not (CLAUDE.md
      * #37); the trailing 72 hours it did not cover; the hours left out by
      * earlier runs, each read again once, oldest first, one still left out
-     * going to the back; then the conversions owed since conversions_from.
+     * going to the back; then the conversions owed since conversions_from,
+     * which the first run of a UTC day puts back to 30 days ago.
      *
      * @return array{rows: int, from: int, to: int, complete: bool, error: ?string, note: ?string,
      *     outcome: ?string, wait: ?int, retry_after: int}
@@ -271,15 +283,20 @@ final class SpendSync
         $lost = $gap !== null || count($kept) < count($queue);
         $said = $state === null || $state['left_out'] === null ? null : (string) $state['left_out'];
         $owed = $state === null || $state['conversions_from'] === null ? null : (int) $state['conversions_from'];
+        $lastRun = $state === null || $state['last_run_at'] === null ? null : (int) $state['last_run_at'];
+        if ($lastRun === null || intdiv($lastRun, 86400) !== intdiv($now, 86400)) {
+            // Sales since yesterday may be of clicks on any of the 30 days.
+            $owed = $reach;
+        }
         // The spend this run reads owes its conversions until they are read.
         $runFrom = min($from, $trail);
+        $conversionsFrom = max($reach, min($owed ?? PHP_INT_MAX, $runFrom));
         $ledger = new SpendLedger($this->conn, $this->clock);
 
         $read = ['rows' => 0, 'pages' => 0, 'stopped' => null, 'skipped' => 0, 'first_skip' => null, 'skipped_hours' => []];
         $through = $from;
         $caughtUp = false;
         $rereading = null;
-        $conversionsRead = false;
         $error = null;
         $outcome = null;
         $wait = null;
@@ -330,7 +347,7 @@ final class SpendSync
                 $rereading = null;
             }
             if ($read['stopped'] === null) {
-                [$more, $conversionsRead] = $this->pullConversions($connection, max($reach, min($owed ?? PHP_INT_MAX, $runFrom)), $now);
+                $more = $this->pullConversions($connection, $conversionsFrom, $now, $deadline, $read);
                 if ($more !== null) {
                     $notes[] = $more;
                 }
@@ -361,8 +378,9 @@ final class SpendSync
         // Not read again yet first, then this run's: one that stays bad goes to the back.
         [$left, $leftOut] = $standing();
         $stoppedEarly = $error !== null || $read['stopped'] !== null;
-        // Hours left out or no longer readable keep it incomplete until they are read or a person acts.
-        $complete = !$stoppedEarly && $left === [] && $leftOut === null;
+        // Hours left out or no longer readable keep it incomplete until they are read or a person acts, and so do
+        // conversions still to be read.
+        $complete = !$stoppedEarly && $left === [] && $leftOut === null && $conversionsFrom === null;
 
         $retryAfter = $this->recordRun($connection, [
             'now' => $now,
@@ -373,7 +391,7 @@ final class SpendSync
             'left_out_hours' => $left === [] ? null : implode(',', $left),
             'pending_from' => $caughtUp ? null : $through - $through % 3600,
             'read_to' => $through - $through % 3600,
-            'conversions_from' => $conversionsRead ? null : max($reach, min($owed ?? PHP_INT_MAX, $runFrom)),
+            'conversions_from' => $conversionsFrom,
             'back_off' => $outcome === self::RATE_LIMITED || $outcome === self::KEY_REFUSED ? $outcome : null,
             'wait' => $outcome === self::RATE_LIMITED ? $wait : null,
             'complete' => $complete,
@@ -472,15 +490,18 @@ final class SpendSync
      * in the future: today's are read once today is over), beside
      * Prosper202's for reconciliation (Prosper202\Spend\PlatformConversions).
      * The ads are the ones the ledger holds for the connection in those
-     * hours. OpenAI answers at most 2000 rows (ads x days) and refuses more
-     * with 413: the ads are asked for in groups that fit, halved on a 413.
-     * What could not be read is answered as a note (the spend stands); a 429
-     * or a refused key fails the run as the spend pull does. The second value
-     * is whether they were read: until then the run keeps them owed.
+     * hours. OpenAI answers at most CONVERSION_ROWS rows (ads x days) and
+     * refuses more with 413: the days are read oldest first, as many at a
+     * time as fit with the ads, and the ads halved on a 413. $from moves with
+     * each stretch of days read and is null once all are, so a run stopped by
+     * its page budget, its deadline or OpenAI keeps the rest owed. What could
+     * not be read is answered as a note (the spend stands); a 429 or a
+     * refused key fails the run as the spend pull does.
      *
-     * @return array{0: ?string, 1: bool}
+     * @param array{rows: int, pages: int, stopped: ?string, skipped: int, first_skip: ?string, skipped_hours: array<int, true>} $read
+     * @param-out ?int $from
      */
-    private function pullConversions(SpendConnection $connection, int $from, int $to): array
+    private function pullConversions(SpendConnection $connection, ?int &$from, int $to, ?int $deadline, array &$read): ?string
     {
         $stmt = $this->conn->prepareWrite(
             'SELECT DISTINCT ad_ref FROM 202_spend_ledger WHERE user_id = ? AND platform = ? AND account_ref = ?'
@@ -488,53 +509,67 @@ final class SpendSync
         );
         $this->conn->bind($stmt, 'issii', [$connection->userId, self::PLATFORM, $connection->accountRef, $from, $to]);
         $ads = array_map(static fn (array $row): string => (string) $row['ad_ref'], $this->conn->fetchAll($stmt));
-        if ($ads === []) {
-            return [null, true];
-        }
         $zone = new \DateTimeZone($connection->timezone);
         $start = (new \DateTimeImmutable('@' . $from))->setTimezone($zone)->setTime(0, 0);
         $end = (new \DateTimeImmutable('@' . $to))->setTimezone($zone)->setTime(0, 0);
-        if ($end <= $start) {
-            return [null, true];
-        }
-        $days = max(1, (int) round(($end->getTimestamp() - $start->getTimestamp()) / 86400));
         $store = new \Prosper202\Spend\PlatformConversions($this->conn, $this->clock);
-        $size = max(1, intdiv(2000, $days));
+        $size = max(1, min(count($ads), self::CONVERSION_ADS));
+        $days = intdiv(self::CONVERSION_ROWS, $size);
         $refused = [];
-        $unread = 0;
-        for ($i = 0; $i < count($ads);) {
-            $group = array_slice($ads, $i, $size);
-            try {
-                $rows = $this->insights->conversions($connection->apiKey, $start->getTimestamp(), $end->getTimestamp(), $group);
-            } catch (InsightsFailure $e) {
-                if ($e->tooLarge() && count($group) > 1) {
-                    $size = max(1, intdiv(count($group), 2));
-                    continue;
+        $unread = [];
+        $failed = null;
+        while ($ads !== [] && $start < $end) {
+            $until = min($start->modify('+' . $days . ' days'), $end);
+            for ($i = 0; $i < count($ads);) {
+                $stopped = match (true) {
+                    $read['pages'] >= $this->pageBudget => 'stopped after ' . $read['pages'] . ' page(s), the most one run reads',
+                    $deadline !== null && ($this->clock)() >= $deadline => 'stopped at the run\'s time limit',
+                    default => null,
+                };
+                if ($stopped !== null) {
+                    $read['stopped'] = $stopped . '; OpenAI\'s conversions are read through ' . $start->format('Y-m-d H:i T');
+                    break 2;
                 }
-                if ($e->tooLarge()) {
-                    $unread++;
-                    $i++;
-                    continue;
+                $group = array_slice($ads, $i, $size);
+                $read['pages']++;
+                try {
+                    $rows = $this->insights->conversions($connection->apiKey, $start->getTimestamp(), $until->getTimestamp(), $group);
+                } catch (InsightsFailure $e) {
+                    if ($e->tooLarge() && count($group) > 1) {
+                        $size = max(1, intdiv(count($group), 2));
+                        continue;
+                    }
+                    if ($e->tooLarge()) {
+                        $unread[$group[0]] = true;
+                        $i++;
+                        continue;
+                    }
+                    if ($e->rateLimited() || $e->keyRefused()) {
+                        throw $e;
+                    }
+                    // The spend is written; the conversions are a note, not a failed run.
+                    $failed = 'conversions not read: ' . $e->getMessage();
+                    break 2;
                 }
-                if ($e->rateLimited() || $e->keyRefused()) {
-                    throw $e;
-                }
-                // The spend is written; the conversions are a note, not a failed run.
-                return ['conversions not read: ' . $e->getMessage(), false];
+                $done = $store->write($connection->userId, self::PLATFORM, $connection->accountRef, $connection->timezone, $rows);
+                $refused = [...$refused, ...$done['refused']];
+                $i += count($group);
             }
-            $done = $store->write($connection->userId, self::PLATFORM, $connection->accountRef, $connection->timezone, $rows);
-            $refused = [...$refused, ...$done['refused']];
-            $i += count($group);
+            $start = $until;
+            $from = $start->getTimestamp();
         }
-        $notes = [];
+        if ($failed === null && $read['stopped'] === null) {
+            $from = null;
+        }
+        $notes = $failed === null ? [] : [$failed];
         if ($refused !== []) {
             $notes[] = count($refused) . ' conversion row(s) OpenAI sent were left out: ' . $refused[0];
         }
-        if ($unread > 0) {
-            $notes[] = $unread . ' ad(s)\' conversions were more than OpenAI answers in one request (413) and were not read';
+        if ($unread !== []) {
+            $notes[] = count($unread) . ' ad(s)\' conversions were more than OpenAI answers in one request (413) and were not read';
         }
 
-        return [$notes === [] ? null : implode('; ', $notes), true];
+        return $notes === [] ? null : implode('; ', $notes);
     }
 
     /**
@@ -635,16 +670,19 @@ final class SpendSync
 
     /**
      * A due sync whose connection cannot be used, saying why; turned off
-     * when the connection is gone, left on when its key can be replaced.
+     * when the connection is gone, left on when its key can be replaced. It
+     * read nothing, so the 30 days of conversions a day's first run reads
+     * stay owed.
      */
     private function recordUnreachable(int $connectionId, int $userId, string $why, bool $off): void
     {
         $now = ($this->clock)();
         $stmt = $this->conn->prepareWrite(
             'UPDATE 202_ad_spend_sync SET enabled = IF(? = 1, 0, enabled), last_run_at = ?, last_complete = 0, last_rows = 0, last_error = ?,'
-            . ' last_note = NULL, updated_at = ? WHERE connection_id = ? AND user_id = ?'
+            . ' last_note = NULL, conversions_from = LEAST(COALESCE(conversions_from, ?), ?), updated_at = ? WHERE connection_id = ? AND user_id = ?'
         );
-        $this->conn->bind($stmt, 'iisiii', [$off ? 1 : 0, $now, mb_substr($why, 0, 2000), $now, $connectionId, $userId]);
+        $owed = $now - self::BACKFILL_SECONDS;
+        $this->conn->bind($stmt, 'iisiiiii', [$off ? 1 : 0, $now, mb_substr($why, 0, 2000), $owed, $owed, $now, $connectionId, $userId]);
         $this->conn->executeUpdate($stmt);
     }
 

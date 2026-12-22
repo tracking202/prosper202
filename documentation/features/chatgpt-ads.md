@@ -226,8 +226,9 @@ billed per ad per hour into the spend ledger; the first runs read back about
 30 days. After a rate limit or a refused key it waits longer before trying
 again (doubling from an hour to a day, or as long as OpenAI asks, up to a week), and the card says why. Without a cron job it still runs once an hour while someone is signed
 in and loading pages; a cron job or AutoCron keeps it going when nobody is on
-the site. `p202 spend sync run` runs it now, once the sync is turned on. The card shows the last run, how far the spend reaches, and
-any error.
+the site. `p202 spend sync run` runs it now, once the sync is turned on. The card shows the last run, how far the spend reaches, what
+is still to be read, and any error. OpenAI's own conversion counts are read with it: a sale counts on the day of
+its click, so once a day the last 30 days are read again.
 
 Reports then cost each click that carries an ad at its share of that ad's
 spend for the hour, and say how far the spend data reaches. A click whose ad

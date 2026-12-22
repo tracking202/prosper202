@@ -87,7 +87,7 @@ until turned on.
 
 - `GET /api/v3/spend-ledger/sync` lists each connection's sync: `enabled`,
   `backfilled_at` (when a run first read through the 30 days to now; null until then),
-  `last_run_at`, `complete` (whether the last run was), `last_success_at` (the last complete run), `last_rows`,
+  `last_run_at`, `complete` (whether the last run read through to now, with the conversions it owed, and left nothing out), `last_success_at` (the last complete run), `last_rows`,
   `last_error` (a failed run), `last_note` (what the last run noted),
   `left_out`, `pending_from` and `retry_after` (when the hourly run tries
   again after a rate limit or a refused key).
@@ -107,8 +107,16 @@ request where it may be; the hourly run's two minutes for all connections).
 What it read stands, recorded after each day or hour together with the hours
 it left out, and `pending_from` is the first hour it did not reach: every
 later run starts there, so a long backfill, a stopped or killed run or an
-outage loses nothing OpenAI still keeps. Conversions a run could not read are
-read by the next.
+outage loses nothing OpenAI still keeps.
+
+OpenAI dates a conversion by the ad's click or view, up to 30 days before the
+sale, so an earlier day's `platform_conversions` can go on growing. The first
+run of each UTC day reads the conversions of the last 30 days again, and the
+runs between read those of the days whose spend they read. They are read after
+the spend, oldest day first, within the same budget: a run that stops before
+it has read them, or that OpenAI refuses them to, is **not complete**, `last_note` says so, and
+the next run goes on from the last day read. A sale made in the last hours of a
+click's 30 days can come after that day's last read and is then not counted.
 
 Spend with more than six decimals is rounded half up from its decimal text.
 **A row the ledger still refuses** (negative, null, not a number, too large)
