@@ -209,6 +209,7 @@ final class EdgeIngestIntegrationTest extends TestCase
         yield 'an account' => [['user_id' => 5302], 'invalid', '"user_id"'];
         yield 'a cookie' => [['headers' => ['cookie' => 'a=b']], 'invalid', '"cookie"'];
         yield 'a time to come' => [['at' => time() + 4000], 'invalid', 'future'];
+        yield 'a time in milliseconds' => [['at' => time() * 1000], 'invalid', 'future'];
         yield 'an amount as a number' => [['cpc' => 0.1], 'invalid', 'cpc'];
         yield 'an amount below 0' => [['cpc' => '-0.1'], 'invalid', 'cpc'];
         yield 'a cost the column cannot hold' => [['cpc' => '100.00'], 'invalid', '99.99999'];
@@ -233,7 +234,8 @@ final class EdgeIngestIntegrationTest extends TestCase
         self::assertSame('stored', $stored['status']);
         if (is_int($bad['id'])) {
             self::assertSame(0, self::tablesHolding($bad['id']));
-            self::assertSame($reason, self::one("SELECT reason FROM 202_edge_refusals WHERE click_id = {$bad['id']}"));
+            $at = is_int($bad['at']) && $bad['at'] < 0xFFFFFFFF ? $bad['at'] : 0;
+            self::assertSame("$reason $at", self::one("SELECT CONCAT(reason, ' ', click_time) FROM 202_edge_refusals WHERE click_id = {$bad['id']}"));
         }
     }
 
