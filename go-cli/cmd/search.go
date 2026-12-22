@@ -20,7 +20,9 @@ import (
 
 const (
 	// confidentCoverage is the share of the query's words the first result
-	// must match to be a confident answer. On 137 development queries (the
+	// must pass to be a confident answer. At exactly three words of four a
+	// first result was right 7 times in 26 and stood for 5 of 30 requests no
+	// command does, so three quarters itself is not enough. When it was, on 137 development queries (the
 	// UI's page names, ways of asking for Spy, the agent-eval asks, phrasings
 	// written before tuning, typos, the queries search_test pins) 90 first
 	// results reach it and 84 of those are right; 30 right answers fall below
@@ -315,7 +317,7 @@ func runSearch(tree commandTree, words []string, limit int) searchAnswer {
 		}
 	}
 	withPeriod(tree, answer.Results, periods)
-	answer.GoodMatch = len(answer.Results) > 0 && answer.Results[0].Coverage >= confidentCoverage
+	answer.GoodMatch = len(answer.Results) > 0 && answer.Results[0].Coverage > confidentCoverage
 	if !answer.GoodMatch {
 		answer.Hint = weakMatchHint
 	}
@@ -474,7 +476,7 @@ var searchCmd = &cobra.Command{
 		"october\", \"which landing page converts best\") is read for its grouping, measure\n" +
 		"and window, and the report command that groups that way comes first with them\n" +
 		"set in its command line.\n\n" +
-		"good_match says whether the first is a confident answer (it matched at least three\n" +
+		"good_match says whether the first is a confident answer (it matched more than three\n" +
 		"quarters of your words); a table says so above the list when it is not. --quiet\n" +
 		"prints that first command alone, and asks more before it does, so a script never\n" +
 		"runs a guess: a confident answer, every word one a command has, and a first\n" +

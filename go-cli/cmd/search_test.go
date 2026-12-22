@@ -164,8 +164,8 @@ func TestSearchQuietWantsKnownWordsAndAClearLead(t *testing.T) {
 	setTestHome(t, t.TempDir())
 	for query, why := range map[string]string{
 		// The command is `change apply`: no command says "approve".
-		"approve staged url change":    "no command mentions approve",
-		"show conversions for a click": "too close to call",
+		"approve staged campaign url change": "no command mentions approve",
+		"show conversions for a click":       "too close to call",
 	} {
 		words := strings.Fields(query)
 		if a := searchJSON(t, words...); !a.GoodMatch || len(a.Results) < 2 {

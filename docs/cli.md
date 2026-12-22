@@ -75,7 +75,7 @@ language."; `unknown_terms` in JSON) -- the commands lack it or call it somethin
 else. Each result says why it matched and, when a flag value or a task
 matched, prints the command line to try. It lists candidates, best first (`--limit N`,
 default 5), and says when the first is not a confident match (`good_match: false` in
-JSON: it matched under three quarters of your words); `--quiet` prints the first path
+JSON: it matched three quarters of your words or fewer); `--quiet` prints the first path
 alone, and only for a confident match with no unknown word whose first result scores at
 least 1.25 times the next (or whose words are a page's or a task's own name); otherwise it
 exits 1 with the candidates in its hint. Without `--quiet` it fails (exit 1, nothing on stdout) only when nothing matches, or
