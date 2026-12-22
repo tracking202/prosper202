@@ -51,8 +51,8 @@ final class TrackingHealth
             self::conversion($conn, $userId, $since),
             self::cron(self::cronLastRun($conn), $now),
             self::queue($conn, $userId, $now),
-            self::domain($storedDomain, $base, $last),
-            self::lastCheck($last),
+            self::domain($storedDomain, $base, $last, $since),
+            self::lastCheck($last, TrackingDomain::normalize($storedDomain), $since),
         ];
         $status = self::overall($checks);
 
@@ -196,7 +196,9 @@ final class TrackingHealth
         return self::check(
             'queue',
             $backlog['stuck'] ? self::WARNING : self::OK,
-            $backlog['warning'] ?? 'No conversion is waiting to be sent to a traffic source.',
+            $backlog['warning'] ?? ($backlog['overdue'] > 0
+                ? 'Conversions are waiting to be sent to your traffic sources, and the cron job is running.'
+                : 'No conversion is late to be sent to a traffic source.'),
             $backlog['oldest_due_at'],
             ['overdue' => $backlog['overdue']]
         );
@@ -206,11 +208,11 @@ final class TrackingHealth
      * @param array<string, mixed>|null $last the latest tracking check
      * @return array<string, mixed>
      */
-    private static function domain(string $storedDomain, string $base, ?array $last): array
+    private static function domain(string $storedDomain, string $base, ?array $last, int $since): array
     {
         $domain = TrackingDomain::normalize($storedDomain);
         $https = str_starts_with($base, 'https://');
-        $tried = $last !== null && $domain !== '' && ($last['domain'] ?? null) === $domain;
+        $tried = $last !== null && $domain !== '' && ($last['domain'] ?? null) === $domain && (int) $last['finished_at'] >= $since;
         $problem = $tried ? ($last['domain_problem'] ?? null) : null;
 
         return self::check(
@@ -233,13 +235,23 @@ final class TrackingHealth
     }
 
     /**
+     * A check shows how tracking was then: one from before $since, or of
+     * another tracking domain, is no answer about now.
+     *
      * @param array<string, mixed>|null $last
      * @return array<string, mixed>
      */
-    private static function lastCheck(?array $last): array
+    private static function lastCheck(?array $last, string $domain, int $since): array
     {
         $message = 'No tracking check has been run.';
-        if ($last !== null) {
+        $past = $last === null ? null : match (true) {
+            (int) $last['finished_at'] < $since => 'The latest tracking check is more than ' . self::RECENT_DAYS . ' days old. Run another.',
+            ($last['domain'] ?? null) !== $domain => 'Your tracking domain changed after the latest tracking check. Run another.',
+            default => null,
+        };
+        if ($past !== null) {
+            $message = $past;
+        } elseif ($last !== null) {
             $message = 'The latest tracking check recorded a click and its conversion.';
             foreach ($last['status'] === TrackingCheck::PASSED ? [] : $last['steps'] as $step) {
                 if ($step['id'] === $last['failed_step']) {
@@ -250,7 +262,7 @@ final class TrackingHealth
 
         return self::check(
             'test',
-            $last === null ? self::WAITING : ($last['status'] === TrackingCheck::PASSED ? self::OK : self::FAILED),
+            $last === null || $past !== null ? self::WAITING : ($last['status'] === TrackingCheck::PASSED ? self::OK : self::FAILED),
             $message,
             $last === null ? null : (int) $last['finished_at'],
             []

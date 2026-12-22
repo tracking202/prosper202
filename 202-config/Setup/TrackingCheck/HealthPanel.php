@@ -48,8 +48,10 @@ final class HealthPanel
         $problem = $check['domain_problem'] === null ? '' : p202_flash('warn', 'This server could not reach its own tracking domain '
             . $check['domain'] . ', so it checked itself directly. ' . $check['domain_problem']);
 
-        return p202_flash($passed ? 'ok' : 'bad', $passed
-            ? 'Your tracking works: the test click and its conversion were recorded. They are kept out of your reports.'
+        return p202_flash($passed ? ($problem === '' ? 'ok' : 'warn') : 'bad', $passed
+            ? ($problem === '' ? 'Your tracking works: the test click and its conversion were recorded.'
+                : 'This install records clicks and conversions, but the test did not go through your tracking domain. Open one of your tracking links to check it.')
+                . ' The test is kept out of your reports.'
             : 'The test stopped at "' . self::STEP_NAMES[$check['failed_step']] . '".')
             . $problem . self::rows($check['steps'], self::STEP_NAMES);
     }

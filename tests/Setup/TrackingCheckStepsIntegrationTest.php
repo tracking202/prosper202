@@ -11,6 +11,7 @@ use Prosper202\Conversion\PostbackAuth\PostbackAuthStore;
 use Prosper202\Database\Connection;
 use Prosper202\Setup\TestAccount;
 use Prosper202\Setup\TrackingCheck\CheckTurn;
+use Prosper202\Setup\TrackingCheck\HealthPanel;
 use Prosper202\Setup\TrackingCheck\InstallRequests;
 use Prosper202\Setup\TrackingCheck\TestFixtures;
 use Prosper202\Setup\TrackingCheck\TrackingCheck;
@@ -223,6 +224,20 @@ final class TrackingCheckStepsIntegrationTest extends TestCase
         return (array) self::$db->query('SELECT auth_mode, token_sealed, previous_token_sealed, secret_sealed, previous_secret_sealed FROM 202_postback_auth WHERE user_id = ' . self::USER)->fetch_assoc();
     }
 
+    public function testACheckOfLongAgoOrOfAnotherDomainSaysNothingAboutNow(): void
+    {
+        self::conversionCheck('1.00', true);
+        $conn = new Connection(self::$db);
+        $read = static fn (string $domain, int $now): array => array_column(TrackingHealth::read($conn, self::USER, $domain, 'https://t.example/', $now)['checks'], null, 'id')['test'];
+        self::assertSame('ok', $read('', time())['status']);
+        self::assertSame('ok', $read('', time() + (TrackingHealth::RECENT_DAYS - 1) * 86400)['status']);
+        $old = $read('', time() + (TrackingHealth::RECENT_DAYS + 1) * 86400);
+        self::assertSame(['waiting', 'The latest tracking check is more than 30 days old. Run another.'], [$old['status'], $old['message']]);
+        $moved = $read('https://new.example', time());
+        self::assertSame(['waiting', 'Your tracking domain changed after the latest tracking check. Run another.'], [$moved['status'], $moved['message']]);
+        self::assertNotSame('working', TrackingHealth::read($conn, self::USER, 'https://new.example', 'https://t.example/', time())['status']);
+    }
+
     public function testOneCheckRunsAtATimeOnAnInstall(): void
     {
         $other = self::secondConnection();
@@ -255,6 +270,29 @@ final class TrackingCheckStepsIntegrationTest extends TestCase
             (string) self::$db->query('SELECT DATABASE()')->fetch_row()[0],
             (int) (getenv('P202_TEST_DB_PORT') ?: 3306)
         );
+    }
+
+    public function testAPassThatDidNotUseTheTrackingDomainDoesNotSayTrackingWorks(): void
+    {
+        require_once dirname(__DIR__, 2) . '/202-config/functions-ui.php';
+        $result = self::conversionCheck('1.00', true);
+        self::assertStringContainsString('Your tracking works', HealthPanel::check($result));
+        $html = HealthPanel::check(['domain' => 'typo.example', 'domain_problem' => 'typo.example does not resolve.'] + $result);
+        self::assertStringNotContainsString('Your tracking works', $html);
+        self::assertStringContainsString('did not go through your tracking domain', $html);
+    }
+
+    public function testConversionsStillDueAreNotCalledNone(): void
+    {
+        $now = time();
+        self::exec("REPLACE INTO 202_cronjob_logs (id, last_execution_time) VALUES (1, $now)");
+        self::exec("INSERT INTO 202_notification_pending SET conv_id = 1, user_id = " . self::USER . ", pixel_id = 1, destination = 0, kind = 'reached', generation = 0, status = 'pending', next_attempt_at = 1, url = '', created_at = 1");
+        try {
+            $queue = array_column(TrackingHealth::read(new Connection(self::$db), self::USER, '', 'https://t.example/', $now)['checks'], null, 'id')['queue'];
+            self::assertSame(['ok', 1, 'Conversions are waiting to be sent to your traffic sources, and the cron job is running.'], [$queue['status'], $queue['overdue'], $queue['message']]);
+        } finally {
+            self::exec('DELETE FROM 202_notification_pending WHERE user_id = ' . self::USER);
+        }
     }
 
     public function testA200WithNoConversionBehindItFails(): void

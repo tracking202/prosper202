@@ -78,6 +78,17 @@ the install's own statement, for someone who can look the records up.
 record the check makes: `aff-networks`, `campaigns`, `trackers`, `clicks` and
 `conversions`. The AI agent limits are asked for each one too. It cannot be
 staged or previewed, and an account may run 6 a minute (`429` after that).
+An install runs one check at a time: a check asked for while another runs
+answers `409`, and records and stores nothing.
+
+**Your postback credentials.** A check uses the token or signing secret your
+account has and never replaces it. It makes one only when the account never had
+any. When the stored one cannot be read, your networks' postbacks are refused
+too, so the check fails at `postback` and says how to recover.
+
+**How long a check counts.** A check older than 30 days, or run on another
+tracking domain than the one saved now, no longer says that tracking works: its
+entry in `checks` is `waiting`.
 
 ## Landing-page code — `GET /landing-pages/{id}/code`
 
