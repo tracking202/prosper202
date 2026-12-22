@@ -105,7 +105,8 @@ do not matter. A flag left out has the value the command tree gives as its
 default, so an answer may rely on it. A step refuses a command with a flag
 its alternative does not name when that flag changes what the command does:
 
-- `--dry-run` or `--staged`, which write nothing, and `--apply`, which does;
+- `--dry-run` or `--staged`, which write nothing, and `--apply`, `--save`,
+  `--learn` or `--will-run`, which do;
 - a filter ("Filter by …", "Only …" in help), which leaves part of the answer
   out, and a second window beside the one asked for;
 - `--profile` and the like, which ask another install;

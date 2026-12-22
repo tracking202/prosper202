@@ -24,13 +24,16 @@ var readVerbs = strings.Fields(`
 // writesAll are the commands that change something under a reading word.
 var writesAll = []string{"ad-connection check", "destination test", "user identity-key get"}
 
+// writing are the flags with which a command that only reads changes something.
+var writing = []string{"apply", "save", "learn", "will-run"}
+
 // writes says whether the command, as given, changes something.
 func (g *Grammar) writes(c Command) bool {
 	at := g.command(c.Path)
 	if at == nil || !at.Runnable || c.Help || on(c, "dry-run") || on(c, "staged") {
 		return false
 	}
-	return g.writer(c.Path) || on(c, "apply")
+	return g.writer(c.Path) || slices.ContainsFunc(writing, func(flag string) bool { return on(c, flag) })
 }
 
 // Writes says whether the command these words name changes something.

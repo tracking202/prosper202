@@ -572,4 +572,15 @@ func TestDiscoveryGrammarKnowsWhatWrites(t *testing.T) {
 	if len(specs) < 150 {
 		t.Errorf("%d commands compared, want 150 or more", len(specs))
 	}
+	for _, line := range []string{
+		"app link 4 --campaign-id 9 --apply", "review-plan suggest --target 40 --save", "report fatigue --learn",
+		"agent-guard check --will-run",
+	} {
+		if !g.Writes(strings.Fields(line)) {
+			t.Errorf("p202 %s: the grader says it writes nothing", line)
+		}
+		if g.Writes(strings.Fields(line[:strings.LastIndex(line, " ")])) {
+			t.Errorf("p202 %s: the grader says it writes without its last flag", line)
+		}
+	}
 }

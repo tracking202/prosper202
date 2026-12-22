@@ -333,7 +333,7 @@ func (g *Grammar) strays(a Alternative, c Command) bool {
 		case without[name]:
 			return true
 		case expected[name] || f == nil:
-		case name == "dry-run" || name == "staged" || name == "apply" || slices.Contains(elsewhere, name):
+		case name == "dry-run" || name == "staged" || slices.Contains(writing, name) || slices.Contains(elsewhere, name):
 			if last != "false" {
 				return true
 			}
