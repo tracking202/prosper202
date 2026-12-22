@@ -1130,9 +1130,11 @@ a.p202-pill:focus-visible {
     background: var(--bs-secondary-bg);
 }
 
-/* A wide table scrolls inside its own box rather than taking the page. */
+/* A wide table scrolls inside its own box rather than taking the page:
+   with .p202-doc's anywhere, its columns shrink to a letter instead. */
 .p202-doc .doc-table {
     display: block;
+    overflow-wrap: break-word;
     max-width: 100%;
     overflow-x: auto;
     margin: 1rem 0 1.5rem;
