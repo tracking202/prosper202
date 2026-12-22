@@ -107,15 +107,14 @@ function is_installed(): bool
 
 function upgrade_needed(): bool
 {
+    if (PROSPER202::prosper202_version() != PROSPER202::php_version()) {
+        return true;
+    }
 
-	// Call static methods
-	$mysql_version = PROSPER202::prosper202_version();
-	$php_version = PROSPER202::php_version();
-	if ($mysql_version != $php_version) {
-		return true;
-	} else {
-		return false;
-	}
+    $db = DB::getInstance()->getConnection();
+
+    return \Prosper202\PaymentNotification\ProviderReceiptSchema::needsRepair($db)
+        || \Prosper202\Destinations\GeoReceiptSchema::needsRepair($db);
 }
 
 // info_top() and info_bottom(), the standalone shell: 202-config/functions-standalone-ui.php (U7).
@@ -169,7 +168,7 @@ require_once __DIR__ . '/functions-standalone-ui.php';
 		}
 	}
 
-	function resolve_update_target_path(string $basePath, string $entryName, bool $isDirectory = false)
+	function resolve_update_target_path(string $basePath, string $entryName, bool $isDirectory = false, bool $create = true)
 	{
 		$normalizedEntry = str_replace('\\', '/', $entryName);
 		$normalizedEntry = ltrim($normalizedEntry, '/');
@@ -194,8 +193,12 @@ require_once __DIR__ . '/functions-standalone-ui.php';
 		$targetPath = $basePath . '/' . $normalizedEntry;
 		$targetDirectory = $isDirectory ? $targetPath : dirname($targetPath);
 
-		if (!is_dir($targetDirectory) && !@mkdir($targetDirectory, 0755, true)) {
+		if ($create && !is_dir($targetDirectory) && !@mkdir($targetDirectory, 0755, true)) {
 			return false;
+		}
+		// Asked without creating: what is there already is what must resolve inside.
+		while (!$create && !file_exists($targetDirectory) && !is_link($targetDirectory)) {
+			$targetDirectory = dirname($targetDirectory);
 		}
 
 		$resolvedBasePath = rtrim($basePath, DIRECTORY_SEPARATOR);
@@ -222,12 +225,14 @@ require_once __DIR__ . '/functions-standalone-ui.php';
 	 *
 	 * One implementation for the three places an update writes files
 	 * (auto-upgrade.php, auto-upgrade-premium.php, and the auto-update
-	 * here): the first had none of the realpath and symlink checks, and the
+	 * here), which write them through Prosper202\Update\ReleaseFiles: the
+	 * first had none of the realpath and symlink checks, and the
 	 * other two checked a symlink only when the file existed (#165, #173).
+	 * $create false asks without making the file's directory.
 	 */
-	function resolve_update_write_path(string $basePath, string $entryName)
+	function resolve_update_write_path(string $basePath, string $entryName, bool $create = true)
 	{
-		$candidate = resolve_update_target_path($basePath, $entryName);
+		$candidate = resolve_update_target_path($basePath, $entryName, false, $create);
 		if ($candidate === false || is_link($candidate)) {
 			return false;
 		}
@@ -380,7 +385,11 @@ require_once __DIR__ . '/functions-standalone-ui.php';
 								$FilesUpdated = false;
 
 								if (temp_exists()) {
-									$downloadUpdate = @file_put_contents(__DIR__ . '/temp/prosper202_' . $latest_version . '.zip', $GetUpdate);
+									// Held until this returns: past the files and the database step.
+									$claim = \Prosper202\Update\ReleaseFiles::claim(dirname(__DIR__));
+									$log .= $claim['problem'] ?? '';
+									$downloadUpdate = $claim['problem'] === null
+										&& @file_put_contents(__DIR__ . '/temp/prosper202_' . $latest_version . '.zip', $GetUpdate);
 									$zipFile = __DIR__ . '/temp/prosper202_' . $latest_version . '.zip';
 									$versionProblem = $downloadUpdate
 										? \Prosper202\Update\ReleaseSignature::versionProblem($zipFile, (string) $latest_version, (string) $version)
@@ -402,51 +411,10 @@ require_once __DIR__ . '/functions-standalone-ui.php';
 										$zipResult = $zip->open($zipFile);
 
 										if ($zipResult === TRUE) {
-											$basePath = realpath(dirname(__DIR__));
-											if ($basePath === false) {
-												$log .= 'Unable to resolve update destination path. ';
-												$zip->close();
-												return true;
-											}
-
-											for ($i = 0; $i < $zip->numFiles; $i++) {
-												$thisFileName = $zip->getNameIndex($i);
-												if ($thisFileName === false) {
-													$log .= 'Failed to read entry name at index ' . $i . '. ';
-													continue;
-												}
-
-												if (str_ends_with($thisFileName, '/')) {
-													$targetDirectory = resolve_update_target_path($basePath, $thisFileName, true);
-													if ($targetDirectory === false) {
-														$log .= 'Skipped invalid update directory path: ' . $thisFileName . '. ';
-													}
-												} else {
-													$contents = $zip->getFromIndex($i);
-													if ($contents === false) {
-														$log .= 'Failed to read update file contents: ' . $thisFileName . '. ';
-														continue;
-													}
-													$file_ext = pathinfo($thisFileName, PATHINFO_EXTENSION);
-													// Confined, and never through a symlink.
-													$targetFile = resolve_update_write_path($basePath, $thisFileName);
-													if ($targetFile === false) {
-														$log .= 'Skipped unsafe update file path: ' . $thisFileName . '. ';
-														continue;
-													}
-
-													if ($updateThis = @fopen($targetFile, 'wb')) {
-														fwrite($updateThis, $contents);
-							                            	fclose($updateThis);
-														unset($contents);
-													} else {
-														$log .= "Can't update file:" . $thisFileName . "! Operation aborted";
-													}
-												}
-											}
-
-												$zip->close();
-												$FilesUpdated = true;
+											$zip->close();
+											$files = \Prosper202\Update\ReleaseFiles::install($zipFile, dirname(__DIR__));
+											$FilesUpdated = $files['installed'];
+											$log .= $files['problem'] ?? '';
 											}
 										}
 									} else {

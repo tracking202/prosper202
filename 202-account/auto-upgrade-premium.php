@@ -52,6 +52,8 @@ $release_signature = is_array($array) && is_string($array['signature'] ?? null)
 	? $array['signature']
 	: null;
 $signature_problem = null;
+$files_problem = null;
+$files_changed = false;
 
 // Read once, before anything is replaced: what is drawn after a failed
 // database step may have no database to ask.
@@ -113,7 +115,11 @@ if (($_POST['start_upgrade'] ?? '') === '1' && AUTH::check_csrf_token() && $bloc
 
 		if (temp_exists()) {
 			$installlog .= "Created /202-config/temp/ directory.\n";
-			$downloadUpdate = @file_put_contents(substr(__DIR__, 0, -12) . '/202-config/temp/prosper202_' . $latest_version . '.zip', $GetUpdate);
+			// Held to the end of the page: past the files and the database step.
+			$claim = \Prosper202\Update\ReleaseFiles::claim(dirname(__DIR__));
+			$files_problem = $claim['problem'];
+			$downloadUpdate = $files_problem === null
+				&& @file_put_contents(substr(__DIR__, 0, -12) . '/202-config/temp/prosper202_' . $latest_version . '.zip', $GetUpdate);
 			if ($downloadUpdate) {
 				$installlog .= "Update downloaded and saved!\n";
 				$zipFile = substr(__DIR__, 0, -12) . '/202-config/temp/prosper202_' . $latest_version . '.zip';
@@ -144,54 +150,15 @@ if (($_POST['start_upgrade'] ?? '') === '1' && AUTH::check_csrf_token() && $bloc
 					$installlog .= "\nUpdate process started...\n";
 					$installlog .= "\n-------------------------------------------------------------------------------------\n";
 
-					// Resolve the install root once; every entry must stay inside it.
-					$basePath = realpath(substr(__DIR__, 0, -12));
-					if ($basePath === false) {
-						$installlog .= "Unable to resolve update destination path. Operation aborted.";
-						$FilesUpdated = false;
-						@zip_close($zip);
-					} else {
-						while ($zip_entry = @zip_read($zip)) {
-							$thisFileName = zip_entry_name($zip_entry);
-
-							if (str_ends_with($thisFileName, '/')) {
-								// Validate and confine the directory path before creating it.
-								$targetDirectory = resolve_update_target_path($basePath, $thisFileName, true);
-								if ($targetDirectory === false) {
-									$installlog .= "Skipped invalid update directory path: /" . $thisFileName . "\n";
-								} elseif (is_dir($targetDirectory)) {
-									$installlog .= "Directory: /" . $thisFileName . "......updated\n";
-								} else {
-									$installlog .= "Directory: /" . $thisFileName . "......created\n";
-								}
-							} else {
-								$contents = zip_entry_read($zip_entry, zip_entry_filesize($zip_entry));
-
-								// Confined to the install, and never through a symlink.
-								$targetFile = resolve_update_write_path($basePath, $thisFileName);
-								if ($targetFile === false) {
-									$installlog .= "Skipped unsafe update file path: /" . $thisFileName . "\n";
-									continue;
-								}
-								$status = file_exists($targetFile) ? "updated" : "created";
-
-								if ($updateThis = @fopen($targetFile, 'wb')) {
-									fwrite($updateThis, $contents);
-									fclose($updateThis);
-									unset($contents);
-
-									$installlog .= "File: " . $thisFileName . "......" . $status . "\n";
-								} else {
-									$installlog .= "Can't update file:" . $thisFileName . "! Operation aborted";
-								}
-							}
-							$FilesUpdated = true;
-						}
-						@zip_close($zip);
-					}
+					@zip_close($zip);
+					$files = \Prosper202\Update\ReleaseFiles::install($zipFile, dirname(__DIR__));
+					$installlog .= $files['log'];
+					$files_problem = $files['problem'];
+					$files_changed = $files['changed'];
+					$FilesUpdated = $files['installed'];
 				}
 			} else {
-				$installlog .= "Can't save new update! Operation aborted. Make sure PHP has write permissions!";
+				$installlog .= $files_problem ?? "Can't save new update! Operation aborted. Make sure PHP has write permissions!";
 				$FilesUpdated = false;
 			}
 		} else {
@@ -321,10 +288,12 @@ template_top('1-Click Upgrade');
 							<?php echo p202_flash('ok', 'Prosper202 has been upgraded. Sign in again to use the new version.'); ?>
 							<?php echo p202_signout_form(get_absolute_url(), $_SESSION['token'] ?? null, 'Sign in again', 'btn btn-primary'); ?>
 						<?php } else { ?>
-							<?php echo p202_flash('bad', 'Prosper202 was unable to upgrade. Make sure PHP has permission to change files; your old version keeps working.'); ?>
+							<?php echo p202_flash('bad', $files_problem ?? 'Prosper202 was unable to upgrade. Make sure PHP has permission to change files; your old version keeps working.'); ?>
 							<div class="p202-toolbar">
 								<a class="btn btn-secondary" href="https://support.tracking202.com/" target="_blank" rel="noopener">Get help</a>
-								<?php echo p202_signout_form(get_absolute_url(), $_SESSION['token'] ?? null, 'Continue with the old version', 'btn btn-secondary'); ?>
+								<?php if (!$files_changed) { ?>
+									<?php echo p202_signout_form(get_absolute_url(), $_SESSION['token'] ?? null, 'Continue with the old version', 'btn btn-secondary'); ?>
+								<?php } ?>
 							</div>
 						<?php } ?>
 					</div>

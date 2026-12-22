@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Prosper202\Identity;
 
 use Prosper202\Click\LatestVisit;
+use Prosper202\Conversion\Ledger\MysqlConversionLedger;
 use Prosper202\Database\Connection;
 
 /**
@@ -148,25 +149,38 @@ final class ClickIdentity
      * cannot be taken back. Each is tried again on a lock error, then
      * thrown.
      */
-    public function withdrawIfWithheld(Connection $conn, int $clickId, int $visitTime): void
+    public function withdrawIfWithheld(Connection $conn, int $userId, int $clickId, int $visitTime): void
     {
-        if (!$this->withheld || $clickId <= 0) {
+        if (!$this->withheld || $userId <= 0 || $clickId <= 0) {
             return;
         }
+        $ledger = new MysqlConversionLedger($conn);
         if ($this->refused) {
-            self::onALockErrorAgain(
+            self::writeOwnedClickAgain(
+                $ledger,
+                $clickId,
+                $userId,
                 static fn () => ConsentRefusal::record($conn, $clickId, $visitTime)
             );
         }
-        self::onALockErrorAgain(static fn () => IdentityGraph::withdrawBrowserSignals($conn, $clickId));
+        self::writeOwnedClickAgain(
+            $ledger,
+            $clickId,
+            $userId,
+            static fn () => IdentityGraph::withdrawBrowserSignals($conn, $clickId)
+        );
     }
 
-    /** @param \Closure(): void $write one statement that may be run again */
-    private static function onALockErrorAgain(\Closure $write): void
+    /** @param \Closure(): void $write A refusal or withdrawal written independently under the click lock. */
+    private static function writeOwnedClickAgain(MysqlConversionLedger $ledger, int $clickId, int $userId, \Closure $write): void
     {
         for ($attempt = 1; true; $attempt++) {
             try {
-                $write();
+                $ledger->clickTransaction($clickId, $userId, static function (?array $click) use ($write): void {
+                    if ($click !== null) {
+                        $write();
+                    }
+                });
 
                 return;
             } catch (\Throwable $e) {
@@ -207,18 +221,25 @@ final class ClickIdentity
         }
         for ($attempt = 1; ; $attempt++) {
             try {
-                return $conn->transaction(function () use ($conn, $userId, $clickId, $clickTime): ?int {
-                    $keys = new IdentityKeys($conn);
-                    $signals = $this->signals;
-                    if (isset($this->customerParams['cust_sig'])) {
-                        $customer = RequestSignals::signedCustomer($this->customerParams, $keys->forUser($userId)['link']);
-                        if ($customer !== null) {
-                            $signals[] = $customer;
+                return (new MysqlConversionLedger($conn))->clickTransaction(
+                    $clickId,
+                    $userId,
+                    function (?array $click) use ($conn, $userId, $clickId, $clickTime): ?int {
+                        if ($click === null) {
+                            return null;
                         }
-                    }
+                        $keys = new IdentityKeys($conn);
+                        $signals = $this->signals;
+                        if (isset($this->customerParams['cust_sig'])) {
+                            $customer = RequestSignals::signedCustomer($this->customerParams, $keys->forUser($userId)['link']);
+                            if ($customer !== null) {
+                                $signals[] = $customer;
+                            }
+                        }
 
-                    return (new IdentityGraph($conn, $keys))->attachClick($userId, $clickId, $clickTime, $signals);
-                });
+                        return (new IdentityGraph($conn, $keys))->attachClick($userId, $clickId, $clickTime, $signals);
+                    }
+                );
             } catch (\Throwable $e) {
                 if ($attempt < self::ATTEMPTS
                     && ($e instanceof IdentityRaceException || Connection::isRetryableLockError($e))) {
