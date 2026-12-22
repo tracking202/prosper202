@@ -418,6 +418,29 @@ final class LedgerCurrencyIntegrationTest extends TestCase
             'its network still reports in USD: converted, and what was sent is kept');
     }
 
+    public function testARevenueReportInAnotherCurrencyIsSkippedAndSaysWhy(): void
+    {
+        $this->account('EUR');
+        $this->campaign(7);
+        $this->click(100, 7, '10.00');
+        $this->click(101, 7, '10.00');
+        $importer = new \Prosper202\Conversion\RevenueUploadImporter($this->conn, $this->repo);
+        $csv = static function () {
+            $handle = fopen('php://memory', 'r+');
+            fwrite($handle, "Sub ID,Commission\n100,\$12.50\n101,\u{20AC}7.25\n");
+            rewind($handle);
+
+            return $handle;
+        };
+
+        $preview = $importer->preview(self::USER, $csv(), 0, 1);
+        self::assertSame([1, 1], [$preview['would_record'], $preview['skipped']]);
+        $import = $importer->import(self::USER, 'march.csv', $csv(), 0, 1);
+        self::assertSame([1, 1, [101 => '7.25000']], [$import['recorded'], $import['skipped'], $import['totals']]);
+        self::assertSame(["the commission carries another sign than your account's currency (EUR)" => 1], $import['reasons']);
+        self::assertSame($preview['reasons'], $import['reasons'], 'the preview says the same');
+    }
+
     /** The account moves from USD to EUR at 1700000500, as Personal settings moves it. */
     private function moveToEuros(): void
     {

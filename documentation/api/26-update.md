@@ -377,15 +377,17 @@ Every line is accounted for, as the page accounts for it: `recorded`
 (`would_record` in a dry run) counts the recorded lines, `clicks` counts the
 clicks they are on and `total` sums them, and `totals` gives each click's sum.
 `lines` lists each line that was not recorded — `skipped` with the reason (not
-a subid, the commission is not a number, no click with this subid in your
-account), or `header` (line 1 when its subid cell is not a click id) — and
+a subid, the commission is not a number or carries another sign than the
+account's currency, no click with this subid in your account), or `header` (line 1 when its subid cell is not a click id) — and
 `skipped_reasons` counts every skipped line by its reason. The answer is
 sized by what it lists, not by the report: `lines` holds the first 1,000
 lines not recorded and `totals` the first 1,000 clicks (in the order the
 report names them), and `lines_unlisted` and `totals_unlisted` say how many
 more there were. A report whose subid column is the wrong one skips every
-line; `skipped_reasons` then says why without listing them all. Amounts may carry `$`, spaces and a comma between groups of three
-digits (`1,234.56`); any other comma is not read as a number, so a report
+line; `skipped_reasons` then says why without listing them all. Amounts may carry the sign or code of
+the account's currency (`$12.50` or `12.50 USD` on an account in US dollars),
+spaces and a comma between groups of three digits (`1,234.56`); a line whose
+amount carries another currency's sign is skipped with that reason; any other comma is not read as a number, so a report
 written with a decimal comma (`12,50`, `1.234,56`) has those lines skipped
 rather than recorded at a hundred times the amount. A header
 name that matches no column or more than one, an index past the header, and

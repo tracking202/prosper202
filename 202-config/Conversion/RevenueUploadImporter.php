@@ -11,6 +11,7 @@ use Prosper202\Conversion\Ledger\ConversionSource;
 use Prosper202\Conversion\Ledger\DedupeKey;
 use Prosper202\Conversion\Ledger\MatchMethod;
 use Prosper202\Database\Connection;
+use Prosper202\Update\SubidBatch;
 use RuntimeException;
 
 /**
@@ -74,6 +75,7 @@ final class RevenueUploadImporter
             throw new RuntimeException('choose the subid column and the commission column');
         }
 
+        $currency = SubidBatch::accountCurrency($this->conn, $userId);
         $batchId = $this->createBatch($userId, $fileName);
 
         $unrecorded = self::unrecorded();
@@ -82,7 +84,7 @@ final class RevenueUploadImporter
         $recorded = 0;
         $skipped = 0;
         $lineNo = 0;
-        while (($line = self::readLine($handle, $lineNo, $subidColumn, $amountColumn)) !== false) {
+        while (($line = self::readLine($handle, $lineNo, $subidColumn, $amountColumn, $currency)) !== false) {
             if ($line === null) {
                 continue; // a blank line
             }
@@ -173,6 +175,7 @@ final class RevenueUploadImporter
         if ($subidColumn < 0 || $amountColumn < 0) {
             throw new RuntimeException('choose the subid column and the commission column');
         }
+        $currency = SubidBatch::accountCurrency($this->conn, $userId);
         $start = ftell($handle);
         if ($start === false || !stream_get_meta_data($handle)['seekable']) {
             throw new RuntimeException('the report cannot be read twice: preview() needs a seekable stream');
@@ -183,7 +186,7 @@ final class RevenueUploadImporter
         $ids = [];
         $signed = [];
         $lineNo = 0;
-        while (($line = self::readLine($handle, $lineNo, $subidColumn, $amountColumn)) !== false) {
+        while (($line = self::readLine($handle, $lineNo, $subidColumn, $amountColumn, $currency)) !== false) {
             if ($line !== null && $line['status'] === null) {
                 $ids[(int) $line['click_id']] = true;
                 if ($line['purlink'] !== null) {
@@ -215,7 +218,7 @@ final class RevenueUploadImporter
         $wouldRecord = 0;
         $skipped = 0;
         $lineNo = 0;
-        while (($line = self::readLine($handle, $lineNo, $subidColumn, $amountColumn)) !== false) {
+        while (($line = self::readLine($handle, $lineNo, $subidColumn, $amountColumn, $currency)) !== false) {
             if ($line === null) {
                 continue; // a blank line
             }
@@ -280,9 +283,10 @@ final class RevenueUploadImporter
      *
      * @param resource $handle
      * @param int $lineNo the number of the record before this one; advanced past it
+     * @param string $currency the account's, which the amounts are recorded in
      * @return array<string, mixed>|null|false
      */
-    private static function readLine($handle, int &$lineNo, int $subidColumn, int $amountColumn): array|null|false
+    private static function readLine($handle, int &$lineNo, int $subidColumn, int $amountColumn, string $currency): array|null|false
     {
         $row = fgetcsv($handle, null, ',', '"', '\\');
         if ($row === false) {
@@ -304,10 +308,10 @@ final class RevenueUploadImporter
                     'reason' => 'read as the header row (not a subid)'];
         }
 
-        $amount = self::parseAmount($rawAmount);
+        [$amount, $reason] = self::parseAmount($rawAmount, $currency);
         if ($amount === null) {
             return ['line' => $lineNo, 'subid' => $subid, 'amount' => $rawAmount, 'status' => self::SKIPPED,
-                'reason' => 'the commission is not a number'];
+                'reason' => $reason];
         }
 
         return ['line' => $lineNo, 'subid' => $subid, 'click_id' => $ref->clickId, 'purlink' => $ref->purLinkSubid,
@@ -400,9 +404,12 @@ final class RevenueUploadImporter
     }
 
     /**
-     * A commission cell as a decimal string, or null when it is not one.
-     * Currency symbols, thousands separators and surrounding spaces are what
-     * network reports put around a number; anything else is not a number.
+     * A commission cell as a decimal string and null, or null and why it is
+     * not recorded. The account currency's sign or code, thousands separators
+     * and surrounding spaces are what network reports put around a number;
+     * anything else is not a number. Another currency's sign is not the
+     * account's money ($currency), so the line is skipped saying so: "$12.50"
+     * was recorded as 12.50 euros on an account that counts in euros.
      *
      * A comma is read only as a thousands separator: between groups of three
      * digits, before any decimal point, the first group not starting with 0
@@ -412,24 +419,35 @@ final class RevenueUploadImporter
      * 123.00000, each line marked recorded (measured through POST
      * /conversions/uploads). A comma anywhere else is not a number, and the
      * line is skipped with the reason, never guessed at (CLAUDE.md #4).
+     *
+     * @return array{0: string|null, 1: string|null}
      */
-    public static function parseAmount(string $raw): ?string
+    public static function parseAmount(string $raw, string $currency): array
     {
-        $clean = str_replace(['$', ' ', "\u{00A0}"], '', trim($raw));
+        $notANumber = [null, 'the commission is not a number'];
+        $clean = str_replace([' ', "\u{00A0}"], '', trim($raw));
+        if (preg_match('/^(-?)([^\d.,+-][^\d,+-]{0,3})?(-?\d[\d.,]*)([^\d.,+-][^\d,+-]{0,3})?$/Du', $clean, $m) === 1) {
+            foreach ([$m[2], $m[4] ?? ''] as $sign) {
+                if ($sign !== '' && !in_array(mb_strtolower($sign), SubidBatch::currencySigns($currency), true)) {
+                    return [null, 'the commission carries another sign than your account\'s currency (' . $currency . ')'];
+                }
+            }
+            $clean = $m[1] . $m[3];
+        }
         if (str_contains($clean, ',')) {
             if (preg_match('/^-?[1-9]\d{0,2}(,\d{3})+(\.\d+)?$/D', $clean) !== 1) {
-                return null;
+                return $notANumber;
             }
             $clean = str_replace(',', '', $clean);
         }
         if (preg_match('/^-?\d+(\.\d+)?$/D', $clean) !== 1) {
-            return null;
+            return $notANumber;
         }
         try {
             // An amount a conversion row cannot hold is refused with the line, never clamped (Y5N2).
-            return Amount::fromUnits(Amount::checkedForColumn(Amount::toUnits($clean), 'amount'));
+            return [Amount::fromUnits(Amount::checkedForColumn(Amount::toUnits($clean), 'amount')), null];
         } catch (\InvalidArgumentException) {
-            return null;
+            return $notANumber;
         }
     }
 

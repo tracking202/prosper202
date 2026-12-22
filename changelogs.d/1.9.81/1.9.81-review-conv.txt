@@ -8,3 +8,5 @@ app: Fixed: A refund that arrives before its sale is taken off the sale when it 
 app: Fixed: Record it now, for a postback from before you changed your account's currency, records its amount in the right currency.
 -- Fixed: Update Subids (the page and POST /conversions/subids) records a payout written with the account currency's sign or code in that currency whatever the line's date, the default payout too. On a line dated before the account changed currency it was recorded in the earlier one. An amount with no sign keeps the currency of the line's time.
 app: Fixed: Update Subids keeps the currency you write beside a payout, also on lines dated before you changed your account's currency.
+-- Fixed: Upload Revenue Reports (the page and POST /conversions/uploads) reads a commission with the sign or code of the account's currency before or after it, and skips a line that carries another currency's sign, saying so. "$" was dropped on every account, so $12.50 was recorded as 12.50 euros on an account that counts in euros.
+app: Fixed: Upload Revenue Reports skips amounts written in another currency than your account's instead of recording them as yours.
