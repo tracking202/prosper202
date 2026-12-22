@@ -5,9 +5,11 @@ declare(strict_types=1);
 namespace Tests\Edge;
 
 use PHPUnit\Framework\TestCase;
+use Prosper202\Click\ClickDeletion;
 use Prosper202\Click\ClickId;
 use Prosper202\Click\ClickRetention;
 use Prosper202\Click\MysqlClickRepository;
+use Prosper202\Conversion\MysqlConversionRepository;
 use Prosper202\Database\Connection;
 use Prosper202\Edge\EdgeClick;
 use Prosper202\Edge\EdgeIngest;
@@ -467,6 +469,30 @@ final class EdgeIngestIntegrationTest extends TestCase
             $db->close();
         }
         self::assertSame(['stored', 'stored'], array_column($answers, 'status'));
+    }
+
+    /** What follows a click's own rows is written under its lock, for a click still there. */
+    public function testAClickDeletedBeforeItIsFinishedLeavesNothing(): void
+    {
+        $deleted = self::click(['visitor_id' => bin2hex(random_bytes(16))]);
+        $other = self::click(['visitor_id' => bin2hex(random_bytes(16))]);
+        $db = self::hooked('FORCE INDEX (click_id)');
+        $db->before = static function () use ($deleted): void {
+            $conn = new Connection(self::requireScratch());
+            $deletion = new ClickDeletion($conn, new MysqlConversionRepository($conn), new ClickRetention($conn));
+            self::assertSame(1, $deletion->delete(self::OWNER, [$deleted['id']])['clicks_deleted']);
+        };
+        try {
+            $answers = (new EdgeIngest($db, new Connection($db)))->store([$deleted, $other], time());
+            self::assertNull($db->before, 'the click was deleted once the batch was committed');
+        } finally {
+            $db->close();
+        }
+        self::assertSame(['stored', 'stored'], array_column($answers, 'status'));
+        self::assertSame(0, self::tablesHolding($deleted['id']));
+        foreach (['202_click_request_flags', '202_clicks_visitor', '202_dataengine'] as $table) {
+            self::assertSame('1', self::one("SELECT COUNT(*) FROM $table WHERE click_id = {$other['id']}"), $table);
+        }
     }
 
     /** A re-click whose receipt can't be marked finished is asked for again, as a click is. */

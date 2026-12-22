@@ -1,0 +1,2 @@
+-- New: The signed conversion bridge identifies paid orders for Maxx purchase experiments. A campaign filter in Maxx lets the experiment wait for the order even when a payable lead arrives first.
+app: New: The signed Maxx bridge distinguishes paid orders from other conversions.

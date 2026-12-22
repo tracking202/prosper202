@@ -6,12 +6,14 @@ namespace Prosper202\Conversion\Ledger;
 
 use Prosper202\Click\LatestVisit;
 use Prosper202\Database\Connection;
+use Prosper202\Destinations\DestinationQueue;
+use Throwable;
 
 /**
  * The database half of the conversion ledger: the only code that writes a
  * click's `click_lead` and `click_payout` once the click exists.
  *
- * Every method here must run inside the transaction that holds the click's
+ * Every write here must run inside the transaction that holds the click's
  * lock (lockClick(), or clickTransaction()), taken before the transaction's
  * first plain read. The callers are MysqlConversionRepository::record()
  * and ::softDelete() and the bulk clear below; ClickValueWritersTest fails
@@ -20,6 +22,8 @@ use Prosper202\Database\Connection;
  */
 final class MysqlConversionLedger
 {
+    private const MANAGED_ROW = "(superseded_reason IS NULL OR superseded_reason <> 'pre_ledger')";
+
     public function __construct(private Connection $conn)
     {
     }
@@ -93,6 +97,51 @@ final class MysqlConversionLedger
     public function clickTransaction(int $clickId, ?int $userId, callable $fn): mixed
     {
         return $this->conn->transaction(fn (): mixed => $fn($this->lockClick($clickId, $userId)));
+    }
+
+    /**
+     * lockClick() for many clicks, in the order of their ids: which of them
+     * are there, every visit their account's. First in its transaction, as
+     * lockClick().
+     *
+     * @param non-empty-array<int, int> $accounts the account of each click, by click id
+     * @return array<int, true>
+     */
+    public function lockClicks(array $accounts): array
+    {
+        if ($this->conn->snapshotTaken()) {
+            throw new \LogicException('The clicks\' locks were asked for after their transaction read (CLAUDE.md #36)');
+        }
+        $there = [];
+        foreach ($this->lockVisits(array_keys($accounts)) as $row) {
+            $id = (int) $row['click_id'];
+            $there[$id] = ($there[$id] ?? true) && self::owner($id, $row) === $accounts[$id];
+        }
+        $there = array_filter($there);
+        foreach (array_keys($there) as $id) {
+            $this->conn->holdLock('click:' . $id);
+        }
+
+        return $there;
+    }
+
+    /**
+     * Lock every visit of these clicks, whoever's they are, in the order of
+     * their ids: the rows other ledger writers lock among them.
+     *
+     * @param non-empty-list<int> $clickIds
+     * @return list<array<string, mixed>> click_id, user_id and click_lead of each
+     */
+    public function lockVisits(array $clickIds): array
+    {
+        // By their index: a plan that scans the table would lock every click.
+        $stmt = $this->conn->prepareWrite(
+            'SELECT user_id, click_id, click_lead FROM 202_clicks FORCE INDEX (click_id) WHERE click_id IN ('
+                . implode(', ', array_fill(0, count($clickIds), '?')) . ') ORDER BY click_id FOR UPDATE'
+        );
+        $this->conn->bind($stmt, str_repeat('i', count($clickIds)), $clickIds);
+
+        return $this->conn->fetchAll($stmt);
     }
 
     private function lockClickRow(int $clickId, ?int $userId): bool
@@ -214,9 +263,7 @@ final class MysqlConversionLedger
         }
 
         $stmt = $this->conn->prepareWrite(
-            "SELECT 1 FROM 202_conversion_logs
-             WHERE click_id = ? AND (superseded_reason IS NULL OR superseded_reason <> 'pre_ledger')
-             LIMIT 1"
+            'SELECT 1 FROM 202_conversion_logs WHERE click_id = ? AND ' . self::MANAGED_ROW . ' LIMIT 1'
         );
         $this->conn->bind($stmt, 'i', [$clickId]);
         if ($this->conn->fetchOne($stmt) !== null) {
@@ -277,6 +324,27 @@ final class MysqlConversionLedger
         $this->conn->executeUpdate($link);
 
         return $baselineId;
+    }
+
+    /**
+     * Which of the supplied lead clicks still need a legacy baseline on their next ledger write.
+     *
+     * @param list<int> $leadIds
+     * @return list<int>
+     */
+    public function leadsMissingLegacyBaseline(array $leadIds): array
+    {
+        if ($leadIds === []) {
+            return [];
+        }
+        $placeholders = implode(',', array_fill(0, count($leadIds), '?'));
+        $stmt = $this->conn->prepareWrite(
+            "SELECT DISTINCT click_id FROM 202_conversion_logs WHERE click_id IN ($placeholders) AND " . self::MANAGED_ROW
+        );
+        $this->conn->bind($stmt, str_repeat('i', count($leadIds)), $leadIds);
+        $managed = array_map(static fn (array $row): int => (int) $row['click_id'], $this->conn->fetchAll($stmt));
+
+        return array_values(array_diff($leadIds, $managed));
     }
 
     /**
@@ -463,6 +531,10 @@ final class MysqlConversionLedger
      * while it was being processed and must not be deleted. It also clears
      * the worker's failure state: the change may be what fixes the row.
      *
+     * A change of what counts ('counted_state') also tells the ad platforms
+     * that hold the sale: a restatement, or a refund that counts again
+     * (DestinationQueue::queueRestatements()).
+     *
      * @param list<int> $convIds
      */
     public function enqueue(array $convIds, string $reason): void
@@ -477,6 +549,17 @@ final class MysqlConversionLedger
             );
             $this->conn->bind($stmt, 'iis', [(int) $convId, $now, $reason]);
             $this->conn->executeUpdate($stmt);
+        }
+        if ($reason === 'counted_state' && $convIds !== []) {
+            // A failure to queue is logged and loses the restatement, never the change.
+            try {
+                $this->conn->withSavepoint(fn (): int => (new DestinationQueue($this->conn))->queueRestatements(array_map('intval', $convIds), $now));
+            } catch (Throwable $e) {
+                if (Connection::isRetryableLockError($e) || $this->conn->isRollbackOnly()) {
+                    throw $e;
+                }
+                error_log('Conversions ' . implode(', ', array_map('intval', $convIds)) . ' changed but were not queued for their destinations\' restatements: ' . $e->getMessage());
+            }
         }
     }
 

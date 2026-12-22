@@ -24,6 +24,12 @@ final class FlockOnlyThroughFileLockTest extends TestCase
             'the click path\'s outage count: tried for about 30 ms and dropped rather than keep a visitor waiting or'
                 . ' throw, held for one file write, starting no process',
         ],
+        '202-config/Destinations/Ga4RefundJournal.php' => [
+            1,
+            'the GA4 refund journal: a purchase\'s lock file also holds its receipt\'s digest, read and written through'
+                . ' the locked handle, and a second worker waits its turn, which FileLock does not do; held for one'
+                . ' change of the receipt, starting no process',
+        ],
         'api/v3/Support/ServerStateStore.php' => [
             12,
             'the API state store, outside 202-config: each lock held for one change of its own files inside a'

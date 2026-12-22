@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Prosper202\Click;
 
+use Prosper202\Conversion\Ledger\MysqlConversionLedger;
 use Prosper202\Conversion\Ledger\SupersededReason;
 use Prosper202\Database\Connection;
 use Prosper202\Report\RollupDirty;
@@ -142,6 +143,7 @@ final class ClickRetention
         '202_held_payment_notifications' => 'held for its currency; recorded later, a click that is gone is refused',
         '202_edge_state' => 'the running count of the clicks an edge sent and their highest ids: what the install has recorded, whatever is deleted since',
         '202_edge_refusals' => 'clicks an edge sent that were refused, so no click has the id; pruned to its own bound',
+        '202_provider_receipt_claims' => 'a receipt\'s owner, kept with its conversion: a retry cannot claim another sale',
         '202_shopify_pending_refunds' => 'click_id is always zero; the order click is resolved only when the refund settles',
     ];
 
@@ -359,11 +361,28 @@ final class ClickRetention
         if ($ids === []) {
             return [];
         }
+
+        return $this->conn->transaction(fn (): array => $this->deleteClicksInTransaction($ids));
+    }
+
+    /**
+     * deleteClicks() in the caller's transaction: ClickDeletion deletes a
+     * click with its conversions and goal rows, all under the click's lock.
+     *
+     * @param list<int> $clickIds
+     * @return array<string, int> rows deleted per table
+     */
+    public function deleteClicksInTransaction(array $clickIds): array
+    {
+        $ids = array_values(array_unique(array_map('intval', $clickIds)));
+        if ($ids === []) {
+            return [];
+        }
         $in = implode(',', array_fill(0, count($ids), '?'));
         $types = str_repeat('i', count($ids));
 
-        return $this->conn->transaction(function () use ($ids, $in, $types): array {
-            $this->preserveLegacyPurchaseStanding($ids, $in, $types);
+        return $this->conn->joinTransaction(function () use ($ids, $in, $types): array {
+            $this->preserveLegacyPurchaseStanding($ids);
             // Read before the rows go: the hours are the rows' own.
             RollupDirty::clicksDeleted($this->conn, $ids);
             $rows = [];
@@ -383,15 +402,12 @@ final class ClickRetention
      *
      * @param list<int> $ids
      */
-    private function preserveLegacyPurchaseStanding(array $ids, string $in, string $types): void
+    private function preserveLegacyPurchaseStanding(array $ids): void
     {
         // Take the same click row locks as ledger writers before changing
         // conversion rows, so their final lead state settles first.
-        $lock = $this->conn->prepareWrite("SELECT user_id, click_id, click_lead FROM 202_clicks WHERE click_id IN ($in)
-            ORDER BY click_id FOR UPDATE");
-        $this->conn->bind($lock, $types, $ids);
         $clicksByAccount = [];
-        foreach ($this->conn->fetchAll($lock) as $visit) {
+        foreach ((new MysqlConversionLedger($this->conn))->lockVisits($ids) as $visit) {
             $userId = (int) $visit['user_id'];
             $clickId = (int) $visit['click_id'];
             $clicksByAccount[$userId][$clickId] =
