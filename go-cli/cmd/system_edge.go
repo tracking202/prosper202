@@ -100,6 +100,8 @@ var systemEdgeKeyCreateCmd = &cobra.Command{
 	Short: "Connect an edge: make or replace its key, shown once",
 	Long: "The key is shown once: the install keeps only its SHA-256. Making another replaces it: the one\n" +
 		"before goes on working for 24 hours, so the edge can be given the new one without a gap.\n\n" +
+		"install_token_key, answered with it, signs the app-install tokens of the edge's clicks. It stays\n" +
+		"the same until the keys are revoked.\n\n" +
 		"Cannot be staged. " + systemSettingsNeeds + ", and system:write.",
 	Example: "  p202 system edge key create --json",
 	Args:    cobra.NoArgs,
@@ -118,7 +120,7 @@ var systemEdgeKeyCreateCmd = &cobra.Command{
 		if err := render(data); err != nil {
 			return err
 		}
-		output.Success("Give the key to the edge now; it cannot be shown again.")
+		output.Success("Give key and install_token_key to the edge now; the key cannot be shown again.")
 		return nil
 	},
 }

@@ -437,6 +437,9 @@ final class AccountScopedWriteTest extends TestCase
         'api/v3/Apps/Android/OrphanedPendingClicks.php' => [
             'no user_id tie | 202_app_installs | match_state = \'pending_click\' AND {$scope}' => '$scope is one of the callers\' fixed clauses: `registration_id = ? AND user_id = ?` (a registration\'s own) or the cron sweep\'s install ids',
         ],
+        'api/v3/Apps/Android/InstallTokenKey.php' => [
+            'owned through its parent | 202_deployment_secrets | secret_name = ?' => self::R_EDGE_KEY,
+        ],
         'api/v3/Apps/Android/PendingClickSettler.php' => [
             'no user_id tie | 202_app_installs | install_row_id = ?' => self::R_INSTALL_ROW,
             'no user_id tie | 202_app_installs | install_row_id = ? #2' => self::R_INSTALL_ROW,
@@ -458,7 +461,7 @@ final class AccountScopedWriteTest extends TestCase
         ],
     ];
 
-    private const REVIEWED_CEILING = 142;
+    private const REVIEWED_CEILING = 143;
 
     private const STATEMENT_ENDS = ['ORDER', 'LIMIT'];
 

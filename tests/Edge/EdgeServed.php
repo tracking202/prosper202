@@ -44,7 +44,7 @@ trait EdgeServed
         }
         self::$installPrivacy = self::one('SELECT user_pref_privacy FROM 202_users_pref WHERE user_id = 1');
         self::q("UPDATE 202_users_pref SET user_pref_privacy = 'disabled' WHERE user_id = 1");
-        self::$key = (new EdgeKeys(new Connection(self::$db)))->issue(1, time());
+        self::$key = (new EdgeKeys(new Connection(self::$db)))->issue(1, time())['key'];
         $probe = stream_socket_server('tcp://127.0.0.1:0');
         $name = (string) stream_socket_get_name($probe, false);
         $port = (int) substr($name, strrpos($name, ':') + 1);
@@ -88,6 +88,7 @@ trait EdgeServed
             foreach (['202_edge_keys', '202_edge_clicks', '202_edge_state', '202_edge_refusals'] as $table) {
                 self::q("DELETE FROM $table");
             }
+            self::q("DELETE FROM 202_deployment_secrets WHERE secret_name = 'edge_install_token'");
             self::$db->close();
             self::$db = null;
         }

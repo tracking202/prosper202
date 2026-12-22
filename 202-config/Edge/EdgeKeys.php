@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Prosper202\Edge;
 
+use Api\V3\Apps\Android\InstallTokenKey;
 use Prosper202\Database\Connection;
 use Prosper202\Database\Schema\TableRegistry;
 
@@ -15,6 +16,11 @@ use Prosper202\Database\Schema\TableRegistry;
  * Only its SHA-256 is stored, as an API key's is; the key is shown once.
  * Replacing it leaves the one before working for a day, so the edge can be
  * given the new one without a gap; revoking ends every key at once.
+ *
+ * With the first key comes a second secret, which signs the proof cookie of
+ * the clicks the edge redirects (InstallTokenKey::EDGE_SECRET_NAME). It
+ * outlives a replaced key, since tokens it signed are in circulation, and is
+ * deleted when the keys are revoked.
  */
 final class EdgeKeys
 {
@@ -38,11 +44,13 @@ final class EdgeKeys
     /**
      * A new key, which is the active one from here on. The key before it, if
      * any, works for REPLACED_KEY_GRACE seconds more; one replaced already ends.
+     *
+     * @return array{key: string, install_token_key: string} the second as 64 hex characters
      */
-    public function issue(int $userId, int $now): string
+    public function issue(int $userId, int $now): array
     {
         $key = self::PREFIX . bin2hex(random_bytes(32));
-        $this->conn->transaction(function () use ($key, $userId, $now): void {
+        $signing = $this->conn->transaction(function () use ($key, $userId, $now): string {
             $this->write(
                 'UPDATE `' . TableRegistry::EDGE_KEYS . '` SET revoked_at = ? WHERE revoked_at = 0 AND expires_at > 0',
                 'i',
@@ -59,17 +67,20 @@ final class EdgeKeys
                 'ssii',
                 [hash('sha256', $key), substr($key, 0, strlen(self::PREFIX) + 6), $userId, $now]
             );
+
+            return InstallTokenKey::ensureEdge($this->conn);
         });
 
-        return $key;
+        return ['key' => $key, 'install_token_key' => bin2hex($signing)];
     }
 
-    /** Ends every key now. Answers how many were working. */
+    /** Turns the edge off: ends every key now, and the tokens it signed. Answers how many keys were working. */
     public function revokeAll(int $now): int
     {
         return $this->conn->transaction(function () use ($now): int {
             $working = count($this->working($now));
             $this->write('UPDATE `' . TableRegistry::EDGE_KEYS . '` SET revoked_at = ? WHERE revoked_at = 0', 'i', [$now]);
+            InstallTokenKey::deleteEdge($this->conn);
 
             return $working;
         });

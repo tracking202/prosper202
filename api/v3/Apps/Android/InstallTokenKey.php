@@ -29,6 +29,14 @@ final class InstallTokenKey
 {
     public const SECRET_NAME = 'android_install_token';
 
+    /**
+     * The edge's key: 32 other bytes, there only while an edge is set up
+     * (Prosper202\Edge\EdgeKeys mints and deletes it). It vouches for the
+     * click ids an edge gives out (ClickId::EDGE_FIRST up) and no other, and
+     * the edge never holds the install's.
+     */
+    public const EDGE_SECRET_NAME = 'edge_install_token';
+
     private function __construct()
     {
     }
@@ -64,20 +72,54 @@ final class InstallTokenKey
      */
     public static function load(\mysqli $db): ?string
     {
+        return self::read(new Connection($db), self::SECRET_NAME);
+    }
+
+    /**
+     * The edge's key, or null with no edge set up.
+     *
+     * @throws \RuntimeException when the lookup failed or the stored value is corrupt
+     */
+    public static function loadEdge(Connection $conn): ?string
+    {
+        return self::read($conn, self::EDGE_SECRET_NAME);
+    }
+
+    /** The edge's key, minted when there is none, so tokens in circulation outlive a new edge key. */
+    public static function ensureEdge(Connection $conn): string
+    {
+        $stmt = $conn->prepareWrite('INSERT INTO `' . TableRegistry::DEPLOYMENT_SECRETS . '` (secret_name, secret_value, created_at)'
+            . ' VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE secret_name = secret_name');
+        $conn->bind($stmt, 'ssi', [self::EDGE_SECRET_NAME, bin2hex(random_bytes(32)), time()]);
+        $conn->executeUpdate($stmt);
+
+        return self::loadEdge($conn) ?? throw new \RuntimeException('The edge\'s install-token key was minted but cannot be read back');
+    }
+
+    /** From here on no token the edge signed verifies. */
+    public static function deleteEdge(Connection $conn): void
+    {
+        $stmt = $conn->prepareWrite('DELETE FROM `' . TableRegistry::DEPLOYMENT_SECRETS . '` WHERE secret_name = ?');
+        $conn->bind($stmt, 's', [self::EDGE_SECRET_NAME]);
+        $conn->executeUpdate($stmt);
+    }
+
+    private static function read(Connection $conn, string $name): ?string
+    {
+        $key = $name === self::EDGE_SECRET_NAME ? "edge's install-token key" : 'install-token key';
         try {
-            $conn = new Connection($db);
             $stmt = $conn->prepareWrite('SELECT secret_value FROM `' . TableRegistry::DEPLOYMENT_SECRETS . '` WHERE secret_name = ? LIMIT 1');
-            $conn->bind($stmt, 's', [self::SECRET_NAME]);
+            $conn->bind($stmt, 's', [$name]);
             $row = $conn->fetchOne($stmt);
         } catch (\Throwable $e) {
-            throw new \RuntimeException('install-token key lookup failed: ' . $e->getMessage(), 0, $e);
+            throw new \RuntimeException($key . ' lookup failed: ' . $e->getMessage(), 0, $e);
         }
         if ($row === null) {
             return null;
         }
         $hex = $row['secret_value'] ?? null;
         if (!is_string($hex) || preg_match('/^[0-9a-f]{64}$/D', $hex) !== 1) {
-            throw new \RuntimeException('The stored install-token key is not 64 lower-case hex characters');
+            throw new \RuntimeException('The stored ' . $key . ' is not 64 lower-case hex characters');
         }
 
         return (string) hex2bin($hex);

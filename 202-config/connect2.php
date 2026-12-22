@@ -1097,6 +1097,18 @@ function p202InstallTokenKey(): ?string
 }
 
 /**
+ * The key an edge in front of this install signs its clicks' proof cookies
+ * with; null with no edge. Read only for an edge click whose proof the
+ * install did not sign (InstallTokenGrant).
+ */
+function p202EdgeInstallTokenKey(): ?string
+{
+    return \Api\V3\Apps\Android\InstallTokenKey::loadEdge(
+        new \Prosper202\Database\Connection($GLOBALS['db'] ?? throw new \RuntimeException('no database connection'))
+    );
+}
+
+/**
  * `[[p202_install_token]]` for a click (plan §5.1): the click id signed with
  * the installation's install-token key, `<click_id>.<mac>`, which a Google
  * Play store link carries in `referrer=p202%3D[[p202_install_token]]` to the
@@ -1122,7 +1134,8 @@ function p202ProvenInstallToken($clickId): string
         $clickId,
         \Prosper202\Click\RecordedClicks::has($clickId),
         $_COOKIE,
-        'p202InstallTokenKey'
+        'p202InstallTokenKey',
+        'p202EdgeInstallTokenKey'
     );
 }
 

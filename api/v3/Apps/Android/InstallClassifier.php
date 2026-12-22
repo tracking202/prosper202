@@ -45,12 +45,13 @@ final class InstallClassifier
     /**
      * @param string|null $key the install-token key; required only when the
      *        referrer carries a token (MissingInstallKey otherwise)
+     * @param string|null $edgeKey the edge's (InstallTokenKey::loadEdge())
      * @param array{class: string, tokens: list<string>} $parsed ReferrerParser::parse()
      * @return array{state: MatchState|null, reason: string, click_id: int|null}
      *         state null = "a valid token for click_id: look the click up"
      * @throws MissingInstallKey
      */
-    public static function fromReferrer(InstallPayload $payload, ?array $parsed, ?string $key): array
+    public static function fromReferrer(InstallPayload $payload, ?array $parsed, ?string $key, ?string $edgeKey = null): array
     {
         if ($payload->referrerStatus !== 'ok') {
             return self::final(MatchState::UNAVAILABLE, 'The Play install referrer was not available on the device (' . $payload->referrerStatus . ').');
@@ -76,7 +77,7 @@ final class InstallClassifier
         if ($key === null) {
             throw new MissingInstallKey();
         }
-        $clickId = InstallToken::verify($token, $key);
+        $clickId = InstallToken::verifyEither($token, $key, $edgeKey);
         if ($clickId === null) {
             return self::final(MatchState::BAD_TOKEN, 'The p202 token\'s signature does not verify: it was not issued by this server for that click.');
         }
