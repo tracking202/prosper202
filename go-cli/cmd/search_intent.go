@@ -68,8 +68,23 @@ var (
 	}
 	// reportMeasureWords are measures the flags spell another way: a sale
 	// is a conversion, and to convert best is the highest conversion rate.
-	reportMeasureWords = map[string]string{"conversion rate": "conv rate", "convert": "conv rate", "converting": "conv rate", "sale": "conversion"}
+	reportMeasureWords = map[string]string{"conversion rate": "conv rate", "convert": "conv rate", "converting": "conv rate", "sale": "conversion",
+		// "how much money did I make", "which campaign earned the most"
+		"money": "profit", "make": "profit", "made": "profit", "earn": "profit", "earned": "profit"}
+	// reportGroupingWords are groupings people name in other words than the
+	// flags' values.
+	reportGroupingWords = map[string]string{"operating system": "platform", "os": "platform", "lander": "landing page",
+		"state": "region", "carrier": "isp", "search term": "keyword", "ad": "text ad", "creative": "text ad"}
+	// reportEarnWords are a measure only beside an amount or a ranking:
+	// "how much did I make", never "make a report by country".
+	reportEarnWords = stemmedSet("make", "made", "earn", "earned")
+	// reportAmountWords ask for a total ("how much did I spend today").
+	reportAmountWords = stemmedSet("much", "many", "total", "totals")
 )
+
+// reportTotalsCommand answers a request for one figure over a window, with
+// nothing to group it by.
+const reportTotalsCommand = "p202 report summary"
 
 // The ways a request ranks rows. rankTop is "top", which any other word
 // overrides ("top 5 campaigns with the lowest cpa").
@@ -304,6 +319,12 @@ func buildReportVocab(tree commandTree, rcs []*reportCommand, known func(string)
 			}
 		}
 	}
+	for _, w := range sortedKeys(reportGroupingWords) {
+		if k := tokenJoin(w); !seenDim[k] {
+			seenDim[k] = true
+			v.dims = append(v.dims, strings.Fields(k))
+		}
+	}
 	phrases := make([]string, 0, len(v.measures))
 	for phrase := range v.measures {
 		phrases = append(phrases, phrase)
@@ -407,6 +428,8 @@ type reportParse struct {
 	rankText []string
 	top      int
 	cue      bool
+	// totals is a request for one figure over the window, with no grouping.
+	totals bool
 }
 
 func isReportStop(t string) bool {
@@ -622,10 +645,14 @@ func parseReport(words []string, v reportVocab, now time.Time) *reportParse {
 	}
 
 	// Measures, longest phrase first.
+	ranks := p.asksAmount()
+	for _, t := range toks {
+		ranks = ranks || reportSuperlatives[t]
+	}
 	measureAt := make([]bool, n)
 	for i := 0; i < n; i++ {
 		for _, m := range v.measureBy {
-			if grouping[i] || !matchAt(i, m) {
+			if grouping[i] || !matchAt(i, m) || (reportEarnWords[m[0]] && !ranks) {
 				continue
 			}
 			measureAt[i] = true
@@ -736,10 +763,29 @@ func parseReport(words []string, v reportVocab, now time.Time) *reportParse {
 		}
 	}
 	if len(p.dims) == 0 && p.interval == "" {
-		return nil
+		if !p.asksForTotals() {
+			return nil
+		}
+		p.totals = true
+		return p
 	}
 	p.cue = p.cue || shape || p.period != "" || p.from != ""
 	return p
+}
+
+// asksForTotals reports whether p, which names no grouping and no bucket,
+// asks how much or how many of a measure over a window, and nothing else.
+func (p *reportParse) asksForTotals() bool {
+	return p.asksAmount() && p.measureText != "" && len(p.ranks) == 0 && (p.period != "" || p.from != "") && len(p.residual()) == 0
+}
+
+func (p *reportParse) asksAmount() bool {
+	for _, t := range p.tokens {
+		if reportAmountWords[t] {
+			return true
+		}
+	}
+	return false
 }
 
 func rankKind(word string) string {
@@ -905,6 +951,14 @@ func (rc *reportCommand) valueFor(g *flagInfo, d dimRef) string {
 		if val := flagValueFor(g, r.words); val != "" {
 			return val
 		}
+		for _, w := range sortedKeys(reportGroupingWords) {
+			if tokenJoin(w) != r.words {
+				continue
+			}
+			if val := flagValueFor(g, tokenJoin(reportGroupingWords[w])); val != "" {
+				return val
+			}
+		}
 	}
 	return ""
 }
@@ -927,6 +981,9 @@ func reportIntent(tree commandTree, words []string, fusedOrder map[string]int, k
 	p := parseReport(words, v, searchClock())
 	if p == nil {
 		return nil
+	}
+	if p.totals {
+		return totalsChoice(tree, p)
 	}
 	type cand struct {
 		rc    *reportCommand
@@ -967,6 +1024,30 @@ func reportIntent(tree commandTree, words []string, fusedOrder map[string]int, k
 	ch := &reportChoice{rc: best.rc}
 	ch.try, ch.reasons = best.rc.commandLine(p)
 	return ch
+}
+
+// totalsChoice is reportTotalsCommand over p's window.
+func totalsChoice(tree commandTree, p *reportParse) *reportChoice {
+	for i := range tree.Commands {
+		c := &tree.Commands[i]
+		if c.Path != reportTotalsCommand {
+			continue
+		}
+		rc := &reportCommand{info: c, flags: map[string]*flagInfo{}}
+		for j := range c.Flags {
+			rc.flags[c.Flags[j].Name] = &c.Flags[j]
+		}
+		if p.period != "" && flagValueFor(rc.flags["period"], p.period) == "" {
+			return nil
+		}
+		if p.from != "" && (rc.flags["time-from"] == nil || rc.flags["time-to"] == nil) {
+			return nil
+		}
+		ch := &reportChoice{rc: rc}
+		ch.try, ch.reasons = rc.commandLine(p)
+		return ch
+	}
+	return nil
 }
 
 // commandLine is the command line that answers p, and why each flag is set.

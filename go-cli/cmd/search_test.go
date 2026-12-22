@@ -46,7 +46,7 @@ func TestSearchFindsTheCommandForEachTask(t *testing.T) {
 	}
 
 	a = searchJSON(t, "dead links")
-	if !a.GoodMatch || rankOf(a, "p202 campaign check-urls") != 1 || !containsString(a.Results[0].Matched, `command name "check-urls" (for "link")`) {
+	if !a.GoodMatch || rankOf(a, "p202 campaign check-urls") != 1 || !containsString(a.Results[0].Matched, `task "dead domains in my offer urls"`) {
 		t.Errorf("dead links: %+v", a.Results)
 	}
 

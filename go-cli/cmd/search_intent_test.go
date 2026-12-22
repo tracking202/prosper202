@@ -57,6 +57,15 @@ var reportShapes = map[string]string{
 	"top 5 worst campaigns by profit":            "p202 report breakdown --breakdown campaign --sort profit --sort-dir ASC --limit 5",
 	"top 10 campaigns":                           "p202 report breakdown --breakdown campaign --limit 10",
 	"daily clicks by day":                        "p202 report timeseries --interval day",
+	// one figure over a window, with nothing to group it by
+	"how much did I spend yesterday":              "p202 report summary --period yesterday",
+	"how many clicks and conversions last 7 days": "p202 report summary --period last7",
+	"total revenue in october":                    "p202 report summary --time-from 2026-10-01 --time-to 2026-10-31",
+	"how much money did we make last month":       "p202 report summary --period lastmonth",
+	// earning and groupings in people's words
+	"which country earned the most":   "p202 report breakdown --breakdown country --sort profit --sort-dir DESC",
+	"clicks by operating system":      "p202 report breakdown --breakdown platform --sort clicks",
+	"profit per creative last 7 days": "p202 report breakdown --breakdown text_ad --sort profit --period last7",
 	// two measures: nothing to sort by
 	"cost per conversion by campaign": "p202 report breakdown --breakdown campaign",
 }
@@ -102,6 +111,10 @@ func TestSearchLeavesOtherRequestsToTheRankers(t *testing.T) {
 		"pause the campaign with the most cost", "limit how much the agent can spend per day",
 		// "which X" with nothing ranked, and two windows
 		"which campaign is this click from", "compare revenue this month to last month by campaign",
+		// a total with no window, one of something no measure is, and "make"
+		// as a verb of doing
+		"how many clicks", "how many tracking domains this month", "how much did google charge yesterday",
+		"make a report by country", "make a campaign by country",
 		// a grouping no flag takes, and parts of a day or week (other commands)
 		"conversions by sub id", "which day of the week performs worst", "best hours of the day for conversions",
 	} {
