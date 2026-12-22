@@ -60,6 +60,7 @@ final class IdentityRaceIntegrationTest extends TestCase
     public static function tearDownAfterClass(): void
     {
         self::$db?->query('DROP TRIGGER IF EXISTS p202_test_widen_signal_race');
+        self::$db?->query('DELETE FROM 202_clicks WHERE user_id = 1 AND click_id IN (8001, 8002)');
         self::$db?->close();
         self::$db = null;
     }
@@ -72,6 +73,9 @@ final class IdentityRaceIntegrationTest extends TestCase
         foreach (['202_identity_signals', '202_identity_visitors', '202_identity_observations', '202_identity_merges', '202_clicks_visitor'] as $t) {
             self::$db->query('TRUNCATE TABLE ' . $t);
         }
+        self::$db->query('DELETE FROM 202_clicks WHERE user_id = 1 AND click_id IN (8001, 8002)');
+        self::assertTrue(self::$db->query('INSERT INTO 202_clicks (click_id, user_id, click_time, ppc_account_id, click_cpc)'
+            . ' VALUES (8001, 1, 1700000001, 0, 0), (8002, 1, 1700000002, 0, 0)'));
     }
 
     /** @return array<string, array{string}> */

@@ -8,6 +8,7 @@ use PHPUnit\Framework\TestCase;
 use Prosper202\Attribution\WebhookGuard;
 use Prosper202\Attribution\WebhookSender;
 use Prosper202\Destinations\ConversionFacts;
+use Prosper202\Destinations\Correction;
 use Prosper202\Destinations\DestinationInputException;
 use Prosper202\Destinations\Ga4Destination;
 
@@ -170,6 +171,22 @@ final class Ga4DestinationTest extends TestCase
         }
         self::assertSame([], $this->sent);
         self::assertTrue($this->ga4()->send($settings, ['api_secret' => self::SECRET], self::facts(click: ['c1' => '2123456789.1700000000']), false, self::NOW)->delivered, 'a real GA client id');
+    }
+
+    public function testARefundsClientIdIsScreenedAsItsSalesIs(): void
+    {
+        $settings = $this->settings(['client_id_source' => 'c1', 'params' => ['lead' => 'c2']]);
+        $refund = static fn (string $c1): Correction => new Correction(
+            8, 7, 4242, 30, 'ORD-1001', ['c1' => $c1, 'c2' => 'jane.doe@example.com'], 'USD', 'UTC', self::NOW - 600, self::NOW - 300, null, '5.00000', self::NOW - 60
+        );
+        foreach (['jane.doe@example.com' => 'an email address', ' 12125550143' => 'a phone number'] as $value => $what) {
+            $result = $this->ga4()->sendCorrection($settings, ['api_secret' => self::SECRET], $refund($value), self::NOW);
+            self::assertSame([false, false, false], [$result->delivered, $result->retry, $result->handedOff]);
+            self::assertSame('not sent: c1, which should hold the GA client id, looks like ' . $what . ', and Google Analytics takes none', $result->reason);
+        }
+        self::assertSame([], $this->sent);
+        self::assertTrue($this->ga4()->sendCorrection($settings, ['api_secret' => self::SECRET], $refund('2123456789.1700000000'), self::NOW)->delivered);
+        self::assertStringNotContainsString('jane', (string) $this->sent[0][CURLOPT_POSTFIELDS], 'a refund carries no mapped value');
     }
 
     public function testAClientIdFromAClickVariable(): void
