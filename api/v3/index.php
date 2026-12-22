@@ -618,6 +618,25 @@ try {
             // The postback token rides in the URLs only for a key that may write conversions.
             $r->get('/conversions/postback-code', fn() => $crud($code)->postbackCode($queryParams, null, $auth->hasScope('conversions:write')));
         }, [$setupSection]);
+        // "Is my tracking working?": what the account's records say, and a test
+        // click, postback and conversion through this install's own endpoints.
+        // The read shows clicks and conversions, so it needs read scope on both;
+        // the kinds of record a check writes are writtenAreas()'. Not stageable, and
+        // no preview: a check changes no setup and no report.
+        $router->group('/setup', function (Router $r) use ($crud, $queryParams, $payload, $auth, $stateStore, $actorUserId) {
+            $cls = \Api\V3\Controllers\TrackingCheckController::class;
+            $r->get('/tracking-check', function () use ($crud, $cls, $auth, $queryParams): array {
+                $auth->requireScope('clicks:read');
+                $auth->requireScope('conversions:read');
+
+                return $crud($cls)->show($queryParams);
+            });
+            $r->post('/tracking-check', fn() => $crud($cls)->run(
+                $payload,
+                new \Api\V3\Support\TrackingCheckLimit($stateStore(), $actorUserId),
+                $queryParams
+            ));
+        }, [$setupSection]);
         // Postback authentication: what Account › API Integrations asks for,
         // as the page does. The read too needs conversions:write: it hands out
         // the token and the signing secret, which record and reverse conversions
@@ -2072,7 +2091,7 @@ try {
                 'ppc_accounts'  => '/ppc-accounts',
                 'trackers'      => '/trackers, /trackers/check-links',
                 'landing_pages' => '/landing-pages',
-                'setup'         => '/landing-pages/{id}/code, /conversions/postback-code, /ppc-networks/{id}/variables, /ppc-accounts/{id}/pixels',
+                'setup'         => '/setup/tracking-check, /landing-pages/{id}/code, /conversions/postback-code, /ppc-networks/{id}/variables, /ppc-accounts/{id}/pixels',
                 'text_ads'      => '/text-ads, /text-ads/check-copy',
                 'forecast_events' => '/forecast-events',
                 'clicks'        => '/clicks',
@@ -2430,18 +2449,18 @@ try {
         $r->post('/check', fn() => $make()->check($payload));
     });
 
-    $router->group('/staged-changes', function (Router $r) use ($stagedChanges, $buildRouters, $queryParams, $agentGuard) {
+    $router->group('/staged-changes', function (Router $r) use ($stagedChanges, $buildRouters, $queryParams, $agentGuard, $auth) {
         $r->get('', fn() => $stagedChanges()->list($queryParams));
         $r->get('/{id}', fn($ctx) => $stagedChanges()->get((string)$ctx['id']));
         $r->post('/{id}/discard', fn($ctx) => $stagedChanges()->discard((string)$ctx['id']));
-        $r->post('/{id}/apply', function ($ctx) use ($stagedChanges, $buildRouters, $agentGuard) {
+        $r->post('/{id}/apply', function ($ctx) use ($stagedChanges, $buildRouters, $agentGuard, $auth) {
             return $stagedChanges()->apply(
                 (string)$ctx['id'],
                 // Rebuild the routes around the recorded payload and the
                 // PROPOSER's id: the write lands in the account that
                 // proposed it, while authorization (requireAdmin, scope)
                 // still runs against the applier's credentials below.
-                function (string $m, string $p, array $body, int $proposerId) use ($buildRouters, $agentGuard) {
+                function (string $m, string $p, array $body, int $proposerId) use ($buildRouters, $agentGuard, $auth) {
                     $target = $buildRouters($body, [], $proposerId)['router']->match($m, $p);
                     if ($target === null) {
                         throw new ConflictException('The staged operation no longer matches a route on this server.');
@@ -2451,17 +2470,20 @@ try {
                     }
                     // A key the proposer's AI agent limits hold is held here
                     // too: applying is not a way round them.
-                    $guardArea = scopeAreaForPath($p);
-                    $guardLog = $guardArea === null ? null : $agentGuard->check($proposerId, $m, $p, $guardArea, AgentGuardGate::APPLY, true, $body);
+                    // apply() asked for the path's own area; the write may name more.
+                    foreach (writtenAreas($m, $p, $body) as $area) {
+                        $auth->requireScope($area . ':write');
+                    }
+                    $guardLogs = checkAgentLimits($agentGuard, $proposerId, $m, $p, $body, AgentGuardGate::APPLY, true);
                     try {
                         return ($target['handler'])($target['pathParams']);
                     } catch (\Throwable $e) {
-                        if ($guardLog !== null) {
+                        foreach ($guardLogs as $guardLog) {
                             $agentGuard->notRun($proposerId, $guardLog, $e);
                         }
                         throw $e;
                     } finally {
-                        if ($guardLog !== null) {
+                        foreach ($guardLogs as $guardLog) {
                             $agentGuard->release($proposerId);
                         }
                     }
@@ -2623,6 +2645,9 @@ try {
     }
     if ($scopeArea !== null) {
         $auth->requireScope($scopeArea . ':' . $scopeAction);
+        foreach (writtenAreas($method, $path, $payload) as $area) {
+            $auth->requireScope($area . ':' . $scopeAction);
+        }
     }
 
     if ($stagedWrite) {
@@ -2689,7 +2714,7 @@ try {
         }
         if ($scopeArea !== null) {
             // A proposal the AI agent limits refuse outright is not recorded.
-            $agentGuard->check($userId, $method, $path, $scopeArea, AgentGuardGate::STAGED, true, $payload);
+            checkAgentLimits($agentGuard, $userId, $method, $path, $payload, AgentGuardGate::STAGED, true);
         }
         $response = ['_status' => 202] + $stagedChanges()->stage($method, $path, $payload, $stagePreview);
     } else {
@@ -2715,20 +2740,20 @@ try {
         } else {
             // A write a key the AI agent limits hold sends runs only when
             // they allow it; a preview is not a write and is not held.
-            $guardLog = null;
+            $guardLogs = [];
             if (!$dryRun && $scopeArea !== null && $scopeAction === 'write') {
-                $guardLog = $agentGuard->check($userId, $method, $path, $scopeArea, AgentGuardGate::DIRECT, $stageableRouter->match($method, $path) !== null, $payload);
+                $guardLogs = checkAgentLimits($agentGuard, $userId, $method, $path, $payload, AgentGuardGate::DIRECT, $stageableRouter->match($method, $path) !== null);
             }
             try {
                 // A previewing write's handler reads dry_run itself.
                 $response = ($match['handler'])($match['pathParams']);
             } catch (\Throwable $e) {
-                if ($guardLog !== null) {
+                foreach ($guardLogs as $guardLog) {
                     $agentGuard->notRun($userId, $guardLog, $e);
                 }
                 throw $e;
             } finally {
-                if ($guardLog !== null) {
+                foreach ($guardLogs as $guardLog) {
                     $agentGuard->release($userId);
                 }
             }
@@ -2916,6 +2941,36 @@ function writeDryRunRequested(array $queryParams): bool
 function scopeAreaForPath(string $path): ?string
 {
     return Auth::scopeAreaForPath($path);
+}
+
+/**
+ * The areas a request to $path is held to, by the key's scopes and by the AI
+ * agent limits: the path's own, and for a write that makes records of several
+ * kinds each of theirs, as their own routes would ask.
+ *
+ * @param array<array-key, mixed> $body
+ * @return list<string>
+ */
+function writtenAreas(string $method, string $path, array $body): array
+{
+    if ($method === 'POST' && $path === '/setup/tracking-check') {
+        return \Api\V3\Controllers\TrackingCheckController::WRITTEN_AREAS;
+    }
+    $area = scopeAreaForPath($path);
+
+    return $area === null ? [] : [$area];
+}
+
+/**
+ * The AI agent limits' check of a write, for each area it writes
+ * (AgentGuardGate::checkEach()).
+ *
+ * @param array<array-key, mixed> $body
+ * @return list<int> the log ids to release() and, when the write fails, notRun()
+ */
+function checkAgentLimits(AgentGuardGate $guard, int $accountId, string $method, string $path, array $body, string $source, bool $stageable): array
+{
+    return $guard->checkEach($accountId, $method, $path, writtenAreas($method, $path, $body), $source, $stageable, $body);
 }
 
 /**

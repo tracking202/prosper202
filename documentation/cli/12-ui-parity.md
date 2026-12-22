@@ -41,6 +41,7 @@ record links only to the caller's own records
 | Get LP Code | `GET /landing-pages/{id}/code` (`?offers=campaign:12,rotator:3` for an advanced page) | `p202 landing-page code <id>` (`--offer`) | ✅ |
 | Get LP Code › Check my page, and each page's code check on Landing Pages | `POST /landing-pages/{id}/check` | `p202 landing-page check <id>` | ✅ |
 | Get Links | `POST /trackers`, `GET /trackers/{id}/url` (`t202kw`, `c1`–`c4`, `utm_*`, the source's custom variables) | `p202 tracker create`, `tracker create-with-url`, `tracker get-url`, `tracker bulk-urls` | ✅ |
+| Help › Is my tracking working?, Run a test | `GET /setup/tracking-check`, `POST /setup/tracking-check` | `p202 setup health`, `p202 setup check` | ✅ |
 | Postback/Pixel | `GET /conversions/postback-code` | `p202 conversion postback-url`, `p202 conversion pixel` (`--type simple\|advanced\|universal`, `--iframe`) | ✅ |
 | Inbound Log | `GET /conversions/inbound-log` (`search`), `POST /conversions/inbound-log/{id}/record` | `p202 conversion inbound-log --search`, `p202 conversion inbound-log record <inbound_id>` | ✅ |
 | Inbound Log: Shopify refunds not recorded | `GET /conversions/shopify-refunds`, `POST /conversions/shopify-refunds/{id}/record`, `POST /conversions/shopify-refunds/{id}/close` | `p202 conversion shopify-refunds list`, `record`, `close` | ✅ |

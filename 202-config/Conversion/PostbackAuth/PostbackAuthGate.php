@@ -54,6 +54,7 @@ final class PostbackAuthGate
         if ($userId <= 0) {
             return new PostbackAuthRefusal('no_account', 'The request names no account this install can authenticate it for.');
         }
+        $userId = $this->store->credentialAccount($userId);
         // Mode off accepts every request for the account and opens nothing: a stale token on a
         // network's URL keeps converting, and a credential that cannot be read
         // stops nothing.
@@ -106,7 +107,7 @@ final class PostbackAuthGate
         if ($presented->isSigned()) {
             $needed[] = PostbackCredential::SIGNING_SECRET;
         }
-        $asToken = $this->store->settings($userId, $needed, $now)->withMode(PostbackAuthMode::TOKEN);
+        $asToken = $this->store->settings($this->store->credentialAccount($userId), $needed, $now)->withMode(PostbackAuthMode::TOKEN);
         if (self::decide($asToken, $presented, $endpoint, $now) !== null) {
             return 'invalid';
         }

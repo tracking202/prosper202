@@ -86,6 +86,12 @@ final class PostbackAuthStore
     {
     }
 
+    /** Whose credentials a request for $userId is held to: a tracking check's test account answers for its operator. */
+    public function credentialAccount(int $userId): int
+    {
+        return \Prosper202\Setup\TestAccount::credentialOwner($this->conn, $userId);
+    }
+
     /**
      * The account's mode, read without opening any credential: what deciding
      * a request that presents none needs, so an unreadable credential never

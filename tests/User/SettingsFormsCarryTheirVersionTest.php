@@ -75,6 +75,9 @@ final class SettingsFormsCarryTheirVersionTest extends TestCase
             'name="delete_all"' => 'deletes what the account shared; posts no shown values',
             'name="delete_tool"' => 'deletes what the account shared from the tool it names',
         ],
+        '202-account/help.php' => [
+            'data-p202-ajax-target="#tracking-check-result"' => 'runs a tracking check; posts no values',
+        ],
         '202-account/learning.php' => [
             'name="action" value="refresh"' => 'learns again from the data; posts no values',
             'name="subject"' => 'holds or releases the setting and subject it names; posts no values',

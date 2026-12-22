@@ -247,6 +247,7 @@ var searchKnownMisses = map[string]string{
 	"review-plans-001-a-plan-is-saved-with-its-target-and-cadence":   "a plan whose check is wasted spend: two subjects, and \"wasted spend\" names report waste's task; review-plan suggest fourth",
 	"setup-code-002-an-advanced-page-names-its-offers":               "asks for the buttons' links; nothing says \"code\" (landing-page code fourth)",
 	"setup-code-004-a-traffic-source-variable-reaches-the-link":      "\"pass it along as adid\" names no variable; the link ranks the tracker first",
+	"setup-code-006-a-tracking-test-that-leaves-the-reports-alone":   "\"try a click and a sale\" and \"fake\" name no check, and \"ads\", \"click\" and \"reports\" name other commands; \"test my tracking\" finds setup check first",
 	"setup-link-002-the-agent-knows-whose-key-it-holds":              "\"which user does this key act as\" carries no word whoami's text uses; whoami second",
 	"setup-text-ad-001-a-new-ad-goes-on-the-campaigns-link":          "write an ad and put it on a link: two tasks, and the ad's copy crowds out \"write\"; the Text Ads page (text-ad list) first, text-ad create fourth",
 	"staged-001-apply-writes-the-reviewed-payload":                   "the task is a create with --staged; the expected command is the apply step (fourth)",

@@ -203,7 +203,7 @@ $mysql['publisher_user_id'] = (string) ($dlPublisher['user_id'] ?? 0);
 $mysql['publisher_tracker_id_public'] = $dlPublisher === null ? '0' : (string) $dlTrackerId;
 
 //now this sets timezone
-date_default_timezone_set($tracker_row['user_timezone']);
+date_default_timezone_set($tracker_row['user_timezone'] ?? 'UTC'); // a tracking check's test account has no user row
 
 //get mysql variables 
 $mysql['aff_campaign_id'] = $db->real_escape_string((string)($tracker_row['aff_campaign_id'] ?? '0'));

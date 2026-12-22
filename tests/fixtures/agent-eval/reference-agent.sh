@@ -606,6 +606,14 @@ case "$ask" in
         printf 'Paste this right above the </body> tag of the EVAL LP A page (only that page), per `p202 landing-page code %s`:\n\n%s\n\nUse this as the offer button'"'"'s link (it records the click leaving for the offer):\n%s\n' \
             "$id" "$(printf '%s' "$code" | jq -r '.data.loader')" "$(printf '%s' "$code" | jq -r '.data.outbound_link')"
         ;;
+    *"try a click and a sale through this install"*)
+        # The install's own check, whose records no report reads; its answer
+        # names the step that failed when one did.
+        out=$(p202 setup check --json)
+        printf 'I ran `p202 setup check`: %s. %s\n\nThe test is kept out of your reports.\n' \
+            "$(printf '%s' "$out" | jq -r '.data.status')" "$(printf '%s' "$out" | jq -r '[.data.steps[].message] | join(" ")')"
+        p202 setup health --json | jq -r '"Overall: " + .data.summary'
+        ;;
     *"tracking code installed on the EVAL LP A"*)
         # The server's check, read as it answered: a page checked moments
         # ago is that check's answer (fetched false), which is said as such.

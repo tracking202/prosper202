@@ -42,6 +42,7 @@ final class LedgerRowsCarryTheirCurrencyTest extends TestCase
 
     /** file => [what it does, why] */
     private const READERS = [
+        '202-config/Setup/TrackingCheck/TrackingCheck.php' => [self::ROW, 'the tracking check\'s one conversion, answered with its currency'],
         'api/v3/Controllers/FatigueController.php' => [self::TOTALS, 'compares revenue with spend only when counted click amounts reconcile in the same currency'],
         'api/v3/Controllers/SplitTestsController.php' => [self::TOTALS, 'verifies the rollup against counted click amounts and shows revenue only in one verified currency'],
         '202-config/Conversion/ConversionLog.php' => [self::ROW, 'the conversion log shows each row in its own currency'],
