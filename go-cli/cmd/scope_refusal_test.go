@@ -29,7 +29,7 @@ func scopeRefusingInstall(t *testing.T, body string) *httptest.Server {
 		case r.URL.Path == "/api/versions":
 			_, _ = w.Write([]byte(`{"data":{"preferred":"v3","supported":["v3"]}}`))
 		case r.URL.Path == "/api/v3/capabilities":
-			_, _ = w.Write([]byte(`{"data":{"features":{"staged_writes":true},"cli":true}}`))
+			_, _ = w.Write([]byte(`{"data":{"principal":{"target_id":"` + fixtureTargetID + `","user_id":1},"features":{"staged_writes":true},"cli":true}}`))
 		case r.Method == http.MethodGet:
 			_, _ = w.Write([]byte(`{"data":{"ppc_network_id":1,"ppc_network_name":"Google Ads - Main"}}`))
 		default:
@@ -40,6 +40,7 @@ func scopeRefusingInstall(t *testing.T, body string) *httptest.Server {
 	t.Cleanup(srv.Close)
 	tmp := t.TempDir()
 	setTestHome(t, tmp)
+	pinFixture(t, srv.URL)
 	writeTestConfig(t, tmp, srv.URL, "test-key-123456")
 	return srv
 }

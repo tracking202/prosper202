@@ -14,18 +14,24 @@
 
 declare(strict_types=1);
 
+use Api\V3\Controllers\DestinationsController;
 use Api\V3\Controllers\ReportsController;
 use Api\V3\Exception\ValidationException;
+use Prosper202\Database\Connection;
+use Prosper202\Destinations\DestinationStore;
+use Prosper202\Http\PostedId;
 use Prosper202\Report\Geo\GeoInputs;
 use Prosper202\Report\Geo\MoveHeadline;
 use Prosper202\Report\Geo\WorldMap;
 use Tracking202\Analyze\AnalyzeReportController;
+use Tracking202\Analyze\GeoGoogleAdsPanel;
 use Tracking202\Report\ReportFilterInput;
 use Tracking202\Report\ReportPrefsStore;
 
 $rootPath = dirname(__DIR__, 2);
 include_once $rootPath . '/202-config/connect.php';
 require_once __DIR__ . '/AnalyzeReportController.php';
+require_once __DIR__ . '/GeoGoogleAdsPanel.php';
 
 AUTH::require_user();
 AUTH::require_permissions('access_to_campaign_data');
@@ -71,6 +77,11 @@ $self = $base . '/tracking202/analyze/geo_confidence.php';
 $e = static fn (mixed $v): string => htmlspecialchars((string) $v, ENT_QUOTES, 'UTF-8');
 
 $accountId = (int) ($_SESSION['user_own_id'] ?? 0);
+// The report's parameters, as the Apply to Google Ads preview sends them on.
+$reportParams = array_filter([
+    'time_from' => (string) $time['from'],
+    'time_to' => (string) $time['to'],
+] + $asked, static fn (string $v): bool => $v !== '');
 $report = null;
 $fieldErrors = [];
 $currency = 'USD';
@@ -79,17 +90,76 @@ try {
     $lists = array_intersect_key($store->lists($accountId), $lists) + $lists;
     $reports = new ReportsController($db, $accountId);
     $currency = $reports->accountCurrency();
-    $report = $reports->geo(array_filter([
-        'time_from' => (string) $time['from'],
-        'time_to' => (string) $time['to'],
-        'compare' => 'previous',
-    ] + $asked, static fn (string $v): bool => $v !== ''));
+    $report = $reports->geo(['compare' => 'previous'] + $reportParams);
 } catch (ValidationException $invalid) {
     $fieldErrors = $invalid->getFieldErrors() ?: ['level' => $invalid->getMessage()];
 } catch (\Throwable $failure) {
     error_log('Analyze geo confidence report failed: ' . $failure->getMessage());
     $report = null;
 }
+// Apply to Google Ads: the calls written to one campaign of a connected
+// Google Ads destination, previewed first, then applied with the preview's
+// plan (POST /destinations/{id}/google-ads/geo-bids's own controller).
+$token = is_string($_SESSION['token'] ?? null) ? $_SESSION['token'] : '';
+$gads = [
+    'allowed' => $userObj instanceof \User && $userObj->hasPermission('access_to_setup_section'),
+    'destinations' => [], 'waiting' => 0, 'destination' => null, 'campaign' => '', 'all_sources' => false,
+    'report' => $reportParams, 'campaigns' => null, 'preview' => null, 'applied' => null, 'error' => null,
+];
+if ($gads['allowed']) {
+    $destinationsController = new DestinationsController($db, $userId);
+    try {
+        [$gads['destinations'], $gads['waiting']] = GeoGoogleAdsPanel::destinations(new DestinationStore(new Connection($db)), $userId);
+    } catch (\Throwable $failure) {
+        error_log(p202UncaughtLogLine('Analyze geo confidence: the Google Ads destinations could not be read', $failure));
+        $gads['error'] = 'Your Google Ads destinations could not be read. Try again in a moment; if it keeps happening, the server log says why.';
+    }
+    $posted = ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' ? ($_POST['gads_action'] ?? null) : null;
+    if ($posted !== null && $gads['error'] === null) {
+        $destinationId = PostedId::read($_POST['gads_destination'] ?? null);
+        $campaignId = $_POST['gads_campaign'] ?? null;
+        $postedReport = GeoGoogleAdsPanel::report($_POST['gads_report'] ?? null);
+        $allSources = $_POST['gads_all_sources'] ?? null;
+        $plan = $_POST['gads_plan'] ?? null;
+        $refusal = match (true) {
+            !AUTH::csrf_token_matches($_POST['token'] ?? null) => 'Nothing was sent to Google Ads: the page had been open too long. Preview again.',
+            $posted !== 'preview' && $posted !== 'apply' => 'Nothing was sent to Google Ads: the form asked for neither a preview nor an apply.',
+            $destinationId === null || !isset($gads['destinations'][$destinationId]) => 'Nothing was sent to Google Ads: that is not one of your connected Google Ads destinations.',
+            !is_string($campaignId) || trim($campaignId) === '' => 'Nothing was sent to Google Ads: choose a campaign.',
+            $postedReport === null => 'Nothing was sent to Google Ads: the report\'s settings did not come back whole. Preview again.',
+            $allSources !== null && $allSources !== '1' => 'Nothing was sent to Google Ads: "every traffic source" must be ticked or not.',
+            $allSources === null && !isset($postedReport['ppc_account_id']) && !isset($postedReport['ppc_network_id'])
+                => 'Nothing was sent to Google Ads: pick the traffic source account Google sends in the filters above, or tick "Judge on every traffic source\'s clicks" under Advanced.',
+            $posted === 'apply' && !is_string($plan) => 'Nothing was applied: the preview\'s plan did not come back. Preview again.',
+            default => null,
+        };
+        if ($refusal !== null) {
+            $gads['error'] = $refusal;
+        } else {
+            $gads['destination'] = $destinationId;
+            $gads['campaign'] = trim($campaignId);
+            $gads['all_sources'] = $allSources === '1';
+            $gads['report'] = array_map('strval', $postedReport);
+            $payload = ['campaign_id' => $gads['campaign'], 'report' => $gads['report'], 'all_traffic_sources' => $gads['all_sources']];
+            $answer = $posted === 'apply'
+                ? GeoGoogleAdsPanel::apply($destinationsController, $destinationId, $payload + ['plan' => $plan])
+                : GeoGoogleAdsPanel::preview($destinationsController, $destinationId, $payload);
+            $gads['error'] = $answer['error'];
+            $gads[$posted === 'apply' ? 'applied' : 'preview'] = $answer['data'];
+        }
+    } elseif (array_key_exists('gads', $_GET) && $gads['error'] === null) {
+        $destinationId = PostedId::read($_GET['gads']);
+        if ($destinationId === null || !isset($gads['destinations'][$destinationId])) {
+            $gads['error'] = 'That is not one of your connected Google Ads destinations.';
+        } else {
+            $gads['destination'] = $destinationId;
+            $answer = GeoGoogleAdsPanel::campaigns($destinationsController, $destinationId);
+            $gads['error'] = $answer['error'];
+            $gads['campaigns'] = $answer['data'];
+        }
+    }
+}
+
 $money = static fn (float $amount): string => $e(dollar_format($amount, $currency));
 $unplacedLine = static function (array $unplaced) use ($money): string {
     $clicks = (int) $unplaced['total_clicks'];
@@ -449,4 +519,8 @@ template_top('Geo Confidence');
     <?php } ?>
 <?php } ?>
 
-<?php template_bottom();
+<?php
+// The submitted snapshot can still be applied when the visible date range
+// has changed. Always show its outcome, even if the current report failed.
+GeoGoogleAdsPanel::render($gads, $report, $base, $self, $token, $_GET);
+template_bottom();

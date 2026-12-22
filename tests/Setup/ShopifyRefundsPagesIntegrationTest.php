@@ -139,6 +139,8 @@ final class ShopifyRefundsPagesIntegrationTest extends TestCase
         }
         self::q("DELETE FROM 202_shopify_pending_refunds WHERE user_id IN ($users)");
         self::q("DELETE FROM 202_shopify_refund_transactions WHERE user_id IN ($users)");
+        self::q("DELETE FROM 202_provider_receipt_claims WHERE user_id IN ($users)");
+        self::q("DELETE FROM 202_provider_payment_aliases WHERE user_id IN ($users)");
         self::q("DELETE FROM 202_inbound_log WHERE endpoint = 'shopify' AND user_id IN (0, $users)");
     }
 

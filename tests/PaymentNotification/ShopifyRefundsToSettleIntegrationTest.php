@@ -52,6 +52,10 @@ final class ShopifyRefundsToSettleIntegrationTest extends TestCase
             return;
         }
         require_once __DIR__ . '/../../202-config/static-endpoint-helpers.php';
+        // Unverified events share a per-minute allowance across all providers.
+        // Isolate this connection from earlier suites without clearing their logs.
+        self::q('CREATE TEMPORARY TABLE shopify_test_log LIKE 202_inbound_log');
+        self::q('ALTER TABLE shopify_test_log RENAME TO 202_inbound_log');
         self::cleanUp();
         foreach ([self::ACCOUNT, self::OTHER] as $user) {
             self::user($user);
@@ -98,7 +102,7 @@ final class ShopifyRefundsToSettleIntegrationTest extends TestCase
         $range = 'BETWEEN ' . self::CLICK . ' AND ' . (self::CLICK + 99);
         self::q('DELETE FROM 202_attribution_pending WHERE conv_id IN'
             . " (SELECT conv_id FROM 202_conversion_logs WHERE click_id $range)");
-        foreach ([...self::CLICK_TABLES, '202_conversion_logs'] as $table) {
+        foreach ([...self::CLICK_TABLES, '202_conversion_logs', '202_provider_receipt_claims'] as $table) {
             self::q("DELETE FROM $table WHERE click_id $range");
         }
         self::q("DELETE FROM 202_shopify_pending_refunds WHERE user_id IN ($users)");
@@ -270,11 +274,21 @@ final class ShopifyRefundsToSettleIntegrationTest extends TestCase
         self::assertSame([], self::desk()->list(self::ACCOUNT)['refunds']);
     }
 
-    public function testARefundRefusedOutrightForAnOrderOnTwoClicksIsListedAndTakesTheChosenClick(): void
+    /** Old ledgers could carry the same provider order on more than one click. */
+    private function seedHistoricalOrderOnTwoClicks(): void
     {
         $this->deliver('orders/paid', self::order());
         self::recordClick(self::CLICK + 1);
-        $this->deliver('orders/paid', self::order(self::CLICK + 1));
+        self::assertTrue(p202RecordLegacyConversion(self::requireScratch(), self::CLICK + 1, 2,
+            \Prosper202\Conversion\Ledger\MatchMethod::CLICK_ID, [
+                'user_id' => self::ACCOUNT, 'source' => 'shopify', 'transaction_id' => (string) self::order()['id'],
+                'use_pixel_payout' => true, 'payout' => '59.00', 'currency' => 'USD',
+            ])['recorded']);
+    }
+
+    public function testARefundRefusedOutrightForAnOrderOnTwoClicksIsListedAndTakesTheChosenClick(): void
+    {
+        $this->seedHistoricalOrderOnTwoClicks();
         $refused = $this->deliver('refunds/create', ShopifyAdapterTest::refund(['refund_line_items' => []]));
         self::assertSame(OutcomeKind::CONFLICT, $refused->kind, $refused->message);
 
@@ -300,9 +314,7 @@ final class ShopifyRefundsToSettleIntegrationTest extends TestCase
 
     public function testARefundClosedOrRecordedByHandStaysSoWhenShopifySendsItAgain(): void
     {
-        $this->deliver('orders/paid', self::order());
-        self::recordClick(self::CLICK + 1);
-        $this->deliver('orders/paid', self::order(self::CLICK + 1));
+        $this->seedHistoricalOrderOnTwoClicks();
         $refund = ShopifyAdapterTest::refund(['refund_line_items' => []]);
         $this->deliver('refunds/create', $refund);
         self::assertCount(1, self::desk()->list(self::ACCOUNT)['refunds']);
@@ -508,9 +520,7 @@ final class ShopifyRefundsToSettleIntegrationTest extends TestCase
     public function testARefusedRefundThatCannotBeKeptIsAnsweredAsAFailureSoShopifySendsItAgain(): void
     {
         $db = self::requireScratch();
-        $this->deliver('orders/paid', self::order());
-        self::recordClick(self::CLICK + 1);
-        $this->deliver('orders/paid', self::order(self::CLICK + 1));
+        $this->seedHistoricalOrderOnTwoClicks();
         $refund = ShopifyAdapterTest::refund(['refund_line_items' => []]);
 
         self::q('ALTER TABLE 202_shopify_pending_refunds RENAME COLUMN refused_reason TO refused_reason_away');
