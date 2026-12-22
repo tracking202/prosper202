@@ -395,6 +395,73 @@ final class RefundCurrencyIntegrationTest extends TestCase
         self::assertSame($rows, $this->ledger(100));
     }
 
+    /** @return iterable<string, array{string, array<string, mixed>, array<string, mixed>, string, bool}> */
+    public static function anotherRefund(): iterable
+    {
+        foreach (['stating its amount', 'one goal', 'two goals'] as $as) {
+            // 9 EUR sold, 4 USD of a refund on file as sent beside it.
+            yield "$as, a part under another reference" => [
+                $as, ['payout' => '-4', 'reversal_ref' => 'r1'], ['payout' => '-2', 'reversal_ref' => 'r2'], '3.20000', true];
+            yield "$as, another part, neither with a reference" => [$as, ['payout' => '-4'], ['payout' => '-2'], '3.20000', true];
+            yield "$as, the API's beside a payment platform's" => [
+                $as, ['payout' => '-4', 'source' => 'clickbank', 'currency' => 'USD'], ['payout' => '-4', 'source' => 'api'], '1.00000', true];
+            yield "$as, the same reference" => [
+                $as, ['payout' => '-4', 'reversal_ref' => 'r1'], ['payout' => '-4', 'reversal_ref' => 'r1'], '5.40000', false];
+            yield "$as, the rest of the sale under another reference" => [
+                $as, ['payout' => '-4', 'reversal_ref' => 'r1'], ['payout' => '-10', 'reversal_ref' => 'r2'], '0.00000', false];
+            yield "$as, all of it, no amount stated" => [
+                $as, ['payout' => '-4', 'reversal_ref' => 'r1'], ['reversal' => true, 'reversal_ref' => 'r2'], '0.00000', false];
+        }
+        yield 'a payment platform takes back all of it' => ['stating its amount', ['payout' => '-4'],
+            ['payout' => '9', 'source' => 'clickbank', 'reversal' => true, 'cap_at_sale' => true, 'reverses_partially' => true], '0.00000', false];
+        yield 'a payment platform takes back a part' => ['stating its amount', ['payout' => '-4'],
+            ['payout' => '4', 'source' => 'clickbank', 'reversal' => true, 'cap_at_sale' => true, 'reverses_partially' => true], '1.00000', true];
+    }
+
+    /**
+     * An early refund left on file is deleted only by the same refund sent
+     * again, or once all of the sale is taken back.
+     *
+     * @param array<string, mixed> $early
+     * @param array<string, mixed> $later
+     * @dataProvider anotherRefund
+     */
+    public function testAnotherRefundLeavesTheEarlyOneOnFile(string $as, array $early, array $later, string $left, bool $stands): void
+    {
+        $this->shop('USD');
+        $this->goals($as, 'USD');
+        self::fixture('DELETE FROM 202_exchange_rates');
+        self::fixture('UPDATE 202_aff_campaigns SET aff_campaign_payout=11 WHERE aff_campaign_id=7');
+        $first = $this->postback($early);
+        if ($as === 'stating its amount') {
+            $this->postback(['payout' => '9', 'source' => 'api']);
+        } else {
+            $this->sale($as, 'USD');
+        }
+        self::assertSame([], $this->takenBack());
+        self::assertSame('5.00000', $this->clickState(100)['payout'], 'the refund counts as it was sent');
+        $this->rate('USD', 'EUR', '0.9000000000');
+
+        self::assertFalse($this->postback($later)['duplicate']);
+        self::assertSame($left, $this->clickState(100)['payout']);
+        $deleted = array_column($this->ledger(100), 'deleted', 'conv_id');
+        self::assertSame($stands ? '0' : '1', (string) $deleted[$first['convId']]);
+    }
+
+    /** Of two refunds left on file, the one that can be taken off the sale takes the other with it, once nothing is left. */
+    public function testAnEarlyRefundWithNoRateGoesWhenAnotherTookTheWholeSale(): void
+    {
+        $this->shop('USD');
+        self::fixture('DELETE FROM 202_exchange_rates');
+        self::fixture('UPDATE 202_aff_campaigns SET aff_campaign_payout=11 WHERE aff_campaign_id=7');
+        $this->postback(['payout' => '-4']);
+        $this->postback(['payout' => '-9', 'source' => 'clickbank', 'currency' => 'EUR']);
+
+        $this->postback(['payout' => '9', 'source' => 'api']);
+        self::assertSame(['-9.00000 EUR'], $this->takenBack());
+        self::assertSame('0.00000', $this->clickState(100)['payout']);
+    }
+
     public function testAnEarlyRefundWithNoCurrencyRecordedIsNotGivenItsSales(): void
     {
         $this->shop('JPY');

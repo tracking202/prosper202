@@ -216,8 +216,8 @@ final class TransactionSale
               c.click_payout AS sale_payout, c.dedupe_key AS sale_key, c.payable, c.superseded_reason
             FROM 202_conversion_logs r
             JOIN 202_conversion_logs c ON c.conv_id = r.reverses_conv_id AND c.user_id = r.user_id AND c.click_id = r.click_id
-            WHERE r.click_id = ? AND r.user_id = ? AND c.transaction_id = ? ORDER BY r.conv_id');
-        $conn->bind($stmt, 'iis', [$click, $user, $transaction]);
+            WHERE r.click_id = ? AND r.user_id = ? AND c.transaction_id = ? AND c.source = ? ORDER BY r.conv_id');
+        $conn->bind($stmt, 'iiss', [$click, $user, $transaction, ConversionSource::GOAL->value]);
 
         return array_values(array_filter(
             $conn->fetchAll($stmt),

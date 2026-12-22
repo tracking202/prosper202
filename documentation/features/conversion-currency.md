@@ -75,7 +75,11 @@ refund is converted first and then taken off each goal's amount in turn.
   `gpb.php` answers `503`, which a network that retries sends again, and
   Setup › Inbound Log lists it as failed, to record once the cron job has
   fetched the rate. A refund that arrived before such a sale stays on file as
-  it was recorded, in its own currency; the sale is recorded beside it.
+  it was recorded, in its own currency; the sale is recorded beside it. Sent
+  again once there is a rate, it is taken off the sale and the row that stood
+  for it is deleted: the same refund is one with the same `reversal_id` or,
+  with none, the same amount. Another refund of a part of the sale leaves
+  that row, and one that takes back all that is left of the sale deletes it.
 - **The API** states a refund in its sale's currency.
 - **A sale with no currency recorded**, or a campaign Prosper202 cannot tell
   the currency of (one deleted before you changed your account's currency):

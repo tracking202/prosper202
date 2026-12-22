@@ -987,11 +987,8 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
             && $source !== ConversionSource::GOAL && $source !== ConversionSource::APP_INSTALL) {
             $this->settleEarlyRefunds($userId, $clickId, $transactionId);
         }
-        if ($transactionId !== null && $reverses !== null && !$reversesCarried && !$source->isPaymentProvider() && !isset($prepared['sent'])) {
-            // One left on file beside its sale (settleEarlyRefunds()) would take the sale back a second time.
-            foreach ($this->earlyRefunds($userId, $clickId, $transactionId) as $early) {
-                $this->softDeleteLocked((int) $early['conv_id'], $userId, $clickId);
-            }
+        if ($reverses !== null && !$reversesCarried && !isset($prepared['reverses'])) {
+            $this->deleteEarlyRefundsTaken($userId, $prepared, [$reverses]);
         }
 
         $result = [
@@ -1091,7 +1088,7 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
      * The sale is recorded whatever becomes of the refund. One that cannot
      * be taken off it (no rate between their currencies, or its own is not
      * recorded) stays on file as it is, until the refund sent again is
-     * recorded as the reversal (recordLocked()). One of a sale already refunded is
+     * recorded as the reversal (deleteEarlyRefundsTaken()). One of a sale already refunded is
      * deleted, as the same refund sent after its sale is refused: a sale is
      * taken back once.
      */
@@ -1144,6 +1141,52 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
                 }
                 error_log('p202 conversion ' . (int) $early['conv_id'] . ', a refund that came before its sale, was '
                     . ($refused ? 'deleted' : 'left as it was recorded') . ' when the sale arrived: ' . $e->getMessage());
+            }
+        }
+    }
+
+    /**
+     * Delete the refunds settleEarlyRefunds() left on file beside their sale
+     * that the refund just recorded stands for: every one once nothing of
+     * the sale is left, as a sale is taken back once, and else only the same
+     * refund sent again. Another refund of a part keeps its row, which is the
+     * only record of it.
+     *
+     * The same refund is one under the same reference; sent without one, it
+     * also states the same amount or none. A payment platform sends its
+     * parts under one transaction id, so its resend cannot be told from a
+     * second part.
+     *
+     * @param array<string, mixed> $prepared from prepareRecord(), of the refund
+     * @param non-empty-list<array<string, mixed>> $sales the rows it could be taken from
+     */
+    private function deleteEarlyRefundsTaken(int $userId, array $prepared, array $sales): void
+    {
+        $clickId = (int) $prepared['clickId'];
+        $transactionId = (string) $prepared['transactionId'];
+        $onFile = $this->earlyRefunds($userId, $clickId, $transactionId);
+        if ($onFile === []) {
+            return;
+        }
+        $sold = 0;
+        $left = 0;
+        foreach ($sales as $sale) {
+            $sold += max(0, Amount::toUnits((string) $sale['click_payout']));
+            $left += $this->creditedOf($sale, $userId);
+        }
+        $allTaken = $sold > 0 && $left === 0;
+        $ref = trim((string) ($prepared['data']['reversal_ref'] ?? ''));
+        $stated = $prepared['explicitPayout'];
+        foreach ($onFile as $early) {
+            $key = $early['dedupe_key'] === DedupeKey::transaction($transactionId)
+                ? DedupeKey::earlyRefund($transactionId, '1') : (string) $early['dedupe_key'];
+            $again = !$prepared['source']->isPaymentProvider()
+                && !ConversionSource::from((string) $early['source'])->isPaymentProvider()
+                && $key === DedupeKey::earlyRefund($transactionId, $ref !== '' ? $ref : '1')
+                && ($ref !== '' || $stated === null
+                    || abs($stated) === abs(Amount::toUnits((string) ($early['stated_amount'] ?? $early['click_payout']))));
+            if ($allTaken || $again) {
+                $this->softDeleteLocked((int) $early['conv_id'], $userId, $clickId);
             }
         }
     }
@@ -1239,7 +1282,13 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
             $first ??= $result;
         }
 
-        return $first['duplicate'] ? $first + ['refundUnits' => $refundUnits] : $first;
+        if ($first['duplicate']) {
+            return $first + ['refundUnits' => $refundUnits];
+        }
+        $counting = array_values(array_filter($rows, static fn (array $row): bool => (string) $row['superseded_reason'] === ''));
+        $this->deleteEarlyRefundsTaken($userId, $prepared, $counting !== [] ? $counting : $rows);
+
+        return $first;
     }
 
     /**
