@@ -397,7 +397,8 @@ if ($default == false) {
 				header('location: ' . $redirect_site_url);
 				die();
 			} else if(!empty($rule_redirect_row['redirect_url'])) {
-				header('location: ' . $rule_redirect_row['redirect_url']);
+				$redirect_site_url = replaceTrackerPlaceholders($db, $rule_redirect_row['redirect_url'], $mysql['click_id'], (int) $rotator_row['user_id']);
+				header('location: ' . $redirect_site_url);
 				die();
 			} else if ($rule_redirect_row['auto_monetizer'] != null) {
 				header('location: http://prosper202.com');
@@ -489,7 +490,8 @@ if ($default == false) {
 			header('location: ' . $redirect_site_url);
 			die();
 		} else if(!empty($rotator_row['default_url'])) {
-			header('location: ' . $rotator_row['default_url']);
+			$redirect_site_url = replaceTrackerPlaceholders($db, $rotator_row['default_url'], $mysql['click_id'], (int) $rotator_row['user_id']);
+			header('location: ' . $redirect_site_url);
 			die();
 		} else if ($rotator_row['auto_monetizer'] != null) {
 			header('location: http://prosper202.com');

@@ -209,6 +209,7 @@ final class SourceScanTest extends TestCase
     public function testEveryWalkOfTheTreeSkipsOtherCheckouts(): void
     {
         $scratchWalks = [
+            'tests/Api/V3/BulkUpsertRetriesServedIntegrationTest.php' => 1,
             'tests/Api/V3/IdempotencyReservationTest.php' => 2,
             'tests/Api/V3/StagedChangesControllerTest.php' => 1,
             'tests/Api/V3/SyncJobKeysAndStopsTest.php' => 1,

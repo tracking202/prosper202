@@ -55,9 +55,24 @@ $redirect_site_url = \Prosper202\Click\PurLinkDestination::choose(
     $tracker_row
 );
 
-// The visitor's click, by its cookie, read exactly (ClickId): anything else
-// is no click, as no cookie was.
-$lpcClickId = \Prosper202\Click\ClickId::parse(getCookie202('tracking202subid'));
+// The visitor's click on the landing page's campaign, by its cookie, as lp.php
+// reads it, read exactly (ClickId): anything else is no click, as no cookie
+// was. The last click's cookie stands in only when that click is on the same
+// campaign: a visitor who saw two pages would hand this offer the other's.
+$lpcClickId = \Prosper202\Click\ClickId::parse(
+    getCookie202('tracking202subid_a_' . $tracker_row['aff_campaign_id'])
+);
+if ($lpcClickId === null) {
+    $lpcLastClickId = \Prosper202\Click\ClickId::parse(getCookie202('tracking202subid'));
+    $lpcLastClick = $lpcLastClickId === null ? null : p202ClickOwner($lpcLastClickId);
+    if (
+        $lpcLastClick !== null
+        && $lpcLastClick['user_id'] === (int) $tracker_row['user_id']
+        && $lpcLastClick['aff_campaign_id'] === (int) $tracker_row['aff_campaign_id']
+    ) {
+        $lpcClickId = $lpcLastClickId;
+    }
+}
 // No cookie (a visitor held back by the privacy setting): the click lp.php
 // found by the page's visitor id, which it hands on with the visitor's yes
 // (LandingPageVisitorClick), under the setting of the page's account.

@@ -231,6 +231,8 @@ if ($default == true) {
 			// another account reads as none. The click names the page, as
 			// one a rule sends there does.
 			$rotator_row['landing_page_id'] = $rotator_row['default_landing_page_id'] ?? 0;
+		} elseif (($rotator_row['auto_monetizer'] ?? null) != null) {
+			$rotator_row['type'] = 'monetizer';
 		} else {
 			// No default this account can send the visitor to (none set, or
 			// a campaign or page of another account): no click, as for a
@@ -562,8 +564,8 @@ if ($rule['aff_campaign_id'] != null) {
 		$redirect_site_url = $rule['landing_page_url'];
 		$t202ctx_lp_destination = true;
 		$rtrToOwnLandingPage = true;
-	} else if ($rule['type'] == 'auto_monetizer') {
-		$redirect_site_url = "http://prosper202.com";
+	} else if ($rule['type'] == 'monetizer') {
+		$redirect_site_url = $rule['monetizer_url'];
 	} else if ($rule['default_url'] != null) {
 		$redirect_site_url = $rule['default_url'];
 	} else if ($rule['default_lp'] != null) {

@@ -189,7 +189,7 @@ final class GoPhpBeforeBootstrapTest extends TestCase
      */
     public function testTheOutboundCookiesTwinIsFollowedWithoutTheAutoloader(): void
     {
-        $outbound = 'http://track.example.com:8443/tracking202/redirect/pci.php?pci=51234';
+        $outbound = 'http://track.example.com:8443/tracking202/redirect/pci.php?pci=51234&lpip=999999999';
         [$exit, $stdout, $stderr] = self::runGo(['lpip' => '999999999'], ['tracking202outbound-legacy' => $outbound]);
         self::assertSame('', $stderr, 'go.php reached a class it did not load');
         self::assertSame(0, $exit);

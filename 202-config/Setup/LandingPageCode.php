@@ -129,7 +129,7 @@ final class LandingPageCode
         return $base . 'tracking202/redirect/go.php?lpip=' . $landingPageIdPublic;
     }
 
-    /** A simple page's PHP redirect page (Option 2): the outbound cookie, else lp.php?lpip=. */
+    /** A simple page's PHP redirect page (Option 2): this page's outbound cookie, else lp.php?lpip=. */
     public static function simpleOutboundPhp(string $base, string $landingPageIdPublic, string $landingPageUrl, int $now): string
     {
         $link = htmlentities($base . 'tracking202/redirect/lp.php?lpip=' . $landingPageIdPublic);
@@ -145,7 +145,7 @@ final class LandingPageCode
   //
   // -------------------------------------------------------------------
 
-  if (isset($_COOKIE[\'tracking202outbound\'])) {
+  if (isset($_COOKIE[\'tracking202outbound\']) && strpos($_COOKIE[\'tracking202outbound\'] . \'&\', \'&lpip=' . $landingPageIdPublic . '&\') !== false) {
 	$tracking202outbound = $_COOKIE[\'tracking202outbound\'];
   } else {
 	$tracking202outbound = \''.$link.'&pci=\'.$_COOKIE[\'tracking202pci\'];
@@ -171,7 +171,7 @@ final class LandingPageCode
 
 <!-- NOW THE TRACKING202 REDIRECTS OUT -->
 <script type="text/javascript">
-if (readCookie(\'tracking202outbound\') != \'\') {
+if ((readCookie(\'tracking202outbound\') + \'&\').indexOf(\'&lpip=' . $landingPageIdPublic . '&\') != -1) {
 	window.location=readCookie(\'tracking202outbound\');
 } else {
 	window.location=\''. $base .'tracking202/redirect/lp.php?lpip=' . $landingPageIdPublic .'\';
