@@ -14,7 +14,7 @@ final class TestUrlTest extends TestCase
 
     private static function url(string $rest): TestUrl
     {
-        $url = TestUrl::parse(self::ROOT . $rest);
+        $url = TestUrl::parse(self::ROOT . $rest, ['aff_sub3']);
         self::assertInstanceOf(TestUrl::class, $url, is_string($url) ? $url : '');
 
         return $url;
@@ -31,6 +31,14 @@ final class TestUrlTest extends TestCase
             'subid empty, sid filled' => ['gpb.php?subid=&sid=[=SID=]', 'gpb', ['sid' => '77'], null],
             'an order number by another name, fixed' => ['gpb.php?subid={s}&oid=55', 'gpb', ['subid' => '77', 'oid' => '55'], null],
             'the first name wins' => ['gpb.php?subid={s}&oid={o}&txid={t}', 'gpb', ['subid' => '77', 'txid' => 'T1'], null],
+            'text around the amount\'s macro stays' => ['gpb.php?subid={s}&amount=USD{payout}', 'gpb', ['subid' => '77', 'amount' => 'USD1.00'], null],
+            'triple braces are one macro' => ['gpb.php?subid={{{s}}}&amount={1}', 'gpb', ['subid' => '77', 'amount' => '1.00'], null],
+            'a postback reads sid when subid is no click id' => ['gpb.php?subid=c{s}&sid={s}', 'gpb', ['sid' => '77'], null],
+            'no SubID, an ad click id' => ['gpb.php?subid=&amount=2&gclid={g}', 'gpb', ['amount' => '2', 'gclid' => 'T1'], null],
+            'our own token arrives unfilled, as no SubID' => ['gpb.php?subid=[[subid]]&msclkid=%m%', 'gpb', ['msclkid' => 'T1'], null],
+            'a parameter the account lists' => ['gpb.php?subid=&aff_sub3={x}', 'gpb', ['gclid' => 'T1'], null],
+            'a SubID goes before an ad click id' => ['gpb.php?subid={s}&gclid={g}', 'gpb', ['subid' => '77'], null],
+            'a pixel reads its cookie before an ad click id' => ['gpx.php?subid=[[subid]]&gclid={g}', 'gpx', [], 'tracking202subid=77'],
             'a pixel with no SubID reads the cookie' => ['upx.php?amount=2&cid=&subid=', 'upx', ['amount' => '2'], 'tracking202subid=77'],
         ];
     }
@@ -52,7 +60,11 @@ final class TestUrlTest extends TestCase
     public function testAnSubidNoNetworkCanFillIsAProblem(): void
     {
         foreach (['gpb.php?amount=1' => 'gives no SubID', 'gpb.php?subid=&sid=' => 'gives no SubID', 'gpb.php?subid=123' => 'fixed number',
-            'gpb.php?subid=[[subid]]' => "Prosper202's own token", 'gpx.php?subid=9' => 'fixed number'] as $rest => $says) {
+            'gpb.php?subid=[[subid]]' => "Prosper202's own token", 'gpx.php?subid=9' => 'fixed number',
+            'gpb.php?subid=c{s}' => 'would arrive as c123', 'gpx.php?subid=c{s}&sid={s}' => 'would arrive as c123', 'gpb.php?subid=25abc' => 'names no click',
+            // Asked for no click by the endpoint either: a number, our own token, a name nobody lists, a SubID that is there.
+            'gpb.php?gclid=123' => 'gives no SubID', 'gpb.php?gclid=[[gclid]]' => 'gives no SubID', 'gpb.php?aff_sub4={x}' => 'gives no SubID',
+            'gpb.php?subid=c{s}&gclid={g}' => 'would arrive as c123'] as $rest => $says) {
             self::assertStringContainsString($says, (string) self::url($rest)->problem(), $rest);
         }
     }
@@ -64,6 +76,48 @@ final class TestUrlTest extends TestCase
         self::assertSame(['Not tested: event, email.'], $url->notes('t.example.com'));
         self::assertSame(['Not tested: event, email.'], $url->notes('T.example.com:443'));
         self::assertStringContainsString('is on t.example.com, and your tracking domain is other.example', $url->notes('other.example')[0]);
+    }
+
+    /** The endpoints take the campaign's payout for an amount that is not a number, so the URL is not one that works. */
+    public function testAnAmountTheEndpointsIgnoreIsSentAsItArrivesAndNamed(): void
+    {
+        $ignored = ['$25' => '$25', '1,50' => '1,50', '25USD' => '25USD', '25 USD' => '25 USD', '€25' => '€25',
+            '${{payout}}' => '$1.00', '{payout}USD' => '1.00USD', '{payout}{currency}' => '1.001.00'];
+        foreach ($ignored as $pasted => $sent) {
+            $url = self::url('gpb.php?subid={s}&txid={t}&amount=' . urlencode($pasted));
+            self::assertSame($sent, $url->request(77, 'T1')['amount'], $pasted);
+            self::assertStringContainsString('amount=' . $pasted, (string) $url->amountProblem());
+        }
+        foreach (['', '0', '12.50', '-5', '1e3', '{payout}', '#pay#', 'xxC1xx', '{payout:2}', '$payout'] as $pasted) {
+            self::assertNull(self::url('gpb.php?subid={s}&amount=' . urlencode($pasted))->amountProblem(), $pasted);
+        }
+    }
+
+    public function testAValueTakenForAMacroIsSaidToBeAGuess(): void
+    {
+        $guesses = ['amount=xxC1xx' => 'took amount=xxC1xx for', 'amount=1&sid=clickid' => 'took sid=clickid for',
+            'amount=${payout}' => 'took amount=${payout} for', 'amount=pay&txid=order' => 'took amount=pay and txid=order for'];
+        foreach ($guesses as $rest => $says) {
+            $subid = str_contains($rest, 'sid=') ? '' : '{s}';
+            self::assertStringContainsString($says, implode(' ', self::url('gpb.php?subid=' . $subid . '&' . $rest)->notes('')), $rest);
+        }
+        foreach (['amount={p}&txid=%t%', 'amount=$25&txid=5', 'amount=[p]'] as $rest) {
+            self::assertStringNotContainsString('The test took', implode(' ', self::url('gpb.php?subid={s}&' . $rest)->notes('')), $rest);
+        }
+    }
+
+    public function testNotesSayWhatNamesTheClickWhenNoSubidDoes(): void
+    {
+        $notes = static fn (string $rest): string => implode(' ', self::url($rest)->notes(''));
+        self::assertStringContainsString('matched by the ad click id in gclid', $notes('gpb.php?gclid={g}'));
+        self::assertStringNotContainsString('settings list', $notes('gpb.php?gclid={g}'));
+        self::assertStringContainsString('aff_sub3 is one of the parameters your settings list', $notes('gpb.php?aff_sub3={x}'));
+        self::assertStringNotContainsString('cookie', $notes('gpb.php?gclid={g}') . $notes('gpb.php?amount=1'));
+        self::assertStringContainsString('the ad click id in gclid has to name the click', $notes('gpx.php?gclid={g}'));
+        self::assertStringContainsString("Prosper202's own token", $notes('gpx.php?subid=[[subid]]'));
+        self::assertSame(['gclid' => 'T1'], self::url('gpb.php?aff_sub3={x}')->clickQuery('T1'));
+        self::assertSame([], self::url('gpb.php?subid={s}&gclid={g}')->clickQuery('T1'));
+        self::assertSame([], self::url('gpx.php?gclid={g}')->clickQuery('T1'));
     }
 
     public function testATagGivesItsSrcAndAScriptDoesNot(): void
@@ -78,6 +132,7 @@ final class TestUrlTest extends TestCase
     {
         foreach (['', 'gpb.php?subid=1', 'ftp://t.example.com/tracking202/static/gpb.php', 'https://user:pass@t.example.com/tracking202/static/gpb.php',
             self::ROOT . 'gpb.php/../shopify.php', self::ROOT . 'pb.php?subid={s}', self::ROOT . 'gpb.php?p202_sig=x',
+            self::ROOT . 'gpb.php?subid={s}&%FF=1', self::ROOT . 'gpb.php?subid=[[%FF]]',
             self::ROOT . 'gpb.php?subid=' . str_repeat('a', TestUrl::MAX_LENGTH)] as $text) {
             self::assertIsString(TestUrl::parse($text), $text);
         }

@@ -22787,8 +22787,10 @@ paths:
         With `url`, the conversion is reported through the postback or pixel
         URL the operator gave a network, as that network would: its macros
         are replaced with the test's values, its fixed values and token are
-        sent as pasted, and a first step, `url`, fails when no network could
-        fill in a SubID. The URL's own host is never requested; the call goes
+        sent as pasted, and a first step, `url`, fails when no conversion
+        could name its click: no SubID the network can fill in and, on a
+        postback, no ad click id sent back. An amount that does not arrive as
+        a plain number fails at `conversion`. The URL's own host is never requested; the call goes
         to this install, and `url.notes` says when the two differ. This check
         is not stored as the account's latest one (`check_id` is null).
 
@@ -26915,7 +26917,7 @@ components:
             notes:
               type: array
               items: {type: string}
-              description: "What works and may still not be what was meant: no transaction id, a fixed amount, another host."
+              description: "What works and may still not be what was meant: no transaction id, a fixed amount, a value taken for a macro, another host."
             not_sent:
               type: array
               items: {type: string}

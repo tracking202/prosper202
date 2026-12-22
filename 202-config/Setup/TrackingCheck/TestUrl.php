@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Prosper202\Setup\TrackingCheck;
 
+use Prosper202\Click\ClickRecord;
 use Prosper202\Conversion\UnfilledPlaceholder;
 
 /**
@@ -23,16 +24,24 @@ final class TestUrl
     public const TRANSACTION_NAMES = ['txid', 'transaction_id', 'transactionid', 'order_id', 'orderid', 'oid', 't202txid'];
     private const TOKEN = 'p202_token';
 
-    /** @param array<string, string> $values the URL's parameters, decoded */
+    /**
+     * @param array<string, string> $values the URL's parameters, decoded
+     * @param list<string> $clickIdNames
+     */
     private function __construct(
         public readonly string $endpoint,
         public readonly string $host,
         private readonly array $values,
+        private readonly array $clickIdNames,
     ) {
     }
 
-    /** The URL in $text (a URL, or a pixel tag's src), or why it cannot be tested. */
-    public static function parse(string $text): self|string
+    /**
+     * The URL in $text (a URL, or a pixel tag's src), or why it cannot be tested.
+     *
+     * @param list<string> $clickIdNames the parameters the account lists as carrying an ad click id (ClickIdParameters)
+     */
+    public static function parse(string $text, array $clickIdNames = []): self|string
     {
         $text = trim($text);
         if (strlen($text) > self::MAX_LENGTH) {
@@ -55,42 +64,74 @@ final class TestUrl
         $values = [];
         foreach (explode('&', $m[3] ?? '') as $pair) {
             [$name, $value] = explode('=', $pair, 2) + [1 => ''];
+            $name = urldecode($name);
+            $value = urldecode($value);
+            if (!mb_check_encoding($name, 'UTF-8') || !mb_check_encoding($value, 'UTF-8')) {
+                return 'The URL holds an encoded character that is not UTF-8 text. Copy the URL again.';
+            }
             if ($name !== '') {
-                $values[urldecode($name)] = urldecode($value);
+                $values[$name] = $value;
             }
         }
         if (isset($values['p202_sig'])) {
             return 'This URL carries a signature, which is made for each request. Paste the URL without p202_sig.';
         }
 
-        return new self($file[1], strtolower($m[1]), $values);
+        return new self($file[1], strtolower($m[1]), $values, $clickIdNames);
     }
 
     /** Why no conversion the network sends could name its click, or null. */
     public function problem(): ?string
     {
-        [$name, $value] = $this->subid();
-        if ($name === null) {
-            return $this->endpoint === self::POSTBACK
-                ? 'The URL gives no SubID, so your network cannot say which click converted. Put its SubID macro after subid=, such as subid={aff_sub}.'
-                : null;
+        [$name, $problem] = $this->subid();
+        if ($problem !== null) {
+            return $problem;
         }
-        if (preg_match('/\A\[\[.*\]\]\z/s', $value) === 1) {
-            return $value . ' is Prosper202\'s own token, which your network does not fill. Put the network\'s SubID macro after ' . $name . '=.';
-        }
-        if (preg_match('/\A[0-9]+\z/', $value) === 1) {
-            return $name . '=' . $value . ' is a fixed number, so every conversion would go to that click. Put your network\'s SubID macro there.';
+        if ($name !== null || $this->endpoint !== self::POSTBACK || $this->adClickIdName() !== null) {
+            return null;
         }
 
-        return null;
+        return $this->ownTokenProblem()
+            ?? 'The URL gives no SubID, so your network cannot say which click converted. Put its SubID macro after subid=, such as subid={aff_sub}.';
+    }
+
+    /**
+     * Why the endpoints ignore the URL's amount and take the campaign's payout
+     * instead, or null when they read it or the URL sends none.
+     */
+    public function amountProblem(): ?string
+    {
+        $pasted = trim($this->values['amount'] ?? '');
+        $sent = self::fill($pasted, TrackingCheck::AMOUNT);
+        if ($sent === '' || is_numeric($sent)) {
+            return null;
+        }
+
+        return 'The conversion was recorded, but not its amount: amount=' . $pasted
+            . ($sent === $pasted ? '' : ' arrives as ' . $sent . ', which')
+            . ' is not a plain number, so each conversion is worth its campaign\'s payout.'
+            . ' After amount=, put your network\'s payout macro alone, or a number such as 25.00.';
+    }
+
+    /**
+     * What the test click's own link carries: the ad click id the URL sends back, when that is what names the click.
+     *
+     * @return array<string, string>
+     */
+    public function clickQuery(string $testId): array
+    {
+        $kind = $this->adClickIdKind();
+
+        return $kind === null ? [] : [$kind => $testId];
     }
 
     /**
      * What a network would send for click $clickId, and what the ledger should then hold.
      *
+     * @param string $testId the test's own transaction id, and the ad click id clickQuery() put on the click
      * @return array{query: array<string, string>, cookie: ?string, amount: ?string, transaction_id: ?string}
      */
-    public function request(int $clickId, string $testTransactionId): array
+    public function request(int $clickId, string $testId): array
     {
         $query = [];
         [$subid] = $this->subid();
@@ -99,12 +140,15 @@ final class TestUrl
         }
         $amount = trim($this->values['amount'] ?? '');
         if ($amount !== '') {
-            $amount = is_numeric($amount) ? $amount : TrackingCheck::AMOUNT;
-            $query['amount'] = $amount;
+            $query['amount'] = $amount = self::fill($amount, TrackingCheck::AMOUNT);
         }
         [$name, $transactionId] = $this->transaction();
         if ($name !== null) {
-            $query[$name] = $transactionId = self::isFixed($transactionId) ? $transactionId : $testTransactionId;
+            $query[$name] = $transactionId = self::isFixed($transactionId) ? $transactionId : $testId;
+        }
+        $kind = $this->adClickIdKind();
+        if ($kind !== null) {
+            $query[$kind] = self::fill(trim($this->values[(string) $this->adClickIdName()]), $testId);
         }
         if (isset($this->values[self::TOKEN])) {
             $query[self::TOKEN] = $this->values[self::TOKEN];
@@ -113,7 +157,7 @@ final class TestUrl
         return [
             'query' => $query,
             // The cookie the click left in the visitor's browser, where the pixel would be loaded.
-            'cookie' => $subid === null ? 'tracking202subid=' . $clickId : null,
+            'cookie' => $subid === null && $this->endpoint !== self::POSTBACK ? 'tracking202subid=' . $clickId : null,
             'amount' => $amount === '' ? null : $amount,
             'transaction_id' => $name === null ? null : $transactionId,
         ];
@@ -138,9 +182,20 @@ final class TestUrl
             $notes[] = 'This URL is on ' . $this->host . ', and your tracking domain is ' . $trackingDomain . '. The test did not open '
                 . $this->host . ': check that it points to this install.';
         }
-        [$subid] = $this->subid();
-        if ($subid === null) {
-            $notes[] = 'The pixel names no SubID, so it relies on the cookie from the click. Browsers that block it lose the conversion: add your network\'s SubID macro after subid= if it has one.';
+        [$subid, $problem] = $this->subid();
+        $adClickId = $this->adClickIdName();
+        if ($subid === null && $problem === null && $this->endpoint !== self::POSTBACK) {
+            $notes[] = $this->ownTokenProblem();
+            $notes[] = 'The pixel names no SubID, so it relies on the cookie from the click. ' . ($adClickId === null
+                ? 'Browsers that block it lose the conversion: add your network\'s SubID macro after subid= if it has one.'
+                : 'Where a browser blocks it, the ad click id in ' . $adClickId . ' has to name the click, which was not tested.');
+        } elseif ($subid === null && $problem === null && $adClickId !== null) {
+            $notes[] = 'The URL gives no SubID, so a conversion is matched by the ad click id in ' . $adClickId
+                . ', and one whose click had none is lost. Add your network\'s SubID macro after subid= if it has one.';
+            if ($this->adClickIdKind() !== $adClickId) {
+                $notes[] = $adClickId . ' is one of the parameters your settings list for an ad click id. The test sent its id as '
+                    . $this->adClickIdKind() . ' instead.';
+            }
         }
         $amount = trim($this->values['amount'] ?? '');
         if ($amount === '') {
@@ -154,24 +209,91 @@ final class TestUrl
         } elseif (self::isFixed($transactionId)) {
             $notes[] = $name . '=' . $transactionId . ' is the same for every sale, so a click converts once. Put your network\'s transaction id macro there.';
         }
+        $guessed = array_filter(
+            [$subid, $amount === '' ? null : 'amount', $name, $this->adClickIdKind() === null ? null : $adClickId],
+            fn (?string $parameter): bool => $parameter !== null && self::isGuess(trim($this->values[$parameter]))
+        );
+        if ($guessed !== []) {
+            $notes[] = 'The test took ' . implode(' and ', array_map(fn (string $parameter): string => $parameter . '=' . trim($this->values[$parameter]), $guessed))
+                . ' for your network\'s macro and filled it in. If your network sends it as written, the real conversion will differ from this one.';
+        }
         if ($this->notSent() !== []) {
             $notes[] = 'Not tested: ' . implode(', ', $this->notSent()) . '.';
         }
 
-        return $notes;
+        return array_values(array_filter($notes, is_string(...)));
     }
 
-    /** @return array{0: ?string, 1: string} the parameter that names the click, as the endpoints pick it */
+    /**
+     * The parameter that names the click, as the endpoints pick it, or why the
+     * one they pick names none. Both null when the URL gives no SubID: it is
+     * absent, empty, or Prosper202's own token, which arrives unfilled.
+     *
+     * @return array{0: ?string, 1: ?string}
+     */
     private function subid(): array
     {
+        $problem = null;
         foreach (['subid', 'sid'] as $name) {
             $value = trim($this->values[$name] ?? '');
-            if ($value !== '') {
-                return [$name, $value];
+            if ($value === '' || self::isOwnToken($value)) {
+                continue;
+            }
+            if (preg_match('/\A[0-9]+\z/', $value) === 1) {
+                return [null, $name . '=' . $value . ' is a fixed number, so every conversion would go to that click. Put your network\'s SubID macro there.'];
+            }
+            $arrives = self::fill($value, '123');
+            if ($arrives === '123') {
+                return [$name, null];
+            }
+            $problem ??= $name . '=' . $value . ($arrives === $value ? '' : ' would arrive as ' . $arrives . ', which')
+                . ' names no click. Put your network\'s SubID macro alone after ' . $name . '=.';
+            if ($this->endpoint !== self::POSTBACK) {
+                break; // a pixel refuses the first SubID it cannot read; a postback goes on to sid
             }
         }
 
-        return [null, ''];
+        return [null, $problem];
+    }
+
+    private function ownTokenProblem(): ?string
+    {
+        foreach (['subid', 'sid'] as $name) {
+            $value = trim($this->values[$name] ?? '');
+            if (self::isOwnToken($value)) {
+                return $value . ' is Prosper202\'s own token, which your network does not fill. Put the network\'s SubID macro after ' . $name . '=.';
+            }
+        }
+
+        return null;
+    }
+
+    /** The parameter an ad click id comes back in, which the endpoints ask when the URL gives no SubID. */
+    private function adClickIdName(): ?string
+    {
+        foreach ([...array_keys(ClickRecord::AD_CLICK_IDS), ...$this->clickIdNames] as $name) {
+            $value = trim($this->values[$name] ?? '');
+            if ($value !== '' && !self::isOwnToken($value) && !self::isFixed($value)) {
+                return $name;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * The kind of ad click id the test uses, or null when a SubID or the cookie
+     * names the click. The account's own parameter names are read among its own
+     * clicks only, and the test click is the test account's, so those go as the first kind.
+     */
+    private function adClickIdKind(): ?string
+    {
+        $name = $this->adClickIdName();
+        if ($name === null || $this->endpoint !== self::POSTBACK || $this->subid() !== [null, null]) {
+            return null;
+        }
+
+        return isset(ClickRecord::AD_CLICK_IDS[$name]) ? $name : array_key_first(ClickRecord::AD_CLICK_IDS);
     }
 
     /** @return array{0: ?string, 1: string} */
@@ -187,9 +309,37 @@ final class TestUrl
         return [null, ''];
     }
 
-    /** A number is a value; anything else may be a macro (xxC1xx has no delimiters). */
+    private static function isOwnToken(string $value): bool
+    {
+        return preg_match('/\A\[\[.*\]\]\z/s', $value) === 1;
+    }
+
+    /**
+     * $value as it arrives once the network has put $with where its macro is.
+     * Text around a macro stays, and so does a value that cannot be one: its
+     * first letter or digit is a digit ($25, 1,50, 25USD) and nothing encloses
+     * it. Anything else may be a macro (xxC1xx has no delimiters).
+     */
+    private static function fill(string $value, string $with): string
+    {
+        $filled = UnfilledPlaceholder::fill($value, $with);
+        if ($filled !== $value) {
+            // {{{payout}}} is one macro, not a macro in braces.
+            return trim($filled, '{}[]<>#%') === $with ? $with : $filled;
+        }
+        $enclosed = preg_match('/\A(?:\{.+\}|\[.+\]|<.+>|#.+#|%.+%)\z/s', $value) === 1;
+
+        return $enclosed || preg_match('/\A[^A-Za-z0-9]*[A-Za-z]/', $value) === 1 ? $with : $value;
+    }
+
     private static function isFixed(string $value): bool
     {
-        return !UnfilledPlaceholder::isUnfilled($value) && preg_match('/\A[0-9]+\z/', $value) === 1;
+        return self::fill($value, '') === $value;
+    }
+
+    /** Whether fill() took $value for a macro without knowing it for one; ${payout} may be a $ before {payout}. */
+    private static function isGuess(string $value): bool
+    {
+        return !self::isFixed($value) && (UnfilledPlaceholder::fill($value, '') === $value || str_starts_with($value, '${'));
     }
 }

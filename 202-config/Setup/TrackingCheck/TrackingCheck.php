@@ -86,7 +86,8 @@ final class TrackingCheck
         }
         if ($failed === null) {
             $tracker = (new TestFixtures($this->db))->trackerPublicId($testAccount);
-            $answer = $this->requests->get('tracking202/redirect/dl.php?t202id=' . $tracker);
+            $link = ['t202id' => $tracker] + ($url?->clickQuery($transactionId) ?? []);
+            $answer = $this->requests->get('tracking202/redirect/dl.php?' . http_build_query($link, '', '&', PHP_QUERY_RFC3986));
             [$clickId, $problem] = self::subidOf($answer);
             $steps['click'] = $problem ?? 'The tracking link answered and sent the visitor to the offer with SubID ' . $clickId . '.';
             $failed = $problem !== null ? 'click' : null;
@@ -121,8 +122,10 @@ final class TrackingCheck
         if ($failed === null) {
             $conversion = $this->conversion((int) $clickId, $testAccount, $expected['transaction_id']);
             $click = $this->click((int) $clickId, $testAccount, $startedAt);
-            // A URL with no amount pays the test campaign's payout, which is 0.
-            $problem = self::conversionProblem($conversion, $click, (float) ($expected['amount'] ?? 0));
+            // A URL whose amount is missing or unreadable pays the test campaign's payout, which is 0.
+            $amountProblem = $url?->amountProblem();
+            $problem = self::conversionProblem($conversion, $click, $amountProblem === null ? (float) ($expected['amount'] ?? 0) : 0.0)
+                ?? $amountProblem;
             $steps['conversion'] = $problem ?? 'Conversion ' . $conversion['conv_id'] . ' is in the ledger and counts toward the click\'s value.';
             $failed = $problem !== null ? 'conversion' : null;
         }

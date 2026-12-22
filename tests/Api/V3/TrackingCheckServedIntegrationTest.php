@@ -143,7 +143,7 @@ final class TrackingCheckServedIntegrationTest extends TestCase
         $seeder->seedPermissions();
         $seeder->seedRolePermissions();
         self::user(self::USER);
-        self::q('INSERT INTO 202_users_pref SET user_id = ' . self::USER . ", user_account_currency = 'USD'");
+        self::q('INSERT INTO 202_users_pref SET user_id = ' . self::USER . ", user_account_currency = 'USD', user_pref_click_id_params = 'aff_sub3'");
         // The Super user's settings, which the install-wide reads need (/system/retention).
         self::q('INSERT IGNORE INTO 202_users_pref SET user_id = 1');
         self::q('INSERT INTO 202_user_role (user_id, role_id) VALUES (' . self::USER . ', 1)');
@@ -264,6 +264,14 @@ final class TrackingCheckServedIntegrationTest extends TestCase
             'macros with a hash, and no transaction id' => ['off', '{root}gpb.php?amount=#pay#&subid=#s2#', 'passed', null, 1.0, 'converts once'],
             'no amount' => ['off', '{root}gpb.php?amount=&sid=xxC1xx&txid={tx}', 'passed', null, 0.0, 'campaign\'s payout'],
             'a fixed amount' => ['off', '{root}gpb.php?amount=12.50&subid={s}&txid={tx}', 'passed', null, 12.5, 'worth 12.50'],
+            'an amount with a currency sign' => ['off', '{root}gpb.php?amount=$25&subid={s}&txid={tx}', 'failed', 'conversion', 0.0, 'amount=$25 is not a plain number'],
+            'a decimal comma' => ['off', '{root}gpx.php?amount=1,50&subid={s}', 'failed', 'conversion', 0.0, 'amount=1,50 is not a plain number'],
+            'a currency after the number' => ['off', '{root}upx.php?amount=25USD&subid={s}', 'failed', 'conversion', 0.0, 'amount=25USD is not a plain number'],
+            'a currency before the macro' => ['off', '{root}gpb.php?amount=USD{payout}&subid={s}', 'failed', 'conversion', 0.0, 'arrives as USD1.00'],
+            'an ad click id and an empty SubID' => ['token', '{root}gpb.php?amount=25&subid=&gclid={aff_sub3}&txid={tx}&p202_token={token}', 'passed', null, 25.0, 'the ad click id in gclid'],
+            'an ad click id and no SubID' => ['off', '{root}gpb.php?amount=25&fbclid={aff_sub3}', 'passed', null, 25.0, 'the ad click id in fbclid'],
+            'an ad click id beside our own token' => ['off', '{root}gpb.php?amount=25&subid=[[subid]]&msclkid={aff_sub3}', 'passed', null, 25.0, 'the ad click id in msclkid'],
+            'an ad click id in a parameter the account lists' => ['off', '{root}gpb.php?amount=25&subid=&aff_sub3={aff_sub3}', 'passed', null, 25.0, 'your settings list'],
             'an image pixel tag that relies on the cookie' => ['off', '<img height="1" width="1" src="{root}gpx.php?amount=3&amp;subid=" />', 'passed', null, 3.0, 'relies on the cookie'],
             'the universal pixel' => ['token', '{root}upx.php?amount={payout}&subid={aff_sub}&p202_token={token}', 'passed', null, 1.0, 'recorded'],
             'a postback without its token' => ['token', '{root}gpb.php?amount={payout}&subid={aff_sub}', 'failed', 'postback', null, 'HTTP 403'],

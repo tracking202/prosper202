@@ -82,12 +82,20 @@ would:
 | In the URL | Sent |
 | ---------- | ---- |
 | `subid` or `sid` with a macro | the test click's SubID |
-| `subid` empty or missing | a postback fails at `url`; a pixel is sent with the click's cookie, and `url.notes` says it relies on it |
-| `subid` with a fixed number, or `[[subid]]` | nothing: the check fails at `url` |
-| `amount` with a macro | 1.00; a fixed amount is sent as it is, and an empty one pays the test campaign's payout, which is 0 |
+| no SubID (`subid` missing, empty or `[[subid]]`), on a postback that sends back an ad click id (`gclid`, `msclkid`, … or a [parameter you list](#when-the-network-does-not-send-the-subid-back)) | the ad click id the test click carried; one of your own parameters is sent as `gclid`, and `url.notes` says so |
+| no SubID, on any other postback | nothing: the check fails at `url` |
+| no SubID, on a pixel | the click's cookie, and `url.notes` says the pixel relies on it |
+| `subid` with a fixed number, or with text around the macro (`c{aff_sub}`) | nothing: the check fails at `url` |
+| `amount` with a macro | 1.00 in the macro's place |
+| `amount` with a fixed number | as pasted |
+| `amount` that does not arrive as a plain number (`$25`, `1,50`, `25USD`, `${{payout}}`) | as pasted, around any macro; the check fails at `conversion`, because a real one takes its campaign's payout instead |
+| `amount` empty or missing | nothing: the conversion takes the test campaign's payout, which is 0 |
 | a transaction id name (`txid`, `order_id`, …) with a macro | the test's own id |
 | `p202_token` | as pasted, so a missing or rotated token fails as it will for the network |
 | anything else | nothing; `url.not_sent` lists it |
+
+A value with no macro marks that starts with a letter (`xxC1xx`) is taken for a
+macro, and `url.notes` says that was a guess.
 
 The URL's own host is never requested: the call goes to this install, and
 `url.notes` says when the host is not your tracking domain. `url.received` is
