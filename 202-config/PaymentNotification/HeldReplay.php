@@ -6,6 +6,7 @@ namespace Prosper202\PaymentNotification;
 
 use Prosper202\Conversion\Ledger\ConversionSource;
 use Prosper202\Database\Connection;
+use Prosper202\InboundLog\Redactor;
 use Prosper202\PaymentNotification\PayKickstart\PayKickstartAdapter;
 use Prosper202\PaymentNotification\Shopify\RefundSettlementStore;
 use Prosper202\PaymentNotification\Shopify\SettlementCoordinator;
@@ -108,7 +109,7 @@ final class HeldReplay
                     $done['failed']++;
                 } else {
                     error_log('Held ' . $provider->name() . ' notification ' . $id . ' of account ' . $userId
-                        . ' was refused (' . $outcome->kind->value . ') and is held no longer: ' . $outcome->message);
+                        . ' was refused (' . $outcome->kind->value . ') and is held no longer: ' . Redactor::sentence($outcome->message));
                     $held->done($userId, $id);
                     $done['refused']++;
                     $done['first_refusal'] = $done['first_refusal'] !== '' ? $done['first_refusal'] : $outcome->message;

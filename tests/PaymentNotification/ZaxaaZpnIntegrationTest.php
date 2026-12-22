@@ -357,6 +357,20 @@ final class ZaxaaZpnIntegrationTest extends TestCase
         }
     }
 
+    /** The server log names the receipt of a signed sale sent for another click, but for an address in it. */
+    public function testTheServerLogNamesNoAddressOfAReceiptSentForAnotherClick(): void
+    {
+        $sale = self::fields(['trans_receipt' => 'pat@contoso.example']);
+        self::assertOutcome(OutcomeKind::RECORDED, 200, $this->post($sale, self::KEY));
+        $body = ZaxaaAdapterTest::signed($sale, self::KEY);
+        $body['products'] = self::fields([], self::CLICK + 1)['products'];
+        $this->deliver($body);
+
+        $log = (string) file_get_contents($this->log);
+        self::assertStringContainsString('transaction [redacted] on click ' . (self::CLICK + 1) . ' is signed like conversion', $log);
+        self::assertStringNotContainsString('contoso', $log);
+    }
+
     /** @return iterable<string, array{bool, array<string, mixed>}> */
     public static function refundsOfAHeldSale(): iterable
     {

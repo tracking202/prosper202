@@ -1583,6 +1583,65 @@ final class PayKickstartIpnIntegrationTest extends TestCase
         }
     }
 
+    /**
+     * The server log names the event and the transaction as sent, but for an
+     * email or IP address in one, as the inbound log keeps them.
+     */
+    public function testTheServerLogNamesNoAddressSentAsAnEventOrATransaction(): void
+    {
+        $db = self::requireScratch();
+        $this->post(self::fields(['event' => 'refund', 'transaction_id' => 'pat@contoso.example']), self::KEY_1);
+        $this->post(self::fields(['event' => 'pat@contoso.example']), self::KEY_1);
+        $this->post(self::fields(['event' => 'left from 198.51.100.7']), self::KEY_1);
+        self::q('CREATE TRIGGER uo_payments_norow BEFORE INSERT ON 202_conversion_logs FOR EACH ROW'
+            . " SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'fixture: pat@contoso.example is not a row'");
+        try {
+            self::assertOutcome(OutcomeKind::FAILED, 500, $this->post(self::fields(), self::KEY_1));
+        } finally {
+            $db->query('DROP TRIGGER IF EXISTS uo_payments_norow');
+        }
+        $this->post(self::fields(['event' => 'subscription-payment']), self::KEY_1);
+
+        $log = (string) file_get_contents($this->log);
+        self::assertStringNotContainsString('contoso', $log);
+        self::assertStringNotContainsString('198.51.100.7', $log);
+        self::assertStringContainsString('refund (refund), click ' . self::CLICK . ', transaction [redacted], account '
+            . self::ACCOUNT, $log);
+        self::assertStringContainsString('[redacted] (ignored)', $log);
+        self::assertStringContainsString('left from [redacted] (ignored)', $log);
+        self::assertStringContainsString('could not be recorded: ', $log);
+        self::assertStringContainsString('fixture: [redacted] is not a row', $log);
+        self::assertStringContainsString('subscription-payment (ignored)', $log);
+        self::assertStringContainsString('transaction PK-TX-0001', $log);
+    }
+
+    /** A held notification refused for good is named in the server log without an address its transaction holds. */
+    public function testTheServerLogNamesNoAddressOfAHeldTransactionItRefuses(): void
+    {
+        $db = self::requireScratch();
+        $heldRows = '202_held_payment_notifications WHERE user_id = ' . self::ACCOUNT;
+        self::q('DELETE FROM ' . $heldRows);
+        $request = new InboundRequest('POST', '', ['transaction_id' => 'x'], '203.0.113.9', '203.0.113.9', 'test');
+        try {
+            foreach (['10', '11'] as $amount) {
+                (new Processor($db))->process(
+                    new Notification(NotificationKind::SALE, 'sales', 'pat@contoso.example', null, $amount, 'EUR', self::CLICK),
+                    new Verification([self::ACCOUNT => 0]),
+                    new PayKickstartAdapter(),
+                    $request
+                );
+            }
+            self::countIn('EUR');
+            self::assertSame(1, (new HeldReplay($db))->replay(self::ACCOUNT, 'paykickstart')['refused']);
+            $log = (string) file_get_contents($this->log);
+            self::assertStringContainsString('Transaction [redacted] is already recorded on click ' . self::CLICK, $log);
+            self::assertStringNotContainsString('contoso', $log);
+        } finally {
+            self::countIn('USD');
+            self::q('DELETE FROM ' . $heldRows);
+        }
+    }
+
     /** @return list<array<string, string|null>> the account's held rows, in the order they arrived */
     private static function heldRows(): array
     {

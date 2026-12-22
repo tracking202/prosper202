@@ -17,6 +17,7 @@ use Prosper202\Conversion\Ledger\ReversalException;
 use Prosper202\Conversion\Ledger\TransactionSale;
 use Prosper202\Conversion\PurLinkCampaignChanged;
 use Prosper202\Database\Connection;
+use Prosper202\InboundLog\Redactor;
 use Prosper202\PaymentNotification\Shopify\ShopifyAdapter;
 
 /**
@@ -116,9 +117,9 @@ final class Processor
             error_log(sprintf(
                 '%s notification: the %s on click %s could not be recorded: %s',
                 $provider->name(),
-                $event,
+                Redactor::sentence($event),
                 $notification->clickId ?? 'none',
-                $e->getMessage()
+                Redactor::sentence($e->getMessage())
             ));
 
             // A retry is safe whether or not the row landed: the writer keys
@@ -811,10 +812,10 @@ final class Processor
                 error_log(sprintf(
                     'Payment notification: transaction %s on click %d is signed like conversion %d (transaction %s on'
                     . ' click %d) of account %d; refused as a re-aimed copy.',
-                    $transactionId,
+                    Redactor::scalar($transactionId),
                     $clickId,
                     (int) $row['conv_id'],
-                    $onFile,
+                    Redactor::scalar($onFile),
                     (int) $row['click_id'],
                     $owner
                 ));
@@ -949,9 +950,9 @@ final class Processor
             error_log(sprintf(
                 '%s notification: the %s refused for its currency could not be held for account %d: %s',
                 $provider->name(),
-                $n->event,
+                Redactor::sentence($n->event),
                 $owner,
-                $e->getMessage()
+                Redactor::sentence($e->getMessage())
             ));
 
             return new Outcome(
