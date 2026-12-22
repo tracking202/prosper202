@@ -6,8 +6,8 @@ var searchTasks = append(append([]searchTask{}, searchTaskTable...), commandPhra
 
 // commandPhrases give each command with no entry in searchTaskTable the words
 // people ask for it in. A command without any is found only by its own
-// help's words, and lost to any neighbour that had phrases: 234 of 420
-// commands were in that position. They were written from each command's help
+// help's words, and lost to any neighbour that had phrases: more than half of
+// the commands were in that position. They were written from each command's help
 // by writers who had seen no search request, test or score, then checked
 // against what the command does; write a new command's the same way, never
 // from a request search got wrong (TestEveryCommandHasASearchPhrase).

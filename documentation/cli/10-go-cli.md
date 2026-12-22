@@ -121,7 +121,13 @@ and `--quiet` refuses. A ranked request sets the order in its line: "highest" an
 is `--sort profit --sort-dir ASC --limit 5`, `best campaigns by cpa` is
 `--sort cpa --sort-dir ASC`). An order, row count or second time bucket that no
 report line can carry ("worst campaigns", "top 5 campaigns per day", "hourly clicks
-per week") is not read as a report. A
+per week") is not read as a report. "How much", "how many" or "total" with a measure and
+a window and nothing to group by is one figure (`p202 search how much did I spend
+yesterday` offers `p202 report summary --period yesterday`), and "operating system",
+"lander", "state", "carrier", "search term", "ad" and "creative" name the grouping they
+mean. Every command has phrases people ask for it in, listed by `p202 commands --json`
+under `tasks`; a command gains the nearer one of its phrases is to the whole query, and
+gains when the query opens with the action in its name (`delete`, `create`, `import`). A
 page or phrase counts in full only when the query names all of it. Each result says
 why it matched and, when a flag value or a task matched, gives the command line to
 try (`p202 search spy` offers `p202 click list --follow`); `--json` returns
@@ -138,7 +144,7 @@ are fused (reciprocal rank fusion):
 one scored the way Cloudflare's `cf cli search` scores (MiniSearch's BM25+, each
 field on its own, summed), and one that combines a word's evidence across a
 command's fields before saturating it (BM25F). Search lists candidates, best
-first (`--limit`, default 5); `good_match` is true when the first matched at least
+first (`--limit`, default 5); `good_match` is true when the first matched more than
 three quarters of the query's words, and a table says "No confident match" above
 the list when it did not. `--quiet` prints the first path alone, for a script to
 run, and asks more than `good_match` before it does: no word in `unknown_terms`,

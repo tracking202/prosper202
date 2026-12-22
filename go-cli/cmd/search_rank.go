@@ -88,6 +88,19 @@ import (
 // the 10 no command does, as before; the eval asks 84 of 101 and
 // TestSearchHeldOutTasks 10 and 15, as before. It reads 5 of those 181 asks
 // as reports, and changes no answer for the worse.
+//
+// Then four changes, each kept for what it did on 220 requests with a
+// command (153 first before, 167 after): phrases for the 233 commands that
+// had none (commandPhrases), the nearest phrase and the opening action
+// (queryFit), and totals and people's words for groupings in
+// search_intent.go. Tried and dropped: other weights and fusion settings,
+// word pairs, a third ranked list, a standard stopword list, and more
+// phrases for commands that had some (158, and confident on 14 requests no
+// command does instead of 9). On two sets written and hashed by agents that
+// had not seen the code, each scored once: first for 39 of 71 (31 before)
+// and in the first three for 59 (45); then, with good_match's bar raised,
+// 30 of 48 (22) and 39 (30), confident on 2 of 32 requests no command does
+// (5). TestSearchHeldOutTasks: 14 and 18 (10 and 15 before).
 
 type searchFieldID int
 
