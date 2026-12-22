@@ -1,0 +1,2 @@
+-- New: POST /api/v3/connect/licence-proof lets the install confirm its ClickServer API key to Tracking202 for an AI app's connection without sending the key: it answers a one-time challenge with an HMAC over this install's address, the connection's user, access and id. The hosted Maxx tools use it. The connection's user needs access to Setup, and a connection approved before 1.9.81 works without approving it again.
+app: New: Your install can confirm its ClickServer API key for the hosted Maxx tools without sending it.

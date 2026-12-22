@@ -61,6 +61,11 @@ Every route asks for the role permission `access_to_setup_section` and the
 scope area `maxx` (`maxx:read`, `maxx:write`). AI connections made before
 this release hold no `maxx` area until they are approved again.
 
+Tracking202's hosted MCP server runs its own Maxx tools. Before a connection
+uses them it asks the install to confirm its Prosper202 customer API key
+(`POST /connect/licence-proof`), which an install answers from 1.9.81. The key
+itself stays on the install.
+
 ## Results
 
 `results` reads the experiment and its daily stats and answers each section

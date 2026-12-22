@@ -159,7 +159,7 @@ info:
     | `bad_request` | 400 | The request could not be read as sent |
     | `invalid_json` | 400 | The body is not a JSON object |
     | `unsupported_api_version` | 400 | `X-P202-API-Version` names a version this server does not serve |
-    | `invalid_request` | 400 | `POST /ai-connect/token`: a parameter is missing or malformed |
+    | `invalid_request` | 400 | `POST /connect/token` or `/connect/licence-proof`: a parameter is missing or malformed |
     | `invalid_grant` | 400 | `POST /ai-connect/token`: the approval is used, expired or does not match |
     | `unauthorized` | 401 | No usable key or session |
     | `licence` | 402 | The Go CLI needs an active ClickServer licence on this install |
@@ -18017,6 +18017,90 @@ paths:
           description: No key with exactly these characters
         '422':
           description: ?dry_run or ?staged
+
+  /connect/licence-proof:
+    post:
+      tags:
+      - System
+      summary: Confirm this install's ClickServer API key for an AI connection
+      description: >-
+        Called by Tracking202's MCP server with a connection's own key, before
+        the connection uses Maxx. The answer is an HMAC-SHA256 under the
+        ClickServer API key (trimmed and lowercased) of these fields, each as
+        `<length in bytes>:<value>` and a newline, in this order:
+        `p202-maxx-licence-proof-v1`, `challenge`, `install`, the connection's
+        user id, `access`, `connection`, `expires_at`. The key itself is never
+        sent. The connection's user needs `access_to_setup_section`. Nothing
+        is stored. `?dry_run` and `?staged` are refused.
+      operationId: connectLicenceProof
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [challenge, install, access, connection, expires_at, licence_key_sha256]
+              properties:
+                challenge:
+                  type: string
+                  description: The one-time challenge from my.tracking202.com, 64 hex digits
+                install:
+                  type: string
+                  description: This install's address, as the connection was made to it
+                access:
+                  type: string
+                  enum: [read, propose, write]
+                  description: The access the connection was approved with
+                connection:
+                  type: string
+                  description: The MCP server's id for the connection, 64 hex digits
+                expires_at:
+                  type: integer
+                  description: When the challenge ends, a Unix time
+                licence_key_sha256:
+                  type: string
+                  description: The hash `POST /connect/token` answered for this connection
+      responses:
+        '200':
+          description: The proof
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      user_id:
+                        type: integer
+                        description: The connection's user
+                      proof:
+                        type: string
+                        description: The HMAC, 64 hex digits
+        '400':
+          description: >-
+            invalid_request (`details.reason` names the malformed field), or
+            the request bears a session and no key
+        '401':
+          $ref: "#/components/responses/Unauthorized"
+        '403':
+          description: >-
+            forbidden, with `details.reason`. not_a_connection (the key is not
+            an AI app's connection), no_setup (its user cannot open Setup),
+            other_access (it was approved with another access) or
+            other_install (`install` is not this install)
+        '409':
+          description: >-
+            conflict, with `details.reason`. no_key (no ClickServer API key is
+            saved here) or key_changed (it changed after the connection was
+            approved; connect the AI app again)
+        '422':
+          description: An unknown field, or ?dry_run or ?staged
+        '503':
+          description: >-
+            upstream_unavailable, with `details.reason` key_unreadable (the
+            install could not read its key just now)
 
   /capabilities:
     get:

@@ -56,8 +56,8 @@ await fetch('/api/v3/aff-networks', {
   wrong key is `401`, never answered by the session.
 - The remember-me cookie is not read here; a browser holding only that
   signs in by opening a page first.
-- `POST /connect/revoke` removes the key a request bears, so from a session
-  it is `400`.
+- `POST /connect/revoke` removes the key a request bears, and `POST
+  /connect/licence-proof` answers for it, so from a session each is `400`.
 - The cookie is the one PHP names by `session.name` (`PHPSESSID` by
   default). It is HttpOnly and SameSite Lax, so another site cannot send it
   with a write, and the token header is still required.
