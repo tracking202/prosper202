@@ -145,14 +145,15 @@ final class EdgeLedger
 
     /**
      * The install is deleting its clicks from before $cutoff: one sent again
-     * from before then is not stored a second time (EdgeIngest).
+     * from before then is not stored a second time (EdgeIngest). The row is
+     * made where no edge click was stored yet: one may still be sent late.
      */
     public function clicksDeleted(int $cutoff): void
     {
         try {
             $this->write(
-                'UPDATE `' . TableRegistry::EDGE_STATE . '` SET clicks_deleted_before = GREATEST(clicks_deleted_before, ?)'
-                    . ' WHERE state_id = 1',
+                'INSERT INTO `' . TableRegistry::EDGE_STATE . '` (state_id, clicks_deleted_before) VALUES (1, ?)'
+                    . ' ON DUPLICATE KEY UPDATE clicks_deleted_before = GREATEST(clicks_deleted_before, VALUES(clicks_deleted_before))',
                 'i',
                 [$cutoff]
             );

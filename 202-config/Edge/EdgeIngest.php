@@ -143,9 +143,15 @@ final class EdgeIngest
                     ? $this->storeChunk($chunk, $now)
                     : self::later($chunk);
             }
+            $askedAgain = [];
+            foreach ($clicks as $n => $click) {
+                if ($answers[$n]['status'] === self::RETRY) {
+                    $askedAgain[$click->id] = true;
+                }
+            }
             foreach ($reclicks as $n => $click) {
                 $answers += ($this->clock)() - $started < self::RUN_SECONDS
-                    ? [$n => $this->storeReClick($click, $now)]
+                    ? [$n => $this->storeReClick($click, isset($askedAgain[$click->id]), $now)]
                     : self::later([$n => $click]);
             }
         } finally {
@@ -471,8 +477,11 @@ final class EdgeIngest
         );
     }
 
-    /** @return array{id: ?int, status: string, reason?: string, message?: string} */
-    private function storeReClick(EdgeClick $click, int $now): array
+    /**
+     * @param bool $clickAskedAgain whether its click, in the same batch, was answered retry
+     * @return array{id: ?int, status: string, reason?: string, message?: string}
+     */
+    private function storeReClick(EdgeClick $click, bool $clickAskedAgain, int $now): array
     {
         try {
             $held = $this->ledger->held([$click->id])[$click->id] ?? ['click' => null, 'finished' => false, 'reclicks' => []];
@@ -484,13 +493,20 @@ final class EdgeIngest
 
                 return ['id' => $click->id, 'status' => self::ALREADY];
             }
-            if ($held['click'] === null && ($click->at < $this->deletedBefore || $click->at <= $now - self::RECLICK_WAIT)) {
-                return $this->refused($click->id, $click->at, $click->at < $this->deletedBefore ? $this->deleted() : new EdgeClickRefused(
-                    EdgeClickRefused::CLICK_UNKNOWN,
-                    'A re-click of a click that did not come within a day of it'
-                ), $now);
-            }
             if ($held['click'] === null) {
+                if ($click->at < $this->deletedBefore) {
+                    return $this->refused($click->id, $click->at, $this->deleted(), $now);
+                }
+                if ($clickAskedAgain) {
+                    return self::retry($click->id, 'The install could not store its click now; send both again');
+                }
+                if ($click->at <= $now - self::RECLICK_WAIT) {
+                    return $this->refused($click->id, $click->at, new EdgeClickRefused(
+                        EdgeClickRefused::CLICK_UNKNOWN,
+                        'A re-click of a click that did not come within a day of it'
+                    ), $now);
+                }
+
                 return self::retry($click->id, 'A re-click of a click the install does not hold; send the click first');
             }
             $read = $this->reader->read([$click]);

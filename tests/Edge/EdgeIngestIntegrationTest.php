@@ -13,6 +13,7 @@ use Prosper202\Click\ClickRetention;
 use Prosper202\Database\Connection;
 use Prosper202\Edge\EdgeIngest;
 use Prosper202\Edge\EdgeKeys;
+use Prosper202\Edge\EdgeLedger;
 
 /**
  * POST /edge/clicks over HTTP: who may call it, what it refuses, and that a
@@ -347,6 +348,53 @@ final class EdgeIngestIntegrationTest extends TestCase
     /** A lock another transaction holds is the moment's fault: the whole chunk is undone and asked for again. */
     public function testAChunkThatCannotBeWrittenNowIsAskedForAgainWhole(): void
     {
+        $batch = [self::click(), self::click()];
+        self::assertSame(['retry', 'retry'], array_column(self::storeWhileLocked($batch), 'status'));
+        self::assertSame([0, 0], array_map(static fn (array $c): int => self::tablesHolding($c['id']), $batch));
+        self::assertSame(['stored', 'stored'], self::statuses($batch));
+    }
+
+    /**
+     * A replay after days: a re-click is given up when its click is not
+     * coming, not when the click beside it is only asked for again.
+     */
+    public function testAnOldReClickIsAskedForAgainWithItsClick(): void
+    {
+        $visit = static function (): array {
+            $click = self::click([
+                'entry' => 'redirector', 'tracker' => self::REDIRECTOR, 'campaign_id' => 0, 'at' => time() - 3 * 86400,
+                'url' => 'https://edge.example/tracking202/redirect/rtr.php?t202id=' . self::REDIRECTOR,
+            ]);
+
+            return [$click, ['reclick' => true, 'at' => $click['at'] + 60] + $click];
+        };
+        $visits = static fn (array $click): string
+            => (string) self::one("SELECT COUNT(*) FROM 202_clicks WHERE click_id = {$click['id']}");
+
+        $unlocked = $visit();
+        self::assertSame(['stored', 'stored'], self::statuses($unlocked), self::serverLog());
+        self::assertSame('2', $visits($unlocked[0]));
+
+        $locked = $visit();
+        [, $alone] = $visit();
+        $answers = self::storeWhileLocked([...$locked, $alone]);
+        self::assertSame(['retry', 'retry', 'refused'], array_column($answers, 'status'));
+        self::assertStringContainsString('send both again', $answers[1]['message']);
+        self::assertSame('click_unknown', $answers[2]['reason'], 'one whose click was not sent is given up');
+        self::assertNull(self::one("SELECT 1 FROM 202_edge_refusals WHERE click_id = {$locked[0]['id']}"));
+        self::assertSame('0', $visits($locked[0]));
+        self::assertSame(['stored', 'stored'], self::statuses($locked), self::serverLog());
+        self::assertSame('2', $visits($locked[0]));
+    }
+
+    /**
+     * What a batch is answered while another transaction holds the totals' row.
+     *
+     * @param list<mixed> $batch
+     * @return list<array{id: ?int, status: string, reason?: string, message?: string}>
+     */
+    private static function storeWhileLocked(array $batch): array
+    {
         $holder = mysqli_connect(
             (string) getenv('P202_TEST_DB_HOST'),
             (string) getenv('P202_TEST_DB_USER'),
@@ -360,15 +408,11 @@ final class EdgeIngestIntegrationTest extends TestCase
         $holder->begin_transaction();
         $holder->query('SELECT * FROM 202_edge_state WHERE state_id = 1 FOR UPDATE');
         try {
-            $batch = [self::click(), self::click()];
-            $answers = (new EdgeIngest($db, new Connection($db)))->store($batch, time());
+            return (new EdgeIngest($db, new Connection($db)))->store($batch, time());
         } finally {
             $holder->rollback();
             $db->query('SET SESSION innodb_lock_wait_timeout = 50');
         }
-        self::assertSame(['retry', 'retry'], array_column($answers, 'status'));
-        self::assertSame([0, 0], array_map(static fn (array $c): int => self::tablesHolding($c['id']), $batch));
-        self::assertSame(['stored', 'stored'], self::statuses($batch));
     }
 
     public function testClicksPastTheRequestsTimeAreAskedForAgain(): void
@@ -523,6 +567,45 @@ final class EdgeIngestIntegrationTest extends TestCase
         self::assertSame(0, self::tablesHolding($old['id']));
         self::assertSame($total, self::handshake()['clicks_stored']);
         self::q('UPDATE 202_edge_state SET clicks_deleted_before = 0');
+    }
+
+    /** A deletion before the first edge click is stored is noted too: an older click may still come. */
+    public function testADeletionBeforeTheFirstEdgeClickIsNoted(): void
+    {
+        $db = self::requireScratch();
+        $conn = new Connection($db);
+        $state = $db->query('SELECT * FROM 202_edge_state WHERE state_id = 1')->fetch_assoc();
+        $cutoff = time() - 30 * 86400;
+        // Any click old enough to delete; the totals' row is then as on an install no edge has sent one.
+        $own = self::click(['at' => $cutoff - 86400]);
+        self::assertSame(['stored'], self::statuses([$own]), self::serverLog());
+        self::q('DELETE FROM 202_edge_state');
+        try {
+            (new ClickRetention($conn))->deleteOlderThan($cutoff, time() + 60);
+            self::assertSame(0, self::tablesHolding($own['id']));
+            $answer = self::handshake();
+            self::assertSame(
+                [0, null, null, $cutoff],
+                [
+                    $answer['clicks_stored'], $answer['highest_click_id'],
+                    $answer['last_stored_at'], $answer['clicks_deleted_before'],
+                ]
+            );
+            (new EdgeLedger($conn))->clicksDeleted($cutoff - 86400);
+            self::assertSame($cutoff, self::handshake()['clicks_deleted_before'], 'an earlier one does not lower it');
+            $late = self::click(['at' => $cutoff - 3600]);
+            $kept = self::click(['at' => $cutoff + 3600]);
+            self::assertSame(['refused', 'stored'], self::statuses([$late, $kept]), self::serverLog());
+            self::assertSame(0, self::tablesHolding($late['id']));
+            $answer = self::handshake();
+            self::assertSame(1, $answer['clicks_stored']);
+            self::assertSame($cutoff, $answer['clicks_deleted_before'], 'the first click keeps it');
+        } finally {
+            self::q('DELETE FROM 202_edge_state');
+            if ($state !== null) {
+                self::row('202_edge_state', $state);
+            }
+        }
     }
 
     public function testAnotherMethodOrPathIsNotFound(): void
