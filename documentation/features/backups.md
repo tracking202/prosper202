@@ -81,8 +81,13 @@ the old database are not needed.
    With newer files, `202-config/upgrade.php` upgrades it first. To undo an
    upgrade, put the old version's files back too.
 5. Restart memcached before taking traffic: tracking links cache the ids of
-   the rows they look up. If API clients use idempotency keys, empty the API's
-   state directory as well (`P202_SERVER_STATE_DIR`).
+   the rows they look up. Do not empty the API's state directory
+   (`P202_SERVER_STATE_DIR`): what the API recorded after the backup is set
+   aside on its own, and the `ga4-refunds` and `ga4-refund-proofs`
+   directories in it are what stops a refund Google Analytics already has from
+   being sent again. Read [GA4 refunds after a database
+   restore](destinations.md#ga4-refunds-after-a-database-restore) before the
+   delivery workers run on the restored database.
 6. If you set `P202_SECRETS_KEY` or `P202_SECRETS_KEY_FILE`, the restored
    install needs that key too, to open its integration secrets. Keep a copy of
    it beside the backup key.
@@ -119,7 +124,8 @@ Every table's definition and rows, as they were at one moment: clicks and
 conversions recorded while it runs are in the next one. Views, triggers and
 stored routines are left out, since Prosper202 has none; when there are some,
 the backup's record names them. Files are not in it: keep `202-config.php`, and
-the MaxMind ISP database if you use one, yourself.
+the MaxMind ISP database if you use one, yourself. The GA4 refund records in
+`P202_SERVER_STATE_DIR` stay out on purpose: keep them on storage of their own.
 
 A backup is compressed and encrypted as it is read, so the unencrypted data is
 never written to a disk. The file is gzip inside libsodium's secretstream
