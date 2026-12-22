@@ -30,6 +30,13 @@ final class RefusalSetsNoClickCookieServedIntegrationTest extends TestCase
     private const ROTATOR = 7681;
     private const SIMPLE_PAGE = 7691;
     private const ADVANCED_PAGE = 7692;
+    /** A redirector whose default is a URL of no campaign, and its link. */
+    private const URL_ROTATOR = 7682;
+    private const URL_ROTATOR_LINK = 7673;
+    /** An account whose privacy setting holds every visitor back, and its campaign and link. */
+    private const PRIVATE_OWNER = 7652;
+    private const PRIVATE_CAMPAIGN = 7662;
+    private const PRIVATE_LINK = 7674;
     private const PUBLIC = 100000;
     private const CLICK = 7651001;
     private const REFUSED_CLICK = 7651002;
@@ -92,32 +99,37 @@ final class RefusalSetsNoClickCookieServedIntegrationTest extends TestCase
 
     private static function cleanUp(): void
     {
-        $clicks = 'SELECT click_id FROM 202_clicks WHERE user_id = ' . self::OWNER;
+        $owners = self::OWNER . ', ' . self::PRIVATE_OWNER;
+        $clicks = "SELECT click_id FROM 202_clicks WHERE user_id IN ($owners)";
         foreach (['202_click_consent_refusals', '202_clicks_record', '202_clicks_site', '202_clicks_advance',
             '202_clicks_tracking', '202_clicks_variable', '202_clicks_rotator', '202_google',
             '202_click_latest_visits', '202_clicks_visitor'] as $table) {
             self::q("DELETE FROM $table WHERE click_id IN ($clicks)");
         }
-        self::q('DELETE FROM 202_rotators WHERE id = ' . self::ROTATOR);
+        self::q('DELETE FROM 202_rotators WHERE id IN (' . self::ROTATOR . ', ' . self::URL_ROTATOR . ')');
         foreach (['202_clicks_spy', '202_clicks', '202_trackers', '202_landing_pages', '202_aff_campaigns', '202_last_ips',
             '202_users_pref', '202_users'] as $table) {
-            self::q("DELETE FROM $table WHERE user_id = " . self::OWNER);
+            self::q("DELETE FROM $table WHERE user_id IN ($owners)");
         }
     }
 
     private static function seed(): void
     {
         self::cleanUp();
-        self::user(self::OWNER);
-        self::row('202_users_pref', [
-            'user_id' => self::OWNER, 'user_pref_privacy' => 'disabled', 'user_keyword_searched_or_bidded' => 'bidded',
-        ]);
-        self::row('202_aff_campaigns', [
-            'aff_campaign_id' => self::CAMPAIGN, 'aff_campaign_id_public' => self::CAMPAIGN + self::PUBLIC,
-            'user_id' => self::OWNER, 'aff_network_id' => 0, 'aff_campaign_name' => 'refusals',
-            'aff_campaign_url' => 'https://shop.example/', 'aff_campaign_cloaking' => 0,
-            'aff_campaign_payout' => 5, 'aff_campaign_foreign_payout' => 0, 'aff_campaign_time' => time(),
-        ]);
+        \Api\V3\Apps\Android\InstallTokenKey::ensure(self::$db);
+        $accounts = [[self::OWNER, self::CAMPAIGN, 'disabled'], [self::PRIVATE_OWNER, self::PRIVATE_CAMPAIGN, 'all']];
+        foreach ($accounts as [$owner, $campaign, $privacy]) {
+            self::user($owner);
+            self::row('202_users_pref', [
+                'user_id' => $owner, 'user_pref_privacy' => $privacy, 'user_keyword_searched_or_bidded' => 'bidded',
+            ]);
+            self::row('202_aff_campaigns', [
+                'aff_campaign_id' => $campaign, 'aff_campaign_id_public' => $campaign + self::PUBLIC,
+                'user_id' => $owner, 'aff_network_id' => 0, 'aff_campaign_name' => 'refusals',
+                'aff_campaign_url' => 'https://shop.example/', 'aff_campaign_cloaking' => 0,
+                'aff_campaign_payout' => 5, 'aff_campaign_foreign_payout' => 0, 'aff_campaign_time' => time(),
+            ]);
+        }
         foreach ([self::SIMPLE_PAGE => 0, self::ADVANCED_PAGE => 1] as $page => $type) {
             self::row('202_landing_pages', [
                 'landing_page_id' => $page, 'user_id' => self::OWNER, 'landing_page_id_public' => $page + self::PUBLIC,
@@ -130,10 +142,16 @@ final class RefusalSetsNoClickCookieServedIntegrationTest extends TestCase
             'id' => self::ROTATOR, 'public_id' => self::ROTATOR + self::PUBLIC, 'user_id' => self::OWNER,
             'name' => 'refusals', 'default_url' => null, 'default_campaign' => self::CAMPAIGN, 'default_lp' => null,
         ]);
-        foreach ([self::LINK => 0, self::ROTATOR_LINK => self::ROTATOR] as $tracker => $rotator) {
+        self::row('202_rotators', [
+            'id' => self::URL_ROTATOR, 'public_id' => self::URL_ROTATOR + self::PUBLIC, 'user_id' => self::OWNER,
+            'name' => 'a URL', 'default_url' => 'https://shop.example/url', 'default_campaign' => null, 'default_lp' => null,
+        ]);
+        foreach ([[self::LINK, self::OWNER, self::CAMPAIGN, 0], [self::ROTATOR_LINK, self::OWNER, 0, self::ROTATOR],
+            [self::URL_ROTATOR_LINK, self::OWNER, 0, self::URL_ROTATOR],
+            [self::PRIVATE_LINK, self::PRIVATE_OWNER, self::PRIVATE_CAMPAIGN, 0]] as [$tracker, $owner, $campaign, $rotator]) {
             self::row('202_trackers', [
-                'tracker_id' => $tracker, 'user_id' => self::OWNER, 'tracker_id_public' => $tracker + self::PUBLIC,
-                'aff_campaign_id' => $rotator === 0 ? self::CAMPAIGN : 0, 'text_ad_id' => 0, 'ppc_account_id' => 0,
+                'tracker_id' => $tracker, 'user_id' => $owner, 'tracker_id_public' => $tracker + self::PUBLIC,
+                'aff_campaign_id' => $campaign, 'text_ad_id' => 0, 'ppc_account_id' => 0,
                 'landing_page_id' => 0, 'rotator_id' => $rotator, 'click_cloaking' => 0, 'tracker_time' => time(),
             ]);
         }
@@ -181,16 +199,35 @@ final class RefusalSetsNoClickCookieServedIntegrationTest extends TestCase
     private function cookieValues(string $path, array $headers = []): array
     {
         $pageview = str_starts_with($path, 'record.php');
-        $ch = curl_init(self::$base . '/tracking202/' . ($pageview ? 'static/' : 'redirect/') . $path);
+        [$head, $status, $body] = $this->fetch(($pageview ? 'static/' : 'redirect/') . $path, $headers);
+        $seen = $path . "\n" . $head . $body . "\nserver log:\n" . (string) @file_get_contents(self::$log);
+        self::assertSame($pageview ? 200 : 302, $status, $seen);
+        // The visitor still reaches the offer, whatever they answered.
+        self::assertSame($pageview ? 0 : 1, preg_match('~^Location:\s*https://shop\.example/~mi', $head), $seen);
+
+        return self::cookiesOf($head);
+    }
+
+    /**
+     * @param list<string> $headers
+     * @return array{string, int, string} the answer's head, status and body
+     */
+    private function fetch(string $path, array $headers = []): array
+    {
+        $ch = curl_init(self::$base . '/tracking202/' . $path);
         curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_HEADER => true, CURLOPT_TIMEOUT => 20,
             CURLOPT_USERAGENT => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/120.0 Safari/537.36',
             CURLOPT_HTTPHEADER => $headers]);
         $out = (string) curl_exec($ch);
-        $seen = $path . "\n" . $out . "\nserver log:\n" . (string) @file_get_contents(self::$log);
-        self::assertSame($pageview ? 200 : 302, (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE), $seen);
-        // The visitor still reaches the offer, whatever they answered.
-        self::assertSame($pageview ? 0 : 1, preg_match('~^Location:\s*https://shop\.example/~mi', $out), $seen);
-        preg_match_all('~^Set-Cookie:\s*([^=\s]+)=([^;\r\n]*)([^\r\n]*)~mi', $out, $m, PREG_SET_ORDER);
+        $head = substr($out, 0, (int) curl_getinfo($ch, CURLINFO_HEADER_SIZE));
+
+        return [$head, (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE), substr($out, strlen($head))];
+    }
+
+    /** @return array<string, ?string> each cookie an answer's head sets, null for one it removes */
+    private static function cookiesOf(string $head): array
+    {
+        preg_match_all('~^Set-Cookie:\s*([^=\s]+)=([^;\r\n]*)([^\r\n]*)~mi', $head, $m, PREG_SET_ORDER);
         $cookies = [];
         foreach ($m as [, $name, $value, $attributes]) {
             $cookies[$name] = stripos($attributes, 'max-age=0') !== false ? null : urldecode($value);
@@ -302,6 +339,87 @@ final class RefusalSetsNoClickCookieServedIntegrationTest extends TestCase
         self::assertSame([], self::clickCookies($this->cookies($path)));
         $held = $this->cookieValues($path, ['Cookie: tracking202subid=7650999']);
         self::assertSame([null], array_values(array_intersect_key($held, ['tracking202subid' => 0])), 'an earlier click\'s is removed');
+    }
+
+    /** @return iterable<string, array{string, int}> links that set no click cookie, and the campaign theirs name */
+    public static function linksThatSetNone(): iterable
+    {
+        yield 'a simple page\'s link' => ['lp.php?lpip=' . (self::SIMPLE_PAGE + self::PUBLIC), self::CAMPAIGN];
+        yield 'an advanced page\'s link that names no click' => ['off.php?acip=' . (self::CAMPAIGN + self::PUBLIC), self::CAMPAIGN];
+        yield 'a redirector to a URL of no campaign' => ['rtr.php?t202id=' . (self::URL_ROTATOR_LINK + self::PUBLIC), 0];
+        yield 'an advanced page\'s redirector link' => ['go.php?rpi=' . (self::ROTATOR + self::PUBLIC), self::CAMPAIGN];
+        yield 'a link the privacy setting sets none on' => ['dl.php?t202id=' . (self::PRIVATE_LINK + self::PUBLIC), self::PRIVATE_CAMPAIGN];
+    }
+
+    /** @dataProvider linksThatSetNone */
+    public function testALinkThatSetsNoneRemovesThemAfterARefusalAndOnlyThen(string $path, int $campaign): void
+    {
+        $names = ['tracking202subid', 'tracking202subid_a_' . $campaign];
+        $held = 'Cookie: ' . $names[0] . '=' . self::CLICK . '; ' . $names[1] . '=' . self::CLICK;
+        $removed = array_fill_keys($names, null);
+        $seen = fn (string $link, array $headers): array => array_intersect_key($this->cookieValues($link, $headers), $removed);
+
+        self::assertSame([], $seen($path, [$held]), 'no refusal');
+        self::assertSame($removed, $seen($path . '&p202_consent=0', [$held]), 'on the URL');
+        self::assertSame($removed, $seen($path, [$held, 'Sec-GPC: 1']), 'by Global Privacy Control');
+    }
+
+    /** lp.php's cloaked hop reads the cookie after it, so the hop removes it. */
+    public function testTheCloakedHopOfASimplePagesLinkRemovesThem(): void
+    {
+        self::q('UPDATE 202_aff_campaigns SET aff_campaign_cloaking = 1 WHERE aff_campaign_id = ' . self::CAMPAIGN);
+        try {
+            $held = 'Cookie: tracking202subid=7650999; tracking202subid_a_' . self::CAMPAIGN . '=7650999';
+            [$head] = $this->fetch('redirect/lp.php?lpip=' . (self::SIMPLE_PAGE + self::PUBLIC) . '&p202_consent=0', [$held]);
+            self::assertSame(1, preg_match('~^Location:.*/tracking202/(redirect/lpc\.php\S+)~mi', $head, $m), $head);
+            self::assertStringNotContainsString('Set-Cookie', $head);
+            [$head, $status] = $this->fetch($m[1], [$held]);
+            self::assertSame(200, $status, $head);
+            self::assertSame(
+                ['tracking202subid' => null, 'tracking202subid_a_' . self::CAMPAIGN => null],
+                self::cookiesOf($head)
+            );
+        } finally {
+            self::q('UPDATE 202_aff_campaigns SET aff_campaign_cloaking = 0 WHERE aff_campaign_id = ' . self::CAMPAIGN);
+        }
+    }
+
+    /**
+     * An advanced page's redirector link names its click by cookie alone, and a
+     * visitor who refused has no click cookie: the pci cookie leads them on.
+     */
+    public function testARefusedVisitorsRedirectorLinkStillLeadsToTheOffer(): void
+    {
+        $refused = ['Sec-GPC: 1'];
+        $given = array_filter($this->cookieValues('record.php?lpip=' . (self::ADVANCED_PAGE + self::PUBLIC), $refused));
+        self::assertSame([], self::clickCookies(array_keys($given)));
+        self::assertArrayHasKey('tracking202pci', $given);
+        $path = 'go.php?rpi=' . (self::ROTATOR + self::PUBLIC);
+
+        self::assertSame([], self::clickCookies($this->cookies($path, [...$refused, 'Cookie: tracking202pci=' . $given['tracking202pci']])));
+        $click = self::$db->query('SELECT c.rotator_id, c.aff_campaign_id FROM 202_clicks AS c JOIN 202_clicks_record AS r'
+            . ' USING (click_id) WHERE r.click_id_public = ' . (int) $given['tracking202pci'])->fetch_row();
+        self::assertSame([self::ROTATOR, self::CAMPAIGN], array_map('intval', $click), 'the page\'s own click left through it');
+
+        [$head, $status] = $this->fetch('redirect/' . $path, ['Cookie: tracking202pci=9999999']);
+        self::assertSame(200, $status, 'a pci that names no click goes nowhere');
+        self::assertStringNotContainsStringIgnoringCase('location:', $head);
+    }
+
+    /** @dataProvider pageviews */
+    public function testAPageViewOfAClickItsOtherHitRefusedAnswersNoClickCookie(string $path): void
+    {
+        $path = 'static/' . $path . '&gclid=refused-' . md5($path);
+        $this->fetch($path, ['Sec-GPC: 1']);
+        $clicks = fn (): int => (int) self::$db->query('SELECT COUNT(*) FROM 202_clicks WHERE user_id = ' . self::OWNER)->fetch_row()[0];
+        $before = $clicks();
+        [$head, $status, $script] = $this->fetch($path, ['Cookie: tracking202subid=7650999']);
+        self::assertSame(200, $status, $script);
+        self::assertSame($before, $clicks(), 'the page view takes the refused click');
+        $cookies = self::cookiesOf($head);
+        self::assertSame(['tracking202subid' => null], array_intersect_key($cookies, ['tracking202subid' => 0]), $head);
+        self::assertStringContainsString('createCookie("tracking202ctx","",-1)', $script);
+        self::assertStringNotContainsString('createCookie("tracking202subid"', $script);
     }
 
     public function testARefusalThatCannotBeReadSetsNoneAndAMissingTableIsNoRefusal(): void

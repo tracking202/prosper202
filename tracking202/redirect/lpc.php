@@ -87,6 +87,8 @@ $redirect_site_url = replaceTrackerPlaceholders(
     (int) $tracker_row['user_id']
 );
 
+p202ForgetClickCookiesIfRefused($lpcClickId ?? 0, $tracker_row['aff_campaign_id'], $_GET);
+
 //set dirty hour
 $de = new DataEngine();
 $data=($de->setDirtyHour($mysql['click_id']));

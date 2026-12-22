@@ -165,6 +165,10 @@ if ($cloaking_on == true) {
             $cloaking_site_url .= '&p202_consent=1';
         }
     }
+    // The hop reads the click cookie too, and removes it.
+    if (!\Prosper202\Identity\RequestSignals::consentGiven($lpConsent)) {
+        $cloaking_site_url .= '&p202_consent=0';
+    }
 }
 
 $redirect_site_url = rotateTrackerUrl($db, $tracker_row);
@@ -248,6 +252,7 @@ if ($cloaking_on == true) {
 	header('location: '.setPrePopVars($urlvars,$cloaking_site_url,true));
 } else {
 	
+	p202ForgetClickCookiesIfRefused($lpClickId ?? 0, $tracker_row['aff_campaign_id'], $vars);
 	p202NoStore();
 	header('location: '.setPrePopVars($urlvars,$redirect_site_url,false));
 } 

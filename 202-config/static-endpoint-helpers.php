@@ -477,11 +477,7 @@ if (!function_exists('p202MintPersonalizationCookieJs')) {
         bool $cookiesAllowed = true
     ): string {
         // A visitor who refused is linked to no customer: no stamp, no token.
-        if (
-            !\Prosper202\Identity\RequestSignals::consentGiven(
-                \Prosper202\Identity\RequestSignals::withGlobalPrivacyControl($get, $_SERVER)
-            )
-        ) {
+        if (\Prosper202\Identity\RequestSignals::refused($_SERVER, $get)) {
             return '';
         }
         try {

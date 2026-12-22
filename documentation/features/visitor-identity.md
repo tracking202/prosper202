@@ -84,13 +84,28 @@ proof copies) are not set either, by any link: not when the request carries
 the refusal (`p202_consent`, Global Privacy Control), and not when an earlier
 request of the click did, as when a visitor who refused on the landing page
 follows its link. The ones an earlier click left for the same campaign, and the
-general ones, are removed, or a pixel would credit that click with this visit's
-conversion. A campaign's `identity_signals` is no refusal and leaves them alone.
-A conversion pixel then finds the click only if it carries the `subid`; a
-postback is not affected. No personalization token is set, and the
-pageview is not added to a customer's record. Two cookies stay, until the browser
-closes, because the page's own links need them to lead to the right offer:
-`tracking202pci` and `tracking202outbound`.
+general ones, are removed by every such link and by the refused pageview, or a
+pixel would credit that click with this visit's conversion. A campaign's
+`identity_signals` is no refusal and leaves them alone, and so does the privacy
+setting. Two cookies stay, until the browser closes, because the page's own
+links need them to lead to the right offer: `tracking202pci` and
+`tracking202outbound`.
+
+A conversion pixel then finds the click only if it carries the `subid`. A
+postback finds it by the `subid` the offer was sent, and one link can send none:
+a simple landing page's redirect link (`go.php?lpip=`) in a browser that keeps
+no cookie of your tracker from the page (Safari, Firefox) knew the click only
+by its click cookie.
+
+A known customer who refuses is recorded nothing more. The pageview is given no
+personalization token and is not added to the customer's record. The landing
+page's script removes the token an earlier visit left (`tracking202p13n`, and
+its fingerprint `tracking202p13nh`), sends no event with it (`t202Track()`,
+scroll depth, video progress, time on page) and does not ask for the customer's
+fields. The tracker stores no such event, and answers no field, when the request
+carries a refusal, and stores no event for a token whose click was refused. A
+visitor the privacy setting holds back who has not answered has not refused, and
+keeps a token they already had.
 
 A refusal holds for the click: once the tracking link, a click through a
 rotator, the landing page's pageview, or a conversion pixel, postback or

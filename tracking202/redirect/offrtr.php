@@ -11,8 +11,10 @@ $rpi = $_GET['rpi'];
 // The click cookie, or its -legacy twin (ClickCookie; the autoloader is not loaded yet).
 require_once __DIR__ . '/../../202-config/Http/ClickCookie.php';
 $cookieClickId = \Prosper202\Http\ClickCookie::value($_COOKIE, 'tracking202subid');
+// A visitor who refused has no click cookie: the page's click is the one its pci cookie names.
+$cookiePublicId = $cookieClickId === null ? \Prosper202\Http\ClickCookie::value($_COOKIE, 'tracking202pci') : null;
 
-if($cookieClickId === null || !is_numeric($cookieClickId) || !isset($rpi) || !is_numeric($rpi)) { 
+if(!is_numeric($cookieClickId ?? $cookiePublicId) || !isset($rpi) || !is_numeric($rpi)) {
     die();
 } 
 
@@ -32,6 +34,18 @@ if (p202IsSpeculativeRequest()) {
 // The cookie's click id, exactly: is_numeric() let '1e3' through, which the
 // SQL read as click 1000.
 $offrtrClickId = \Prosper202\Click\ClickId::parse($cookieClickId);
+$offrtrPublicId = \Prosper202\Click\PublicId::parse($cookiePublicId);
+if ($offrtrPublicId !== null) {
+    try {
+        $offrtrConn = \Prosper202\Repository\LookupRepositoryFactory::connection($db);
+        // On the write handle: the page's click may be seconds old.
+        $offrtrStmt = $offrtrConn->prepareWrite('SELECT click_id FROM 202_clicks_record WHERE click_id_public = ? LIMIT 1');
+        $offrtrConn->bind($offrtrStmt, 'i', [$offrtrPublicId]);
+        $offrtrClickId = \Prosper202\Click\ClickId::parse((string) ($offrtrConn->fetchOne($offrtrStmt)['click_id'] ?? ''));
+    } catch (\Throwable $offrtrReadError) {
+        record_mysql_error($db, 'reading the click of public id ' . $offrtrPublicId, $offrtrReadError->getMessage());
+    }
+}
 if ($offrtrClickId === null) {
     die();
 }
@@ -290,6 +304,7 @@ $offrtrRecordExit = function (
     if (!$recorded) {
         die();
     }
+    p202ForgetClickCookiesIfRefused($offrtrClickId, (int) ($offer['aff_campaign_id'] ?? 0), $_GET);
     // The reports read a click's rotator and rule from its rollup row,
     // whichever kind of redirect it leaves by.
     (new DataEngine())->setDirtyHour($mysql['click_id']);

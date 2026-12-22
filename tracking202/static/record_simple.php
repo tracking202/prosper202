@@ -471,6 +471,10 @@ if ($rsParallelClick !== null) {
     }
 }
 \Prosper202\Click\ParallelTrackingClick::release($conn, $rsParallelLock);
+// A refusal the click's other hit stored holds for everything answered below.
+if ($rsParallelClick !== null && p202VisitorRefused($click_id, $_GET)) {
+    $_GET['p202_consent'] = '0';
+}
 
 //update the click summary table if this is a 'real click'
 #if ($click_filtered == 0) {

@@ -158,6 +158,7 @@ if ($offPciId === null) {
         $click_id,
         (int) $aff_campaign_row['user_id']
     );
+    p202ForgetClickCookiesIfRefused($click_id === '' ? 0 : $click_id, $aff_campaign_row['aff_campaign_id'], $_GET);
     $urlvars = getPrePopVars($urlvarslist);
     if (isset($urlvars)) {
         $redirect_site_url = setPrePopVars($urlvars, $redirect_site_url, false);

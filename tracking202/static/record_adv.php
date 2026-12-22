@@ -440,6 +440,10 @@ if ($raParallelClick !== null) {
     }
 }
 \Prosper202\Click\ParallelTrackingClick::release($conn, $raParallelLock);
+// A refusal the click's other hit stored holds for everything answered below.
+if ($raParallelClick !== null && p202VisitorRefused($click_id, $_GET)) {
+    $_GET['p202_consent'] = '0';
+}
 
 
 //set the cookie

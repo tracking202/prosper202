@@ -1038,30 +1038,45 @@ function replaceTrackerPlaceholders($db, $url, $click_id, int $ownerId)
 }
 
 /**
- * Whether this click's visitor may be set the click cookies: not when the
- * privacy setting holds them back, nor after a refusal, this request's own
- * (p202_consent, Global Privacy Control) or one an earlier request of the
- * click stored: a landing page's click-out carries only the click id. A
- * stored refusal that cannot be read sets none.
+ * Whether the visitor of click $clickId refused, whatever the privacy
+ * setting: in this request ($request; p202_consent, Global Privacy Control),
+ * or in an earlier one that stored it, as a landing page's click-out carries
+ * only the click id. A stored refusal that cannot be read is one. Click 0 is
+ * no click: the request alone answers.
+ *
+ * @param array<string, mixed> $request the request's own query
  */
-function p202MaySetClickCookies(int|string $clickId): bool
+function p202VisitorRefused(int|string $clickId, array $request): bool
 {
-    if (!p202MayRecogniseVisitor($_GET, true)) {
-        return false;
-    }
-    if (\Prosper202\Click\RecordedClicks::has($clickId)) {
+    if (\Prosper202\Identity\RequestSignals::refused($_SERVER, $request)) {
         return true;
+    }
+    if ((int) $clickId <= 0 || \Prosper202\Click\RecordedClicks::has($clickId)) {
+        return false;
     }
     $db = $GLOBALS['db'] ?? null;
     if (!$db instanceof \mysqli) {
-        return false;
+        return true;
     }
     try {
-        return !\Prosper202\Identity\ConsentRefusal::stands(new \Prosper202\Database\Connection($db), (int) $clickId);
+        return \Prosper202\Identity\ConsentRefusal::stands(new \Prosper202\Database\Connection($db), (int) $clickId);
     } catch (\Throwable $e) {
-        error_log('p202MaySetClickCookies: whether click ' . (int) $clickId . ' was refused could not be read: ' . $e->getMessage());
+        error_log('p202VisitorRefused: whether click ' . (int) $clickId . ' was refused could not be read: ' . $e->getMessage());
 
-        return false;
+        return true;
+    }
+}
+
+/**
+ * For a link that sets no click cookie of its own: after a refusal it
+ * removes the ones there, as setClickIdCookie() does.
+ *
+ * @param array<string, mixed> $request the request's own query
+ */
+function p202ForgetClickCookiesIfRefused(int|string $clickId, int|string $campaignId, array $request): void
+{
+    if (p202VisitorRefused($clickId, $request)) {
+        p202ForgetClickCookies($campaignId);
     }
 }
 
@@ -1072,15 +1087,16 @@ function p202MaySetClickCookies(int|string $clickId): bool
  */
 function p202ForgetClickCookies(int|string $campaignId): void
 {
-    $proof = \Api\V3\Apps\Android\InstallTokenGrant::PROOF_COOKIE;
-    $expired = ['expires' => 1, 'path' => '/', 'domain' => \Prosper202\Http\CookieDomain::fromServer($_SERVER)];
     foreach (['', '_a_' . $campaignId] as $suffix) {
-        if (isset($_COOKIE['tracking202subid' . $suffix . '-legacy'])) {
-            setcookie('tracking202subid' . $suffix . '-legacy', '', $expired);
-        }
-        foreach (['tracking202subid' => false, $proof => true] as $name => $httponly) {
-            if (isset($_COOKIE[$name . $suffix])) {
-                setcookie($name . $suffix, '', $expired + ['secure' => true, 'httponly' => $httponly, 'samesite' => 'None']);
+        foreach (
+            [
+                ['tracking202subid' . $suffix . '-legacy', false, false, ''],
+                ['tracking202subid' . $suffix, true, false, 'None'],
+                [\Api\V3\Apps\Android\InstallTokenGrant::PROOF_COOKIE . $suffix, true, true, 'None'],
+            ] as [$name, $secure, $httponly, $samesite]
+        ) {
+            if (array_key_exists($name, $_COOKIE)) {
+                setcookie($name, '', ['expires' => 1, 'path' => '/', 'domain' => \Prosper202\Http\CookieDomain::fromServer($_SERVER), 'secure' => $secure, 'httponly' => $httponly, 'samesite' => $samesite]);
             }
         }
     }
@@ -1088,12 +1104,10 @@ function p202ForgetClickCookies(int|string $campaignId): void
 
 function setClickIdCookie($click_id, $campaign_id = 0)
 {
-    if (!p202MaySetClickCookies($click_id)) {
+    if (p202VisitorRefused($click_id, $_GET)) {
+        p202ForgetClickCookies($campaign_id);
+    } elseif (trackingEnabled()) {
         // The privacy setting alone gives no new cookie and leaves the ones there.
-        if (trackingEnabled()) {
-            p202ForgetClickCookies($campaign_id);
-        }
-    } else {
         //set the cookie for the PIXEL to fire, expire in 30 days
         $expire = time() + (60 *  60 * 24 * 30);
         $expire_header = 60 *  60 * 24 * 30;
