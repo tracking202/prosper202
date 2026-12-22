@@ -221,20 +221,21 @@ final class Connection
      * Runs $work, one whole transaction, again when MySQL rolled it back for
      * a lock: a deadlock up to DEADLOCK_TRIES times in all, since each one
      * lets one of its transactions through and N at once can take N turns; a
-     * lock wait timeout, which has waited already, once more. The pause
-     * between keeps the losers from starting together again.
+     * lock wait timeout, which has waited already, once more, or not at all
+     * where $timeoutTries is 1. The pause between keeps the losers from
+     * starting together again.
      *
      * @template T
      * @param callable(): T $work
      * @return T
      */
-    public static function retryLockErrors(callable $work): mixed
+    public static function retryLockErrors(callable $work, int $timeoutTries = 2): mixed
     {
         for ($try = 1;; $try++) {
             try {
                 return $work();
             } catch (Throwable $e) {
-                $tries = self::isMysqlError($e, 1213, 'Deadlock found') ? self::DEADLOCK_TRIES : 2;
+                $tries = self::isMysqlError($e, 1213, 'Deadlock found') ? self::DEADLOCK_TRIES : $timeoutTries;
                 if ($try >= $tries || !self::isRetryableLockError($e)) {
                     throw $e;
                 }
