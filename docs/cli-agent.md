@@ -845,7 +845,7 @@ Get started (Home), and is my tracking working? (Help):
 ```
 p202 setup progress [--json] # data.steps[] traffic_source|campaign|link|click|conversion, data.next, data.complete, data.activated
 p202 setup health [--json]   # data.status working|attention|broken|not_checked, data.checks[]
-p202 setup check [--json]    # test click + postback, read back: data.status passed|failed, data.failed_step; 6/min per account, then 429
+p202 setup check [--json]    # test click + postback, read back: data.status passed|failed, data.failed_step; one at a time per install (409: nothing recorded, ask again), 6/min per account (429)
 p202 setup check --url '<url>'  # the same through a network's postback or pixel URL, macros filled in: data.url.notes, .received
 ```
 

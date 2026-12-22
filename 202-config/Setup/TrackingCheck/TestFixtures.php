@@ -42,8 +42,15 @@ final class TestFixtures
             'aff_campaign_payout' => 0,
             'aff_network_id' => (int) $network['data']['aff_network_id'],
         ]);
+        $campaignId = (int) $campaign['data']['aff_campaign_id'];
+        // The test account has no currency. The column's default (USD) would
+        // have every check ask for an exchange rate that cannot exist.
+        $conn = new Connection($this->db);
+        $stmt = $conn->prepareWrite("UPDATE 202_aff_campaigns SET aff_campaign_currency = '' WHERE aff_campaign_id = ? AND user_id = ?");
+        $conn->bind($stmt, 'ii', [$campaignId, $testAccount]);
+        $conn->executeUpdate($stmt);
         $tracker = (new TrackersController($this->db, $testAccount))->create([
-            'aff_campaign_id' => (int) $campaign['data']['aff_campaign_id'],
+            'aff_campaign_id' => $campaignId,
             'click_cloaking' => 0,
             'click_cpc' => 0,
         ]);
@@ -57,7 +64,7 @@ final class TestFixtures
         $stmt = $conn->prepareWrite(
             'SELECT t.tracker_id_public FROM 202_aff_campaigns AS c'
             . ' JOIN 202_trackers AS t ON t.aff_campaign_id = c.aff_campaign_id AND t.user_id = c.user_id'
-            . ' WHERE c.user_id = ? AND c.aff_campaign_deleted = 0 AND c.aff_campaign_url = ?'
+            . ' WHERE c.user_id = ? AND c.aff_campaign_deleted = 0 AND c.aff_campaign_url = ? AND c.aff_campaign_currency = \'\''
             . ' ORDER BY t.tracker_id LIMIT 1'
         );
         $conn->bind($stmt, 'is', [$testAccount, self::OFFER . '[[subid]]']);
