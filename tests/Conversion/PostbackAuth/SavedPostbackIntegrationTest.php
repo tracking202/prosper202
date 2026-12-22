@@ -204,7 +204,11 @@ final class SavedPostbackIntegrationTest extends TestCase
         self::assertCount(1, self::store()->all(self::B));
         self::make('MaxBounty', null, self::A);
         self::assertSame('Maxbounty', self::store()->update(self::B, $one->id, 'Maxbounty', null, time())?->name, 'its own name in another case');
+        $kept = static fn (): int => (int) self::$db->query("SELECT COUNT(*) FROM 202_integration_secrets WHERE user_id = " . self::B
+            . " AND secret_name LIKE 'postback\\_{$one->id}\\_%'")->fetch_row()[0];
+        self::assertSame(2, $kept());
         self::assertTrue(self::store()->delete(self::B, $one->id, null, 'page', time()));
+        self::assertSame(0, $kept(), 'its token and signing secret are erased with it');
         self::assertSame('MaxBounty', self::make('MaxBounty')->name, 'a deleted one frees its name');
     }
 
