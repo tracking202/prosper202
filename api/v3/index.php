@@ -2221,7 +2221,60 @@ try {
         });
 
 
-        return ['router' => $router, 'preview' => $previewRouter];
+        // What a write would store, computed by the code that stores it and
+        // written nowhere: a proposal's review shows it (StagedChangeRecord).
+        // Dispatched to only from there, after the write's own middleware.
+        $planRouter = new Router();
+        $plan = static fn (array $values): array => ['data' => $values];
+        foreach ([...$crudMap, 'apps' => \Api\V3\Controllers\AppRegistrationsController::class, 'apps/skan-encodings' => \Api\V3\Controllers\AppSkanEncodingsController::class] as $resource => $class) {
+            $planRouter->post("/$resource", fn() => $plan($crud($class)->planned($payload)));
+            $planRouter->put("/$resource/{id}", fn($ctx) => $plan($crud($class)->planned($payload, PathId::of($ctx))));
+        }
+        $planRouter->group('/ppc-networks/{id}/variables', function (Router $r) use ($crud, $plan, $payload) {
+            $cls = \Api\V3\Controllers\PpcNetworkVariablesController::class;
+            $r->post('', fn($ctx) => $plan($crud($cls)->planned(PathId::of($ctx), null, $payload)));
+            $r->put('/{variableId}', fn($ctx) => $plan($crud($cls)->planned(PathId::of($ctx), PathId::of($ctx, 'variableId'), $payload)));
+        });
+        $planRouter->group('/ppc-accounts/{id}/pixels', function (Router $r) use ($crud, $plan, $payload) {
+            $cls = \Api\V3\Controllers\PpcAccountPixelsController::class;
+            $r->post('', fn($ctx) => $plan($crud($cls)->planned(PathId::of($ctx), null, $payload)));
+            $r->put('/{pixelId}', fn($ctx) => $plan($crud($cls)->planned(PathId::of($ctx), PathId::of($ctx, 'pixelId'), $payload)));
+        });
+        $planRouter->group('/rotators', function (Router $r) use ($crud, $plan, $payload, $rotators, $mayRemoveRules) {
+            $r->post('', fn() => $plan($crud($rotators)->planned($payload)));
+            $r->put('/{id}', fn($ctx) => $plan($crud($rotators)->planned($payload, PathId::of($ctx))));
+            $r->post('/{id}/rules', fn($ctx) => $plan($crud($rotators)->plannedRule(PathId::of($ctx), null, $payload)));
+            $r->put('/{id}/rules', fn($ctx) => $plan($rotators::plannedRuleSet($crud($rotators)->setRules(PathId::of($ctx), $payload, true, $mayRemoveRules)['data'])));
+            $r->put('/{id}/rules/{ruleId}', fn($ctx) => $plan($crud($rotators)->plannedRule(PathId::of($ctx), PathId::of($ctx, 'ruleId'), $payload)));
+        });
+        $planRouter->group('/goals', function (Router $r) use ($crud, $plan, $payload) {
+            $cls = \Api\V3\Controllers\GoalsController::class;
+            $r->post('', fn() => $plan($crud($cls)->planned($payload)));
+            $r->put('/{id}', fn($ctx) => $plan($crud($cls)->plannedVersion(PathId::of($ctx), $payload)));
+            $r->put('/{id}/campaigns/{campaignId}', fn() => $plan($cls::plannedCampaign($payload)));
+        });
+        $planRouter->post('/conversions', fn() => $plan($crud(\Api\V3\Controllers\ConversionsController::class)->planned($payload)));
+        $planRouter->post('/events', fn() => $plan($crud(\Api\V3\Controllers\EventsController::class)->planned($payload)));
+        $planRouter->group('/attribution/models', function (Router $r) use ($crud, $plan, $payload) {
+            $cls = \Api\V3\Controllers\AttributionController::class;
+            $r->post('', fn() => $plan($crud($cls)->plannedModel($payload)));
+            $r->put('/{id}', fn($ctx) => $plan($crud($cls)->plannedModel($payload, PathId::of($ctx))));
+        });
+        $planRouter->group('/users/{id}', function (Router $r) use ($auth, $db, $plan, $payload) {
+            $users = static fn() => new \Api\V3\Controllers\UsersController($db);
+            $r->put('', fn($ctx) => $plan($users()->planned(PathId::of($ctx), $payload, $auth->userId())));
+            $r->put('/preferences', fn($ctx) => $plan($users()->plannedPreferences(
+                PathId::of($ctx),
+                $payload,
+                static fn () => \Api\V3\Support\LtvAccess::require($auth, $db, 'settings_write')
+            )));
+            $filter = static fn() => new \Api\V3\Controllers\ClickFilterController($db);
+            $r->put('/click-filter', fn($ctx) => $plan($filter()->planned(PathId::of($ctx), $payload)));
+            $r->post('/click-filter/entries', fn() => $plan($filter()->plannedNewEntry($payload)));
+            $r->put('/click-filter/entries/{entryId}', fn($ctx) => $plan($filter()->plannedEntry(PathId::of($ctx), PathId::of($ctx, 'entryId'), $payload)));
+        });
+
+        return ['router' => $router, 'preview' => $previewRouter, 'plan' => $planRouter];
     };
 
     $built = $buildRouters($payload, $queryParams, $userId);
@@ -2449,12 +2502,16 @@ try {
         $auth,
         static function (string $m, string $p, array $body, string $as) use ($buildRouters, $writePreviewRouter, $proposerId): mixed {
             $previews = $as === 'dry_run' && $writePreviewRouter->match($m, $p) !== null;
-            if (!($as === 'get' && $m === 'GET') && !($as === 'delete_preview' && $m === 'DELETE') && !$previews) {
+            if (!($as === 'get' && $m === 'GET') && !($as === 'delete_preview' && $m === 'DELETE') && $as !== 'plan' && !$previews) {
                 return null;
             }
             $routers = $buildRouters($body, $previews ? ['dry_run' => '1'] : [], $proposerId);
             $route = $routers['router']->match($m, $p);
-            $handled = $as === 'delete_preview' ? $routers['preview']->match($m, $p) : $route;
+            $handled = match ($as) {
+                'delete_preview' => $routers['preview']->match($m, $p),
+                'plan' => $routers['plan']->match($m, $p),
+                default => $route,
+            };
             if ($route === null || $handled === null) {
                 return null;
             }
@@ -2472,7 +2529,7 @@ try {
         $r->get('/{id}/review', fn($ctx) => $stagedChanges()->review((string)$ctx['id'], $stagedRecord, new StagedChangePeople($db)));
         $r->get('/{id}', fn($ctx) => $stagedChanges()->get((string)$ctx['id']));
         $r->post('/{id}/discard', fn($ctx) => $stagedChanges()->discard((string)$ctx['id']));
-        $r->post('/{id}/apply', function ($ctx) use ($stagedChanges, $stagedRecord, $buildRouters, $payload, $agentGuard) {
+        $r->post('/{id}/apply', function ($ctx) use ($stagedChanges, $stagedRecord, $buildRouters, $payload, $agentGuard, $db) {
             return $stagedChanges()->apply(
                 (string)$ctx['id'],
                 // Rebuild the routes around the recorded payload and the
@@ -2505,7 +2562,8 @@ try {
                     }
                 },
                 $payload,
-                $stagedRecord
+                $stagedRecord,
+                static fn (\Closure $apply): array => \Api\V3\Support\StagedApplyLock::run(new \Prosper202\Database\Connection($db), $apply)
             );
         });
     });

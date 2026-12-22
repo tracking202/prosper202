@@ -146,8 +146,9 @@
             var wrap = el('div', 'p202-table-wrap mb-3');
             var table = el('table', 'table p202-table');
             var head = el('tr');
-            var creates = review.record_state === 'new';
-            (creates ? ['Field', 'Value'] : ['Field', 'Now', 'After']).forEach(function (title) {
+            var closed = review.record_state === 'closed';
+            var creates = closed || review.record_state === 'new';
+            (creates ? ['Field', closed ? 'Asked for' : 'Value'] : ['Field', 'Now', 'After']).forEach(function (title) {
                 head.appendChild(el('th', '', title));
             });
             table.appendChild(el('thead')).appendChild(head);
@@ -157,6 +158,9 @@
                 tr.setAttribute('data-field', row.field);
                 var name = el('td');
                 name.appendChild(words(row.label));
+                if (!row.sent) {
+                    name.appendChild(el('div', 'form-text mt-0', 'not in the request'));
+                }
                 if (row.same) {
                     name.appendChild(el('div', 'form-text mt-0', 'no change'));
                 }
@@ -168,6 +172,10 @@
                 }
                 var after = el('td');
                 after.appendChild(value(row['new'], 'not set'));
+                if (row.requested !== null) {
+                    after.appendChild(el('div', 'form-text mt-1', 'The request says:'));
+                    after.appendChild(value(row.requested, 'nothing'));
+                }
                 tr.appendChild(after);
                 body.appendChild(tr);
             });
@@ -273,13 +281,19 @@
             } else if (review.record_state === 'unavailable') {
                 body.appendChild(flash('warn', 'The record could not be read, so its values now are not shown. ' + (review.note || '')));
             }
-            if (review.record_state === 'read' && review.note !== null) {
+            if (review.refused !== null) {
+                body.appendChild(flash('warn', 'As things stand, Prosper202 would refuse this: ' + review.refused));
+            }
+            if ((review.record_state === 'read' || review.record_state === 'new') && review.note !== null) {
                 body.appendChild(el('p', '', visible(review.note)));
             }
             if (review.changes.length) {
                 body.appendChild(changesTable(review));
+                if (review.record_state === 'new') {
+                    body.appendChild(el('p', '', 'Anything not listed takes its default.'));
+                }
             } else if (change.method !== 'DELETE') {
-                body.appendChild(el('p', '', 'It sends no values: the action in the title is the whole change.'));
+                body.appendChild(el('p', '', 'It sends no values.'));
             }
             if (review.removed.length) { body.appendChild(removedList(review)); }
             if (review.also.length) { body.appendChild(alsoList(review)); }
@@ -332,6 +346,12 @@
                     return flash('warn', 'The record changed after this page showed it, so nothing was applied. This is how it is now: look again, then decide.');
                 }
                 var refused = answer.status >= 400 && answer.status < 500;
+                if (state === 'expired') {
+                    return flash('warn', 'It expired before this was answered, so nothing was changed.');
+                }
+                if (state === null && (answer.status === 401 || answer.status === 403)) {
+                    return flash('bad', (verb === 'apply' ? 'Not applied. ' : 'Not discarded. ') + why(answer));
+                }
                 if (state === 'staged' && refused) {
                     return flash('bad', (verb === 'apply' ? 'Not applied. ' : 'Not discarded. ') + why(answer));
                 }

@@ -377,7 +377,7 @@ for someone who holds it to apply. The lifecycle endpoints:
 | ------ | ---- | ----- | ----------- |
 | `GET` | `/staged-changes` | `staged-changes:read` | Your staged changes (`?status=`, `?all=1` for every user's — admin only) |
 | `GET` | `/staged-changes/{id}` | `staged-changes:read` | One change, payload and preview included |
-| `GET` | `/staged-changes/{id}/review` | `staged-changes:read` and the area's read scope | The change in words against its record now: who proposed it, each field's value now and after, and `shown` |
+| `GET` | `/staged-changes/{id}/review` | `staged-changes:read` and the area's read scope | The change in words against its record now: who proposed it, each field's value now and as it would be stored, what else it does, and `shown` |
 | `POST` | `/staged-changes/{id}/apply` | the write scope of the change's area (e.g. `campaigns:write`) | Perform the recorded write, as the user who proposed it; `{"shown": …}` refuses it if what the review showed has changed |
 | `POST` | `/staged-changes/{id}/discard` | the write scope of the change's area, or its stage scope from the key that staged it | End the proposal without performing it |
 
@@ -395,8 +395,16 @@ The contract, in the terms of Anthropic's commerce-agents reference:
   An apply that sends it back is refused with `409` and `details.reason`
   `changed_since_shown` when either has moved on, and the change stays
   staged: read the review again and decide again. An apply without it is
-  not compared. The comparison runs just before the write, with no lock
-  held between the two.
+  not compared. Approvals that send it take turns; a
+  write made some other way can still land between the comparison and the
+  write.
+- **What the review shows.** Each field's value as it would be stored, by
+  the code that stores it: `requested` is what was sent where the two
+  differ (a payout of `7.999` is stored as `8`), and `sent` is false for a
+  field the write sets without being sent it. `note` says what it does
+  outside the record, such as a default taken over or a user signed out,
+  and `refused` why it would be refused as things stand. ChatGPT Ads and
+  Maxx values are shown as sent: they decide what they store.
 - **Propose-only keys.** Staging a write requires `<area>:stage`, which the
   `stage` scope grants without any write access — so an agent key can be
   physically incapable of the write it proposes.

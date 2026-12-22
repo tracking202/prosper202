@@ -60,8 +60,8 @@ class TrackersController extends Controller
             'text_ad_id'        => ['type' => 'i', 'default' => 0, 'range' => self::MEDIUMINT_UNSIGNED],
             'landing_page_id'   => ['type' => 'i', 'default' => 0, 'range' => self::MEDIUMINT_UNSIGNED],
             'rotator_id'        => ['type' => 'i', 'default' => 0, 'range' => self::INT_UNSIGNED],
-            'click_cpc'         => ['type' => 'd', 'nullable' => true, 'range' => [-99.99999, 99.99999]],
-            'click_cpa'         => ['type' => 'd', 'nullable' => true, 'range' => [-99.99999, 99.99999]],
+            'click_cpc'         => ['type' => 'd', 'scale' => 5, 'nullable' => true, 'range' => [-99.99999, 99.99999]],
+            'click_cpa'         => ['type' => 'd', 'scale' => 5, 'nullable' => true, 'range' => [-99.99999, 99.99999]],
             // -1 is Get Links' default: the campaign decides. 0 turned
             // cloaking off for every API-made link, whatever the campaign said.
             'click_cloaking'    => ['type' => 'i', 'default' => -1, 'allowed' => [-1, 0, 1], 'range' => self::TINYINT],
@@ -102,6 +102,18 @@ class TrackersController extends Controller
         }
 
         return parent::validatePayload($payload, $requireRequired, $current);
+    }
+
+    /** @inheritDoc */
+    #[\Override]
+    public function planned(array $payload, int|string|null $id = null): array
+    {
+        $planned = parent::planned($payload, $id);
+        if ($id === null && (int) ($payload['tracker_id_public'] ?? 0) <= 0) {
+            unset($planned['tracker_id_public']); // made up at the write
+        }
+
+        return $planned;
     }
 
     /**

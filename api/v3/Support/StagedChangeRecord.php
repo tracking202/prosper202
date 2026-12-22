@@ -31,7 +31,7 @@ final class StagedChangeRecord
     private array $names = [];
 
     /**
-     * @param \Closure(string, string, array<string, mixed>, 'get'|'delete_preview'|'dry_run'): mixed $read
+     * @param \Closure(string, string, array<string, mixed>, 'get'|'delete_preview'|'dry_run'|'plan'): mixed $read
      *        runs one read in the proposer's account, the route's own checks first, and answers its `data`;
      *        null for a path no route serves
      */
@@ -41,7 +41,7 @@ final class StagedChangeRecord
 
     /**
      * @param array<string, mixed> $change the stored change
-     * @return array{state: string, record: mixed, note: ?string, changes: array<string, mixed>, also: mixed}
+     * @return array{state: string, record: mixed, note: ?string, changes: array<string, mixed>, also: mixed, planned: ?array<string, mixed>, refused: ?string}
      */
     public function read(array $change): array
     {
@@ -73,7 +73,9 @@ final class StagedChangeRecord
                 }
             }
             if ($words['read'] === null) {
-                return self::answer('new', null, null);
+                [$planned, $refused] = $this->plan($method, $path, $payload);
+
+                return self::answer('new', null, null, planned: $planned, refused: $refused);
             }
             $data = ($this->read)('GET', $words['read'], [], 'get');
             if ($data === null) {
@@ -86,7 +88,9 @@ final class StagedChangeRecord
                 }
             }
 
-            return self::answer('read', $data, null);
+            [$planned, $refused] = $method === 'DELETE' ? [null, null] : $this->plan($method, $path, $payload);
+
+            return self::answer('read', $data, null, planned: $planned, refused: $refused);
         } catch (NotFoundException) {
             return self::answer('gone', null, null);
         } catch (AuthException $e) {
@@ -98,6 +102,37 @@ final class StagedChangeRecord
         } catch (UpstreamUnavailableException | TooManyRequestsException | ConflictException | ValidationException $e) {
             return self::answer('unavailable', null, $e->getMessage());
         }
+    }
+
+    /**
+     * The values the write would store, by the code that would store them,
+     * and why it would be refused as things stand. Both null for a route
+     * that has no plan: its values are taken as sent.
+     *
+     * @param array<string, mixed> $payload
+     * @return array{0: ?array<string, mixed>, 1: ?string}
+     */
+    private function plan(string $method, string $path, array $payload): array
+    {
+        try {
+            $planned = ($this->read)($method, $path, $payload, 'plan');
+
+            return [is_array($planned) ? $planned : null, null];
+        } catch (AuthException $e) {
+            if ($e->getCode() >= 500) {
+                throw $e;
+            }
+            $why = $e->getMessage();
+        } catch (NotFoundException | ConflictException $e) {
+            $why = $e->getMessage();
+        } catch (ValidationException $e) {
+            $why = $e->getMessage();
+            foreach ($e->getFieldErrors() as $field => $message) {
+                $why = ($why === 'Validation failed' ? '' : rtrim($why, '.') . '; ') . $field . ': ' . $message;
+            }
+        }
+
+        return [null, rtrim($why, '.') . '.'];
     }
 
     /**
@@ -176,10 +211,11 @@ final class StagedChangeRecord
 
     /**
      * @param array<string, mixed> $changes
-     * @return array{state: string, record: mixed, note: ?string, changes: array<string, mixed>, also: mixed}
+     * @param ?array<string, mixed> $planned
+     * @return array{state: string, record: mixed, note: ?string, changes: array<string, mixed>, also: mixed, planned: ?array<string, mixed>, refused: ?string}
      */
-    private static function answer(string $state, mixed $record, ?string $note, array $changes = [], mixed $also = null): array
+    private static function answer(string $state, mixed $record, ?string $note, array $changes = [], mixed $also = null, ?array $planned = null, ?string $refused = null): array
     {
-        return ['state' => $state, 'record' => $record, 'note' => $note, 'changes' => $changes, 'also' => $also];
+        return ['state' => $state, 'record' => $record, 'note' => $note, 'changes' => $changes, 'also' => $also, 'planned' => $planned, 'refused' => $refused];
     }
 }

@@ -16165,8 +16165,9 @@ paths:
       summary: Get a staged change in words, against its record now
       description: |
         What Account › Proposed changes shows: who proposed the change, the
-        record's name, and each field it sends with the value now and the
-        value after. Own changes, or any as admin. Requires
+        record's name, and each field it changes with the value now and the
+        value as it would be stored. `note` says what else the write does, and
+        `refused` why it would be refused as things stand. Own changes, or any as admin. Requires
         `staged-changes:read` and the read scope of the change's area.
 
         `shown` is a digest of the change and of the record as read here.
@@ -27039,7 +27040,11 @@ components:
             note:
               type: string
               nullable: true
-              description: Why the record could not be read, or what the write does beyond it
+              description: Why the record could not be read, or what the write does beyond the values shown
+            refused:
+              type: string
+              nullable: true
+              description: Why the write would be refused as things stand; null when no reason is known
             about:
               type: array
               description: The other records the write's path names, such as the redirector a rule is of or the role a user is given
@@ -27057,7 +27062,17 @@ components:
                   field: {type: string}
                   label: {type: string}
                   old: {type: string, nullable: true}
-                  new: {type: string, nullable: true}
+                  new:
+                    type: string
+                    nullable: true
+                    description: The value as it would be stored
+                  requested:
+                    type: string
+                    nullable: true
+                    description: The value the change sends, when it would be stored as another; null when it is stored as sent
+                  sent:
+                    type: boolean
+                    description: False for a field the write sets without being sent it
                   old_known:
                     type: boolean
                     description: False when the record's answer does not carry the field, so `old` says nothing

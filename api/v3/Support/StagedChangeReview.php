@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Api\V3\Support;
 
 use Api\V3\Controllers\StagedChangesController;
+use Prosper202\Click\PublisherCredit;
 
 /**
  * A staged change in the words a person approves it by: what it does, to
@@ -152,15 +153,6 @@ final class StagedChangeReview
         'default_lp' => ['/landing-pages/', 'Default landing page'],
     ];
 
-    /**
-     * Fields of which a record holds one at most: a write that sets one
-     * clears the others without being sent them.
-     */
-    private const ONE_OF = [
-        'trackers' => ['click_cpc', 'click_cpa'],
-        'rotators' => ['default_url', 'default_campaign', 'default_lp'],
-    ];
-
     private const LABELS = [
         'aff_campaign_payout' => 'Payout',
         'aff_campaign_cpc' => 'Cost per click',
@@ -231,7 +223,7 @@ final class StagedChangeReview
      * was shown against, so an approval of something else is refused.
      *
      * @param array<string, mixed> $change the stored change
-     * @param array{state: string, record: mixed, note: ?string, changes: array<string, mixed>, also: mixed} $current
+     * @param array{state: string, record: mixed, note: ?string, changes: array<string, mixed>, also: mixed, planned?: ?array<string, mixed>, refused?: ?string} $current
      */
     public static function digest(array $change, array $current): string
     {
@@ -242,9 +234,9 @@ final class StagedChangeReview
         }
         $json = json_encode(
             [
-                'v' => 1,
+                'v' => 2,
                 'change' => [$change['change_id'] ?? null, $change['method'] ?? null, $change['path'] ?? null, self::sorted($change['payload'] ?? null)],
-                'current' => [$current['state'], self::sorted($current['record']), self::sorted($current['changes']), self::sorted($current['also'])],
+                'current' => [$current['state'], self::sorted($current['record']), self::sorted($current['changes']), self::sorted($current['also']), self::sorted($current['planned'] ?? null)],
             ],
             JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE | JSON_PRESERVE_ZERO_FRACTION
         );
@@ -269,7 +261,7 @@ final class StagedChangeReview
 
     /**
      * @param array<string, mixed> $change the stored change
-     * @param array{state: string, record: mixed, note: ?string, changes: array<string, mixed>, also: mixed} $current
+     * @param array{state: string, record: mixed, note: ?string, changes: array<string, mixed>, also: mixed, planned?: ?array<string, mixed>, refused?: ?string} $current
      *        StagedChangeRecord::read()
      * @param callable(string): ?string $nameAt the name of the record at an API path, null when it cannot be told
      * @return array<string, mixed>
@@ -283,7 +275,7 @@ final class StagedChangeReview
         $record = is_array($current['record']) ? StagedChangesController::redactSecrets($current['record']) : null;
         $creates = $words !== null && $words['creates'];
 
-        $payload += self::cleared($method, $path, $payload, $record ?? []);
+        $planned = is_array($current['planned'] ?? null) ? StagedChangesController::redactSecrets($current['planned']) : [];
 
         $changes = [];
         foreach ($current['changes'] as $field => $step) {
@@ -291,15 +283,26 @@ final class StagedChangeReview
         }
         if ($changes === []) {
             [$now, $complete] = self::comparedWith($words, $record);
-            if ($words !== null && $words['among'] !== null) {
-                // What this route sets for a field it is not sent.
-                $payload += ['payable' => true];
-                $payload += ['payout' => null, 'notify_traffic_source' => $payload['payable']];
-            }
-            foreach ($payload as $field => $new) {
+            foreach ($payload + $planned as $field => $new) {
+                $field = (string) $field;
+                $sent = array_key_exists($field, $payload);
                 $known = array_key_exists($field, $now);
-                $changes[] = self::row((string) $field, $known ? $now[$field] : null, $new, $known || $complete, $nameAt);
+                if (!$sent && (self::same($field, $known ? $now[$field] : null, $new) || (!$known && in_array($new, [null, '', 0, 0.0, []], true)))) {
+                    continue;
+                }
+                $kept = !$sent || !array_key_exists($field, $planned) || self::same($field, $new, $planned[$field]);
+                $row = self::row($field, $known ? $now[$field] : null, $kept ? $new : $planned[$field], $known || $complete, $nameAt);
+                $changes[] = ['sent' => $sent, 'requested' => $kept ? null : self::text($field, $new, $nameAt)] + $row;
             }
+        }
+
+        $refused = $current['refused'] ?? null;
+        if ($method === 'POST' && $path === '/users') {
+            $refused = 'A new user needs a password, and a proposal may not carry one.';
+        }
+        $said = $refused === null ? self::consequences($method, $path, $planned + $payload, $record) : [];
+        if (is_string($current['note'])) {
+            array_unshift($said, $current['note']);
         }
 
         $removed = [];
@@ -325,7 +328,8 @@ final class StagedChangeReview
             'record_name' => $name,
             'about' => self::about($path, $name === null ? null : $titled, $nameAt),
             'record_state' => $current['state'],
-            'note' => $current['note'] ?? self::beyond($path, $payload, $record),
+            'note' => $said === [] ? null : implode(' ', $said),
+            'refused' => $refused,
             'changes' => $changes,
             'removed' => $removed,
             'also' => self::also($current['also']),
@@ -333,37 +337,129 @@ final class StagedChangeReview
     }
 
     /**
-     * What the write empties without being sent it, as null.
+     * What the write does besides the values shown, in plain words: to other
+     * records, to people signed in, to what is sent out. $after holds the
+     * fields as they would be stored.
      *
-     * @param array<array-key, mixed> $payload
-     * @param array<array-key, mixed> $record
-     * @return array<string, null>
+     * @param array<array-key, mixed> $after
+     * @param ?array<array-key, mixed> $record
+     * @return list<string>
      */
-    private static function cleared(string $method, string $path, array $payload, array $record): array
+    private static function consequences(string $method, string $path, array $after, ?array $record): array
     {
-        $fields = preg_match('#^/([a-z-]+)/[^/]+$#D', $path, $m) === 1 ? self::ONE_OF[$m[1]] ?? [] : [];
-        $holds = static fn (mixed $value): bool => !in_array($value, [null, '', 0, '0'], true);
-        if (!in_array($method, ['PUT', 'PATCH'], true) || array_filter(array_intersect_key($payload, array_flip($fields)), $holds) === []) {
-            return [];
+        $method = $method === 'PATCH' ? 'PUT' : $method;
+        $route = $method . ' ' . preg_replace('#/[0-9]+(?=/|$)#', '/{}', $path);
+        $moves = static fn (string $field): bool => array_key_exists($field, $after)
+            && self::known($after[$field]) !== self::known($record[$field] ?? null);
+        $said = [];
+        switch ($route) {
+            case 'PUT /campaigns/{}':
+                if ($moves('aff_network_id')) {
+                    $said[] = 'Reports count its past clicks under the new category too.';
+                }
+                break;
+            case 'PUT /ppc-accounts/{}':
+                if ($moves('ppc_network_id')) {
+                    $said[] = 'Reports count its past clicks under the new traffic source too.';
+                }
+                break;
+            case 'PUT /trackers/{}':
+                if ($moves('tracker_id_public')) {
+                    $said[] = 'Links already in use carry the public ID it has now, and stop leading here.';
+                }
+                break;
+            case 'POST /conversions':
+                if (($after['status'] ?? null) === 'reversed') {
+                    $said[] = 'The sale named is taken back: the click\'s payout, the reports and the customer\'s value change with it, and the traffic source is told where a correction URL is set.';
+                    break;
+                }
+                if (!array_key_exists('payout', $after)) {
+                    $said[] = 'No payout is sent, so the sale is worth the click\'s payout then, or the campaign\'s where every sale adds to the click.';
+                }
+                $said[] = 'The sale is added to its click and to the reports, to the customer\'s value when a customer is named, and the traffic source\'s postback is sent where one is set.';
+                break;
+            case 'POST /events':
+                $said[] = 'Goals the events reach are counted: each can record a conversion on the click and send the traffic source\'s postback.';
+                break;
+            case 'POST /goals/{}/reevaluation':
+                $said[] = 'Outcomes already counted are worked out again, up to the limit named (100 when none is): conversions can be added, replaced or taken back, the clicks\' payouts change with them, and postbacks can be sent.';
+                break;
+            case 'PUT /goals/{}':
+                $said[] = 'The new definition counts from the moment it is approved; what was already counted stays as it is.';
+                break;
+            case 'PUT /goals/{}/every-campaign':
+                $said[] = 'It counts on every campaign from the moment this is approved, those made later included.';
+                break;
+            case 'POST /attribution/models':
+            case 'PUT /attribution/models/{}':
+                if (self::known($after['is_default'] ?? null) === '1' && $moves('is_default')) {
+                    $said[] = 'The model that is the default now stops being it, and reports that name no model use this one.';
+                }
+                if ($method === 'PUT' && ($moves('model_type') || $moves('lookback_days') || $moves('status') || $moves('weighting_config'))) {
+                    $said[] = 'While it is active, credit it has given is worked out again.';
+                }
+                break;
+            case 'POST /attribution/exports':
+                if (!isset($after['model_id'])) {
+                    $said[] = 'It uses the model that is the default when this is approved.';
+                }
+                $said[] = 'The period is counted from the moment this is approved, and the cron job then makes the file.';
+                break;
+            case 'POST /apps':
+                $said[] = ($after['platform'] ?? null) === 'android'
+                    ? 'The app also gets a goal that counts its installs.'
+                    : 'App Store postbacks already received for this app are given to it.';
+                break;
+            case 'PUT /apps/{}':
+                $said[] = ($record['platform'] ?? null) === 'android'
+                    ? 'Test installs already received are judged again: they count, or stop counting, as Accept test signals says.'
+                    : 'App Store postbacks already received for this app and not yet given to one are given to it, and test postbacks count, or stop counting, as Accept test signals says.';
+                break;
+            case 'POST /apps/{}/app-token/rotate':
+                $said[] = 'The token in use now stops working at once: builds that carry it are refused until they are given the new one.';
+                break;
+            case 'POST /users/{}/identity-key/rotate':
+                $said[] = 'The key in use now stops working at once: customer signatures made with it no longer link a click to a customer.';
+                break;
+            case 'PUT /users/{}':
+                if ($moves('user_active')) {
+                    $said[] = self::known($after['user_active']) === '1'
+                        ? 'The user can sign in again, and the API keys the account holds work again.'
+                        : 'The user is signed out everywhere, and the API keys the account holds stop working.';
+                }
+                break;
+            case 'POST /users/{}/roles':
+                if (self::known($after['role_id'] ?? null) === (string) PublisherCredit::PUBLISHER_ROLE_ID) {
+                    $said[] = 'Clicks on the approver\'s own links that carry this user\'s publisher ID can then be credited to the user.';
+                }
+                break;
+            case 'PUT /users/{}/preferences':
+                if ($moves('user_account_currency')) {
+                    $said[] = 'Every campaign\'s payout is also converted to the new currency, at the exchange rate when this is approved, and the order values and customer costs saved for Target Bids are cleared.';
+                }
+                if ($moves('cb_key')) {
+                    $said[] = 'ClickBank has to be verified again.';
+                }
+                break;
+            default:
+                if (preg_match('#^POST /maxx/sites/[^/]+/(rotate-ingest|revoke)$#D', $route) === 1) {
+                    $said[] = 'The ingest key in use now stops working at once.';
+                }
+        }
+        $service = str_starts_with($path, '/maxx/') ? 'Maxx' : (str_starts_with($path, '/ad-connections/') ? 'ChatGPT Ads' : null);
+        if ($service !== null && $method !== 'DELETE' && $after !== []) {
+            $said[] = 'The values are shown as sent: ' . $service . ' decides what it stores.';
         }
 
-        return array_fill_keys(array_filter($fields, static fn (string $field): bool => $holds($record[$field] ?? null)), null);
+        return $said;
     }
 
-    /**
-     * What a write changes outside the record it names.
-     *
-     * @param array<array-key, mixed> $payload
-     * @param ?array<array-key, mixed> $record
-     */
-    private static function beyond(string $path, array $payload, ?array $record): ?string
+    /** A value as one text for each way it is written: 1, "1" and true are one, null and "" are another. */
+    private static function known(mixed $value): string
     {
-        $currency = $payload['user_account_currency'] ?? null;
-        if (preg_match('#^/users/[^/]+/preferences$#D', $path) !== 1 || $currency === null || $currency === ($record['user_account_currency'] ?? null)) {
-            return null;
-        }
-
-        return 'Every campaign\'s payout is also converted to the new currency, at the exchange rate when this is approved.';
+        return is_array($value) || $value instanceof \stdClass
+            ? json_encode(self::sorted($value), JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE)
+            : (string) (is_bool($value) ? (int) $value : $value);
     }
 
     /**
@@ -433,11 +529,13 @@ final class StagedChangeReview
 
     /**
      * @param callable(string): ?string $nameAt
-     * @return array{field: string, label: string, old: ?string, new: ?string, old_known: bool, same: bool}
+     * @return array{sent: bool, requested: ?string, field: string, label: string, old: ?string, new: ?string, old_known: bool, same: bool}
      */
     private static function row(string $field, mixed $old, mixed $new, bool $oldKnown, callable $nameAt): array
     {
         return [
+            'sent' => true,
+            'requested' => null,
             'field' => $field,
             'label' => self::label($field),
             'old' => $oldKnown ? self::text($field, $old, $nameAt) : null,

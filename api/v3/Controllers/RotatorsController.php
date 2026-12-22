@@ -364,6 +364,96 @@ class RotatorsController
     }
 
     /**
+     * What create() ($id null) or update() would store, nothing written. A
+     * public id that is taken is not in it: another is made at the write.
+     *
+     * @param array<string, mixed> $payload
+     * @return array<string, mixed>
+     */
+    public function planned(array $payload, ?int $id = null): array
+    {
+        PayloadKeys::refuseUnknown($payload, [...self::ROTATOR_FIELDS, 'public_id', ...self::READ_ONLY], 'a redirector');
+        if ($id !== null) {
+            return $this->plannedFields($payload, (array) $this->get($id)['data'])['values'];
+        }
+        self::refuseChangedReadOnly(array_diff_key($payload, ['rules' => 0]), null, self::READ_ONLY);
+        $default = $this->destination($payload, self::DEFAULT_KEYS, false);
+        $planned = ['name' => self::ruleOrRotatorName($payload, 'name', true), 'default_url' => $default['url'],
+            'default_campaign' => $default['campaign'], 'default_lp' => $default['lp']];
+        if (isset($payload['public_id']) && $payload['public_id'] !== '') {
+            $asked = QueryInt::param($payload, 'public_id', 0, 1, 2147483647, "the rotator's public id; leave it out and one is chosen");
+            $planned += $this->publicIdIsFree($asked) ? ['public_id' => $asked] : [];
+        }
+        if (array_key_exists('rules', $payload)) {
+            $rules = [];
+            foreach ($this->sentRules(null, $payload, true) as $i => $rule) {
+                $rules[] = $this->planRule(0, $rule, null, $i + 1);
+            }
+            $planned['rules'] = self::withoutMadeIds(self::plannedRules(0, $rules));
+        }
+
+        return $planned;
+    }
+
+    /**
+     * What createRule() ($ruleId null) or updateRule() would leave the rule as, nothing written.
+     *
+     * @param array<string, mixed> $payload
+     * @return array<string, mixed>
+     */
+    public function plannedRule(int $rotatorId, ?int $ruleId, array $payload): array
+    {
+        PayloadKeys::refuseUnknown($payload, [...self::RULE_FIELDS, ...self::RULE_READ_ONLY], 'a redirector rule');
+        $held = null;
+        foreach ($this->get($rotatorId)['data']['rules'] as $index => $rule) {
+            if ((int) $rule['id'] === $ruleId) {
+                $held = $rule + ['position' => $index + 1];
+            }
+        }
+        if ($ruleId !== null && $held === null) {
+            throw new NotFoundException('Rule not found for rotator');
+        }
+        self::refuseChangedReadOnly($payload, $held, self::RULE_READ_ONLY);
+        $planned = $this->planRule($rotatorId, $payload, $held, (int) ($held['position'] ?? 1), $held === null);
+        $rule = self::withoutMadeIds(self::plannedRules($rotatorId, [$planned]))[0];
+        unset($rule['id'], $rule['rotator_id']);
+
+        return $rule;
+    }
+
+    /**
+     * What setRules() would store, from its dry run's answer.
+     *
+     * @param array<string, mixed> $data
+     * @return array<string, mixed>
+     */
+    public static function plannedRuleSet(array $data): array
+    {
+        $planned = ['rules' => self::withoutMadeIds($data['rules'])];
+
+        return $planned + array_intersect_key($data['rotator'] ?? [], array_flip(['name', 'auto_monetizer', ...array_values(self::DEFAULT_KEYS)]));
+    }
+
+    /**
+     * Planned rules without the ids their new parts have yet to be given.
+     *
+     * @param list<array<string, mixed>> $rules
+     * @return list<array<string, mixed>>
+     */
+    private static function withoutMadeIds(array $rules): array
+    {
+        $made = static fn (mixed $value, string $key): bool => ($value !== null && $value !== 0) || !in_array($key, ['id', 'rule_id', 'rotator_id'], true);
+        foreach ($rules as $i => $rule) {
+            foreach (['criteria', 'redirects'] as $list) {
+                $rule[$list] = array_map(static fn (array $entry): array => array_filter($entry, $made, ARRAY_FILTER_USE_BOTH), $rule[$list]);
+            }
+            $rules[$i] = array_filter($rule, $made, ARRAY_FILTER_USE_BOTH);
+        }
+
+        return $rules;
+    }
+
+    /**
      * What an update's body changes on the redirector $current holds (as
      * get() answers it), checked: its read-only keys held to $current's
      * values, a name, a default (plannedDefault()). `values` holds the

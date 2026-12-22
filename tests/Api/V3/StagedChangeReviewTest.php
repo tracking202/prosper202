@@ -120,18 +120,106 @@ final class StagedChangeReviewTest extends TestCase
 
     public function testWhatAWriteEmptiesUnaskedIsShown(): void
     {
-        $emptied = static fn (string $path, array $payload, array $record): array => array_map(
-            static fn (array $row): array => [$row['old'], $row['new']],
-            array_diff_key(self::rows(self::change($payload, 'PUT', $path), self::current($record)), $payload)
+        $emptied = static fn (string $path, array $payload, array $record, array $planned): array => array_map(
+            static fn (array $row): array => [$row['old'], $row['new'], $row['sent']],
+            array_diff_key(self::rows(self::change($payload, 'PUT', $path), ['planned' => $planned] + self::current($record)), $payload)
         );
         $link = ['click_cpc' => 0.5, 'click_cpa' => null];
-        self::assertSame(['click_cpc' => ['0.5', null]], $emptied('/trackers/7', ['click_cpa' => '3'], $link));
-        self::assertSame([], $emptied('/trackers/7', ['click_cpc' => '3'], $link), 'the other is empty already');
-        self::assertSame([], $emptied('/trackers/7', ['click_cpa' => null], $link), 'none is set, so none is emptied');
-        $redirector = ['default_url' => 'https://d.example/', 'default_campaign' => null, 'default_lp' => null];
-        self::assertSame(['default_url' => ['https://d.example/', null]], $emptied('/rotators/7', ['default_campaign' => 9], $redirector));
-        self::assertSame([], $emptied('/rotators/7', ['name' => 'x'], $redirector));
-        self::assertSame([], $emptied('/campaigns/7', ['default_campaign' => 9], $redirector));
+        self::assertSame(['click_cpc' => ['0.5', null, false]], $emptied('/trackers/7', ['click_cpa' => 0], $link, ['click_cpa' => 0.0, 'click_cpc' => null]));
+        self::assertSame([], $emptied('/trackers/7', ['click_cpc' => '3'], $link, ['click_cpc' => 3.0, 'click_cpa' => null]), 'the other is empty already');
+        self::assertSame([], $emptied('/trackers/7', ['click_cpa' => null], $link, ['click_cpa' => null]), 'none is set, so none is emptied');
+        $redirector = ['default_url' => 'https://d.example/', 'default_campaign' => null, 'default_lp' => null, 'auto_monetizer' => 'true'];
+        self::assertSame(
+            ['default_url' => ['https://d.example/', null, false], 'auto_monetizer' => ['true', null, false]],
+            $emptied('/rotators/7', ['default_campaign' => 9], $redirector, ['default_campaign' => 9, 'default_url' => null, 'default_lp' => null, 'auto_monetizer' => null])
+        );
+    }
+
+    public function testAValueStoredDifferentlyIsShownAsStoredWithTheRequest(): void
+    {
+        $rows = self::rows(
+            self::change(['aff_campaign_payout' => '7.999', 'aff_campaign_url' => 'https://a.example/', 'aff_campaign_name' => ' X ']),
+            ['planned' => ['aff_campaign_payout' => 8.0, 'aff_campaign_url' => 'https://a.example/', 'aff_campaign_name' => 'X']]
+                + self::current(['aff_campaign_payout' => '8.00', 'aff_campaign_url' => '', 'aff_campaign_name' => 'Y'])
+        );
+        self::assertSame(['8', '7.999', true], [$rows['aff_campaign_payout']['new'], $rows['aff_campaign_payout']['requested'], $rows['aff_campaign_payout']['same']]);
+        self::assertSame(['https://a.example/', null], [$rows['aff_campaign_url']['new'], $rows['aff_campaign_url']['requested']]);
+        self::assertSame(['X', ' X '], [$rows['aff_campaign_name']['new'], $rows['aff_campaign_name']['requested']]);
+    }
+
+    public function testAWriteThatWouldBeRefusedSaysWhyAndPromisesNothing(): void
+    {
+        $build = static fn (string $method, string $path, array $payload, array $more): array => StagedChangeReview::build(
+            self::change($payload, $method, $path),
+            $more + self::current(['user_active' => 1]),
+            static fn (): ?string => null
+        );
+        $review = $build('PUT', '/users/7', ['user_active' => 0], ['refused' => 'No.']);
+        self::assertSame(['No.', null], [$review['refused'], $review['note']]);
+        $review = $build('PUT', '/users/7', ['user_active' => 0], []);
+        self::assertNull($review['refused']);
+        self::assertStringContainsString('signed out everywhere', (string) $review['note']);
+        self::assertSame('The values are shown as sent: Maxx decides what it stores.', $build('POST', '/maxx/sites', ['name' => 'Shop'], ['record' => null, 'state' => 'new'])['note']);
+        self::assertNull($build('POST', '/maxx/sites', ['name' => 'Shop'], ['record' => null, 'state' => 'new', 'refused' => 'No.'])['note']);
+        self::assertStringContainsString('password', (string) $build('POST', '/users', ['user_name' => 'x'], [])['refused']);
+    }
+
+    public function testASecretInAPlanIsNotShown(): void
+    {
+        $review = StagedChangeReview::build(
+            self::change(['user_fname' => 'Ann'], 'PUT', '/users/7'),
+            ['planned' => ['ipqs_api_key' => 'live-secret']] + self::current(['ipqs_api_key' => null]),
+            static fn (): ?string => null
+        );
+        self::assertStringNotContainsString('live-secret', (string) json_encode($review));
+    }
+
+    /** What a write stores is computed by its controller, or nothing it is sent is changed on the way. */
+    public function testEveryStageableWriteOfValuesHasAPlan(): void
+    {
+        $source = (string) file_get_contents(dirname(__DIR__, 3) . '/api/v3/index.php');
+        $from = strpos($source, '$planRouter = new Router();');
+        self::assertIsInt($from);
+        $block = substr($source, $from, (int) strpos($source, "'plan' => \$planRouter", $from) - $from);
+        $planned = [];
+        $prefix = '';
+        foreach (explode("\n", $block) as $line) {
+            if (preg_match('/->group\(\'([^\']+)\'/', $line, $m) === 1) {
+                $prefix = $m[1];
+            } elseif (preg_match('/\$(r|planRouter)->(post|put)\(["\']([^"\']*)["\']/', $line, $m) === 1) {
+                $path = ($m[1] === 'r' ? $prefix : '') . $m[3];
+                $planned[strtoupper($m[2]) . ' ' . preg_replace('/\{[^}]+\}/', '7', $path)] = true;
+            }
+        }
+        self::assertSame(preg_match_all('/->(post|put|patch|delete)\(/', $block), count($planned), 'every registration was read');
+        self::assertSame(1, preg_match('/foreach \(\[\.\.\.\$crudMap, (.*)\] as \$resource/', $block, $more));
+        self::assertSame(1, preg_match('/\$crudMap = \[(.*?)\];/s', $source, $crud));
+        preg_match_all("/'([a-z\/-]+)'\s*=>/", $crud[1] . $more[1], $keys);
+        $resources = $keys[1];
+        $asSent = [
+            '#^POST /(apps/7/app-token/rotate|users/7/identity-key/rotate|attribution/exports/7/retry)$#' => 'sends no value',
+            '#^(PUT /goals/7/every-campaign|POST /goals/7/reevaluation)$#' => 'sends no value it stores',
+            '#^POST /attribution/exports$#' => 'names a report',
+            '#^POST /users$#' => 'cannot be approved without a password',
+            '#^POST /users/7/roles$#' => 'an id',
+            '#^POST /ad-connections/#' => 'previews itself',
+            '#^(POST|PUT|PATCH) /maxx/#' => 'Maxx stores it',
+        ];
+        $missing = [];
+        foreach (self::stageable() as [$method, $path]) {
+            $resource = (string) preg_replace('#^/|/7$#', '', $path);
+            $byResource = in_array($resource, $resources, true) && isset($planned[$method . ' ' . str_replace('/' . $resource, '/$resource', $path)]);
+            if ($method === 'DELETE' || isset($planned["$method $path"]) || $byResource) {
+                continue;
+            }
+            foreach (array_keys($asSent) as $pattern) {
+                if (preg_match($pattern, "$method $path") === 1) {
+                    continue 2;
+                }
+            }
+            $missing[] = "$method $path";
+        }
+        self::assertSame([], $missing);
     }
 
     public function testANewAccountCurrencySaysThatPayoutsAreConverted(): void
@@ -166,6 +254,7 @@ final class StagedChangeReviewTest extends TestCase
             'the path' => [self::change(['aff_campaign_payout' => '1.00'], 'PUT', '/campaigns/8'), $current],
             'another change' => [['change_id' => 'chg_' . str_repeat('b', 24)] + $change, $current],
             'the record' => [$change, self::current(['aff_campaign_payout' => '2.00', 'aff_campaign_url' => 'https://b.example/'])],
+            'what would be stored' => [$change, ['planned' => ['aff_campaign_payout' => 1.0, 'x' => null]] + $current],
             'what a dry run says' => [$change, self::current($current['record'], ['status' => ['from' => 'active', 'to' => 'paused']])],
             'a record that went' => [$change, ['state' => 'gone', 'record' => null] + $current],
             'what a delete takes' => [$change, ['also' => ['cascade' => [['resource' => 'rules', 'count' => 1]]]] + $current],

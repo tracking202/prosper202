@@ -379,7 +379,7 @@ final class StagedChangesController
      * @param array<array-key, mixed> $payload `shown`, the digest review() answered, when the caller showed it
      * @param ?callable(int): StagedChangeRecord $recordOf review()'s, for comparing with it
      */
-    public function apply(string $changeId, callable $dispatch, array $payload = [], ?callable $recordOf = null): array
+    public function apply(string $changeId, callable $dispatch, array $payload = [], ?callable $recordOf = null, ?callable $oneAtATime = null): array
     {
         PayloadKeys::refuseUnknown($payload, ['shown'], 'an apply');
         $shown = $payload['shown'] ?? null;
@@ -389,7 +389,6 @@ final class StagedChangesController
             ]);
         }
         $change = $this->requireVisibleChange($changeId);
-        $ownerId = (int)$change['created_by'];
 
         // The applier needs write access to the area the change touches; a
         // propose-only (`stage`) key cannot apply its own proposals. Asked
@@ -397,6 +396,21 @@ final class StagedChangesController
         // status from the refusal.
         $this->requireChangeWrite($change);
 
+        // Compared, then written: approvals take turns, or each would compare
+        // with the record as it was before the other.
+        $run = fn (): array => $this->applyVisible($change, $dispatch, $shown, $recordOf);
+
+        return $shown === null || $oneAtATime === null ? $run() : $oneAtATime($run);
+    }
+
+    /**
+     * @param array<string, mixed> $change one this caller may apply
+     * @return array{data: array<string, mixed>}
+     */
+    private function applyVisible(array $change, callable $dispatch, ?string $shown, ?callable $recordOf): array
+    {
+        $changeId = (string)$change['change_id'];
+        $ownerId = (int)$change['created_by'];
         if (self::isStaleApplying($change)) {
             $this->failInterrupted($ownerId, $changeId);
         }
