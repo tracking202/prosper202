@@ -25,6 +25,8 @@ use Prosper202\PaymentNotification\JVZoo\JVZooRole;
 use Prosper202\PaymentNotification\JVZoo\RolelessTraffic;
 use Prosper202\PaymentNotification\Zaxaa\ZaxaaSignature;
 use Prosper202\PaymentNotification\PayKickstart\PayKickstartKeys;
+use Prosper202\Destinations\GeoReceiptSchema;
+use Prosper202\PaymentNotification\ProviderReceiptSchema;
 use Prosper202\PaymentNotification\Shopify\ShopifyWebhookSecret;
 use Prosper202\Security\IntegrationSecretStore;
 use Prosper202\User\SignInOutcome;
@@ -160,9 +162,8 @@ final class AdministrationController
             return ['data' => [
                 'version' => $code,
                 'schema_version' => $schema,
-                // upgrade_needed()'s question: the database is at another
-                // version than the code (202-config/upgrade.php runs then).
-                'database_upgrade_needed' => $schema !== $code,
+                'database_upgrade_needed' => $schema !== $code || ProviderReceiptSchema::needsRepair($this->db)
+                    || GeoReceiptSchema::needsRepair($this->db),
                 'php_version' => PHP_VERSION,
                 'mysql_version' => (string) $this->db->server_info,
                 'php_safe_mode' => (bool) ini_get('safe_mode'),
