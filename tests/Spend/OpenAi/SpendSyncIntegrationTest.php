@@ -1142,6 +1142,8 @@ final class SpendSyncIntegrationTest extends TestCase
         try {
             $this->sync()->run($this->live[self::CONNECTION]);
             self::fail('the run was not ended');
+        } catch (\PHPUnit\Framework\AssertionFailedError $e) {
+            throw $e;
         } catch (\RuntimeException $e) {
             self::assertSame('the server ended the run', $e->getMessage());
         }
