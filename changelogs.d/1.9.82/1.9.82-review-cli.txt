@@ -6,3 +6,6 @@ app: Fixed: p202 attribution retry no longer says nothing was run when the work 
 
 -- Fixed: Go CLI: p202 user apikey rotate always prints the new key once the server has made it. With --update-config, a config that could not be read or written ended the command without showing the key, which is shown only once. The key is now printed on stdout with config_updated false and the error, the command exits 5, and its hint says how to save the key. A profile that does not exist is refused before anything is replaced, a lost answer says the key may have been replaced, and --quiet prints the new key instead of the user id.
 app: Fixed: p202 user apikey rotate always shows the new key, even when it could not be saved to the CLI's config.
+
+-- Fixed: Go CLI: an error about an address that could not be fetched leaves out what the address carries: its query (a postback's token or signature), a sign-in and an API key. It covers p202 conversion simulate, tracker test and check, campaign check-urls --http and every API request.
+app: Fixed: p202 errors no longer print the postback token or an API key from the address they name.

@@ -129,9 +129,9 @@ func (e *APIError) CategoryName() string {
 
 func (e *RequestError) Error() string {
 	if e.Op == "" {
-		return fmt.Sprintf("%s error: %v", e.Kind, e.Err)
+		return redactAddresses(fmt.Sprintf("%s error: %v", e.Kind, e.Err))
 	}
-	return fmt.Sprintf("%s error (%s): %v", e.Kind, e.Op, e.Err)
+	return redactAddresses(fmt.Sprintf("%s error (%s): %v", e.Kind, e.Op, e.Err))
 }
 
 // checkAPIPath refuses a request path that would address something other
@@ -514,7 +514,7 @@ func (c *Client) ensureCapabilities() {
 	}
 	req, err := http.NewRequest("GET", c.baseURL+"/capabilities", nil)
 	if err != nil {
-		c.capabilitiesErr = err
+		c.capabilitiesErr = RedactURLs(err)
 		return
 	}
 	if c.apiKey != "" {
@@ -525,7 +525,7 @@ func (c *Client) ensureCapabilities() {
 
 	resp, err := c.http.Do(req)
 	if err != nil {
-		c.capabilitiesErr = err
+		c.capabilitiesErr = RedactURLs(err)
 		return
 	}
 	defer resp.Body.Close()

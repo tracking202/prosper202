@@ -1170,6 +1170,9 @@ did nothing, and the hint is about the connection. `p202 attribution retry`
 says "Nothing was run again" only when that is known: the server refused the
 request, or was not reached.
 
+An error names the address a request was sent to without what it carries: the
+query is shown as `?…`, and a sign-in or an API key in the address is left out.
+
 Lists of valid values (supported entities, the metrics a response did
 contain) sit in the message itself, so they are visible even when the hint
 is ignored; the hint carries the next action. Every flag that takes a fixed

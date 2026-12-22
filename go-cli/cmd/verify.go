@@ -298,7 +298,7 @@ var trackerTestCmd = &cobra.Command{
 		for _, g := range geos {
 			req, reqErr := http.NewRequest("GET", appendTrackingKW(link), nil)
 			if reqErr != nil {
-				return fmt.Errorf("building request: %w", reqErr)
+				return fmt.Errorf("building request: %w", api.RedactURLs(reqErr))
 			}
 			if g != "" {
 				if ip, ok := geoIPs[strings.ToUpper(g)]; ok {
@@ -315,7 +315,7 @@ var trackerTestCmd = &cobra.Command{
 			res, err := client.Do(req)
 			if err != nil {
 				row["status"] = "ERR"
-				row["destination"] = err.Error()
+				row["destination"] = api.RedactURLs(err).Error()
 			} else {
 				loc := res.Header.Get("Location")
 				row["status"] = fmt.Sprintf("%d", res.StatusCode)
@@ -541,7 +541,7 @@ func resolveTrackerLink(c *api.Client, id, geo, device string) (status, dest str
 	client := probeClient()
 	req, reqErr := http.NewRequest("GET", appendTrackingKW(link), nil)
 	if reqErr != nil {
-		return "ERR", reqErr.Error(), nil
+		return "ERR", api.RedactURLs(reqErr).Error(), nil
 	}
 	if ip, ok := geoIPs[strings.ToUpper(geo)]; ok {
 		req.Header.Set("X-Forwarded-For", ip)
@@ -551,7 +551,7 @@ func resolveTrackerLink(c *api.Client, id, geo, device string) (status, dest str
 	}
 	res, err := client.Do(req)
 	if err != nil {
-		return "ERR", err.Error(), nil
+		return "ERR", api.RedactURLs(err).Error(), nil
 	}
 	defer res.Body.Close()
 	loc := res.Header.Get("Location")

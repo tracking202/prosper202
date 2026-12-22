@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 )
@@ -698,5 +699,35 @@ func TestParseAPIErrorReadsTheCode(t *testing.T) {
 	}
 	if ae := parseAPIError(409, []byte(`{"code":7}`)); ae.Code != "" {
 		t.Errorf("a code that is not a string is not read, got %q", ae.Code)
+	}
+}
+
+// An error names the address a request was sent to, and leaves out what that
+// address carries for the server alone: query values, a sign-in, an API key.
+func TestRequestErrorsLeaveOutWhatTheAddressCarries(t *testing.T) {
+	sent := &url.Error{Op: "Get", URL: "https://ops:pass-word@shop.example.com/tracking202/static/gpb.php?amount=1&p202_token=tok-1234#top", Err: errors.New("EOF")}
+	for _, tc := range []struct {
+		err  error
+		want string
+	}{
+		{RedactURLs(sent), `Get "https://shop.example.com/tracking202/static/gpb.php?…": EOF`},
+		{RedactURLs(fmt.Errorf("click request failed: %w", sent)), `click request failed: Get "https://shop.example.com/tracking202/static/gpb.php?…": EOF`},
+		{&RequestError{Kind: "network", Op: "send_request", Err: &url.Error{Op: "Delete", URL: "https://shop.example.com/api/v3/users/7/api-keys/key-1234?staged=1", Err: errors.New("EOF")}},
+			`network error (send_request): Delete "https://shop.example.com/api/v3/users/7/api-keys/…?…": EOF`},
+		{&RequestError{Kind: "network", Op: "send_request", Err: &url.Error{Op: "Post", URL: "https://shop.example.com/api/v3/users/7/api-keys/replace", Err: errors.New("EOF")}},
+			`network error (send_request): Post "https://shop.example.com/api/v3/users/7/api-keys/replace": EOF`},
+		{RedactURLs(&url.Error{Op: "Get", URL: "https://shop.example.com/api/v3/users", Err: errors.New("dial tcp 192.0.2.1:443: connection refused")}),
+			`Get "https://shop.example.com/api/v3/users": dial tcp 192.0.2.1:443: connection refused`},
+	} {
+		if got := tc.err.Error(); got != tc.want {
+			t.Errorf("error = %s\nwant    %s", got, tc.want)
+		}
+		var urlErr *url.Error
+		if !errors.As(tc.err, &urlErr) {
+			t.Errorf("%v no longer unwraps to its cause", tc.err)
+		}
+	}
+	if RedactURLs(nil) != nil {
+		t.Error("no error must stay none")
 	}
 }

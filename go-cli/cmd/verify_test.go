@@ -2,6 +2,8 @@ package cmd
 
 import (
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
@@ -162,5 +164,30 @@ func TestRotatorDestinationMultiCountryValue(t *testing.T) {
 	}
 	if _, dest, _ := rotatorDestination(data, "BR"); dest != "campaign 90007" {
 		t.Errorf("BR should fall to default, got %q", dest)
+	}
+}
+
+// A tracking link that could not be fetched is named by its address, without
+// the sign-in and the values that address carries.
+func TestTrackerTestAndCheckNameAnUnreachableLinkWithoutItsValues(t *testing.T) {
+	deadSrv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	dead := strings.TrimPrefix(deadSrv.URL, "http://")
+	deadSrv.Close()
+	srv := httptest.NewServer(withCapabilities(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"data":{"direct_url":"http://staging:pass-word@` + dead + `/tracking202/redirect/dl.php?t202id=7&c1=value-1"}}`))
+	}))
+	defer srv.Close()
+	tmp := t.TempDir()
+	setTestHome(t, tmp)
+	writeTestConfig(t, tmp, srv.URL, "test-key")
+	for _, args := range [][]string{{"tracker", "test", "7"}, {"tracker", "check", "7"}} {
+		stdout, stderr, err := executeCommand(append(args, "--json")...)
+		said := stdout + stderr + errString(err)
+		if !strings.Contains(said, "http://"+dead+"/tracking202/redirect/dl.php") {
+			t.Errorf("%v does not name the link that failed: %s", args, said)
+		}
+		if strings.Contains(said, "staging") || strings.Contains(said, "value-1") {
+			t.Errorf("%v prints what the link carries: %s", args, said)
+		}
 	}
 }
