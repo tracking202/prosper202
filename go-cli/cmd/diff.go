@@ -55,19 +55,32 @@ var diffCmd = &cobra.Command{
 			return validationError("--from and --to are required").WithHint("Pass profile names, e.g. --from prod --to staging; `p202 config list-profiles` shows them.")
 		}
 
-		fromClient, err := api.NewFromProfile(fromProfile)
-		if err != nil {
-			return err
+		// A pinned diff is bound as sync binds them, so it reads only the
+		// installations and accounts a pinned sync would write between. A
+		// diff only reads, so without a pin it discovers as whoami does,
+		// agent mode included.
+		pin, _ := api.TaskBinding()
+		var fromClient, toClient *api.Client
+		var err error
+		if pin != "" {
+			fromClient, toClient, _, _, err = syncEndpoints(fromProfile, toProfile)
+		} else {
+			fromClient, toClient, err = discoveryClients(fromProfile, toProfile)
 		}
-		toClient, err := api.NewFromProfile(toProfile)
 		if err != nil {
 			return err
 		}
 
-		if handled, err := tryServerPlan(fromClient, target, fromProfile, toProfile); err != nil {
-			return err
-		} else if handled {
-			return nil
+		// The source's plan names neither end's account, so a pinned diff
+		// compares on this machine through the bound clients. The plan is a
+		// POST, which an agent without a pin may not send: it compares here
+		// too, by reads alone.
+		if _, bound := api.TaskBinding(); !bound {
+			if handled, err := tryServerPlan(fromClient, target, fromProfile, toProfile); err != nil {
+				return err
+			} else if handled {
+				return nil
+			}
 		}
 
 		done := metrics.Timer("diff", target)
@@ -158,6 +171,9 @@ func tryServerPlan(c *api.Client, entity, fromProfile, toProfile string) (bool, 
 		if refused := syncURLRefusal(err, fromProfile, toProfile); refused != nil {
 			return true, refused
 		}
+		if api.IsTargetRefusal(err) {
+			return true, err
+		}
 		return false, nil //nolint:nilerr // probe-and-fall-back: any other failure (a 404 or 405, a server error) leaves the diff to this machine
 	}
 	if err := render(resp); err != nil {
@@ -174,23 +190,42 @@ func fetchPortableEntityData(c *api.Client) (map[string][]map[string]interface{}
 			return nil, fmt.Errorf("%s: %w", entity, err)
 		}
 		if entity == "rotators" {
-			rows = enrichRotatorsWithRules(c, rows)
+			rows, err = enrichRotatorsWithRules(c, rows)
+			if err != nil {
+				return nil, fmt.Errorf("%s: %w", entity, err)
+			}
 		}
 		out[entity] = rows
 	}
 	return out, nil
 }
 
-func enrichRotatorsWithRules(c *api.Client, rows []map[string]interface{}) []map[string]interface{} {
+func discoveryClients(from, to string) (*api.Client, *api.Client, error) {
+	src, err := api.NewFromProfile(from)
+	if err != nil {
+		return nil, nil, err
+	}
+	dst, err := api.NewFromProfile(to)
+	if err != nil {
+		return nil, nil, err
+	}
+	return src, dst, nil
+}
+
+func enrichRotatorsWithRules(c *api.Client, rows []map[string]interface{}) ([]map[string]interface{}, error) {
 	if len(rows) == 0 {
-		return rows
+		return rows, nil
 	}
 
+	_, bound := api.TaskBinding()
 	enriched := make([]map[string]interface{}, 0, len(rows))
 	for _, row := range rows {
 		copyRow := cloneMap(row)
 		rotatorID := firstStringFromRow(row, "id")
 		if rotatorID == "" {
+			if bound {
+				return nil, fmt.Errorf("rotator list returned a row without an id")
+			}
 			copyRow["rules"] = []interface{}{}
 			enriched = append(enriched, copyRow)
 			continue
@@ -198,6 +233,9 @@ func enrichRotatorsWithRules(c *api.Client, rows []map[string]interface{}) []map
 
 		raw, err := c.Get("rotators/"+rotatorID, nil)
 		if err != nil {
+			if bound || api.IsTargetRefusal(err) {
+				return nil, fmt.Errorf("reading rotator %s: %w", rotatorID, err)
+			}
 			copyRow["rules"] = []interface{}{}
 			enriched = append(enriched, copyRow)
 			continue
@@ -205,11 +243,19 @@ func enrichRotatorsWithRules(c *api.Client, rows []map[string]interface{}) []map
 
 		detail, err := parseDataObject(raw)
 		if err != nil {
+			if bound {
+				return nil, fmt.Errorf("reading rotator %s: %w", rotatorID, err)
+			}
 			copyRow["rules"] = []interface{}{}
 			enriched = append(enriched, copyRow)
 			continue
 		}
 
+		if bound {
+			if _, ok := detail["rules"].([]interface{}); !ok {
+				return nil, fmt.Errorf("rotator %s returned no readable rules", rotatorID)
+			}
+		}
 		if rules, ok := detail["rules"]; ok {
 			copyRow["rules"] = rules
 		} else {
@@ -217,7 +263,7 @@ func enrichRotatorsWithRules(c *api.Client, rows []map[string]interface{}) []map
 		}
 		enriched = append(enriched, copyRow)
 	}
-	return enriched
+	return enriched, nil
 }
 
 func sortedPortableEntities() []string {
@@ -694,7 +740,7 @@ func toInt(v interface{}) int {
 func loadProfileConnection(profileName string) (map[string]interface{}, error) {
 	profile, resolvedName, err := configpkg.LoadProfileWithName(profileName)
 	if err != nil {
-		return nil, err
+		return nil, api.WrapExecProfile(err)
 	}
 	if err := profile.Validate(); err != nil {
 		return nil, err

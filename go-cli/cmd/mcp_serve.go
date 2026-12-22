@@ -71,6 +71,7 @@ type mcpServerPolicy struct {
 	readOnly bool
 	staged   bool
 	profile  string
+	target   string
 }
 
 // newMCPServerPolicy pins the profile when the server starts. Left to each
@@ -87,11 +88,15 @@ func newMCPServerPolicy(readOnly, staged bool, profile string) (mcpServerPolicy,
 		return mcpServerPolicy{}, validationError("the MCP server needs a named profile, and none is active").
 			WithHint("`p202 config list-profiles` lists them; pass --profile <name>.")
 	}
-	return mcpServerPolicy{readOnly: readOnly, staged: staged, profile: name}, nil
+	target, _ := api.TaskBinding()
+	return mcpServerPolicy{readOnly: readOnly, staged: staged, profile: name, target: target}, nil
 }
 
 func (p mcpServerPolicy) childArgs(tool string) []string {
 	args := []string{"--profile=" + p.profile}
+	if p.target != "" {
+		args = append(args, "--task-target="+p.target)
+	}
 	if p.staged {
 		args = append(args, "--staged")
 	}
