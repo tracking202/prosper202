@@ -240,12 +240,13 @@ final class EdgeVisitReader
      */
     private function rotatorOfTheRule(EdgeClick $click, int $userId): ?int
     {
-        $rule = $click->ruleId === 0 ? null : $this->once('rule:' . $click->ruleId, fn (): ?array => $this->rowOf(
-            'SELECT rl.rotator_id, ro.user_id FROM 202_rotator_rules AS rl'
-                . ' LEFT JOIN 202_rotators AS ro ON ro.id = rl.rotator_id WHERE rl.id = ?',
+        $rule = $click->ruleId === 0 ? null : $this->once("rule:$userId:" . $click->ruleId, fn (): ?array => $this->rowOf(
+            'SELECT rl.rotator_id, ro.id AS the_accounts FROM 202_rotator_rules AS rl'
+                . ' LEFT JOIN 202_rotators AS ro ON ro.id = rl.rotator_id AND ro.user_id = ? WHERE rl.id = ?',
+            $userId,
             $click->ruleId
         ));
-        if ($rule !== null && (int) $rule['user_id'] !== $userId) {
+        if ($rule !== null && $rule['the_accounts'] === null) {
             throw self::notTheAccounts('rule_id', $click->ruleId);
         }
         $redirect = $click->redirectId === 0 ? null : $this->once('redirect:' . $click->redirectId, fn (): ?array => $this->rowOf(
@@ -260,10 +261,10 @@ final class EdgeVisitReader
     }
 
     /** @return array<string, mixed>|null */
-    private function rowOf(string $sql, int $id): ?array
+    private function rowOf(string $sql, int ...$ids): ?array
     {
         $stmt = $this->conn->prepareWrite($sql);
-        $this->conn->bind($stmt, 'i', [$id]);
+        $this->conn->bind($stmt, str_repeat('i', count($ids)), array_values($ids));
 
         return $this->conn->fetchOne($stmt);
     }
