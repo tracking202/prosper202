@@ -40,6 +40,10 @@ type searchTask struct {
 }
 
 var searchTasks = []searchTask{
+	{Run: "p202 calc",
+		Phrases: []string{"calculate a figure", "do arithmetic", "work out a percentage", "ratio of two figures", "divide one figure by another",
+			"blended rate", "average of ratios", "check my math"}},
+
 	// Visitors and Spy
 	{Run: "p202 click list --follow", Pages: []string{"Spy"},
 		Phrases: []string{"realtime traffic", "realtime clicks", "live traffic", "live clicks", "watch clicks", "watch traffic",

@@ -126,6 +126,7 @@ still needs the browser, see [UI parity](12-ui-parity.md).
 | ------- | ----------- |
 | `p202 search <words...>` | Find the command for a task (offline; see [Finding a Command](#finding-a-command)) |
 | `p202 commands [command...]` | Every command and flag, with allowed values, in one call (`--json`, `--ndjson`, `--quiet`); `--brief` for one line per command, the catalog to choose from |
+| `p202 calc '<expression>'` | Work out an arithmetic expression exactly, with its inputs in the answer (offline; see [Calculator](#calculator)) |
 | `p202 campaign list` | List campaigns; `--url-contains <text>` returns every campaign with an offer URL (any of the five slots) containing the text; `--with-stats` adds each campaign's `total_clicks`, `total_leads`, `total_income`, `total_cost`, `total_net` for `--period` (default `last30`) or `--days N`, `0` when it had no traffic (needs `reports:read`); `--min-clicks N` keeps campaigns with at least N clicks |
 | `p202 campaign get <id>` | Get a single campaign |
 | `p202 campaign create` | Create a campaign |
@@ -398,6 +399,52 @@ clicks there, or use `p202 report late-sales` for expected final counts.
 ```bash
 p202 analytics --group-by country --split-at "$(($(date -u +%s) - 30 * 86400))" --sort clicks_per_day --limit 10
 ```
+
+## Calculator
+
+`p202 calc` works out one arithmetic expression, for a figure no report gives: a return at a
+price you have not paid yet, one rate across two campaigns, the ratio of two rows.
+
+```bash
+p202 calc '(revenue - cost) / cost * 100' --var revenue=1234.50 --var cost=980.10 --round 2
+```
+
+```
+25.96  (rounded to 2 decimals, half away from zero)
+  = (revenue - cost) / cost * 100
+  revenue = 1234.50
+  cost = 980.10
+```
+
+The arithmetic is exact, never binary floating point: `0.1 + 0.2` is `0.3`. It runs in the CLI, so
+it needs no install and no key. With `--json` it answers `{data: {expression, inputs[{name, value,
+from}], result, rounded, rounding}}`; `--quiet` prints the result alone.
+
+An expression holds numbers, input names, `+ - * /`, parentheses, a minus sign before a value, and
+`round(x)`, `round(x, decimals)`, `min`, `max`, `sum` and `avg`. Quote it, since the shell reads `*`
+and `(`. One that starts with `-` goes in parentheses: `p202 calc '(-a + b)'`.
+
+- `--var name=number` names an input. Repeat it for each. Names keep the answer checkable.
+- `--pick name=path` reads an input out of JSON piped in, so no figure is copied by hand. The path is
+  the keys and row numbers with points between; the first row is `0`. Each input's `from` repeats its
+  path, not which row that was: read the report first, or filter it to the row you mean.
+
+  ```bash
+  p202 report breakdown --breakdown keyword --json |
+    p202 calc 'a / b' --pick a=data.0.total_clicks --pick b=data.1.total_clicks
+  ```
+
+- `--round N` rounds the result to 0 to 20 decimals, half away from zero. Without it, a result that
+  ends within 20 decimals is written in full, and one that does not (`1 / 3`) is rounded to 10, or to
+  more when it is under 0.1. `rounded` is true when the result is not the exact answer, a `round()`
+  inside the expression included, and `rounding` says how.
+
+It refuses, with exit 1 and a hint: a division by zero (the figure does not exist; it is not 0), a
+name with no value, an input the expression does not use, a value given twice, a `null` read with
+`--pick`, a number that is not plain digits and a point (`$5`, `5%`, `1e5`), a thousands separator
+(`1,234.50`, and `1,234` with no space even between a function's arguments), a number of more than 30
+digits, a result as large, and an expression of over 1,000 characters or nested over 50 deep. It does
+no dates, no time zones and no currency conversion.
 
 ## Forecasting
 
@@ -984,6 +1031,8 @@ Claude Desktop and Cursor take the same command in their MCP settings:
   or was withheld, and a test fire; the test fire cannot be proposed, so it
   is not offered with `--staged`, nor with `--read-only`, and it does not
   take `--real`, which sends an event the platform counts),
+  `calc` (`p202 calc`: one arithmetic expression worked out exactly, its
+  inputs in the answer; nothing is sent; it does not take `--pick`),
   `destination_check_payload` and `destination_hash_match` (what Meta,
   TikTok, Google or LinkedIn would refuse in a conversions API payload, and
   which platform's clean-up gives a hash; the install answers, and nothing
