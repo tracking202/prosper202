@@ -196,6 +196,8 @@ see it like any other conversion. Whether it pays is the campaign's:
   `from_property` value pays only when the path the event arrived by may set
   a paid value (`revenue_trusted`) — an untrusted one is stored on the row
   but not credited (`value_note: untrusted_value`);
+- a `fixed` value and a `payout` are in the account's currency, also on a
+  campaign whose network pays in another one;
 - an ineligible outcome never pays.
 
 A payable goal whose campaign term has `notify_traffic_source` (the default)
