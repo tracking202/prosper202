@@ -83,9 +83,11 @@ After a refusal the click cookies (`tracking202subid` and its per-campaign and
 proof copies) are not set either, by any link: not when the request carries
 the refusal (`p202_consent`, Global Privacy Control), and not when an earlier
 request of the click did, as when a visitor who refused on the landing page
-follows its link. A campaign's `identity_signals` is no refusal and leaves
-them alone. A conversion pixel then finds the click only if it carries the
-`subid`; a postback is not affected. No personalization token is set, and the
+follows its link. The ones an earlier click left for the same campaign, and the
+general ones, are removed, or a pixel would credit that click with this visit's
+conversion. A campaign's `identity_signals` is no refusal and leaves them alone.
+A conversion pixel then finds the click only if it carries the `subid`; a
+postback is not affected. No personalization token is set, and the
 pageview is not added to a customer's record. Two cookies stay, until the browser
 closes, because the page's own links need them to lead to the right offer:
 `tracking202pci` and `tracking202outbound`.

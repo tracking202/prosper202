@@ -494,9 +494,7 @@ $mysql['click_time'] = $db->real_escape_string((string) $click_time);
 //$old_lp_site_url = 'http://'.$_SERVER['SERVER_NAME'].'/tracking202/redirect/lp.php\\\?lpip='.$landing_page_id_public;  
 
 //set the cookie
-if (p202MayRecogniseVisitor($_GET, true)) {
-    setClickIdCookie($mysql['click_id'], $mysql['aff_campaign_id']);
-}
+setClickIdCookie($mysql['click_id'], $mysql['aff_campaign_id']);
 $clickIdentity->sendCookie($_SERVER);
 //set outbound cookie
 setOutboundCookie($outbound_site_url);

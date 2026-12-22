@@ -443,9 +443,7 @@ if ($raParallelClick !== null) {
 
 
 //set the cookie
-if (p202MayRecogniseVisitor($_GET, true)) {
-    setClickIdCookie($mysql['click_id'], $mysql['aff_campaign_id']);
-}
+setClickIdCookie($mysql['click_id'], $mysql['aff_campaign_id']);
 $clickIdentity->sendCookie($_SERVER);
 //set the PCI Cookie
 setPCIdCookie($mysql['click_id_public']);

@@ -1065,9 +1065,35 @@ function p202MaySetClickCookies(int|string $clickId): bool
     }
 }
 
+/**
+ * Removes the click cookies setClickIdCookie() would have replaced, for a
+ * visitor who refused: left alone they name an earlier click, and a pixel
+ * that carries no subid would credit that one with this visit's conversion.
+ */
+function p202ForgetClickCookies(int|string $campaignId): void
+{
+    $proof = \Api\V3\Apps\Android\InstallTokenGrant::PROOF_COOKIE;
+    $expired = ['expires' => 1, 'path' => '/', 'domain' => \Prosper202\Http\CookieDomain::fromServer($_SERVER)];
+    foreach (['', '_a_' . $campaignId] as $suffix) {
+        if (isset($_COOKIE['tracking202subid' . $suffix . '-legacy'])) {
+            setcookie('tracking202subid' . $suffix . '-legacy', '', $expired);
+        }
+        foreach (['tracking202subid' => false, $proof => true] as $name => $httponly) {
+            if (isset($_COOKIE[$name . $suffix])) {
+                setcookie($name . $suffix, '', $expired + ['secure' => true, 'httponly' => $httponly, 'samesite' => 'None']);
+            }
+        }
+    }
+}
+
 function setClickIdCookie($click_id, $campaign_id = 0)
 {
-    if (p202MaySetClickCookies($click_id)) {
+    if (!p202MaySetClickCookies($click_id)) {
+        // The privacy setting alone gives no new cookie and leaves the ones there.
+        if (trackingEnabled()) {
+            p202ForgetClickCookies($campaign_id);
+        }
+    } else {
         //set the cookie for the PIXEL to fire, expire in 30 days
         $expire = time() + (60 *  60 * 24 * 30);
         $expire_header = 60 *  60 * 24 * 30;

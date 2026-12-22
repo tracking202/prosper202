@@ -28,6 +28,8 @@ final class RefusalSetsNoClickCookieServedIntegrationTest extends TestCase
     private const LINK = 7671;
     private const ROTATOR_LINK = 7672;
     private const ROTATOR = 7681;
+    private const SIMPLE_PAGE = 7691;
+    private const ADVANCED_PAGE = 7692;
     private const PUBLIC = 100000;
     private const CLICK = 7651001;
     private const REFUSED_CLICK = 7651002;
@@ -97,7 +99,7 @@ final class RefusalSetsNoClickCookieServedIntegrationTest extends TestCase
             self::q("DELETE FROM $table WHERE click_id IN ($clicks)");
         }
         self::q('DELETE FROM 202_rotators WHERE id = ' . self::ROTATOR);
-        foreach (['202_clicks_spy', '202_clicks', '202_trackers', '202_aff_campaigns', '202_last_ips',
+        foreach (['202_clicks_spy', '202_clicks', '202_trackers', '202_landing_pages', '202_aff_campaigns', '202_last_ips',
             '202_users_pref', '202_users'] as $table) {
             self::q("DELETE FROM $table WHERE user_id = " . self::OWNER);
         }
@@ -116,6 +118,14 @@ final class RefusalSetsNoClickCookieServedIntegrationTest extends TestCase
             'aff_campaign_url' => 'https://shop.example/', 'aff_campaign_cloaking' => 0,
             'aff_campaign_payout' => 5, 'aff_campaign_foreign_payout' => 0, 'aff_campaign_time' => time(),
         ]);
+        foreach ([self::SIMPLE_PAGE => 0, self::ADVANCED_PAGE => 1] as $page => $type) {
+            self::row('202_landing_pages', [
+                'landing_page_id' => $page, 'user_id' => self::OWNER, 'landing_page_id_public' => $page + self::PUBLIC,
+                'aff_campaign_id' => $type === 0 ? self::CAMPAIGN : 0, 'landing_page_nickname' => "page $page",
+                'landing_page_url' => "https://shop.example/$page", 'landing_page_type' => $type,
+                'landing_page_time' => time(),
+            ]);
+        }
         self::row('202_rotators', [
             'id' => self::ROTATOR, 'public_id' => self::ROTATOR + self::PUBLIC, 'user_id' => self::OWNER,
             'name' => 'refusals', 'default_url' => null, 'default_campaign' => self::CAMPAIGN, 'default_lp' => null,
@@ -161,18 +171,32 @@ final class RefusalSetsNoClickCookieServedIntegrationTest extends TestCase
      */
     private function cookies(string $path, array $headers = []): array
     {
-        $ch = curl_init(self::$base . '/tracking202/redirect/' . $path);
+        return array_keys($this->cookieValues($path, $headers));
+    }
+
+    /**
+     * @param list<string> $headers
+     * @return array<string, ?string> each cookie the redirect at $path sets, null for one it removes
+     */
+    private function cookieValues(string $path, array $headers = []): array
+    {
+        $pageview = str_starts_with($path, 'record.php');
+        $ch = curl_init(self::$base . '/tracking202/' . ($pageview ? 'static/' : 'redirect/') . $path);
         curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_HEADER => true, CURLOPT_TIMEOUT => 20,
             CURLOPT_USERAGENT => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/120.0 Safari/537.36',
             CURLOPT_HTTPHEADER => $headers]);
         $out = (string) curl_exec($ch);
         $seen = $path . "\n" . $out . "\nserver log:\n" . (string) @file_get_contents(self::$log);
-        self::assertSame(302, (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE), $seen);
+        self::assertSame($pageview ? 200 : 302, (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE), $seen);
         // The visitor still reaches the offer, whatever they answered.
-        self::assertSame(1, preg_match('~^Location:\s*https://shop\.example/~mi', $out), $seen);
-        preg_match_all('~^Set-Cookie:\s*([^=\s]+)=~mi', $out, $m);
+        self::assertSame($pageview ? 0 : 1, preg_match('~^Location:\s*https://shop\.example/~mi', $out), $seen);
+        preg_match_all('~^Set-Cookie:\s*([^=\s]+)=([^;\r\n]*)([^\r\n]*)~mi', $out, $m, PREG_SET_ORDER);
+        $cookies = [];
+        foreach ($m as [, $name, $value, $attributes]) {
+            $cookies[$name] = stripos($attributes, 'max-age=0') !== false ? null : urldecode($value);
+        }
 
-        return $m[1];
+        return $cookies;
     }
 
     /** @param list<string> $cookies @return list<string> */
@@ -189,6 +213,13 @@ final class RefusalSetsNoClickCookieServedIntegrationTest extends TestCase
         foreach (self::clickOuts(self::CLICK) as $name => $path) {
             yield $name => [$path];
         }
+    }
+
+    /** @return iterable<string, array{string, int}> each page's recorder, and the campaign its cookies name */
+    public static function pageviews(): iterable
+    {
+        yield 'a simple page' => ['record.php?lpip=' . (self::SIMPLE_PAGE + self::PUBLIC), self::CAMPAIGN];
+        yield 'an advanced page' => ['record.php?lpip=' . (self::ADVANCED_PAGE + self::PUBLIC), 0];
     }
 
     /** @return array<string, string> the links that name a recorded click */
@@ -226,6 +257,36 @@ final class RefusalSetsNoClickCookieServedIntegrationTest extends TestCase
         self::assertNotSame([], self::clickCookies($this->cookies($path . '&p202_consent=1')), 'a yes');
     }
 
+    /**
+     * The click cookies an earlier visit left name another click: a pixel that
+     * carries no subid would credit it with what this visitor does next.
+     *
+     * @dataProvider links
+     * @dataProvider pageviews
+     */
+    public function testARefusalRemovesTheCookiesOfAnEarlierClick(
+        string $path,
+        int $campaign = self::CAMPAIGN
+    ): void {
+        $older = [];
+        foreach (['tracking202subid', 'tracking202itok'] as $name) {
+            $older[$name] = $older[$name . '_a_' . $campaign] = '7650999';
+        }
+        $older['tracking202subid-legacy'] = $older['tracking202subid_a_' . $campaign . '-legacy'] = '7650999';
+        $held = 'Cookie: other=1; tracking202subid_a_99=7650998; ' . http_build_query($older, '', '; ');
+        $removed = array_fill_keys(array_keys($older), null);
+        ksort($removed);
+
+        foreach ([[$path . '&p202_consent=0', [$held]], [$path, [$held, 'Sec-GPC: 1']]] as [$link, $headers]) {
+            $set = array_intersect_key($this->cookieValues($link, $headers), $removed + ['tracking202subid_a_99' => 0, 'other' => 0]);
+            ksort($set);
+            self::assertSame($removed, $set, $link . ': this campaign\'s and the general cookies, and no other');
+        }
+        $kept = $this->cookieValues($path, [$held]);
+        self::assertNotSame('7650999', $kept['tracking202subid'] ?? '', 'without a refusal the new click replaces it');
+        self::assertNotNull($kept['tracking202subid'] ?? null);
+    }
+
     /** @return iterable<string, array{string}> */
     public static function clickOutsOfTheRefusedClick(): iterable
     {
@@ -239,6 +300,8 @@ final class RefusalSetsNoClickCookieServedIntegrationTest extends TestCase
     public function testAClickAnEarlierRequestRefusedIsSetNone(string $path): void
     {
         self::assertSame([], self::clickCookies($this->cookies($path)));
+        $held = $this->cookieValues($path, ['Cookie: tracking202subid=7650999']);
+        self::assertSame([null], array_values(array_intersect_key($held, ['tracking202subid' => 0])), 'an earlier click\'s is removed');
     }
 
     public function testARefusalThatCannotBeReadSetsNoneAndAMissingTableIsNoRefusal(): void
