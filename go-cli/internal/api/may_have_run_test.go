@@ -3,7 +3,11 @@ package api
 import (
 	"errors"
 	"fmt"
+	"io"
+	"log"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"testing"
 )
@@ -30,6 +34,31 @@ func TestMayHaveRun(t *testing.T) {
 	} {
 		if got := MayHaveRun(tc.err); got != tc.want {
 			t.Errorf("%s: MayHaveRun = %v, want %v", name, got, tc.want)
+		}
+	}
+}
+
+// A server whose certificate is not accepted, or that does not speak TLS, was
+// sent no request.
+func TestNothingRanOnAServerTLSWasNotAgreedWith(t *testing.T) {
+	requests := 0
+	handler := http.HandlerFunc(func(http.ResponseWriter, *http.Request) { requests++ })
+	untrusted := httptest.NewUnstartedServer(handler)
+	untrusted.Config.ErrorLog = log.New(io.Discard, "", 0)
+	untrusted.StartTLS()
+	defer untrusted.Close()
+	plain := httptest.NewServer(handler)
+	defer plain.Close()
+	for name, address := range map[string]string{
+		"certificate not trusted": untrusted.URL,
+		"no TLS":                  "https" + plain.URL[len("http"):],
+	} {
+		_, err := newTestClient(address).Post("attribution/queue/retry", nil)
+		if err == nil || requests != 0 {
+			t.Fatalf("%s: err %v, %d requests", name, err, requests)
+		}
+		if ErrorCategory(err) != "network" || MayHaveRun(err) {
+			t.Errorf("%s: %v: category %s, MayHaveRun %v, want network and false", name, err, ErrorCategory(err), MayHaveRun(err))
 		}
 	}
 }

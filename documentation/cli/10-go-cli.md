@@ -1168,8 +1168,9 @@ a server failure stands in for one, the work may have been done: the error is
 `network` (exit 3) or `server` (exit 4), and the hint says what may have
 happened and which command shows it. For `p202 destination test --real` that
 is `p202 destination deliveries <id> --kind test`, then `--check-sent-at`,
-rather than a second counted event. A server that could not be connected to
-did nothing, and the hint is about the connection. `p202 attribution retry`
+rather than a second counted event. A server that could not be connected to,
+or whose certificate was not accepted, did nothing, and the hint is about the
+connection. `p202 attribution retry`
 says "Nothing was run again" only when that is known: the server refused the
 request, or was not reached.
 
