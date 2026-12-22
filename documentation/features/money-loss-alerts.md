@@ -161,7 +161,8 @@ campaign for spend with no conversions, Check Links for missing click IDs. Webho
 every place your saved settings switch on, the way a real one is sent, and
 the page then says what each did: Slack took it or why it did not, whether
 the server's mail system accepted the email (and what to do when it does not
-arrive), and whether a webhook was queued. Webhooks receive it as the event
+arrive), and whether a webhook was queued, or every webhook that takes the
+alerts is dead. Webhooks receive it as the event
 `alert.test`, on every webhook subscribed to any of the alerts or to every
 event. A test is not listed as an alert, and an account can send one every
 30 seconds.
@@ -178,5 +179,8 @@ the page without a link, and the settings card says so.
 
 If every channel tried for an alert fails (Slack answered an error, `mail()`
 refused it, the webhook could not be queued), the alert is tried again the
-next hour, at most three times per incident. Failures are written to the PHP
+next hour, at most three times per incident. When every webhook that takes the
+alert is dead, webhooks count as failed: the event is held for them, once
+however often the alert is tried, and is sent when one is
+[revived](../api/20-ltv.md) with what it missed. Failures are written to the PHP
 error log, and the alert's row in the app says which channel failed and why.

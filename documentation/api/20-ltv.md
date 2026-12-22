@@ -888,7 +888,8 @@ money-loss alerts (Account ›
 Personal settings › Money-loss alerts). The cron job's hourly run queues
 them for webhooks subscribed to them, or to every event, unless the account
 turned the alerts or their webhook channel off. All carry `{alert,
-campaign_id, campaign_name, message, url}`; `url` is the page of this
+campaign_id, campaign_name, message, url, incident}`; `incident` names the
+problem, the same in every delivery about it, and `url` is the page of this
 install that shows the problem (the Inbound Log, the campaign, or Check
 Links), `null`
 when the run does not know the install's address.

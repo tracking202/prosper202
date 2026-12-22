@@ -15,6 +15,7 @@ use Prosper202\Attribution\WebhookGuard;
 use Prosper202\Attribution\WebhookSender;
 use Prosper202\Database\Connection;
 use Prosper202\Database\Exceptions\QueryException;
+use Prosper202\Ltv\MysqlWebhookRepository;
 use Prosper202\Notifications\SlackWebhook;
 
 /**
@@ -70,6 +71,7 @@ final class MoneyLossAlertsIntegrationTest extends TestCase
     /** @var list<array{string, string, string, string}> */
     private array $mailed = [];
     private int $slackStatus = 200;
+    private bool $mailAccepted = true;
     private string $log = '';
     private string|false $savedLog = false;
 
@@ -836,6 +838,84 @@ final class MoneyLossAlertsIntegrationTest extends TestCase
         }
     }
 
+    public function testADeadWebhookIsNotADeliverySoEmailIsTriedAgainAndEachIsSentOnce(): void
+    {
+        $this->settings(self::OWNER, new AlertSettings(true, false, true, true, 5, 10, '0.00'));
+        $store = new MysqlAlertStore(new Connection(self::$db));
+        self::q("UPDATE 202_ltv_webhooks SET status = 'dead' WHERE user_id = " . self::OWNER);
+        $this->mailAccepted = false;
+        try {
+            $first = $this->runAlerts(self::$now);
+            self::assertSame([0, 1], [$first['sent'], $first['failed']], 'no one was told');
+            $listed = $store->recent(self::OWNER, 0, 10);
+            self::assertSame([MysqlAlertStore::FAILED, []], [$listed[0]['delivery'], $listed[0]['sent_by']]);
+            self::assertStringContainsString('Webhooks: every webhook that takes', $listed[0]['delivery_note']);
+            self::assertCount(1, self::deliveries(), 'held for the webhook\'s revival');
+
+            $this->mailAccepted = true;
+            self::assertSame(1, $this->runAlerts(self::$now + 3600)['sent'], 'the next run sends the email');
+            self::assertSame(0, $this->runAlerts(self::$now + 7200)['sent']);
+            self::assertCount(2, $this->mailed, 'refused once, accepted once, never sent again');
+            self::assertSame(['email'], $store->recent(self::OWNER, 0, 10)[0]['sent_by']);
+            self::assertCount(1, self::deliveries(), 'a revived webhook is sent the alert once');
+        } finally {
+            self::q("UPDATE 202_ltv_webhooks SET status = 'active' WHERE user_id = " . self::OWNER);
+        }
+    }
+
+    public function testAWebhookRevivedBetweenTriesIsSentTheAlertOnce(): void
+    {
+        $this->settings(self::OWNER, new AlertSettings(true, false, true, true, 5, 10, '0.00'));
+        $this->mailAccepted = false;
+        $dead = static fn () => self::q("UPDATE 202_ltv_webhooks SET status = 'dead' WHERE user_id = " . self::OWNER);
+        $webhook = (int) self::$db->query('SELECT webhook_id FROM 202_ltv_webhooks WHERE user_id = ' . self::OWNER)
+            ->fetch_row()[0];
+        $repo = new MysqlWebhookRepository(new Connection(self::$db));
+        try {
+            // Revived with what it missed: the delivery it was held for is the one it is sent.
+            $dead();
+            self::assertSame(1, $this->runAlerts(self::$now)['failed']);
+            $repo->revive(self::OWNER, $webhook, true, time());
+            self::assertSame(1, $this->runAlerts(self::$now + 3600)['sent']);
+            self::assertCount(1, self::deliveries());
+
+            // Revived for new events only: the held one is never sent, so the next try queues the alert.
+            self::q('DELETE FROM 202_ltv_webhook_deliveries WHERE user_id = ' . self::OWNER);
+            self::q('DELETE FROM 202_alert_state WHERE user_id = ' . self::OWNER);
+            $dead();
+            self::assertSame(1, $this->runAlerts(self::$now)['failed']);
+            $repo->revive(self::OWNER, $webhook, false, time());
+            self::assertSame(1, $this->runAlerts(self::$now + 3600)['sent']);
+            $statuses = self::$db->query('SELECT status FROM 202_ltv_webhook_deliveries WHERE user_id = ' . self::OWNER
+                . ' ORDER BY delivery_id')->fetch_all();
+            self::assertSame([['failed'], ['pending']], $statuses);
+        } finally {
+            self::q("UPDATE 202_ltv_webhooks SET status = 'active' WHERE user_id = " . self::OWNER);
+        }
+    }
+
+    public function testATestAlertSaysWhenEveryWebhookThatTakesTheAlertsIsDead(): void
+    {
+        $this->settings(self::OTHER, new AlertSettings(true, false, false, true, 5, 10, '0.00'));
+        self::q("UPDATE 202_ltv_webhooks SET status = 'dead' WHERE user_id = " . self::OTHER);
+        try {
+            [$kind, $text] = $this->sendTest(self::OTHER);
+            self::assertSame('bad', $kind);
+            self::assertStringContainsString('reached no channel', $text);
+            self::assertStringContainsString('Webhooks: failed, every webhook that takes the alerts is dead', $text);
+
+            // One working webhook beside the dead one takes it.
+            self::row('202_ltv_webhooks', ['user_id' => self::OTHER, 'webhook_url' => 'https://hooks.example.com/second',
+                'webhook_secret' => 's', 'subscribed_events' => '', 'status' => 'active',
+                'created_at' => self::$now, 'updated_at' => self::$now]);
+            [$kind, $text] = $this->sendTest(self::OTHER, 60);
+            self::assertSame('ok', $kind, $text);
+        } finally {
+            self::q("DELETE FROM 202_ltv_webhooks WHERE webhook_url = 'https://hooks.example.com/second'");
+            self::q("UPDATE 202_ltv_webhooks SET status = 'active' WHERE user_id = " . self::OTHER);
+        }
+    }
+
     /** @return array{0: string, 1: string} */
     private function sendTest(int $user, int $at = 0): array
     {
@@ -867,7 +947,7 @@ final class MoneyLossAlertsIntegrationTest extends TestCase
         $mailer = function (string $to, string $subject, string $body, string $headers): bool {
             $this->mailed[] = [$to, $subject, $body, $headers];
 
-            return true;
+            return $this->mailAccepted;
         };
 
         return new AlertNotifier($conn, $slack, $mailer, $settingsUrl);
