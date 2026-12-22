@@ -386,7 +386,11 @@ require_once __DIR__ . '/functions-standalone-ui.php';
 								$FilesUpdated = false;
 
 								if (temp_exists()) {
-									$downloadUpdate = @file_put_contents(__DIR__ . '/temp/prosper202_' . $latest_version . '.zip', $GetUpdate);
+									// Held until this returns: past the files and the database step.
+									$claim = \Prosper202\Update\ReleaseFiles::claim(dirname(__DIR__));
+									$log .= $claim['problem'] ?? '';
+									$downloadUpdate = $claim['problem'] === null
+										&& @file_put_contents(__DIR__ . '/temp/prosper202_' . $latest_version . '.zip', $GetUpdate);
 									$zipFile = __DIR__ . '/temp/prosper202_' . $latest_version . '.zip';
 									$versionProblem = $downloadUpdate
 										? \Prosper202\Update\ReleaseSignature::versionProblem($zipFile, (string) $latest_version, (string) $version)

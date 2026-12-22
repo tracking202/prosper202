@@ -144,7 +144,11 @@ if (($_POST['start_upgrade'] ?? '') === '1') {
 
 				if (temp_exists()) {
 					$log .= "Created /202-config/temp/ directory.\n";
-					$downloadUpdate = @file_put_contents(substr(__DIR__, 0, -12) . '/202-config/temp/prosper202_' . $latest_version . '.zip', $GetUpdate);
+					// Held to the end of the page: past the files and the database step.
+					$claim = \Prosper202\Update\ReleaseFiles::claim(dirname(__DIR__));
+					$files_problem = $claim['problem'];
+					$downloadUpdate = $files_problem === null
+						&& @file_put_contents(substr(__DIR__, 0, -12) . '/202-config/temp/prosper202_' . $latest_version . '.zip', $GetUpdate);
 					if ($downloadUpdate) {
 						$log .= "Update downloaded and saved!\n";
 						$zipFile = substr(__DIR__, 0, -12) . '/202-config/temp/prosper202_' . $latest_version . '.zip';
@@ -168,7 +172,7 @@ if (($_POST['start_upgrade'] ?? '') === '1') {
 							$FilesUpdated = $files['installed'];
 						}
 					} else {
-						$log .= "Can't save new update! Operation aborted. Make sure PHP has write permissions!";
+						$log .= $files_problem ?? "Can't save new update! Operation aborted. Make sure PHP has write permissions!";
 						$FilesUpdated = false;
 					}
 				} else {

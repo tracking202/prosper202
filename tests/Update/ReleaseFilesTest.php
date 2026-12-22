@@ -105,10 +105,11 @@ final class ReleaseFilesTest extends TestCase
         }
     }
 
-    /** @param array{installed: bool, problem: ?string, log: string} $result */
+    /** @param array{installed: bool, changed: bool, problem: ?string, log: string} $result */
     private function assertRefusedUntouched(array $result, string $named): void
     {
         self::assertFalse($result['installed']);
+        self::assertFalse($result['changed']);
         self::assertStringContainsString($named, (string) $result['problem']);
         self::assertStringContainsString('Nothing on this install was changed.', (string) $result['problem']);
         self::assertStringContainsString((string) $result['problem'], $result['log']);
@@ -199,6 +200,7 @@ final class ReleaseFilesTest extends TestCase
         $result = ReleaseFiles::install($this->zip, $this->install);
 
         self::assertFalse($result['installed']);
+        self::assertFalse($result['changed']);
         self::assertStringContainsString($named, (string) $result['problem']);
         self::assertStringContainsString('Nothing on this install was changed.', (string) $result['problem']);
         self::assertSame($before, $this->files());
@@ -244,6 +246,7 @@ final class ReleaseFilesTest extends TestCase
         self::assertFalse($result['installed']);
         self::assertStringContainsString('202-account/index.php could not be written', (string) $result['problem']);
         self::assertStringContainsString('1 of 7 files', (string) $result['problem']);
+        self::assertTrue($result['changed'], 'the old version is not what is left');
         self::assertStringNotContainsString('Nothing on this install was changed', (string) $result['problem']);
         self::assertSame(
             self::sorted(['202-config/connect.php' => 'new connect'] + self::INSTALLED),
@@ -253,6 +256,54 @@ final class ReleaseFilesTest extends TestCase
 
         self::assertTrue(ReleaseFiles::install($this->zip, $this->install)['installed'], 'it can be run again');
         self::assertSame(self::sorted(self::RELEASE), $this->files());
+    }
+
+    /** A second run is refused by name while the first goes on, and takes nothing of the first's away. */
+    public function testASecondUpgradeIsRefusedWhileOneIsRunning(): void
+    {
+        $first = ReleaseFiles::claim($this->install);
+        self::assertNotNull($first['lock']);
+        self::assertNull($first['problem']);
+        $second = null;
+        $result = ReleaseFiles::install($this->zip, $this->install, function (string $path, string $contents) use (&$second): bool {
+            $second ??= ReleaseFiles::claim($this->install);
+
+            return file_put_contents($path, $contents) === strlen($contents);
+        });
+
+        self::assertIsArray($second);
+        self::assertNull($second['lock']);
+        self::assertStringContainsString('Another upgrade of this install is running', (string) $second['problem']);
+        self::assertStringContainsString('This run changed nothing', (string) $second['problem']);
+        self::assertTrue($result['installed'], 'the first goes on');
+
+        $first['lock']->release();
+        self::assertNull(ReleaseFiles::claim($this->install)['problem'], 'and the next one may start');
+    }
+
+    public function testAnUpgradeThatCannotBeSureItIsAloneIsRefused(): void
+    {
+        rename($this->install . '/202-config/temp', $this->install . '/202-config/gone');
+        $claim = ReleaseFiles::claim($this->install);
+        self::assertNull($claim['lock']);
+        self::assertStringContainsString('202-config/temp/upgrade.lock', (string) $claim['problem']);
+        self::assertStringContainsString('This run changed nothing', (string) $claim['problem']);
+    }
+
+    /** The lock is taken before the download is saved where a running upgrade reads it, and never let go early. */
+    public function testEveryUpdaterClaimsTheInstallBeforeItSavesTheDownload(): void
+    {
+        foreach (['202-account/auto-upgrade.php', '202-account/auto-upgrade-premium.php', '202-config/functions.php'] as $file) {
+            $source = (string) file_get_contents(dirname(__DIR__, 2) . '/' . $file);
+            self::assertSame(1, substr_count($source, 'ReleaseFiles::claim('), $file);
+            self::assertMatchesRegularExpression(
+                '/\$claim = \\\\Prosper202\\\\Update\\\\ReleaseFiles::claim\(dirname\(__DIR__\)\);\s.*?'
+                    . '\$downloadUpdate = \$\S+ === null\s+&& @file_put_contents\(/s',
+                $source,
+                $file
+            );
+            self::assertSame(1, preg_match_all('/\$claim\s*=(?!=)|unset\(\$claim/', $source), "$file keeps the lock");
+        }
     }
 
     /**

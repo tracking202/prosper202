@@ -53,6 +53,7 @@ $release_signature = is_array($array) && is_string($array['signature'] ?? null)
 	: null;
 $signature_problem = null;
 $files_problem = null;
+$files_changed = false;
 
 // Read once, before anything is replaced: what is drawn after a failed
 // database step may have no database to ask.
@@ -113,7 +114,11 @@ if (($_POST['start_upgrade'] ?? '') === '1' && AUTH::check_csrf_token() && $bloc
 
 		if (temp_exists()) {
 			$installlog .= "Created /202-config/temp/ directory.\n";
-			$downloadUpdate = @file_put_contents(substr(__DIR__, 0, -12) . '/202-config/temp/prosper202_' . $latest_version . '.zip', $GetUpdate);
+			// Held to the end of the page: past the files and the database step.
+			$claim = \Prosper202\Update\ReleaseFiles::claim(dirname(__DIR__));
+			$files_problem = $claim['problem'];
+			$downloadUpdate = $files_problem === null
+				&& @file_put_contents(substr(__DIR__, 0, -12) . '/202-config/temp/prosper202_' . $latest_version . '.zip', $GetUpdate);
 			if ($downloadUpdate) {
 				$installlog .= "Update downloaded and saved!\n";
 				$zipFile = substr(__DIR__, 0, -12) . '/202-config/temp/prosper202_' . $latest_version . '.zip';
@@ -136,10 +141,11 @@ if (($_POST['start_upgrade'] ?? '') === '1' && AUTH::check_csrf_token() && $bloc
 					$files = \Prosper202\Update\ReleaseFiles::install($zipFile, dirname(__DIR__));
 					$installlog .= $files['log'];
 					$files_problem = $files['problem'];
+					$files_changed = $files['changed'];
 					$FilesUpdated = $files['installed'];
 				}
 			} else {
-				$installlog .= "Can't save new update! Operation aborted. Make sure PHP has write permissions!";
+				$installlog .= $files_problem ?? "Can't save new update! Operation aborted. Make sure PHP has write permissions!";
 				$FilesUpdated = false;
 			}
 		} else {
@@ -271,7 +277,9 @@ template_top('1-Click Upgrade');
 							<?php echo p202_flash('bad', $files_problem ?? 'Prosper202 was unable to upgrade. Make sure PHP has permission to change files; your old version keeps working.'); ?>
 							<div class="p202-toolbar">
 								<a class="btn btn-secondary" href="https://support.tracking202.com/" target="_blank" rel="noopener">Get help</a>
-								<?php echo p202_signout_form(get_absolute_url(), $_SESSION['token'] ?? null, 'Continue with the old version', 'btn btn-secondary'); ?>
+								<?php if (!$files_changed) { ?>
+									<?php echo p202_signout_form(get_absolute_url(), $_SESSION['token'] ?? null, 'Continue with the old version', 'btn btn-secondary'); ?>
+								<?php } ?>
 							</div>
 						<?php } ?>
 					</div>
