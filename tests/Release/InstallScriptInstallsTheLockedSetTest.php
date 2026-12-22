@@ -53,6 +53,19 @@ final class InstallScriptInstallsTheLockedSetTest extends TestCase
         self::assertSame(['validate'], self::subcommands($run['calls']), 'nothing is installed from the old lock');
     }
 
+    public function testAnIncompleteDownloadIsRefusedByName(): void
+    {
+        $root = sys_get_temp_dir() . '/p202-install-sh-' . bin2hex(random_bytes(6));
+        $this->tempDirs[] = $root;
+        self::assertTrue(mkdir($root, 0755));
+        self::write("{$root}/install.sh", self::file('install.sh'));
+        exec('cd ' . escapeshellarg($root) . ' && bash install.sh --quick < /dev/null 2>&1', $lines, $exit);
+
+        self::assertSame(1, $exit);
+        self::assertStringContainsString('202-config/version.php or 202-config/Setup', implode("\n", $lines));
+        self::assertSame(['.', '..', 'install.sh'], scandir($root), 'nothing was installed');
+    }
+
     public function testAQuickInstallStopsOnALockThatHasDriftedBeforeConfiguring(): void
     {
         $run = $this->install(['--quick'], self::drifted());
@@ -118,10 +131,19 @@ final class InstallScriptInstallsTheLockedSetTest extends TestCase
         }
         $root = sys_get_temp_dir() . '/p202-install-sh-' . bin2hex(random_bytes(6));
         $this->tempDirs[] = $root;
-        foreach (["{$root}/app/tracking202", "{$root}/bin", "{$root}/home", "{$root}/tmp"] as $dir) {
+        $dirs = [
+            "{$root}/app/tracking202", "{$root}/app/202-config/Setup",
+            "{$root}/bin", "{$root}/home", "{$root}/tmp",
+        ];
+        foreach ($dirs as $dir) {
             self::assertTrue(mkdir($dir, 0755, true), "cannot create {$dir}");
         }
-        foreach (['install.sh', 'composer.lock', '202-config-sample.php', 'docker-compose.yaml'] as $file) {
+        $files = [
+            'install.sh', 'composer.lock', '202-config-sample.php', 'docker-compose.yaml',
+            // What it reads the PHP version and the extensions it needs from.
+            '202-config/version.php', '202-config/Setup/Preflight.php',
+        ];
+        foreach ($files as $file) {
             self::write("{$root}/app/{$file}", self::file($file));
         }
         self::write("{$root}/app/composer.json", $composerJson);
