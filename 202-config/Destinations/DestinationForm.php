@@ -18,6 +18,26 @@ final class DestinationForm
     /** Blank rows offered for a new event parameter or per-campaign action. */
     public const BLANK_ROWS = 2;
 
+    /** Display the stored share as a percentage without rounding it to whole basis points. */
+    public static function refundPercent(float $rate): string
+    {
+        // Shift the decimal point on the stored representation. Multiplying the
+        // float first can introduce extra digits, and small shares may use e-notation.
+        [$number, $power] = array_pad(explode('e', json_encode($rate, JSON_THROW_ON_ERROR)), 2, '0');
+        [$whole, $fraction] = array_pad(explode('.', $number), 2, '');
+        $digits = $whole . $fraction;
+        $point = strlen($whole) + (int) $power + 2;
+        if ($point <= 0) {
+            $digits = str_repeat('0', 1 - $point) . $digits;
+            $point = 1;
+        }
+        $digits = str_pad($digits, $point, '0');
+        $left = ltrim(substr($digits, 0, $point), '0');
+        $right = rtrim(substr($digits, $point), '0');
+
+        return ($left === '' ? '0' : $left) . ($right === '' ? '' : '.' . $right);
+    }
+
     /**
      * @param array<string, mixed> $post the posted form
      * @param array<string, mixed> $destination as DestinationStore::get() shapes it
@@ -44,6 +64,20 @@ final class DestinationForm
             unset($settings['ip_address']);
             if ($ip !== VisitorIp::FULL) {
                 $settings['ip_address'] = $ip;
+            }
+        }
+        if (array_key_exists('refund_rate_percent', $post)) {
+            // Blank uses the account's own refunds (RefundRate); a percent is kept as the share it names, and a type
+            // whose platform takes refunds back refuses one (DestinationStore).
+            $saved = $settings[RefundRate::SETTING] ?? null;
+            $percent = $str('refund_rate_percent');
+            if ($percent === '') {
+                unset($settings[RefundRate::SETTING]);
+            } elseif ((!is_float($saved) && !is_int($saved)) || $percent !== self::refundPercent($saved)) {
+                if (preg_match('/\A[0-9]{1,2}(\.[0-9]{1,2})?\z/D', $percent) !== 1) {
+                    throw new DestinationInputException('settings.' . RefundRate::SETTING, 'Expected refunds must be a percent from 0 to ' . (RefundRate::MAX * 100) . ', such as 4 or 2.5, or blank to learn it from your refunds.');
+                }
+                $settings[RefundRate::SETTING] = RefundRate::parse(round((float) $percent / 100, 4));
             }
         }
         if ($type->takesConsent()) {

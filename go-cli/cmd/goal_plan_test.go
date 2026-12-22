@@ -16,7 +16,8 @@ func websiteFixture() string {
 }
 
 func TestWebsitePlanCLIAndMCP(t *testing.T) {
-	_, seen := goalServer(t, 200, `{"data":{"passed":true,"changes":0}}`)
+	srv, seen := goalServer(t, 200, `{"data":{"passed":true,"changes":0}}`)
+	pinFixture(t, srv.URL)
 	plan := websiteFixture()
 	for _, action := range []string{"preview", "apply", "apply"} {
 		args := []string{"goal", "plan", action, "--plan", plan}
