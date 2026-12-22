@@ -299,17 +299,18 @@ final class OfflineExportIntegrationTest extends TestCase
     public function testAGoogleFileHoldsAPossiblyEuropeanVisitorOnlyOnTheirRecordedYes(): void
     {
         // 100 no record, 101 a yes, 102 a yes and a withdrawal, 103 another account's yes, 104 an IPv6 visitor's yes,
-        // 105 outside Europe, 106 no address stored.
-        foreach (range(100, 106) as $id) {
+        // 105 outside Europe, 106 no address stored; Google Consent Mode: 107 ad_storage alone, 108 ad_user_data too, 109 that taken back.
+        foreach (range(100, 109) as $id) {
             $this->click($id, 7, ['gclid' => 'EAIaIQ_' . $id, 'msclkid' => str_pad((string) $id, 32, '0')]);
             $this->record($id, MatchMethod::CLICK_ID, ['payout' => (string) $id, 'conv_time' => $this->now - 86400 + $id]);
         }
         self::fixture("INSERT INTO 202_ips_v6 SET ip_id = 3, ip_address = INET6_ATON('2001:db8::7')");
         self::fixture("INSERT INTO 202_ips (ip_id, ip_address) VALUES (1, '198.51.100.7'), (2, '203.0.113.5'), (4, '3')");
-        self::fixture('INSERT INTO 202_clicks_advance (click_id, ip_id) VALUES (100, 1), (101, 1), (102, 1), (103, 1), (104, 4), (105, 2)');
+        self::fixture('INSERT INTO 202_clicks_advance (click_id, ip_id) VALUES (100, 1), (101, 1), (102, 1), (103, 1), (104, 4), (105, 2), (107, 1), (108, 1), (109, 1)');
         self::fixture("INSERT INTO 202_consent_records (user_id, click_id, landing_page_id, choice, source, created_at) VALUES
             (1, 101, 1, 'granted', 'page', 1), (1, 102, 1, 'granted', 'page', 1), (1, 102, 1, 'withdrawn', 'page', 2),
-            (2, 103, 1, 'granted', 'page', 1), (1, 104, 1, 'granted', 'page', 1)");
+            (2, 103, 1, 'granted', 'page', 1), (1, 104, 1, 'granted', 'page', 1), (1, 107, 1, 'granted', 'consent_mode', 1),
+            (1, 108, 1, 'granted', 'consent_mode_ads', 1), (1, 109, 1, 'granted', 'consent_mode_ads', 1), (1, 109, 1, 'granted', 'consent_mode', 2)");
         $this->names();
         $asked = [];
         $region = static function (string $ip) use (&$asked): bool {
@@ -331,16 +332,16 @@ final class OfflineExportIntegrationTest extends TestCase
             return [$cells, $summary->leftOut['no_recorded_yes']];
         };
         foreach ([Format::GOOGLE, Format::GOOGLE_UPLOADS] as $format) {
-            self::assertSame([[101 => 'Granted/', 104 => 'Granted/', 105 => 'Granted/Granted'], 4], $consent($format, Consent::GRANTED, Consent::GRANTED), $format->value);
-            self::assertSame([[101 => 'Granted/', 104 => 'Granted/', 105 => '/'], 4], $consent($format, null, null), $format->value);
-            self::assertSame([[101 => 'Granted/Denied', 104 => 'Granted/Denied', 105 => '/Denied'], 4], $consent($format, null, Consent::DENIED), $format->value);
-            self::assertSame([[105 => 'Denied/'], 6], $consent($format, Consent::DENIED, null), $format->value);
+            self::assertSame([[101 => 'Granted/', 104 => 'Granted/', 105 => 'Granted/Granted', 108 => 'Granted/'], 6], $consent($format, Consent::GRANTED, Consent::GRANTED), $format->value);
+            self::assertSame([[101 => 'Granted/', 104 => 'Granted/', 105 => '/', 108 => 'Granted/'], 6], $consent($format, null, null), $format->value);
+            self::assertSame([[101 => 'Granted/Denied', 104 => 'Granted/Denied', 105 => '/Denied', 108 => 'Granted/Denied'], 6], $consent($format, null, Consent::DENIED), $format->value);
+            self::assertSame([[105 => 'Denied/'], 9], $consent($format, Consent::DENIED, null), $format->value);
         }
         self::assertEqualsCanonicalizing(['198.51.100.7', '203.0.113.5', '2001:db8::7', ''], array_map('strval', array_keys($asked)));
 
         $asked = [];
         [$lines, $summary] = $this->file(new ExportOptions(Format::MICROSOFT, 30, $this->now, null, 'Sale'), self::USER, $region);
-        self::assertSame([7, 0], [$summary->rows, $summary->leftOut['no_recorded_yes']], 'Microsoft\'s file has no consent column and no such rule');
+        self::assertSame([10, 0], [$summary->rows, $summary->leftOut['no_recorded_yes']], 'Microsoft\'s file has no consent column and no such rule');
         self::assertSame([], $asked);
     }
 

@@ -335,7 +335,7 @@ How a landing page asks the visitors the privacy setting holds back
   update). A tool on the page keeps the banner away whatever this says.
 
 Each choice made on a page is recorded with the click, its source (`banner`,
-`page`, `tcf` or `consent_mode`) and, for the banner, the wording it was made
+`page`, `tcf`, `consent_mode` or `consent_mode_ads`) and, for the banner, the wording it was made
 under. Global Privacy Control (`Sec-GPC: 1`, `navigator.globalPrivacyControl`)
 is a refusal under every setting, `disabled` included, and a yes does not
 override it.

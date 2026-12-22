@@ -99,7 +99,10 @@ once.
 - **A visitor who may be in Europe is sent to Google (GA4 and Google Ads)
   only when two things hold**: your privacy setting is `disabled`, and
   their own yes is [recorded](consent.md#the-record) for that click, with
-  no refusal or withdrawal beside it. What the destination states about
+  no refusal or withdrawal beside it. A Google Consent Mode yes counts only
+  when the tool granted `ad_user_data` as well as `ad_storage`. The yes comes
+  from your consent tool or a `p202.consent()` call: under `disabled` the
+  built-in banner does not ask by itself. What the destination states about
   consent sends none of them. The event then carries the yes that was
   recorded: `ad_user_data` as `granted`, and nothing about
   `ad_personalization`, which the yes does not cover (or `denied`, when the
@@ -109,8 +112,9 @@ once.
   click's address; an address it cannot place counts as possibly European.
   A conversion held back because no yes was recorded is queued again when
   the visitor says yes on the page that click reached, and one already
-  queued is not sent once they refuse or withdraw; one already sent stays
-  sent. Records come only from a landing page
+  queued is not sent once they refuse or withdraw on that page; one already
+  sent stays sent, and a withdrawal on a later click does not reach it.
+  Records come only from a landing page
   ([Visitor consent](consent.md)): a direct tracking link's
   `p202_consent=1` leaves none, and neither does a later click of a visitor
   who answered on an earlier one, so those are held back. ChatGPT Ads, Meta, TikTok and LinkedIn have

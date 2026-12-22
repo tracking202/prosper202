@@ -262,8 +262,10 @@ final class ConsentIntakeIntegrationTest extends TestCase
         $queue = new DestinationQueue(self::conn(), $store, static fn (string $ip): bool => true);
         $destination = (int) $store->create(self::OWNER, Ga4Destination::TYPE, 'GA4', ['measurement_id' => 'G-ABC123'], ['api_secret' => 'ga4-api-secret-for-tests'], time())['destination_id'];
         [$yes, $withdrawn, $silent] = [self::FIRST_CLICK + 20, self::FIRST_CLICK + 21, self::FIRST_CLICK + 22];
+        // Google Consent Mode: ad_storage alone, ad_user_data too, and ad_user_data taken back.
+        [$storage, $ads, $takenBack] = [self::FIRST_CLICK + 23, self::FIRST_CLICK + 24, self::FIRST_CLICK + 25];
         $convs = [];
-        foreach ([$yes, $withdrawn, $silent] as $click) {
+        foreach ([$yes, $withdrawn, $silent, $storage, $ads, $takenBack] as $click) {
             self::click($click);
             $convs[$click] = (int) (new MysqlConversionRepository(self::conn()))->record(self::OWNER, [
                 'click_id' => $click, 'payout' => '19.90', 'transaction_id' => 'ORD-' . $click, 'source' => 'api',
@@ -278,20 +280,25 @@ final class ConsentIntakeIntegrationTest extends TestCase
             return $rows;
         };
         $now = time() + 1;
-        self::assertSame(3, $queue->sendDue(10, 5, $now)['withheld']);
+        self::assertSame(6, $queue->sendDue(10, 5, $now)['withheld']);
         self::assertSame([], $bodies);
 
         foreach ([$yes, $withdrawn] as $click) {
             self::assertSame('applied', self::apply(['proof' => self::proof($click, self::$page), 'choice' => 'granted', 'source' => 'page']));
         }
-        self::assertSame([$yes => 'pending', $withdrawn => 'pending', $silent => 'withheld'], $rows(), 'only the clicks that said yes');
+        foreach ([[$storage, 'consent_mode'], [$ads, 'consent_mode_ads'], [$takenBack, 'consent_mode_ads'], [$takenBack, 'consent_mode']] as [$click, $source]) {
+            self::assertSame('applied', self::apply(['proof' => self::proof($click, self::$page), 'choice' => 'granted', 'source' => $source]));
+        }
+        self::assertSame([$yes => 'pending', $withdrawn => 'pending', $silent => 'withheld',
+            $storage => 'withheld', $ads => 'pending', $takenBack => 'pending'], $rows(), 'only the clicks that said yes');
         self::assertSame('applied', self::apply(['proof' => self::proof($withdrawn, self::$page), 'choice' => 'withdrawn', 'source' => 'page']));
 
         $out = $queue->sendDue(10, 5, $now);
-        self::assertSame([1, 1], [$out['sent'], $out['withheld']]);
-        self::assertSame([$yes => 'sent', $withdrawn => 'withheld', $silent => 'withheld'], $rows());
-        self::assertCount(1, $bodies);
-        self::assertSame(['ad_user_data' => 'GRANTED'], $bodies[0]['consent']);
+        self::assertSame([2, 2], [$out['sent'], $out['withheld']]);
+        self::assertSame([$yes => 'sent', $withdrawn => 'withheld', $silent => 'withheld',
+            $storage => 'withheld', $ads => 'sent', $takenBack => 'withheld'], $rows());
+        self::assertSame([['ad_user_data' => 'GRANTED'], ['ad_user_data' => 'GRANTED']], array_column($bodies, 'consent'));
+        self::assertFalse(self::refused($takenBack), 'ad_user_data taken back is no withdrawal');
 
         // A yes after the withdrawal gives nothing back.
         self::assertSame('applied', self::apply(['proof' => self::proof($withdrawn, self::$page), 'choice' => 'granted', 'source' => 'page']));
@@ -299,7 +306,7 @@ final class ConsentIntakeIntegrationTest extends TestCase
         self::assertSame(0, (new DestinationQueue(self::conn()))->releaseHeldForYes(self::OTHER, $silent, $now), 'another account releases none of them');
         self::assertSame(1, (new DestinationQueue(self::conn()))->releaseHeldForYes(self::OWNER, $silent, $now));
         self::assertSame(1, $queue->sendDue(10, 5, $now)['withheld'], 'released is not sent: the yes is asked for again');
-        self::assertCount(1, $bodies);
+        self::assertCount(2, $bodies);
     }
 
     public function testANoticeTheAccountNeverShowedIsNotRecorded(): void

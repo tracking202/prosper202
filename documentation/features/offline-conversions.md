@@ -105,8 +105,10 @@ columns empty.
 
 A visitor who may be in Europe (one GeoIP cannot place included) is in a
 Google file only when their own yes is [recorded](consent.md#the-record) for
-that click with no refusal or withdrawal beside it, the rule the
-[destinations](destinations.md#privacy-and-personal-data) follow. Their line
+that click with no refusal or withdrawal beside it, the yes the
+[destinations](destinations.md#privacy-and-personal-data) ask for. Unlike
+them, a file does not read your privacy setting: under `eu` or `all` such a
+visitor is still in the file. Their line
 says `Granted` for `Ad User Data` and leaves `Ad Personalization` empty (or
 `Denied`, when you chose that), whatever else you chose. Without a recorded
 yes, or in a file for which you chose `Denied` for `Ad User Data`, the

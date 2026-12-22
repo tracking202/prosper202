@@ -13,6 +13,11 @@ use Prosper202\Database\Connection;
  * Europe rests on it (DestinationQueue, OfflineConversion\FileLines): not on
  * what the operator states, which stands for everyone else.
  *
+ * A yes read from Google Consent Mode's ad_storage alone (STORAGE_ONLY) does
+ * not cover ad_user_data, the signal Google is sent: it is no yes here, and
+ * one beside another yes says the page's tool did not grant that signal, so
+ * the click has none.
+ *
  * Only a yes recorded for the click itself counts. None recorded, a refusal
  * or a withdrawal beside it, a choice this code does not know, or another
  * account's record is no yes, and a read that fails throws (CLAUDE.md #11).
@@ -21,6 +26,9 @@ use Prosper202\Database\Connection;
  */
 final class RecordedYes
 {
+    /** The source of a Consent Mode yes that did not grant ad_user_data. */
+    public const STORAGE_ONLY = 'consent_mode';
+
     private function __construct()
     {
     }
@@ -30,9 +38,9 @@ final class RecordedYes
     {
         // Written out, so the account-scope scan reads each tie (AccountScopedJoinTest).
         return "(EXISTS (SELECT 1 FROM 202_consent_records AS cy WHERE cy.click_id = cl.click_id"
-            . " AND cy.user_id = cl.user_id AND cy.choice = 'granted')"
+            . " AND cy.user_id = cl.user_id AND cy.choice = 'granted' AND cy.source IN ('banner', 'page', 'tcf', 'consent_mode_ads'))"
             . " AND NOT EXISTS (SELECT 1 FROM 202_consent_records AS cn WHERE cn.click_id = cl.click_id"
-            . " AND cn.user_id = cl.user_id AND cn.choice <> 'granted'))";
+            . " AND cn.user_id = cl.user_id AND (cn.choice <> 'granted' OR cn.source = '" . self::STORAGE_ONLY . "')))";
     }
 
     /** Whether conversion $convId's click has one. On the primary: the choice may be a moment old. */
@@ -55,7 +63,7 @@ final class RecordedYes
      * when what the operator states holds the visitor back all the same.
      *
      * The yes is to measuring the ad (the banner's wording, TCF purposes 1
-     * and 7, Consent Mode's ad_storage), so it is ad_user_data granted and
+     * and 7, Consent Mode's ad_storage with ad_user_data), so it is ad_user_data granted and
      * nothing about ad_personalization, which is left unstated: a `granted`
      * the operator states is not the visitor's. A `denied` they state only
      * narrows, so it stands: for ad_user_data it holds the visitor back.

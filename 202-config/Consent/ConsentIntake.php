@@ -32,6 +32,10 @@ use Prosper202\Identity\RequestSignals;
  * - refused, withdrawn: the click is held back for good (ConsentRefusal) and
  *   the browser marks its requests left are taken back.
  *
+ * A Google Consent Mode yes says which of Google's signals it gave: source
+ * `consent_mode` is ad_storage alone, `consent_mode_ads` ad_user_data too.
+ * Only the second is a yes Google is told of (RecordedYes).
+ *
  * Each choice is recorded (202_consent_records) with, for the banner, the
  * wording it was made under: the account's record that consent was given.
  *
@@ -47,7 +51,7 @@ final class ConsentIntake
 {
     public const BODY_LIMIT = 2048;
     public const CHOICES = ['granted', 'refused', 'withdrawn'];
-    public const SOURCES = ['banner', 'page', 'tcf', 'consent_mode'];
+    public const SOURCES = ['banner', 'page', 'tcf', 'consent_mode', 'consent_mode_ads'];
     private const SIGNAL_FIELDS = [RequestSignals::LANDING_PAGE_PARAM, 'cust', 'cust_type', 'cust_sig'];
     public const FIELDS = ['proof', 'choice', 'source', 'notice', ...self::SIGNAL_FIELDS];
 
@@ -158,7 +162,7 @@ final class ConsentIntake
             $parsed['source'] === 'banner' ? $parsed['notice'] : null,
             $now
         );
-        if ($parsed['choice'] === 'granted') {
+        if ($parsed['choice'] === 'granted' && $parsed['source'] !== RecordedYes::STORAGE_ONLY) {
             // The choice is recorded and stands: a release that fails is logged, not answered as a choice not applied.
             try {
                 (new DestinationQueue($this->conn))->releaseHeldForYes($userId, $clickId, $now);

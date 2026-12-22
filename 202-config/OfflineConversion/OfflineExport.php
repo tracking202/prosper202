@@ -37,8 +37,8 @@ use Prosper202\Report\AccountZone;
  *    export: no file is made that could hold a refused visitor;
  *  - in a Google file, a visitor who may be in Europe only with their own
  *    yes recorded for the click (RecordedYes), whose consent columns say
- *    that yes and not what the account states (FileLines), the rule the
- *    Google destinations apply;
+ *    that yes and not what the account states (FileLines): the yes the
+ *    Google destinations ask for, but the privacy setting is not read here;
  *  - only when the conversion named its click (MatchMethod::namesTheClick():
  *    CLICK_ID, the postback, pixel, API call or upload named it; AD_CLICK_ID,
  *    a postback sent back the ad click id the click carries; COOKIE, a
