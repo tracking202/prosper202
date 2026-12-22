@@ -279,7 +279,7 @@ curl -X POST "$P202/api/v3/clicks/delete?dry_run=1" -H "Authorization: Bearer $K
     "would_delete": {"clicks": 2, "visits": 3, "conversions": 1, "revenue_events_voided": 1, "goal_outcomes": 3, "goal_outcomes_live": 2,
                      "goal_events": 2, "goal_progress": 1, "goal_subjects": 1, "purlink_goal_subjects": 0,
                      "postbacks_unsent_cancelled": 0, "postbacks_may_have_been_sent": 0, "rows": {"202_clicks": 3, "...": 0}},
-    "kept": {"conversions": "...", "revenue_events": "...", "customers": "...", "attribution": "..."},
+    "kept": {"conversions": "...", "revenue_events": "...", "customers": "...", "attribution": "...", "edge_receipts": "..."},
     "note": "..."
   }
 }

@@ -262,6 +262,24 @@ final class ClickRetentionIntegrationTest extends TestCase
         self::assertEveryTableHolds($kept, 'after a second run');
     }
 
+    /** A click deleted by name leaves its edge receipt (ClickDeletion), until the cutoff says the same. */
+    public function testTheAutomaticDeletionDropsTheReceiptsOfClicksDeletedByName(): void
+    {
+        $cutoff = ClickRetention::cutoff(self::DAYS, self::NOW);
+        self::click(50, $cutoff + 60);
+        self::q('UPDATE 202_edge_clicks SET click_time = ' . ($cutoff - 60) . ' WHERE click_id = 50');
+        foreach ([1, 2, 3, 4, 5] as $id) {
+            self::q("INSERT INTO 202_edge_clicks SET click_id = $id, kind = 0, fingerprint = REPEAT('f', 32), click_time = "
+                . ($cutoff - $id) . ', stored_at = 1');
+        }
+        self::q("INSERT INTO 202_edge_clicks SET click_id = 6, kind = 0, fingerprint = REPEAT('f', 32), click_time = $cutoff, stored_at = 1");
+        self::q('UPDATE 202_users_pref SET user_auto_database_optimization_days = ' . self::DAYS . ' WHERE user_id = 1');
+
+        self::assertSame(0, $this->retention(2)->runAutomatic(PHP_INT_MAX)['clicks']);
+        self::assertSame([6, 50], self::ids('202_edge_clicks'), 'those of a click still here, and from the cutoff on, stay');
+        self::assertSame($cutoff, (int) self::$db->query('SELECT clicks_deleted_before FROM 202_edge_state')->fetch_row()[0]);
+    }
+
     public function testABacklogDrainsAcrossRunsWithEveryTableConsistentInBetween(): void
     {
         $cutoff = ClickRetention::cutoff(self::DAYS, self::NOW);

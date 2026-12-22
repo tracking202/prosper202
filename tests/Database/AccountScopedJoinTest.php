@@ -233,6 +233,10 @@ final class AccountScopedJoinTest extends TestCase
                 . ' ) AS {$resultAlias}'
                 => self::REPORT_AGGREGATE_SCOPE . self::LEDGER_CLICKS,
         ],
+        '202-config/Edge/EdgeLedger.php' => [
+            'no user_id tie | 202_clicks | c.click_id = r.click_id'
+                => 'the retention run\'s, of every account: whether any row of the receipt\'s click is left; nothing of it is read',
+        ],
         '202-config/DataEngine/LedgerClicks.php' => [
             'subquery table built at runtime | self::TABLE | AS cost FROM {self::TABLE} AS de '
                 . '{self::inline($db, $ledger->join, $ledger->types, $ledger->binds)} WHERE de.user_id = {$userId} AND'

@@ -106,8 +106,9 @@ the clicks it did not reach as `retry`.
   and the refusal is written to the PHP error log.
 - `tracker_unknown`: no tracking link has that `t202id`.
 - `not_the_accounts`: the campaign, landing page, rule or destination named is
-  not one of the tracking link's account. A rule or destination removed since
-  the visit is no reason: the click is stored with its id.
+  not one of the tracking link's account, or a re-click's click was deleted by
+  name since. A rule or destination removed since the visit is no reason: the
+  click is stored with its id.
 - `deleted`: the install has deleted its clicks from that time (the Click
   data setting, or a deletion by date), and would only delete it again.
 - `click_unknown`: a re-click whose click was refused in the same batch, or
@@ -215,6 +216,8 @@ included, are held as one, so the edge counts them as one.
   by chance.
 - Hours that start before `clicks_deleted_before` are not compared: the
   install deleted clicks of them itself.
+- A click deleted by name (`POST /clicks/delete`) is still counted, and is
+  `already_stored` when it is sent again: it does not come back.
 - An hour that holds more than the edge's own count after it was sent again
   has clicks the edge kept no record of. There is nothing to send.
 

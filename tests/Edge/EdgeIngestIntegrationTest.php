@@ -1194,6 +1194,49 @@ final class EdgeIngestIntegrationTest extends TestCase
         self::q('UPDATE 202_edge_state SET clicks_deleted_before = 0');
     }
 
+    /** A click deleted by name is still counted as held, so a replay has no reason to send it, and does not bring it back. */
+    public function testAClickDeletedByNameDoesNotComeBack(): void
+    {
+        $day = intdiv(time(), 86400) * 86400 - 40 * 86400;
+        $click = self::click([
+            'entry' => 'redirector', 'tracker' => self::REDIRECTOR, 'campaign_id' => 0, 'at' => $day + 60,
+            'url' => 'https://edge.example/tracking202/redirect/rtr.php?t202id=' . self::REDIRECTOR,
+        ]);
+        $again = ['reclick' => true, 'at' => $day + 120] + $click;
+        self::assertSame(['stored', 'stored'], self::statuses([$click, $again]), self::serverLog());
+        $held = self::heldHours($day, $day + 3600);
+        // Its first batch died before it was finished.
+        self::q("UPDATE 202_edge_clicks SET finished = 0 WHERE click_id = {$click['id']}");
+        $conn = new Connection(self::requireScratch());
+        $deletion = new ClickDeletion($conn, new MysqlConversionRepository($conn), new ClickRetention($conn));
+        self::assertSame(0, $deletion->preview(self::OWNER, [$click['id']])['rows']['202_edge_clicks']);
+        $done = $deletion->delete(self::OWNER, [$click['id']]);
+        self::assertSame([1, 2, 0], [$done['clicks_deleted'], $done['rows']['202_clicks'], $done['rows']['202_edge_clicks']]);
+
+        self::assertSame($held, self::heldHours($day, $day + 3600));
+        self::assertSame(['already_stored', 'already_stored'], self::statuses([$click, $again]));
+        [, $body] = self::send([['at' => $day + 180] + $again]);
+        self::assertSame('not_the_accounts', $body['data']['clicks'][0]['reason'] ?? null);
+        self::assertStringContainsString('deleted', $body['data']['clicks'][0]['message']);
+        self::assertSame(0, self::tablesHolding($click['id']));
+
+        // The automatic deletion ends the receipts, and its cutoff keeps the click out from then on.
+        $receipts = "SELECT COUNT(*) FROM 202_edge_clicks WHERE click_id = {$click['id']}";
+        $ledger = new EdgeLedger($conn);
+        try {
+            self::assertSame(1, $ledger->dropReceipts($day + 100, 50));
+            self::assertSame('1', self::one($receipts), 'the re-click was made after it');
+            self::assertSame($day + 100, self::handshake()['clicks_deleted_before']);
+            self::assertSame([1, 0], [$ledger->dropReceipts($day + 3600, 50), $ledger->dropReceipts($day + 3600, 50)]);
+            self::assertSame('0', self::one($receipts));
+            [, $body] = self::send([$click, $again]);
+            self::assertSame(['deleted', 'deleted'], array_column($body['data']['clicks'], 'reason'));
+            self::assertSame(0, self::tablesHolding($click['id']));
+        } finally {
+            self::q('UPDATE 202_edge_state SET clicks_deleted_before = 0');
+        }
+    }
+
     /** @return iterable<string, array{array<string, mixed>}> */
     public static function visitsDeletedInBetween(): iterable
     {
