@@ -9,6 +9,7 @@ use Prosper202\Click\FirstVisit;
 use Prosper202\Click\LatestVisit;
 use Prosper202\Click\OpenAiBrowserRef;
 use Prosper202\Conversion\Ledger\Amount;
+use Prosper202\Conversion\Ledger\ConversionSource;
 use Prosper202\Conversion\Ledger\MatchMethod;
 use Prosper202\Conversion\Ledger\MysqlConversionLedger;
 use Prosper202\Conversion\Ledger\RowCurrency;
@@ -25,6 +26,9 @@ use Prosper202\Http\EuropeanVisitor;
 use Prosper202\Http\PrivacySetting;
 use Prosper202\Http\StoredVisitorIp;
 use Prosper202\Notifications\NotificationOutbox;
+use Prosper202\Learning\LearnedSettings;
+use Prosper202\Learning\LearnedSettingsFactory;
+use Prosper202\Learning\Subject;
 use Prosper202\Report\AccountZone;
 
 /**
@@ -49,11 +53,22 @@ use Prosper202\Report\AccountZone;
  * A send that says to wait (SendResult::$waitUntil: a click too recent for
  * the platform, a destination not yet authorised) is not a try: the row
  * stays pending with its attempts unchanged until then.
+ *
+ * Refunds (owner, 2026-12-05): a sale refunded in full before it is sent is
+ * not sent anywhere. A refund of a sale already queued or sent is a
+ * correction row of its own (queueCorrections(), keyed by the refund's
+ * conversion) where the platform takes one (CorrectingDestination), sent
+ * once the sale has been; where it takes none, a sale goes at its expected
+ * kept value (RefundRate).
  */
 final class DestinationQueue
 {
     public const KIND_CONVERSION = 'conversion';
+    /** A refund recorded against a sale already queued or sent, for a destination whose platform takes one (CorrectingDestination). */
+    public const KIND_CORRECTION = 'correction';
     public const KIND_TEST = 'test';
+    /** The kinds the worker sends. */
+    public const SENT_KINDS = [self::KIND_CONVERSION, self::KIND_CORRECTION];
     public const STATUSES = ['pending', 'sent', 'failed', 'withheld', 'cancelled'];
     /** The statuses a row can be sent again from. */
     public const RESENDABLE = ['failed', 'withheld'];
@@ -68,6 +83,11 @@ final class DestinationQueue
     public const NO_CURRENCY = 'withheld: nothing recorded which currency this conversion\'s amount is in';
     /** What a conversion of a visitor who refused consent says, on every try, a send again included. */
     public const REFUSED = \Prosper202\Conversion\AdPlatformConsent::REFUSED;
+    private const PRIVACY_ALL = 'withheld: your privacy setting holds back every visitor';
+    private const UNVERIFIED_CORRECTION_TARGET = 'withheld: the original sale\'s destination target could not be confirmed';
+    private const GOOGLE_CORRECTION_CURRENCY = 'withheld: the restatement currency does not match the original Google Ads upload';
+    /** How long a correction waits for its sale to go before it looks again. */
+    public const CORRECTION_WAIT = 3600;
     /** The minutely cron's budget. */
     public const RUN_SECONDS = 15;
     /** How far back, and how many of the newest sales, a test fire's forecast checks (forecast()). */
@@ -87,6 +107,7 @@ final class DestinationQueue
     private \Closure $mayBeEuropean;
     /** @var array<int, string> */
     private array $zones = [];
+    private ?LearnedSettings $learned = null;
 
     /** @param (callable(string): bool)|null $mayBeEuropean EuropeanVisitor::mayBe() by default */
     public function __construct(private readonly Connection $conn, ?DestinationStore $store = null, ?callable $mayBeEuropean = null)
@@ -128,6 +149,165 @@ final class DestinationQueue
     }
 
     /**
+     * Queue a correction of each of the account's enabled destinations that
+     * takes one and has a conversion of the sale's click queued or sent, for
+     * refund $refundConvId of sale $saleConvId, in the caller's transaction.
+     * The worker sends it once the sale has gone, and cancels it when the
+     * sale never went. record() runs this as it runs queueConversion().
+     */
+    public function queueCorrections(int $userId, int $refundConvId, int $saleConvId, int $now): int
+    {
+        try {
+            $stmt = $this->conn->prepareWrite('SELECT d.destination_id, d.type FROM `' . TableRegistry::DESTINATIONS . "` d
+                WHERE d.user_id = ? AND d.enabled = 1 AND d.deleted_at IS NULL
+                  AND EXISTS (SELECT 1 FROM 202_destination_deliveries q
+                      JOIN 202_conversion_logs cl ON cl.conv_id = q.conv_id AND cl.user_id = q.user_id
+                      JOIN 202_conversion_logs sale ON sale.click_id = cl.click_id AND sale.user_id = cl.user_id
+                      WHERE q.destination_id = d.destination_id AND q.user_id = d.user_id AND q.kind = 'conversion'
+                        AND sale.conv_id = ? AND (d.type <> 'ga4' OR q.conv_id = sale.conv_id))");
+        } catch (\Throwable $e) {
+            if (Connection::isMysqlError($e, 1146, "doesn't exist")) {
+                return 0;
+            }
+            throw $e;
+        }
+        $this->conn->bind($stmt, 'ii', [$userId, $saleConvId]);
+        $queued = 0;
+        foreach ($this->conn->fetchAll($stmt) as $row) {
+            if (!$this->corrects((string) $row['type'])) {
+                continue;
+            }
+            $queued += $this->insert($userId, (int) $row['destination_id'], $refundConvId, self::KIND_CORRECTION, 'pending', $now);
+        }
+
+        return $queued;
+    }
+
+    /**
+     * After a sale went to a destination whose platform adds refunds up
+     * (CorrectingDestination::REFUND, where the sale goes at its full
+     * value): a correction for each refund already recorded against it,
+     * and again for one cancelled while the sale had not gone (a send
+     * again, a backfill).
+     */
+    private function queueCorrectionsForSale(int $userId, int $destinationId, int $convId, int $now): void
+    {
+        $stmt = $this->conn->prepareWrite('SELECT conv_id FROM 202_conversion_logs
+            WHERE reverses_conv_id = ? AND user_id = ? AND deleted = 0 AND payable = 1 ORDER BY conv_id');
+        $this->conn->bind($stmt, 'ii', [$convId, $userId]);
+        foreach ($this->conn->fetchAll($stmt) as $refund) {
+            // A correction cancelled while the sale had not gone is queued again; any other is left as it is.
+            $this->queueCorrectionRow($userId, $destinationId, (int) $refund['conv_id'], false, $now);
+        }
+    }
+
+    /**
+     * After rows of a click stop or start counting (a delete, a revival, a
+     * replacement: MysqlConversionLedger::enqueue()), a restatement for each
+     * destination that restates an order (CorrectingDestination::RESTATE)
+     * and holds the row's order (a conversion sent under its event id): the
+     * worker sends the order's value then, or retracts it when nothing of it
+     * counts. An order not yet sent needs none; its send reads the value as
+     * it is then. A destination that adds refunds up
+     * (CorrectingDestination::REFUND) is queued a refund that counts again
+     * when its correction was cancelled while it did not; one that went is
+     * left as it went.
+     *
+     * @param list<int> $convIds
+     */
+    public function queueRestatements(array $convIds, int $now): int
+    {
+        $queued = 0;
+        foreach (array_unique($convIds) as $convId) {
+            // The order the row belongs to: a reversal's is its sale's.
+            $stmt = $this->conn->prepareWrite('SELECT r.click_id, r.user_id, r.reverses_conv_id, r.deleted, r.payable, r.click_payout, s.conv_id AS sale_id, s.transaction_id, s.source, s.superseded_by FROM 202_conversion_logs r
+                JOIN 202_conversion_logs s ON s.conv_id = COALESCE(r.reverses_conv_id, r.conv_id) AND s.user_id = r.user_id
+                WHERE r.conv_id = ?');
+            $this->conn->bind($stmt, 'i', [(int) $convId]);
+            $row = $this->conn->fetchOne($stmt);
+            if ($row === null) {
+                continue;
+            }
+            $userId = (int) $row['user_id'];
+            $clickId = (int) $row['click_id'];
+            // Counted as prepareCorrection() counts a refund.
+            $refundCounts = $row['reverses_conv_id'] !== null && (int) $row['deleted'] === 0 && (int) $row['payable'] === 1
+                && -Amount::toUnits((string) $row['click_payout']) > 0;
+            try {
+                $stmt = $this->conn->prepareWrite('SELECT d.destination_id, d.type FROM `' . TableRegistry::DESTINATIONS . "` d
+                    WHERE d.user_id = ? AND d.enabled = 1 AND d.deleted_at IS NULL
+                      AND EXISTS (SELECT 1 FROM 202_destination_deliveries q
+                          JOIN 202_conversion_logs cl ON cl.conv_id = q.conv_id AND cl.user_id = q.user_id
+                          WHERE q.destination_id = d.destination_id AND q.user_id = d.user_id AND q.kind = 'conversion'
+                            AND q.status = 'sent' AND cl.click_id = ?)");
+            } catch (\Throwable $e) {
+                if (Connection::isMysqlError($e, 1146, "doesn't exist")) {
+                    return 0;
+                }
+                throw $e;
+            }
+            $this->conn->bind($stmt, 'ii', [$userId, $clickId]);
+            foreach ($this->conn->fetchAll($stmt) as $destination) {
+                $style = $this->correctionStyle((string) $destination['type']);
+                if ($style !== CorrectingDestination::RESTATE && !($style === CorrectingDestination::REFUND && $refundCounts)) {
+                    continue;
+                }
+                // Only an order the platform holds: a new sale beside it goes at its own value when it is sent.
+                $destinationId = (int) $destination['destination_id'];
+                $sent = $style === CorrectingDestination::REFUND
+                    ? $this->sentGa4Purchase($destinationId, $userId, (int) $row['sale_id'])
+                    : $this->sentGoogleOrder($destinationId, $userId, $clickId, $row);
+                if ($sent === null) {
+                    continue;
+                }
+                $queued += $this->queueCorrectionRow($userId, (int) $destination['destination_id'], (int) $convId, $style === CorrectingDestination::RESTATE, $now);
+            }
+        }
+
+        return $queued;
+    }
+
+    /**
+     * Queue a correction row, or queue its row again: one that was
+     * cancelled, or with $anyDone one that has finished in any way (a
+     * restatement sends the order's value as it is when it goes, so a
+     * second send is the newer one). A row queued again is dated now
+     * (orderRestatedOtherwise() reads it). A row still pending is left
+     * alone. Returns 1 for a row queued, 0 for none.
+     */
+    private function queueCorrectionRow(int $userId, int $destinationId, int $convId, bool $anyDone, int $now): int
+    {
+        $again = $anyDone ? "status <> 'pending'" : "status = 'cancelled'";
+        $insert = $this->conn->prepareWrite('INSERT INTO `' . TableRegistry::DESTINATION_DELIVERIES
+            . "` (user_id, destination_id, conv_id, kind, status, attempts, next_attempt_at, created_at) VALUES (?, ?, ?, ?, 'pending', 0, ?, ?)
+             ON DUPLICATE KEY UPDATE created_at = IF($again, ?, created_at), attempts = IF($again, 0, attempts), next_attempt_at = IF($again, ?, next_attempt_at),
+                last_status_code = IF($again, NULL, last_status_code), last_error = IF($again, NULL, last_error),
+                status = IF($again, 'pending', status)");
+        $this->conn->bind($insert, 'iiisiiii', [$userId, $destinationId, $convId, self::KIND_CORRECTION, $now, $now, $now, $now]);
+
+        // 1 for a row inserted, 2 for one queued again, 0 for one left as it was.
+        return $this->conn->executeUpdate($insert) > 0 ? 1 : 0;
+    }
+
+    /** Whether a destination type's platform takes a correction; an unknown type takes none. */
+    private function corrects(string $type): bool
+    {
+        return $this->correctionStyle($type) !== null;
+    }
+
+    /** How a destination type's platform takes a correction (CorrectingDestination), or null: none, or an unknown type. */
+    private function correctionStyle(string $type): ?string
+    {
+        try {
+            $adapter = $this->store->type($type);
+        } catch (DestinationInputException) {
+            return null;
+        }
+
+        return $adapter instanceof CorrectingDestination ? $adapter->correctionStyle() : null;
+    }
+
+    /**
      * Queue again the account's conversions held back for having no
      * currency recorded, once the owner has recorded one for them (Personal
      * settings): each is sent at the worker's next run under every rule a
@@ -163,11 +343,11 @@ final class DestinationQueue
             // Paged by id, so rows passed over this run do not fill the next page (CLAUDE.md #37).
             try {
                 // A switched-off destination's rows are not read at all: they wait, however many there are.
-                $stmt = $this->conn->prepareWrite("SELECT q.delivery_id, q.user_id, q.destination_id, q.conv_id, q.attempts
+                $stmt = $this->conn->prepareWrite("SELECT q.delivery_id, q.user_id, q.destination_id, q.conv_id, q.kind, q.attempts
                     FROM 202_destination_deliveries q
                     JOIN 202_destinations d ON d.destination_id = q.destination_id AND d.user_id = q.user_id AND d.enabled = 1 AND d.deleted_at IS NULL
                     JOIN 202_users u ON u.user_id = q.user_id AND u.user_active = 1 AND u.user_deleted = 0
-                    WHERE q.status = 'pending' AND q.kind = 'conversion' AND q.next_attempt_at <= ? AND q.delivery_id > ? ORDER BY q.delivery_id LIMIT ?");
+                    WHERE q.status = 'pending' AND q.kind IN ('conversion', 'correction') AND q.next_attempt_at <= ? AND q.delivery_id > ? ORDER BY q.delivery_id LIMIT ?");
             } catch (\Throwable $e) {
                 // Code deployed before the upgrade made the table: nothing is queued yet.
                 if ($after === 0 && Connection::isMysqlError($e, 1146, "doesn't exist")) {
@@ -189,8 +369,9 @@ final class DestinationQueue
                 $destinations[$key] ??= $this->destination((int) $row['user_id'], (int) $row['destination_id']);
                 $destination = $destinations[$key];
                 if ($destination === null) {
-                    $this->finish($after, 'cancelled', null, 'the destination was deleted before this was sent', null, $now);
-                    $out['cancelled']++;
+                    if ($this->finish($after, 'cancelled', null, 'the destination was deleted before this was sent', null, $now, (int) $row['attempts'])) {
+                        $out['cancelled']++;
+                    }
                     continue;
                 }
                 if (is_array($destination) && (!$destination['enabled'] || isset($unanswered[$destination['host']]) || isset($waiting[$key]))) {
@@ -205,12 +386,44 @@ final class DestinationQueue
                     continue;
                 }
                 $tried++;
+                $uploaded = null;
                 $threw = is_string($destination);
+                $ga4Refund = $row['kind'] === self::KIND_CORRECTION && is_array($destination)
+                    && $destination['adapter'] instanceof Ga4Destination;
+                $journal = $ga4Refund ? new Ga4RefundJournal($this->conn) : null;
+                $reserve = $journal === null ? null : function (
+                    int $units,
+                    string $currency,
+                    string $target,
+                    string $eventId,
+                    string $key,
+                    array $counted
+                ) use ($journal, $row, $after, $attempts): void {
+                    $userId = (int) $row['user_id'];
+                    $journal->reserve($userId, $target, $eventId, $key, $units, $currency, $counted);
+                    $this->reserveGa4Refund($userId, $after, $attempts, $journal->summary($units, $currency));
+                };
                 try {
                     // A destination that cannot be read says why on each of its rows, which end failed after their tries.
-                    [$status, $result] = is_string($destination)
-                        ? ['pending', new SendResult(false, true, null, 'not sent: ' . $destination)]
-                        : $this->deliver($destination, (int) $row['conv_id'], $now);
+                    [$status, $result] = match (true) {
+                        is_string($destination) => ['pending', new SendResult(false, true, null, 'not sent: ' . $destination)],
+                        $row['kind'] === self::KIND_CORRECTION => $this->deliverCorrection(
+                            $destination, $after, (int) $row['conv_id'], $now, $reserve, $uploaded
+                        ),
+                        default => $this->deliver($destination, (int) $row['conv_id'], $now, $uploaded),
+                    };
+                    if ($journal !== null && $result->handedOff) {
+                        $proof = $result->summary['ga4_refund'];
+                        $summary = ['ga4_refund' => $journal->summary($proof['units'], $proof['currency'])] + $result->summary;
+                        if ($result->reason !== Ga4Destination::REFUND_HANDOFF) {
+                            $journal->finish($result->delivered);
+                        }
+                        $result = new SendResult($result->delivered, false, $result->status, $result->reason, $summary, handedOff: true);
+                    }
+                } catch (Ga4RefundRecorded $previous) {
+                    $status = $previous->sent ? 'sent' : 'failed';
+                    $result = new SendResult($previous->sent, false, null, $previous->sent ? '' : Ga4Destination::REFUND_HANDOFF,
+                        ['ga4_refund' => $previous->proof]);
                 } catch (\JsonException | DestinationInputException $e) {
                     // This row's data, not the run's: it fails alone (CLAUDE.md #24).
                     [$status, $result] = ['failed', new SendResult(false, false, null, 'not sent: ' . $e->getMessage())];
@@ -227,7 +440,9 @@ final class DestinationQueue
                     $unanswered[$destination['host']] = true;
                 }
                 if (!$threw && $status === 'pending' && $result->waitUntil !== null) {
-                    $this->wait($after, $attempts - 1, $result, $result->waitUntil);
+                    if (!$this->wait((int) $row['user_id'], $after, $attempts - 1, $result, $result->waitUntil)) {
+                        continue;
+                    }
                     if ($result->destinationWaits) {
                         $waiting[$key] = true;
                         $this->waitDestination((int) $row['user_id'], (int) $row['destination_id'], $result->waitUntil);
@@ -238,8 +453,21 @@ final class DestinationQueue
                 if ($status === 'pending' && $attempts >= NotificationOutbox::MAX_ATTEMPTS) {
                     $status = 'failed';
                 }
-                $this->finish($after, $status, $result?->status, $result?->reason ?? '', $result?->summary, $now);
+                if ($status === 'sent' && $uploaded instanceof Correction && $result !== null) {
+                    [$finished, $status] = $this->finishGoogleCorrection(
+                        $after, (int) $row['user_id'], (int) $row['destination_id'], $uploaded, $result, $now
+                    );
+                } elseif ($status === 'sent' && $uploaded instanceof ConversionFacts && $result !== null) {
+                    $finished = $this->finishGoogleUpload($after, (int) $row['user_id'], (int) $row['destination_id'], $uploaded, $result, $now);
+                } else {
+                    $finished = $this->finish($after, $status, $result?->status, $result?->reason ?? '', $result?->summary, $now,
+                        $ga4Refund ? $attempts : null, $result?->handedOff ?? false);
+                }
+                if ($ga4Refund && !$finished) {
+                    continue;
+                }
                 $out[$status === 'pending' ? 'retrying' : $status]++;
+
             }
         }
         foreach ($destinations as $destination) {
@@ -338,6 +566,9 @@ final class DestinationQueue
         foreach ($this->conn->fetchAll($stmt) as $row) {
             try {
                 $facts = $this->prepare($destination, (int) $row['conv_id']);
+                if ($facts instanceof Correction) {
+                    throw new \LogicException('a conversions API destination is sent no restatement');
+                }
                 [$status, $result] = $facts instanceof ConversionFacts
                     ? [null, $adapter->check($destination['settings'], $facts, $facts->convTime + 60)]
                     : $facts;
@@ -367,8 +598,8 @@ final class DestinationQueue
     }
 
     /**
-     * Put rows that ended failed or withheld back in the queue with all their
-     * tries: one ($deliveryId), or the destination's of $status made in the
+     * Put conversions and corrections that ended failed or withheld back in
+     * the queue with all their tries: one ($deliveryId), or the destination's of $status made in the
      * last RESEND_DAYS, at most RESEND_BATCH a call. The send's checks run
      * again, so a row still held back is withheld again. Null when the
      * account has no such destination.
@@ -384,14 +615,16 @@ final class DestinationQueue
             return null;
         }
         $set = "` SET status = 'pending', attempts = 0, next_attempt_at = ?, last_status_code = NULL, last_error = NULL, sent_at = NULL
-             WHERE user_id = ? AND destination_id = ? AND kind = 'conversion'";
+             WHERE user_id = ? AND destination_id = ?";
         if ($deliveryId !== null) {
-            $stmt = $this->conn->prepareWrite('UPDATE `' . TableRegistry::DESTINATION_DELIVERIES . $set . " AND status IN ('failed', 'withheld') AND delivery_id = ?");
-            $this->conn->bind($stmt, 'iiii', [$now, $userId, $destinationId, $deliveryId]);
+            $stmt = $this->conn->prepareWrite('UPDATE `' . TableRegistry::DESTINATION_DELIVERIES . $set . " AND kind IN ('conversion', 'correction') AND status IN ('failed', 'withheld') AND delivery_id = ?
+                AND (kind <> 'correction' OR last_error IS NULL OR last_error NOT LIKE ?)");
+            $this->conn->bind($stmt, 'iiiis', [$now, $userId, $destinationId, $deliveryId, Ga4Destination::REFUND_UNCONFIRMED . '%']);
 
             return ['queued' => $this->conn->executeUpdate($stmt), 'more' => false];
         }
-        $stmt = $this->conn->prepareWrite('UPDATE `' . TableRegistry::DESTINATION_DELIVERIES . $set . ' AND status = ? AND created_at >= ? ORDER BY delivery_id LIMIT ' . self::RESEND_BATCH);
+        // As health() counts them: conversions; a correction is sent again one row at a time.
+        $stmt = $this->conn->prepareWrite('UPDATE `' . TableRegistry::DESTINATION_DELIVERIES . $set . " AND kind = 'conversion' AND status = ? AND created_at >= ? ORDER BY delivery_id LIMIT " . self::RESEND_BATCH);
         $this->conn->bind($stmt, 'iiisi', [$now, $userId, $destinationId, $status, $now - self::RESEND_DAYS * 86400]);
         $queued = $this->conn->executeUpdate($stmt);
 
@@ -502,13 +735,13 @@ final class DestinationQueue
     /**
      * A page of a destination's log, newest first, each conversion with its
      * click; $limit + 1 rows when there are more. With a status, conversions
-     * only (a test is listed in the unfiltered log).
+     * and corrections only (a test is listed in the unfiltered log).
      *
      * @return list<array<string, mixed>>
      */
     public function log(int $userId, int $destinationId, ?string $status, int $limit, int $offset): array
     {
-        $select = 'SELECT q.delivery_id, q.conv_id, q.kind, q.status, q.attempts, q.last_status_code, q.last_error, q.created_at, cl.click_id
+        $select = 'SELECT q.user_id, q.delivery_id, q.conv_id, q.kind, q.status, q.attempts, q.last_status_code, q.last_error, q.created_at, cl.click_id
             FROM `' . TableRegistry::DESTINATION_DELIVERIES . '` q LEFT JOIN 202_conversion_logs cl ON cl.conv_id = q.conv_id AND cl.user_id = q.user_id
             WHERE q.user_id = ? AND q.destination_id = ?';
         if ($status === null) {
@@ -516,7 +749,7 @@ final class DestinationQueue
             $this->conn->bind($stmt, 'iiii', [$userId, $destinationId, $limit + 1, $offset]);
         } else {
             // In the order of user_destination_status, so a long log is not sorted to show a page.
-            $stmt = $this->conn->prepareRead($select . " AND q.kind = 'conversion' AND q.status = ? ORDER BY q.created_at DESC, q.delivery_id DESC LIMIT ? OFFSET ?");
+            $stmt = $this->conn->prepareRead($select . " AND q.kind IN ('conversion', 'correction') AND q.status = ? ORDER BY q.created_at DESC, q.delivery_id DESC LIMIT ? OFFSET ?");
             $this->conn->bind($stmt, 'iisii', [$userId, $destinationId, $status, $limit + 1, $offset]);
         }
 
@@ -530,30 +763,153 @@ final class DestinationQueue
      * @param array<string, mixed> $destination
      * @return array{0: string, 1: SendResult|null}
      */
-    private function deliver(array $destination, int $convId, int $now): array
+    private function deliver(array $destination, int $convId, int $now, ConversionFacts|Correction|null &$uploaded = null): array
     {
         $facts = $this->prepare($destination, $convId);
+        if ($facts instanceof Correction) {
+            if ($destination['adapter'] instanceof GoogleAdsDestination) {
+                $uploaded = $facts;
+            }
+            return $this->dispatchCorrection($destination, $facts, $now);
+        }
         if (!$facts instanceof ConversionFacts) {
             return $facts;
+        }
+
+        if ($destination['adapter'] instanceof GoogleAdsDestination) {
+            $uploaded = $facts;
         }
         return $this->dispatch($destination, $facts, $now);
     }
 
-    /** @param array<string, mixed> $destination */
-    private function dispatch(array $destination, ConversionFacts $facts, int $now): array
+    /**
+     * Transport has returned. Serialize publication of the receipt with ledger
+     * changes so a deletion either sees the upload or is caught by this check.
+     */
+    private function finishGoogleUpload(
+        int $deliveryId,
+        int $userId,
+        int $destinationId,
+        ConversionFacts $facts,
+        SendResult $result,
+        int $now
+    ): bool {
+        return (new MysqlConversionLedger($this->conn))->clickTransaction(
+            $facts->clickId,
+            $userId,
+            function (?array $click) use ($deliveryId, $userId, $destinationId, $facts, $result, $now): bool {
+                $saved = $this->finish($deliveryId, 'sent', $result->status, $result->reason, $result->summary, $now);
+                if ($saved && $click !== null && $facts->convId !== null && empty($result->summary['already_in_google_ads'])
+                    && !$this->saleMatches($userId, $facts->clickId, $facts->convId, $facts->value, $facts->currency)) {
+                    $this->queueCorrectionRow($userId, $destinationId, $facts->convId, true, $now);
+                }
+
+                return $saved;
+            }
+        );
+    }
+
+    /**
+     * The queue coalesces changes while a correction is in flight. Publish its receipt
+     * and compare the order under the same click lock used by the ledger writers.
+     *
+     * @return array{0: bool, 1: string} whether the receipt was saved and how to count this send
+     */
+    private function finishGoogleCorrection(
+        int $deliveryId,
+        int $userId,
+        int $destinationId,
+        Correction $sent,
+        SendResult $result,
+        int $now
+    ): array {
+        return (new MysqlConversionLedger($this->conn))->clickTransaction(
+            $sent->clickId,
+            $userId,
+            function (?array $click) use ($deliveryId, $userId, $destinationId, $sent, $result, $now): array {
+                $summary = $result->summary;
+                $status = 'sent';
+                $reason = $result->reason;
+                $changed = false;
+                if ($click !== null) {
+                    [, , $refusal, $revision] = $this->orderValue($destinationId, $userId, $sent->clickId, [
+                        'conv_id' => $sent->sentConvId,
+                        'event_id' => $sent->eventId,
+                        'correction_target' => $summary['correction_target'] ?? null,
+                    ]);
+                    $changed = $refusal !== null || $revision !== $sent->googleRevision;
+                }
+                if ($changed && $sent->value === null) {
+                    // A retraction is terminal. A second adjustment cannot restore the order.
+                    $status = 'withheld';
+                    $reason = 'Google Ads retracted this order while its ledger changed. Review and reconcile the order in Google Ads.';
+                }
+                $saved = $this->finish($deliveryId, $status, $result->status, $reason, $summary, $now);
+                if ($saved && $changed && $status === 'sent') {
+                    $this->queueCorrectionRow($userId, $destinationId, $sent->convId, true, $now);
+                }
+
+                return [$saved, $status];
+            }
+        );
+    }
+
+    /**
+     * One correction's send: refund $refundConvId of a sale the destination
+     * holds. Returns the row's next status and the send's answer.
+     *
+     * @param array<string, mixed> $destination
+     * @return array{0: string, 1: SendResult}
+     */
+    private function deliverCorrection(
+        array $destination,
+        int $deliveryId,
+        int $refundConvId,
+        int $now,
+        ?\Closure $reserveHandoff,
+        ?Correction &$uploaded = null
+    ): array {
+        $correction = $this->prepareCorrection($destination, $deliveryId, $refundConvId, $now, $reserveHandoff);
+        if (!$correction instanceof Correction) {
+            return $correction;
+        }
+
+        if ($destination['adapter'] instanceof GoogleAdsDestination) {
+            $uploaded = $correction;
+        }
+
+        return $this->dispatchCorrection($destination, $correction, $now);
+    }
+
+    /**
+     * @param array<string, mixed> $destination
+     * @return array{0: string, 1: SendResult}
+     */
+    private function dispatchCorrection(array $destination, Correction $correction, int $now): array
     {
         try {
-            $result = $destination['adapter']->send($destination['settings'], $destination['credentials'], $facts, false, $now);
-        } catch (DestinationConsentWithdrawn) {
-            return ['withheld', new SendResult(false, false, null, self::REFUSED . ' on a visit or event of its click')];
+            $result = $destination['adapter']->sendCorrection($destination['settings'], $destination['credentials'], $correction, $now);
+        } catch (DestinationConsentWithdrawn $withdrawn) {
+            $reason = $withdrawn->getMessage() ?: self::REFUSED . ' on a visit or event of its click';
+            return ['withheld', new SendResult(false, false, null, $reason)];
         } catch (DestinationSaleChanged) {
-            return ['pending', new SendResult(
-                false,
-                false,
-                null,
-                'waiting to rebuild the event because the sale changed before it was sent',
-                waitUntil: $now + 1,
-            )];
+            return ['pending', new SendResult(false, false, null, 'waiting to rebuild the correction because the conversion or destination settings changed before it was sent', waitUntil: $now + 1)];
+        }
+        if ($destination['adapter'] instanceof GoogleAdsDestination && $result->delivered && !$result->withheld) {
+            $result = new SendResult(
+                $result->delivered,
+                $result->retry,
+                $result->status,
+                $result->reason,
+                $result->summary + ['correction_target' => self::correctionTarget(
+                    GoogleAdsDestination::TYPE, $destination['settings'], $correction->campaignId
+                ), 'google_revision' => str_starts_with($result->reason, GoogleAdsDestination::ADJUSTMENT_SUPERSEDED) ? null : $correction->googleRevision],
+                $result->messages,
+                $result->waitUntil,
+                $result->destinationWaits,
+                $result->withheld,
+                $result->handedOff,
+            );
         }
 
         return [match (true) {
@@ -565,16 +921,613 @@ final class DestinationQueue
     }
 
     /**
-     * What one conversion would be sent as, or the row's next status and why
-     * it is not sent: every check a send makes before it reaches the
-     * platform, reading only.
+     * What a refund's correction would be sent as, or the row's next status
+     * and why it is not sent. The sale must have gone to the destination
+     * under its event id; while it waits to go, so does the correction.
      *
      * @param array<string, mixed> $destination
-     * @return ConversionFacts|array{0: string, 1: SendResult}
+     * @return Correction|array{0: string, 1: SendResult}
      */
-    private function prepare(array $destination, int $convId): ConversionFacts|array
+    private function prepareCorrection(array $destination, int $deliveryId, int $refundConvId, int $now, ?\Closure $reserveHandoff): Correction|array
     {
-        $userId = $destination['user_id'];
+        $adapter = $destination['adapter'];
+        if (!$adapter instanceof CorrectingDestination) {
+            return ['cancelled', new SendResult(false, false, null, 'this destination\'s platform takes no correction')];
+        }
+        $userId = (int) $destination['user_id'];
+        $destinationId = (int) $destination['destination_id'];
+        // The row is a refund (a reversal), or for a restatement any row of the order whose counting changed.
+        $stmt = $this->conn->prepareWrite('SELECT r.conv_id, r.click_payout, r.payable, r.deleted, r.conv_time, r.currency, r.reverses_conv_id,
+                s.conv_id AS sale_id, s.click_id, s.transaction_id, s.source, s.superseded_by
+            FROM 202_conversion_logs r JOIN 202_conversion_logs s ON s.conv_id = COALESCE(r.reverses_conv_id, r.conv_id) AND s.user_id = r.user_id
+            WHERE r.conv_id = ? AND r.user_id = ? LIMIT 1');
+        $this->conn->bind($stmt, 'ii', [$refundConvId, $userId]);
+        $refund = $this->conn->fetchOne($stmt);
+        $style = $adapter->correctionStyle();
+        if ($refund === null) {
+            return ['cancelled', new SendResult(false, false, null, 'the conversion was removed before this was sent')];
+        }
+        $refundUnits = -Amount::toUnits((string) $refund['click_payout']);
+        // Counted as the ledger counts a reversal (CountedAmount).
+        $refundCounts = $refund['reverses_conv_id'] !== null && (int) $refund['deleted'] === 0 && (int) $refund['payable'] === 1 && $refundUnits > 0;
+        if ($style === CorrectingDestination::REFUND && !$refundCounts) {
+            return ['cancelled', new SendResult(false, false, null, $refund['reverses_conv_id'] !== null
+                ? 'the refund was deleted before this was sent'
+                : $adapter->platform() . ' takes back no sale it holds, only refunds of it')];
+        }
+        $clickId = (int) $refund['click_id'];
+        $saleId = (int) $refund['sale_id'];
+        $sent = $style === CorrectingDestination::REFUND
+            ? $this->sentGa4Purchase($destinationId, $userId, $saleId)
+            : $this->sentGoogleOrder($destinationId, $userId, $clickId, $refund);
+        if ($sent === null) {
+            if ($this->saleWaits($destinationId, $userId, $clickId, $style === CorrectingDestination::REFUND ? $saleId : null)) {
+                return ['pending', new SendResult(false, true, null, 'waiting: the sale has not been sent to ' . $adapter->platform() . ' yet', waitUntil: $now + self::CORRECTION_WAIT)];
+            }
+
+            return ['cancelled', new SendResult(false, false, null, 'the sale was not sent to ' . $adapter->platform() . ', so there is nothing there to correct')];
+        }
+        $eventId = $sent['event_id'];
+        $click = TrafficSourcePixels::clickTokens($this->conn, $userId, $clickId, true);
+        if ($click === null) {
+            return ['failed', new SendResult(false, false, null, 'not sent: the conversion\'s click ' . $clickId . ' is not found')];
+        }
+        if (PrivacySetting::forAccount($this->conn, $userId) === 'all') {
+            return ['withheld', new SendResult(false, false, null, self::PRIVACY_ALL)];
+        }
+        if ($style === CorrectingDestination::RESTATE) {
+            return $this->correction($destination, $refundConvId, $sent, $clickId, $eventId, $click['tokens'], (int) $refund['conv_time'], null, deliveryId: $deliveryId);
+        }
+        $currency = RowCurrency::read($refund['currency'] ?? null);
+        if ($currency === RowCurrency::UNKNOWN) {
+            return ['withheld', new SendResult(false, false, null, self::NO_CURRENCY)];
+        }
+        return $this->correction($destination, $refundConvId, $sent, $clickId, $eventId, $click['tokens'], (int) $refund['conv_time'], Amount::fromUnits($refundUnits), $currency, $reserveHandoff);
+    }
+
+    /**
+     * The correction of the order under $eventId that $sent went as:
+     * for a restatement, its value now; for a refund event, the refund's.
+     *
+     * @param array<string, mixed> $destination
+     * @param array{conv_id: int, event_id: string, sent_at: int, conv_time: int, campaign_id: int, correction_target: ?string, order_currency?: string, ga4_purchase?: array{transaction_id: string, units: int, currency: string, client_source: string, client_fingerprint: string}|null} $sent
+     * @param array<string, scalar> $tokens
+     * @return Correction|array{0: string, 1: SendResult}
+     */
+    private function correction(
+        array $destination,
+        int $convId,
+        array $sent,
+        int $clickId,
+        string $eventId,
+        array $tokens,
+        int $time,
+        ?string $refund,
+        ?string $refundCurrency = null,
+        ?\Closure $reserveHandoff = null,
+        ?int $deliveryId = null,
+    ): Correction|array {
+        $userId = (int) $destination['user_id'];
+        // GA4's refund payload can carry consent. The Google adjustment
+        // payload currently assembled here carries neither consent field.
+        $takesConsent = $destination['adapter'] instanceof Ga4Destination;
+        $settings = $destination['settings'];
+        $target = self::correctionTarget((string) $destination['type'], $settings, $sent['campaign_id']);
+        if ($target === null || $sent['correction_target'] !== $target) {
+            return ['withheld', new SendResult(false, false, null, self::UNVERIFIED_CORRECTION_TARGET)];
+        }
+        $privacy = $this->privacyRefusal($userId, $this->clickAddress($userId, $clickId), $takesConsent, $settings);
+        if ($privacy !== null) {
+            return ['withheld', new SendResult(false, false, null, $privacy)];
+        }
+        $googleRevision = null;
+        if ($refund === null) {
+            $destinationId = (int) $destination['destination_id'];
+            [$units, $currency, $refusal, $googleRevision] = $this->orderValue($destinationId, $userId, $clickId, $sent);
+            if ($refusal !== null) {
+                return ['withheld', new SendResult(false, false, null, $refusal)];
+            }
+            // A retraction names no amount, so no currency.
+            if ($units !== null && $currency === RowCurrency::UNKNOWN) {
+                return ['withheld', new SendResult(false, false, null, self::NO_CURRENCY)];
+            }
+            if ($units !== null && $currency !== ($sent['order_currency'] ?? null)) {
+                return ['withheld', new SendResult(false, false, null, self::GOOGLE_CORRECTION_CURRENCY)];
+            }
+            $value = $units === null ? null : Amount::fromUnits($units);
+            if ($deliveryId !== null && $this->orderRestatedOtherwise($destinationId, $userId, $deliveryId, $clickId, $sent, $value, $currency, $googleRevision)) {
+                return ['cancelled', new SendResult(false, false, null, 'the sale\'s value goes in a later send to Google Ads, or that revision already went')];
+            }
+        } else {
+            [$units, $value, $currency] = [null, null, (string) $refundCurrency];
+        }
+        $customerId = null;
+        $sendCustomerId = $takesConsent && self::sendsGa4CustomerId($settings);
+        $ga4 = null;
+        if ($takesConsent) {
+            $purchase = $sent['ga4_purchase'] ?? null;
+            if ($purchase === null || $currency !== $purchase['currency'] || $refund === null) {
+                return ['withheld', new SendResult(false, false, null, 'withheld: the original GA4 purchase or its reported currency cannot be verified')];
+            }
+            $fingerprint = hash('sha256', Ga4Destination::clientId($settings, $clickId, array_map('strval', $tokens), true));
+            if (!hash_equals($purchase['client_fingerprint'], $fingerprint)) {
+                return ['withheld', new SendResult(false, false, null, 'withheld: the current GA4 client ID does not match the original purchase')];
+            }
+            $customerId = $sendCustomerId ? $this->ga4CustomerId($userId, $sent['conv_id']) : null;
+            $ga4 = [
+                'sale_id' => $sent['conv_id'],
+                'sale_units' => $purchase['units'],
+                'refund_units' => Amount::toUnits($refund),
+                'client_source' => Ga4Destination::clientSource($settings),
+                'client_fingerprint' => $fingerprint,
+                'customer_id' => $customerId,
+            ];
+        }
+
+        return new Correction(
+            $convId,
+            $sent['conv_id'],
+            $clickId,
+            $sent['campaign_id'],
+            $eventId,
+            array_map('strval', $tokens),
+            $currency,
+            $this->zone($userId),
+            $sent['conv_time'],
+            $sent['sent_at'],
+            $value,
+            $refund,
+            $time,
+            $customerId,
+            fn () => $this->assertCorrectionReady(
+                $userId, $clickId, $eventId, $convId, $units, $currency,
+                destinationId: (int) $destination['destination_id'],
+                campaignId: $sent['campaign_id'],
+                saleId: $sent['conv_id'],
+                target: $target,
+                takesConsent: $takesConsent,
+                consent: $settings['consent'] ?? [],
+                sendsCustomerId: $sendCustomerId,
+                ga4: $ga4,
+                reserveHandoff: $reserveHandoff,
+                googleRevision: $googleRevision,
+            ),
+            googleRevision: $googleRevision,
+        );
+    }
+
+    /**
+     * What the order under $eventId is worth now: the counted amounts
+     * (CountedAmount) of the click's conversions that go under it, null when
+     * none counts; and the currency they are in (RowCurrency::UNKNOWN when
+     * any is unknown or they differ, or none counts). The revision identifies
+     * the ordered ledger sales and amounts contributing to that value.
+     *
+     * @param array{conv_id: int, event_id: string, correction_target: ?string} $order
+     * @return array{0: int|null, 1: string, 2: ?string, 3: string}
+     */
+    private function orderValue(int $destinationId, int $userId, int $clickId, array $order): array
+    {
+        $sale = $this->googleOrderSale($userId, $clickId, $order['conv_id']);
+        $stmt = $this->conn->prepareWrite('SELECT conv_id, click_payout, payable, deleted, superseded_by, superseded_reason, reverses_conv_id, transaction_id, currency, source, match_method
+            FROM 202_conversion_logs WHERE click_id = ? AND user_id = ? AND reverses_conv_id IS NULL AND deleted = 0 AND superseded_by IS NULL ORDER BY conv_id');
+        $this->conn->bind($stmt, 'ii', [$clickId, $userId]);
+        $units = null;
+        $currency = null;
+        $revision = [];
+        foreach ($this->conn->fetchAll($stmt) as $row) {
+            $owner = $this->sentGoogleOrder($destinationId, $userId, $clickId, ['sale_id' => (int) $row['conv_id']] + $row);
+            if (($owner['conv_id'] ?? null) !== $order['conv_id']
+                && !$this->sameGoogleOrder($userId, $clickId, $sale, $row, $order['event_id'])) {
+                continue;
+            }
+            $refusal = self::unnamedClickReason($row['match_method']);
+            if ($refusal !== null) {
+                return [null, RowCurrency::UNKNOWN, $refusal, ''];
+            }
+            // A shared replacement can revise only one original upload. Use
+            // the same original chosen for the replacement's own delivery.
+            if ($owner === null || $order['correction_target'] !== $owner['correction_target']) {
+                return [null, RowCurrency::UNKNOWN, self::UNVERIFIED_CORRECTION_TARGET, ''];
+            }
+            $counted = CountedAmount::of($this->conn, $row, true);
+            if ($counted === null) {
+                continue;
+            }
+            $own = RowCurrency::read($row['currency'] ?? null);
+            if ($owner['event_id'] !== $order['event_id']) {
+                if ($own === RowCurrency::UNKNOWN || $own !== $owner['order_currency']) {
+                    return [null, RowCurrency::UNKNOWN, self::GOOGLE_CORRECTION_CURRENCY, ''];
+                }
+                continue;
+            }
+            $revision[] = [(int) $row['conv_id'], $counted, $own];
+            $currency = $currency === null || $currency === $own ? $own : RowCurrency::UNKNOWN;
+            $units = ($units ?? 0) + $counted;
+        }
+
+        return [$units, $currency ?? RowCurrency::UNKNOWN, null, hash('sha256', json_encode($revision, JSON_THROW_ON_ERROR))];
+    }
+
+    /**
+     * A correction's check under the click's lock, in the writer's order
+     * (assertReadyForDispatch()): a restatement's value is still the
+     * order's, a refund still counts, and the visitor has not refused.
+     *
+     * @param array<string, mixed> $consent
+     * @param array{sale_id: int, sale_units: int, refund_units: int, client_source: string, client_fingerprint: string, customer_id: ?int}|null $ga4
+     * @param (\Closure(int, string, string, string, string, array): void)|null $reserveHandoff
+     */
+    private function assertCorrectionReady(
+        int $userId,
+        int $clickId,
+        string $eventId,
+        int $convId,
+        ?int $units,
+        string $currency,
+        int $destinationId,
+        int $campaignId,
+        int $saleId,
+        string $target,
+        bool $takesConsent,
+        array $consent,
+        bool $sendsCustomerId,
+        ?array $ga4,
+        ?\Closure $reserveHandoff,
+        ?string $googleRevision,
+    ): void {
+        $ledger = new MysqlConversionLedger($this->conn);
+        $ledger->clickTransaction($clickId, $userId, function (?array $click) use (
+            $userId, $clickId, $eventId, $convId, $units, $currency, $destinationId, $campaignId, $saleId, $target, $takesConsent,
+            $consent, $sendsCustomerId, $ga4, $reserveHandoff, $googleRevision,
+        ): void {
+            ConsentRefusal::whileLocked($this->conn, $clickId, function () use (
+                $click, $clickId, $userId, $eventId, $convId, $units, $currency, $destinationId, $campaignId, $saleId, $target,
+                $takesConsent, $consent, $sendsCustomerId, $ga4, $reserveHandoff, $googleRevision,
+            ): void {
+                if (ConsentRefusal::hasRefusalForDispatch($this->conn, $clickId)) {
+                    throw new DestinationConsentWithdrawn();
+                }
+                $stmt = $this->conn->prepareWrite('SELECT type, settings FROM 202_destinations
+                    WHERE destination_id = ? AND user_id = ? AND enabled = 1 AND deleted_at IS NULL LOCK IN SHARE MODE');
+                $this->conn->bind($stmt, 'ii', [$destinationId, $userId]);
+                $destination = $this->conn->fetchOne($stmt);
+                $settings = json_decode($destination['settings'] ?? '', true);
+                if (!is_array($settings) || self::correctionTarget((string) $destination['type'], $settings, $campaignId) !== $target) {
+                    throw new DestinationConsentWithdrawn(self::UNVERIFIED_CORRECTION_TARGET);
+                }
+                $privacy = $this->privacyRefusal($userId, $this->clickAddress($userId, $clickId), $takesConsent, $settings, current: true);
+                if ($privacy !== null) {
+                    throw new DestinationConsentWithdrawn($privacy);
+                }
+                if ($click === null || ($settings['consent'] ?? []) !== $consent) {
+                    throw new DestinationSaleChanged();
+                }
+                if ($ga4 === null) {
+                    $stmt = $this->conn->prepareWrite('SELECT s.conv_id AS sale_id, s.transaction_id, s.source, s.superseded_by
+                        FROM 202_conversion_logs r
+                        JOIN 202_conversion_logs s ON s.conv_id = COALESCE(r.reverses_conv_id, r.conv_id) AND s.user_id = r.user_id
+                        WHERE r.conv_id = ? AND r.user_id = ? AND r.click_id = ?');
+                    $this->conn->bind($stmt, 'iii', [$convId, $userId, $clickId]);
+                    $changed = $this->conn->fetchOne($stmt);
+                    $order = $changed === null ? null : $this->sentGoogleOrder($destinationId, $userId, $clickId, $changed);
+                    if ($order === null || $order['conv_id'] !== $saleId || $order['event_id'] !== $eventId
+                        || $order['correction_target'] !== $target) {
+                        throw new DestinationSaleChanged();
+                    }
+                    [$currentUnits, $currentCurrency, $refusal, $currentRevision] = $this->orderValue($destinationId, $userId, $clickId, $order);
+                    if ($refusal !== null) {
+                        throw new DestinationConsentWithdrawn($refusal);
+                    }
+                    if ($currentUnits !== $units || $currentCurrency !== $currency || $currentRevision !== $googleRevision) {
+                        throw new DestinationSaleChanged();
+                    }
+                    return;
+                }
+                if (self::sendsGa4CustomerId($settings) !== $sendsCustomerId
+                    || Ga4Destination::clientSource($settings) !== $ga4['client_source']
+                    || ($sendsCustomerId && $this->ga4CustomerId($userId, $ga4['sale_id'], current: true) !== $ga4['customer_id'])) {
+                    throw new DestinationSaleChanged();
+                }
+                $currentClient = $this->ga4ClientFingerprint($clickId, $ga4['client_source']);
+                if ($currentClient === null || !hash_equals($ga4['client_fingerprint'], $currentClient)) {
+                    throw new DestinationSaleChanged();
+                }
+                [$refundUnits, $key, $counted] = $this->ga4RefundBudget($destinationId, $userId, $convId, $currency, $ga4);
+                $reserveHandoff?->__invoke($refundUnits, $currency, $target, $eventId, $key, $counted);
+            });
+        });
+    }
+
+    /** Re-read the selected GA4 identifier after locking the owned click. */
+    private function ga4ClientFingerprint(int $clickId, string $source): ?string
+    {
+        if ($source === 'click') {
+            return hash('sha256', 'p202.' . $clickId);
+        }
+        if (!in_array($source, Ga4Destination::CLIENT_ID_SOURCES, true)) {
+            return null;
+        }
+        $stmt = $this->conn->prepareWrite("SELECT t.$source AS client_id FROM 202_clicks_tracking ct
+            JOIN 202_tracking_$source t ON t.{$source}_id = ct.{$source}_id WHERE ct.click_id = ? LOCK IN SHARE MODE");
+        $this->conn->bind($stmt, 'i', [$clickId]);
+        $client = trim((string) ($this->conn->fetchOne($stmt)['client_id'] ?? ''));
+
+        return $client === '' ? null : hash('sha256', $client);
+    }
+
+    /** Read only a customer still owned by the purchase's account. */
+    private function ga4CustomerId(int $userId, int $saleId, bool $current = false): ?int
+    {
+        $stmt = $this->conn->prepareWrite('SELECT c.customer_id FROM 202_conversion_logs cl
+            JOIN 202_customers c ON c.customer_id = cl.customer_id AND c.user_id = cl.user_id
+            WHERE cl.conv_id = ? AND cl.user_id = ?' . ($current ? ' LOCK IN SHARE MODE' : ''));
+        $this->conn->bind($stmt, 'ii', [$saleId, $userId]);
+
+        return (int) ($this->conn->fetchOne($stmt)['customer_id'] ?? 0) ?: null;
+    }
+
+    /**
+     * Re-read the refund and compare the deductions that are still payable
+     * with those already sent or reserved. The original purchase bounds the
+     * total even after a historical refund is deleted or replaced locally.
+     *
+     * @param array{sale_id: int, sale_units: int, refund_units: int, client_source: string, client_fingerprint: string, customer_id: ?int} $ga4
+     * @return array{int, string, array<string, array{units: int, currency: string}>}
+     */
+    private function ga4RefundBudget(int $destinationId, int $userId, int $refundId, string $currency, array $ga4): array
+    {
+        $stmt = $this->conn->prepareWrite("SELECT r.conv_id, r.dedupe_key, r.click_payout, r.currency, r.deleted, r.payable,
+                q.status, q.last_error, q.summary
+            FROM 202_conversion_logs r LEFT JOIN 202_destination_deliveries q
+                ON q.conv_id = r.conv_id AND q.user_id = r.user_id AND q.destination_id = ? AND q.kind = 'correction'
+            WHERE r.reverses_conv_id = ? AND r.user_id = ? LOCK IN SHARE MODE");
+        $this->conn->bind($stmt, 'iii', [$destinationId, $ga4['sale_id'], $userId]);
+        $remote = 0;
+        $payable = 0;
+        $thisRefund = null;
+        $key = '';
+        $counted = [];
+        foreach ($this->conn->fetchAll($stmt) as $row) {
+            $rowCurrency = RowCurrency::read($row['currency'] ?? null);
+            $amount = -Amount::toUnits((string) $row['click_payout']);
+            $live = (int) $row['deleted'] === 0 && (int) $row['payable'] === 1 && $amount > 0;
+            if ((int) $row['conv_id'] === $refundId) {
+                if (!$live || $rowCurrency !== $currency || $amount !== $ga4['refund_units']) {
+                    throw new DestinationSaleChanged();
+                }
+                $key = Ga4RefundJournal::key((string) $row['dedupe_key']);
+                $thisRefund = Ga4Destination::eventValueUnits(Amount::fromUnits($amount), $currency);
+                if ($thisRefund !== $amount) {
+                    throw new DestinationConsentWithdrawn('withheld: reconcile this refund because it has more precision than ' . $currency . ' permits');
+                }
+            }
+            if ($live && $rowCurrency === $currency) {
+                // Never sum rounded partials to increase the available refund.
+                $payable += $amount;
+            }
+            if ($row['status'] === 'sent' || $row['last_error'] === Ga4Destination::REFUND_HANDOFF) {
+                $summary = json_decode((string) $row['summary'], true);
+                $deduction = $summary['ga4_refund'] ?? null;
+                if (!is_array($deduction) || !is_int($deduction['units'] ?? null)
+                    || $deduction['units'] < 0 || ($deduction['currency'] ?? null) !== $currency) {
+                    throw new DestinationConsentWithdrawn('withheld: a previous GA4 refund requires reconciliation before another can be sent');
+                }
+                $remote += $deduction['units'];
+                $counted[Ga4RefundJournal::key((string) $row['dedupe_key'])] = ['units' => $deduction['units'], 'currency' => $currency];
+            }
+        }
+
+        if ($thisRefund === null) {
+            throw new DestinationSaleChanged();
+        }
+        if ($thisRefund <= 0 || $remote + $thisRefund > min($payable, $ga4['sale_units'])) {
+            throw new DestinationConsentWithdrawn('withheld: this refund exceeds the remaining GA4 deduction after sent or unconfirmed refunds; reconcile the original purchase first');
+        }
+
+        return [$thisRefund, $key, $counted];
+    }
+
+    /** Put a potentially sent refund out of circulation before transport starts. */
+    private function reserveGa4Refund(int $userId, int $deliveryId, int $attempts, array $proof): void
+    {
+        $stmt = $this->conn->prepareWrite('UPDATE `' . TableRegistry::DESTINATION_DELIVERIES
+            . "` SET status = 'failed', last_status_code = NULL, last_error = ?, summary = ? WHERE delivery_id = ? AND user_id = ? AND attempts = ? AND status = 'pending'");
+        $receipt = json_encode(['ga4_refund' => $proof], JSON_THROW_ON_ERROR);
+        $this->conn->bind($stmt, 'ssiii', [Ga4Destination::REFUND_HANDOFF, $receipt, $deliveryId, $userId, $attempts]);
+        if ($this->conn->executeUpdate($stmt) !== 1) {
+            throw new DestinationSaleChanged();
+        }
+    }
+
+    private function clickAddress(int $userId, int $clickId): string
+    {
+        $stmt = $this->conn->prepareWrite('SELECT ' . IpAddressSql::address('ip', 'ip6') . ' AS ip_address
+            FROM ' . LatestVisit::of('?') . ' c LEFT JOIN 202_clicks_advance ca ON ca.click_id = c.click_id
+            LEFT JOIN 202_ips ip ON ip.ip_id = ca.ip_id' . IpAddressSql::join('ip', 'ip6')
+            . ' WHERE c.user_id = ?');
+        $this->conn->bind($stmt, 'ii', [$clickId, $userId]);
+
+        return (string) ($this->conn->fetchOne($stmt)['ip_address'] ?? '');
+    }
+
+    /** @param array<string, mixed> $settings */
+    private function privacyRefusal(int $userId, string $ip, bool $takesConsent, array $settings, bool $current = false): ?string
+    {
+        $setting = PrivacySetting::forAccount($this->conn, $userId, $current);
+        if ($setting === 'all') {
+            return self::PRIVACY_ALL;
+        }
+        if (!(($this->mayBeEuropean)($ip))) {
+            return null;
+        }
+        if ($setting !== 'disabled') {
+            return 'withheld: your privacy setting holds back visitors who may be in Europe, and this click\'s address is not placed outside it';
+        }
+        if (!$takesConsent) {
+            return 'withheld: the visitor may be in the EEA or UK, and this destination\'s platform has no field that states their consent to measurement';
+        }
+        if (!self::consentGranted($settings)) {
+            return 'withheld: the visitor may be in the EEA or UK, and this destination does not state consent granted (ad_user_data and ad_personalization)';
+        }
+
+        return null;
+    }
+
+    /** Whether a conversion of the click waits to be sent to the destination. */
+    private function saleWaits(int $destinationId, int $userId, int $clickId, ?int $saleId = null): bool
+    {
+        $stmt = $this->conn->prepareWrite("SELECT 1 AS waits FROM 202_destination_deliveries q
+            JOIN 202_conversion_logs cl ON cl.conv_id = q.conv_id AND cl.user_id = q.user_id
+            WHERE q.destination_id = ? AND q.user_id = ? AND q.kind = 'conversion' AND q.status = 'pending'
+              AND cl.click_id = ? AND (? IS NULL OR q.conv_id = ?) LIMIT 1");
+        $this->conn->bind($stmt, 'iiiii', [$destinationId, $userId, $clickId, $saleId, $saleId]);
+
+        return $this->conn->fetchOne($stmt) !== null;
+    }
+
+    /**
+     * Check whether the same uploaded order and conversion action have a
+     * later queued correction or a send after this correction was queued.
+     *
+     * @param array{event_id: string, correction_target: ?string} $order
+     */
+    private function orderRestatedOtherwise(
+        int $destinationId,
+        int $userId,
+        int $deliveryId,
+        int $clickId,
+        array $order,
+        ?string $value,
+        string $currency,
+        string $revision,
+    ): bool {
+        // A claimed retry may have changed Google without a reply. A receipt
+        // from before that attempt cannot prove the current amount. A later
+        // queued correction can still carry the value for this order.
+        $stmt = $this->conn->prepareWrite("SELECT q.status, q.sent_at, q.summary, q.last_error, me.created_at, s.conv_id AS sale_id,
+                s.transaction_id, s.superseded_by, s.source FROM 202_destination_deliveries q
+            JOIN 202_destination_deliveries me ON me.delivery_id = ? AND me.user_id = q.user_id AND me.destination_id = q.destination_id
+            JOIN 202_conversion_logs r ON r.conv_id = q.conv_id AND r.user_id = q.user_id
+            JOIN 202_conversion_logs s ON s.conv_id = COALESCE(r.reverses_conv_id, r.conv_id) AND s.user_id = r.user_id
+            WHERE q.destination_id = ? AND q.user_id = ? AND r.click_id = ? AND q.delivery_id <> me.delivery_id
+              AND ((q.kind = 'correction' AND q.status = 'pending' AND q.delivery_id > me.delivery_id)
+                OR (q.kind IN ('conversion', 'correction') AND q.status = 'sent' AND me.attempts <= 1 AND q.sent_at >= me.created_at))
+            ORDER BY q.sent_at DESC");
+        $this->conn->bind($stmt, 'iiii', [$deliveryId, $destinationId, $userId, $clickId]);
+        $newest = null;
+        $covered = false;
+        foreach ($this->conn->fetchAll($stmt) as $row) {
+            if ($row['status'] === 'pending') {
+                $queued = $this->sentGoogleOrder($destinationId, $userId, $clickId, $row);
+                if (($queued['correction_target'] ?? null) === $order['correction_target'] && ($queued['event_id'] ?? null) === $order['event_id']) {
+                    return true;
+                }
+                continue;
+            }
+            $summary = json_decode((string) $row['summary'], true);
+            if (($summary['correction_target'] ?? null) !== $order['correction_target'] || ($summary['order_id'] ?? null) !== $order['event_id']
+                || !empty($summary['already_in_google_ads']) || str_starts_with((string) $row['last_error'], GoogleAdsDestination::ADJUSTMENT_SUPERSEDED)) {
+                continue;
+            }
+            $sentAt = (int) $row['sent_at'];
+            if ($newest !== null && $sentAt < $newest) {
+                continue;
+            }
+            $sentRevision = $summary['google_revision'] ?? null;
+            // Legacy receipts have no revision. An equal timestamp alone
+            // cannot prove that a refund in that second was included.
+            $sentValue = $summary['value'] ?? null;
+            $sameValue = $value === null
+                ? ($summary['adjustment_type'] ?? null) === 'RETRACTION'
+                : is_numeric($sentValue) && ($summary['currency'] ?? null) === $currency
+                    && GoogleAdsDestination::wireValue($value, $currency) === (float) $sentValue;
+            $matches = $sentRevision === $revision || (!array_key_exists('google_revision', $summary)
+                && $sentAt > (int) $row['created_at'] && $sameValue);
+            $covered = $newest === null ? $matches : $covered && $matches;
+            $newest = $sentAt;
+        }
+
+        return $covered;
+    }
+
+    /**
+     * The share of a sale's value a destination whose platform takes no
+     * correction expects refunded: the destination's refund_rate when set,
+     * else the account's learned one, else the expert default (RefundRate).
+     *
+     * @param array<string, mixed> $destination
+     */
+    private function refundRate(array $destination): float
+    {
+        $fixed = $destination['settings'][RefundRate::SETTING] ?? null;
+        if ($fixed !== null) {
+            return RefundRate::parse($fixed);
+        }
+        $setting = new RefundRate();
+        $resolved = ($this->learned ??= LearnedSettingsFactory::forConnection($this->conn))->resolve((int) $destination['user_id'], $setting, Subject::account());
+        try {
+            return RefundRate::parse($resolved->value['rate'] ?? null);
+        } catch (DestinationInputException) {
+            // A stored value the learner would never write: the expert default, said in the log.
+            error_log('destinations: account ' . (int) $destination['user_id'] . '\'s learned refund rate cannot be read; the default is used');
+
+            return (float) $setting->expertDefault(Subject::account())['rate'];
+        }
+    }
+
+    private static function platformOf(DestinationType $adapter): string
+    {
+        return match (true) {
+            $adapter instanceof ConversionsApiDestination, $adapter instanceof CorrectingDestination => $adapter->platform(),
+            $adapter instanceof OpenAiAdsDestination => 'ChatGPT Ads',
+            default => 'the platform',
+        };
+    }
+
+    /** @param array<string, mixed> $destination */
+    private function dispatch(array $destination, ConversionFacts $facts, int $now): array
+    {
+        try {
+            $result = $destination['adapter']->send($destination['settings'], $destination['credentials'], $facts, false, $now);
+        } catch (DestinationConsentWithdrawn $withdrawn) {
+            $reason = $withdrawn->getMessage() ?: self::REFUSED . ' on a visit or event of its click';
+            return ['withheld', new SendResult(false, false, null, $reason)];
+        } catch (DestinationSaleChanged) {
+            return ['pending', new SendResult(
+                false,
+                false,
+                null,
+                'waiting to rebuild the event because the sale or destination settings changed before it was sent',
+                waitUntil: $now + 1,
+            )];
+        }
+        $target = self::correctionTarget((string) $destination['type'], $destination['settings'], $facts->campaignId);
+        if ($result->delivered && !$result->withheld && $target !== null) {
+            $result = new SendResult(
+                delivered: $result->delivered,
+                retry: $result->retry,
+                status: $result->status,
+                reason: $result->reason,
+                summary: ['correction_target' => $target] + $result->summary,
+                messages: $result->messages,
+                waitUntil: $result->waitUntil,
+                destinationWaits: $result->destinationWaits,
+                withheld: $result->withheld,
+            );
+        }
+
+        return [match (true) {
+            $result->delivered => 'sent',
+            $result->withheld => 'withheld',
+            $result->retry || $result->waitUntil !== null => 'pending',
+            default => 'failed',
+        }, $result];
+    }
+
+    /** @return array<string, mixed>|null */
+    private function dispatchRow(int $userId, int $convId): ?array
+    {
         // The primary, not a replica: a row a lagging replica lacks is not a deleted one.
         // 202_clicks_advance and 202_clicks_site are one row per click, written by its latest visit.
         $stmt = $this->conn->prepareWrite('SELECT cl.conv_id, cl.click_id, cl.campaign_id, cl.conv_time, cl.click_payout, cl.payable, cl.reverses_conv_id, cl.superseded_reason, cl.transaction_id, cl.deleted, cl.superseded_by, cl.customer_id, cl.match_method, cl.currency, cl.user_agent, cl.source, cl.pixel_type, '
@@ -589,7 +1542,24 @@ final class DestinationQueue
             LEFT JOIN 202_site_urls outbound ON outbound.site_url_id = cs.click_outbound_site_url_id AND cs.click_outbound_site_url_id > 0
             WHERE cl.conv_id = ? AND cl.user_id = ? LIMIT 1');
         $this->conn->bind($stmt, 'ii', [$convId, $userId]);
-        $conv = $this->conn->fetchOne($stmt);
+        return $this->conn->fetchOne($stmt);
+    }
+
+    /**
+     * What one conversion would be sent as, or the row's next status and why
+     * it is not sent: every check a send makes before it reaches the
+     * platform, reading only.
+     *
+     * A conversion sent under an event id the platform already holds a
+     * value for is a restatement (Correction) where the platform takes one.
+     *
+     * @param array<string, mixed> $destination
+     * @return ConversionFacts|Correction|array{0: string, 1: SendResult}
+     */
+    private function prepare(array $destination, int $convId): ConversionFacts|Correction|array
+    {
+        $userId = $destination['user_id'];
+        $conv = $this->dispatchRow($userId, $convId);
         if ($conv === null || (int) $conv['deleted'] === 1) {
             return ['cancelled', new SendResult(false, false, null, 'the conversion was deleted before this was sent')];
         }
@@ -613,24 +1583,13 @@ final class DestinationQueue
         }
         $ip = (string) ($conv['ip_address'] ?? '');
         // Only a click the conversion named: a guess would teach the platform the wrong clicks.
-        $method = MatchMethod::tryFrom((string) ($conv['match_method'] ?? '')) ?? MatchMethod::UNKNOWN;
-        if (!$method->namesTheClick()) {
-            return ['withheld', new SendResult(false, false, null, 'withheld: the click was found by ' . $method->label() . ', not named by the conversion')];
+        $matchRefusal = self::unnamedClickReason($conv['match_method'] ?? null);
+        if ($matchRefusal !== null) {
+            return ['withheld', new SendResult(false, false, null, $matchRefusal)];
         }
-        $setting = PrivacySetting::forAccount($this->conn, $userId);
-        if ($setting === 'all') {
-            return ['withheld', new SendResult(false, false, null, 'withheld: your privacy setting holds back every visitor')];
-        }
-        if (($this->mayBeEuropean)($ip)) {
-            if ($setting !== 'disabled') {
-                return ['withheld', new SendResult(false, false, null, 'withheld: your privacy setting holds back visitors who may be in Europe, and this click\'s address is not placed outside it')];
-            }
-            if (!$destination['adapter']->takesConsent()) {
-                return ['withheld', new SendResult(false, false, null, 'withheld: the visitor may be in the EEA or UK, and this destination\'s platform has no field that states their consent to measurement')];
-            }
-            if (!self::consentGranted($destination['settings'])) {
-                return ['withheld', new SendResult(false, false, null, 'withheld: the visitor may be in the EEA or UK, and this destination does not state consent granted (ad_user_data and ad_personalization)')];
-            }
+        $privacy = $this->privacyRefusal($userId, $ip, $destination['adapter']->takesConsent(), $destination['settings']);
+        if ($privacy !== null) {
+            return ['withheld', new SendResult(false, false, null, $privacy)];
         }
         // The platform is told the currency the row recorded, never the
         // account's now; an amount whose currency nothing recorded is not sent.
@@ -639,25 +1598,36 @@ final class DestinationQueue
             return ['withheld', new SendResult(false, false, null, self::NO_CURRENCY)];
         }
         $clickId = (int) $conv['click_id'];
-        $value = (string) $conv['click_payout'];
-        if ($destination['adapter'] instanceof ConversionsApiDestination) {
-            // These platforms take one event a sale and no adjustment: the
-            // value goes once, net of what is known when it goes.
+        $adapter = $destination['adapter'];
+        $style = $adapter instanceof CorrectingDestination ? $adapter->correctionStyle() : null;
+        if ($style !== CorrectingDestination::RESTATE) {
+            // A platform that cannot change a sent event's value is sent no
+            // second event for the sale: it would count it twice once its
+            // duplicate window has passed.
             $sent = $this->replacedAndSent((int) $destination['destination_id'], $userId, $clickId, $convId);
             if ($sent !== null) {
                 return ['withheld', new SendResult(false, false, null, 'withheld: it replaces conversion ' . $sent
-                    . ', which was already sent to ' . $destination['adapter']->platform() . ' under the same event id; '
-                    . $destination['adapter']->platform() . ' cannot change a sent event\'s value, and a second event under that id would be counted again once its duplicate window has passed')];
+                    . ', which was already sent to ' . self::platformOf($adapter) . ' under the same event id; '
+                    . self::platformOf($adapter) . ' cannot change a sent event\'s value, and a second event under that id would be counted again once its duplicate window has passed')];
             }
-            if ((int) $conv['payable'] !== 1) {
-                return ['withheld', new SendResult(false, false, null, 'withheld: the conversion is no longer a paid sale')];
-            }
-            $net = CountedAmount::of($this->conn, $conv, true);
-            if ($net === null) {
-                return ['withheld', new SendResult(false, false, null, 'withheld: refunded in full before it was sent, so there is no sale to report')];
-            }
-            $value = Amount::fromUnits($net);
         }
+        if ((int) $conv['payable'] !== 1) {
+            return ['withheld', new SendResult(false, false, null, 'withheld: the conversion is no longer a paid sale')];
+        }
+        $net = CountedAmount::of($this->conn, $conv, true);
+        if ($net === null) {
+            return ['withheld', new SendResult(false, false, null, 'withheld: refunded in full before it was sent, so there is no sale to report')];
+        }
+        // The value checked again under the click's lock before it goes (assertReadyForDispatch()).
+        $checked = Amount::fromUnits($net);
+        $value = match ($style) {
+            // Each refund goes as its own event (a correction), however early it came.
+            CorrectingDestination::REFUND => Amount::fromUnits(Amount::toUnits((string) $conv['click_payout'])),
+            // Net of what is known when it goes; a later refund restates it.
+            CorrectingDestination::RESTATE => $checked,
+            // No correction: the value the sale is expected to keep.
+            default => Amount::fromUnits(RefundRate::kept($net, $this->refundRate($destination))),
+        };
         $click = TrafficSourcePixels::clickTokens($this->conn, $userId, $clickId, true);
         if ($click === null) {
             return ['failed', new SendResult(false, false, null, 'not sent: the conversion\'s click ' . $clickId . ' is not found')];
@@ -679,13 +1649,31 @@ final class DestinationQueue
         // The visitor's address and browser go under one rule: user data on, the campaign capturing identity, a browser signal with the latest visit.
         $identified = $userData && self::visitorMayBeIdentified($conv) && $this->latestVisitSignalled($clickId, $userId);
         $ownTransactionId = isset($conv['transaction_id']) ? (string) $conv['transaction_id'] : null;
-        $eventId = DestinationEventId::of($this->conn, $userId, $clickId, $convId, $ownTransactionId);
-        if ($destination['adapter'] instanceof ConversionsApiDestination) {
-            $earlier = $this->sentUnderEventId((int) $destination['destination_id'], $userId, $clickId, $convId, $eventId);
+        $destinationId = (int) $destination['destination_id'];
+        if ($style === CorrectingDestination::RESTATE) {
+            $earlier = $this->sentGoogleOrder($destinationId, $userId, $clickId, ['sale_id' => $convId] + $conv, $convId);
             if ($earlier !== null) {
-                return ['withheld', new SendResult(false, false, null, 'withheld: conversion ' . $earlier . ' of the same click was already sent to '
-                    . $destination['adapter']->platform() . ' under event id ' . $eventId . '; a second event under that id would be counted again once its duplicate window has passed')];
+                return $this->correction($destination, $convId, $earlier, $clickId, $earlier['event_id'], $tokens, (int) $conv['conv_time'], null);
             }
+            // Find who contributed the inherited ID even if that sale's
+            // delivery was cancelled before the worker ran.
+            $first = DestinationEventId::firstReplaced($this->conn, $userId, $clickId, $convId);
+            $eventId = $first !== null && !self::differentPaymentProviders($first, $conv)
+                ? DestinationEventId::from($first['transaction_id'], $first['conv_id'])
+                : DestinationEventId::from($ownTransactionId, $convId);
+        } else {
+            $eventId = DestinationEventId::of($this->conn, $userId, $clickId, $convId, $ownTransactionId);
+        }
+        $earlier = $this->sentUnderEventId($destinationId, $userId, $clickId, $convId, $eventId);
+        if ($style === CorrectingDestination::RESTATE && $earlier !== null
+            && $ownTransactionId !== null && trim($ownTransactionId) !== '' && trim($ownTransactionId) !== $eventId
+            && self::differentPaymentProviders($this->googleOrderSale($userId, $clickId, $earlier['conv_id']), $conv)) {
+            $eventId = DestinationEventId::from($ownTransactionId, $convId);
+            $earlier = $this->sentUnderEventId($destinationId, $userId, $clickId, $convId, $eventId);
+        }
+        if ($earlier !== null) {
+            return ['withheld', new SendResult(false, false, null, 'withheld: conversion ' . $earlier['conv_id'] . ' of the same click was already sent to '
+                . self::platformOf($adapter) . ' under event id ' . $eventId . '; a second event under that id would be counted again once its duplicate window has passed')];
         }
 
         $ipSetting = VisitorIp::setting($destination['settings']);
@@ -719,8 +1707,14 @@ final class DestinationQueue
                 $userId,
                 $clickId,
                 $convId,
-                $destination['adapter'] instanceof ConversionsApiDestination ? $value : null,
+                $checked,
                 $currency,
+                $destination,
+                $conv,
+                $click,
+                [$customerId, $emails, $phones],
+                $identified,
+                $style === CorrectingDestination::REFUND,
             ),
         );
     }
@@ -728,18 +1722,30 @@ final class DestinationQueue
     /**
      * Match the writer's lock order: the ledger click row, then consent.
      * Hold both only for the final decision, before handing off to transport.
+     *
+     * @param array<string, mixed> $destination
+     * @param array<string, mixed> $prepared
+     * @param array<string, mixed> $preparedClick
+     * @param array{0: ?int, 1: list<string>, 2: list<string>} $preparedCustomer
      */
     private function assertReadyForDispatch(
         int $userId,
         int $clickId,
         int $convId,
-        ?string $saleValue,
+        string $saleValue,
         string $currency,
+        array $destination,
+        array $prepared,
+        array $preparedClick,
+        array $preparedCustomer,
+        bool $identified,
+        bool $queueRefunds,
     ): void {
         $ledger = new MysqlConversionLedger($this->conn);
-        $ledger->clickTransaction($clickId, $userId, function (?array $click) use ($userId, $clickId, $convId, $saleValue, $currency): void {
-            $current = $click !== null
-                && ($saleValue === null || $this->saleMatches($userId, $clickId, $convId, $saleValue, $currency));
+        $ledger->clickTransaction($clickId, $userId, function (?array $click) use (
+            $userId, $clickId, $convId, $saleValue, $currency, $destination, $prepared, $preparedClick, $preparedCustomer, $identified, $queueRefunds,
+        ): void {
+            $current = $click !== null && $this->saleMatches($userId, $clickId, $convId, $saleValue, $currency);
             ConsentRefusal::whileLocked($this->conn, $clickId, function () use ($clickId): void {
                 if (ConsentRefusal::hasRefusalForDispatch($this->conn, $clickId)) {
                     throw new DestinationConsentWithdrawn();
@@ -747,6 +1753,58 @@ final class DestinationQueue
             });
             if (!$current) {
                 throw new DestinationSaleChanged();
+            }
+            // Settings can change while the adapter prepares the request.
+            // Rebuild a stale payload and honor current account and install privacy.
+            $destinationId = (int) $destination['destination_id'];
+            $stmt = $this->conn->prepareWrite('SELECT type, settings FROM 202_destinations
+                WHERE destination_id = ? AND user_id = ? AND enabled = 1 AND deleted_at IS NULL LOCK IN SHARE MODE');
+            $this->conn->bind($stmt, 'ii', [$destinationId, $userId]);
+            $row = $this->conn->fetchOne($stmt);
+            if ($row === null || $row['type'] !== $destination['type']
+                || json_decode($row['settings'], true) !== $destination['settings']) {
+                throw new DestinationSaleChanged();
+            }
+            $fresh = $this->dispatchRow($userId, $convId);
+            if ($fresh === null) {
+                throw new DestinationSaleChanged();
+            }
+            $privacy = $this->privacyRefusal(
+                $userId,
+                (string) ($fresh['ip_address'] ?? ''),
+                $destination['adapter']->takesConsent(),
+                $destination['settings'],
+                current: true
+            );
+            if ($privacy !== null) {
+                throw new DestinationConsentWithdrawn($privacy);
+            }
+            // OAuth or name resolution can outlive a customer's erasure.
+            // Lock the account-scoped contact row only for the handoff check.
+            if (self::sendsUserData($destination['settings']) && $this->customer(
+                $destination['adapter'],
+                $destination['settings'],
+                (int) ($fresh['customer_id'] ?? 0),
+                $userId,
+                current: true
+            ) !== $preparedCustomer) {
+                throw new DestinationSaleChanged();
+            }
+            // An allowed address change still invalidates the old visitor payload.
+            $freshClick = TrafficSourcePixels::clickTokens($this->conn, $userId, $clickId, true);
+            // Macros generated per call do not identify the visitor.
+            foreach (['timestamp', 'random'] as $macro) {
+                unset($preparedClick['tokens'][$macro], $freshClick['tokens'][$macro]);
+            }
+            if ($fresh !== $prepared || $freshClick !== $preparedClick
+                || ($identified && !$this->latestVisitSignalled($clickId, $userId))) {
+                throw new DestinationSaleChanged();
+            }
+            // Backfills can have refunds already on file. Commit their queue
+            // rows before handing the purchase off. Any later refund can see
+            // the existing purchase delivery and queues itself.
+            if ($queueRefunds) {
+                $this->queueCorrectionsForSale($userId, $destinationId, $convId, time());
             }
         });
     }
@@ -767,14 +1825,16 @@ final class DestinationQueue
     }
 
     /**
-     * Another conversion of click $clickId already sent to the destination
-     * under $eventId, or null: a goal outcome decided again writes a new
-     * conversion with its event's transaction id, which can be the id a sale
-     * already went under.
+     * Another conversion of click $clickId (any, for $convId 0) already sent
+     * to the destination under $eventId, or null: a goal outcome decided
+     * again writes a new conversion with its event's transaction id, which
+     * can be the id a sale already went under. The first sent, with when.
+     *
+     * @return array{conv_id: int, event_id: string, sent_at: int, conv_time: int, campaign_id: int, correction_target: ?string, ga4_purchase?: array{transaction_id: string, units: int, currency: string, client_source: string, client_fingerprint: string}}|null
      */
-    private function sentUnderEventId(int $destinationId, int $userId, int $clickId, int $convId, string $eventId): ?int
+    private function sentUnderEventId(int $destinationId, int $userId, int $clickId, int $convId, string $eventId): ?array
     {
-        $stmt = $this->conn->prepareWrite("SELECT cl.conv_id, cl.transaction_id FROM 202_conversion_logs cl
+        $stmt = $this->conn->prepareWrite("SELECT cl.conv_id, cl.transaction_id, cl.conv_time, cl.campaign_id, q.sent_at, q.summary FROM 202_conversion_logs cl
             JOIN 202_destination_deliveries q ON q.conv_id = cl.conv_id AND q.user_id = cl.user_id
                 AND q.destination_id = ? AND q.kind = 'conversion' AND q.status = 'sent'
             WHERE cl.click_id = ? AND cl.user_id = ? AND cl.conv_id <> ?
@@ -782,12 +1842,201 @@ final class DestinationQueue
         $this->conn->bind($stmt, 'iiii', [$destinationId, $clickId, $userId, $convId]);
         foreach ($this->conn->fetchAll($stmt) as $row) {
             $id = (int) $row['conv_id'];
-            if (DestinationEventId::of($this->conn, $userId, $clickId, $id, isset($row['transaction_id']) ? (string) $row['transaction_id'] : null) === $eventId) {
-                return $id;
+            $summary = json_decode((string) $row['summary'], true);
+            $handedOffId = $summary['ga4_purchase']['transaction_id'] ?? $summary['order_id'] ?? null;
+            $originalId = is_string($handedOffId) ? $handedOffId
+                : DestinationEventId::of($this->conn, $userId, $clickId, $id, isset($row['transaction_id']) ? (string) $row['transaction_id'] : null);
+            if ($originalId === $eventId) {
+                $target = is_array($summary) ? ($summary['correction_target'] ?? null) : null;
+                return [
+                    'conv_id' => $id,
+                    'event_id' => $originalId,
+                    'sent_at' => (int) $row['sent_at'],
+                    'conv_time' => (int) $row['conv_time'],
+                    'campaign_id' => (int) $row['campaign_id'],
+                    'correction_target' => is_string($target) ? $target : null,
+                ];
             }
         }
 
         return null;
+    }
+
+    private static function unnamedClickReason(?string $method): ?string
+    {
+        $match = MatchMethod::tryFrom($method ?? '') ?? MatchMethod::UNKNOWN;
+
+        return $match->namesTheClick() ? null : 'withheld: the click was found by ' . $match->label() . ', not named by the conversion';
+    }
+
+    /** @return array{conv_id: int, source: string, superseded_by: int|string|null} */
+    private function googleOrderSale(int $userId, int $clickId, int $saleId): array
+    {
+        $stmt = $this->conn->prepareWrite('SELECT conv_id, source, superseded_by FROM 202_conversion_logs
+            WHERE conv_id = ? AND user_id = ? AND click_id = ?');
+        $this->conn->bind($stmt, 'iii', [$saleId, $userId, $clickId]);
+        $row = $this->conn->fetchOne($stmt);
+        if ($row === null) {
+            throw new DestinationSaleChanged();
+        }
+
+        return ['conv_id' => (int) $row['conv_id'], 'source' => (string) $row['source'], 'superseded_by' => $row['superseded_by']];
+    }
+
+    /** @param array<string, mixed> $left
+     *  @param array<string, mixed> $right */
+    private static function differentPaymentProviders(array $left, array $right): bool
+    {
+        $a = ConversionSource::tryFrom((string) $left['source']);
+        $b = ConversionSource::tryFrom((string) $right['source']);
+
+        return $a !== $b && $a?->isPaymentProvider() && $b?->isPaymentProvider();
+    }
+
+    /**
+     * Local revisions of an uploaded order can still belong to it after its
+     * derived ID changes. Another named payment provider is a separate
+     * order, even when its receipt text and click are identical.
+     *
+     * @param array<string, mixed> $sale
+     * @param array<string, mixed> $candidate
+     */
+    private function sameGoogleOrder(int $userId, int $clickId, array $sale, array $candidate, string $eventId): bool
+    {
+        if (self::differentPaymentProviders($sale, $candidate)) {
+            return false;
+        }
+        $saleId = (int) $sale['conv_id'];
+        $candidateId = (int) $candidate['conv_id'];
+        return $saleId === $candidateId
+            || $this->replacementWinner($userId, $clickId, $sale) === $this->replacementWinner($userId, $clickId, $candidate)
+            || DestinationEventId::of($this->conn, $userId, $clickId, $candidateId,
+                isset($candidate['transaction_id']) ? (string) $candidate['transaction_id'] : null) === $eventId;
+    }
+
+    /** An import followed by a campaign replacement can leave two successive links. */
+    private function replacementWinner(int $userId, int $clickId, array $row): int
+    {
+        $seen = [];
+        while ($row['superseded_by'] !== null) {
+            $id = (int) $row['superseded_by'];
+            if (isset($seen[$id])) {
+                throw new DestinationSaleChanged();
+            }
+            $seen[$id] = true;
+            $row = $this->googleOrderSale($userId, $clickId, $id);
+        }
+
+        return (int) $row['conv_id'];
+    }
+
+    /**
+     * @param array<string, mixed> $changed The ledger sale whose order changed
+     * @return array{conv_id: int, event_id: string, sent_at: int, conv_time: int, campaign_id: int, correction_target: ?string, order_currency: string}|null
+     */
+    private function sentGoogleOrder(int $destinationId, int $userId, int $clickId, array $changed, int $exclude = 0): ?array
+    {
+        $stmt = $this->conn->prepareWrite("SELECT cl.conv_id, cl.transaction_id, cl.source, cl.superseded_by, cl.conv_time, cl.campaign_id,
+                q.sent_at, q.summary FROM 202_conversion_logs cl
+            JOIN 202_destination_deliveries q ON q.conv_id = cl.conv_id AND q.user_id = cl.user_id
+                AND q.destination_id = ? AND q.kind = 'conversion' AND q.status = 'sent'
+            WHERE cl.click_id = ? AND cl.user_id = ? AND cl.conv_id <> ?
+            ORDER BY (cl.conv_id = ?) DESC, q.sent_at, q.delivery_id");
+        $saleId = (int) $changed['sale_id'];
+        $this->conn->bind($stmt, 'iiiii', [$destinationId, $clickId, $userId, $exclude, $saleId]);
+        $candidate = ['conv_id' => $saleId] + $changed;
+        $unverifiedAdjustment = null;
+        $uploads = $this->conn->fetchAll($stmt);
+        // Removing an older sale can clear the ledger's replacement link.
+        // A completed adjustment still names the original order. Accept its
+        // link only with the corresponding upload to the same target.
+        $receipts = [];
+        foreach ($uploads as $row) {
+            $proof = json_decode((string) $row['summary'], true);
+            if (($proof['adjustment_type'] ?? null) === 'RESTATEMENT' && isset($proof['order_id'], $proof['correction_target'], $proof['currency'])
+                && $this->sameGoogleOrder($userId, $clickId, $row, $candidate, (string) $proof['order_id'])) {
+                $receipts[] = [$proof['order_id'], $proof['correction_target'], $proof['currency']];
+            }
+        }
+        foreach ($uploads as $row) {
+            $summary = json_decode((string) $row['summary'], true);
+            $orderId = $summary['order_id'] ?? null;
+            $recordedId = is_string($orderId) && $orderId !== '';
+            $comparedId = $recordedId ? $orderId
+                : DestinationEventId::of($this->conn, $userId, $clickId, (int) $row['conv_id'],
+                    isset($row['transaction_id']) ? (string) $row['transaction_id'] : null);
+            $target = $summary['correction_target'] ?? null;
+            if (!$this->sameGoogleOrder($userId, $clickId, $row, $candidate, $comparedId)) {
+                if (self::differentPaymentProviders($row, $candidate)
+                    || !in_array([$orderId, $target, $summary['currency'] ?? null], $receipts, true)) {
+                    continue;
+                }
+            }
+            $isAdjustment = isset($summary['adjustment_type']);
+            $sent = [
+                'conv_id' => (int) $row['conv_id'],
+                'event_id' => $comparedId,
+                'sent_at' => (int) $row['sent_at'],
+                'conv_time' => (int) $row['conv_time'],
+                'campaign_id' => (int) $row['campaign_id'],
+                'correction_target' => !$isAdjustment && $recordedId && empty($summary['already_in_google_ads']) && is_string($target) ? $target : null,
+                'order_currency' => RowCurrency::read($summary['currency'] ?? null),
+            ];
+            if (!$isAdjustment) {
+                return $sent;
+            }
+            // A replacement's completed restatement proves the key is in use,
+            // but cannot establish the original upload on its own.
+            $unverifiedAdjustment ??= $sent;
+        }
+
+        return $unverifiedAdjustment;
+    }
+
+    /**
+     * GA4 adds a refund to one exact purchase, even when two ledger sales
+     * shared a click and transaction ID.
+     *
+     * @return array{conv_id: int, event_id: string, sent_at: int, conv_time: int, campaign_id: int, correction_target: ?string, ga4_purchase: array{transaction_id: string, units: int, currency: string, client_source: string, client_fingerprint: string}|null}|null
+     */
+    private function sentGa4Purchase(int $destinationId, int $userId, int $saleId): ?array
+    {
+        $stmt = $this->conn->prepareWrite("SELECT cl.conv_time, cl.campaign_id, q.sent_at, q.summary FROM 202_conversion_logs cl
+            JOIN 202_destination_deliveries q ON q.conv_id = cl.conv_id AND q.user_id = cl.user_id
+                AND q.destination_id = ? AND q.kind = 'conversion' AND q.status = 'sent'
+            WHERE cl.user_id = ? AND cl.conv_id = ? LIMIT 1");
+        $this->conn->bind($stmt, 'iii', [$destinationId, $userId, $saleId]);
+        $row = $this->conn->fetchOne($stmt);
+        if ($row === null) {
+            return null;
+        }
+        $summary = json_decode((string) $row['summary'], true);
+        $purchase = $summary['ga4_purchase'] ?? null;
+        $target = $summary['correction_target'] ?? null;
+        $verified = null;
+        if (is_array($purchase) && ($purchase['event_name'] ?? null) === 'purchase'
+            && is_string($purchase['transaction_id'] ?? null)
+            && $purchase['transaction_id'] !== '' && is_numeric($purchase['value'] ?? null)
+            && is_string($purchase['currency'] ?? null) && is_string($purchase['client_source'] ?? null)
+            && is_string($purchase['client_fingerprint'] ?? null)) {
+            $verified = [
+                'transaction_id' => $purchase['transaction_id'],
+                'units' => Amount::toUnits($purchase['value']),
+                'currency' => RowCurrency::read($purchase['currency']),
+                'client_source' => $purchase['client_source'],
+                'client_fingerprint' => $purchase['client_fingerprint'],
+            ];
+        }
+
+        return [
+            'conv_id' => $saleId,
+            'event_id' => $verified['transaction_id'] ?? '',
+            'sent_at' => (int) $row['sent_at'],
+            'conv_time' => (int) $row['conv_time'],
+            'campaign_id' => (int) $row['campaign_id'],
+            'correction_target' => is_string($target) ? $target : null,
+            'ga4_purchase' => $verified,
+        ];
     }
 
     /**
@@ -817,12 +2066,18 @@ final class DestinationQueue
      * @param array<string, mixed> $settings
      * @return array{0: int|null, 1: list<string>, 2: list<string>}
      */
-    private function customer(DestinationType $adapter, array $settings, int $customerId, int $userId): array
-    {
+    private function customer(
+        DestinationType $adapter,
+        array $settings,
+        int $customerId,
+        int $userId,
+        bool $current = false
+    ): array {
         if ($customerId <= 0) {
             return [null, [], []];
         }
-        $stmt = $this->conn->prepareWrite('SELECT email, phone FROM `' . TableRegistry::CUSTOMERS . '` WHERE customer_id = ? AND user_id = ? LIMIT 1');
+        $stmt = $this->conn->prepareWrite('SELECT email, phone FROM `' . TableRegistry::CUSTOMERS . '`
+            WHERE customer_id = ? AND user_id = ? LIMIT 1' . ($current ? ' LOCK IN SHARE MODE' : ''));
         $this->conn->bind($stmt, 'ii', [$customerId, $userId]);
         $row = $this->conn->fetchOne($stmt);
         if ($row === null) {
@@ -849,6 +2104,12 @@ final class DestinationQueue
     private static function sendsUserData(array $settings): bool
     {
         return ($settings['send_user_data'] ?? false) === true && in_array($settings['consent']['ad_user_data'] ?? null, [null, 'granted'], true);
+    }
+
+    /** @param array<string, mixed> $settings */
+    private static function sendsGa4CustomerId(array $settings): bool
+    {
+        return ($settings['user_id_source'] ?? 'none') === 'customer' && self::sendsUserData($settings);
     }
 
     /**
@@ -969,6 +2230,19 @@ final class DestinationQueue
         return ($settings['consent']['ad_user_data'] ?? null) === 'granted' && ($settings['consent']['ad_personalization'] ?? null) === 'granted';
     }
 
+    /** @param array<string, mixed> $settings */
+    private static function correctionTarget(string $type, array $settings, int $campaignId): ?string
+    {
+        if ($type === GoogleAdsDestination::TYPE && !empty($settings['customer_id'])) {
+            return hash('sha256', $type . "\0" . $settings['customer_id'] . "\0" . GoogleAdsDestination::actionResource($settings, $campaignId));
+        }
+        if ($type === Ga4Destination::TYPE && !empty($settings['measurement_id'])) {
+            return hash('sha256', $type . "\0" . $settings['measurement_id']);
+        }
+
+        return null;
+    }
+
     /**
      * A destination ready to send with, null when it is gone, or why it
      * cannot be read (logged once per run, its rows left pending).
@@ -1002,20 +2276,21 @@ final class DestinationQueue
     }
 
     /** A row that waits: pending, its claim undone, due again at $until. */
-    private function wait(int $deliveryId, int $attempts, SendResult $result, int $until): void
+    private function wait(int $userId, int $deliveryId, int $attempts, SendResult $result, int $until): bool
     {
         $stmt = $this->conn->prepareWrite('UPDATE `' . TableRegistry::DESTINATION_DELIVERIES
-            . "` SET attempts = ?, next_attempt_at = ?, last_status_code = ?, last_error = ?, summary = COALESCE(?, summary) WHERE delivery_id = ? AND status = 'pending'");
-        $this->conn->bind($stmt, 'iiissi', [$attempts, $until, $result->status, $result->reason === '' ? null : self::clip($result->reason, 255),
-            $result->summary === [] ? null : self::summaryJson($result->summary), $deliveryId]);
-        $this->conn->executeUpdate($stmt);
+            . "` SET attempts = ?, next_attempt_at = ?, last_status_code = ?, last_error = ?, summary = COALESCE(?, summary) WHERE delivery_id = ? AND user_id = ? AND status = 'pending' AND attempts = ?");
+        $this->conn->bind($stmt, 'iiissiii', [$attempts, $until, $result->status, $result->reason === '' ? null : self::clip($result->reason, 255),
+            $result->summary === [] ? null : self::summaryJson($result->summary), $deliveryId, $userId, $attempts + 1]);
+
+        return $this->conn->executeUpdate($stmt) === 1;
     }
 
-    /** Every pending conversion of a destination that needs its operator waits until $until, so no run reads them before. */
+    /** Every pending conversion and correction of a destination that needs its operator waits until $until, so no run reads them before. */
     private function waitDestination(int $userId, int $destinationId, int $until): void
     {
         $stmt = $this->conn->prepareWrite('UPDATE `' . TableRegistry::DESTINATION_DELIVERIES
-            . "` SET next_attempt_at = GREATEST(next_attempt_at, ?) WHERE destination_id = ? AND user_id = ? AND status = 'pending' AND kind = 'conversion'");
+            . "` SET next_attempt_at = GREATEST(next_attempt_at, ?) WHERE destination_id = ? AND user_id = ? AND status = 'pending' AND kind IN ('conversion', 'correction')");
         $this->conn->bind($stmt, 'iii', [$until, $destinationId, $userId]);
         $this->conn->executeUpdate($stmt);
     }
@@ -1093,13 +2368,25 @@ final class DestinationQueue
     }
 
     /** @param array<string, mixed>|null $summary */
-    private function finish(int $deliveryId, string $status, ?int $code, string $reason, ?array $summary, int $now): void
+    private function finish(int $deliveryId, string $status, ?int $code, string $reason, ?array $summary, int $now, ?int $claimedAttempts = null, bool $handedOff = false): bool
     {
-        $stmt = $this->conn->prepareWrite('UPDATE `' . TableRegistry::DESTINATION_DELIVERIES
-            . '` SET status = ?, last_status_code = ?, last_error = ?, summary = COALESCE(?, summary), sent_at = ? WHERE delivery_id = ?');
-        $this->conn->bind($stmt, 'sissii', [$status, $code, $reason === '' ? null : self::clip($reason, 255),
-            $summary === null || $summary === [] ? null : self::summaryJson($summary), $status === 'sent' ? $now : null, $deliveryId]);
-        $this->conn->executeUpdate($stmt);
+        $sql = 'UPDATE `' . TableRegistry::DESTINATION_DELIVERIES
+            . '` SET status = ?, last_status_code = ?, last_error = ?, summary = COALESCE(?, summary), sent_at = ? WHERE delivery_id = ?';
+        $types = 'sissii';
+        $values = [$status, $code, $reason === '' ? null : self::clip($reason, 255),
+            $summary === null || $summary === [] ? null : self::summaryJson($summary), $status === 'sent' ? $now : null, $deliveryId];
+        if ($claimedAttempts !== null) {
+            $sql .= $handedOff ? " AND attempts = ? AND status = 'failed' AND last_error = ?" : " AND attempts = ? AND status = 'pending'";
+            $types .= $handedOff ? 'is' : 'i';
+            $values[] = $claimedAttempts;
+            if ($handedOff) {
+                $values[] = Ga4Destination::REFUND_HANDOFF;
+            }
+        }
+        $stmt = $this->conn->prepareWrite($sql);
+        $this->conn->bind($stmt, $types, $values);
+
+        return $this->conn->executeUpdate($stmt) === 1;
     }
 
     /** @param array<string, mixed> $summary */
@@ -1110,8 +2397,20 @@ final class DestinationQueue
         }
         $json = json_encode($summary, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR);
 
-        // A summary too long for its column is dropped whole, never cut into invalid JSON.
-        return strlen($json) <= 1000 ? $json : null;
+        if (strlen($json) <= 1000) {
+            return $json;
+        }
+
+        // A summary too long for its column is dropped whole, never cut into
+        // invalid JSON; the correction target stays, or the sale's
+        // corrections could never be confirmed.
+        $receipt = array_intersect_key($summary, array_flip(['correction_target', 'ga4_purchase', 'ga4_refund', 'order_id', 'currency', 'already_in_google_ads', 'adjustment_type']));
+        if ($receipt === []) {
+            return null;
+        }
+        $compact = json_encode($receipt, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR);
+
+        return mb_strlen($compact, 'UTF-8') <= 1000 ? $compact : null;
     }
 
     private static function clip(string $text, int $chars): string

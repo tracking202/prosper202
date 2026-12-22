@@ -107,6 +107,24 @@ final class UpdateRoutesPermissionTest extends TestCase
         self::assertNotEmpty($reached);
     }
 
+    /**
+     * Deleting clicks removes their conversions, as Delete Subids does, so it
+     * asks what that route asks, and conversions:write besides the path's
+     * clicks:write; it is not stageable.
+     */
+    public function testClickDeletionAsksWhatDeleteSubidsAsks(): void
+    {
+        $registrations = $this->registrations(self::source());
+        $match = $this->router($registrations, '$router')->match('POST', '/clicks/delete');
+        self::assertNotNull($match, 'POST /clicks/delete is served');
+        $route = $registrations[($match['handler'])()];
+        self::assertSame(['$updateSection'], $route['middleware'], "POST /clicks/delete (line {$route['line']}) runs the access_to_update_section middleware");
+        self::assertSame('$auth->requirePermission($db,\'delete_individual_subids\');', $this->firstStatement($route['handler']), 'it asks for delete_individual_subids before anything else');
+        self::assertStringContainsString('$auth->requireScope(\'conversions:write\');', $route['handler']);
+        self::assertStringContainsString('ClicksController::class)->delete' . self::WRITE_ARGS, $route['handler']);
+        self::assertNull($this->router($registrations, '$stageableRouter')->match('POST', '/clicks/delete'), 'POST /clicks/delete is not stageable');
+    }
+
     public function testTheMiddlewareAsksForAccessToUpdateSection(): void
     {
         $src = self::source();

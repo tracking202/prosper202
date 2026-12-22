@@ -378,6 +378,16 @@ final class ReleaseTreeTest extends TestCase
         self::assertFalse($tree->ships('unlisted.md'));
     }
 
+    public function testGa4ReconciliationRunsFromTheReleasedTree(): void
+    {
+        $tree = ReleaseTree::load(self::REPO . '/build/release-manifest.php');
+        $command = 'bin/reconcile-ga4-refund.php';
+        self::assertTrue($tree->ships($command));
+        [$status, $output] = $this->runCommand([PHP_BINARY, self::REPO . '/' . $command]);
+        self::assertSame(2, $status);
+        self::assertStringContainsString('php ' . $command . ' initialize', $output);
+    }
+
     public function testTheReleaseShipsTheSkillsItsCommandsAreReadWith(): void
     {
         $tree = ReleaseTree::load(self::REPO . '/build/release-manifest.php');
