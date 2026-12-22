@@ -1400,7 +1400,7 @@ function getGeoData($ip)
         return [
             'country' => '',
             'country_code' => '',
-            'is_european_union' => false,
+            'is_european_union' => 'Unknown',
             'continent' => '',
             'city' => '',
             'region' => '',
@@ -1427,7 +1427,8 @@ function getGeoData($ip)
         $record = $reader->city($ip_address);
         $country = $record->country->name;
         $country_code = $record->country->isoCode;
-        $is_european_union = $record->country->isInEuropeanUnion;
+        // The library answers false for a country it does not know too.
+        $is_european_union = $country === null ? null : $record->country->isInEuropeanUnion;
         $continent = $record->continent->name;
         $city = $record->city->name;
         $region = $record->mostSpecificSubdivision->name;
@@ -1437,7 +1438,7 @@ function getGeoData($ip)
         $record = '';
         $country = '';
         $country_code = '';
-        $is_european_union = false;
+        $is_european_union = null;
         $continent = '';
         $city = '';
         $region = '';
@@ -1453,7 +1454,7 @@ function getGeoData($ip)
             $country_code = "non";
         }
 
-        if ($is_european_union == null) {
+        if ($is_european_union === null) {
             $is_european_union = "Unknown";
 
             //sometime continent is known as not Europe but EU status is still set as unknown
