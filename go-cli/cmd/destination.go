@@ -859,7 +859,7 @@ var destinationTestCmd = &cobra.Command{
 			// The flag is the operator's word that a counted event is meant; the API refuses real without it.
 			body["confirm_counted"] = true
 		}
-		data, err := c.Post("destinations/"+args[0]+"/test", body)
+		data, err := c.PostUpdate("destinations/"+args[0]+"/test", nil, body)
 		if err != nil {
 			if _, check := body["check_sent_at"]; check {
 				return withStatusHint(err, statusHint{http.StatusNotFound, "", destinationListHint},
@@ -868,6 +868,9 @@ var destinationTestCmd = &cobra.Command{
 					statusHint{http.StatusUnprocessableEntity, "destination", "--check-sent-at needs a ChatGPT Ads destination with an ad connection to its pixel's account (`p202 ad-connection list`)."})
 			}
 			if _, real := body["real"]; real {
+				if api.MayHaveRun(err) {
+					return withHint(err, "%s", "The event may have been sent, and OpenAI counts each one, so do not send another yet. `p202 destination deliveries "+args[0]+" --kind test` lists it with its sent_at once the server has logged it; `p202 destination test "+args[0]+" --check-sent-at <sent_at>` then says whether it arrived, sending nothing. If none is listed after a minute, look in Ads Manager › Conversions.")
+				}
 				return withStatusHint(err, statusHint{http.StatusNotFound, "", destinationListHint},
 					statusHint{http.StatusUnprocessableEntity, "real", "--real needs a ChatGPT Ads destination and an ad connection to its pixel's account (`p202 ad-connection list`)."})
 			}

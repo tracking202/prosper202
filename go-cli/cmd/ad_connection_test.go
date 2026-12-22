@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"p202/internal/api"
 )
@@ -390,5 +391,117 @@ func TestAdConnectionOpenAiOutageIsNotABadKey(t *testing.T) {
 	_, _, err := executeCommand("ad-connection", "create", "--api-key-file", keyFile, "--json")
 	if err == nil || exitCodeForError(err) != ExitValidation || !strings.Contains(hintFor(err), advertiserKeyWhere) {
 		t.Errorf("a refused key: err %v, exit %d, hint %q", err, exitCodeForError(err), hintFor(err))
+	}
+}
+
+// waitRecorder notes how long the client gives each request it sends.
+type waitRecorder struct {
+	base  http.RoundTripper
+	waits map[string]time.Duration
+}
+
+func (w waitRecorder) RoundTrip(r *http.Request) (*http.Response, error) {
+	if deadline, ok := r.Context().Deadline(); ok {
+		w.waits[r.Method+" "+r.URL.Path] = time.Until(deadline)
+	}
+	return w.base.RoundTrip(r)
+}
+
+// A run, a setup, a real test event and a refit may each take longer on the
+// server than an ordinary request is given: the CLI waits for their answer,
+// and gives a plain read no longer than before.
+func TestCommandsTheServerTakesLongOverWaitForItsAnswer(t *testing.T) {
+	srv := httptest.NewServer(withCapabilities(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"data":{"status":"fitted","run":{"complete":true}}}`))
+	}))
+	defer srv.Close()
+	tmp := t.TempDir()
+	setTestHome(t, tmp)
+	writeTestConfig(t, tmp, srv.URL, "test-key")
+	waits := map[string]time.Duration{}
+	saved := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = saved })
+	http.DefaultTransport = waitRecorder{base: saved, waits: waits}
+
+	for _, c := range []struct {
+		args    []string
+		request string
+		long    bool
+	}{
+		{[]string{"spend", "sync", "run", "1"}, "POST /api/v3/spend-ledger/sync/1/run", true},
+		{[]string{"ad-connection", "setup", "1"}, "POST /api/v3/ad-connections/1/setup", true},
+		{[]string{"destination", "test", "3", "--real"}, "POST /api/v3/destinations/3/test", true},
+		{[]string{"ltv", "payback", "refit"}, "POST /api/v3/reports/payback/learning", true},
+		{[]string{"ad-connection", "check", "1"}, "POST /api/v3/ad-connections/1/check", false},
+		{[]string{"spend", "sync", "list"}, "GET /api/v3/spend-ledger/sync", false},
+	} {
+		if _, _, err := executeCommand(append(c.args, "--json")...); err != nil {
+			t.Errorf("%v: %v", c.args, err)
+			continue
+		}
+		wait, sent := waits[c.request]
+		if !sent || (wait > 2*time.Minute) != c.long {
+			t.Errorf("%v: %s waits %s (sent: %v), want longer than 2 minutes: %v", c.args, c.request, wait.Round(time.Second), sent, c.long)
+		}
+	}
+}
+
+// An answer that never came does not say the work was not done, so the hint
+// says what may have happened and how to find out. A server that could not be
+// connected to did nothing, and keeps the hint about the connection.
+func TestALostAnswerSaysWhatMayHaveHappenedAndHowToFindOut(t *testing.T) {
+	status := 0
+	srv := httptest.NewServer(withCapabilities(func(w http.ResponseWriter, r *http.Request) {
+		if status != 0 {
+			w.WriteHeader(status)
+			w.Write([]byte(`<html>Gateway Time-out</html>`))
+			return
+		}
+		conn, _, err := w.(http.Hijacker).Hijack()
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		conn.Close()
+	}))
+	defer srv.Close()
+	deadSrv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	dead := deadSrv.URL
+	deadSrv.Close()
+	tmp := t.TempDir()
+	setTestHome(t, tmp)
+
+	for name, c := range map[string]struct {
+		args []string
+		want []string
+	}{
+		"spend sync run": {[]string{"spend", "sync", "run", "4"},
+			[]string{"may have written", "p202 spend sync list", "nothing twice"}},
+		"ad-connection setup": {[]string{"ad-connection", "setup", "4"},
+			[]string{"may still be running", "are kept", "p202 ad-connection get 4"}},
+		"destination test --real": {[]string{"destination", "test", "4", "--real"},
+			[]string{"may have been sent", "do not send another", "p202 destination deliveries 4 --kind test", "p202 destination test 4 --check-sent-at"}},
+		"ltv payback refit": {[]string{"ltv", "payback", "refit"},
+			[]string{"may still be running", "p202 ltv payback"}},
+	} {
+		for _, lost := range []struct{ status, exit int }{{0, ExitNetwork}, {http.StatusGatewayTimeout, ExitServer}} {
+			status = lost.status
+			writeTestConfig(t, tmp, srv.URL, "test-key")
+			_, _, err := executeCommand(append(c.args, "--json")...)
+			if err == nil || exitCodeForError(err) != lost.exit {
+				t.Errorf("%s, status %d: err %v, exit %d, want %d", name, lost.status, err, exitCodeForError(err), lost.exit)
+				continue
+			}
+			for _, want := range c.want {
+				if hint := hintFor(err); !strings.Contains(hint, want) {
+					t.Errorf("%s, status %d: hint %q does not say %q", name, lost.status, hint, want)
+				}
+			}
+		}
+		writeTestConfig(t, tmp, dead, "test-key")
+		_, _, err := executeCommand(append(c.args, "--json")...)
+		if hint := hintFor(err); err == nil || !strings.Contains(hint, "p202 config test") || strings.Contains(hint, "may ") {
+			t.Errorf("%s, no server: err %v, hint %q, want the connection's", name, err, hint)
+		}
 	}
 }

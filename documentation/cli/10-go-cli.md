@@ -739,7 +739,10 @@ unusable, and 1 for a refused key (replace it with `p202 ad-connection
 update`), a sync that is off, another currency, a request OpenAI refused
 (`request`: sending it again gets the same answer) or a page of spend the
 ledger refused (`spend`). A run that stops at its budget or leaves a row out
-says "Not complete"; the next run goes on.
+says "Not complete"; the next run goes on. The command waits for the whole
+run. If the connection drops before its answer, the hint says the run may have
+written rows and names `p202 spend sync list`; running it again adds nothing
+twice.
 
 ## Review Plans
 
@@ -1154,6 +1157,18 @@ and no key was judged. Its hint says to wait a minute and run the same
 command again; the command's own hints (where the key is, which command
 lists ids) are attached only to the answers they are true of, a 422 naming
 the field or a 404.
+
+`p202 spend sync run`, `p202 ad-connection setup`, `p202 destination test`
+and `p202 ltv payback refit` wait up to 15 minutes for their answer, as the
+Update commands do; other requests wait 30 seconds. When no answer arrives, or
+a server failure stands in for one, the work may have been done: the error is
+`network` (exit 3) or `server` (exit 4), and the hint says what may have
+happened and which command shows it. For `p202 destination test --real` that
+is `p202 destination deliveries <id> --kind test`, then `--check-sent-at`,
+rather than a second counted event. A server that could not be connected to
+did nothing, and the hint is about the connection. `p202 attribution retry`
+says "Nothing was run again" only when that is known: the server refused the
+request, or was not reached.
 
 Lists of valid values (supported entities, the metrics a response did
 contain) sit in the message itself, so they are visible even when the hint

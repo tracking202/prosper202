@@ -1,0 +1,5 @@
+-- Fixed: Go CLI: p202 spend sync run, ad-connection setup, destination test and ltv payback refit wait for the server's answer, up to 15 minutes. They gave up after 30 seconds, so a run that was still working was reported as a connection failure. When the answer is lost all the same, the hint now says what may have been done and how to see it: p202 spend sync list for a run (running it again adds nothing twice), p202 ad-connection get for a setup, and for destination test --real, whose event OpenAI counts, p202 destination deliveries --kind test and --check-sent-at rather than a second event.
+app: Fixed: p202 waits for a long spend sync, ad connection setup or real test event, and says how to check one whose answer was lost.
+
+-- Fixed: Go CLI: p202 attribution retry says "Nothing was run again" only when the server refused the request or was not reached. After a server error or a lost answer it says the work may have been run and to look at p202 attribution queue first. A refused key and a rate limit keep their own hints.
+app: Fixed: p202 attribution retry no longer says nothing was run when the work may have been.

@@ -105,7 +105,7 @@ var adSpendSyncRunCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		data, err := c.Post("spend-ledger/sync/"+args[0]+"/run", map[string]interface{}{})
+		data, err := c.PostUpdate("spend-ledger/sync/"+args[0]+"/run", nil, map[string]interface{}{})
 		if err != nil {
 			return adSpendSyncRunError(err, args[0])
 		}
@@ -157,6 +157,9 @@ func adSpendSyncRunError(err error, id string) error {
 			}
 			return withHint(err, "This run wrote %d hour row(s) before it stopped, and they stand; the ledger replaces each hour, so running it again adds nothing twice. %s, then run `p202 spend sync run %s` again, or leave it to the hourly run.", int(rows), wait, id)
 		}
+	}
+	if api.MayHaveRun(err) {
+		return withHint(err, "The run may have written rows, and may still be going: `p202 spend sync list` shows its last run and how far it read. Running it again adds nothing twice (the ledger replaces each hour). If it fails again, `p202 config test` checks the connection and `p202 system health` the server.")
 	}
 	return withStatusHint(err,
 		statusHint{http.StatusNotFound, "", adSpendSyncListHint},

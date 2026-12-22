@@ -667,6 +667,8 @@ const UpdateWriteTimeout = 15 * time.Minute
 // maxDownloadSize, refusing a larger one rather than truncating it (a revenue
 // report's answer lists every line it did not record). A dry run is a read,
 // so --staged never stamps it; the commands refuse --staged for the writes.
+// Every other POST the server may answer later than requestTimeout (a spend
+// sync run, an ad connection's setup, a real test event) goes through it too.
 func (c *Client) PostUpdate(path string, params map[string]string, body interface{}) ([]byte, error) {
 	return c.doWith(c.slowClient(), "POST", path, params, body, nil, maxDownloadSize, true)
 }
