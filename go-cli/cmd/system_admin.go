@@ -27,6 +27,7 @@ import (
 //	p202 system login-log                  the sign-in attempts the page lists
 //	p202 system retention show|set|delete-before
 //	p202 system isp-lookup show|enable|disable
+//	p202 system host-survey show|share|decline   (system_host_survey.go)
 //	p202 system integrations               the IPN / postback URLs to paste into each network
 //	p202 system metrics                    GET /system/metrics (sync counters, queue, alerts)
 //

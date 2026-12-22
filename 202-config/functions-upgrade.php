@@ -6152,6 +6152,8 @@ class UPGRADE
                 \Prosper202\Database\Tables\LtvTables::offerTests(),
                 \Prosper202\Database\Tables\LtvTables::offerDecisions(),
                 \Prosper202\Database\Tables\LtvTables::offerExposures(),
+                // The hosting survey's answer, not answered on an upgraded install (Prosper202\HostSurvey).
+                \Prosper202\Database\Tables\SecretTables::hostSurvey(),
             ]);
             if ($step_ok) {
                 if (_upgrade_query("UPDATE 202_version SET version='1.9.82'") !== false) {

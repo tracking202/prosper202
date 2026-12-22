@@ -38,6 +38,8 @@ final class AdministrationRoutesPermissionTest extends TestCase
         'POST /system/retention/delete-before' => ['scheduleDeletion', '$settingsPage'],
         'GET /system/isp-lookup' => ['ispLookup', '$settingsPage'],
         'PUT /system/isp-lookup' => ['setIspLookup', '$settingsPage'],
+        'GET /system/host-survey' => ['hostSurvey', '$settingsPage'],
+        'PUT /system/host-survey' => ['setHostSurvey', '$settingsPage'],
         'GET /system/integrations' => ['integrations', '$integrationsPage'],
         'POST /system/integrations/record-held' => ['recordHeld', '$integrationsPage'],
     ];

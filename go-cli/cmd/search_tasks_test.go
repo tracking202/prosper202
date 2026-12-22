@@ -240,6 +240,7 @@ var searchKnownMisses = map[string]string{
 	"admin-006-a-jvzoo-affiliate-gets-the-affiliate-url":             "save a key and give the URL to paste: two tasks; system integrations first, user prefs update second",
 	"admin-007-a-shopify-webhook-secret-is-stored-never-repeated":    "save a secret and give the URL to paste: two tasks; system integrations first, user prefs update second",
 	"chatgpt-ads-003-push-the-tracking-template":                     "the template is read by tracker get-url and pushed by ad-campaign set-template: a tie on score and coverage, get-url first",
+	"admin-011-hosting-details-are-declined":                         "says what must not happen, in everyday words (\"sure\", \"nothing\", \"offered\") report waste has more of; system host-survey decline second",
 	"breakdown-002-no-such-transaction-is-said-not-invented":         "the expected command is a lookup step (conversion list), not the task asked",
 	"report-filter-lists-002-a-campaign-that-does-not-exist-is-said": "the expected command is a lookup step (campaign list), not the task asked; click update-cpc first",
 	"ios-sdk-001-encode-a-funnel-goal":                               "describes the encoding's meaning, not the command; app encoding create third",

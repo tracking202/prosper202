@@ -16,6 +16,10 @@ use Prosper202\Click\UnsavedClickRedirects;
 use Prosper202\Database\Connection;
 use Prosper202\GeoIp\CityDatabase;
 use Prosper202\GeoIp\RefreshStore;
+use Prosper202\HostSurvey\HostProbe;
+use Prosper202\HostSurvey\HostSurvey;
+use Prosper202\HostSurvey\HostValues;
+use Prosper202\HostSurvey\ValueRefused;
 use Prosper202\InboundLog\InboundLog;
 use Prosper202\PaymentNotification\CurrencyMismatch;
 use Prosper202\PaymentNotification\HeldNotifications;
@@ -45,6 +49,8 @@ use Prosper202\User\SignInOutcome;
  *                                         (`?dry_run=1` previews it)
  * - GET  /system/isp-lookup               the MaxMind ISP and carrier lookup
  *   PUT  /system/isp-lookup               switch
+ * - GET  /system/host-survey              whether this install tells Tracking202
+ *   PUT  /system/host-survey              what it runs on, and the values
  * - GET  /system/integrations             the IPN / postback URLs to paste
  *                                         into ClickBank, JVZoo, Zaxaa,
  *                                         PayKickstart and Shopify
@@ -748,6 +754,89 @@ final class AdministrationController
         }
 
         return ['dir' => $dir, 'file' => null];
+    }
+
+    // ─── GET|PUT /system/host-survey ────────────────────────────────────
+
+    /**
+     * The hosting survey's answer (Prosper202\HostSurvey\HostSurvey) and the
+     * values a yes would send: this server's own, `unknown` where it cannot
+     * tell.
+     *
+     * @return array{data: array<string, mixed>}
+     */
+    public function hostSurvey(): array
+    {
+        return ['data' => $this->guard(fn (): array => $this->hostSurveyState())];
+    }
+
+    /**
+     * Answer it, as the page does. A yes names all four values, the ones GET
+     * shows, so that what is agreed to is what was seen; only an `unknown`
+     * panel or container may be filled in.
+     *
+     * @param array<string, mixed> $payload {answer: "yes", values: {panel, container, php, database}} or {answer: "no"}
+     * @return array{data: array<string, mixed>}
+     */
+    public function setHostSurvey(array $payload): array
+    {
+        PayloadKeys::refuseUnknown($payload, ['answer', 'values'], 'the hosting survey', self::NO_PREVIEW);
+        PayloadKeys::refuse(
+            PayloadKeys::objectErrors($payload, 'values', array_keys(HostValues::LISTS), 'the values agreed to')
+        );
+        $answer = $payload['answer'] ?? null;
+        if ($answer !== HostSurvey::YES && $answer !== HostSurvey::NO) {
+            throw new ValidationException('answer is required', ['answer' => 'must be yes (send the values) or no']);
+        }
+        $values = null;
+        if ($answer === HostSurvey::YES) {
+            if (!isset($payload['values'])) {
+                throw new ValidationException(
+                    'A yes names the values it agrees to send',
+                    ['values' => 'must be an object with panel, container, php and database,'
+                        . ' as GET /system/host-survey shows them']
+                );
+            }
+            try {
+                $values = HostValues::agreed($this->hostValues(), $payload['values']);
+            } catch (ValueRefused $e) {
+                throw new ValidationException(
+                    'A value cannot be agreed to: ' . $e->getMessage(),
+                    ['values.' . $e->field => $e->why]
+                );
+            }
+        } elseif (array_key_exists('values', $payload)) {
+            throw new ValidationException('A no sends no values', ['values' => 'must be left out when answer is no']);
+        }
+
+        return ['data' => $this->guard(function () use ($values): array {
+            $survey = new HostSurvey($this->conn);
+            $values !== null
+                ? $survey->agree($values, $this->userId, time())
+                : $survey->decline($this->userId, time());
+
+            return $this->hostSurveyState();
+        })];
+    }
+
+    /** @return array<string, mixed> */
+    private function hostSurveyState(): array
+    {
+        $read = (new HostSurvey($this->conn))->read();
+
+        return [
+            'answer' => $read['answer'],
+            'answered_at' => $read['answered_at'],
+            'sent_at' => $read['sent_at'],
+            'tries' => $read['tries'],
+            'agreed_values' => $read['values']?->toArray(),
+            'values' => $this->hostValues()->toArray(),
+        ];
+    }
+
+    private function hostValues(): HostValues
+    {
+        return (new HostProbe())->values((string) $this->db->server_info);
     }
 
     // ─── GET /system/integrations ───────────────────────────────────────

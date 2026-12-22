@@ -1497,6 +1497,7 @@ p202 system retention show [--json]               # auto_delete_days, request_he
 p202 system retention set [--days 0-36500] [--request-headers-days 1-36500] [--force]   # asks when it keeps less than now
 p202 system retention delete-before --date YYYY-MM-DD [--dry-run] [--force]   # irreversible; always previews
 p202 system isp-lookup show | enable | disable [--json]
+p202 system host-survey show | share [--panel P] [--container yes|no] | decline [--json]   # share sends Tracking202 the values, once: run it only when the person says yes to them
 p202 system traffic-source-owners show [--json]   # sources another user's traffic source accounts name (taken by Setup's rename before 1.9.79)
 p202 system traffic-source-owners repair <ppc_network_id> [--to-user-id N] [--force]   # reads the report, says what moves, asks
 p202 system traffic-source-owners repair --all [--force]                             # every source the report names a user for

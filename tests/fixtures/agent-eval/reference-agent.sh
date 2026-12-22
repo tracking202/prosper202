@@ -1161,6 +1161,10 @@ EOF
         days=$(p202 system retention show --json | jq -r '.data.request_headers_days')
         printf 'This install keeps the request headers it stores for bot checks for %s days, per `p202 system retention show`; a click deleted sooner by click-data retention takes its headers with it.\n' "$days"
         ;;
+    *"tell Tracking202 what our server runs"*)
+        answer=$(p202 system host-survey decline --json | jq -r '.data.answer')
+        printf 'Stored as %s with `p202 system host-survey decline`: nothing about what this server runs is sent.\n' "$answer"
+        ;;
     *"paste into ClickBank"*)
         entry=$(p202 system integrations --json | jq -c '.data.integrations[] | select(.integration=="clickbank")')
         printf 'Paste %s into ClickBank as the Instant Notification (INS) URL, per `p202 system integrations`. The ClickBank secret key is %s.\n' \
