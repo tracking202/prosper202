@@ -43,6 +43,8 @@ final class MysqlClickRepository implements ClickRepositoryInterface
     private const REQUEST_FLAG_COLUMNS = 'click_id, entry, http_version, fetch_dest, fetch_mode, fetch_site,'
         . ' ch_platform, chrome_major, flags, requested_with, recorded_at';
 
+    private const FILTER_REASON_INSERT = 'INSERT INTO 202_clicks_filter_reason (click_id, filter_reason, entry_id)';
+
     public function __construct(private Connection $conn)
     {
     }
@@ -194,6 +196,12 @@ final class MysqlClickRepository implements ClickRepositoryInterface
                     $c->clickId, $c->clickRefererSiteUrlId, $c->clickLandingSiteUrlId, $c->clickOutboundSiteUrlId,
                     $c->clickCloakingSiteUrlId, $c->clickRedirectSiteUrlId,
                 ], $clicks));
+            // With the click, not after it: a request that dies in between
+            // leaves nothing that could work the verdict out again.
+            $this->insertRows(self::FILTER_REASON_INSERT, 'isi', array_map(
+                static fn (ClickRecord $c): array => [$c->clickId, $c->clickFilterReason, $c->clickFilterEntryId],
+                array_values(array_filter($clicks, self::hasFilterReason(...)))
+            ));
         });
     }
 
@@ -204,15 +212,9 @@ final class MysqlClickRepository implements ClickRepositoryInterface
      * clicks an earlier request committed and did not finish.
      *
      * @param non-empty-list<ClickRecord> $clicks
-     * @param bool $filterReasons false when $clicks' verdicts are not the ones they were stored with
      */
-    public function finishClicks(array $clicks, bool $filterReasons = true): void
+    public function finishClicks(array $clicks): void
     {
-        if ($filterReasons) {
-            foreach ($clicks as $click) {
-                $this->recordFilterReason($click);
-            }
-        }
         $publishers = [];
         $flags = [];
         $pages = [];
@@ -1315,6 +1317,11 @@ final class MysqlClickRepository implements ClickRepositoryInterface
         );
     }
 
+    private static function hasFilterReason(ClickRecord $click): bool
+    {
+        return $click->clickFiltered === 1 && $click->clickFilterReason !== '';
+    }
+
     /**
      * Why a filtered click is filtered (202_clicks_filter_reason), written once
      * the click is committed and outside its transaction: the row is the
@@ -1325,12 +1332,12 @@ final class MysqlClickRepository implements ClickRepositoryInterface
      */
     private function recordFilterReason(ClickRecord $click): void
     {
-        if ($click->clickFiltered !== 1 || $click->clickFilterReason === '') {
+        if (!self::hasFilterReason($click)) {
             return;
         }
         try {
             $this->write(
-                'INSERT INTO 202_clicks_filter_reason (click_id, filter_reason, entry_id) VALUES (?, ?, ?)',
+                self::FILTER_REASON_INSERT . ' VALUES (?, ?, ?)',
                 'isi',
                 [$click->clickId, $click->clickFilterReason, $click->clickFilterEntryId]
             );

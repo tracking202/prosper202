@@ -7,9 +7,13 @@ namespace Tests\Edge;
 use PHPUnit\Framework\TestCase;
 use Prosper202\Click\ClickId;
 use Prosper202\Click\ClickRetention;
+use Prosper202\Click\MysqlClickRepository;
 use Prosper202\Database\Connection;
+use Prosper202\Edge\EdgeClick;
 use Prosper202\Edge\EdgeIngest;
 use Prosper202\Edge\EdgeKeys;
+use Prosper202\Edge\EdgeVisit;
+use Prosper202\Edge\EdgeVisitReader;
 
 /**
  * POST /edge/clicks over HTTP: who may call it, what it refuses, and that a
@@ -373,6 +377,27 @@ final class EdgeIngestIntegrationTest extends TestCase
             self::assertSame('dry_run_unsupported', json_decode($answer, true)['code'] ?? null);
             self::assertSame(0, self::tablesHolding($click['id']));
         }
+    }
+
+    /** Why a click was filtered is stored with it: a request that died after it leaves the reason. */
+    public function testAFilteredClicksReasonIsStoredInItsTransaction(): void
+    {
+        $db = self::requireScratch();
+        $clicks = [self::click(['ip' => '81.2.69.178']), self::click(['ip' => '81.2.69.178'])];
+        $conn = new Connection($db);
+        $visits = (new EdgeVisitReader($db, $conn))->read(array_map(
+            static fn (array $c): EdgeClick => EdgeClick::read($c, time()),
+            $clicks
+        ))['visits'];
+        $conn->transaction(static fn () => (new MysqlClickRepository($conn))->recordClicksInTransaction(
+            array_map(static fn (EdgeVisit $v) => $v->record, $visits)
+        ));
+        self::assertSame('1', self::one("SELECT click_filtered FROM 202_clicks WHERE click_id = {$clicks[1]['id']}"));
+        self::assertSame(
+            'repeat_visit',
+            self::one("SELECT filter_reason FROM 202_clicks_filter_reason WHERE click_id = {$clicks[1]['id']}")
+        );
+        self::assertNull(self::one("SELECT 1 FROM 202_clicks_filter_reason WHERE click_id = {$clicks[0]['id']}"));
     }
 
     /** @return iterable<string, array{string, list<string>, int, string}> */

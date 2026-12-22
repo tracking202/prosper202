@@ -198,7 +198,7 @@ final class EdgeIngest
                 }
                 unset($chunk[$n]);
             }
-            if ($unfinished !== [] && !$this->finish($this->reader->read(array_values($unfinished))['visits'], false)) {
+            if ($unfinished !== [] && !$this->finish($this->reader->read(array_values($unfinished))['visits'])) {
                 foreach ($unfinished as $n => $click) {
                     $answers[$n] = self::retry($click->id, self::UNFINISHED);
                 }
@@ -234,7 +234,7 @@ final class EdgeIngest
         foreach ($chunk as $n => $click) {
             $answers[$n] ??= $status[$click->id];
         }
-        if (!$this->finish($written['stored'], true)) {
+        if (!$this->finish($written['stored'])) {
             foreach ($answers as $n => $answer) {
                 if ($answer['status'] === self::STORED) {
                     $answers[$n] = self::retry((int) $answer['id'], self::UNFINISHED);
@@ -251,18 +251,16 @@ final class EdgeIngest
      * and finished then.
      *
      * @param list<EdgeVisit> $visits
-     * @param bool $first false for clicks an earlier request stored: their filter reason was
-     *        theirs then, and the repeat check would now find their own visit
      * @return bool whether they are finished
      */
-    private function finish(array $visits, bool $first): bool
+    private function finish(array $visits): bool
     {
         if ($visits === []) {
             return true;
         }
         $clicks = array_map(static fn (EdgeVisit $v): EdgeClick => $v->click, $visits);
         try {
-            $this->clicks->finishClicks(array_map(static fn (EdgeVisit $v) => $v->record, $visits), $first);
+            $this->clicks->finishClicks(array_map(static fn (EdgeVisit $v) => $v->record, $visits));
             $this->rollUp($visits);
             $this->rebuildJourneys($clicks);
             $this->ledger->finish($clicks);
