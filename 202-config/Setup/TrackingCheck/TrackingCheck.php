@@ -86,7 +86,8 @@ final class TrackingCheck
         }
         if ($failed === null) {
             $tracker = (new TestFixtures($this->db))->trackerPublicId($testAccount);
-            $answer = $this->requests->get('tracking202/redirect/dl.php?t202id=' . $tracker);
+            $link = ['t202id' => $tracker] + ($url?->clickQuery($transactionId) ?? []);
+            $answer = $this->requests->get('tracking202/redirect/dl.php?' . http_build_query($link, '', '&', PHP_QUERY_RFC3986));
             [$clickId, $problem] = self::subidOf($answer);
             $steps['click'] = $problem ?? 'The tracking link answered and sent the visitor to the offer with SubID ' . $clickId . '.';
             $failed = $problem !== null ? 'click' : null;
@@ -121,8 +122,10 @@ final class TrackingCheck
         if ($failed === null) {
             $conversion = $this->conversion((int) $clickId, $testAccount, $expected['transaction_id']);
             $click = $this->click((int) $clickId, $testAccount, $startedAt);
-            // A URL with no amount pays the test campaign's payout, which is 0.
-            $problem = self::conversionProblem($conversion, $click, (float) ($expected['amount'] ?? 0));
+            // A URL whose amount is missing or unreadable pays the test campaign's payout, which is 0.
+            $amountProblem = $url?->amountProblem();
+            $problem = self::conversionProblem($conversion, $click, $amountProblem === null ? (float) ($expected['amount'] ?? 0) : 0.0)
+                ?? $amountProblem;
             $steps['conversion'] = $problem ?? 'Conversion ' . $conversion['conv_id'] . ' is in the ledger and counts toward the click\'s value.';
             $failed = $problem !== null ? 'conversion' : null;
         }
@@ -144,7 +147,7 @@ final class TrackingCheck
                 'url' => [
                     'endpoint' => $url->endpoint,
                     'host' => $url->host,
-                    'notes' => $url->notes($this->requests->domain()),
+                    'notes' => [...$url->notes(), ...self::credentialNotes($settings, $received)],
                     'not_sent' => $url->notSent(),
                     'received' => $received === null ? null : [
                         'outcome' => (string) $received['outcome'],
@@ -158,6 +161,27 @@ final class TrackingCheck
         $id = (new CheckStore($this->conn))->save($userId, $result);
 
         return ['check_id' => $id] + $result;
+    }
+
+    /**
+     * What an account that asks for no postback token is not told by the test passing.
+     *
+     * @param array<string, mixed>|null $received
+     * @return list<string>
+     */
+    private static function credentialNotes(?PostbackAuthSettings $settings, ?array $received): array
+    {
+        if ($settings?->mode !== PostbackAuthMode::OFF) {
+            return [];
+        }
+
+        return match ($received['auth'] ?? null) {
+            'invalid' => ['p202_token in this URL is not your postback token. It works because your account does not ask for one.'
+                . ' Copy the URL again from Setup › Postback / Pixel before it does.'],
+            'none' => ['The URL carries no postback token. It works because your account does not ask for one.'
+                . ' Copy the URL again from Setup › Postback / Pixel before it does.'],
+            default => [],
+        };
     }
 
     private static function accepted(PostbackAuthSettings $settings): string

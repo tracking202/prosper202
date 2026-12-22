@@ -10,6 +10,7 @@ use Api\V3\Support\PayloadKeys;
 use Api\V3\Support\StatementHelpers;
 use Api\V3\Support\TrackingBaseLookup;
 use Api\V3\Support\TrackingCheckLimit;
+use Prosper202\Conversion\ClickIdParameters;
 use Prosper202\Database\Connection;
 use Prosper202\Setup\TrackingCheck\InstallRequests;
 use Prosper202\Setup\TrackingCheck\TestUrl;
@@ -66,7 +67,9 @@ final class TrackingCheckController
         PayloadKeys::refuseUnknown($payload, ['url'], 'a tracking check');
         $url = null;
         if (array_key_exists('url', $payload)) {
-            $url = is_string($payload['url']) ? TestUrl::parse($payload['url']) : 'A postback or pixel URL, as text.';
+            $url = is_string($payload['url'])
+                ? TestUrl::parse($payload['url'], ClickIdParameters::ofEveryAccount(new Connection($this->db))[$this->userId] ?? [], $this->trackingBaseUrl())
+                : 'A postback or pixel URL, as text.';
             if (!$url instanceof TestUrl) {
                 throw new ValidationException('The URL cannot be tested', ['url' => $url]);
             }
