@@ -189,7 +189,7 @@ yours to name. It sets no cookie for visitors.
 | Name | Where | What it is for | Kept |
 | --- | --- | --- | --- |
 | `__b_vid` | Storage, your landing page | A random number that recognises a visitor who returns, so they see the same version of the page. | Until the visitor clears it, or refuses |
-| `__b:<site key>:<experiment>` | Storage, your landing page | The version shown, its changes, the page's address and the goals reached. | The experiment's attribution window: 30 minutes unless you set another, 30 days at most |
+| `__b:<site key>:<experiment>` | Storage, your landing page | The version shown, its changes, the page's address and the goals reached. | The experiment's attribution window: 7 days unless you set another, 30 days at most |
 
 The script sends Maxx the page's full address, the referring page, the
 visitor's number, the click's number and signed traffic source when
