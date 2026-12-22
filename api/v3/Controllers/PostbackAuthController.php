@@ -96,6 +96,20 @@ final class PostbackAuthController
      */
     public function rotate(array $payload, ?int $now = null): array
     {
+        [$credential, $grace] = self::rotation($payload);
+        $now ??= time();
+
+        return ['data' => self::shape($this->store()->rotate($this->userId, $credential, $grace, $now), $now)];
+    }
+
+    /**
+     * What a rotation's body asks for: the credential, and the seconds the old one keeps working.
+     *
+     * @param array<string, mixed> $payload
+     * @return array{0: PostbackCredential, 1: int}
+     */
+    public static function rotation(array $payload): array
+    {
         PayloadKeys::refuseUnknown($payload, ['credential', 'grace_hours'], 'a postback credential rotation');
         $errors = [];
         $credential = PostbackCredential::TOKEN;
@@ -114,9 +128,8 @@ final class PostbackAuthController
         if ($errors !== [] || $credential === null || !is_int($hours)) {
             throw new ValidationException('Invalid rotation', $errors);
         }
-        $now ??= time();
 
-        return ['data' => self::shape($this->store()->rotate($this->userId, $credential, $hours * 3600, $now), $now)];
+        return [$credential, $hours * 3600];
     }
 
     /**
