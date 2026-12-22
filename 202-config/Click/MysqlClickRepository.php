@@ -1563,7 +1563,7 @@ final class MysqlClickRepository implements ClickRepositoryInterface
         ];
     }
 
-    /** @return list<int|string|null> */
+    /** @return non-empty-list<int|string|null> */
     private static function requestFlagValues(ClickRecord $click, RequestHeaderFlags $flags): array
     {
         return [
