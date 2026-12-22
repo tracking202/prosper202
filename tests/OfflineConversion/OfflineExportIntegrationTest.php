@@ -299,7 +299,8 @@ final class OfflineExportIntegrationTest extends TestCase
     public function testAGoogleFileHoldsAPossiblyEuropeanVisitorOnlyOnTheirRecordedYes(): void
     {
         // 100 no record, 101 a yes, 102 a yes and a withdrawal, 103 another account's yes, 104 an IPv6 visitor's yes,
-        // 105 outside Europe, 106 no address stored; Google Consent Mode: 107 ad_storage alone, 108 ad_user_data too, 109 that taken back.
+        // 105 outside Europe, 106 no address stored.
+        // Google Consent Mode: 107 ad_storage alone, 108 ad_user_data too, 109 that taken back.
         foreach (range(100, 109) as $id) {
             $this->click($id, 7, ['gclid' => 'EAIaIQ_' . $id, 'msclkid' => str_pad((string) $id, 32, '0')]);
             $this->record($id, MatchMethod::CLICK_ID, ['payout' => (string) $id, 'conv_time' => $this->now - 86400 + $id]);
@@ -310,7 +311,8 @@ final class OfflineExportIntegrationTest extends TestCase
         self::fixture("INSERT INTO 202_consent_records (user_id, click_id, landing_page_id, choice, source, created_at) VALUES
             (1, 101, 1, 'granted', 'page', 1), (1, 102, 1, 'granted', 'page', 1), (1, 102, 1, 'withdrawn', 'page', 2),
             (2, 103, 1, 'granted', 'page', 1), (1, 104, 1, 'granted', 'page', 1), (1, 107, 1, 'granted', 'consent_mode', 1),
-            (1, 108, 1, 'granted', 'consent_mode_ads', 1), (1, 109, 1, 'granted', 'consent_mode_ads', 1), (1, 109, 1, 'granted', 'consent_mode', 2)");
+            (1, 108, 1, 'granted', 'consent_mode_ads', 1),
+            (1, 109, 1, 'granted', 'consent_mode_ads', 1), (1, 109, 1, 'granted', 'consent_mode', 2)");
         $this->names();
         $asked = [];
         $region = static function (string $ip) use (&$asked): bool {

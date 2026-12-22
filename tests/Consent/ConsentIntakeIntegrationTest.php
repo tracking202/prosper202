@@ -286,8 +286,11 @@ final class ConsentIntakeIntegrationTest extends TestCase
         foreach ([$yes, $withdrawn] as $click) {
             self::assertSame('applied', self::apply(['proof' => self::proof($click, self::$page), 'choice' => 'granted', 'source' => 'page']));
         }
-        foreach ([[$storage, 'consent_mode'], [$ads, 'consent_mode_ads'], [$takenBack, 'consent_mode_ads'], [$takenBack, 'consent_mode']] as [$click, $source]) {
-            self::assertSame('applied', self::apply(['proof' => self::proof($click, self::$page), 'choice' => 'granted', 'source' => $source]));
+        $answers = [[$storage, 'consent_mode'], [$ads, 'consent_mode_ads'],
+            [$takenBack, 'consent_mode_ads'], [$takenBack, 'consent_mode']];
+        foreach ($answers as [$click, $source]) {
+            $proof = self::proof($click, self::$page);
+            self::assertSame('applied', self::apply(['proof' => $proof, 'choice' => 'granted', 'source' => $source]));
         }
         self::assertSame([$yes => 'pending', $withdrawn => 'pending', $silent => 'withheld',
             $storage => 'withheld', $ads => 'pending', $takenBack => 'pending'], $rows(), 'only the clicks that said yes');
@@ -297,7 +300,8 @@ final class ConsentIntakeIntegrationTest extends TestCase
         self::assertSame([2, 2], [$out['sent'], $out['withheld']]);
         self::assertSame([$yes => 'sent', $withdrawn => 'withheld', $silent => 'withheld',
             $storage => 'withheld', $ads => 'sent', $takenBack => 'withheld'], $rows());
-        self::assertSame([['ad_user_data' => 'GRANTED'], ['ad_user_data' => 'GRANTED']], array_column($bodies, 'consent'));
+        $granted = ['ad_user_data' => 'GRANTED'];
+        self::assertSame([$granted, $granted], array_column($bodies, 'consent'));
         self::assertFalse(self::refused($takenBack), 'ad_user_data taken back is no withdrawal');
 
         // A yes after the withdrawal gives nothing back.

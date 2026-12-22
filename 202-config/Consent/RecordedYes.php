@@ -38,9 +38,11 @@ final class RecordedYes
     {
         // Written out, so the account-scope scan reads each tie (AccountScopedJoinTest).
         return "(EXISTS (SELECT 1 FROM 202_consent_records AS cy WHERE cy.click_id = cl.click_id"
-            . " AND cy.user_id = cl.user_id AND cy.choice = 'granted' AND cy.source IN ('banner', 'page', 'tcf', 'consent_mode_ads'))"
+            . " AND cy.user_id = cl.user_id AND cy.choice = 'granted'"
+            . " AND cy.source IN ('banner', 'page', 'tcf', 'consent_mode_ads'))"
             . " AND NOT EXISTS (SELECT 1 FROM 202_consent_records AS cn WHERE cn.click_id = cl.click_id"
-            . " AND cn.user_id = cl.user_id AND (cn.choice <> 'granted' OR cn.source = '" . self::STORAGE_ONLY . "')))";
+            . " AND cn.user_id = cl.user_id AND (cn.choice <> 'granted'"
+            . " OR cn.source = '" . self::STORAGE_ONLY . "')))";
     }
 
     /** Whether conversion $convId's click has one. On the primary: the choice may be a moment old. */

@@ -573,12 +573,14 @@ function p202ConsentChanged(before, after, source) {
     if (choice !== '') {
         var ads = source === 'consent_mode' && choice === 'granted';
         if (ads) { p202Store('set', P202_CONSENT_ADS_KEY, p202AdUserData === true ? '1' : '0'); }
-        p202ConsentOutbox.push({choice: choice, source: ads && p202AdUserData === true ? 'consent_mode_ads' : source});
+        if (ads && p202AdUserData === true) { source = 'consent_mode_ads'; }
+        p202ConsentOutbox.push({choice: choice, source: source});
         p202ConsentFlush();
         p202AdUserDataChanged();
     }
     try {
-        document.dispatchEvent(new CustomEvent('p202:consent', {detail: {state: after, source: source}}));
+        var tool = source === 'consent_mode_ads' ? 'consent_mode' : source;
+        document.dispatchEvent(new CustomEvent('p202:consent', {detail: {state: after, source: tool}}));
     } catch (e) { /* no CustomEvent: the page reads p202.consentState() */ }
 }
 // ad_user_data said beside a yes that stands, once per change: refused, it
@@ -590,7 +592,8 @@ function p202AdUserDataChanged() {
     var kept = p202Store('get', P202_CONSENT_ADS_KEY);
     if (p202AdUserData ? kept !== '0' : kept === '0') { return; }
     p202Store('set', P202_CONSENT_ADS_KEY, p202AdUserData ? '1' : '0');
-    p202ConsentOutbox.push({choice: 'granted', source: p202AdUserData ? 'consent_mode_ads' : 'consent_mode', again: true});
+    var source = p202AdUserData ? 'consent_mode_ads' : 'consent_mode';
+    p202ConsentOutbox.push({choice: 'granted', source: source, again: true});
     p202ConsentFlush();
 }
 function p202ConsentPost(body) {
