@@ -217,6 +217,9 @@ try {
 	// Not a failure to retry: the same amount would be refused again (Y5N2).
     \Prosper202\InboundLog\RequestLog::current()?->refuse('amount_out_of_range', $amountError->getMessage(), 422);
 	p202RespondJsonError(422, $amountError->getMessage());
+} catch (\InvalidArgumentException | \Prosper202\Ltv\LtvInputException $valueError) {
+	// An amount, order number or customer that cannot be read: sent again, it would be refused again.
+	p202RespondJsonError(422, $valueError->getMessage());
 } catch (\Prosper202\Conversion\Ledger\ReversalException $reversalError) {
 	p202RespondJsonError(
 		$reversalError->kind === \Prosper202\Conversion\Ledger\ReversalException::CONFLICT ? 422 : 404,
