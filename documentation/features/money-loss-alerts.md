@@ -38,7 +38,13 @@ is alerted again.
 campaign whose cost today reaches the cap with no conversion today is alerted,
 at most once a day. Any conversion recorded today counts, an upload included.
 "Today" is your account's day in its time zone, and cost
-is every click's, filtered clicks included, since each was paid for.
+is every click's, filtered clicks included, since each was paid for. It is
+the campaign's cost in the reports: where the
+[spend ledger](../api/29-spend-ledger.md) has a click's ad and hour, what the
+platform billed instead of the CPC typed on the tracking link, and the CPC
+otherwise. Billed spend counts from the hourly run after it reaches the
+ledger; spend in hours no click carried its ad belongs to no campaign and is
+not counted.
 When today's clicks came from ChatGPT Ads (the `campaign_id` the ChatGPT Ads
 tracking template puts on each click, on a traffic source account linked to
 an [ad connection](../api/28-ad-connections.md)), the alert names those
