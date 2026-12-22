@@ -100,6 +100,9 @@ var agentGuardSetCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
+		if err := c.BindTaskReads(); err != nil {
+			return err
+		}
 		current, err := c.Get("agent-guard", nil)
 		if err != nil {
 			return err
