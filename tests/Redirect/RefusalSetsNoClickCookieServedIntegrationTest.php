@@ -324,6 +324,31 @@ final class RefusalSetsNoClickCookieServedIntegrationTest extends TestCase
         self::assertNotNull($kept['tracking202subid'] ?? null);
     }
 
+    /**
+     * A simple page's go.php link answers with its outbound cookie, the URL of
+     * pci.php, which reads only its own query: the link's refusal goes with it.
+     */
+    public function testTheHopOfASimplePagesOutboundCookieIsToldTheRefusal(): void
+    {
+        $go = 'redirect/go.php?lpip=' . (self::SIMPLE_PAGE + self::PUBLIC);
+        $hop = self::$base . '/tracking202/redirect/pci.php?pci=' . self::CLICK;
+        $held = 'Cookie: tracking202subid=7650999; tracking202outbound=' . rawurlencode($hop);
+        $follow = function (string $link, string $cookies): array {
+            [$head] = $this->fetch($link, [$cookies]);
+            self::assertSame(1, preg_match('~^Location:\s*\S+/tracking202/redirect/(pci\.php\S+)~mi', $head, $m), $head);
+
+            return $this->cookieValues($m[1], [$cookies]);
+        };
+
+        self::assertSame(['tracking202subid' => null], $follow($go . '&p202_consent=0', $held));
+        self::assertSame(['tracking202subid' => null], $follow($go . '&p202_consent[]=1', $held), 'a list is no yes');
+        foreach (['', '&p202_consent=1'] as $noRefusal) {
+            self::assertSame((string) self::CLICK, $follow($go . $noRefusal, $held)['tracking202subid'] ?? null, $noRefusal);
+        }
+        [$head] = $this->fetch($go . '&p202_consent=0', ['Cookie: tracking202outbound=' . rawurlencode('https://shop.example/a?b=1')]);
+        self::assertMatchesRegularExpression('~^Location:\s*https://shop\.example/a\?b=1\r?$~mi', $head, 'no other URL is told');
+    }
+
     /** @return iterable<string, array{string}> */
     public static function clickOutsOfTheRefusedClick(): iterable
     {
