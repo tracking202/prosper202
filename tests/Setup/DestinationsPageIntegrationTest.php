@@ -227,6 +227,7 @@ final class DestinationsPageIntegrationTest extends TestCase
     public function testAnEditSavesWhatTheFormShowsAndKeepsTheSecretLeftBlank(): void
     {
         $form = self::editForm(self::page(), $this->ga4);
+        self::assertStringContainsString('looks like an email address or a phone number is left out', $form, 'the panel says what GA4 is not sent');
         self::assertStringContainsString('value="G-ABC123"', $form, 'the stored settings are offered');
         self::assertStringNotContainsString(self::SECRET, $form, 'the secret is never shown');
         self::assertStringNotContainsString(' open', substr($form, 0, 80), 'closed until asked for');

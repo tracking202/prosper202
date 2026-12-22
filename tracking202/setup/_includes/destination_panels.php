@@ -641,7 +641,7 @@ function p202_destination_edit(array $d, array $campaigns, ?array $posted, array
                         ? 'A campaign listed here is sent as its own event type; every other campaign uses the type above. Set a row to Not set to remove it. Save to get more rows.'
                         : ($isAds
                         ? 'A campaign listed here uploads to its own action; every other campaign uses the action above. Clear a row\'s action to remove it. Save to get more rows.'
-                        : 'Each parameter is sent with the click field you pick (value, currency and transaction_id are always sent). Set a row to Not sent to remove it. Save to get more rows.'); ?></div>
+                        : 'Each parameter is sent with the click field you pick (value, currency and transaction_id are always sent). A value that looks like an email address or a phone number is left out, since Google Analytics takes neither; the log names the parameter. Set a row to Not sent to remove it. Save to get more rows.'); ?></div>
                 </div>
                 <?php } ?>
                 <div class="mb-3">

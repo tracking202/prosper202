@@ -12,6 +12,11 @@ use Prosper202\Attribution\WebhookSender;
  * request every outbound webhook uses). /mp/collect answers 2xx even for an
  * event it drops, so a test fire goes to /debug/mp/collect, which says what
  * is wrong and records nothing.
+ *
+ * Google Analytics takes no unhashed personal data, and a link can carry
+ * some in any click field: a mapped value that looks like an email address
+ * or a phone number (PersonalValue) is left out, and the log names the
+ * parameter and why, never the value.
  */
 final class Ga4Destination implements DestinationType
 {
@@ -150,7 +155,8 @@ final class Ga4Destination implements DestinationType
         } catch (DestinationInputException $e) {
             return new SendResult(false, false, null, $e->getMessage());
         }
-        $summary = self::summary($body);
+        $leftOut = self::leftOut($settings, $facts);
+        $summary = self::summary($body, $leftOut);
         if (!$test && $now - $facts->convTime > self::MAX_AGE_SECONDS) {
             return new SendResult(false, false, null, 'not sent: the conversion is more than 72 hours old, which GA4 no longer takes', $summary);
         }
@@ -184,7 +190,7 @@ final class Ga4Destination implements DestinationType
             );
         }
         if (!$test) {
-            return new SendResult(true, false, $status, '', $summary);
+            return new SendResult(true, false, $status, self::leftOutText($leftOut), $summary);
         }
         $messages = self::validationMessages($sent['body']);
         if ($messages === null) {
@@ -211,15 +217,20 @@ final class Ga4Destination implements DestinationType
         if ($clientId === '') {
             throw new DestinationInputException('settings.client_id_source', 'not sent: the click has no GA client id in ' . $source);
         }
+        $personal = $source === 'click' || $facts->convId === null ? null : PersonalValue::kind((string) $facts->click[$source]);
+        if ($personal !== null) {
+            throw new DestinationInputException('settings.client_id_source', 'not sent: ' . $source . ', which should hold the GA client id, looks like '
+                . PersonalValue::LABELS[$personal] . ', and Google Analytics takes none');
+        }
         $params = [
             'currency' => $facts->currency,
             'value' => round((float) $facts->value, 2),
             'transaction_id' => $facts->transactionId,
         ];
-        $fields = ['keyword' => $facts->click['t202kw'] ?? '', 'campaign_id' => (string) $facts->campaignId, 'click_id' => (string) $facts->clickId] + $facts->click;
-        foreach ((array) ($settings['params'] ?? []) as $name => $field) {
-            $value = trim((string) ($fields[$field] ?? ''));
-            if ($value !== '') {
+        $leftOut = self::leftOut($settings, $facts);
+        foreach (self::mapped($settings, $facts) as $name => $value) {
+            $value = trim($value);
+            if ($value !== '' && !isset($leftOut[$name])) {
                 // GA4 keeps 100 characters of a parameter value.
                 $params[$name] = mb_substr($value, 0, 100);
             }
@@ -250,12 +261,53 @@ final class Ga4Destination implements DestinationType
     }
 
     /**
-     * What the log keeps of a body: everything but the identifiers' values.
+     * Each mapped parameter's value as the click holds it, uncut and untrimmed.
+     *
+     * @param array<string, mixed> $settings
+     * @return array<string, string>
+     */
+    private static function mapped(array $settings, ConversionFacts $facts): array
+    {
+        $fields = ['keyword' => $facts->click['t202kw'] ?? '', 'campaign_id' => (string) $facts->campaignId, 'click_id' => (string) $facts->clickId] + $facts->click;
+        $out = [];
+        foreach ((array) ($settings['params'] ?? []) as $name => $field) {
+            $out[$name] = (string) ($fields[$field] ?? '');
+        }
+
+        return $out;
+    }
+
+    /**
+     * The mapped parameters not sent because their value looks personal.
+     *
+     * @param array<string, mixed> $settings
+     * @return array<string, string> parameter name => PersonalValue::EMAIL or PHONE
+     */
+    public static function leftOut(array $settings, ConversionFacts $facts): array
+    {
+        return array_filter(array_map(PersonalValue::kind(...), self::mapped($settings, $facts)), 'is_string');
+    }
+
+    /** @param array<string, string> $leftOut */
+    private static function leftOutText(array $leftOut): string
+    {
+        $parts = [];
+        foreach ($leftOut as $name => $kind) {
+            $parts[] = $name . ' (it looks like ' . PersonalValue::LABELS[$kind] . ')';
+        }
+
+        return $parts === [] ? '' : 'sent without ' . implode(', ', $parts);
+    }
+
+    /**
+     * What the log keeps of a body: everything but the identifiers' values,
+     * and which mapped parameters were left out of it and why.
      *
      * @param array<string, mixed> $body
+     * @param array<string, string> $leftOut leftOut()'s answer
      * @return array<string, mixed>
      */
-    public static function summary(array $body): array
+    public static function summary(array $body, array $leftOut = []): array
     {
         $event = $body['events'][0] ?? [];
         // A mapped parameter carries whatever the link put in the field: its name is kept, not its value.
@@ -271,7 +323,7 @@ final class Ga4Destination implements DestinationType
             'user_id' => isset($body['user_id']),
             'user_data' => array_keys($body['user_data'] ?? []),
             'consent' => $body['consent'] ?? null,
-        ];
+        ] + ($leftOut === [] ? [] : ['left_out' => $leftOut]);
     }
 
     /** @return list<string>|null the debug endpoint's messages, null when its answer is not its JSON */

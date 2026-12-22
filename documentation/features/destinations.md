@@ -260,8 +260,34 @@ such a conversion twice.
 | --- | --- |
 | `client_id_source` | GA4 joins an event to a browser session only through the `_ga` client id. Prosper202 does not see that cookie, so either your landing page passes the id on a click variable (`c1`–`c4`) or Prosper202 sends `p202.<click id>` (`click`, the default), which records the conversion and its value but not the session's source. |
 | `user_id_source` | `customer` sends `p202c.<customer id>`, the LTV customer's Prosper202 id, as `user_id`, only with hashed user data on and `ad_user_data` not denied. Never the customer's own reference, which can be an email address. |
-| `params` | Extra event parameters, each from a click field: `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content`, `keyword`, `c1`–`c4`, `campaign_id`, `click_id`. They carry whatever your links put in those fields, as is, whatever the hashed-data and consent settings: do not map one that holds an email address or other personal data. |
+| `params` | Extra event parameters, each from a click field: `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`, `utm_content`, `keyword`, `c1`–`c4`, `campaign_id`, `click_id`. They carry whatever your links put in those fields, up to 100 characters, whatever the hashed-data and consent settings, except a value that looks like an email address or a phone number ([below](#values-left-out-of-ga4)). Do not map a field that holds other personal data, such as a name. |
 | `campaign_ids` | Only these campaigns' conversions; empty for every campaign. |
+
+### Values left out of GA4
+
+Google Analytics may not be sent an email address or a phone number, and some
+traffic sources put one in a link. Each mapped value is checked whole, before
+it is cut to 100 characters, and again as each round of URL and HTML decoding
+leaves it. One that looks personal is left out and the rest of the event is
+sent. The log says so (`sent without lead (it looks like an email address)`),
+and the delivery's `summary` lists it under `left_out` as `email` or `phone`,
+never the value. When the click variable you picked for the GA client id
+looks personal, the conversion fails unsent and the log says which variable.
+
+| Read as | |
+| --- | --- |
+| Email | `name@domain.tld` anywhere in the value, in any case or encoding; also a value of 150 or more characters that ends in `name@…`, which storage may have cut. A file name such as `logo@2x.png` reads as one too. |
+| Phone | `+` or `tel:` and 8 to 15 digits, with or without separators; a value that is a space and 10 to 15 digits (a `+` in a link arrives as a space); a North American number as `(212) 555-0143`, `212-555-0143`, `212.555.0143` or `1 212 555 0143`. |
+
+A number written as digits alone is **sent**, whatever its length: nothing
+tells `12125550143` from a campaign or ad id. So are a national number of
+another country (`020 7946 0958`), an address spelled out (`jane at example
+dot com`) or in base64, and names. If a link can carry one of those, do not
+map its field. A Google Ads customer ID written with its dashes can read as a
+phone number: write it without them.
+
+Two values are not checked: the network's transaction id, sent as
+`transaction_id`, and event parameter names, which you type.
 
 GA4 takes events up to 72 hours old, so a conversion still unsent after that
 fails with that reason.

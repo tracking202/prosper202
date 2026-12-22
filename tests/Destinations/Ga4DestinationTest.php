@@ -134,6 +134,44 @@ final class Ga4DestinationTest extends TestCase
         self::assertArrayNotHasKey('user_id', Ga4Destination::body($this->settings(['user_id_source' => 'customer']), $noCustomer));
     }
 
+    public function testAPersonalValueIsLeftOutAndTheLogNamesTheParameterNotTheValue(): void
+    {
+        $settings = $this->settings(['params' => ['lead' => 'c1', 'caller' => 'c2', 'ad' => 'c3', 'campaign' => 'utm_campaign', 'tail' => 'utm_term']]);
+        $facts = self::facts(click: [
+            'c1' => 'Jane.Doe%2540Example.COM', 'c2' => '+1 (212) 555-0143', 'c3' => '23842938479120',
+            // Past GA4's 100 characters the address is cut in two: "...jane.doe@exam".
+            'utm_term' => str_repeat('x', 84) . ' jane.doe@example.com',
+        ]);
+        $result = $this->ga4()->send($settings, ['api_secret' => self::SECRET], $facts, false, self::NOW);
+        self::assertTrue($result->delivered, 'the event goes without them');
+        $sent = json_decode((string) $this->sent[0][CURLOPT_POSTFIELDS], true);
+        self::assertSame(['currency' => 'USD', 'value' => 19.9, 'transaction_id' => 'ORD-1001', 'ad' => '23842938479120', 'campaign' => 'spring-sale'], $sent['events'][0]['params']);
+        self::assertSame(['lead' => 'email', 'caller' => 'phone', 'tail' => 'email'], $result->summary['left_out']);
+        self::assertSame('sent without lead (it looks like an email address), caller (it looks like a phone number), tail (it looks like an email address)', $result->reason);
+        foreach (['jane', '555', '0143'] as $part) {
+            self::assertStringNotContainsStringIgnoringCase($part, json_encode($result->summary) . $result->reason);
+            self::assertStringNotContainsStringIgnoringCase($part, (string) $this->sent[0][CURLOPT_POSTFIELDS]);
+        }
+        // Nothing left out: the log and its summary are as they were.
+        $clean = $this->ga4()->send($settings, ['api_secret' => self::SECRET], self::facts(), false, self::NOW);
+        self::assertSame(['', false], [$clean->reason, isset($clean->summary['left_out'])]);
+        // An answer that is not a success keeps its own reason, and the summary still says what was left out.
+        $busy = $this->ga4(['status' => 503, 'body' => 'busy'])->send($settings, ['api_secret' => self::SECRET], $facts, false, self::NOW);
+        self::assertSame(['GA4 answered 503: busy', 3], [$busy->reason, count($busy->summary['left_out'])]);
+    }
+
+    public function testAClientIdThatLooksPersonalIsNotSent(): void
+    {
+        $settings = $this->settings(['client_id_source' => 'c1']);
+        foreach (['jane.doe@example.com' => 'an email address', '+12125550143' => 'a phone number'] as $value => $what) {
+            $result = $this->ga4()->send($settings, ['api_secret' => self::SECRET], self::facts(click: ['c1' => $value]), false, self::NOW);
+            self::assertSame([false, false], [$result->delivered, $result->retry]);
+            self::assertSame('not sent: c1, which should hold the GA client id, looks like ' . $what . ', and Google Analytics takes none', $result->reason);
+        }
+        self::assertSame([], $this->sent);
+        self::assertTrue($this->ga4()->send($settings, ['api_secret' => self::SECRET], self::facts(click: ['c1' => '2123456789.1700000000']), false, self::NOW)->delivered, 'a real GA client id');
+    }
+
     public function testAClientIdFromAClickVariable(): void
     {
         $settings = $this->settings(['client_id_source' => 'c1']);
