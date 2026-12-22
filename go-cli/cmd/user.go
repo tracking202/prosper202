@@ -474,7 +474,7 @@ var userAPIKeyRotateCmd = &cobra.Command{
 				}
 			}
 			if api.MayHaveRun(err) {
-				return withHint(err, "%s", "The key may have been replaced. "+unseenKeyHint(userID))
+				return withHint(err, "%s", unseenKeyHint(userID))
 			}
 			return err
 		}
@@ -483,7 +483,9 @@ var userAPIKeyRotateCmd = &cobra.Command{
 		// whatever fails is reported after the key is printed.
 		newAPIKey, replacedObj, answerErr := readReplacedKey(replacedData, oldAPIKey)
 		if newAPIKey == "" {
-			return withHint(answerErr, "%s", "The key was replaced. "+unseenKeyHint(userID))
+			return &CLIError{Category: "server", ExitCode: ExitServer, Cause: answerErr,
+				Message: "the server accepted the request, but no new key could be read from its answer: " + answerErr.Error(),
+				Hint:    unseenKeyHint(userID)}
 		}
 		var endsAt int64
 		if old, ok := replacedObj["replaced"].(map[string]interface{}); ok {
@@ -561,10 +563,10 @@ var userAPIKeyRotateCmd = &cobra.Command{
 	},
 }
 
-// unseenKeyHint is the way on when a key was, or may have been, replaced and
-// the new one was not received.
+// unseenKeyHint is the way on when a key may have been replaced and the new
+// one was not received.
 func unseenKeyHint(userID string) string {
-	return "`p202 user apikey list " + userID + "` shows it: a replaced key has an ends_at and works until then, and the new key, which is not shown again, is listed by its first characters. If it was replaced, make another with `p202 user apikey create " + userID + " --scope <scope>` before the old one ends, and delete the one you did not receive under My Account > Personal Settings > API keys."
+	return "The key may have been replaced: `p202 user apikey list " + userID + "` gives the old key an ends_at if it was. It then works until that time, and the new key is not shown again: make another with `p202 user apikey create " + userID + " --scope <scope>`, and delete the one you did not receive under My Account > Personal Settings > API keys."
 }
 
 // readReplacedKey reads the new key from the answer to a replace, with the

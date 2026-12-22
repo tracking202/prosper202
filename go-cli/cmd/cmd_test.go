@@ -3970,6 +3970,34 @@ func TestUserAPIKeyRotateBeforeAndWithoutAnAnswer(t *testing.T) {
 	}
 }
 
+// An accepted replace whose answer holds no new key is the server's failure,
+// not the input's, and its hint says one thing about what happened.
+func TestUserAPIKeyRotateAnswerWithoutAKeyIsAServerFailure(t *testing.T) {
+	answer := ""
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(201)
+		w.Write([]byte(answer))
+	}))
+	defer srv.Close()
+	tmp := t.TempDir()
+	setTestHome(t, tmp)
+	writeTestConfig(t, tmp, srv.URL, "old-key-12345678")
+	for _, answer = range []string{`{"data":{"user_id":7}}`, `<html>Welcome</html>`, ``} {
+		stdout, _, err := executeCommand("user", "apikey", "rotate", "7", "old-key-12345678", "--update-config", "--json")
+		if err == nil || exitCodeForError(err) != ExitServer || api.ErrorCategory(err) != "server" || stdout != "" {
+			t.Errorf("answer %q: err %v, category %q, exit %d, stdout %q, want server and %d", answer, err, api.ErrorCategory(err), exitCodeForError(err), stdout, ExitServer)
+			continue
+		}
+		hint := hintFor(err)
+		if !strings.Contains(hint, "may have been replaced") || strings.Contains(hint, "The key was replaced") || !strings.Contains(hint, "p202 user apikey list 7") {
+			t.Errorf("answer %q: hint %q, want what may have happened, once, and where to look", answer, hint)
+		}
+		if _, savedKey := readSavedConfigURLAndKey(t, tmp); savedKey != "old-key-12345678" {
+			t.Errorf("answer %q: saved API key = %q, want the old one kept", answer, savedKey)
+		}
+	}
+}
+
 // --quiet prints the one thing that is shown once.
 func TestUserAPIKeyRotateQuietPrintsTheNewKey(t *testing.T) {
 	var body map[string]interface{}
