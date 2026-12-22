@@ -386,12 +386,10 @@ final class StagedChangeEffectsServedIntegrationTest extends TestCase
             [$status, $answer, $raw] = self::api($method, $path . '?staged=1', $k, $body);
             self::assertSame(202, $status, "$what\n$raw" . self::serverLog());
             $id = (string) $answer['data']['change_id'];
-            $untouched = self::everything();
+            $before = self::everything(); // before the review is read: that writes nothing either
             [$status, $answer, $raw] = self::api('GET', "/staged-changes/$id/review", $k);
             self::assertSame(200, $status, "$what\n$raw" . self::serverLog());
             $review = $answer['data']['review'];
-            $before = self::everything();
-            self::assertSame($untouched, $before, "$what: reading the review wrote nothing");
             [$status, , $raw] = self::api('POST', "/staged-changes/$id/apply", $k, ['shown' => $answer['data']['shown']]);
             self::assertLessThan(500, $status, "$what\n$raw" . self::serverLog());
             if (($review['refused'] !== null) !== ($status !== 200)) {

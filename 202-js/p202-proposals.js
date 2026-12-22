@@ -139,7 +139,7 @@
         }
 
         function value(text, none) {
-            return text === null ? el('span', 'text-secondary', none) : el('div', 'p202-value', visible(text));
+            return text === null || text === '' ? el('span', 'text-secondary', none) : el('div', 'p202-value', visible(text));
         }
 
         function changesTable(review) {
