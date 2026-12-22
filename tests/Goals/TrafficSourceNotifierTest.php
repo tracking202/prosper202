@@ -64,7 +64,7 @@ final class TrafficSourceNotifierTest extends TestCase
 
         self::assertStringContainsString('eid=P202-77', $render(['conversion_id' => 77, 'payable' => true, 'transaction_id' => null]));
         self::assertStringContainsString('eid=ORD-1', $render(['conversion_id' => 77, 'payable' => true, 'transaction_id' => 'ORD-1']));
-        self::assertStringContainsString('eid=ORD-0', $render(['conversion_id' => 77, 'payable' => true, 'transaction_id' => 'ORD-1'], [['conv_id' => 70, 'transaction_id' => 'ORD-0']]), 'a replacing outcome goes by the first');
+        self::assertStringContainsString('eid=ORD-0', $render(['conversion_id' => 77, 'payable' => true, 'transaction_id' => 'ORD-1'], [['conv_id' => 70, 'transaction_id' => 'ORD-0', 'source' => 'postback']]), 'a replacing outcome goes by the first');
         self::assertStringContainsString('eid=goal%3A1%3A9', $render(['conversion_id' => null, 'payable' => false, 'transaction_id' => null]), 'no conversion: its own key');
     }
 
