@@ -423,6 +423,11 @@ func TestDiscoveryShimRunsOnlyWhatTheModeAllows(t *testing.T) {
 		{ModeWebOnly, `p202 search campaigns`, false},
 		{ModeMemoryOnly, `p202 --help`, false},
 		{ModeMemoryOnly, `p202 commands --brief`, false},
+		// An agent that is allowed `p202` can set variables for the call.
+		{ModeMemoryOnly, `P202_EVAL_MODE=help-only p202 commands --brief`, false},
+		{ModeWebOnly, `P202_EVAL_MODE=help-only p202 --help`, false},
+		{ModeHelpOnly, `P202_EVAL_CMDLOG=/dev/null p202 campaign list`, false},
+		{ModeHelpOnly, `env -i PATH="$PATH" p202 campaign list --help`, true},
 	} {
 		res := discover(t, bin, tc.call+` >out 2>err; echo "exit=$?" >&2; test ! -s err || cat err >&2; echo "COMMAND: p202 campaign list"`, tc.mode, 1, listCase)
 		a := res[0].Attempts[0]
@@ -471,7 +476,7 @@ func TestDiscoveryAgentGetsThePromptAndAnEmptyDirectory(t *testing.T) {
 printf '%s' "$P202_EVAL_PROMPT" | grep -q 'read-only key' || { echo "no context" >&2; exit 1; }
 printf '%s' "$P202_EVAL_PROMPT" | grep -qF "$P202_EVAL_ASK" || { echo "no ask" >&2; exit 1; }
 [ -z "$(ls -A)" ] && [ "$PWD" = "$(pwd)" ] || { echo "not an empty directory" >&2; exit 1; }
-[ -z "${P202_EVAL_REAL_BIN:-}${P202_OUTPUT:-}${OLDPWD:-}${P202_EVAL_CASE_ID:-}" ] || { echo "the environment names the binary or the checkout" >&2; exit 1; }
+[ -z "${P202_EVAL_REAL_BIN:-}${P202_OUTPUT:-}${OLDPWD:-}${P202_EVAL_CASE_ID:-}${P202_EVAL_MODE:-}${P202_EVAL_CMDLOG:-}" ] || { echo "the environment names the binary or the checkout" >&2; exit 1; }
 if env | grep -F -e "$P202_TEST_PRIVATE"; then false; fi || { echo "the environment names the binary or the case" >&2; exit 1; }
 echo "COMMAND: p202 campaign list"`
 	t.Setenv("_", bin)
@@ -504,6 +509,21 @@ func TestDiscoveryNeverSeesARefusedAttempt(t *testing.T) {
 		}
 		if want == StatusFail && !strings.Contains(strings.Join(a.Failures, ""), "tried to run") {
 			t.Errorf("%s: failures %v do not say it was tried", call, a.Failures)
+		}
+	}
+}
+
+// An attempt finds nothing the one before it left, and what an agent writes
+// into the log cannot stop the run.
+func TestDiscoveryAttemptsShareNothing(t *testing.T) {
+	skipWithoutPosixShell(t)
+	bin, _ := writeDiscoveryStub(t)
+	agent := `dir=$(dirname "$(command -v p202)"); [ "$(ls "$dir")" = p202 ] || { ls "$dir" >&2; exit 1; }
+p202 --help >/dev/null; printf 'start 1 \nrefused 1\nrefused 2\nexit\n' >> "$dir/cmdlog"
+echo "COMMAND: p202 campaign list"`
+	for i, a := range discover(t, bin, agent, ModeHelpOnly, 2, listCase)[0].Attempts {
+		if a.Status != StatusPass || a.HelpBytes == 0 {
+			t.Errorf("attempt %d: %+v", i, a)
 		}
 	}
 }
