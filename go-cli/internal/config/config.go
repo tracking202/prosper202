@@ -426,7 +426,31 @@ func (c *Config) ensureWritableProfile() (*Profile, string) {
 	return p, name
 }
 
+// ExecProfileEnv names the one profile an exec child may resolve. Read at
+// resolution, so every way a command names a profile (--profile, sync's
+// --from/--to, report --profiles, a shell `use`) meets the same check.
+const ExecProfileEnv = "P202_EXEC_PROFILE"
+
+// ExecProfileError refuses a profile other than the one exec assigned.
+type ExecProfileError struct{ Assigned, Requested string }
+
+func (e *ExecProfileError) Error() string {
+	return fmt.Sprintf("exec runs this command for profile %q, so it cannot use profile %q; nothing further was sent. "+
+		"Remove --profile, --group, --from, --to and `use` from the command and choose profiles with exec --profiles. Compare whoami before retrying", e.Assigned, e.Requested)
+}
+
 func (c *Config) resolveProfile(name string) (*Profile, string, error) {
+	p, resolved, err := c.resolveProfileUnchecked(name)
+	if err != nil {
+		return nil, "", err
+	}
+	if assigned := strings.TrimSpace(os.Getenv(ExecProfileEnv)); assigned != "" && resolved != assigned {
+		return nil, "", &ExecProfileError{Assigned: assigned, Requested: resolved}
+	}
+	return p, resolved, nil
+}
+
+func (c *Config) resolveProfileUnchecked(name string) (*Profile, string, error) {
 	c.normalize()
 
 	target := strings.TrimSpace(name)
