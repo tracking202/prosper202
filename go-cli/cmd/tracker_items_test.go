@@ -72,6 +72,7 @@ func newTrackerItemsFake(t *testing.T) *trackerItemsFake {
 	t.Cleanup(srv.Close)
 	tmp := t.TempDir()
 	setTestHome(t, tmp)
+	pinFixture(t, srv.URL)
 	writeTestConfig(t, tmp, srv.URL, "test-key")
 	return fake
 }

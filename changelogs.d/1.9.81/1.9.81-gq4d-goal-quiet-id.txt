@@ -1,0 +1,1 @@
+-- Fixed: p202 --quiet printed no id, or the account's user id, for a goal: the create, get and list answers name a goal goal_id, which the quiet output did not read. It prints the goal's id now, and a goal outcome's outcome_id; rows that only refer to a goal (SKAN encodings, conversions, app notifications) still print their own id.

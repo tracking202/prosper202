@@ -4,11 +4,14 @@ declare(strict_types=1);
 
 namespace Api\V3\Controllers;
 
+use Api\V3\Apps\Android\InstallTokenKey;
+use Api\V3\Exception\ConflictException;
 use Api\V3\Exception\NotFoundException;
 use Api\V3\Exception\UpstreamUnavailableException;
 use Api\V3\Exception\ValidationException;
 use Api\V3\Support\PageRows;
 use Api\V3\Support\PayloadKeys;
+use Api\V3\Support\ReportFilter;
 use Prosper202\AdPlatforms\AdConnectionInputException;
 use Prosper202\AdPlatforms\AdConnectionStore;
 use Prosper202\AdPlatforms\AdPlatformUnavailable;
@@ -22,6 +25,9 @@ use Prosper202\Destinations\DestinationInputException;
 use Prosper202\Destinations\DestinationQueue;
 use Prosper202\Destinations\DestinationStore;
 use Prosper202\Destinations\GoogleAdsAccounts;
+use Prosper202\Destinations\GoogleAdsApi;
+use Prosper202\Destinations\GoogleAdsGeoBids;
+use Prosper202\Destinations\GoogleAdsGeoReceipts;
 use Prosper202\Destinations\GoogleAdsPicker;
 use Prosper202\Destinations\GoogleAdsOAuth;
 use Prosper202\Destinations\OpenAiAdsDestination;
@@ -36,8 +42,12 @@ final class DestinationsController
     private readonly Connection $conn;
     private readonly DestinationStore $store;
 
-    public function __construct(\mysqli $db, private readonly int $userId, private readonly ?GoogleAdsAccounts $google = null)
-    {
+    public function __construct(
+        private readonly \mysqli $db,
+        private readonly int $userId,
+        private readonly ?GoogleAdsAccounts $google = null,
+        private readonly ?GoogleAdsGeoBids $geoBids = null,
+    ) {
         $this->conn = new Connection($db);
         $this->store = new DestinationStore($this->conn);
     }
@@ -328,6 +338,249 @@ final class DestinationsController
         return new GoogleAdsPicker($this->store, $this->google ?? new GoogleAdsAccounts());
     }
 
+    /** The geo report parameters a location bid change is judged on. */
+    public const GEO_BID_REPORT_PARAMS = ['level', 'metric', 'target', 'max_increase'];
+
+    /**
+     * The campaigns of a connected Google Ads destination's account, with
+     * whether location bids would be written to each.
+     */
+    public function googleAdsCampaigns(int $id): array
+    {
+        return ['data' => $this->answeringGoogle(function () use ($id): ?array {
+            $destination = $this->picker()->connected($this->userId, $id, true);
+            if ($destination === null) {
+                return null;
+            }
+            [$customerId, $loginCustomerId] = self::googleAccount($destination['settings'], $id);
+
+            return ['customer_id' => $customerId] + $this->geoBids()->campaigns($destination['credentials'], $customerId, $loginCustomerId);
+        }) ?? throw self::notFound($id)];
+    }
+
+    /**
+     * POST /destinations/{id}/google-ads/geo-bids: Geo Confidence's calls
+     * (GET /reports/geo over `report`), written to one campaign of the
+     * destination's Google Ads account as location bid adjustments and
+     * excluded locations (GoogleAdsGeoBids, which never widens where the
+     * campaign shows). `?dry_run=1` answers what would change, Google's own
+     * check of it, and `plan`, the fingerprint of the changes; applying takes
+     * that plan back and is refused with a 409 when the campaign or the
+     * report no longer gives the same changes, so what is written is what
+     * was previewed.
+     *
+     * The report must name a traffic source (ppc_account_id or
+     * ppc_network_id), so only the clicks Google sent decide Google's bids;
+     * all_traffic_sources: true requires neither filter to select a source.
+     *
+     * @param array<string, mixed> $payload
+     */
+    public function googleAdsGeoBids(int $id, array $payload, bool $dryRun): array
+    {
+        PayloadKeys::refuseUnknown($payload, ['campaign_id', 'report', 'plan', 'all_traffic_sources'], 'a Google Ads location bid change');
+        $errors = [];
+        $campaignId = $payload['campaign_id'] ?? null;
+        if (is_int($campaignId) && $campaignId > 0) {
+            $campaignId = (string) $campaignId;
+        }
+        if (!is_string($campaignId) || preg_match('/\A[1-9][0-9]{0,18}\z/D', trim($campaignId)) !== 1) {
+            $errors['campaign_id'] = 'required: a Google Ads campaign ID (GET /destinations/' . $id . '/google-ads/campaigns lists them)';
+        }
+        $plan = $payload['plan'] ?? null;
+        if ($plan !== null && (!is_string($plan) || preg_match('/\A[0-9a-f]{16}\z/D', $plan) !== 1)) {
+            $errors['plan'] = 'must be the plan a preview (?dry_run=1) answered';
+        } elseif ($plan === null && !$dryRun) {
+            $errors['plan'] = 'required to apply: preview first with ?dry_run=1 and send back the plan it answered, so what is written is what you saw';
+        }
+        $allSources = $payload['all_traffic_sources'] ?? false;
+        if (!is_bool($allSources)) {
+            $errors['all_traffic_sources'] = 'must be true or false';
+        }
+        $accepted = [...ReportFilter::params(), ...self::GEO_BID_REPORT_PARAMS];
+        PayloadKeys::refuse(PayloadKeys::objectErrors($payload, 'report', $accepted, 'GET /reports/geo parameters', static function (array $report): array {
+            $out = [];
+            foreach ($report as $key => $value) {
+                if (!is_string($value) && !is_int($value)) {
+                    $out[(string) $key] = 'must be text or a whole number, as in the report\'s query string';
+                }
+            }
+
+            return $out;
+        }) + $errors);
+        $report = array_map('strval', (array) ($payload['report'] ?? []));
+        $sources = ReportFilter::trafficSourceSelection($report);
+        if ($allSources && ($sources['named'] || $sources['includes_no_source'])) {
+            throw new ValidationException('Invalid report', [
+                'all_traffic_sources' => 'Remove the ppc_account_id and ppc_network_id filters to judge every traffic source, or omit all_traffic_sources to use a named source.',
+            ]);
+        }
+        if (!$allSources && (!$sources['named'] || $sources['includes_no_source'])) {
+            throw new ValidationException('Invalid report', [
+                'report' => 'Name the traffic source whose clicks Google sent (ppc_account_id or ppc_network_id), without selecting clicks with no source.'
+                    . ' To judge on every source\'s clicks, remove those filters and send all_traffic_sources: true.',
+            ]);
+        }
+        $campaignId = trim((string) $campaignId);
+
+        return ['data' => $this->answeringGoogle(function () use ($id, $campaignId, $report, $plan, $dryRun, $allSources, $sources): ?array {
+            $destination = $this->picker()->connected($this->userId, $id, true);
+            if ($destination === null) {
+                return null;
+            }
+            [$customerId, $loginCustomerId] = self::googleAccount($destination['settings'], $id);
+            $geo = $this->conn->transaction(fn (): array => (new ReportsController($this->db, $this->userId))->geo($report, includeObservations: true));
+            if ($geo['judged'] !== true) {
+                throw new ValidationException('Not judged', ['report' => 'The locations were not judged, so there is nothing to write: '
+                    . (is_string($geo['not_judged_because'] ?? null) ? $geo['not_judged_because'] : 'see GET /reports/geo')]);
+            }
+            // The report's own lists are withheld when its figures pool several traffic source accounts' cost.
+            $pooled = is_string($geo['exports_withheld_because'] ?? null) ? $geo['exports_withheld_because'] : null;
+            if ($pooled !== null && !$allSources) {
+                throw new ValidationException('Pooled figures', ['report' => $pooled
+                    . ' Name one traffic source account (ppc_account_id), or remove the source filters and send all_traffic_sources: true to judge on every source\'s clicks.']);
+            }
+            $sourceScope = [$allSources, $sources['accounts'], $sources['networks'], $sources['includes_no_source'],
+                $geo['cost_basis']['traffic_source_accounts'], $pooled !== null];
+            $rows = [];
+            $level = (string) $geo['level'];
+            foreach ($geo['data'] as $row) {
+                $rows[] = [
+                    'location' => (string) $row['location'],
+                    'name' => (string) $row['name'],
+                    'country_code' => is_string($row['country_code']) ? $row['country_code'] : null,
+                    'region_name' => is_string($row['region_name']) ? $row['region_name'] : null,
+                    'class' => (string) $row['class'],
+                    'bid_adjustment' => (float) $row['bid_adjustment'],
+                    'ambiguous' => ($row['ambiguous'] ?? false) === true,
+                    'observations' => $row['observations'],
+                    'evidence' => hash('sha256', implode('', $row['observations'])),
+                ];
+            }
+            $observations = [];
+            foreach ($rows as $row) {
+                $observations[] = [$row['location'], $row['country_code'], $row['region_name'], $row['evidence']];
+            }
+            sort($observations);
+            // Two report names can resolve to one Google location. The whole report's
+            // observations stop a fresh preview from picking its other name instead.
+            $reportEvidence = hash('sha256', json_encode([$level, $observations], JSON_THROW_ON_ERROR));
+            $receipts = new GoogleAdsGeoReceipts($this->conn, $this->userId, $customerId, $campaignId);
+            $locked = $receipts->locked(function () use ($receipts, $destination, $customerId, $loginCustomerId, $campaignId, $level, $rows, $reportEvidence, $geo, $allSources, $pooled, $sourceScope, $plan, $dryRun, $id): array {
+                $bids = $this->geoBids();
+                $evidence = array_values(array_unique(array_merge([], ...array_column($rows, 'observations'))));
+                $planned = $bids->plan($destination['credentials'], $customerId, $loginCustomerId, $campaignId, $level, $rows,
+                    $receipts->pendingTargets(), $reportEvidence,
+                    static fn (array $confirmed): array => $receipts->forPlan($evidence, $reportEvidence, $confirmed));
+                $receipts->resolveTargets($planned['confirmed']);
+
+                $key = InstallTokenKey::load($this->db) ?? throw new \RuntimeException('The installation approval key is unavailable.');
+                $approval = json_encode([
+                    $this->userId, $id, $planned['plan'], $reportEvidence, $geo['model']['metric'] ?? null, $geo['model']['target'] ?? null, $sourceScope,
+                ], JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION);
+                $freshPlan = substr(hash_hmac('sha256', "google-ads-geo-approval\0" . $approval, $key), 0, 16);
+                $answer = [
+                    'dry_run' => $dryRun,
+                    'destination_id' => $id,
+                    'customer_id' => $customerId,
+                    'campaign' => $planned['campaign'],
+                    'report' => [
+                        'level' => $geo['level'],
+                        'metric' => $geo['model']['metric'] ?? null,
+                        'target' => $geo['model']['target'] ?? null,
+                        'all_traffic_sources' => $allSources,
+                    ],
+                    'changes' => $planned['changes'],
+                    'left_alone' => $planned['left_alone'],
+                    'verification_pending' => $planned['verification_pending'],
+                    'warnings' => $pooled === null ? $planned['warnings']
+                        : [...$planned['warnings'], 'These figures pool every traffic source account\'s cost, so other sources\' results move this campaign\'s bids.'],
+                    'plan' => $freshPlan,
+                ];
+                if ($dryRun) {
+                    return $answer + [
+                        'plan_matches' => $plan === null ? null : $plan === $freshPlan,
+                        'google_check' => $bids->check($destination['credentials'], $customerId, $loginCustomerId, $planned['operations']),
+                    ];
+                }
+                if ($planned['verification_pending']) {
+                    throw new ConflictException('Google Ads has not confirmed an earlier write in this campaign. Preview again to check it before sending more changes.', [
+                        'reason' => 'pending_verification',
+                    ]);
+                }
+
+                if ($plan === null || !hash_equals($freshPlan, $plan)) {
+                    throw new ConflictException('The changes are no longer the ones previewed: the campaign, its locations or the report moved since. Nothing was changed; preview again.', [
+                        'previewed' => $plan,
+                    ]);
+                }
+
+                $claims = $planned['claims'];
+                $receipts->reserve($claims);
+                try {
+                    $applied = $bids->apply($destination['credentials'], $customerId, $loginCustomerId, $campaignId, $planned);
+                } catch (DestinationInputException | AdPlatformUnavailable $e) {
+                    if (!$e instanceof AdPlatformUnavailable || $e->reason !== AdPlatformUnavailable::UNCONFIRMED) {
+                        $receipts->resolve($claims, 'retryable');
+                    }
+                    throw $e;
+                }
+                $receipts->resolve($claims, 'applied');
+
+                return $answer + ['applied' => $applied];
+            });
+            if ($locked === null) {
+                throw new ConflictException('A Google Ads location bid request is already running for this campaign. Preview again after it completes.', [
+                    'reason' => 'campaign_busy',
+                ]);
+            }
+
+            return $locked['result'];
+        }) ?? throw self::notFound($id)];
+    }
+
+    private function geoBids(): GoogleAdsGeoBids
+    {
+        return $this->geoBids ?? new GoogleAdsGeoBids(new GoogleAdsApi());
+    }
+
+    /**
+     * The destination's account and the manager it is reached through.
+     *
+     * @param array<string, mixed> $settings
+     * @return array{0: string, 1: ?string}
+     */
+    private static function googleAccount(array $settings, int $id): array
+    {
+        $customerId = $settings['customer_id'] ?? null;
+        if (!is_string($customerId) || preg_match('/\A[0-9]{10}\z/D', $customerId) !== 1) {
+            throw new DestinationInputException('customer_id', 'This destination has no Google Ads account yet: pick one first (POST /destinations/' . $id . '/google-ads/pick, or Setup › Destinations).');
+        }
+        $login = $settings['login_customer_id'] ?? null;
+        if ($login !== null && $login !== '' && (!is_string($login) || preg_match('/\A[0-9]{10}\z/D', $login) !== 1)) {
+            throw new DestinationInputException('login_customer_id', 'This destination\'s login customer ID is not 10 digits: pick its account again (POST /destinations/' . $id . '/google-ads/pick).');
+        }
+
+        return [$customerId, is_string($login) && $login !== '' ? $login : null];
+    }
+
+    /**
+     * A call to Google Ads: a refusal of the request is a 422 naming its
+     * field, Google not reached or not confirming a write the ad platforms'
+     * upstream answers (503, 429, 502).
+     *
+     * @template T
+     * @param callable(): T $call
+     * @return T
+     */
+    private function answeringGoogle(callable $call): mixed
+    {
+        try {
+            return $this->refusing($call);
+        } catch (AdPlatformUnavailable $e) {
+            throw UpstreamUnavailableException::forAdPlatform($e, 'google_ads');
+        }
+    }
+
     /** @param array<string, mixed> $params */
     public function deliveries(int $id, array $params): array
     {
@@ -343,7 +596,7 @@ final class DestinationsController
         $where = ['user_id = ?', 'destination_id = ?'];
         $types = 'ii';
         $binds = [$this->userId, $id];
-        foreach (['kind' => [DestinationQueue::KIND_CONVERSION, DestinationQueue::KIND_TEST]] as $param => $allowed) {
+        foreach (['kind' => [DestinationQueue::KIND_CONVERSION, DestinationQueue::KIND_CORRECTION, DestinationQueue::KIND_TEST]] as $param => $allowed) {
             if (isset($params[$param]) && $params[$param] !== '') {
                 if (!in_array($params[$param], $allowed, true)) {
                     throw new ValidationException('Invalid filter value', [$param => 'Must be one of: ' . implode(', ', $allowed)]);

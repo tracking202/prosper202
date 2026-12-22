@@ -70,10 +70,13 @@ final class ConversionTables
     {
         return [
             self::conversionLogs(),
+            self::providerReceiptClaims(),
+            self::providerPaymentAliases(),
             self::attributionPending(),
             self::attributionBackfill(),
             self::conversionUploads(),
             self::notificationPending(),
+            self::notificationAckCounters(),
             self::notificationCorrectionUrls(),
             self::attributionRollupDirty(),
             self::attributionRollupDirtyClicks(),
@@ -82,6 +85,7 @@ final class ConversionTables
             self::legacyGoogleFeedFetches(),
             self::postbackAuth(),
             self::destinations(),
+            self::googleAdsGeoReceipts(),
             self::destinationDeliveries(),
             self::adConnections(),
             self::inboundLog(),
@@ -129,10 +133,13 @@ final class ConversionTables
                 `explicit_zero_payout` tinyint(1) unsigned NOT NULL DEFAULT '0',
                 `reversal_cap` decimal(11,5) DEFAULT NULL,
                 `reversal_requested` decimal(11,5) DEFAULT NULL,
+                `ingested_at` int(10) unsigned DEFAULT NULL,
+                `maxx_paid_confirmed` tinyint(1) unsigned NOT NULL DEFAULT '0',
                 `confirmed_by` varchar(16) CHARACTER SET ascii COLLATE ascii_bin NOT NULL DEFAULT '',
                 PRIMARY KEY (`conv_id`),
                 UNIQUE KEY `uniq_click_dedupe` (`click_id`,`dedupe_key`),
                 KEY `click_transaction` (`click_id`,`transaction_id`),
+                KEY `provider_receipt` (`user_id`,`source`,`transaction_id`),
                 KEY `user_id` (`user_id`),
                 KEY `campaign_id` (`campaign_id`),
                 KEY `customer_id` (`customer_id`),
@@ -141,6 +148,39 @@ final class ConversionTables
                 KEY `user_currency_click_time` (`user_id`,`currency`,`click_time`),
                 KEY `superseded_by` (`superseded_by`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
+        );
+    }
+
+    /** Verified provider receipts are owned by one sale independently of ledger provenance. */
+    public static function providerReceiptClaims(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::PROVIDER_RECEIPT_CLAIMS,
+            "CREATE TABLE IF NOT EXISTS `" . TableRegistry::PROVIDER_RECEIPT_CLAIMS . "` (
+                `user_id` mediumint(8) unsigned NOT NULL,
+                `provider` varchar(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                `receipt_hash` char(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                `payment_hash` char(64) CHARACTER SET ascii COLLATE ascii_bin DEFAULT NULL,
+                `click_id` bigint(20) unsigned NOT NULL,
+                `conv_id` int(11) unsigned NOT NULL,
+                PRIMARY KEY (`user_id`,`provider`,`receipt_hash`),
+                UNIQUE KEY `signed_payment` (`user_id`,`provider`,`payment_hash`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=ascii COLLATE=ascii_bin"
+        );
+    }
+
+    /** Every accepted signed payment identity has one receipt owner. */
+    public static function providerPaymentAliases(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::PROVIDER_PAYMENT_ALIASES,
+            "CREATE TABLE IF NOT EXISTS `" . TableRegistry::PROVIDER_PAYMENT_ALIASES . "` (
+                `user_id` mediumint(8) unsigned NOT NULL,
+                `provider` varchar(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                `payment_hash` char(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                `receipt_hash` char(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                PRIMARY KEY (`user_id`,`provider`,`payment_hash`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=ascii COLLATE=ascii_bin"
         );
     }
 
@@ -263,6 +303,8 @@ final class ConversionTables
      * - url is resolved when the row is queued, with the tokens of the row
      *   it announces, so what is sent is what was decided in the
      *   transaction.
+     * - attempt_evidence distinguishes confirmed rejection from delivery that may
+     *   have occurred. Older rows may lack this history.
      */
     public static function notificationPending(): SchemaDefinition
     {
@@ -283,11 +325,28 @@ final class ConversionTables
                 `last_error` varchar(255) DEFAULT NULL,
                 `created_at` int(10) unsigned NOT NULL,
                 `sent_at` int(10) unsigned DEFAULT NULL,
+                `acknowledgement_sequence` bigint(20) unsigned DEFAULT NULL,
+                `transport_lease_until` int(10) unsigned DEFAULT NULL,
+                `attempt_evidence` text DEFAULT NULL,
                 PRIMARY KEY (`notification_id`),
                 UNIQUE KEY `conv_destination_kind` (`conv_id`,`pixel_id`,`destination`,`kind`,`generation`),
                 KEY `status_next` (`status`,`next_attempt_at`),
-                KEY `user_id` (`user_id`)
+                KEY `user_id` (`user_id`),
+                KEY `user_receipt` (`user_id`,`acknowledgement_sequence`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='Traffic-source notifications queued with the conversions they announce'"
+        );
+    }
+
+    /** The next acknowledged notification is ordered within its account. */
+    public static function notificationAckCounters(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::NOTIFICATION_ACK_COUNTERS,
+            "CREATE TABLE IF NOT EXISTS `" . TableRegistry::NOTIFICATION_ACK_COUNTERS . "` (
+                `user_id` mediumint(8) unsigned NOT NULL,
+                `last_sequence` bigint(20) unsigned NOT NULL,
+                PRIMARY KEY (`user_id`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='Per-account traffic-source acknowledgment order'"
         );
     }
 
@@ -516,6 +575,32 @@ final class ConversionTables
         );
     }
 
+    /** Durable geographic recommendation attempts, independent of a destination alias. */
+    public static function googleAdsGeoReceipts(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::GOOGLE_ADS_GEO_RECEIPTS,
+            "CREATE TABLE IF NOT EXISTS `" . TableRegistry::GOOGLE_ADS_GEO_RECEIPTS . "` (
+                `user_id` mediumint(8) unsigned NOT NULL,
+                `ads_account_id` char(10) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                `campaign_id` varchar(19) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                `geo_id` varchar(19) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                `evidence` char(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                `report_evidence` char(64) NOT NULL,
+                `status` enum('pending','applied','retryable') NOT NULL,
+                `start_modifier` double DEFAULT NULL,
+                `target_modifier` double DEFAULT NULL,
+                `expected_criterion` varchar(96) DEFAULT NULL,
+                `location_signature` char(64) DEFAULT NULL,
+                `attempted_at` int(10) unsigned NOT NULL,
+                `resolved_at` int(10) unsigned DEFAULT NULL,
+                PRIMARY KEY (`user_id`,`ads_account_id`,`campaign_id`,`evidence`,`geo_id`),
+                KEY `campaign_status` (`user_id`,`ads_account_id`,`campaign_id`,`status`),
+                KEY `campaign_report` (`user_id`,`ads_account_id`,`campaign_id`,`report_evidence`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=ascii COLLATE=ascii_bin"
+        );
+    }
+
     /**
      * The destinations' queue and delivery log, written with the conversion
      * (DestinationQueue) and sent by the worker under the outbox's rules. A
@@ -731,6 +816,7 @@ final class ConversionTables
                 `claimed_at` int(10) unsigned DEFAULT NULL,
                 `tried_at` int(10) unsigned DEFAULT NULL,
                 `last_answer` varchar(500) NOT NULL DEFAULT '',
+                `uniquely_verified` tinyint(1) unsigned NOT NULL DEFAULT '0',
                 PRIMARY KEY (`held_id`),
                 UNIQUE KEY `user_dedupe` (`user_id`,`dedupe`),
                 KEY `user_source` (`user_id`,`source`,`held_id`)

@@ -9,18 +9,26 @@ use Api\V3\Exception\ValidationException;
 use PHPUnit\Framework\TestCase;
 use Prosper202\Attribution\WebhookGuard;
 use Prosper202\Attribution\WebhookSender;
+use Prosper202\Click\ClickDeletion;
+use Prosper202\Click\ClickRetention;
 use Prosper202\Click\LatestVisit;
 use Prosper202\Click\MysqlClickRepository;
+use Prosper202\Conversion\Ledger\ConfirmedBy;
+use Prosper202\Conversion\Ledger\MatchMethod;
+use Prosper202\Conversion\MysqlConversionRepository;
 use Prosper202\Conversion\PostbackAuth\PostbackAuthStore;
 use Prosper202\Conversion\PostbackAuth\PostbackSignature;
 use Prosper202\Database\Connection;
+use Prosper202\Database\InstallId;
 use Prosper202\Destinations\DestinationQueue;
 use Prosper202\Destinations\DestinationStore;
 use Prosper202\Destinations\Ga4Destination;
+use Prosper202\Destinations\Ga4RefundJournal;
 use Prosper202\Goals\GoalDefinition;
 use Prosper202\Goals\GoalScope;
 use Prosper202\Goals\MysqlGoalRepository;
 use Prosper202\Update\SubidBatch;
+use Tests\Support\ScratchDir;
 
 /**
  * A conversion on a click that looks like a bot, from the request to the ad
@@ -45,6 +53,8 @@ final class BotHoldIntegrationTest extends TestCase
 
     /** @var list<array<string, mixed>> events the stubbed platform was sent */
     private array $sent = [];
+    /** @var list<string> their names */
+    private array $names = [];
     private int $destination = 0;
 
     public static function setUpBeforeClass(): void
@@ -77,7 +87,7 @@ final class BotHoldIntegrationTest extends TestCase
         self::requireScratch();
         self::q('DELETE FROM 202_destination_deliveries WHERE user_id = ' . self::USER);
         self::q('DELETE FROM 202_destinations WHERE user_id = ' . self::USER);
-        $this->sent = [];
+        $this->sent = $this->names = [];
         $this->destination = (int) $this->store()->create(self::USER, Ga4Destination::TYPE, 'GA4', ['measurement_id' => 'G-ABC123'], ['api_secret' => 'Sx9-secretAPIvalue'], time())['destination_id'];
     }
 
@@ -99,12 +109,21 @@ final class BotHoldIntegrationTest extends TestCase
     {
         $guard = new WebhookGuard(static fn (string $host): array => ['203.0.113.10'], '203.0.113.0/24');
         $transport = function (array $options): array {
-            $this->sent[] = json_decode((string) $options[CURLOPT_POSTFIELDS], true)['events'][0]['params'];
+            $event = json_decode((string) $options[CURLOPT_POSTFIELDS], true)['events'][0];
+            $this->names[] = $event['name'];
+            $this->sent[] = $event['params'];
 
             return ['status' => 204, 'error' => null, 'primary_ip' => '203.0.113.10', 'location' => null, 'body' => ''];
         };
 
         return new DestinationStore(new Connection(self::$db), [Ga4Destination::TYPE => new Ga4Destination(new WebhookSender($guard, $transport))]);
+    }
+
+    private function clickDeletion(): ClickDeletion
+    {
+        $conn = new Connection(self::$db);
+
+        return new ClickDeletion($conn, new MysqlConversionRepository($conn), new ClickRetention($conn));
     }
 
     private function work(): void
@@ -346,6 +365,62 @@ final class BotHoldIntegrationTest extends TestCase
         // It is sent now, so there is nothing to say real_sale of.
         $this->expectException(ValidationException::class);
         $controller->resend($this->destination, ['delivery_id' => $id, 'real_sale' => true]);
+    }
+
+    public function testAHeldSalesRefundWaitsForTheSaleAndGoesAfterIt(): void
+    {
+        // GA4's refund journal, on a volume of this test's own.
+        InstallId::ensure(self::$db);
+        $volume = sys_get_temp_dir() . '/p202-bot-hold-' . bin2hex(random_bytes(6));
+        self::assertTrue(mkdir($volume . '/ga4-refunds', 0700, true));
+        $before = getenv('P202_SERVER_STATE_DIR');
+        putenv('P202_SERVER_STATE_DIR=' . $volume);
+        try {
+            (new Ga4RefundJournal(new Connection(self::$db)))->initialize();
+            $click = self::click(1, 1);
+            self::hit('gpx', "subid=$click&amount=7&txid=RF1");
+            $this->work();
+            $this->assertHeld($click);
+            $id = $this->deliveryId($click);
+            // The refund's own row, by whoever may send one.
+            (new MysqlConversionRepository(new Connection(self::$db)))->record(self::USER, ['click_id' => $click, 'payout' => '-2.00', 'transaction_id' => 'RF1',
+                'reversal' => true, 'source' => 'api', 'confirmed_by' => ConfirmedBy::ACCOUNT], MatchMethod::CLICK_ID);
+            $this->work();
+            self::assertSame([], $this->names, 'no refund of a sale the platform was never told of');
+            self::assertSame('none', self::one("SELECT confirmed_by FROM 202_conversion_logs WHERE click_id = $click AND reverses_conv_id IS NULL")['confirmed_by'],
+                'a refund does not confirm its sale');
+
+            (new DestinationsController(self::$db, self::USER))->resend($this->destination, ['delivery_id' => $id, 'real_sale' => true]);
+            $this->work();
+            $this->work();
+            self::assertSame(['purchase', 'refund'], $this->names);
+            self::assertSame([7.0, 2.0], array_map(static fn (array $p): float => (float) $p['value'], $this->sent));
+        } finally {
+            putenv($before === false ? 'P202_SERVER_STATE_DIR' : 'P202_SERVER_STATE_DIR=' . $before);
+            ScratchDir::remove($volume);
+        }
+    }
+
+    public function testADeletedClicksHeldSaleIsNeverSent(): void
+    {
+        $click = self::click(1, 1);
+        self::hit('gpx', "subid=$click&amount=7&txid=DC1");
+        $this->work();
+        $this->assertHeld($click);
+        $id = $this->deliveryId($click);
+        self::assertSame(1, $this->clickDeletion()->delete(self::USER, [$click])['clicks_deleted']);
+
+        $controller = new DestinationsController(self::$db, self::USER);
+        try {
+            $controller->resend($this->destination, ['delivery_id' => $id, 'real_sale' => true]);
+            self::fail('a deleted click\'s sale was called real');
+        } catch (ValidationException $e) {
+            self::assertArrayHasKey('real_sale', $e->getFieldErrors());
+        }
+        $controller->resend($this->destination, ['delivery_id' => $id]);
+        $this->work();
+        self::assertSame('cancelled', self::one("SELECT status FROM 202_destination_deliveries WHERE delivery_id = $id")['status']);
+        self::assertSame([], $this->sent);
     }
 
     public function testAnUploadedSaleOnABotClickIsSentAndNotFraudSendsAHeldOne(): void

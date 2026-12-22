@@ -120,6 +120,36 @@ final class InboundLogUpgradeIntegrationTest extends TestCase
         self::assertSame(2, $columns->num_rows);
     }
 
+    public static function ledgerUpgradeVersions(): iterable
+    {
+        yield 'ordinary upgrade' => ['1.9.80'];
+        yield 'early 1.9.81 upgrade' => ['1.9.81'];
+        yield 'early current-version upgrade' => ['1.9.82'];
+    }
+
+    /** @dataProvider ledgerUpgradeVersions */
+    public function testTheUpgradeAddsConversionIngestionTimeWithoutRedatingOldRows(string $version): void
+    {
+        $db = self::requireScratch();
+        $columns = static fn (): array => $db->query('SHOW COLUMNS FROM 202_conversion_logs')->fetch_all(MYSQLI_ASSOC);
+        $fresh = $columns();
+        self::q('ALTER TABLE 202_conversion_logs DROP COLUMN ingested_at');
+        $id = self::insert("INSERT INTO 202_conversion_logs SET click_id=889000871, campaign_id=0, user_id=0,
+            conv_time=12345, click_time=12344, click_payout=20, time_difference='', pixel_type=0, user_agent='', dedupe_key='ingestion-upgrade'");
+        self::version($version);
+        try {
+            [$out, $err] = self::upgrade();
+            self::assertSame('RETURNED true', $out, $err);
+            self::assertSame('1.9.82', self::storedVersion());
+            self::assertSame($fresh, $columns());
+            $row = $db->query("SELECT conv_time, ingested_at FROM 202_conversion_logs WHERE conv_id=$id")->fetch_assoc();
+            self::assertSame(12345, (int) $row['conv_time']);
+            self::assertNull($row['ingested_at']);
+        } finally {
+            self::q("DELETE FROM 202_conversion_logs WHERE conv_id=$id");
+        }
+    }
+
     private static function version(string $version): void
     {
         self::q('DELETE FROM 202_version');
