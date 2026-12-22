@@ -213,6 +213,8 @@ security:
 tags:
   - name: System
     description: Health checks and diagnostics
+  - name: Edge
+    description: What an edge in front of the install calls, signed in with its own key
   - name: Campaigns
     description: Campaign management
   - name: Categories
@@ -1288,6 +1290,241 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "422":
           $ref: "#/components/responses/ValidationError"
+
+  /system/edge:
+    get:
+      tags: [System]
+      summary: The edge set up for this install, and what it has sent
+      description: |
+        An edge answers tracking links itself and sends the clicks to
+        `POST /edge/clicks` afterwards (documentation/api/34-edge.md). This
+        says whether a key works, and counts what came.
+
+        Admin (or Super user) with `access_to_settings`, and `system:read`.
+      operationId: systemEdge
+      responses:
+        "200":
+          description: The edge
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      enabled:
+                        type: boolean
+                        description: Whether a key works. False on an install with no edge
+                      keys:
+                        type: array
+                        items:
+                          $ref: "#/components/schemas/EdgeKey"
+                      clicks_stored:
+                        type: integer
+                        description: Every click an edge sent that was stored; deleting old clicks does not lower it
+                      highest_click_id:
+                        type: integer
+                        nullable: true
+                      highest_fallback_click_id:
+                        type: integer
+                        nullable: true
+                        description: The highest stored id from 90,000,000,000 up
+                      updated_at:
+                        type: integer
+                        nullable: true
+                        description: Unix time a click was last stored
+                      clicks_refused:
+                        type: integer
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /system/edge/key:
+    post:
+      tags: [System]
+      summary: Make or replace the edge's key
+      description: |
+        Answers the key once; the install keeps its SHA-256. A key made
+        before goes on working for 24 hours, and one that was already
+        replaced ends. The key opens `/edge/...` and nothing else.
+
+        Admin (or Super user) with `access_to_settings`, and
+        `system:write`. Takes no field. Not stageable, and no preview.
+      operationId: systemCreateEdgeKey
+      responses:
+        "200":
+          description: The key
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      key:
+                        type: string
+                        description: "`p202edge_` and 64 hex characters, shown this once"
+                      keys:
+                        type: array
+                        items:
+                          $ref: "#/components/schemas/EdgeKey"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+    delete:
+      tags: [System]
+      summary: Revoke every edge key
+      description: |
+        The edge can send nothing more until it has a new key. Clicks stored
+        are kept.
+
+        Admin (or Super user) with `access_to_settings`, and
+        `system:write`. Not stageable, and no preview.
+      operationId: systemRevokeEdgeKeys
+      responses:
+        "200":
+          description: How many keys were working
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      revoked:
+                        type: integer
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /system/edge/refusals:
+    get:
+      tags: [System]
+      summary: Clicks the edge sent that were refused
+      description: |
+        The latest first; the install keeps the latest 10,000. A click
+        refused again for the same reason is one row (`times`).
+
+        Admin (or Super user) with `access_to_settings`, and `system:read`.
+      operationId: systemEdgeRefusals
+      parameters:
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 500, default: 50 }
+        - name: offset
+          in: query
+          schema: { type: integer, minimum: 0, maximum: 10000, default: 0 }
+      responses:
+        "200":
+          description: The refusals
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  truncated:
+                    $ref: "#/components/schemas/PageTruncated"
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        click_id:
+                          type: integer
+                          description: 0 for a click sent without an id that can be read
+                        reason:
+                          type: string
+                          enum: [invalid, id_out_of_range, conflict, tracker_unknown, not_the_accounts, value_refused]
+                        message:
+                          type: string
+                        click_time:
+                          type: integer
+                          nullable: true
+                        first_at:
+                          type: integer
+                        last_at:
+                          type: integer
+                        times:
+                          type: integer
+                  pagination:
+                    type: object
+                    properties:
+                      total: { type: integer }
+                      limit: { type: integer }
+                      offset: { type: integer }
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /edge/clicks:
+    post:
+      tags: [Edge]
+      summary: Store clicks the edge redirected
+      description: |
+        For the edge, not for an API key: signed in with the key
+        `POST /system/edge/key` makes. Each click is stored under the id the
+        edge gave it, with everything a click of the install's own links
+        holds, and answered by itself. A batch may be sent again whole:
+        nothing is stored twice.
+
+        1 to 2,000 clicks, gzipped with `Content-Encoding: gzip` or not: at
+        most 4 MB as sent and 12 MB unpacked. Without an edge key the path
+        answers as an unknown one.
+      operationId: edgeStoreClicks
+      security:
+        - EdgeKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [clicks]
+              additionalProperties: false
+              properties:
+                clicks:
+                  type: array
+                  minItems: 1
+                  maxItems: 2000
+                  items:
+                    $ref: "#/components/schemas/EdgeClick"
+      responses:
+        "200":
+          description: Every click is stored, was stored before, or is refused for good
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EdgeClicksAnswer"
+        "400":
+          description: The body is not JSON, or not the gzip its Content-Encoding says
+        "401":
+          description: The key is not one of this install's, or was revoked
+        "413":
+          description: The body is too large, as sent or unpacked
+        "415":
+          description: A Content-Encoding other than gzip
+        "422":
+          $ref: "#/components/responses/ValidationError"
+        "503":
+          description: >-
+            At least one click is `retry`: send the batch, or those clicks, again after `Retry-After`
+            seconds. The others stand as answered. With `code` `upgrade_pending`, the database waits for
+            its upgrade and nothing was stored.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EdgeClicksAnswer"
 
   /system/traffic-source-owners:
     get:
@@ -23455,6 +23692,10 @@ components:
       type: http
       scheme: bearer
       description: API key from /users/{id}/api-keys
+    EdgeKey:
+      type: http
+      scheme: bearer
+      description: The edge's key, from POST /system/edge/key. It opens /edge/... and nothing else
     SessionCookie:
       type: apiKey
       in: cookie
@@ -24377,6 +24618,117 @@ components:
   # ─── Schemas ─────────────────────────────────────────────────────────
 
   schemas:
+    EdgeKey:
+      type: object
+      properties:
+        status:
+          type: string
+          enum: [active, replaced]
+        key_prefix:
+          type: string
+          description: The key's first characters; the key itself is not kept
+        created_at:
+          type: integer
+        last_used_at:
+          type: integer
+          nullable: true
+        expires_at:
+          type: integer
+          nullable: true
+          description: When a replaced key ends; null for the active one
+
+    EdgeClick:
+      type: object
+      required: [id, at, entry, tracker, url, ip, campaign_id, cpc, payout, destination]
+      additionalProperties: false
+      properties:
+        id:
+          type: integer
+          format: int64
+          minimum: 10000000000
+          maximum: 999999999999
+        at:
+          type: integer
+          description: Unix time of the visit
+        entry:
+          type: string
+          enum: [direct, redirector]
+        tracker:
+          type: integer
+          description: The link's t202id
+        url:
+          type: string
+          description: The whole URL the visitor asked for
+        ip:
+          type: string
+        headers:
+          type: object
+          description: >-
+            Of user-agent, referer, accept-language, x-requested-with, sec-gpc, sec-fetch-dest, sec-fetch-mode,
+            sec-fetch-site, sec-fetch-user, sec-ch-ua, sec-ch-ua-mobile and sec-ch-ua-platform; any other is refused
+          additionalProperties:
+            type: string
+        protocol:
+          type: string
+          example: HTTP/2
+        campaign_id:
+          type: integer
+          description: 0 for none
+        landing_page_id:
+          type: integer
+        cpc:
+          type: string
+          example: "0.25"
+        payout:
+          type: string
+          example: "4.00"
+        destination:
+          type: string
+        public_id:
+          type: string
+          nullable: true
+          description: A cloaked click's public id
+        visitor_id:
+          type: string
+          nullable: true
+          description: The p202vid cookie, 32 lower-case hex characters
+        rule_id:
+          type: integer
+        redirect_id:
+          type: integer
+        reclick:
+          type: boolean
+          description: A redirector's repeat visit of a click sent before, under its id
+
+    EdgeClicksAnswer:
+      type: object
+      properties:
+        data:
+          type: object
+          properties:
+            stored: { type: integer }
+            already_stored: { type: integer }
+            refused: { type: integer }
+            retry: { type: integer }
+            clicks:
+              type: array
+              description: One for each click, in the order sent
+              items:
+                type: object
+                properties:
+                  id:
+                    type: integer
+                    nullable: true
+                  status:
+                    type: string
+                    enum: [stored, already_stored, refused, retry]
+                  reason:
+                    type: string
+                    description: On a refused click
+                  message:
+                    type: string
+                    description: On a refused or retry click
+
     FatigueLearning:
       type: object
       description: >-

@@ -181,6 +181,7 @@ final class IpqsScoring
             return $counts;
         }
         [$cursorTime, $cursorId, $failures] = $this->progress($userId);
+        $startedAt = $cursorTime;
         $floor = $now - self::WINDOW_SECONDS;
         if ($cursorTime < $floor) {
             [$cursorTime, $cursorId] = [$floor, 0];
@@ -223,7 +224,7 @@ final class IpqsScoring
                 break;
             }
         }
-        $this->saveProgress($userId, $cursorTime, $cursorId, $now, $looked, $failure, $failures);
+        $this->saveProgress($userId, $startedAt, $cursorTime, $cursorId, $now, $looked, $failure, $failures);
         $counts['failed'] = $failure === null ? 0 : 1;
 
         return $counts;
@@ -321,6 +322,20 @@ final class IpqsScoring
         return $this->conn->fetchAll($stmt);
     }
 
+    /**
+     * Clicks from $time on were stored after a run may have passed it (an
+     * edge sends its clicks late): the next run starts there. Clicks scored
+     * already take their address's cached score again, with no lookup.
+     */
+    public static function takeBack(Connection $conn, int $userId, int $time): void
+    {
+        $stmt = $conn->prepareWrite(
+            'UPDATE 202_ipqs_progress SET cursor_time = ?, cursor_click_id = 0 WHERE user_id = ? AND cursor_time >= ?'
+        );
+        $conn->bind($stmt, 'iii', [$time, $userId, $time]);
+        $conn->executeUpdate($stmt);
+    }
+
     /** @return array{int, int, int} the cursor's time and click id, and the failures in a row */
     private function progress(int $userId): array
     {
@@ -355,8 +370,10 @@ final class IpqsScoring
         $this->conn->executeUpdate($stmt);
     }
 
+    /** A cursor below $startedAt, where this run found it, was taken back meanwhile (takeBack()) and stays. */
     private function saveProgress(
         int $userId,
+        int $startedAt,
         int $cursorTime,
         int $cursorId,
         int $now,
@@ -370,13 +387,15 @@ final class IpqsScoring
             $stmt = $this->conn->prepareWrite(
                 'INSERT INTO 202_ipqs_progress (user_id, cursor_time, cursor_click_id, last_run_at, failures,'
                 . ' retry_at, last_error, last_error_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
-                . ' ON DUPLICATE KEY UPDATE cursor_time = VALUES(cursor_time),'
-                . ' cursor_click_id = VALUES(cursor_click_id),'
+                . ' ON DUPLICATE KEY UPDATE'
+                . ' cursor_click_id = IF(cursor_time < ?, cursor_click_id, VALUES(cursor_click_id)),'
+                . ' cursor_time = IF(cursor_time < ?, cursor_time, VALUES(cursor_time)),'
                 . ' last_run_at = VALUES(last_run_at), failures = VALUES(failures), retry_at = VALUES(retry_at),'
                 . ' last_error = VALUES(last_error), last_error_at = VALUES(last_error_at)'
             );
-            $this->conn->bind($stmt, 'iiiiiisi', [
+            $this->conn->bind($stmt, 'iiiiiisiii', [
                 $userId, $cursorTime, $cursorId, $now, $failures, $now + $wait, mb_substr($failure, 0, 255), $now,
+                $startedAt, $startedAt,
             ]);
             $this->conn->executeUpdate($stmt);
 
@@ -386,13 +405,17 @@ final class IpqsScoring
         $stmt = $this->conn->prepareWrite(
             'INSERT INTO 202_ipqs_progress (user_id, cursor_time, cursor_click_id, last_run_at, last_lookup_at)'
             . ' VALUES (?, ?, ?, ?, ?)'
-            . ' ON DUPLICATE KEY UPDATE cursor_time = VALUES(cursor_time), cursor_click_id = VALUES(cursor_click_id),'
+            . ' ON DUPLICATE KEY UPDATE'
+            . ' cursor_click_id = IF(cursor_time < ?, cursor_click_id, VALUES(cursor_click_id)),'
+            . ' cursor_time = IF(cursor_time < ?, cursor_time, VALUES(cursor_time)),'
             . ' last_run_at = VALUES(last_run_at),'
             . ' last_lookup_at = COALESCE(VALUES(last_lookup_at), last_lookup_at),'
             . ' failures = IF(VALUES(last_lookup_at) IS NULL, failures, 0),'
             . ' retry_at = IF(VALUES(last_lookup_at) IS NULL, retry_at, 0)'
         );
-        $this->conn->bind($stmt, 'iiiii', [$userId, $cursorTime, $cursorId, $now, $looked ? $now : null]);
+        $this->conn->bind($stmt, 'iiiiiii', [
+            $userId, $cursorTime, $cursorId, $now, $looked ? $now : null, $startedAt, $startedAt,
+        ]);
         $this->conn->executeUpdate($stmt);
     }
 }

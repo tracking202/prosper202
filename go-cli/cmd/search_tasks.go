@@ -531,6 +531,11 @@ var searchTasks = []searchTask{
 	{Run: "p202 system traffic-source-owners split",
 		Phrases: []string{"traffic source shared by two users", "give each user their own traffic source", "split a shared traffic source"}},
 
+	{Run: "p202 system edge key create",
+		Phrases: []string{"connect an edge"}},
+	{Run: "p202 system edge key revoke",
+		Phrases: []string{"replace a leaked edge key"}},
+
 	// Pages and tasks with no command.
 	{Pages: []string{"Home"},
 		Instead: "the account home is a get-started checklist",

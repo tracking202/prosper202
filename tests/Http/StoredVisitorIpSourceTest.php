@@ -70,6 +70,11 @@ final class StoredVisitorIpSourceTest extends TestCase
                 . ' compares a click\'s arrived address with it (FILTER::checkUserIP)'
                 . ' (testTheSignInRecordsTheAddressItSignedInFrom)',
         ],
+        '202-config/Repository/Mysql/MysqlLookupBatch.php' => [
+            '$address' => 'the ids of a chunk of edge clicks, handing its argument to the repository: its one caller,'
+                . ' EdgeVisitReader, passes the draft\'s storedIp, StoredVisitorIp::mask() of the address unless the'
+                . ' account tracks in full (EdgeParityIntegrationTest holds it equal to dl.php\'s)',
+        ],
         '202-config/Repository/Cached/CachedLocationRepository.php' => [
             '$address' => 'the caching decorator handing its argument to the repository it wraps:'
                 . ' checked at its callers',

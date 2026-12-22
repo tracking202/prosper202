@@ -99,6 +99,12 @@ final class StoredAddressWritesTest extends TestCase
                 ],
             ],
         ],
+        '202-config/Edge/EdgeIngest.php' => [
+            '202_last_ips.ip_id' => [
+                self::DERIVED,
+                'rememberAddresses(): the edge click\'s stored ip_id, masked under privacy, as FILTER::checkLastIps() writes it',
+            ],
+        ],
         '202-config/Fraud/IpqsScoring.php' => [
             '202_ipqs_scores.ip_id' => [
                 self::DERIVED,
@@ -119,6 +125,10 @@ final class StoredAddressWritesTest extends TestCase
                     . ' address as it arrived (StoredVisitorIpSourceTest lists that call)',
                 ['202-config/functions-shared.php'],
             ],
+        ],
+        '202-config/Repository/Mysql/MysqlLookupBatch.php' => [
+            '202_ips.ip_address' => [self::INDEX, 'addresses(): the addresses it was handed'],
+            '202_ips_v6.ip_address' => [self::INDEX, 'addresses(): the addresses it was handed'],
         ],
         '202-config/Repository/Mysql/MysqlLocationRepository.php' => [
             '202_ips.ip_address' => [self::INDEX, 'findOrCreateIp(): the address it was handed'],

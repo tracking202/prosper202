@@ -207,18 +207,9 @@ final class ClickIdentity
         }
         for ($attempt = 1; ; $attempt++) {
             try {
-                return $conn->transaction(function () use ($conn, $userId, $clickId, $clickTime): ?int {
-                    $keys = new IdentityKeys($conn);
-                    $signals = $this->signals;
-                    if (isset($this->customerParams['cust_sig'])) {
-                        $customer = RequestSignals::signedCustomer($this->customerParams, $keys->forUser($userId)['link']);
-                        if ($customer !== null) {
-                            $signals[] = $customer;
-                        }
-                    }
-
-                    return (new IdentityGraph($conn, $keys))->attachClick($userId, $clickId, $clickTime, $signals);
-                });
+                return $conn->transaction(
+                    fn (): ?int => $this->link($conn, new IdentityKeys($conn), $userId, $clickId, $clickTime)
+                );
             } catch (\Throwable $e) {
                 if ($attempt < self::ATTEMPTS
                     && ($e instanceof IdentityRaceException || Connection::isRetryableLockError($e))) {
@@ -229,6 +220,48 @@ final class ClickIdentity
                 return null;
             }
         }
+    }
+
+    /**
+     * attach() for many stored clicks at once: one transaction for them all,
+     * and, when that fails, one a click, so a click that cannot be linked
+     * leaves the others linked. Never throws, as attach() does not.
+     *
+     * @param list<\Prosper202\Click\ClickRecord> $clicks
+     */
+    public static function attachAll(Connection $conn, array $clicks): void
+    {
+        $clicks = array_filter($clicks, static fn (\Prosper202\Click\ClickRecord $c): bool
+            => $c->identity !== null && !$c->identity->isEmpty());
+        if ($clicks === []) {
+            return;
+        }
+        try {
+            $conn->transaction(static function () use ($conn, $clicks): void {
+                $keys = new IdentityKeys($conn);
+                foreach ($clicks as $click) {
+                    $click->identity?->link($conn, $keys, $click->userId, $click->clickId, $click->clickTime);
+                }
+            });
+        } catch (\Throwable) {
+            foreach ($clicks as $click) {
+                $click->identity?->attach($conn, $click->userId, $click->clickId, $click->clickTime);
+            }
+        }
+    }
+
+    /** In the caller's transaction. */
+    private function link(Connection $conn, IdentityKeys $keys, int $userId, int $clickId, int $clickTime): ?int
+    {
+        $signals = $this->signals;
+        if (isset($this->customerParams['cust_sig'])) {
+            $customer = RequestSignals::signedCustomer($this->customerParams, $keys->forUser($userId)['link']);
+            if ($customer !== null) {
+                $signals[] = $customer;
+            }
+        }
+
+        return (new IdentityGraph($conn, $keys))->attachClick($userId, $clickId, $clickTime, $signals);
     }
 
     /**

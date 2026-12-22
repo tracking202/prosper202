@@ -216,6 +216,11 @@ final class AccountScopedJoinTest extends TestCase
                 . ' and its variables\' names to count the values a click came with, records none of them and'
                 . ' answers nothing to the visitor',
         ],
+        '202-config/Repository/Mysql/MysqlLookupBatch.php' => [
+            'subquery table built at runtime | $table | AS id FROM {$table} WHERE {$where} LIMIT 1 )' =>
+                'one of the lookup tables the class\'s fill() calls name (keywords, c1-c4, UTM and custom values, addresses,'
+                . ' places, URLs), which hold no account\'s rows; joined to nothing',
+        ],
         '202-config/DataEngine/ReportAggregation.php' => [
             'subquery table built at runtime | $table | SELECT * FROM {$table} AS `2st` {$where} ) AS `2st`'
                 => self::REPORT_AGGREGATE_SCOPE . self::LEDGER_CLICKS,

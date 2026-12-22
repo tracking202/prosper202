@@ -750,6 +750,7 @@ checked: put it where only the server's user can write.
 | Capabilities | Version and feature discovery | [Capabilities](17-capabilities.md) |
 | Me | Who is signed in: user, account, roles, permissions and flags, switches, install version | [Me](30-me.md) |
 | AI agent limits | Spend caps, step limits, approval rules, kill switch and log for the writes an AI agent makes with a key; a check before a change made elsewhere | [AI agent limits](32-agent-guard.md) |
+| Edge | Clicks an edge in front of the install redirected, sent in batches with the edge's own key; the key, its rotation and the clicks refused | [Edge](34-edge.md) |
 
 ## Discovery Endpoints (No Auth Required)
 

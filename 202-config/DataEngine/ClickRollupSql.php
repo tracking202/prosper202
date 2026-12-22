@@ -221,6 +221,23 @@ SQL;
     }
 
     /**
+     * The rollup of clicks just stored, none of them re-clicked (so no earlier
+     * visit's row is left to remove), read by the clicks' own key. Their times
+     * leave the weekly partitions of 202_clicks they are not in unread.
+     *
+     * @param non-empty-list<int> $clickIds
+     */
+    public static function forNewClicks(string $table, array $clickIds, int $earliest, int $latest): string
+    {
+        return self::build(
+            $table,
+            self::CLICKS_BY_KEY,
+            '2c.click_id IN (' . implode(', ', array_map(intval(...), $clickIds)) . ')'
+                . " AND 2c.click_time BETWEEN $earliest AND $latest"
+        );
+    }
+
+    /**
      * The DELETE that follows insertSelect($table, $whereClause): for each
      * click whose latest visit the insert wrote (the same condition and
      * LatestVisit::isLatest()), its rows at earlier visits, in whatever hour

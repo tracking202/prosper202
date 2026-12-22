@@ -64,6 +64,7 @@
 - [Capabilities](api/17-capabilities.md)
 - [Me: who is signed in](api/30-me.md)
 - [AI agent limits: spend caps, step limits, approvals, kill switch, log](api/32-agent-guard.md)
+- [Edge: the clicks an edge in front of the install sends it](api/34-edge.md)
 - [Legacy API (v1)](api/99-legacy-api.md)
 
 ### CLI Reference

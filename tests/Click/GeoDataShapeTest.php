@@ -8,7 +8,7 @@ use PHPUnit\Framework\TestCase;
 use Tests\Support\SourceScan;
 
 /**
- * connect2.php's getGeoData() answers with the same keys whether or not the
+ * getGeoData() (functions-click-visitor.php) answers with the same keys whether or not the
  * GeoIP library is there.
  *
  * Without it, the answer named the postal code 'postal' where every other
@@ -40,7 +40,7 @@ final class GeoDataShapeTest extends TestCase
     /** @return list<string> the keys of the answer for 203.0.113.9 */
     private static function keys(string $reader): array
     {
-        $source = (string) file_get_contents(SourceScan::repoRoot() . '/202-config/connect2.php');
+        $source = (string) file_get_contents(SourceScan::repoRoot() . '/202-config/functions-click-visitor.php');
         self::assertSame(1, preg_match('/^function getGeoData\(.*?^\}\n/ms', $source, $m));
         $code = $reader . self::CITY_DATABASE
             . ' namespace { use GeoIp2\Database\Reader;'

@@ -224,6 +224,8 @@ final class UserDeletionPurgeTest extends TestCase
         '202_clicks_variable' => 'the traffic record: clicks are kept',
         '202_clicks_rotator' => 'the traffic record: clicks are kept',
         '202_click_latest_visits' => 'the traffic record: clicks are kept',
+        '202_edge_clicks' => 'the traffic record: clicks are kept, and the receipt that keeps an edge\'s click from being stored twice',
+        '202_edge_refusals' => 'the install\'s record of the edge clicks it refused, the latest 10,000: no account, address or URL',
         '202_click_consent_refusals' => 'the traffic record: clicks are kept, and with each the consent'
             . ' its visitor withheld, which holds for as long as the click is there',
         '202_consent_records' => 'the traffic record: clicks are kept, and with each the consent choices'

@@ -886,7 +886,7 @@ final class MysqlLookupRepositoriesIntegrationTest extends TestCase
     }
 
     /**
-     * connect2.php's PLATFORMS takes its ids from the factory's repository,
+     * functions-click-visitor.php's PLATFORMS takes its ids from the factory's repository,
      * on the click path's own connection: a phone and a tablet that name one
      * model are each their type, and a model name past its column is one
      * row, where it was a new row on every click.
@@ -899,7 +899,7 @@ final class MysqlLookupRepositoriesIntegrationTest extends TestCase
         $root = dirname(__DIR__, 2);
         require_once $root . '/202-config/DeviceDetect.php';
         require_once $root . '/tests/Config/fixtures/lift-function.php';
-        eval('use UAParser\Parser; ' . lift_class($root . '/202-config/connect2.php', 'PLATFORMS'));
+        eval('use UAParser\Parser; ' . lift_class($root . '/202-config/functions-click-visitor.php', 'PLATFORMS'));
         self::q("SET SESSION sql_mode = ''");
         $agent = static fn (string $model, string $mobile): string => 'Mozilla/5.0 (Linux; Android 10; ' . $model
             . ') AppleWebKit/537.36 (KHTML, like Gecko) Chrome/129.0.0.0 ' . $mobile . 'Safari/537.36';

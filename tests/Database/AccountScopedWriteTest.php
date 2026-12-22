@@ -133,6 +133,8 @@ final class AccountScopedWriteTest extends TestCase
         . ' click\'s own) and writes nothing when it finds none';
     private const R_CREDENTIAL = 'the row the request\'s own secret found (a fetch key, a personalization token, a bearer'
         . ' key): the secret is the caller\'s standing, and no account signs in';
+    private const R_EDGE_KEY = 'the install\'s own keys, which no account owns: an administrator replaces or'
+        . ' revokes every one of them, and the request names none';
     private const R_INSTALL_ROW = 'an Android install row the intake wrote or its worker claimed for the app registration'
         . ' the SDK\'s token named, by its own id';
 
@@ -204,6 +206,18 @@ final class AccountScopedWriteTest extends TestCase
      * @var array<string, array<string, string>>
      */
     private const REVIEWED = [
+        '202-config/Edge/EdgeKeys.php' => [
+            'owned through its parent | 202_edge_keys | revoked_at = 0 AND expires_at > 0' => self::R_EDGE_KEY,
+            'owned through its parent | 202_edge_keys | revoked_at = 0 AND expires_at = 0' => self::R_EDGE_KEY,
+            'owned through its parent | 202_edge_keys | revoked_at = 0' => self::R_EDGE_KEY,
+            'owned through its parent | 202_edge_keys | edge_key_id = ?' => self::R_CREDENTIAL,
+        ],
+        '202-config/Edge/EdgeLedger.php' => [
+            'owned through its parent | 202_edge_clicks | ( click_id , kind , fingerprint ) IN ( {implode(\', \', array_fill(0, count($clicks), \'(?, ?, UNHEX(?))\'))} )'
+                => 'the receipts of the clicks this request stored, or found stored with the same contents: the edge key'
+                . ' is the install\'s, over every account, and what is written is only that they are finished',
+            'owned through its parent | 202_edge_refusals | refusal_id <= ?' => self::R_RETENTION,
+        ],
         '202-config/Attribution/AttributionRollup.php' => [
             'no user_id tie | 202_attribution_rollup_dirty_clicks | dirty_id IN ( {self::intList(array_map(static fn (array $r): int => (int) $r[\'dirty_id\'], $rows))} )' => self::R_WORKER,
             'no user_id tie | 202_attribution_rollup_dirty | dirty_id = ?' => self::R_WORKER,
@@ -444,7 +458,7 @@ final class AccountScopedWriteTest extends TestCase
         ],
     ];
 
-    private const REVIEWED_CEILING = 136;
+    private const REVIEWED_CEILING = 142;
 
     private const STATEMENT_ENDS = ['ORDER', 'LIMIT'];
 

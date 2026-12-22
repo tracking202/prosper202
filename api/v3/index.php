@@ -147,6 +147,16 @@ if ($path === '/offline-conversions' || str_starts_with($path, '/offline-convers
     exit;
 }
 
+// ─── The edge's own calls (pre-auth: signed in by the edge key) ──────
+// /edge/... with a key of an edge set up for this install, which opens these
+// and nothing else. A request without one goes on to the API's sign-in and
+// is answered as any unknown path (EdgeEndpoints::claims()).
+$edgeKey = \Api\V3\Edge\EdgeEndpoints::claims($path, RequestContext::header('authorization'));
+if ($edgeKey !== null) {
+    \Api\V3\Edge\EdgeEndpoints::serve($db, $method, $path, $edgeKey);
+    exit;
+}
+
 $payload = [];
 if (in_array($method, ['POST', 'PUT', 'PATCH'])) {
     // 1 MB, except for a revenue report upload and an account health
@@ -2060,6 +2070,17 @@ try {
             $r->post('/traffic-source-owners/split', fn() => $make()->split($payload));
         }, [$auth->requireAdmin(...), $settingsPage]);
 
+        // ── The edge: its key, and what it has sent ──────────────────────
+        // Install-wide, so gated as the install's settings. The edge itself
+        // calls /edge/... with the key made here (EdgeEndpoints, above).
+        $router->group('/system/edge', function (Router $r) use ($db, $auth, $payload, $queryParams) {
+            $make = fn() => new \Api\V3\Controllers\EdgeController($db, $auth->userId());
+            $r->get('',          fn() => $make()->status());
+            $r->post('/key',     fn() => $make()->issueKey($payload));
+            $r->delete('/key',   fn() => $make()->revokeKeys());
+            $r->get('/refusals', fn() => $make()->refusals($queryParams));
+        }, [$auth->requireAdmin(...), $settingsPage]);
+
         // ── API root ─────────────────────────────────────────────────────
         $router->get('/', fn() => [
             'api' => 'Prosper202 API v3',
@@ -2095,7 +2116,7 @@ try {
                 'maxx'          => '/maxx/{sites[/{siteKey}/seen|/rotate-ingest|/revoke|/connect]|experiments[/{key}[/sections|/goal|/publish|/pause|/archive|/changes|/stats|/sources|/test-plan|/results|/insights|/live|/edit-link]]}',
                 'events'        => '/events',
                 'users'         => '/users',
-                'system'        => '/system/{health|version|db-stats|cron|errors|dataengine|metrics|info|login-log|retention|retention/delete-before|isp-lookup|integrations|integrations/record-held|traffic-source-owners|traffic-source-owners/repair|traffic-source-owners/split}',
+                'system'        => '/system/{health|version|db-stats|cron|errors|dataengine|metrics|info|login-log|retention|retention/delete-before|isp-lookup|integrations|integrations/record-held|traffic-source-owners|traffic-source-owners/repair|traffic-source-owners/split|edge[/key|/refusals]}',
                 'sync'          => '/sync/{plan|jobs|status|history|re-sync}',
                 'changes'       => '/changes/{entity}',
                 'audit'         => '/audit/sync-jobs',

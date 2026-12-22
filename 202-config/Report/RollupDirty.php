@@ -111,6 +111,26 @@ final class RollupDirty
     }
 
     /**
+     * $hoursByUser without the accounts the rollup does not sum: one with no
+     * attribution model (summedHours()), where a mark would never be consumed.
+     *
+     * @param non-empty-array<int, list<int>> $hoursByUser
+     * @return array<int, list<int>>
+     */
+    public static function ofSummedAccounts(Connection $conn, array $hoursByUser): array
+    {
+        $users = array_keys($hoursByUser);
+        $stmt = $conn->prepareWrite('SELECT DISTINCT user_id FROM 202_attribution_models WHERE user_id IN ('
+            . implode(',', array_fill(0, count($users), '?')) . ')');
+        $conn->bind($stmt, str_repeat('i', count($users)), $users);
+
+        return array_intersect_key($hoursByUser, array_flip(array_map(
+            static fn (array $r): int => (int) $r['user_id'],
+            $conn->fetchAll($stmt)
+        )));
+    }
+
+    /**
      * Clicks are about to be deleted, with every row keyed by them
      * (click-data retention, Prosper202\Click\ClickRetention): mark the
      * hours the rollup summed them into (summedHours()), read before the
