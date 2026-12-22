@@ -455,6 +455,29 @@ final class EdgeIngestIntegrationTest extends TestCase
         }
     }
 
+    /** A click's rows say what its latest visit was, in whatever order its re-clicks arrive. */
+    public function testAnEarlierReClickArrivingLastLeavesTheLatestVisitsValues(): void
+    {
+        foreach (['in one batch', 'in a batch of its own'] as $how) {
+            $url = 'https://edge.example/tracking202/redirect/rtr.php?t202id=' . self::REDIRECTOR;
+            $click = self::click([
+                'entry' => 'redirector', 'tracker' => self::REDIRECTOR, 'campaign_id' => 0, 'at' => time() - 60, 'url' => $url,
+            ]);
+            $earlier = ['reclick' => true, 'at' => time() - 40, 'url' => $url . '&c1=earlier', 'destination' => 'https://e.example/'] + $click;
+            $latest = ['reclick' => true, 'at' => time() - 20, 'url' => $url . '&c1=latest', 'destination' => 'https://l.example/'] + $click;
+            foreach ($how === 'in one batch' ? [[$click, $latest, $earlier]] : [[$click, $latest], [$earlier]] as $batch) {
+                self::assertSame(array_fill(0, count($batch), 'stored'), self::statuses($batch), self::serverLog());
+            }
+            $id = $click['id'];
+            self::assertSame('3', self::one("SELECT COUNT(*) FROM 202_clicks WHERE click_id = $id"));
+            self::assertSame('latest', self::one('SELECT c.c1 FROM 202_clicks_tracking AS t JOIN 202_tracking_c1 AS c'
+                . " ON c.c1_id = t.c1_id WHERE t.click_id = $id"), $how);
+            self::assertSame('https://l.example/', self::one('SELECT u.site_url_address FROM 202_clicks_site AS s'
+                . ' JOIN 202_site_urls AS u ON u.site_url_id = s.click_redirect_site_url_id'
+                . " WHERE s.click_id = $id"), $how);
+        }
+    }
+
     /** @return iterable<string, array{string, list<string>, int, string}> */
     public static function badBodies(): iterable
     {

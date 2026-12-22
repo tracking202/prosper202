@@ -136,6 +136,7 @@ final class EdgeIngest
                     ? $this->storeChunk($chunk, $now)
                     : self::later($chunk);
             }
+            uasort($reclicks, static fn (EdgeClick $a, EdgeClick $b): int => $a->at <=> $b->at);
             foreach ($reclicks as $n => $click) {
                 $answers += ($this->clock)() - $started < self::RUN_SECONDS
                     ? [$n => $this->storeReClick($click, $now)]
@@ -487,7 +488,7 @@ final class EdgeIngest
                         $this->rememberAddresses([$visit]);
 
                         return $destination;
-                    });
+                    }, true);
                     break;
                 } catch (\Throwable $e) {
                     if ($attempt >= self::ATTEMPTS || !Connection::isMysqlError($e, 1213, 'Deadlock found')) {

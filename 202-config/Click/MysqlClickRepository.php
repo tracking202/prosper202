@@ -266,9 +266,13 @@ final class MysqlClickRepository implements ClickRepositoryInterface
      * A visit in a second the click already has a row at rewrites that row
      * (writeVisitRows()), and the click's latest visit is recorded
      * (LatestVisit::refresh()), so a click has one latest row.
+     *
+     * With $mayBeLate, a visit the click has a later one than writes its own
+     * rows alone: the tables keyed on click_id say what the latest visit is.
+     * rtr.php's visit is now, and fills its redirect from those rows.
      */
     #[\Override]
-    public function recordReClick(ClickRecord $click, \Closure $redirectSiteUrlId): void
+    public function recordReClick(ClickRecord $click, \Closure $redirectSiteUrlId, bool $mayBeLate = false): void
     {
         $route = $click->rotator;
         if ($route === null || $click->recordsCampaignRows) {
@@ -281,13 +285,15 @@ final class MysqlClickRepository implements ClickRepositoryInterface
         $ledger->clickTransaction($click->clickId, $click->userId, function (?array $locked) use (
             $click,
             $route,
-            $redirectSiteUrlId
+            $redirectSiteUrlId,
+            $mayBeLate
         ): void {
             // The click's lock, as every ledger writer takes it, is the
             // transaction's first statement, so the reads after it see what
             // it holds. rtr.php finds the click among its account's: anything
             // else is a caller's mistake.
-            if ($locked === null || $this->accountsClickFirstTime($click->userId, $click->clickId) === null) {
+            $times = $locked === null ? null : $this->accountsClickTimes($click->userId, $click->clickId);
+            if ($times === null) {
                 throw new LogicException(
                     "A re-click names click {$click->clickId}, which is not account {$click->userId}'s"
                 );
@@ -300,16 +306,21 @@ final class MysqlClickRepository implements ClickRepositoryInterface
             RollupDirty::click($this->conn, $click->userId, $click->clickId);
             $this->writeVisitRows($click, $arrival, $value);
             $this->recordLatestVisit($click->clickId);
+            // One the visitor refused holds for the click, whatever a later
+            // request or visit of it carries (ConsentRefusal).
+            if ($click->identity?->refused === true) {
+                ConsentRefusal::record($this->conn, $click->clickId, $click->clickTime);
+            }
+            if ($mayBeLate && max($times) > $click->clickTime) {
+                $redirectSiteUrlId();
+
+                return;
+            }
             // A visit that brings no browser signal takes back the earlier
             // visits' marks with its own rows, so a visit in the second of
             // the one before it is not read as having brought them.
             if (!($click->identity?->bringsBrowserSignal() ?? false)) {
                 IdentityGraph::withdrawBrowserSignals($this->conn, $click->clickId);
-            }
-            // One the visitor refused holds for the click, whatever a later
-            // request or visit of it carries (ConsentRefusal).
-            if ($click->identity?->refused === true) {
-                ConsentRefusal::record($this->conn, $click->clickId, $click->clickTime);
             }
             // The redirector records no text ad: the click's is kept unless
             // the re-click brings one. The keyword is the click's.
