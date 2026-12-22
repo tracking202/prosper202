@@ -448,6 +448,9 @@ final class Processor
             );
         }
         $held = $this->hold($n, $owner, $provider, $request);
+        if ($held instanceof Outcome) {
+            return $held;
+        }
         $accountCurrency = $this->otherCurrency($n, $owner);
 
         return new Outcome(
@@ -907,7 +910,10 @@ final class Processor
 
         // Held only when the account could count in it: otherwise nothing would ever record it.
         $settable = in_array(strtoupper((string) $n->currency), UsersController::SUPPORTED_CURRENCIES, true);
-        $held = $settable && $this->hold($n, $owner, $provider, $request);
+        $held = $settable ? $this->hold($n, $owner, $provider, $request) : false;
+        if ($held instanceof Outcome) {
+            return $held;
+        }
 
         return new Outcome(
             OutcomeKind::CURRENCY_MISMATCH,
@@ -917,8 +923,15 @@ final class Processor
         );
     }
 
-    /** Whether the notification is held for the account: kept now, or the held row being recorded, which is not kept again. */
-    private function hold(Notification $n, int $owner, ProviderAdapter $provider, InboundRequest $request): bool
+    /**
+     * Whether the notification is held for the account: kept now, or the
+     * held row being recorded, which is not kept again; false when the
+     * account holds all it can. One the database could not keep is a failure
+     * for the provider to retry, never a refusal, which may not be sent
+     * again (Shopify is answered 200) and would be on record nowhere. A
+     * retry is safe, as what is held is held once.
+     */
+    private function hold(Notification $n, int $owner, ProviderAdapter $provider, InboundRequest $request): bool|Outcome
     {
         if ($request->heldKeys !== null) {
             return true;
@@ -941,7 +954,13 @@ final class Processor
                 $e->getMessage()
             ));
 
-            return false;
+            return new Outcome(
+                OutcomeKind::FAILED,
+                'The ' . $n->event . ' could not be held for its currency just now; nothing was recorded. Send it'
+                . ' again: it is held once however often it arrives.',
+                null,
+                $owner
+            );
         }
     }
 

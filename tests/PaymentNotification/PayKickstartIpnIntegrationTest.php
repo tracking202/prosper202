@@ -1515,6 +1515,74 @@ final class PayKickstartIpnIntegrationTest extends TestCase
         }
     }
 
+    /**
+     * A notification the database could not hold is answered as a failure,
+     * so that the provider sends it again, and is then held and recorded.
+     *
+     * @dataProvider holdingProviders
+     */
+    public function testWhatTheDatabaseCouldNotHoldIsAnsweredAsAFailureAndHeldWhenSentAgain(string $source): void
+    {
+        $db = self::requireScratch();
+        $heldRows = '202_held_payment_notifications WHERE user_id = ' . self::ACCOUNT;
+        self::q('DELETE FROM ' . $heldRows);
+        [$provider, $sale, $refund] = self::heldPair($source);
+        $mine = new Verification([self::ACCOUNT => 0]);
+        $request = new InboundRequest('POST', '', ['transaction_id' => '8800101'], '203.0.113.9', '203.0.113.9', 'test');
+        $send = static fn (Notification $n): Outcome => (new Processor($db))->process($n, $mine, $provider, $request);
+        $failing = 'CREATE TRIGGER uo_payments_nohold BEFORE INSERT ON 202_held_payment_notifications FOR EACH ROW'
+            . " SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'fixture: not held'";
+        try {
+            // The sale in another currency, then its refund once the account counts in that currency.
+            foreach ([$sale('30', 'EUR'), $refund('30', 'EUR')] as $n) {
+                self::q($failing);
+                $failed = $send($n);
+                self::assertOutcome(OutcomeKind::FAILED, 500, $failed);
+                self::assertStringContainsString('Send it again', $failed->message);
+                self::assertSame(self::ACCOUNT, $failed->accountId);
+                self::q('DROP TRIGGER uo_payments_nohold');
+                self::assertOutcome(OutcomeKind::CURRENCY_MISMATCH, 422, $send($n));
+                self::countIn('EUR');
+            }
+            self::assertSame(['sale', 'refund'], array_column(self::heldRows(), 'kind'));
+            $done = (new HeldReplay($db))->replay(self::ACCOUNT, $source);
+            self::assertSame([2, 0, 0], [$done['recorded'], $done['refused'], $done['failed']], $done['first_refusal']);
+            self::assertSame(['30.00000', '-30.00000'], array_column(self::conversions(), 'click_payout'));
+        } finally {
+            $db->query('DROP TRIGGER IF EXISTS uo_payments_nohold');
+            self::countIn('USD');
+            self::q('DELETE FROM ' . $heldRows);
+        }
+    }
+
+    /** An account that holds all it can is no failure to retry: the answer says what to do, as before. */
+    public function testARefundPastWhatAnAccountHoldsIsRefusedAndNotAFailure(): void
+    {
+        $db = self::requireScratch();
+        $heldRows = '202_held_payment_notifications WHERE user_id = ' . self::ACCOUNT;
+        self::q('DELETE FROM ' . $heldRows);
+        [$provider, $sale, $refund] = self::heldPair('paykickstart');
+        $mine = new Verification([self::ACCOUNT => 0]);
+        $request = new InboundRequest('POST', '', ['transaction_id' => '8800101'], '203.0.113.9', '203.0.113.9', 'test');
+        try {
+            (new Processor($db))->process($sale('30', 'EUR'), $mine, $provider, $request);
+            $rows = [];
+            for ($i = 1; $i < HeldNotifications::KEEP_PER_ACCOUNT; $i++) {
+                $key = hash('sha256', 'full-' . $i);
+                $rows[] = '(' . self::ACCOUNT . ", 'zaxaa', 'sale', 'EUR', " . self::CLICK . ', ' . self::$now . ", '$key', '$key')";
+            }
+            self::q('INSERT INTO 202_held_payment_notifications (user_id, source, kind, currency, click_id, received_at, body_key, dedupe)'
+                . ' VALUES ' . implode(', ', $rows));
+            self::countIn('EUR');
+            $answer = (new Processor($db))->process($refund('30', 'EUR'), $mine, $provider, $request);
+            self::assertOutcome(OutcomeKind::CURRENCY_MISMATCH, 422, $answer);
+            self::assertStringContainsString('could not be held', $answer->message);
+        } finally {
+            self::countIn('USD');
+            self::q('DELETE FROM ' . $heldRows);
+        }
+    }
+
     /** @return list<array<string, string|null>> the account's held rows, in the order they arrived */
     private static function heldRows(): array
     {

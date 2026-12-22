@@ -190,7 +190,7 @@ What each IPN does, and what PayKickstart's IPN log shows for it:
 | a hash no stored key verifies | nothing | `403` |
 | a malformed field (an amount such as `1,000`, `custom_subid=[[subid]]`, a `transaction_time` that is not a Unix time) | nothing | `400`, naming the field |
 | an IPN that arrives while the database's upgrade has not run | nothing | `503`, naming the upgrade |
-| an IPN that could not be recorded just now | nothing that a retry would double: a transaction id is recorded once | `500` |
+| an IPN that could not be recorded, or held for its currency, just now | nothing that a retry would double: a transaction id is recorded once, and held once | `500` |
 
 A sale or refund is dated by its `transaction_time`, so one PayKickstart sends
 again days later still falls on the day it happened; without one, it is
@@ -326,7 +326,9 @@ and `POST /system/integrations/record-held` (`p202 system integrations
 record-held shopify`) is the same button.
 A notification is held for 90 days, and only in a currency an account can
 count in; a refund is recorded after the sale it takes back, and waits while
-that sale is still held in the refund's currency. A refund that arrives while its sale is held is held
+that sale is still held in the refund's currency. One the database could not
+hold just then is answered `500`, as any other failure is, so that it can be
+sent again: it is held once however often it arrives. A refund that arrives while its sale is held is held
 with it, also when the account already counts in that currency and the sale has
 not been recorded yet, or when the refund names no click (a Shopify refund of
 an amount alone): the held sale says which click. One in another currency than

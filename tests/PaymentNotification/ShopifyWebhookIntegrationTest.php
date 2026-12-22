@@ -1350,6 +1350,39 @@ final class ShopifyWebhookIntegrationTest extends TestCase
         }
     }
 
+    /**
+     * An order or a refund the database could not hold is answered 500, which
+     * Shopify sends again (a 422 is answered 200, and is not), and is listed
+     * nowhere as refused for good.
+     */
+    public function testWhatTheDatabaseCouldNotHoldIsSentAgainByShopify(): void
+    {
+        $db = self::requireScratch();
+        self::forgetHeld();
+        $order = ShopifyAdapterTest::webhook('orders/paid', self::order(['currency' => 'EUR']));
+        $refund = ShopifyAdapterTest::webhook('refunds/create', self::refundOf([]));
+        try {
+            foreach ([$order, $refund] as $webhook) {
+                self::q('CREATE TRIGGER fixture_shopify_nohold BEFORE INSERT ON 202_held_payment_notifications FOR EACH ROW'
+                    . " SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'fixture: not held'");
+                [$failed, $status] = $this->answer($webhook);
+                self::assertSame([OutcomeKind::FAILED, 500], [$failed->kind, $status], $failed->message);
+                self::q('DROP TRIGGER fixture_shopify_nohold');
+                [$held, $status] = $this->answer($webhook);
+                self::assertSame([OutcomeKind::CURRENCY_MISMATCH, 200], [$held->kind, $status], $held->message);
+                if ($webhook === $order) {
+                    self::countIn('USD', 'EUR');
+                }
+            }
+            $done = (new HeldReplay($db))->replay(self::ACCOUNT, 'shopify');
+            self::assertSame([2, 0, 0], [$done['recorded'], $done['refused'], $done['failed']], $done['first_refusal']);
+            self::assertSame(['59.00000', '-20.00000'], array_column(self::conversions(), 'click_payout'));
+        } finally {
+            $db->query('DROP TRIGGER IF EXISTS fixture_shopify_nohold');
+            self::forgetHeld();
+        }
+    }
+
     /** A refund of an order that is held nowhere, or for another account, is answered as before and holds nothing. */
     public function testARefundNamingNoClickIsHeldOnlyWithItsOwnAccountsOrder(): void
     {
