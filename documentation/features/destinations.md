@@ -89,6 +89,9 @@ once.
 
 ## Privacy and personal data
 
+[What to put in your privacy policy](privacy-policy.md) lists what each
+destination is sent, for your visitors; this section is the detail.
+
 - **Only clicks the conversion named are sent.** A conversion whose click
   was found by its postback's or pixel's subid, an ad click id, an API call, an
   upload or a tracking cookie is sent; one whose click was guessed (the

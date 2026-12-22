@@ -515,6 +515,9 @@ template_top('Destinations');
         <h1 class="p202-page-header__title">Destinations</h1>
         <p class="p202-page-header__desc">Send each conversion to your ad platforms from this server, as it is recorded. Personal data leaves only if you turn on hashed user data: then a SHA-256 hash of a customer's email or phone goes, and to the platforms that take them the visitor's IP address (whole, cut to its network, or not at all, as you set) and browser.</p>
     </div>
+    <div class="p202-page-header__actions">
+        <a class="btn btn-secondary" href="<?php echo p202_setup_e($base . '202-account/docs.php?doc=privacy-policy'); ?>"><i class="bi bi-book"></i> Privacy policy guide</a>
+    </div>
 </div>
 
 <?php
