@@ -71,7 +71,12 @@ require $root . '/202-config/version.php';
 require $root . '/202-config/functions-upgrade.php';
 
 try {
-    echo 'RETURNED ' . json_encode(UPGRADE::upgrade_databases(time()));
+    if (($argv[1] ?? '') === '--needed') {
+        require_once $root . '/202-config/functions.php';
+        echo 'RETURNED ' . json_encode(upgrade_needed());
+    } else {
+        echo 'RETURNED ' . json_encode(UPGRADE::upgrade_databases(time()));
+    }
 } catch (Throwable $e) {
     echo 'THREW ' . get_class($e) . ': ' . $e->getMessage();
 }

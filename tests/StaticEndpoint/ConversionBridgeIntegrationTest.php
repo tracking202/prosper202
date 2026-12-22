@@ -88,7 +88,7 @@ final class ConversionBridgeIntegrationTest extends TestCase
             self::markTestSkipped('No test database configured (set P202_TEST_DB_HOST).');
         }
         foreach ([
-            '202_conversion_logs', '202_clicks', '202_clicks_spy', '202_clicks_tracking',
+            '202_aff_campaigns', '202_conversion_logs', '202_clicks', '202_clicks_spy', '202_clicks_tracking',
             '202_customers', '202_revenue_events', '202_revenue_line_items',
             '202_ltv_webhooks', '202_ltv_webhook_deliveries', '202_users',
             '202_users_pref', '202_click_consent_refusals',
@@ -177,12 +177,45 @@ final class ConversionBridgeIntegrationTest extends TestCase
         self::assertSame('TX-1', $payload['transaction_id']);
         self::assertSame((int) $result['conv_id'], $payload['conv_id']);
         self::assertSame(7, $payload['campaign_id']);
+        self::assertFalse($payload['paid_order']);
         self::assertSame(10.0, (float) $payload['payout']);
         self::assertSame(1700000100, $payload['conv_time']);
         self::assertSame(1700000000, $payload['click_time']);
         self::assertSame(3, $payload['pixel_type']);
         self::assertSame('203.0.113.9', $payload['ip']);
         self::assertFalse($payload['consent_withheld']);
+    }
+
+    public function testPurchaseSignalRequiresAnExplicitPaidOrder(): void
+    {
+        $this->subscribeWildcard();
+        $repo = new \Prosper202\Conversion\MysqlConversionRepository(self::$conn);
+        $cases = [
+            ['goal', 'lead', 20, 'lead', false, false],
+            ['goal', 'add_to_cart', 10, 'cart', false, false],
+            ['goal', 'purchase', 0, 'free', false, false],
+            ['goal', 'purchase', 18, 'estimate', true, false],
+            ['goal', 'purchase', 18, '', false, false],
+            ['goal', 'purchase', 18, 'commission', false, false],
+            ['goal', 'Purchase', 18, 'paid', false, true],
+            ['goal', 'order_paid', 18, 'paid-again', false, true],
+            ['shopify', '', 18, 'order', false, false],
+            ['api', 'purchase', 18, 'manual', false, false],
+        ];
+        foreach ($cases as $i => [$source, $event, $amount, $tx, $default, $expected]) {
+            $id = 9700 + $i;
+            $this->insertClick($id);
+            $repo->record(1, [
+                'click_id' => $id, 'transaction_id' => $tx, 'payout' => $amount,
+                'source' => $source, 'event_name' => $event, 'payout_defaulted' => $default,
+                'goal_paid_revenue' => $source === 'goal' && $tx !== 'commission',
+            ], \Prosper202\Conversion\Ledger\MatchMethod::CLICK_ID);
+            $records = $this->deliveries();
+            self::assertCount($i + 1, $records);
+            $payload = json_decode($records[$i]['payload'], true, 512, JSON_THROW_ON_ERROR)['data']['payload'];
+            self::assertSame($expected, $payload['paid_order'], $source . '/' . $event . '/' . $tx);
+            self::assertSame(7, $payload['campaign_id']);
+        }
     }
 
     private function pairWebhook(int $webhookId): void
@@ -196,7 +229,7 @@ final class ConversionBridgeIntegrationTest extends TestCase
     /** Every field of a conversion the paired Maxx webhook is sent: a new one is listed once Maxx reads it. */
     private const SENT_TO_MAXX = [
         'idempotency_key', 'click_id', 'transaction_id', 'conv_id', 'campaign_id', 'payout', 'currency',
-        'conv_time', 'click_time', 'consent_withheld',
+        'conv_time', 'click_time', 'consent_withheld', 'paid_order',
     ];
 
     public function testThePairedMaxxWebhookIsSentTheConversionWithoutTheVisitorsIp(): void
@@ -230,6 +263,7 @@ final class ConversionBridgeIntegrationTest extends TestCase
         self::assertEqualsCanonicalizing(self::SENT_TO_MAXX, array_keys($payload), 'the fields Maxx is sent');
         self::assertSame((int) $result['conv_id'], $payload['conv_id']);
         self::assertSame(9500, $payload['click_id']);
+        self::assertFalse($payload['paid_order'], 'a postback alone is not a confirmed payment');
         self::assertFalse($payload['consent_withheld']);
         self::assertSame(str_replace($withheld, '', $asQueued), $body, 'nothing else of the body changes');
         self::assertStringContainsString('"ext":{}', $body);

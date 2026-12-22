@@ -1153,6 +1153,59 @@ final class EdgeIngestIntegrationTest extends TestCase
         }
     }
 
+    /** A click deleted by its id once it is stored gets none of the rows written after it. */
+    public function testAClickDeletedBeforeItsBatchIsFinishedLeavesNoRows(): void
+    {
+        $db = new class (
+            (string) getenv('P202_TEST_DB_HOST'),
+            (string) getenv('P202_TEST_DB_USER'),
+            (string) getenv('P202_TEST_DB_PASS'),
+            (string) getenv('P202_TEST_DB_NAME'),
+            (int) (getenv('P202_TEST_DB_PORT') ?: 3306)
+        ) extends \mysqli {
+            private bool $wrote = false;
+            public ?\Closure $stored = null;
+
+            public function prepare(string $query): \mysqli_stmt|false
+            {
+                $this->wrote = $this->wrote || str_starts_with($query, 'INSERT INTO 202_clicks_advance');
+
+                return parent::prepare($query);
+            }
+
+            public function commit(int $flags = 0, ?string $name = null): bool
+            {
+                $done = parent::commit($flags, $name);
+                if ($this->wrote && $this->stored !== null) {
+                    [$run, $this->stored] = [$this->stored, null];
+                    $run();
+                }
+
+                return $done;
+            }
+        };
+        self::assertTrue($db->query("SET SESSION sql_mode = ''"));
+        $gone = self::click(['visitor_id' => str_repeat('7c', 16), 'ip' => '81.2.69.151']);
+        $kept = self::click(['visitor_id' => str_repeat('7d', 16), 'ip' => '81.2.69.152']);
+        $deleted = 0;
+        $db->stored = static function () use ($gone, &$deleted): void {
+            $conn = new Connection(self::requireScratch());
+            $deleted = $conn->transaction(static fn (): int
+                => (new ClickRetention($conn))->deleteClicksInTransaction([$gone['id']])['202_clicks']);
+        };
+        try {
+            $answers = (new EdgeIngest($db, new Connection($db)))->store([$gone, $kept], time());
+        } finally {
+            $db->close();
+        }
+        self::assertSame(1, $deleted);
+        self::assertSame(['stored', 'stored'], array_column($answers, 'status'));
+        self::assertSame(0, self::tablesHolding($gone['id']));
+        foreach (['202_clicks', '202_click_request_flags', '202_identity_observations', '202_clicks_visitor'] as $table) {
+            self::assertNotSame('0', self::one("SELECT COUNT(*) FROM $table WHERE click_id = {$kept['id']}"), $table);
+        }
+    }
+
     /** A deletion before the first edge click is stored is noted too: an older click may still come. */
     public function testADeletionBeforeTheFirstEdgeClickIsNoted(): void
     {

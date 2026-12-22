@@ -220,10 +220,10 @@ final class MysqlClickRepository implements ClickRepositoryInterface
         $pages = [];
         foreach ($clicks as $click) {
             if ($click->publisherUserId !== 0) {
-                $publishers[] = [$click->clickId, $click->publisherUserId, $click->publisherTrackerPublicId];
+                $publishers[$click->clickId] = [$click->clickId, $click->publisherUserId, $click->publisherTrackerPublicId];
             }
             if ($click->requestFlags !== null) {
-                $flags[] = self::requestFlagValues($click, $click->requestFlags);
+                $flags[$click->clickId] = self::requestFlagValues($click, $click->requestFlags);
             }
             $page = $click->userId . ':' . $click->landingPageId;
             if ($click->landingPageId > 0 && $click->clickTime > ($pages[$page]->clickTime ?? 0)) {
@@ -232,13 +232,13 @@ final class MysqlClickRepository implements ClickRepositoryInterface
         }
         $keep = ' ON DUPLICATE KEY UPDATE click_id = VALUES(click_id)';
         try {
-            $this->insertRows('INSERT INTO 202_clicks_publisher (' . self::PUBLISHER_COLUMNS . ')', 'iii', $publishers, $keep);
+            $this->insertRowsOfStoredClicks($clicks, 'INSERT INTO 202_clicks_publisher (' . self::PUBLISHER_COLUMNS . ')', 'iii', $publishers, $keep);
         } catch (\Throwable $e) {
             error_log('Prosper202 publisher credit: the publishers of ' . count($publishers)
                 . ' clicks were not recorded: ' . $e->getMessage());
         }
         try {
-            $this->insertRows('INSERT INTO 202_click_request_flags (' . self::REQUEST_FLAG_COLUMNS . ')', 'iiiiiiiiisi', $flags, $keep);
+            $this->insertRowsOfStoredClicks($clicks, 'INSERT INTO 202_click_request_flags (' . self::REQUEST_FLAG_COLUMNS . ')', 'iiiiiiiiisi', $flags, $keep);
         } catch (\Throwable $e) {
             error_log('Prosper202 request flags: the request headers of ' . count($flags)
                 . ' clicks were not recorded: ' . $e->getMessage());
@@ -495,6 +495,24 @@ final class MysqlClickRepository implements ClickRepositoryInterface
         }
 
         return true;
+    }
+
+    /** Record the direct-link CPA tracker while the account still owns the click. */
+    public function recordDirectLinkCpaTracker(int $userId, int $clickId, int $trackerId): void
+    {
+        (new MysqlConversionLedger($this->conn))->clickTransaction(
+            $clickId,
+            $userId,
+            function (?array $locked) use ($userId, $clickId, $trackerId): void {
+                if ($locked !== null && $this->accountsClickFirstTime($userId, $clickId) !== null) {
+                    $this->write(
+                        'INSERT INTO 202_cpa_trackers SET click_id = ?, tracker_id_public = ?',
+                        'ii',
+                        [$clickId, $trackerId]
+                    );
+                }
+            }
+        );
     }
 
     /**
@@ -1347,7 +1365,8 @@ final class MysqlClickRepository implements ClickRepositoryInterface
             return;
         }
         try {
-            $this->write(
+            $this->recordIfClickExists(
+                $click,
                 self::FILTER_REASON_INSERT . ' VALUES (?, ?, ?)',
                 'isi',
                 [$click->clickId, $click->clickFilterReason, $click->clickFilterEntryId]
@@ -1412,7 +1431,8 @@ final class MysqlClickRepository implements ClickRepositoryInterface
             return;
         }
         try {
-            $this->write(
+            $this->recordIfClickExists(
+                $click,
                 'INSERT INTO 202_clicks_publisher (click_id, publisher_user_id, tracker_id_public) VALUES (?, ?, ?)',
                 'iii',
                 [$click->clickId, $click->publisherUserId, $click->publisherTrackerPublicId]
@@ -1421,6 +1441,19 @@ final class MysqlClickRepository implements ClickRepositoryInterface
             error_log('Prosper202 publisher credit: click ' . $click->clickId . '\'s publisher (user '
                 . $click->publisherUserId . ') was not recorded: ' . $e->getMessage());
         }
+    }
+
+    /** @param list<int|string|null> $values */
+    private function recordIfClickExists(ClickRecord $click, string $sql, string $types, array $values): void
+    {
+        // Serialize late side rows with deletion, even at READ COMMITTED
+        // when a missing credit or reason does not take a gap lock.
+        $ledger = new MysqlConversionLedger($this->conn);
+        $ledger->clickTransaction($click->clickId, $click->userId, function (?array $locked) use ($sql, $types, $values): void {
+            if ($locked !== null) {
+                $this->write($sql, $types, $values);
+            }
+        });
     }
 
     /**
@@ -1437,7 +1470,8 @@ final class MysqlClickRepository implements ClickRepositoryInterface
             return;
         }
         try {
-            $this->write(
+            $this->recordIfClickExists(
+                $click,
                 'INSERT INTO 202_click_request_flags (' . self::REQUEST_FLAG_COLUMNS . ')'
                     . ' VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
                 'iiiiiiiiisi',
@@ -1537,6 +1571,24 @@ final class MysqlClickRepository implements ClickRepositoryInterface
             $flags->fetchSite, $flags->chPlatform, $flags->chromeMajor, $flags->flags, $flags->requestedWith,
             $click->clickTime,
         ];
+    }
+
+    /**
+     * recordIfClickExists() for many clicks.
+     *
+     * @param non-empty-list<ClickRecord> $clicks
+     * @param array<int, list<int|string|null>> $rows by click id; none writes nothing
+     */
+    private function insertRowsOfStoredClicks(array $clicks, string $insert, string $types, array $rows, string $onDuplicate): void
+    {
+        $clicks = array_values(array_filter($clicks, static fn (ClickRecord $c): bool => isset($rows[$c->clickId])));
+        if ($clicks === []) {
+            return;
+        }
+        $this->conn->transaction(function () use ($clicks, $insert, $types, $rows, $onDuplicate): void {
+            $stored = (new MysqlConversionLedger($this->conn))->lockStoredVisits($clicks);
+            $this->insertRows($insert, $types, array_values(array_intersect_key($rows, $stored)), $onDuplicate);
+        });
     }
 
     /** @param list<list<int|string|null>> $rows none writes nothing */

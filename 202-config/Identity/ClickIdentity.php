@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Prosper202\Identity;
 
 use Prosper202\Click\LatestVisit;
+use Prosper202\Conversion\Ledger\MysqlConversionLedger;
 use Prosper202\Database\Connection;
 
 /**
@@ -31,6 +32,8 @@ final class ClickIdentity
     private const CUSTOMER_KEYS = ['cust', 'customer_ref', 'cust_type', 'customer_ref_type', 'cust_sig'];
     /** A race or a deadlock costs one attempt; a third racer can cost a second. */
     private const ATTEMPTS = 3;
+    /** The clicks' locks also hold back new clicks beside them, so a batch is short. */
+    private const ATTACH_BATCH = 50;
 
     /**
      * @param list<IdentitySignal> $signals
@@ -148,25 +151,38 @@ final class ClickIdentity
      * cannot be taken back. Each is tried again on a lock error, then
      * thrown.
      */
-    public function withdrawIfWithheld(Connection $conn, int $clickId, int $visitTime): void
+    public function withdrawIfWithheld(Connection $conn, int $userId, int $clickId, int $visitTime): void
     {
-        if (!$this->withheld || $clickId <= 0) {
+        if (!$this->withheld || $userId <= 0 || $clickId <= 0) {
             return;
         }
+        $ledger = new MysqlConversionLedger($conn);
         if ($this->refused) {
-            self::onALockErrorAgain(
+            self::writeOwnedClickAgain(
+                $ledger,
+                $clickId,
+                $userId,
                 static fn () => ConsentRefusal::record($conn, $clickId, $visitTime)
             );
         }
-        self::onALockErrorAgain(static fn () => IdentityGraph::withdrawBrowserSignals($conn, $clickId));
+        self::writeOwnedClickAgain(
+            $ledger,
+            $clickId,
+            $userId,
+            static fn () => IdentityGraph::withdrawBrowserSignals($conn, $clickId)
+        );
     }
 
-    /** @param \Closure(): void $write one statement that may be run again */
-    private static function onALockErrorAgain(\Closure $write): void
+    /** @param \Closure(): void $write A refusal or withdrawal written independently under the click lock. */
+    private static function writeOwnedClickAgain(MysqlConversionLedger $ledger, int $clickId, int $userId, \Closure $write): void
     {
         for ($attempt = 1; true; $attempt++) {
             try {
-                $write();
+                $ledger->clickTransaction($clickId, $userId, static function (?array $click) use ($write): void {
+                    if ($click !== null) {
+                        $write();
+                    }
+                });
 
                 return;
             } catch (\Throwable $e) {
@@ -207,8 +223,12 @@ final class ClickIdentity
         }
         for ($attempt = 1; ; $attempt++) {
             try {
-                return $conn->transaction(
-                    fn (): ?int => $this->link($conn, new IdentityKeys($conn), $userId, $clickId, $clickTime)
+                return (new MysqlConversionLedger($conn))->clickTransaction(
+                    $clickId,
+                    $userId,
+                    fn (?array $click): ?int => $click === null
+                        ? null
+                        : $this->link($conn, new IdentityKeys($conn), $userId, $clickId, $clickTime)
                 );
             } catch (\Throwable $e) {
                 if ($attempt < self::ATTEMPTS
@@ -223,9 +243,10 @@ final class ClickIdentity
     }
 
     /**
-     * attach() for many stored clicks at once: one transaction for them all,
-     * and, when that fails, one a click, so a click that cannot be linked
-     * leaves the others linked. Never throws, as attach() does not.
+     * attach() for many stored clicks at once: a transaction for each
+     * ATTACH_BATCH of them, and, when one fails, one a click, so a click that
+     * cannot be linked leaves the others linked. Never throws, as attach()
+     * does not.
      *
      * @param list<\Prosper202\Click\ClickRecord> $clicks
      */
@@ -233,13 +254,22 @@ final class ClickIdentity
     {
         $clicks = array_filter($clicks, static fn (\Prosper202\Click\ClickRecord $c): bool
             => $c->identity !== null && !$c->identity->isEmpty());
-        if ($clicks === []) {
-            return;
+        foreach (array_chunk($clicks, self::ATTACH_BATCH) as $some) {
+            self::attachBatch($conn, $some);
         }
+    }
+
+    /** @param non-empty-list<\Prosper202\Click\ClickRecord> $clicks each with something to link */
+    private static function attachBatch(Connection $conn, array $clicks): void
+    {
         try {
             $conn->transaction(static function () use ($conn, $clicks): void {
+                $stored = (new MysqlConversionLedger($conn))->lockStoredVisits($clicks);
                 $keys = new IdentityKeys($conn);
                 foreach ($clicks as $click) {
+                    if (!isset($stored[$click->clickId])) {
+                        continue;
+                    }
                     $click->identity?->link($conn, $keys, $click->userId, $click->clickId, $click->clickTime);
                 }
             });

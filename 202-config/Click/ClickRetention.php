@@ -143,6 +143,7 @@ final class ClickRetention
         '202_held_payment_notifications' => 'held for its currency; recorded later, a click that is gone is refused',
         '202_edge_state' => 'the running count of the clicks an edge sent and their highest ids: what the install has recorded, whatever is deleted since',
         '202_edge_refusals' => 'clicks an edge sent that were refused, so no click has the id; pruned to its own bound',
+        '202_provider_receipt_claims' => 'a receipt\'s owner, kept with its conversion: a retry cannot claim another sale',
         '202_shopify_pending_refunds' => 'click_id is always zero; the order click is resolved only when the refund settles',
     ];
 
@@ -363,10 +364,27 @@ final class ClickRetention
         if ($ids === []) {
             return [];
         }
+
+        return $this->conn->transaction(fn (): array => $this->deleteClicksInTransaction($ids));
+    }
+
+    /**
+     * deleteClicks() in the caller's transaction: ClickDeletion deletes a
+     * click with its conversions and goal rows, all under the click's lock.
+     *
+     * @param list<int> $clickIds
+     * @return array<string, int> rows deleted per table
+     */
+    public function deleteClicksInTransaction(array $clickIds): array
+    {
+        $ids = array_values(array_unique(array_map('intval', $clickIds)));
+        if ($ids === []) {
+            return [];
+        }
         $in = implode(',', array_fill(0, count($ids), '?'));
         $types = str_repeat('i', count($ids));
 
-        return $this->conn->transaction(function () use ($ids, $in, $types): array {
+        return $this->conn->joinTransaction(function () use ($ids, $in, $types): array {
             $this->preserveLegacyPurchaseStanding($ids, $in, $types);
             // Read before the rows go: the hours are the rows' own.
             RollupDirty::clicksDeleted($this->conn, $ids);
