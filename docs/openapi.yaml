@@ -4585,10 +4585,13 @@ paths:
         trailing 72 hours and the hours rows were left out of, and stops
         between pages at its budget (500 pages, or 30 seconds with PHP's time
         limit raised to cover the last request where it may be); the next
-        run goes on from there. The run is recorded either
+        run goes on from there. OpenAI's conversions are read after the
+        spend: those of the last 30 days on the first run of each UTC day,
+        else those of the days whose spend was read. The run is recorded either
         way (GET /spend-ledger/sync). On success `data.run` is this run:
         `rows` written, how far it read (`from`, `to`), `complete` (false
-        when it stopped early, left a row out or `left_out` says anything) and
+        when it stopped early, left a row out, has conversions still to
+        read or `left_out` says anything) and
         `note`. A failure is answered as the ad connections answer OpenAI:
         its rate limit `429` and its outage `503`, both with `Retry-After`,
         an answer that cannot be used `502` (`details.reason`
@@ -12014,19 +12017,22 @@ paths:
       summary: Set up the pixel, Conversions API key, destination and event settings
       description: |
         Runs four steps in order, each reported in `steps` with an `outcome`
-        (`created`, `found`, `given`, `kept`, `skipped`, `needs_input`,
-        `unavailable`, `failed`) and a `detail`: `pixel` finds the account's
+        (`created`, `found`, `given`, `changed`, `kept`, `skipped`,
+        `needs_input`, `unavailable`, `failed`) and a `detail`: `pixel` finds the account's
         web pixel or creates one; `conversions_key` creates a Conversions API
         key and stores it encrypted; `destination` creates an `openai_ads`
         destination with both when this version has that type
         (`unavailable` otherwise); `event_settings` finds or creates one
         event setting per event type (30-day click window) on the pixel's
         source. A step that ran before is kept, so setup can be run again.
+        A run given another pixel moves the destination made before to it,
+        with the Conversions API key of the run, else the connection's, in
+        one write (`changed`); conversions still waiting go to that pixel.
         Where OpenAI answers 404 to pixel or key creation (the feature is off
         for the account) the step is `needs_input`: give `pixel_id` with
         `source_id`, or `conversions_api_key`, from Ads Manager. Creates carry
         an Idempotency-Key. A step did something when it is `created`,
-        `found` or `given` (or made or found event settings though it
+        `found`, `given` or `changed` (or made or found event settings though it
         failed); `kept` is not this run's doing. A run in which a step did
         something is a 200 with each step's outcome. A run in which none
         did and a call to OpenAI failed is a failure: 422 naming `api_key`
@@ -12075,7 +12081,7 @@ paths:
                           type: object
                           properties:
                             step: {type: string, enum: [pixel, conversions_key, destination, event_settings]}
-                            outcome: {type: string, enum: [created, found, given, kept, skipped, needs_input, unavailable, failed]}
+                            outcome: {type: string, enum: [created, found, given, changed, kept, skipped, needs_input, unavailable, failed]}
                             detail: {type: string}
         "403":
           $ref: "#/components/responses/Forbidden"
@@ -29950,7 +29956,7 @@ components:
           type: boolean
         complete:
           type: boolean
-          description: Whether the last run read through to now and left nothing out, and `left_out` is empty
+          description: Whether the last run read through to now, with OpenAI's conversions, and left nothing out, and `left_out` is empty
         backfilled_at:
           type: integer
           nullable: true
