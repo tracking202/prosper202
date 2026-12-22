@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace Tests\Consent;
 
+use Prosper202\Click\ClickRetention;
+use Prosper202\Lpo\ClickContext;
+use Prosper202\Ltv\MysqlWebhookRepository;
 use Tests\Support\AssembledStrings;
 use Tests\Support\CallArgs;
 use Tests\Support\SourceScan;
@@ -19,6 +22,10 @@ use Tests\TestCase;
  * p202ClickCookieJs(), and localStorage, sessionStorage and document.cookie.
  * A use of any of these the scan cannot read is a failure, not a pass; the
  * few whose name is only known at run time are in BY_HAND.
+ *
+ * The page's words on what a deleted click leaves behind, what the signed
+ * cookie holds and what the Maxx pairing is sent are held to the code's own
+ * lists: something new in one fails until the page describes it.
  *
  * Not held: how long each is kept, when consent holds it back, what a
  * third party's script or Maxx's loader sets, and a cookie set by code that
@@ -53,6 +60,55 @@ final class PrivacyPolicyGuideTest extends TestCase
         ['202-js/p202-ui.js', 'key', 1, ['p202-disclosure:*']],
     ];
 
+    /** header() calls whose header is a variable: file, and why none of them is a cookie. */
+    private const HEADERS_BY_HAND = [
+        'api/v3/index.php' => 'the Android install intake answers Retry-After and nothing else',
+    ];
+
+    /** Every table a deleted click leaves behind: the page's words for it, or null when it holds nothing of a visitor's. */
+    private const KEPT = [
+        '202_clicks_counter' => null,
+        '202_conversion_logs' => 'IP address and browser of the request that reported it',
+        '202_purlink_goal_subjects' => 'Conversions',
+        '202_attribution_journeys' => 'the ads credited',
+        '202_attribution_credits' => 'the ads credited',
+        '202_attribution_rollup_dirty_clicks' => null,
+        '202_attribution_backfill' => null,
+        '202_reclick_backfill' => null,
+        '202_ipqs_progress' => null,
+        '202_identity_merges' => 'links between visits',
+        '202_app_installs' => 'App installs',
+        '202_revenue_events' => 'their orders',
+        '202_engagement_events' => 'what they did on your',
+        '202_personalization_tokens' => null, // purged at the cookie's own 30 days
+        '202_customers' => 'Customers',
+        '202_users_pref' => null,
+        '202_inbound_log' => 'log of requests',
+        '202_held_payment_notifications' => 'A payment notification',
+        '202_shopify_pending_refunds' => null,
+    ];
+
+    /** Every claim of the tracking202ctx token, and the page's words for it. */
+    private const CLAIMS = [
+        'v' => null, 't' => null, 'sid' => "click's number", 'acc' => 'traffic source account', 'cmp' => 'campaign',
+        'lp' => 'landing page', 'kw' => 'keyword', 'c1' => '`c1` to `c4`', 'c2' => '`c1` to `c4`',
+        'c3' => '`c1` to `c4`', 'c4' => '`c1` to `c4`', 'cc' => 'country',
+    ];
+
+    /** Every event a webhook can be sent, and the Maxx section's words for it. */
+    private const MAXX_EVENTS = [
+        'conversion.recorded' => 'every conversion of your account',
+        'customer.updated' => 'number of each customer, order and subscription',
+        'revenue.recorded' => 'number of each customer, order and subscription',
+        'subscription.changed' => 'number of each customer, order and subscription',
+        'engagement.recorded' => 'known customers do on your pages',
+        'alert.conversions_stopped' => 'money-loss alerts',
+        'alert.spend_without_conversions' => 'money-loss alerts',
+        'alert.postback_refusals_spiked' => 'money-loss alerts',
+        'alert.click_ids_missing' => 'money-loss alerts',
+        'alert.test' => 'money-loss alerts',
+    ];
+
     /** @var list<string> */
     private array $unread = [];
 
@@ -85,6 +141,56 @@ final class PrivacyPolicyGuideTest extends TestCase
         }
         self::assertSame([], $missing, 'set by the code and not listed in ' . self::PAGE);
         self::assertSame([], array_values(array_diff($listed, array_keys($set))), 'listed in ' . self::PAGE . ' and set by nothing');
+    }
+
+    public function testThePageNamesWhatADeletedClickLeavesBehind(): void
+    {
+        self::assertHeld(self::KEPT, array_keys(ClickRetention::KEPT), self::section('## How long it is kept, and deleting it'));
+    }
+
+    public function testThePageNamesWhatTheSignedCookieHolds(): void
+    {
+        $click = ['acc' => 1, 'cmp' => 1, 'lp' => 1, 'kw' => 'k', 'c1' => '1', 'c2' => '2', 'c3' => '3', 'c4' => '4', 'cc' => 'DE'];
+        $row = preg_match('/^\| `tracking202ctx` .*$/m', self::page(), $m) === 1 ? $m[0] : '';
+
+        self::assertHeld(self::CLAIMS, array_keys(ClickContext::claims('1', $click, [], 1)), $row);
+    }
+
+    public function testThePageNamesWhatTheMaxxPairingIsSent(): void
+    {
+        $pairing = file_get_contents(SourceScan::repoRoot() . '/202-account/api-integrations.php');
+        self::assertIsString($pairing);
+        $subscribed = [];
+        foreach (CallArgs::calls($pairing, ['create']) as $call) {
+            if (CallArgs::text($call['args'][1] ?? []) === '$lpo_hook_url') {
+                $subscribed[] = CallArgs::text($call['args'][2] ?? []);
+            }
+        }
+        self::assertSame(["['*']"], $subscribed, 'the pairing subscribes to every event; if it no longer does, say so on ' . self::PAGE);
+
+        self::assertHeld(self::MAXX_EVENTS, MysqlWebhookRepository::KNOWN_EVENTS, self::section('## Maxx, the landing page optimizer'));
+    }
+
+    /**
+     * @param array<string, string|null> $words
+     * @param list<string> $code
+     */
+    private static function assertHeld(array $words, array $code, string $text): void
+    {
+        self::assertNotSame('', $text);
+        self::assertSame([], array_diff($code, array_keys($words)), 'new in the code: say on ' . self::PAGE . ' what it holds of a visitor');
+        self::assertSame([], array_diff(array_keys($words), $code), 'gone from the code');
+        $text = str_replace('**', '', (string) preg_replace('/\s+/', ' ', $text));
+        foreach (array_filter($words) as $name => $said) {
+            self::assertStringContainsString($said, $text, "$name is not described on " . self::PAGE);
+        }
+    }
+
+    private static function section(string $heading): string
+    {
+        $from = strpos(self::page(), "\n$heading\n");
+
+        return $from === false ? '' : (string) strstr(substr(self::page(), $from + 1) . "\n## ", "\n## ", true);
     }
 
     public function testEveryListedItemSaysWhatItIsForAndHowLongItIsKept(): void
@@ -172,6 +278,36 @@ final class PrivacyPolicyGuideTest extends TestCase
         yield 'js reads' => ['a.js', "localStorage.getItem('one'); localStorage.removeItem('one');", [], false];
         yield 'js comment line' => ['a.js', "// localStorage.setItem('one')\n/* document.cookie = 'two=' */\nf();", [], false];
         yield 'js after a glob in a string' => ['a.js', "f('*/*'); localStorage.setItem('one', v); g('/**/');", ['one'], false];
+        yield 'js helper, by its published name' => ['a.js', "window.createCookie('one', v, 3);", ['one'], false];
+        yield 'js parameter of the same name' => ['a.js', "function a() { var K = 'one'; } function b(K) { localStorage.setItem(K, v); }", [], true];
+        yield 'js arrow parameter of the same name' => ['a.js', "var K = 'one'; l.forEach(K => localStorage.setItem(K, v));", [], true];
+        yield 'js variable added to' => ['a.js', "var K = 'one'; K += '_x'; localStorage.setItem(K, v);", [], true];
+        yield 'js variable of a loop' => ['a.js', "var K = 'one'; for (K of l) { localStorage.setItem(K, v); }", [], true];
+        yield 'js variable destructured' => ['a.js', "var K = 'one'; [K] = l; localStorage.setItem(K, v);", [], true];
+        yield 'js cookie after a comment' => ['a.js', "document.cookie /* x */ = 'one=1';", ['one'], false];
+        yield 'js cookie destructured' => ['a.js', "[document.cookie] = l;", [], true];
+        yield 'js cookie of a loop' => ['a.js', "for (document.cookie of l) {}", [], true];
+        yield 'js cookie, index joined' => ['a.js', "document['coo' + 'kie'] = 'one=1';", [], true];
+        yield 'js cookie by Reflect' => ['a.js', "Reflect.set(document, 'cookie', 'one=1');", [], true];
+        yield 'js cookie by assign' => ['a.js', "Object.assign(document, {cookie: 'one=1'});", [], true];
+        yield 'js storage prototype' => ['a.js', "Storage.prototype.setItem.call(s, 'one', v);", [], true];
+        yield 'js cache' => ['a.js', "caches.open('one');", [], true];
+        yield 'js window name' => ['a.js', "window.name = 'one';", [], true];
+        yield 'php header joined' => ['a.php', '<?php header("Set-" . "Cookie: one=1");', [], true];
+        yield 'php header from a variable' => ['a.php', '<?php header($line);', [], true];
+        yield 'php other header' => ['a.php', '<?php header("Location: " . $url);', [], false];
+        yield 'php meta header' => ['a.php', '<meta http-equiv="Set-Cookie" content="one=1">', [], true];
+        yield 'php callable joined' => ['a.php', '<?php $f = "set" . "cookie"; $f("one", 1);', [], true];
+        yield 'php session named by setting' => ['a.php', '<?php ini_set("session.name", "one");', [], true];
+        yield 'php session named by option' => ['a.php', '<?php session_start(["name" => "one"]);', [], true];
+        yield 'php session read' => ['a.php', '<?php session_start(["read_and_close" => true]); session_start();', [], false];
+        yield 'php variable of a loop' => ['a.php', '<?php $n = "one"; foreach ($l as $k => $n) { setcookie($n, 1); }', [], true];
+        yield 'php parameter of the same name' => [
+            'a.php', '<?php function a() { $n = "one"; } function b(string $n) { setcookie($n, 1); }', [], true,
+        ];
+        yield 'php variable added to' => ['a.php', '<?php $n = "one"; $n .= "_x"; setcookie($n, 1);', [], true];
+        yield 'php variable destructured' => ['a.php', '<?php $n = "one"; [$m, [$n]] = $l; setcookie($n, 1);', [], true];
+        yield 'php variable by reference' => ['a.php', '<?php $n = "one"; $m = &$n; $m = "two"; setcookie($n, 1);', [], true];
     }
 
     /** @return list<string> */
@@ -220,7 +356,24 @@ final class PrivacyPolicyGuideTest extends TestCase
                 $names[] = self::SCRIPT . $name;
             }
         }
-        // Every other mention: a callable by name, an import, a raw header.
+        foreach (AssembledStrings::of($source) as $text) {
+            if (preg_match('/set-cookie|^\\\\*set(raw)?cookie$/i', $text['text']) === 1) {
+                $this->unread[] = "$file:{$text['line']}: a cookie set through a header or a callable's name";
+            }
+            if (strtolower($text['text']) === 'session.name') {
+                $this->unread[] = "$file:{$text['line']}: session.name gives the session cookie another name";
+            }
+        }
+        foreach (CallArgs::calls($source, ['header', 'session_start']) as $call) {
+            $argument = CallArgs::text($call['args'][0] ?? []);
+            if ($call['operator'] === '' && $call['name'] === 'header' && !isset(self::HEADERS_BY_HAND[$file]) && preg_match('/^(?:string:)?\s*[$(]/', $argument) === 1) {
+                $this->unread[] = "$file:{$call['line']}: header() with a header this test cannot read";
+            }
+            if ($call['operator'] === '' && $call['name'] === 'session_start' && preg_match('/^(?:options:)?\s*(?:\[.*[\'"]name[\'"]|[^\[\s])/s', $argument) === 1) {
+                $this->unread[] = "$file:{$call['line']}: session_start() with options this test cannot read";
+            }
+        }
+        // Every other mention: a callable by name, an import.
         $mentions = 0;
         $tokens = token_get_all($source);
         foreach ($tokens as $i => $token) {
@@ -238,8 +391,7 @@ final class PrivacyPolicyGuideTest extends TestCase
                 && self::beside($tokens, self::next($tokens, $i), 1) !== ')') {
                 $this->unread[] = "$file:{$token[2]}: session_name() gives the session cookie another name";
             }
-            $isText = in_array($token[0], [T_CONSTANT_ENCAPSED_STRING, T_ENCAPSED_AND_WHITESPACE], true);
-            if ($isText && preg_match('/set-cookie|^.\\\\*set(raw)?cookie.$/i', $token[1]) === 1) {
+            if ($token[0] === T_INLINE_HTML && stripos($token[1], 'set-cookie') !== false) {
                 $this->unread[] = "$file:{$token[2]}: a cookie set through a header or a callable's name";
             }
         }
@@ -268,10 +420,12 @@ final class PrivacyPolicyGuideTest extends TestCase
                 $this->unread[] = "$file: browser storage used as " . trim(substr($source, $use[0][1], 60));
             }
         }
-        preg_match_all('/(?:\.\s*cookie\b|\[\s*[\'"`]cookie[\'"`]\s*\])\s*([-+*\/%&|^?<>]*=(?![=>])\s*)?/', $source, $cookies, PREG_SET_ORDER | PREG_OFFSET_CAPTURE);
+        $gap = '(?:\s|\/\*.*?\*\/)*';
+        preg_match_all('/(?:\.' . $gap . 'cookie\b|\[\s*[\'"`]cookie[\'"`]\s*\])' . $gap . '([-+*\/%&|^?<>]*=(?![=>])\s*)?/s', $source, $cookies, PREG_SET_ORDER | PREG_OFFSET_CAPTURE);
         foreach ($cookies as $use) {
             $at = $use[0][1] + strlen($use[0][0]);
-            if (str_starts_with($use[0][0], '[')) {
+            // An element of a destructuring, or a loop's own target, is written too.
+            if (str_starts_with($use[0][0], '[') || (!isset($use[1]) && preg_match('/\G(?:[^\n;(){}\[\]]*[\]}]\s*=(?![=>])|(?:of|in)\b)/', $source, $target, 0, $at) === 1)) {
                 $this->unread[] = "$file: a cookie reached as " . trim(substr($source, $use[0][1], 60));
             } elseif (isset($use[1])) {
                 $sites[] = [self::SCRIPT, preg_match('/\G([\'"])([^\'"=;]+)=/', $source, $literal, 0, $at) === 1
@@ -279,9 +433,16 @@ final class PrivacyPolicyGuideTest extends TestCase
                     : (preg_match('/\G(\w+)\s*\+\s*([\'"])=\2/', $source, $variable, 0, $at) === 1 ? $variable[1] : trim(substr($source, $at, 40)))];
             }
         }
+        // Ways to a cookie or a store that name neither as a property.
+        $others = '/\bdocument\s*\[|\bReflect\s*\.\s*set\s*\(\s*document\b|\bObject\s*\.\s*assign\s*\(\s*document\b'
+            . '|\bStorage\s*\.\s*prototype\b|\bcaches\s*[.\[]|\bserviceWorker\b|\bopenDatabase\b|\bwindow\s*\.\s*name\s*=(?!=)/';
+        preg_match_all($others, $source, $reached, PREG_OFFSET_CAPTURE);
+        foreach ($reached[0] as [, $at]) {
+            $this->unread[] = "$file: a cookie or stored item reached as " . trim(substr($source, $at, 60));
+        }
         preg_match_all('/(function\s+|window\.)?\bcreateCookie\b\s*(\(|=\s*createCookie\s*;)?/', $source, $helpers, PREG_SET_ORDER | PREG_OFFSET_CAPTURE);
         foreach ($helpers as $use) {
-            if (($use[1][0] ?? '') !== '' && ($use[2][0] ?? '') !== '') {
+            if (str_starts_with($use[1][0] ?? '', 'function') || str_starts_with($use[2][0] ?? '', '=')) {
                 continue; // its declaration, and its one published name
             }
             if (($use[2][0] ?? '') !== '(') {
@@ -358,7 +519,8 @@ final class PrivacyPolicyGuideTest extends TestCase
             $quoted = preg_quote($written, '/');
             // Written once, where it is declared.
             if ($depth > 3 || preg_match_all('/(?<![\w$.])' . $quoted . '\s*=(?![=>])/', $source) !== 1
-                || preg_match('/\b(?:var|let|const)\s+' . $quoted . '\s*=\s*([^;,\n]+)[;,]/', $source, $declared) !== 1) {
+                || preg_match('/\b(?:var|let|const)\s+' . $quoted . '\s*=\s*([^;,\n]+)[;,]/', $source, $declared) !== 1
+                || self::scriptGivesItAnotherValue($source, $quoted)) {
                 return null;
             }
 
@@ -376,6 +538,29 @@ final class PrivacyPolicyGuideTest extends TestCase
         }
 
         return $known ? $name : null;
+    }
+
+    /** Whether a script's variable is written other than by `=`: a parameter of the same name is another variable. */
+    private static function scriptGivesItAnotherValue(string $source, string $quoted): bool
+    {
+        $name = '(?<![\w$.])' . $quoted . '(?![\w$])';
+        foreach ([
+            $name . '\s*(?:\+\+|--|(?:[-+*\/%&|^]|\*\*|<<|>>>?|&&|\|\||\?\?)=)',
+            '(?:\+\+|--)\s*' . $name,
+            '\bfor\s*(?:await\s*)?\(\s*(?:(?:var|let|const)\s+)?' . $name . '\s+(?:of|in)\b',
+            '\bfunction\b[^(]*\([^)]*' . $name . '[^)]*\)',
+            '\([^()]*' . $name . '[^()]*\)\s*=>',
+            $name . '\s*=>',
+            '\bcatch\s*\([^)]*' . $name,
+            '\b(?!(?:if|while|switch|for|with)\b)[A-Za-z_$][\w$]*\s*\([^()]*' . $name . '[^()]*\)\s*\{',
+            '[\[{][^\[\]{}]*' . $name . '[^\[\]{}]*[\]}]\s*(?:=(?![=>])|(?:of|in)\b)',
+        ] as $write) {
+            if (preg_match('/' . $write . '/', $source) === 1) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
@@ -436,6 +621,9 @@ final class PrivacyPolicyGuideTest extends TestCase
         $tokens = self::tokens(substr($source, (int) strpos($source, '<?php') + 5));
         $value = null;
         foreach ($tokens as $i => $token) {
+            if (is_array($token) && $token[1] === $variable && self::phpGivesItAnotherValue($tokens, $i)) {
+                return null;
+            }
             if (!is_array($token) || $token[1] !== $variable || ($tokens[$i + 1] ?? null) !== '=') {
                 continue;
             }
@@ -449,6 +637,61 @@ final class PrivacyPolicyGuideTest extends TestCase
         }
 
         return $value === null ? null : $this->phpName($source, $value, $depth + 1);
+    }
+
+    /**
+     * Whether the variable at $at is written there other than by `=`: a
+     * parameter or a captured reference, a loop's or a catch's target, an
+     * element of a destructuring, `global`, `static`, `&`, `++`, `.=` and the
+     * like. A by-reference argument of a call is not seen.
+     *
+     * @param list<mixed> $tokens without whitespace
+     */
+    private static function phpGivesItAnotherValue(array $tokens, int $at): bool
+    {
+        $id = static fn (int $i): int|string => is_array($tokens[$i] ?? '') ? $tokens[$i][0] : ($tokens[$i] ?? '');
+        $next = $id($at + 1);
+        $before = $id($at - 1);
+        if (
+            in_array($next, [T_INC, T_DEC, '['], true) || in_array($before, [T_INC, T_DEC, T_AS, T_GLOBAL, T_STATIC, T_AMPERSAND_FOLLOWED_BY_VAR_OR_VARARG, '$'], true)
+            || (is_array($tokens[$at + 1] ?? '') && preg_match('/^[^=!<>]+=$/', $tokens[$at + 1][1]) === 1)
+        ) {
+            return true;
+        }
+        // Each bracket around it, outwards: what opens it says what it holds.
+        for ($i = $at - 1, $depth = 0; $i >= 0; $i--) {
+            $t = $id($i);
+            if (in_array($t, [')', ']', '}'], true)) {
+                $depth++;
+            } elseif (in_array($t, ['(', '[', '{', T_CURLY_OPEN], true) && $depth-- === 0) {
+                $depth = 0;
+                if ($t === '{') {
+                    return false;
+                }
+                $opens = $id($i - 1) === T_STRING ? $id($i - 2) : $id($i - 1);
+                if (in_array($id($i - 1), [T_FUNCTION, T_FN, T_CATCH, T_LIST], true) || $opens === T_FUNCTION || $id($i - 2) === T_FUNCTION) {
+                    return true;
+                }
+                if ($t === '[') {
+                    for ($j = $i, $inner = 0; isset($tokens[$j]); $j++) {
+                        $inner += (int) ($id($j) === '[') - (int) ($id($j) === ']');
+                        if ($inner === 0) {
+                            break;
+                        }
+                    }
+                    if ($id($j + 1) === '=' || $id($i - 1) === T_AS) {
+                        return true;
+                    }
+                }
+                if ($id($i - 1) === T_FOREACH && in_array(T_AS, array_map($id, range($i, $at)), true)) {
+                    return true;
+                }
+            } elseif ($t === ';' && $depth === 0) {
+                return false;
+            }
+        }
+
+        return false;
     }
 
     private function constant(string $source, string $expression): ?string

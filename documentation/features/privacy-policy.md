@@ -54,7 +54,7 @@ Set by the Prosper202 landing page script, on the page's own domain.
 | `tracking202subid` | The number of the visitor's click. | Until the browser closes | Held back or refused; removed on a refusal |
 | `tracking202pci` | The public number of the click, on an advanced landing page. | Until the browser closes | Held back or refused |
 | `tracking202outbound` | The offer address, on a simple landing page. | Until the browser closes | Held back or refused |
-| `tracking202ctx` | The click's traffic source, signed, for the Landing Page Optimizer (Maxx). Only with the optimizer connected. | Until the browser closes | Held back or refused; removed on a refusal |
+| `tracking202ctx` | The click's number, traffic source account, campaign, landing page, keyword, `c1` to `c4` values and country, for the Landing Page Optimizer (Maxx). Signed, not encrypted: anyone who holds it can read it. Only with the optimizer connected; the keyword is left out if you turned that off beside the connection. | Until the browser closes | Held back or refused; removed on a refusal |
 | `tracking202p13n`, `tracking202p13nh` | A random token, and its fingerprint, that let the page show a known customer the details you allowed. Only when you allowed fields for [personalization](../api/20-ltv.md) and the visitor is a customer you know. | 30 days | Held back |
 | `_t202SubidOrig` | The number of the visitor's first click, for pages that show it or credit a later sale to it. | 7 days, or what the page sets (`t202ExpireSubidOrig`), 365 at most | Held back or refused; removed on a refusal |
 | `_t202SubidOrig_<offer id>`, `_t202SubidOrig_p<page id>` | The same, for one offer or page. Only when the page turns on `t202UseSubidOrig`. | As above | As above |
@@ -73,11 +73,14 @@ site named and are never sent by the browser on its own.
 
 ## Cookies for you and your team
 
-Set only for people who sign in to Prosper202, not for visitors.
+For people who use Prosper202, not for visitors. The one exception is
+`PHPSESSID`: anyone who opens one of the app's own pages gets it, signed in or
+not, which includes the sign-in page, the bare tracking domain and the "not
+found" page some broken links lead to.
 
 | Name | Kind | What it is for | Kept |
 | --- | --- | --- | --- |
-| `PHPSESSID` | Cookie | Keeps you signed in. | Until the browser closes |
+| `PHPSESSID` | Cookie | Keeps you signed in, and protects the sign-in form. | Until the browser closes |
 | `remember_me` | Cookie | Signs you in again, if you ticked *Keep me signed in on this browser*. | 14 days |
 | `user_api` | Cookie | Carries your customer API key through installation. | Until the browser closes |
 | `p202-theme` | Storage | Light or dark. | Until cleared |
@@ -92,19 +95,68 @@ visitor's too, before anyone answers a banner: the time, the IP address (see
 below), the country, region and city looked up from it on your server, the
 browser, system and device, the page the visitor came from, the keyword and
 the values your links carry (`c1` to `c4`, `utm_` values, and the ad
-platform's click id such as `gclid`, `msclkid`, `fbclid` or `ttclid`). A
-conversion adds its value, time, transaction id, and the address and browser
-of the request that reported it.
+platform's click id such as `gclid`, `msclkid`, `fbclid` or `ttclid`), your
+landing page's address and the offer's. Facts from the request's headers that
+help tell a robot from a person, such as the Android app the link was opened
+in, are kept for 60 days, or the number you set under *Keep request headers
+for* on the Administration page. A conversion adds its value, time,
+transaction id, and the address and browser of the request that reported it.
 
 Each answer a visitor gives on a page is recorded with that click: yes, no or
 withdrawn, when, through what, and the banner wording they saw.
 
+What a visitor does on your landing page is recorded in two cases:
+
+- Your page calls `p202.track()`: the event's name, the properties you pass
+  and its value. Not without consent.
+- The visitor is a customer you know and carries the `tracking202p13n` cookie:
+  how far they scroll, how long the page is in view, how much of a video they
+  watch, and what the page reports with `t202Track()`, on that customer's
+  record. **A refusal does not stop this**: it neither removes the cookie nor
+  is asked about.
+
 If you record customers ([LTV](../api/20-ltv.md)), it also holds what you or
-your shop send about them, such as an email address, a phone number and their
-orders.
+your shop send about them, such as a name, an email address, a phone number, a
+postal address, their company, subscriptions and orders.
+
+If you measure apps, each Android install your app reports is recorded with
+the app's own install number, the Play Store referrer, the Android version and
+the address (cut as below), and tied to the click it came from.
+
+## How long it is kept, and deleting it
 
 Click data is kept until you delete it, or for the number of days you set
 under *Delete click data older than* on the Administration page. Say which.
+
+**Deleting click data does not delete everything about the visitor.** These
+stay when the click goes, and a policy that says "we keep our records for 90
+days" is wrong about them:
+
+- **Conversions**, each with the click's number, its transaction id, and the
+  IP address and browser of the request that reported it, and the ads credited
+  with it.
+- **Customers**, with their orders, subscriptions and what they did on your
+  pages.
+- **App installs**. One that could not be matched to a real click is removed
+  after 90 or 180 days; the others stay.
+- **The lists of values** clicks point to: every IP address, keyword, `c1` to
+  `c4` value, and referring, landing and offer address seen, once each and no
+  longer tied to a click. Put nothing personal in a link's values.
+- **The log of requests** that reported conversions: the newest 5,000 recorded
+  and 5,000 refused, with visitors' details taken out, but the click's number
+  and the transaction id kept. A payment notification in a currency you do not
+  count in is held for 90 days, with the same two and the amount.
+- **The links between visits**: a keyed hash of each browser's `p202vid` and
+  `p202lpid` number and of each customer number your site signed, and which of
+  them are one visitor.
+
+An answer to your consent banner goes with its click.
+
+A customer who asks to be forgotten is erased with
+`p202 ltv customer erase <id>` or `DELETE /ltv/customers/{id}`. That removes
+their name, contact details, address, identifiers and custom fields. Their
+orders, subscriptions, clicks, conversions and page activity stay, no longer
+under a name. A single click cannot be deleted by itself.
 
 ## The IP address
 
@@ -126,6 +178,22 @@ Europe, or one whose country is unknown, is never sent, nor is anyone under
 *Enabled for All Traffic*. The address goes alone, except that a redirector's
 *High fraud score* rule sends the browser's user agent and language with it.
 The score is kept for 24 hours.
+
+## Your offers and advertisers
+
+A tracking link sends the visitor on to your offer, or to your landing page,
+and the address it sends them to can say a lot:
+
+- whatever you put in the offer's address: the click's number (`[[subid]]`),
+  the keyword, the `c1` to `c4` values, the ad platform's click id, the
+  referring page, the country, region and city;
+- every other value on the tracking link, passed on as it came. An `email=` on
+  the link reaches the offer.
+
+This is how an advertiser or affiliate network reports a sale back, so it
+happens for every visitor, **one who refused or is held back included**. Name
+the kind of company you send visitors to, and that they get a number for the
+click.
 
 ## What each ad platform is sent
 
@@ -175,8 +243,15 @@ refused. See [offline conversions](offline-conversions.md).
   after a yes, or who refused.
 - **Meta's pixel through the Bot202 Facebook Pixel Assistant**, if you turned
   it on: the same, from Meta, on the same terms.
-- **Webhooks** you added send events to the address you gave, the conversions
-  of visitors who refused included.
+- **Webhooks** you added send events to the address you gave: a conversion's
+  click number, transaction id, value, times and the IP address stored with it
+  (visitors who refused included, marked `consent_withheld`), and the number
+  of each customer, order and subscription that changes.
+- **An AI assistant** you connected through Tracking202's MCP server
+  ([how](../cli/10-go-cli.md)) reads your clicks, with their IP addresses, and
+  your conversions through `mcp.tracking202.com`, so both Tracking202 and the
+  assistant's maker receive what it reads. It reads customers' names and
+  contact details only if you ticked *Also read my customers' records*.
 - **Pixels you pasted into the page yourself** are outside Prosper202: its
   privacy setting does not hold them back.
 
@@ -192,18 +267,27 @@ yours to name. It sets no cookie for visitors.
 | `__b:<site key>:<experiment>` | Storage, your landing page | The version shown, its changes, the page's address and the goals reached. | The experiment's attribution window: 7 days unless you set another, 30 days at most |
 
 The script sends Maxx the page's full address, the referring page, the
-visitor's number, the click's number and signed traffic source when
-Prosper202 gave them, and each goal reached. From the request Maxx reads the
-device type, the browser and the country. It uses the IP address to limit abuse and does
-not store it. It keeps the link between a visitor's number, a click and the
+visitor's number, the click's number and what `tracking202ctx` holds (above)
+when Prosper202 gave them, and each goal reached. From the request Maxx reads
+the device type, the browser and the country. It uses the IP address to limit
+abuse and does not store it. It keeps the link between a visitor's number, a click and the
 version shown until the attribution window ends, the click and its version
 for 30 days, markers that stop a sale being counted twice for up to 30 days,
 and daily totals, which name no visitor, for 400 days.
 
+Once you connect Maxx, your server also sends it **every conversion of your
+account**, those of clicks that never saw a Maxx page included: the click's
+number, the transaction id, the campaign, the value, currency and times. It
+sends the number of each customer, order and subscription that changes, with
+an order's value, and your money-loss alerts. It sends no IP address, and no
+conversion of a visitor who refused; a held back visitor's are sent.
+Tracking202 can shorten this list of events for your install, or add what
+known customers do on your pages.
+
 With Prosper202's landing page script on the same page, Maxx follows the
-visitor's answer there: nothing is kept or sent while a held back visitor has
-not answered, or after a refusal. **On a page without Prosper202's script,
-Maxx treats a visitor as having agreed** unless the browser sends Global
+visitor's answer there: its script keeps and sends nothing while a held back
+visitor has not answered, or after a refusal. **On a page without Prosper202's
+script, Maxx treats a visitor as having agreed** unless the browser sends Global
 Privacy Control, the link carries `p202_consent=0`, or the page sets
 `window.p202 = {consent: false}` before Maxx's script. If you must ask first,
 load Maxx's script only after a yes.
@@ -213,12 +297,15 @@ load Maxx's script only after a yes.
 - Name every cookie and stored item above that your setup uses, with how long
   it is kept.
 - Name each company you send data to, what it gets, and link to its policy.
-- Say how long you keep click data.
+- Say how long you keep click data, and that conversions and customers are
+  [kept longer](#how-long-it-is-kept-and-deleting-it).
 - Say how a visitor changes their answer: a link marked
   `data-p202-consent-settings` opens the [banner](consent.md#changing-a-choice)
   again.
 - Put the address of your policy in the banner (My Account › Personal Settings).
 - Say how a person asks for their data or its deletion, and who answers.
+  [Deleting it](#how-long-it-is-kept-and-deleting-it) says what an erasure
+  removes and what it leaves.
 
 ## Sample wording
 
@@ -233,7 +320,13 @@ advertisements bring visitors and sales. When you follow one of our
 advertisements we record the time, the advertisement, the page you came from,
 your browser and device type, your approximate location and your IP address.
 [For visitors from Europe / For all visitors] we shorten the IP address before
-storing it. We keep these records for [number] days.
+storing it. We delete the record of a visit after [number] days. When a visit
+leads to a purchase or sign-up we keep the record of that, with the IP address
+and browser it was reported from, for [as long as our accounts require].
+
+When you follow a link to one of our [advertisers / partners] we pass on a
+number for your click and [the search word and advertisement that brought you],
+so that they can tell us about a sale.
 
 ### Cookies and similar storage
 
@@ -258,8 +351,9 @@ accounts.] We do not do this if you have refused.
 We use Maxx, a service of Tracking202, to show different versions of a page
 and learn which works better. It stores a random number and the version you saw
 in your browser. It receives the address of the page, the page you came from,
-your device type, your country and whether you reached a goal. It does not
-store your IP address.
+your device type, your country, the advertisement and search word that brought
+you, whether you reached a goal, and the time and value of a purchase. It does
+not store your IP address.
 
 ### Preventing fraud
 
