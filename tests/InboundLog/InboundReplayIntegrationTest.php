@@ -666,6 +666,35 @@ final class InboundReplayIntegrationTest extends TestCase
         self::assertCount(1, self::conversions());
     }
 
+    /** The event was stored and its conversion was not written: the row, given back, is recorded. */
+    public function testAnEventStoredWithoutItsConversionIsRecordedWhenTheRowIsRecordedAgain(): void
+    {
+        $db = self::requireScratch();
+        $goals = new \Prosper202\Goals\MysqlGoalRepository(new Connection($db));
+        $goal = $goals->create(self::ACCOUNT, \Prosper202\Goals\GoalScope::ACCOUNT, 0, \Prosper202\Goals\GoalDefinition::parse(
+            ['name' => 'Third signup', 'trigger' => ['event' => 'signup'], 'threshold' => ['count' => 3], 'value' => ['type' => 'fixed', 'amount' => '10']]
+        ), self::ARRIVED - 900);
+        self::q('UPDATE 202_goals SET every_campaign_since = ' . (self::ARRIVED - 900) . " WHERE goal_id = $goal");
+        try {
+            $fields = ['subid' => (string) self::CLICK, 'event' => 'signup', 'txid' => 'NW-5002'];
+            $id = self::refused('gpb', $fields);
+            $stored = p202RecordWebEvent($db, self::CLICK, $fields, \Prosper202\Conversion\Ledger\MatchMethod::CLICK_ID, ['at' => self::ARRIVED]);
+            self::assertSame('no_goals', $stored['status'] ?? null);
+            self::assertSame([], self::conversions());
+
+            $answer = (new InboundReplay($db))->replay(self::ACCOUNT, $id);
+
+            self::assertSame('recorded', $answer['status'], $answer['message']);
+            self::assertSame(['NW-5002'], array_column(self::conversions(), 'transaction_id'));
+        } finally {
+            foreach (['202_goal_events', '202_goal_progress', '202_goal_subjects'] as $table) {
+                self::q("DELETE FROM $table WHERE subject_type = 'click' AND subject_id = " . self::CLICK);
+            }
+            self::q("DELETE FROM 202_goal_versions WHERE goal_id = $goal");
+            self::q("DELETE FROM 202_goals WHERE goal_id = $goal");
+        }
+    }
+
     public function testTheEndpointsNotesAreKeptOnTheRow(): void
     {
         $db = self::requireScratch();

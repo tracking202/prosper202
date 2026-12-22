@@ -1716,9 +1716,10 @@ if (!function_exists('p202RecordWebEvent')) {
         );
         $engine = new \Prosper202\Goals\GoalEngine($conn, null, null, null, $notifier);
         try {
+            $subject = $engine->clickSubject($click['user_id'], $clickId);
             $result = $engine->ingest(
                 $click['user_id'],
-                $engine->clickSubject($click['user_id'], $clickId),
+                $subject,
                 [$event],
                 $matchedBy,
                 expectedCampaignId: $opts['expected_campaign_id'] ?? null,
@@ -1735,7 +1736,7 @@ if (!function_exists('p202RecordWebEvent')) {
             }
             throw $e;
         }
-        if ($events->takenEventLeftNoOutcome($click['user_id'], $click['campaign_id'], $now, $result)) {
+        if ($events->takenEventLeftNoOutcome($click['user_id'], $subject, $now, $event, $result)) {
             return ['status' => 'no_goals', 'event_name' => \Prosper202\Goals\WebEvents::nameFrom($get)];
         }
         if ($result['accepted'] !== []) {
@@ -1819,7 +1820,7 @@ if (!function_exists('p202RecordPurLinkWebEvent')) {
                         throw new \Prosper202\Goals\GoalEngineException('PurLink subject not found', \Prosper202\Goals\GoalEngineException::NOT_FOUND);
                     }
                     $done = $engine->ingestPurLinkInTransaction($user, $subject, [$event], \Prosper202\Conversion\Ledger\MatchMethod::CLICK_ID);
-                    $leftNoOutcome = $events->takenEventLeftNoOutcome($user, $campaign, $now, $done['result']);
+                    $leftNoOutcome = $events->takenEventLeftNoOutcome($user, $subject, $now, $event, $done['result']);
 
                     return $done;
                 }

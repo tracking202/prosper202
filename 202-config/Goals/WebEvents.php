@@ -252,14 +252,50 @@ final class WebEvents
     /**
      * Whether a hit a goal took, but that wrote no outcome, is still the
      * plain conversion: on a campaign that chose no goals, a newly accepted
-     * event that changed nothing (a count not yet met, a goal it waits for).
+     * event that changed nothing (a count not yet met, a goal it waits for),
+     * or a retry of one whose plain conversion was not written: the event is
+     * committed first, so a failure between the two leaves it to the retry.
      *
+     * @param GoalSubject $subject whose event it is, with its click and campaign
      * @param array{accepted: list<string>, outcomes_written: int, outcomes_retired: int} $result
      */
-    public function takenEventLeftNoOutcome(int $userId, int $campaignId, int $at, array $result): bool
+    public function takenEventLeftNoOutcome(int $userId, GoalSubject $subject, int $at, GoalEvent $event, array $result): bool
     {
-        return $result['accepted'] !== [] && $result['outcomes_written'] === 0 && $result['outcomes_retired'] === 0
-            && !$this->campaignChoseGoals($userId, $campaignId, $at);
+        return $result['outcomes_written'] === 0 && $result['outcomes_retired'] === 0
+            && !$this->campaignChoseGoals($userId, (int) $subject->campaignId, $at)
+            && ($result['accepted'] !== [] || $this->plainConversionIsMissing($userId, $subject, $event));
+    }
+
+    /**
+     * Whether a stored event was left to the plain conversion and has none: no
+     * goal ever reached an outcome with it, its campaign had chosen no goals
+     * when it arrived, and the click holds no plain row for it. A deleted row
+     * is one: a retry does not bring it back.
+     */
+    private function plainConversionIsMissing(int $userId, GoalSubject $subject, GoalEvent $event): bool
+    {
+        $stmt = $this->conn->prepareWrite(
+            'SELECT e.received_at FROM 202_goal_events AS e WHERE e.subject_type = ? AND e.subject_id = ? AND e.event_id = ? AND e.user_id = ?'
+            . ' AND NOT EXISTS (SELECT 1 FROM 202_goal_outcomes AS o WHERE o.user_id = e.user_id AND o.subject_type = e.subject_type AND o.subject_id = e.subject_id'
+            . ' AND o.event_id = e.event_id)'
+        );
+        $this->conn->bind($stmt, 'sisi', [$subject->type, $subject->id, $event->eventId, $userId]);
+        $stored = $this->conn->fetchOne($stmt);
+        if ($stored === null || $this->campaignChoseGoals($userId, (int) $subject->campaignId, (int) $stored['received_at'])) {
+            return false;
+        }
+
+        // A plain row carries the request's transaction id, or without one the event's name.
+        $transactionId = trim((string) $event->transactionId);
+        $stmt = $this->conn->prepareWrite(
+            'SELECT conv_id FROM 202_conversion_logs WHERE click_id = ? AND user_id = ? AND campaign_id = ? AND source <> ? AND reverses_conv_id IS NULL'
+            . ' AND click_payout >= 0 AND '
+            . ($transactionId !== '' ? 'transaction_id = ?' : "COALESCE(transaction_id, '') = '' AND event_name = ?") . ' LIMIT 1'
+        );
+        $this->conn->bind($stmt, 'iiiss', [(int) $subject->clickId, $userId, (int) $subject->campaignId,
+            \Prosper202\Conversion\Ledger\ConversionSource::GOAL->value, $transactionId !== '' ? $transactionId : $event->name]);
+
+        return $this->conn->fetchOne($stmt) === null;
     }
 
     /**
