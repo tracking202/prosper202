@@ -1441,9 +1441,9 @@ if (!function_exists('p202RecordLegacyConversion')) {
      *     a campaign-without-goals hit's `event=`, kept on the row; conv_time
      *     dates the row (a Unix time; now when it is left out);
      *     notify_traffic_source queues the click's traffic-source server
-     *     postbacks with the row, as gpb.php does (pb.php and the payment
-     *     notifications ask for it; px.php, a browser pixel like gpx.php,
-     *     does not). A reversal never announces anything. items are the
+     *     postbacks with the row, as gpb.php does (pb.php, px.php and the
+     *     payment notifications ask for it). A reversal never announces
+     *     anything. items are the
      *     product lines of a request that carried them (p202ExtractItems()).
      *     consent_withheld: the request withheld consent
      *     (!RequestSignals::consentGiven()); no destination is sent it.

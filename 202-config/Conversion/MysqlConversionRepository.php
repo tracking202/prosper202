@@ -902,7 +902,7 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
         }
 
         // The traffic source's server-to-server postbacks for this row
-        // (gpb.php and upx.php ask for them), queued in the notification
+        // (every conversion endpoint asks for them), queued in the notification
         // outbox in this transaction: the row and the promise to announce it
         // commit together, so a send that fails after the commit — or never
         // starts — is retried by the worker instead of being lost with the

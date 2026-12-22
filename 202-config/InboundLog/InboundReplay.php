@@ -58,9 +58,9 @@ final class InboundReplay
         'gpb' => ['pixel_type' => 2, 'source' => 'postback', 'acip' => false, 'visited' => false, 'amount' => true,
             'txid' => true, 'reversal' => true, 'items' => true, 'notify' => true, 'browser' => false],
         'px' => ['pixel_type' => 1, 'source' => 'legacy_pixel', 'acip' => true, 'visited' => false, 'amount' => false,
-            'txid' => false, 'reversal' => false, 'items' => false, 'notify' => false, 'browser' => true],
+            'txid' => false, 'reversal' => false, 'items' => false, 'notify' => true, 'browser' => true],
         'gpx' => ['pixel_type' => 1, 'source' => 'pixel', 'acip' => false, 'visited' => false, 'amount' => true,
-            'txid' => true, 'reversal' => false, 'items' => true, 'notify' => false, 'browser' => true],
+            'txid' => true, 'reversal' => false, 'items' => true, 'notify' => true, 'browser' => true],
         'upx' => ['pixel_type' => 3, 'source' => 'universal_pixel', 'acip' => false, 'visited' => false, 'amount' => true,
             'txid' => true, 'reversal' => false, 'items' => true, 'notify' => true, 'browser' => true],
     ];

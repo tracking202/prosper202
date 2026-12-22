@@ -205,6 +205,8 @@ if (is_numeric($mysql['click_id'])) {
                 // A refusing pixel passed the click_lead fast path above; the writer applies it under the lock.
                 'once_per_click_strict' => p202ExtractTransactionId($_GET) === ''
                     && !\Prosper202\Identity\RequestSignals::consentGiven($_GET),
+                // The traffic source's server postbacks, queued with the row and sent below (as gpb.php).
+                'notify_traffic_source' => true,
                 // A refusal on this request: no destination is sent it.
                 'consent_withheld' => !\Prosper202\Identity\RequestSignals::consentGiven($_GET),
 			],
@@ -237,3 +239,5 @@ if (is_numeric($mysql['click_id'])) {
 	}
 }
 
+// The queued server postbacks, once the answer has gone (or by the worker).
+p202SendQueuedPostbacksAfterAnswer($db, (int) ($conversionId ?? 0));

@@ -119,6 +119,8 @@ if ($click_id > 0) {
 			'ip'         => p202StoredVisitorIp(),
 			'user_agent' => (string) ($_SERVER['HTTP_USER_AGENT'] ?? ''),
 			'event_name' => $webEvent['event_name'] ?? null,
+            // The traffic source's server postbacks, queued with the row and sent below (as gpb.php).
+            'notify_traffic_source' => true,
             // A refusal on this request: no destination is sent it.
             'consent_withheld' => !\Prosper202\Identity\RequestSignals::consentGiven($_GET),
 		]);
@@ -136,3 +138,6 @@ if ($click_id > 0) {
 		\Prosper202\InboundLog\RequestLog::current()?->refuse('failed', 'The conversion could not be recorded just now.');
 	}
 }
+
+// The queued server postbacks, once the answer has gone (or by the worker).
+p202SendQueuedPostbacksAfterAnswer($db, ($outcome['recorded'] ?? false) ? (int) $outcome['conv_id'] : 0);
