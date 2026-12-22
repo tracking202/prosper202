@@ -101,11 +101,11 @@ final class ProposalNotices
             $conn = new Connection($db);
             // Assigned left to right: `waiting` still holds the old value until it is written, last.
             $stmt = $conn->prepareWrite(
-                "UPDATE 202_proposal_notices SET first_change_id = IF(waiting = 1, '', first_change_id),"
+                "UPDATE 202_proposal_notices SET first_change_id = IF(waiting = 1 OR first_change_id = ?, '', first_change_id),"
                 . ' first_expires_at = IF(waiting = 1, 0, first_expires_at), waiting_since = IF(waiting = 1, 0, waiting_since),'
                 . ' waiting = waiting - 1 WHERE user_id = ? AND waiting > 0 AND waiting_since BETWEEN 1 AND ?'
             );
-            $conn->bind($stmt, 'ii', [$userId, $stagedAt]);
+            $conn->bind($stmt, 'sii', [$changeId, $userId, $stagedAt]);
             $conn->executeUpdate($stmt);
         } catch (\Throwable $e) {
             error_log('Proposed change ' . $changeId . ': it was decided, and its notice was not called off: ' . $e->getMessage());
@@ -201,7 +201,8 @@ final class ProposalNotices
 
     /**
      * An email nobody took is tried again after RETRY, for as long as its
-     * first proposal can still be approved.
+     * first proposal can still be approved. sent_at holds it back, so that
+     * waiting_since still says when the count began (noteDecided()).
      *
      * @param array<string, mixed> $row
      */
@@ -212,10 +213,11 @@ final class ProposalNotices
         }
         $stmt = $this->conn->prepareWrite(
             'UPDATE 202_proposal_notices SET waiting = waiting + ?, waiting_since = ?, first_change_id = ?,'
-            . ' first_expires_at = ? WHERE user_id = ? AND enabled = 1'
+            . ' first_expires_at = ?, sent_at = ? WHERE user_id = ? AND enabled = 1'
         );
-        $this->conn->bind($stmt, 'iisii', [
-            (int) $row['waiting'], $now + self::RETRY, (string) $row['first_change_id'], (int) $row['first_expires_at'], (int) $row['user_id'],
+        $this->conn->bind($stmt, 'iisiii', [
+            (int) $row['waiting'], (int) $row['waiting_since'], (string) $row['first_change_id'], (int) $row['first_expires_at'],
+            $now + self::RETRY - self::BETWEEN, (int) $row['user_id'],
         ]);
         $this->conn->executeUpdate($stmt);
     }
@@ -230,9 +232,9 @@ final class ProposalNotices
     {
         try {
             $stmt = $this->conn->prepareWrite(
-                'UPDATE 202_proposal_notices SET waiting_since = ? WHERE user_id = ? AND waiting_since = ?'
+                'UPDATE 202_proposal_notices SET sent_at = ? WHERE user_id = ? AND waiting_since = ?'
             );
-            $this->conn->bind($stmt, 'iii', [$now + self::RETRY, (int) $row['user_id'], (int) $row['waiting_since']]);
+            $this->conn->bind($stmt, 'iii', [$now + self::RETRY - self::BETWEEN, (int) $row['user_id'], (int) $row['waiting_since']]);
             $this->conn->executeUpdate($stmt);
         } catch (\Throwable $e) {
             error_log('User ' . (int) $row['user_id'] . ': the notice of proposed changes could not be put off: ' . $e->getMessage());
@@ -250,7 +252,7 @@ final class ProposalNotices
         }
         $page = $this->installUrl . self::PAGE;
         $expires = (int) $row['first_expires_at'];
-        if ($expires <= $now) {
+        if ($expires <= $now || (string) $row['first_change_id'] === '') {
             return [null, $page];
         }
         $token = ProposalLink::issue((string) $row['first_change_id'], $userId, $expires, ProposalLink::key($this->conn));

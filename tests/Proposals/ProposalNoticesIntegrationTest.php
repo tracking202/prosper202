@@ -213,6 +213,32 @@ final class ProposalNoticesIntegrationTest extends TestCase
         self::assertCount(3, $this->mailed);
     }
 
+    public function testAProposalDecidedWhileItsEmailWaitsToBeTriedAgainIsNotToldOf(): void
+    {
+        $this->channels(self::USER, false, true);
+        ProposalNotices::save(self::conn(), self::USER, true);
+        self::stage(self::USER, 'a', self::T);
+        self::stage(self::USER, 'b', self::T + 5);
+        $this->mailTakes = false;
+        self::assertSame(0, $this->run202(self::T + 300));
+        $this->mailTakes = true;
+        $decide = static fn (string $digit, int $stagedAt) => ProposalNotices::noteDecided(
+            self::requireScratch(), self::USER, 'chg_' . str_repeat($digit, 24), $stagedAt
+        );
+        $decide('a', self::T);
+        self::assertSame(1, $this->run202(self::T + 300 + ProposalNotices::RETRY));
+        self::assertSame('[Prosper202] A change was proposed for your approval', $this->mailed[1][1]);
+        self::assertStringNotContainsString('?link=', $this->mailed[1][2], 'the first is decided, so it is not what to look at');
+
+        self::stage(self::USER, 'c', self::T + 9000);
+        $this->mailTakes = false;
+        self::assertSame(0, $this->run202(self::T + 9300));
+        $this->mailTakes = true;
+        $decide('c', self::T + 9000);
+        self::assertSame(0, $this->run202(self::T + 9300 + ProposalNotices::RETRY + ProposalNotices::WAIT), 'nothing waits');
+        self::assertCount(3, $this->mailed);
+    }
+
     public function testAnInstallWhoseAddressIsUnknownNamesThePage(): void
     {
         $this->channels(self::USER, true, true);
