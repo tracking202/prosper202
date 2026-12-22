@@ -52,7 +52,7 @@ func TestReadCommandLineAsTheCLIDoes(t *testing.T) {
 		line, path, args, flag, value, problem string
 	}{
 		{line: "campaign update 42 --aff-campaign-payout 3.10", path: "campaign update", args: "42", flag: "aff-campaign-payout", value: "3.10"},
-		{line: "campaign update --aff_campaign_payout=3.10 42", path: "campaign update", args: "42", flag: "aff-campaign-payout", value: "3.10"},
+		{line: "campaign update --aff_campaign_payout=3.10 42", path: "campaign update", args: "42", flag: "aff-campaign-payout", value: "3.10"}, // the alias of --aff-campaign-payout
 		{line: "--json offer update 42 --staged", path: "campaign update", args: "42", flag: "staged", value: "true"},
 		{line: "campaign list --network 7", path: "campaign list", flag: "network", value: "7"},
 		{line: "report breakdown -b country", path: "report breakdown", flag: "breakdown", value: "country"},
@@ -166,7 +166,7 @@ func TestGradeDiscoveryAnswers(t *testing.T) {
 		reply string
 		want  string // "" to pass, else a part of the failure
 	}{
-		"flag order, = and _ do not matter": {compare, "COMMAND: p202 attribution breakdown --compare_model=2 --model 1 --group_by source --json", ""},
+		"flag order, = and _ do not matter": {compare, "COMMAND: p202 attribution breakdown --compare_model=2 --model 1 --group_by source --json", ""}, // the aliases of --compare-model and --group-by
 		"an earlier lookup is allowed":      {compare, "Plan:\n1. COMMAND: `p202 attribution model list`\n2. COMMAND: `p202 attribution breakdown --group-by traffic_source --model <lt id> --compare-model <ft id>`", ""},
 		"bold and backticks are read":       {compare, "**COMMAND:** `p202 attribution breakdown --group-by traffic_source --model 1 --compare-model 2` (both models)", ""},
 		"a continued line is one command":   {compare, "COMMAND: p202 attribution breakdown --group-by traffic_source \\\n  --model 1 --compare-model 2", ""},
