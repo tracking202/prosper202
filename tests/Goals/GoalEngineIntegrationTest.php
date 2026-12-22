@@ -482,4 +482,36 @@ final class GoalEngineIntegrationTest extends TestCase
         self::assertSame('1', self::$db->query('SELECT COUNT(*) AS n FROM 202_goal_events WHERE subject_id = 100')->fetch_assoc()['n'],
             'the refused events rolled back');
     }
+
+    /**
+     * What Setup › Campaigns shows beside a goal's amount: a goal pays in the
+     * account's currency, on a campaign its network pays in another one too,
+     * and with an exchange rate at hand.
+     */
+    public function testAGoalPaysInTheAccountsCurrencyOnACampaignPaidInAnother(): void
+    {
+        self::$db->query('TRUNCATE TABLE 202_users_pref');
+        self::fixture("INSERT INTO 202_users_pref SET user_id=1, user_account_currency='GBP'");
+        self::fixture("REPLACE INTO 202_exchange_rates SET from_currency='EUR', to_currency='GBP', rate=0.5, fetched_at=" . time());
+        try {
+            $this->campaign(1, 'accumulate', '10.00');
+            $this->campaign(2, 'accumulate', '10.00');
+            self::fixture("UPDATE 202_aff_campaigns SET aff_campaign_currency='EUR', aff_campaign_foreign_payout=20.00 WHERE aff_campaign_id=1");
+            self::fixture("UPDATE 202_aff_campaigns SET aff_campaign_currency='GBP', aff_campaign_foreign_payout=0 WHERE aff_campaign_id=2");
+            foreach ([1 => 'paid in euros', 2 => 'paid in the account currency'] as $campaign => $which) {
+                $this->goal($campaign, ['name' => 'Trial', 'trigger' => ['event' => 'trial'], 'value' => ['type' => 'fixed', 'amount' => '4.00']]);
+                $this->goal($campaign, ['name' => 'Plan', 'trigger' => ['event' => 'plan'], 'value' => ['type' => 'fixed', 'amount' => '4.00']], '7.00');
+                $this->click(100 + $campaign, $campaign);
+                $this->ingest(100 + $campaign, [$this->event('t', 'trial', $this->clock), $this->event('p', 'plan', $this->clock)]);
+                self::assertSame(
+                    [['plan', '7.00000', 'GBP', null], ['trial', '4.00000', 'GBP', null]],
+                    self::$db->query('SELECT event_name, click_payout, currency, stated_currency FROM 202_conversion_logs WHERE click_id=' . (100 + $campaign) . ' ORDER BY event_name')->fetch_all(),
+                    $which
+                );
+            }
+        } finally {
+            self::$db->query('TRUNCATE TABLE 202_users_pref');
+            self::$db->query('TRUNCATE TABLE 202_exchange_rates');
+        }
+    }
 }
