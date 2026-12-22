@@ -5094,20 +5094,22 @@ paths:
     get:
       tags: [Reports]
       summary: Group Overview
-      description: Traffic grouped by up to four breakdown dimensions, nested, every group with
+      description: Traffic grouped by up to four of /reports/breakdown's dimensions, nested, every group with
         its totals. A group is the sum of its children; the clicks a level has no value for are
         its child with `id` and `name` null, listed last. Every group's metrics, and the totals,
         are computed as /reports/breakdown and /reports/summary compute them, from the group's own
-        rows and to the same decimals. More than 5,000 innermost groups is a 422.
+        rows and to the same decimals. More than 5,000 innermost groups is a 422. At a `goal`,
+        `match_method` or `transaction` level that child is the clicks that did not convert, and a
+        level there needs `conversions:read` too.
       operationId: reportGroups
       parameters:
         - name: by
           in: query
           required: true
-          description: One to four breakdown dimensions, comma separated, outermost first, each once
+          description: One to four breakdown dimensions (`var:<parameter>` too), comma separated, outermost first, each once
           schema:
             type: string
-            example: ppc_network,campaign,keyword
+            example: ppc_network,campaign,goal
         - name: sort
           in: query
           description: "`name` (default) or a metric"
@@ -8290,7 +8292,9 @@ paths:
         - name: breakdown
           in: query
           description: >-
-            Dimension to judge, as /reports/breakdown takes it. keyword and
+            Dimension to judge, as /reports/breakdown takes it, but not goal,
+            match_method or transaction (their rows hold only clicks that
+            converted, so no wasted spend). keyword and
             utm_term give negative keywords; c1-c4 and referer placements;
             country, region, city and the device dimensions targeting
             changes; ip IP exclusions; the rest rows to pause or cut back.
@@ -9780,9 +9784,24 @@ paths:
         a publisher link credited the click to (its user id and name; a click
         on no publisher link is in no row), `publisher_link` the tracking
         link such a click came on (its `t202id`; clicks credited before
-        1.9.80 stored it are in no row). Names of visitor-authored
-        dimensions (keyword, city, region, isp, browser, platform, device,
-        ip, referer, referer_url, c1-c4, utm_*) are sanitized on the way out.
+        1.9.80 stored it are in no row), `rotator_rule_redirect` the redirect
+        of a matched rule the click was sent to (its rows also carry
+        `rule_id`). Names of visitor-authored dimensions (keyword, city,
+        region, isp, browser, platform, device, ip, referer, referer_url,
+        c1-c4, utm_*, var:*, transaction) are sanitized on the way out.
+
+        `goal` (the goal, or the source of a conversion no goal recorded),
+        `match_method` and `transaction` split a click by its counted
+        conversions, as Group Overview does: a row's income is its own
+        conversions', and the click, its lead and its cost are counted once,
+        in the row of its latest counted conversion. Clicks that did not
+        convert are in no row. They need `conversions:read` beside
+        `reports:read`.
+
+        `var:<parameter>` is a traffic source's custom variable by its URL
+        parameter, compared exactly, over every source of the account that
+        has it, removed variables included; `available_variables` lists the
+        account's. The id of these dimensions' rows is text.
 
         `goals` adds a goal funnel: each row's `goals` lists, step by step,
         how many of the row's clicks reached the goal (`reached`), how many
@@ -9799,10 +9818,12 @@ paths:
         - name: breakdown
           in: query
           required: true
-          description: Dimension to group by
+          description: Dimension to group by, one of these or `var:<parameter>`
           schema:
-            type: string
-            enum:
+            anyOf:
+            - {type: string, pattern: "^var:.+", example: "var:ad_id"}
+            - type: string
+              enum:
               - campaign
               - aff_network
               - ppc_account
@@ -9832,8 +9853,12 @@ paths:
               - utm_content
               - rotator
               - rotator_rule
+              - rotator_rule_redirect
               - publisher
               - publisher_link
+              - goal
+              - match_method
+              - transaction
         - name: sort
           in: query
           description: Any metric a row carries; anything else is a 422 naming them.
@@ -9911,7 +9936,13 @@ paths:
                         - type: object
                           properties:
                             id:
-                              type: integer
+                              oneOf:
+                                - type: integer
+                                - type: string
+                              description: >-
+                                The value's id; text for `goal` (`goal:12`,
+                                `source:postback`), `match_method`,
+                                `transaction` and `var:<parameter>`.
                             name:
                               type: string
                               nullable: true
@@ -9919,6 +9950,16 @@ paths:
                             rotator_id:
                               type: integer
                               description: "`rotator_rule` rows only: the rule's rotator."
+                            rule_id:
+                              type: integer
+                              description: "`rotator_rule_redirect` rows only: the redirect's rule."
+                            goal_id:
+                              type: integer
+                              nullable: true
+                              description: "`goal` rows only: the goal, null when no goal recorded the conversions."
+                            source:
+                              type: string
+                              description: "`goal` rows only: what recorded the conversions (`goal`, `postback`, ...)."
                             goals:
                               type: array
                               description: With `goals` only, one entry per step in its order.
@@ -9931,6 +9972,12 @@ paths:
                     type: array
                     items:
                       type: string
+                  available_variables:
+                    type: array
+                    description: The account's custom variables as `breakdown` takes them.
+                    items:
+                      type: string
+                      example: "var:ad_id"
                   truncated:
                     type: boolean
                     description: >-

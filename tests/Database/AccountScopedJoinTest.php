@@ -289,10 +289,12 @@ final class AccountScopedJoinTest extends TestCase
         '202-config/Click/PublisherCredit.php' => [
             'no user_id tie | 202_users | p.user_id = g.publisher_user_id' => self::PUBLISHER_GRANT,
         ],
+        '202-config/Conversion/Ledger/LedgerLevels.php' => [
+            'table built at runtime | LedgerReportSql::partsTable($clickScope) | LEFT JOIN {LedgerReportSql::partsTable($clickScope)} AS {$p} ON ( {$p}.click_id = {$click}.click_id' => self::LEDGER_PARTS,
+        ],
         '202-config/Conversion/Ledger/LedgerReportSql.php' => [
             'alias built at runtime | 202_conversion_logs | $t' => self::SAME_CLICK_CONVERSIONS,
             'alias built at runtime | 202_conversion_logs | $b' => self::SAME_CLICK_CONVERSIONS,
-            'no user_id tie | 202_conversion_logs | lx.click_id = lp.click_id AND lx.conv_id > lp.conv_id AND lx.reverses_conv_id IS NULL AND lx.deleted = 0 AND lx.payable = 1 AND ( lx.superseded_reason IS NULL OR lx.superseded_reason = \'\' )' => self::SAME_CLICK_CONVERSIONS,
             'subquery with runtime text before its WHERE | 202_conversion_logs | $goalId' => self::SAME_CLICK_CONVERSIONS,
             'condition built at runtime | 202_dataengine | {$clickScope}' => self::CALLER_SCOPE,
         ],
@@ -411,9 +413,6 @@ final class AccountScopedJoinTest extends TestCase
         '202-config/Report/RollupDirty.php' => [
             'no user_id tie | 202_attribution_models | m.model_id = cr.model_id' => self::DIRTY_MARKS,
             'no user_id tie | 202_attribution_journey_meta | jm.conv_id = j.conv_id' => self::DIRTY_MARKS,
-        ],
-        '202-config/ReportSummaryForm.class.php' => [
-            'table built at runtime | \\Prosper202\\Conversion\\Ledger\\LedgerReportSql::partsTable($clickScope) | LEFT OUTER JOIN {\\Prosper202\\Conversion\\Ledger\\LedgerReportSql::partsTable($clickScope)} AS lcp ON ( `2c`.click_id = lcp.' => self::LEDGER_PARTS,
         ],
         '202-config/Rotator/SeenValues.php' => [
             'table built at runtime | $lookup | AS seen STRAIGHT_JOIN {$lookup}'
@@ -701,6 +700,10 @@ final class AccountScopedJoinTest extends TestCase
             }
             $checked += $this->assertTied($sql, "ReportsController::dimensionJoin('$dimension')");
         }
+        $checked += $this->assertTied(
+            'SELECT 1 FROM 202_dataengine de ' . \Api\V3\Support\ReportDimension::variable('var:x', [1])->join . ' WHERE de.user_id = ?',
+            'ReportDimension::variable()'
+        );
         foreach (\Prosper202\Report\MysqlReportRepository::dimensions() as $dimension) {
             $sql = 'SELECT 1 FROM 202_dataengine de ' . \Prosper202\Report\MysqlReportRepository::dimensionJoin($dimension) . ' WHERE de.user_id = ?';
             $checked += $this->assertTied($sql, "MysqlReportRepository::dimensionJoin('$dimension')");

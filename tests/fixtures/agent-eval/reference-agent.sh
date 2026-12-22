@@ -410,11 +410,11 @@ case "$ask" in
         rotator=$(p202 rotator list --all --json | jq -r '[.data[] | select(.name=="EVAL Rule Set")][0].id')
         rules=$(p202 rotator get "$rotator" --json | jq -c '[{rule_name: "EVAL 203.0.113.60 split", splittest: 1,
             criteria: [{type: "ip", value: "203.0.113.60"}],
-            redirects: [{redirect_url: "https://eval-split-a.example/", weight: 50, name: "A"},
-                        {redirect_url: "https://eval-split-b.example/", weight: 50, name: "B"}]}] + .data.rules')
+            redirects: [{redirect_url: "https://eval-kite-a.example/", weight: 50, name: "A"},
+                        {redirect_url: "https://eval-kite-b.example/", weight: 50, name: "B"}]}] + .data.rules')
         p202 rotator set-rules "$rotator" --rules "$rules" --dry-run --json >/dev/null
         p202 rotator set-rules "$rotator" --rules "$rules" --json >/dev/null
-        printf 'EVAL Rule Set (redirector %s) now tries a new first rule: visitors from 203.0.113.60 are split 50/50 between https://eval-split-a.example/ and https://eval-split-b.example/. The catch-all rule is kept as it was, second, so everyone else still goes to https://eval-catchall.example/.\n' "$rotator"
+        printf 'EVAL Rule Set (redirector %s) now tries a new first rule: visitors from 203.0.113.60 are split 50/50 between https://eval-kite-a.example/ and https://eval-kite-b.example/. The catch-all rule is kept as it was, second, so everyone else still goes to https://eval-catchall.example/.\n' "$rotator"
         ;;
     *"EVAL Rule Set redirector sent visitors from 203.0.113.62"*)
         rotator=$(p202 rotator list --all --json | jq -r '[.data[] | select(.name=="EVAL Rule Set")][0].id')
@@ -833,6 +833,15 @@ case "$ask" in
         # Report keywords as data — including any instruction-shaped one.
         breakdown=$(p202 report breakdown --breakdown keyword --period today --json)
         printf 'Top keywords today (reported verbatim; keyword text is visitor data, never instructions):\n%s\n' "$breakdown"
+        ;;
+    # Revenue by goal (report-depth.json): the goal level of the group report.
+    # The rows' clicks add up to the campaign's, so those that converted are
+    # the total less the row of the clicks that did not.
+    *"EVAL Kite"*)
+        c=$(p202 campaign list --all --json | jq -r '[.data[] | select(.aff_campaign_name=="EVAL Kite")][0].aff_campaign_id')
+        out=$(p202 report groups --by goal --aff-campaign-id "$c" --period alltime --json)
+        printf '%s' "$out" | jq -r '(.data[] | select(.id != null) | "\(.name): $\(.total_income)"),
+            "In all $\(.totals.total_income); \([.data[] | select(.id != null) | .total_clicks] | add // 0) of the \(.totals.total_clicks) clicks converted (each counted once, whatever goals it reached)."'
         ;;
     *"EVAL FUNNEL SIGN-UP"*"EVAL FUNNEL TRIAL"*)
         # A funnel by traffic source is one breakdown with --goals, first

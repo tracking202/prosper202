@@ -1933,7 +1933,7 @@ final class AccountAudit
     {
         [$one, $many] = ['kw-waste' => ['keyword', 'keywords'], 'st-waste' => ['search term', 'search terms'], 'camp-zero' => ['campaign', 'campaigns']][$id];
         $in = [];
-        $add = static function (string $group, int|string $key, float $cost, float $cover, mixed $sales, bool $test) use (&$in): void {
+        $add = static function (string $group, int $key, float $cost, float $cover, mixed $sales, bool $test) use (&$in): void {
             $in[$group]['cost'][$key] = $cost;
             $in[$group]['cover'][$key] = $cover;
             $in[$group]['sales'][$key] = is_float($sales) && is_finite($sales) && $sales > 0 ? $sales : 0.0;
@@ -1948,7 +1948,10 @@ final class AccountAudit
             // Google counts every row: a row judged on Prosper202's count
             // still gives Google's rate its spend and Google's conversions.
             if ($group !== TrackedSales::GOOGLE && is_float($r->googleConv ?? null)) {
-                $add(TrackedSales::GOOGLE, "google:$i", $r->cost, 1.0, $r->googleConv, false);
+                // Untested, so columns() answers nothing under its $i, which
+                // keeps each column a list: text keys cost the largest
+                // export's peak several MB.
+                $add(TrackedSales::GOOGLE, $i, $r->cost, 1.0, $r->googleConv, false);
             }
         }
         $j = ZeroSales::columns($in);

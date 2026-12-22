@@ -1180,7 +1180,7 @@ var triageReadNote = fmt.Sprintf("It reads up to the %d rows with the most click
 func init() {
 	addReportFilters(reportBreakevenCmd)
 	reportBreakevenCmd.Flags().StringP("breakdown", "b", "keyword", "Dimension")
-	enumFlag(reportBreakevenCmd, "breakdown", dimensionEnum(breakdownDimensions))
+	enumFlag(reportBreakevenCmd, "breakdown", rankedDimensionEnum())
 	reportBreakevenCmd.Flags().Float64("max-cpc", 0, "Override the payout-derived break-even CPC target")
 	reportBreakevenCmd.Flags().StringP("limit", "l", "", "Rows per page (default 50, max 500)")
 	reportBreakevenCmd.Flags().StringP("offset", "o", "", "Rows to skip")
@@ -1237,7 +1237,7 @@ func init() {
 	for _, c := range []*cobra.Command{losers, winners} {
 		addReportFilters(c)
 		c.Flags().StringP("breakdown", "b", "keyword", "Dimension to triage")
-		enumFlag(c, "breakdown", dimensionEnum(breakdownDimensions))
+		enumFlag(c, "breakdown", rankedDimensionEnum())
 		c.Flags().Float64("min-clicks", 1, "Ignore rows with fewer than N clicks (significance floor)")
 		c.Flags().Float64("max-cpc", 0, "Break-even CPC target (else payout × each row's conversions per click, from --payout or the campaign)")
 		c.Flags().Float64("payout", 0, "Revenue per conversion, e.g. your average order value: each row's break-even CPC is this × its conversions per click, and its profit at this payout (payout_net; total_net stays the breakdown's) and first-touch ROI value each sale at this. Unlike --aff-campaign-id it doesn't filter the report, so the attribution check still runs")

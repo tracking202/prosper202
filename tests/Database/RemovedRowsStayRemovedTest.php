@@ -88,6 +88,14 @@ final class RemovedRowsStayRemovedTest extends TestCase
             'read | 202_ppc_network_variables' => 'a click\'s ad id is the value it was recorded with: removing'
                 . ' the ad_id variable later does not change which ad a past click came from, or what it cost',
         ],
+        'api/v3/Controllers/ReportsController.php' => [
+            'read | 202_ppc_network_variables' => 'the variables a report can be broken down by: a removed'
+                . ' variable\'s values are still its past clicks\', as on the Custom Variables report',
+        ],
+        'api/v3/Support/ReportDimension.php' => [
+            'read | 202_ppc_network_variables' => 'a var:<parameter> breakdown reads the value the click recorded,'
+                . ' under a variable removed since or not',
+        ],
     ];
 
     /** @var array<string, string>|null table => its soft-delete column */

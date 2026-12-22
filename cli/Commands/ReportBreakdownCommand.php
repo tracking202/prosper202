@@ -21,7 +21,7 @@ class ReportBreakdownCommand extends BaseCommand
     {
         parent::configure();
         $this->setDescription('Get performance breakdown by dimension')
-            ->addOption('breakdown', 'b', InputOption::VALUE_REQUIRED, 'Dimension: ' . ServerLists::list(ServerLists::breakdownDimensions()), 'campaign')
+            ->addOption('breakdown', 'b', InputOption::VALUE_REQUIRED, 'Dimension: ' . ServerLists::list(ServerLists::breakdownDimensions()) . ', or var:<parameter> for a custom variable', 'campaign')
             ->addOption('period', 'p', InputOption::VALUE_REQUIRED, 'Period: ' . ServerLists::list(ServerLists::periods()))
             ->addOption('time-from', null, InputOption::VALUE_REQUIRED, 'Start timestamp')
             ->addOption('time-to', null, InputOption::VALUE_REQUIRED, 'End timestamp')

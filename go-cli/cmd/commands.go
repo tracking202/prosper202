@@ -50,7 +50,8 @@ type flagInfo struct {
 	Usage         string            `json:"usage"`
 	AllowedValues []string          `json:"allowed_values,omitempty"`
 	ValueAliases  map[string]string `json:"value_aliases,omitempty"`
-	ValueList     bool              `json:"value_list,omitempty"` // comma-separated, each item one of allowed_values
+	ValuePrefix   string            `json:"value_prefix,omitempty"` // any value starting with this is accepted too
+	ValueList     bool              `json:"value_list,omitempty"`   // comma-separated, each item one of allowed_values
 	Required      bool              `json:"required"`
 	Persistent    bool              `json:"persistent,omitempty"` // inherited by the command's subcommands
 }
@@ -120,6 +121,7 @@ func describeFlag(f *pflag.Flag, persistent bool) flagInfo {
 	}
 	if spec := enumSpecs[f]; spec != nil {
 		info.AllowedValues = spec.values
+		info.ValuePrefix = spec.prefix
 		info.ValueList = spec.list
 		if len(spec.aliases) > 0 {
 			info.ValueAliases = spec.aliases
