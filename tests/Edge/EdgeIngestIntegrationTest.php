@@ -8,9 +8,13 @@ use Api\V3\Controllers\AdministrationController;
 use PHPUnit\Framework\TestCase;
 use Prosper202\Click\ClickId;
 use Prosper202\Click\ClickRetention;
+use Prosper202\Click\MysqlClickRepository;
 use Prosper202\Database\Connection;
+use Prosper202\Edge\EdgeClick;
 use Prosper202\Edge\EdgeIngest;
 use Prosper202\Edge\EdgeKeys;
+use Prosper202\Edge\EdgeVisit;
+use Prosper202\Edge\EdgeVisitReader;
 
 /**
  * POST /edge/clicks over HTTP: who may call it, what it refuses, and that a
@@ -218,6 +222,76 @@ final class EdgeIngestIntegrationTest extends TestCase
         self::assertStringContainsString("click $bad is refused: ", self::serverLog());
     }
 
+    /** @return iterable<string, array{string}> */
+    public static function refusingTables(): iterable
+    {
+        yield 'by one of its rows' => ['202_clicks_tracking'];
+        yield 'by its keyword, before a row is written' => ['202_keywords'];
+    }
+
+    /**
+     * What makes a click a repeat visit is a visit that is stored: one the
+     * database refused leaves the next from its address the first.
+     *
+     * @dataProvider refusingTables
+     */
+    public function testAVisitAfterARefusedOneFromItsAddressIsNotItsRepeat(string $table): void
+    {
+        $net = $table === '202_keywords' ? '81.2.70.' : '81.2.71.';
+        $ip = $net . '1';
+        $word = 'refused' . bin2hex(random_bytes(4));
+        $batch = [];
+        foreach ([$word, 'second', 'third', 'fourth'] as $n => $keyword) {
+            $batch[] = self::click([
+                'ip' => $ip, 'at' => time() - 100 + $n,
+                'url' => 'https://edge.example/tracking202/redirect/dl.php?t202id=' . self::TRACKER . "&t202kw=$keyword",
+            ]);
+        }
+        // Another address between them, which none of it touches.
+        $batch[] = self::click(['ip' => $net . '2', 'at' => time() - 99]);
+        $refused = $table === '202_keywords' ? "NEW.keyword = '$word'" : "NEW.click_id = {$batch[0]['id']}";
+        self::q("CREATE TRIGGER p202_test_refuses BEFORE INSERT ON $table FOR EACH ROW BEGIN IF $refused THEN"
+            . " SIGNAL SQLSTATE 'HY000' SET MYSQL_ERRNO = 1366, MESSAGE_TEXT = 'Incorrect string value'; END IF; END");
+        try {
+            self::assertSame(['refused', 'stored', 'stored', 'stored', 'stored'], self::statuses($batch), self::serverLog());
+        } finally {
+            self::q('DROP TRIGGER p202_test_refuses');
+        }
+        $filtered = array_map(
+            static fn (array $c): ?string => self::one("SELECT click_filtered FROM 202_clicks WHERE click_id = {$c['id']}"),
+            $batch
+        );
+        self::assertSame([null, '0', '1', '1', '0'], $filtered);
+        self::assertSame((string) $batch[1]['at'], self::one('SELECT GROUP_CONCAT(l.time) FROM 202_last_ips AS l'
+            . " JOIN 202_ips AS i ON i.ip_id = l.ip_id WHERE i.ip_address = '$ip'"));
+        $ids = implode(', ', array_column($batch, 'id'));
+        self::assertSame('4', self::one("SELECT COUNT(*) FROM 202_edge_clicks WHERE finished = 1 AND click_id IN ($ids)"));
+        self::assertSame('4', self::one("SELECT COUNT(*) FROM 202_dataengine WHERE click_id IN ($ids)"));
+        self::assertSame(array_fill(0, 4, 'already_stored'), self::statuses(array_slice($batch, 1)));
+    }
+
+    /** Each refusal has the rest of its address read again: only so many a request, and every request ends some. */
+    public function testManyRefusedFromOneAddressAreNotReadAgainWithoutEnd(): void
+    {
+        $batch = array_map(static fn (int $n): array => self::click(['ip' => '81.2.72.1', 'at' => time() - 100 + $n]), range(1, 13));
+        $ids = array_column(array_slice($batch, 0, 12), 'id');
+        self::q('CREATE TRIGGER p202_test_refuses BEFORE INSERT ON 202_clicks_tracking FOR EACH ROW BEGIN'
+            . ' IF NEW.click_id IN (' . implode(', ', $ids) . ") THEN SIGNAL SQLSTATE 'HY000' SET MYSQL_ERRNO = 1366,"
+            . " MESSAGE_TEXT = 'Incorrect string value'; END IF; END");
+        try {
+            [$status, $body] = self::send($batch);
+            self::assertSame(503, $status);
+            self::assertSame(
+                [...array_fill(0, 10, 'refused'), ...array_fill(0, 3, 'retry')],
+                array_column($body['data']['clicks'], 'status')
+            );
+            self::assertSame(['refused', 'refused', 'stored'], self::statuses(array_slice($batch, 10)), self::serverLog());
+        } finally {
+            self::q('DROP TRIGGER p202_test_refuses');
+        }
+        self::assertSame('0', self::one("SELECT click_filtered FROM 202_clicks WHERE click_id = {$batch[12]['id']}"));
+    }
+
     /** @return iterable<string, array{array<string, mixed>, string, string}> */
     public static function refusedClicks(): iterable
     {
@@ -231,8 +305,10 @@ final class EdgeIngestIntegrationTest extends TestCase
         yield 'an account' => [['user_id' => 5302], 'invalid', '"user_id"'];
         yield 'a cookie' => [['headers' => ['cookie' => 'a=b']], 'invalid', '"cookie"'];
         yield 'a time to come' => [['at' => time() + 4000], 'invalid', 'future'];
+        yield 'a time in milliseconds' => [['at' => time() * 1000], 'invalid', 'future'];
         yield 'an amount as a number' => [['cpc' => 0.1], 'invalid', 'cpc'];
         yield 'an amount below 0' => [['cpc' => '-0.1'], 'invalid', 'cpc'];
+        yield 'a cost the column cannot hold' => [['cpc' => '100.00'], 'invalid', '99.99999'];
         yield 'no address' => [['ip' => 'unknown'], 'invalid', 'ip'];
         yield 'another click\'s public id' => [['public_id' => '1010000000001123456'], 'invalid', 'public_id'];
         yield 'a header line in a URL' => [['destination' => "https://a.example/\r\nX: y"], 'invalid', 'destination'];
@@ -254,7 +330,8 @@ final class EdgeIngestIntegrationTest extends TestCase
         self::assertSame('stored', $stored['status']);
         if (is_int($bad['id'])) {
             self::assertSame(0, self::tablesHolding($bad['id']));
-            self::assertSame($reason, self::one("SELECT reason FROM 202_edge_refusals WHERE click_id = {$bad['id']}"));
+            $at = is_int($bad['at']) && $bad['at'] < 0xFFFFFFFF ? $bad['at'] : 0;
+            self::assertSame("$reason $at", self::one("SELECT CONCAT(reason, ' ', click_time) FROM 202_edge_refusals WHERE click_id = {$bad['id']}"));
         }
     }
 
@@ -519,6 +596,215 @@ final class EdgeIngestIntegrationTest extends TestCase
         $answers = (new EdgeIngest($db, new Connection($db), $clock, 1))->store($batch, time());
         self::assertSame(['stored', 'stored', 'retry', 'retry'], array_column($answers, 'status'));
         self::assertSame(['already_stored', 'already_stored', 'stored', 'stored'], self::statuses($batch));
+    }
+
+    /** A flag that asks for no write is refused, not passed over. */
+    public function testAPreviewIsRefusedAndStoresNothing(): void
+    {
+        foreach (['dry_run', 'staged'] as $flag) {
+            $click = self::click();
+            [$status, , $answer] = self::request(
+                'POST',
+                "/api/v3/edge/clicks?$flag=1",
+                ['Authorization: Bearer ' . self::$key],
+                (string) json_encode(['clicks' => [$click]])
+            );
+            self::assertSame(422, $status, $answer);
+            self::assertStringContainsString("$flag is not supported", $answer);
+            self::assertSame('dry_run_unsupported', json_decode($answer, true)['code'] ?? null);
+            self::assertSame(0, self::tablesHolding($click['id']));
+        }
+    }
+
+    /** Why a click was filtered is stored with it: a request that died after it leaves the reason. */
+    public function testAFilteredClicksReasonIsStoredInItsTransaction(): void
+    {
+        $db = self::requireScratch();
+        $clicks = [self::click(['ip' => '81.2.69.178']), self::click(['ip' => '81.2.69.178'])];
+        $conn = new Connection($db);
+        $visits = (new EdgeVisitReader($db, $conn))->read(array_map(
+            static fn (array $c): EdgeClick => EdgeClick::read($c, time()),
+            $clicks
+        ))['visits'];
+        $conn->transaction(static fn () => (new MysqlClickRepository($conn))->recordClicksInTransaction(
+            array_map(static fn (EdgeVisit $v) => $v->record, $visits)
+        ));
+        self::assertSame('1', self::one("SELECT click_filtered FROM 202_clicks WHERE click_id = {$clicks[1]['id']}"));
+        self::assertSame(
+            'repeat_visit',
+            self::one("SELECT filter_reason FROM 202_clicks_filter_reason WHERE click_id = {$clicks[1]['id']}")
+        );
+        self::assertNull(self::one("SELECT 1 FROM 202_clicks_filter_reason WHERE click_id = {$clicks[0]['id']}"));
+    }
+
+    /** A click that arrives days late is no repeat of a visit its address made days after it. */
+    public function testALateClickIsNotARepeatOfAVisitDaysAfterIt(): void
+    {
+        $today = self::click(['ip' => '81.2.69.177']);
+        $days = self::click(['ip' => '81.2.69.177', 'at' => time() - 3 * 86400]);
+        $hour = self::click(['ip' => '81.2.69.177', 'at' => time() - 3600]);
+        foreach ([[$today, '0'], [$days, '0'], [$hour, '1']] as [$click, $filtered]) {
+            self::assertSame(['stored'], self::statuses([$click]));
+            self::assertSame($filtered, self::one("SELECT click_filtered FROM 202_clicks WHERE click_id = {$click['id']}"));
+        }
+    }
+
+    /** Editing a redirector removes rules that clicks still on their way were sent by. */
+    public function testAClickSentByARuleRemovedSinceIsStoredWithIt(): void
+    {
+        $redirector = static fn (int $rule, int $redirect): array => self::click([
+            'entry' => 'redirector', 'tracker' => self::REDIRECTOR, 'campaign_id' => 0, 'rule_id' => $rule,
+            'redirect_id' => $redirect,
+            'url' => 'https://edge.example/tracking202/redirect/rtr.php?t202id=' . self::REDIRECTOR,
+        ]);
+        self::row('202_rotators', [
+            'id' => 5351, 'public_id' => 5351, 'user_id' => self::OWNER, 'name' => 'r2', 'default_url' => 'https://d.example/',
+        ]);
+        self::row('202_rotators', [
+            'id' => 5352, 'public_id' => 5352, 'user_id' => self::OTHER, 'name' => 'r3', 'default_url' => 'https://d.example/',
+        ]);
+        foreach ([5391 => 5350, 5392 => 5351, 5393 => 5352] as $rule => $rotator) {
+            self::row('202_rotator_rules', [
+                'id' => $rule, 'rotator_id' => $rotator, 'rule_name' => 'x', 'splittest' => 0, 'status' => 1, 'position' => 1,
+            ]);
+            self::row('202_rotator_rules_redirects', [
+                'id' => $rule, 'rule_id' => $rule, 'weight' => '0', 'name' => '', 'redirect_url' => 'https://z.example/',
+            ]);
+        }
+        try {
+            $late = $redirector(5391, 5391);
+            self::q('DELETE FROM 202_rotator_rules WHERE id = 5391');
+            self::q('DELETE FROM 202_rotator_rules_redirects WHERE id = 5391');
+            $moved = $redirector(5392, 5392);
+            self::assertSame(['stored', 'stored'], self::statuses([$late, $moved]), self::serverLog());
+            foreach ([[$late, '5350 5391 5391'], [$moved, '5351 5392 5392']] as [$click, $route]) {
+                self::assertSame($route, self::one("SELECT CONCAT_WS(' ', rotator_id, rule_id, rule_redirect_id)"
+                    . " FROM 202_clicks_rotator WHERE click_id = {$click['id']}"));
+            }
+            foreach ([[5393, 5393, 'rule_id 5393'], [5392, 5393, 'redirect_id 5393'], [0, 5392, 'redirect_id 5392']] as [$rule, $redirect, $says]) {
+                $answer = self::send([$redirector($rule, $redirect)])[1]['data']['clicks'][0];
+                self::assertSame(['refused', 'not_the_accounts'], [$answer['status'], $answer['reason']]);
+                self::assertStringContainsString($says, $answer['message']);
+            }
+        } finally {
+            self::q('DELETE FROM 202_rotator_rules WHERE id BETWEEN 5391 AND 5393');
+            self::q('DELETE FROM 202_rotator_rules_redirects WHERE id BETWEEN 5391 AND 5393');
+        }
+    }
+
+    /** A click's rows say what its latest visit was, in whatever order its re-clicks arrive. */
+    public function testAnEarlierReClickArrivingLastLeavesTheLatestVisitsValues(): void
+    {
+        foreach (['in one batch', 'in a batch of its own'] as $how) {
+            $url = 'https://edge.example/tracking202/redirect/rtr.php?t202id=' . self::REDIRECTOR;
+            $click = self::click([
+                'entry' => 'redirector', 'tracker' => self::REDIRECTOR, 'campaign_id' => 0, 'at' => time() - 60, 'url' => $url,
+            ]);
+            $earlier = ['reclick' => true, 'at' => time() - 40, 'url' => $url . '&c1=earlier', 'destination' => 'https://e.example/'] + $click;
+            $latest = ['reclick' => true, 'at' => time() - 20, 'url' => $url . '&c1=latest', 'destination' => 'https://l.example/'] + $click;
+            foreach ($how === 'in one batch' ? [[$click, $latest, $earlier]] : [[$click, $latest], [$earlier]] as $batch) {
+                self::assertSame(array_fill(0, count($batch), 'stored'), self::statuses($batch), self::serverLog());
+            }
+            $id = $click['id'];
+            self::assertSame('3', self::one("SELECT COUNT(*) FROM 202_clicks WHERE click_id = $id"));
+            self::assertSame('latest', self::one('SELECT c.c1 FROM 202_clicks_tracking AS t JOIN 202_tracking_c1 AS c'
+                . " ON c.c1_id = t.c1_id WHERE t.click_id = $id"), $how);
+            self::assertSame('https://l.example/', self::one('SELECT u.site_url_address FROM 202_clicks_site AS s'
+                . ' JOIN 202_site_urls AS u ON u.site_url_id = s.click_redirect_site_url_id'
+                . " WHERE s.click_id = $id"), $how);
+        }
+    }
+
+    /** A re-click is not asked for again for ever when its click will not come. */
+    public function testAReClickOfAClickThatWillNotComeIsRefused(): void
+    {
+        $click = self::click([
+            'entry' => 'redirector', 'tracker' => self::REDIRECTOR, 'campaign_id' => 5322, 'at' => time() - 60,
+            'url' => 'https://edge.example/tracking202/redirect/rtr.php?t202id=' . self::REDIRECTOR,
+        ]);
+        $again = ['reclick' => true, 'campaign_id' => 0, 'at' => time() - 10] + $click;
+        foreach ([[$again, $click], [$again, ['cpc' => 1] + $click]] as $batch) {
+            [$status, $body] = self::send($batch);
+            self::assertSame([200, 'refused', 'click_unknown'], [
+                $status, $body['data']['clicks'][0]['status'], $body['data']['clicks'][0]['reason'] ?? null,
+            ]);
+        }
+        self::assertSame(['retry'], self::statuses([$again]), 'the click may still come');
+        self::assertSame(['refused'], self::statuses([['at' => time() - 90000] + $again]));
+
+        // A click that is itself asked for again is still on its way, however old.
+        $db = self::requireScratch();
+        $old = ['at' => time() - 90000, 'campaign_id' => 0] + $click;
+        $clock = [0.0, 0.0, 20.0, 1.0]; // out of time for the click, and not for the re-click
+        $answers = (new EdgeIngest($db, new Connection($db), static function () use (&$clock): float {
+            return (float) array_shift($clock);
+        }, 1))->store([self::click(), $old, ['reclick' => true, 'at' => time() - 89000] + $old], time());
+        self::assertSame(['stored', 'retry', 'retry'], array_column($answers, 'status'));
+        self::assertStringContainsString('send the click first', $answers[2]['message']);
+    }
+
+    /** A late re-click is scored for fraud, and its click joins the journeys its visitor's conversions made since. */
+    public function testALateReClickIsPutWhereItsTimeSays(): void
+    {
+        $at = time() - 7200;
+        $visitor = str_repeat('5d', 16);
+        $click = self::click([
+            'entry' => 'redirector', 'tracker' => self::REDIRECTOR, 'campaign_id' => 0, 'at' => $at,
+            'url' => 'https://edge.example/tracking202/redirect/rtr.php?t202id=' . self::REDIRECTOR,
+        ]);
+        $converted = self::click(['at' => $at + 200, 'visitor_id' => $visitor]);
+        self::statuses([$click, $converted]);
+        self::row('202_conversion_logs', [
+            'conv_id' => 5389, 'click_id' => $converted['id'], 'transaction_id' => 'late re-click', 'campaign_id' => 5321,
+            'click_payout' => 1, 'user_id' => self::OWNER, 'click_time' => $at + 200, 'conv_time' => $at + 300, 'deleted' => 0,
+            'time_difference' => '', 'ip' => '', 'pixel_type' => 0, 'user_agent' => '', 'dedupe_key' => 'late re-click',
+        ]);
+        self::q('DELETE FROM 202_ipqs_progress WHERE user_id = ' . self::OWNER);
+        self::row('202_ipqs_progress', ['user_id' => self::OWNER, 'cursor_time' => $at + 500, 'cursor_click_id' => 7, 'last_run_at' => 1]);
+        try {
+            self::assertSame(['stored'], self::statuses([['reclick' => true, 'at' => $at + 100, 'visitor_id' => $visitor] + $click]));
+            self::assertSame((string) ($at + 100), self::one('SELECT cursor_time FROM 202_ipqs_progress WHERE user_id = ' . self::OWNER));
+            self::assertSame('late_click', self::one('SELECT reason FROM 202_attribution_pending WHERE conv_id = 5389'));
+        } finally {
+            self::q('DELETE FROM 202_conversion_logs WHERE conv_id = 5389');
+            self::q('DELETE FROM 202_attribution_pending WHERE conv_id = 5389');
+            self::q('DELETE FROM 202_ipqs_progress WHERE user_id = ' . self::OWNER);
+        }
+    }
+
+    /** A campaign with visitor recognition off keeps it off for clicks its link was sent before it took another campaign. */
+    public function testTheCampaignTheVisitorWasSentToDecidesRecognition(): void
+    {
+        self::row('202_aff_campaigns', [
+            'aff_campaign_id' => 5330, 'aff_campaign_id_public' => 5330, 'user_id' => self::OWNER, 'identity_signals' => 0,
+            'aff_network_id' => 0, 'aff_campaign_name' => 'recognises nobody', 'aff_campaign_url' => 'https://offer.example/',
+            'aff_campaign_payout' => 1, 'aff_campaign_foreign_payout' => 0, 'aff_campaign_time' => 1,
+        ]);
+        $off = self::click(['campaign_id' => 5330, 'visitor_id' => str_repeat('3c', 16)]);
+        $on = self::click(['visitor_id' => str_repeat('3c', 16)]);
+        self::assertSame(['stored', 'stored'], self::statuses([$off, $on]));
+        self::assertNull(self::one("SELECT 1 FROM 202_clicks_visitor WHERE click_id = {$off['id']}"));
+        self::assertSame('1', self::one("SELECT 1 FROM 202_clicks_visitor WHERE click_id = {$on['id']}"));
+    }
+
+    /** A click stored and not finished is finished when its link was removed in between. */
+    public function testAnUnfinishedClickWhoseLinkWasRemovedIsFinished(): void
+    {
+        self::row('202_trackers', [
+            'tracker_id' => 5364, 'user_id' => self::OWNER, 'tracker_id_public' => 105364, 'aff_campaign_id' => 5321,
+            'text_ad_id' => 0, 'ppc_account_id' => 0, 'landing_page_id' => 0, 'rotator_id' => 0, 'click_cpc' => 0.1,
+            'click_cloaking' => 0, 'tracker_time' => 1,
+        ]);
+        $click = self::click(['tracker' => 105364, 'url' => 'https://edge.example/tracking202/redirect/dl.php?t202id=105364']);
+        $other = self::click();
+        self::assertSame(['stored', 'stored'], self::statuses([$click, $other]));
+        $ids = "({$click['id']}, {$other['id']})";
+        self::q("DELETE FROM 202_dataengine WHERE click_id IN $ids");
+        self::q("UPDATE 202_edge_clicks SET finished = 0 WHERE click_id IN $ids");
+        self::q('DELETE FROM 202_trackers WHERE tracker_id = 5364');
+        self::assertSame(['already_stored', 'already_stored'], self::statuses([$click, $other]), self::serverLog());
+        self::assertSame('2', self::one("SELECT COUNT(*) FROM 202_dataengine WHERE click_id IN $ids"));
+        self::assertSame('2', self::one("SELECT SUM(finished) FROM 202_edge_clicks WHERE click_id IN $ids"));
     }
 
     /** @return iterable<string, array{string, list<string>, int, string}> */
