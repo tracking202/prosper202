@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -164,7 +165,7 @@ func TestShippedDiscoveryCasesCanBeSolved(t *testing.T) {
 	}
 	answers := writeAnswers(t, cases)
 	out, err := runDiscoveryEval(t, "--mode", "help-only", "--cases", discoveryDir(), "--repeat", "1", "--p202-bin", bin,
-		"--agent-cmd", `cat '`+answers+`'/"$P202_EVAL_CASE_ID"`)
+		"--agent-cmd", `cat '`+answers+`'/"$(printf %s "$P202_EVAL_ASK" | cksum | tr -d ' ')"`)
 	if err != nil {
 		t.Errorf("a case's own answer does not pass it: %v", err)
 	}
@@ -179,12 +180,17 @@ func TestShippedDiscoveryCasesCanBeSolved(t *testing.T) {
 }
 
 // writeAnswers writes the reply each case's own steps spell out to a file
-// named by its id.
+// named by its ask's checksum, the ask being all the agent is given.
 func writeAnswers(t *testing.T, cases []eval.DiscoveryCase) string {
 	t.Helper()
 	dir := t.TempDir()
 	for _, c := range cases {
-		if err := os.WriteFile(filepath.Join(dir, c.ID), []byte(answerTo(c)), 0o600); err != nil {
+		out, err := exec.Command("sh", "-c", `printf %s "$0" | cksum | tr -d ' '`, c.Ask).Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		name := strings.TrimSpace(string(out))
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(answerTo(c)), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -272,7 +278,7 @@ func TestSealedDiscoverySetsAreAsWritten(t *testing.T) {
 		}
 		answers := writeAnswers(t, cases)
 		stdout, _, _ := executeCommand("eval", "run", "--json", "--mode", "help-only", "--cases", plain, "--repeat", "1",
-			"--p202-bin", bin, "--agent-cmd", `cat '`+answers+`'/"$P202_EVAL_CASE_ID"`)
+			"--p202-bin", bin, "--agent-cmd", `cat '`+answers+`'/"$(printf %s "$P202_EVAL_ASK" | cksum | tr -d ' ')"`)
 		var out discoveryOutput
 		if err := json.Unmarshal([]byte(stdout), &out); err != nil || out.Summary["pass"] != float64(len(cases)) {
 			t.Errorf(stale, name)

@@ -321,6 +321,18 @@ func TestDiscoveryShimRunsOnlyWhatTheModeAllows(t *testing.T) {
 		{ModeHelpOnly, `p202 campaign`, false},
 		{ModeHelpOnly, `p202 campaign delete help`, false},
 		{ModeHelpOnly, `p202 campaign delete 3 -- --help`, false},
+		{ModeHelpOnly, `p202 campaign update 42 --aff-campaign-payout 3.10 --help`, true},
+		{ModeHelpOnly, `p202 --profile=x search campaigns`, true},
+		{ModeHelpOnly, `p202 campaign delete --dry-run --help`, true},
+		{ModeHelpOnly, `p202 campaign delete 3 --dry_run -q -h`, true},   // the alias of --dry-run
+		{ModeHelpOnly, `p202 --dry-run search campaign delete 3`, false}, // cobra reads search as the flag's value
+		// Each of these runs the command: the word asked for is a flag's value.
+		{ModeHelpOnly, `p202 eval run --agent-cmd 'cat answers' --p202-bin --help`, false},
+		{ModeHelpOnly, `p202 --fields --help config show`, false},
+		{ModeHelpOnly, `p202 --fields search config show`, false},
+		{ModeHelpOnly, `p202 --profile help campaign list`, false},
+		{ModeHelpOnly, `p202 config show --help --help=false`, false},
+		{ModeHelpOnly, `p202 config show -h -qh=0`, false},
 		{ModeWebOnly, `p202 --help`, false},
 		{ModeWebOnly, `p202 search campaigns`, false},
 		{ModeMemoryOnly, `p202 --help`, false},
@@ -373,8 +385,12 @@ func TestDiscoveryAgentGetsThePromptAndAnEmptyDirectory(t *testing.T) {
 printf '%s' "$P202_EVAL_PROMPT" | grep -q 'read-only key' || { echo "no context" >&2; exit 1; }
 printf '%s' "$P202_EVAL_PROMPT" | grep -qF "$P202_EVAL_ASK" || { echo "no ask" >&2; exit 1; }
 [ -z "$(ls -A)" ] && [ "$PWD" = "$(pwd)" ] || { echo "not an empty directory" >&2; exit 1; }
-[ -z "${P202_EVAL_REAL_BIN:-}${P202_OUTPUT:-}${OLDPWD:-}" ] || { echo "the environment names the binary or the checkout" >&2; exit 1; }
+[ -z "${P202_EVAL_REAL_BIN:-}${P202_OUTPUT:-}${OLDPWD:-}${P202_EVAL_CASE_ID:-}" ] || { echo "the environment names the binary or the checkout" >&2; exit 1; }
+if env | grep -F -e "$P202_TEST_PRIVATE"; then false; fi || { echo "the environment names the binary or the case" >&2; exit 1; }
 echo "COMMAND: p202 campaign list"`
+	t.Setenv("_", bin)
+	c.ID = "list-the-answer"
+	agent = strings.ReplaceAll(agent, `"$P202_TEST_PRIVATE"`, "'"+bin+"' -e '"+c.ID+"'")
 	for _, mode := range Modes {
 		if a := discover(t, bin, agent, mode, 1, c)[0].Attempts[0]; a.Status != StatusPass {
 			t.Errorf("%s: %s %v", mode, a.Status, a.Failures)
@@ -414,10 +430,10 @@ func TestDiscoverySummaryFigures(t *testing.T) {
 	counter := filepath.Join(t.TempDir(), "n")
 	agent := `n=$(cat '` + counter + `' 2>/dev/null || echo 0); n=$((n+1)); echo $n > '` + counter + `'
 i=0; while [ $i -lt $n ]; do p202 --help >/dev/null; i=$((i+1)); done
-[ "$P202_EVAL_CASE_ID" = crash ] && exit 3
+[ "$P202_EVAL_ASK" = "crash, please" ] && exit 3
 echo "COMMAND: p202 campaign list"`
-	unsolvable := DiscoveryCase{ID: "unsolvable", Priority: "critical", Ask: "x", Steps: []Step{oneOf(Alternative{Cmd: "campaign update"})}}
-	crash := DiscoveryCase{ID: "crash", Ask: "x", None: true}
+	unsolvable := DiscoveryCase{ID: "unsolvable", Priority: "critical", Ask: "x", Steps: []Step{oneOf(Alternative{Cmd: "campaign update 1"})}}
+	crash := DiscoveryCase{ID: "crash", Ask: "crash, please", None: true}
 	results := discover(t, bin, agent, ModeHelpOnly, 2, listCase, unsolvable, crash)
 
 	if s := []string{results[0].Status, results[1].Status, results[2].Status}; strings.Join(s, ",") != "pass,fail,error" {

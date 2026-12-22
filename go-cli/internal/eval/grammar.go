@@ -3,6 +3,7 @@ package eval
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -146,6 +147,36 @@ type Command struct {
 	Problem string
 	// Help is a command asked for its help, which does nothing.
 	Help bool
+}
+
+// switches are the names and shorthands of the flags that never take the word
+// after them: the global ones, or those that are a switch on every command.
+func (g *Grammar) switches(global bool) []string {
+	is := map[string]bool{}
+	note := func(f GrammarFlag) {
+		for _, name := range []string{normalizeFlag(f.Name), f.Shorthand} {
+			before, seen := is[name]
+			is[name] = f.Type == "bool" && (before || !seen)
+		}
+	}
+	for _, f := range g.GlobalFlags {
+		note(f)
+	}
+	if !global {
+		for _, c := range g.Commands {
+			for _, f := range c.Flags {
+				note(f)
+			}
+		}
+	}
+	delete(is, "")
+	var names []string
+	for _, name := range slices.Sorted(maps.Keys(is)) {
+		if is[name] {
+			names = append(names, name)
+		}
+	}
+	return names
 }
 
 // Read reads the words after `p202`.
