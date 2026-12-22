@@ -807,12 +807,51 @@ final class ClickExitIntegrationTest extends TestCase
         self::assertSame((string) self::$campaign, self::state($clickId)['aff_campaign_id']);
         self::assertSame('4', self::one("SELECT sequence FROM 202_purlink_exit_order WHERE click_id=$clickId")['sequence']);
 
-        // An earlier-expiring proof of the click never shortens the fence.
-        $longer = PurLinkProof::issue(PurLinkProof::EXIT, $clickId, $page, self::OWNER, $now, 3600, $key);
-        self::assertSame('converted', $exit->recordOrdered($longer, '11101', '5', $now, $key));
+        // The same page view's later exit, then one of a later view (below).
         self::assertSame('converted', $exit->recordOrdered($proof, '11101', '6', $now, $key));
-        self::assertSame(['sequence' => '6', 'expires_at' => (string) ($now + 3600)],
+        self::assertSame(['sequence' => '6', 'expires_at' => (string) ($now + 60)],
             self::one("SELECT sequence, expires_at FROM 202_purlink_exit_order WHERE click_id=$clickId"));
+    }
+
+    /**
+     * A page reloaded soon after takes the same click, and its script counts
+     * its exits from 1 again: the later view's exits are the newer ones, and
+     * a late report of the earlier view changes nothing.
+     */
+    public function testAReloadedPagesExitsFollowTheEarlierViews(): void
+    {
+        $clickId = self::FIRST_CLICK + 62;
+        self::click($clickId);
+        self::q('UPDATE 202_aff_campaigns SET aff_campaign_id_public=11101 WHERE aff_campaign_id=' . self::$campaign);
+        $other = self::campaign(self::OWNER);
+        self::q("UPDATE 202_aff_campaigns SET aff_campaign_id_public=129980 WHERE aff_campaign_id=$other");
+        $page = self::insert('INSERT INTO 202_landing_pages SET user_id=' . self::OWNER
+            . ", aff_campaign_id=0, landing_page_type=1, landing_page_nickname='reloaded',"
+            . " landing_page_url='https://example.test/', landing_page_time=1");
+        self::q("UPDATE 202_clicks SET landing_page_id=$page WHERE click_id=$clickId");
+        RecordedClicks::note($clickId);
+        $key = str_repeat('x', 32);
+        $now = time();
+        $proof = static fn (int $at): string
+            => PurLinkProof::issue(PurLinkProof::EXIT, $clickId, $page, self::OWNER, $at, 3600, $key);
+        [$first, $reload] = [$proof($now), $proof($now + 5)];
+        $exit = new PurLinkExit(new Connection(self::requireScratch()));
+
+        self::assertSame('recorded', $exit->recordOrdered($first, '11101', '1', $now, $key));
+        self::assertSame('recorded', $exit->recordOrdered($first, '11101', '2', $now, $key));
+        self::assertSame('recorded', $exit->recordOrdered($reload, '129980', '1', $now + 6, $key));
+        self::assertSame((string) $other, self::state($clickId)['aff_campaign_id'], 'the offer chosen after the reload');
+        self::assertSame('stale', $exit->recordOrdered($first, '11101', '3', $now + 7, $key));
+        self::assertSame('duplicate', $exit->recordOrdered($reload, '129980', '1', $now + 7, $key));
+        self::assertSame('conflict', $exit->recordOrdered($reload, '11101', '1', $now + 7, $key));
+        self::assertSame((string) $other, self::state($clickId)['aff_campaign_id']);
+
+        // A click-out carried over from paid 1.9.56 is older than any page view's, whatever its expiry.
+        self::q('UPDATE 202_purlink_exit_order SET sequence = 0, expires_at = ' . ($now + PurLinkProof::MAX_LIFETIME)
+            . " WHERE click_id=$clickId");
+        self::assertSame('recorded', $exit->recordOrdered($first, '11101', '1', $now + 8, $key));
+        self::assertSame('recorded', $exit->recordOrdered($first, '129980', '2', $now + 8, $key));
+        self::assertSame((string) $other, self::state($clickId)['aff_campaign_id']);
     }
 
     /** @return array<string, string|null> the click's report row */

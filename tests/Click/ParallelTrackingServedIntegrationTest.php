@@ -129,6 +129,8 @@ final class ParallelTrackingServedIntegrationTest extends TestCase
         }
         self::q('DELETE f FROM 202_click_request_flags AS f JOIN 202_clicks AS c ON c.click_id = f.click_id'
             . " WHERE c.user_id IN ($users)");
+        self::q('DELETE r FROM 202_click_consent_refusals AS r JOIN 202_clicks AS c ON c.click_id = r.click_id'
+            . " WHERE c.user_id IN ($users)");
         self::q("DELETE FROM 202_clicks WHERE user_id IN ($users)");
         self::q("DELETE FROM 202_users_pref WHERE user_id IN ($users)");
         self::q("DELETE FROM 202_users WHERE user_id IN ($users)");
@@ -508,6 +510,62 @@ final class ParallelTrackingServedIntegrationTest extends TestCase
         self::assertSame(200, $status, $headers . $this->serverLog());
         self::assertSame($before, self::clicks());
         self::assertStringContainsString('var pci = ' . json_encode((string) $click['click_id_public']) . ';', $body);
+    }
+
+    /** The proofs a page's script answers with, by their purpose. @return list<string> */
+    private static function proofs(string $body, int $clickId, int $page): array
+    {
+        preg_match_all('~\b(exit|pixels|update|consent)\.' . $clickId . '\.' . $page . '\.' . self::OWNER . '\.~', $body, $m);
+        $purposes = array_values(array_unique($m[1]));
+        sort($purposes);
+
+        return $purposes;
+    }
+
+    /**
+     * A page view that takes its click by the gclid works as one that records
+     * it: PurLinks, dcs and the consent choice get their proofs, after the
+     * template's hit and on a reload alike. A click a request of it refused
+     * gets none, and the install token's cookie stays the recording request's.
+     *
+     * @dataProvider pages
+     */
+    public function testAPageThatTakesItsClickGetsItsProofs(int $tracker, int $page, string $script): void
+    {
+        \Api\V3\Apps\Android\InstallTokenKey::ensure(self::requireScratch());
+        $view = "/tracking202/static/$script?p202_purlink=1&lpip=" . ($page + self::PUBLIC) . '&gclid=';
+        $all = ['consent', 'exit', 'pixels', 'update'];
+        $installProof = \Api\V3\Apps\Android\InstallTokenGrant::PROOF_COOKIE . '=';
+
+        $reload = 'G-reload-' . $page;
+        [, $headers, $first] = self::get($view . $reload);
+        $clickId = (int) self::clickWithGclid($reload)['click_id'];
+        self::assertSame($all, self::proofs($first, $clickId, $page), 'the first view' . $this->serverLog());
+        self::assertStringContainsString($installProof, $headers);
+        $before = self::clicks();
+        [, $headers, $second] = self::get($view . $reload);
+        self::assertSame($before, self::clicks(), 'the reload is the same visit');
+        self::assertSame($all, self::proofs($second, $clickId, $page), 'the reload' . $this->serverLog());
+        self::assertStringNotContainsString($installProof, $headers);
+
+        $template = 'G-template-' . $page;
+        self::get(self::pt($tracker, "&gclid=$template"));
+        $clickId = (int) self::clickWithGclid($template)['click_id'];
+        [, , $body] = self::get($view . $template);
+        self::assertSame($all, self::proofs($body, $clickId, $page), 'after the template\'s hit' . $this->serverLog());
+
+        // A refusal in this view: as for a new click, only the choice's own proof.
+        [, , $body] = self::get($view . $template . '&p202_consent=0');
+        self::assertSame(['consent'], self::proofs($body, $clickId, $page), 'a view that refuses');
+        // And one an earlier request of the click made: nothing is handed out again.
+        [, , $body] = self::get($view . $template);
+        self::assertSame([], self::proofs($body, $clickId, $page), 'a view after a refusal');
+
+        $refused = 'G-template-no-' . $page;
+        self::get(self::pt($tracker, "&gclid=$refused&p202_consent=0"));
+        $clickId = (int) self::clickWithGclid($refused)['click_id'];
+        [, , $body] = self::get($view . $refused);
+        self::assertSame([], self::proofs($body, $clickId, $page), 'after a template\'s hit that refused');
     }
 
     /** @return array{int, int}|null the click's request flags row: entry, fetch_dest */
