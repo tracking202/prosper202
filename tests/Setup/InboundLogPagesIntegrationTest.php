@@ -145,6 +145,7 @@ final class InboundLogPagesIntegrationTest extends TestCase
         self::q("DELETE FROM 202_notification_pending WHERE user_id IN ($users)");
         self::q("DELETE FROM 202_destination_deliveries WHERE user_id IN ($users)");
         self::q("DELETE FROM 202_destinations WHERE user_id IN ($users)");
+        self::q("DELETE FROM 202_edge_deliveries WHERE delivery_id = 'page-1'");
         self::q("DELETE FROM 202_inbound_log WHERE user_id IN (0, $users)");
         self::q("DELETE FROM 202_postback_auth WHERE user_id IN ($users)");
         self::q("DELETE FROM 202_integration_secrets WHERE user_id IN ($users)");
@@ -247,6 +248,28 @@ final class InboundLogPagesIntegrationTest extends TestCase
         self::q('UPDATE 202_destinations SET enabled = 0 WHERE user_id = ' . self::USER);
         self::assertStringNotContainsString('Search ads does not receive', self::decoded(self::page(self::LOG)),
             'a switched-off destination is not named');
+    }
+
+    public function testAConversionTheEdgeAcceptedAndNothingRecordedIsShownWithItsRequest(): void
+    {
+        $refused = self::refusedPostback(['subid' => (string) self::CLICK, 'txid' => 'ORD-11']);
+        self::assertStringNotContainsString('undelivered', self::page(self::LOG), 'an install with no edge is shown nothing of one');
+
+        self::q("INSERT INTO 202_edge_deliveries SET delivery_id = 'page-1', inbound_id = $refused, accepted_at = " . self::ARRIVED);
+        self::refusedPostback(['subid' => (string) self::CLICK, 'txid' => 'ORD-12']);
+        $page = self::page(self::LOG);
+
+        self::assertSame(1, preg_match('~<section[^>]*id="undelivered">(.*?)</section>~s', $page, $section), 'its own panel');
+        self::assertStringContainsString('This account accepts only authenticated postbacks and pixels.', $section[1]);
+        self::assertSame(1, preg_match('~href="[^"]*(tracking202/setup/inbound_log\.php)\?before=(\d+)#(request-\d+)"~', $section[1], $link));
+        $there = self::page($link[1], [], self::USER, ['before' => $link[2]]);
+        self::assertSame(1, preg_match('~<table[^>]*id="inbound-log">.*?<td id="([^"]+)"~s', $there, $first));
+        self::assertSame([$link[3], "request-$refused"], [$first[1], $first[1]], 'the link opens the log at that request');
+
+        // Recorded from the log, it is no longer waiting for anyone.
+        self::decoded(self::page(self::LOG, ['inbound_id' => (string) $refused, 'token' => 'SESSION']));
+        self::assertCount(1, self::conversions());
+        self::assertStringNotContainsString('id="undelivered"', self::page(self::LOG));
     }
 
     public function testASearchCoversOnlyWhatTheAccountMayRead(): void

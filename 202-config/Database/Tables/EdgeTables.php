@@ -10,15 +10,16 @@ use Prosper202\Database\Schema\TableRegistry;
 
 /**
  * What an install with an edge in front of it keeps: the edge's keys, a
- * receipt for each click the edge sent, the running totals of them, and the
- * clicks refused. All stay empty on an install with no edge.
+ * receipt for each click the edge sent, the running totals of them, the
+ * clicks refused, and which rows of the inbound log the edge passed on. All
+ * stay empty on an install with no edge.
  */
 final class EdgeTables
 {
     /** @return list<SchemaDefinition> */
     public static function getDefinitions(): array
     {
-        return [self::edgeKeys(), self::edgeClicks(), self::edgeState(), self::edgeRefusals()];
+        return [self::edgeKeys(), self::edgeClicks(), self::edgeState(), self::edgeRefusals(), self::edgeDeliveries()];
     }
 
     /**
@@ -107,6 +108,27 @@ final class EdgeTables
                 PRIMARY KEY (`refusal_id`),
                 UNIQUE KEY `click_reason` (`click_id`,`reason`),
                 KEY `last_at` (`last_at`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
+        );
+    }
+
+    /**
+     * The rows of 202_inbound_log an edge had answered for the network before
+     * it passed them on (Prosper202\Edge\EdgeDelivery): one note a delivery,
+     * of its latest answer; settled once it is recorded. Pruned with the log.
+     */
+    public static function edgeDeliveries(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::EDGE_DELIVERIES,
+            "CREATE TABLE IF NOT EXISTS `" . TableRegistry::EDGE_DELIVERIES . "` (
+                `delivery_id` varchar(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                `inbound_id` bigint(20) unsigned NOT NULL,
+                `accepted_at` int(10) unsigned NOT NULL,
+                `settled` tinyint(1) unsigned NOT NULL DEFAULT '0',
+                PRIMARY KEY (`delivery_id`),
+                KEY `inbound` (`inbound_id`),
+                KEY `open` (`settled`,`inbound_id`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
         );
     }

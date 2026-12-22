@@ -59,6 +59,40 @@ final class InboundLogController
     }
 
     /**
+     * GET /conversions/undelivered: the conversions an edge accepted from the
+     * network and this install did not record, with why and the page that
+     * shows each one's request (InboundLog::undelivered()).
+     *
+     * @param array<string, mixed> $params
+     * @return array{data: list<array<string, mixed>>, next_before: int|null, complete: bool}
+     */
+    public function undelivered(array $params): array
+    {
+        $unknown = array_diff(array_map(strval(...), array_keys($params)), ['limit', 'before']);
+        if ($unknown !== []) {
+            throw new ValidationException('Unknown parameter', [(string) reset($unknown) => 'is not one of limit, before']);
+        }
+        $limit = QueryInt::param($params, 'limit', InboundLog::DEFAULT_LIMIT, 1, InboundLog::MAX_LIMIT, 'conversions to list');
+        $before = isset($params['before'])
+            ? QueryInt::param($params, 'before', 0, 1, PHP_INT_MAX, 'the next_before of the previous page')
+            : null;
+        $found = (new InboundLog($this->db))->undelivered($this->userId, $this->seesUnattributed, $limit, time(), $before);
+        $rows = array_map(static fn (array $row): array => $row + ['log_page' => self::logPage($row['inbound_id'])], $found['rows']);
+
+        return [
+            'data' => $rows,
+            'next_before' => count($rows) === $limit ? $rows[$limit - 1]['inbound_id'] : null,
+            'complete' => $found['complete'],
+        ];
+    }
+
+    /** The log's page with that request first, relative to the install's base URL. */
+    public static function logPage(int $inboundId): string
+    {
+        return 'tracking202/setup/inbound_log.php?before=' . ($inboundId + 1) . '#request-' . $inboundId;
+    }
+
+    /**
      * POST /conversions/inbound-log/{id}/record: the conversion of a refused
      * server postback, recorded from the log (InboundReplay). Sent twice it
      * records once; a row that cannot be recorded is a 422 saying why.

@@ -139,6 +139,17 @@ try {
     $errors['shopify_refunds'] = 'The Shopify refunds that are not recorded could not be read just now. If it keeps'
         . ' failing, the server\'s error log says why (an upgrade may be pending).';
 }
+// What an edge accepted from the network and nothing recorded: listed only when there is any.
+$undelivered = ['rows' => [], 'complete' => true];
+if ($seesLog) {
+    try {
+        $undelivered = (new InboundLog($db))->undelivered($userId, $seesUnattributed, $limit, time());
+    } catch (\Throwable $e) {
+        error_log(p202UncaughtLogLine('Setup › Inbound Log: the conversions the edge accepted could not be read', $e));
+        $errors['undelivered'] = 'The conversions your edge accepted and this install did not record could not be read just'
+            . ' now. If it keeps failing, the server\'s error log says why (an upgrade may be pending).';
+    }
+}
 $older = count($rows) === $limit ? (int) $rows[$limit - 1]['inbound_id'] : null;
 
 $endpointLabels = [
@@ -341,6 +352,37 @@ if ($seesUnattributed) {
 </div>
 <?php } ?>
 
+<?php if ($undelivered['rows'] !== []) { ?>
+<section class="p202-panel mb-4" id="undelivered">
+    <div class="p202-panel__head">
+        <h2 class="p202-panel__title">Accepted by your edge, not recorded here</h2>
+        <span class="p202-pill p202-pill--warn"><?php echo count($undelivered['rows']) . (count($undelivered['rows']) === $limit ? '+' : ''); ?></span>
+    </div>
+    <div class="p202-panel__body">
+        <p class="text-body-secondary">Your edge told the network it accepted each of these, so the network’s own log shows no error. This install then recorded nothing for it.<?php echo $undelivered['complete'] ? '' : ' More came this week than the log keeps, so some may be missing.'; ?></p>
+        <div class="p202-table-wrap">
+            <table class="table p202-table" id="undelivered-table">
+                <thead>
+                    <tr><th>Accepted</th><th>Endpoint</th><th>Why it is not recorded</th><th class="num">Click</th><th>Transaction</th><th>Request</th></tr>
+                </thead>
+                <tbody>
+                <?php foreach ($undelivered['rows'] as $row) { ?>
+                    <tr>
+                        <td><?php echo p202_setup_e($when((int) $row['edge']['accepted_at'])); ?></td>
+                        <td><?php echo p202_setup_e($endpointLabels[$row['endpoint']] ?? $row['endpoint']); ?><?php echo $row['user_id'] === null ? ' <span class="text-body-secondary">(account —)</span>' : ''; ?></td>
+                        <td><?php echo p202_setup_e((string) $row['reason']); ?></td>
+                        <td class="num"><?php echo p202_setup_e((string) $row['click_id']); ?></td>
+                        <td><?php echo p202_setup_e((string) $row['transaction_id']); ?></td>
+                        <td><a href="<?php echo p202_setup_e($base . InboundLogController::logPage((int) $row['inbound_id'])); ?>">See the request</a></td>
+                    </tr>
+                <?php } ?>
+                </tbody>
+            </table>
+        </div>
+    </div>
+</section>
+<?php } ?>
+
 <?php if ($seesLog) { ?>
 <section class="p202-panel">
     <div class="p202-panel__body">
@@ -387,7 +429,7 @@ if ($seesUnattributed) {
                     $fix = $row['fix'];
                     ?>
                     <tr class="<?php echo $row['accepted'] ? '' : 'table-warning'; ?>">
-                        <td><?php echo p202_setup_e($when((int) $row['received_at'])); ?></td>
+                        <td id="request-<?php echo (int) $row['inbound_id']; ?>"><?php echo p202_setup_e($when((int) $row['received_at'])); ?></td>
                         <td><?php echo p202_setup_e($endpointLabels[$row['endpoint']] ?? $row['endpoint']); ?><?php echo $row['user_id'] === null ? ' <span class="text-body-secondary">(account —)</span>' : ''; ?></td>
                         <td class="num"><?php echo (int) $row['http_status']; ?></td>
                         <td><?php echo p202_setup_e(str_replace('_', ' ', (string) $row['outcome'])); ?>

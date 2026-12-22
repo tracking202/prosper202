@@ -197,6 +197,12 @@ final class AccountScopedJoinTest extends TestCase
             'subquery table built at runtime | $from | AS income_currency FROM {$from} WHERE {implode(\' AND \', $where)} ) click_figures GROUP BY version_key' =>
                 'versionRows() receives only the click rollup on its own or with the shared C4 names, and both callers bind the click owner through SplitTestVersions::clicks()',
         ],
+        '202-config/Edge/EdgeDelivery.php' => [
+            'no user_id tie | 202_inbound_log | l.inbound_id = 202_edge_deliveries.inbound_id AND l.replay_done = 1' =>
+                'the row the note was written for, by this install: whether it was recorded since, whoever\'s it is',
+            'subquery without a WHERE | 202_inbound_log | 202_inbound_log' =>
+                'the hourly prune: every note whose row is gone, over every account; it reads no column but the id',
+        ],
         '202-config/Click/AdClickIdIndex.php' => [
             'no user_id tie | 202_clicks | v.click_id = x.click_id AND v.click_time >= ?' =>
                 'clicksWith(): asks only whether the click an index row names was visited in the window, before'

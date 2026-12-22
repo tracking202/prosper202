@@ -24,7 +24,8 @@ var conversionInboundLogCmd = &cobra.Command{
 		"requests no account could be found for. The newest 5,000 per account are kept (Setup › Inbound Log).\n" +
 		"--search finds the requests for one subid (click id), conversion id or transaction id, given\n" +
 		"whole. Each refused row says what to do about it (what_to_do), and can_record says whether\n" +
-		"`p202 conversion inbound-log record <inbound_id>` can record its conversion now.\n\n" +
+		"`p202 conversion inbound-log record <inbound_id>` can record its conversion now.\n" +
+		"--undelivered shows the ones an edge had accepted and nothing was recorded for.\n\n" +
 		"  p202 conversion inbound-log --outcome refused\n" +
 		"  p202 conversion inbound-log --search ORD-20391\n" +
 		"  p202 conversion inbound-log --endpoint jvzoo --limit 20",
@@ -60,15 +61,25 @@ var conversionInboundLogCmd = &cobra.Command{
 			}
 			params["before"] = v
 		}
+		path, command := "conversions/inbound-log", "p202 conversion inbound-log"
+		if undelivered, _ := cmd.Flags().GetBool("undelivered"); undelivered {
+			for _, name := range []string{"outcome", "endpoint", "search", "click-id"} {
+				if cmd.Flags().Changed(name) {
+					return validationError("--undelivered cannot be combined with --%s", name).
+						WithHint("Pass --undelivered alone, or with --limit and --before.")
+				}
+			}
+			path, command = "conversions/undelivered", command+" --undelivered"
+		}
 		c, err := api.NewFromConfig()
 		if err != nil {
 			return err
 		}
-		data, err := c.Get("conversions/inbound-log", params)
+		data, err := c.Get(path, params)
 		if err != nil {
 			return inboundLogError(err)
 		}
-		return renderInboundLog(data)
+		return renderInboundLog(data, command)
 	},
 }
 
@@ -80,8 +91,9 @@ func inboundLogError(err error) error {
 	return err
 }
 
-// renderInboundLog draws one line per request. JSON and NDJSON pass the answer through.
-func renderInboundLog(data []byte) error {
+// renderInboundLog draws one line per request; command is the one that lists
+// more. JSON and NDJSON pass the answer through.
+func renderInboundLog(data []byte, command string) error {
 	if jsonOutput || ndjsonOutput || quietOutput {
 		return render(data)
 	}
@@ -119,7 +131,7 @@ func renderInboundLog(data []byte) error {
 		return err
 	}
 	if resp.NextBefore != nil && !csvOutput {
-		fmt.Printf("Older requests: p202 conversion inbound-log --before %d\n", *resp.NextBefore)
+		fmt.Printf("Older requests: %s --before %d\n", command, *resp.NextBefore)
 	}
 	return nil
 }
@@ -176,6 +188,7 @@ func init() {
 	conversionInboundLogCmd.Flags().String("outcome", "", "refused (recorded nothing), accepted, or one outcome name such as unknown_click")
 	conversionInboundLogCmd.Flags().String("endpoint", "", "Only this endpoint's requests: {values}")
 	enumFlag(conversionInboundLogCmd, "endpoint", newEnum(inboundLogEndpoints))
+	conversionInboundLogCmd.Flags().Bool("undelivered", false, "Only what an edge accepted and nothing was recorded for")
 	conversionInboundLogCmd.Flags().String("limit", "", "How many to list, 1 to 500 (default 50)")
 	conversionInboundLogCmd.Flags().String("before", "", "Only requests older than this inbound_id (the previous page's next_before)")
 	emptyHint(conversionInboundLogCmd, "outcome", "Omit --outcome for every request, or pass refused to see what recorded nothing.")

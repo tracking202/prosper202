@@ -177,6 +177,35 @@ install answered before. The edge then sends every batch it sent since
 in time order, so do not send by id. An edge key made after the backup was
 taken is not in it: the edge gets a 401, and needs a new key.
 
+## Postbacks
+
+An edge that answers a network's postback itself (202) passes the request on
+to the same path here (`/tracking202/static/gpb.php?...`), with its method,
+query and body as they came: the install checks the network's token or
+signature as it always does, and the edge's key does not stand in for it.
+Three headers say it was accepted already:
+
+| Header | Value |
+| ------ | ----- |
+| `X-P202-Edge-Key` | The edge's key |
+| `X-P202-Edge-Delivery` | The edge's own id for the request, 1 to 64 of `A-Z a-z 0-9 _ -`, the same each time it is sent |
+| `X-P202-Edge-Accepted-At` | When the edge accepted it, in Unix seconds |
+
+Without a key that works, or without a delivery id, the request is answered
+and logged as any other. Never pass on these headers from a visitor or a
+network. Send the click before its postback, and send the postback again,
+under the same delivery id, after a 5xx or no answer.
+
+The network cannot see what the install answers, so a request it recorded
+nothing for is listed on Setup › Inbound Log under **Accepted by your edge,
+not recorded here**, in `GET /conversions/undelivered` and by `p202
+conversion inbound-log --undelivered`, with the reason and a link to its row of the log.
+That covers a refusal, an error, and a sale or a reversal already on file
+that the network sent a second time. A delivery sent again is listed by its
+latest answer; one that was recorded, or is recorded with **Record it now**,
+is not listed. The list holds what the [inbound log](10-conversions.md#inbound-log)
+holds, and says so when that dropped some.
+
 ## App installs
 
 A Google Play link carries `referrer=p202%3D[[p202_install_token]]`, which

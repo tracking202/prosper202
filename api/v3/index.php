@@ -746,6 +746,12 @@ try {
                     $actorUserId
                 )
             ))->list($queryParams));
+            // Of those, what an edge accepted from the network and nothing recorded.
+            $r->get('/undelivered', fn() => (new \Api\V3\Controllers\InboundLogController(
+                $db,
+                $actorUserId,
+                $auth->hasPermission($db, 'add_users')
+            ))->undelivered($queryParams));
         }, [static function () use ($auth, $db): void { $auth->requirePermission($db, 'access_to_setup_section'); }]);
         // "Record it now": a refused postback's conversion, recorded from the log. It writes a
         // conversion, so it asks what POST /conversions asks beside the log's own permission.
