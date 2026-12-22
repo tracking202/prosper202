@@ -66,7 +66,12 @@ final class FakeS3
     private function call(string $method, string $path, string $body = ''): string
     {
         $answer = file_get_contents($this->endpoint . $path, false, stream_context_create([
-            'http' => ['method' => $method, 'content' => $body, 'timeout' => 10],
+            'http' => [
+                'method' => $method,
+                'header' => 'Content-Type: application/json',
+                'content' => $body,
+                'timeout' => 10,
+            ],
             'ssl' => ['cafile' => $this->caFile],
         ]));
         if ($answer === false) {
