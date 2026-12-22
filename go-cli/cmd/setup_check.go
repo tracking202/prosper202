@@ -41,6 +41,8 @@ func hintTrackingCheckError(c *api.Client, err error) error {
 			return withHint(err, "This server has no tracking check (capabilities features.tracking_check): upgrade Prosper202, or follow one tracker's link with `p202 conversion simulate`.")
 		case apiErr.Status == 422 && apiErr.FieldErrors["url"] != "":
 			return withHint(err, "Pass a postback or pixel URL of this install, as `p202 conversion postback-url` or `p202 conversion pixel` prints it, with your network's macros in it and in single quotes.")
+		case apiErr.Status == 409 && strings.Contains(apiErr.Message, "one at a time"):
+			return withHint(err, "Nothing was recorded. Wait a minute, then run `p202 setup check` again; `p202 setup health` shows the last check now.")
 		case apiErr.Status == 429 && apiErr.RetryAfter > 0:
 			return withHint(err, "Nothing was recorded. Wait %d seconds, then run `p202 setup check` again; `p202 setup health` shows the last check now.", apiErr.RetryAfter)
 		case apiErr.Status == 403 && strings.Contains(apiErr.Message, "scope"):
@@ -111,8 +113,9 @@ var setupTrackingCheckCmd = &cobra.Command{
 		"With --url the conversion is reported through the postback or pixel URL you gave a network,\n" +
 		"filled in as the network would (its macros replaced, its token as pasted). The URL's own\n" +
 		"host is not opened: the request goes to this install, and `url.notes` says when they differ.\n\n" +
-		"An account may run 6 checks a minute. To follow one of your own trackers instead, with a\n" +
-		"conversion your reports do count, use `p202 conversion simulate`.",
+		"An account may run 6 checks a minute, and an install runs one at a time. To follow one of\n" +
+		"your own trackers instead, with a conversion your reports do count, use\n" +
+		"`p202 conversion simulate`.",
 	Example: "  p202 setup check\n" +
 		"  p202 setup check --url 'https://track.example.com/tracking202/static/gpb.php?amount={payout}&subid={aff_sub}'\n" +
 		"  p202 setup check --json",

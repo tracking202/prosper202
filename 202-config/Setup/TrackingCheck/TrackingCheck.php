@@ -8,7 +8,9 @@ use Prosper202\Click\LatestVisit;
 use Prosper202\Conversion\PostbackAuth\PostbackAuthMode;
 use Prosper202\Conversion\PostbackAuth\PostbackAuthSettings;
 use Prosper202\Conversion\PostbackAuth\PostbackAuthStore;
+use Prosper202\Conversion\PostbackAuth\PostbackCredential;
 use Prosper202\Conversion\PostbackAuth\PostbackSignature;
+use Prosper202\Conversion\PostbackAuth\UnreadableCredential;
 use Prosper202\Database\Connection;
 use Prosper202\Database\InstallId;
 use Prosper202\Setup\TestAccount;
@@ -101,7 +103,16 @@ final class TrackingCheck
             $failed = $click === null ? 'click_recorded' : null;
         }
         if ($failed === null) {
-            $settings = (new PostbackAuthStore($this->conn))->ensureCredentials($userId, time());
+            $store = new PostbackAuthStore($this->conn);
+            try {
+                // A pasted URL presents what it carries: only the mode is read for it.
+                $settings = $url === null ? $store->presentable($userId, time()) : $store->requirement($userId, time());
+            } catch (UnreadableCredential $unreadable) {
+                $steps['postback'] = self::unreadable($unreadable->credential);
+                $failed = 'postback';
+            }
+        }
+        if ($failed === null && $settings !== null) {
             $cookie = null;
             $endpoint = TestUrl::POSTBACK;
             $called = 'The ' . ($url === null || $url->endpoint === TestUrl::POSTBACK ? 'postback URL' : 'pixel');
@@ -264,7 +275,8 @@ final class TrackingCheck
         if (!str_starts_with($answer->location, TestFixtures::OFFER)) {
             $host = parse_url($answer->location, PHP_URL_HOST);
 
-            return [null, 'The tracking link redirected to ' . (is_string($host) ? $host : 'another address')
+            return [null, 'The tracking link redirected to '
+                . (is_string($host) && preg_match('/\A[\x21-\x7e]+\z/', $host) === 1 ? $host : 'another address')
                 . ' instead of the test offer. Check that the tracking domain points straight to this install.'];
         }
         $subid = substr($answer->location, strlen(TestFixtures::OFFER));
@@ -273,6 +285,15 @@ final class TrackingCheck
         }
 
         return [(int) $subid, null];
+    }
+
+    /** Networks are refused with it too, so this is a failed check and not a new credential. */
+    private static function unreadable(PostbackCredential $credential): string
+    {
+        return 'Your ' . ($credential === PostbackCredential::TOKEN ? 'postback token' : 'postback signing secret')
+            . ' is saved but cannot be read, so your networks\' postbacks are refused. If this install was moved or restored,'
+            . ' restore the 202_deployment_secrets table with it. Otherwise make new credentials under'
+            . ' Account › API Integrations › Postback authentication, and give your networks the new URLs.';
     }
 
     /** @param array<string, mixed>|null $received the request's row in the inbound log */
