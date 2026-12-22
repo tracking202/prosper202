@@ -303,6 +303,21 @@ final class TrackingCheckServedIntegrationTest extends TestCase
         self::assertSame($before, self::rowsIn('202_clicks', 'user_id = ' . self::TEST_ACCOUNT));
     }
 
+    public function testACheckWhileAnotherRunsIsRefusedAndNotStored(): void
+    {
+        self::requireScratch();
+        $stored = self::rowsIn('202_setup_checks');
+        $before = self::rowsIn('202_clicks', 'user_id = ' . self::TEST_ACCOUNT);
+        $held = \Prosper202\Setup\TrackingCheck\CheckTurn::take(new \Prosper202\Database\Connection(self::$db), static function (): array {
+            return self::request('POST', '/setup/tracking-check', self::$keys['plain'], []);
+        });
+        self::assertSame(409, $held[0], $held[2] . $this->serverLog());
+        self::assertStringContainsString('one at a time', $held[2]);
+        self::assertSame([$stored, $before], [self::rowsIn('202_setup_checks'), self::rowsIn('202_clicks', 'user_id = ' . self::TEST_ACCOUNT)]);
+        [$status, , $raw] = self::request('POST', '/setup/tracking-check', self::$keys['plain'], []);
+        self::assertSame(200, $status, $raw . $this->serverLog());
+    }
+
     /** The networks hold the token: a check that made another would cut them all off. */
     public function testATokenThatCannotBeReadIsNotReplaced(): void
     {

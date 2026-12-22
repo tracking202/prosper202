@@ -38,6 +38,8 @@ func hintTrackingCheckError(c *api.Client, err error) error {
 		switch {
 		case apiErr.Status == 404 && !c.SupportsCapability("features", "tracking_check") && c.CapabilitiesError() == nil:
 			return withHint(err, "This server has no tracking check (capabilities features.tracking_check): upgrade Prosper202, or follow one tracker's link with `p202 conversion simulate`.")
+		case apiErr.Status == 409 && strings.Contains(apiErr.Message, "one at a time"):
+			return withHint(err, "Nothing was recorded. Wait a minute, then run `p202 setup check` again; `p202 setup health` shows the last check now.")
 		case apiErr.Status == 429 && apiErr.RetryAfter > 0:
 			return withHint(err, "Nothing was recorded. Wait %d seconds, then run `p202 setup check` again; `p202 setup health` shows the last check now.", apiErr.RetryAfter)
 		case apiErr.Status == 403 && strings.Contains(apiErr.Message, "scope"):
@@ -105,8 +107,9 @@ var setupTrackingCheckCmd = &cobra.Command{
 		"The records belong to a test account that no report, export or destination reads. Nothing is\n" +
 		"sent to an ad platform, a webhook or a network, and the test offer is never opened.\n" +
 		"The command exits 0 whatever was found: read `status` and `failed_step` under --json.\n" +
-		"An account may run 6 checks a minute. To follow one of your own trackers instead, with a\n" +
-		"conversion your reports do count, use `p202 conversion simulate`.",
+		"An account may run 6 checks a minute, and an install runs one at a time. To follow one of\n" +
+		"your own trackers instead, with a conversion your reports do count, use\n" +
+		"`p202 conversion simulate`.",
 	Example: "  p202 setup check\n" +
 		"  p202 setup check --json",
 	Args: cobra.NoArgs,

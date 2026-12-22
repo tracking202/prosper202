@@ -10,6 +10,7 @@ use Prosper202\Conversion\PostbackAuth\PostbackAuthMode;
 use Prosper202\Conversion\PostbackAuth\PostbackAuthStore;
 use Prosper202\Database\Connection;
 use Prosper202\Setup\TestAccount;
+use Prosper202\Setup\TrackingCheck\CheckTurn;
 use Prosper202\Setup\TrackingCheck\InstallRequests;
 use Prosper202\Setup\TrackingCheck\TestFixtures;
 use Prosper202\Setup\TrackingCheck\TrackingCheck;
@@ -220,6 +221,40 @@ final class TrackingCheckStepsIntegrationTest extends TestCase
     private static function storedCredentials(): array
     {
         return (array) self::$db->query('SELECT auth_mode, token_sealed, previous_token_sealed, secret_sealed, previous_secret_sealed FROM 202_postback_auth WHERE user_id = ' . self::USER)->fetch_assoc();
+    }
+
+    public function testOneCheckRunsAtATimeOnAnInstall(): void
+    {
+        $other = self::secondConnection();
+        try {
+            $conn = new Connection(self::$db);
+            $second = 'not asked';
+            $first = CheckTurn::take($conn, static function () use ($other, &$second): array {
+                $second = CheckTurn::take(new Connection($other), static fn (): array => self::fail('two checks ran at once'));
+
+                return ['first' => true];
+            });
+            self::assertSame([['first' => true], null], [$first, $second]);
+            try {
+                CheckTurn::take($conn, static fn (): array => throw new \DomainException('stopped half way'));
+                self::fail('what stopped the check was lost');
+            } catch (\DomainException) {
+                self::assertSame(['next' => true], CheckTurn::take(new Connection($other), static fn (): array => ['next' => true]), 'a check that stops frees the turn');
+            }
+        } finally {
+            $other->close();
+        }
+    }
+
+    private static function secondConnection(): \mysqli
+    {
+        return new \mysqli(
+            (string) getenv('P202_TEST_DB_HOST'),
+            (string) (getenv('P202_TEST_DB_USER') ?: 'root'),
+            (string) (getenv('P202_TEST_DB_PASS') ?: ''),
+            (string) self::$db->query('SELECT DATABASE()')->fetch_row()[0],
+            (int) (getenv('P202_TEST_DB_PORT') ?: 3306)
+        );
     }
 
     public function testA200WithNoConversionBehindItFails(): void

@@ -11,6 +11,7 @@ use Api\V3\Support\StatementHelpers;
 use Api\V3\Support\TrackingBaseLookup;
 use Api\V3\Support\TrackingCheckLimit;
 use Prosper202\Database\Connection;
+use Prosper202\Setup\TrackingCheck\CheckTurn;
 use Prosper202\Setup\TrackingCheck\InstallRequests;
 use Prosper202\Setup\TrackingCheck\TrackingCheck;
 use Prosper202\Setup\TrackingCheck\TrackingHealth;
@@ -63,13 +64,22 @@ final class TrackingCheckController
         self::refuseQuery($params);
         PayloadKeys::refuseUnknown($payload, [], 'a tracking check');
         require_once dirname(__DIR__, 3) . '/202-config/version.php';
-        $limit->take();
         $requests = $this->requests ?? new InstallRequests($this->trackingDomain(), $_SERVER, dirname(__DIR__, 3));
         try {
-            return ['data' => (new TrackingCheck($this->db, $requests, PROSPER202_VERSION))->run($this->userId)];
+            $check = CheckTurn::take(new Connection($this->db), function () use ($limit, $requests): array {
+                $limit->take();
+
+                return (new TrackingCheck($this->db, $requests, PROSPER202_VERSION))->run($this->userId);
+            });
         } catch (\RangeException $e) {
             throw new ConflictException($e->getMessage());
         }
+        if ($check === null) {
+            throw new ConflictException('Another tracking check is running on this install, and they run one at a time.'
+                . ' Nothing was recorded. Try again in a minute.');
+        }
+
+        return ['data' => $check];
     }
 
     /** @param array<string, mixed> $params */
