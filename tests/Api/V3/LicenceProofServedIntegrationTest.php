@@ -13,8 +13,8 @@ use Prosper202\User\ApiKeyStore;
 /**
  * POST /connect/licence-proof through api/v3/index.php, served by `php -S`
  * over the scratch database: the proof is for the key that asks, its own
- * user and access, and this install's own address, and everything else is
- * refused without one.
+ * user and access, and the address it was approved at, and everything else
+ * is refused without one.
  *
  * @group integration
  */
@@ -35,6 +35,7 @@ final class LicenceProofServedIntegrationTest extends TestCase
     private static string $state = '';
     /** @var array<string, string> */
     private static array $keys = [];
+    private static bool $ownerPrefMade = false;
 
     public static function setUpBeforeClass(): void
     {
@@ -47,8 +48,6 @@ final class LicenceProofServedIntegrationTest extends TestCase
 
             return;
         }
-        self::seed();
-
         self::$state = sys_get_temp_dir() . '/p202-served-state-' . bin2hex(random_bytes(6));
         mkdir(self::$state, 0700);
         $probe = stream_socket_server('tcp://127.0.0.1:0');
@@ -67,6 +66,7 @@ final class LicenceProofServedIntegrationTest extends TestCase
             $env
         );
         self::$base = "http://127.0.0.1:$port";
+        self::seed();
         for ($i = 0; $i < 50; $i++) {
             $socket = @fsockopen('127.0.0.1', $port);
             if ($socket !== false) {
@@ -101,6 +101,10 @@ final class LicenceProofServedIntegrationTest extends TestCase
         foreach (['202_api_keys', '202_user_role', '202_users_pref', '202_users'] as $table) {
             self::q("DELETE FROM $table WHERE user_id IN (" . self::SETUP_USER . ', ' . self::VIEWER . ')');
         }
+        if (self::$ownerPrefMade) {
+            self::q('DELETE FROM 202_users_pref WHERE user_id = 1');
+            self::$ownerPrefMade = false;
+        }
     }
 
     private static function seed(): void
@@ -118,6 +122,12 @@ final class LicenceProofServedIntegrationTest extends TestCase
             self::q('UPDATE 202_users SET p202_customer_api_key = ' . self::str(self::LICENCE_KEY)
                 . ", install_hash = 'licence-proof-served' WHERE user_id = $user");
         }
+        $owner = self::requireScratch()->query('SELECT user_id FROM 202_users_pref WHERE user_id = 1');
+        self::assertInstanceOf(\mysqli_result::class, $owner);
+        if ($owner->num_rows === 0) {
+            self::q('INSERT INTO 202_users_pref SET user_id = 1');
+            self::$ownerPrefMade = true;
+        }
         $label = AiConnect::label('Claude');
         foreach ([
             'write' => [self::SETUP_USER, AiConnect::scopeFor('write'), $label],
@@ -129,7 +139,8 @@ final class LicenceProofServedIntegrationTest extends TestCase
             'full' => [self::SETUP_USER, '*', null],
         ] as $name => [$user, $scope, $keyLabel]) {
             self::$keys[$name] = bin2hex(random_bytes(32));
-            ApiKeyStore::insert(self::requireScratch(), $user, self::$keys[$name], $scope, $keyLabel, time());
+            ApiKeyStore::insert(self::requireScratch(), $user, self::$keys[$name], $scope, $keyLabel, time(),
+                $name === 'old' ? null : self::$base . '/');
         }
     }
 
@@ -174,7 +185,7 @@ final class LicenceProofServedIntegrationTest extends TestCase
     public function testAConnectionGetsTheProofForItsOwnUserAndAccess(): void
     {
         self::requireScratch();
-        foreach (['write' => 'write', 'propose' => 'propose', 'read' => 'read', 'old' => 'write'] as $key => $access) {
+        foreach (['write' => 'write', 'propose' => 'propose', 'read' => 'read'] as $key => $access) {
             $f = self::fields($access);
             [$status, $body] = self::ask($key, $f);
             self::assertSame(200, $status, $key . ': ' . json_encode($body) . (string) @file_get_contents(self::$log));
@@ -188,15 +199,72 @@ final class LicenceProofServedIntegrationTest extends TestCase
         }
     }
 
-    public function testOnlyThisInstallsOwnAddressIsSigned(): void
+    public function testOnlyTheAddressTheConnectionWasApprovedAtIsSigned(): void
     {
         self::requireScratch();
         foreach (['https://other.example.com/', self::$base . '/sub/', str_replace('127.0.0.1', '127.0.0.2', self::$base) . '/'] as $install) {
             self::assertRefused(403, 'other_install', self::ask('write', ['install' => $install] + self::fields()), $install);
         }
-        // A forwarded host is not this install's address.
-        $forwarded = self::ask('write', ['install' => 'https://other.example.com/'] + self::fields(), ['X-Forwarded-Host: other.example.com']);
-        self::assertRefused(403, 'other_install', $forwarded, 'X-Forwarded-Host');
+        // The asker writes these headers, so neither is this install's address.
+        foreach (['Host', 'X-Forwarded-Host'] as $header) {
+            $claimed = self::ask('write', ['install' => 'https://other.example.com/'] + self::fields(), ["$header: other.example.com"]);
+            self::assertRefused(403, 'other_install', $claimed, $header);
+        }
+        // Nor does another Host stop the proof for the address it was approved at.
+        self::assertSame(200, self::ask('write', self::fields(), ['Host: other.example.com'])[0]);
+    }
+
+    public function testAConnectionApprovedBeforeTheAddressWasKeptAnswersForTheOwnersTrackingDomain(): void
+    {
+        self::requireScratch();
+        $track = ['install' => 'https://track.example.com/'];
+        $host = ['Host: track.example.com'];
+        $prefs = self::requireScratch()->query('SELECT user_tracking_domain FROM 202_users_pref WHERE user_id = 1');
+        self::assertInstanceOf(\mysqli_result::class, $prefs);
+        $before = (string) $prefs->fetch_row()[0];
+        try {
+            // No domain stored: nothing but the request says where this is.
+            self::q("UPDATE 202_users_pref SET user_tracking_domain = '' WHERE user_id = 1");
+            self::assertRefused(403, 'no_address', self::ask('old', $track + self::fields(), $host), 'no domain');
+
+            // The key's own user cannot name the address either.
+            self::q("UPDATE 202_users_pref SET user_tracking_domain = 'track.example.com' WHERE user_id = " . self::SETUP_USER);
+            self::assertRefused(403, 'no_address', self::ask('old', $track + self::fields(), $host), 'the user\'s own domain');
+
+            self::q("UPDATE 202_users_pref SET user_tracking_domain = 'track.example.com' WHERE user_id = 1");
+            $f = $track + self::fields();
+            [$status, $body] = self::ask('old', $f);
+            self::assertSame(200, $status, json_encode($body) . (string) @file_get_contents(self::$log));
+            self::assertSame(
+                LicenceProof::sign(self::LICENCE_KEY, $f['challenge'], $f['install'], self::SETUP_USER, 'write', $f['connection'], $f['expires_at']),
+                $body['data']['proof']
+            );
+            $other = self::ask('old', ['install' => 'https://other.example.com/'] + self::fields(), ['Host: other.example.com']);
+            self::assertRefused(403, 'no_address', $other, 'Host');
+            // A connection that kept its address is held to it.
+            self::assertRefused(403, 'other_install', self::ask('write', $f), 'the tracking domain');
+        } finally {
+            self::q('UPDATE 202_users_pref SET user_tracking_domain = ' . self::str($before) . ' WHERE user_id = 1');
+            self::q("UPDATE 202_users_pref SET user_tracking_domain = '' WHERE user_id = " . self::SETUP_USER);
+        }
+    }
+
+    public function testAnApprovalsAddressIsKeptWithItsKey(): void
+    {
+        $db = self::requireScratch();
+        $dir = self::$state . '/exchange';
+        $verifier = str_repeat('v', 50);
+        $challenge = rtrim(strtr(base64_encode(hash('sha256', $verifier, true)), '+/', '-_'), '=');
+        \Prosper202\License\ShellAccessCache::write(self::LICENCE_KEY, true);
+        $store = new \Api\V3\Support\ServerStateStore($dir);
+        $code = AiConnect::approve($store, self::SETUP_USER, (string) AiConnect::scopeFor('write'), $challenge, 'Claude', 'https://Track.example.com/p202/');
+        [$status, $body] = AiConnect::exchange($db, $store, ['code' => $code, 'code_verifier' => $verifier]);
+        self::assertSame(200, $status, (string) json_encode($body));
+
+        self::$keys['approved'] = $body['data']['api_key'];
+        $install = ['install' => 'https://track.example.com/p202/'];
+        self::assertSame(200, self::ask('approved', $install + self::fields())[0]);
+        self::assertRefused(403, 'other_install', self::ask('approved', self::fields()), 'the address it is asked at');
     }
 
     public function testAnAccessTheKeyWasNotApprovedWithIsRefused(): void

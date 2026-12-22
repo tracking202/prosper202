@@ -386,7 +386,7 @@ try {
         [$connectStatus, $connectBody] = (new \Api\V3\Controllers\ConnectController($db, ServerStateStore::forInstall($db)))->licenceProof(
             $auth,
             Auth::bearerKey($headers),
-            \Prosper202\Click\TrackingBaseUrl::forRequest($_SERVER),
+            $_SERVER,
             $payload
         );
         Bootstrap::jsonResponse($connectBody, $connectStatus);

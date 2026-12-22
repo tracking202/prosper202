@@ -7,6 +7,8 @@ namespace Api\V3\Support;
 use Api\V3\Auth;
 use Api\V3\Controllers\CapabilitiesController;
 use Api\V3\Exception\UpstreamUnavailableException;
+use Prosper202\Click\TrackingBaseUrl;
+use Prosper202\Click\TrackingDomain;
 use Prosper202\Database\Connection;
 use Prosper202\User\ApiKeyStore;
 
@@ -14,17 +16,19 @@ use Prosper202\User\ApiKeyStore;
  * POST /connect/licence-proof: this install confirming, for one of its AI
  * connections, that it holds its ClickServer API key. The key never leaves
  * the install: the answer is an HMAC-SHA256 under it of one challenge from
- * Tracking202, together with this install's own address, the connection's
+ * Tracking202, together with this install's address, the connection's
  * user and access, and the connection's id. my.tracking202.com builds the
  * same string and compares.
+ *
+ * The address is one the asker cannot choose (CLAUDE.md #16): where the
+ * connection was approved, kept with its key, or for a connection approved
+ * before 1.9.81 the owner's tracking domain. The request's Host decides
+ * nothing.
  */
 final class LicenceProof
 {
     /** First in every signed string, so no other HMAC under the key can stand in for this one. */
     public const PURPOSE = 'p202-maxx-licence-proof-v1';
-
-    /** The longest install address the MCP server accepts. */
-    private const INSTALL_MAX = 255;
 
     private const HEX64 = '/^[0-9a-f]{64}$/D';
 
@@ -53,14 +57,15 @@ final class LicenceProof
     }
 
     /**
-     * Returns [status, body]. $self is this install as the request reached
-     * it. The caller has authenticated $bearer as $auth, a key and not a
+     * Returns [status, body]. $server gives the install's path (its Host is
+     * not read). The caller has authenticated $bearer as $auth, a key and not a
      * session, and refused unknown fields.
      *
+     * @param array<string, mixed> $server normally $_SERVER
      * @param array<string, mixed> $payload
      * @return array{0: int, 1: array<string, mixed>}
      */
-    public static function answer(\mysqli $db, Auth $auth, string $bearer, string $self, array $payload): array
+    public static function answer(\mysqli $db, Auth $auth, string $bearer, array $server, array $payload): array
     {
         $refuse = static fn (int $status, string $code, string $reason, string $message): array
             => [$status, ['error' => true, 'code' => $code, 'message' => $message, 'details' => ['reason' => $reason]]];
@@ -73,7 +78,7 @@ final class LicenceProof
         }
         $install = $payload['install'] ?? null;
         if (
-            !is_string($install) || strlen($install) > self::INSTALL_MAX
+            !is_string($install) || strlen($install) > AiConnect::INSTALL_MAX
             || preg_match('#^https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?/([A-Za-z0-9._~-]+/)*$#D', $install) !== 1
         ) {
             return $refuse(400, 'invalid_request', 'install', 'install must be this install\'s address, ending in /.');
@@ -87,7 +92,8 @@ final class LicenceProof
             return $refuse(400, 'invalid_request', 'expires_at', 'expires_at must be a Unix time in whole seconds.');
         }
 
-        if (!self::isConnection($db, $bearer)) {
+        $key = self::keyRow($db, $bearer);
+        if (!AiConnect::isConnectionLabel($key['label'])) {
             return $refuse(403, 'forbidden', 'not_a_connection', 'Only an AI app\'s connection asks for this, with its own key.');
         }
         // Maxx is Setup's, as on /maxx.
@@ -97,8 +103,21 @@ final class LicenceProof
         if (self::accessOf($auth) !== $access) {
             return $refuse(403, 'forbidden', 'other_access', 'This connection was not approved with that access.');
         }
-        if (!AiConnect::sameInstall($install, $self)) {
-            return $refuse(403, 'forbidden', 'other_install', 'That is not the address of this install.');
+        if ($key['connect_install'] !== null) {
+            if (!AiConnect::sameInstall($install, $key['connect_install'])) {
+                return $refuse(403, 'forbidden', 'other_install', 'This connection was approved at another address. '
+                    . 'If this install is now at the address asked about, connect the AI app again there.');
+            }
+        } else {
+            $domain = self::ownerTrackingDomain($db);
+            if (
+                TrackingDomain::normalize($domain) === ''
+                || !AiConnect::sameInstall($install, TrackingBaseUrl::build($domain, $server, dirname(__DIR__, 3)))
+            ) {
+                return $refuse(403, 'forbidden', 'no_address', 'This connection was approved before the install kept '
+                    . 'the address it was approved at, and the address asked about is not the install\'s tracking domain. '
+                    . 'Connect the AI app again.');
+            }
         }
 
         $licenceKey = CapabilitiesController::licenceKeyFor($db, $auth->userId());
@@ -147,17 +166,33 @@ final class LicenceProof
         return null;
     }
 
-    private static function isConnection(\mysqli $db, string $bearer): bool
+    /**
+     * What the asking key was stored with: null where it has none, or where
+     * the upgrade has yet to add the column.
+     *
+     * @return array{label: ?string, connect_install: ?string}
+     */
+    private static function keyRow(\mysqli $db, string $bearer): array
     {
         if (!Auth::apiKeyLabelColumnExists($db)) {
-            return false;
+            return ['label' => null, 'connect_install' => null];
         }
+        $install = Auth::apiKeyConnectInstallColumnExists($db) ? ', connect_install' : '';
         [$match, $types, $values] = ApiKeyStore::matchKey($db, $bearer);
         $conn = new Connection($db);
-        $stmt = $conn->prepareRead('SELECT label FROM 202_api_keys WHERE ' . $match . ' LIMIT 1');
+        $stmt = $conn->prepareRead('SELECT label' . $install . ' FROM 202_api_keys WHERE ' . $match . ' LIMIT 1');
         $conn->bind($stmt, $types, $values);
         $row = $conn->fetchOne($stmt);
 
-        return AiConnect::isConnectionLabel($row === null ? null : $row['label']);
+        return ['label' => $row['label'] ?? null, 'connect_install' => $row['connect_install'] ?? null];
+    }
+
+    /** User 1's, as p202TrackingBaseUrl() reads it: any other user sets their own. */
+    private static function ownerTrackingDomain(\mysqli $db): string
+    {
+        $conn = new Connection($db);
+        $row = $conn->fetchOne($conn->prepareRead('SELECT user_tracking_domain FROM 202_users_pref WHERE user_id = 1 LIMIT 1'));
+
+        return (string) ($row['user_tracking_domain'] ?? '');
     }
 }

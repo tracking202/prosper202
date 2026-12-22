@@ -38,13 +38,13 @@ final class ConnectController
     /**
      * POST /connect/licence-proof, for the connection $bearer is the key of.
      *
+     * @param array<string, mixed> $server normally $_SERVER
      * @param array<string, mixed> $payload
-     * @param string $self this install as the request reached it
      * @return array{0: int, 1: array<string, mixed>} status and body
      */
-    public function licenceProof(Auth $auth, string $bearer, string $self, array $payload): array
+    public function licenceProof(Auth $auth, string $bearer, array $server, array $payload): array
     {
         PayloadKeys::refuseUnknown($payload, LicenceProof::FIELDS, 'a licence proof request');
-        return LicenceProof::answer($this->db, $auth, $bearer, $self, $payload);
+        return LicenceProof::answer($this->db, $auth, $bearer, $server, $payload);
     }
 }

@@ -160,7 +160,7 @@ info:
     | `invalid_json` | 400 | The body is not a JSON object |
     | `unsupported_api_version` | 400 | `X-P202-API-Version` names a version this server does not serve |
     | `invalid_request` | 400 | `POST /connect/token` or `/connect/licence-proof`: a parameter is missing or malformed |
-    | `invalid_grant` | 400 | `POST /ai-connect/token`: the approval is used, expired or does not match |
+    | `invalid_grant` | 400 | `POST /connect/token`: the approval is used, expired or does not match |
     | `unauthorized` | 401 | No usable key or session |
     | `licence` | 402 | The Go CLI needs an active ClickServer licence on this install |
     | `forbidden` | 403 | The user's role does not allow this |
@@ -18047,7 +18047,10 @@ paths:
                   description: The one-time challenge from my.tracking202.com, 64 hex digits
                 install:
                   type: string
-                  description: This install's address, as the connection was made to it
+                  description: >-
+                    The address the connection was approved at. For a
+                    connection approved before 1.9.81, the install's tracking
+                    domain
                 access:
                   type: string
                   enum: [read, propose, write]
@@ -18088,8 +18091,10 @@ paths:
           description: >-
             forbidden, with `details.reason`. not_a_connection (the key is not
             an AI app's connection), no_setup (its user cannot open Setup),
-            other_access (it was approved with another access) or
-            other_install (`install` is not this install)
+            other_access (it was approved with another access),
+            other_install (`install` is not where it was approved) or
+            no_address (it was approved before 1.9.81, and `install` is not
+            the install's tracking domain; connect the AI app again)
         '409':
           description: >-
             conflict, with `details.reason`. no_key (no ClickServer API key is
