@@ -468,6 +468,51 @@ final class Connection
      */
     public function transaction(callable $fn): mixed
     {
+        return $this->begun($fn, 0);
+    }
+
+    /**
+     * Run $fn over one unchanging view of the database, for a backup: a
+     * read-only transaction whose snapshot is taken as it begins. $fn is
+     * given a function that runs one step of the reading and then gives up
+     * the metadata locks the step took, so that a table already read does not
+     * hold up a schema change (and every query queued behind it) until the
+     * last table is read; the snapshot stays.
+     *
+     * @template T
+     * @param callable(callable(callable(): void): void): T $fn
+     * @return T
+     * @throws QueryException when the snapshot cannot be taken or kept
+     */
+    public function readSnapshot(callable $fn): mixed
+    {
+        if (!$this->write->query('SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ')) {
+            throw $this->boundaryFailed('Unable to set the isolation level');
+        }
+        $step = function (callable $read): void {
+            if (!$this->write->query('SAVEPOINT p202_snapshot_step')) {
+                throw $this->boundaryFailed('Unable to begin a step of the snapshot');
+            }
+            $read();
+            if (!$this->write->query('ROLLBACK TO SAVEPOINT p202_snapshot_step')) {
+                throw $this->boundaryFailed('Unable to end a step of the snapshot');
+            }
+        };
+
+        return $this->begun(
+            static fn (): mixed => $fn($step),
+            MYSQLI_TRANS_START_WITH_CONSISTENT_SNAPSHOT | MYSQLI_TRANS_START_READ_ONLY
+        );
+    }
+
+    /**
+     * @template T
+     * @param callable(): T $fn
+     * @param int $flags mysqli::begin_transaction()'s
+     * @return T
+     */
+    private function begun(callable $fn, int $flags): mixed
+    {
         $this->refuseAfterFailedRollback();
         if ($this->inTransaction()) {
             throw new LogicException(
@@ -476,7 +521,7 @@ final class Connection
                     . ' Connection::joinTransaction().'
             );
         }
-        if (!$this->write->begin_transaction()) {
+        if (!($flags === 0 ? $this->write->begin_transaction() : $this->write->begin_transaction($flags))) {
             throw $this->boundaryFailed('Unable to begin transaction');
         }
         $open = self::$open ??= new \WeakMap();

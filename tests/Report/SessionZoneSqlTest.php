@@ -24,7 +24,8 @@ use Tests\Support\SourceScan;
  * strings and heredocs, joined across `.` — the scan strings() does):
  *
  * - setting the zone (`SET time_zone`, `SET @@session.time_zone`): never
- *   allowed, there is no reason a request should;
+ *   on a connection the application reads through. A database backup sets it
+ *   on a connection of its own, which it closes;
  * - reading it: FROM_UNIXTIME(), CONVERT_TZ(), NOW(), CURDATE(), CURTIME(),
  *   SYSDATE(), CURRENT_DATE, CURRENT_TIME, LOCALTIME[STAMP], and
  *   UNIX_TIMESTAMP() of an argument (a wall-clock string read in the
@@ -68,6 +69,12 @@ final class SessionZoneSqlTest extends TestCase
             // to the pre-login page's token checks for an upgrade from a
             // release this old.
             'FROM_UNIXTIME()' => 'an editable default on the pre-1.9.3 upgrade form',
+        ],
+        '202-config/Backup/DatabaseDump.php' => [
+            // TIMESTAMP columns are written and read back as text, so both
+            // sides name one zone, as mysqldump does. BackupRunner opens the
+            // connection for the dump alone and closes it.
+            'SET time_zone' => 'UTC, on the dump\'s and the restore\'s own connection: no report reads there',
         ],
     ];
 

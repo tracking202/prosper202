@@ -111,6 +111,10 @@ final class SettingsFormsCarryTheirVersionTest extends TestCase
         '202-config/functions-attribution-ui.php' => [
             'value="retry_failed"' => 'retries failed exports; rewrites nothing',
         ],
+        '202-config/functions-backups-ui.php' => [
+            'name="backup_action" value="copied"' => 'names the key it answers for; rewrites no shown value',
+            'name="backup_action" value="now"' => 'asks for a backup; posts no values',
+        ],
         '202-config/functions-click-filter-ui.php' => [
             'name="remove_click_filter_entry"' => 'removes the entry it names',
             'name="add_click_filter_entry"' => 'adds an entry; rewrites nothing',
@@ -132,6 +136,7 @@ final class SettingsFormsCarryTheirVersionTest extends TestCase
     /** A versioned form posts to another page, whose guard answers for it. */
     private const HANDLED_BY = [
         '202-account/clickservers.php' => '202-account/account.php',
+        '202-config/functions-backups-ui.php' => '202-account/administration.php',
     ];
 
     /**

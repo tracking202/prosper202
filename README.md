@@ -357,6 +357,9 @@ stops taking traffic, then upgrade — through `202-config/upgrade.php`, or the
 pages say the same above their button. From 1.9.55, the 1-click page replaces
 the files and then sends you to the upgrade page for the database step, which
 checks the database server's version before it changes anything.
+From 1.9.82 the 1-click page also makes an encrypted backup of its own before it
+changes anything, and stops if that fails; daily backups are on Account ›
+Settings ([Database backups](documentation/features/backups.md)).
 The 1-click upgrade installs only a release signed by Tracking202: it downloads
 over HTTPS from my.tracking202.com, checks the zip's signature before writing
 anything, and refuses a download that does not verify, saying why. It needs

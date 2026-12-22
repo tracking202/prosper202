@@ -39,6 +39,8 @@ final class SecretTables
             self::signInPage(),
             self::integrationSecrets(),
             self::integrationSecretEvents(),
+            self::backupSettings(),
+            self::backupRuns(),
         ];
     }
 
@@ -189,6 +191,67 @@ final class SecretTables
                 PRIMARY KEY (`event_id`),
                 KEY `user_secret` (`user_id`,`secret_name`,`event_id`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='Changes of integration secrets; never a value'"
+        );
+    }
+
+    /**
+     * Where and when the database is backed up (Prosper202\Backup), set on
+     * Account › Settings. One row, user_id 0: the install's, as the storage's
+     * keys in 202_integration_secrets are, and the key the backups are
+     * encrypted with is never in the database: `key_copied_id` only names the
+     * one the operator said they had copied. From 1.9.82, added by its rung.
+     */
+    public static function backupSettings(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::BACKUP_SETTINGS,
+            "CREATE TABLE IF NOT EXISTS `" . TableRegistry::BACKUP_SETTINGS . "` (
+                `user_id` mediumint(8) unsigned NOT NULL,
+                `enabled` tinyint(1) unsigned NOT NULL DEFAULT '0',
+                `run_hour` tinyint(3) unsigned NOT NULL DEFAULT '3',
+                `destination` varchar(16) CHARACTER SET ascii COLLATE ascii_bin NOT NULL DEFAULT 'local',
+                `local_directory` varchar(500) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL DEFAULT '',
+                `s3_endpoint` varchar(255) CHARACTER SET ascii COLLATE ascii_bin NOT NULL DEFAULT '',
+                `s3_region` varchar(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL DEFAULT '',
+                `s3_bucket` varchar(63) CHARACTER SET ascii COLLATE ascii_bin NOT NULL DEFAULT '',
+                `s3_prefix` varchar(255) CHARACTER SET ascii COLLATE ascii_bin NOT NULL DEFAULT '',
+                `keep_count` smallint(5) unsigned NOT NULL DEFAULT '7',
+                `enabled_at` int(10) unsigned DEFAULT NULL,
+                `run_requested_at` int(10) unsigned DEFAULT NULL,
+                `key_copied_id` varchar(16) CHARACTER SET ascii COLLATE ascii_bin NOT NULL DEFAULT '',
+                `updated_at` int(10) unsigned DEFAULT NULL,
+                `updated_by` int(10) unsigned DEFAULT NULL,
+                PRIMARY KEY (`user_id`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci
+              COMMENT='Where and when the database is backed up'"
+        );
+    }
+
+    /** Every backup made or tried (Prosper202\Backup\BackupRunner), the install's (user_id 0). From 1.9.82, added by its rung. */
+    public static function backupRuns(): SchemaDefinition
+    {
+        return SchemaBuilder::fromRawSql(
+            TableRegistry::BACKUP_RUNS,
+            "CREATE TABLE IF NOT EXISTS `" . TableRegistry::BACKUP_RUNS . "` (
+                `run_id` int(10) unsigned NOT NULL AUTO_INCREMENT,
+                `user_id` mediumint(8) unsigned NOT NULL DEFAULT '0',
+                `kind` varchar(16) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                `status` varchar(16) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                `started_at` int(10) unsigned NOT NULL,
+                `finished_at` int(10) unsigned DEFAULT NULL,
+                `destination` varchar(16) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                `location` varchar(1024) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin DEFAULT NULL,
+                `bytes` bigint(20) unsigned DEFAULT NULL,
+                `table_count` int(10) unsigned DEFAULT NULL,
+                `row_count` bigint(20) unsigned DEFAULT NULL,
+                `key_id` varchar(16) CHARACTER SET ascii COLLATE ascii_bin DEFAULT NULL,
+                `error` varchar(1000) DEFAULT NULL,
+                `note` varchar(1000) DEFAULT NULL,
+                `removed_at` int(10) unsigned DEFAULT NULL,
+                PRIMARY KEY (`run_id`),
+                KEY `kind_status` (`kind`,`status`,`started_at`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci
+              COMMENT='The backups made and tried, and where each is'"
         );
     }
 

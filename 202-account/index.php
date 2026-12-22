@@ -82,6 +82,10 @@ echo p202_postback_auth_home_notice(
 );
 ?>
 <?php echo p202_postback_queue_notice($db, $gs_user_id, $base); ?>
+<?php if (isset($userObj) && $userObj->hasPermission('access_to_settings')) {
+    require_once __DIR__ . '/../202-config/functions-backups-ui.php';
+    echo p202_backups_notice($db);
+} ?>
 
 <?php echo p202_old_google_feed_notice(
     $db,

@@ -390,6 +390,14 @@ require_once __DIR__ . '/functions-standalone-ui.php';
 										return true;
 									}
 									if ($downloadUpdate) {
+                                // Nobody is here to say to go on without a backup, so a failed one stops it.
+                                $backupOf = DB::getInstance()->getConnection();
+                                $backup = \Prosper202\Backup\UpgradeBackup::take($backupOf, false);
+                                if (!$backup->goOn) {
+                                    $_SESSION['upgrade_error_log'] = $log . 'Auto update not installed: '
+                                        . $backup->log;
+                                    return true;
+                                }
 										$zip = new ZipArchive();
 										$zipResult = $zip->open($zipFile);
 

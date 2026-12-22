@@ -29,6 +29,7 @@ $blockers = \Prosper202\Update\OneClickReadiness::blockers(dirname(__DIR__));
 // database step may have no database to ask.
 $stored_version = (string) PROSPER202::prosper202_version();
 $database_step_failed = false;
+$backup_failed = false;
 
 // Initialize state used by the upgrade flow and rendering below.
 $log = '';
@@ -155,7 +156,19 @@ if (($_POST['start_upgrade'] ?? '') === '1') {
 							$FilesUpdated = false;
 						}
 
-						$zip = $signature_problem === null ? @zip_open($zipFile) : false;
+                        // The last thing before anything is changed: a backup, or this person's word to go without.
+                        if ($signature_problem === null) {
+                            $backup = \Prosper202\Backup\UpgradeBackup::take(
+                                $db,
+                                ($_POST[\Prosper202\Backup\UpgradeBackup::WITHOUT] ?? null) === '1'
+                            );
+                            $log .= $backup->log;
+                            $backup_failed = !$backup->goOn;
+                            if ($backup_failed) {
+                                $FilesUpdated = false;
+                            }
+                        }
+						$zip = $signature_problem === null && !$backup_failed ? @zip_open($zipFile) : false;
 
 						if ($zip) {
 							$log .= "\nUpdate process started...\n";
@@ -333,6 +346,7 @@ template_top('1-Click Upgrade');
 								</div>
 							<?php } ?>
                             <?php echo p202_came_from_paid_1956($db) ? p202_paid_1956_notes_link() : ''; ?>
+                            <?php echo p202_upgrade_backup_step($backup_failed); ?>
                             <?php echo p202_upgrade_backup_warning($stored_version); ?>
 							<div class="p202-form-actions">
 								<button class="btn btn-primary" id="upgrade-submit" type="submit">Upgrade Prosper202</button>

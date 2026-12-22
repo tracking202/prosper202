@@ -68,6 +68,13 @@ final class OutboundCurlCallsAreListedTest extends TestCase
             . ' options (' . self::ROUTED . '), no redirects',
             self::GUARDED,
         ],
+        '202-config/Backup/S3Client.php' => [
+            1,
+            "the backup storage's endpoint, which an admin set: WebhookGuard::check() at every request,"
+            . " PostbackSender's"
+            . ' options (' . self::ROUTED . '), HTTPS only, no redirects',
+            self::GUARDED,
+        ],
         'api/v3/Support/RemoteApiClient.php' => [
             1,
             "a sync profile's url: WebhookGuard::checkSync() at every request, " . self::ROUTED . ', no redirects',
@@ -246,7 +253,8 @@ final class OutboundCurlCallsAreListedTest extends TestCase
                 "$path takes its route from neither EgressProxy::routeOptions() nor PostbackSender::curlOptions()"
             );
         }
-        self::assertSame(5, $guarded, 'the guarded senders: WebhookSender, PostbackSender, LandingPageCheck, GuardedCurlTransport, RemoteApiClient');
+        self::assertSame(6, $guarded, 'the guarded senders: WebhookSender, PostbackSender, LandingPageCheck,'
+            . ' GuardedCurlTransport, S3Client, RemoteApiClient');
     }
 
     private static function code(string $source): string

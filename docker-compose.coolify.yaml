@@ -45,6 +45,10 @@ x-app-environment: &app-environment
   # must survive redeploys; the geo_isp volume backs this dir. The repo-shipped
   # GeoLite2 city database stays in the image so it updates with deploys.
   P202_GEO_DIR: /var/lib/prosper202/geo
+  # The key the database backups are encrypted with (Account > Settings >
+  # Backups): 64 hexadecimal characters (openssl rand -hex 32). Keep a copy
+  # somewhere else: without it no backup opens. Unset, no backup is made.
+  P202_BACKUP_KEY: ${P202_BACKUP_KEY:-}
 
 x-app-volumes: &app-volumes
   # Shared between web and attribution-cron: attribution export files, which
