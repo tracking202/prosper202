@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"time"
 
@@ -45,7 +46,10 @@ var conversionSimulateCmd = &cobra.Command{
 		"page, or a campaign the key cannot read, nothing says which field is\n" +
 		"[[subid]]: name it with --subid-field (the refusal lists the networks'\n" +
 		"usual SubID fields that carry a number). It is refused under --staged:\n" +
-		"the click and the postback are recorded at once.",
+		"the click and the postback are recorded at once.\n\n" +
+		"The postback carries the account's current token or signature. If the stored one\n" +
+		"could not be read, the server replaces it, the URLs your networks hold stop\n" +
+		"working, and this fails before the click and says so.",
 	RunE: func(cmd *cobra.Command, args []string) error {
 		trackerID, _ := cmd.Flags().GetString("tracker")
 		if trackerID == "" {
@@ -96,6 +100,17 @@ var conversionSimulateCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
+		auth, err := postbackAuthFor(c)
+		if err != nil {
+			return err
+		}
+		if auth.Recovered != nil {
+			if auth.replaced() {
+				return partialFailureError("your networks' postbacks are refused, so nothing was simulated: %s", auth.Recovered.Message).
+					WithHint("Give each network its URL from `p202 conversion postback-url` again (a sender that signs, the secret from `p202 conversion postback-auth get`), then rerun this. A rerun alone passes with the new one and says nothing about theirs.")
+			}
+			fmt.Fprintln(os.Stderr, auth.Recovered.Message)
+		}
 
 		// 2. Fire a click and capture the subid from the redirect.
 		clickRes, err := probeClient().Get(withLinkParam(link, "t202kw", "simulate"))
@@ -129,10 +144,6 @@ var conversionSimulateCmd = &cobra.Command{
 		// 3. Fire the real S2S postback (gpb.php) as the account's mode asks:
 		// signed with the signing secret when it accepts only signed
 		// postbacks, else carrying the token, as the URL Setup hands out does.
-		auth, err := postbackAuthFor(c)
-		if err != nil {
-			return err
-		}
 		pairs := [][2]string{{"amount", payout}, {"subid", subid}}
 		signs := auth.Mode == "signed" && auth.SigningSecret != ""
 		if !signs && auth.Token != "" {

@@ -697,7 +697,11 @@ p202 ppc-account pixel create 4 --type-id 4 --code 'https://network.example/pb?c
   universal JavaScript pixel is the page's several-line `<script>` block;
   `landing-page code -q` prints the page's id); `--campaign` chooses the advanced form, and `--type universal` belongs
   to `pixel`. Values are written in as given; spaces, quotes, `<`, `>`, `\` and
-  `&` are refused.
+  `&` are refused. If the stored postback token could not be read, the server
+  makes a new one with this answer and the URLs your networks hold stop
+  working: stderr says so (`postback_auth_recovered` under `--json`), and
+  `conversion simulate` fails before its click instead of passing with the new
+  one.
 - **`ppc-network variable`** edits the extra parameters the source's tracking
   links carry (`tracker get-url` shows them). Every field is required;
   characters that would break every link of the source (spaces, `&`, `#`, `?`,

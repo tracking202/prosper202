@@ -236,6 +236,21 @@ func TestPostbackURLSaysWhyTheTokenIsLeftOut(t *testing.T) {
 	}
 }
 
+func TestPostbackURLAndPixelSayTheTokenWasReplaced(t *testing.T) {
+	notice := "Your stored postback token could not be read, so a new one was made."
+	answer := strings.Replace(postbackAnswer, `"campaign_id":3,`, `"campaign_id":3,"postback_auth_recovered":"`+notice+`",`, 1)
+	newSetupServer(t, setupFeatures, func(r *http.Request) (int, string) { return 200, answer })
+	for _, args := range [][]string{{"conversion", "postback-url"}, {"conversion", "postback-url", "-q"}, {"conversion", "pixel"}, {"conversion", "pixel", "-q"}} {
+		stdout, stderr, err := executeCommand(args...)
+		if err != nil {
+			t.Fatalf("%v: %v", args, err)
+		}
+		if !strings.Contains(stderr, notice) || strings.Contains(stdout, notice) {
+			t.Errorf("%v: the notice belongs on stderr; stdout %q stderr %q", args, stdout, stderr)
+		}
+	}
+}
+
 func TestPostbackURLPrintsTheURLAloneFromTheServer(t *testing.T) {
 	_, seen := newSetupServer(t, setupFeatures, func(r *http.Request) (int, string) { return 200, postbackAnswer })
 
