@@ -107,15 +107,11 @@ function is_installed(): bool
 
 function upgrade_needed(): bool
 {
+    if (PROSPER202::prosper202_version() != PROSPER202::php_version()) {
+        return true;
+    }
 
-	// Call static methods
-	$mysql_version = PROSPER202::prosper202_version();
-	$php_version = PROSPER202::php_version();
-	if ($mysql_version != $php_version) {
-		return true;
-	} else {
-		return false;
-	}
+    return \Prosper202\Proposals\ProposalNoticeSchema::needsRepair(DB::getInstance()->getConnection());
 }
 
 // info_top() and info_bottom(), the standalone shell: 202-config/functions-standalone-ui.php (U7).
