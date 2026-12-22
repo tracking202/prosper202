@@ -1956,7 +1956,7 @@ p202 user apikey delete 1 <old-key>   # End the old key now
 
 The full API key is displayed only once at creation time. Store it securely.
 
-`rotate` creates a replacement key and can optionally delete the old key and update local CLI config.
+`rotate` prints the replacement key (`--quiet` prints it alone); `--update-config` also saves it to the CLI's profile when that holds the old key. If a step after the replacement fails, such as saving the config, the new key is still printed, with `config_updated: false` and `error`, and the command exits 5.
 
 ### Identity linking key
 

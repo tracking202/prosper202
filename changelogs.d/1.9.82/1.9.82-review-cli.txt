@@ -3,3 +3,6 @@ app: Fixed: p202 waits for a long spend sync, ad connection setup or real test e
 
 -- Fixed: Go CLI: p202 attribution retry says "Nothing was run again" only when the server refused the request or was not reached. After a server error or a lost answer it says the work may have been run and to look at p202 attribution queue first. A refused key and a rate limit keep their own hints.
 app: Fixed: p202 attribution retry no longer says nothing was run when the work may have been.
+
+-- Fixed: Go CLI: p202 user apikey rotate always prints the new key once the server has made it. With --update-config, a config that could not be read or written ended the command without showing the key, which is shown only once. The key is now printed on stdout with config_updated false and the error, the command exits 5, and its hint says how to save the key. A profile that does not exist is refused before anything is replaced, a lost answer says the key may have been replaced, and --quiet prints the new key instead of the user id.
+app: Fixed: p202 user apikey rotate always shows the new key, even when it could not be saved to the CLI's config.

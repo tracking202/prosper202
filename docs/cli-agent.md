@@ -571,7 +571,10 @@ and stages writes for a person to apply, but can perform none itself. A
 scoped key is attenuated even for admins, cannot mint a key broader than
 itself, and is refused by the legacy v1/v2 APIs. `p202 user apikey rotate`
 carries the old key's scope and label onto the replacement; the old key
-works for 24 hours more, and `p202 user apikey delete` ends it at once.
+works for 24 hours more, and `p202 user apikey delete` ends it at once. When
+a step after the replacement fails (saving it with `--update-config`), stdout
+still has `new_api_key`, with `config_updated: false` and `error`, and the
+exit code is 5: keep the key, it is not shown again.
 A 403 whose message names a required scope means the key, not the command,
 is wrong -- switch keys or mint one with the scope the message names.
 
