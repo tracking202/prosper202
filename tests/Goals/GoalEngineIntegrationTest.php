@@ -369,6 +369,50 @@ final class GoalEngineIntegrationTest extends TestCase
         self::assertSame(['lead' => 1, 'payout' => '2.50000'], $this->clickState(102), 'the campaign payout is the server\'s, trusted');
     }
 
+    public function testPaidOrderRequiresTrustedOrderRevenueEvenWithAFixedCampaignCommission(): void
+    {
+        $this->campaign(7);
+        $goal = $this->goal(7, ['name' => 'Sale', 'trigger' => ['event' => 'purchase'], 'value' => ['type' => 'from_property']]);
+        $this->goals->attach(1, 7, $goal, 250000, true, $this->clock);
+        $hooks = new \Prosper202\Ltv\MysqlWebhookRepository($this->conn);
+        $id = $hooks->create(1, 'https://8.8.8.8/v1/test', ['*'])['webhookId'];
+        try {
+            $cases = [[0, true], [null, true], [-10, true], [12, false], [12, true], [0.000001, true], [0.00001, true], [12, true]];
+            foreach ($cases as $i => [$amount, $trusted]) {
+                $this->click(100 + $i, 7);
+                $event = $this->event('payment-' . $i, 'purchase', self::T + 1, [], $amount, $trusted, 'order-' . $i);
+                if (!$trusted || $i === 7) {
+                    // A conversion pixel may set revenue but cannot confirm payment.
+                    $this->ingest(100 + $i, [$event]);
+                } else {
+                    $controller = new \Api\V3\Controllers\EventsController(self::$db, 1, fn() => $this->clock);
+                    $payload = ['click_id' => 100 + $i, 'events' => [[
+                        'event_id' => $event->eventId, 'name' => 'purchase', 'occurred_at' => self::T + 1,
+                        'revenue' => $amount, 'transaction_id' => $event->transactionId,
+                    ]]];
+                    $controller->create($payload);
+                    $controller->create($payload);
+                }
+                self::assertTrue($this->ingest(100 + $i, [$this->event('earlier', 'visit', self::T)])['replayed']);
+                self::assertSame('2.50000', $this->clickState(100 + $i)['payout']);
+            }
+            $deliveries = self::$db->query("SELECT payload FROM 202_ltv_webhook_deliveries WHERE webhook_id = $id ORDER BY delivery_id");
+            $orders = [];
+            while ($row = $deliveries->fetch_assoc()) {
+                $payload = json_decode($row['payload'], true, 512, JSON_THROW_ON_ERROR)['data']['payload'];
+                if (array_key_exists('paid_order', $payload)) {
+                    $orders[$payload['transaction_id']] = $payload['paid_order'];
+                }
+            }
+            self::assertSame([
+                'order-0' => false, 'order-1' => false, 'order-2' => false, 'order-3' => false, 'order-4' => true,
+                'order-5' => false, 'order-6' => true, 'order-7' => false,
+            ], $orders);
+        } finally {
+            $hooks->delete(1, $id);
+        }
+    }
+
     public function testAGoalRowCanBeReversedByItsTransactionIdAndDeletedLikeAnyRow(): void
     {
         $this->campaign(7);
@@ -481,5 +525,37 @@ final class GoalEngineIntegrationTest extends TestCase
         }
         self::assertSame('1', self::$db->query('SELECT COUNT(*) AS n FROM 202_goal_events WHERE subject_id = 100')->fetch_assoc()['n'],
             'the refused events rolled back');
+    }
+
+    /**
+     * What Setup › Campaigns shows beside a goal's amount: a goal pays in the
+     * account's currency, on a campaign its network pays in another one too,
+     * and with an exchange rate at hand.
+     */
+    public function testAGoalPaysInTheAccountsCurrencyOnACampaignPaidInAnother(): void
+    {
+        self::$db->query('TRUNCATE TABLE 202_users_pref');
+        self::fixture("INSERT INTO 202_users_pref SET user_id=1, user_account_currency='GBP'");
+        self::fixture("REPLACE INTO 202_exchange_rates SET from_currency='EUR', to_currency='GBP', rate=0.5, fetched_at=" . time());
+        try {
+            $this->campaign(1, 'accumulate', '10.00');
+            $this->campaign(2, 'accumulate', '10.00');
+            self::fixture("UPDATE 202_aff_campaigns SET aff_campaign_currency='EUR', aff_campaign_foreign_payout=20.00 WHERE aff_campaign_id=1");
+            self::fixture("UPDATE 202_aff_campaigns SET aff_campaign_currency='GBP', aff_campaign_foreign_payout=0 WHERE aff_campaign_id=2");
+            foreach ([1 => 'paid in euros', 2 => 'paid in the account currency'] as $campaign => $which) {
+                $this->goal($campaign, ['name' => 'Trial', 'trigger' => ['event' => 'trial'], 'value' => ['type' => 'fixed', 'amount' => '4.00']]);
+                $this->goal($campaign, ['name' => 'Plan', 'trigger' => ['event' => 'plan'], 'value' => ['type' => 'fixed', 'amount' => '4.00']], '7.00');
+                $this->click(100 + $campaign, $campaign);
+                $this->ingest(100 + $campaign, [$this->event('t', 'trial', $this->clock), $this->event('p', 'plan', $this->clock)]);
+                self::assertSame(
+                    [['plan', '7.00000', 'GBP', null], ['trial', '4.00000', 'GBP', null]],
+                    self::$db->query('SELECT event_name, click_payout, currency, stated_currency FROM 202_conversion_logs WHERE click_id=' . (100 + $campaign) . ' ORDER BY event_name')->fetch_all(),
+                    $which
+                );
+            }
+        } finally {
+            self::$db->query('TRUNCATE TABLE 202_users_pref');
+            self::$db->query('TRUNCATE TABLE 202_exchange_rates');
+        }
     }
 }
