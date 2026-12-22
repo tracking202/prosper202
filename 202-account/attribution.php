@@ -1360,5 +1360,5 @@ $modelSettings = static function (array $m): string {
 
 <?php } ?>
 
-<script src="<?php echo $h($base . '202-js/p202-setup.js?v=3'); ?>" defer></script>
+<script src="<?php echo $h($base . '202-js/p202-setup.js?v=4'); ?>" defer></script>
 <?php template_bottom();
