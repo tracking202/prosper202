@@ -18,7 +18,7 @@ System health checks, diagnostics, and administration.
 | `GET` `PUT` | `/system/retention` | Admin + `access_to_settings` | Automatic click-data deletion (days), how long clicks' request headers are kept, and any scheduled one-off deletion |
 | `POST` | `/system/retention/delete-before` | Admin + `access_to_settings` | Schedule the deletion of click data from before a day (`?dry_run=1` previews) |
 | `GET` `PUT` | `/system/isp-lookup` | Admin + `access_to_settings` | MaxMind ISP and carrier lookup |
-| `GET` | `/system/integrations` | Admin + `access_to_api_integrations` | The notification URLs to paste into ClickBank, JVZoo, Zaxaa, PayKickstart, Shopify |
+| `GET` | `/system/integrations` | Admin + `access_to_api_integrations` | The notification URLs to paste into each provider ([the list](../tutorials-and-guides/09-3rd-party-integrations.md#at-a-glance)) |
 | `GET` | `/system/traffic-source-owners` | Admin + `access_to_settings` | Traffic sources another user's traffic source accounts name (taken by Setup's rename before 1.9.79); Account › Settings shows the same in a notice and a panel |
 | `POST` | `/system/traffic-source-owners/repair` | Admin + `access_to_settings`, and a user who may act on both users | Move one back, or every one the report names a user for |
 | `POST` | `/system/traffic-source-owners/split` | Admin + `access_to_settings`, and a user who may act on each user it names | Give each user whose accounts name a source a copy of their own: what clears a source accounts of more than one user name |
@@ -417,13 +417,13 @@ minutes.
       { "integration": "jvzoo", "name": "JVZoo", "label": "Affiliate IPN URL", "url": "https://track.example.com/tracking202/static/jvzoo.php?role=affiliate", "secret_stored": true,
         "no_role_url": { "read_as": "affiliate", "vendor_no_affiliate": 0, "refused": 0, "as_affiliate": 0, "as_vendor": 0, "conflict": 0, "more": false } },
       { "integration": "jvzoo_vendor", "name": "JVZoo", "label": "Vendor JVZIPN URL", "url": "https://track.example.com/tracking202/static/jvzoo.php?role=vendor", "secret_stored": true },
-      { "integration": "zaxaa", "name": "Zaxaa", "label": "ZPN URL", "url": "https://track.example.com/tracking202/static/zpn.php", "secret_stored": false,
-        "held_notifications": { "recordable": 0, "waiting": 0, "waiting_currencies": [] } },
       { "integration": "paykickstart", "name": "PayKickstart", "label": "IPN URL", "url": "https://track.example.com/tracking202/static/paykickstart.php", "secret_stored": true, "keys_stored": 2,
         "held_notifications": { "recordable": 0, "waiting": 0, "waiting_currencies": [] } },
       { "integration": "shopify", "name": "Shopify", "label": "Webhook URL", "url": "https://track.example.com/tracking202/static/shopify.php", "secret_stored": true,
         "secret_set_at": 1764000000, "previous_secret_expires_at": null,
-        "held_notifications": { "recordable": 0, "waiting": 3, "waiting_currencies": ["EUR"] } }
+        "held_notifications": { "recordable": 0, "waiting": 3, "waiting_currencies": ["EUR"] } },
+      { "integration": "zaxaa", "name": "Zaxaa", "label": "ZPN URL", "url": "https://track.example.com/tracking202/static/zpn.php", "secret_stored": false,
+        "held_notifications": { "recordable": 0, "waiting": 0, "waiting_currencies": [] } }
     ]
   }
 }
@@ -446,7 +446,7 @@ still verifies webhooks (`previous_secret_expires_at`, else null). A stored
 secret that cannot be opened (sealed with a key the server does not have)
 is a `500` naming it in the server log, never `secret_stored: false`.
 
-`held_notifications` (PayKickstart, Shopify, Zaxaa) is what the page's card
+`held_notifications` (for an integration that `record-held` takes) is what the page's card
 says: a notification stating another currency than the account counts in
 records nothing and is held. `waiting` are held in a currency the account
 does not count in (`waiting_currencies`); `recordable` are held in the one
@@ -460,7 +460,7 @@ upgrade has run), never served as zero. A notification is held for 90 days,
 and only in a currency an account can count in.
 
 `POST /system/integrations/record-held` with `{"integration": "shopify"}`
-(or `paykickstart`, `zaxaa`) is the card's Record button: the caller's held
+(a `422` for another value names them all) is the card's Record button: the caller's held
 notifications of that integration stated in the currency the account counts
 in now go through the checks one arriving now goes through, in the order
 they arrived, at most 200 a request. It answers

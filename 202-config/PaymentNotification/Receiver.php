@@ -67,7 +67,7 @@ final class Receiver
         }
         error_log($this->logLine($request, $outcome, $notification));
         try {
-            $endpoint = strtolower($this->provider->name());
+            $endpoint = $this->provider->source()->value;
             ($this->inboundLog ?? new InboundLog($this->db))->append(new Entry(
                 $endpoint,
                 $request->method !== '' ? $request->method : 'GET',

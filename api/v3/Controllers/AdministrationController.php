@@ -13,21 +13,20 @@ use Prosper202\Click\ClickRetention;
 use Prosper202\Click\RequestFlagsRetention;
 use Prosper202\Click\TrackingBaseUrl;
 use Prosper202\Click\UnsavedClickRedirects;
+use Prosper202\Conversion\Ledger\ConversionSource;
 use Prosper202\Database\Connection;
 use Prosper202\GeoIp\CityDatabase;
 use Prosper202\GeoIp\RefreshStore;
 use Prosper202\InboundLog\InboundLog;
+use Prosper202\Integrations\AccountSecret;
+use Prosper202\Integrations\Registry;
 use Prosper202\PaymentNotification\CurrencyMismatch;
 use Prosper202\PaymentNotification\HeldNotifications;
 use Prosper202\PaymentNotification\HeldReplay;
-use Prosper202\PaymentNotification\JVZoo\JVZooKey;
 use Prosper202\PaymentNotification\JVZoo\JVZooRole;
 use Prosper202\PaymentNotification\JVZoo\RolelessTraffic;
-use Prosper202\PaymentNotification\Zaxaa\ZaxaaSignature;
-use Prosper202\PaymentNotification\PayKickstart\PayKickstartKeys;
 use Prosper202\Destinations\GeoReceiptSchema;
 use Prosper202\PaymentNotification\ProviderReceiptSchema;
-use Prosper202\PaymentNotification\Shopify\ShopifyWebhookSecret;
 use Prosper202\Security\IntegrationSecretStore;
 use Prosper202\User\SignInOutcome;
 
@@ -47,9 +46,9 @@ use Prosper202\User\SignInOutcome;
  *                                         (`?dry_run=1` previews it)
  * - GET  /system/isp-lookup               the MaxMind ISP and carrier lookup
  *   PUT  /system/isp-lookup               switch
- * - GET  /system/integrations             the IPN / postback URLs to paste
- *                                         into ClickBank, JVZoo, Zaxaa,
- *                                         PayKickstart and Shopify
+ * - GET  /system/integrations             the URLs to paste into each provider
+ *                                         that notifies this install
+ *                                         (Prosper202\Integrations\Registry)
  * - POST /system/integrations/record-held record the caller's notifications
  *                                         held for their currency
  *
@@ -93,24 +92,6 @@ final class AdministrationController
 
     /** The ISP databases getisp() reads, in the order it tries them. */
     private const ISP_DATABASES = ['GeoIP2-ISP.mmdb', 'GeoIPISP.dat'];
-
-    /**
-     * The integrations that receive a notification at a URL of this
-     * install, as the Integrations page lists them: key => [name, what the
-     * page calls the URL, the script, the preference holding its secret
-     * (null: it needs none), the URL's query when it has one]. JVZoo has two
-     * URLs, one for each role, verified with the same key (JVZooRole).
-     */
-    private const INTEGRATIONS = [
-        'clickbank' => ['ClickBank', 'INS URL', 'tracking202/static/cb202.php', 'cb_key'],
-        'jvzoo' => ['JVZoo', 'Affiliate IPN URL', JVZooRole::SCRIPT, JVZooKey::COLUMN, 'role=affiliate'],
-        'jvzoo_vendor' => ['JVZoo', 'Vendor JVZIPN URL', JVZooRole::SCRIPT, JVZooKey::COLUMN, 'role=vendor'],
-        'zaxaa' => ['Zaxaa', 'ZPN URL', 'tracking202/static/zpn.php', ZaxaaSignature::COLUMN],
-        'paykickstart' => [
-            'PayKickstart', 'IPN URL', 'tracking202/static/paykickstart.php', 'paykickstart_ipn_secret_keys',
-        ],
-        'shopify' => ['Shopify', 'Webhook URL', 'tracking202/static/shopify.php', ShopifyWebhookSecret::NAME],
-    ];
 
     private readonly Connection $conn;
 
@@ -771,11 +752,13 @@ final class AdministrationController
         return ['data' => $this->guard(function () use ($server): array {
             $domain = $this->one('SELECT user_tracking_domain FROM 202_users_pref WHERE user_id = ? LIMIT 1', 'i', [$this->userId]);
             $base = TrackingBaseUrl::buildForResponse((string) ($domain['user_tracking_domain'] ?? ''), $server ?? $_SERVER, dirname(__DIR__, 3));
+            $columns = ['user_account_currency', JVZooRole::ROLELESS_COLUMN];
+            foreach (Registry::inbound() as $manifest) {
+                $columns[] = $manifest->secret->isSealed() ? null : $manifest->secret->name;
+                $columns[] = $manifest->secret->verifiedColumn;
+            }
             $prefs = $this->one(
-                'SELECT cb_key, cb_verified, jvzoo_ipn_secret_key, zaxaa_api_signature, user_slack_incoming_webhook,
-                        paykickstart_ipn_secret_keys, user_account_currency,
-                        jvzoo_roleless_role
-                 FROM 202_users_pref WHERE user_id = ? LIMIT 1',
+                'SELECT `' . implode('`, `', array_filter($columns)) . '` FROM 202_users_pref WHERE user_id = ? LIMIT 1',
                 'i',
                 [$this->userId]
             ) ?? [];
@@ -803,62 +786,49 @@ final class AdministrationController
             $readAs = JVZooRole::fromQuery($prefs['jvzoo_roleless_role'] ?? null) ?? JVZooRole::AFFILIATE;
 
             $list = [];
-            foreach (self::INTEGRATIONS as $key => $integration) {
-                [$name, $label, $script, $secret] = $integration;
-                $query = $integration[4] ?? '';
-                $entry = [
-                    'integration' => $key,
-                    'name' => $name,
-                    'label' => $label,
-                    'url' => $base . $script . ($query !== '' ? '?' . $query : ''),
-                    'secret_stored' => $secret === null ? null : trim((string) ($prefs[$secret] ?? '')) !== '',
-                ];
-                if ($key === 'clickbank') {
-                    $entry['verified'] = (int) ($prefs['cb_verified'] ?? 0) === 1;
+            foreach (Registry::inbound() as $id => $manifest) {
+                $secret = $manifest->secret;
+                $stored = new AccountSecret($this->conn, $this->userId, $secret);
+                // Whether the endpoint can work with what is stored; never the secret.
+                $state = ['secret_stored' => $stored->usable($prefs)];
+                if ($secret->verifiedColumn !== null) {
+                    $state['verified'] = (int) ($prefs[$secret->verifiedColumn] ?? 0) === 1;
                 }
-                if ($secret === JVZooKey::COLUMN) {
-                    // The key the endpoint signs with: one it cannot use is not stored.
-                    $jvzooKey = $prefs[$secret] ?? null;
-                    $entry['secret_stored'] = JVZooKey::stored(is_string($jvzooKey) ? $jvzooKey : null) !== null;
+                if ($secret->isSealed()) {
+                    $marker = (new IntegrationSecretStore($this->conn))->marker($this->userId, $secret->name, time());
+                    $state['secret_set_at'] = $marker['set_at'] ?? null;
+                    $state['previous_secret_expires_at'] = $marker['previous_expires_at'] ?? null;
+                } else {
+                    $count = $secret->count($stored->open($prefs));
+                    $state += $count === null ? [] : ['keys_stored' => $count];
                 }
-                if ($secret === ShopifyWebhookSecret::NAME) {
-                    // From the sealed store: opened to ask whether it verifies, served only as when it was set.
-                    $now = time();
-                    $store = new IntegrationSecretStore($this->conn);
-                    $entry['secret_stored'] = ShopifyWebhookSecret::accountStores($this->conn, $this->userId);
-                    $marker = $store->marker($this->userId, ShopifyWebhookSecret::NAME, $now);
-                    $entry['secret_set_at'] = $marker['set_at'] ?? null;
-                    $entry['previous_secret_expires_at'] = $marker['previous_expires_at'] ?? null;
-                }
-                if ($secret === ZaxaaSignature::COLUMN) {
-                    $zaxaa = $prefs[$secret] ?? null;
-                    $entry['secret_stored'] = ZaxaaSignature::stored(is_string($zaxaa) ? $zaxaa : null) !== null;
-                }
-                if ($key === 'paykickstart') {
-                    // One key for each PayKickstart campaign; never the keys.
-                    $keys = $prefs['paykickstart_ipn_secret_keys'] ?? null;
-                    $entry['keys_stored'] = count(PayKickstartKeys::stored(is_string($keys) ? $keys : null)['keys']);
-                    $entry['secret_stored'] = $entry['keys_stored'] > 0;
-                }
-                if ($held !== null && in_array($key, HeldReplay::SOURCES, true)) {
-                    $entry['held_notifications'] = CurrencyMismatch::held(
+                if ($held !== null && $manifest->inbound?->holdsOtherCurrencies) {
+                    $state['held_notifications'] = CurrencyMismatch::held(
                         $held,
-                        $key,
+                        $id,
                         (string) ($prefs['user_account_currency'] ?? '')
                     );
                 }
-                if ($key === 'jvzoo' && $noRole !== null) {
-                    $entry['no_role_url'] = [
-                        'read_as' => $readAs->value,
-                        'vendor_no_affiliate' => $noRole->vendorNoAffiliate,
-                        'refused' => $noRole->refused,
-                        'as_affiliate' => $noRole->asAffiliate,
-                        'as_vendor' => $noRole->asVendor,
-                        'conflict' => $noRole->conflict,
-                        'more' => $noRole->more,
-                    ];
+                foreach ($manifest->inbound->endpoints ?? [] as $endpoint) {
+                    $entry = [
+                        'integration' => $endpoint->key,
+                        'name' => $manifest->name,
+                        'label' => $endpoint->label,
+                        'url' => $endpoint->url($base),
+                    ] + $state;
+                    if ($endpoint->key === ConversionSource::JVZOO->value && $noRole !== null) {
+                        $entry['no_role_url'] = [
+                            'read_as' => $readAs->value,
+                            'vendor_no_affiliate' => $noRole->vendorNoAffiliate,
+                            'refused' => $noRole->refused,
+                            'as_affiliate' => $noRole->asAffiliate,
+                            'as_vendor' => $noRole->asVendor,
+                            'conflict' => $noRole->conflict,
+                            'more' => $noRole->more,
+                        ];
+                    }
+                    $list[] = $entry;
                 }
-                $list[] = $entry;
             }
 
             return ['base_url' => $base, 'integrations' => $list];
@@ -873,16 +843,16 @@ final class AdministrationController
      * through the processor (HeldReplay), at most HeldReplay::BATCH a
      * request. Sent twice, each is recorded once.
      *
-     * @param array<string, mixed> $payload {integration: paykickstart|shopify|zaxaa}
+     * @param array<string, mixed> $payload {integration: one of Registry::holding()}
      * @return array{data: array<string, mixed>}
      */
     public function recordHeld(array $payload): array
     {
         PayloadKeys::refuseUnknown($payload, ['integration'], 'recording held notifications', self::NO_PREVIEW);
         $integration = $payload['integration'] ?? null;
-        if (!is_string($integration) || !in_array($integration, HeldReplay::SOURCES, true)) {
+        if (!is_string($integration) || !in_array($integration, Registry::holding(), true)) {
             throw new ValidationException('integration is required', [
-                'integration' => 'must be one of ' . implode(', ', HeldReplay::SOURCES)
+                'integration' => 'must be one of ' . implode(', ', Registry::holding())
                     . ': the integrations that hold a notification stated in another currency',
             ]);
         }

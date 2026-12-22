@@ -4,13 +4,11 @@ declare(strict_types=1);
 
 namespace Prosper202\PaymentNotification;
 
-use Prosper202\Conversion\Ledger\ConversionSource;
 use Prosper202\Database\Connection;
-use Prosper202\PaymentNotification\PayKickstart\PayKickstartAdapter;
+use Prosper202\Integrations\Registry;
 use Prosper202\PaymentNotification\Shopify\RefundSettlementStore;
 use Prosper202\PaymentNotification\Shopify\SettlementCoordinator;
 use Prosper202\PaymentNotification\Shopify\ShopifyAdapter;
-use Prosper202\PaymentNotification\Zaxaa\ZaxaaAdapter;
 
 /**
  * Records an account's held notifications of one provider once the account
@@ -36,8 +34,6 @@ final class HeldReplay
      * currency the account stopped counting in while it was being recorded.
      */
     private const STILL_HELD = [OutcomeKind::FAILED, OutcomeKind::UPGRADE_PENDING, OutcomeKind::CURRENCY_MISMATCH];
-    /** The ledger sources (and integration names) whose notifications are held. */
-    public const SOURCES = ['paykickstart', 'shopify', 'zaxaa'];
 
     public function __construct(private readonly \mysqli $db)
     {
@@ -46,12 +42,9 @@ final class HeldReplay
     /** The provider whose notifications are held under a ledger source, or null. */
     public static function provider(string $source, \mysqli $db): ?ProviderAdapter
     {
-        return match ($source) {
-            ConversionSource::PAYKICKSTART->value => new PayKickstartAdapter(),
-            ConversionSource::SHOPIFY->value => new ShopifyAdapter($db),
-            ConversionSource::ZAXAA->value => new ZaxaaAdapter(),
-            default => null,
-        };
+        $inbound = Registry::find($source)?->inbound;
+
+        return $inbound !== null && $inbound->holdsOtherCurrencies ? $inbound->adapter($db) : null;
     }
 
     /**

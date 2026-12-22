@@ -484,8 +484,7 @@ amount=9.99&p202_ts=1800000000&subid=123&txid=A-1
 
 A PurLink SubID's signature says which click and offer the SubID names; it
 does not authenticate the postback, and the mode applies all the same.
-Payment notifications (ClickBank, JVZoo, PayKickstart, Zaxaa) and Shopify
-order webhooks on `gpb.php` verify their
+Payment notifications, and Shopify order webhooks on `gpb.php`, verify their
 own signatures and are not affected.
 
 ## A traffic source's custom variables — `/ppc-networks/{id}/variables`

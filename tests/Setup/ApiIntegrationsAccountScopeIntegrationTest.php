@@ -413,7 +413,7 @@ final class ApiIntegrationsAccountScopeIntegrationTest extends TestCase
         self::assertStringContainsString('Saved, ends in SH01', $out, 'the Shopify webhook secret');
         self::assertStringNotContainsString('-short', $out, 'a short key shows no ending');
         self::assertMatchesRegularExpression('~Zaxaa API signature:</span>\s*<span data-saved-secret>Saved<~', $out);
-        self::assertMatchesRegularExpression('~IPQS API key:</span>\s*<span data-saved-secret>Not saved<~', $out);
+        self::assertMatchesRegularExpression('~IPQualityScore API key:</span>\s*<span data-saved-secret>Not saved<~', $out);
         $neverSent = 'Visitors from the EU, the EEA, the UK and Switzerland, and visitors whose country is unknown,'
             . ' are never sent and are not scored.';
         self::assertStringContainsString($neverSent, $out, 'the IPQS card says who is never sent');
@@ -447,7 +447,7 @@ final class ApiIntegrationsAccountScopeIntegrationTest extends TestCase
         }
 
         $out = self::page(self::PAGE, [], self::save('change_ipqs_api_key', 'ipqs_api_key', ''));
-        $empty = 'The IPQualityScore API Key can&#039;t be empty!';
+        $empty = 'IPQualityScore API key can&#039;t be empty!';
         self::assertStringContainsString($empty, $out, 'nothing saved, nothing kept');
         self::assertNoSecret($out, 'the refused save');
     }

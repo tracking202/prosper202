@@ -798,7 +798,7 @@ p202 conversion list --all
 | `--time-from`   |         | Start: unix seconds, a date (`2026-10-01`, account timezone) or a time with offset |
 | `--time-to`     |         | End, inclusive: the same forms |
 | `--click-id`    |         | Only this click's conversions |
-| `--source`      |         | Only this source's: `pixel`, `postback`, `universal_pixel`, `api`, `subid_upload`, `revenue_upload`, `legacy_pixel`, `clickbank`, `paykickstart`, `jvzoo`, `zaxaa`, `app_install`, `goal`, `legacy_baseline` |
+| `--source`      |         | Only this source's: `pixel`, `postback`, `universal_pixel`, `api`, `subid_upload`, `revenue_upload`, `legacy_pixel`, `clickbank`, `paykickstart`, `jvzoo`, `shopify`, `zaxaa`, `app_install`, `goal`, `legacy_baseline` |
 | `--match-method` |        | Only conversions whose click was found this way: `click_id`, `ad_click_id`, `cookie`, `visitor_id`, `same_ip`, `unknown` |
 | `--goal`        |         | Only this goal's outcomes (every version) |
 | `--all`         | false   | Fetch all rows across pages |
@@ -866,7 +866,7 @@ p202 conversion inbound-log record 4812
 ```
 
 Every request the postback (`pb`, `gpb`), pixel (`px`, `gpx`, `upx`) and
-payment notification (`clickbank`, `jvzoo`, `paykickstart`) endpoints
+payment notification endpoints (`--help` lists `--endpoint`'s values)
 answered, newest first: the HTTP status the sender got, the outcome
 (`recorded`, `duplicate`, `unknown_click`, `unverified`, `no_click`, ...)
 and why. `--outcome refused` lists only the requests that recorded
@@ -1998,9 +1998,12 @@ request. A free-text flag given `""` clears it.
 | `--user-pref-same-ip-fallback` | `1`: a pixel that names no click credits your latest click from the visitor's IP address (a guess, `same_ip`); `0`: none. New accounts start at `0` |
 | `--user-pref-click-id-params` | The postback parameters your networks send an ad click id back in, comma-separated (`aff_sub3`): read when a global postback's SubID is empty or unfilled, and matched among your clicks (`ad_click_id`). `""` for none |
 | `--user-pref-time-predefined`, `--user-pref-limit`, `--user-cpc-or-cpv`, `--chart-time-range` | report and chart defaults |
-| `--user-slack-incoming-webhook`, `--ipqs-api-key`, `--cb-key`, `--zaxaa-api-signature`, `--jvzoo-ipn-secret-key` | Integrations (a value here stays in shell history) |
-| `--paykickstart-ipn-secret-keys` | PayKickstart's IPN secret keys, one for each PayKickstart campaign, separated by commas. The list replaces every stored key, so send them all; `""` removes them. `user prefs get` shows only whether any is stored (`{"stored": true}`) and `system integrations` how many, never the keys |
+| `--cb-key`, `--ipqs-api-key`, `--jvzoo-ipn-secret-key`, `--paykickstart-ipn-secret-keys`, `--shopify-webhook-secret`, `--user-slack-incoming-webhook`, `--zaxaa-api-signature` | Integrations: each one's secret (a value here stays in shell history) |
 | `--user-ltv-customer-cparam`, `--user-ltv-personalization-fields`, `--user-ltv-score-weights`, `--user-ltv-rec-fatigue` | LTV › Settings |
+
+`--paykickstart-ipn-secret-keys` takes one key for each PayKickstart campaign,
+separated by commas. The list replaces every stored key, so send them all;
+`system integrations` shows how many are stored.
 
 An integration secret is never read back: `prefs get` (and the answer `prefs update`
 prints) shows each one as `cb_key: (stored)` or `(not stored)`, and as
@@ -2138,12 +2141,12 @@ p202 system info                    # versions (and database_upgrade_needed), PH
 p202 system login-log --limit 100   # sign-in attempts: user name, time, IP, status (default 50)
 p202 system login-log --status not_completed  # right password, but a database failure stopped the
                                     # sign-in (the throttle counts failed attempts alone)
-p202 system integrations --wide     # the INS/IPN/ZPN URLs to paste into ClickBank, JVZoo,
-                                    # Zaxaa, PayKickstart; secret_stored, never the secret
+p202 system integrations --wide     # the notification URLs to paste into each provider;
+                                    # secret_stored, never the secret
 p202 system integrations --json     # also held_notifications: sales held because they state
                                     # another currency than the account counts in
 p202 system integrations record-held shopify   # record the held ones now stated in the account's
-                                    # currency (paykickstart, shopify or zaxaa); safe to run twice
+                                    # currency (--help names the integrations); safe to run twice
 
 p202 system retention show          # auto_delete_days, request_headers_days, and any scheduled one-off deletion
 p202 system retention set --days 180          # asks when it keeps less than now; --force skips

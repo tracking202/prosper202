@@ -103,8 +103,8 @@ final class InboundLogController
         }
         $endpoint = $params['endpoint'] ?? null;
         if ($endpoint !== null && $endpoint !== '') {
-            if (!is_string($endpoint) || !in_array($endpoint, InboundLog::ENDPOINTS, true)) {
-                $errors['endpoint'] = 'one of ' . implode(', ', InboundLog::ENDPOINTS);
+            if (!is_string($endpoint) || !in_array($endpoint, InboundLog::endpoints(), true)) {
+                $errors['endpoint'] = 'one of ' . implode(', ', InboundLog::endpoints());
             } else {
                 $filters['endpoint'] = $endpoint;
             }

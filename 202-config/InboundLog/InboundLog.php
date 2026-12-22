@@ -7,6 +7,7 @@ namespace Prosper202\InboundLog;
 use Prosper202\Conversion\PostbackAuth\PostbackAuthGate;
 use Prosper202\Database\Connection;
 use Prosper202\Database\Schema\TableRegistry;
+use Prosper202\Integrations\Registry;
 
 /**
  * The postbacks, pixels and payment notifications this install answered
@@ -75,10 +76,14 @@ final class InboundLog
     private const COLUMNS = 'inbound_id, user_id, received_at, endpoint, method, http_status, outcome, reason,'
         . ' click_id, conversion_id, transaction_id, fields, auth, replayed_at, replay_done, match_method';
 
-    public const ENDPOINTS = ['pb', 'gpb', 'px', 'gpx', 'upx', 'clickbank', 'jvzoo', 'paykickstart', 'shopify', 'zaxaa'];
-
     public function __construct(private readonly \mysqli $db)
     {
+    }
+
+    /** @return list<string> the endpoints a row can name: the postbacks and pixels, then the integrations' */
+    public static function endpoints(): array
+    {
+        return [...self::POSTBACK_ENDPOINTS, ...array_keys(Registry::inbound())];
     }
 
     /** Answers whether the row was written. */
