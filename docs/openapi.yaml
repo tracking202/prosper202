@@ -18366,7 +18366,8 @@ paths:
         in: header
         required: true
         description: 'Required. Identifies one batch: a retry with the same rows replays the recorded response (`idempotent_replay:
-          true`); reusing it for different rows or another endpoint is a 422.'
+          true`), or is a 409 while the first request runs or when it did not finish; reusing it for different rows or
+          another endpoint is a 422.'
         schema:
           type: string
       requestBody:
@@ -18395,6 +18396,16 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/BulkUpsertResult'
+        '409':
+          description: >-
+            A request with this Idempotency-Key is still running
+            (`idempotency_in_flight`: send it again once it completes), or one
+            did not finish (`idempotency_indeterminate`: read the records, then
+            send the missing rows under a new key). This request wrote nothing.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '422':
           $ref: '#/components/responses/ValidationError'
 
@@ -18411,7 +18422,8 @@ paths:
         in: header
         required: true
         description: 'Required. Identifies one batch: a retry with the same rows replays the recorded response (`idempotent_replay:
-          true`); reusing it for different rows or another endpoint is a 422.'
+          true`), or is a 409 while the first request runs or when it did not finish; reusing it for different rows or
+          another endpoint is a 422.'
         schema:
           type: string
       requestBody:
@@ -18440,6 +18452,16 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/BulkUpsertResult'
+        '409':
+          description: >-
+            A request with this Idempotency-Key is still running
+            (`idempotency_in_flight`: send it again once it completes), or one
+            did not finish (`idempotency_indeterminate`: read the records, then
+            send the missing rows under a new key). This request wrote nothing.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '422':
           $ref: '#/components/responses/ValidationError'
 
@@ -18456,7 +18478,8 @@ paths:
         in: header
         required: true
         description: 'Required. Identifies one batch: a retry with the same rows replays the recorded response (`idempotent_replay:
-          true`); reusing it for different rows or another endpoint is a 422.'
+          true`), or is a 409 while the first request runs or when it did not finish; reusing it for different rows or
+          another endpoint is a 422.'
         schema:
           type: string
       requestBody:
@@ -18485,6 +18508,16 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/BulkUpsertResult'
+        '409':
+          description: >-
+            A request with this Idempotency-Key is still running
+            (`idempotency_in_flight`: send it again once it completes), or one
+            did not finish (`idempotency_indeterminate`: read the records, then
+            send the missing rows under a new key). This request wrote nothing.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '422':
           $ref: '#/components/responses/ValidationError'
 
@@ -18501,7 +18534,8 @@ paths:
         in: header
         required: true
         description: 'Required. Identifies one batch: a retry with the same rows replays the recorded response (`idempotent_replay:
-          true`); reusing it for different rows or another endpoint is a 422.'
+          true`), or is a 409 while the first request runs or when it did not finish; reusing it for different rows or
+          another endpoint is a 422.'
         schema:
           type: string
       requestBody:
@@ -18530,6 +18564,16 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/BulkUpsertResult'
+        '409':
+          description: >-
+            A request with this Idempotency-Key is still running
+            (`idempotency_in_flight`: send it again once it completes), or one
+            did not finish (`idempotency_indeterminate`: read the records, then
+            send the missing rows under a new key). This request wrote nothing.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '422':
           $ref: '#/components/responses/ValidationError'
 
@@ -18546,7 +18590,8 @@ paths:
         in: header
         required: true
         description: 'Required. Identifies one batch: a retry with the same rows replays the recorded response (`idempotent_replay:
-          true`); reusing it for different rows or another endpoint is a 422.'
+          true`), or is a 409 while the first request runs or when it did not finish; reusing it for different rows or
+          another endpoint is a 422.'
         schema:
           type: string
       requestBody:
@@ -18575,6 +18620,16 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/BulkUpsertResult'
+        '409':
+          description: >-
+            A request with this Idempotency-Key is still running
+            (`idempotency_in_flight`: send it again once it completes), or one
+            did not finish (`idempotency_indeterminate`: read the records, then
+            send the missing rows under a new key). This request wrote nothing.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '422':
           $ref: '#/components/responses/ValidationError'
 
@@ -18591,7 +18646,8 @@ paths:
         in: header
         required: true
         description: 'Required. Identifies one batch: a retry with the same rows replays the recorded response (`idempotent_replay:
-          true`); reusing it for different rows or another endpoint is a 422.'
+          true`), or is a 409 while the first request runs or when it did not finish; reusing it for different rows or
+          another endpoint is a 422.'
         schema:
           type: string
       requestBody:
@@ -18620,6 +18676,16 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/BulkUpsertResult'
+        '409':
+          description: >-
+            A request with this Idempotency-Key is still running
+            (`idempotency_in_flight`: send it again once it completes), or one
+            did not finish (`idempotency_indeterminate`: read the records, then
+            send the missing rows under a new key). This request wrote nothing.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '422':
           $ref: '#/components/responses/ValidationError'
 
@@ -18636,7 +18702,8 @@ paths:
         in: header
         required: true
         description: 'Required. Identifies one batch: a retry with the same rows replays the recorded response (`idempotent_replay:
-          true`); reusing it for different rows or another endpoint is a 422.'
+          true`), or is a 409 while the first request runs or when it did not finish; reusing it for different rows or
+          another endpoint is a 422.'
         schema:
           type: string
       requestBody:
@@ -18665,6 +18732,16 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/BulkUpsertResult'
+        '409':
+          description: >-
+            A request with this Idempotency-Key is still running
+            (`idempotency_in_flight`: send it again once it completes), or one
+            did not finish (`idempotency_indeterminate`: read the records, then
+            send the missing rows under a new key). This request wrote nothing.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '422':
           $ref: '#/components/responses/ValidationError'
 
@@ -18681,7 +18758,8 @@ paths:
         in: header
         required: true
         description: 'Required. Identifies one batch: a retry with the same rows replays the recorded response (`idempotent_replay:
-          true`); reusing it for different rows or another endpoint is a 422.'
+          true`), or is a 409 while the first request runs or when it did not finish; reusing it for different rows or
+          another endpoint is a 422.'
         schema:
           type: string
       requestBody:
@@ -18710,6 +18788,16 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/BulkUpsertResult'
+        '409':
+          description: >-
+            A request with this Idempotency-Key is still running
+            (`idempotency_in_flight`: send it again once it completes), or one
+            did not finish (`idempotency_indeterminate`: read the records, then
+            send the missing rows under a new key). This request wrote nothing.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '422':
           $ref: '#/components/responses/ValidationError'
 
@@ -21989,6 +22077,16 @@ paths:
                     additionalProperties: true
         '403':
           $ref: '#/components/responses/Forbidden'
+        '409':
+          description: >-
+            A request with this Idempotency-Key is still running
+            (`idempotency_in_flight`), or one did not finish
+            (`idempotency_indeterminate`: look for its job in `GET
+            /sync/jobs`, then use a new key). This request queued nothing.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '422':
           description: >-
             Validation failed (`field_errors` names each field). A profile `url`
@@ -22278,6 +22376,16 @@ paths:
                     additionalProperties: true
         '403':
           $ref: '#/components/responses/Forbidden'
+        '409':
+          description: >-
+            A request with this Idempotency-Key is still running
+            (`idempotency_in_flight`), or one did not finish
+            (`idempotency_indeterminate`: look for its job in `GET
+            /sync/jobs`, then use a new key). This request queued nothing.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '422':
           description: >-
             Validation failed (`field_errors` names each field). A profile `url`
