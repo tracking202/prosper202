@@ -28,7 +28,7 @@ partially populated `vendor/` with no `vendor/bin/` and empty package
 directories.
 
 Expect roughly 76 environmental test errors in this state. Suites needing
-Symfony Console (`tests/Cli/*`), Slim (`tests/Attribution/Api/*`), a live DB
+Symfony Console (`tests/Cli/*`), a live DB
 singleton, or memcache error out with class-not-found messages. They are not
 regressions.
 
