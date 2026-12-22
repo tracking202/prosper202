@@ -214,11 +214,13 @@ class AdaptiveDeletionTest(unittest.TestCase):
         self.assertIn("nothing deleted", out)
         self.assertTrue(db.query.call_args.args[0].startswith("SELECT COUNT"))
         self.assertNotIn("DELETE ", db.query.call_args.args[0])
+        db.note_deletion.assert_not_called()
 
     def test_pressure_pauses_without_starting_a_transaction(self):
         code, db, event, out = self.run_controller(
             ["--execute"], ["500", "0"], [healthy(cpu=90), healthy(), healthy()])
         self.assertEqual(0, code)
+        db.note_deletion.assert_called_once_with(1735689600)
         self.assertEqual(2, db.query.call_count)
         self.assertIn(5, event.waits)
         self.assertIn("PAUSE", out)

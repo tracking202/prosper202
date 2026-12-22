@@ -121,12 +121,15 @@ final class EdgeLedger
     }
 
     /**
-     * @return array{clicks_stored: int, highest_click_id: ?int, highest_fallback_click_id: ?int, updated_at: ?int}
+     * updated_at is when a click was last stored.
+     *
+     * @return array{clicks_stored: int, highest_click_id: ?int, highest_fallback_click_id: ?int,
+     *     clicks_deleted_before: ?int, updated_at: ?int}
      */
     public function totals(): array
     {
         $row = $this->conn->fetchOne($this->conn->prepareWrite(
-            'SELECT clicks_stored, highest_click_id, highest_fallback_click_id, updated_at FROM `'
+            'SELECT clicks_stored, highest_click_id, highest_fallback_click_id, clicks_deleted_before, updated_at FROM `'
                 . TableRegistry::EDGE_STATE . '` WHERE state_id = 1'
         ));
         $id = static fn (string $column): ?int => (int) ($row[$column] ?? 0) === 0 ? null : (int) $row[$column];
@@ -135,8 +138,30 @@ final class EdgeLedger
             'clicks_stored' => (int) ($row['clicks_stored'] ?? 0),
             'highest_click_id' => $id('highest_click_id'),
             'highest_fallback_click_id' => $id('highest_fallback_click_id'),
+            'clicks_deleted_before' => $id('clicks_deleted_before'),
             'updated_at' => $id('updated_at'),
         ];
+    }
+
+    /**
+     * The install is deleting its clicks from before $cutoff: one sent again
+     * from before then is not stored a second time (EdgeIngest).
+     */
+    public function clicksDeleted(int $cutoff): void
+    {
+        try {
+            $this->write(
+                'UPDATE `' . TableRegistry::EDGE_STATE . '` SET clicks_deleted_before = GREATEST(clicks_deleted_before, ?)'
+                    . ' WHERE state_id = 1',
+                'i',
+                [$cutoff]
+            );
+        } catch (\Throwable $e) {
+            // A database waiting for the upgrade that makes the table holds no edge click.
+            if (!Connection::isMysqlError($e, 1146, "doesn't exist")) {
+                throw $e;
+            }
+        }
     }
 
     /** Notes a click refused; one refused again for the same reason is the same row. */

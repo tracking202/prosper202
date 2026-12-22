@@ -51,6 +51,9 @@ final class EdgeIngest
     /** No chunk is started after this many seconds of a request. */
     public const RUN_SECONDS = 15;
 
+    /** How long a re-click is asked for again while its click is not held. */
+    public const RECLICK_WAIT = 86400;
+
     private const UNFINISHED = 'The click is stored and its report rows are not finished; send it again';
     private const ATTEMPTS = 4;
     private const LOCK_WAIT = 5;
@@ -71,6 +74,9 @@ final class EdgeIngest
 
     /** @var \Closure(): float */
     private readonly \Closure $clock;
+
+    /** Clicks from before this time were deleted here; 0 when none were. */
+    private int $deletedBefore = 0;
 
     /** @param (\Closure(): float)|null $clock seconds, for the request's budget */
     public function __construct(
@@ -131,6 +137,7 @@ final class EdgeIngest
             return array_values($answers);
         }
         try {
+            $this->deletedBefore = $this->ledger->totals()['clicks_deleted_before'] ?? 0;
             foreach ($this->chunks($clicks) as $chunk) {
                 $answers += ($this->clock)() - $started < self::RUN_SECONDS
                     ? $this->storeChunk($chunk, $now)
@@ -187,6 +194,10 @@ final class EdgeIngest
             foreach ($chunk as $n => $click) {
                 $before = $held[$click->id]['click'] ?? null;
                 if ($before === null) {
+                    if ($click->at < $this->deletedBefore) {
+                        $answers[$n] = $this->refused($click->id, $click->at, $this->deleted(), $now);
+                        unset($chunk[$n]);
+                    }
                     continue;
                 }
                 $same = $before === $click->fingerprint();
@@ -452,6 +463,14 @@ final class EdgeIngest
         }
     }
 
+    private function deleted(): EdgeClickRefused
+    {
+        return new EdgeClickRefused(
+            EdgeClickRefused::DELETED,
+            'The install has deleted its clicks from before ' . gmdate('Y-m-d H:i', $this->deletedBefore) . ' UTC'
+        );
+    }
+
     /** @return array{id: ?int, status: string, reason?: string, message?: string} */
     private function storeReClick(EdgeClick $click, int $now): array
     {
@@ -464,6 +483,12 @@ final class EdgeIngest
                 }
 
                 return ['id' => $click->id, 'status' => self::ALREADY];
+            }
+            if ($held['click'] === null && ($click->at < $this->deletedBefore || $click->at <= $now - self::RECLICK_WAIT)) {
+                return $this->refused($click->id, $click->at, $click->at < $this->deletedBefore ? $this->deleted() : new EdgeClickRefused(
+                    EdgeClickRefused::CLICK_UNKNOWN,
+                    'A re-click of a click that did not come within a day of it'
+                ), $now);
             }
             if ($held['click'] === null) {
                 return self::retry($click->id, 'A re-click of a click the install does not hold; send the click first');

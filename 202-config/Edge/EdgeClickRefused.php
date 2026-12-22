@@ -17,6 +17,10 @@ final class EdgeClickRefused extends \InvalidArgumentException
     public const TRACKER = 'tracker_unknown';
     /** The campaign, landing page, rotator or rule is not the link's account's. */
     public const NOT_ACCOUNTS = 'not_the_accounts';
+    /** The install has deleted its clicks from that time. */
+    public const DELETED = 'deleted';
+    /** A re-click older than RECLICK_WAIT whose click never came. */
+    public const CLICK_UNKNOWN = 'click_unknown';
     /** The database refused a value of the click. */
     public const DATABASE = 'value_refused';
 

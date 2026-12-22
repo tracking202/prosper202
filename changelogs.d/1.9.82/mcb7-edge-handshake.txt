@@ -1,0 +1,1 @@
+-- New: GET /api/v3/edge/handshake tells an edge which install it talks to, how many of its clicks are stored, the highest click IDs, when a click was last stored and the status of its key, so an edge can send again what a database restored from a backup no longer holds, with no click stored twice. Clicks from before a time the install deleted its click data are not taken back.

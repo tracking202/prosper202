@@ -6,6 +6,7 @@ namespace Prosper202\Click;
 
 use Prosper202\Conversion\Ledger\SupersededReason;
 use Prosper202\Database\Connection;
+use Prosper202\Edge\EdgeLedger;
 use Prosper202\Report\RollupDirty;
 
 /**
@@ -243,6 +244,9 @@ final class ClickRetention
     {
         $report = self::emptyReport();
         $users = $this->accountsOlderThan($cutoff);
+        if ($users !== []) {
+            (new EdgeLedger($this->conn))->clicksDeleted($cutoff);
+        }
 
         while ($users !== []) {
             foreach ($users as $k => $userId) {

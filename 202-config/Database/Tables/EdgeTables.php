@@ -66,7 +66,11 @@ final class EdgeTables
         );
     }
 
-    /** One row, state_id 1: every click the edge sent that was ever stored, and the highest ids of its two ranges. */
+    /**
+     * One row, state_id 1: every click the edge sent that was ever stored,
+     * the highest ids of its two ranges, and the time clicks from before
+     * have been deleted up to (ClickRetention), 0 for never.
+     */
     public static function edgeState(): SchemaDefinition
     {
         return SchemaBuilder::fromRawSql(
@@ -76,6 +80,7 @@ final class EdgeTables
                 `clicks_stored` bigint(20) unsigned NOT NULL DEFAULT '0',
                 `highest_click_id` bigint(20) unsigned NOT NULL DEFAULT '0',
                 `highest_fallback_click_id` bigint(20) unsigned NOT NULL DEFAULT '0',
+                `clicks_deleted_before` int(10) unsigned NOT NULL DEFAULT '0',
                 `updated_at` int(10) unsigned NOT NULL DEFAULT '0',
                 PRIMARY KEY (`state_id`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"

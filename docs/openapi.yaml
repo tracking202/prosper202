@@ -1331,6 +1331,10 @@ paths:
                         type: integer
                         nullable: true
                         description: The highest stored id from 90,000,000,000 up
+                      clicks_deleted_before:
+                        type: integer
+                        nullable: true
+                        description: Unix time the install's clicks have been deleted up to; null for never
                       updated_at:
                         type: integer
                         nullable: true
@@ -1449,7 +1453,7 @@ paths:
                           description: 0 for a click sent without an id that can be read
                         reason:
                           type: string
-                          enum: [invalid, id_out_of_range, conflict, tracker_unknown, not_the_accounts, value_refused]
+                          enum: [invalid, id_out_of_range, conflict, tracker_unknown, not_the_accounts, deleted, click_unknown, value_refused]
                         message:
                           type: string
                         click_time:
@@ -1473,6 +1477,49 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "422":
           $ref: "#/components/responses/ValidationError"
+
+  /edge/handshake:
+    get:
+      tags: [Edge]
+      summary: What the install holds of the edge's clicks
+      description: |
+        For the edge, signed in with its key. A database restored from a
+        backup answers what it held then, and the edge sends every batch
+        since `last_stored_at` again (documentation/api/34-edge.md).
+      operationId: edgeHandshake
+      security:
+        - EdgeKey: []
+      responses:
+        "200":
+          description: What the install holds
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      install_id:
+                        type: string
+                        description: 64 hex characters that name the install; another database has another
+                      key:
+                        type: object
+                        properties:
+                          status:
+                            type: string
+                            enum: [active, replaced]
+                          expires_at:
+                            type: integer
+                            nullable: true
+                      clicks_stored: { type: integer }
+                      highest_click_id: { type: integer, nullable: true }
+                      highest_fallback_click_id: { type: integer, nullable: true }
+                      last_stored_at: { type: integer, nullable: true }
+                      clicks_deleted_before: { type: integer, nullable: true }
+                      time: { type: integer }
+        "401":
+          description: The key is not one of this install's, or was revoked
 
   /edge/clicks:
     post:

@@ -416,6 +416,115 @@ final class EdgeIngestIntegrationTest extends TestCase
         self::assertStringContainsString($says, $answer);
     }
 
+    /** @return array<string, mixed> */
+    private static function handshake(): array
+    {
+        [$status, , $body] = self::request('GET', '/api/v3/edge/handshake', ['Authorization: Bearer ' . self::$key]);
+        self::assertSame(200, $status, $body . self::serverLog());
+
+        return json_decode($body, true, 8, JSON_THROW_ON_ERROR)['data'];
+    }
+
+    /**
+     * An install put back to an earlier backup: the handshake says when it
+     * last stored a click, and what the edge sent from then on, sent again,
+     * leaves every click once.
+     */
+    public function testAfterARestoreTheHandshakeLeadsToTheMissingClicksAndNoOthers(): void
+    {
+        $batches = [];
+        $send = static function (int ...$offsets) use (&$batches): void {
+            $batch = array_map(static fn (int $n): array => self::click(['id' => self::FIRST + 50000 + $n]), $offsets);
+            self::assertSame(array_fill(0, count($batch), 'stored'), self::statuses($batch), self::serverLog());
+            $batches[] = [time(), $batch];
+        };
+        $send(3, 1);
+        $tables = [...ClickRetention::TABLES, '202_edge_state', '202_last_ips'];
+        $held = static fn (): array => array_map(static fn (string $table): int => (int) self::one("SELECT COUNT(*) FROM $table"), array_combine($tables, $tables));
+        $backup = self::handshake();
+        foreach ($tables as $table) {
+            self::q("DROP TABLE IF EXISTS backup_$table");
+            self::q("CREATE TABLE backup_$table AS SELECT * FROM $table");
+        }
+        sleep(1);
+        $send(5, 2);
+        $send(9);
+        $whole = $held();
+        $before = self::handshake();
+        self::assertSame(self::FIRST + 50009, $before['highest_click_id']);
+        self::assertSame($backup['clicks_stored'] + 3, $before['clicks_stored']);
+        try {
+            foreach ($tables as $table) {
+                self::q("DELETE FROM $table");
+                self::q("INSERT INTO $table SELECT * FROM backup_$table");
+            }
+        } finally {
+            foreach ($tables as $table) {
+                self::q("DROP TABLE backup_$table");
+            }
+        }
+
+        $restored = self::handshake();
+        self::assertSame(array_diff_key($backup, ['time' => 0]), array_diff_key($restored, ['time' => 0]), 'it answers what the backup held');
+        self::assertNotSame($whole, $held());
+        // The edge's rule (documentation/api/34-edge.md): every batch sent from then on, and one that overlaps.
+        self::assertLessThan($before['clicks_stored'], $restored['clicks_stored'], 'the gap the edge sees');
+        $again = [];
+        foreach ($batches as [$sentAt, $batch]) {
+            if ($sentAt >= $restored['last_stored_at'] - 3600) {
+                $again = [...$again, ...self::statuses($batch)];
+            }
+        }
+        self::assertSame(['already_stored', 'already_stored', 'stored', 'stored', 'stored'], $again);
+        self::assertSame($whole, $held(), 'every table as before the restore, no click twice');
+        $after = self::handshake();
+        foreach (['install_id', 'clicks_stored', 'highest_click_id', 'clicks_deleted_before'] as $field) {
+            self::assertSame($before[$field], $after[$field], $field);
+        }
+    }
+
+    public function testTheHandshakeNamesTheInstallAndTheKeyAndNoSecret(): void
+    {
+        $answer = self::handshake();
+        self::assertSame('active', $answer['key']['status']);
+        self::assertSame($answer['install_id'], self::handshake()['install_id']);
+        self::assertMatchesRegularExpression('/\A[0-9a-f]{64}\z/', $answer['install_id']);
+        $secrets = array_column(self::requireScratch()->query(
+            'SELECT secret_value FROM 202_deployment_secrets WHERE CHAR_LENGTH(secret_value) >= 32'
+        )->fetch_all(), 0);
+        self::assertNotSame([], $secrets);
+        self::assertSame(str_replace($secrets, '', json_encode($answer)), json_encode($answer), 'no value of 202_deployment_secrets');
+        self::statuses([self::click(['id' => ClickId::EDGE_FALLBACK_FIRST + 5])]);
+        self::assertSame(ClickId::EDGE_FALLBACK_FIRST + 5, self::handshake()['highest_fallback_click_id']);
+        foreach (ClickRetention::TABLES as $table) {
+            self::q("DELETE FROM $table WHERE click_id = " . (ClickId::EDGE_FALLBACK_FIRST + 5));
+        }
+        self::assertSame(401, self::request('GET', '/api/v3/edge/handshake', ['Authorization: Bearer ' . EdgeKeys::PREFIX . str_repeat('0', 64)])[0]);
+    }
+
+    /** Clicks the install deleted on purpose do not come back with a replay. */
+    public function testAClickFromBeforeADeletionIsNotStoredASecondTime(): void
+    {
+        $old = self::click(['at' => time() - 40 * 86400]);
+        $new = self::click();
+        self::assertSame(['stored', 'stored'], self::statuses([$old, $new]), self::serverLog());
+        $total = self::handshake()['clicks_stored'];
+        $cutoff = time() - 30 * 86400;
+        (new ClickRetention(new Connection(self::requireScratch())))->deleteOlderThan($cutoff, time() + 60);
+        self::assertSame(0, self::tablesHolding($old['id']));
+        self::assertSame($cutoff, self::handshake()['clicks_deleted_before']);
+        $reclick = ['entry' => 'redirector', 'tracker' => self::REDIRECTOR, 'campaign_id' => 0, 'reclick' => true] + $old;
+        [$status, $body] = self::send([$old, $new, ['at' => time() - 10] + $reclick, ['at' => time() - 90000] + $reclick, $reclick]);
+        self::assertSame(
+            ['deleted', null, null, 'click_unknown', 'deleted'],
+            array_map(static fn (array $c): ?string => $c['reason'] ?? null, $body['data']['clicks'])
+        );
+        self::assertSame([503, 'already_stored', 'retry'], [$status, $body['data']['clicks'][1]['status'], $body['data']['clicks'][2]['status']]);
+        self::assertSame(0, self::tablesHolding($old['id']));
+        self::assertSame($total, self::handshake()['clicks_stored']);
+        self::q('UPDATE 202_edge_state SET clicks_deleted_before = 0');
+    }
+
     public function testAnotherMethodOrPathIsNotFound(): void
     {
         foreach ([['GET', '/api/v3/edge/clicks'], ['POST', '/api/v3/edge/keys']] as [$method, $path]) {

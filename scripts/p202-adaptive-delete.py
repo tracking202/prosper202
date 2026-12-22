@@ -31,6 +31,7 @@ CLICK_TABLES = (
     "202_edge_clicks", "202_click_latest_visits", "202_clicks",
 )
 REQUIRED_TABLES = CLICK_TABLES + (
+    "202_edge_state",
     "202_attribution_rollup_dirty", "202_attribution_models",
     "202_attribution_journeys", "202_attribution_journey_meta",
     "202_attribution_credits",
@@ -95,6 +96,11 @@ class MariaDB:
         rows = self.query("SELECT user_id FROM 202_clicks GROUP BY user_id "
                           "HAVING MIN(click_time)<%d ORDER BY user_id;" % cutoff)
         return [int(value) for value in rows.splitlines()]
+
+    def note_deletion(self, cutoff):
+        # What an edge sends again from before the cutoff is not stored again.
+        self.query("UPDATE 202_edge_state SET clicks_deleted_before="
+                   "GREATEST(clicks_deleted_before,%d) WHERE state_id=1;" % cutoff)
 
     def status(self):
         names = ",".join("'" + name + "'" for name in STATUS_NAMES)
@@ -345,6 +351,8 @@ def run(args, db, sampler, stop):
     if not accounts:
         log("Complete: no accounts have clicks older than the cutoff")
         return 0
+    if args.execute:
+        db.note_deletion(cutoff)
     sampler.sample()
     if stop.wait(1):
         return 130

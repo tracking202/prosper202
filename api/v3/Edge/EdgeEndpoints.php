@@ -12,6 +12,7 @@ use Api\V3\HttpException;
 use Api\V3\RequestContext;
 use Api\V3\Support\PayloadKeys;
 use Prosper202\Database\Connection;
+use Prosper202\Database\InstallId;
 use Prosper202\Edge\EdgeIngest;
 use Prosper202\Edge\EdgeKeys;
 use Prosper202\Edge\EdgeLedger;
@@ -92,9 +93,34 @@ final class EdgeEndpoints
         }
 
         return match ([$method, $path]) {
+            ['GET', '/edge/handshake'] => $this->handshake($held, $now),
             ['POST', '/edge/clicks'] => $this->clicks($now),
             default => throw new HttpException('Not found', 404),
         };
+    }
+
+    /**
+     * What the edge resumes from: which install this is, and what it holds.
+     * A database restored from a backup answers what it held then.
+     *
+     * @param array{status: string, key_prefix: string, created_at: int, last_used_at: ?int, expires_at: ?int} $key
+     * @return array{int, array<string, mixed>}
+     */
+    private function handshake(array $key, int $now): array
+    {
+        $totals = (new EdgeLedger($this->conn))->totals();
+
+        return [200, ['data' => [
+            // The id itself keys signatures here (OfferTestsController), so its hash names the install.
+            'install_id' => hash('sha256', 'p202-edge-install|' . InstallId::of($this->db)),
+            'key' => ['status' => $key['status'], 'expires_at' => $key['expires_at']],
+            'clicks_stored' => $totals['clicks_stored'],
+            'highest_click_id' => $totals['highest_click_id'],
+            'highest_fallback_click_id' => $totals['highest_fallback_click_id'],
+            'last_stored_at' => $totals['updated_at'],
+            'clicks_deleted_before' => $totals['clicks_deleted_before'],
+            'time' => $now,
+        ]]];
     }
 
     /** @return array{int, array<string, mixed>} */

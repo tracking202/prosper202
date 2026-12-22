@@ -107,6 +107,10 @@ the clicks it did not reach as `retry`.
 - `tracker_unknown`: no tracking link has that `t202id`.
 - `not_the_accounts`: the campaign, landing page, redirector or rule named is
   not one of the tracking link's account.
+- `deleted`: the install has deleted its clicks from that time (the Click
+  data setting, or a deletion by date), and would only delete it again.
+- `click_unknown`: a re-click whose click did not come within a day. Send a
+  click before its re-clicks.
 - `value_refused`: the database refuses a value. The PHP error log says which.
 
 A body that is not a batch is a 400 or 422, one too large a 413, and a key
@@ -144,6 +148,34 @@ keywords, addresses and URLs in nearly every click:
 The machine was busy with other work, so read them against each other. 2,000
 clicks took 11 to 13 seconds, inside PHP's 30-second limit, which is why a
 request takes no more.
+
+## `GET /edge/handshake`
+
+What the edge resumes from, when it starts and now and then after:
+
+```json
+{"data": {"install_id": "5f0c...", "key": {"status": "active", "expires_at": null},
+  "clicks_stored": 48210, "highest_click_id": 10000048233,
+  "highest_fallback_click_id": null, "last_stored_at": 1797900012,
+  "clicks_deleted_before": null, "time": 1797900020}}
+```
+
+| Field | Meaning |
+| ----- | ------- |
+| `install_id` | Names the install: another value is another database, one reinstalled in place included. Do not send it another install's clicks |
+| `key` | `active`, or `replaced` with the time it ends (`expires_at`): fetch the new key before then |
+| `clicks_stored` | How many clicks an edge sent that were ever stored |
+| `highest_click_id`, `highest_fallback_click_id` | The highest id stored below 90,000,000,000, and from there up. An allocator that lost its number starts above this and above every id in the edge's own archive |
+| `last_stored_at` | When a click was last stored, by the install's clock |
+| `clicks_deleted_before` | Clicks from before then are answered `deleted` |
+
+**After a restore.** A database put back from a backup answers what it held
+then. The gap shows as a `clicks_stored` or `highest_click_id` lower than the
+install answered before. The edge then sends every batch it sent since
+`last_stored_at`, less an hour for clocks that differ, again: a click held is
+`already_stored`, the rest are stored, and none twice. Ids are not given out
+in time order, so do not send by id. An edge key made after the backup was
+taken is not in it: the edge gets a 401, and needs a new key.
 
 ## App installs
 
