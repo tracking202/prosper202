@@ -15,15 +15,16 @@ import (
 // Opts controls how a response is rendered. The zero value renders a human
 // table to stdout; flags select JSON/CSV/quiet/ndjson and column shaping.
 type Opts struct {
-	JSON       bool
-	CSV        bool
-	Quiet      bool     // id-only: one id per line, no header (for scripting)
-	NDJSON     bool     // newline-delimited JSON, one row per line
-	Wide       bool     // show all columns (no width cap)
-	RawHeaders bool     // keep raw API keys as headers instead of friendly names
-	Fields     []string // explicit column selection (in order)
-	Compact    bool     // JSON on one line, HTML characters unescaped (for agents)
-	NoAll      bool     // the command has no --all that reads every page, so none is offered
+	JSON         bool
+	CSV          bool
+	Quiet        bool     // id-only: one id per line, no header (for scripting)
+	NDJSON       bool     // newline-delimited JSON, one row per line
+	Wide         bool     // show all columns (no width cap)
+	RawHeaders   bool     // keep raw API keys as headers instead of friendly names
+	Fields       []string // explicit column selection (in order)
+	Compact      bool     // JSON on one line, HTML characters unescaped (for agents)
+	ExactNumbers bool     // preserve the digits of JSON integers such as click IDs
+	NoAll        bool     // the command has no --all that reads every page, so none is offered
 }
 
 // friendlyHeaders maps raw API field names to human-readable column headers.
@@ -83,10 +84,10 @@ func RenderWith(data []byte, opts Opts) error {
 		return nil
 	}
 	if opts.NDJSON {
-		return renderNDJSON(data)
+		return renderNDJSON(data, opts.ExactNumbers)
 	}
 	if opts.JSON {
-		renderJSON(data, opts.Compact)
+		renderJSON(data, opts.Compact, opts.ExactNumbers)
 		return nil
 	}
 	if opts.CSV {
@@ -97,7 +98,7 @@ func RenderWith(data []byte, opts Opts) error {
 	}
 
 	var parsed interface{}
-	if err := json.Unmarshal(data, &parsed); err != nil {
+	if err := decodeOutput(data, &parsed, opts.ExactNumbers); err != nil {
 		_, _ = os.Stdout.Write(data)
 		fmt.Println()
 		return nil
@@ -164,8 +165,17 @@ func noteSpendLedger(data []byte) {
 	fmt.Fprintln(os.Stderr, line)
 }
 
-func renderJSON(data []byte, compact bool) {
-	if compact {
+func decodeOutput(data []byte, dst *interface{}, exactNumbers bool) error {
+	if !exactNumbers || !json.Valid(data) {
+		return json.Unmarshal(data, dst)
+	}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	return decoder.Decode(dst)
+}
+
+func renderJSON(data []byte, compact, exactNumbers bool) {
+	if compact && !exactNumbers {
 		if out, ok := canonicalCompact(data); ok {
 			// A closed stdout (piping to `head`) is not actionable here.
 			_, _ = os.Stdout.Write(out)
@@ -173,7 +183,7 @@ func renderJSON(data []byte, compact bool) {
 		}
 	}
 	var parsed interface{}
-	if json.Unmarshal(data, &parsed) == nil {
+	if decodeOutput(data, &parsed, exactNumbers) == nil {
 		if compact {
 			renderCompactJSON(data, parsed)
 			return
@@ -210,7 +220,7 @@ func renderCompactJSON(data []byte, parsed interface{}) {
 
 // renderQuiet prints one id per row (no header) for scripting pipelines.
 func renderQuiet(data []byte) {
-	for _, obj := range rowsOf(data) {
+	for _, obj := range rowsOf(data, true) {
 		if id := idOf(obj); id != "" {
 			fmt.Println(id)
 		}
@@ -218,7 +228,7 @@ func renderQuiet(data []byte) {
 }
 
 // renderNDJSON prints one compact JSON object per row, or nothing and the error when a row cannot be encoded.
-func renderNDJSON(data []byte) error {
+func renderNDJSON(data []byte, exactNumbers bool) error {
 	// A masked answer's flag sits beside its rows; each line carries it, so
 	// a reader of one line knows its blanks are hidden, not zero. So does a
 	// truncated one's: a reader summing the lines knows rows remain.
@@ -230,7 +240,7 @@ func renderNDJSON(data []byte) error {
 	parsed := json.Unmarshal(data, &top) == nil
 	masked := parsed && top.Masked
 	truncated := parsed && string(top.Truncated) == "true"
-	lines, err := ndjsonLines(rowsOf(data), masked, truncated)
+	lines, err := ndjsonLines(rowsOf(data, exactNumbers), masked, truncated)
 	if err != nil {
 		return err
 	}
@@ -279,9 +289,9 @@ func (e *encodeError) HintText() string {
 }
 
 // rowsOf extracts the list of row objects from any of the response shapes.
-func rowsOf(data []byte) []map[string]interface{} {
+func rowsOf(data []byte, exactNumbers bool) []map[string]interface{} {
 	var parsed interface{}
-	if json.Unmarshal(data, &parsed) != nil {
+	if decodeOutput(data, &parsed, exactNumbers) != nil {
 		return nil
 	}
 	var items []interface{}
@@ -318,16 +328,19 @@ func idOf(obj map[string]interface{}) string {
 	// aff_network_id; accounts carry ppc_network_id; snapshots and exports
 	// carry model_id; subscriptions carry customer_id; webhook deliveries
 	// carry webhook_id, and customer_id precedes company_id because an LTV
-	// customer row carries the company it belongs to. user_id is last
-	// because it is a foreign key on almost every row.
+	// customer row carries the company it belongs to. A goal outcome carries
+	// goal_id, and SKAN encodings, app notifications, conversions and app
+	// report groups carry it as a reference, so goal_id sits after every key
+	// those rows own and outcome_id ahead of it. user_id is last because it
+	// is a foreign key on almost every row.
 	// TestRenderQuietPrefersTheRowsOwnPrimaryKeyOverUserId pins one row per
 	// shape, including the nullable-foreign-key case.
-	for _, k := range []string{"id", "conv_id", "click_id", "tracker_id", "text_ad_id",
+	for _, k := range []string{"id", "conv_id", "outcome_id", "click_id", "tracker_id", "text_ad_id",
 		"landing_page_id", "aff_campaign_id", "ppc_account_id", "aff_network_id",
 		"ppc_network_id", "rule_id", "rotator_id", "event_id", "encoding_id",
 		"postback_id", "registration_id", "snapshot_id", "export_id", "model_id", "delivery_id",
 		"webhook_id", "integration_id", "field_id", "alias_id", "subscription_id",
-		"customer_id", "company_id", "product_id", "user_id"} {
+		"customer_id", "company_id", "product_id", "goal_id", "user_id"} {
 		// Presence is not enough: a nullable foreign key (a customer with no
 		// company) is present with a nil value, and returning its empty
 		// string here both shadows the row's real key and makes renderQuiet
@@ -697,7 +710,7 @@ func numericValue(raw interface{}) (float64, bool) {
 
 func renderCSVData(data []byte, opts Opts) {
 	var parsed interface{}
-	if err := json.Unmarshal(data, &parsed); err != nil {
+	if err := decodeOutput(data, &parsed, opts.ExactNumbers); err != nil {
 		_, _ = os.Stdout.Write(data)
 		if len(data) == 0 || data[len(data)-1] != '\n' {
 			fmt.Println()

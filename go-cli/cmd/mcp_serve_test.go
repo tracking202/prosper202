@@ -37,6 +37,7 @@ func TestMCPServerOverStdio(t *testing.T) {
 	srv := fake.server(t)
 	tmp := t.TempDir()
 	setTestHome(t, tmp)
+	pinFixture(t, srv.URL)
 	writeTestConfig(t, tmp, srv.URL, "test-key-123456")
 	ctx := context.Background()
 
@@ -102,6 +103,7 @@ func TestMCPServerReadOnlyAndStagedReachEveryCall(t *testing.T) {
 	srv := fake.server(t)
 	tmp := t.TempDir()
 	setTestHome(t, tmp)
+	pinFixture(t, srv.URL)
 	writeTestConfig(t, tmp, srv.URL, "test-key-123456")
 	ctx := context.Background()
 
@@ -295,6 +297,7 @@ func TestMCPRenamedToolAnswersItsOlderName(t *testing.T) {
 	srv := fake.server(t)
 	tmp := t.TempDir()
 	setTestHome(t, tmp)
+	pinFixture(t, srv.URL)
 	writeTestConfig(t, tmp, srv.URL, "test-key-123456")
 	ctx := context.Background()
 
@@ -327,5 +330,24 @@ func TestMCPRenamedToolAnswersItsOlderName(t *testing.T) {
 	}
 	if mcpHit(fake.requests(), "DELETE /api/v3/aff-networks/4") {
 		t.Fatal("the read-only server's delete reached the install")
+	}
+}
+
+func TestMCPServerPolicyKeepsResolvedOuterTaskTarget(t *testing.T) {
+	savedSession := sessionTarget
+	t.Cleanup(func() { sessionTarget = savedSession; resetCommandState() })
+	syncProfiles(t, "https://source.example", "https://target.example")
+	unsetTaskTargetEnv(t)
+	taskTarget = ""
+	sessionTarget = "v1.1.approved-shell-target"
+	if err := configureTaskTarget(); err != nil {
+		t.Fatal(err)
+	}
+	policy, err := newMCPServerPolicy(false, false, "target")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !containsArg(policy.childArgs("whoami"), "--task-target="+sessionTarget) {
+		t.Fatalf("child policy lost the outer task target: %+v", policy)
 	}
 }
