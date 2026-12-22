@@ -579,15 +579,17 @@ final class GeoConfidenceIntegrationTest extends TestCase
      */
     public function testUnverifiedIncomeSetsNoBreakEvenTarget(): void
     {
+        // One instant for every answer, so late_sales.as_of cannot tick between them.
+        $now = time() + 60 * 86400;
         $day = ['time_from' => (string) (self::$seededAt - 43200), 'time_to' => (string) (self::$seededAt + 43199)];
-        $verified = $this->geo($day, self::SAME_NAME);
+        $verified = $this->geo($day, self::SAME_NAME, $now);
         self::assertTrue($verified['judged']);
         self::assertSame('break_even', $verified['model']['target_basis']);
 
         $where = 'WHERE user_id = ' . self::SAME_NAME;
         try {
             self::q("UPDATE 202_conversion_logs SET currency = 'EUR' $where ORDER BY click_id LIMIT 1");
-            $answer = $this->geo($day, self::SAME_NAME);
+            $answer = $this->geo($day, self::SAME_NAME, $now);
             self::assertTrue($answer['judged']);
             self::assertSame('account', $answer['model']['target_basis']);
             self::assertSame(round(1180.0 / 58, 6), $answer['model']['target'], 'cost over sales, not income over sales');
@@ -595,7 +597,7 @@ final class GeoConfidenceIntegrationTest extends TestCase
         } finally {
             self::q("UPDATE 202_conversion_logs SET currency = 'USD' $where");
         }
-        self::assertSame($verified, $this->geo($day, self::SAME_NAME));
+        self::assertSame($verified, $this->geo($day, self::SAME_NAME, $now));
     }
 
     /**
