@@ -21,6 +21,9 @@ final class ProgressPanel
         'conversion' => ['Send a test conversion', 'through the postback URL you give your network'],
     ];
 
+    private const CONNECTOR = 'https://mcp.tracking202.com/mcp';
+    private const ASK_CLAUDE = 'Set up my first campaign in Prosper202.';
+
     private function __construct()
     {
     }
@@ -54,6 +57,12 @@ final class ProgressPanel
         if ($progress['next'] !== null && $progress['next'] !== 'click') {
             $html .= '<div class="p202-form-actions mb-3"><a class="btn btn-primary btn-sm" href="' . self::e($base . $steps[$progress['next']]['page']) . '">'
                 . self::e(self::TODO[$progress['next']][0]) . '</a></div>';
+        }
+
+        if (!$steps['campaign']['done']) {
+            $html .= '<p class="small mb-3">Or have Claude do it. Add the connector <code class="text-break">' . self::CONNECTOR . '</code> in Claude\'s settings, approve it here, then ask:'
+                . ' <q>' . self::ASK_CLAUDE . '</q> <button type="button" class="btn btn-secondary btn-sm p202-copy" data-p202-copy="' . self::ASK_CLAUDE . '">Copy</button>'
+                . ' <span class="text-secondary">Claude can only reach an install that is on the internet.</span></p>';
         }
 
         return $html . self::settings($progress['settings'], $base) . '</div>';

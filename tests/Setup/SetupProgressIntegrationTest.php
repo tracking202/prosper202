@@ -283,6 +283,21 @@ final class SetupProgressIntegrationTest extends TestCase
         self::assertSame([true, SetupProgress::TEST, self::AT + 3], [self::read()['steps'][4]['done'], self::read()['steps'][4]['from'], self::read()['steps'][4]['at']]);
     }
 
+    public function testThePanelOffersClaudeUntilThereIsACampaign(): void
+    {
+        $panel = static function (): string {
+            $progress = self::read();
+            $progress['steps'][2]['url'] = null;
+
+            return ProgressPanel::body($progress + ['settings' => ['base_url' => 'https://t.example.com/', 'https' => true, 'timezone' => null]], '/p/');
+        };
+        $html = $panel();
+        self::assertStringContainsString('data-p202-copy="Set up my first campaign in Prosper202."', $html);
+        self::assertStringContainsString('https://mcp.tracking202.com/mcp', $html);
+        self::campaign(self::USER);
+        self::assertStringNotContainsString('Claude', $panel());
+    }
+
     public function testThePanelSaysWhatIsDoneAndEscapesNames(): void
     {
         self::source(self::USER);
