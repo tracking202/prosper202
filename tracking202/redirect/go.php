@@ -51,9 +51,10 @@ $redirect_site_url = '';
 if (isset($_GET['lpip']) && is_numeric($_GET['lpip'])) {
     // A link naming its own destination (PurLinkDestination) is resolved by
     // lp.php: the cookie holds the campaign's URL only.
-    if (!isset($_GET['p202_to']) && \Prosper202\Http\ClickCookie::value($_COOKIE, 'tracking202outbound') !== null) {
-        $tracking202outbound = \Prosper202\Http\ClickCookie::value($_COOKIE, 'tracking202outbound');
-    } else {
+    // It is the last page the visitor saw: another page's link is lp.php's too.
+    $tracking202outbound = isset($_GET['p202_to'])
+        ? null : \Prosper202\Http\ClickCookie::outboundOf($_COOKIE, (string) $_GET['lpip']);
+    if ($tracking202outbound === null) {
         require_once substr(__DIR__, 0, -21) . '/tracking202/redirect/lp.php';
     }
 

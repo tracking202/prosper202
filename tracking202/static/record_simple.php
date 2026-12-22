@@ -499,7 +499,9 @@ if (p202MayRecogniseVisitor($_GET, true)) {
 }
 $clickIdentity->sendCookie($_SERVER);
 //set outbound cookie
-setOutboundCookie($outbound_site_url);
+// It names its page: the visitor may see another before leaving this one.
+$outbound_cookie_url = $outbound_site_url . '&lpip=' . $rsLandingPageId;
+setOutboundCookie($outbound_cookie_url);
 
 //set dirty hour
 $de = new DataEngine();
@@ -555,7 +557,7 @@ echo p202ClickContextCookieJs($db, $_GET, (int) $mysql['user_id'], (string) $cli
 ]);
 echo p202ClickCookieJs([
     'tracking202subid' => (string) $click_id,
-    'tracking202outbound' => (string) $outbound_site_url,
+    'tracking202outbound' => $outbound_cookie_url,
 ], $_GET);
 echo p202MintPersonalizationCookieJs($db, (int) $mysql['user_id'], $_GET, (int) $click_id, trackingEnabled());
 echo p202DcsClickJs(
