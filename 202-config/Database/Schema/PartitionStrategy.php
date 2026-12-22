@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace Prosper202\Database\Schema;
 
 use mysqli;
+use Prosper202\Click\ClickId;
 use Prosper202\Database\Exceptions\QueryException;
 
 /**
@@ -22,19 +23,30 @@ final class PartitionStrategy
     private const int DEFAULT_RANGE_INCREMENT = 500000;
 
     /**
+     * The edge's click ids (ClickId::EDGE_FIRST up) in the tables keyed on
+     * click_id: 20 partitions of 2,500,000, the 50 million ids the install's
+     * own 100 hold in a fifth of the files, since an install with no edge
+     * keeps them empty.
+     */
+    private const int EDGE_PARTITION_COUNT = 20;
+    private const int EDGE_INCREMENT = 2500000;
+
+    /**
      * Generate a RANGE partition SQL statement by ID column.
      *
      * @param string $tableName The table to partition
      * @param string $column The column to partition by
      * @param int $partitions Number of partitions to create
      * @param int $increment Value increment per partition
+     * @param bool $edge Whether the column holds click ids, so the last partition is split at the edge's
      * @return string The ALTER TABLE statement for partitioning
      */
     public static function byRange(
         string $tableName,
         string $column,
         int $partitions = self::DEFAULT_PARTITION_COUNT,
-        int $increment = self::DEFAULT_RANGE_INCREMENT
+        int $increment = self::DEFAULT_RANGE_INCREMENT,
+        bool $edge = false
     ): string {
         $sql = "/*!50100 ALTER TABLE `{$tableName}` PARTITION BY RANGE ({$column}) (";
 
@@ -46,12 +58,48 @@ final class PartitionStrategy
 
         // Add MAXVALUE partition
         $maxPartition = $partitions + 1;
-        $partitionDefs[] = "PARTITION p{$maxPartition} VALUES LESS THAN MAXVALUE ENGINE = InnoDB";
+        if ($edge) {
+            array_push($partitionDefs, ...self::edgeRanges("p{$maxPartition}"));
+        } else {
+            $partitionDefs[] = "PARTITION p{$maxPartition} VALUES LESS THAN MAXVALUE ENGINE = InnoDB";
+        }
 
         $sql .= implode(',', $partitionDefs);
         $sql .= ") */";
 
         return $sql;
+    }
+
+    /**
+     * The statement that splits a table's last partition (VALUES LESS THAN
+     * MAXVALUE, named $last) at the edge's click ids, as byRange() makes it
+     * on a new install. It copies the rows $last holds, none on an install
+     * that has given out fewer ids than its own partitions cover.
+     */
+    public static function splitAtEdge(string $tableName, string $last): string
+    {
+        return "ALTER TABLE `{$tableName}` REORGANIZE PARTITION `{$last}` INTO ("
+            . implode(',', self::edgeRanges("`{$last}`")) . ')';
+    }
+
+    /**
+     * The install's last partition, ended at the edge's first id; the edge's;
+     * one for the rest of its main range; and the last, for its fallback ids.
+     *
+     * @return list<string>
+     */
+    private static function edgeRanges(string $last): array
+    {
+        $ranges = ["PARTITION {$last} VALUES LESS THAN (" . ClickId::EDGE_FIRST . ') ENGINE = InnoDB'];
+        for ($i = 1; $i <= self::EDGE_PARTITION_COUNT; $i++) {
+            $value = ClickId::EDGE_FIRST + self::EDGE_INCREMENT * $i;
+            $ranges[] = "PARTITION e{$i} VALUES LESS THAN ({$value}) ENGINE = InnoDB";
+        }
+        $rest = self::EDGE_PARTITION_COUNT + 1;
+        $ranges[] = "PARTITION e{$rest} VALUES LESS THAN (" . ClickId::EDGE_FALLBACK_FIRST . ') ENGINE = InnoDB';
+        $ranges[] = 'PARTITION emax VALUES LESS THAN MAXVALUE ENGINE = InnoDB';
+
+        return $ranges;
     }
 
     /**
@@ -122,7 +170,9 @@ final class PartitionStrategy
     }
 
     /**
-     * Get a list of tables that should be partitioned by range (ID).
+     * Get a list of tables that should be partitioned by range (ID). Those
+     * partitioned by click_id hold the edge's click ids too, which start far
+     * above the install's.
      *
      * @return array<array{table: string, column: string, increment: int}>
      */
