@@ -37,6 +37,7 @@ use Prosper202\Rotator\Criterion;
  */
 final class EdgeVisitReader
 {
+    private const DAY = 86400;
     private const UTM = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content'];
 
     /** @var array<string, mixed> one answer a question, for the life of the batch */
@@ -334,7 +335,10 @@ final class EdgeVisitReader
                 static fn (): bool => CrawlerRanges::contains($click->ip),
                 static function (?int $within) use (&$seen, &$first, $userId, $ipId, $click): bool {
                     foreach ($seen["$userId:$ipId"] ?? [] as $at) {
-                        if ($within === null || abs($click->at - $at) <= $within) {
+                        // The daily cleanup's window (null) has no time of its own: a visit made after
+                        // this one, stored before it, is taken as that window's day.
+                        $most = $at > $click->at ? ($within ?? self::DAY) : $within;
+                        if ($most === null || abs($click->at - $at) <= $most) {
                             return true;
                         }
                     }

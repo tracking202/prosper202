@@ -400,6 +400,18 @@ final class EdgeIngestIntegrationTest extends TestCase
         self::assertNull(self::one("SELECT 1 FROM 202_clicks_filter_reason WHERE click_id = {$clicks[0]['id']}"));
     }
 
+    /** A click that arrives days late is no repeat of a visit its address made days after it. */
+    public function testALateClickIsNotARepeatOfAVisitDaysAfterIt(): void
+    {
+        $today = self::click(['ip' => '81.2.69.177']);
+        $days = self::click(['ip' => '81.2.69.177', 'at' => time() - 3 * 86400]);
+        $hour = self::click(['ip' => '81.2.69.177', 'at' => time() - 3600]);
+        foreach ([[$today, '0'], [$days, '0'], [$hour, '1']] as [$click, $filtered]) {
+            self::assertSame(['stored'], self::statuses([$click]));
+            self::assertSame($filtered, self::one("SELECT click_filtered FROM 202_clicks WHERE click_id = {$click['id']}"));
+        }
+    }
+
     /** @return iterable<string, array{string, list<string>, int, string}> */
     public static function badBodies(): iterable
     {
