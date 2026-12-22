@@ -2532,7 +2532,7 @@ try {
 
     // The record a proposal is about, read in the PROPOSER's account by the
     // routes this API serves, whose own checks run against the reader. Only
-    // a GET, a delete's preview or a route that previews is ever run here.
+    // a GET, a delete's preview, a route that previews or a plan is ever run here.
     $stagedRecord = static fn (int $proposerId): StagedChangeRecord => new StagedChangeRecord(
         $auth,
         static function (string $m, string $p, array $body, string $as) use ($buildRouters, $writePreviewRouter, $proposerId): mixed {
