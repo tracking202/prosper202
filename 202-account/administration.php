@@ -616,9 +616,7 @@ $d = floor($de_minutes / 1440);
 $h = floor(($de_minutes - $d * 1440) / 60);
 $m = $de_minutes - ($d * 1440) - ($h * 60);
 
-$click_sql = "SELECT `AUTO_INCREMENT`-1 as clicks FROM  INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = '202_clicks_counter';";
-$click_row = memcache_mysql_fetch_assoc($click_sql);
-$clicks = $click_row['clicks'] ?? null;
+$clicks = \Prosper202\Click\ClicksRecorded::total(new \Prosper202\Database\Connection($db));
 
 $mysql['user_id'] = $db->real_escape_string((string) $_SESSION['user_id']);
 $pref_sql = "SELECT * FROM 202_users_pref WHERE user_id='" . $mysql['user_id'] . "'";

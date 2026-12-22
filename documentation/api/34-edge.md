@@ -108,6 +108,9 @@ A body that is not a batch is a 400 or 422, one too large a 413, and a key
 that does not work a 401; nothing of it is stored. 503 with
 `code: upgrade_pending` means the database is waiting for its upgrade.
 
+`clicks_recorded` in `GET /system/info`, and Clicks recorded on
+Account > Settings, are the install's own clicks and the edge's together.
+
 ### How it is stored
 
 Clicks are written 500 to a transaction, one INSERT a table. A click the

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Edge;
 
+use Api\V3\Controllers\AdministrationController;
 use PHPUnit\Framework\TestCase;
 use Prosper202\Click\ClickId;
 use Prosper202\Click\ClickRetention;
@@ -141,6 +142,31 @@ final class EdgeIngestIntegrationTest extends TestCase
         self::assertSame($before + 3, (int) $state['clicks_stored']);
         self::assertSame($batch[2]['id'], (int) $state['highest_click_id']);
         self::assertSame('0', (string) self::one('SELECT COUNT(*) FROM 202_clicks_counter WHERE click_id >= ' . ClickId::EDGE_FIRST));
+    }
+
+    /** The figure Settings and GET /system/info show. */
+    public function testTheTotalIsTheInstallsOwnClicksAndTheEdgesTogether(): void
+    {
+        $total = static fn (): int => (int) (new AdministrationController(self::requireScratch(), 1))
+            ->info()['data']['clicks_recorded'];
+        $before = $total();
+        for ($i = 0; $i < 2; $i++) {
+            self::assertSame(302, self::request('GET', '/tracking202/redirect/dl.php?t202id=' . self::TRACKER)[0], self::serverLog());
+        }
+        self::assertSame($before + 2, $total());
+        $batch = [self::click(), self::click(), self::click()];
+        self::assertSame(['stored', 'stored', 'stored', 'refused'], self::statuses([...$batch, self::click(['campaign_id' => 1])]));
+        self::assertSame($before + 5, $total());
+        self::statuses($batch);
+        self::q("DELETE FROM 202_clicks WHERE click_id = {$batch[0]['id']}");
+        self::assertSame($before + 5, $total(), 'a click sent twice is one, and one deleted since was recorded');
+        // A database before the upgrade that makes the table.
+        self::q('RENAME TABLE 202_edge_state TO 202_edge_state_away');
+        try {
+            self::assertSame((int) self::one('SELECT MAX(click_id) FROM 202_clicks_counter'), $total());
+        } finally {
+            self::q('RENAME TABLE 202_edge_state_away TO 202_edge_state');
+        }
     }
 
     public function testTheSameIdWithOtherContentsIsRefusedReportedAndLogged(): void
