@@ -171,7 +171,6 @@ func TestSearchQuietWantsKnownWordsAndAClearLead(t *testing.T) {
 	setTestHome(t, t.TempDir())
 	for query, why := range map[string]string{
 		"delete the campain campaign": "no command mentions campain",
-		"show clicks":                 "too close to call",
 	} {
 		words := strings.Fields(query)
 		if a := searchJSON(t, words...); !a.GoodMatch || len(a.Results) < 2 {
@@ -196,6 +195,25 @@ func TestSearchQuietWantsKnownWordsAndAClearLead(t *testing.T) {
 		if err != nil || stdout != want+"\n" {
 			t.Errorf("%s --quiet: want %s, got %v %q", query, want, err, stdout)
 		}
+	}
+
+	// How close two commands score moves with every rebuild of the index, so
+	// broad words are held to the rule and not to an outcome.
+	tree := buildCommandTree(rootCmd)
+	for _, q := range []string{"show clicks", "campaigns", "conversions", "landing page", "export", "get a report"} {
+		a := runSearch(tree, strings.Fields(q), defaultSearchLimit)
+		why := quietRefusal(a)
+		stdout, _, err := executeCommand(append([]string{"search", "--quiet"}, strings.Fields(q)...)...)
+		if why == "" && (err != nil || stdout != a.Results[0].Command+"\n") {
+			t.Errorf("%s --quiet: want %s, got %v %q", q, a.Results[0].Command, err, stdout)
+		}
+		if why != "" && (err == nil || stdout != "" || !strings.Contains(err.Error(), why)) {
+			t.Errorf("%s --quiet: want it withheld for %q, got %v %q", q, why, err, stdout)
+		}
+	}
+	even := likelihoodShare([]tableScore{{score: 9}, {score: 9}, {score: 1}})
+	if even >= quietShare || likelihoodShare([]tableScore{{score: 9}, {score: 8}}) < quietShare {
+		t.Errorf("two commands as likely as each other share the likelihood: %v", even)
 	}
 
 	clear := searchAnswer{GoodMatch: true, Results: []searchResult{{Command: "p202 a"}, {Command: "p202 b"}}, share: quietShare}

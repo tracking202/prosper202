@@ -629,7 +629,8 @@ there and a rebuild (`TestEveryCommandHasSearchExamples`,
 search a new command"). A command that does what a UI page does also gets an
 entry in `searchTasks` (`cmd/search_tasks.go`) with its command line and pages
 (`TestEveryUIMenuLabelHasASearchTask`). Write requests from the task, never from
-an eval ask or a test (`TestSearchFindsTheEvalAsksCommand`, `searchKnownMisses`).
+an eval ask or a test. A rebuild moves near ties, so a search test holds a floor
+or a clear winner, never which of two close commands leads.
 A command that takes something away is named so `takesAway()` knows it
 (`TestEveryCommandThatTakesAwayIsKnownAsOne`). Search returns candidates with
 `coverage` and `good_match`; it fails only when nothing matches or the query
