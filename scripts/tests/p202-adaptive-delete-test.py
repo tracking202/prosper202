@@ -196,6 +196,16 @@ class AdaptiveDeletionTest(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "required MariaDB"):
             db.status()
 
+    def test_a_deletion_is_noted_where_no_edge_click_was_stored_yet(self):
+        db = m.MariaDB("example_database")
+        db.query = Mock(return_value="")
+        db.note_deletion(1735689600)
+        self.assertEqual(
+            "INSERT INTO 202_edge_state (state_id,clicks_deleted_before) VALUES (1,1735689600) "
+            "ON DUPLICATE KEY UPDATE clicks_deleted_before="
+            "GREATEST(clicks_deleted_before,VALUES(clicks_deleted_before));",
+            db.query.call_args.args[0])
+
     def run_controller(self, arguments, results, samples, stop=None):
         db = Mock()
         db.accounts.return_value = [1]

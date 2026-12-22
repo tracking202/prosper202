@@ -49,7 +49,8 @@ final class EdgeTables
      * Prosper202\Edge\EdgeLedger: one row a visit the edge sent. kind is 0
      * for a click and 1 for a re-click; fingerprint is the SHA-256 of what
      * was sent; finished is 0 until what follows the click's own rows (its
-     * report rows, its visitor's link) is written. Deleted with the click.
+     * report rows, its visitor's link) is written. The time's index counts them
+     * by the hour (EdgeLedger::heldByHour()). Deleted with the click.
      */
     public static function edgeClicks(): SchemaDefinition
     {
@@ -62,7 +63,8 @@ final class EdgeTables
                 `click_time` int(10) unsigned NOT NULL,
                 `stored_at` int(10) unsigned NOT NULL,
                 `finished` tinyint(1) unsigned NOT NULL DEFAULT '0',
-                PRIMARY KEY (`click_id`,`kind`,`fingerprint`)
+                PRIMARY KEY (`click_id`,`kind`,`fingerprint`),
+                KEY `click_time` (`click_time`)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci"
         );
     }
