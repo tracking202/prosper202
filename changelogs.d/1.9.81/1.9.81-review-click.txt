@@ -1,0 +1,18 @@
+-- Fixed: A PurLink click-out, a PurLink event that reaches no goal, and a click-out carried over from paid 1.9.56 update the click's report row, at once or through its queued hour, so its campaign and click-out show in the reports without a later event on the click.
+app: Fixed: PurLink click-outs show in your reports as soon as they are recorded.
+-- Fixed: A landing page's offer link to a redirector (offrtr.php) fills [[subid]] and the other tokens in a URL rule's and a URL default's address, as the redirector's own link does.
+app: Fixed: Redirector rules that send visitors to a URL fill [[subid]] and the other tokens from landing pages too.
+-- Fixed: A redirector whose rule or default is the auto-monetizer sends its visitors there from its own link (rtr.php), and a landing page's offer link does the same for a default.
+app: Fixed: Redirectors that use the auto-monetizer send their visitors on.
+-- Fixed: A cloaked landing page (lpc.php) hands its offer the visitor's click on that page's own campaign. The last click of any campaign stands in only when it is that account's and that campaign's.
+app: Fixed: A visitor who saw two landing pages is sent to the offer with the right page's click.
+-- Fixed: go.php and the PHP and JavaScript redirect pages from Get Links follow the visitor's outbound link only for the landing page that set it, and otherwise use the page the link names. A redirect page pasted earlier keeps its old code until it is copied again from Get Links.
+app: Fixed: An offer link follows its own landing page when a visitor has opened several. Copy your PHP or JavaScript redirect page again from Get Links.
+-- Fixed: A landing page view that takes a click already recorded for its gclid (a reload soon after, or the Google Ads tracking template's hit first) gets the proofs PurLinks, dcs updates, deferred pixels and a later consent choice need. A click whose visitor refused consent gets none. The exits of a reloaded page follow the earlier view's.
+app: Fixed: PurLinks, dynamic content and the consent choice keep working when a Google Ads visitor reloads the landing page.
+-- Fixed: When a landing page records a Google Ads click before the tracking template's hit (pt.php), the hit also brings the traffic source's variables and the UTM values, and on an advanced landing page the tracker's campaign, payout and cloaking setting. It fills only what the click has none of: a value the page brought, an offer chosen since and a converted click's value stay.
+app: Fixed: Google Ads parallel tracking clicks keep their custom variables, UTM values, campaign and payout whichever request arrives first.
+-- Fixed: The names and values of the parameters a tracking link passes on are percent-encoded once, so an &, a #, a + or a line break in a value reaches the offer within that value, on direct, cloaked, redirector and landing page links.
+app: Fixed: Parameters passed on to your offer arrive as they were sent, special characters included.
+-- Fixed: A redirector's EU rule answers false for a European country outside the EU (Switzerland, Norway and others), as for one outside Europe. Unknown is kept for an address GeoIP cannot place in a country.
+app: Fixed: A redirector's EU rule recognises European countries outside the EU.
