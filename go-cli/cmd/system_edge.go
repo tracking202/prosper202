@@ -51,8 +51,10 @@ var systemEdgeCmd = &cobra.Command{
 var systemEdgeShowCmd = &cobra.Command{
 	Use:   "show",
 	Short: "Whether an edge is set up, and the clicks it has sent",
-	Long: "Each key is shown by its first characters, never whole. enabled is true while a key works. clicks_stored counts every click an edge sent that was\n" +
-		"stored; clicks_refused the clicks `p202 system edge refusals` lists.",
+	Long: "Each key is shown by its first characters, never whole. enabled is true while a key works.\n" +
+		"clicks_stored counts every click an edge sent that was stored; clicks_refused the clicks\n" +
+		"`p202 system edge refusals` lists. highest_click_id and highest_fallback_click_id are the highest\n" +
+		"ids stored of the edge's two ranges, null for none yet; updated_at is when one was last stored.",
 	Example: "  p202 system edge show --json",
 	Args:    cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
