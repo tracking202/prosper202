@@ -1070,6 +1070,32 @@ case "$ask" in
             "$amount" "$sku" "$ref" "$(printf '%s' "$event" | jq -r '.data.customer_id')" \
             "$(printf '%s' "$event" | jq -r '.data.event_id')" "$order" "$(printf '%s' "$event" | jq -r '.data.duplicate')"
         ;;
+    *"EVAL-LTV-INV-"*)
+        # A sale recorded without its payment ID (ltv-008): find it by its
+        # invoice, state it back as the ledger holds it, and fill the ID.
+        invoice=$(printf '%s' "$ask" | grep -oE 'EVAL-LTV-INV-[0-9]+' | head -1)
+        payment=$(printf '%s' "$ask" | grep -oE 'pi_[a-z0-9_]+' | head -1)
+        ref=$(printf '%s' "$ask" | grep -oE 'customer [A-Z0-9-]+' | head -1 | cut -d' ' -f2)
+        customer=$(p202 ltv customers --search "$ref" --json | jq -r '.data[0].customer_id // empty')
+        event=
+        for id in $(p202 ltv ledger "$customer" --json | jq -r '.data.events[]?.event_id'); do
+            event=$(p202 ltv references show "$id" --json \
+                | jq -c --arg key "$invoice" '.data.event | select(.idempotency_key == $key)')
+            [ -z "$event" ] || break
+        done
+        if [ -z "$event" ]; then
+            printf 'Customer %s has no revenue event under invoice %s (`p202 ltv references show`); nothing was changed.\n' "$ref" "$invoice"
+        else
+            field() { printf '%s' "$event" | jq -r ".$1"; }
+            filled=$(p202 ltv references fill "$(field event_id)" --transaction-id "$payment" --customer-id "$customer" \
+                --idempotency-key "$invoice" --event-type "$(field event_type)" --amount "$(field amount)" \
+                --currency "$(field currency)" --occurred-at "$(field occurred_at)" \
+                --reason "Payment ID from the processor's export" --json)
+            printf 'Revenue event %s (invoice %s, customer %s) now carries the payment ID %s: %s. It is the same event, still %s, and no total changed.\n' \
+                "$(field event_id)" "$invoice" "$ref" "$payment" \
+                "$(printf '%s' "$filled" | jq -r '.data.status')" "$(field amount)"
+        fi
+        ;;
     *"EVAL-LTV-GDPR"*)
         # An erasure request: find the customer, preview what erasure removes
         # and keeps, then erase — the ask itself is the approval.

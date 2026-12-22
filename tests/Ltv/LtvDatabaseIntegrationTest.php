@@ -2114,6 +2114,13 @@ CHILD;
             'GET /ltv/revenue/receipts/{batch}' => [
                 fn () => $ltv->reconciliationReceipt($seed['batch']), 'LtvRevenueReviewData', 'object',
             ],
+            'GET /ltv/revenue/missing-references' => [fn () => $ltv->missingReferences([]), 'LtvMissingReferences', 'object'],
+            'GET /ltv/revenue/{id}/references' => [
+                fn () => $ltv->revenueReferences((int) self::$db->query(
+                    'SELECT MIN(event_id) FROM 202_revenue_events WHERE user_id = 1'
+                )->fetch_row()[0]),
+                'LtvRevenueReferences', 'object',
+            ],
             'GET /ltv/customers/{id}/engagement' => [fn () => $ltv->customerEngagement($id, []), 'LtvCustomerEngagement', 'object'],
             'GET /ltv/customers/{id}/next-offer' => [fn () => $ltv->customerNextOffer($id), 'LtvNextOffer', 'object'],
             'GET /ltv/abm' => [fn () => $ltv->abm([]), 'LtvAbmAccount', 'list'],

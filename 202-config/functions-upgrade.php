@@ -6149,6 +6149,8 @@ class UPGRADE
                 // Ledger lookup and reconciliation receipts.
                 \Prosper202\Database\Tables\LtvTables::revenueEvents(),
                 \Prosper202\Database\Tables\LtvTables::revenueReceipts(),
+                // References filled on events recorded without them (RevenueReferenceRepair).
+                \Prosper202\Database\Tables\LtvTables::revenueReferenceRepairs(),
                 \Prosper202\Database\Tables\LtvTables::offerTests(),
                 \Prosper202\Database\Tables\LtvTables::offerDecisions(),
                 \Prosper202\Database\Tables\LtvTables::offerExposures(),

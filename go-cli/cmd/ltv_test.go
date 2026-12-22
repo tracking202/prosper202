@@ -883,6 +883,7 @@ var ltvReads = map[string]bool{
 	"p202 ltv offer-tests discover": true, "p202 ltv offer-tests preview": true, "p202 ltv offer-tests report": true,
 	"p202 ltv offer-pools show": true, "p202 ltv offer-pools preview": true, "p202 ltv next-offer get": true,
 	"p202 ltv ledger": true, "p202 ltv reconcile preview": true, "p202 ltv reconcile receipt": true,
+	"p202 ltv references missing": true, "p202 ltv references show": true,
 	"p202 ltv summary": true, "p202 ltv customers": true, "p202 ltv breakdown": true, "p202 ltv cohorts": true,
 	"p202 ltv mrr": true, "p202 ltv predict": true, "p202 ltv products": true, "p202 ltv abm": true,
 	"p202 ltv engagement": true, "p202 ltv subscriptions": true, "p202 ltv companies": true,

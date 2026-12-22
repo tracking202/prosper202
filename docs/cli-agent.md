@@ -1780,6 +1780,21 @@ Use `customer_id`, `after` and `limit` to page the ledger. Never apply on a
 different account or assume an interrupted request failed. The server keeps
 the receipt. Hosted MCP does not expose these four tools.
 
+A payment held for having no transaction ID needs that ID first:
+
+```sh
+p202 ltv references missing --customer-id 42
+p202 ltv references show 812
+p202 ltv references fill 812 --transaction-id pi_77 --customer-id 42 --idempotency-key INV-1001 \
+  --event-type purchase --amount 49.95 --currency USD --occurred-at 1764000000 \
+  --reason "ID from the June payout export" --dry-run
+```
+
+`fill` writes only an empty reference, and only when every value given is the
+event's own. Drop `--dry-run` to write. Totals and webhooks are untouched, and
+running it again changes nothing. After a conflict, do not send the same request again: read the
+event again.
+
 ## Website goals
 
 Run `p202 goal plan preview --file plan.json --json` and review every goal, test visit and payout change. After approval, use `p202 goal plan apply --file plan.json --approval "$APPROVAL"`. Repeat the same plan to resume by name. Local and hosted MCP offer `goal_plan_preview` and `goal_plan_apply` with a `plan` object and, on direct apply, `approval`. A staged connection can preview. The plan format and example journeys are in [Website tracking plans](../documentation/api/22-goals.md#website-tracking-plans).
