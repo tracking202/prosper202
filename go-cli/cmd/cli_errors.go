@@ -262,6 +262,14 @@ func errorEnvelope(err error) map[string]interface{} {
 			env["field_errors"] = apiErr.FieldErrors
 		}
 	}
+	// What a connection approved again must be given; the hosted MCP server
+	// makes its reconnect link of these.
+	if refusal, ok := api.ScopeRefusalOf(err); ok && refusal.ConnectAccess != "" && refusal.KeySource != api.KeySourceAPIKey {
+		env["connect_access"] = refusal.ConnectAccess
+		if refusal.ConnectCustomerRecords {
+			env["connect_customer_records"] = true
+		}
+	}
 	return map[string]interface{}{"error": env}
 }
 

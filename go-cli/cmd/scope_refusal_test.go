@@ -74,6 +74,12 @@ func TestAKeyWithoutTheScopeIsToldHowToGetIt(t *testing.T) {
 			if env["http_status"] != 403 || env["category"] != "auth" || env["hint"] != hint {
 				t.Errorf("envelope %v", env)
 			}
+			if access, said := env["connect_access"]; said != (tc.body == connectionRefusal) || (said && access != "write") {
+				t.Errorf("connect_access %v (%v)", access, said)
+			}
+			if _, said := env["connect_customer_records"]; said {
+				t.Error("connect_customer_records on a refusal that did not ask for them")
+			}
 		})
 	}
 }
@@ -104,6 +110,38 @@ func TestAHostedCallWithoutTheScopeSaysConnectAgain(t *testing.T) {
 			hint := hintFor(err)
 			if !strings.Contains(hint, tc.want) || strings.Contains(hint, "apikey create") {
 				t.Errorf("hint %q, want %q", hint, tc.want)
+			}
+		})
+	}
+}
+
+// Only an access the approval page offers reaches the envelope.
+func TestTheEnvelopeSaysWhichAccessToApprove(t *testing.T) {
+	for _, tc := range []struct {
+		name, from, to string
+		access         interface{}
+		records        bool
+	}{
+		{"the customer records too", `"connect_access":"write"`, `"connect_access":"read","connect_customer_records":true`, "read", true},
+		{"no access holds the scope", `"connect_access":"write"`, `"connect_access":null`, nil, false},
+		{"an access this CLI does not know", `"connect_access":"write"`, `"connect_access":"full"`, nil, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := strings.Replace(connectionRefusal, tc.from, tc.to, 1)
+			if body == connectionRefusal {
+				t.Fatal("the refusal was not changed")
+			}
+			scopeRefusingInstall(t, body)
+			_, _, err := executeCommand("ppc-network", "update", "1", "--ppc-network-name", "Main")
+			if err == nil {
+				t.Fatal("the refused update answered no error")
+			}
+			env := errorEnvelope(err)["error"].(map[string]interface{})
+			if env["connect_access"] != tc.access {
+				t.Errorf("connect_access %v, want %v", env["connect_access"], tc.access)
+			}
+			if records, _ := env["connect_customer_records"].(bool); records != tc.records {
+				t.Errorf("connect_customer_records %v", env["connect_customer_records"])
 			}
 		})
 	}

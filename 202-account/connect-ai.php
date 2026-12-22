@@ -93,7 +93,8 @@ if (is_string($request)) {
 }
 
 $relayHost = (string) parse_url(AiConnect::relayOrigin(), PHP_URL_HOST);
-// The three accesses, in the order shown; AiConnect::DEFAULT_ACCESS is checked.
+// The three accesses, in the order shown; the one the link asks for is checked, else AiConnect::DEFAULT_ACCESS.
+$preselected = $request['ask_access'] !== '' ? $request['ask_access'] : AiConnect::DEFAULT_ACCESS;
 $accessChoices = [
     'read' => [
         $e(AiConnect::ACCESS_LABELS['read']) . ' <span class="text-secondary">(recommended)</span>',
@@ -137,7 +138,19 @@ echo p202_standalone_card('Connect an AI assistant');
         <i class="bi bi-x-circle"></i><div class="p202-flash__body"><?php echo $e($error); ?></div>
     </div>
 <?php }
-if ($userObj->hasPermission('access_to_personal_settings')) { ?>
+if ($userObj->hasPermission('access_to_personal_settings')) {
+    if ($request['ask_access'] !== '' || $request['ask_customer_records']) { ?>
+    <div class="alert alert-info" role="status">
+        <?php if ($request['ask_access'] !== '') { ?>
+        The link asks for <strong><?php echo $e(AiConnect::ACCESS_LABELS[$request['ask_access']]); ?></strong>,
+        so it is selected below. Choose another if you want to give less.
+        <?php }
+        if ($request['ask_customer_records']) { ?>
+        The link also asks for your customers' records. If you agree, tick
+        &ldquo;<?php echo $e(AiConnect::CUSTOMER_RECORDS_LABEL); ?>&rdquo; under Advanced.
+        <?php } ?>
+    </div>
+    <?php } ?>
     <form method="post" action="">
         <?php echo p202_account_token_field(); ?>
         <input type="hidden" name="state" value="<?php echo $e($request['state']); ?>">
@@ -147,11 +160,14 @@ if ($userObj->hasPermission('access_to_personal_settings')) { ?>
         <input type="hidden" name="client_domain" value="<?php echo $e($request['client_domain']); ?>">
         <input type="hidden" name="redirect_host" value="<?php echo $e($request['redirect_host']); ?>">
         <input type="hidden" name="install" value="<?php echo $e($request['install']); ?>">
+        <input type="hidden" name="ask_access" value="<?php echo $e($request['ask_access']); ?>">
+        <input type="hidden" name="ask_customer_records"
+            value="<?php echo $request['ask_customer_records'] ? '1' : ''; ?>">
         <input type="hidden" name="redirect_uri" value="<?php echo $e(AiConnect::redirectUri()); ?>">
         <fieldset class="mb-3">
             <legend class="form-label fs-6 fw-semibold">What may it do?</legend>
             <?php foreach ($accessChoices as $access => [$accessLabel, $accessHelp]) {
-                $checked = $access === AiConnect::DEFAULT_ACCESS ? ' checked' : ''; ?>
+                $checked = $access === $preselected ? ' checked' : ''; ?>
             <div class="form-check mb-2">
                 <input class="form-check-input" type="radio" name="access" id="access-<?php echo $access; ?>"
                     value="<?php echo $access; ?>"<?php echo $checked; ?>>
@@ -160,8 +176,8 @@ if ($userObj->hasPermission('access_to_personal_settings')) { ?>
             </div>
             <?php } ?>
         </fieldset>
-        <?php // Off unless ticked: Customer LTV's reads carry each customer's personal details. ?>
-        <details class="p202-disclosure mb-3">
+        <?php // Off unless ticked, whatever the link asks: Customer LTV's reads carry each customer's personal details. ?>
+        <details class="p202-disclosure mb-3"<?php echo $request['ask_customer_records'] ? ' open' : ''; ?>>
             <summary>Advanced <span class="p202-disclosure__hint">customer records</span></summary>
             <div class="p202-disclosure__body">
                 <div class="form-check mb-2">

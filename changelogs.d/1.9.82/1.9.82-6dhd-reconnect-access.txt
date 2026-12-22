@@ -1,0 +1,3 @@
+-- New: The page that approves an AI app selects the access the link asks for (ask_access), so a person who follows the reconnect link after a refused request does not have to know which access it needed. The page says that the link asked. The customer records are never ticked for the person: ask_customer_records opens Advanced and asks for the tick. A link that asks for anything else is refused.
+app: New: Reconnecting an AI app after a refused request selects the access it needed.
+-- New: Go CLI: the JSON error of a request refused for an AI connection's scope carries connect_access, and connect_customer_records when they are needed.
