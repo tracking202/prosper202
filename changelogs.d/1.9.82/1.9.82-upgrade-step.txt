@@ -1,1 +1,2 @@
 -- Changed: The database upgrade now advances 1.9.81 installations to 1.9.82 and keeps same-version repairs available.
+-- Fixed: An install that reached 1.9.81 or 1.9.82 before the Google Ads geo bid history was added now gets its table (202_google_ads_geo_receipts) from the upgrade. Without it, deleting a user failed.
