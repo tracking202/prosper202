@@ -50,9 +50,6 @@ final class LedgerCost
      */
     public const array SOURCE_PLATFORMS = ['openai_ads' => \Prosper202\Setup\ChatGptAdsSource::PLATFORM];
 
-    /** The collation an ad id is compared under, as tieKey() folds it: whatever its case and trailing spaces. */
-    public const string AD_COLLATION = 'utf8mb4_general_ci';
-
     /** What a report says when the tie decided which clicks share ChatGPT Ads spend. */
     public const string TIE_NOTE = 'ChatGPT Ads spend goes only to clicks of the account\'s ChatGPT Ads traffic sources'
         . ' (those Add ChatGPT Ads marked); a click of another source with the same ad id keeps its CPC.';
@@ -129,6 +126,7 @@ final class LedgerCost
         $marks = self::marks($conn, $userId);
         $tied = self::tied($platformOf, $marks);
         $sets = self::setsFor($conn, $userId, $platformOf, $marks);
+        $ledgerRefs = array_map('strval', array_keys($platformOf));
         if ($sets === []) {
             // No click can carry a ledger ad: all of it is unallocated.
             return new self('', [], '', min($byPlatform), $byPlatform, (string) $held['spend'], $other, $row, tied: $tied);
@@ -138,7 +136,7 @@ final class LedgerCost
             throw new \InvalidArgumentException("Not a table alias: $row");
         }
 
-        $staged = self::stage($conn, $userId, $currency, $lo, $hi, $sets);
+        $staged = self::stage($conn, $userId, $currency, $lo, $hi, $sets, $ledgerRefs);
         if ($staged !== null) {
             $join = "LEFT JOIN p202_ledger_sets {$alias}m ON {$alias}m.k = $staged"
                 . " AND {$alias}m.set_no = CAST($row.variable_set_id AS UNSIGNED) AND {$alias}m.network_id = $row.ppc_network_id"
@@ -148,7 +146,7 @@ final class LedgerCost
             $statsBinds = [];
             $statsTypes = '';
         } else {
-            $plan = self::plan($conn, $userId, $currency, $lo, $hi, $sets)
+            $plan = self::planOf($userId, $currency, $lo, $hi, $sets, $ledgerRefs)
                 ?? throw new \LogicException('The spend ledger plan answered nothing for variable sets that carry its ads');
             [$stats, $statsBinds, $statsTypes] = $plan['stats'];
             $join = 'LEFT JOIN (' . $plan['sets'] . ") {$alias}m ON {$alias}m.set_no = CAST($row.variable_set_id AS UNSIGNED)"
@@ -224,7 +222,7 @@ final class LedgerCost
         }
         $platformOf = self::ledgerAds($conn, $userId, $currency, $lo, $hi);
         $sets = self::setsFor($conn, $userId, $platformOf, self::marks($conn, $userId));
-        $plan = $sets === [] ? null : self::plan($conn, $userId, $currency, $lo, $hi, $sets);
+        $plan = self::planOf($userId, $currency, $lo, $hi, $sets, array_map('strval', array_keys($platformOf)));
         if ($plan !== null) {
             [$stats, $binds, $types] = $plan['stats'];
             $carried = "DATE_FORMAT(" . LocalTime::datetimeSql('g.h * 3600', $timezone) . ", '%Y-%m-%d')";
@@ -272,8 +270,9 @@ final class LedgerCost
      * plan()'s derived tables, which answer the same, slower.
      *
      * @param list<array{set_no: int, network_id: int, ad_ref: string}> $sets
+     * @param list<string> $ledgerRefs the ledger's ad ids in those hours
      */
-    private static function stage(Connection $conn, int $userId, string $currency, int $lo, int $hi, array $sets): ?int
+    private static function stage(Connection $conn, int $userId, string $currency, int $lo, int $hi, array $sets, array $ledgerRefs): ?int
     {
         try {
             foreach (
@@ -285,7 +284,7 @@ final class LedgerCost
                     . ' ad_no INT UNSIGNED NOT NULL, h INT UNSIGNED NOT NULL, spend DECIMAL(40,24) NOT NULL,'
                     . ' clicks BIGINT NOT NULL, ledger_rows BIGINT NOT NULL, PRIMARY KEY (k, ad_no, h)) ENGINE=InnoDB',
                     'CREATE TEMPORARY TABLE IF NOT EXISTS p202_ledger_ads (k BIGINT UNSIGNED NOT NULL,'
-                    . ' ad_ref VARCHAR(350) CHARACTER SET utf8mb4 COLLATE ' . self::AD_COLLATION . ' NOT NULL,'
+                    . ' ad_ref VARCHAR(350) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,'
                     . ' ad_no INT UNSIGNED NOT NULL, PRIMARY KEY (k, ad_ref)) ENGINE=InnoDB',
                 ] as $ddl
             ) {
@@ -310,8 +309,8 @@ final class LedgerCost
 
             // The ads by bound value: an ad id is the platform's text.
             $binds = [];
-            foreach ($adNo as $ref => $no) {
-                $binds[] = [(string) $ref, $no];
+            foreach (self::ledgerNumbers($ledgerRefs, $adNo) as [$ref, $no]) {
+                $binds[] = [$ref, $no];
             }
             self::insertRows(
                 $conn,
@@ -322,7 +321,7 @@ final class LedgerCost
             );
             $ledgerSql = 'SELECT a.ad_no, l.hour_start DIV 3600 AS h,'
                 . ' CAST(SUM(l.spend) AS DECIMAL(40,24)) AS spend, COUNT(*) AS ledger_rows FROM 202_spend_ledger l'
-                . " JOIN p202_ledger_ads a ON a.k = $k AND a.ad_ref = l.ad_ref COLLATE " . self::AD_COLLATION
+                . " JOIN p202_ledger_ads a ON a.k = $k AND a.ad_ref = l.ad_ref"
                 . ' WHERE l.user_id = ? AND l.currency = ? AND l.hour_start >= ? AND l.hour_start <= ?'
                 . ' GROUP BY a.ad_no, h';
             $clickSql = 'SELECT m.ad_no, d.click_time DIV 3600 AS h, COUNT(*) AS clicks FROM 202_dataengine d'
@@ -373,8 +372,7 @@ final class LedgerCost
     /**
      * Each ad of $sets numbered from 1 in the order first seen, by tieKey():
      * a click may carry `AD_a` or `ad_A ` where another carries `ad_A`, and
-     * they are the ledger's one ad. The ledger's rows are joined to these
-     * numbers under AD_COLLATION, since its own column tells case apart.
+     * they are the ledger's one ad.
      *
      * @param list<array{set_no: int, network_id: int, ad_ref: string}> $sets
      * @return array<string, int>
@@ -390,8 +388,31 @@ final class LedgerCost
     }
 
     /**
+     * Each of the ledger's ad ids that a set carries, as the ledger spells
+     * it, with adNumbers()'s number: a ledger row is matched to its number by
+     * its own spelling, as its case-sensitive column and the indexes on it
+     * compare it, and two spellings of one ad have one number.
+     *
+     * @param list<string> $ledgerRefs
+     * @param array<string, int> $adNo
+     * @return list<array{0: string, 1: int}>
+     */
+    private static function ledgerNumbers(array $ledgerRefs, array $adNo): array
+    {
+        $out = [];
+        foreach ($ledgerRefs as $ref) {
+            $no = $adNo[self::tieKey($ref)] ?? null;
+            if ($no !== null) {
+                $out[] = [$ref, $no];
+            }
+        }
+
+        return $out;
+    }
+
+    /**
      * An ad id as sets() matches a click's to the ledger's or a platform's
-     * (cc.variable = ad_ref COLLATE AD_COLLATION): case and trailing
+     * (cc.variable = ad_ref COLLATE utf8mb4_general_ci): case and trailing
      * spaces do not count. Exact for ASCII only (é, ß and ı fold otherwise
      * in that collation), so the ledger holds only ASCII ad ids: SpendRow
      * refuses any other by name. A caller that keys either side of that
@@ -546,8 +567,7 @@ final class LedgerCost
      *
      *  - `sets`: set_no, network_id, ad_no: the variable sets carrying a
      *    ledger ad, as SQL of whole numbers (no binds);
-     *  - `ads`: ad_ref, ad_no, with its binds, to be joined to a ledger
-     *    row's ad_ref under AD_COLLATION;
+     *  - `ads`: ad_ref (as the ledger spells it), ad_no, with its binds;
      *  - `stats`: ad_no, h (the UTC hour's number), spend (the ledger's, at
      *    24 decimals), clicks (the account's clicks carrying the ad in that
      *    hour) and ledger_rows, one row per ledger ad and hour, with its
@@ -563,11 +583,28 @@ final class LedgerCost
      */
     public static function plan(Connection $conn, int $userId, ?string $currency, int $lo, int $hi, ?array $sets = null): ?array
     {
-        $sets ??= self::sets($conn, $userId, $currency, $lo, $hi);
-        if ($sets === []) {
+        $platformOf = self::ledgerAds($conn, $userId, $currency, $lo, $hi);
+        $sets ??= self::setsFor($conn, $userId, $platformOf, self::marks($conn, $userId));
+
+        return self::planOf($userId, $currency, $lo, $hi, $sets, array_map('strval', array_keys($platformOf)));
+    }
+
+    /**
+     * plan() for sets already read, given the ledger's ad ids in those hours.
+     *
+     * @param list<array{set_no: int, network_id: int, ad_ref: string}> $sets
+     * @param list<string> $ledgerRefs
+     * @return array{sets: string, ads: array{0: string, 1: list<int|string>, 2: string},
+     *     stats: array{0: string, 1: list<int|string>, 2: string},
+     *     clicks: array{0: string, 1: list<int|string>, 2: string}}|null
+     */
+    private static function planOf(int $userId, ?string $currency, int $lo, int $hi, array $sets, array $ledgerRefs): ?array
+    {
+        $adNo = self::adNumbers($sets);
+        $numbered = self::ledgerNumbers($ledgerRefs, $adNo);
+        if ($numbered === []) {
             return null;
         }
-        $adNo = self::adNumbers($sets);
         $setRows = [];
         foreach ($sets as $set) {
             $setRows[] = 'SELECT ' . $set['set_no'] . ' AS set_no, ' . $set['network_id'] . ' AS network_id, '
@@ -576,9 +613,11 @@ final class LedgerCost
         $setsSql = implode(' UNION ALL ', $setRows);
         $adRows = [];
         $adBinds = [];
-        foreach ($adNo as $ref => $no) {
+        $caseBinds = [];
+        foreach ($numbered as [$ref, $no]) {
             $adRows[] = 'SELECT ? AS ad_ref, ' . $no . ' AS ad_no';
-            $adBinds[] = (string) $ref;
+            $adBinds[] = $ref;
+            array_push($caseBinds, $ref, $no);
         }
         $adsSql = implode(' UNION ALL ', $adRows);
         $adTypes = str_repeat('s', count($adBinds));
@@ -591,16 +630,10 @@ final class LedgerCost
 
         // The ad's number by a CASE: a join with a derived table of the ads
         // was read row by row (0.5 s over 36,000 rows).
-        $adRef = 'l.ad_ref COLLATE ' . self::AD_COLLATION;
-        $adCase = "CASE $adRef" . str_repeat(' WHEN ? THEN ?', count($adBinds)) . ' END';
-        $caseBinds = [];
-        foreach ($adNo as $ref => $no) {
-            $caseBinds[] = (string) $ref;
-            $caseBinds[] = $no;
-        }
+        $adCase = 'CASE l.ad_ref' . str_repeat(' WHEN ? THEN ?', count($adBinds)) . ' END';
         $ledgerRows = "SELECT $adCase AS ad_no, l.hour_start DIV 3600 AS h, l.spend FROM 202_spend_ledger l"
             . ' WHERE l.user_id = ?' . ($currency === null ? '' : ' AND l.currency = ?') . ' AND l.hour_start >= ? AND l.hour_start <= ?'
-            . " AND $adRef IN (" . implode(', ', array_fill(0, count($adBinds), '?')) . ')';
+            . ' AND l.ad_ref IN (' . implode(', ', array_fill(0, count($adBinds), '?')) . ')';
         $ledgerBinds = [...$caseBinds, $userId, ...($currency === null ? [] : [$currency]), $lo, $hi, ...$adBinds];
         $ledgerTypes = str_repeat('si', count($adBinds)) . 'i' . ($currency === null ? '' : 's') . 'ii' . $adTypes;
         $stats = 'SELECT g.ad_no, g.h, CAST(g.spend AS DECIMAL(40,24)) AS spend, COALESCE(k.clicks, 0) AS clicks, g.ledger_rows'
@@ -722,7 +755,7 @@ final class LedgerCost
         foreach (array_chunk(array_map('strval', array_keys($platformOf)), 500) as $chunk) {
             $ads = implode(' UNION ALL ', array_fill(0, count($chunk), 'SELECT ? AS ad_ref'));
             $candidates = 'SELECT DISTINCT vc.variable_set_id FROM (' . $ads . ') ads'
-                . ' JOIN 202_custom_variables cc ON cc.variable = ads.ad_ref COLLATE ' . self::AD_COLLATION
+                . ' JOIN 202_custom_variables cc ON cc.variable = ads.ad_ref COLLATE utf8mb4_general_ci'
                 // The column's own collation: CAST AS CHAR takes the connection's
                 // (utf8mb4_0900_ai_ci on MySQL 8.0), and = between the two is refused.
                 . ' JOIN 202_variable_sets2 vc ON vc.variables = CONVERT(CAST(cc.custom_variable_id AS CHAR) USING utf8mb4) COLLATE utf8mb4_general_ci';

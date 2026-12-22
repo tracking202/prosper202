@@ -414,6 +414,10 @@ final class LedgerCostIntegrationTest extends TestCase
             $cost = json_decode(self::reports(new ReportsController($limited, self::USER), $window)['summary'], true)['data']['total_cost'];
             self::assertEqualsWithDelta(4.0 + $cpc, $cost, 1e-9);
         });
+        $rows = (new SpendLedger(new Connection(self::$db)))->read(self::USER, null, null, 'day', self::ZONE, 'openai_ads', 50)['rows'];
+        self::assertEquals(['ad_A' => 2, 'AD_A' => 2, 'ad_Z' => 0], array_column($rows, 'matched_clicks', 'ad_ref'));
+        $days = LedgerCost::unallocatedByDay(new Connection(self::$db), self::USER, self::$hour, self::$hour + 7199, 'USD', self::ZONE);
+        self::assertEqualsWithDelta(2.25, array_sum($days), 1e-9);
     }
 
     /**
