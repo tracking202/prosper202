@@ -118,7 +118,8 @@ there is no preview. 503 with
 Clicks are written 500 to a transaction, one INSERT a table. A click the
 database refuses is found by halving its chunk, undone and answered alone;
 the others are stored. New clicks are stored before re-clicks, so a re-click
-may be in its click's batch. One batch is stored at a time; a second one
+may be in its click's batch. When a click is `refused`, forget the re-clicks
+of it that are still to be sent. One batch is stored at a time; a second one
 waits 5 seconds and is then answered `retry`.
 
 A click may arrive long after it was made. It is reported at its own time,
