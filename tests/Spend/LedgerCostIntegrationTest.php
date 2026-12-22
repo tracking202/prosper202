@@ -382,6 +382,41 @@ final class LedgerCostIntegrationTest extends TestCase
     }
 
     /**
+     * An ad id is the ad whatever its case, as documentation/api/29-spend-ledger.md
+     * says: the clicks carrying `AD_a` take ad_A's spend, in the reports on both
+     * paths, in the ledger's own list and in the unallocated days, and so do
+     * the hours the ledger holds under a second spelling.
+     */
+    public function testAnAdIdInAnotherCaseIsTheSameAd(): void
+    {
+        $window = self::window(self::$hour, self::$hour + 7199);
+        self::write(self::USER, [self::ledgerRow('ad_A', self::$hour, '3.00'), self::ledgerRow('ad_Z', self::$hour, '2.25')]);
+        $same = self::reports(new ReportsController(self::$db, self::USER), $window);
+        // Ad A's 3.00 over its two clicks, then the CPCs of the rest; ad Z is carried by none.
+        $cpc = 0.5 + 0.2 + 0.3 + 0.4 + 0.6;
+        self::assertEqualsWithDelta(3.0 + $cpc, json_decode($same['summary'], true)['data']['total_cost'], 1e-9);
+
+        self::q("UPDATE 202_custom_variables SET variable = 'AD_a' WHERE custom_variable_id = 630101");
+        self::assertSame($same, self::reports(new ReportsController(self::$db, self::USER), $window));
+        self::withoutTemporaryTables(function (\mysqli $limited) use ($same, $window): void {
+            self::assertSame($same, self::reports(new ReportsController($limited, self::USER), $window));
+        });
+        $rows = (new SpendLedger(new Connection(self::$db)))->read(self::USER, null, null, 'day', self::ZONE, 'openai_ads', 50)['rows'];
+        self::assertSame(['ad_A' => 2, 'ad_Z' => 0], array_column($rows, 'matched_clicks', 'ad_ref'));
+        self::assertSame(['ad_A' => 0.0, 'ad_Z' => 2.25], array_column($rows, 'unallocated_spend', 'ad_ref'));
+        $days = LedgerCost::unallocatedByDay(new Connection(self::$db), self::USER, self::$hour, self::$hour + 7199, 'USD', self::ZONE);
+        self::assertEqualsWithDelta(2.25, array_sum($days), 1e-9);
+
+        self::write(self::USER, [self::ledgerRow('AD_A', self::$hour, '1.00')]);
+        $both = json_decode(self::reports(new ReportsController(self::$db, self::USER), $window)['summary'], true)['data']['total_cost'];
+        self::assertEqualsWithDelta(4.0 + $cpc, $both, 1e-9);
+        self::withoutTemporaryTables(function (\mysqli $limited) use ($cpc, $window): void {
+            $cost = json_decode(self::reports(new ReportsController($limited, self::USER), $window)['summary'], true)['data']['total_cost'];
+            self::assertEqualsWithDelta(4.0 + $cpc, $cost, 1e-9);
+        });
+    }
+
+    /**
      * ChatGPT Ads spend is shared only over clicks of a ChatGPT Ads traffic
      * source (LedgerCost::SOURCE_PLATFORMS) on an account that has one: a
      * click of another source carrying the same ad id keeps its CPC, on both

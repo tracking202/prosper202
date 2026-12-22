@@ -334,7 +334,7 @@ final class SpendLedger
         if ($plan !== null) {
             [$ads, $adBinds, $adTypes] = $plan['ads'];
             [$clicks, $clickBinds, $clickTypes] = $plan['clicks'];
-            $join = " LEFT JOIN ($ads) a ON a.ad_ref = s.ad_ref"
+            $join = " LEFT JOIN ($ads) a ON a.ad_ref = s.ad_ref COLLATE " . LedgerCost::AD_COLLATION
                 . " LEFT JOIN ($clicks) m ON m.ad_no = a.ad_no AND m.h = s.hour_start DIV 3600";
             $joinBinds = [...$adBinds, ...$clickBinds];
             $joinTypes = $adTypes . $clickTypes;
