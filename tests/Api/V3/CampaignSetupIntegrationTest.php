@@ -29,9 +29,6 @@ final class CampaignSetupIntegrationTest extends TestCase
     private static ?\mysqli $db = null;
     private static int $source = 0;
 
-    /** @var list<string> the parts asked for by the last setup */
-    private array $asked = [];
-
     public static function setUpBeforeClass(): void
     {
         $host = getenv('P202_TEST_DB_HOST');
@@ -143,11 +140,7 @@ final class CampaignSetupIntegrationTest extends TestCase
      */
     private function setUpCampaign(array $body, bool $dryRun = false): array
     {
-        $this->asked = [];
-
-        return (new CampaignsController(self::$db, self::ME))->setup($body, $dryRun, function (string $part): void {
-            $this->asked[] = $part;
-        }, self::SERVER)['data'];
+        return (new CampaignsController(self::$db, self::ME))->setup($body, $dryRun, self::SERVER)['data'];
     }
 
     public function testFiveNewPartsAreMadeJoinedAndLinked(): void
@@ -155,7 +148,7 @@ final class CampaignSetupIntegrationTest extends TestCase
         $made = $this->setUpCampaign(self::allNew());
 
         self::assertSame(['aff_network', 'ppc_account', 'campaign', 'landing_page', 'tracker'], $made['created']);
-        self::assertSame($made['created'], $this->asked);
+        self::assertSame(['campaigns', 'aff-networks', 'ppc-accounts', 'landing-pages', 'trackers'], CampaignsController::setupAreas(self::allNew()));
         $row = self::$db->query('SELECT t.tracker_id_public, t.click_cpc, a.ppc_account_name, a.ppc_network_id, c.aff_campaign_name, c.aff_campaign_payout,'
             . ' c.aff_campaign_id_public, n.aff_network_name, l.landing_page_nickname, l.aff_campaign_id = c.aff_campaign_id AS page_is_the_campaigns'
             . ' FROM 202_trackers t JOIN 202_ppc_accounts a USING (ppc_account_id) JOIN 202_aff_campaigns c ON c.aff_campaign_id = t.aff_campaign_id'
@@ -180,10 +173,11 @@ final class CampaignSetupIntegrationTest extends TestCase
         $account = self::insert('202_ppc_accounts', 'user_id = ' . self::ME . ', ppc_network_id = ' . self::$source . ", ppc_account_name = 'a', ppc_account_time = 0");
         $before = self::counts();
 
-        $made = $this->setUpCampaign(['aff_network' => $network, 'ppc_account' => $account, 'campaign' => (string) $campaign, 'landing_page' => $page]);
+        $body = ['aff_network' => $network, 'ppc_account' => $account, 'campaign' => (string) $campaign, 'landing_page' => $page];
+        $made = $this->setUpCampaign($body);
 
         self::assertSame(['tracker'], $made['created']);
-        self::assertSame(['tracker'], $this->asked, 'nothing is asked of a part that is only named');
+        self::assertSame(['campaigns', 'trackers'], CampaignsController::setupAreas($body), 'nothing is asked of a part that is only named');
         self::assertSame(['aff_campaign_id' => $campaign], $made['campaign'], 'a part named by id is answered by the id');
         self::assertSame([$campaign, $account, $page], [$made['tracker']['aff_campaign_id'], $made['tracker']['ppc_account_id'], $made['tracker']['landing_page_id']]);
         self::assertSame(array_merge($before, ['202_trackers' => 1]), self::counts());
@@ -329,21 +323,6 @@ final class CampaignSetupIntegrationTest extends TestCase
             'an advanced page' => [['landing_page' => ['landing_page_type' => 1]], 'landing_page.landing_page_type'],
             'two costs' => [['tracker' => ['click_cpa' => 1]], 'tracker.click_cpa'],
         ];
-    }
-
-    public function testAPartTheCallerMayNotMakeIsRefusedBeforeAnythingIs(): void
-    {
-        $before = self::counts();
-        $this->expectExceptionMessage('no landing pages');
-        try {
-            (new CampaignsController(self::$db, self::ME))->setup(self::allNew(), false, static function (string $part): void {
-                if ($part === 'landing_page') {
-                    throw new \RuntimeException('no landing pages');
-                }
-            }, self::SERVER);
-        } finally {
-            self::assertSame($before, self::counts());
-        }
     }
 
     public function testEachPartsChangeIsRecordedUnderItsOwnNameAfterTheCommit(): void

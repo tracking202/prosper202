@@ -107,6 +107,53 @@ final class AgentGuardGate
      */
     public function check(int $accountId, string $method, string $path, string $area, string $source, bool $stageable, array $body = []): ?int
     {
+        $logId = $this->checkLogged($accountId, $method, $path, $area, $source, $stageable, $body);
+
+        return $source === self::STAGED ? null : $logId;
+    }
+
+    /**
+     * check() for a write that writes records of several areas: each is
+     * decided and logged as its own write would be, and one that is refused
+     * refuses them all, so nothing already let through counts as a change.
+     * Answers a log id for each area let through; the caller calls release()
+     * once for each, as for check().
+     *
+     * @param list<string> $areas
+     * @param array<string, mixed> $body
+     * @return list<int>
+     * @throws GuardRefusedException when the write may not run
+     */
+    public function checkEach(int $accountId, string $method, string $path, array $areas, string $source, bool $stageable, array $body = []): array
+    {
+        $logIds = [];
+        foreach ($areas as $area) {
+            try {
+                $logId = $this->checkLogged($accountId, $method, $path, $area, $source, $stageable, $body);
+            } catch (\Throwable $e) {
+                foreach ($logIds as $passed) {
+                    $this->notRun($accountId, $passed, $e);
+                    if ($source !== self::STAGED) {
+                        $this->release($accountId);
+                    }
+                }
+                throw $e;
+            }
+            if ($logId !== null) {
+                $logIds[] = $logId;
+            }
+        }
+
+        return $source === self::STAGED ? [] : $logIds;
+    }
+
+    /**
+     * check(), answering a proposal's log id too.
+     *
+     * @param array<string, mixed> $body
+     */
+    private function checkLogged(int $accountId, string $method, string $path, string $area, string $source, bool $stageable, array $body): ?int
+    {
         if (!$this->holds($accountId)) {
             return null;
         }
@@ -236,7 +283,7 @@ final class AgentGuardGate
                 throw $this->refusal($res, $logId, $source, $stageable);
             }
 
-            return null;
+            return $logId;
         }
         $runs = $enforce && $res['decision'] === 'allow';
         $logId = $store->recordDecision($accountId, $nowMs, $agent, $source, $method, $path, $res, $call['args'], $runs, $policy);

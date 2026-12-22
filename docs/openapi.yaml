@@ -1971,8 +1971,9 @@ paths:
         Idempotency-Key. Stageable (`?staged=1`); the proposal's `preview` is
         the dry run's answer.
 
-        Role permission `access_to_setup_section`; write scope on `campaigns`
-        and on each kind of record it creates. Advertised as
+        Role permission `access_to_setup_section`; write scope (stage scope for
+        a proposal) on `campaigns` and on each kind of record it creates, and
+        the AI agent limits check each kind. Advertised as
         `features.campaign_setup`.
       operationId: setUpCampaign
       parameters:

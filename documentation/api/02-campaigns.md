@@ -129,7 +129,8 @@ setup would refuse. `?staged=1` records it as a proposal with that preview.
 
 The role needs `access_to_setup_section`. The key needs write scope on
 `campaigns` and on each kind of record it creates (`aff-networks`,
-`ppc-accounts`, `landing-pages`, `trackers`). Since 1.9.82, advertised as
+`ppc-accounts`, `landing-pages`, `trackers`), or stage scope on each to
+propose it; the [AI agent limits](32-agent-guard.md) check each kind too. Since 1.9.82, advertised as
 `features.campaign_setup`.
 
 ## Clone a Campaign

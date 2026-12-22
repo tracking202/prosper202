@@ -219,14 +219,35 @@ class CampaignsController extends Controller
         return $body;
     }
 
-    /** The parts of a campaign setup, in the order they are made: the body's key => [controller, id field]. */
+    /** The parts of a campaign setup, in the order they are made: the body's key => [controller, id field, API area]. */
     private const array SETUP_PARTS = [
-        'aff_network'  => [AffNetworksController::class, 'aff_network_id'],
-        'ppc_account'  => [PpcAccountsController::class, 'ppc_account_id'],
-        'campaign'     => [self::class, 'aff_campaign_id'],
-        'landing_page' => [LandingPagesController::class, 'landing_page_id'],
-        'tracker'      => [TrackersController::class, 'tracker_id'],
+        'aff_network'  => [AffNetworksController::class, 'aff_network_id', 'aff-networks'],
+        'ppc_account'  => [PpcAccountsController::class, 'ppc_account_id', 'ppc-accounts'],
+        'campaign'     => [self::class, 'aff_campaign_id', 'campaigns'],
+        'landing_page' => [LandingPagesController::class, 'landing_page_id', 'landing-pages'],
+        'tracker'      => [TrackersController::class, 'tracker_id', 'trackers'],
     ];
+
+    /**
+     * The API areas a setup of $payload writes: `campaigns`, the route's own,
+     * and one for each part it would create. A body setup() would refuse for
+     * its shape is refused here.
+     *
+     * @param array<array-key, mixed> $payload
+     * @return list<string>
+     */
+    public static function setupAreas(array $payload): array
+    {
+        PayloadKeys::refuseUnknown($payload, array_keys(self::SETUP_PARTS), 'a campaign setup');
+        $areas = ['campaigns'];
+        foreach (self::setupParts($payload) as $name => $part) {
+            if (is_array($part)) {
+                $areas[] = self::SETUP_PARTS[$name][2];
+            }
+        }
+
+        return array_values(array_unique($areas));
+    }
 
     /**
      * POST /campaigns/setup: a category, a traffic source account, an offer
@@ -235,23 +256,17 @@ class CampaignsController extends Controller
      * What is new is created in one transaction. The links between the parts
      * are filled in here, so a part that sends one is refused. A dry run
      * creates them and rolls back: a new offer's category is only there to be
-     * checked once it is created. $mayCreate is asked for each new part
-     * before anything is read or written.
+     * checked once it is created. The dispatcher holds the request to each
+     * area setupAreas() names.
      *
      * @param array<array-key, mixed> $payload
      * @param array<string, mixed>|null $server the request ($_SERVER), for the link's address
-     * @param callable(string): void $mayCreate given the part's name; throws when the caller may not create one
      * @return array<string, mixed>
      */
-    public function setup(array $payload, bool $dryRun, callable $mayCreate, ?array $server = null): array
+    public function setup(array $payload, bool $dryRun, ?array $server = null): array
     {
         PayloadKeys::refuseUnknown($payload, array_keys(self::SETUP_PARTS), 'a campaign setup');
         $parts = self::setupParts($payload);
-        foreach ($parts as $name => $part) {
-            if (is_array($part)) {
-                $mayCreate($name);
-            }
-        }
         $makers = [];
         foreach (self::SETUP_PARTS as $name => [$class]) {
             $makers[$name] = $class === self::class ? $this : new $class($this->db, $this->userId);

@@ -570,18 +570,13 @@ try {
             $r->patch('/{id}/economics', fn($ctx) => $crud($cls)->updateEconomics(PathId::of($ctx), $payload));
         }, [$setupSection]);
 
-        // A new campaign's parts and its link, in one transaction. A key needs
-        // write scope on each kind of record it creates, as its own POST asks;
-        // the parts it names by id are answered by that id alone. ?dry_run=1
-        // answers what would be created and spends no Idempotency-Key.
-        $router->group('/campaigns', function (Router $r) use ($crud, $idempotent, $payload, $queryParams, $auth): void {
-            $r->post('/setup', function () use ($crud, $idempotent, $payload, $queryParams, $auth): array {
-                $scopes = ['aff_network' => 'aff-networks', 'ppc_account' => 'ppc-accounts', 'campaign' => 'campaigns',
-                    'landing_page' => 'landing-pages', 'tracker' => 'trackers'];
-                $mayCreate = static function (string $part) use ($auth, $scopes): void {
-                    $auth->requireScope($scopes[$part] . ':write');
-                };
-                $setup = fn(bool $dryRun): array => $crud(\Api\V3\Controllers\CampaignsController::class)->setup($payload, $dryRun, $mayCreate);
+        // A new campaign's parts and its link, in one transaction. Scope and
+        // the AI agent limits are asked for each kind of record it creates
+        // (writtenAreas()). ?dry_run=1 answers what would be created and
+        // spends no Idempotency-Key.
+        $router->group('/campaigns', function (Router $r) use ($crud, $idempotent, $payload, $queryParams): void {
+            $r->post('/setup', function () use ($crud, $idempotent, $payload, $queryParams): array {
+                $setup = fn(bool $dryRun): array => $crud(\Api\V3\Controllers\CampaignsController::class)->setup($payload, $dryRun);
 
                 return writeDryRunRequested($queryParams)
                     ? $setup(true)
@@ -2466,18 +2461,18 @@ try {
         $r->post('/check', fn() => $make()->check($payload));
     });
 
-    $router->group('/staged-changes', function (Router $r) use ($stagedChanges, $buildRouters, $queryParams, $agentGuard) {
+    $router->group('/staged-changes', function (Router $r) use ($stagedChanges, $buildRouters, $queryParams, $agentGuard, $auth) {
         $r->get('', fn() => $stagedChanges()->list($queryParams));
         $r->get('/{id}', fn($ctx) => $stagedChanges()->get((string)$ctx['id']));
         $r->post('/{id}/discard', fn($ctx) => $stagedChanges()->discard((string)$ctx['id']));
-        $r->post('/{id}/apply', function ($ctx) use ($stagedChanges, $buildRouters, $agentGuard) {
+        $r->post('/{id}/apply', function ($ctx) use ($stagedChanges, $buildRouters, $agentGuard, $auth) {
             return $stagedChanges()->apply(
                 (string)$ctx['id'],
                 // Rebuild the routes around the recorded payload and the
                 // PROPOSER's id: the write lands in the account that
                 // proposed it, while authorization (requireAdmin, scope)
                 // still runs against the applier's credentials below.
-                function (string $m, string $p, array $body, int $proposerId) use ($buildRouters, $agentGuard) {
+                function (string $m, string $p, array $body, int $proposerId) use ($buildRouters, $agentGuard, $auth) {
                     $target = $buildRouters($body, [], $proposerId)['router']->match($m, $p);
                     if ($target === null) {
                         throw new ConflictException('The staged operation no longer matches a route on this server.');
@@ -2487,17 +2482,20 @@ try {
                     }
                     // A key the proposer's AI agent limits hold is held here
                     // too: applying is not a way round them.
-                    $guardArea = scopeAreaForPath($p);
-                    $guardLog = $guardArea === null ? null : $agentGuard->check($proposerId, $m, $p, $guardArea, AgentGuardGate::APPLY, true, $body);
+                    // apply() asked for the path's own area; the write may name more.
+                    foreach (writtenAreas($m, $p, $body) as $area) {
+                        $auth->requireScope($area . ':write');
+                    }
+                    $guardLogs = checkAgentLimits($agentGuard, $proposerId, $m, $p, $body, AgentGuardGate::APPLY, true);
                     try {
                         return ($target['handler'])($target['pathParams']);
                     } catch (\Throwable $e) {
-                        if ($guardLog !== null) {
+                        foreach ($guardLogs as $guardLog) {
                             $agentGuard->notRun($proposerId, $guardLog, $e);
                         }
                         throw $e;
                     } finally {
-                        if ($guardLog !== null) {
+                        foreach ($guardLogs as $guardLog) {
                             $agentGuard->release($proposerId);
                         }
                     }
@@ -2659,6 +2657,9 @@ try {
     }
     if ($scopeArea !== null) {
         $auth->requireScope($scopeArea . ':' . $scopeAction);
+        foreach (writtenAreas($method, $path, $payload) as $area) {
+            $auth->requireScope($area . ':' . $scopeAction);
+        }
     }
 
     if ($stagedWrite) {
@@ -2726,8 +2727,7 @@ try {
         if ($method === 'POST' && preg_match('#^/campaigns/(?:setup|[^/]+/clone)$#', $path) === 1) {
             // The approver sees what would be created as the dry run answers
             // it, and a proposal that names no campaign, or a field there is
-            // not, is refused now. A key that may not read campaigns, or not
-            // create a setup's parts, stages it blind.
+            // not, is refused now. A key that may not read campaigns stages it blind.
             try {
                 $auth->requireScope('campaigns:read');
                 $previewed = $buildRouters($payload, ['dry_run' => '1'], $userId)['router']->match($method, $path);
@@ -2738,7 +2738,7 @@ try {
         }
         if ($scopeArea !== null) {
             // A proposal the AI agent limits refuse outright is not recorded.
-            $agentGuard->check($userId, $method, $path, $scopeArea, AgentGuardGate::STAGED, true, $payload);
+            checkAgentLimits($agentGuard, $userId, $method, $path, $payload, AgentGuardGate::STAGED, true);
         }
         $response = ['_status' => 202] + $stagedChanges()->stage($method, $path, $payload, $stagePreview);
     } else {
@@ -2764,20 +2764,20 @@ try {
         } else {
             // A write a key the AI agent limits hold sends runs only when
             // they allow it; a preview is not a write and is not held.
-            $guardLog = null;
+            $guardLogs = [];
             if (!$dryRun && $scopeArea !== null && $scopeAction === 'write') {
-                $guardLog = $agentGuard->check($userId, $method, $path, $scopeArea, AgentGuardGate::DIRECT, $stageableRouter->match($method, $path) !== null, $payload);
+                $guardLogs = checkAgentLimits($agentGuard, $userId, $method, $path, $payload, AgentGuardGate::DIRECT, $stageableRouter->match($method, $path) !== null);
             }
             try {
                 // A previewing write's handler reads dry_run itself.
                 $response = ($match['handler'])($match['pathParams']);
             } catch (\Throwable $e) {
-                if ($guardLog !== null) {
+                foreach ($guardLogs as $guardLog) {
                     $agentGuard->notRun($userId, $guardLog, $e);
                 }
                 throw $e;
             } finally {
-                if ($guardLog !== null) {
+                foreach ($guardLogs as $guardLog) {
                     $agentGuard->release($userId);
                 }
             }
@@ -2965,6 +2965,36 @@ function writeDryRunRequested(array $queryParams): bool
 function scopeAreaForPath(string $path): ?string
 {
     return Auth::scopeAreaForPath($path);
+}
+
+/**
+ * The areas a request to $path is held to, by the key's scopes and by the AI
+ * agent limits: the path's own, and for a write that makes records of several
+ * kinds each of theirs, as their own routes would ask.
+ *
+ * @param array<array-key, mixed> $body
+ * @return list<string>
+ */
+function writtenAreas(string $method, string $path, array $body): array
+{
+    if ($method === 'POST' && $path === '/campaigns/setup') {
+        return \Api\V3\Controllers\CampaignsController::setupAreas($body);
+    }
+    $area = scopeAreaForPath($path);
+
+    return $area === null ? [] : [$area];
+}
+
+/**
+ * The AI agent limits' check of a write, for each area it writes
+ * (AgentGuardGate::checkEach()).
+ *
+ * @param array<array-key, mixed> $body
+ * @return list<int> the log ids to release() and, when the write fails, notRun()
+ */
+function checkAgentLimits(AgentGuardGate $guard, int $accountId, string $method, string $path, array $body, string $source, bool $stageable): array
+{
+    return $guard->checkEach($accountId, $method, $path, writtenAreas($method, $path, $body), $source, $stageable, $body);
 }
 
 /**
