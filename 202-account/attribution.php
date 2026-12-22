@@ -713,6 +713,7 @@ $modelSettings = static function (array $m): string {
 		<?php if (isset($chosen['mode']) && $chosen['mode'] === 'effective') { ?>
 			<div class="p202-decided mb-3" id="attribution-decided"><i class="bi bi-check2-circle"></i> Each campaign's model, else your default<?php echo $defaultModel !== null ? ': ' . $h($defaultModel['model_name']) : ''; ?> <a href="<?php echo $h($pageUrl . '?view=models'); ?>">change</a></div>
 		<?php } ?>
+		<?php echo p202_spend_ledger_note($report['spend_ledger'] ?? null); ?>
 
 		<div class="p202-tiles" id="attribution-tiles">
 			<div class="p202-tile"><div class="p202-tile__label">Conversions</div><div class="p202-tile__value" data-p202-total="conversions"><?php echo number_format((int) $totals['conversions']); ?></div><div class="p202-tile__sub">with credits in range</div></div>

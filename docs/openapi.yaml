@@ -20057,6 +20057,8 @@ paths:
                   breakdown:
                     type: string
                     description: The grouping; product rows are LtvProductBreakdownRow, the others LtvAcquisitionBreakdownRow
+                  spend_ledger:
+                    $ref: "#/components/schemas/SpendLedgerNote"
                   limit:
                     type: integer
                     description: The page size this answer was read with (the request's, or 50).
@@ -28918,7 +28920,7 @@ components:
         aov: {type: number, example: 22.28125}
         repeat_rate: {type: number, example: 0.5, description: "0 to 1"}
         mrr: {type: number, example: 29.99}
-        spend: {type: number, example: 0.75, description: "Click cost in the window"}
+        spend: {type: number, example: 0.75, description: "Click cost in the window, what the platform billed where the spend ledger has it"}
         cac: {type: number, example: 0.375, description: "Spend per customer acquired"}
         ltv_cac: {type: number, example: 118.833333333, description: "Revenue per ad dollar; 0 with no spend"}
 
@@ -29981,6 +29983,10 @@ components:
             has a source marked chatgpt_ads: that spend went only to those
             sources' clicks, and a click of another source with the same ad id
             kept its CPC.
+        currency:
+          type: string
+          description: The account currency the amounts are in (the attribution and LTV breakdowns only).
+          example: USD
 
     SpendRow:
       type: object
@@ -31166,6 +31172,8 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/AttributionBreakdownRow"
+        spend_ledger:
+          $ref: "#/components/schemas/SpendLedgerNote"
         totals:
           type: object
           properties:
