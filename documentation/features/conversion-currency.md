@@ -27,7 +27,10 @@ shows the request with what to correct.
 Prosper202 never asks for an exchange rate while a postback is being
 recorded. The cron job fetches the rate for each pair of currencies your
 campaigns need once a day (and at once when you save a campaign paid in
-another currency, or change your account's currency). A rate is used for up
+another currency, or change your account's currency). It also fetches the
+rate from each currency your account counted in before, and from US dollars
+when you use ClickBank, so that a refund of a sale in one of them can be
+converted. A rate is used for up
 to seven days.
 
 The rate comes from Prosper202's own rate service, the one Setup › Campaigns
@@ -58,7 +61,8 @@ it, at the first of these that there is:
 2. for a sale of the campaign's payout, the rate between that payout as you
    entered it and as it is shown in your account's currency;
 3. for a refund that arrived before its sale, the rate it was recorded at;
-4. the kept exchange rate.
+4. the kept exchange rate, through your account's currency when neither of
+   the two is.
 
 So on an account in euros, `amount=-2000` on a campaign that pays 2000 yen,
 shown as 12 euros, takes back 12 euros. When a sale reached several goals the

@@ -411,10 +411,38 @@ final class RefundCurrencyIntegrationTest extends TestCase
         $this->moveToEuros();
 
         self::assertSame(ReversalException::NO_RATE, $this->refusalOf(fn () => $this->postback(['payout' => '-9'])));
-        $this->rate('USD', 'EUR', '0.9000000000');
+        // The next refresh asks for the pair, though no campaign is paid in dollars any more.
+        $this->refreshRates(['USD>EUR' => '90000.00']);
         $this->postback(['payout' => '-9']);
         self::assertSame(['-10.00000 USD (-9.00000 EUR)'], $this->takenBack());
         self::assertSame('0.00000', $this->clickState(100)['payout']);
+    }
+
+    /** Rates are kept into the account's currency, so two others meet through it. */
+    public function testARefundInAThirdCurrencyIsConvertedThroughTheAccounts(): void
+    {
+        $this->soldInDollarsThenEuros('USD');
+        $this->moveToEuros();
+        self::fixture("UPDATE 202_aff_campaigns SET aff_campaign_currency='JPY', aff_campaign_foreign_payout=1500 WHERE aff_campaign_id=7");
+        $this->refreshRates(['USD>EUR' => '90000.00', 'JPY>EUR' => '600.00']);
+
+        $this->postback(['payout' => '-1500']);
+        self::assertSame(['-10.00000 USD (-1500.00000 JPY)'], $this->takenBack());
+    }
+
+    /** @param array<string, string> $answers what 100000 of the pair's first is in its second */
+    private function refreshRates(array $answers): void
+    {
+        $asked = [];
+        \Prosper202\Conversion\Ledger\ExchangeRateCache::refresh($this->conn, static function (string $from, string $to) use ($answers, &$asked): ?string {
+            $asked[] = "$from>$to";
+
+            return $answers["$from>$to"] ?? null;
+        }, time());
+        sort($asked);
+        $expected = array_keys($answers);
+        sort($expected);
+        self::assertSame($expected, $asked);
     }
 
     public function testACampaignThatDoesNotSayItsCurrencyIsRefundedAsStated(): void

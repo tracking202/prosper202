@@ -1381,17 +1381,18 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
         if ($in === RowCurrency::UNKNOWN) {
             return $sent !== null ? null : ['units' => $units];
         }
+        $account = RowCurrency::ofAccount($this->conn, $userId);
         $foreign = $terms['foreign_payout'];
         $recorded = $sent['recorded'] ?? null;
         if ($sale['stated_units'] !== null && $sale['stated_currency'] === $in) {
             $converted = ExchangeRateCache::convertAs($units, $sale['stated_units'], $sale['units']);
         } elseif ($foreign !== null && $foreign['currency'] === $in && $sale['units'] === Amount::toUnits($terms['default_payout'])
-            && $sale['currency'] === RowCurrency::ofAccount($this->conn, $userId)) {
+            && $sale['currency'] === $account) {
             $converted = ExchangeRateCache::convertAs($units, $foreign['units'], $sale['units']);
         } elseif ($recorded !== null && $recorded['currency'] === $sale['currency']) {
             $converted = ExchangeRateCache::convertAs($units, $recorded['stated'], $recorded['units']);
         } else {
-            $converted = ExchangeRateCache::between($this->conn, $units, $in, $sale['currency'], time());
+            $converted = ExchangeRateCache::between($this->conn, $units, $in, $sale['currency'], $account, time());
         }
 
         return $converted === null ? null : ['units' => $converted, 'stated_units' => $units, 'stated_currency' => $in];
