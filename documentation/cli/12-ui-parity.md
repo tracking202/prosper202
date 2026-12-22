@@ -41,6 +41,7 @@ record links only to the caller's own records
 | Get LP Code | `GET /landing-pages/{id}/code` (`?offers=campaign:12,rotator:3` for an advanced page) | `p202 landing-page code <id>` (`--offer`) | ✅ |
 | Get LP Code › Check my page, and each page's code check on Landing Pages | `POST /landing-pages/{id}/check` | `p202 landing-page check <id>` | ✅ |
 | Get Links | `POST /trackers`, `GET /trackers/{id}/url` (`t202kw`, `c1`–`c4`, `utm_*`, the source's custom variables) | `p202 tracker create`, `tracker create-with-url`, `tracker get-url`, `tracker bulk-urls` | ✅ |
+| Home › Get started | `GET /setup/progress` | `p202 setup progress` | ✅ |
 | Postback / Pixel › Send a test conversion | `POST /setup/tracking-check` with `url` | `p202 setup check --url` | ✅ |
 | Help › Is my tracking working?, Run a test | `GET /setup/tracking-check`, `POST /setup/tracking-check` | `p202 setup health`, `p202 setup check` | ✅ |
 | Postback/Pixel | `GET /conversions/postback-code` | `p202 conversion postback-url`, `p202 conversion pixel` (`--type simple\|advanced\|universal`, `--iframe`) | ✅ |

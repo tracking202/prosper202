@@ -177,6 +177,7 @@ var searchTasks = []searchTask{
 		Phrases: []string{"registered apps"}},
 	{Run: "p202 landing-page code", Pages: []string{"Setup › Get LP Code"},
 		Phrases: []string{"landing page code", "landing page tracking script", "lp code"}},
+	{Run: "p202 setup progress", Pages: []string{"Home"}},
 	{Run: "p202 setup health",
 		Phrases: []string{"is my tracking working", "are clicks being recorded", "tracking status"}},
 	{Run: "p202 setup check",
@@ -536,9 +537,6 @@ var searchTasks = []searchTask{
 		Phrases: []string{"traffic source shared by two users", "give each user their own traffic source", "split a shared traffic source"}},
 
 	// Pages and tasks with no command.
-	{Pages: []string{"Home"},
-		Instead: "the account home is a get-started checklist",
-		Hint:    "Its steps are `p202 ppc-network create` and `p202 ppc-account create`, `p202 campaign create`, then `p202 tracker create-with-url`."},
 	// The menu shows "Watch" and "& Discounts" only on wide screens
 	// (p202c-nav__label--long), so the short names are names people see.
 	{Pages: []string{"Watch TV202"}, Phrases: []string{"tv202"},

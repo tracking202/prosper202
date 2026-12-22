@@ -840,9 +840,10 @@ hint names the new `tracker_id`: run `tracker get-url` for it, never
 | `--leave-behind-page-url` | optional | string (`update --leave-behind-page-url ""` clears it) |
 | `--landing-page-type` | optional | integer: 0 simple, 1 advanced (with `--aff-campaign-id 0`) |
 
-Is my tracking working? (Help):
+Get started (Home), and is my tracking working? (Help):
 
 ```
+p202 setup progress [--json] # data.steps[] traffic_source|campaign|link|click|conversion, data.next, data.complete, data.activated
 p202 setup health [--json]   # data.status working|attention|broken|not_checked, data.checks[]
 p202 setup check [--json]    # test click + postback, read back: data.status passed|failed, data.failed_step; 6/min per account, then 429
 p202 setup check --url '<url>'  # the same through a network's postback or pixel URL, macros filled in: data.url.notes, .received

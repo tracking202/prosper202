@@ -22842,6 +22842,40 @@ paths:
               schema:
                 $ref: "#/components/schemas/Error"
 
+  /setup/progress:
+    get:
+      tags: [Setup]
+      summary: How far the account is from its first conversion
+      description: |
+        Home's "Get started". Five steps, read from the account's own
+        records: a traffic source account, a campaign, a tracking link, a
+        first click and a conversion. A source or a category that was removed
+        does not count, nor does the record under it.
+
+        A test conversion (`POST /setup/tracking-check`) does the last step,
+        and `from` says so. `complete` is every step done. `activated` is
+        stricter: the account has a conversion of its own, and
+        `activated_at` is when the first one happened. Nothing is written.
+
+        Takes no parameters. Needs `access_to_setup_section` and
+        `setup:read`, `ppc-accounts:read`, `campaigns:read`, `trackers:read`,
+        `clicks:read` and `conversions:read`.
+      operationId: getSetupProgress
+      responses:
+        "200":
+          description: The steps, and the next one
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: "#/components/schemas/SetupProgress"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
   /landing-pages/{id}/check:
     parameters:
       - $ref: "#/components/parameters/resourceId"
@@ -26929,6 +26963,42 @@ components:
                 http_status: {type: integer}
                 reason: {type: string, nullable: true}
                 credential: {type: string, description: "The kind of credential the URL carried."}
+
+    SetupProgress:
+      type: object
+      properties:
+        complete: {type: boolean, description: "Every step is done; a test conversion is enough for the last."}
+        activated: {type: boolean, description: "The account has recorded a conversion of its own."}
+        activated_at: {type: integer, nullable: true}
+        done: {type: integer}
+        total: {type: integer}
+        next: {type: string, nullable: true, enum: [traffic_source, campaign, link, click, conversion, null], description: "The first step left."}
+        steps:
+          type: array
+          description: The five steps in order. Each names the account's first record of its kind.
+          items:
+            type: object
+            properties:
+              id: {type: string, enum: [traffic_source, campaign, link, click, conversion]}
+              done: {type: boolean}
+              at: {type: integer, nullable: true, description: "When the first click or conversion happened; null for the other steps."}
+              page: {type: string, description: "The page that does the step, from the install's directory."}
+              name: {type: string, nullable: true, description: "traffic_source and campaign only."}
+              ppc_account_id: {type: integer, nullable: true}
+              aff_campaign_id: {type: integer, nullable: true}
+              tracker_id: {type: integer, nullable: true}
+              url: {type: string, nullable: true, description: "link only: the link to put in the ad."}
+              click_id: {type: integer, nullable: true}
+              conversion_id: {type: integer, nullable: true}
+              from: {type: string, nullable: true, enum: [real, test, null], description: "conversion only: whose conversion did the step."}
+        settings:
+          type: object
+          description: What is set without being asked for.
+          properties:
+            base_url: {type: string, description: "What the account's links start with."}
+            tracking_domain_saved: {type: boolean}
+            https: {type: boolean}
+            timezone: {type: string, nullable: true}
 
     LandingPageCheck:
       type: object

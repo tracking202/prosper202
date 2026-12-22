@@ -631,6 +631,14 @@ try {
 
                 return $crud($cls)->show($queryParams);
             });
+            // How far the account is from its first conversion. It names one record of each kind.
+            $r->get('/progress', function () use ($crud, $auth, $queryParams): array {
+                foreach (['ppc-accounts', 'campaigns', 'trackers', 'clicks', 'conversions'] as $area) {
+                    $auth->requireScope($area . ':read');
+                }
+
+                return $crud(\Api\V3\Controllers\SetupProgressController::class)->show($queryParams);
+            });
             $r->post('/tracking-check', fn() => $crud($cls)->run(
                 $payload,
                 new \Api\V3\Support\TrackingCheckLimit($stateStore(), $actorUserId),
@@ -2091,7 +2099,7 @@ try {
                 'ppc_accounts'  => '/ppc-accounts',
                 'trackers'      => '/trackers, /trackers/check-links',
                 'landing_pages' => '/landing-pages',
-                'setup'         => '/setup/tracking-check, /landing-pages/{id}/code, /conversions/postback-code, /ppc-networks/{id}/variables, /ppc-accounts/{id}/pixels',
+                'setup'         => '/setup/tracking-check, /setup/progress, /landing-pages/{id}/code, /conversions/postback-code, /ppc-networks/{id}/variables, /ppc-accounts/{id}/pixels',
                 'text_ads'      => '/text-ads, /text-ads/check-copy',
                 'forecast_events' => '/forecast-events',
                 'clicks'        => '/clicks',

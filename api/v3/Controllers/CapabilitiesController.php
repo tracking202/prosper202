@@ -179,6 +179,9 @@ class CapabilitiesController
                     // works, and a test click and conversion that show it.
                     // Not stageable.
                     'tracking_check' => true,
+                    // GET /setup/progress: how far the account is from its
+                    // first conversion, as Home's "Get started" shows it.
+                    'setup_progress' => true,
                     // POST /trackers/check-links: Setup › Check Links, links
                     // checked as an ad platform is handed them and held to
                     // the caller's trackers. Reads only (trackers:read).

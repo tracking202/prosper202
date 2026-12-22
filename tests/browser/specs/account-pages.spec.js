@@ -560,6 +560,27 @@ module.exports = {
     },
 
     {
+      name: 'Home: a getting started step ticks while the page is open',
+      async run(ctx) {
+        const { app, ui, db, expect } = ctx;
+        await app.goto('/202-account/');
+        if (!(await ui.exists('#p202-getting-started')) || !/Get a first click/.test(await ui.text('#p202-gs-body'))) {
+          expect.skip('a step ticks while the page is open', 'this instance already has a click');
+          return;
+        }
+        await checks.baseline(ctx);
+        const id = 1900000000;
+        db.write("INSERT INTO 202_clicks SET click_id=" + id + ", user_id=" + ctx.state.owner + ", click_time=UNIX_TIMESTAMP(), click_payout=0, click_cpc=0, click_lead=0, click_filtered=0, click_bot=0, click_alp=0, aff_campaign_id=0, landing_page_id=0, ppc_account_id=0, rotator_id=0, rule_id=0");
+        try {
+          await ui.until(async () => /First click recorded/.test(await ui.text('#p202-gs-body')), { describe: 'the click step to tick on its own', timeout: 20000 });
+          expect.ok(true, 'the first click ticks its step with no reload');
+        } finally {
+          db.write('DELETE FROM 202_clicks WHERE click_id=' + id + ' AND user_id=' + ctx.state.owner);
+        }
+      },
+    },
+
+    {
       name: 'AI connect: the approval page shows what the link says as the link\'s words, and vouches for none of it',
       async run(ctx) {
         const { app, ui, expect } = ctx;

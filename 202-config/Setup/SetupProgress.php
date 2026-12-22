@@ -1,0 +1,118 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Prosper202\Setup;
+
+use Prosper202\Click\LatestVisit;
+use Prosper202\Database\Connection;
+
+/**
+ * How far an account is from its first recorded conversion, read from its own
+ * records: the one answer behind Home's "Get started", GET /setup/progress
+ * and `p202 setup progress`.
+ *
+ * `complete` is the checklist done, which a test conversion is enough for.
+ * `activated` is stricter: a click and a conversion of the account's own, not
+ * the test account's.
+ */
+final class SetupProgress
+{
+    /** In the order they are done. */
+    public const STEPS = ['traffic_source', 'campaign', 'link', 'click', 'conversion'];
+    public const REAL = 'real';
+    public const TEST = 'test';
+
+    /** Where each step is done, from the install's directory. */
+    private const PAGES = [
+        'traffic_source' => 'tracking202/setup/ppc_accounts.php',
+        'campaign' => 'tracking202/setup/aff_campaigns.php',
+        'link' => 'tracking202/setup/get_trackers.php',
+        'click' => 'tracking202/setup/get_trackers.php',
+        'conversion' => 'tracking202/setup/get_postback.php#test-conversion',
+    ];
+
+    private function __construct()
+    {
+    }
+
+    /**
+     * @return array{complete: bool, activated: bool, activated_at: int|null, done: int, total: int, next: string|null, steps: list<array<string, mixed>>}
+     */
+    public static function read(Connection $conn, int $userId): array
+    {
+        // A source or category that was removed, or is another account's, leaves its rows unusable.
+        $source = self::first($conn, $userId, 'SELECT a.ppc_account_id AS id, a.ppc_account_name AS name FROM 202_ppc_accounts a'
+            . ' JOIN 202_ppc_networks n ON a.ppc_network_id = n.ppc_network_id AND n.user_id = a.user_id'
+            . ' WHERE a.user_id = ? AND a.ppc_account_deleted = 0 AND n.ppc_network_deleted = 0 ORDER BY a.ppc_account_id LIMIT 1');
+        $campaign = self::first($conn, $userId, 'SELECT c.aff_campaign_id AS id, c.aff_campaign_name AS name FROM 202_aff_campaigns c'
+            . ' JOIN 202_aff_networks n ON c.aff_network_id = n.aff_network_id AND n.user_id = c.user_id'
+            . ' WHERE c.user_id = ? AND c.aff_campaign_deleted = 0 AND n.aff_network_deleted = 0 ORDER BY c.aff_campaign_id LIMIT 1');
+        $link = self::first($conn, $userId, 'SELECT tracker_id AS id FROM 202_trackers WHERE user_id = ? ORDER BY tracker_id LIMIT 1');
+        $click = self::first($conn, $userId, 'SELECT c.click_id AS id, c.click_time AS at FROM 202_clicks c'
+            . ' WHERE c.user_id = ? AND ' . LatestVisit::isLatest('c') . ' ORDER BY c.click_time LIMIT 1');
+        $conversion = self::conversion($conn, $userId);
+        $test = $userId >= 1 && $userId <= TestAccount::MAX_OPERATOR ? self::conversion($conn, TestAccount::idFor($userId)) : null;
+
+        $counted = $conversion ?? $test;
+        $steps = [
+            self::step('traffic_source', $source !== null, null, ['ppc_account_id' => self::id($source), 'name' => $source['name'] ?? null]),
+            self::step('campaign', $campaign !== null, null, ['aff_campaign_id' => self::id($campaign), 'name' => $campaign['name'] ?? null]),
+            self::step('link', $link !== null, null, ['tracker_id' => self::id($link)]),
+            // Clicks past the retention cut-off are deleted; the conversion one led to says there was one.
+            self::step('click', $click !== null || $conversion !== null, self::at($click), ['click_id' => self::id($click)]),
+            self::step('conversion', $counted !== null, self::at($counted), [
+                'conversion_id' => self::id($counted),
+                'from' => $conversion !== null ? self::REAL : ($test !== null ? self::TEST : null),
+            ]),
+        ];
+        $left = array_values(array_filter($steps, static fn (array $step): bool => !$step['done']));
+
+        return [
+            'complete' => $left === [],
+            'activated' => $conversion !== null,
+            'activated_at' => self::at($conversion),
+            'done' => count($steps) - count($left),
+            'total' => count($steps),
+            'next' => $left[0]['id'] ?? null,
+            'steps' => $steps,
+        ];
+    }
+
+    /** @return array<string, mixed>|null the account's first conversion in the ledger */
+    private static function conversion(Connection $conn, int $userId): ?array
+    {
+        return self::first($conn, $userId, 'SELECT conv_id AS id, conv_time AS at FROM 202_conversion_logs'
+            . ' WHERE user_id = ? AND deleted = 0 ORDER BY conv_time LIMIT 1');
+    }
+
+    /** @return array<string, mixed>|null */
+    private static function first(Connection $conn, int $userId, string $sql): ?array
+    {
+        $stmt = $conn->prepareWrite($sql);
+        $conn->bind($stmt, 'i', [$userId]);
+
+        return $conn->fetchOne($stmt);
+    }
+
+    /**
+     * @param array<string, mixed> $facts
+     * @return array<string, mixed>
+     */
+    private static function step(string $id, bool $done, ?int $at, array $facts): array
+    {
+        return ['id' => $id, 'done' => $done, 'at' => $at, 'page' => self::PAGES[$id]] + $facts;
+    }
+
+    /** @param array<string, mixed>|null $row */
+    private static function id(?array $row): ?int
+    {
+        return $row === null ? null : (int) $row['id'];
+    }
+
+    /** @param array<string, mixed>|null $row */
+    private static function at(?array $row): ?int
+    {
+        return $row === null ? null : (int) $row['at'];
+    }
+}

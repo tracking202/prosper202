@@ -6,6 +6,7 @@ the web UI:
 
 | Method | Path | The Setup page |
 | ------ | ---- | -------------- |
+| `GET` | `/setup/progress` | Home › Get started |
 | `GET` | `/setup/tracking-check` | Help › Is my tracking working? |
 | `POST` | `/setup/tracking-check` | Help › Run a test; with `url`, Postback / Pixel › Send a test conversion |
 | `GET` | `/landing-pages/{id}/code` | Get LP Code (simple and advanced) |
@@ -36,6 +37,27 @@ inside `offers` or `campaign_id`, a `422` naming it). The capabilities report
 The writes take an `Idempotency-Key`, can be staged with `?staged=1` (applied
 through the real route, permission included), and the deletes preview with
 `?dry_run=1`. Unknown fields and query parameters are refused by name.
+
+## Get started — `GET /setup/progress`
+
+How far the account is from its first conversion, read from its own records:
+
+| Step | Done when |
+| ---- | --------- |
+| `traffic_source` | there is a traffic source account whose source is not removed |
+| `campaign` | there is a campaign whose category is not removed |
+| `link` | there is a tracking link; `url` is that link, for the ad |
+| `click` | a click has been recorded |
+| `conversion` | a conversion has been recorded; `from` is `real`, or `test` for one a tracking check made |
+
+`next` is the first step left. `complete` is every step done, and Home then
+drops the card. `activated` is the count to use for installs in use: it needs a
+conversion of the account's own, and `activated_at` is when the first one
+happened. `settings` is what nobody was asked for: the links' base, HTTPS and
+the time zone.
+
+It needs `:read` on `setup`, `ppc-accounts`, `campaigns`, `trackers`, `clicks`
+and `conversions`.
 
 ## Is my tracking working? — `/setup/tracking-check`
 

@@ -41,6 +41,7 @@ final class TrackingCheckServedIntegrationTest extends TestCase
         '/maxx/experiments' => 'asks the Maxx service',
         '/system/isp-lookup' => 'asks a service outside the install',
         '/setup/tracking-check' => 'answers the last check; the test reads its other parts itself',
+        '/setup/progress' => 'a test conversion does its last step; the test reads the rest itself',
     ];
 
     /** Tables something is sent from. A check adds a row to none. */
@@ -149,7 +150,8 @@ final class TrackingCheckServedIntegrationTest extends TestCase
         self::q('INSERT INTO 202_user_role (user_id, role_id) VALUES (' . self::USER . ', 1)');
         $areas = 'setup:write,aff-networks:write,campaigns:write,trackers:write,clicks:write,conversions:write';
         foreach (['plain' => ['reporting script', null], 'ai' => ['AI: Claude', null], 'narrow' => ['narrow', 'setup:write'],
-            'areas' => ['areas', $areas], 'reader' => ['reader', 'setup:read']] as $name => [$label, $scope]) {
+            'areas' => ['areas', $areas], 'reader' => ['reader', 'setup:read'],
+            'readers' => ['readers', 'setup:read,ppc-accounts:read,campaigns:read,trackers:read,clicks:read,conversions:read']] as $name => [$label, $scope]) {
             $key = bin2hex(random_bytes(32));
             self::q('INSERT INTO 202_api_keys (user_id, api_key, scope, label, created_at) VALUES (' . self::USER . ', '
                 . self::str($key) . ', ' . ($scope === null ? 'NULL' : self::str($scope)) . ', ' . self::str($label) . ', ' . time() . ')');
@@ -243,6 +245,30 @@ final class TrackingCheckServedIntegrationTest extends TestCase
         self::assertSame(['waiting', 'waiting', 'waiting', 'ok'], [
             $byId['click']['status'], $byId['postback']['status'], $byId['conversion']['status'], $byId['test']['status'],
         ], $raw);
+    }
+
+    public function testProgressCountsATestConversionAsATestAndNeedsEveryReadScope(): void
+    {
+        self::requireScratch();
+        self::request('POST', '/setup/tracking-check', self::$keys['plain'], []);
+        [$status, $body, $raw] = self::request('GET', '/setup/progress', self::$keys['readers']);
+        self::assertSame(200, $status, $raw . $this->serverLog());
+        self::assertSame([1, 5, 'traffic_source', false, false], array_map(static fn (string $k): mixed => $body['data'][$k], ['done', 'total', 'next', 'complete', 'activated']), $raw);
+        self::assertSame(['conversion', true, 'test'], [$body['data']['steps'][4]['id'], $body['data']['steps'][4]['done'], $body['data']['steps'][4]['from']]);
+        self::assertSame('UTC', $body['data']['settings']['timezone']);
+        foreach (['reader', 'narrow'] as $key) {
+            [$status, $body, $raw] = self::request('GET', '/setup/progress', self::$keys[$key]);
+            self::assertSame([403, 'insufficient_scope'], [$status, $body['code'] ?? null], $raw);
+        }
+        [$status, , $raw] = self::request('GET', '/setup/progress?period=today', self::$keys['plain']);
+        self::assertSame(422, $status, $raw);
+
+        self::q("SET SESSION sql_mode = ''");
+        self::q('INSERT INTO 202_trackers SET user_id = ' . self::USER . ', tracker_id_public = 4711');
+        self::q(self::$strict);
+        [, $body, $raw] = self::request('GET', '/setup/progress', self::$keys['plain']);
+        self::assertStringContainsString('/tracking202/redirect/dl.php?t202id=4711', (string) $body['data']['steps'][2]['url'], $raw . $this->serverLog());
+        self::q('DELETE FROM 202_trackers WHERE user_id = ' . self::USER);
     }
 
     public function testATestCampaignSomeoneBrokeIsMadeAgain(): void
