@@ -1,0 +1,2 @@
+-- Fixed: A visitor whose link carries a line break or a NUL in a parameter that is passed on (adset=shoes%0A) reaches the offer. PHP refuses to send a destination with one in it, so the click was recorded and the visitor was left on a blank page. Those characters are now passed on percent-encoded; every other value goes as it did.
+app: Fixed: A line break in a link's parameter no longer leaves the visitor on a blank page.
