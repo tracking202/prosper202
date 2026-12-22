@@ -1563,7 +1563,7 @@ final class MysqlClickRepository implements ClickRepositoryInterface
         ];
     }
 
-    /** @return list<int|string|null> */
+    /** @return non-empty-list<int|string|null> */
     private static function requestFlagValues(ClickRecord $click, RequestHeaderFlags $flags): array
     {
         return [
@@ -1577,7 +1577,7 @@ final class MysqlClickRepository implements ClickRepositoryInterface
      * recordIfClickExists() for many clicks.
      *
      * @param non-empty-list<ClickRecord> $clicks
-     * @param array<int, list<int|string|null>> $rows by click id; none writes nothing
+     * @param array<int, non-empty-list<int|string|null>> $rows by click id; none writes nothing
      */
     private function insertRowsOfStoredClicks(array $clicks, string $insert, string $types, array $rows, string $onDuplicate): void
     {

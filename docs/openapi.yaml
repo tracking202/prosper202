@@ -4598,7 +4598,8 @@ paths:
         What stays is answered as `kept`: the conversion rows, marked
         deleted; the voiding revenue events; a customer whose first click it
         was; attribution journeys and credits, which the reports read through
-        the click.
+        the click; the receipt of a click an edge sent, so that sending the
+        click again does not bring it back.
 
         `click_ids` names 1 to 500 clicks; an id that is not the account's
         click is a `422` naming it, and nothing is deleted. `filter` takes

@@ -50,7 +50,8 @@ final class EdgeTables
      * for a click and 1 for a re-click; fingerprint is the SHA-256 of what
      * was sent; finished is 0 until what follows the click's own rows (its
      * report rows, its visitor's link) is written. The time's index counts them
-     * by the hour (EdgeLedger::heldByHour()). Deleted with the click.
+     * by the hour (EdgeLedger::heldByHour()). Deleted with the click by a
+     * deletion by date; kept when the click is deleted by name (keepReceipts()).
      */
     public static function edgeClicks(): SchemaDefinition
     {

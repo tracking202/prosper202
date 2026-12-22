@@ -220,6 +220,10 @@ final class AccountScopedWriteTest extends TestCase
             'owned through its parent | 202_edge_clicks | ( click_id , kind , fingerprint ) IN ( {implode(\', \', array_fill(0, count($clicks), \'(?, ?, UNHEX(?))\'))} )'
                 => 'the receipts of the clicks this request stored, or found stored with the same contents: the edge key'
                 . ' is the install\'s, over every account, and what is written is only that they are finished',
+            'owned through its parent | 202_edge_clicks | click_id IN ( {implode(\', \', array_fill(0, count($clickIds), \'?\'))} )'
+                => 'the receipts of a click ClickDeletion is deleting: it read every visit of it as the account\'s, under its lock',
+            'owned through its parent | 202_edge_clicks | click_time < ? AND click_id IN ( {implode(\', \', array_fill(0, count($ids), \'?\'))} )'
+                => self::R_RETENTION,
             'owned through its parent | 202_edge_refusals | refusal_id <= ?' => self::R_RETENTION,
         ],
         '202-config/Attribution/AttributionRollup.php' => [
@@ -459,7 +463,7 @@ final class AccountScopedWriteTest extends TestCase
         ],
     ];
 
-    private const REVIEWED_CEILING = 138;
+    private const REVIEWED_CEILING = 140;
 
     private const STATEMENT_ENDS = ['ORDER', 'LIMIT'];
 

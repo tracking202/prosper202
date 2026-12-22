@@ -103,13 +103,17 @@ final class MysqlConversionLedger
      * Lock these visits' rows, in click order, and say which of the clicks are
      * still stored and their account's: a deletion of one waits, or has
      * already removed it. It is not lockClick(): a click with several visits
-     * has only this one locked, so nothing here may write its ledger.
+     * has only this one locked, so nothing here may write its ledger. First in
+     * its transaction, as lockClick().
      *
      * @param non-empty-list<\Prosper202\Click\ClickRecord> $visits
      * @return array<int, true> by click id
      */
     public function lockStoredVisits(array $visits): array
     {
+        if ($this->conn->snapshotTaken()) {
+            throw new \LogicException('The visits\' locks were asked for after their transaction read (CLAUDE.md #36)');
+        }
         $owners = [];
         $values = [];
         foreach ($visits as $visit) {
