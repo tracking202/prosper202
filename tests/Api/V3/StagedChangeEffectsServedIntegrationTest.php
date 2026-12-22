@@ -94,8 +94,13 @@ final class StagedChangeEffectsServedIntegrationTest extends TestCase
     {
         $db = self::requireScratch();
         $all = [];
-        foreach ($db->query("SHOW FULL TABLES WHERE Table_type = 'BASE TABLE'")->fetch_all() as [$table]) {
-            $key = array_column($db->query("SHOW KEYS FROM `$table` WHERE Key_name = 'PRIMARY'")->fetch_all(MYSQLI_ASSOC), 'Column_name');
+        static $keys = [];
+        if ($keys === []) {
+            foreach ($db->query("SHOW FULL TABLES WHERE Table_type = 'BASE TABLE'")->fetch_all() as [$table]) {
+                $keys[$table] = array_column($db->query("SHOW KEYS FROM `$table` WHERE Key_name = 'PRIMARY'")->fetch_all(MYSQLI_ASSOC), 'Column_name');
+            }
+        }
+        foreach ($keys as $table => $key) {
             $rows = $db->query("SELECT * FROM `$table`");
             while ($row = $rows->fetch_assoc()) {
                 $id = $key === [] ? (string) ($row['click_id'] ?? md5(serialize($row))) : implode('/', array_map(static fn (string $c): string => (string) $row[$c], $key));
