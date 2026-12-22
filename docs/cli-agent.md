@@ -1005,8 +1005,8 @@ p202 destination delete <id> [--force] [--dry-run] [--json]                # uns
 
 The API secret is read from a file or piped stdin (`-`), never a flag value. `--staged` is refused: the
 routes are not stageable. A `withheld` delivery is never retried by itself: for example a guessed click, the privacy setting (`eu`, the default, holds
-back every visitor who may be in Europe whatever consent is stated), or, with the setting `disabled`, a visitor who may be in Europe without
-both consent signals stated `granted` (`last_error` says which); `destination resend` has it checked again.
+back every visitor who may be in Europe whatever consent is stated), or, with the setting `disabled`, a visitor who may be in Europe with
+no yes of their own recorded for the click (`last_error` says which; a yes recorded later queues it again); `destination resend` has it checked again.
 `failed` with `last_error` says why (GA4's answer, an event over 72 hours old, an address never called); it stays
 failed until `destination resend` after the cause is fixed.
 A Google Ads destination with `status` `needs_authorisation` holds its conversions `pending` (no tries used)

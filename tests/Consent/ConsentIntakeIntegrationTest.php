@@ -13,7 +13,14 @@ use Prosper202\Consent\BannerSettings;
 use Prosper202\Consent\ConsentIntake;
 use Prosper202\Consent\ConsentProof;
 use Prosper202\Consent\ConsentRecords;
+use Prosper202\Attribution\WebhookGuard;
+use Prosper202\Attribution\WebhookSender;
+use Prosper202\Conversion\Ledger\MatchMethod;
+use Prosper202\Conversion\MysqlConversionRepository;
 use Prosper202\Database\Connection;
+use Prosper202\Destinations\DestinationQueue;
+use Prosper202\Destinations\DestinationStore;
+use Prosper202\Destinations\Ga4Destination;
 
 /**
  * A consent choice posted after the pageview, on a real server in strict
@@ -64,6 +71,15 @@ final class ConsentIntakeIntegrationTest extends TestCase
         RecordedClicks::reset();
     }
 
+    private ?string $installPrivacy = null;
+
+    protected function tearDown(): void
+    {
+        if ($this->installPrivacy !== null) {
+            self::q('UPDATE 202_users_pref SET user_pref_privacy = ' . self::str($this->installPrivacy) . ' WHERE user_id = 1');
+        }
+    }
+
     private static function cleanUp(): void
     {
         $range = 'BETWEEN ' . self::FIRST_CLICK . ' AND ' . (self::FIRST_CLICK + 99);
@@ -72,14 +88,14 @@ final class ConsentIntakeIntegrationTest extends TestCase
             '202_clicks', '202_clicks_spy', '202_clicks_advance', '202_clicks_tracking', '202_clicks_record',
             '202_clicks_site', '202_clicks_variable', '202_google', '202_clicks_rotator', '202_click_latest_visits',
             '202_dataengine', '202_attribution_rollup_dirty_clicks', '202_click_consent_refusals',
-            '202_identity_observations', '202_consent_records',
+            '202_identity_observations', '202_consent_records', '202_clicks_visitor', '202_conversion_logs',
             ] as $table
         ) {
             self::q("DELETE FROM $table WHERE click_id $range");
         }
         $users = self::OWNER . ', ' . self::OTHER;
         foreach (
-            ['202_consent_notices', '202_identity_merges', '202_identity_signals', '202_identity_visitors',
+            ['202_destination_deliveries', '202_destinations', '202_consent_notices', '202_identity_merges', '202_identity_signals', '202_identity_visitors',
             '202_identity_keys', '202_aff_campaigns', '202_landing_pages', '202_users_pref', '202_users'] as $table
         ) {
             self::q("DELETE FROM $table WHERE user_id IN ($users)");
@@ -215,6 +231,75 @@ final class ConsentIntakeIntegrationTest extends TestCase
             (new ConsentRecords(self::conn()))->countsSince(self::OTHER, time() - 600),
             'another account counts none'
         );
+    }
+
+    /**
+     * The visitor's answer reaches a queued conversion: withheld from GA4
+     * until the page's yes arrives, sent by the worker's next run, and not
+     * when they withdraw before it. Only the call to Google is stood in for.
+     */
+    public function testAYesPutsTheClicksWithheldConversionsBackAndAWithdrawalStopsThem(): void
+    {
+        self::q('DELETE FROM 202_users_pref WHERE user_id IN (' . self::OWNER . ', ' . self::OTHER . ')');
+        foreach ([self::OWNER, self::OTHER] as $user) {
+            self::q("INSERT INTO 202_users_pref SET user_id = $user, user_pref_privacy = 'disabled', user_account_currency = 'USD'");
+        }
+        self::q('UPDATE 202_users SET user_active = 1, user_deleted = 0 WHERE user_id = ' . self::OWNER);
+        // The stricter of the install owner's setting and the account's applies.
+        $this->installPrivacy = self::value('SELECT user_pref_privacy FROM 202_users_pref WHERE user_id = 1');
+        self::q("UPDATE 202_users_pref SET user_pref_privacy = 'disabled' WHERE user_id = 1");
+        // The worker takes every account's rows, another suite's included.
+        self::q('TRUNCATE TABLE 202_destination_deliveries');
+        self::q('TRUNCATE TABLE 202_destinations');
+        $bodies = [];
+        $transport = static function (array $options) use (&$bodies): array {
+            $bodies[] = json_decode((string) $options[CURLOPT_POSTFIELDS], true);
+
+            return ['status' => 204, 'error' => null, 'primary_ip' => '203.0.113.10', 'location' => null, 'body' => ''];
+        };
+        $guard = new WebhookGuard(static fn (string $host): array => ['203.0.113.10'], '203.0.113.0/24');
+        $store = new DestinationStore(self::conn(), [Ga4Destination::TYPE => new Ga4Destination(new WebhookSender($guard, $transport))]);
+        $queue = new DestinationQueue(self::conn(), $store, static fn (string $ip): bool => true);
+        $destination = (int) $store->create(self::OWNER, Ga4Destination::TYPE, 'GA4', ['measurement_id' => 'G-ABC123'], ['api_secret' => 'ga4-api-secret-for-tests'], time())['destination_id'];
+        [$yes, $withdrawn, $silent] = [self::FIRST_CLICK + 20, self::FIRST_CLICK + 21, self::FIRST_CLICK + 22];
+        $convs = [];
+        foreach ([$yes, $withdrawn, $silent] as $click) {
+            self::click($click);
+            $convs[$click] = (int) (new MysqlConversionRepository(self::conn()))->record(self::OWNER, [
+                'click_id' => $click, 'payout' => '19.90', 'transaction_id' => 'ORD-' . $click, 'source' => 'api',
+            ], MatchMethod::CLICK_ID)['convId'];
+        }
+        $rows = static function () use ($destination, $convs): array {
+            $rows = [];
+            foreach ($convs as $click => $conv) {
+                $rows[$click] = self::value("SELECT status FROM 202_destination_deliveries WHERE destination_id = $destination AND conv_id = $conv");
+            }
+
+            return $rows;
+        };
+        $now = time() + 1;
+        self::assertSame(3, $queue->sendDue(10, 5, $now)['withheld']);
+        self::assertSame([], $bodies);
+
+        foreach ([$yes, $withdrawn] as $click) {
+            self::assertSame('applied', self::apply(['proof' => self::proof($click, self::$page), 'choice' => 'granted', 'source' => 'page']));
+        }
+        self::assertSame([$yes => 'pending', $withdrawn => 'pending', $silent => 'withheld'], $rows(), 'only the clicks that said yes');
+        self::assertSame('applied', self::apply(['proof' => self::proof($withdrawn, self::$page), 'choice' => 'withdrawn', 'source' => 'page']));
+
+        $out = $queue->sendDue(10, 5, $now);
+        self::assertSame([1, 1], [$out['sent'], $out['withheld']]);
+        self::assertSame([$yes => 'sent', $withdrawn => 'withheld', $silent => 'withheld'], $rows());
+        self::assertCount(1, $bodies);
+        self::assertSame(['ad_user_data' => 'GRANTED'], $bodies[0]['consent']);
+
+        // A yes after the withdrawal gives nothing back.
+        self::assertSame('applied', self::apply(['proof' => self::proof($withdrawn, self::$page), 'choice' => 'granted', 'source' => 'page']));
+        self::assertSame('withheld', $rows()[$withdrawn]);
+        self::assertSame(0, (new DestinationQueue(self::conn()))->releaseHeldForYes(self::OTHER, $silent, $now), 'another account releases none of them');
+        self::assertSame(1, (new DestinationQueue(self::conn()))->releaseHeldForYes(self::OWNER, $silent, $now));
+        self::assertSame(1, $queue->sendDue(10, 5, $now)['withheld'], 'released is not sent: the yes is asked for again');
+        self::assertCount(1, $bodies);
     }
 
     public function testANoticeTheAccountNeverShowedIsNotRecorded(): void

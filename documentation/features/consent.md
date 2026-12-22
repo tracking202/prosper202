@@ -138,6 +138,10 @@ request issued, so it can be sent only for that click, and is recorded in
 made under, kept once in `202_consent_notices`. Personal settings shows the
 last 30 days' counts. Records are deleted with their click.
 
+Google is sent a visitor who may be in Europe only on a `granted` record of
+that click ([destinations](destinations.md#privacy-and-personal-data),
+[offline files](offline-conversions.md#consent-google)).
+
 ## For your counsel to check
 
 - The click is recorded before any answer: a masked address and the ad's

@@ -14424,8 +14424,9 @@ paths:
         was sent, for example because the click was guessed rather than named, the privacy
         setting holds the visitor back (`eu`, the default, holds back every
         visitor who may be in Europe whatever consent is stated), or,
-        with the setting `disabled`, the visitor may be in Europe and
-        the destination does not state both consent signals granted) or
+        with the setting `disabled`, the visitor may be in Europe and no
+        yes of theirs is recorded for the click; one recorded later queues
+        it again) or
         `cancelled` (the conversion or the destination was deleted first).
         `summary` is what was sent, without identifiers' values.
         `meta.summary` counts every status under the same filters except
@@ -24249,8 +24250,10 @@ components:
       name: ad_user_data
       in: query
       description: >-
-        Google's Ad User Data column, the same on every line (Prosper202 records
-        no visitor's consent). Absent leaves the column empty; refused for microsoft.
+        Google's Ad User Data column for visitors placed outside Europe. Absent
+        leaves it empty there; refused for microsoft. A visitor who may be in
+        Europe is in the file only with their own recorded yes, which their line
+        states, and not at all with this denied (no_recorded_yes).
       schema:
         type: string
         enum: [granted, denied]
@@ -24258,7 +24261,7 @@ components:
       name: ad_personalization
       in: query
       description: >-
-        Google's Ad Personalization column, the same on every line. Absent leaves
+        Google's Ad Personalization column for visitors placed outside Europe (denied applies to every line). Absent leaves
         the column empty; refused for microsoft.
       schema:
         type: string
@@ -27904,6 +27907,7 @@ components:
             negative_value: {type: integer}
             no_currency: {type: integer}
             no_conversion_name: {type: integer}
+            no_recorded_yes: {type: integer}
             over_row_limit: {type: integer}
         left_out_total:
           type: integer
@@ -33657,8 +33661,11 @@ components:
         consent:
           type: object
           description: |
-            What you state for Google's consent signals; Prosper202 records
-            no visitor's consent. With ad_user_data denied, no hashed data is sent.
+            What you state for Google's consent signals, sent for visitors
+            placed outside Europe. A visitor who may be in Europe is sent
+            only with their own recorded yes, and the event carries that yes.
+            With ad_user_data denied, no hashed data is sent and none of
+            those visitors is.
           properties:
             ad_user_data: {type: string, enum: [granted, denied], nullable: true}
             ad_personalization: {type: string, enum: [granted, denied], nullable: true}

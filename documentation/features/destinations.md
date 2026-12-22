@@ -44,7 +44,7 @@ Set them up on **Setup › Destinations**, with `p202 destination`, or through
 | `pending` | Waiting, or backing off after a failed try. A Google Ads row also waits, without using a try, for its click to be 6 hours old, for the destination to be connected to Google, and for you to fix what Google refused (the developer token, access, the customer IDs or the conversion action). |
 | `sent` | The platform accepted it. |
 | `failed` | Tries ran out, or the platform refused it, or it was not sent (a GA4 event more than 72 hours old, a private address). `last_error` says which. It stays failed until you send it again. |
-| `withheld` | Nothing was sent: the click was guessed, or the visitor is held back (below). `last_error` says which. Never retried by itself. |
+| `withheld` | Nothing was sent: the click was guessed, or the visitor is held back (below). `last_error` says which. Never retried by itself, except one that waited for a visitor's yes and got it. |
 | `cancelled` | The conversion or the destination was deleted before it went out. |
 
 A destination you turn off queues nothing; what it had queued waits and goes
@@ -96,15 +96,24 @@ once.
   (stored before 1.9.79, or otherwise without a recorded method) is withheld, as the offline
   conversion files leave it out: a guess would teach the platform's bidding
   the wrong clicks.
-- **A visitor who may be in Europe is sent only when two things
-  hold**: your privacy setting is `disabled`, and the destination states
-  both consent signals (`ad_user_data` and `ad_personalization`) as
-  `granted`. Under `eu`, the default for new accounts, stating consent
-  sends none of them. GeoIP decides from the click's address; an address
-  it cannot place counts as possibly European. Setup › Destinations says
-  which setting is in force beside the consent fields, and warns under a
-  destination that states both signals granted while the setting still
-  holds those visitors back. ChatGPT Ads, Meta, TikTok and LinkedIn have
+- **A visitor who may be in Europe is sent to Google (GA4 and Google Ads)
+  only when two things hold**: your privacy setting is `disabled`, and
+  their own yes is [recorded](consent.md#the-record) for that click, with
+  no refusal or withdrawal beside it. What the destination states about
+  consent sends none of them. The event then carries the yes that was
+  recorded: `ad_user_data` as `granted`, and nothing about
+  `ad_personalization`, which the yes does not cover (or `denied`, when the
+  destination states that). A destination that states `ad_user_data` as
+  `denied` still sends none of them. Under `eu`, the default for new
+  accounts, they are held back whatever is recorded. GeoIP decides from the
+  click's address; an address it cannot place counts as possibly European.
+  A conversion held back because no yes was recorded is queued again when
+  the visitor says yes on the page that click reached, and one already
+  queued is not sent once they refuse or withdraw; one already sent stays
+  sent. Records come only from a landing page
+  ([Visitor consent](consent.md)): a direct tracking link's
+  `p202_consent=1` leaves none, and neither does a later click of a visitor
+  who answered on an earlier one, so those are held back. ChatGPT Ads, Meta, TikTok and LinkedIn have
   no field that states a visitor's consent to measurement (ChatGPT Ads'
   per-event `opt_out` is about personalisation only), so a visitor who may
   be in the EEA, the UK or Switzerland is never sent to them, whatever the
@@ -230,9 +239,10 @@ once.
   carry a refused visitor's conversion, with its click id and the request's
   IP address, since they reach you, not an ad platform.
 - **Consent signals** (`ad_user_data`, `ad_personalization`) are what you
-  state, per destination, from your consent banner: Prosper202 does not
-  record a visitor's consent. Hashed data (and `user_id`) go only when
-  `ad_user_data` is unstated or `granted`.
+  state, per destination, for visitors placed outside Europe. For a visitor
+  who may be in Europe they come from that visitor's recorded yes, as
+  above, never from what you state. Hashed data (and `user_id`) go only
+  when `ad_user_data` is unstated or `granted`.
 - Credentials (the GA4 API secret; the Google Ads developer token, OAuth
   client secret and refresh token) are stored encrypted (AES-256-GCM, bound
   to the destination) and are never shown again. Every error stored or shown
@@ -380,7 +390,7 @@ install or an old attempt is refused.
 | `conversionDateTime` | The conversion's time in your account's time zone, with that day's offset (`2026-06-01 14:30:00-04:00`). |
 | `conversionValue`, `currencyCode` | The payout and the currency the conversion recorded. A conversion with no currency recorded is withheld. |
 | `orderId` | The network's transaction id, else `P202-<conversion id>`: Google counts one conversion per order id, so a retry or an overlap with another uploader is not counted twice. |
-| `consent` | `adUserData` and `adPersonalization` as the destination states them. |
+| `consent` | `adUserData` and `adPersonalization` as the destination states them; for a visitor who may be in Europe, their recorded yes (`adUserData` `GRANTED`). |
 
 A conversion whose click has no gclid, wbraid or gbraid and that carries no
 hashed email or phone is `withheld`: there is nothing Google can match.

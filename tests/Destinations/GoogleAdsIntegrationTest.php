@@ -45,7 +45,7 @@ final class GoogleAdsIntegrationTest extends TestCase
     protected function setUp(): void
     {
         $this->databaseSetUp();
-        foreach (['202_destinations', '202_destination_deliveries', '202_customers', '202_clicks_advance', '202_ips', '202_google'] as $t) {
+        foreach (['202_destinations', '202_destination_deliveries', '202_customers', '202_clicks_advance', '202_ips', '202_google', '202_consent_records', '202_click_consent_refusals'] as $t) {
             self::$db->query('TRUNCATE TABLE ' . $t);
         }
         self::fixture('DELETE FROM 202_users WHERE user_id IN (1, 2)');
@@ -76,9 +76,9 @@ final class GoogleAdsIntegrationTest extends TestCase
         return new DestinationStore(new Connection(self::$db), [GoogleAdsDestination::TYPE => new GoogleAdsDestination(new WebhookSender($guard, $transport))]);
     }
 
-    private function worker(): DestinationQueue
+    private function worker(bool $mayBeEuropean = false): DestinationQueue
     {
-        return new DestinationQueue(new Connection(self::$db), $this->store(), static fn (string $ip): bool => false);
+        return new DestinationQueue(new Connection(self::$db), $this->store(), static fn (string $ip): bool => $mayBeEuropean);
     }
 
     /** @param array<string, mixed> $settings */
@@ -242,6 +242,46 @@ final class GoogleAdsIntegrationTest extends TestCase
         // The positive control: once Google takes it, it is sent.
         self::assertSame(1, $this->worker()->sendDue(10, 5, $clickTime + GoogleAdsDestination::CLICK_HOLD)['sent']);
         self::assertCount(1, $this->uploads());
+    }
+
+    public function testAPossiblyEuropeanVisitorsUploadStatesTheirRecordedYesAndNotTheOperators(): void
+    {
+        $id = $this->destination(['consent' => ['ad_user_data' => 'granted', 'ad_personalization' => 'granted']]);
+        $this->store()->authorise(1, $id, self::REFRESH, time());
+        foreach ([100, 101] as $click) {
+            $this->adsClick($click, time() - 7 * 3600);
+            $this->record($click, 'ORD-' . $click);
+        }
+        self::fixture("INSERT INTO 202_consent_records SET user_id=1, click_id=101, landing_page_id=1, choice='granted', source='tcf', created_at=1");
+        $out = $this->worker(mayBeEuropean: true)->sendDue(10, 5, time() + 1);
+        self::assertSame([1, 1], [$out['withheld'], $out['sent']]);
+        self::assertSame(DestinationQueue::NO_RECORDED_YES, self::deliveries($id)[0]['last_error']);
+        self::assertSame(['ORD-101'], array_column($this->uploads(), 'orderId'));
+        self::assertSame(['adUserData' => 'GRANTED'], $this->uploads()[0]['consent']);
+
+        $this->adsClick(102, time() - 7 * 3600);
+        $this->record(102, 'ORD-102');
+        self::assertSame(1, $this->worker()->sendDue(10, 5, time() + 1)['sent'], 'outside Europe no record is asked for');
+        self::assertSame(['adUserData' => 'GRANTED', 'adPersonalization' => 'GRANTED'], $this->uploads()[1]['consent']);
+    }
+
+    /** Queued on a yes and waiting for Google's 6 hours, a conversion whose visitor withdraws is not sent. */
+    public function testAYesWithdrawnWhileTheConversionWaitsIsNotSent(): void
+    {
+        $id = $this->destination();
+        $this->store()->authorise(1, $id, self::REFRESH, time());
+        $clickTime = time() - 3600;
+        foreach ([100, 101] as $click) {
+            $this->adsClick($click, $clickTime);
+            $this->record($click, 'ORD-' . $click);
+            self::fixture("INSERT INTO 202_consent_records SET user_id=1, click_id=$click, landing_page_id=1, choice='granted', source='page', created_at=1");
+        }
+        self::assertSame(2, $this->worker(mayBeEuropean: true)->sendDue(10, 5, time() + 1)['retrying']);
+        self::fixture("INSERT INTO 202_consent_records SET user_id=1, click_id=100, landing_page_id=1, choice='withdrawn', source='page', created_at=2");
+
+        $out = $this->worker(mayBeEuropean: true)->sendDue(10, 5, $clickTime + GoogleAdsDestination::CLICK_HOLD);
+        self::assertSame([1, 1], [$out['withheld'], $out['sent']]);
+        self::assertSame(['ORD-101'], array_column($this->uploads(), 'orderId'), 'the positive control: the yes that stands');
     }
 
     public function testAConversionGoogleCannotMatchIsWithheld(): void

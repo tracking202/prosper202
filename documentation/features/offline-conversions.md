@@ -99,10 +99,19 @@ conversions left out.
 ## Consent (Google)
 
 Google asks for the `Ad User Data` and `Ad Personalization` columns with
-traffic from the European Economic Area. Prosper202 does not record a
-visitor's consent, so it never infers one: a file states what you choose for
-it, `Granted` or `Denied` on every line, or leaves the columns empty. State
-what your consent banner collected for the traffic the file covers.
+traffic from the European Economic Area. For a visitor placed outside Europe
+a file states what you choose for it, `Granted` or `Denied`, or leaves the
+columns empty.
+
+A visitor who may be in Europe (one GeoIP cannot place included) is in a
+Google file only when their own yes is [recorded](consent.md#the-record) for
+that click with no refusal or withdrawal beside it, the rule the
+[destinations](destinations.md#privacy-and-personal-data) follow. Their line
+says `Granted` for `Ad User Data` and leaves `Ad Personalization` empty (or
+`Denied`, when you chose that), whatever else you chose. Without a recorded
+yes, or in a file for which you chose `Denied` for `Ad User Data`, the
+conversion is left out and counted (`no_recorded_yes`). Microsoft's file has
+no consent columns and no such rule: it leaves out only refused visitors.
 
 ## Uploading a file once
 

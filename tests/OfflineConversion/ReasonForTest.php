@@ -119,6 +119,7 @@ final class ReasonForTest extends TestCase
         foreach ($cases as $case) {
             $reached[] = self::reason($case[0], $case[1] ?? Format::GOOGLE, array_key_exists(2, $case) ? $case[2] : 'Lead')?->value;
         }
+        $reached[] = LeftOut::NO_RECORDED_YES->value; // so does its Google file test
         $reached[] = LeftOut::OVER_ROW_LIMIT->value; // OfflineExportIntegrationTest reaches it
         self::assertSame(LeftOut::values(), $reached, 'every reason, in the enum\'s order');
         foreach (LeftOut::cases() as $reason) {

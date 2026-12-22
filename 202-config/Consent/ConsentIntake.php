@@ -7,6 +7,7 @@ namespace Prosper202\Consent;
 use Prosper202\Click\LatestVisit;
 use Prosper202\Click\PurLinkProof;
 use Prosper202\Database\Connection;
+use Prosper202\Destinations\DestinationQueue;
 use Prosper202\Identity\ClickIdentity;
 use Prosper202\Identity\ConsentRefusal;
 use Prosper202\Identity\RequestSignals;
@@ -26,7 +27,8 @@ use Prosper202\Identity\RequestSignals;
  *   the click, as they would have had the pageview carried the yes; not
  *   when the click's campaign has identity capture off, and not when a
  *   request of the click already refused (a later yes does not give back
- *   what was refused: ConsentRefusal).
+ *   what was refused: ConsentRefusal). Conversions of the click held back
+ *   from Google for want of a yes go back in the destinations' queue.
  * - refused, withdrawn: the click is held back for good (ConsentRefusal) and
  *   the browser marks its requests left are taken back.
  *
@@ -156,6 +158,15 @@ final class ConsentIntake
             $parsed['source'] === 'banner' ? $parsed['notice'] : null,
             $now
         );
+        if ($parsed['choice'] === 'granted') {
+            // The choice is recorded and stands: a release that fails is logged, not answered as a choice not applied.
+            try {
+                (new DestinationQueue($this->conn))->releaseHeldForYes($userId, $clickId, $now);
+            } catch (\Throwable $e) {
+                error_log('p202 consent: click ' . $clickId . ' said yes, and its conversions held back for want of one could not'
+                    . ' be put back in the queue (send them again from Setup > Destinations): ' . $e->getMessage());
+            }
+        }
 
         return 'applied';
     }

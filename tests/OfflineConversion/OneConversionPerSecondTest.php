@@ -71,7 +71,7 @@ final class OneConversionPerSecondTest extends TestCase
     {
         $handle = fopen('php://memory', 'w+b');
         self::assertIsResource($handle);
-        $lines = new FileLines(new ExportOptions($format, 30, self::NOW, null, null, $onlyName), 'UTC', 'USD', $handle);
+        $lines = new FileLines(new ExportOptions($format, 30, self::NOW, null, null, $onlyName), 'UTC', 'USD', $handle, static fn (string $ip): bool => false);
         foreach (self::inReadOrder($rows) as $row) {
             $lines->add($row);
         }

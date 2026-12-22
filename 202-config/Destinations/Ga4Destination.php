@@ -230,13 +230,7 @@ final class Ga4Destination implements DestinationType
             $body['user_id'] = 'p202c.' . $facts->customerId;
         }
         $body['timestamp_micros'] = ($testTime ?? $facts->convTime) * 1_000_000;
-        $consent = [];
-        foreach (['ad_user_data', 'ad_personalization'] as $signal) {
-            $stated = $settings['consent'][$signal] ?? null;
-            if (is_string($stated)) {
-                $consent[$signal] = strtoupper($stated);
-            }
-        }
+        $consent = $facts->consentSignals($settings);
         if ($consent !== []) {
             $body['consent'] = $consent;
         }

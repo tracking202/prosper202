@@ -29,6 +29,7 @@ enum LeftOut: string
     case NEGATIVE_VALUE = 'negative_value';
     case NO_CURRENCY = 'no_currency';
     case NO_CONVERSION_NAME = 'no_conversion_name';
+    case NO_RECORDED_YES = 'no_recorded_yes';
     case OVER_ROW_LIMIT = 'over_row_limit';
 
     /** The reason a conversion whose click was found this way is left out, or null when it was named. */
@@ -77,6 +78,9 @@ enum LeftOut: string
             self::NO_CURRENCY => 'Nothing recorded which currency its amount is in, and the file must name one.',
             self::NO_CONVERSION_NAME => 'Its campaign has no conversion name for this platform, and the account has'
                 . ' no default.',
+            self::NO_RECORDED_YES => 'Its visitor may be in the EEA or the UK (or their address places them nowhere), and'
+                . ' no yes of theirs to consent is recorded for its click, or the file states Ad User Data denied.'
+                . ' Google is sent such a visitor only on their own yes.',
             self::OVER_ROW_LIMIT => 'Past Microsoft\'s 100,000 rows an upload; the oldest conversions are the ones'
                 . ' left out. Shorten the window.',
         };
