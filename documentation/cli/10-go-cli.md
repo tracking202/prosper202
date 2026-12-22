@@ -662,9 +662,9 @@ The UI's **Setup** section's code and per-source settings, over the
 tracker or a conversion-tracking setup without the web UI. Each needs a role
 with `access_to_setup_section`, as the Setup pages do (a role without it is
 exit 2 with a hint naming `p202 user role assign`), and only reaches the
-account's own records. `p202 ppc-network variable` needs
-`remove_traffic_source` as well (Super user or Admin): the Traffic Sources
-page shows its variables dialog only to a role with it.
+account's own records. `p202 ppc-network variable delete` needs
+`remove_traffic_source` as well (Super user or Admin), as removing one in the
+Traffic Sources page's variables dialog does.
 
 ```bash
 # The landing page's code: loader, then the way out to the offer.

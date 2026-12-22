@@ -546,8 +546,9 @@ t202b) sets that token's default instead. Every field is required and not
 blank; spaces, `&`, `#`, `?`, an `=` in the parameter, and the parameter
 `t202id` are refused (they would break every link). A removed variable is
 retired: clicks already recorded keep its values. Needs a role with
-`remove_traffic_source` and `access_to_setup_section` (Super user or Admin):
-the page shows its variables dialog only to such a role.
+`access_to_setup_section` (Super user, Admin or Campaign manager), and `delete`
+one with `remove_traffic_source` too (Super user or Admin), as the page's
+variables dialog does.
 
 ### PPC account (`p202 ppc-account`)
 

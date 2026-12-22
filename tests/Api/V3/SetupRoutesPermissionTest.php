@@ -11,9 +11,9 @@ use PHPUnit\Framework\TestCase;
  * access_to_setup_section, which every page under tracking202/setup/ checks
  * before anything else, on every route — the landing-page code, the
  * postback code, and a traffic source's variables and an account's pixels —
- * and, on the variables routes, remove_traffic_source first: Setup › Traffic
- * Sources renders the variables dialog (and the variables it edits) only for
- * a role that has it.
+ * and, on a variable's DELETE, remove_traffic_source first: the variables
+ * dialog on Setup › Traffic Sources lets a role without it add and change
+ * variables and refuses a save that leaves one out.
  *
  * Read from api/v3/index.php's tokens through ReadsRouteRegistrations: each
  * path is matched in a real Router loaded in source order, so the route
@@ -64,11 +64,9 @@ final class SetupRoutesPermissionTest extends TestCase
     /** The variable each controller is held in, in its Setup group. */
     private const CLASS_VARIABLES = [self::CODE => '$code', self::VARS => '$vars', self::PIXELS => '$pixels'];
 
-    /** The middleware each controller's routes run, in order. */
+    /** The routes that run more than $setupSection, with all they run, in order. */
     private const MIDDLEWARE = [
-        self::CODE => ['$setupSection'],
-        self::VARS => ["\$setupRemove['ppc-networks']", '$setupSection'],
-        self::PIXELS => ['$setupSection'],
+        'DELETE /ppc-networks/5/variables/6' => ["\$setupRemove['ppc-networks']", '$setupSection'],
     ];
 
     public function testEverySetupRouteAnswersBehindTheSetupSectionPermission(): void
@@ -81,7 +79,7 @@ final class SetupRoutesPermissionTest extends TestCase
             $match = $main->match($method, $path);
             self::assertNotNull($match, "$method $path is served");
             $route = $registrations[($match['handler'])()];
-            self::assertSame(self::MIDDLEWARE[$controller], $route['middleware'], "$method $path (line {$route['line']}) runs the Setup page's permission middleware, and only it");
+            self::assertSame(self::MIDDLEWARE["$method $path"] ?? ['$setupSection'], $route['middleware'], "$method $path (line {$route['line']}) runs the Setup page's permission middleware, and only it");
             $variable = self::CLASS_VARIABLES[$controller];
             self::assertStringContainsString($variable . '=\Api\V3\Controllers\\' . $controller . '::class;', $route['group'], "$method $path (line {$route['line']}): $variable is $controller");
             self::assertMatchesRegularExpression(
