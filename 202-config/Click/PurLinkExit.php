@@ -93,13 +93,19 @@ final class PurLinkExit
             }
         );
         try {
-            return $work();
+            $result = $work();
         } catch (\Throwable $error) {
             if (!Connection::isRetryableLockError($error)) {
                 throw $error;
             }
-            return $work();
+            $result = $work();
         }
+        if ($result === 'recorded' || $result === 'converted') {
+            // Committed: a failed report refresh is queued, not a failed exit (CLAUDE.md #13).
+            (new MysqlConversionRepository($this->conn))->refreshClickReport($claims['click_id']);
+        }
+
+        return $result;
     }
 
     /** A SubID for the offer, or null when the proof or offer is refused. */
