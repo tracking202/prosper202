@@ -1,1 +1,2 @@
 -- New: Agent evals: 67 discovery cases for `p202 eval run --mode` (the seven tasks of the first pilot, the twenty search-benchmark queries as tasks, and forty asks from the behavioural suite), the pilots' prompts and wrapper, and a sealed set of 24 tasks with its hash recorded, for measuring whether a change to the help made commands easier to find (`tests/fixtures/agent-eval/discovery/`).
+-- New: `p202 commands --json` lists a flag's other names under `aliases` (`campaign-id` for `aff-campaign-id`).

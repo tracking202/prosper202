@@ -44,6 +44,7 @@ type commandInfo struct {
 
 type flagInfo struct {
 	Name          string            `json:"name"`
+	Aliases       []string          `json:"aliases,omitempty"` // other names the parser takes for it, as flagAliases gives them
 	Shorthand     string            `json:"shorthand,omitempty"`
 	Type          string            `json:"type"`
 	Default       string            `json:"default"`
@@ -102,7 +103,9 @@ func describeCommand(c *cobra.Command) commandInfo {
 	persistent := c.PersistentFlags()
 	c.LocalFlags().VisitAll(func(f *pflag.Flag) {
 		if keepFlag(f) {
-			info.Flags = append(info.Flags, describeFlag(f, persistent.Lookup(f.Name) == f))
+			d := describeFlag(f, persistent.Lookup(f.Name) == f)
+			d.Aliases = aliasesOfFlag(c.Flags(), f.Name)
+			info.Flags = append(info.Flags, d)
 		}
 	})
 	return info
@@ -145,7 +148,7 @@ var commandsCmd = &cobra.Command{
 	Use:   "commands [command...]",
 	Short: "List every command and flag (with allowed values) in one call; --json for agents",
 	Long: "Dumps the command tree: for each command its path, aliases, description, examples\n" +
-		"and flags (name, shorthand, type, default, usage, allowed values, required). Global\n" +
+		"and flags (name, aliases, shorthand, type, default, usage, allowed values, required). Global\n" +
 		"flags are listed once under global_flags. Name a command to list only its subtree.\n\n" +
 		"--brief is the catalog an agent reads to choose a command: every command on one\n" +
 		"line (its path, summary and the web UI page it does, with that page's command line),\n" +

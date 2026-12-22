@@ -109,8 +109,8 @@ Home, the 1-click upgrade); it then says where that is done instead.
 `p202 commands [command...]` lists the command tree, or one subtree. `--json`
 returns `{schema, cli_version, global_flags, commands[]}`: per command its path,
 use, aliases, short and long description, examples, whether it runs, and its flags
-(name, shorthand, type, default, usage, `required`, and for fixed-set flags
-`allowed_values`, `value_aliases`, `value_list`), and `tasks` (`{run, ui_pages,
+(name, shorthand, type, default, usage, `required`, `aliases` when the parser takes
+other names for it, and for fixed-set flags `allowed_values`, `value_aliases`, `value_list`), and `tasks` (`{run, ui_pages,
 phrases}`: the command line for each web UI page it does). The pages no command does
 are listed once under `not_in_cli` with `instead` and `hint`. Global flags are
 listed once and hidden flags are left out. `p202 --help` points at all three.
