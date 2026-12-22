@@ -10,6 +10,10 @@ if (PHP_SAPI !== 'cli') {
 
 require __DIR__ . '/../vendor/autoload.php';
 
+// Before the first name is looked up: the C library reads its options once.
+require_once __DIR__ . '/Support/OfflineRun.php';
+Tests\Support\OfflineRun::begin();
+
 // A state store built without a database name refuses (0Q1C), and most tests
 // connect without one: unless the run names a directory, this process has
 // its own, removed when it ends.

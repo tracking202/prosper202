@@ -261,7 +261,7 @@ final class TestScriptsAreNotServedTest extends TestCase
             'PATH' => (string) getenv('PATH'),
             'P202_TEST_DB_HOST' => '127.0.0.1', 'P202_TEST_DB_PORT' => '1',
             'P202_DB_HOST' => '127.0.0.1', 'P202_DB_PORT' => '1',
-        ];
+        ] + \Tests\Support\OfflineRun::variables();
         $server = proc_open(
             [PHP_BINARY, '-d', 'display_errors=1', '-S', "127.0.0.1:{$port}", '-t', (string) realpath(self::REPO)],
             [0 => ['file', '/dev/null', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']],

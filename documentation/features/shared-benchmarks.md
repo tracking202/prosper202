@@ -282,9 +282,9 @@ mysql --host="$P202_TEST_DB_HOST" --port="$P202_TEST_DB_PORT" --user="$P202_TEST
 Run these commands separately and require nonzero executed test counts:
 
 ```bash
-"$P202_INSTALL_PHP" -d memory_limit=1G vendor/bin/phpunit --no-configuration --bootstrap vendor/autoload.php --fail-on-skipped --fail-on-empty-test-suite tests/Benchmarks/StandInContractTest.php
-"$P202_INSTALL_PHP" -d memory_limit=1G vendor/bin/phpunit --no-configuration --bootstrap vendor/autoload.php --fail-on-skipped --fail-on-empty-test-suite tests/Benchmarks/SharingIntegrationTest.php
-"$P202_INSTALL_PHP" -d memory_limit=1G vendor/bin/phpunit --no-configuration --bootstrap vendor/autoload.php --fail-on-skipped --fail-on-empty-test-suite tests/Benchmarks/RealBackendSharingIntegrationTest.php
+"$P202_INSTALL_PHP" -d memory_limit=1G vendor/bin/phpunit --no-configuration --bootstrap tests/bootstrap.php --fail-on-skipped --fail-on-empty-test-suite tests/Benchmarks/StandInContractTest.php
+"$P202_INSTALL_PHP" -d memory_limit=1G vendor/bin/phpunit --no-configuration --bootstrap tests/bootstrap.php --fail-on-skipped --fail-on-empty-test-suite tests/Benchmarks/SharingIntegrationTest.php
+"$P202_INSTALL_PHP" -d memory_limit=1G vendor/bin/phpunit --no-configuration --bootstrap tests/bootstrap.php --fail-on-skipped --fail-on-empty-test-suite tests/Benchmarks/RealBackendSharingIntegrationTest.php
 ```
 
 The real-backend suite has three test methods and skips unless its database

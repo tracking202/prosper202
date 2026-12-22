@@ -648,6 +648,12 @@ the commands lack the word, not the capability. Measurements are in
 - **The phar takes ONE path argument**; extra paths are silently ignored.
   One path per invocation, and compare the test count with what the path
   should contain.
+- **Tests run off the network**: no name resolves outside `/etc/hosts`
+  (`Tests\Support\OfflineRun`; shell passes source
+  `tests/Support/offline.sh`). A process a test starts with an environment
+  of its own adds `+ getenv()` or `+ OfflineRun::variables()`
+  (`OfflineRunTest`). Source `offline.sh` before starting an instance by
+  hand: its made-up licence key is otherwise sent to the live service.
 - **`bin/p202` on a partial vendor/**: clone `symfony/service-contracts`,
   `symfony/deprecation-contracts` and `symfony/string` at `composer.lock`'s
   versions into `vendor/symfony/<pkg>/`, add the `Symfony\Contracts\Service\`
@@ -682,7 +688,8 @@ the commands lack the word, not the capability. Measurements are in
 - **A live local instance**: install `mariadb-server`, start `mariadbd
   --user=mysql`, create a DB and user, run
   `tests/fixtures/agent-eval/ci/install-instance.sh` (prints the API key),
-  then `tests/fixtures/agent-eval/seed.sh`.
+  then `tests/fixtures/agent-eval/seed.sh`. The licence service is answered
+  by a local stub (`.claude/skills/p202-verify/references/sandbox-recovery.md`).
 - **PHPStan** runs in CI (`phpstan.neon.dist`, `phpstan-baseline.neon`).
   Without `vendor/bin/`, use the release phar: `php phpstan.phar analyse -c
   phpstan.neon.dist --no-progress`. Expect ~6 `class.notFound` for `cli/` on
