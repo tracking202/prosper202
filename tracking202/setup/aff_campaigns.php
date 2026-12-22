@@ -650,6 +650,8 @@ if ($error) {
 				'errors' => $goalErrors,
 				'editing' => $goalFormValues['goal_id'] !== '',
 				'payout_mode' => (string) ($aff_campaign_row['payout_mode'] ?? 'replace'),
+				'currency' => $accountCurrency,
+				'paid_in' => \Prosper202\Setup\CampaignCurrency::paidIn($aff_campaign_row, $accountCurrency),
 			];
 			include __DIR__ . '/_includes/campaign_goals_panel.php';
 		}

@@ -42,6 +42,7 @@ $download_link = '';
 $download_link_is_valid = false;
 $download_signature = '';
 $signature_problem = null;
+$files_problem = null;
 
 $rss_xml = getUrl('https://my.tracking202.com/clickserver/currentversion/paid/', 'GET', 10);
 if ($rss_xml === '') {
@@ -143,7 +144,11 @@ if (($_POST['start_upgrade'] ?? '') === '1') {
 
 				if (temp_exists()) {
 					$log .= "Created /202-config/temp/ directory.\n";
-					$downloadUpdate = @file_put_contents(substr(__DIR__, 0, -12) . '/202-config/temp/prosper202_' . $latest_version . '.zip', $GetUpdate);
+					// Held to the end of the page: past the files and the database step.
+					$claim = \Prosper202\Update\ReleaseFiles::claim(dirname(__DIR__));
+					$files_problem = $claim['problem'];
+					$downloadUpdate = $files_problem === null
+						&& @file_put_contents(substr(__DIR__, 0, -12) . '/202-config/temp/prosper202_' . $latest_version . '.zip', $GetUpdate);
 					if ($downloadUpdate) {
 						$log .= "Update downloaded and saved!\n";
 						$zipFile = substr(__DIR__, 0, -12) . '/202-config/temp/prosper202_' . $latest_version . '.zip';
@@ -160,64 +165,14 @@ if (($_POST['start_upgrade'] ?? '') === '1') {
 						if ($zip) {
 							$log .= "\nUpdate process started...\n";
 							$log .= "\n-------------------------------------------------------------------------------------\n";
-							$basePath = rtrim(substr(__DIR__, 0, -12), '/');
-
-							while ($zip_entry = @zip_read($zip)) {
-								$thisFileName = zip_entry_name($zip_entry);
-								// A directory entry is confined; a file entry is confined
-								// and never written through a symlink (the same helper as
-								// the premium updater, in functions.php).
-								$safePath = str_ends_with($thisFileName, '/')
-									? resolve_update_target_path($basePath, $thisFileName, true)
-									: resolve_update_write_path($basePath, $thisFileName);
-
-								if ($safePath === false) {
-									$log .= "Skipped unsafe path in archive: " . $thisFileName . "\n";
-									continue;
-								}
-
-								if (str_ends_with($thisFileName, '/')) {
-									if (is_dir($safePath)) {
-										$log .= "Directory: /" . $thisFileName . "......updated\n";
-									} else {
-										if (@mkdir($safePath, 0755, true)) {
-											$log .= "Directory: /" . $thisFileName . "......created\n";
-										} else {
-											$log .= "Can't create /" . $thisFileName . " directory - skipping\n";
-											continue;
-										}
-									}
-								} else {
-									$contents = zip_entry_read($zip_entry, zip_entry_filesize($zip_entry));
-
-									if (file_exists($safePath)) {
-										$status = "updated";
-									} else {
-										$status = "created";
-									}
-
-									$targetDir = dirname($safePath);
-									if (!is_dir($targetDir) && !@mkdir($targetDir, 0755, true)) {
-										$log .= "Can't create directory for file: " . $thisFileName . " - skipping this file\n";
-										continue;
-									}
-
-									if ($updateThis = @fopen($safePath, 'wb')) {
-										fwrite($updateThis, $contents);
-										fclose($updateThis);
-										unset($contents);
-
-										$log .= "File: " . $thisFileName . "......" . $status . "\n";
-									} else {
-										$log .= "Can't update file:" . $thisFileName . "! Operation aborted";
-									}
-								}
-								$FilesUpdated = true;
-							}
 							@zip_close($zip);
+							$files = \Prosper202\Update\ReleaseFiles::install($zipFile, dirname(__DIR__));
+							$log .= $files['log'];
+							$files_problem = $files['problem'];
+							$FilesUpdated = $files['installed'];
 						}
 					} else {
-						$log .= "Can't save new update! Operation aborted. Make sure PHP has write permissions!";
+						$log .= $files_problem ?? "Can't save new update! Operation aborted. Make sure PHP has write permissions!";
 						$FilesUpdated = false;
 					}
 				} else {
@@ -305,6 +260,9 @@ template_top('1-Click Upgrade');
                             'bad',
                             $signature_problem . ' Nothing on this install was changed. ' . ($signature_advice ?? '')
                         ); ?>
+					<?php } ?>
+					<?php if ($files_problem !== null) { ?>
+						<?php echo p202_flash('bad', $files_problem); ?>
 					<?php } ?>
 					<?php if ($submitted) { ?>
 						<label class="form-label" for="upgrade-log">What happened</label>

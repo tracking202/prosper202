@@ -51,6 +51,8 @@ Please note newer versions now come with an auto-upgrade feature.
 
 The **1-Click Upgrade** installs only a release signed by Tracking202. It downloads the release over HTTPS from my.tracking202.com, checks its signature before writing any file, and refuses a download whose signature is missing or does not match, or a release that is not newer than your install, with the reason on the page; nothing on your install changes then. It needs PHP's sodium extension, which most hosts include (the Requirements page shows whether yours has it). When it refuses, download the release and follow the steps above.
 
+From 1.9.82 it replaces no file until every file of the release has a place PHP may write to and there is room for all of them. When one has not, the page names it, your install stays as it was, and the database step does not run: ask your host to let the web server's user write to the install's files (or free some disk space), then run it again. If a write still fails after that, the upgrade stops at that file and the page says how many were replaced before it; the database is not upgraded, and running the upgrade again replaces every file.
+
 ## Additional Support
 
 If you require additional assistance, you will need to be on a paid support plan. Please check out our support plans here:
