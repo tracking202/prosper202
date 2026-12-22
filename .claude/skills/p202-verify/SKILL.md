@@ -51,7 +51,7 @@ subset, because the tier that matters is the one that touches your path.
 | `api/**` | + integration against a live instance, + agent eval if the surface is agent-facing |
 | `cli/Commands/**` | + `bin/p202` exercised end to end against a live instance |
 | `go-cli/**` | + `go vet`, `go test`, `golangci-lint`, and the empty-`HOME` run |
-| `tracking202/redirect/**` | + a real click through a seeded instance, not a unit test |
+| `tracking202/redirect/**`, the pixels and postbacks in `tracking202/static/`, and what they share in `202-config/` | + `tests/live/hot-path.sh` (needs no instance; `tests/live/README.md`, "The hot path"): the same requests to the base and the change, and PHP killed in the middle of its writes. CI runs a short one |
 | `202-config/PHPStan/Rules/**` | + rule registered in `phpstan.neon.dist`, + clean against the whole tree, + a planted defect in every call shape it claims to cover |
 | `202-config/Database/**`, `202-config/migrations/**`, `tests/Schema/**`, `api/v3/**`, any `*.sql` | + `--group integration tests/Schema/` against a scratch database. The table definitions live in `202-config/Database/Tables/*.php` and have no "schema" in their path; the first version of the selector missed them. |
 | `sdk/ios-attribution/**` | swift (`swift build && swift test`, mirroring the Swift SDK job); SKIP with the toolchain hint when `swift` is absent |

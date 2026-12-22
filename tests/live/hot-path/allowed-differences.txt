@@ -1,0 +1,26 @@
+# The differences a pull request means to make in what the click path answers
+# or stores, for tests/live/hot-path.sh replay. One to a line, named as the
+# replay names them:
+#
+#   SCRIPT FIELD -- REASON
+#   gpb.php status -- an amount that is no number is refused with a 422, not a 500
+#
+# SCRIPT is the endpoint's file name, * for every one, or (at the end) for the
+# whole-table comparison. A line the base has too is spent and declares
+# nothing, so lines need no clearing out before the next change.
+
+dl.php status -- a line break or NUL passed on in the destination: a 302, where PHP refused the header and answered an empty 200
+dl.php location -- the same, percent-encoded (in 202vars too)
+rtr.php status -- as dl.php's
+rtr.php location -- as dl.php's
+gpb.php status -- an amount or order number that cannot be read is refused with a 422, not a 500
+gpb.php body -- the 422 names what is wrong
+gpb.php 202_inbound_log.http_status -- the same, in the log
+gpb.php 202_inbound_log.outcome -- refused, not failed
+gpb.php 202_inbound_log.reason -- the refusal's own words
+pb.php status -- as gpb.php's
+pb.php body -- as gpb.php's
+pb.php 202_inbound_log.http_status -- as gpb.php's
+pb.php 202_inbound_log.outcome -- as gpb.php's
+pb.php 202_inbound_log.reason -- as gpb.php's
+(at the end) 202_inbound_log -- as gpb.php's
