@@ -526,7 +526,10 @@ final class MysqlConversionRepository implements ConversionRepositoryInterface
         if ($dup !== null && $transactionId !== null && $dedupeKey === DedupeKey::transaction($transactionId)
             && ($explicitPayout === null || $explicitPayout >= 0) && self::isEarlyRefund($dup)) {
             // A refund recorded before refunds had a key of their own gives its sale its place.
-            $this->rekey((int) $dup['conv_id'], DedupeKey::earlyRefund($transactionId, '1'));
+            // Another refund of it may hold the key it would have now.
+            $key = DedupeKey::earlyRefund($transactionId, '1');
+            $this->rekey((int) $dup['conv_id'], $this->keyIsHeld($clickId, $key)
+                ? DedupeKey::earlyRefund($transactionId, 'conv:' . (int) $dup['conv_id']) : $key);
             $dup = null;
         }
         if (

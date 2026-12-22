@@ -478,4 +478,37 @@ final class RefundCurrencyIntegrationTest extends TestCase
         $this->postback($refund);
         self::assertSame($taken, $this->takenBack());
     }
+
+    /** @return iterable<string, array{string, string, list<string>, string}> */
+    public static function twoRefunds(): iterable
+    {
+        yield 'each of the whole sale, a postback\'s sale' => ['postback', '-9', ['-9.00000 EUR'], '0.00000'];
+        yield 'each of the whole sale, the platform\'s sale' => ['clickbank', '-9', ['-9.00000 EUR'], '0.00000'];
+        yield 'each of a part, the platform\'s sale' => ['clickbank', '-3', ['-3.00000 EUR', '-3.00000 EUR'], '3.00000'];
+    }
+
+    /**
+     * Two reports of a refund, the network's and the payment platform's, can
+     * both come before the sale: the sale is recorded, and taken back once.
+     *
+     * @param list<string> $taken
+     * @dataProvider twoRefunds
+     */
+    public function testTwoRefundsBeforeTheSaleDoNotStopIt(string $soldBy, string $each, array $taken, string $left): void
+    {
+        $this->shop('EUR');
+        $this->postback(['payout' => $each]);
+        $platform = $this->postback(['payout' => $each, 'source' => 'clickbank']);
+        self::assertFalse($platform['duplicate']);
+
+        $sale = $this->postback(['payout' => '9', 'source' => $soldBy]);
+        self::assertFalse($sale['duplicate']);
+        self::assertSame($taken, $this->takenBack());
+        self::assertSame($left, $this->clickState(100)['payout']);
+
+        $rows = $this->ledger(100);
+        self::assertTrue($this->postback(['payout' => '9', 'source' => $soldBy])['duplicate'], 'a retry of the sale');
+        self::assertTrue($this->postback(['payout' => $each])['duplicate'], 'and of the network\'s refund');
+        self::assertSame($rows, $this->ledger(100));
+    }
 }
