@@ -220,10 +220,10 @@ final class MysqlClickRepository implements ClickRepositoryInterface
         $pages = [];
         foreach ($clicks as $click) {
             if ($click->publisherUserId !== 0) {
-                $publishers[$click->clickId] ??= [$click->clickId, $click->publisherUserId, $click->publisherTrackerPublicId];
+                $publishers[$click->clickId] = [$click->clickId, $click->publisherUserId, $click->publisherTrackerPublicId];
             }
             if ($click->requestFlags !== null) {
-                $flags[$click->clickId] ??= self::requestFlagValues($click, $click->requestFlags);
+                $flags[$click->clickId] = self::requestFlagValues($click, $click->requestFlags);
             }
             $page = $click->userId . ':' . $click->landingPageId;
             if ($click->landingPageId > 0 && $click->clickTime > ($pages[$page]->clickTime ?? 0)) {
@@ -232,13 +232,13 @@ final class MysqlClickRepository implements ClickRepositoryInterface
         }
         $keep = ' ON DUPLICATE KEY UPDATE click_id = VALUES(click_id)';
         try {
-            $this->insertRowsOfHeldClicks($clicks, 'INSERT INTO 202_clicks_publisher (' . self::PUBLISHER_COLUMNS . ')', 'iii', $publishers, $keep);
+            $this->insertRowsOfStoredClicks($clicks, 'INSERT INTO 202_clicks_publisher (' . self::PUBLISHER_COLUMNS . ')', 'iii', $publishers, $keep);
         } catch (\Throwable $e) {
             error_log('Prosper202 publisher credit: the publishers of ' . count($publishers)
                 . ' clicks were not recorded: ' . $e->getMessage());
         }
         try {
-            $this->insertRowsOfHeldClicks($clicks, 'INSERT INTO 202_click_request_flags (' . self::REQUEST_FLAG_COLUMNS . ')', 'iiiiiiiiisi', $flags, $keep);
+            $this->insertRowsOfStoredClicks($clicks, 'INSERT INTO 202_click_request_flags (' . self::REQUEST_FLAG_COLUMNS . ')', 'iiiiiiiiisi', $flags, $keep);
         } catch (\Throwable $e) {
             error_log('Prosper202 request flags: the request headers of ' . count($flags)
                 . ' clicks were not recorded: ' . $e->getMessage());
@@ -1563,7 +1563,7 @@ final class MysqlClickRepository implements ClickRepositoryInterface
         ];
     }
 
-    /** @return list<int|string|null> */
+    /** @return non-empty-list<int|string|null> */
     private static function requestFlagValues(ClickRecord $click, RequestHeaderFlags $flags): array
     {
         return [
@@ -1574,24 +1574,21 @@ final class MysqlClickRepository implements ClickRepositoryInterface
     }
 
     /**
-     * recordIfClickExists() for many clicks: a click deleted since it was
-     * committed gets no row.
+     * recordIfClickExists() for many clicks.
      *
      * @param non-empty-list<ClickRecord> $clicks
-     * @param array<int, list<int|string|null>> $rows by click id
+     * @param array<int, non-empty-list<int|string|null>> $rows by click id; none writes nothing
      */
-    private function insertRowsOfHeldClicks(array $clicks, string $insert, string $types, array $rows, string $onDuplicate): void
+    private function insertRowsOfStoredClicks(array $clicks, string $insert, string $types, array $rows, string $onDuplicate): void
     {
-        if ($rows === []) {
+        $clicks = array_values(array_filter($clicks, static fn (ClickRecord $c): bool => isset($rows[$c->clickId])));
+        if ($clicks === []) {
             return;
         }
-        $owners = array_intersect_key(array_column($clicks, 'userId', 'clickId'), $rows);
-        (new MysqlConversionLedger($this->conn))->clicksTransaction(
-            $owners,
-            function (array $held) use ($insert, $types, $rows, $onDuplicate): void {
-                $this->insertRows($insert, $types, array_values(array_intersect_key($rows, $held)), $onDuplicate);
-            }
-        );
+        $this->conn->transaction(function () use ($clicks, $insert, $types, $rows, $onDuplicate): void {
+            $stored = (new MysqlConversionLedger($this->conn))->lockStoredVisits($clicks);
+            $this->insertRows($insert, $types, array_values(array_intersect_key($rows, $stored)), $onDuplicate);
+        });
     }
 
     /** @param list<list<int|string|null>> $rows none writes nothing */

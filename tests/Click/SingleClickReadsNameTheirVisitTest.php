@@ -113,8 +113,6 @@ final class SingleClickReadsNameTheirVisitTest extends TestCase
         // Every visit's row.
         '202-config/Click/ClickRetention.php::preserveLegacyPurchaseStanding' => [1, 'Locks every visit before'
             . ' deletion. A pre-ledger purchase stays eligible if any visit of its account was a lead.'],
-        '202-config/Conversion/Ledger/MysqlConversionLedger.php::clicksTransaction' => [1, 'The lock of many clicks:'
-            . ' it reads every visit\'s row for its account alone, and each must be the account\'s.'],
         '202-config/Click/MysqlClickRepository.php::accountsClickTimes' => [1, 'Reads every visit\'s row'
             . ' (fetchAll): each must be the account\'s; the earliest time is the click\'s first, and'
             . ' filterAsFraud() updates the span of them all.'],
@@ -146,7 +144,7 @@ final class SingleClickReadsNameTheirVisitTest extends TestCase
     ];
 
     /** How many reads ANY_VISIT holds. Lower it when one goes. */
-    private const CEILING = 18;
+    private const CEILING = 17;
 
     /**
      * A table reference: after FROM, a JOIN or a comma; its name, and its
