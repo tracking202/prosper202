@@ -133,8 +133,9 @@ Clicks are written 500 to a transaction, one INSERT a table. A click the
 database refuses is found by halving its chunk, undone and answered alone;
 the others are stored. New clicks are stored before re-clicks, so a re-click
 may be in its click's batch; one whose click is answered `retry` there is
-`retry` too, however old it is. One batch is stored at a time; a second one
-waits 5 seconds and is then answered `retry`.
+`retry` too, however old it is. When a click is `refused`, forget the
+re-clicks of it that are still to be sent. One batch is stored at a time; a
+second one waits 5 seconds and is then answered `retry`.
 
 A click may arrive long after it was made. It is reported at its own time,
 and the hours of the attribution report, the fraud scores and the journeys
