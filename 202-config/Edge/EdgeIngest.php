@@ -219,9 +219,14 @@ final class EdgeIngest
                 }
                 unset($chunk[$n]);
             }
-            if ($unfinished !== [] && !$this->finish($this->reader->read(array_values($unfinished))['visits'])) {
-                foreach ($unfinished as $n => $click) {
-                    $answers[$n] = self::retry($click->id, self::UNFINISHED);
+            if ($unfinished !== []) {
+                $again = array_values($unfinished);
+                $read = $this->reader->read($again);
+                $finished = $this->finish($read['visits']);
+                if (!$this->finishFromTheRows(array_values(array_intersect_key($again, $read['refused']))) || !$finished) {
+                    foreach ($unfinished as $n => $click) {
+                        $answers[$n] = self::retry($click->id, self::UNFINISHED);
+                    }
                 }
             }
             $positions = array_keys($chunk);
@@ -289,6 +294,30 @@ final class EdgeIngest
             return true;
         } catch (\Throwable $e) {
             error_log(p202UncaughtLogLine('Prosper202 edge clicks: ' . count($visits)
+                . ' clicks are stored but not finished', $e));
+
+            return false;
+        }
+    }
+
+    /**
+     * finish() for stored clicks whose request can no longer be read (the
+     * link was removed since): what their own rows are enough for.
+     *
+     * @param list<EdgeClick> $clicks
+     */
+    private function finishFromTheRows(array $clicks): bool
+    {
+        try {
+            foreach ($clicks as $click) {
+                ClickRollupSql::rollUpClick($this->conn, $click->id);
+                $this->rebuildJourneys([$click]);
+                $this->ledger->finish([$click]);
+            }
+
+            return true;
+        } catch (\Throwable $e) {
+            error_log(p202UncaughtLogLine('Prosper202 edge clicks: ' . count($clicks)
                 . ' clicks are stored but not finished', $e));
 
             return false;

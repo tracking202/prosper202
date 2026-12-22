@@ -552,6 +552,26 @@ final class EdgeIngestIntegrationTest extends TestCase
         self::assertSame('1', self::one("SELECT 1 FROM 202_clicks_visitor WHERE click_id = {$on['id']}"));
     }
 
+    /** A click stored and not finished is finished when its link was removed in between. */
+    public function testAnUnfinishedClickWhoseLinkWasRemovedIsFinished(): void
+    {
+        self::row('202_trackers', [
+            'tracker_id' => 5364, 'user_id' => self::OWNER, 'tracker_id_public' => 105364, 'aff_campaign_id' => 5321,
+            'text_ad_id' => 0, 'ppc_account_id' => 0, 'landing_page_id' => 0, 'rotator_id' => 0, 'click_cpc' => 0.1,
+            'click_cloaking' => 0, 'tracker_time' => 1,
+        ]);
+        $click = self::click(['tracker' => 105364, 'url' => 'https://edge.example/tracking202/redirect/dl.php?t202id=105364']);
+        $other = self::click();
+        self::assertSame(['stored', 'stored'], self::statuses([$click, $other]));
+        $ids = "({$click['id']}, {$other['id']})";
+        self::q("DELETE FROM 202_dataengine WHERE click_id IN $ids");
+        self::q("UPDATE 202_edge_clicks SET finished = 0 WHERE click_id IN $ids");
+        self::q('DELETE FROM 202_trackers WHERE tracker_id = 5364');
+        self::assertSame(['already_stored', 'already_stored'], self::statuses([$click, $other]), self::serverLog());
+        self::assertSame('2', self::one("SELECT COUNT(*) FROM 202_dataengine WHERE click_id IN $ids"));
+        self::assertSame('2', self::one("SELECT SUM(finished) FROM 202_edge_clicks WHERE click_id IN $ids"));
+    }
+
     /** @return iterable<string, array{string, list<string>, int, string}> */
     public static function badBodies(): iterable
     {
