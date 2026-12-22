@@ -1574,7 +1574,8 @@ function setOutboundCookie($outbound_site_url)
 
 /**
  * The query string a redirect passes on to its destination: every incoming
- * parameter except the tracker's own.
+ * parameter except the tracker's own, names and values percent-encoded here
+ * and nowhere else, so an `&`, a `#` or a line break arrives in its value.
  *
  * Identity parameters are the tracker's too, with one distinction. The
  * landing page's first-party id (p202lpid) never leaves. The customer id (every
@@ -1625,7 +1626,7 @@ function getPrePopVars($vars, bool $toOwnLandingPage = false)
     foreach ($vars as $key => $value) {
         // A list (x[]=1) has no one value to pass on: it went as x=Array.
         if (! in_array($key, $stoplist) && is_string($value)) {
-            $urlvars .= $key . "=" . $value . "&";
+            $urlvars .= rawurlencode((string) $key) . "=" . rawurlencode($value) . "&";
         }
     }
 
@@ -1648,7 +1649,8 @@ function setPrePopVars($urlvars, $redirect_site_url, $b64 = false)
         // remove & at the end of the string
         $urlvars = rtrim((string) $urlvars, '&');
         if ($b64) {
-            $urlvars = "202vars=" . base64_encode($urlvars);
+            // Encoded: base64's '+' would be read back as a space.
+            $urlvars = "202vars=" . rawurlencode(base64_encode($urlvars));
         }
         if (! parse_url((string) $redirect_site_url, PHP_URL_QUERY)) {
 
