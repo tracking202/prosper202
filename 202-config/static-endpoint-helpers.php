@@ -459,7 +459,8 @@ if (!function_exists('p202MintPersonalizationCookieJs')) {
      * subid — the tracker and the LP are usually different domains, so a
      * Set-Cookie header here would be invisible to the LP's JS).
      *
-     * Returns '' when personalization is disabled, the visitor is unknown,
+     * Returns '' when the request refuses consent (p202_consent, Global
+     * Privacy Control), personalization is disabled, the visitor is unknown,
      * or anything fails — the beacon response must never break.
      *
      * @param array<string,mixed> $get The beacon's $_GET (carries c1-c4/cust).
@@ -475,6 +476,14 @@ if (!function_exists('p202MintPersonalizationCookieJs')) {
         int $clickId,
         bool $cookiesAllowed = true
     ): string {
+        // A visitor who refused is linked to no customer: no stamp, no token.
+        if (
+            !\Prosper202\Identity\RequestSignals::consentGiven(
+                \Prosper202\Identity\RequestSignals::withGlobalPrivacyControl($get, $_SERVER)
+            )
+        ) {
+            return '';
+        }
         try {
             $conn = new \Prosper202\Database\Connection($db);
             $repo = new \Prosper202\Ltv\MysqlPersonalizationRepository($conn);
