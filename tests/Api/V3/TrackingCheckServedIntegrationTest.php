@@ -271,6 +271,50 @@ final class TrackingCheckServedIntegrationTest extends TestCase
         self::q('DELETE FROM 202_trackers WHERE user_id = ' . self::USER);
     }
 
+    /** A tracker outlives its campaign, and its redirect still answers. */
+    public function testProgressNeverHandsOutTheLinkOfACampaignThatWasRemoved(): void
+    {
+        self::requireScratch();
+        $make = static function (string $path, array $body, string $id): int {
+            [$status, $answer, $raw] = self::request('POST', $path, self::$keys['plain'], $body);
+            self::assertSame(201, $status, $raw);
+
+            return (int) $answer['data'][$id];
+        };
+        $category = $make('/aff-networks', ['aff_network_name' => 'Shops'], 'aff_network_id');
+        $campaign = static fn (string $name, string $url): int => $make(
+            '/campaigns',
+            ['aff_network_id' => $category, 'aff_campaign_name' => $name, 'aff_campaign_url' => $url, 'aff_campaign_payout' => 10],
+            'aff_campaign_id'
+        );
+        $link = static function (): array {
+            [$status, $body, $raw] = self::request('GET', '/setup/progress', self::$keys['plain']);
+            self::assertSame(200, $status, $raw);
+            $step = $body['data']['steps'][2];
+
+            return [$step['done'], $step['tracker_id'], $step['url']];
+        };
+
+        $old = $campaign('Old shop', 'https://old.example/');
+        $oldLink = $make('/trackers', ['aff_campaign_id' => $old], 'tracker_id');
+        self::assertSame([true, $oldLink], array_slice($link(), 0, 2));
+        [$status, , $raw] = self::request('DELETE', '/campaigns/' . $old, self::$keys['plain']);
+        self::assertSame(204, $status, $raw);
+        $new = $campaign('New shop', 'https://new.example/');
+        self::assertSame([false, null, null], $link());
+
+        $newLink = $make('/trackers', ['aff_campaign_id' => $new], 'tracker_id');
+        [$done, $tracker, $url] = $link();
+        self::assertSame([true, $newLink], [$done, $tracker]);
+        $ch = curl_init(self::$base . '/tracking202/redirect/dl.php?' . (string) parse_url((string) $url, PHP_URL_QUERY));
+        curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 60, CURLOPT_PROXY => '', CURLOPT_NOPROXY => '*']);
+        curl_exec($ch);
+        self::assertStringStartsWith('https://new.example/', (string) curl_getinfo($ch, CURLINFO_REDIRECT_URL), $this->serverLog());
+        foreach (['202_trackers', '202_aff_campaigns', '202_aff_networks', '202_clicks'] as $table) {
+            self::q("DELETE FROM $table WHERE user_id = " . self::USER);
+        }
+    }
+
     public function testATestCampaignSomeoneBrokeIsMadeAgain(): void
     {
         self::requireScratch();

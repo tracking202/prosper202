@@ -49,7 +49,7 @@ final class SetupProgressIntegrationTest extends TestCase
 
     private static function cleanUp(): void
     {
-        foreach (['202_ppc_networks', '202_ppc_accounts', '202_aff_networks', '202_aff_campaigns', '202_trackers', '202_clicks', '202_conversion_logs'] as $table) {
+        foreach (['202_ppc_networks', '202_ppc_accounts', '202_aff_networks', '202_aff_campaigns', '202_landing_pages', '202_rotators', '202_trackers', '202_clicks', '202_conversion_logs'] as $table) {
             self::q("DELETE FROM $table WHERE user_id IN (" . self::USER . ', ' . self::OTHER . ', ' . self::TEST_ACCOUNT . ')');
         }
     }
@@ -60,20 +60,55 @@ final class SetupProgressIntegrationTest extends TestCase
         return SetupProgress::read(new Connection(self::requireScratch()), self::USER);
     }
 
-    private static function source(int $sourceOwner, int $deleted = 0): void
+    /** @return int the account made under the source */
+    private static function source(int $sourceOwner, int $deleted = 0): int
     {
         self::q("INSERT INTO 202_ppc_networks SET user_id = $sourceOwner, ppc_network_name = 'Source', ppc_network_deleted = $deleted, ppc_network_time = 0");
         self::q('INSERT INTO 202_ppc_accounts SET user_id = ' . self::USER . ', ppc_network_id = ' . self::$db->insert_id
             . ", ppc_account_name = 'Account <1>', ppc_account_deleted = 0, ppc_account_time = 0");
+
+        return (int) self::$db->insert_id;
     }
 
-    private static function campaign(int $categoryOwner, int $deleted = 0): void
+    /** @return int the campaign made under the category */
+    private static function campaign(int $categoryOwner, int $deleted = 0): int
     {
         self::q("INSERT INTO 202_aff_networks SET user_id = $categoryOwner, aff_network_name = 'Category', aff_network_deleted = $deleted, aff_network_time = 0");
         $category = self::$db->insert_id;
         self::q("SET SESSION sql_mode = ''");
         self::q('INSERT INTO 202_aff_campaigns SET user_id = ' . self::USER . ", aff_network_id = $category, aff_campaign_name = 'Offer', aff_campaign_url = 'https://offer.example', aff_campaign_deleted = 0");
+        $campaign = (int) self::$db->insert_id;
         self::q(self::$strict);
+
+        return $campaign;
+    }
+
+    private static function landingPage(int $userId): int
+    {
+        self::q("SET SESSION sql_mode = ''");
+        self::q("INSERT INTO 202_landing_pages SET user_id = $userId, landing_page_nickname = 'Page', landing_page_url = 'https://page.example', landing_page_type = 1, landing_page_deleted = 0");
+        $page = (int) self::$db->insert_id;
+        self::q(self::$strict);
+
+        return $page;
+    }
+
+    private static function redirector(int $userId): int
+    {
+        self::q("SET SESSION sql_mode = ''");
+        self::q("INSERT INTO 202_rotators SET user_id = $userId, public_id = 78, name = 'Redirector'");
+        $redirector = (int) self::$db->insert_id;
+        self::q(self::$strict);
+
+        return $redirector;
+    }
+
+    /** @return array{bool, int|null} whether the link step is done, and the tracker it names */
+    private static function linkStep(): array
+    {
+        $step = array_column(self::read()['steps'], null, 'id')['link'];
+
+        return [$step['done'], $step['tracker_id']];
     }
 
     private static function conversion(int $userId, int $clickId, int $at, int $deleted = 0): void
@@ -90,11 +125,16 @@ final class SetupProgressIntegrationTest extends TestCase
         self::q(self::$strict);
     }
 
-    private static function link(int $userId): void
+    /** @param array<string, int> $names the records the link names, by column */
+    private static function link(int $userId, array $names): int
     {
         self::q("SET SESSION sql_mode = ''");
-        self::q("INSERT INTO 202_trackers SET user_id = $userId, tracker_id_public = 77, aff_campaign_id = 1");
+        self::q("INSERT INTO 202_trackers SET user_id = $userId, tracker_id_public = 77"
+            . implode('', array_map(static fn (string $column, int $id): string => ", $column = $id", array_keys($names), $names)));
+        $tracker = (int) self::$db->insert_id;
         self::q(self::$strict);
+
+        return $tracker;
     }
 
     public function testEachStepTicksInTurnAndNextNamesTheOneLeft(): void
@@ -107,9 +147,9 @@ final class SetupProgressIntegrationTest extends TestCase
         $note();
         self::source(self::USER);
         $note();
-        self::campaign(self::USER);
+        $campaign = self::campaign(self::USER);
         $note();
-        self::link(self::USER);
+        self::link(self::USER, ['aff_campaign_id' => $campaign]);
         $note();
         self::click(self::USER, 91000001, self::AT + 9);
         self::click(self::USER, 91000002, self::AT);
@@ -136,12 +176,63 @@ final class SetupProgressIntegrationTest extends TestCase
         self::source(self::OTHER);
         self::campaign(self::USER, 1);
         self::campaign(self::OTHER);
-        self::link(self::OTHER);
+        self::link(self::OTHER, []);
         self::click(self::OTHER, 91000011, self::AT);
         self::click(self::TEST_ACCOUNT, 91000012, self::AT);
         self::conversion(self::OTHER, 91000011, self::AT);
         self::conversion(self::USER, 91000013, self::AT, 1);
         self::assertSame([0, 'traffic_source'], [self::read()['done'], self::read()['next']]);
+    }
+
+    /**
+     * Each kind of record a link names, and how it stops being usable.
+     *
+     * @return array<string, array{string, string}>
+     */
+    public static function recordsALinkNames(): array
+    {
+        return [
+            'campaign removed' => ['aff_campaign_id', 'UPDATE 202_aff_campaigns SET aff_campaign_deleted = 1 WHERE aff_campaign_id = %d'],
+            'campaign of another account' => ['aff_campaign_id', 'UPDATE 202_aff_campaigns SET user_id = ' . self::OTHER . ' WHERE aff_campaign_id = %d'],
+            'category removed' => ['aff_campaign_id', 'UPDATE 202_aff_networks n JOIN 202_aff_campaigns c USING (aff_network_id) SET n.aff_network_deleted = 1 WHERE c.aff_campaign_id = %d'],
+            'landing page removed' => ['landing_page_id', 'UPDATE 202_landing_pages SET landing_page_deleted = 1 WHERE landing_page_id = %d'],
+            'landing page of another account' => ['landing_page_id', 'UPDATE 202_landing_pages SET user_id = ' . self::OTHER . ' WHERE landing_page_id = %d'],
+            'redirector removed' => ['rotator_id', 'DELETE FROM 202_rotators WHERE id = %d'],
+            'redirector of another account' => ['rotator_id', 'UPDATE 202_rotators SET user_id = ' . self::OTHER . ' WHERE id = %d'],
+            'traffic source account removed' => ['ppc_account_id', 'UPDATE 202_ppc_accounts SET ppc_account_deleted = 1 WHERE ppc_account_id = %d'],
+            'traffic source removed' => ['ppc_account_id', 'UPDATE 202_ppc_networks n JOIN 202_ppc_accounts a USING (ppc_network_id) SET n.ppc_network_deleted = 1 WHERE a.ppc_account_id = %d'],
+        ];
+    }
+
+    /** @dataProvider recordsALinkNames */
+    public function testALinkCountsOnlyWhileTheRecordItNamesIsUsable(string $column, string $remove): void
+    {
+        $make = static fn (): int => match ($column) {
+            'aff_campaign_id' => self::campaign(self::USER),
+            'landing_page_id' => self::landingPage(self::USER),
+            'rotator_id' => self::redirector(self::USER),
+            'ppc_account_id' => self::source(self::USER),
+        };
+        $named = $make();
+        $old = self::link(self::USER, [$column => $named]);
+        self::assertSame([true, $old], self::linkStep());
+
+        self::q(sprintf($remove, $named));
+        self::assertSame(1, self::$db->affected_rows, 'the record is gone');
+        self::assertSame([false, null], self::linkStep(), 'the old link is not the one for the ad');
+
+        $new = self::link(self::USER, [$column => $make()]);
+        self::assertSame([true, $new], self::linkStep(), 'the link made since is');
+    }
+
+    public function testTheNamedCampaignsLinkComesBeforeAnOlderOne(): void
+    {
+        $named = self::campaign(self::USER);
+        $other = self::link(self::USER, ['aff_campaign_id' => self::campaign(self::USER)]);
+        self::assertSame([true, $other], self::linkStep(), 'any live link will do');
+        $own = self::link(self::USER, ['aff_campaign_id' => $named]);
+        self::link(self::USER, ['aff_campaign_id' => $named]);
+        self::assertSame([true, $own], self::linkStep());
     }
 
     public function testAConversionWhoseClickWasDeletedStillSaysThereWasOne(): void
@@ -154,8 +245,7 @@ final class SetupProgressIntegrationTest extends TestCase
     public function testThePanelSaysWhatIsDoneAndEscapesNames(): void
     {
         self::source(self::USER);
-        self::campaign(self::USER);
-        self::link(self::USER);
+        self::link(self::USER, ['aff_campaign_id' => self::campaign(self::USER)]);
         $progress = self::read();
         $progress['steps'][2]['url'] = 'https://t.example.com/r?a=1&b="';
         $progress['settings'] = ['base_url' => 'https://t.example.com/', 'https' => true, 'tracking_domain_saved' => true, 'timezone' => 'Asia/Tokyo'];

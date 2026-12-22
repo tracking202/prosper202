@@ -46,7 +46,7 @@ How far the account is from its first conversion, read from its own records:
 | ---- | --------- |
 | `traffic_source` | there is a traffic source account whose source is not removed |
 | `campaign` | there is a campaign whose category is not removed |
-| `link` | there is a tracking link; `url` is that link, for the ad |
+| `link` | there is a tracking link, and the campaign, landing page, redirector and traffic source account it names are not removed; `url` is that link, for the ad, the named campaign's first |
 | `click` | a click has been recorded |
 | `conversion` | a conversion has been recorded; `from` is `real`, or `test` for one a tracking check made |
 

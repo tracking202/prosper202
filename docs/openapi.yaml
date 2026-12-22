@@ -22850,7 +22850,10 @@ paths:
         Home's "Get started". Five steps, read from the account's own
         records: a traffic source account, a campaign, a tracking link, a
         first click and a conversion. A source or a category that was removed
-        does not count, nor does the record under it.
+        does not count, nor does the record under it. A tracking link counts
+        while the campaign, landing page, redirector and traffic source
+        account it names are not removed, and `url` prefers a link of the
+        campaign the `campaign` step names.
 
         A test conversion (`POST /setup/tracking-check`) does the last step,
         and `from` says so. `complete` is every step done. `activated` is
