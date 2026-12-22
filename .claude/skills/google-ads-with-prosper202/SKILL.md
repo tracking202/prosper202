@@ -138,7 +138,8 @@ there is nothing to join and no Google quota is spent.
   `metrics.cost_micros DESC` with a `limit` (50 is plenty).
 - Prosper202: `report_groups` with `by: "c1,keyword"` (or `"c1,c2,keyword"`
   to go down to ad groups) and `ppc_account_id`: each Google campaign id,
-  and under it the keywords its clicks carried, with their totals. Its
+  and under it the keywords its clicks carried (`visitor_text.name`), with
+  their totals. Its
   keyword is what `{keyword}` filled in: the account's keyword text,
   without match-type symbols.
 - Join on the campaign id and the keyword text together (case-insensitive

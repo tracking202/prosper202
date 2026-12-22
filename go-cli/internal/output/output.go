@@ -166,8 +166,7 @@ func noteSpendLedger(data []byte) {
 func renderJSON(data []byte, compact bool) {
 	if compact {
 		if out, ok := canonicalCompact(data); ok {
-			// A closed stdout (piping to `head`) is not actionable here.
-			_, _ = os.Stdout.Write(out)
+			writeJSON(out)
 			return
 		}
 	}
@@ -180,15 +179,28 @@ func renderJSON(data []byte, compact bool) {
 		pretty, err := json.MarshalIndent(parsed, "", "  ")
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "Error formatting JSON:", err)
-			// A closed stdout (piping to `head`) is not actionable here.
-			_, _ = os.Stdout.Write(data)
+			writeJSON(data)
 			return
 		}
-		fmt.Println(string(pretty))
+		writeJSON(append(pretty, '\n'))
 		return
 	}
+	writeJSON(append(bytes.Clone(data), '\n'))
+}
+
+// jsonFilter changes a JSON answer on its way out (SetJSONFilter).
+var jsonFilter func([]byte) []byte
+
+// SetJSONFilter has every JSON answer pass through fn before it is printed;
+// nil prints it as it is, the default.
+func SetJSONFilter(fn func([]byte) []byte) { jsonFilter = fn }
+
+func writeJSON(data []byte) {
+	if jsonFilter != nil {
+		data = jsonFilter(data)
+	}
+	// A closed stdout (piping to `head`) is not actionable here.
 	_, _ = os.Stdout.Write(data)
-	fmt.Println()
 }
 
 // renderCompactJSON prints parsed as one line. It decodes and sorts exactly
@@ -200,11 +212,10 @@ func renderCompactJSON(data []byte, parsed interface{}) {
 	enc.SetEscapeHTML(false)
 	if err := enc.Encode(parsed); err != nil {
 		fmt.Fprintln(os.Stderr, "Error formatting JSON:", err)
-		_, _ = os.Stdout.Write(data)
+		writeJSON(data)
 		return
 	}
-	// A closed stdout (piping to `head`) is not actionable here.
-	_, _ = os.Stdout.Write(buf.Bytes())
+	writeJSON(buf.Bytes())
 }
 
 // renderQuiet prints one id per row (no header) for scripting pipelines.
@@ -503,7 +514,7 @@ func terminalCell(s string) string {
 				b.WriteRune(' ')
 				lastSpace = true
 			}
-		case isInvisibleRune(r):
+		case IsInvisible(r):
 			// dropped outright
 		case r == ' ':
 			// Ordinary spaces collapse too. lastSpace was tracked here but
@@ -522,11 +533,11 @@ func terminalCell(s string) string {
 	return strings.TrimSpace(b.String())
 }
 
-// isInvisibleRune reports the zero-width, bidirectional, and format
+// IsInvisible reports the zero-width, bidirectional, and format
 // characters that hide or reorder rendered text (the same ranges the server
 // strips at serialization; this guards output from servers that predate
 // that, and any field the server does not cover).
-func isInvisibleRune(r rune) bool {
+func IsInvisible(r rune) bool {
 	switch {
 	case r == 0x00AD, // soft hyphen
 		r >= 0x200B && r <= 0x200F, // zero-width space/joiners, LRM/RLM
@@ -574,13 +585,18 @@ func RenderExactObject(doc map[string]any, opts Opts) error {
 	case opts.NDJSON:
 		return json.NewEncoder(os.Stdout).Encode(inner)
 	case opts.JSON:
-		enc := json.NewEncoder(os.Stdout)
+		var buf bytes.Buffer
+		enc := json.NewEncoder(&buf)
 		if opts.Compact {
 			enc.SetEscapeHTML(false)
 		} else {
 			enc.SetIndent("", "  ")
 		}
-		return enc.Encode(doc)
+		if err := enc.Encode(doc); err != nil {
+			return err
+		}
+		writeJSON(buf.Bytes())
+		return nil
 	case opts.CSV:
 		renderObjectCSV(inner)
 	default:

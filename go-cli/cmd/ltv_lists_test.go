@@ -74,7 +74,7 @@ func phpConstKeys(t *testing.T, php, name string) []string {
 		t.Fatalf("no const %s this test can read", name)
 	}
 	var keys []string
-	for _, k := range regexp.MustCompile(`(?m)^        '(\w+)' =>`).FindAllStringSubmatch(m[1], -1) {
+	for _, k := range regexp.MustCompile(`(?m)^        '(\w+)' *=>`).FindAllStringSubmatch(m[1], -1) {
 		keys = append(keys, k[1])
 	}
 	if len(keys) < 2 {
