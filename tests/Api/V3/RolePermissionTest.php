@@ -97,6 +97,7 @@ final class RolePermissionTest extends TestCase
         ['#^/reports/test-plan$#', 'a calculator over the figures the request gives; reads no account data but its zone'],
         ['#^/users/roles$#', 'the role catalogue (names), not an account\'s data'],
         ['#^/reports/skills(/|$)#', 'instructions for an AI assistant, written for the settings sent and the account\'s currency; no figure from the account (SkillsController)'],
+        ['#^/dashboard/attention(/|$)#', 'Home, which every role opens; it leaves out each signal the role may not see (testTheAttentionListAsksWhatEachSignalsPageAsks)'],
         ['#^/apps/\{id\}/install-token$#', 'tracking plumbing a landing page\'s server fetches (AppsRoutePermissionTest)'],
     ];
 
@@ -203,6 +204,41 @@ final class RolePermissionTest extends TestCase
         $expected = array_keys(self::GATED_AND_MASKED);
         sort($expected);
         self::assertSame($expected, $seenGatedMasked, 'every gated and masked route exists');
+    }
+
+    /**
+     * GET /dashboard/attention and its dismissals refuse no role: each signal
+     * asks what the page that shows it asks (202-account/index.php's notices,
+     * GET /reports/waste), and one the caller may not see is left out by name.
+     * AttentionIntegrationTest holds what the list does with $refused.
+     */
+    public function testTheAttentionListAsksWhatEachSignalsPageAsks(): void
+    {
+        $src = (string) preg_replace('/\s+/', '', self::indexSource());
+        $lacks = static fn (string $p): string => "!\$auth->hasPermission(\$db,'$p')";
+        foreach ([
+            'if(' . $lacks('access_to_api_integrations') . "){\$refused['postback_token']=",
+            'if(' . $lacks('access_to_setup_section') . '||' . $lacks('access_to_campaign_data') . "){\$refused['google_feed']=",
+            'if(' . $lacks('access_to_campaign_data') . "){\$refused['losing_campaigns']=",
+            "}elseif(!\$auth->hasScope('reports:read')){\$refused['losing_campaigns']=",
+            "returnnew\\Api\\V3\\Controllers\\AttentionController(\$db,\$actorUserId,\$refused);",
+        ] as $asked) {
+            self::assertSame(1, substr_count($src, $asked), $asked);
+        }
+        $home = (string) preg_replace('/\s+/', '', (string) file_get_contents(dirname(__DIR__, 3) . '/202-account/index.php'));
+        self::assertMatchesRegularExpression("/p202_postback_auth_home_notice\(\\\$db,[^;]*hasPermission\('access_to_api_integrations'\)/", $home);
+        self::assertMatchesRegularExpression(
+            "/p202_old_google_feed_notice\(\\\$db,[^;]*hasPermission\('access_to_setup_section'\)&&[^;]*hasPermission\('access_to_campaign_data'\)/",
+            $home
+        );
+        $seen = 0;
+        foreach ($this->mainRoutes() as $route) {
+            if (str_starts_with($route['path'], '/dashboard/')) {
+                $seen++;
+                self::assertStringContainsString('$make()->', $route['handler'], "{$route['method']} {$route['path']} asks through \$make");
+            }
+        }
+        self::assertSame(3, $seen);
     }
 
     /**

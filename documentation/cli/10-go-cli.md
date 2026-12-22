@@ -154,6 +154,11 @@ still needs the browser, see [UI parity](12-ui-parity.md).
 | `p202 click conversions <id>` | Explain a click's value: every conversion on it, whether it counts and why not, what produced it (goal and version, upload, reversal, API key) and how its click was found (`matched_by`), ending with the click's value; `--json` is `GET /clicks/{id}/conversions` unchanged |
 | `p202 click not-fraud <id>` | For a click IPQualityScore filtered (`filter_reason` `fraud_score`): it and your other clicks from the same address that were filtered for their score count again, and the address goes on the click filter list as always count (see it with `p202 click-filter get`, remove it with `p202 click-filter list remove`). `POST /clicks/{id}/not-fraud` |
 | `p202 click get <id>` | One click; a filtered one says why in `filter_reason` (`sign_in_address`, `crawler_range`, `repeat_visit`, `filter_list` with `filter_entry_id`, `fraud_score`, `bot`; `null` before 1.9.79). `click list --filter-reason` lists the clicks one rule filtered |
+| `p202 attention list` | What needs attention on your account (`GET /dashboard/attention`): the money-loss alerts of the last 7 days, conversion postbacks left unsent, postbacks accepted or refused without your token, an old Google Ads feed still fetched, and the campaigns the waste report is sure lose money. A check that was not made is named on stderr (under `--json`, in `signals` and `complete`), so an empty list is not taken for all is well. `--include-dismissed` lists what was dismissed too |
+| `p202 attention dismiss <id>`, `restore <id>` | Hide an item (`alert-12`) from the list and from Home, or show it again. An alert stays hidden until the next one; anything else for 7 days or until it happens anew |
+| `p202 alert get` | The money-loss alert settings (Personal Settings › Money-loss alerts) and where alerts go. Every `alert` command acts on your own account; `--user-id` names another you may manage |
+| `p202 alert set` | `--enabled`, `--notify-slack`, `--notify-email`, `--notify-webhook` (`1`/`0`), `--gap-multiple`, `--min-conversions`, `--daily-cost-cap`; only what is given changes |
+| `p202 alert list` | The alerts raised in the last `--days` (30; up to 90), at most `--limit` (20; up to 200), with how each was sent |
 | `p202 click-filter get` | The click filter (Personal Settings › Click filtering): its three checks, the repeat window and the address list. Every `click-filter` command acts on the key's own account, `--user-id` on another you may manage |
 | `p202 click-filter set` | `--sign-in-addresses`, `--crawler-ranges`, `--repeat-visits` (`1`/`0`) and `--repeat-window` (`1h`, `6h`, `24h`, `7d`); only what is given changes |
 | `p202 click-filter list [add <address> \| update <entry-id> \| remove <entry-id>]` | The address list: `add 203.0.113.0/24 --action filter\|count --note "..."`; `remove` takes `--dry-run`, `--force` and `--ids` |
@@ -969,6 +974,8 @@ Claude Desktop and Cursor take the same command in their MCP settings:
   secret only as whether one is stored). The hosted server below does not
   offer these: its connections do not reach account settings. `click_get`
   says why a click was filtered (`filter_reason`) on both.
+- `attention_list` (listed by `get_more_tools`) is `p202 attention list`.
+  Dismissing an item and the alert settings have no tool: use the CLI.
 - Not every tool is listed when the server starts: past the list's size
   budget, tools load on request. The server lists `get_more_tools`, which
   takes the task in words (`{"task": "why did a conversion not reach Google

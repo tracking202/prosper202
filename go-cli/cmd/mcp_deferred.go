@@ -317,6 +317,10 @@ var mcpDeferredToolSpecs = []mcpToolSpec{
 		Args:  []mcpArg{maxxExperimentKeyArg()},
 		Note:  "A link for the user to open; the editor saves drafts only, and it expires (expires_in seconds).",
 		Words: maxxWords("visual editor", "edit the variant on the page", "maxx editor link")},
+	// Home's alerts and notices, and the losing campaigns. Dismissing is the CLI's and the API's.
+	{Name: "attention_list", Command: []string{"attention", "list"}, Title: "What needs attention", Kind: mcpRead,
+		Note:  "Money-loss alerts of the last 7 days, postback problems and campaigns losing money, in one list; an alert that has ended is marked not active. complete: false means a check was not made: tell the user which (signals), never that all is well.",
+		Words: []string{"what needs attention", "alerts", "problems", "anything wrong", "losing campaigns", "postbacks not sent", "daily check", "account status"}},
 	// Account › AI agent limits: the caps, step limits and kill switch an agent's writes are held to, and the check
 	// an agent asks before a change it makes on an ad platform itself. Changing the limits is a person's, so no tool does.
 	{Name: "agent_guard_show", Command: []string{"agent-guard", "show"}, Title: "AI agent limits and spend against them", Kind: mcpRead,

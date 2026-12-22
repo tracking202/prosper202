@@ -245,6 +245,7 @@ var searchKnownMisses = map[string]string{
 	"ios-sdk-001-encode-a-funnel-goal":                               "describes the encoding's meaning, not the command; app encoding create third",
 	"ltv-004-line-items-on-a-sale-with-no-known-customer":            "the expected command is a lookup step (click list, fourth); the task asked, recording revenue, is first",
 	"review-plans-001-a-plan-is-saved-with-its-target-and-cadence":   "a plan whose check is wasted spend: two subjects, and \"wasted spend\" names report waste's task; review-plan suggest fourth",
+	"attention-001-clear-a-known-warning-from-home":                  "says what is known and when it is fixed, then two tasks (read the list, dismiss one); autopilot suggest first, attention list second",
 	"setup-code-002-an-advanced-page-names-its-offers":               "asks for the buttons' links; nothing says \"code\" (landing-page code fourth)",
 	"setup-code-004-a-traffic-source-variable-reaches-the-link":      "\"pass it along as adid\" names no variable; the link ranks the tracker first",
 	"setup-link-002-the-agent-knows-whose-key-it-holds":              "\"which user does this key act as\" carries no word whoami's text uses; whoami second",

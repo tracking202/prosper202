@@ -479,6 +479,11 @@ var searchTasks = []searchTask{
 	{Run: "p202 user prefs update --user-pref-consent-banner 1",
 		Phrases: []string{"consent banner", "cookie banner", "visitor consent", "ask visitors before tracking", "gdpr consent",
 			"privacy policy link", "consent tool", "tcf consent", "google consent mode"}},
+	{Run: "p202 attention list",
+		Phrases: []string{"what needs attention", "what is wrong with my account", "problems to look at", "campaigns losing money right now",
+			"are my postbacks being sent"}},
+	{Run: "p202 alert set --daily-cost-cap 150",
+		Phrases: []string{"money-loss alerts", "alert settings"}},
 	{Run: "p202 click-filter get",
 		Phrases: []string{"why are clicks filtered", "click filtering settings", "repeat visit window"}},
 	{Run: "p202 click-filter list add",
@@ -534,7 +539,7 @@ var searchTasks = []searchTask{
 	// Pages and tasks with no command.
 	{Pages: []string{"Home"},
 		Instead: "the account home is a get-started checklist",
-		Hint:    "Its steps are `p202 ppc-network create` and `p202 ppc-account create`, `p202 campaign create`, then `p202 tracker create-with-url`."},
+		Hint:    "Its alerts and notices are `p202 attention list`. Its steps are `p202 ppc-network create` and `p202 ppc-account create`, `p202 campaign create`, then `p202 tracker create-with-url`."},
 	// The menu shows "Watch" and "& Discounts" only on wide screens
 	// (p202c-nav__label--long), so the short names are names people see.
 	{Pages: []string{"Watch TV202"}, Phrases: []string{"tv202"},

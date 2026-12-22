@@ -481,6 +481,9 @@ func trimLongDecimal(s string) string {
 	return out
 }
 
+// TerminalText is terminalCell for a command that prints an answer's text itself.
+func TerminalText(s string) string { return terminalCell(s) }
+
 // terminalCell makes a value safe to print into a human terminal. Report and
 // click fields carry visitor-authored text (keywords, geo/device names), and
 // a hostile value can smuggle ANSI escape sequences (clear the screen, move
