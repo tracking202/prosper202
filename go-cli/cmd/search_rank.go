@@ -78,6 +78,17 @@ import (
 // no command has, and any lead from 1.15 to 1.4 prints the same 17, all
 // right. On the sealed 30 it printed 12, 9 right; 18 and 6 before.
 //
+// Then three changes: phrases for the 232 commands that had none
+// (commandPhrases), the nearest phrase, and the opening action (queryFit). On
+// the 339 requests with a command they were chosen on, five sets, first for
+// 220 (196 before). Tried and dropped: other weights and fusion settings, word
+// pairs, a third ranked list, a standard stopword list, and more phrases for
+// commands that had some (confident on more requests no command does). On 90
+// requests written and hashed by an agent that had not seen the code, scored
+// once: of the 62 with a command, first for 34 (23) and in the first three
+// for 45 (32); confident on none of the 28 no command does (4).
+// TestSearchHeldOutTasks: 13 and 18 (11 and 15 before).
+//
 // A request for a report ("profit by country this month", "clicks per day
 // in october") is read for its structure ahead of fusion (search_intent.go):
 // a grouping after a cue or a time bucket, with a measure and a window, each
@@ -89,18 +100,9 @@ import (
 // TestSearchHeldOutTasks 10 and 15, as before. It reads 5 of those 181 asks
 // as reports, and changes no answer for the worse.
 //
-// Then four changes, each kept for what it did on 220 requests with a
-// command (153 first before, 167 after): phrases for the 233 commands that
-// had none (commandPhrases), the nearest phrase and the opening action
-// (queryFit), and totals and people's words for groupings in
-// search_intent.go. Tried and dropped: other weights and fusion settings,
-// word pairs, a third ranked list, a standard stopword list, and more
-// phrases for commands that had some (158, and confident on 14 requests no
-// command does instead of 9). On two sets written and hashed by agents that
-// had not seen the code, each scored once: first for 39 of 71 (31 before)
-// and in the first three for 59 (45); then, with good_match's bar raised,
-// 30 of 48 (22) and 39 (30), confident on 2 of 32 requests no command does
-// (5). TestSearchHeldOutTasks: 14 and 18 (10 and 15 before).
+// It reads a total over a window ("how much did I spend yesterday") as
+// report summary, and people's words for groupings ("operating system",
+// "creative") as the flag's; with those, TestSearchHeldOutTasks is 14 and 18.
 
 type searchFieldID int
 
@@ -780,7 +782,7 @@ func (c *rankCorpus) commandActions() map[string]bool {
 // whole-phrase bonus, which a single extra word loses), and when the query
 // opens with the action the command's name does ("import ..." and
 // conversion import, over conversion offline-export).
-func (c *rankCorpus) queryFit(terms []string) map[string]float64 {
+func (c *rankCorpus) queryFit(terms []string, grouping bool) map[string]float64 {
 	actions := c.commandActions()
 	wanted := map[string]bool{}
 	if len(terms) > 0 {
@@ -790,10 +792,15 @@ func (c *rankCorpus) queryFit(terms []string) map[string]float64 {
 			}
 		}
 	}
+	asked := terms
+	if grouping {
+		// "clicks per campaign" is not the Campaigns page.
+		asked = append(append([]string{}, terms...), groupingTerm)
+	}
 	out := map[string]float64{}
 	for i := range c.docs {
 		d := &c.docs[i]
-		like := c.phraseLikeness(d, terms)
+		like := c.phraseLikeness(d, asked)
 		fit := 1 + phraseWeight*like*like
 		if wanted[commandAction(d.cmd)] {
 			fit *= 1 + actionWeight

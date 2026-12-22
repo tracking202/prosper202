@@ -12,8 +12,8 @@ func TestQueryFitReadsTheOpeningAction(t *testing.T) {
 	setTestHome(t, t.TempDir())
 	c := buildBM25FCorpus(buildCommandTree(rootCmd))
 	ratio := func(query, does, other string) float64 {
-		with := c.queryFit(searchQueryTerms(strings.Fields(query)))
-		without := c.queryFit(searchQueryTerms(append([]string{"zzz"}, strings.Fields(query)...)))
+		with := c.queryFit(searchQueryTerms(strings.Fields(query)), false)
+		without := c.queryFit(searchQueryTerms(append([]string{"zzz"}, strings.Fields(query)...)), false)
 		return (with[does] / without[does]) / (with[other] / without[other])
 	}
 	for query, commands := range map[string][2]string{
@@ -38,6 +38,21 @@ func TestQueryFitReadsTheOpeningAction(t *testing.T) {
 		if actions[v] {
 			t.Errorf("%q, a look-up verb, is read as an action", v)
 		}
+	}
+}
+
+// "by" and "per" ask for a breakdown, so a page the grouping names is less
+// like the request than its words alone make it.
+func TestQueryFitCountsAGroupingAsAWord(t *testing.T) {
+	setTestHome(t, t.TempDir())
+	c := buildBM25FCorpus(buildCommandTree(rootCmd))
+	terms := searchQueryTerms(strings.Fields("clicks campaign"))
+	plain, grouped := c.queryFit(terms, false), c.queryFit(terms, true)
+	if !(grouped["p202 campaign list"] < plain["p202 campaign list"]) {
+		t.Errorf("campaign list fits a grouped request %.3f, an ungrouped one %.3f", grouped["p202 campaign list"], plain["p202 campaign list"])
+	}
+	if len(terms) != 2 {
+		t.Errorf("the request's own words changed: %v", terms)
 	}
 }
 
