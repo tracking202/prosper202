@@ -251,8 +251,9 @@ final class AiConnectTest extends TestCase
         self::assertSame('read', AiConnect::DEFAULT_ACCESS);
         $page = (string) file_get_contents(dirname(__DIR__, 2) . '/202-account/connect-ai.php');
         self::assertStringContainsString(
-            "\$preselected = \$request['ask_access'] !== '' ? \$request['ask_access'] : AiConnect::DEFAULT_ACCESS;",
-            $page
+            "\$preselected = in_array(\$request['ask_access'], ['', AiConnect::DEFAULT_ACCESS], true) ? AiConnect::DEFAULT_ACCESS : '';",
+            $page,
+            'a link that asks for more than the default has nothing selected'
         );
         self::assertStringContainsString("\$access === \$preselected ? ' checked'", $page);
     }

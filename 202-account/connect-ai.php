@@ -93,8 +93,9 @@ if (is_string($request)) {
 }
 
 $relayHost = (string) parse_url(AiConnect::relayOrigin(), PHP_URL_HOST);
-// The three accesses, in the order shown; the one the link asks for is checked, else AiConnect::DEFAULT_ACCESS.
-$preselected = $request['ask_access'] !== '' ? $request['ask_access'] : AiConnect::DEFAULT_ACCESS;
+// The three accesses, in the order shown. Anyone can write a link, so one that asks for more than the default
+// has nothing checked: Allow alone never gives more than AiConnect::DEFAULT_ACCESS.
+$preselected = in_array($request['ask_access'], ['', AiConnect::DEFAULT_ACCESS], true) ? AiConnect::DEFAULT_ACCESS : '';
 $accessChoices = [
     'read' => [
         $e(AiConnect::ACCESS_LABELS['read']) . ' <span class="text-secondary">(recommended)</span>',
@@ -143,7 +144,7 @@ if ($userObj->hasPermission('access_to_personal_settings')) {
     <div class="alert alert-info" role="status">
         <?php if ($request['ask_access'] !== '') { ?>
         The link asks for <strong><?php echo $e(AiConnect::ACCESS_LABELS[$request['ask_access']]); ?></strong>,
-        so it is selected below. Choose another if you want to give less.
+        <?php echo $preselected === '' ? 'which is not selected for you: choose what it may do below.' : 'which is selected below.'; ?>
         <?php }
         if ($request['ask_customer_records']) { ?>
         The link also asks for your customers' records. If you agree, tick
@@ -167,11 +168,12 @@ if ($userObj->hasPermission('access_to_personal_settings')) {
         <fieldset class="mb-3">
             <legend class="form-label fs-6 fw-semibold">What may it do?</legend>
             <?php foreach ($accessChoices as $access => [$accessLabel, $accessHelp]) {
-                $checked = $access === $preselected ? ' checked' : ''; ?>
+                $checked = $access === $preselected ? ' checked' : '';
+                $asked = $access === $request['ask_access'] ? ' <span class="text-secondary">(what the link asks for)</span>' : ''; ?>
             <div class="form-check mb-2">
                 <input class="form-check-input" type="radio" name="access" id="access-<?php echo $access; ?>"
-                    value="<?php echo $access; ?>"<?php echo $checked; ?>>
-                <label class="form-check-label" for="access-<?php echo $access; ?>"><?php echo $accessLabel; ?></label>
+                    value="<?php echo $access; ?>" required<?php echo $checked; ?>>
+                <label class="form-check-label" for="access-<?php echo $access; ?>"><?php echo $accessLabel . $asked; ?></label>
                 <div class="form-text"><?php echo $accessHelp; ?></div>
             </div>
             <?php } ?>
@@ -209,7 +211,7 @@ if ($userObj->hasPermission('access_to_personal_settings')) {
         </p>
         <div class="d-flex gap-2">
             <button class="btn btn-primary" type="submit" name="decision" value="allow">Allow</button>
-            <button class="btn btn-outline-secondary" type="submit" name="decision" value="deny">Cancel</button>
+            <button class="btn btn-outline-secondary" type="submit" name="decision" value="deny" formnovalidate>Cancel</button>
         </div>
     </form>
 <?php }

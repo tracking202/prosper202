@@ -69,7 +69,7 @@ final class AiConnect
     public const CUSTOMER_RECORDS_LABEL = 'Also read my customers\' records';
 
     /**
-     * Preselected on the approval page unless the link asks for another. Read only, until proposals can be
+     * Preselected on the approval page unless the link asks for more, when nothing is. Read only, until proposals can be
      * applied from a web page: today only `p202 change apply` and the API
      * can, so "propose" would strand a person without the CLI.
      */
@@ -125,8 +125,8 @@ final class AiConnect
      * ask_access and ask_customer_records are what a refused tool call said
      * the connection lacks (ScopeRefusal's connect_access), carried by the
      * MCP server's reconnect link: '' when the link asks for nothing. They
-     * are the link's claim too, so the page preselects the access and says
-     * so, and only asks for the customer records tick.
+     * are the link's claim too, so the page marks the access it asks for and
+     * leaves choosing it, and the customer records tick, to the person.
      *
      * @param array<string, mixed> $params
      * @return array{state: string, code_challenge: string, client_name: string, client_domain: string,
