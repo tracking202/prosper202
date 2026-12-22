@@ -68,8 +68,9 @@ job has not yet brought to one visit
 ([Upgrading](../tutorials-and-guides/05-upgrading-prosper202.md)) is taken at
 each of its visits in the range, and written from that visit on.
 
-**1. Check** (`?dry_run=1`): count the clicks, and name the highest click id
-among them.
+**1. Check** (`?dry_run=1`): count the clicks, and name the latest of them.
+A check of days that reach now takes up to a second: it counts the clicks of
+the second it was asked in once that second is over.
 
 ```bash
 curl -X POST "$P202/api/v3/clicks/cpc?dry_run=1" -H "Authorization: Bearer $KEY" \
@@ -109,16 +110,19 @@ curl -X POST "$P202/api/v3/clicks/cpc" -H "Authorization: Bearer $KEY" \
 ```
 
 In one transaction, the rows the range and the filters name are locked and
-the clicks up to `through_click_id` are counted again. Only if they still
+the clicks no later than `through_click_id`'s are counted again. Only if they still
 number `expect_clicks` does every one of them get the new CPC, with the data
 engine's dirty hours (every hour a visit of them is in, a visit after the
 range included) and the attribution rollup marked. The answer adds
 `updated`: the clicks whose cost changed (one every visit of which already
 cost this much is not counted). It counted rows before 1.9.79, a re-clicked
-click once per visit. A click recorded after the check
-has a higher id and is never changed, however long the confirmation took.
+click once per visit. A click made after the check is
+later than that click and is never changed, however long the confirmation
+took. Ids do not say which click is later: before 1.9.82 the selection was
+bounded by the highest id.
 
-When the count moved — a click edited into or out of the selection — nothing
+When the count moved — a click edited into or out of the selection, or one
+recorded since with an earlier time — nothing
 is written and the answer is `409`, with the check done again:
 
 ```json
