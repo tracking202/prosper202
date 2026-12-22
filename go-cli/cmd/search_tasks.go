@@ -140,6 +140,8 @@ var searchTasks = []searchTask{
 		Phrases: []string{"rename category", "rename partner network"}},
 	{Run: "p202 campaign list", Pages: []string{"Setup › Campaigns"},
 		Phrases: []string{"all campaigns", "my offers"}},
+	{Run: "p202 campaign overview",
+		Phrases: []string{"campaigns with no traffic", "every campaign with its stats", "campaigns that got no clicks", "campaigns table with profit and roi", "idle campaigns"}},
 	{Run: "p202 campaign optimize",
 		Phrases: []string{"redirect losing campaign traffic", "pick a better offer by earnings per click",
 			"rank alternative campaigns by revenue per click", "find a higher epc destination"}},

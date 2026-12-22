@@ -465,6 +465,18 @@ warns and asks first (`--force` skips the question). Tokens are sent as `p202che
 Like `p202 rotator check`, it exits 5 (`partial_failure`) when any row's `status` is not `ok`, with
 every row still on stdout. Exit 0 means every URL in scope passed.
 
+Every campaign with its figures for a period, the ones with no clicks included, in one request
+(`GET /campaigns/overview`, servers from 1.9.82):
+
+```bash
+p202 campaign overview --period last7 --sort total_net
+p202 campaign overview --search spring --show real
+```
+
+`--period` defaults to `last30`. A figure sorts highest first and a campaign field lowest first unless
+`--sort-dir` says otherwise. `--search` and `--aff-network-id` choose the campaigns; `--limit` (500 at
+most) and `--offset` page. It needs a key with read scope on `campaigns` and `reports`.
+
 Put each campaign's recent traffic next to its URLs:
 
 ```bash

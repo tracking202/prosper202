@@ -7,6 +7,7 @@ Manage campaigns.
 | Method | Path | Description |
 | ------ | ---- | ----------- |
 | `GET` | `/campaigns` | List campaigns (paginated) |
+| `GET` | `/campaigns/overview` | Every campaign with its figures for a date range |
 | `GET` | `/campaigns/{id}` | Get a single campaign |
 | `POST` | `/campaigns` | Create a campaign |
 | `PUT` | `/campaigns/{id}` | Update a campaign |
@@ -70,6 +71,43 @@ curl -X POST https://your-domain.com/api/v3/campaigns \
     "aff_network_id": 3
   }'
 ```
+
+## Every Campaign with Its Figures
+
+`GET /campaigns/overview` answers one row per campaign: the record
+`GET /campaigns` answers, with `total_clicks`, `total_click_throughs`,
+`total_leads`, `total_income`, `total_cost`, `total_net`, `epc`, `avg_cpc`,
+`conv_rate`, `roi` and `cpa` for a window. The figures are the campaign
+breakdown's (`GET /reports/breakdown?breakdown=campaign`), and a campaign with
+no clicks in the window is listed with `0`s, where the breakdown leaves it out.
+A removed campaign is not listed.
+
+| Parameter | Meaning |
+| --------- | ------- |
+| `period`, `time_from`, `time_to` | The window, as in the [reports](11-reports.md) (all time without one) |
+| `show` | Which clicks count: `all` (default), `real`, `filtered`, `filtered_bot`, `leads` |
+| `q`, `filter[<field>]` | Which campaigns, as on `GET /campaigns` |
+| `sort`, `sort_dir` | A field `GET /campaigns` sorts by, or any figure above |
+| `limit`, `offset` | The page: 50 rows by default, 500 at most |
+
+Any other parameter is a `422`, the reports' other filters included.
+
+```bash
+curl -H "Authorization: Bearer YOUR_API_KEY" \
+  "https://your-domain.com/api/v3/campaigns/overview?period=last7&sort=total_net&sort_dir=desc"
+```
+
+```json
+{"data": [{"aff_campaign_id": 42, "aff_campaign_name": "Summer Promo", "total_clicks": 180, "total_net": 61.5},
+          {"aff_campaign_id": 57, "aff_campaign_name": "Not started", "total_clicks": 0, "total_net": 0}],
+ "truncated": false, "pagination": {"total": 2, "limit": 50, "offset": 0},
+ "currency": "USD", "other_currencies": []}
+```
+
+(Rows are shortened.) The key needs read scope on `campaigns` and `reports`,
+and the role `access_to_setup_section`. A role without
+`access_to_campaign_data` gets the clicks, leads and money as `null`, with
+`masked: true`. Since 1.9.82, advertised as `features.campaign_overview`.
 
 ## Bulk Upsert
 

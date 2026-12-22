@@ -264,6 +264,9 @@ class CapabilitiesController
                     // owner gives it (BidReport). `report breakeven` stays
                     // payout-based: lifetime value is this report's.
                     'report_bids' => true,
+                    // GET /campaigns/overview: every campaign with its figures
+                    // for a window, the ones with no clicks included.
+                    'campaign_overview' => true,
                     // GET /reports/late-sales: the recent days' sales still
                     // to come by traffic source, from each source's measured
                     // click-to-sale delay (`p202 report late-sales`).

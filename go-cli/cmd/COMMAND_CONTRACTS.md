@@ -43,6 +43,9 @@ This file captures the API paths and payload/query expectations used by upcoming
 - `campaign clone <id>`
   - `GET /api/v3/campaigns/{id}`
   - `POST /api/v3/campaigns` with cloned mutable fields
+- `campaign overview [--period p | --time-from t --time-to t] [--show s] [--search text] [--aff-network-id ids] [--sort f] [--sort-dir d] [--limit n] [--offset n]`
+  - `GET /api/v3/campaigns/overview` with `period` (default `last30`), `time_from`, `time_to`, `show`, `q`, `filter[aff_network_id]`, `sort`, `sort_dir` (`DESC` for a figure, `ASC` for a campaign field), `limit`, `offset`
+  - a 404 (a server from before 1.9.82) is hinted with `campaign list --with-stats`
 - `campaign list --url-contains <text>`
   - paginated `GET /api/v3/campaigns`, filtered client-side on the five offer URL fields
 - `campaign list --with-stats [--period p | --days n] [--min-clicks n]`

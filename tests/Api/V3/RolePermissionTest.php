@@ -39,6 +39,7 @@ final class RolePermissionTest extends TestCase
 
     /** Routes that pass their answer through $campaignFigures, and the key list they mask. */
     private const MASKED = [
+        'GET /campaigns/overview' => '$reportFigures',
         'GET /clicks' => '$recordMoney',
         'GET /clicks/{id}' => '$recordMoney',
         'GET /clicks/{id}/conversions' => '$recordMoney',
