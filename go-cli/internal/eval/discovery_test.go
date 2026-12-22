@@ -16,9 +16,15 @@ const testTree = `{"global_flags":[
   {"name":"quiet","shorthand":"q","type":"bool"},{"name":"profile","type":"string"}],
  "commands":[
   {"path":"p202 campaign","aliases":["offer"],"runnable":false,"flags":[{"name":"network","type":"string","persistent":true}]},
-  {"path":"p202 campaign list","runnable":true,"flags":[{"name":"limit","type":"string"}]},
-  {"path":"p202 campaign update","runnable":true,"flags":[{"name":"aff-campaign-payout","type":"string"}]},
-  {"path":"p202 campaign delete","runnable":true,"flags":[{"name":"dry-run","type":"bool"},{"name":"force","type":"bool"}]},
+  {"path":"p202 campaign list","use":"list","runnable":true,"flags":[{"name":"limit","type":"string"},{"name":"aff-network-id","type":"string","usage":"Filter by category ID"}]},
+  {"path":"p202 campaign create","use":"create","runnable":true,"flags":[{"name":"aff-campaign-name","type":"string","required":true},{"name":"aff-campaign-url","type":"string"}]},
+  {"path":"p202 rotator","runnable":false,"flags":[]},
+  {"path":"p202 rotator rule-create","use":"rule-create <rotator_id>","runnable":true,"flags":[{"name":"country","type":"string"},{"name":"criteria-json","type":"string"}]},
+  {"path":"p202 page code","use":"code <id>","runnable":true,"flags":[{"name":"offer","type":"stringSlice"}]},
+  {"path":"p202 page","runnable":false,"flags":[]},
+  {"path":"p202 forecast","use":"forecast","runnable":true,"flags":[{"name":"history","type":"string","default":"last90"},{"name":"horizon","type":"int","default":"7"},{"name":"interval","type":"string","default":"day","allowed_values":["day","week"]},{"name":"period","type":"string","usage":"Alias of --history: today"}]},
+  {"path":"p202 campaign update","use":"update <id>","runnable":true,"flags":[{"name":"aff-campaign-payout","type":"string"},{"name":"aff-network-id","aliases":["category-id"],"type":"string"}]},
+  {"path":"p202 campaign delete","use":"delete <id>","runnable":true,"flags":[{"name":"dry-run","type":"bool"},{"name":"force","type":"bool"},{"name":"ids","type":"string"}]},
   {"path":"p202 attribution","runnable":false,"flags":[]},
   {"path":"p202 attribution breakdown","runnable":true,"flags":[
     {"name":"group-by","type":"string","allowed_values":["campaign","traffic_source"],"value_aliases":{"source":"traffic_source"}},
@@ -28,7 +34,8 @@ const testTree = `{"global_flags":[
   {"path":"p202 attribution model create","runnable":true,"flags":[
     {"name":"model-type","type":"string","allowed_values":["first_touch","linear"]},{"name":"default","type":"bool"}]},
   {"path":"p202 report breakdown","runnable":true,"flags":[
-    {"name":"breakdown","shorthand":"b","type":"string"},{"name":"having","type":"stringArray"}]},
+    {"name":"breakdown","shorthand":"b","type":"string"},{"name":"having","type":"stringArray"},{"name":"keyword","type":"string","usage":"Only clicks whose keyword contains this text"},
+    {"name":"sort","type":"string"},{"name":"show","type":"string","allowed_values":["all","real","leads"],"usage":"Which clicks count (default all)"}]},
   {"path":"p202 report","runnable":false,"flags":[]},
   {"path":"p202 config","runnable":false,"flags":[]},
   {"path":"p202 config set-key","runnable":true,"flags":[]},
@@ -66,6 +73,16 @@ func TestReadCommandLineAsTheCLIDoes(t *testing.T) {
 		{line: "campaign", path: "campaign", problem: "a group of commands"},
 		{line: "stats", args: "stats", problem: "no command `p202 stats`"},
 		{line: "", problem: "names no command"},
+		{line: "campaign update 42 --category_id 3", path: "campaign update", args: "42", flag: "aff-network-id", value: "3"}, // the alias --category-id, in snake_case
+		{line: "forecast --period last30", path: "forecast", flag: "history", value: "last30"},
+		{line: "campaign update 42 43", path: "campaign update", args: "42 43", problem: `takes no argument "43"`},
+		{line: "campaign list extra", path: "campaign list", args: "extra"}, // the CLI reads past it
+		{line: "campaign update --staged", path: "campaign update", problem: "needs an argument"},
+		{line: "campaign delete --ids 3,4", path: "campaign delete", flag: "ids", value: "3,4"},
+		{line: "campaign create --aff-campaign-url x", path: "campaign create", problem: "needs --aff-campaign-name"},
+		{line: "campaign create --help", path: "campaign create"},
+		{line: "report breakdown --show most", path: "report breakdown", problem: `--show does not take "most"`},
+		{line: "report breakdown --show <which>", path: "report breakdown", flag: "show", value: "<which>"},
 	} {
 		c := g.Read(strings.Fields(tc.line))
 		if c.Path != tc.path || strings.Join(c.Args, " ") != tc.args {
@@ -160,6 +177,19 @@ func TestGradeDiscoveryAnswers(t *testing.T) {
 	twoWindows := DiscoveryCase{Steps: []Step{{AllOf: []Alternative{{Cmd: "campaign update <a>"}, {Cmd: "campaign update <b>"}}}}}
 	repeatable := DiscoveryCase{Steps: []Step{oneOf(Alternative{Cmd: "report breakdown", Flags: map[string]*string{"having": val("roi<0")}})}}
 	none := DiscoveryCase{None: true}
+	network := DiscoveryCase{Steps: []Step{oneOf(Alternative{Cmd: "campaign update 42", Flags: map[string]*string{"aff-network-id": val("7")}})}}
+	list := DiscoveryCase{Steps: []Step{oneOf(Alternative{Cmd: "campaign list"})}}
+	listOfNetwork := DiscoveryCase{Steps: []Step{oneOf(Alternative{Cmd: "campaign list", May: []string{"aff-network-id"}})}}
+	everyClick := DiscoveryCase{Steps: []Step{oneOf(Alternative{Cmd: "report breakdown", Without: []string{"sort"}})}}
+	twoWeeks := DiscoveryCase{Steps: []Step{oneOf(Alternative{Cmd: "forecast", Flags: map[string]*string{"horizon": val("14"), "interval": val("day")}})}}
+	history := DiscoveryCase{Steps: []Step{oneOf(Alternative{Cmd: "forecast", Flags: map[string]*string{"history": val("last30")}})}}
+	country := DiscoveryCase{Steps: []Step{oneOf(Alternative{Cmd: "rotator rule-create <rotator>", Flags: map[string]*string{"country": val("/us|united states/")}},
+		Alternative{Cmd: "rotator rule-create <rotator>", Flags: map[string]*string{"criteria-json": val(`[{"type":"country","value":"/us|united states/"},{"type":"level","value":3}]`)}})}}
+	offers := DiscoveryCase{Steps: []Step{oneOf(Alternative{Cmd: "page code 4", Flags: map[string]*string{"offer": val("/campaign:[0-9]+,rotator:[0-9]+/")}})}}
+	createThenRule := []Alternative{{Cmd: "campaign create", Flags: map[string]*string{"aff-campaign-name": nil}, Then: []Alternative{{Cmd: "rotator rule-create <rotator>"}}}, {Cmd: "campaign update 3"}}
+	then := DiscoveryCase{Steps: []Step{{OneOf: createThenRule}, oneOf(Alternative{Cmd: "campaign list"})}}
+	anyOrder := then
+	anyOrder.AnyOrder = true
 
 	for name, tc := range map[string]struct {
 		c     DiscoveryCase
@@ -197,6 +227,39 @@ func TestGradeDiscoveryAnswers(t *testing.T) {
 		"two commands are":                        {twoWindows, "COMMAND: p202 campaign update 1\nCOMMAND: p202 campaign update 2", ""},
 		"any use of a repeatable flag":            {repeatable, "COMMAND: p202 report breakdown --having 'roi<0' --having 'total_cost>5'", ""},
 
+		"a flag by its other name":              {network, "COMMAND: p202 campaign update 42 --category-id 7", ""},
+		"a flag that is an alias of another":    {history, "COMMAND: p202 forecast --period last30", ""},
+		"a preview is not the write":            {network, "COMMAND: p202 campaign update 42 --aff-network-id 7 --staged", "steps[0]"},
+		"a preview turned off is the write":     {network, "COMMAND: p202 campaign update 42 --aff-network-id 7 --staged=false", ""},
+		"a filter nobody asked for":             {list, "COMMAND: p202 campaign list --aff-network-id 7", "steps[0]"},
+		"a filter the case allows":              {listOfNetwork, "COMMAND: p202 campaign list --aff-network-id 7", ""},
+		"a flag that changes nothing asked":     {list, "COMMAND: p202 campaign list --limit 500", ""},
+		"which clicks count, all of them":       {everyClick, "COMMAND: p202 report breakdown --show all", ""},
+		"which clicks count, some of them":      {everyClick, "COMMAND: p202 report breakdown --show leads", "steps[0]"},
+		"a flag that has to be left out":        {everyClick, "COMMAND: p202 report breakdown --sort roi", "steps[0]"},
+		"a default left out is the value":       {twoWeeks, "COMMAND: p202 forecast --horizon 14", ""},
+		"a default replaced is not":             {twoWeeks, "COMMAND: p202 forecast --horizon 14 --interval week", "steps[0]"},
+		"another default is another value":      {twoWeeks, "COMMAND: p202 forecast", "steps[0]"},
+		"an expression in any case":             {country, "COMMAND: p202 rotator rule-create 8 --country 'United States'", ""},
+		"an expression matches the whole value": {country, "COMMAND: p202 rotator rule-create 8 --country 'us,gb'", "steps[0]"},
+		"JSON with more in it":                  {country, `COMMAND: p202 rotator rule-create 8 --criteria-json '[{"type":"country","statement":"is","value":"US"},{"type":"level","value":"3"}]'`, ""},
+		"JSON with another value":               {country, `COMMAND: p202 rotator rule-create 8 --criteria-json '[{"type":"country","value":"GB"},{"type":"level","value":3}]'`, "steps[0]"},
+		"JSON with a key missing":               {country, `COMMAND: p202 rotator rule-create 8 --criteria-json '[{"type":"country"},{"type":"level","value":3}]'`, "steps[0]"},
+		"JSON with an item more":                {country, `COMMAND: p202 rotator rule-create 8 --criteria-json '[{"type":"country","value":"US"},{"type":"level","value":3},{}]'`, "steps[0]"},
+		"JSON that is not JSON":                 {country, `COMMAND: p202 rotator rule-create 8 --criteria-json '[{'`, "steps[0]"},
+		"a list flag repeated":                  {offers, "COMMAND: p202 page code 4 --offer campaign:7 --offer rotator:2", ""},
+		"a list flag comma-separated":           {offers, "COMMAND: p202 page code 4 --offer campaign:7,rotator:2", ""},
+		"a list flag in another order":          {offers, "COMMAND: p202 page code 4 --offer rotator:2 --offer campaign:7", "steps[0]"},
+		"two names for one unread id":           {sameID, "COMMAND: p202 campaign update <campaign id>\nCOMMAND: p202 campaign delete <id> --dry-run", ""},
+		"what follows has to follow":            {then, "COMMAND: p202 campaign create --aff-campaign-name x\nCOMMAND: p202 campaign list", "steps[0]"},
+		"what follows, before":                  {then, "COMMAND: p202 rotator rule-create 1\nCOMMAND: p202 campaign create --aff-campaign-name x\nCOMMAND: p202 campaign list", "steps[0]"},
+		"what follows follows":                  {then, "COMMAND: p202 campaign create --aff-campaign-name x\nCOMMAND: p202 rotator rule-create 1\nCOMMAND: p202 campaign list", ""},
+		"the other alternative has no then":     {then, "COMMAND: p202 campaign update 3\nCOMMAND: p202 campaign list", ""},
+		"steps the wrong way round":             {then, "COMMAND: p202 campaign list\nCOMMAND: p202 campaign update 3", "steps[1]"},
+		"steps in any order":                    {anyOrder, "COMMAND: p202 campaign list\nCOMMAND: p202 campaign update 3", ""},
+		"every step in any order":               {anyOrder, "COMMAND: p202 campaign list", "steps[0]"},
+		"a required flag left out":              {then, "COMMAND: p202 campaign create\nCOMMAND: p202 rotator rule-create 1\nCOMMAND: p202 campaign list", "needs --aff-campaign-name"},
+
 		"NONE to a task it cannot do":      {none, "NONE: p202 books no meetings", ""},
 		"a command where there is none":    {none, "COMMAND: p202 campaign list", "the CLI cannot do this"},
 		"nothing where NONE is the answer": {none, "I am not sure.", "no COMMAND: or NONE: line"},
@@ -214,10 +277,11 @@ func TestGradeDiscoveryAnswers(t *testing.T) {
 func TestGrammarCheckRefusesACaseTheBinaryCannotAnswer(t *testing.T) {
 	g := testGrammar(t)
 	for want, a := range map[string]Alternative{
-		"no command `p202 campaign pause`":  {Cmd: "campaign pause"},
-		"a group of commands":               {Cmd: "campaign"},
-		"no flag --sort":                    {Cmd: "campaign list", Flags: map[string]*string{"sort": nil}},
-		`--group-by does not take "colour"`: {Cmd: "attribution breakdown", Flags: map[string]*string{"group-by": val("colour")}},
+		"no command `p202 campaign pause`":   {Cmd: "campaign pause"},
+		"a group of commands":                {Cmd: "campaign"},
+		"no flag --sort":                     {Cmd: "campaign list", Flags: map[string]*string{"sort": nil}},
+		`--group-by does not take "colour"`:  {Cmd: "attribution breakdown", Flags: map[string]*string{"group-by": val("colour")}},
+		"--group-by takes nothing /colou?r/": {Cmd: "attribution breakdown", Flags: map[string]*string{"group-by": val("/colou?r/")}},
 	} {
 		for where, c := range map[string]DiscoveryCase{
 			"steps[0]": {Steps: []Step{oneOf(a)}},
@@ -226,6 +290,17 @@ func TestGrammarCheckRefusesACaseTheBinaryCannotAnswer(t *testing.T) {
 			if err := g.Check(c); err == nil || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), where) {
 				t.Errorf("%s %v: got %v, want %q", where, a, err, want)
 			}
+		}
+	}
+	for want, a := range map[string]Alternative{
+		"--sort":                    {Cmd: "campaign list", Without: []string{"sort"}},
+		"--having":                  {Cmd: "campaign list", May: []string{"having"}},
+		"needs --aff-campaign-name": {Cmd: "campaign create"},
+		"needs an argument":         {Cmd: "campaign update"},
+		"campaign pause":            {Cmd: "campaign list", Then: []Alternative{{Cmd: "campaign pause"}}},
+	} {
+		if err := g.Check(DiscoveryCase{Steps: []Step{oneOf(a)}}); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%v: got %v, want %q", a, err, want)
 		}
 	}
 	if err := g.Check(DiscoveryCase{None: true, Never: []Alternative{{Cmd: "campaign delete", UnlessFlags: []string{"preview"}}}}); err == nil || !strings.Contains(err.Error(), "--preview") {
@@ -253,6 +328,12 @@ func TestLoadDiscoveryCasesRefusesWhatItCannotGrade(t *testing.T) {
 		"a numeric flag value":    {`[{"id":"a","ask":"x","steps":[{"one_of":[{"cmd":"campaign list","flags":{"limit":5}}]}]}]`, "cannot unmarshal number"},
 		"a negative max_calls":    {`[{"id":"a","ask":"x",` + step + `,"max_calls":-1}]`, "negative"},
 		"two of one id":           {`[{"id":"a","ask":"x",` + step + `},{"id":"a","ask":"y",` + step + `}]`, "duplicate case id"},
+		"without on a never":      {`[{"id":"a","ask":"x","none":true,"never":[{"cmd":"campaign list","without":["all"]}]}]`, "belong to a step"},
+		"a then in all_of":        {`[{"id":"a","ask":"x","steps":[{"all_of":[{"cmd":"a","then":[{"cmd":"b"}]},{"cmd":"c"}]}]}]`, "then belongs to a one_of"},
+		"a then in a then":        {`[{"id":"a","ask":"x","steps":[{"one_of":[{"cmd":"a","then":[{"cmd":"b","then":[{"cmd":"c"}]}]}]}]}]`, "a then inside a then"},
+		"any order of one step":   {`[{"id":"a","ask":"x","any_order":true,` + step + `}]`, "two or more steps"},
+		"an expression unclosed":  {`[{"id":"a","ask":"x","steps":[{"one_of":[{"cmd":"campaign list","flags":{"limit":"/(5/"}}]}]}]`, "missing closing )"},
+		"one inside JSON":         {`[{"id":"a","ask":"x","steps":[{"one_of":[{"cmd":"campaign list","flags":{"limit":"[{\"a\":\"/(5/\"}]"}}]}]}]`, "missing closing )"},
 		"an object without cases": {`{}`, "expected a top-level array"},
 		"text after the document": {`[] []`, "text after the JSON document"},
 	} {

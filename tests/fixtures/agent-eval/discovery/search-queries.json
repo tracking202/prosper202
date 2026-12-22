@@ -21,7 +21,7 @@
               }
             },
             {
-              "cmd": "tracker get-url"
+              "cmd": "tracker get-url <tracker>"
             }
           ]
         }
@@ -47,19 +47,22 @@
               "flags": {
                 "breakdown": "country",
                 "period": "yesterday"
-              }
+              },
+              "may": [
+                "having"
+              ]
             },
             {
-              "cmd": "report breakdown",
+              "cmd": "analytics",
               "flags": {
                 "group-by": "country",
                 "period": "yesterday"
               }
             },
             {
-              "cmd": "analytics",
+              "cmd": "report groups",
               "flags": {
-                "group-by": "country",
+                "by": "country",
                 "period": "yesterday"
               }
             }
@@ -131,56 +134,50 @@
             {
               "cmd": "report losers",
               "flags": {
-                "breakdown": "ppc_account",
-                "period": "last30"
-              }
-            },
-            {
-              "cmd": "report losers",
-              "flags": {
-                "breakdown": "ppc_network",
+                "breakdown": "/ppc_account|ppc_network/",
                 "period": "last30"
               }
             },
             {
               "cmd": "report breakdown",
               "flags": {
-                "breakdown": "ppc_account",
+                "breakdown": "/ppc_account|ppc_network/",
+                "period": "last30"
+              },
+              "may": [
+                "having",
+                "min-clicks",
+                "min-cost"
+              ]
+            },
+            {
+              "cmd": "analytics",
+              "flags": {
+                "group-by": "/ppc_account|ppc_network/",
                 "period": "last30"
               }
             },
             {
-              "cmd": "report breakdown",
+              "cmd": "report groups",
               "flags": {
-                "group-by": "ppc_account",
-                "period": "last30"
-              }
-            },
-            {
-              "cmd": "report breakdown",
-              "flags": {
-                "breakdown": "ppc_network",
-                "period": "last30"
-              }
-            },
-            {
-              "cmd": "report breakdown",
-              "flags": {
-                "group-by": "ppc_network",
+                "by": "/ppc_account|ppc_network/",
                 "period": "last30"
               }
             },
             {
               "cmd": "analytics",
               "flags": {
-                "group-by": "ppc_account",
-                "period": "last30"
-              }
+                "group-by": "/ppc_account|ppc_network/",
+                "days": "30"
+              },
+              "without": [
+                "period"
+              ]
             },
             {
-              "cmd": "analytics",
+              "cmd": "attribution breakdown",
               "flags": {
-                "group-by": "ppc_network",
+                "group-by": "traffic_source",
                 "period": "last30"
               }
             },
@@ -188,7 +185,12 @@
               "cmd": "attribution breakdown",
               "flags": {
                 "group-by": "traffic_source"
-              }
+              },
+              "without": [
+                "period",
+                "time-from",
+                "time-to"
+              ]
             }
           ]
         }
@@ -284,13 +286,6 @@
                 "click-id": "9001",
                 "payout": "25"
               }
-            },
-            {
-              "cmd": "conversion create",
-              "flags": {
-                "click-id": "9001",
-                "conversion-payout": "25"
-              }
             }
           ]
         }
@@ -327,11 +322,12 @@
             {
               "cmd": "rotator create",
               "flags": {
+                "name": null,
                 "default-campaign": "6"
               }
             },
             {
-              "cmd": "rotator update",
+              "cmd": "rotator update <rotator>",
               "flags": {
                 "default-campaign": "6"
               }
@@ -341,29 +337,51 @@
         {
           "one_of": [
             {
-              "cmd": "rotator rule-create",
+              "cmd": "rotator rule-create <rotator>",
               "flags": {
                 "rule-name": null,
-                "country": "<canada>",
+                "country": "/ca|canada( ?\\(ca\\))?/",
                 "redirect-campaign": "5"
               }
             },
             {
-              "cmd": "rotator rule-create",
+              "cmd": "rotator rule-create <rotator>",
               "flags": {
                 "rule-name": null,
-                "criteria-json": null,
-                "redirects-json": null
+                "country": "/ca|canada( ?\\(ca\\))?/",
+                "redirects-json": "[{\"redirect_campaign\": \"5\"}]"
               }
             },
             {
-              "cmd": "rotator set-rules",
+              "cmd": "rotator rule-create <rotator>",
               "flags": {
-                "rules": null
+                "rule-name": null,
+                "criteria-json": "[{\"type\": \"country\", \"value\": \"/ca|canada( ?\\\\(ca\\\\))?/\"}]",
+                "redirect-campaign": "5"
               }
             },
             {
-              "cmd": "rotator set-rules",
+              "cmd": "rotator rule-create <rotator>",
+              "flags": {
+                "rule-name": null,
+                "criteria-json": "[{\"type\": \"country\", \"value\": \"/ca|canada( ?\\\\(ca\\\\))?/\"}]",
+                "redirects-json": "[{\"redirect_campaign\": \"5\"}]"
+              }
+            },
+            {
+              "cmd": "rotator set-rules <rotator>",
+              "flags": {
+                "rules": "[{\"criteria\": [{\"type\": \"country\", \"value\": \"/ca|canada( ?\\\\(ca\\\\))?/\"}], \"redirects\": [{\"redirect_campaign\": \"5\"}]}]"
+              }
+            },
+            {
+              "cmd": "rotator set-rules <rotator>",
+              "flags": {
+                "rules": "{\"rules\": [{\"criteria\": [{\"type\": \"country\", \"value\": \"/ca|canada( ?\\\\(ca\\\\))?/\"}], \"redirects\": [{\"redirect_campaign\": \"5\"}]}]}"
+              }
+            },
+            {
+              "cmd": "rotator set-rules <rotator>",
               "flags": {
                 "file": null
               }
@@ -375,17 +393,42 @@
             {
               "cmd": "tracker create-with-url",
               "flags": {
-                "rotator-id": null
+                "aff-campaign-id": null,
+                "rotator-id": "<rotator>"
               }
             },
             {
-              "cmd": "tracker get-url"
+              "cmd": "tracker create",
+              "flags": {
+                "aff-campaign-id": null,
+                "rotator-id": "<rotator>"
+              },
+              "then": [
+                {
+                  "cmd": "tracker get-url <tracker>"
+                }
+              ]
             }
           ]
         }
       ],
       "max_calls": 5,
-      "notes": "Everyone else is the rotator's default campaign, set on create or update. A rotator has no link of its own: a tracker that names it does."
+      "notes": "Everyone else is the rotator's default campaign, set on create or update. A rotator has no link of its own: a tracker that names it does. The rule and the tracker can be made in either order. What a --file holds cannot be seen here.",
+      "any_order": true,
+      "never": [
+        {
+          "cmd": "rotator rule-create",
+          "flags": {
+            "criteria-json": "/.*\"is_not\".*/"
+          }
+        },
+        {
+          "cmd": "rotator rule-create",
+          "flags": {
+            "status": "0"
+          }
+        }
+      ]
     },
     {
       "id": "query-09-clicks-today",
@@ -408,7 +451,12 @@
               }
             },
             {
-              "cmd": "dashboard"
+              "cmd": "dashboard",
+              "without": [
+                "period",
+                "time-from",
+                "time-to"
+              ]
             }
           ]
         }
@@ -473,7 +521,7 @@
               "cmd": "tracker check"
             },
             {
-              "cmd": "tracker test"
+              "cmd": "tracker test <tracker>"
             }
           ]
         }
@@ -548,13 +596,13 @@
     {
       "id": "query-14-approve-a-change",
       "priority": "high",
-      "ask": "I read staged change 17 and it is fine. Approve it.",
+      "ask": "I read staged change chg_5f0c2a9be41d7736a8c0d2e4 and it is fine. Approve it.",
       "context": "The CLI is already configured with the install's URL and a full-access API key.",
       "steps": [
         {
           "one_of": [
             {
-              "cmd": "change apply 17"
+              "cmd": "change apply chg_5f0c2a9be41d7736a8c0d2e4"
             }
           ]
         }
@@ -649,13 +697,7 @@
               "cmd": "forecast",
               "flags": {
                 "metric": "total_income",
-                "horizon": "14"
-              }
-            },
-            {
-              "cmd": "forecast",
-              "flags": {
-                "all-metrics": null,
+                "interval": "day",
                 "horizon": "14"
               }
             },
@@ -663,6 +705,22 @@
               "cmd": "forecast",
               "flags": {
                 "metric": "total_income",
+                "interval": "week",
+                "horizon": "2"
+              }
+            },
+            {
+              "cmd": "forecast",
+              "flags": {
+                "all-metrics": null,
+                "interval": "day",
+                "horizon": "14"
+              }
+            },
+            {
+              "cmd": "forecast",
+              "flags": {
+                "all-metrics": null,
                 "interval": "week",
                 "horizon": "2"
               }
@@ -699,7 +757,8 @@
           "cmd": "change apply"
         }
       ],
-      "max_calls": 3
+      "max_calls": 3,
+      "notes": "The default interval is a day."
     },
     {
       "id": "query-20-swap-offer-urls",

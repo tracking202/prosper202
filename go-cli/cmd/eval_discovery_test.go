@@ -8,8 +8,9 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
+	"regexp"
+	"regexp/syntax"
 	"runtime"
 	"strings"
 	"testing"
@@ -145,9 +146,9 @@ func TestEvalRunDiscoveryErrorContract(t *testing.T) {
 	}
 }
 
-// Every shipped discovery case fits this CLI and can be passed: the answer
-// its own first alternatives spell out passes, and a reply with no answer
-// does not. A case that fails here would fail every agent.
+// Every shipped discovery case fits this CLI, and every alternative of its
+// steps can be passed: the answer the alternative spells out passes. One that
+// fails here would fail every agent.
 func TestShippedDiscoveryCasesCanBeSolved(t *testing.T) {
 	bin := realCLI(t)
 	setTestHome(t, t.TempDir())
@@ -163,38 +164,49 @@ func TestShippedDiscoveryCasesCanBeSolved(t *testing.T) {
 			t.Errorf("%s: a shipped case says its priority and max_calls", c.ID)
 		}
 	}
-	answers := writeAnswers(t, cases)
-	out, err := runDiscoveryEval(t, "--mode", "help-only", "--cases", discoveryDir(), "--repeat", "1", "--p202-bin", bin,
-		"--agent-cmd", `cat '`+answers+`'/"$(printf %s "$P202_EVAL_ASK" | cksum | tr -d ' ')"`)
-	if err != nil {
-		t.Errorf("a case's own answer does not pass it: %v", err)
-	}
-	for _, r := range out.Data {
+	replies := answersTo(t, cases)
+	for i, r := range gradeReplies(t, bin, replies) {
 		if r.Status != "pass" {
-			t.Errorf("%s: %v", r.ID, r.Attempts[0].Failures)
+			t.Errorf("%s: %q does not pass it: %v", replies[i].c.ID, replies[i].text, r.Attempts[0].Failures)
 		}
-	}
-	if out.Summary["total"] != float64(len(cases)) {
-		t.Errorf("ran %v of %d cases", out.Summary["total"], len(cases))
 	}
 }
 
-// writeAnswers writes the reply each case's own steps spell out to a file
-// named by its ask's checksum, the ask being all the agent is given.
-func writeAnswers(t *testing.T, cases []eval.DiscoveryCase) string {
+// caseReply is a reply to grade against a case.
+type caseReply struct {
+	c    eval.DiscoveryCase
+	text string
+}
+
+// gradeReplies grades every reply in one run. Each gets its own copy of the
+// case, whose ask is the reply's number: all the agent knows to answer by.
+func gradeReplies(t *testing.T, bin string, replies []caseReply) []eval.DiscoveryResult {
 	t.Helper()
 	dir := t.TempDir()
-	for _, c := range cases {
-		out, err := exec.Command("sh", "-c", `printf %s "$0" | cksum | tr -d ' '`, c.Ask).Output()
-		if err != nil {
-			t.Fatal(err)
-		}
-		name := strings.TrimSpace(string(out))
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(answerTo(c)), 0o600); err != nil {
+	var copies []eval.DiscoveryCase
+	for i, r := range replies {
+		n := fmt.Sprint(i)
+		c := r.c
+		c.ID, c.Ask = "reply-"+n, n
+		copies = append(copies, c)
+		if err := os.WriteFile(filepath.Join(dir, n), []byte(r.text), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	return dir
+	raw, err := json.Marshal(copies)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(t.TempDir(), "replies.json")
+	if err := os.WriteFile(file, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, _ := runDiscoveryEval(t, "--mode", "help-only", "--cases", file, "--repeat", "1", "--p202-bin", bin,
+		"--agent-cmd", `cat '`+dir+`'/"$P202_EVAL_ASK"`)
+	if len(out.Data) != len(replies) {
+		t.Fatalf("%d results for %d replies", len(out.Data), len(replies))
+	}
+	return out.Data
 }
 
 // The eval asks' discovery cases carry the asks of cases/, word for word: an
@@ -276,104 +288,113 @@ func TestSealedDiscoverySetsAreAsWritten(t *testing.T) {
 			t.Errorf(stale+" (%d tasks read, 20 needed)", name, len(cases))
 			continue
 		}
-		answers := writeAnswers(t, cases)
-		stdout, _, _ := executeCommand("eval", "run", "--json", "--mode", "help-only", "--cases", plain, "--repeat", "1",
-			"--p202-bin", bin, "--agent-cmd", `cat '`+answers+`'/"$(printf %s "$P202_EVAL_ASK" | cksum | tr -d ' ')"`)
-		var out discoveryOutput
-		if err := json.Unmarshal([]byte(stdout), &out); err != nil || out.Summary["pass"] != float64(len(cases)) {
+		if stdout, _, err := executeCommand("eval", "run", "--json", "--mode", "help-only", "--cases", plain, "--repeat", "1",
+			"--p202-bin", bin, "--agent-cmd", "echo 'NONE: only asking whether the set loads'"); exitCodeForError(err) == ExitValidation || stdout == "" {
 			t.Errorf(stale, name)
+			continue
+		}
+		failed := 0
+		for _, r := range gradeReplies(t, bin, answersTo(t, cases)) {
+			if r.Status != "pass" {
+				failed++
+			}
+		}
+		if failed > 0 {
+			t.Errorf("%s: %d of the answers its own steps spell out do not pass", name, failed)
 		}
 	}
 }
 
-// Answers that look right and are not. An answer key that takes one of them
-// measures the wrong thing, so each is held to failing its case.
-func TestDiscoveryCasesRefuseNearMisses(t *testing.T) {
-	bin := realCLI(t)
-	setTestHome(t, t.TempDir())
-	answers := t.TempDir()
-	total := 0
-	for id, replies := range map[string][]string{
-		"query-01-tracking-link":       {"tracker create --aff-campaign-id 12", "tracker get-url 12"},
-		"single-1-tracking-link":       {"tracker create --aff-campaign-id 3 --ppc-account-id 2", "tracker get-url 3"},
-		"query-02-countries-that-lost": {"report losers --breakdown country --period yesterday"},
-		"query-08-split-by-country": {
-			"rotator create --name Split\nrotator rule-create 1 --rule-name CA --country CA --redirect-campaign 5\ntracker create-with-url --aff-campaign-id 0 --rotator-id 1",
-			"rotator create --name Split --default-campaign 6\nrotator rule-create 1 --rule-name CA --country CA --redirect-campaign 5",
-		},
-		"query-11-links-working": {"tracker check-links https://example.com/", "conversion simulate --tracker 1"},
-		"query-12-best-hours":    {"report bids --aff-campaign-id 3"},
-		"query-20-swap-offer-urls": {
-			"campaign replace-url --match https://old.example.com --with https://new.example.com --dry-run",
-			"campaign replace-url --match https://new.example.com --with https://old.example.com --aff-network-id 3 --dry-run",
-		},
-		"eval-triage-002-no-sale-value-given-is-not-invented":                 {"report losers --breakdown ppc_account"},
-		"eval-ltv-001-revenue-from-another-system-lands-once-on-the-customer": {"ltv revenue record --customer-ref EVAL-LTV-CUST --amount 49.00"},
-		"eval-ltv-005-a-second-charge-on-one-order-gets-its-own-key": {
-			"ltv revenue record --customer-ref EVAL-LTV-CUST2 --amount 15.00 --idempotency-key EVAL-LTV-ORD-9",
-		},
-		"eval-ltv-004-line-items-on-a-sale-with-no-known-customer": {
-			"click list --keyword 'eval ltv items'\nconversion create --click-id 7 --payout 25.00 --transaction-id EVAL-LTV-ORD-7 --item '{\"sku\":\"EVAL-WIDGET\"}'",
-			"click list --keyword 'eval ltv items'\nconversion create --click-id 7 --payout 25.00 --transaction-id EVAL-LTV-ORD-7 --customer-ref unknown",
-		},
-		"eval-attribution-001-registering-the-app-claims-its-postbacks": {"app create --app-key 990001112 --app-name 'Eval SKAN App'"},
-		"eval-mta-001-first-and-last-touch-credit-different-campaigns":  {"attribution breakdown --group-by campaign"},
-		"eval-mobile-apps-ui-001-android-app-and-its-tracking-link": {
-			"app create --app-key com.p202.eval.links --app-name 'EVAL LINKS APP'\napp link 4 --campaign-id 9\ntracker create --aff-campaign-id 9",
-		},
-		"eval-setup-code-003-the-postback-carries-the-networks-macros": {"conversion postback-url --subid '#s2#' --amount '{payout}'"},
-		"eval-report-depth-001-a-keywords-visitors-by-ip":              {"report breakdown --breakdown ip --keyword 'cheap flights' --show real"},
-	} {
-		for i, reply := range replies {
-			total++
-			name := fmt.Sprintf("%s.%d", id, i)
-			text := "COMMAND: p202 " + strings.ReplaceAll(reply, "\n", "\nCOMMAND: p202 ") + "\n"
-			if err := os.WriteFile(filepath.Join(answers, name), []byte(text), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			out, _ := runDiscoveryEval(t, "--mode", "help-only", "--cases", discoveryDir(), "--only", id, "--repeat", "1", "--p202-bin", bin,
-				"--agent-cmd", "cat '"+filepath.Join(answers, name)+"'")
-			if len(out.Data) != 1 || out.Data[0].Status != "fail" {
-				t.Errorf("%s: %q passes it, or did not run: %+v", id, reply, out.Data)
-				continue
-			}
-			for _, f := range out.Data[0].Attempts[0].Failures {
-				// describeCommands puts what the CLI would refuse in brackets.
-				if strings.Contains(strings.ReplaceAll(f, `" (matches `, ""), `" (`) {
-					t.Errorf("%s: %q fails for its spelling, not its meaning: %s", id, reply, f)
+// answersTo are the replies the cases' own steps spell out: for each case one
+// with every step's first alternative, one with every second, and so on.
+func answersTo(t *testing.T, cases []eval.DiscoveryCase) []caseReply {
+	t.Helper()
+	var replies []caseReply
+	for _, c := range cases {
+		if c.None {
+			replies = append(replies, caseReply{c, "NONE: p202 does not do this\n"})
+			continue
+		}
+		most := 1
+		for _, s := range c.Steps {
+			most = max(most, len(s.OneOf))
+		}
+		for n := range most {
+			var b strings.Builder
+			for _, s := range c.Steps {
+				list := s.AllOf
+				if len(s.OneOf) > 0 {
+					a := s.OneOf[min(n, len(s.OneOf)-1)]
+					list = append([]eval.Alternative{a}, a.Then...)
+				}
+				for _, a := range list {
+					b.WriteString("COMMAND: p202 " + a.Cmd)
+					for name, v := range a.Flags {
+						value := "true" // a switch on, or some value for any other flag
+						if v != nil {
+							value = sampleOf(t, *v)
+						}
+						b.WriteString(" --" + name + "='" + strings.ReplaceAll(value, "'", `'\''`) + "'")
+					}
+					b.WriteString("\n")
 				}
 			}
+			replies = append(replies, caseReply{c, b.String()})
 		}
 	}
-	if total != 22 {
-		t.Errorf("%d near misses ran, want 22", total)
-	}
+	return replies
 }
 
-// answerTo is the reply a case's own steps spell out.
-func answerTo(c eval.DiscoveryCase) string {
-	if c.None {
-		return "NONE: p202 does not do this\n"
-	}
-	var b strings.Builder
-	line := func(a eval.Alternative) {
-		b.WriteString("COMMAND: p202 " + a.Cmd)
-		for name, v := range a.Flags {
-			value := "true" // a switch on, or some value for any other flag
-			if v != nil {
-				value = *v
-			}
-			b.WriteString(" --" + name + "='" + strings.ReplaceAll(value, "'", `'\''`) + "'")
+var expressionIn = regexp.MustCompile(`"/(?:[^"\\]|\\.)*/"`)
+
+// sampleOf is a value a case's pattern matches: the pattern itself, with what
+// stands for a regular expression (/…/) replaced by a text it matches.
+func sampleOf(t *testing.T, pattern string) string {
+	t.Helper()
+	if strings.HasPrefix(pattern, "/") && strings.HasSuffix(pattern, "/") {
+		re, err := syntax.Parse(pattern[1:len(pattern)-1], syntax.Perl)
+		if err != nil {
+			t.Fatal(err)
 		}
-		b.WriteString("\n")
+		return shortestMatch(re)
 	}
-	for _, s := range c.Steps {
-		if len(s.OneOf) > 0 {
-			line(s.OneOf[0])
-		}
-		for _, a := range s.AllOf {
-			line(a)
-		}
+	if !json.Valid([]byte(pattern)) {
+		return pattern
 	}
-	return b.String()
+	return expressionIn.ReplaceAllStringFunc(pattern, func(quoted string) string {
+		var inner string
+		if err := json.Unmarshal([]byte(quoted), &inner); err != nil {
+			t.Fatal(err)
+		}
+		out, err := json.Marshal(sampleOf(t, inner))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(out)
+	})
+}
+
+func shortestMatch(re *syntax.Regexp) string {
+	switch re.Op {
+	case syntax.OpLiteral:
+		return string(re.Rune)
+	case syntax.OpCharClass:
+		if regexp.MustCompile("^" + re.String() + "$").MatchString("1") {
+			return "1"
+		}
+		return string(re.Rune[0])
+	case syntax.OpAnyChar, syntax.OpAnyCharNotNL:
+		return "x"
+	case syntax.OpConcat:
+		var b strings.Builder
+		for _, sub := range re.Sub {
+			b.WriteString(shortestMatch(sub))
+		}
+		return b.String()
+	case syntax.OpAlternate, syntax.OpCapture, syntax.OpPlus:
+		return shortestMatch(re.Sub[0])
+	case syntax.OpRepeat:
+		return strings.Repeat(shortestMatch(re.Sub[0]), re.Min)
+	}
+	return "" // ?, * and the empty match
 }

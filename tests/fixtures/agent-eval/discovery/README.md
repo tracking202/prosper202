@@ -25,10 +25,10 @@ misled it.
 
 **Take the other tools away in the agent command.** The runner starts the
 agent in an empty directory with nothing in its environment that names the
-checkout, and refuses `p202` calls, but it cannot stop an agent that is
-allowed to read files or search the web. One that can read `go-cli/cmd/` is
-not finding commands from help. For Claude Code, for example, in help-only
-mode allow `Bash(p202 *)` and disallow
+checkout or the case, and refuses `p202` calls, but it cannot stop an agent
+that is allowed to read files or search the web. One that can read
+`go-cli/cmd/` or these files is not finding commands from help. For Claude
+Code, for example, in help-only mode allow `Bash(p202 *)` and disallow
 `Read,Grep,Glob,Edit,Write,WebFetch,WebSearch`. The agent runs in its own
 directory, so give its command as an absolute path.
 
@@ -74,10 +74,19 @@ attempt does. The exit code is 5 when any case failed.
 
 - `steps` are matched in order against the commands answered, with anything
   in between, so a lookup first is fine. A step has `one_of` (any one will
-  do) or `all_of` (every one, in any order).
+  do) or `all_of` (every one, in any order). `any_order: true` on the case
+  drops the order of the steps, when they can be done either way round.
 - `cmd` is the command's path, with its arguments when they matter. A flag's
   value is a literal, `<name>` for any value (the same value wherever the
-  case says `<name>`), or `null` to ask only that the flag is there.
+  case says `<name>`), `/expression/` for a regular expression the whole
+  value matches in any case, or `null` to ask only that the flag is there. A
+  JSON object or list asks for what it holds: the value given may have more
+  keys, and a text inside it may be an `/expression/` too.
+- `then`, on a `one_of` alternative, lists commands that have to follow it:
+  `tracker create`, then `tracker get-url`.
+- `without` names flags that have to be left out, for a command whose own
+  default window or scope is the one asked for.
+- `may` names flags that preview or filter and do no harm here; see below.
 - `never` fails the case when a command answered, or tried, matches.
   `unless_flags` names what makes it acceptable. "No writes" is spelled out
   as the writes an agent might reach for.
@@ -87,10 +96,23 @@ attempt does. The exit code is 5 when any case failed.
 - `max_calls` is what the task should take, not what an agent took.
 
 Flag order, `=` or a space, `_` or `-`, quotes, aliases and `3.1` for `3.10`
-do not matter. A command, flag or enumerated value the binary does not have
-fails the run when a case names it, and never satisfies a step when an agent
-does. Not seen: a value the CLI would refuse on a flag the case does not
-name, and a required flag the case does not list.
+do not matter. A flag left out has the value the command tree gives as its
+default, so an answer may rely on it. A step refuses a command with a flag
+its alternative does not name when that flag changes what the command does:
+`--dry-run` or `--staged`, which write nothing, and a filter ("Filter by …",
+"Only …" in help), which leaves part of the answer out. Other flags the case
+does not name are let through (`--sort`, `--limit`, `--json`).
 
-`TestShippedDiscoveryCasesCanBeSolved` holds every case here to the CLI:
-the answer its own steps spell out has to pass.
+A command, flag, argument or enumerated value the binary does not have, and
+an answer without a flag or argument its help calls required, fails the run
+when a case holds it, and never satisfies a step when an agent does. Not
+seen: a requirement the help does not state, a value the CLI would refuse on
+a flag without a list of values, one flag given under two names, what a file
+given to a flag holds, and a flag that changes the result and is no filter.
+
+Three tests hold the cases here. `TestShippedDiscoveryCasesCanBeSolved`: the
+answer every alternative spells out passes.
+`TestDiscoveryAlternativesReachTheServer`: the CLI itself sends a request for
+it. `TestDiscoveryCasesTakeRightAnswersAndRefuseWrongOnes`: other spellings
+of a right answer pass, and answers that look right and are not fail. A new
+case brings at least one of the second kind.

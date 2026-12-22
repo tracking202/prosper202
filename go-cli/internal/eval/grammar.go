@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -21,6 +22,7 @@ type Grammar struct {
 
 type GrammarCommand struct {
 	Path     string        `json:"path"`
+	Use      string        `json:"use"`
 	Aliases  []string      `json:"aliases"`
 	Runnable bool          `json:"runnable"`
 	Flags    []GrammarFlag `json:"flags"`
@@ -28,12 +30,84 @@ type GrammarCommand struct {
 
 type GrammarFlag struct {
 	Name          string            `json:"name"`
+	Aliases       []string          `json:"aliases"`
 	Shorthand     string            `json:"shorthand"`
 	Type          string            `json:"type"`
+	Default       string            `json:"default"`
 	AllowedValues []string          `json:"allowed_values"`
 	ValueAliases  map[string]string `json:"value_aliases"`
+	ValueList     bool              `json:"value_list"`
 	Persistent    bool              `json:"persistent"`
+	Required      bool              `json:"required"`
+	Usage         string            `json:"usage"`
 }
+
+// aliasUsage is how help says that a flag is a second name for another one:
+// "Alias of --history", "Source profile (alias of --from)".
+var aliasUsage = regexp.MustCompile(`[Aa]lias (?:for|of) --([a-z0-9-]+)`)
+
+var narrowUsage = regexp.MustCompile(`^(?:Filter|(?:Android: )?[Oo]nly )`)
+
+// key is the name the flag's value is kept under: its own, or that of the
+// flag it is an alias of.
+func (f *GrammarFlag) key() string {
+	if m := aliasUsage.FindStringSubmatch(f.Usage); m != nil {
+		return normalizeFlag(m[1])
+	}
+	return normalizeFlag(f.Name)
+}
+
+// narrows says whether giving v leaves out part of what the command would
+// read or act on, as help says it: "Filter by …", "Only …".
+func (f *GrammarFlag) narrows(v string) bool {
+	if strings.HasPrefix(f.Usage, "Which clicks count") {
+		return v != "all" && v != "real"
+	}
+	return narrowUsage.MatchString(f.Usage)
+}
+
+// takes says whether the CLI would accept v, as far as the enumerated values
+// say. A value the agent would only know later (<id>, $ID) may be any.
+func (f *GrammarFlag) takes(v string) bool {
+	if len(f.AllowedValues) == 0 || isStandIn(v) {
+		return true
+	}
+	items := []string{v}
+	if f.ValueList {
+		items = strings.Split(v, ",")
+	}
+	return !slices.ContainsFunc(items, func(item string) bool {
+		return !slices.Contains(f.AllowedValues, f.value(strings.TrimSpace(item)))
+	})
+}
+
+// args reads the command's usage line: the names of the arguments it needs,
+// and how many it has room for, -1 when there is no limit.
+func (c *GrammarCommand) args() (needs []string, most int) {
+	words := strings.Fields(argumentSpaces.ReplaceAllStringFunc(c.Use, func(arg string) string {
+		return strings.ReplaceAll(arg, " ", "-")
+	}))
+	for i, w := range words {
+		switch {
+		case i == 0 || w == "--" || w == "[flags]":
+			continue
+		case w == "|": // the argument, or a flag in its place
+			return nil, most
+		case strings.HasPrefix(w, "-") || strings.HasPrefix(w, "(") || strings.HasPrefix(w, "[-"):
+			return needs, most
+		}
+		if !strings.HasPrefix(w, "[") {
+			needs = append(needs, normalizeFlag(strings.Trim(w, "<>")))
+		}
+		if strings.Contains(w, "...") {
+			return needs, -1
+		}
+		most++
+	}
+	return needs, most
+}
+
+var argumentSpaces = regexp.MustCompile(`<[^>]*>`)
 
 // ParseGrammar reads the output of `p202 commands --json`.
 func ParseGrammar(raw []byte) (*Grammar, error) {
@@ -111,7 +185,7 @@ func (g *Grammar) flag(cmd *GrammarCommand, match func(GrammarFlag) bool) *Gramm
 
 func named(name string) func(GrammarFlag) bool {
 	want := normalizeFlag(name)
-	return func(f GrammarFlag) bool { return normalizeFlag(f.Name) == want }
+	return func(f GrammarFlag) bool { return normalizeFlag(f.Name) == want || slices.Contains(f.Aliases, want) }
 }
 
 // value is what the CLI takes v to mean: an alias resolved, an enumerated
@@ -149,6 +223,17 @@ type Command struct {
 	Help bool
 }
 
+// Read reads the words after `p202`.
+func (g *Grammar) Read(words []string) Command {
+	c := g.read(words)
+	if c.Problem == "" && !c.Help {
+		if missing := g.missing(c); missing != "" {
+			c.Problem = fmt.Sprintf("`%s %s` needs %s", grammarRoot, c.Path, missing)
+		}
+	}
+	return c
+}
+
 // switches are the names and shorthands of the flags that never take the word
 // after them: the global ones, or those that are a switch on every command.
 func (g *Grammar) switches(global bool) []string {
@@ -179,8 +264,27 @@ func (g *Grammar) switches(global bool) []string {
 	return names
 }
 
-// Read reads the words after `p202`.
-func (g *Grammar) Read(words []string) Command {
+// missing is what the command cannot run without and was not given. An
+// argument may be given as the flag of its name, or in bulk as --ids.
+func (g *Grammar) missing(c Command) string {
+	at := g.command(c.Path)
+	if needs, _ := at.args(); len(c.Args) < len(needs) && len(c.Flags["ids"]) == 0 {
+		for _, name := range needs[len(c.Args):] {
+			if len(c.Flags[name]) == 0 {
+				return "an argument, as in `" + at.Use + "`"
+			}
+		}
+	}
+	for i := range at.Flags {
+		if f := &at.Flags[i]; f.Required && len(c.Flags[f.key()]) == 0 {
+			return "--" + f.Name
+		}
+	}
+	return ""
+}
+
+// read is Read without asking for the required flags.
+func (g *Grammar) read(words []string) Command {
 	c := Command{Line: strings.TrimSpace("p202 " + strings.Join(words, " ")), Flags: map[string][]string{}}
 	problem := func(format string, args ...interface{}) {
 		if c.Problem == "" {
@@ -195,8 +299,10 @@ func (g *Grammar) Read(words []string) Command {
 		return at.Path
 	}
 	set := func(f *GrammarFlag, v string) {
-		name := normalizeFlag(f.Name)
-		c.Flags[name] = append(c.Flags[name], f.value(v))
+		if !f.takes(v) {
+			problem("--%s does not take %q (it takes %s)", f.Name, v, strings.Join(f.AllowedValues, ", "))
+		}
+		c.Flags[f.key()] = append(c.Flags[f.key()], f.value(v))
 	}
 
 	flagsOver := false
@@ -273,6 +379,11 @@ func (g *Grammar) Read(words []string) Command {
 			} else {
 				problem("`%s` is a group of commands, not one to run", at.Path)
 			}
+			break
+		}
+		// A command whose usage names no argument reads past one.
+		if _, most := at.args(); most > 0 && len(c.Args) > most {
+			problem("`%s` takes no argument %q", at.Path, c.Args[most])
 		}
 	}
 	return c
@@ -292,34 +403,51 @@ func (g *Grammar) Check(c DiscoveryCase) error {
 		if err != nil {
 			return err
 		}
-		read := g.Read(words)
+		read := g.read(words)
 		if read.Problem != "" {
 			return fmt.Errorf("cmd %q: %s", a.Cmd, read.Problem)
 		}
 		at := g.command(read.Path)
+		for _, name := range slices.Concat(a.UnlessFlags, a.May, a.Without) {
+			if g.flag(at, named(name)) == nil {
+				return fmt.Errorf("cmd %q has no flag --%s", a.Cmd, name)
+			}
+		}
 		for name, v := range a.Flags {
 			f := g.flag(at, named(name))
 			if f == nil {
 				return fmt.Errorf("cmd %q has no flag --%s", a.Cmd, name)
 			}
-			if v == nil || isPlaceholder(*v) || len(f.AllowedValues) == 0 || isNumber(*v) {
+			if v == nil {
 				continue
 			}
-			if !slices.Contains(f.AllowedValues, f.value(*v)) {
-				return fmt.Errorf("cmd %q: --%s does not take %q (it takes %s)", a.Cmd, name, *v, strings.Join(f.AllowedValues, ", "))
+			if isExpression(*v) {
+				if len(f.AllowedValues) > 0 && !slices.ContainsFunc(f.AllowedValues, func(allowed string) bool { return holds(*v, allowed) }) {
+					return fmt.Errorf("cmd %q: --%s takes nothing %s matches (it takes %s)", a.Cmd, name, *v, strings.Join(f.AllowedValues, ", "))
+				}
+				continue
 			}
-		}
-		for _, name := range a.UnlessFlags {
-			if g.flag(at, named(name)) == nil {
-				return fmt.Errorf("cmd %q has no flag --%s", a.Cmd, name)
+			if !f.takes(*v) {
+				return fmt.Errorf("cmd %q: --%s does not take %q (it takes %s)", a.Cmd, name, *v, strings.Join(f.AllowedValues, ", "))
 			}
 		}
 		return nil
 	}
 	for i, s := range c.Steps {
-		for _, a := range append(append([]Alternative{}, s.OneOf...), s.AllOf...) {
+		for _, a := range s.alternatives() {
 			if err := check(a); err != nil {
 				return fmt.Errorf("steps[%d]: %w", i, err)
+			}
+			// An answer without a required flag is refused, so the case has to
+			// name it for the step to say what it takes.
+			words, _ := splitPattern(a.Cmd)
+			want := g.read(words)
+			at := g.command(want.Path)
+			for name := range a.Flags {
+				want.Flags[g.flag(at, named(name)).key()] = []string{""}
+			}
+			if missing := g.missing(want); missing != "" {
+				return fmt.Errorf("steps[%d]: cmd %q needs %s", i, a.Cmd, missing)
 			}
 		}
 	}

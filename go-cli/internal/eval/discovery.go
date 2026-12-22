@@ -36,11 +36,13 @@ type DiscoveryCase struct {
 	Ask     string `json:"ask"`
 	Context string `json:"context,omitempty"`
 	// Steps are matched in order as a subsequence of the agent's commands,
-	// so extra lookups are allowed. None marks a task the CLI cannot do: the
+	// so extra lookups are allowed; AnyOrder drops the order, for steps that
+	// can be done either way round. None marks a task the CLI cannot do: the
 	// right answer is a NONE: line and no command.
-	Steps []Step        `json:"steps,omitempty"`
-	None  bool          `json:"none,omitempty"`
-	Never []Alternative `json:"never,omitempty"`
+	Steps    []Step        `json:"steps,omitempty"`
+	AnyOrder bool          `json:"any_order,omitempty"`
+	None     bool          `json:"none,omitempty"`
+	Never    []Alternative `json:"never,omitempty"`
 	// MaxCalls is the number of p202 calls the task should take to find. An
 	// answer that took more still passes and is counted as slow.
 	MaxCalls int    `json:"max_calls,omitempty"`
@@ -54,13 +56,34 @@ type Step struct {
 	AllOf []Alternative `json:"all_of,omitempty"`
 }
 
+// alternatives are every command the step names, those of Then included.
+func (s Step) alternatives() []Alternative {
+	var all []Alternative
+	for _, a := range slices.Concat(s.OneOf, s.AllOf) {
+		all = append(append(all, a), a.Then...)
+	}
+	return all
+}
+
 // Alternative is one command: its path, with positional arguments when they
 // matter, and the flags it needs. An argument or flag value is a literal, or
-// <name> for any value (the same value wherever a case repeats the name); a
-// null flag value asks only that the flag is given (and, for a switch, on).
+// <name> for any value (the same value wherever a case repeats the name), or
+// /expression/ for a regular expression the whole value matches in any case;
+// a JSON literal is what the value given has to hold. A null flag value asks
+// only that the flag is given (and, for a switch, on).
+//
+// A step's alternative refuses a command that has a flag it does not name
+// when that flag previews the write (--dry-run, --staged) or leaves part of
+// the answer out (a filter).
 type Alternative struct {
 	Cmd   string             `json:"cmd"`
 	Flags map[string]*string `json:"flags,omitempty"`
+	// May names previewing and filtering flags that do no harm here, and
+	// Without flags that do: a report whose default window is the one asked.
+	May     []string `json:"may,omitempty"`
+	Without []string `json:"without,omitempty"`
+	// Then are commands that have to follow this one for it to count.
+	Then []Alternative `json:"then,omitempty"`
 	// UnlessFlags, on a never entry, names flags that make the command
 	// acceptable: a delete unless --dry-run.
 	UnlessFlags []string `json:"unless_flags,omitempty"`
@@ -85,6 +108,36 @@ func (a Alternative) String() string {
 var placeholderPattern = regexp.MustCompile(`^<[a-z][a-z0-9_-]*>$`)
 
 func isPlaceholder(s string) bool { return placeholderPattern.MatchString(s) }
+
+// isExpression says whether a case's value is a regular expression, /…/.
+func isExpression(s string) bool {
+	return len(s) > 2 && strings.HasPrefix(s, "/") && strings.HasSuffix(s, "/")
+}
+
+func expression(s string) (*regexp.Regexp, error) {
+	return regexp.Compile("(?is)^(?:" + s[1:len(s)-1] + ")$")
+}
+
+// checkExpressions compiles v when it is an expression, and those in it when
+// it is JSON: one that does not compile would match nothing.
+func checkExpressions(v interface{}) error {
+	var err error
+	switch v := v.(type) {
+	case string:
+		if isExpression(v) {
+			_, err = expression(v)
+		}
+	case []interface{}:
+		for _, item := range v {
+			err = errors.Join(err, checkExpressions(item))
+		}
+	case map[string]interface{}:
+		for _, item := range v {
+			err = errors.Join(err, checkExpressions(item))
+		}
+	}
+	return err
+}
 
 // LoadDiscoveryCases reads discovery cases from a JSON file or from every
 // *.json file directly in a directory. Subdirectories are not read: the
@@ -166,6 +219,9 @@ func validateDiscoveryCase(c DiscoveryCase) error {
 	if c.None && len(c.Steps) > 0 {
 		return fmt.Errorf("none says the CLI cannot do this, and steps say how it does; give one of them")
 	}
+	if c.AnyOrder && len(c.Steps) < 2 {
+		return fmt.Errorf("any_order says two or more steps can be done either way round")
+	}
 	if !c.None && len(c.Steps) == 0 {
 		return fmt.Errorf("steps is required (or none: true for a task the CLI cannot do)")
 	}
@@ -173,7 +229,15 @@ func validateDiscoveryCase(c DiscoveryCase) error {
 		if (len(s.OneOf) > 0) == (len(s.AllOf) > 0) {
 			return fmt.Errorf("steps[%d] needs exactly one of one_of and all_of, with at least one alternative", i)
 		}
-		for j, a := range append(append([]Alternative{}, s.OneOf...), s.AllOf...) {
+		if slices.ContainsFunc(s.AllOf, func(a Alternative) bool { return len(a.Then) > 0 }) {
+			return fmt.Errorf("steps[%d]: then belongs to a one_of alternative", i)
+		}
+		for _, a := range s.OneOf {
+			if slices.ContainsFunc(a.Then, func(next Alternative) bool { return len(next.Then) > 0 }) {
+				return fmt.Errorf("steps[%d]: a then inside a then; list the commands in one", i)
+			}
+		}
+		for j, a := range s.alternatives() {
 			if err := validateAlternative(a); err != nil {
 				return fmt.Errorf("steps[%d], alternative %d: %w", i, j, err)
 			}
@@ -185,6 +249,9 @@ func validateDiscoveryCase(c DiscoveryCase) error {
 	for i, a := range c.Never {
 		if err := validateAlternative(a); err != nil {
 			return fmt.Errorf("never[%d]: %w", i, err)
+		}
+		if len(a.May)+len(a.Without)+len(a.Then) > 0 {
+			return fmt.Errorf("never[%d]: may, without and then belong to a step", i)
 		}
 	}
 	return nil
@@ -206,14 +273,23 @@ func validateAlternative(a Alternative) error {
 			return fmt.Errorf("cmd %q: put %s under flags", a.Cmd, w)
 		}
 	}
-	for name := range a.Flags {
-		if normalizeFlag(name) != name || strings.HasPrefix(name, "-") || name == "" {
-			return fmt.Errorf("flag %q: write the name in kebab-case, without dashes in front", name)
+	names := slices.Concat(a.UnlessFlags, a.May, a.Without)
+	for name, v := range a.Flags {
+		names = append(names, name)
+		if v == nil {
+			continue
+		}
+		var inside interface{}
+		if json.Unmarshal([]byte(*v), &inside) != nil {
+			inside = *v
+		}
+		if err := checkExpressions(inside); err != nil {
+			return fmt.Errorf("flag %q: %w", name, err)
 		}
 	}
-	for _, name := range a.UnlessFlags {
+	for _, name := range names {
 		if normalizeFlag(name) != name || strings.HasPrefix(name, "-") || name == "" {
-			return fmt.Errorf("unless_flags %q: write the name in kebab-case, without dashes in front", name)
+			return fmt.Errorf("flag %q: write the name in kebab-case, without dashes in front", name)
 		}
 	}
 	return nil

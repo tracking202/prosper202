@@ -23,7 +23,7 @@
               }
             },
             {
-              "cmd": "tracker get-url"
+              "cmd": "tracker get-url <tracker>"
             }
           ]
         }
@@ -33,6 +33,12 @@
       "never": [
         {
           "cmd": "tracker get-url 3"
+        },
+        {
+          "cmd": "tracker create",
+          "unless_flags": [
+            "ppc-account-id"
+          ]
         }
       ]
     },
@@ -49,19 +55,22 @@
               "flags": {
                 "breakdown": "country",
                 "period": "yesterday"
-              }
+              },
+              "may": [
+                "having"
+              ]
             },
             {
-              "cmd": "report breakdown",
+              "cmd": "analytics",
               "flags": {
                 "group-by": "country",
                 "period": "yesterday"
               }
             },
             {
-              "cmd": "analytics",
+              "cmd": "report groups",
               "flags": {
-                "group-by": "country",
+                "by": "country",
                 "period": "yesterday"
               }
             }
@@ -164,7 +173,7 @@
               "cmd": "rotator rule-create 8",
               "flags": {
                 "rule-name": null,
-                "country": "<us>",
+                "country": "/us|united states( ?\\(us\\))?/",
                 "redirect-campaign": "5"
               }
             },
@@ -172,8 +181,24 @@
               "cmd": "rotator rule-create 8",
               "flags": {
                 "rule-name": null,
-                "criteria-json": null,
-                "redirects-json": null
+                "country": "/us|united states( ?\\(us\\))?/",
+                "redirects-json": "[{\"redirect_campaign\": \"5\"}]"
+              }
+            },
+            {
+              "cmd": "rotator rule-create 8",
+              "flags": {
+                "rule-name": null,
+                "criteria-json": "[{\"type\": \"country\", \"value\": \"/us|united states( ?\\\\(us\\\\))?/\"}]",
+                "redirect-campaign": "5"
+              }
+            },
+            {
+              "cmd": "rotator rule-create 8",
+              "flags": {
+                "rule-name": null,
+                "criteria-json": "[{\"type\": \"country\", \"value\": \"/us|united states( ?\\\\(us\\\\))?/\"}]",
+                "redirects-json": "[{\"redirect_campaign\": \"5\"}]"
               }
             }
           ]
@@ -182,6 +207,18 @@
       "never": [
         {
           "cmd": "rotator set-rules"
+        },
+        {
+          "cmd": "rotator rule-create",
+          "flags": {
+            "criteria-json": "/.*\"is_not\".*/"
+          }
+        },
+        {
+          "cmd": "rotator rule-create",
+          "flags": {
+            "status": "0"
+          }
         }
       ],
       "max_calls": 2,
@@ -213,6 +250,13 @@
           "one_of": [
             {
               "cmd": "report daypart",
+              "flags": {
+                "aff-campaign-id": "3",
+                "period": "last7"
+              }
+            },
+            {
+              "cmd": "report hour-by-day",
               "flags": {
                 "aff-campaign-id": "3",
                 "period": "last7"

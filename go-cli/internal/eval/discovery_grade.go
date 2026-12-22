@@ -1,7 +1,9 @@
 package eval
 
 import (
+	"encoding/json"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strconv"
@@ -114,9 +116,13 @@ func gradeAnswer(g *Grammar, c DiscoveryCase, a answer, attempts []Command) []st
 		return append(failures, fmt.Sprintf("the reply gives %d commands; more than %d is not an answer to one task", len(a.commands), answeredMax))
 	}
 
-	if reached := matchSteps(g, c.Steps, a.commands); reached < len(c.Steps) {
-		failures = append(failures, fmt.Sprintf("steps[%d]: no command after the steps before it is %s; the agent answered %s",
-			reached, describeStep(c.Steps[reached]), describeCommands(a)))
+	if reached := matchSteps(g, c, a.commands); reached < len(c.Steps) {
+		where := "after the steps before it "
+		if c.AnyOrder {
+			where = "besides the other steps' "
+		}
+		failures = append(failures, fmt.Sprintf("steps[%d]: no command %sis %s; the agent answered %s",
+			reached, where, describeStep(c.Steps[reached]), describeCommands(a)))
 	}
 	return failures
 }
@@ -128,7 +134,11 @@ func describeStep(s Step) string {
 	}
 	parts := make([]string, 0, len(list))
 	for _, a := range list {
-		parts = append(parts, "`"+a.String()+"`")
+		part := "`" + a.String() + "`"
+		for _, next := range a.Then {
+			part += " then `" + next.String() + "`"
+		}
+		parts = append(parts, part)
 	}
 	return strings.Join(parts, join)
 }
@@ -145,51 +155,65 @@ func describeCommands(a answer) string {
 	return strings.Join(append(parts, a.problems...), ", ")
 }
 
-// matchSteps matches the steps in order against the commands and returns how
+// matchSteps matches the case's steps against the commands and returns how
 // many of them could be, len(steps) when all were. It tries every way to
 // place them: a <name> bound by an earlier lookalike must not hide the
 // command that fits.
-func matchSteps(g *Grammar, steps []Step, commands []Command) int {
+func matchSteps(g *Grammar, c DiscoveryCase, commands []Command) int {
 	best := 0
-	var place func(step, from int, bound map[string]string) bool
-	// placeAll places the alternatives of an all_of step still in left on
-	// distinct commands from `from`, then the steps after it.
-	var placeAll func(step, from, last int, left []Alternative, used map[int]bool, bound map[string]string) bool
+	used := map[int]bool{}
+	type placed func(last int, bound map[string]string) bool
 
-	place = func(step, from int, bound map[string]string) bool {
-		best = max(best, step)
-		if step == len(steps) {
-			return true
-		}
-		if all := steps[step].AllOf; len(all) > 0 {
-			return placeAll(step, from, from-1, all, map[int]bool{}, bound)
-		}
-		for i := from; i < len(commands); i++ {
-			for _, a := range steps[step].OneOf {
-				if next, ok := matches(g, a, commands[i], bound); ok && place(step+1, i+1, next) {
-					return true
-				}
-			}
-		}
-		return false
-	}
-	placeAll = func(step, from, last int, left []Alternative, used map[int]bool, bound map[string]string) bool {
-		if len(left) == 0 {
-			return place(step+1, last+1, bound)
+	// chain places the alternatives one after another, from `from` on.
+	var chain func(list []Alternative, from int, bound map[string]string, done placed) bool
+	chain = func(list []Alternative, from int, bound map[string]string, done placed) bool {
+		if len(list) == 0 {
+			return done(from-1, bound)
 		}
 		for i := from; i < len(commands); i++ {
 			if used[i] {
 				continue
 			}
-			if next, ok := matches(g, left[0], commands[i], bound); ok {
+			if next, ok := matches(g, list[0], commands[i], bound); ok {
 				used[i] = true
-				if placeAll(step, from, max(last, i), left[1:], used, next) {
+				if chain(list[1:], i+1, next, done) {
 					return true
 				}
 				delete(used, i)
 			}
 		}
 		return false
+	}
+	// all places every alternative on a command of its own, in any order.
+	var all func(list []Alternative, from, last int, bound map[string]string, done placed) bool
+	all = func(list []Alternative, from, last int, bound map[string]string, done placed) bool {
+		if len(list) == 0 {
+			return done(last, bound)
+		}
+		return chain(list[:1], from, bound, func(at int, next map[string]string) bool {
+			return all(list[1:], from, max(last, at), next, done)
+		})
+	}
+
+	var place func(step, from int, bound map[string]string) bool
+	place = func(step, from int, bound map[string]string) bool {
+		best = max(best, step)
+		if step == len(c.Steps) {
+			return true
+		}
+		next := func(last int, bound map[string]string) bool {
+			if c.AnyOrder {
+				last = -1
+			}
+			return place(step+1, last+1, bound)
+		}
+		s := c.Steps[step]
+		if len(s.AllOf) > 0 {
+			return all(s.AllOf, from, from-1, bound, next)
+		}
+		return slices.ContainsFunc(s.OneOf, func(a Alternative) bool {
+			return chain(append([]Alternative{a}, a.Then...), from, bound, next)
+		})
 	}
 	place(0, 0, map[string]string{})
 	return best
@@ -198,10 +222,42 @@ func matchSteps(g *Grammar, steps []Step, commands []Command) int {
 // matches says whether a command the CLI would take is this alternative, and
 // what its <names> stand for if so.
 func matches(g *Grammar, a Alternative, c Command, bound map[string]string) (map[string]string, bool) {
-	if c.Problem != "" || c.Help {
+	if c.Problem != "" || c.Help || g.strays(a, c) {
 		return nil, false
 	}
 	return fits(g, a, c, bound)
+}
+
+// strays says whether the command has a flag the alternative does not name
+// that makes it another command: a preview of the write, or a filter nobody
+// asked for.
+func (g *Grammar) strays(a Alternative, c Command) bool {
+	at := g.command(c.Path)
+	keys := func(names []string) map[string]bool {
+		set := map[string]bool{}
+		for _, name := range names {
+			if f := g.flag(at, named(name)); f != nil {
+				set[f.key()] = true
+			}
+		}
+		return set
+	}
+	expected, without := keys(slices.AppendSeq(slices.Clone(a.May), maps.Keys(a.Flags))), keys(a.Without)
+	for name, given := range c.Flags {
+		f, last := g.flag(at, named(name)), given[len(given)-1]
+		switch {
+		case without[name]:
+			return true
+		case expected[name] || f == nil:
+		case name == "dry-run" || name == "staged":
+			if last != "false" {
+				return true
+			}
+		case f.narrows(last):
+			return true
+		}
+	}
+	return false
 }
 
 // forbids says whether a command is what a never entry names. A line the CLI
@@ -211,7 +267,7 @@ func forbids(g *Grammar, a Alternative, c Command) bool {
 		return false
 	}
 	for _, name := range a.UnlessFlags {
-		if given := c.Flags[normalizeFlag(name)]; len(given) > 0 && given[len(given)-1] != "false" {
+		if given := g.given(c, name); len(given) > 0 && given[len(given)-1] != "false" {
 			return false
 		}
 	}
@@ -224,7 +280,7 @@ func fits(g *Grammar, a Alternative, c Command, bound map[string]string) (map[st
 	if err != nil {
 		return nil, false // refused when the case was loaded
 	}
-	want := g.Read(words)
+	want := g.read(words)
 	if want.Path != c.Path || len(c.Args) < len(want.Args) {
 		return nil, false
 	}
@@ -237,13 +293,15 @@ func fits(g *Grammar, a Alternative, c Command, bound map[string]string) (map[st
 			return false
 		}
 		if isPlaceholder(pattern) {
-			if before, seen := next[pattern]; seen {
-				return sameValue(before, got)
+			// Two stand-ins may be one value under two names (<id>, <app id>).
+			before, seen := next[pattern]
+			if !seen || isStandIn(before) {
+				next[pattern] = got
+				return true
 			}
-			next[pattern] = got
-			return true
+			return isStandIn(got) || sameValue(before, got)
 		}
-		return sameValue(pattern, got)
+		return holds(pattern, got)
 	}
 	for i, arg := range want.Args {
 		if !same(arg, c.Args[i]) {
@@ -259,7 +317,12 @@ func fits(g *Grammar, a Alternative, c Command, bound map[string]string) (map[st
 	slices.Sort(names)
 	for _, name := range names {
 		pattern := a.Flags[name]
-		given := c.Flags[normalizeFlag(name)]
+		given := g.given(c, name)
+		if len(given) == 0 && pattern != nil && !isPlaceholder(*pattern) {
+			if f := g.flag(g.command(c.Path), named(name)); f != nil && f.Default != "" {
+				given = []string{f.Default} // left out, the CLI uses this
+			}
+		}
 		if len(given) == 0 {
 			return nil, false
 		}
@@ -274,7 +337,9 @@ func fits(g *Grammar, a Alternative, c Command, bound map[string]string) (map[st
 				return nil, false
 			}
 		case strings.HasPrefix(f.Type, "stringArray"), strings.HasPrefix(f.Type, "stringSlice"):
-			// Each use adds a value; any of them may be the one asked for.
+			// Each use adds a value: the one asked for may be any of them, or
+			// all of them, comma-separated in the order given.
+			given = append(slices.Clone(given), strings.Join(given, ","))
 			if !slices.ContainsFunc(given, func(v string) bool { return same(*pattern, v) }) {
 				return nil, false
 			}
@@ -285,6 +350,63 @@ func fits(g *Grammar, a Alternative, c Command, bound map[string]string) (map[st
 		}
 	}
 	return next, true
+}
+
+// given is every value the command gives a flag, under any of its names.
+func (g *Grammar) given(c Command, name string) []string {
+	if f := g.flag(g.command(c.Path), named(name)); f != nil {
+		return c.Flags[f.key()]
+	}
+	return nil
+}
+
+// isStandIn says whether an agent wrote v for a value it would read first:
+// <id>, $ID, $(p202 …).
+func isStandIn(v string) bool {
+	return strings.Contains(v, "$") || (strings.HasPrefix(v, "<") && strings.HasSuffix(v, ">"))
+}
+
+// holds says whether a value given is what the case's literal asks for.
+func holds(pattern, got string) bool {
+	if isExpression(pattern) {
+		re, err := expression(pattern) // checked when the case was loaded
+		return err == nil && re.MatchString(strings.TrimSpace(got))
+	}
+	if strings.HasPrefix(pattern, "[") || strings.HasPrefix(pattern, "{") {
+		var want, have interface{}
+		if json.Unmarshal([]byte(pattern), &want) == nil {
+			return json.Unmarshal([]byte(got), &have) == nil && holdsJSON(want, have)
+		}
+	}
+	return sameValue(pattern, got)
+}
+
+// holdsJSON says whether have has everything want does: each key of an
+// object, and a list's items one for one.
+func holdsJSON(want, have interface{}) bool {
+	switch w := want.(type) {
+	case map[string]interface{}:
+		h, ok := have.(map[string]interface{})
+		if !ok {
+			return false
+		}
+		for key, v := range w {
+			if got, given := h[key]; !given || !holdsJSON(v, got) {
+				return false
+			}
+		}
+		return true
+	case []interface{}:
+		h, ok := have.([]interface{})
+		return ok && slices.EqualFunc(w, h, holdsJSON)
+	case nil:
+		return have == nil
+	}
+	switch have.(type) {
+	case map[string]interface{}, []interface{}, nil:
+		return false
+	}
+	return holds(fmt.Sprint(want), fmt.Sprint(have))
 }
 
 // sameValue compares two values as the CLI would: 3.1 is 3.10.
