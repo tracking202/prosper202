@@ -251,8 +251,8 @@ final class FallbackRedirectScriptsTest extends TestCase
         return self::runScript('dl.php', [
             'get' => ['t202id' => self::T202ID],
             'cookie' => [],
-            // dl.php's next step escapes user_id; the harness ends the run there.
-            'row' => ['user_id' => 'p202-harness-stop', 'aff_campaign_id' => '3', 'aff_campaign_url' => $url],
+            // dl.php's next step asks for the publisher; the harness ends the run there.
+            'row' => ['user_id' => '1', 'aff_campaign_id' => '3', 'aff_campaign_url' => $url],
             'cache' => $cached === null ? [] : [self::dlKey() => $cached],
         ]);
     }

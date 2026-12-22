@@ -69,8 +69,8 @@ $rotator_sql = "SELECT
 				LEFT JOIN 202_landing_pages AS lp ON lp.landing_page_id = rt.default_lp
                     AND lp.user_id = rt.user_id
 				LEFT JOIN 202_users_pref AS up ON up.user_id = rt.user_id
-				WHERE   rt.public_id=" . $offrtrRotatorId;
-$rotator_row = memcache_mysql_fetch_assoc($db, $rotator_sql);
+				WHERE   rt.public_id = ?";
+$rotator_row = p202PreparedRow($db, $rotator_sql, [$offrtrRotatorId]);
 if (!$rotator_row) die();
 
 // recordExit() below refuses a click that is not the rotator's account's;
@@ -89,7 +89,7 @@ if (!$offrtrIsAccountsClick) {
 }
 
 
-$mysql['rotator_id'] = $db->real_escape_string((string)$rotator_row['id']);
+$mysql['rotator_id'] = (string)$rotator_row['id'];
 // The active rules, in the order they are tried (RuleOrder).
 $rule_row = \Prosper202\Rotator\RuleOrder::activeRules($db, (int) $rotator_row['id']);
 
@@ -168,11 +168,11 @@ $offrtrVisitor = $offrtrLink === null
 	: $offrtrVisitor->withLink($offrtrLink['query'], $offrtrLink['keyword'], $offrtrLink['referer']);
 
 foreach ($rule_row as $rule) {
-	$mysql['rule_id'] = $db->real_escape_string((string)$rule['rule_id']);
+	$mysql['rule_id'] = (string)$rule['rule_id'];
 	$criteria_sql = "SELECT type, statement, value
 				 FROM 202_rotator_rules_criteria
-				 WHERE rule_id='".$mysql['rule_id']."'"; 
-	$criteria_row = foreach_memcache_mysql_fetch_assoc($db, $criteria_sql);
+				 WHERE rule_id = ?";
+	$criteria_row = p202PreparedRows($db, $criteria_sql, [(int) $rule['rule_id']]);
 
 	if (\Prosper202\Rotator\CriterionMatcher::rule($criteria_row, $offrtrVisitor)) {
 		$rule_redirects_sql = "SELECT
@@ -200,20 +200,25 @@ foreach ($rule_row as $rule) {
 					   ca.aff_campaign_payout,
 					   ca.aff_campaign_cloaking,
 					   lp.landing_page_url, lp.landing_page_id
-				FROM " . \Prosper202\Click\LatestVisit::of($mysql['click_id']) . " AS 2c
+				FROM " . \Prosper202\Click\LatestVisit::of('?') . " AS 2c
 				LEFT JOIN 202_clicks_record AS 2cr ON 2cr.click_id = 2c.click_id
 				LEFT JOIN 202_clicks_site AS 2cs ON 2cs.click_id = 2c.click_id	   
-				LEFT JOIN 202_rotator_rules_redirects AS rur ON rur.rule_id = '".$mysql['rule_id']."'
+				LEFT JOIN 202_rotator_rules_redirects AS rur ON rur.rule_id = ?
 				LEFT JOIN 202_aff_campaigns AS ca ON ca.aff_campaign_id = rur.redirect_campaign
                     AND ca.user_id = 2c.user_id
 				LEFT JOIN 202_landing_pages AS lp ON lp.landing_page_id = rur.redirect_lp
                     AND lp.user_id = 2c.user_id
-				WHERE 2c.click_id='".$mysql['click_id']."'
+				WHERE 2c.click_id = ?
 				ORDER BY rur.id";
         // A rule left with no usable redirect passes the click on, as
         // rtr.php does: to a later rule, or to the default.
         // Not cached: read with one click's row.
-        $redirectRows = foreach_memcache_mysql_fetch_assoc($db, $rule_redirects_sql, 0);
+        $redirectRows = p202PreparedRows(
+            $db,
+            $rule_redirects_sql,
+            [$offrtrClickId, (int) $rule['rule_id'], $offrtrClickId],
+            0
+        );
         $rule_redirect_rows = [];
         foreach ($redirectRows as $redirectRow) {
             if (p202RuleRedirectIsUsable($redirectRow)) {
@@ -403,11 +408,11 @@ if ($default == false) {
 					   2cr.click_cloaking,
 					   2cs.click_cloaking_site_url_id,
 					   2cs.click_redirect_site_url_id
-				FROM " . \Prosper202\Click\LatestVisit::of($mysql['click_id']) . " AS 2c
+				FROM " . \Prosper202\Click\LatestVisit::of('?') . " AS 2c
 				LEFT JOIN 202_clicks_record AS 2cr ON 2cr.click_id = 2c.click_id
 				LEFT JOIN 202_clicks_site AS 2cs ON 2cs.click_id = 2c.click_id
-				WHERE 2c.click_id='".$mysql['click_id']."'"; 
-			$click_row = memcache_mysql_fetch_assoc($db, $click_sql, 0); // uncached: one click's row
+				WHERE 2c.click_id = ?";
+			$click_row = p202PreparedRow($db, $click_sql, [$offrtrClickId, $offrtrClickId], 0); // uncached: one click's row
 
 				// The setting the click keeps, or the default campaign's when it
 				// leaves the decision to the campaign (ClickCloaking).

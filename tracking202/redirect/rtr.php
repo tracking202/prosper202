@@ -60,12 +60,12 @@ if ((int) ($rotator_row['rotator_id'] ?? 0) <= 0) {
     die();
 }
 
-$user_id = $db->real_escape_string((string)$rotator_row['user_id']);
+$user_id = (string)$rotator_row['user_id'];
 // The privacy setting in force for this visitor: the stricter of the
 // install's and this tracker's account's (p202ApplyOwnerPrivacy()), before
 // the address is stored or a cookie set.
 p202ApplyOwnerPrivacy($rotator_row['user_id'] ?? null);
-$user_keyword_searched_or_bidded = $db->real_escape_string($rotator_row['user_keyword_searched_or_bidded']);
+$user_keyword_searched_or_bidded = $rotator_row['user_keyword_searched_or_bidded'];
 
 // The active rules, in the order they are tried (RuleOrder).
 $rule_row = \Prosper202\Rotator\RuleOrder::activeRules($db, (int) $rotator_row['rotator_id']);
@@ -141,11 +141,11 @@ $rtrVisitor = p202RotatorVisitor(
 );
 
 foreach ($rule_row as $rule) {
-	$mysql['rule_id'] = $db->real_escape_string((string)$rule['rule_id']);
+	$mysql['rule_id'] = (string)$rule['rule_id'];
 	$criteria_sql = "SELECT type, statement, value
 				 FROM 202_rotator_rules_criteria
-				 WHERE rule_id='".$mysql['rule_id']."'"; 
-	$criteria_row = foreach_memcache_mysql_fetch_assoc($db, $criteria_sql);
+				 WHERE rule_id = ?";
+	$criteria_row = p202PreparedRows($db, $criteria_sql, [(int) $rule['rule_id']]);
 
 	if (\Prosper202\Rotator\CriterionMatcher::rule($criteria_row, $rtrVisitor)) {
 		$rule_redirects_sql = "SELECT rur.id,
@@ -167,11 +167,11 @@ foreach ($rule_row as $rule) {
 		               lp.landing_page_id
 				FROM 202_rotator_rules_redirects AS rur
 				LEFT JOIN 202_aff_campaigns AS ca ON ca.aff_campaign_id = rur.redirect_campaign
-                    AND ca.user_id = '" . $user_id . "'
+                    AND ca.user_id = ?
 				LEFT JOIN 202_landing_pages AS lp ON lp.landing_page_id = rur.redirect_lp
-                    AND lp.user_id = '" . $user_id . "'
-				WHERE rule_id='".$mysql['rule_id']."'"; 
-		$rule_redirects_row = foreach_memcache_mysql_fetch_assoc($db, $rule_redirects_sql);
+                    AND lp.user_id = ?
+				WHERE rule_id = ?";
+		$rule_redirects_row = p202PreparedRows($db, $rule_redirects_sql, [(int) $user_id, (int) $user_id, (int) $rule['rule_id']]);
 		$redirects = [];
 		$redirect_values = [];
 
@@ -318,19 +318,19 @@ $ruleDefaults = [
 
 $rule = array_merge($ruleDefaults, is_array($rule) ? $rule : []);
 
-$escape = static fn($value) => $db->real_escape_string((string)($value ?? ''));
+$text = static fn($value): string => (string)($value ?? '');
 
 $device_id = $clickClass['device_id'];
 $mysql = $clickClass['mysql'];
 
 $mysql['click_time'] = time();
-$mysql['aff_campaign_id'] = $escape($rule['aff_campaign_id']);
-$mysql['click_cpc'] = $escape($cpc);
-$mysql['click_payout'] = $escape($rule['aff_campaign_payout']);
-$mysql['rule_id'] = $escape($rule['rule_id']);
-$mysql['rule_redirect_id'] = $escape($rule['redirect_id']);
-$mysql['ppc_account_id'] = $escape($ppc_account);
-$mysql['landing_page_id'] = $escape($rule['landing_page_id']);
+$mysql['aff_campaign_id'] = $text($rule['aff_campaign_id']);
+$mysql['click_cpc'] = $text($cpc);
+$mysql['click_payout'] = $text($rule['aff_campaign_payout']);
+$mysql['rule_id'] = $text($rule['rule_id']);
+$mysql['rule_redirect_id'] = $text($rule['redirect_id']);
+$mysql['ppc_account_id'] = $text($ppc_account);
+$mysql['landing_page_id'] = $text($rule['landing_page_id']);
 
 // The referring page's query: its q is a searched keyword (ClickRequest::keyword()), its url the referer.
 $referer_url_parsed = @parse_url((string)($_SERVER['HTTP_REFERER'] ?? ''));
@@ -370,11 +370,11 @@ $c4 = str_replace('%20',' ',$c4);
 $c4_id = $trackingRepo->findOrCreateC4($c4);
 $mysql['c4_id'] = (string) $c4_id;
 
-$mysql['platform_id'] = $db->real_escape_string((string)($device_id['platform'] ?? ''));
-$mysql['browser_id'] = $db->real_escape_string((string)($device_id['browser'] ?? ''));
-$mysql['device_id'] = $db->real_escape_string((string)($device_id['device'] ?? ''));
-$mysql['text_ad_id'] = $db->real_escape_string((string)($rule['text_ad_id'] ?? 0));
-$mysql['isp_id'] = $db->real_escape_string('0');
+$mysql['platform_id'] = (string)($device_id['platform'] ?? '');
+$mysql['browser_id'] = (string)($device_id['browser'] ?? '');
+$mysql['device_id'] = (string)($device_id['device'] ?? '');
+$mysql['text_ad_id'] = (string)($rule['text_ad_id'] ?? 0);
+$mysql['isp_id'] = '0';
 
 $mysql['click_in'] = 1;
 $mysql['click_out'] = 1; 
@@ -457,7 +457,7 @@ if ($rtrCampaignRows) {
 	// The variables the click's traffic source defines (Setup › Traffic
 	// Sources), read as ClickPathReads reads a tracker's: the account's own
 	// traffic source account, its network's live variables.
-	$rtrVariables = memcache_mysql_fetch_assoc(
+	$rtrVariables = p202PreparedRow(
 		$db,
 		"SELECT (SELECT GROUP_CONCAT(v.ppc_variable_id ORDER BY v.ppc_variable_id)
 		           FROM 202_ppc_network_variables AS v
@@ -468,8 +468,9 @@ if ($rtrCampaignRows) {
 		        IFNULL(pn.ppc_network_id, 0) AS own_ppc_network_id
 		   FROM 202_ppc_accounts AS ppc
 		   LEFT JOIN 202_ppc_networks AS pn ON pn.ppc_network_id = ppc.ppc_network_id AND pn.user_id = ppc.user_id
-		  WHERE ppc.ppc_account_id = '" . $mysql['ppc_account_id'] . "'
-		    AND ppc.user_id = '" . $db->real_escape_string((string) $user_id) . "'"
+		  WHERE ppc.ppc_account_id = ?
+		    AND ppc.user_id = ?",
+		[(int) $mysql['ppc_account_id'], (int) $user_id]
 	);
 	$rtrVariableIds = [];
             $rtrVariablePairs = \Prosper202\Click\TrackerVariables::pairs(
@@ -495,8 +496,8 @@ if ($rtrCampaignRows) {
 		: $trackingRepo->findOrCreateVariableSet(implode(',', $rtrVariableIds)));
 }
 
-$mysql['rotator_id'] = $db->real_escape_string((string)$rotator_id); 
-$mysql['user_id'] = $db->real_escape_string((string)$user_id);
+$mysql['rotator_id'] = (string)$rotator_id; 
+$mysql['user_id'] = (string)$user_id;
 // A publisher link credits a publisher the account granted; any other id is
 // ignored. A re-click keeps its first visit's credit.
 $rtrPublisher = $reClick === null ? p202ClickPublisher($db, (int) $user_id, $_GET) : null;
@@ -584,10 +585,10 @@ if ($rule['aff_campaign_id'] != null) {
 // this account only, and a row this read cannot find captures nothing.
 $rtrCampaignAllows = true;
 if ((int) $rule['aff_campaign_id'] > 0) {
-	$rtrCampaignRow = memcache_mysql_fetch_assoc(
+	$rtrCampaignRow = p202PreparedRow(
 		$db,
-		"SELECT identity_signals FROM 202_aff_campaigns WHERE aff_campaign_id='" . $mysql['aff_campaign_id']
-			. "' AND user_id='" . $db->real_escape_string((string) $user_id) . "'"
+		'SELECT identity_signals FROM 202_aff_campaigns WHERE aff_campaign_id = ? AND user_id = ?',
+		[(int) $mysql['aff_campaign_id'], (int) $user_id]
 	);
 	$rtrCampaignAllows = is_array($rtrCampaignRow)
 		&& \Prosper202\Identity\RequestSignals::campaignAllows($rtrCampaignRow['identity_signals'] ?? '0');

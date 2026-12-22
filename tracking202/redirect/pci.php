@@ -32,13 +32,13 @@ $click_sql = "
 		LEFT JOIN 202_clicks_site   USING (click_id)
 		LEFT JOIN 202_clicks_rotator AS cro ON cro.click_id = pc.click_id
 	WHERE
-		click_id_public=" . $pciPublicId . "
+		click_id_public = ?
 	" . \Prosper202\Click\LatestVisit::orderBy('pc', 'cro') . "
 	LIMIT 1
 ";
 // Not cached: a rotator re-click rewrites the click's destination and keeps
 // its public id, and a cached row sent the visitor to the one before.
-$click_row = memcache_mysql_fetch_assoc($db, $click_sql, 0);
+$click_row = p202PreparedRow($db, $click_sql, [$pciPublicId], 0);
 
 // Guard BEFORE dereferencing: an unknown/expired public click id must not crash
 // the cloaked confirmation redirect.
@@ -52,8 +52,8 @@ $click_id = $click_row['click_id'];
 // the address is stored or a cookie set.
 p202ApplyOwnerPrivacy($click_row['user_id'] ?? null);
 $aff_campaign_id = $click_row['aff_campaign_id'];
-$mysql['click_id'] = $db->real_escape_string((string) $click_id);
-$mysql['aff_campaign_id'] = $db->real_escape_string((string) $aff_campaign_id);
+$mysql['click_id'] = (string) $click_id;
+$mysql['aff_campaign_id'] = (string) $aff_campaign_id;
 
 // The click's own account: its public id names the click and nothing else.
 $pciRecorded = false;
@@ -76,18 +76,15 @@ if (!$pciRecorded) {
 }
 
 
+$site_url_sql = 'SELECT site_url_address FROM 202_site_urls WHERE site_url_id = ? LIMIT 1';
 //see if cloaking was turned on
 if ($click_row['click_cloaking'] == 1) { 
 	$cloaking_on = true;
-	$mysql['site_url_id'] = $db->real_escape_string((string) $click_row['click_cloaking_site_url_id']);
-	$site_url_sql = "SELECT site_url_address FROM 202_site_urls WHERE site_url_id='".$mysql['site_url_id']."' limit 1";
-	$site_url_row = memcache_mysql_fetch_assoc($db, $site_url_sql);
+	$site_url_row = p202PreparedRow($db, $site_url_sql, [(int) $click_row['click_cloaking_site_url_id']]);
 	$cloaking_site_url = $site_url_row['site_url_address'] ?? '';
 } else {
 	$cloaking_on = false;
-	$mysql['site_url_id'] = $db->real_escape_string((string) $click_row['click_redirect_site_url_id']);
-	$site_url_sql = "SELECT site_url_address FROM 202_site_urls WHERE site_url_id='".$mysql['site_url_id']."' limit 1";
-	$site_url_row = memcache_mysql_fetch_assoc($db, $site_url_sql);
+	$site_url_row = p202PreparedRow($db, $site_url_sql, [(int) $click_row['click_redirect_site_url_id']]);
 	$redirect_site_url = $site_url_row['site_url_address'] ?? '';
 }
 
