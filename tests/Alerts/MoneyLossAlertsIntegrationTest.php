@@ -816,7 +816,8 @@ final class MoneyLossAlertsIntegrationTest extends TestCase
         $hour = self::$now - self::$now % 3600 - 2 * 3600;
         try {
             self::spendFixture();
-            self::clicks(self::OWNER, self::BILLED, range($hour, $hour + 1999), 0.0, 0, self::BILLED);
+            // Enough clicks that no machine reads them within the millisecond below.
+            self::clicks(self::OWNER, self::BILLED, array_merge(...array_fill(0, 15, range($hour, $hour + 1999))), 0.0, 0, self::BILLED);
             self::ledger(self::OWNER, 'ad_billed', $hour, '500.00');
             self::q('SET SESSION max_execution_time = 77000');
 
