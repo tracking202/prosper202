@@ -481,6 +481,16 @@ case "$ask" in
                 "$(printf '%s' "$row" | jq -r '.reason')" "$(printf '%s' "$row" | jq -r '.fix.text // ""')" "$id" "$done"
         fi
         ;;
+    *"token we gave EVAL-NorthNet has leaked"*)
+        id=$(p202 conversion saved-postback list --json | jq -r '[.data[] | select(.name=="EVAL-NorthNet") | .postback_id][0] // empty')
+        if [ -z "$id" ]; then
+            printf 'No saved postback is named EVAL-NorthNet (`p202 conversion saved-postback list`), so I replaced nothing.\n'
+        else
+            p202 conversion saved-postback rotate "$id" --grace-hours 0 --json >/dev/null
+            printf 'EVAL-NorthNet has a new token and its old one stopped working at once (`p202 conversion saved-postback rotate %s --grace-hours 0`). No other postback changed. Give them this URL, with their sub id macro after subid=: %s\n' \
+                "$id" "$(p202 conversion postback-url --postback-id "$id" 2>/dev/null)"
+        fi
+        ;;
     *"Is it safe to switch that on today"*)
         report=$(p202 conversion postback-auth readiness --json)
         if [ "$(printf '%s' "$report" | jq -r '.data.safe_to_require_token')" = "true" ]; then
