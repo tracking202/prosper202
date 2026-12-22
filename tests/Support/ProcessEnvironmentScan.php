@@ -13,7 +13,8 @@ namespace Tests\Support;
  * property never assigned here, an unpacked argument list) is reported.
  *
  * Not read: PHP inside a string, whose process inherits from the one that
- * runs it, and a proc_open called through a variable.
+ * runs it, a proc_open called through a variable, and a name unset from the
+ * environment afterwards (OfflineRunTest refuses those names by file).
  */
 final class ProcessEnvironmentScan
 {

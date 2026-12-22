@@ -10,7 +10,7 @@ if (PHP_SAPI !== 'cli') {
 
 require __DIR__ . '/../vendor/autoload.php';
 
-// Before the first name is looked up: the C library reads its options once.
+// First: it starts PHPUnit again, under the environment the run needs.
 require_once __DIR__ . '/Support/OfflineRun.php';
 Tests\Support\OfflineRun::begin();
 

@@ -9,6 +9,7 @@ if [ "${P202_TESTS_ONLINE:-}" = "yes-i-mean-it" ]; then
     echo "P202_TESTS_ONLINE is set: this run can reach live services" >&2
 else
     export RES_OPTIONS="${RES_OPTIONS:+$RES_OPTIONS }attempts:0"
+    export SYSTEMD_NSS_RESOLVE_NETWORK=0 SYSTEMD_NSS_RESOLVE_CACHE=0
     [ "${PHP_INI_SCAN_DIR-unset}" = "" ] || PHP_INI_SCAN_DIR="${PHP_INI_SCAN_DIR:-}:"
     PHP_INI_SCAN_DIR="$PHP_INI_SCAN_DIR$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/offline"
     export PHP_INI_SCAN_DIR

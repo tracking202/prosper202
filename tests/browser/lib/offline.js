@@ -11,6 +11,7 @@ const PROXIES = ['http_proxy', 'https_proxy', 'all_proxy', 'no_proxy'];
 /** Call before anything is started: children inherit it. */
 function goOffline(env = process.env) {
   env.RES_OPTIONS = ((env.RES_OPTIONS || '') + ' attempts:0').trim();
+  env.SYSTEMD_NSS_RESOLVE_NETWORK = env.SYSTEMD_NSS_RESOLVE_CACHE = '0';
   for (const name of PROXIES) {
     delete env[name];
     delete env[name.toUpperCase()];

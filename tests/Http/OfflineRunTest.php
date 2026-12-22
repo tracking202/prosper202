@@ -41,7 +41,69 @@ final class OfflineRunTest extends TestCase
         foreach (OfflineRun::PROXIES as $name) {
             self::assertFalse(getenv($name), "$name is set: $why");
         }
-        self::assertContains(gethostbynamel(self::LIVE_HOST), [false, ['127.0.0.1']], 'only /etc/hosts may name it');
+        self::assertContains(gethostbynamel(self::LIVE_HOST), [false, ['127.0.0.1']], 'only /etc/hosts may name it. Found by'
+            . ' this process and not by those it starts, the C library read its options before OfflineRun set them, and PHP'
+            . ' has no pcntl or no /proc to start again with');
+    }
+
+    /** @return array<string, array{list<string>}> */
+    public function entries(): array
+    {
+        $root = dirname(__DIR__, 2);
+
+        return [
+            'the bootstrap' => [['--no-configuration', '--bootstrap', $root . '/tests/bootstrap.php']],
+            'the extension' => [['--configuration', $root . '/phpunit.ci.xml', '--no-logging', '--no-coverage',
+                '--bootstrap', $root . '/vendor/autoload.php']],
+        ];
+    }
+
+    /**
+     * The C library reads RES_OPTIONS at a process's first lookup and keeps
+     * it, and PHP's imap extension looks this machine up as it is loaded: on
+     * the CI runner PHPUnit's own process still found every host. Here a
+     * prepended file makes that lookup, in a process begun without the
+     * environment, and only a process begun with it may run the tests.
+     *
+     * @dataProvider entries
+     * @param list<string> $options
+     */
+    public function testAProcessThatLookedANameUpFirstStillFindsNoHost(array $options): void
+    {
+        $dir = sys_get_temp_dir() . '/p202-offline-' . bin2hex(random_bytes(6));
+        self::assertTrue(mkdir($dir, 0700));
+        file_put_contents($dir . '/first.php', '<?php gethostbynamel("localhost");'
+            . ' file_put_contents(__DIR__ . "/starts", getmypid() . " " . getenv("RES_OPTIONS") . "\n", FILE_APPEND);');
+        file_put_contents($dir . '/EarlyTest.php', '<?php final class EarlyTest extends PHPUnit\Framework\TestCase { public function testIt(): void {'
+            . ' self::assertSame("a b", ini_get("user_agent")); self::assertFalse(gethostbynamel("' . self::PUBLIC_NAME . '"));'
+            . ' self::assertSame("http://192.0.2.1:3128", Tests\Support\OfflineRun::environmentBefore()["https_proxy"]);'
+            . ' self::assertArrayNotHasKey("RES_OPTIONS", Tests\Support\OfflineRun::environmentBefore()); } }');
+        // The environment of a shell that knows nothing of the run.
+        $open = ['https_proxy' => 'http://192.0.2.1:3128'] + getenv();
+        foreach (['RES_OPTIONS', 'SYSTEMD_NSS_RESOLVE_NETWORK', 'SYSTEMD_NSS_RESOLVE_CACHE', 'PHP_INI_SCAN_DIR', 'P202_OFFLINE_BEFORE'] as $name) {
+            unset($open[$name]);
+        }
+        try {
+            $process = proc_open(
+                [PHP_BINARY, '-d', 'auto_prepend_file=' . $dir . '/first.php', '-d', 'user_agent=a b', (string) realpath($_SERVER['argv'][0]),
+                    ...$options, '--cache-result-file=' . $dir . '/result', $dir . '/EarlyTest.php'],
+                [0 => ['file', '/dev/null', 'r'], 1 => ['pipe', 'w'], 2 => ['redirect', 1]],
+                $pipes,
+                dirname(__DIR__, 2),
+                $open
+            );
+            self::assertIsResource($process);
+            $said = (string) stream_get_contents($pipes[1]);
+            fclose($pipes[1]);
+            proc_close($process);
+            self::assertStringContainsString('OK (1 test, 4 assertions)', $said);
+            $starts = file($dir . '/starts', FILE_IGNORE_NEW_LINES);
+        } finally {
+            ScratchDir::remove($dir);
+        }
+        self::assertIsArray($starts);
+        self::assertCount(2, $starts, 'started once more, and only once');
+        self::assertSame([(int) $starts[0] . ' ', (int) $starts[0] . ' attempts:0'], $starts, 'the same process, begun again with the environment');
     }
 
     /**
@@ -161,7 +223,7 @@ PHP);
      */
     public function testTheShellPassesGoOfflineTheSameWay(array $env): void
     {
-        $script = '. "$1/tests/Support/offline.sh"; for n in RES_OPTIONS PHP_INI_SCAN_DIR "${@:2}"; do printf "%s=%s\n" "$n" "${!n-(unset)}"; done';
+        $script = '. "$1/tests/Support/offline.sh"; for n in RES_OPTIONS SYSTEMD_NSS_RESOLVE_NETWORK SYSTEMD_NSS_RESOLVE_CACHE PHP_INI_SCAN_DIR "${@:2}"; do printf "%s=%s\n" "$n" "${!n-(unset)}"; done';
         $command = 'env -i PATH=' . escapeshellarg((string) getenv('PATH'));
         foreach ($env as $name => $value) {
             $command .= ' ' . escapeshellarg("$name=$value");
@@ -198,7 +260,7 @@ PHP);
     {
         $naming = [];
         foreach (self::testFiles('php', 'sh', 'js', 'py', 'md') as $path => $source) {
-            if (preg_match('/RES_OPTIONS|PHP_INI_SCAN_DIR|P202_TESTS_ONLINE|environmentBefore|\benv\s+(?:-i|--ignore-environment|-u)\b/', $source) === 1) {
+            if (preg_match('/RES_OPTIONS|SYSTEMD_NSS_|PHP_INI_SCAN_DIR|P202_OFFLINE_BEFORE|P202_TESTS_ONLINE|environmentBefore|\benv\s+(?:-i|--ignore-environment|-u)\b/', $source) === 1) {
                 $naming[] = $path;
             }
         }
