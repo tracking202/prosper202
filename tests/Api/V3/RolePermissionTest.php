@@ -232,6 +232,7 @@ final class RolePermissionTest extends TestCase
         foreach ($ltv as $route) {
             $key = $route['method'] . ' ' . $route['path'];
             if (in_array($key, ['GET /ltv/offer-pools', 'POST /ltv/offer-pools/preview',
+                'POST /ltv/offer-pools/compare',
                 'GET /ltv/offer-tests', 'GET /ltv/offer-tests/report', 'POST /ltv/offer-tests/preview'], true)) {
                 $kind = 'offer_pools_read';
             } elseif (in_array($key, ['PUT /ltv/offer-pools', 'POST /ltv/offer-tests/publish',

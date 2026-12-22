@@ -178,6 +178,10 @@ final class AccountScopedJoinTest extends TestCase
      * @var array<string, array<string, string>>
      */
     private const HARMLESS = [
+        '202-config/Notifications/NotificationSchema.php' => [
+            'no user_id tie | 202_notification_pending | acknowledgement_sequence IS NOT NULL' =>
+                'NotificationSchema::repair() groups the outbox by user_id and upserts each maximum into that account’s own counter, keyed by user_id',
+        ],
         'api/v3/Controllers/PriceTestsController.php' => [
             'condition built at runtime | 202_conversion_logs | l.click_id = de.click_id AND l.user_id = de.user_id AND {$counted}' =>
                 'the conversion is tied to the rollup click and its owner; the interpolated predicate only narrows its ledger rows',

@@ -111,8 +111,9 @@ final class SingleClickReadsNameTheirVisitTest extends TestCase
         '202-cronjobs/index.php::ClearOldClicks' => [1, 'The day the Slack message names for a finished deletion'
             . ' scheduled by click id, from the marker\'s own click, which that deletion keeps.'],
         // Every visit's row.
-        '202-config/Click/ClickRetention.php::preserveLegacyPurchaseStanding' => [1, 'Locks every visit before'
-            . ' deletion. A pre-ledger purchase stays eligible if any visit of its account was a lead.'],
+        '202-config/Conversion/Ledger/MysqlConversionLedger.php::lockVisits' => [1, 'Locks every visit. Before a'
+            . ' deletion, a pre-ledger purchase stays eligible if any visit of its account was a lead'
+            . ' (ClickRetention); an edge\'s click is finished when each visit is its account\'s (lockClicks()).'],
         '202-config/Click/MysqlClickRepository.php::accountsClickTimes' => [1, 'Reads every visit\'s row'
             . ' (fetchAll): each must be the account\'s; the earliest time is the click\'s first, and'
             . ' filterAsFraud() updates the span of them all.'],
@@ -132,6 +133,7 @@ final class SingleClickReadsNameTheirVisitTest extends TestCase
             . ' or without an event: whether any visit of the click, of its account, was on the campaign the'
             . ' postback names, where the sale was made before a re-click moved the visitor on. The conversion and'
             . ' the goals credit the latest visit, read through LatestVisit::of().'],
+        'api/v3/Controllers/ClicksController.php::matchesDeletionFilter' => [1, 'An existence check: deletion\'s filter matches the click when any visit matches. The read locks the current rows under the click lock.'],
         '202-config/Conversion/RevenueUploadImporter.php::preview' => [1, 'Which ids are the account\'s clicks:'
             . ' click_id under user_id, both of which agree across visits, from an id list read at runtime.'],
         '202-config/Ltv/MysqlRecommendationRepository.php::engagedCampaignInterest' => [1, 'The LIMIT 1 takes the'
@@ -143,7 +145,7 @@ final class SingleClickReadsNameTheirVisitTest extends TestCase
     ];
 
     /** How many reads ANY_VISIT holds. Lower it when one goes. */
-    private const CEILING = 16;
+    private const CEILING = 17;
 
     /**
      * A table reference: after FROM, a JOIN or a comma; its name, and its
