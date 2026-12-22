@@ -592,7 +592,7 @@ module.exports = {
         const asked = await ui.page.evaluate(() => document.body.innerText.replace(/\s+/g, ' '));
         expect.ok(asked.includes('The link asks for Read and change, which is not selected for you'), 'the page says who asked');
         expect.ok(asked.includes('Read and change (what the link asks for)'), 'and marks it');
-        expect.equal(await ui.page.locator('input[name="access"]:checked').count(), 0, 'nothing is selected for the person');
+        expect.eq(await ui.page.locator('input[name="access"]:checked').count(), 0, 'nothing is selected for the person');
         expect.notOk(await ui.page.evaluate(() => document.querySelector('form').checkValidity()), 'so Allow alone sends nothing');
         expect.ok(await ui.page.isVisible('#customer-records'), 'the customer records are shown');
         expect.notOk(await ui.page.isChecked('#customer-records'), 'and left for the person to tick');
