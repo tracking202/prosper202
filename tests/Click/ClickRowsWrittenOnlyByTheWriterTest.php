@@ -313,6 +313,7 @@ final class ClickRowsWrittenOnlyByTheWriterTest extends TestCase
         $tables = array_unique(array_column(LookupTablesWrittenOnlyByRepositoriesTest::inserts($source), 1));
         sort($tables);
         $expected = array_values(array_diff(self::CLICK_TABLES, ['202_bing', '202_facebook']));
+        $expected[] = '202_cpa_trackers'; // A direct-link CPA marker is written under the same click lock.
         sort($expected);
 
         self::assertSame($expected, $tables);

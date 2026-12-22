@@ -103,6 +103,7 @@ final class ZaxaaZpnIntegrationTest extends TestCase
         self::q('DELETE FROM 202_attribution_pending WHERE conv_id IN (SELECT conv_id FROM 202_conversion_logs'
             . ' WHERE click_id BETWEEN ' . self::CLICK . ' AND ' . (self::CLICK + 99) . ')');
         self::q('DELETE FROM 202_conversion_logs WHERE click_id BETWEEN ' . self::CLICK . ' AND ' . (self::CLICK + 99));
+        self::clearReceiptFixtures();
         self::key(self::ACCOUNT, self::KEY);
         self::key(self::OTHER, self::OTHER_KEY);
         self::key(self::SHARING, null);
@@ -146,10 +147,18 @@ final class ZaxaaZpnIntegrationTest extends TestCase
         foreach ([...self::CLICK_TABLES, '202_conversion_logs'] as $table) {
             self::q("DELETE FROM $table WHERE click_id $range");
         }
+        self::clearReceiptFixtures();
         $users = self::ACCOUNT . ', ' . self::OTHER . ', ' . self::SHARING . ', ' . self::DELETED;
         self::q("DELETE FROM 202_aff_campaigns WHERE user_id IN ($users)");
         self::q("DELETE FROM 202_users_pref WHERE user_id IN ($users)");
         self::q("DELETE FROM 202_users WHERE user_id IN ($users)");
+    }
+
+    private static function clearReceiptFixtures(): void
+    {
+        $users = self::ACCOUNT . ', ' . self::OTHER . ', ' . self::SHARING . ', ' . self::DELETED;
+        self::q("DELETE FROM 202_provider_payment_aliases WHERE user_id IN ($users)");
+        self::q("DELETE FROM 202_provider_receipt_claims WHERE user_id IN ($users)");
     }
 
     private static function key(int $user, ?string $key): void
@@ -362,6 +371,54 @@ final class ZaxaaZpnIntegrationTest extends TestCase
         } finally {
             self::q("UPDATE 202_users_pref SET user_account_currency = 'USD' WHERE user_id = " . self::ACCOUNT);
             self::q('DELETE FROM ' . $heldRows);
+        }
+    }
+
+    /** @return iterable<string, array{bool, bool}> */
+    public static function heldVerificationEvidence(): iterable
+    {
+        yield 'uniquely verified when held' => [true, false];
+        yield 'multiple verifying accounts when held' => [false, false];
+        yield 'a legacy row without verification evidence' => [true, true];
+    }
+
+    /** @dataProvider heldVerificationEvidence */
+    public function testHeldReplayKeepsTheOriginalVerificationEvidence(bool $unique, bool $legacy): void
+    {
+        $db = self::requireScratch();
+        $user = self::ACCOUNT;
+        $heldRows = "202_held_payment_notifications WHERE user_id = $user";
+        self::q("DELETE FROM $heldRows");
+        self::q("INSERT INTO 202_ltv_webhooks SET user_id=$user, webhook_secret='fake',
+            webhook_url='https://maxx.example.test/hooks', created_at=1, updated_at=1");
+        $webhook = $db->insert_id;
+        try {
+            self::key(self::SHARING, $unique ? null : self::KEY);
+            self::assertOutcome(OutcomeKind::CURRENCY_MISMATCH, 422,
+                $this->post(self::fields(['trans_currency' => 'EUR']), self::KEY));
+            if ($legacy) {
+                self::q("UPDATE 202_held_payment_notifications SET uniquely_verified=DEFAULT WHERE user_id=$user");
+            } else {
+                self::assertSame((int) $unique, (int) $db->query("SELECT uniquely_verified FROM $heldRows")->fetch_row()[0]);
+            }
+
+            // Replaying a held row now targets just its owner. Changes in
+            // which accounts use the key do not change the arrival evidence.
+            self::key(self::SHARING, $unique ? self::KEY : null);
+            self::q("UPDATE 202_users_pref SET user_account_currency='EUR' WHERE user_id=$user");
+            $done = (new HeldReplay($db))->replay($user, 'zaxaa');
+            self::assertSame(1, $done['recorded'], $done['first_refusal']);
+            self::assertSame('47.00000', self::conversions()[0]['click_payout']);
+            $events = $db->query("SELECT event_name, payload FROM 202_ltv_webhook_deliveries WHERE webhook_id=$webhook")->fetch_all(MYSQLI_ASSOC);
+            self::assertSame(['conversion.recorded'], array_column($events, 'event_name'));
+            $sale = json_decode($events[0]['payload'], true, 512, JSON_THROW_ON_ERROR)['data']['payload'];
+            self::assertSame($unique && !$legacy, $sale['paid_order']);
+        } finally {
+            self::key(self::SHARING, null);
+            self::q("UPDATE 202_users_pref SET user_account_currency='USD' WHERE user_id=$user");
+            self::q("DELETE FROM $heldRows");
+            self::q("DELETE FROM 202_ltv_webhook_deliveries WHERE webhook_id=$webhook");
+            self::q("DELETE FROM 202_ltv_webhooks WHERE webhook_id=$webhook");
         }
     }
 

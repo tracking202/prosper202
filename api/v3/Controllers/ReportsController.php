@@ -3448,7 +3448,7 @@ class ReportsController
      * @param array<string, mixed> $params
      * @return array<string, mixed>
      */
-    public function geo(array $params, ?int $now = null): array
+    public function geo(array $params, ?int $now = null, bool $includeObservations = false): array
     {
         ReportFilter::rejectUnknown($params, self::reportParams('geo'));
         $level = $params['level'] ?? '';
@@ -3477,7 +3477,7 @@ class ReportsController
         $windows = $compare === 'previous' ? PreviousWindow::of($filters, fn (): string => $this->accountTimezone()) : null;
         $currency = $this->accountCurrency();
 
-        [$placed, $unplaced, $judged, $because, $ledger, $basis] = $this->geoJudged(
+        [$placed, $unplaced, $judged, $because, $ledger, $basis, $observations] = $this->geoJudged(
             $level,
             $windows['current'] ?? $filters,
             $metric,
@@ -3485,7 +3485,8 @@ class ReportsController
             $maxIncrease,
             $currency,
             $curves,
-            $now
+            $now,
+            $includeObservations
         );
 
         $previous = null;
@@ -3543,6 +3544,15 @@ class ReportsController
                 $data[] = $row + self::geoJudgement($j)
                     + ($windows === null ? [] : ['previous_class' => $previousClass[self::geoId($row)] ?? null]);
             }
+        }
+
+        // Internal evidence for the write planner only. The public report
+        // never includes per-click identities or revisions.
+        if ($includeObservations) {
+            foreach ($data as &$row) {
+                $row['observations'] = $observations[self::geoId($row)] ?? [];
+            }
+            unset($row);
         }
 
         return [
@@ -3610,7 +3620,7 @@ class ReportsController
      * @param array<string, mixed> $filters the window and the report filters
      * @param array{account: array{0: LagCurve}, sources: array<string, array{0: LagCurve}>} $curves the delay curves geoCurves() read
      * @return array{0: array<string, array<string, mixed>>, 1: array<string, int|float>, 2: ?array<string, mixed>, 3: ?string,
-     *   4: ?LedgerCost, 5: array<string, mixed>}
+     *   4: ?LedgerCost, 5: array<string, mixed>, 6: array<string, list<string>>}
      */
     private function geoJudged(
         string $level,
@@ -3620,7 +3630,8 @@ class ReportsController
         int $maxIncrease,
         string $currency,
         array $curves,
-        int $now
+        int $now,
+        bool $includeObservations = false
     ): array {
         [$where, $binds, $types] = $this->filtered($filters);
         $ledger = $this->ledger($filters);
@@ -3692,7 +3703,9 @@ class ReportsController
             $because = $e->reason;
         }
 
-        return [$placed, $unplaced, $judged, $because, $ledger, $basis];
+        $observations = $includeObservations && $judged !== null ? $this->geoObservations($level, $where, $binds, $types, $ledger) : [];
+
+        return [$placed, $unplaced, $judged, $because, $ledger, $basis, $observations];
     }
 
     /** The locations, most sales first, whose days geoDispersion() reads. */
@@ -4133,6 +4146,66 @@ class ReportsController
         ];
     }
 
+    private static function geoRefundedSaleSql(): string
+    {
+        return 'CASE WHEN de.leads > 0 AND de.income <= 0 AND (SELECT MAX('
+            . LedgerReportSql::countedPredicate('rv') . ') FROM 202_conversion_logs rv'
+            . ' WHERE rv.click_id = de.click_id AND rv.user_id = de.user_id AND rv.reverses_conv_id IS NOT NULL) = 1'
+            . ' THEN de.leads ELSE 0 END';
+    }
+
+    /**
+     * Stable matched report observations with the grouping used by geoRows.
+     * The revision is independent of the report level and filter spelling.
+     *
+     * @param list<string> $where
+     * @param list<int|string> $binds
+     * @return array<string, list<string>>
+     */
+    private function geoObservations(string $level, array $where, array $binds, string $types, ?LedgerCost $ledger): array
+    {
+        $location = self::GEO_LEVELS[$level];
+        $joins = '';
+        $region = 'NULL';
+        if ($level === 'city') {
+            [$regionJoin, $region] = self::geoCityRegion('ref', 'c');
+            $joins = ' JOIN 202_locations_city ref ON ref.city_id = de.city_id'
+                . ' LEFT JOIN 202_locations_country c ON c.country_id = ref.main_country_id ' . $regionJoin;
+        }
+        $cost = $ledger?->costSql() ?? 'de.cost';
+        $refunds = self::geoRefundedSaleSql();
+        $sql = "SELECT de.{$location['id']} AS location_id, $region AS region_id,
+                SHA2(CONCAT_WS(':', de.click_id, de.click_time, COALESCE(de.country_id, 0),
+                    COALESCE(de.region_id, 0), COALESCE(de.city_id, 0), de.clicks,
+                    CAST(COALESCE($cost, 0) AS DECIMAL(35,5)), COALESCE(de.leads, 0),
+                    CAST(COALESCE(de.income, 0) AS DECIMAL(35,5)), $refunds), 256) AS revision
+            FROM 202_dataengine de {$ledger?->join} $joins WHERE " . implode(' AND ', $where)
+            . ' LIMIT 50001';
+        $stmt = $this->prepare($sql);
+        $this->bind($stmt, ($ledger?->types ?? '') . $types, ...($ledger?->binds ?? []), ...$binds);
+        $this->execute($stmt, 'Could not read Geo Confidence observations');
+        $rows = $this->fetchAll($stmt, 'Could not read Geo Confidence observations');
+        if (count($rows) > 50000) {
+            throw new ValidationException('Too many observations', [
+                'report' => 'Narrow the report window or filters to at most 50,000 tracked observations per Google Ads plan.',
+            ]);
+        }
+        $byLocation = [];
+        foreach ($rows as $row) {
+            if (!is_string($row['revision']) || strlen($row['revision']) !== 64) {
+                throw new DatabaseException('A Geo Confidence observation has no readable revision.');
+            }
+            $key = self::geoId(['id' => $row['location_id'], 'region_id' => $row['region_id']]);
+            $byLocation[$key][] = $row['revision'];
+        }
+        foreach ($byLocation as &$revisions) {
+            sort($revisions, SORT_STRING);
+        }
+        unset($revisions);
+
+        return $byLocation;
+    }
+
     /**
      * Each location of $level with cost or a sale in the window: its id,
      * name, country, the export name (`location`) and metricsSelect()'s
@@ -4203,10 +4276,7 @@ class ReportsController
         // click stays a lead (ClickValueCalculator rule 5), but no sale was kept.
         // Whether a reversal counts is a value over the click's own reversals,
         // so the rows read are chosen by the tied WHERE alone.
-        $refunded = 'SUM(CASE WHEN de.leads > 0 AND de.income <= 0 AND (SELECT MAX('
-            . LedgerReportSql::countedPredicate('rv') . ') FROM 202_conversion_logs rv'
-            . ' WHERE rv.click_id = de.click_id AND rv.user_id = de.user_id AND rv.reverses_conv_id IS NOT NULL) = 1'
-            . ' THEN de.leads ELSE 0 END)';
+        $refunded = 'SUM(' . self::geoRefundedSaleSql() . ')';
         $sql = "SELECT
                 ref.{$lv['id']} AS id,
                 ref.{$lv['name']} AS name,

@@ -10,9 +10,10 @@ Read-only access to click tracking data.
 | `GET` | `/clicks/{id}` | Get full details of a single click |
 | `GET` | `/clicks/{id}/conversions` | Every conversion on the click, whether it counts toward the click's value, and why not |
 
-Clicks are recorded by the tracker, never created here. The one write is
-setting what a set of past clicks cost: `POST /clicks/cpc`, in the
-[Update API](26-update.md).
+Clicks are recorded by the tracker, never created here. Two writes are in
+the [Update API](26-update.md): setting what a set of past clicks cost
+(`POST /clicks/cpc`), and deleting clicks with their conversions and goal
+outcomes, such as test clicks (`POST /clicks/delete`).
 
 ## Query Parameters (List)
 

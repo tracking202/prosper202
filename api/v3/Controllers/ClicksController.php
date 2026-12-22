@@ -4,14 +4,25 @@ declare(strict_types=1);
 
 namespace Api\V3\Controllers;
 
+use Api\V3\Exception\ConflictException;
 use Api\V3\Exception\DatabaseException;
 use Api\V3\Exception\NotFoundException;
 use Api\V3\Exception\ValidationException;
+use Api\V3\Exception\WriteCommittedException;
 use Api\V3\Support\AccountTimezone;
 use Api\V3\Support\PageRows;
+use Api\V3\Support\PayloadKeys;
 use Api\V3\Support\ReportFilter;
 use Api\V3\Support\StatementHelpers;
 use Prosper202\Click\AgentCatalog;
+use Prosper202\Click\ClickDeletion;
+use Prosper202\Click\ClickDeletionConflict;
+use Prosper202\Click\ClickDeletionRefused;
+use Prosper202\Click\ClickId;
+use Prosper202\Click\ClickRetention;
+use Prosper202\Conversion\BatchInterrupted;
+use Prosper202\Conversion\MysqlConversionRepository;
+use Prosper202\Database\Connection;
 
 class ClicksController
 {
@@ -126,7 +137,10 @@ class ClicksController
             LEFT JOIN 202_clicks_filter_reason cfr ON c.click_id = cfr.click_id';
 
     /** Parameters of the list beyond ReportFilter's window and filters. */
-    private const LIST_PARAMS = ['limit', 'offset', 'click_lead', 'click_bot', 'filter_reason'];
+    /** The list's filters besides ReportFilter's, which POST /clicks/delete's filter takes too. */
+    private const CLICK_FILTER_PARAMS = ['click_lead', 'click_bot', 'filter_reason'];
+
+    private const LIST_PARAMS = ['limit', 'offset', ...self::CLICK_FILTER_PARAMS];
 
     /**
      * What `filter_reason` answers and the list filters by: the recorded
@@ -172,46 +186,9 @@ class ClicksController
         $limit = self::wholeNumber($params, 'limit', 50, 1, self::MAX_LIMIT);
         $offset = self::wholeNumber($params, 'offset', 0, 0, PHP_INT_MAX);
 
-        $where = ['c.user_id = ?'];
-        $binds = [$this->userId];
-        $types = 'i';
-
-        ReportFilter::apply($params, fn (): string => $this->accountTimezone(), $where, $binds, $types, self::FILTER_COLUMNS);
-
-        foreach (['click_lead', 'click_bot'] as $flag) {
-            if (array_key_exists($flag, $params)) {
-                $value = $params[$flag];
-                if ($value !== '0' && $value !== '1' && $value !== 0 && $value !== 1) {
-                    throw new ValidationException('Invalid ' . $flag, [$flag => 'Must be 0 or 1']);
-                }
-                $where[] = "c.$flag = ?";
-                $binds[] = (int) $value;
-                $types .= 'i';
-            }
-        }
-
-        if (array_key_exists('filter_reason', $params)) {
-            $reason = $params['filter_reason'];
-            if (!is_string($reason) || !in_array($reason, self::FILTER_REASONS, true)) {
-                throw new ValidationException('Invalid filter_reason', [
-                    'filter_reason' => 'Must be one of ' . implode(', ', self::FILTER_REASONS),
-                ]);
-            }
-            $where[] = 'c.click_filtered = 1';
-            if ($reason === 'bot') {
-                $where[] = 'c.click_bot = 1';
-            } elseif ($reason === 'not_recorded') {
-                $where[] = 'c.click_bot = 0 AND cfr.click_id IS NULL';
-            } else {
-                $where[] = 'c.click_bot = 0 AND cfr.filter_reason = ?';
-                $binds[] = $reason;
-                $types .= 's';
-            }
-        }
-
+        ['where' => $where, 'binds' => $binds, 'types' => $types, 'joins' => $countJoins] = $this->selection($params);
         $whereClause = 'WHERE ' . implode(' AND ', $where);
 
-        $countJoins = self::FILTER_JOINS . (array_key_exists('filter_reason', $params) ? self::REASON_JOIN : '');
         $countSql = 'SELECT COUNT(*) as total FROM 202_clicks c ' . $countJoins . " $whereClause";
         $stmt = $this->prepare($countSql);
         $this->bind($stmt, $types, ...$binds);
@@ -250,6 +227,88 @@ class ClicksController
             'data' => $rows,
             'truncated' => $truncated,
             'pagination' => ['total' => $total, 'limit' => $limit, 'offset' => $offset],
+        ];
+    }
+
+    /**
+     * The account's clicks the Visitors page's filters select: the WHERE
+     * GET /clicks counts and lists by, and the joins its count needs. POST
+     * /clicks/delete selects by the same rule, so what it deletes is what
+     * the list shows for the same filters. With $forDeletion, `window`
+     * counts the conditions the window added and `narrowing` those the
+     * other filters added (a filter of 0 adds none); without, both are 0.
+     *
+     * @param array<string, mixed> $params
+     * @return array{where: list<string>, binds: list<mixed>, types: string, joins: string, window: int, narrowing: int}
+     */
+    private function selection(array $params, bool $forDeletion = false): array
+    {
+        $where = ['c.user_id = ?'];
+        $binds = [$this->userId];
+        $types = 'i';
+
+        $timezone = fn (): string => $this->accountTimezone();
+        $windowWhere = [];
+        $windowBinds = [];
+        $windowTypes = '';
+        if ($forDeletion) {
+            ReportFilter::apply(array_intersect_key($params, array_flip(ReportFilter::WINDOW)), $timezone, $windowWhere, $windowBinds, $windowTypes, self::FILTER_COLUMNS);
+        }
+        // A deletion rechecks the joined credit with the outer locking read.
+        // A nested membership query could still read the ledger's earlier snapshot.
+        $joinPublisher = $forDeletion && ($params['publisher_id'] ?? '') !== '';
+        ReportFilter::apply(
+            $params,
+            $timezone,
+            $where,
+            $binds,
+            $types,
+            self::FILTER_COLUMNS,
+            $joinPublisher ? 'credit.publisher_user_id' : null
+        );
+
+        foreach (['click_lead', 'click_bot'] as $flag) {
+            if (array_key_exists($flag, $params)) {
+                $value = $params[$flag];
+                if ($value !== '0' && $value !== '1' && $value !== 0 && $value !== 1) {
+                    throw new ValidationException('Invalid ' . $flag, [$flag => 'Must be 0 or 1']);
+                }
+                $where[] = "c.$flag = ?";
+                $binds[] = (int) $value;
+                $types .= 'i';
+            }
+        }
+
+        if (array_key_exists('filter_reason', $params)) {
+            $reason = $params['filter_reason'];
+            if (!is_string($reason) || !in_array($reason, self::FILTER_REASONS, true)) {
+                throw new ValidationException('Invalid filter_reason', [
+                    'filter_reason' => 'Must be one of ' . implode(', ', self::FILTER_REASONS),
+                ]);
+            }
+            $where[] = 'c.click_filtered = 1';
+            if ($reason === 'bot') {
+                $where[] = 'c.click_bot = 1';
+            } elseif ($reason === 'not_recorded') {
+                $where[] = 'c.click_bot = 0 AND cfr.click_id IS NULL';
+            } else {
+                $where[] = 'c.click_bot = 0 AND cfr.filter_reason = ?';
+                $binds[] = $reason;
+                $types .= 's';
+            }
+        }
+
+        return [
+            'where' => $where,
+            'binds' => $binds,
+            'types' => $types,
+            'joins' => self::FILTER_JOINS
+                . (array_key_exists('filter_reason', $params) ? self::REASON_JOIN : '')
+                . ($joinPublisher ? ' LEFT JOIN 202_clicks_publisher credit ON credit.click_id = c.click_id' : ''),
+            'window' => count($windowWhere),
+            'narrowing' => $forDeletion
+                ? count($where) - 1 - count($windowWhere) - ReportFilter::unrestrictedChoiceCount($params)
+                : 0,
         ];
     }
 
@@ -529,5 +588,368 @@ class ClicksController
         }
 
         return ['data' => $rows, 'click' => $click];
+    }
+
+
+    // ─── POST /clicks/delete ────────────────────────────────────────────
+
+    /** What POST /clicks/delete takes in its body. */
+    public const DELETE_FIELDS = ['click_ids', 'filter', 'expect_clicks', 'through_click_id', 'selection_hash'];
+
+    private const DELETE_NOTE = 'A click is deleted with all its visits. Reports leave the deleted clicks, conversions and goal'
+        . ' outcomes out once the data engine has rebuilt the hours they were in (its cron job).';
+
+    /**
+     * Delete clicks of the account with everything they produced
+     * (Prosper202\Click\ClickDeletion), named by `click_ids` or selected by
+     * `filter`, GET /clicks's filters, which must hold a window and at least
+     * one other filter. `?dry_run=1` answers what would be deleted and
+     * writes nothing. A filter's delete carries the dry run's `matching` and
+     * `through_click_id` and `selection_hash` back as confirmation. The
+     * delete acts on the same sorted click IDs the preview listed.
+     *
+     * @param array<string, mixed> $payload
+     * @return array<string, mixed>
+     */
+    public function delete(array $payload, bool $dryRun): array
+    {
+        PayloadKeys::refuseUnknown($payload, self::DELETE_FIELDS, 'a click deletion', [
+            'dry_run' => 'goes in the query string, not the body: POST /clicks/delete?dry_run=1 previews; without it the request deletes',
+        ]);
+        $hasIds = array_key_exists('click_ids', $payload);
+        $hasFilter = array_key_exists('filter', $payload);
+        if ($hasIds === $hasFilter) {
+            $why = $hasIds ? 'send click_ids or filter, not both' : 'is required: the click ids to delete, or a filter that selects them';
+            throw new ValidationException('Invalid click deletion', ['click_ids' => $why]);
+        }
+
+        $deletion = $this->clickDeletion();
+        $answer = ['dry_run' => $dryRun, 'mode' => $hasIds ? 'click_ids' : 'filter'];
+        $selection = null;
+        if ($hasIds) {
+            foreach (['expect_clicks', 'through_click_id', 'selection_hash'] as $field) {
+                if (array_key_exists($field, $payload)) {
+                    throw new ValidationException('Invalid click deletion', [$field => 'goes with filter: click_ids name the clicks themselves']);
+                }
+            }
+            $ids = self::deleteIds($payload['click_ids']);
+            $owned = $this->deletionRead(fn (): array => $deletion->owned($this->userId, $ids));
+            $missing = array_values(array_diff($ids, $owned));
+            if ($missing !== []) {
+                throw new ValidationException('Invalid click_ids', [
+                    'click_ids' => 'not a click of this account: ' . self::idList($missing) . '. Nothing was deleted; find the ids with GET /clicks',
+                ]);
+            }
+            $answer['matching'] = count($ids);
+        } else {
+            [$filter, $selection] = $this->deleteFilter($payload['filter']);
+            $answer['filter'] = $filter;
+            $expect = null;
+            $through = null;
+            $selectionHash = null;
+            if (!$dryRun) {
+                [$expect, $through, $selectionHash] = self::deleteSnapshot($payload);
+            }
+            $ids = $this->filterIds($selection, $through);
+            $count = count($ids);
+            if ($count > ClickDeletion::MAX_CLICKS) {
+                throw new ValidationException('Too many clicks', [
+                    'filter' => 'more than ' . ClickDeletion::MAX_CLICKS . ' clicks match' . ($through === null ? '' : ' up to click ' . $through)
+                        . '; at most ' . ClickDeletion::MAX_CLICKS . ' are deleted a request. Narrow the window or add a filter,'
+                        . ' and delete the rest in another request. Nothing was deleted',
+                ]);
+            }
+            if (!$dryRun && ($count !== $expect || $selectionHash !== $this->selectionHash($ids))) {
+                $now = $this->filterIds($selection, null);
+                $nowCount = count($now) > ClickDeletion::MAX_CLICKS ? 'more than ' . ClickDeletion::MAX_CLICKS : (string) count($now);
+                throw new ConflictException(
+                    'The clicks this filter selects no longer match the preview. Nothing was deleted. Run the request again'
+                    . ' with ?dry_run=1 and confirm the clicks it lists (' . $nowCount . ' now).',
+                    ['expect_clicks' => $expect, 'matching' => $count, 'through_click_id' => $through]
+                );
+            }
+            $answer['matching'] = $count;
+            $answer['through_click_id'] = $through ?? ($ids === [] ? 0 : $ids[$count - 1]);
+        }
+
+        $this->deletionRead(fn () => $deletion->assertVisitsOwned($this->userId, $ids));
+        $installs = $this->deletionRead(fn (): array => $deletion->namedByInstalls($this->userId, $ids));
+        if ($installs !== []) {
+            throw new ValidationException('Clicks with app installs', [
+                $hasIds ? 'click_ids' : 'filter' => 'an app install was attributed to click ' . self::idList(array_keys($installs))
+                    . '; a click with an install is not deleted here (the install\'s goal outcomes would keep counting what its'
+                    . ' conversions paid). Nothing was deleted' . ($hasIds ? ': leave those ids out' : ': name the other clicks with click_ids'),
+            ]);
+        }
+
+        if ($dryRun) {
+            $preview = $this->deletionRead(fn (): array => $deletion->preview($this->userId, $ids));
+            if (array_column($preview['clicks'], 'click_id') !== $ids) {
+                throw new ConflictException('The click list changed while it was being previewed. Run the request again with ?dry_run=1.');
+            }
+            if (!$hasIds) {
+                $answer['selection_hash'] = $this->selectionHash($ids);
+            }
+
+            return ['data' => $answer + [
+                'clicks' => $preview['clicks'],
+                'would_delete' => $preview['totals'] + ['rows' => $preview['rows']],
+                'kept' => $preview['kept'],
+                'note' => self::DELETE_NOTE,
+            ]];
+        }
+
+        set_time_limit(0);
+        try {
+            $matchesFilter = $selection === null ? null : fn (int $clickId): bool => $this->matchesDeletionFilter($selection, $clickId);
+            $done = $deletion->delete($this->userId, $ids, $matchesFilter);
+        } catch (ClickDeletionConflict $e) {
+            throw new ConflictException($e->getMessage() . ' Nothing was deleted.', ['click_ids' => $e->clickIds], $e);
+        } catch (ClickDeletionRefused $e) {
+            throw new ConflictException($e->getMessage() . ' Nothing was deleted.', ['click_ids' => array_keys($e->installsByClick)], $e);
+        } catch (BatchInterrupted $e) {
+            if (!$e->wroteSomething()) {
+                throw new DatabaseException('Click deletion stopped at ' . $e->at . ' before any click was deleted', $e);
+            }
+            // Both modes delete a fixed list: explicit owned IDs, or the
+            // same IDs that matched the confirmed preview. Keep their full
+            // precision in JSON so clients can use them for an exact retry.
+            $details = ['clicks_deleted' => $e->committed, 'remaining_click_ids' => array_map('strval', $e->remainingIds)];
+            throw new WriteCommittedException('clicks', $e, 'Deleting stopped at ' . $e->at . ': ' . $e->committed . ' '
+                . ($e->committed === 1 ? 'click was' : 'clicks were') . ' deleted before it, with their conversions and goal outcomes,'
+                . ' and stay deleted. Preview again using only the remaining click IDs in details.remaining_click_ids.', $details);
+        } catch (\Api\V3\HttpException $e) {
+            throw $e;
+        } catch (\Throwable $e) {
+            throw new DatabaseException('Click deletion failed before any click was deleted', $e);
+        }
+
+        return ['data' => $answer + ['deleted' => $done, 'kept' => ClickDeletion::KEPT, 'note' => self::DELETE_NOTE]];
+    }
+
+    private function clickDeletion(): ClickDeletion
+    {
+        $conn = new Connection($this->db);
+
+        return new ClickDeletion($conn, new MysqlConversionRepository($conn), new ClickRetention($conn));
+    }
+
+    /**
+     * @template T
+     * @param callable(): T $fn
+     * @return T
+     */
+    private function deletionRead(callable $fn): mixed
+    {
+        try {
+            return $fn();
+        } catch (ClickDeletionConflict $e) {
+            throw new ConflictException($e->getMessage() . ' Nothing was deleted.', ['click_ids' => $e->clickIds], $e);
+        } catch (\Api\V3\HttpException $e) {
+            throw $e;
+        } catch (\Throwable $e) {
+            throw new DatabaseException('Click deletion: reading the clicks failed', $e);
+        }
+    }
+
+    /**
+     * click_ids: a list of 1 to MAX_CLICKS click ids, each once.
+     *
+     * @return list<int>
+     */
+    private static function deleteIds(mixed $value): array
+    {
+        if (!is_array($value) || !array_is_list($value) || $value === []) {
+            throw new ValidationException('Invalid click_ids', ['click_ids' => 'must be a list of click ids, such as [940001, 940002]']);
+        }
+        if (count($value) > ClickDeletion::MAX_CLICKS) {
+            throw new ValidationException('Invalid click_ids', [
+                'click_ids' => 'holds ' . count($value) . ' ids; at most ' . ClickDeletion::MAX_CLICKS . ' are deleted a request',
+            ]);
+        }
+        $ids = [];
+        foreach ($value as $i => $item) {
+            $id = ClickId::parse($item);
+            if ($id === null) {
+                throw new ValidationException('Invalid click_ids', [
+                    'click_ids.' . $i => 'must be a click id, a positive whole number; got ' . json_encode($item, JSON_PARTIAL_OUTPUT_ON_ERROR),
+                ]);
+            }
+            if (isset($ids[$id])) {
+                throw new ValidationException('Invalid click_ids', ['click_ids.' . $i => 'click ' . $id . ' is listed twice']);
+            }
+            $ids[$id] = $id;
+        }
+        $ids = array_values($ids);
+        sort($ids);
+
+        return $ids;
+    }
+
+    /**
+     * filter: GET /clicks's filters but paging, holding a window and at
+     * least one filter that narrows it.
+     *
+     * @return array{0: array<string, string>, 1: array{where: list<string>, binds: list<mixed>, types: string, joins: string, window: int, narrowing: int}}
+     */
+    private function deleteFilter(mixed $value): array
+    {
+        if (!is_array($value) || ($value !== [] && array_is_list($value))) {
+            throw new ValidationException('Invalid filter', ['filter' => 'must be an object of GET /clicks\'s filters, such as {"period": "today", "aff_campaign_id": 12}']);
+        }
+        $known = [...ReportFilter::params(self::FILTER_COLUMNS), ...self::CLICK_FILTER_PARAMS];
+        $errors = [];
+        $filter = [];
+        foreach ($value as $name => $item) {
+            $name = (string) $name;
+            if (!in_array($name, $known, true)) {
+                $errors['filter.' . $name] = 'is not a filter of GET /clicks. Valid: ' . implode(', ', $known);
+                continue;
+            }
+            if (!is_string($item) && !is_int($item)) {
+                $errors['filter.' . $name] = 'takes one value, a string or a whole number; several ids are one string with commas ("1,4")';
+                continue;
+            }
+            $filter[$name] = (string) $item;
+        }
+        if ($errors !== []) {
+            ksort($errors, SORT_NATURAL);
+            throw new ValidationException('Invalid filter', $errors);
+        }
+        try {
+            $selection = $this->selection($filter, true);
+        } catch (ValidationException $e) {
+            $named = [];
+            foreach ($e->getFieldErrors() as $field => $why) {
+                $named['filter.' . $field] = $why;
+            }
+            throw new ValidationException('Invalid filter', $named !== [] ? $named : ['filter' => $e->getMessage()], $e);
+        }
+        if ($selection['window'] < 2) {
+            throw new ValidationException('Invalid filter', [
+                'filter' => 'needs a window with both bounds: time_from and time_to, or period (such as "today"), so a delete never selects every click',
+            ]);
+        }
+        if ($selection['narrowing'] <= 0) {
+            throw new ValidationException('Invalid filter', [
+                'filter' => 'needs at least one filter besides the window, such as aff_campaign_id or ip, so a delete never selects every click in it',
+            ]);
+        }
+
+        return [$filter, $selection];
+    }
+
+    /**
+     * The count, highest click ID and selection hash of a filter's preview.
+     *
+     * @return array{0: int, 1: int, 2: string}
+     */
+    private static function deleteSnapshot(array $payload): array
+    {
+        $errors = [];
+        $read = [];
+        foreach (['expect_clicks' => 'matching', 'through_click_id' => 'through_click_id'] as $field => $answer) {
+            $value = $payload[$field] ?? null;
+            if (is_string($value)) {
+                if ($field === 'through_click_id') {
+                    $value = $value === '0' ? 0 : ClickId::parse($value);
+                } elseif (preg_match('/^(0|[1-9][0-9]{0,17})$/D', $value) === 1) {
+                    $value = (int) $value;
+                }
+            }
+            if (is_int($value) && $value >= 0) {
+                $read[$field] = $value;
+                continue;
+            }
+            $errors[$field] = array_key_exists($field, $payload)
+                ? 'must be the whole number a dry run answered as ' . $answer
+                : 'is required to delete by filter: send the request with ?dry_run=1 first, and confirm its ' . $answer . ' here';
+        }
+        $selectionHash = $payload['selection_hash'] ?? null;
+        if (!is_string($selectionHash) || preg_match('/^[0-9a-f]{64}$/D', $selectionHash) !== 1) {
+            $errors['selection_hash'] = 'must be the selection_hash the dry run returned';
+        }
+        if ($errors !== [] || !is_string($selectionHash)) {
+            throw new ValidationException('Invalid click deletion', $errors);
+        }
+
+        return [$read['expect_clicks'], $read['through_click_id'], $selectionHash];
+    }
+
+    /** @param list<int> $ids The account's selected click IDs, sorted ascending. */
+    private function selectionHash(array $ids): string
+    {
+        return hash('sha256', $this->userId . ':' . implode(',', $ids));
+    }
+
+    /**
+     * The selection's click ids, up to click $through when given, ascending:
+     * at most one more than MAX_CLICKS, so a count past it reads as too many.
+     *
+     * @param array{where: list<string>, binds: list<mixed>, types: string, joins: string} $selection
+     * @return list<int>
+     */
+    private function filterIds(array $selection, ?int $through): array
+    {
+        [$where, $binds, $types] = self::bounded($selection, $through);
+        $binds[] = ClickDeletion::MAX_CLICKS + 1;
+        $types .= 'i';
+        $stmt = $this->prepare('SELECT DISTINCT c.click_id FROM 202_clicks c ' . $selection['joins'] . ' WHERE ' . implode(' AND ', $where)
+            . ' ORDER BY c.click_id LIMIT ?');
+        $this->bind($stmt, $types, ...$binds);
+        $this->execute($stmt, 'Click deletion: listing the clicks failed');
+        $result = $this->resultOf($stmt, 'Click deletion: listing the clicks failed');
+        $ids = [];
+        while ($row = $result->fetch_assoc()) {
+            $ids[] = (int) $row['click_id'];
+        }
+        $stmt->close();
+
+        return $ids;
+    }
+
+    /**
+     * Check whether any current visit of this locked click matches the resolved selection.
+     * The locking read uses the latest committed values, even if the ledger already read a snapshot.
+     *
+     * @param array{where: list<string>, binds: list<mixed>, types: string, joins: string} $selection
+     */
+    private function matchesDeletionFilter(array $selection, int $clickId): bool
+    {
+        $stmt = $this->prepare('SELECT 1 FROM 202_clicks c ' . $selection['joins'] . ' WHERE '
+            . implode(' AND ', $selection['where']) . ' AND c.click_id = ? LIMIT 1 LOCK IN SHARE MODE');
+        $binds = [...$selection['binds'], $clickId];
+        $this->bind($stmt, $selection['types'] . 'i', ...$binds);
+        $this->execute($stmt, 'Click deletion: rechecking the filter failed');
+        $matches = is_array($this->resultOf($stmt, 'Click deletion: rechecking the filter failed')->fetch_assoc());
+        $stmt->close();
+
+        return $matches;
+    }
+
+    /**
+     * @param array{where: list<string>, binds: list<mixed>, types: string} $selection
+     * @return array{0: list<string>, 1: list<mixed>, 2: string}
+     */
+    private static function bounded(array $selection, ?int $through): array
+    {
+        $where = $selection['where'];
+        $binds = $selection['binds'];
+        $types = $selection['types'];
+        if ($through !== null) {
+            $where[] = 'c.click_id <= ?';
+            $binds[] = $through;
+            $types .= 'i';
+        }
+
+        return [$where, $binds, $types];
+    }
+
+    /** @param list<int> $ids */
+    private static function idList(array $ids): string
+    {
+        $shown = array_slice($ids, 0, 20);
+
+        return implode(', ', $shown) . (count($ids) > count($shown) ? ' and ' . (count($ids) - count($shown)) . ' more' : '');
     }
 }

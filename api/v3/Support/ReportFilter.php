@@ -197,6 +197,29 @@ final class ReportFilter
     }
 
     /**
+     * The effective source filters, ordered independently of request spelling.
+     * Zero and empty filters do not select a source.
+     *
+     * @param array<string, mixed> $params
+     * @return array{named: bool, includes_no_source: bool, accounts: list<int>, networks: list<int>}
+     */
+    public static function trafficSourceSelection(array $params): array
+    {
+        $accounts = self::ids($params, 'ppc_account_id')['ids'] ?? [];
+        $networkFilter = self::ids($params, 'ppc_network_id');
+        $networks = $networkFilter['ids'] ?? [];
+        sort($accounts, SORT_NUMERIC);
+        sort($networks, SORT_NUMERIC);
+
+        return [
+            'named' => $accounts !== [] || $networks !== [],
+            'includes_no_source' => $networkFilter['none'] ?? false,
+            'accounts' => $accounts,
+            'networks' => $networks,
+        ];
+    }
+
+    /**
      * The one-call form: the WHERE terms and binds the window and the filters
      * in $params add, over the columns $columns maps (the dataengine's `de`
      * by default). $params must have been through rejectUnknown().
@@ -291,6 +314,7 @@ final class ReportFilter
      * @param list<string> $where
      * @param list<int|string> $binds
      * @param array<string, ?string> $columns logical column => SQL expression (see COLUMNS)
+     * @param string|null $publisherCreditColumn Nullable publisher ID from a keyed left join, when present.
      */
     public static function apply(
         array $params,
@@ -298,7 +322,8 @@ final class ReportFilter
         array &$where,
         array &$binds,
         string &$types,
-        array $columns = []
+        array $columns = [],
+        ?string $publisherCreditColumn = null
     ): void {
         foreach (array_keys($columns) as $column) {
             if (!isset(self::COLUMNS[$column])) {
@@ -419,10 +444,17 @@ final class ReportFilter
         $publishers = self::ids($params, 'publisher_id');
         if ($publishers !== null) {
             $credited = \Prosper202\Click\PublisherCredit::CREDITED_CLICKS_SQL;
-            $terms = $publishers['none'] ? [$col('click_id') . " NOT IN ($credited)"] : [];
+            $terms = [];
+            if ($publishers['none']) {
+                $terms[] = $publisherCreditColumn === null
+                    ? $col('click_id') . " NOT IN ($credited)"
+                    : $publisherCreditColumn . ' IS NULL';
+            }
             if ($publishers['ids'] !== []) {
-                $terms[] = $col('click_id') . " IN ($credited WHERE pc.publisher_user_id "
-                    . self::oneOf(count($publishers['ids'])) . ')';
+                $oneOf = self::oneOf(count($publishers['ids']));
+                $terms[] = $publisherCreditColumn === null
+                    ? $col('click_id') . " IN ($credited WHERE pc.publisher_user_id $oneOf)"
+                    : "$publisherCreditColumn $oneOf";
                 self::bindAll($binds, $types, $publishers['ids'], 'i');
             }
             $where[] = self::any($terms);
@@ -587,6 +619,22 @@ final class ReportFilter
         }
 
         return array_values($ids);
+    }
+
+    /**
+     * Count choice clauses that cover both sides of a binary partition.
+     * Keep the actual query identical to the Visitors list for previews.
+     *
+     * @param array<string, mixed> $params
+     */
+    public static function unrestrictedChoiceCount(array $params): int
+    {
+        $methods = self::choices($params, 'method_of_promotion', self::METHODS_OF_PROMOTION);
+        $shows = self::choices($params, 'show', self::SHOW);
+
+        // "all" by itself produces no clause, so it needs no adjustment.
+        return (int) (array_diff(['directlink', 'landingpage'], $methods) === [])
+            + (int) (array_diff(['real', 'filtered'], $shows) === []);
     }
 
     /**

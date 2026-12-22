@@ -584,10 +584,9 @@ $data = ($de->setDirtyHour($mysql['click_id']));
 // the error page, recorded, with the redirect already queued kept and the
 // click's report row already written.
 if ($mysql['click_cpa'] != NULL) {
-    $insert_sql = "INSERT INTO 202_cpa_trackers
-                                   SET         click_id='" . $mysql['click_id'] . "',
-                                                           tracker_id_public=" . (int) $dlTrackerId;
-    if ($db->query($insert_sql) === false) {
-        record_mysql_error($db, $insert_sql);
+    try {
+        $clickRepo->recordDirectLinkCpaTracker((int) $user_id, $click_id, (int) $dlTrackerId);
+    } catch (\Throwable $dlCpaError) {
+        record_mysql_error($db, 'recording CPA tracker for click ' . $click_id, $dlCpaError->getMessage());
     }
 }
