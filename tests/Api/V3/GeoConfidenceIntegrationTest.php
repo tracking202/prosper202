@@ -595,6 +595,8 @@ final class GeoConfidenceIntegrationTest extends TestCase
         } finally {
             self::q("UPDATE 202_conversion_logs SET currency = 'USD' $where");
         }
+        sleep(1);
+        sleep(1);
         self::assertSame($verified, $this->geo($day, self::SAME_NAME));
     }
 
