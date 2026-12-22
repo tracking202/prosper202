@@ -107,6 +107,13 @@ Flags are written in kebab-case (`--aff-campaign-id`); the snake_case spelling (
 
 `--json` and `--csv` are mutually exclusive, and so is `--table` with any other format flag.
 
+### How a table writes a number
+
+By what the field is, so a quantity of 1.5 does not read like money: money always with cents, and up to
+4 decimals when it is finer (`500.00`, `0.0042`); a percentage with its sign (`conv_rate`, `roi`,
+`*_pct`: `1.5%`); a fraction or a multiple without one (`repeat_rate` `0.5`); a count or a quantity as
+the number itself (`3`, `1.5`). `--json`, `--ndjson` and `--csv` carry the values as the server sent them.
+
 ### Output format when no flag is given
 
 People get tables. When an AI agent runs `p202` (one of `AI_AGENT`, `CLAUDECODE`, `GEMINI_CLI`,

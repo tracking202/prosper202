@@ -53,6 +53,13 @@ the profile default `p202 config set-default output.format <format>`; an agent m
 its pretty-printed form, and `p202 config show` reports the format in use and why. The evidence for
 each marker is in `docs/cli-agent.md`.
 
+**Numbers in a table** read as what they are. Money always has cents and shows up to 4 decimals when
+it is finer (`500.00`, `0.0042`); a rate whose field is a percentage carries its sign (`conv_rate`,
+`roi`, `*_pct`: `1.5%`), and one that is a fraction or a multiple does not (`repeat_rate` `0.5`,
+`ltv_cac` `3.2`); a count or a quantity is the number itself (`3` clicks, `1.5` units). A figure
+smaller than 4 decimals show is written out, never as 0. `--json`, `--ndjson` and `--csv` carry
+the values as the server sent them.
+
 **One page of a list.** A command that reads one page (`--limit`, `--offset`) passes the server's
 `truncated` through under `--json`: `true` when rows remain after the page. A table says so on
 stderr, naming the next `--offset`; `--all` reads on while `truncated` is `true` and stops when it is

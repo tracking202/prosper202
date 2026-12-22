@@ -23,6 +23,16 @@ type Opts struct {
 	RawHeaders bool     // keep raw API keys as headers instead of friendly names
 	Fields     []string // explicit column selection (in order)
 	Compact    bool     // JSON on one line, HTML characters unescaped (for agents)
+	// Kinds are the columns whose name does not say what they count: a pivot's
+	// values, a forecast's bounds. The rest are read by KindOf.
+	Kinds map[string]Kind
+}
+
+func (o Opts) kindOf(field string) Kind {
+	if k, ok := o.Kinds[field]; ok {
+		return k
+	}
+	return KindOf(field)
 }
 
 // friendlyHeaders maps raw API field names to human-readable column headers.
@@ -435,7 +445,7 @@ func renderTable(items []interface{}, opts Opts) {
 		width := len([]rune(headers[i]))
 		for _, item := range items {
 			obj, _ := item.(map[string]interface{})
-			cell := truncate(terminalCell(formatValue(obj[k])), opts.Wide)
+			cell := truncate(terminalCell(tableCell(obj[k], opts.kindOf(k))), opts.Wide)
 			if n := len([]rune(cell)); n > width {
 				width = n
 			}
@@ -451,12 +461,17 @@ func renderTable(items []interface{}, opts Opts) {
 		}
 		vals := make([]string, len(keys))
 		for i, k := range keys {
-			vals[i] = truncate(terminalCell(trimLongDecimal(formatValue(obj[k]))), opts.Wide)
+			vals[i] = truncate(terminalCell(tableCell(obj[k], opts.kindOf(k))), opts.Wide)
 		}
 		fmt.Fprintln(w, strings.Join(vals, "\t"))
 	}
 	// Flushing a table to a closed stdout is not actionable.
 	_ = w.Flush()
+}
+
+// tableCell is a value as its column shows it.
+func tableCell(v interface{}, kind Kind) string {
+	return trimLongDecimal(formatKind(v, kind))
 }
 
 // trimLongDecimal shortens noisy long-decimal numeric strings (e.g. the API's
@@ -598,7 +613,7 @@ func renderObject(obj map[string]interface{}) {
 
 	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
 	for _, k := range keys {
-		fmt.Fprintf(w, "%s:\t%s\n", k, terminalCell(formatValue(obj[k])))
+		fmt.Fprintf(w, "%s:\t%s\n", k, terminalCell(formatKind(obj[k], KindOf(k))))
 	}
 	// Flushing a table to a closed stdout is not actionable.
 	_ = w.Flush()
@@ -787,7 +802,7 @@ func FormatNumber(v float64) string {
 	return trimLongDecimal(formatValue(v))
 }
 
-// formatValue renders a value for human display, rounding floats to 2 decimals.
+// formatValue renders a value for human display, a float to 4 decimals at most.
 func formatValue(v interface{}) string {
 	return formatScalar(v, false)
 }
@@ -815,14 +830,10 @@ func formatScalar(v interface{}, exact bool) string {
 		if exact {
 			return strconv.FormatFloat(val, 'f', -1, 64)
 		}
-		// Cents as cents; a finer value keeps up to four decimals, as a long
-		// decimal string does (trimLongDecimal). The API sends money as numbers,
-		// and a $0.00125 or $0.015 CPC rounded to two decimals read as 0.00 or
-		// 0.01: a cost the table said was nothing, or a third less.
-		if s := strconv.FormatFloat(val, 'f', -1, 64); strings.IndexByte(s, '.') < len(s)-3 {
-			return trimLongDecimal(s)
-		}
-		return fmt.Sprintf("%.2f", val)
+		// A plain number here has no kind: 1.5 is not written 1.50, which reads as
+		// money (formatKind writes that), and a value below four decimals shows
+		// itself, not 0.
+		return trimLongDecimal(strconv.FormatFloat(val, 'f', -1, 64))
 	case bool:
 		if val {
 			return "true"
