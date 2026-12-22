@@ -143,6 +143,7 @@ final class ClickRetention
         '202_users_pref' => 'user_delete_data_clickid is the scheduled deletion\'s marker (an earlier version\'s form)',
         '202_inbound_log' => 'the inbound log names the click a request asked for, which may never have existed; it is pruned to its own bound',
         '202_held_payment_notifications' => 'held for its currency; recorded later, a click that is gone is refused',
+        '202_provider_receipt_claims' => 'a receipt\'s owner, kept with its conversion: a retry cannot claim another sale',
         '202_shopify_pending_refunds' => 'click_id is always zero; the order click is resolved only when the refund settles',
     ];
 
@@ -360,11 +361,31 @@ final class ClickRetention
         if ($ids === []) {
             return [];
         }
+
+        $deleted = $this->conn->transaction(fn (): array => $this->deleteClicksInTransaction($ids));
+        self::refreshLeftBehind($this->conn, $deleted['left']);
+
+        return $deleted['rows'];
+    }
+
+    /**
+     * deleteClicks() in the caller's transaction: ClickDeletion deletes a
+     * click with its conversions and goal rows, all under the click's lock.
+     * The caller passes `left` to refreshLeftBehind() once it has committed.
+     *
+     * @param list<int> $clickIds
+     * @return array{rows: array<string, int>, left: list<int>} rows deleted per table, and RepeatVisitOutcomes::leftBehindBy()
+     */
+    public function deleteClicksInTransaction(array $clickIds): array
+    {
+        $ids = array_values(array_unique(array_map('intval', $clickIds)));
+        if ($ids === []) {
+            return ['rows' => [], 'left' => []];
+        }
         $in = implode(',', array_fill(0, count($ids), '?'));
         $types = str_repeat('i', count($ids));
 
-        $left = [];
-        $deleted = $this->conn->transaction(function () use ($ids, $in, $types, &$left): array {
+        return $this->conn->joinTransaction(function () use ($ids, $in, $types): array {
             $this->preserveLegacyPurchaseStanding($ids, $in, $types);
             $left = RepeatVisitOutcomes::leftBehindBy($this->conn, $ids);
             // Read before the rows go: the hours are the rows' own.
@@ -376,13 +397,21 @@ final class ClickRetention
                 $rows[$table] = $this->conn->executeUpdate($stmt);
             }
 
-            return $rows;
+            return ['rows' => $rows, 'left' => $left];
         });
-        foreach ($left as $clickId) {
-            RepeatVisitOutcomes::refreshOrQueue($this->conn, $clickId, 'click deletion');
-        }
+    }
 
-        return $deleted;
+    /**
+     * Work out again where the outcomes of these clicks count. It takes its
+     * own transactions, so the deletion's has committed.
+     *
+     * @param list<int> $left
+     */
+    public static function refreshLeftBehind(Connection $conn, array $left): void
+    {
+        foreach ($left as $clickId) {
+            RepeatVisitOutcomes::refreshOrQueue($conn, $clickId, 'click deletion');
+        }
     }
 
     /**

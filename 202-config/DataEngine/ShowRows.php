@@ -165,6 +165,16 @@ final class ShowRows
     }
 
     /**
+     * clickFiltered() read after columnJoin($click), for a locking read: a
+     * nested query would answer from the transaction's snapshot.
+     */
+    public function clickFilteredJoined(string $click): string
+    {
+        return $this->mode === self::PLAIN ? "$click.click_filtered"
+            : "IF({$click}_rv.is_repeat = 1, 1, $click.click_filtered)";
+    }
+
+    /**
      * The join of the ledger rows ($log) of the report rows $row, up to an ON
      * the caller goes on with AND. A report row repeats, so a query that also
      * sums the click's own columns uses logsOf().
@@ -197,6 +207,20 @@ final class ShowRows
             self::REAL => "COALESCE({$row}_mv.click_id, $row.click_id)",
             self::FILTERED => "IF({$row}_mv.click_id IS NULL, $row.click_id, NULL)",
         };
+    }
+
+    /**
+     * The join after which sourceClick() is each stored click a report row's
+     * figures come from: its own, and the ones moved to it.
+     */
+    public function sourceJoin(string $row): string
+    {
+        return $this->mode === self::REAL ? $this->logJoin($row) : '';
+    }
+
+    public function sourceClick(string $row): string
+    {
+        return $this->mode === self::REAL ? $this->logClick($row) : "$row.click_id";
     }
 
     /**

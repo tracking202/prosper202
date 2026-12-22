@@ -125,12 +125,15 @@ final class TableRegistry
     public const string ATTRIBUTION_ROLLUP_DIRTY = '202_attribution_rollup_dirty';
     public const string ATTRIBUTION_ROLLUP_DIRTY_CLICKS = '202_attribution_rollup_dirty_clicks';
     public const string CONVERSION_LOGS = '202_conversion_logs';
+    public const string PROVIDER_RECEIPT_CLAIMS = '202_provider_receipt_claims';
+    public const string PROVIDER_PAYMENT_ALIASES = '202_provider_payment_aliases';
 
     // Conversion ledger (ConversionTables)
     public const string ATTRIBUTION_PENDING = '202_attribution_pending';
     public const string ATTRIBUTION_BACKFILL = '202_attribution_backfill';
     public const string CONVERSION_UPLOADS = '202_conversion_uploads';
     public const string NOTIFICATION_PENDING = '202_notification_pending';
+    public const string NOTIFICATION_ACK_COUNTERS = '202_notification_ack_counters';
     public const string NOTIFICATION_CORRECTION_URLS = '202_notification_correction_urls';
     public const string SLACK_NOTICES = '202_slack_notices';
     public const string OFFLINE_CONVERSION_FEEDS = '202_offline_conversion_feeds';
@@ -138,6 +141,7 @@ final class TableRegistry
     public const string LEGACY_GOOGLE_FEED_FETCHES = '202_legacy_google_feed_fetches';
     public const string POSTBACK_AUTH = '202_postback_auth';
     public const string DESTINATIONS = '202_destinations';
+    public const string GOOGLE_ADS_GEO_RECEIPTS = '202_google_ads_geo_receipts';
     public const string DESTINATION_DELIVERIES = '202_destination_deliveries';
     public const string AD_CONNECTIONS = '202_ad_connections';
     public const string INBOUND_LOG = '202_inbound_log';

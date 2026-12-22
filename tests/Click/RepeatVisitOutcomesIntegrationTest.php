@@ -7,6 +7,7 @@ namespace Tests\Click;
 use Api\V3\Controllers\ClicksController;
 use Api\V3\Controllers\ReportsController;
 use PHPUnit\Framework\TestCase;
+use Prosper202\Click\ClickDeletion;
 use Prosper202\Click\Filter\ClickFilterVerdict;
 use Prosper202\Click\RepeatVisitOutcomes;
 use Prosper202\Conversion\Ledger\ClickBreakdown;
@@ -484,6 +485,48 @@ final class RepeatVisitOutcomesIntegrationTest extends TestCase
         (new ClickRetention(self::conn()))->deleteClicks([$repeat]);
         self::assertSame([], self::derived());
         self::assertSame('1|0|0.00|0.50|1', self::total('real'));
+    }
+
+    public function testClicksDeletedByTheAccountLeaveTheirRepeatVisitsWorkedOutAgain(): void
+    {
+        $earlier = self::click(1, 0);
+        $real = self::click(2, 5);
+        $repeat = self::click(3, 15, self::REPEAT);
+        self::convert($repeat, '25');
+        $deletion = new ClickDeletion(self::conn(), new MysqlConversionRepository(self::conn()), new ClickRetention(self::conn()));
+
+        self::assertSame(1, $deletion->delete(self::USER, [$real])['clicks_deleted']);
+        self::assertSame($earlier, RepeatVisitOutcomes::explain(self::conn(), $repeat)['moved_to']);
+        self::assertSame('1|1|25.00|0.50|1', self::total('real'));
+
+        self::assertSame(1, $deletion->delete(self::USER, [$repeat])['clicks_deleted']);
+        self::assertSame([], self::derived());
+        self::assertSame('1|0|0.00|0.50|1', self::total('real'));
+    }
+
+    /** A postback lifts a repeat visit's filter flag; neither the list nor a deletion by the same filter takes it as a real click. */
+    public function testDeletingRealClicksByFilterLeavesAConvertedRepeatVisit(): void
+    {
+        $real = self::click(1, 0);
+        $repeat = self::click(2, 15, self::REPEAT);
+        self::convert($repeat, '25', [], self::USER, '');
+        self::assertSame('0', (string) self::requireScratch()->query("SELECT click_filtered FROM 202_clicks WHERE click_id = $repeat")->fetch_row()[0]);
+
+        $w = self::window();
+        $clicks = new ClicksController(self::requireScratch(), self::USER);
+        $delete = static function (string $show) use ($clicks, $w): array {
+            $filter = ['time_from' => $w['from'], 'time_to' => $w['to'], 'show' => $show];
+            $listed = array_column($clicks->list(array_map('strval', $filter))['data'], 'click_id');
+            $preview = $clicks->delete(['filter' => $filter], true)['data'];
+            self::assertSame(array_map('intval', $listed), array_column($preview['clicks'], 'click_id'), "show=$show");
+            $done = $clicks->delete(['filter' => $filter, 'expect_clicks' => $preview['matching'],
+                'through_click_id' => $preview['through_click_id'], 'selection_hash' => $preview['selection_hash']], false)['data'];
+            self::assertSame($preview['matching'], $done['deleted']['clicks_deleted']);
+
+            return array_column($preview['clicks'], 'click_id');
+        };
+        self::assertSame([$real], $delete('real'));
+        self::assertSame([$repeat], $delete('filtered'));
     }
 
     public function testAClickMovedToAnotherCampaignByItsExitIsWorkedOutAgain(): void

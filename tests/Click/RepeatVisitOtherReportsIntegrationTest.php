@@ -12,6 +12,7 @@ use PHPUnit\Framework\TestCase;
 use Prosper202\Click\Filter\ClickFilterVerdict;
 use Prosper202\Click\RepeatVisitOutcomes;
 use Prosper202\Conversion\Ledger\RevenueCurrencies;
+use Prosper202\DataEngine\ClickRollupSql;
 use Prosper202\DataEngine\ShowRows;
 use Prosper202\Fraud\FraudVerdictUndo;
 use Prosper202\Fraud\IpqsClient;
@@ -70,6 +71,7 @@ final class RepeatVisitOtherReportsIntegrationTest extends TestCase
         }
         self::q('DELETE FROM 202_tracking_c1 WHERE c1_id = ' . self::C1);
         self::q('DELETE FROM 202_locations_country WHERE country_id = ' . self::COUNTRY);
+        self::q('DELETE FROM 202_locations_city WHERE city_id = ' . self::COUNTRY);
         self::q('DELETE FROM 202_ppc_networks WHERE user_id = ' . self::USER);
         self::q('DELETE FROM 202_ppc_network_variables WHERE ppc_network_id = ' . self::NETWORK);
         self::q('DELETE FROM 202_custom_variables WHERE custom_variable_id = ' . self::VARIABLE_SET);
@@ -253,5 +255,50 @@ final class RepeatVisitOtherReportsIntegrationTest extends TestCase
         self::assertSame(1, (new FraudVerdictUndo(self::conn()))->undo(self::USER, $real)['clicks'] ?? null);
         self::assertSame($real, $on(), 'and so does the undo');
         self::assertSame([2, 1, 25.0, 1.0], self::shows()['real']);
+    }
+
+    /** A Google Ads plan is applied once per observation, so narrowing the report by `show` makes no new ones. */
+    public function testAClickIsOneGeoObservationWhateverShowSays(): void
+    {
+        self::row('202_locations_country', ['country_id' => self::COUNTRY, 'country_code' => 'ZQ', 'country_name' => 'Testland']);
+        $ids = [];
+        for ($n = 1; $n <= 40; $n++) {
+            $ids[] = self::click($n, $n, ['visitor' => null, 'ip' => self::SECOND_IP]);
+        }
+        $real = self::click(50, 45);
+        $repeat = self::click(51, 50, self::REPEAT);
+        $spare = self::click(52, 55, self::REPEAT);
+        self::row('202_locations_city', ['city_id' => self::COUNTRY, 'main_country_id' => self::COUNTRY, 'city_name' => 'Testville']);
+        self::q('UPDATE 202_clicks_advance SET country_id = ' . self::COUNTRY . ', city_id = ' . self::COUNTRY . ' WHERE click_id BETWEEN ' . self::FIRST_CLICK . ' AND ' . self::LAST_CLICK);
+        foreach ([...$ids, $real, $repeat, $spare] as $id) {
+            ClickRollupSql::rollUpClick(self::conn(), $id);
+        }
+        foreach (array_slice($ids, 0, 20) as $id) {
+            self::convert($id, '25');
+        }
+        $observed = static function (string $show, string $level = 'country'): array {
+            $answer = self::reports()->geo(self::params($show) + ['level' => $level, 'target' => '10'], null, true);
+            self::assertTrue($answer['judged'], (string) ($answer['not_judged_because'] ?? ''));
+            self::assertCount(1, $answer['data']);
+
+            return $answer['data'][0]['observations'];
+        };
+        self::assertCount(43, $observed('all'));
+        self::assertCount(41, $before = $observed('real'));
+        self::assertSame([], array_diff($before, $observed('all')));
+
+        self::convert($repeat, '25');
+        self::assertSame($real, RepeatVisitOutcomes::explain(self::conn(), $repeat)['moved_to']);
+        $after = $observed('real');
+        self::assertCount(42, $after, 'the outcome moved here is an observation of its own click');
+        self::assertCount(1, array_diff($after, $before), 'and the only new one');
+        self::assertSame([], array_diff($after, $observed('all')));
+        self::assertSame($after, $observed('real', 'city'));
+
+        self::spend('80.00');
+        $spent = $observed('real', 'city');
+        self::assertCount(42, $spent);
+        self::assertCount(42, array_diff($spent, $after), 'the ledger\'s cost is in every one');
+        self::assertSame([], array_diff($spent, $observed('all')));
     }
 }

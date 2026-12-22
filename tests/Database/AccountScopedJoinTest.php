@@ -188,6 +188,10 @@ final class AccountScopedJoinTest extends TestCase
             'subquery with runtime text before its WHERE | 202_goal_outcomes | {$shown->outcomeJoin("($own)", \'o.user_id\')}' =>
                 'the driving row, scoped `o.user_id = ?` in its WHERE; the runtime join is tied to o.user_id',
         ],
+        '202-config/Notifications/NotificationSchema.php' => [
+            'no user_id tie | 202_notification_pending | acknowledgement_sequence IS NOT NULL' =>
+                'NotificationSchema::repair() groups the outbox by user_id and upserts each maximum into that account’s own counter, keyed by user_id',
+        ],
         'api/v3/Controllers/PriceTestsController.php' => [
             'subquery table built at runtime | {$shown->table()} | AS refund_unverified FROM {{$shown->table()}} de {{$t[\'join\']}} {$join} {{$shown->logs(\'LEFT\', \'l\')}} AND {$counted} WHERE {$where} GROUP BY' =>
                 self::SHOWN_ROWS . '; SplitTestVersions binds the owner in clicks(), and report breakdown joins are shared lookup tables',
@@ -502,6 +506,10 @@ final class AccountScopedJoinTest extends TestCase
             'subquery with runtime text before its WHERE | 202_app_postbacks | $trusted' => self::POSTBACK_FIRST_COPY,
         ],
         'api/v3/Controllers/ReportsController.php' => [
+            'subquery table built at runtime | {$shown->table()} | AS source_click_id FROM {{$shown->table()}} de {{$shown->sourceJoin(\'de\')}} {$joins} WHERE {$filter} ) report INNER JOIN {{$stored->table()}}' =>
+                self::SHOWN_ROWS . '; the WHERE is geo()\'s, scoped `de.user_id = ?`',
+            'table built at runtime | {$stored->table()} | report INNER JOIN {{$stored->table()}} de ON de.click_id = report.source_click_id AND' =>
+                'geoObservations(): 202_dataengine by its stored name, tied `de.user_id = report.user_id`',
             'subquery table built at runtime | {$shown->table()} | . leads FROM {{$shown->table()}} de {$whereClause} ) , parts AS ( SELECT ld.'
                 => self::SHOWN_ROWS . '; the first-order CTE uses filtered(), which binds de.user_id before adding the report filters',
             'subquery with runtime text before its WHERE | 202_conversion_logs | {$shown->outcomeJoin(\'l.click_id\', \'l.user_id\')}'
