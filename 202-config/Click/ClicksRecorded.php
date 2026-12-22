@@ -15,18 +15,18 @@ use Prosper202\Edge\EdgeLedger;
 final class ClicksRecorded
 {
     /**
-     * Null when the server does not say where the counter stands. MySQL 8
-     * answers AUTO_INCREMENT from statistics up to a day old, so the last id
-     * given out is read too.
+     * Null when information_schema does not list the counter. MySQL 8 answers
+     * AUTO_INCREMENT from statistics up to a day old, and NULL when they were
+     * taken before the first click, so the last id given out is read too.
      */
     public static function total(Connection $conn): ?int
     {
         $counter = $conn->fetchOne($conn->prepareRead(
-            "SELECT GREATEST(`AUTO_INCREMENT` - 1, COALESCE((SELECT MAX(click_id) FROM 202_clicks_counter), 0)) AS clicks
+            "SELECT GREATEST(COALESCE(`AUTO_INCREMENT` - 1, 0), COALESCE((SELECT MAX(click_id) FROM 202_clicks_counter), 0)) AS clicks
              FROM information_schema.TABLES
              WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = '202_clicks_counter'"
         ));
-        if ($counter === null || $counter['clicks'] === null) {
+        if ($counter === null) {
             return null;
         }
         try {
