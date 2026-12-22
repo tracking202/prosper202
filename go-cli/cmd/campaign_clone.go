@@ -80,6 +80,9 @@ func noCampaignCloneRoute(err error) bool {
 // campaign and creating another from its fields. The hosted MCP server runs
 // this CLI against installs of every version.
 func composeCampaignClone(c *api.Client, entity crudEntity, id, name, idemKey string) ([]byte, error) {
+	if err := c.BindTaskReads(); err != nil {
+		return nil, err
+	}
 	sourceData, err := c.Get("campaigns/"+id, nil)
 	if err != nil {
 		return nil, err

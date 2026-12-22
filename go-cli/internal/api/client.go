@@ -63,9 +63,11 @@ func StagedMode() bool {
 }
 
 type Client struct {
-	rootURL string
-	apiKey  string
-	http    *http.Client
+	rootURL      string
+	profileName  string
+	readIdentity string
+	apiKey       string
+	http         *http.Client
 
 	// mu guards every field below it. A Client is shared across goroutines
 	// (cmd/crud.go fans bulk tracker-URL fetches over a worker pool with one
@@ -222,8 +224,17 @@ func upstreamOf(apiErr *APIError) string {
 		return ""
 	case "openai_ads":
 		return "OpenAI's Advertiser API"
+	case "google_ads":
+		return "Google Ads"
 	}
 	return name
+}
+
+// upstreamReason is the details.reason of an upstream failure ("" if none).
+func upstreamReason(apiErr *APIError) string {
+	details, _ := apiErr.Raw["details"].(map[string]interface{})
+	reason, _ := details["reason"].(string)
+	return reason
 }
 
 // Hinted is implemented by errors that carry their own recovery hint.
@@ -264,6 +275,20 @@ var paidLicenceRefusal = regexp.MustCompile(`\bPro licence\b`)
 func HintFor(err error) string {
 	if err == nil {
 		return ""
+	}
+	if IsTargetRefusal(err) {
+		hint := "Restore the approved profile or reconnect to the original installation and account. Check whoami before retrying."
+		var reqErr *RequestError
+		if errors.As(err, &reqErr) {
+			hint = reqErr.Err.Error()
+		}
+		// Keep the identity check ahead of any batch recovery steps.
+		// Ordinary command retry hints can contradict a target refusal.
+		var resume interface{ TargetResumeHint() string }
+		if errors.As(err, &resume) {
+			hint += " " + resume.TargetResumeHint()
+		}
+		return hint
 	}
 	var hinted Hinted
 	if errors.As(err, &hinted) {
@@ -378,6 +403,9 @@ func HintFor(err error) string {
 			return "Nothing on this request is wrong: the install's files are newer than its database. An admin opens 202-config/upgrade.php on the site (signed in) to run the upgrade; then retry."
 		// A service the install had to ask (an ad platform) was not reached,
 		// or answered what cannot be used: the install itself is fine.
+		// A write the service may have made: running it again could make it twice.
+		case apiErr.Status == 502 && upstreamOf(apiErr) != "" && upstreamReason(apiErr) == "unconfirmed":
+			return "The write may have been made: " + upstreamOf(apiErr) + " did not confirm it either way. Read where things stand before running the same command again."
 		case (apiErr.Status == 502 || apiErr.Status == 503) && upstreamOf(apiErr) != "":
 			return "Nothing in the request was refused, and no key was judged: the install could not get a usable answer from " + upstreamOf(apiErr) + ". Wait a minute and run the same command again; if it persists, check that service's status."
 		case apiErr.Status >= 500:
@@ -401,20 +429,29 @@ func HintFor(err error) string {
 }
 
 func NewFromConfig() (*Client, error) {
-	profile, _, err := config.LoadProfileWithName("")
+	client, _, err := NewFromConfigWithProfileName()
+	return client, err
+}
+
+// NewFromConfigWithProfileName opens the configured connection and returns the name
+// resolved from the same profile snapshot.
+func NewFromConfigWithProfileName() (*Client, string, error) {
+	profile, name, err := config.LoadProfileWithName("")
 	if err != nil {
-		return nil, err
+		return nil, "", WrapExecProfile(err)
 	}
 	if err := profile.Validate(); err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	return newClient(profile.URL, profile.APIKey), nil
+	c := newClient(profile.URL, profile.APIKey)
+	c.profileName = name
+	return c, name, nil
 }
 
 func NewFromProfile(name string) (*Client, error) {
 	profile, _, err := config.LoadProfileWithName(name)
 	if err != nil {
-		return nil, err
+		return nil, WrapExecProfile(err)
 	}
 	if err := profile.Validate(); err != nil {
 		return nil, err
@@ -427,7 +464,7 @@ func NewFromProfile(name string) (*Client, error) {
 func NewURLOnly() (*Client, error) {
 	profile, _, err := config.LoadProfileWithName("")
 	if err != nil {
-		return nil, err
+		return nil, WrapExecProfile(err)
 	}
 	if profile.URL == "" {
 		return nil, fmt.Errorf("%w. Run: p202 config set-url <url>", config.ErrNoURL)
@@ -523,14 +560,25 @@ func (c *Client) ensureCapabilities() {
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", "p202-cli/2.0 (Go)")
 
-	resp, err := c.http.Do(req)
+	// Capabilities vouch for the server a preview or proposal is sent to, so
+	// another server's answer, reached by a redirect, vouches for nothing.
+	resp, err := c.unredirected().Do(req)
 	if err != nil {
 		c.capabilitiesErr = err
 		return
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+		if targetRequired {
+			c.capabilitiesErr = targetError("task_target_redirect", "capabilities redirected. Check the installation URL and compare whoami before retrying")
+			return
+		}
+		c.capabilitiesErr = &APIError{Status: resp.StatusCode, Message: fmt.Sprintf(
+			"capabilities request returned HTTP %d (a redirect, not followed); set the profile URL to the installation's final address", resp.StatusCode)}
+		return
+	}
 	if resp.StatusCode >= 400 {
-		c.capabilitiesErr = fmt.Errorf("capabilities request returned HTTP %d", resp.StatusCode)
+		c.capabilitiesErr = &APIError{Status: resp.StatusCode, Message: fmt.Sprintf("capabilities request returned HTTP %d", resp.StatusCode)}
 		return
 	}
 
@@ -561,6 +609,13 @@ func (c *Client) ensureCapabilities() {
 // must not be accepted from a remote response.
 var apiVersionPattern = regexp.MustCompile(`^[0-9]{1,4}$`)
 
+// unredirected answers a redirect with its own status, unfollowed.
+func (c *Client) unredirected() *http.Client {
+	bounded := *c.http
+	bounded.Transport = taskTransport{base: c.http.Transport}
+	return &bounded
+}
+
 // negotiateVersionLocked must be called with c.mu held.
 func (c *Client) negotiateVersionLocked() {
 	if sendRefusal("GET", "versions") != nil {
@@ -573,12 +628,12 @@ func (c *Client) negotiateVersionLocked() {
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", "p202-cli/2.0 (Go)")
 
-	resp, err := c.http.Do(req)
+	resp, err := c.unredirected().Do(req)
 	if err != nil {
 		return
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode >= 400 {
+	if resp.StatusCode >= 300 {
 		return
 	}
 
@@ -689,6 +744,14 @@ func (c *Client) Put(path string, body interface{}) ([]byte, error) {
 	return c.do("PUT", path, nil, body)
 }
 
+// PutIfMatch checks the destination version alongside the task's account precondition.
+func (c *Client) PutIfMatch(path string, body interface{}, etag string) ([]byte, error) {
+	if etag == "" {
+		return c.Put(path, body)
+	}
+	return c.doWithHeaders("PUT", path, nil, body, map[string]string{"If-Match": etag})
+}
+
 // PutDryRun asks a PUT whose route previews (`?dry_run=1` on PUT
 // /rotators/{id}/rules) what it would write, and writes nothing. Every
 // server with that route reads the parameter, and one without it answers
@@ -749,6 +812,9 @@ func (c *Client) requireFeature(flag, flagName, remedy string) error {
 		return nil
 	}
 	if err := c.CapabilitiesError(); err != nil {
+		if targetRequired {
+			return targetVerificationError(err)
+		}
 		return &RequestError{
 			Kind: "network",
 			Op:   "verify_" + flag + "_support",
@@ -766,12 +832,24 @@ func (c *Client) requireFeature(flag, flagName, remedy string) error {
 	}
 }
 
+// Bind reads used to approve a change or recover the result of a write.
+// Ordinary discovery and unpinned previews remain available.
+func planningRead(method, path string) bool {
+	if method == http.MethodPost {
+		return path == "ltv/offer-pools/preview"
+	}
+	return method == http.MethodGet && (path == "ltv/offer-pools" ||
+		path == "staged-changes" || strings.HasPrefix(path, "staged-changes/") ||
+		(strings.HasPrefix(path, "trackers/") && strings.HasSuffix(path, "/url")))
+}
+
 // readOnlyPost lists the POST endpoints that compute over their body and
 // store nothing — reads that arrive as POST because the payload is their
 // input. There is no proposal to record for them, so --staged never stamps
 // them (the server would answer "staged is not supported").
 var readOnlyPost = map[string]bool{
 	"ltv/offer-pools/preview":       true,
+	"ltv/offer-pools/compare":       true,
 	"apps/verify":                   true, // a postback's signature
 	"goals/validate":                true, // a goal definition
 	"ltv/revenue/reconcile/preview": true,
@@ -832,7 +910,10 @@ func (c *Client) doWith(httpClient *http.Client, method, path string, params map
 	readsAsPost := method == http.MethodPost && isReadOnlyPost(path)
 	// A preview is dry_run=1, the only value this client sends; anything
 	// else is taken to change data.
-	changes := method != http.MethodGet && method != http.MethodHead && !readsAsPost && params["dry_run"] != "1"
+	writeMethod := method != http.MethodGet && method != http.MethodHead && !readsAsPost
+	preview := writeMethod && params["dry_run"] == "1"
+	changes := writeMethod && !preview
+	verify := (changes && targetRequired) || (taskTarget != "" && (preview || (c.readIdentity == "" && planningRead(method, path))))
 	if readOnlyMode && method != http.MethodGet && method != http.MethodHead && !readsAsPost {
 		return nil, &RequestError{Kind: "validation", Op: "read_only", Err: fmt.Errorf(
 			"%s %s would change data, and this connection is read-only; nothing was sent", method, path)}
@@ -910,15 +991,49 @@ func (c *Client) doWith(httpClient *http.Client, method, path string, params map
 		req.Header.Set(name, value)
 	}
 
+	if !changes && c.readIdentity != "" {
+		req.Header.Set("X-P202-Task-Target", c.readIdentity)
+	}
+	if verify {
+		if appRoute {
+			return nil, targetError("task_target_unavailable", "public app tokens cannot verify the selected account. Use the authenticated API for agent writes")
+		}
+		id, verifyErr := c.verifyTarget(httpClient)
+		if verifyErr != nil {
+			return nil, verifyErr
+		}
+		if c.readIdentity != "" && id != c.readIdentity {
+			return nil, targetError("task_target_mismatch", "the approved account differs from the account used to prepare this write. Restore the approved profile and compare whoami before retrying")
+		}
+		req.Header.Set("X-P202-Task-Target", id)
+	}
+	// Even an interactive preview must never follow a redirect that
+	// drops dry_run=1. Only an actual change can have an unknown outcome.
+	checkingIdentity := targetRequired && path == "capabilities" && headers["Cache-Control"] == "no-cache"
+	direct := preview || verify || checkingIdentity || c.readIdentity != ""
+	if direct {
+		bounded := *httpClient
+		bounded.Transport = taskTransport{base: httpClient.Transport}
+		httpClient = &bounded
+	}
 	if changes {
 		// Before it goes: once sent, it may land whatever comes back.
 		noteChangeSent()
 	}
 	resp, err := httpClient.Do(req)
 	if err != nil {
+		if IsTargetRefusal(err) {
+			return nil, err
+		}
 		return nil, &RequestError{Kind: "network", Op: "send_request", Err: err}
 	}
 	defer resp.Body.Close()
+	if direct && resp.StatusCode >= 300 && resp.StatusCode < 400 {
+		if changes {
+			return nil, targetError("task_target_write_redirect", "the approved installation redirected a write after it was sent. Its outcome is unknown. Restore the approved profile, compare whoami and check the record or proposal before retrying")
+		}
+		return nil, targetError("task_target_redirect", "the approved installation did not serve this request directly. Check the configured installation URL, restore the approved profile and compare whoami before retrying")
+	}
 
 	readLimit := limit
 	if strict {
