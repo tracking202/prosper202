@@ -59,6 +59,9 @@ var conversionSimulateCmd = &cobra.Command{
 		if err := checkSubidFieldFlag(field); err != nil {
 			return err
 		}
+		if err := refuseTaskBoundTrackingProbe(cmd); err != nil {
+			return err
+		}
 		// The click and the postback go to public endpoints, which record at
 		// once: neither can be staged as a proposal.
 		if api.StagedMode() {

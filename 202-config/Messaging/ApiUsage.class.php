@@ -113,7 +113,7 @@ final class ApiUsage
             }
             $service = new MessagingService($db, $userId, []);
             $meta = ['client' => $client];
-            if (!$service->hasEventSince('api_used', date('Y-m-d 00:00:00'), $meta)) {
+            if (!$service->hasEventSince('api_used', (new \DateTimeImmutable('today'))->getTimestamp(), $meta)) {
                 $service->recordEvent('api_used', $meta, 'analytics');
             }
             if ($apcu) {

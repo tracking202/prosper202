@@ -25,7 +25,7 @@ func withCapabilities(h http.HandlerFunc) http.HandlerFunc {
 		// traffic, not on the client's one-time handshake.
 		if strings.HasSuffix(r.URL.Path, "/capabilities") {
 			w.WriteHeader(200)
-			w.Write([]byte(`{"data":{"features":{"delete_dry_run":true,"staged_writes":true,"create_idempotency":true}}}`))
+			w.Write([]byte(`{"data":{"principal":{"target_id":"` + fixtureTargetID + `","user_id":1},"features":{"delete_dry_run":true,"staged_writes":true,"create_idempotency":true}}}`))
 			return
 		}
 		if strings.HasSuffix(r.URL.Path, "/versions") {
