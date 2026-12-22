@@ -83,9 +83,11 @@ After a refusal the click cookies (`tracking202subid` and its per-campaign and
 proof copies) are not set either, by any link: not when the request carries
 the refusal (`p202_consent`, Global Privacy Control), and not when an earlier
 request of the click did, as when a visitor who refused on the landing page
-follows its link. The ones an earlier click left for the same campaign, and the
-general ones, are removed by every such link and by the refused pageview, or a
-pixel would credit that click with this visit's conversion. A campaign's
+follows its link. The ones an earlier click left, of any campaign, are removed
+by every such link and by the refused pageview, or a pixel would credit that
+click with this visit's conversion. (A browser holding many has up to 16 removed
+an answer, the general ones and this campaign's first.) `p202.consent(false)`
+itself removes none: the page's next link or pageview does. A campaign's
 `identity_signals` is no refusal and leaves them alone, and so does the privacy
 setting. Two cookies stay, until the browser closes, because the page's own
 links need them to lead to the right offer: `tracking202pci` and
@@ -97,7 +99,8 @@ a simple landing page's redirect link (`go.php?lpip=`) in a browser that keeps
 no cookie of your tracker from the page (Safari, Firefox) knew the click only
 by its click cookie.
 
-A known customer who refuses is recorded nothing more. The pageview is given no
+A known customer who refuses has no further page events recorded; a conversion
+that names them still adds to their revenue. The pageview is given no
 personalization token and is not added to the customer's record. The landing
 page's script removes the token an earlier visit left (`tracking202p13n`, and
 its fingerprint `tracking202p13nh`), sends no event with it (`t202Track()`,
@@ -144,6 +147,13 @@ pixel that names no click guesses none for them, whatever the account's
 
 ## Limits
 
+- **What a refusal does not undo.** A `p202vid` cookie set before it is not
+  removed: requests that carry the refusal do not read it, a later one that
+  carries none does. On a refused request itself, a landing page's link still
+  follows the click its cookie names to reach the right offer, and an advanced
+  page's link that names no click still looks for one by IP address. A pageview
+  that takes a click which another request refused can still be given a
+  `p202vid`.
 - **Browsers clear redirect-domain cookies.** Safari and Chrome's bounce
   tracking protections reset state for domains a visitor only passes
   through. Journeys undercount there. The landing-page id helps, and Safari

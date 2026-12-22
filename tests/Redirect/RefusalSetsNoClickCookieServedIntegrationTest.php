@@ -101,14 +101,14 @@ final class RefusalSetsNoClickCookieServedIntegrationTest extends TestCase
     {
         $owners = self::OWNER . ', ' . self::PRIVATE_OWNER;
         $clicks = "SELECT click_id FROM 202_clicks WHERE user_id IN ($owners)";
-        foreach (['202_click_consent_refusals', '202_clicks_record', '202_clicks_site', '202_clicks_advance',
+        foreach (['202_click_consent_refusals', '202_conversion_logs', '202_clicks_record', '202_clicks_site', '202_clicks_advance',
             '202_clicks_tracking', '202_clicks_variable', '202_clicks_rotator', '202_google',
             '202_click_latest_visits', '202_clicks_visitor'] as $table) {
             self::q("DELETE FROM $table WHERE click_id IN ($clicks)");
         }
         self::q('DELETE FROM 202_rotators WHERE id IN (' . self::ROTATOR . ', ' . self::URL_ROTATOR . ')');
         foreach (['202_clicks_spy', '202_clicks', '202_trackers', '202_landing_pages', '202_aff_campaigns', '202_last_ips',
-            '202_users_pref', '202_users'] as $table) {
+            '202_users_pref', '202_postback_auth', '202_users'] as $table) {
             self::q("DELETE FROM $table WHERE user_id IN ($owners)");
         }
     }
@@ -138,6 +138,7 @@ final class RefusalSetsNoClickCookieServedIntegrationTest extends TestCase
                 'landing_page_time' => time(),
             ]);
         }
+        self::postbackAuthOff(self::OWNER);
         self::row('202_rotators', [
             'id' => self::ROTATOR, 'public_id' => self::ROTATOR + self::PUBLIC, 'user_id' => self::OWNER,
             'name' => 'refusals', 'default_url' => null, 'default_campaign' => self::CAMPAIGN, 'default_lp' => null,
@@ -310,18 +311,115 @@ final class RefusalSetsNoClickCookieServedIntegrationTest extends TestCase
             $older[$name] = $older[$name . '_a_' . $campaign] = '7650999';
         }
         $older['tracking202subid-legacy'] = $older['tracking202subid_a_' . $campaign . '-legacy'] = '7650999';
-        $held = 'Cookie: other=1; tracking202subid_a_99=7650998; ' . http_build_query($older, '', '; ');
+        // Another campaign's: its pixel would find that click by it.
+        foreach (['tracking202subid_a_99', 'tracking202subid_a_99-legacy', 'tracking202itok_a_99'] as $name) {
+            $older[$name] = '7650998';
+        }
+        $held = 'Cookie: other=1; tracking202subid_a_x=1; ' . http_build_query($older, '', '; ');
         $removed = array_fill_keys(array_keys($older), null);
         ksort($removed);
 
         foreach ([[$path . '&p202_consent=0', [$held]], [$path, [$held, 'Sec-GPC: 1']]] as [$link, $headers]) {
-            $set = array_intersect_key($this->cookieValues($link, $headers), $removed + ['tracking202subid_a_99' => 0, 'other' => 0]);
+            $set = array_intersect_key($this->cookieValues($link, $headers), $removed + ['tracking202subid_a_x' => 0, 'other' => 0]);
             ksort($set);
-            self::assertSame($removed, $set, $link . ': this campaign\'s and the general cookies, and no other');
+            self::assertSame($removed, $set, $link . ': every click cookie, and no other');
         }
         $kept = $this->cookieValues($path, [$held]);
         self::assertNotSame('7650999', $kept['tracking202subid'] ?? '', 'without a refusal the new click replaces it');
         self::assertNotNull($kept['tracking202subid'] ?? null);
+        self::assertArrayNotHasKey('tracking202subid_a_99', $kept, 'without a refusal another campaign\'s stays');
+    }
+
+    /**
+     * The harm of a cookie left behind: a redirector to a URL of no campaign
+     * refused, and the pixel of a campaign clicked earlier.
+     */
+    public function testACampaignsPixelFindsNoEarlierClickAfterARefusedRedirector(): void
+    {
+        $held = ['tracking202subid' => (string) self::CLICK, 'tracking202subid_a_' . self::CAMPAIGN => (string) self::CLICK];
+        $header = static fn (array $cookies): string => 'Cookie: ' . http_build_query($cookies, '', '; ');
+        $seen = $this->cookieValues('rtr.php?t202id=' . (self::URL_ROTATOR_LINK + self::PUBLIC) . '&p202_consent=0', [$header($held)]);
+        $left = array_diff_key($held, array_filter($seen, 'is_null'));
+        // The pixel records after its image; the server takes one request at a time.
+        $credited = function (array $cookies) use ($header): int {
+            $this->fetch('static/gpx.php?amount=5&cid=' . self::CAMPAIGN, [$header($cookies + ['other' => '1'])]);
+            $this->fetch('static/ipx.php');
+
+            return (int) self::$db->query('SELECT COUNT(*) FROM 202_conversion_logs WHERE click_id = ' . self::CLICK)->fetch_row()[0];
+        };
+
+        self::assertSame(0, $credited($left), 'the earlier click is credited with nothing');
+        self::assertSame(1, $credited($held), 'by the cookies a visitor who did not refuse keeps, it is');
+    }
+
+    /**
+     * The answer's head must fit a web server's buffer for it (nginx's
+     * default is 4 KB), or the visitor gets a 502 in place of the offer.
+     */
+    public function testAVisitorWithManyClickCookiesStillReachesTheOffer(): void
+    {
+        $held = ['tracking202subid' => '7650999', 'tracking202itok' => 'x'];
+        for ($campaign = 1; $campaign <= 60; $campaign++) {
+            $held['tracking202subid_a_' . $campaign] = '7650999';
+        }
+        $held['tracking202subid_a_' . self::CAMPAIGN] = '7650999';
+        $path = 'redirect/dl.php?t202id=' . (self::LINK + self::PUBLIC) . '&p202_consent=0';
+        [$head, $status] = $this->fetch($path, ['Host: go.www.track.example', 'Cookie: ' . http_build_query($held, '', '; ')]);
+
+        self::assertSame(302, $status, $head);
+        self::assertLessThan(3400, strlen($head));
+        foreach (['tracking202subid', 'tracking202itok', 'tracking202subid_a_' . self::CAMPAIGN] as $first) {
+            self::assertArrayHasKey($first, self::cookiesOf($head), 'the general ones and this campaign\'s go first');
+        }
+        $above = '~^Set-Cookie: tracking202subid_a_' . self::CAMPAIGN . '=deleted;[^\r\n]*domain=www\.track\.example;~mi';
+        self::assertMatchesRegularExpression($above, $head, 'on the hosts above too, before another campaign\'s');
+        // As a browser that holds each on the bare host only: every answer leaves fewer, to none.
+        for ($answers = 1; $held !== [] && $answers <= 60; $answers++) {
+            [$head] = $this->fetch($path, ['Host: www.track.example', 'Cookie: ' . http_build_query($held, '', '; ')]);
+            preg_match_all('~^Set-Cookie: ([^=]+)=deleted;[^\r\n]*domain=track\.example;~mi', $head . "\n", $m);
+            $held = array_diff_key($held, array_flip($m[1]));
+        }
+        self::assertSame([], $held);
+    }
+
+    /** What a visitor of two campaigns holds: one answer removes every click id, by either Domain. */
+    public function testOneAnswerRemovesTheClickIdsOfTwoCampaigns(): void
+    {
+        $ids = $proofs = [];
+        foreach (['', '_a_' . self::CAMPAIGN, '_a_99'] as $of) {
+            $ids['tracking202subid' . $of] = $ids['tracking202subid' . $of . '-legacy'] = '7650999';
+            $proofs['tracking202itok' . $of] = 'x';
+        }
+        $path = 'redirect/dl.php?t202id=' . (self::LINK + self::PUBLIC) . '&p202_consent=0';
+        [$head] = $this->fetch($path, ['Host: www.track.example', 'Cookie: ' . http_build_query($proofs + $ids, '', '; ')]);
+        foreach (['track.example', 'www.track.example'] as $domain) {
+            preg_match_all('~^Set-Cookie: ([^=]+)=deleted;[^\r\n]*domain=' . preg_quote($domain) . '[;\r]~mi', $head, $m);
+            self::assertSame([], array_diff(array_keys($ids), $m[1]), $domain);
+        }
+    }
+
+    /**
+     * A browser removes a cookie only by its own Domain: one set on the bare
+     * host is sent to www too, and the page's script on the tracker's own host
+     * sets one with no Domain.
+     */
+    public function testACookieOfTheHostAboveAndOneWithNoDomainAreRemovedToo(): void
+    {
+        $path = 'redirect/dl.php?t202id=' . (self::LINK + self::PUBLIC) . '&p202_consent=0';
+        [$head] = $this->fetch($path, ['Host: www.track.example', 'Cookie: tracking202subid=7650999; tracking202subid-legacy=7650999']);
+        preg_match_all('~^Set-Cookie: ([^=]+)=deleted;(?:(?!domain=).)*?(?:domain=([^;\r]+).*?)?\r?$~mi', $head, $m, PREG_SET_ORDER);
+        $domains = [];
+        foreach ($m as $cookie) {
+            $domains[$cookie[1]][] = $cookie[2] ?? '';
+        }
+        array_walk($domains, static function (array &$of): void {
+            sort($of);
+        });
+        self::assertSame(
+            ['tracking202subid' => ['', 'track.example', 'www.track.example'], 'tracking202subid-legacy' => ['track.example', 'www.track.example']],
+            $domains,
+            $head
+        );
     }
 
     /**

@@ -1081,24 +1081,43 @@ function p202ForgetClickCookiesIfRefused(int|string $clickId, int|string $campai
 }
 
 /**
- * Removes the click cookies setClickIdCookie() would have replaced, for a
- * visitor who refused: left alone they name an earlier click, and a pixel
- * that carries no subid would credit that one with this visit's conversion.
+ * Removes every click cookie the browser sent, of any campaign, for a visitor
+ * who refused: left alone they name an earlier click, and a pixel that carries
+ * no subid would credit that one with this visit's conversion. A browser
+ * removes a cookie only by the Domain it was set with: this host's, one above
+ * it, or none (landing.php's createCookie() on a page of this host).
+ *
+ * At most 16 removals an answer: nginx answers 502 when the head outgrows its
+ * buffer (4 KB by default). The general cookies and $campaignId's go first on
+ * this host, then name by name under every Domain, so that each answer leaves
+ * the next one fewer; the install proofs last, as no pixel reads them.
  */
 function p202ForgetClickCookies(int|string $campaignId): void
 {
-    foreach (['', '_a_' . $campaignId] as $suffix) {
-        foreach (
-            [
-                ['tracking202subid' . $suffix . '-legacy', false, false, ''],
-                ['tracking202subid' . $suffix, true, false, 'None'],
-                [\Api\V3\Apps\Android\InstallTokenGrant::PROOF_COOKIE . $suffix, true, true, 'None'],
-            ] as [$name, $secure, $httponly, $samesite]
-        ) {
-            if (array_key_exists($name, $_COOKIE)) {
-                setcookie($name, '', ['expires' => 1, 'path' => '/', 'domain' => \Prosper202\Http\CookieDomain::fromServer($_SERVER), 'secure' => $secure, 'httponly' => $httponly, 'samesite' => $samesite]);
+    $proof = \Api\V3\Apps\Android\InstallTokenGrant::PROOF_COOKIE;
+    $names = preg_grep('/^(?:tracking202subid(?:_a_\d*)?(?:-legacy)?|' . $proof . '(?:_a_\d*)?)$/D', array_map('strval', array_keys($_COOKIE))) ?: [];
+    $own = '/_a_' . (int) $campaignId . '(?:-legacy)?$/D';
+    $rank = static fn (string $name): int => !str_contains($name, '_a_') ? 0 : (preg_match($own, $name) === 1 ? 1 : 2);
+    usort($names, static fn (string $a, string $b): int => $rank($a) <=> $rank($b));
+    $first = $then = [];
+    foreach ($names as $name) {
+        for ($up = 0; \Prosper202\Http\CookieDomain::above($_SERVER, $up) !== null; $up++) {
+            if ($up === 0 && $rank($name) < 2) {
+                $first[] = [$name, $up];
+            } else {
+                $then[] = [$name, $up];
             }
         }
+    }
+    usort($then, static fn (array $a, array $b): int => str_starts_with($a[0], $proof) <=> str_starts_with($b[0], $proof));
+    $most = 16;
+    if (in_array('tracking202subid', $names, true)) {
+        $most--;
+        setcookie('tracking202subid', '', ['expires' => 1, 'path' => '/']);
+    }
+    foreach (array_slice([...$first, ...$then], 0, $most) as [$name, $up]) {
+        $legacy = str_ends_with($name, '-legacy');
+        setcookie($name, '', ['expires' => 1, 'path' => '/', 'domain' => \Prosper202\Http\CookieDomain::above($_SERVER, $up), 'secure' => !$legacy, 'httponly' => str_starts_with($name, $proof), 'samesite' => $legacy ? '' : 'None']);
     }
 }
 
